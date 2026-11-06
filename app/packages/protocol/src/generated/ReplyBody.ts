@@ -10,6 +10,7 @@ import type { ParameterView } from "./ParameterView";
 import type { PartView } from "./PartView";
 import type { RequestError } from "./RequestError";
 import type { SketchView } from "./SketchView";
+import type { SnapPointView } from "./SnapPointView";
 
 /**
  * What changed.
@@ -101,7 +102,11 @@ views: Array<ModelView>, } | { "type": "dimensionCandidates",
 /**
  * The dimensions, in the order the kernel offers them: the first is the one to show first.
  */
-candidates: Array<DimensionCandidate>, } | { "type": "inspection", 
+candidates: Array<DimensionCandidate>, } | { "type": "snapPoints", 
+/**
+ * The points, in the order the kernel offers them.
+ */
+points: Array<SnapPointView>, } | { "type": "inspection", 
 /**
  * What the kernel knows about the object.
  */

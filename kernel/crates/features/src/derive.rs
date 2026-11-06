@@ -30,7 +30,7 @@ use pm_numerics::{
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, Derived, DerivedKey, EllipseEntity, EllipticalArcEntity, EntityGeometry,
-    EntityId, LineEntity, SketchPointId,
+    EntityId, LineEntity, SketchPointId, SnapCurve,
 };
 use pm_topology::{EdgeId, FaceId, VertexRef};
 
@@ -232,6 +232,34 @@ impl State {
             DerivationKind::Intersection => crossings(&sources(), frame).map_err(FeatureError::Parameter),
             DerivationKind::Silhouette => self.silhouette(hits, frame).map_err(FeatureError::Parameter),
         }
+    }
+
+    /// The edges of this state as curves a pointer in a sketch snaps to: each projected into the plane z = 0 of `frame`
+    /// as `Convert` projects it, named by the edge. An edge whose image no entity of a sketch can hold offers nothing,
+    /// and neither does one seen as a point: a pointer has no reference to take from it.
+    ///
+    /// # Parameters
+    /// - `frame`: the frame of the sketch.
+    ///
+    /// # Returns
+    /// The curves, ascending by the ID of the edge.
+    ///
+    /// # Cost
+    /// One projection per edge of the world; the list is allocated.
+    pub fn snap_curves(&self, frame: &Frame) -> Vec<SnapCurve> {
+        let mut curves = Vec::new();
+        for (id, _) in self.world().edges().iter() {
+            let name = self.name_of(Located::Edge(id));
+            let source = Source::Curve(Box::new(self.edge_source(id)));
+            let Ok(derived) = projection(vec![source], frame) else {
+                continue;
+            };
+            curves.extend(derived.entities.iter().map(|entity| SnapCurve {
+                name: name.clone(),
+                geometry: entity.geometry.map(|&point| derived.points[point].position),
+            }));
+        }
+        curves
     }
 
     /// The silhouettes of the faces among `hits` in the plane z = 0 of `frame` (see the module).

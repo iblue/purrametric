@@ -3,9 +3,10 @@ import { describe, expect, it } from 'vitest';
 
 import { CONSTRAINT_KINDS, type ConstraintKind, constraintOps } from './constraints';
 import { type Candidate, chooseCandidate, placementOps } from './dimensions';
-import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
+import { gridStep } from './grid';
+import { EMPTY_INDEX, type ScreenCurve, type ScreenIndex } from './screen-index';
 import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP } from './sketch.fixture';
-import { hitTest, INFERENCE_PX, type ModelPick, snap, type ToSketch } from './snap';
+import { hitTest, INFERENCE_PX, type ModelPick, NO_MODEL, NO_OPTIONS, snap, type ToSketch } from './snap';
 
 /** A view looking straight at the sketch with one pixel per millimetre, y up. */
 const toSketch: ToSketch = (at: ScreenPoint) => [at.x, -at.y, 0];
@@ -26,6 +27,7 @@ const INDEX: ScreenIndex = {
     },
   ],
   midpoints: [{ line: LINE_1, screen: { x: 50, y: 0 }, position: [50, 0, 0] }],
+  snapPoints: [],
   labels: [{ constraint: 13, box: { left: 60, top: -30, right: 80, bottom: -20 } }],
   // The origin 50 under point 1, its y axis up the screen.
   origin: { name: 50, screen: { x: 0, y: 0 }, ends: [{ x: 0, y: -26 }] },
@@ -37,6 +39,7 @@ describe('snap', () => {
       position: [100, 0, 0],
       target: { kind: 'point', point: 2 },
       inference: null,
+      alignments: [],
     });
   });
 
@@ -60,16 +63,22 @@ describe('snap', () => {
       position: [30, -0, 0],
       target: { kind: 'curve', curve: LINE_1 },
       inference: null,
+      alignments: [],
     });
   });
 
   it('aligns a free position with the horizontal of the anchor', () => {
     const snapped = snap({ x: 200, y: -(40 + INFERENCE_PX - 1) }, INDEX, toSketch, [0, 40, 0]);
-    expect(snapped).toEqual({ position: [200, 40, 0], target: { kind: 'free' }, inference: 'horizontal' });
+    expect(snapped).toEqual({
+      position: [200, 40, 0],
+      target: { kind: 'free' },
+      inference: { kind: 'horizontal' },
+      alignments: [],
+    });
   });
 
   it('aligns a free position with the vertical of the anchor', () => {
-    expect(snap({ x: 3, y: -200 }, EMPTY_INDEX, toSketch, [0, 0, 0])?.inference).toBe('vertical');
+    expect(snap({ x: 3, y: -200 }, EMPTY_INDEX, toSketch, [0, 0, 0])?.inference).toEqual({ kind: 'vertical' });
   });
 
   it('leaves a position far from both axes free', () => {
@@ -89,6 +98,209 @@ const model: ModelPick = (at) =>
       ? { kind: 'curve', name: MODEL.line, position: [at.x, -40, 0] }
       : { kind: 'face', name: MODEL.face, position: [at.x, -at.y, 0] };
 
+/** A horizontal curve 200 at the screen row y = 40 from x = -100 to 300, with the sketch's coordinates of that view. */
+const ROW: ScreenCurve = {
+  name: 200,
+  screen: [
+    { x: -100, y: 40 },
+    { x: 300, y: 40 },
+  ],
+};
+
+/** An edge of the model along the same row, wherever the pointer is. */
+const edge: ModelPick = (at) => ({
+  kind: 'curve',
+  name: MODEL.line,
+  position: [at.x, -40, 0],
+  screen: ROW.screen,
+});
+
+describe('snap with guides', () => {
+  it('ends a line from an anchor vertically on a curve, where the vertical crosses the curve', () => {
+    const index = { ...EMPTY_INDEX, curves: [ROW] };
+    // The anchor at x = 50; the pointer on the curve, a little beside the vertical.
+    const snapped = snap({ x: 53, y: 41 }, index, toSketch, [50, 0, 0]);
+    expect(snapped?.target).toEqual({ kind: 'curve', curve: 200 });
+    expect(snapped?.inference).toEqual({ kind: 'vertical' });
+    expect(snapped?.position[0]).toBeCloseTo(50);
+    expect(snapped?.position[1]).toBeCloseTo(-40);
+  });
+
+  it('ends a line on a curve at the nearest point where no guide is in reach', () => {
+    const index = { ...EMPTY_INDEX, curves: [ROW] };
+    const snapped = snap({ x: 90, y: 41 }, index, toSketch, [50, 0, 0]);
+    expect(snapped?.inference).toBeNull();
+    expect(snapped?.position[0]).toBeCloseTo(90);
+  });
+
+  it('keeps a guide off a curve that runs along it', () => {
+    const index = { ...EMPTY_INDEX, curves: [ROW] };
+    // The horizontal through the anchor runs along the curve: no place to cross it.
+    const snapped = snap({ x: 200, y: 41 }, index, toSketch, [0, -40, 0]);
+    expect(snapped?.inference).toBeNull();
+    expect(snapped?.target).toEqual({ kind: 'curve', curve: 200 });
+  });
+
+  it('ends a line on an edge of the model where the guide crosses its polyline', () => {
+    const snapped = snap({ x: 53, y: 41 }, EMPTY_INDEX, toSketch, [50, 0, 0], edge);
+    expect(snapped?.target).toEqual({ kind: 'curve', curve: MODEL.line });
+    expect(snapped?.inference).toEqual({ kind: 'vertical' });
+    expect(snapped?.position[0]).toBeCloseTo(50);
+  });
+
+  it('aligns with a point along its horizontal and vertical', () => {
+    const options = { ...NO_OPTIONS, alignWith: [{ name: 9, position: [100, 0, 0] as const }] };
+    const horizontal = snap({ x: 300, y: 3 }, EMPTY_INDEX, toSketch, null, NO_MODEL, options);
+    expect(horizontal?.position).toEqual([300, 0, 0]);
+    expect(horizontal?.alignments).toEqual([{ axis: 'horizontal', point: 9, from: [100, 0, 0] }]);
+    const vertical = snap({ x: 103, y: -300 }, EMPTY_INDEX, toSketch, null, NO_MODEL, options);
+    expect(vertical?.position).toEqual([100, 300, 0]);
+    expect(vertical?.alignments).toEqual([{ axis: 'vertical', point: 9, from: [100, 0, 0] }]);
+  });
+
+  it('puts a position where a guide of the anchor meets a guide of a point', () => {
+    const options = { ...NO_OPTIONS, alignWith: [{ name: 9, position: [100, 0, 0] as const }] };
+    // Horizontal from the anchor at y = 50, vertical from the point at x = 100.
+    const snapped = snap({ x: 102, y: -52 }, EMPTY_INDEX, toSketch, [0, 50, 0], NO_MODEL, options);
+    expect(snapped?.position).toEqual([100, 50, 0]);
+    expect(snapped?.inference).toEqual({ kind: 'horizontal' });
+    expect(snapped?.alignments).toEqual([{ axis: 'vertical', point: 9, from: [100, 0, 0] }]);
+  });
+
+  it('does not align with a point near the point itself', () => {
+    const options = { ...NO_OPTIONS, alignWith: [{ name: 9, position: [100, 0, 0] as const }] };
+    expect(snap({ x: 102, y: 2 }, EMPTY_INDEX, toSketch, null, NO_MODEL, options)?.alignments).toEqual([]);
+  });
+
+  it('does not align with the anchor twice', () => {
+    const options = { ...NO_OPTIONS, alignWith: [{ name: 9, position: [0, 0, 0] as const }] };
+    const snapped = snap({ x: 200, y: 3 }, EMPTY_INDEX, toSketch, [0, 0, 0], NO_MODEL, options);
+    expect(snapped?.inference).toEqual({ kind: 'horizontal' });
+    expect(snapped?.alignments).toEqual([]);
+  });
+
+  it('follows a direction the tool gives', () => {
+    const direction = [Math.SQRT1_2, Math.SQRT1_2] as const;
+    const inference = { kind: 'parallel', curve: 7 } as const;
+    const options = { ...NO_OPTIONS, directions: [{ inference, direction }] };
+    const snapped = snap({ x: 102, y: -98 }, EMPTY_INDEX, toSketch, [0, 0, 0], NO_MODEL, options);
+    expect(snapped?.inference).toEqual(inference);
+    expect(snapped?.position[0]).toBeCloseTo(100);
+    expect(snapped?.position[1]).toBeCloseTo(100);
+  });
+
+  it('prefers an axis to a direction along it', () => {
+    const inference = { kind: 'parallel', curve: 7 } as const;
+    const options = { ...NO_OPTIONS, directions: [{ inference, direction: [1, 0] as const }] };
+    const snapped = snap({ x: 200, y: 3 }, EMPTY_INDEX, toSketch, [0, 0, 0], NO_MODEL, options);
+    expect(snapped?.inference).toEqual({ kind: 'horizontal' });
+  });
+});
+
+describe('snap to what the kernel offers', () => {
+  const offered = { type: 'intersection', curveA: LINE_1, curveB: 2 } as const;
+  const index: ScreenIndex = {
+    ...INDEX,
+    snapPoints: [{ offered, screen: { x: 30, y: 0 }, position: [30, 0, 0] }],
+  };
+
+  it('takes an offered point before a curve', () => {
+    expect(snap({ x: 32, y: 1 }, index, toSketch, null)).toEqual({
+      position: [30, 0, 0],
+      target: { kind: 'offered', offered },
+      inference: null,
+      alignments: [],
+    });
+  });
+
+  it('takes a point of the sketch before an offered point', () => {
+    const atPoint = { ...index, snapPoints: [{ offered, screen: { x: 100, y: 0 }, position: [100, 0, 0] as const }] };
+    expect(snap({ x: 100, y: 1 }, atPoint, toSketch, null)?.target).toEqual({ kind: 'point', point: 2 });
+  });
+});
+
+describe('snap with what it must not snap to', () => {
+  const options = { ...NO_OPTIONS, excluded: new Set([2, LINE_1]) };
+
+  it('passes over an excluded point, curve and middle', () => {
+    expect(snap({ x: 100, y: 1 }, INDEX, toSketch, null, NO_MODEL, options)?.target).toEqual({ kind: 'free' });
+    expect(snap({ x: 50, y: 1 }, INDEX, toSketch, null, NO_MODEL, options)?.target).toEqual({ kind: 'free' });
+  });
+
+  it('passes over an offered point on an excluded curve', () => {
+    const offered = { type: 'tangent', curve: LINE_1 } as const;
+    const index = { ...EMPTY_INDEX, snapPoints: [{ offered, screen: { x: 30, y: 0 }, position: [30, 0, 0] as const }] };
+    expect(snap({ x: 30, y: 0 }, index, toSketch, null, NO_MODEL, options)?.target).toEqual({ kind: 'free' });
+  });
+
+  it('does not align with an excluded point', () => {
+    const aligning = { ...options, alignWith: [{ name: 2, position: [100, 0, 0] as const }] };
+    expect(snap({ x: 300, y: 3 }, EMPTY_INDEX, toSketch, null, NO_MODEL, aligning)?.alignments).toEqual([]);
+  });
+});
+
+describe('snap suppressed', () => {
+  const options = { ...NO_OPTIONS, suppressed: true, grid: true, angleRaster: true };
+
+  it('gives the free position over a point, a curve and an axis', () => {
+    for (const at of [
+      { x: 100, y: 1 },
+      { x: 30, y: 1 },
+      { x: 200, y: 3 },
+    ]) {
+      expect(snap(at, INDEX, toSketch, [0, 0, 0], model, options)).toEqual({
+        position: [at.x, -at.y, 0],
+        target: { kind: 'free' },
+        inference: null,
+        alignments: [],
+      });
+    }
+  });
+
+  it('has no position where the view looks along the plane', () => {
+    expect(snap({ x: 1, y: 1 }, INDEX, () => null, null, NO_MODEL, options)).toBeNull();
+  });
+});
+
+describe('snap to the rasters', () => {
+  it('pulls a line from the anchor onto the angle raster, without a relation', () => {
+    const options = { ...NO_OPTIONS, angleRaster: true };
+    // Near 45°, far from both axes.
+    const snapped = snap({ x: 102, y: -98 }, EMPTY_INDEX, toSketch, [0, 0, 0], NO_MODEL, options);
+    expect(snapped?.inference).toEqual({ kind: 'angle' });
+    expect(snapped?.position[0]).toBeCloseTo(100);
+    expect(snapped?.position[1]).toBeCloseTo(100);
+  });
+
+  it('leaves a line between two steps of the raster free', () => {
+    const options = { ...NO_OPTIONS, angleRaster: true };
+    // At 37.5° at a distance where half a step is far more than the reach.
+    const angle = (37.5 * Math.PI) / 180;
+    const at = { x: 1000 * Math.cos(angle), y: -1000 * Math.sin(angle) };
+    expect(snap(at, EMPTY_INDEX, toSketch, [0, 0, 0], NO_MODEL, options)?.inference).toBeNull();
+  });
+
+  it('has no angle raster without an anchor', () => {
+    const options = { ...NO_OPTIONS, angleRaster: true };
+    expect(snap({ x: 102, y: -98 }, EMPTY_INDEX, toSketch, null, NO_MODEL, options)?.inference).toBeNull();
+  });
+
+  it('pulls a free position onto the grid at the spacing of the zoom', () => {
+    const options = { ...NO_OPTIONS, grid: true };
+    const step = gridStep(1);
+    const snapped = snap({ x: step + 2, y: -(2 * step + 3) }, EMPTY_INDEX, toSketch, null, NO_MODEL, options);
+    expect(snapped?.position).toEqual([step, 2 * step, 0]);
+    expect(snapped?.target).toEqual({ kind: 'free' });
+  });
+
+  it('prefers a guide to the grid', () => {
+    const options = { ...NO_OPTIONS, grid: true };
+    const snapped = snap({ x: 203, y: 3 }, EMPTY_INDEX, toSketch, [0, 0, 0], NO_MODEL, options);
+    expect(snapped?.position).toEqual([203, 0, 0]);
+    expect(snapped?.inference).toEqual({ kind: 'horizontal' });
+  });
+});
+
 describe('snap with the model before the sketch', () => {
   it('takes a point of the sketch before a vertex of the model', () => {
     expect(snap({ x: 100, y: 1 }, INDEX, toSketch, null, model)?.target).toEqual({ kind: 'point', point: 2 });
@@ -100,6 +312,7 @@ describe('snap with the model before the sketch', () => {
       position: [100, -2, 0],
       target: { kind: 'point', point: MODEL.vertex },
       inference: null,
+      alignments: [],
     });
   });
 

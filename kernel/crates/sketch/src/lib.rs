@@ -58,6 +58,7 @@ mod quantity;
 mod regions;
 mod shape;
 mod sketch;
+mod snap_points;
 mod solve;
 mod system;
 
@@ -91,6 +92,7 @@ pub use profiles::SketchProfile;
 pub use regions::Region;
 pub use shape::Shape;
 pub use sketch::Sketch;
+pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, snap_points};
 pub use solve::DragPull;
 
 use pm_numerics::{ANGULAR_RESOLUTION, Comparison, SKETCH_RESOLUTION, SKETCH_TARGET, classify};

@@ -67,6 +67,26 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
           />
         )}
       </Section>
+      {DRAWING_TOOLS.has(tool) && (
+        <Section title="sketch.snapSection" icon="grid">
+          <div className="pm-note">{t('sketch.snapHint')}</div>
+          <CheckField
+            label="sketch.grid"
+            checked={uiState.gridShown}
+            change={(gridShown) => ui.setState({ gridShown })}
+          />
+          <CheckField
+            label="sketch.gridSnap"
+            checked={uiState.gridSnap}
+            change={(gridSnap) => ui.setState({ gridSnap })}
+          />
+          <CheckField
+            label="sketch.angleRaster"
+            checked={uiState.angleRaster}
+            change={(angleRaster) => ui.setState({ angleRaster })}
+          />
+        </Section>
+      )}
       {state.selection.length > 0 && (
         <Section title="sketch.selection" icon="select">
           <ul className="pm-list">

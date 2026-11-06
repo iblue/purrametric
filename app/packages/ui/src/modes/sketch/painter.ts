@@ -1,13 +1,14 @@
 // Draws the open sketch on the viewer's overlay: regions, the sketch's origin with its axes, entities, points, the
 // labels of constraints and dimensions, and the preview of the active tool. Drawing projects everything onto the
 // screen, so the painter records the projected sketch as the screen index that hit tests and snapping use.
-import type { FrameView, NameId, Revived, SketchEntityView, SketchView } from '@purrametric/protocol';
+import type { FrameView, NameId, Revived, SketchEntityView, SketchView, SnapPointView } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 import { emphasisCssColor, ORIGIN_COLOR, paintOriginAxes, strokeScreenPath } from '@purrametric/viewer/api';
 import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
 
 import { DIMENSION_COLORS, paintDimension } from './dimension-painter';
 import { isDimension, type ValueConstraint } from './dimensions';
+import { gridLines, gridStep, type PlaneBounds } from './grid';
 import { constrainedNames, type ViewConstraint } from './sketch-model';
 import type {
   ScreenCurve,
@@ -16,8 +17,9 @@ import type {
   ScreenMidpoint,
   ScreenOrigin,
   ScreenSketchPoint,
+  ScreenSnapPoint,
 } from './screen-index';
-import type { Inference } from './snap';
+import type { Inference, Snap, SnapTarget } from './snap';
 import type { ToolPreview } from './tools';
 
 /**
@@ -34,6 +36,7 @@ export const SKETCH_COLORS = {
   selected: emphasisCssColor('selected'),
   preview: '#1d5fd1',
   inference: '#e0a100',
+  grid: 'rgba(90, 100, 115, 0.22)',
   region: 'rgba(29, 95, 209, 0.08)',
   label: '#1a1a1a',
   labelBackground: 'rgba(255, 255, 255, 0.85)',
@@ -63,14 +66,23 @@ export const LABEL_PADDING = 3;
 /** How far in pixels a label sits beside what it labels, so that it does not hide the curve. */
 export const LABEL_OFFSET = 12;
 
+/** Half the size of the mark of what the pointer snapped to, in CSS pixels: larger than a point, which it surrounds. */
+export const SNAP_MARK_RADIUS = 6;
+
+/** Width of the mark of what the pointer snapped to and of its guides, in CSS pixels. */
+export const SNAP_MARK_WIDTH = 1.5;
+
+/** Width of the lines of the grid, in CSS pixels: hairlines, behind everything. */
+export const GRID_WIDTH = 0.5;
+
 /** The texts the painter writes, from the translations. */
 export interface SketchLabels {
   /** The symbol of a geometric constraint, or none to draw no label. */
   glyph(constraint: ViewConstraint): string | null;
   /** The text of a dimension with its value and unit. */
   dimension(constraint: ValueConstraint): string;
-  /** The symbol of an alignment with the anchor. */
-  inference(kind: Inference): string;
+  /** The symbol of how a line lies from the anchor, or of an alignment along an axis. */
+  inference(kind: Inference['kind']): string;
 }
 
 /** What to draw. */
@@ -86,6 +98,12 @@ export interface SketchPaint {
    * it is hovered or selected) and can be hit and snapped to; hidden, it is neither.
    */
   readonly originShown: boolean;
+  /** The points the kernel offers to snap to. */
+  readonly snapPoints: readonly Revived<SnapPointView>[];
+  /** What the pointer snapped to, if the tool uses it. */
+  readonly snap: Snap | null;
+  /** The part of the plane the view shows, to draw the grid in; none without a grid. */
+  readonly grid: PlaneBounds | null;
 }
 
 /**
@@ -104,6 +122,9 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   context.lineCap = 'round';
   context.lineJoin = 'round';
   drawRegions(context, paint.sketch, project);
+  if (paint.grid) {
+    drawGrid(overlay, paint.grid, project);
+  }
   const origin = paint.sketch.origin;
   let originMark: ScreenOrigin | null = null;
   if (paint.originShown) {
@@ -228,7 +249,10 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
         : SKETCH_COLORS.label;
     labels.push({ constraint: constraint.name, box: drawLabel(context, text, at, color) });
   }
-  drawPreview(context, paint.preview, project, paint.labels);
+  drawPreview(context, paint.preview, project);
+  if (paint.snap) {
+    drawSnap(context, paint.snap, project, paint.labels);
+  }
   const placing = paint.preview.dimension;
   if (placing && isDimension(placing.candidate.constraint)) {
     paintDimension(context, project, overlay.pixel, {
@@ -242,7 +266,14 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     });
   }
   context.restore();
-  return { points, curves, midpoints, labels, origin: originMark };
+  const snapPoints: ScreenSnapPoint[] = [];
+  for (const { position, kind } of paint.snapPoints) {
+    const screen = project(position);
+    if (screen) {
+      snapPoints.push({ offered: kind, screen, position });
+    }
+  }
+  return { points, curves, midpoints, snapPoints, labels, origin: originMark };
 }
 
 type Project = (position: SketchPosition) => ScreenPoint | null;
@@ -354,21 +385,133 @@ function drawLabel(context: CanvasRenderingContext2D, text: string, at: ScreenPo
   return box;
 }
 
-function drawPreview(context: CanvasRenderingContext2D, preview: ToolPreview, project: Project, labels: SketchLabels) {
+function drawPreview(context: CanvasRenderingContext2D, preview: ToolPreview, project: Project) {
   for (const segment of preview.segments) {
     stroke(context, segment.map(project), SKETCH_COLORS.preview, CURVE_WIDTH, true);
   }
   for (const at of preview.points.map(project).filter((point): point is ScreenPoint => point !== null)) {
     drawPoint(context, at, SKETCH_COLORS.preview);
   }
-  const inference = preview.inference;
-  const at = inference && project(inference.at);
-  if (inference && at) {
-    drawLabel(
-      context,
-      labels.inference(inference.kind),
-      { x: at.x + LABEL_OFFSET, y: at.y + LABEL_OFFSET },
-      SKETCH_COLORS.inference,
+}
+
+/** Draws the lines of the grid in a part of the plane, or nothing where there would be too many to tell apart. */
+function drawGrid(overlay: OverlayContext, bounds: PlaneBounds, project: Project): void {
+  const step = gridStep(overlay.pixel);
+  const xs = gridLines(bounds.minX, bounds.maxX, step);
+  const ys = gridLines(bounds.minY, bounds.maxY, step);
+  if (!xs || !ys) {
+    return;
+  }
+  for (const x of xs) {
+    stroke(
+      overlay.context,
+      [project([x, bounds.minY, 0]), project([x, bounds.maxY, 0])],
+      SKETCH_COLORS.grid,
+      GRID_WIDTH,
+      false,
     );
+  }
+  for (const y of ys) {
+    stroke(
+      overlay.context,
+      [project([bounds.minX, y, 0]), project([bounds.maxX, y, 0])],
+      SKETCH_COLORS.grid,
+      GRID_WIDTH,
+      false,
+    );
+  }
+}
+
+/** Traces the mark of what the pointer snapped to around a screen point. */
+function traceSnapMark(context: CanvasRenderingContext2D, target: SnapTarget, { x, y }: ScreenPoint): void {
+  const r = SNAP_MARK_RADIUS;
+  const polygon = (corners: readonly (readonly [number, number])[]) => {
+    corners.forEach(([dx, dy], i) => (i === 0 ? context.moveTo(x + dx, y + dy) : context.lineTo(x + dx, y + dy)));
+    context.closePath();
+  };
+  const circle = (radius: number) => {
+    context.moveTo(x + radius, y);
+    context.arc(x, y, radius, 0, 2 * Math.PI);
+  };
+  const triangle = () =>
+    polygon([
+      [0, -r],
+      [r, r],
+      [-r, r],
+    ]);
+  const kind = target.kind === 'offered' ? target.offered.type : target.kind;
+  switch (kind) {
+    case 'point':
+      polygon([
+        [-r, -r],
+        [r, -r],
+        [r, r],
+        [-r, r],
+      ]);
+      break;
+    case 'midpoint':
+    case 'arcMiddle':
+      triangle();
+      break;
+    case 'curve':
+      circle(r / 2);
+      break;
+    case 'intersection':
+      context.moveTo(x - r, y - r);
+      context.lineTo(x + r, y + r);
+      context.moveTo(x + r, y - r);
+      context.lineTo(x - r, y + r);
+      break;
+    case 'quadrant':
+      polygon([
+        [0, -r],
+        [r, 0],
+        [0, r],
+        [-r, 0],
+      ]);
+      break;
+    case 'tangent':
+      circle(r);
+      context.moveTo(x - r, y - r);
+      context.lineTo(x + r, y - r);
+      break;
+    case 'foot':
+      context.moveTo(x - r, y + r);
+      context.lineTo(x + r, y + r);
+      context.moveTo(x, y + r);
+      context.lineTo(x, y - r);
+      break;
+    case 'center':
+      circle(r);
+      context.moveTo(x - r / 2, y);
+      context.lineTo(x + r / 2, y);
+      context.moveTo(x, y - r / 2);
+      context.lineTo(x, y + r / 2);
+      break;
+    case 'free':
+      break;
+  }
+}
+
+/** Draws what the pointer snapped to: its mark, the guides from the points it aligns with, and the symbols. */
+function drawSnap(context: CanvasRenderingContext2D, snap: Snap, project: Project, labels: SketchLabels): void {
+  const at = project(snap.position);
+  if (!at) {
+    return;
+  }
+  for (const { from } of snap.alignments) {
+    stroke(context, [project(from), at], SKETCH_COLORS.inference, SNAP_MARK_WIDTH, true);
+  }
+  context.strokeStyle = SKETCH_COLORS.inference;
+  context.lineWidth = SNAP_MARK_WIDTH;
+  context.beginPath();
+  traceSnapMark(context, snap.target, at);
+  context.stroke();
+  const symbols = [
+    ...(snap.inference ? [labels.inference(snap.inference.kind)] : []),
+    ...snap.alignments.map(({ axis }) => labels.inference(axis)),
+  ];
+  if (symbols.length > 0) {
+    drawLabel(context, symbols.join(' '), { x: at.x + LABEL_OFFSET, y: at.y + LABEL_OFFSET }, SKETCH_COLORS.inference);
   }
 }

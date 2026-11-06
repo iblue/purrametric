@@ -173,6 +173,95 @@ pub enum SketchRef {
         /// The object among those the operation creates.
         index: u32,
     },
+    /// A point a curve is built on: a point of a circle or an arc of the sketch, or of the reference geometry the
+    /// sketch takes from an object outside it (see the module).
+    PointOf {
+        /// The curve, as in [`SketchRef::Name`].
+        curve: NameId,
+        /// Which of its points.
+        role: CurvePoint,
+    },
+}
+
+/// A point a curve is built on, for [`SketchRef::PointOf`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CurvePoint {
+    /// The centre of a circle or an arc.
+    Center,
+    /// The point in the middle of an arc.
+    Mid,
+}
+
+/// The axis through the centre of a circle that a quadrant lies on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SnapAxisView {
+    /// The x axis of the sketch: the quadrant has the y of the centre.
+    Horizontal,
+    /// The y axis of the sketch: the quadrant has the x of the centre.
+    Vertical,
+}
+
+/// What a point to snap to is: the curves it lies on tell the UI which relations a snap to it makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum SnapKindView {
+    /// Where two curves cross or touch.
+    Intersection {
+        /// The first curve.
+        curve_a: NameId,
+        /// The second curve.
+        curve_b: NameId,
+    },
+    /// An outermost point of a circle or an arc along an axis of the sketch.
+    Quadrant {
+        /// The circle or arc.
+        curve: NameId,
+        /// The axis through its centre.
+        axis: SnapAxisView,
+    },
+    /// Where a line from the anchor touches a circle or an arc.
+    Tangent {
+        /// The circle or arc.
+        curve: NameId,
+    },
+    /// Where a line from the anchor stands perpendicular on a curve.
+    Foot {
+        /// The curve.
+        curve: NameId,
+        /// Whether the curve is a circle or an arc, which the line then runs through the centre of; else a line.
+        round: bool,
+    },
+    /// The middle of a straight curve outside the sketch.
+    Midpoint {
+        /// The curve.
+        curve: NameId,
+    },
+    /// The middle of an arc outside the sketch.
+    ArcMiddle {
+        /// The arc.
+        curve: NameId,
+    },
+    /// The centre of a circle or an arc outside the sketch.
+    Center {
+        /// The circle or arc.
+        curve: NameId,
+    },
+}
+
+/// A point to snap to that is no point of the sketch (see [`crate::part::RequestBody::SnapPoints`]).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SnapPointView {
+    /// Where, in the sketch's coordinates.
+    pub position: [f64; 3],
+    /// What it is.
+    pub kind: SnapKindView,
 }
 
 /// The geometry of an entity, on references `R` to its points: names in views, [`SketchRef`]s in operations. Every
@@ -516,6 +605,9 @@ pub struct SketchView {
     pub can_undo: bool,
     /// Whether the open sketch has a state to go forward to.
     pub can_redo: bool,
+    /// A number that changes whenever the state of the sketch's history does, and only then: not with a preview or a
+    /// drag. What the UI asked about the sketch stays valid while it stays the same.
+    pub revision: u32,
 }
 
 /// A coordinate system: origin and unit axes, in world coordinates.

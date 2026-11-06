@@ -47,6 +47,12 @@ export interface UiState {
   readonly sketchTool: SketchToolId;
   /** Whether the drawing tools create construction geometry. */
   readonly construction: boolean;
+  /** Whether the open sketch shows its grid. */
+  readonly gridShown: boolean;
+  /** Whether a free position in a sketch snaps to the grid. */
+  readonly gridSnap: boolean;
+  /** Whether a line from an anchor in a sketch snaps to the angle raster. */
+  readonly angleRaster: boolean;
   /** The selection field of the open page that receives picks, or none. */
   readonly activeField: string | null;
   /** Whether the base planes are shown where a sketch can be placed. */
@@ -189,6 +195,9 @@ export function createUiStore(
     commandTab: recalled?.commandTab ?? 'features',
     sketchTool: 'select',
     construction: false,
+    gridShown: false,
+    gridSnap: false,
+    angleRaster: false,
     activeField: null,
     basePlanesShown: recalled?.basePlanesShown ?? true,
     originShown: recalled?.originShown ?? true,

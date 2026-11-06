@@ -132,6 +132,7 @@ const SKETCH: SketchView = {
   regions: [],
   created: [],
   previewed: false,
+  revision: 0,
   derivations: [],
   canUndo: false,
   canRedo: false,
@@ -236,6 +237,8 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'sketch', sketch: SKETCH, views: [] } };
     case 'dimensionCandidates':
       return { kind: 'ok', body: { type: 'dimensionCandidates', candidates: [] } };
+    case 'snapPoints':
+      return { kind: 'ok', body: { type: 'snapPoints', points: [] } };
     case 'inspect':
       return {
         kind: 'ok',

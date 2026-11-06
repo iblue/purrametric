@@ -12,7 +12,7 @@ use crate::error::{ErrorView, RequestError};
 use crate::feature::{BasePlane, FeatureSpec, ParameterView};
 use crate::model::{MeshQualityView, ModelView};
 use crate::name::{NameId, NameNode};
-use crate::sketch::{DimensionCandidate, FrameView, SketchOp, SketchView};
+use crate::sketch::{DimensionCandidate, FrameView, SketchOp, SketchView, SnapPointView};
 
 /// A request of the UI. The UI numbers its requests; the reply carries the same number.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -147,6 +147,13 @@ pub enum RequestBody {
     DimensionCandidates {
         /// The objects, in the order the user picked them.
         picks: Vec<NameId>,
+    },
+    /// The points of the open sketch's curves and of the edges of the model before it that the pointer snaps to, as
+    /// the current state of the sketch's history has them: not a preview or a drag, whose own objects are no targets.
+    SnapPoints {
+        /// Where a line being drawn starts, in the sketch's coordinates, if one is: it adds the tangent points and the
+        /// feet from there.
+        anchor: Option<[f64; 3]>,
     },
     /// Tell what the kernel knows about an object of the model in the state the main view shows (a face, an edge or
     /// a vertex), for the inspectors of the UI (X-Ray, the debug tools).
@@ -359,6 +366,11 @@ pub enum ReplyBody {
     DimensionCandidates {
         /// The dimensions, in the order the kernel offers them: the first is the one to show first.
         candidates: Vec<DimensionCandidate>,
+    },
+    /// The answer to [`RequestBody::SnapPoints`].
+    SnapPoints {
+        /// The points, in the order the kernel offers them.
+        points: Vec<SnapPointView>,
     },
     /// The answer to [`RequestBody::Inspect`].
     Inspection {

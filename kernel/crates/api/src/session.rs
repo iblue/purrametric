@@ -14,7 +14,7 @@ use pm_protocol::part::{
 };
 use pm_protocol::sketch::SketchOp;
 use pm_protocol::{EnvelopeWriter, NameId, PROTOCOL_VERSION};
-use pm_sketch::{Sketch, SketchHistory};
+use pm_sketch::{Sketch, SketchHistory, SnapCurve};
 use pm_trace::TraceObject;
 use serde::Deserialize;
 
@@ -27,6 +27,7 @@ use crate::file::{read_part, write_part};
 use crate::names::NameTable;
 use crate::sketch::{
     SketchScope, SketchViewParts, dimension_candidates, inexpressible, known, sketch_edits, sketch_view,
+    snap_point_views,
 };
 use crate::views::{ViewCache, mesh_quality};
 
@@ -159,6 +160,10 @@ struct OpenSketch {
     previewed: Option<Sketch>,
     /// The state before the sketch: what its derivations take geometry from.
     input: State,
+    /// The edges of `input` in the plane of the sketch, which the pointer snaps to, once they were asked for. Neither
+    /// the input nor the frame changes while a sketch is open, and projecting every edge is the costly part of the
+    /// question that is asked again at every click.
+    snap_curves: Option<Arc<Vec<SnapCurve>>>,
 }
 
 impl OpenSketch {
@@ -511,6 +516,16 @@ impl SessionState {
                     candidates: dimension_candidates(scope, picks, &mut self.names)?,
                 })
             }
+            RequestBody::SnapPoints { anchor } => {
+                let open = self.sketch.as_mut().ok_or(Refusal::WrongState("SketchOpen"))?;
+                let sketch = open.history.current();
+                let outside = open
+                    .snap_curves
+                    .get_or_insert_with(|| Arc::new(open.input.snap_curves(sketch.frame())))
+                    .clone();
+                let points = snap_point_views(sketch, &outside, *anchor, &mut self.names)?;
+                Ok(ReplyBody::SnapPoints { points })
+            }
             RequestBody::Resync { nodes, names } => Ok(ReplyBody::Resynced {
                 names: self.names.resync(nodes, names)?,
             }),
@@ -735,6 +750,7 @@ impl SessionState {
             dragged: None,
             previewed: None,
             input: base.clone(),
+            snap_curves: None,
         });
         let base = self
             .base
@@ -762,6 +778,7 @@ impl SessionState {
             regions,
             can_undo: open.history.has_previous(),
             can_redo: open.history.has_next(),
+            revision: open.history.revision(),
         };
         ReplyBody::Sketch {
             sketch: Box::new(sketch_view(open.shown(), parts, &mut self.names, writer)),

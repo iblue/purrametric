@@ -30,7 +30,7 @@ use crate::sketch::Sketch;
 ///
 /// Invariant: t0 < t1; for a closed entity t1 − t0 is the period, and `start` and `end` are empty; otherwise
 /// `start` is the point of the entity at t0 and `end` the one at t1, within the sketch resolution. Established by
-/// [`Sketch::entity_curve`].
+/// [`Sketch::entity_curve`]. A curve placed without points of a sketch (see the snap points) has no `start` and `end`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntityCurve {
     /// The curve.

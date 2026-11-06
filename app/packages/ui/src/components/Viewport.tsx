@@ -57,6 +57,7 @@ function pointerInput(event: ReactPointerEvent | ReactMouseEvent): PointerInput 
     screen: { x: event.clientX - rect.left, y: event.clientY - rect.top },
     button: event.button,
     toggle: event.ctrlKey || event.metaKey || event.shiftKey,
+    suppressSnap: event.ctrlKey || event.metaKey,
   };
 }
 

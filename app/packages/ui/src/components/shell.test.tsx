@@ -570,9 +570,9 @@ describe('Viewport', () => {
     if (!overlay) {
       throw new Error('no overlay canvas');
     }
-    // Away from the origin, which a click on it would snap to.
-    fireEvent.pointerDown(overlay, { button: 0, clientX: 100, clientY: 0 });
-    fireEvent.pointerDown(overlay, { button: 0, clientX: 140, clientY: 0 });
+    // Away from the origin and its axes, which a click on them would snap to.
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 100, clientY: 30 });
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 140, clientY: 30 });
     await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
     const [batch] = transport.requestsOf('editSketch');
     expect(batch?.ops.map((op) => op.type)).toEqual(['addPoint', 'addPoint', 'addEntity', 'addConstraint']);
@@ -580,6 +580,45 @@ describe('Viewport', () => {
       type: 'addConstraint',
       constraint: { type: 'horizontalLine', line: { type: 'created', op: 2, index: 0 } },
     });
+  });
+
+  it('makes no relation for a click with Ctrl held, on an axis of the origin or along the start', async () => {
+    const viewer = new ViewerDouble();
+    const { container, transport } = renderShell({ viewer });
+    fireEvent.doubleClick(await row(feature('Sketch', 1)));
+    await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
+    act(() => {
+      fireEvent.keyDown(window, { key: 'l' });
+    });
+    const overlay = container.querySelector('canvas.overlay');
+    if (!overlay) {
+      throw new Error('no overlay canvas');
+    }
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 100, clientY: 0, ctrlKey: true });
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 140, clientY: 0, ctrlKey: true });
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    const [batch] = transport.requestsOf('editSketch');
+    expect(batch?.ops.map((op) => op.type)).toEqual(['addPoint', 'addPoint', 'addEntity']);
+  });
+
+  it('puts a point on an axis of the origin it is clicked on', async () => {
+    const viewer = new ViewerDouble();
+    const { container, transport } = renderShell({ viewer });
+    fireEvent.doubleClick(await row(feature('Sketch', 1)));
+    await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
+    act(() => {
+      fireEvent.keyDown(window, { key: 'l' });
+    });
+    const overlay = container.querySelector('canvas.overlay');
+    if (!overlay) {
+      throw new Error('no overlay canvas');
+    }
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 100, clientY: 3 });
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 140, clientY: 40 });
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    const [batch] = transport.requestsOf('editSketch');
+    expect(batch?.ops[0]).toEqual({ type: 'addPoint', position: [100, 0, 0] });
+    expect(batch?.ops[1]).toMatchObject({ type: 'addConstraint', constraint: { type: 'horizontalPoints' } });
   });
 
   it('starts a line on the origin when the first click snaps to it', async () => {
@@ -639,9 +678,9 @@ describe('Viewport', () => {
     if (!overlay) {
       throw new Error('no overlay canvas');
     }
-    fireEvent.pointerDown(overlay, { button: 0, clientX: 100, clientY: 0 });
-    fireEvent.pointerDown(overlay, { button: 0, clientX: 140, clientY: 0 });
-    fireEvent.pointerDown(overlay, { button: 0, clientX: 140, clientY: 40 });
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 100, clientY: 30 });
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 140, clientY: 30 });
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 140, clientY: 70 });
     await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(2));
     const [first, second] = transport.requestsOf('editSketch').map((body) => body.ops);
     const firstId = transport.requests.find((request) => request.body.type === 'editSketch')?.id ?? 0;

@@ -81,6 +81,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
   derivations: [],
   canUndo: false,
   canRedo: false,
+  revision: 0,
 };
 
 /** The name of the first line (its number differs from its points', so that tests tell them apart). */

@@ -10,6 +10,7 @@ import {
   PROTOCOL_VERSION,
   type Request,
   type SketchView,
+  type SnapPointView,
 } from '@purrametric/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -59,6 +60,10 @@ class FakeKernel {
   sketch: SketchView | null = null;
   nextName = 100;
   failSketchOps = false;
+  /** Whether questions about the points to snap to are refused. */
+  failSnapPoints = false;
+  /** The points to snap to. */
+  readonly snapPoints: SnapPointView[] = [{ position: [1, 2, 0], kind: { type: 'tangent', curve: 3 } }];
   /** Whether `openPart` opens the content; if not, the kernel refuses it as no part file. */
   opensParts = true;
   /** The meshes every view sends: those of a new part, a refresh and a preview. */
@@ -165,6 +170,7 @@ class FakeKernel {
           regions: [],
           created: [],
           previewed: false,
+          revision: 0,
           derivations: [],
           canUndo: false,
           canRedo: false,
@@ -239,6 +245,10 @@ class FakeKernel {
         };
       case 'dimensionCandidates':
         return { kind: 'ok', body: { type: 'dimensionCandidates', candidates: [] } };
+      case 'snapPoints':
+        return this.failSnapPoints
+          ? { kind: 'failed', error: { type: 'badRequest', detail: 'no snap points' } }
+          : { kind: 'ok', body: { type: 'snapPoints', points: this.snapPoints } };
     }
   };
 }
@@ -622,6 +632,17 @@ describe('createApp', () => {
     expect(await app.actions.commitFeature()).toBe(false);
     expect(app.store.getState().mode.kind).toBe('editFeature');
     expect(app.store.getState().notices).toHaveLength(1);
+  });
+
+  it('asks for the points to snap to with the start of a line, and gives none when the kernel refuses', async () => {
+    const kernel = new FakeKernel();
+    const { app, transport } = await started(kernel);
+    await openNewSketch(app);
+    await expect(app.actions.snapPoints([5, 6, 0])).resolves.toEqual(kernel.snapPoints);
+    expect(transport.requestsOf('snapPoints').at(-1)).toMatchObject({ anchor: [5, 6, 0] });
+    kernel.failSnapPoints = true;
+    await expect(app.actions.snapPoints(null)).resolves.toBeNull();
+    expect(app.store.getState().notices).toEqual([]);
   });
 
   it('closes the sketch and takes the part', async () => {

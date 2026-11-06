@@ -84,6 +84,6 @@ export function sketchLabels(locale: Locale): SketchLabels {
       translate(locale, dimensionKey(constraint), {
         value: displayValue(unitOf(constraint.type), constraint.value),
       }),
-    inference: (kind) => translate(locale, kind === 'horizontal' ? 'glyph.horizontal' : 'glyph.vertical'),
+    inference: (kind) => translate(locale, `glyph.${kind}`),
   };
 }

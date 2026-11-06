@@ -25,6 +25,9 @@ export function sampleArc<T>(sweep: number, at: (angle: number) => T): T[] {
 /** The direction of the sketch's x axis. */
 export const X_DIRECTION: Planar = [1, 0];
 
+/** The direction of the sketch's y axis. */
+export const Y_DIRECTION: Planar = [0, 1];
+
 /** The sum of two vectors. */
 export function add(a: Planar, b: Planar): Planar {
   return [a[0] + b[0], a[1] + b[1]];

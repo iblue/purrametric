@@ -49,6 +49,44 @@ export type ViewObject =
   | { readonly kind: 'edge'; readonly curve: CurveKind; readonly bodies: ReadonlySet<NameId> }
   | { readonly kind: 'sketchCurve'; readonly curve: CurveKind | null };
 
+/** The polylines of the edges and sketch curves of every view asked for so far; a view never changes. */
+const POLYLINES_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, readonly number[]>>();
+
+/**
+ * The polyline of an edge, a curve of a sketch or a vertex (a single point) of a view in world coordinates, `x, y, z`
+ * per point, or none if the view has no such object. An edge on several faces has the same polyline on each.
+ *
+ * # Cost
+ * O(faces + points of their edges and vertices + sketch curves) the first time for a view, O(1) after.
+ */
+export function viewPolyline(view: ComposedView, name: NameId): readonly number[] | null {
+  let polylines = POLYLINES_OF_VIEWS.get(view);
+  if (polylines === undefined) {
+    const found = new Map<NameId, readonly number[]>();
+    for (const mesh of view.faces.values()) {
+      const at = (index: number) => [
+        mesh.positions[3 * index] ?? 0,
+        mesh.positions[3 * index + 1] ?? 0,
+        mesh.positions[3 * index + 2] ?? 0,
+      ];
+      for (const edge of mesh.edges) {
+        found.set(edge.edge, Array.from(edge.indices).flatMap(at));
+      }
+      for (const vertex of mesh.vertices) {
+        found.set(vertex.vertex, at(vertex.index));
+      }
+    }
+    for (const sketch of view.sketches) {
+      for (const curve of sketch.curves) {
+        found.set(curve.entity, Array.from(curve.polyline));
+      }
+    }
+    POLYLINES_OF_VIEWS.set(view, found);
+    polylines = found;
+  }
+  return polylines.get(name) ?? null;
+}
+
 /** The objects of every view asked for so far; a view never changes (a change makes a new one), so they stay valid. */
 const OBJECTS_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, ViewObject>>();
 

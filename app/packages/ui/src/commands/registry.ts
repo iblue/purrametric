@@ -285,6 +285,24 @@ const SKETCH_COMMANDS: readonly Command[] = [
     active: ({ uiState }) => uiState.construction,
     run: ({ ui, uiState }) => ui.setState({ construction: !uiState.construction }),
   }),
+  command({
+    id: 'grid',
+    icon: 'grid',
+    label: 'command.grid',
+    tip: 'tip.grid',
+    enabled: inSketch,
+    active: ({ uiState }) => uiState.gridSnap,
+    run: ({ ui, uiState }) => ui.setState({ gridShown: !uiState.gridSnap, gridSnap: !uiState.gridSnap }),
+  }),
+  command({
+    id: 'angleRaster',
+    icon: 'angleRaster',
+    label: 'command.angleRaster',
+    tip: 'tip.angleRaster',
+    enabled: inSketch,
+    active: ({ uiState }) => uiState.angleRaster,
+    run: ({ ui, uiState }) => ui.setState({ angleRaster: !uiState.angleRaster }),
+  }),
   ...CONSTRAINT_COMMANDS,
   command({
     id: 'convertEntities',
@@ -723,6 +741,8 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'silhouetteEntities',
     'intersectionPoints',
     'construction',
+    'grid',
+    'angleRaster',
     'deleteSelection',
   ],
 };

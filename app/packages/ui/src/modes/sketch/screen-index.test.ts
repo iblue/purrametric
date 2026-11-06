@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { nearest, nearestCurve, type ScreenIndex } from './screen-index';
 
-const NO_CURVES: ScreenIndex = { points: [], curves: [], midpoints: [], labels: [], origin: null };
+const NO_CURVES: ScreenIndex = { points: [], curves: [], midpoints: [], snapPoints: [], labels: [], origin: null };
 
 const lineAt = (name: number, y: number) => ({
   name,

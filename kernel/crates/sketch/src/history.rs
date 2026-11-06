@@ -9,7 +9,8 @@ use crate::sketch::Sketch;
 
 /// The states of a sketch being edited and which one is current.
 ///
-/// Invariant: `states` is not empty and `current` < `states.len()`. Established by [`SketchHistory::new`] and kept
+/// Invariant: `states` is not empty and `current` < `states.len()`; `revision` grows with every change of the current
+/// state. Established by [`SketchHistory::new`] and kept
 /// by every method.
 ///
 /// # Cost
@@ -18,6 +19,7 @@ use crate::sketch::Sketch;
 pub struct SketchHistory {
     states: Vec<Sketch>,
     current: usize,
+    revision: u32,
 }
 
 impl SketchHistory {
@@ -26,6 +28,7 @@ impl SketchHistory {
         SketchHistory {
             states: vec![sketch],
             current: 0,
+            revision: 0,
         }
     }
 
@@ -39,6 +42,7 @@ impl SketchHistory {
         self.states.truncate(self.current + 1);
         self.states.push(sketch);
         self.current += 1;
+        self.revision += 1;
     }
 
     /// Goes back one step and returns the sketch then current; empty if there is no previous state.
@@ -47,6 +51,7 @@ impl SketchHistory {
             return None;
         }
         self.current -= 1;
+        self.revision += 1;
         Some(self.current())
     }
 
@@ -56,7 +61,17 @@ impl SketchHistory {
             return None;
         }
         self.current += 1;
+        self.revision += 1;
         Some(self.current())
+    }
+
+    /// How often the current state changed: a number that differs for every state the history has made current, so
+    /// that the application can tell whether what it asked about the current sketch is still valid. Fills a gap.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn revision(&self) -> u32 {
+        self.revision
     }
 
     /// True if there is a state to go back to. Fills a gap: the application enables its undo command by it.
@@ -83,6 +98,27 @@ mod tests {
 
     use super::*;
     use crate::test_support::empty;
+
+    #[test]
+    fn the_revision_differs_for_every_state_made_current() {
+        let start = empty();
+        let (one, _) = start.add_point(Vec3::new(1.0, 0.0, 0.0)).expect("solves");
+        let (two, _) = start.add_point(Vec3::new(2.0, 0.0, 0.0)).expect("solves");
+        let mut h = SketchHistory::new(start);
+        let opened = h.revision();
+        h.push(one);
+        let first = h.revision();
+        assert_ne!(first, opened);
+        assert!(h.undo().is_some());
+        // Back at the first state, and then a different state at the same place in the history.
+        assert_ne!(h.revision(), first);
+        h.push(two);
+        assert_ne!(h.revision(), first);
+        // Nothing to go to changes nothing.
+        let last = h.revision();
+        assert!(h.redo().is_none());
+        assert_eq!(h.revision(), last);
+    }
 
     #[test]
     fn undo_and_redo_walk_the_states() {

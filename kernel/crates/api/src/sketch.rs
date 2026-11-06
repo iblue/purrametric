@@ -18,14 +18,15 @@ use pm_protocol::EnvelopeWriter;
 use pm_protocol::NameId;
 use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDisplayPoint};
 use pm_protocol::sketch::{
-    ConstraintSpec, DerivationKindSpec, DimensionCandidate, DimensionGeometryView, DimensionView, EntitySpec,
-    FrameView, RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView, SketchEntityView, SketchOp,
-    SketchPointView, SketchRef as WireRef, SketchView,
+    ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate, DimensionGeometryView, DimensionView,
+    EntitySpec, FrameView, RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView, SketchEntityView,
+    SketchOp, SketchPointView, SketchRef as WireRef, SketchView, SnapAxisView, SnapKindView, SnapPointView,
 };
 use pm_sketch::{
-    ArcEntity, CircleEntity, Constraint, DerivationKind, Derived, DerivedKey, DimensionGeometry, EllipseEntity,
-    EllipticalArcEntity, EntityGeometry, EntityId, FIRST_YIELDED, GeometricConstraint as G, LineEntity,
-    MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, ValueConstraint as V,
+    ArcEntity, CircleEntity, Constraint, Derivation, DerivationKind, Derived, DerivedKey, DimensionGeometry,
+    EllipseEntity, EllipticalArcEntity, EntityGeometry, EntityId, FIRST_YIELDED, GeometricConstraint as G, LineEntity,
+    MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SnapAxis, SnapCurve,
+    SnapKind, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -118,7 +119,7 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<N
     }
     let mut found: Vec<Name> = Vec::new();
     for reference in references {
-        if let WireRef::Name { name } = reference {
+        if let WireRef::Name { name } | WireRef::PointOf { curve: name, .. } = reference {
             let name = known(name, names)?;
             if sketch.object(&name).is_err() && !found.contains(&name) {
                 found.push(name);
@@ -281,7 +282,54 @@ impl<'a> Translation<'a> {
                     index: index as usize,
                 })
             }
+            WireRef::PointOf { curve, role } => self.point_of(known(curve, self.names)?, role),
         }
+    }
+
+    /// The reference of a point a curve is built on: the point of an entity of the sketch, or the point of the
+    /// reference geometry of an object outside it, keyed by its role and the object as the projection keys it.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] if the entity has no such point, or the object outside the sketch projects to no curve
+    /// that has one.
+    fn point_of(&self, curve: Name, role: CurvePoint) -> Result<SketchRef, Refusal> {
+        let missing = || Refusal::BadRequest(format!("{} has no {role:?}", curve.to_text()));
+        if let Ok(object) = self.scope.sketch.object(&curve) {
+            let SketchObject::Entity(id) = object else {
+                return Err(missing());
+            };
+            let point = match (self.scope.sketch.entity(id).geometry.clone(), role) {
+                (EntityGeometry::Circle(c), CurvePoint::Center) => c.center,
+                (EntityGeometry::Arc(a), CurvePoint::Center) => a.center,
+                (EntityGeometry::Arc(a), CurvePoint::Mid) => a.mid,
+                _ => return Err(missing()),
+            };
+            return Ok(SketchRef::Name(self.scope.sketch.point(point).name.clone()));
+        }
+        let token = match role {
+            CurvePoint::Center => Token::Center,
+            CurvePoint::Mid => Token::Mid,
+        };
+        let key = DerivedKey::new(token, vec![curve.clone()]);
+        if self.reused.iter().any(|(n, _)| *n == curve) {
+            let (_, derivation) = reference_derivation(self.scope.sketch, &curve).ok_or_else(missing)?;
+            let yielded = derivation.yielded_name(&key);
+            self.scope.sketch.object(&yielded).map_err(|_| missing())?;
+            return Ok(SketchRef::Name(yielded));
+        }
+        let edit = self
+            .implicit
+            .iter()
+            .position(|(n, _)| *n == curve)
+            .expect("every name outside the sketch has its reference geometry or an implicit derivation");
+        let SketchEdit::AddDerivation { derived, .. } = &self.implicit[edit].1 else {
+            panic!("the implicit edits are derivations");
+        };
+        let point = derived.points.iter().position(|p| p.key == key).ok_or_else(missing)?;
+        Ok(SketchRef::Created {
+            edit,
+            index: FIRST_YIELDED + derived.entities.len() + point,
+        })
     }
 
     /// The reference of a name: the object of the sketch, or the reference geometry of an object outside it, which is
@@ -308,13 +356,24 @@ impl<'a> Translation<'a> {
 /// The yielded object of the implicit derivation the sketch already has from the object named `source`: a derivation
 /// `Convert` as construction geometry of that object alone, and what it projected from it.
 fn reference_geometry(sketch: &Sketch, source: &Name) -> Option<Name> {
+    reference_derivation(sketch, source).map(|(yielded, _)| yielded)
+}
+
+/// The implicit derivation the sketch has from the object named `source`, with what it projected from it: see
+/// [`reference_geometry`].
+fn reference_derivation<'s>(sketch: &'s Sketch, source: &Name) -> Option<(Name, &'s Derivation)> {
     sketch
         .derivations()
         .filter(|(_, d)| {
             d.kind == DerivationKind::Convert && d.construction && d.sources.len() == 1 && d.sources[0].name() == source
         })
-        .map(|(_, d)| d.yielded_name(&DerivedKey::new(Token::Projected, vec![source.clone()])))
-        .find(|yielded| sketch.object(yielded).is_ok())
+        .map(|(_, d)| {
+            (
+                d.yielded_name(&DerivedKey::new(Token::Projected, vec![source.clone()])),
+                d,
+            )
+        })
+        .find(|(yielded, _)| sketch.object(yielded).is_ok())
 }
 
 /// The edit that adds a derivation of `kind` from the objects named `sources` of the input, with what it yields in the
@@ -490,6 +549,77 @@ pub fn dimension_candidates(
             constraint: constraint_spec(&c.constraint, |n| names.id(&pick_of(n)))
                 .expect("the protocol expresses every dimension"),
             dimension: dimension_view(&c.measured, None),
+        })
+        .collect())
+}
+
+/// The points of the open sketch's curves and of the curves outside it that the pointer snaps to, on the session's
+/// names.
+///
+/// # Parameters
+/// - `sketch`: the current state of the sketch's history.
+/// - `outside`: the curves of the model before the sketch, projected into its plane.
+/// - `anchor`: where a line being drawn starts, if one is.
+/// - `names`: the session's names, which get the names of the curves.
+///
+/// # Returns
+/// The points as [`snap_points`] offers them.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for an anchor that is not finite; [`Refusal::Sketch`] if an intersection fails.
+///
+/// # Cost
+/// That of [`snap_points`].
+pub fn snap_point_views(
+    sketch: &Sketch,
+    outside: &[SnapCurve],
+    anchor: Option<[f64; 3]>,
+    names: &mut NameTable,
+) -> Result<Vec<SnapPointView>, Refusal> {
+    let anchor = anchor
+        .map(|at| {
+            let at = Vec3::from(at);
+            if at.is_finite() {
+                Ok(at.xy().with_z(0.0))
+            } else {
+                Err(Refusal::BadRequest(format!("an anchor at {at:?}")))
+            }
+        })
+        .transpose()?;
+    let points = snap_points(&sketch.snap_curves(), outside, anchor).map_err(Refusal::Sketch)?;
+    Ok(points
+        .into_iter()
+        .map(|point| SnapPointView {
+            position: point.position.into(),
+            kind: match point.kind {
+                SnapKind::Intersection { curve_a, curve_b } => SnapKindView::Intersection {
+                    curve_a: names.id(&curve_a),
+                    curve_b: names.id(&curve_b),
+                },
+                SnapKind::Quadrant { curve, axis } => SnapKindView::Quadrant {
+                    curve: names.id(&curve),
+                    axis: match axis {
+                        SnapAxis::Horizontal => SnapAxisView::Horizontal,
+                        SnapAxis::Vertical => SnapAxisView::Vertical,
+                    },
+                },
+                SnapKind::Tangent { curve } => SnapKindView::Tangent {
+                    curve: names.id(&curve),
+                },
+                SnapKind::Foot { curve, round } => SnapKindView::Foot {
+                    curve: names.id(&curve),
+                    round,
+                },
+                SnapKind::Midpoint { curve } => SnapKindView::Midpoint {
+                    curve: names.id(&curve),
+                },
+                SnapKind::ArcMiddle { curve } => SnapKindView::ArcMiddle {
+                    curve: names.id(&curve),
+                },
+                SnapKind::Center { curve } => SnapKindView::Center {
+                    curve: names.id(&curve),
+                },
+            },
         })
         .collect())
 }
@@ -898,6 +1028,8 @@ pub struct SketchViewParts<'a> {
     pub can_undo: bool,
     /// Whether the sketch's history has a step forward.
     pub can_redo: bool,
+    /// The revision of the sketch's history.
+    pub revision: u32,
 }
 
 /// The open sketch as the UI draws it, in the sketch's coordinates, its curves and regions at the default quality.
@@ -977,6 +1109,7 @@ pub fn sketch_view(
             .collect(),
         can_undo: parts.can_undo,
         can_redo: parts.can_redo,
+        revision: parts.revision,
     }
 }
 

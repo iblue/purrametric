@@ -54,7 +54,7 @@ export class SketchBatch {
  * Returns none if the reply does not list the object (a batch the kernel applied differently than built).
  */
 export function resolveRef(ref: Ref, created: Revived<SketchView>['created']): Ref | null {
-  if (ref.type === 'name') {
+  if (ref.type !== 'created') {
     return ref;
   }
   const name = created[ref.op]?.[ref.index];

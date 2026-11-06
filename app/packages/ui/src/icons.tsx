@@ -251,6 +251,15 @@ const BODIES = {
     `<path d="M3.5 20.5L20.5 3.5" stroke="${A}" stroke-width="1.6" stroke-dasharray="3 2.4"/>` +
     `<circle cx="3.8" cy="20.2" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
     `<circle cx="20.2" cy="3.8" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  grid:
+    `<path d="M4 9.3H20M4 14.7H20M9.3 4V20M14.7 4V20" stroke="${REFERENCE}" stroke-width="1.2"/>` +
+    `<path d="M4 4H20V20H4Z" stroke="${INK}" stroke-width="1.6"/>` +
+    `<circle cx="14.7" cy="9.3" r="2" fill="${A}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  angleRaster:
+    `<path d="M4 20H20" stroke="${INK}" stroke-width="1.6"/>` +
+    `<path d="M4 20L20 8" stroke="${A}" stroke-width="1.6"/>` +
+    `<path d="M4 20L12 5" stroke="${REFERENCE}" stroke-width="1.2" stroke-dasharray="3 2.4"/>` +
+    `<path d="M12 20A8 8 0 0 0 10.4 15.2" stroke="${REFERENCE}" stroke-width="1.2"/>`,
   offset:
     `<path d="M4 20V11a6 6 0 0 1 6-6h10" stroke="${REFERENCE}" stroke-width="1.6"/>` +
     `<path d="M8.5 20v-8.5a2 2 0 0 1 2-2H20" stroke="${A}" stroke-width="${ACTION}"/>` +

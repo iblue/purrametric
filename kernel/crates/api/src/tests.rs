@@ -15,7 +15,10 @@ use pm_protocol::feature::{
 use pm_protocol::model::{MeshQualityView, ModelView, ViewKind};
 use pm_protocol::name::NameBody;
 use pm_protocol::part::{FeatureEdit, FeatureStatus, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
-use pm_protocol::sketch::{ConstraintSpec, EntitySpec, ShapeSpec, SketchOp, SketchPointView, SketchRef, SketchView};
+use pm_protocol::sketch::{
+    ConstraintSpec, CurvePoint, EntitySpec, ShapeSpec, SketchOp, SketchPointView, SketchRef, SketchView, SnapKindView,
+    SnapPointView,
+};
 use pm_protocol::{NameId, NameNode, PROTOCOL_VERSION};
 use pm_trace::{Counter, Span, Trace, TraceItem};
 
@@ -3394,4 +3397,231 @@ fn the_radius_of_a_fillet_on_a_blade_lies_out_of_the_blade() {
     );
     assert!((z - 54.0).abs() < 1e-9, "on the blade: {frame:?}");
     assert!((frame.x[2] - 1.0).abs() < 1e-9, "up, out of the blade: {frame:?}");
+}
+
+/// A session with a cylinder of radius 5 around the origin of Top, 10 high, and a new sketch on Top; returns the sketch.
+fn sketch_beside_a_cylinder(ui: &mut Ui) -> SketchView {
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: inserted.features[0].name,
+        quality: None,
+    }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddShape {
+            shape: ShapeSpec::Circle {
+                center: SketchRef::Name { name: opened.origin },
+                on: [5.0, 0.0, 0.0],
+            },
+            construction: false,
+        }],
+    }));
+    let region = drawn.regions[0].name;
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 10.0),
+        },
+        quality: None,
+    }));
+    ui.send(RequestBody::EndPreview);
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: inserted.features[2].name,
+        quality: None,
+    }));
+    opened
+}
+
+/// The points the kernel offers the pointer of the open sketch.
+fn snap_points_of(ui: &mut Ui, anchor: Option<[f64; 3]>) -> Vec<SnapPointView> {
+    let ReplyBody::SnapPoints { points } = ui.send(RequestBody::SnapPoints { anchor }) else {
+        panic!("snap points")
+    };
+    points
+}
+
+#[test]
+fn the_edges_of_the_model_offer_their_middles_to_a_sketch() {
+    let mut ui = Ui::new();
+    sketch_beside_a_block(&mut ui);
+    let points = snap_points_of(&mut ui, None);
+    let middle = points
+        .iter()
+        .find(|p| matches!(p.kind, SnapKindView::Midpoint { .. }))
+        .expect("the middle of a straight edge");
+    let SnapKindView::Midpoint { curve } = middle.kind else {
+        panic!("a midpoint")
+    };
+    // A point on the middle of the edge stays where the kernel offered it.
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: middle.position,
+            },
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::Midpoint {
+                    point: created(0),
+                    line: SketchRef::Name { name: curve },
+                },
+            },
+        ],
+    }));
+    let point = drawn.points.last().expect("the point");
+    assert!(
+        drawn.points.iter().any(|p| p.derivation.is_none()
+            && (p.position[0] - middle.position[0]).abs() < 1e-9
+            && (p.position[1] - middle.position[1]).abs() < 1e-9),
+        "the new point at {:?} stays at the middle {:?}",
+        point.position,
+        middle.position
+    );
+}
+
+#[test]
+fn a_line_starts_on_the_centre_of_a_circular_edge_of_the_model() {
+    let mut ui = Ui::new();
+    sketch_beside_a_cylinder(&mut ui);
+    let points = snap_points_of(&mut ui, None);
+    let centre = points
+        .iter()
+        .find(|p| matches!(p.kind, SnapKindView::Center { .. }))
+        .expect("the centre of the circular edge");
+    assert_eq!(centre.position, [0.0, 0.0, 0.0]);
+    let SnapKindView::Center { curve } = centre.kind else {
+        panic!("a centre")
+    };
+    let line = |ui: &mut Ui, end: [f64; 3]| {
+        ui.send(RequestBody::EditSketch {
+            ops: vec![
+                SketchOp::AddPoint { position: end },
+                SketchOp::AddEntity {
+                    geometry: EntitySpec::Line {
+                        start: SketchRef::PointOf {
+                            curve,
+                            role: CurvePoint::Center,
+                        },
+                        end: created(0),
+                    },
+                    construction: false,
+                },
+            ],
+        })
+    };
+    let (first, _) = sketch(line(&mut ui, [8.0, 3.0, 0.0]));
+    let start_of = |view: &SketchView| {
+        let EntitySpec::Line { start, .. } = view
+            .entities
+            .iter()
+            .rev()
+            .find(|e| matches!(e.geometry, EntitySpec::Line { .. }))
+            .expect("the line")
+            .geometry
+        else {
+            panic!("a line")
+        };
+        start
+    };
+    let start = start_of(&first);
+    assert!(
+        first.points.iter().any(|p| p.name == start && p.derivation.is_some()),
+        "the line starts at the projected centre"
+    );
+    // The reference geometry is there now: a second line starts at the same point.
+    let (second, _) = sketch(line(&mut ui, [-8.0, 3.0, 0.0]));
+    assert_eq!(start_of(&second), start);
+    assert_eq!(second.derivations.len(), first.derivations.len());
+}
+
+#[test]
+fn a_reference_to_a_point_a_curve_lacks_is_a_bad_request() {
+    let mut ui = Ui::new();
+    let (_, end) = sketch_beside_a_block(&mut ui);
+    // A straight edge has no centre.
+    let edge = end.edges[0].edge;
+    let refused = ui.refused(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddEntity {
+            geometry: EntitySpec::Point {
+                point: SketchRef::PointOf {
+                    curve: edge,
+                    role: CurvePoint::Center,
+                },
+            },
+            construction: false,
+        }],
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+}
+
+#[test]
+fn snap_points_answer_for_the_state_of_the_history_not_for_a_preview() {
+    let mut ui = Ui::new();
+    let opened = sketch_beside_a_cylinder(&mut ui);
+    let before = snap_points_of(&mut ui, None);
+    let (previewed, _) = sketch(ui.send(RequestBody::PreviewSketch {
+        ops: vec![SketchOp::AddShape {
+            shape: ShapeSpec::Circle {
+                center: SketchRef::Name { name: opened.origin },
+                on: [2.0, 0.0, 0.0],
+            },
+            construction: false,
+        }],
+    }));
+    assert!(previewed.previewed);
+    assert_eq!(snap_points_of(&mut ui, None), before);
+}
+
+#[test]
+fn the_tangent_points_and_feet_come_with_an_anchor() {
+    let mut ui = Ui::new();
+    sketch_beside_a_cylinder(&mut ui);
+    let tangent = |points: &[SnapPointView]| {
+        points
+            .iter()
+            .filter(|p| matches!(p.kind, SnapKindView::Tangent { .. }))
+            .count()
+    };
+    assert_eq!(tangent(&snap_points_of(&mut ui, None)), 0);
+    // A line of the top and the bottom edge lie on one another: each offers two.
+    assert!(tangent(&snap_points_of(&mut ui, Some([20.0, 0.0, 0.0]))) >= 2);
+}
+
+#[test]
+fn the_revision_of_a_sketch_changes_with_its_history_and_not_with_a_preview() {
+    let mut ui = Ui::new();
+    let opened = sketch_beside_a_cylinder(&mut ui);
+    let circle = |on: [f64; 3]| {
+        vec![SketchOp::AddShape {
+            shape: ShapeSpec::Circle {
+                center: SketchRef::Name { name: opened.origin },
+                on,
+            },
+            construction: false,
+        }]
+    };
+    let (previewed, _) = sketch(ui.send(RequestBody::PreviewSketch {
+        ops: circle([2.0, 0.0, 0.0]),
+    }));
+    assert_eq!(previewed.revision, opened.revision);
+    let (edited, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: circle([2.0, 0.0, 0.0]),
+    }));
+    assert_ne!(edited.revision, opened.revision);
+    let (undone, _) = sketch(ui.send(RequestBody::UndoSketch));
+    assert_ne!(undone.revision, edited.revision);
 }

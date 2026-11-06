@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { paintSketch, type SketchLabels } from './painter';
 import { TEST_SKETCH } from './sketch.fixture';
+import type { Snap, SnapTarget } from './snap';
 import { NO_PREVIEW } from './tools';
 
 /** The context of the tests: every method does nothing, and a text has no width. */
@@ -28,10 +29,68 @@ function indexOf(previewed: boolean) {
     preview: NO_PREVIEW,
     labels: LABELS,
     originShown: true,
+    snapPoints: [],
+    snap: null,
+    grid: null,
   });
 }
 
 describe('paintSketch', () => {
+  it('indexes the points the kernel offers where they lie on the screen', () => {
+    const offered = { type: 'tangent', curve: 1000 } as const;
+    const index = paintSketch(OVERLAY, {
+      sketch: TEST_SKETCH,
+      frame: TEST_SKETCH.frame,
+      selection: new Set(),
+      hover: null,
+      preview: NO_PREVIEW,
+      labels: LABELS,
+      originShown: true,
+      snapPoints: [{ position: [3, 4, 0], kind: offered }],
+      snap: null,
+      grid: null,
+    });
+    expect(index.snapPoints).toEqual([{ offered, screen: { x: 3, y: 4 }, position: [3, 4, 0] }]);
+  });
+
+  it('draws every mark of a snap, and a grid, without failing', () => {
+    const targets: readonly SnapTarget[] = [
+      { kind: 'point', point: 1 },
+      { kind: 'midpoint', line: 1000 },
+      { kind: 'curve', curve: 1000 },
+      { kind: 'free' },
+      { kind: 'offered', offered: { type: 'intersection', curveA: 1, curveB: 2 } },
+      { kind: 'offered', offered: { type: 'quadrant', curve: 1, axis: 'vertical' } },
+      { kind: 'offered', offered: { type: 'tangent', curve: 1 } },
+      { kind: 'offered', offered: { type: 'foot', curve: 1, round: false } },
+      { kind: 'offered', offered: { type: 'midpoint', curve: 1 } },
+      { kind: 'offered', offered: { type: 'arcMiddle', curve: 1 } },
+      { kind: 'offered', offered: { type: 'center', curve: 1 } },
+    ];
+    for (const target of targets) {
+      const snap: Snap = {
+        position: [1, 1, 0],
+        target,
+        inference: { kind: 'horizontal' },
+        alignments: [{ axis: 'vertical', point: 1, from: [1, 5, 0] }],
+      };
+      expect(() =>
+        paintSketch(OVERLAY, {
+          sketch: TEST_SKETCH,
+          frame: TEST_SKETCH.frame,
+          selection: new Set(),
+          hover: null,
+          preview: NO_PREVIEW,
+          labels: LABELS,
+          originShown: true,
+          snapPoints: [],
+          snap,
+          grid: { minX: -10, maxX: 10, minY: -10, maxY: 10 },
+        }),
+      ).not.toThrow();
+    }
+  });
+
   it('keeps what a preview creates out of the screen index', () => {
     const index = indexOf(true);
     expect(index.points.map((point) => point.name)).not.toContain(3);

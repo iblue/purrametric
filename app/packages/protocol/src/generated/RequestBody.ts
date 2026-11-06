@@ -104,7 +104,12 @@ quality: MeshQualityView | null, } | { "type": "cancelSketch" } | { "type": "dim
 /**
  * The objects, in the order the user picked them.
  */
-picks: Array<NameId>, } | { "type": "inspect", 
+picks: Array<NameId>, } | { "type": "snapPoints", 
+/**
+ * Where a line being drawn starts, in the sketch's coordinates, if one is: it adds the tangent points and the
+ * feet from there.
+ */
+anchor: [number, number, number] | null, } | { "type": "inspect", 
 /**
  * The object.
  */

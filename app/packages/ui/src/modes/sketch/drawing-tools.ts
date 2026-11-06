@@ -4,10 +4,11 @@
 // entity or the shape the kernel constructs from them, and the relations the snaps implied. The kernel previews that
 // batch at every position of the pointer and applies it on the last click, so that what the tool shows is what it
 // creates; only the rubber bands between clicks are the tool's own.
+import type { NameId } from '@purrametric/protocol';
 import { named, type Ref, resolveRef, SketchBatch, type SketchPosition } from '@purrametric/store';
 
 import { onPlane, type Planar, signedAngle, sub, X_DIRECTION } from './planar';
-import type { OpGeometry, OpShape } from './sketch-model';
+import type { OpConstraint, OpGeometry, OpShape } from './sketch-model';
 import type { Snap } from './snap';
 import {
   NO_PREVIEW,
@@ -57,15 +58,65 @@ export interface LineState {
   readonly start: LineStart | null;
 }
 
+/** The existing point a line starts at, if it starts at one whose name is known already. */
+function startPoint(start: LineStart): NameId | null {
+  if (start.kind === 'point') {
+    return start.ref.type === 'name' ? start.ref.name : null;
+  }
+  return start.snap.target.kind === 'point' ? start.snap.target.point : null;
+}
+
 /** The position a line starts at. */
 function startPosition(start: LineStart): SketchPosition {
   return start.kind === 'snap' ? start.snap.position : start.position;
 }
 
 /**
- * Lines as a chain: every click ends a segment and starts the next at its end. The chain ends on an existing point
- * (a closed outline), on a double click, Enter or Escape. A segment drawn along the horizontal or vertical through
- * its start gets `HorizontalLine` or `VerticalLine`.
+ * The relations of a new line that its end snap implies: of how it lies from its start (`HorizontalLine`, `VerticalLine`,
+ * `Parallel`, `Perpendicular`, `Tangent`), and of what its end is on (`Tangent` at a tangent point; at a foot
+ * `Perpendicular`, or on a circle or arc its centre on the line, which runs through it).
+ */
+function lineRelations(line: Ref, { inference, target }: Snap, batch: SketchBatch): void {
+  const constrain = (constraint: OpConstraint) => batch.add({ type: 'addConstraint', constraint });
+  switch (inference?.kind) {
+    case 'horizontal':
+      constrain({ type: 'horizontalLine', line });
+      break;
+    case 'vertical':
+      constrain({ type: 'verticalLine', line });
+      break;
+    case 'parallel':
+    case 'perpendicular':
+      constrain({ type: inference.kind, lineA: line, lineB: named(inference.curve) });
+      break;
+    case 'tangent':
+      constrain({ type: 'tangent', curveA: line, curveB: named(inference.curve) });
+      break;
+    case 'angle':
+    case undefined:
+      break;
+  }
+  if (target.kind !== 'offered') {
+    return;
+  }
+  const { offered } = target;
+  if (offered.type === 'tangent') {
+    constrain({ type: 'tangent', curveA: line, curveB: named(offered.curve) });
+  } else if (offered.type === 'foot' && offered.round) {
+    constrain({
+      type: 'pointOnCurve',
+      point: { type: 'pointOf', curve: offered.curve, role: 'center' },
+      curve: line,
+    });
+  } else if (offered.type === 'foot') {
+    constrain({ type: 'perpendicular', lineA: line, lineB: named(offered.curve) });
+  }
+}
+
+/**
+ * Lines as a chain: every click ends a segment and starts the next at its end. The chain ends where a segment ends on
+ * something that exists (a closed outline, a curve, an edge of the model), on a double click, Enter or Escape. How a
+ * segment lies from its start and what its end snapped to give it its relations (see `lineRelations`).
  */
 export const LINE_TOOL: SketchTool<LineState> = {
   id: 'line',
@@ -107,11 +158,8 @@ export const LINE_TOOL: SketchTool<LineState> = {
     const start = state.start.kind === 'snap' ? pointRef(state.start.snap, batch) : state.start.ref;
     const end = pointRef(snapped, batch);
     const line = addEntity(batch, { type: 'line', start, end }, context);
-    if (snapped.inference) {
-      const type = snapped.inference === 'horizontal' ? 'horizontalLine' : 'verticalLine';
-      batch.add({ type: 'addConstraint', constraint: { type, line } });
-    }
-    const closes = snapped.target.kind === 'point';
+    lineRelations(line, snapped, batch);
+    const closes = snapped.target.kind !== 'free';
     return {
       state: { start: closes ? null : { kind: 'point', ref: end, position: snapped.position } },
       effects: [send(batch)],
@@ -121,13 +169,10 @@ export const LINE_TOOL: SketchTool<LineState> = {
     if (!state.start || !cursor) {
       return NO_PREVIEW;
     }
-    return {
-      ...NO_PREVIEW,
-      segments: [[startPosition(state.start), cursor.position]],
-      inference: cursor.inference && { kind: cursor.inference, at: cursor.position },
-    };
+    return { ...NO_PREVIEW, segments: [[startPosition(state.start), cursor.position]] };
   },
   anchor: (state) => (state.start ? startPosition(state.start) : null),
+  lineFrom: ({ start }) => (start ? { point: startPoint(start) } : null),
 };
 
 /** The clicks a tool collected, in order. */
@@ -237,21 +282,14 @@ export const SLOT_TOOL = shapeTool<readonly [Snap, Snap]>(
     const first = pointRef(firstCentre, batch);
     const second = pointRef(secondCentre, batch);
     const { inference } = secondCentre;
-    if (inference) {
-      const type = inference === 'horizontal' ? 'horizontalPoints' : 'verticalPoints';
+    if (inference?.kind === 'horizontal' || inference?.kind === 'vertical') {
+      const type = inference.kind === 'horizontal' ? 'horizontalPoints' : 'verticalPoints';
       batch.add({ type: 'addConstraint', constraint: { type, a: first, b: second } });
     }
     addShape(batch, { type: 'slot', first, second, width: last.position }, context);
     return batch;
   },
-  {
-    preview(clicks, cursor) {
-      const band = rubberBand(clicks, cursor);
-      const inference = band !== NO_PREVIEW && cursor.inference;
-      return inference ? { ...band, inference: { kind: inference, at: cursor.position } } : band;
-    },
-    anchor: firstClick,
-  },
+  { preview: rubberBand, anchor: firstClick },
 );
 
 /** A circle from its centre and a point on it; a point it was snapped to gets `PointOnCurve`. */

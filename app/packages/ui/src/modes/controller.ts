@@ -16,6 +16,8 @@ export interface PointerInput {
   readonly button: number;
   /** Whether a modifier that extends the selection is held (Ctrl, Shift or Cmd). */
   readonly toggle: boolean;
+  /** Whether snapping is suppressed (Ctrl or Cmd held), in a mode that snaps. */
+  readonly suppressSnap: boolean;
 }
 
 /** A turn of the wheel over the 3D view. */

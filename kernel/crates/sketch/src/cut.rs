@@ -351,7 +351,7 @@ impl Sketch {
                 });
             }
         }
-        let (hits, _) = intersections(&curves, true)?;
+        let (hits, _) = intersections(&curves, 1)?;
         let mut cuts: Vec<Cut> = hits
             .iter()
             .map(|h| Cut {

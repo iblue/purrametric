@@ -1,6 +1,6 @@
 // Where the open sketch lies on the screen: the projected points, curves and labels of the last frame the overlay
 // drew. Hit tests and snapping run against it, so that they test exactly what the user sees, in pixels.
-import type { NameId } from '@purrametric/protocol';
+import type { NameId, Revived, SnapKindView } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 import { nearestOnScreen, type ScreenPoint, screenDistance, segmentParameter } from '@purrametric/viewer/api';
 
@@ -21,6 +21,13 @@ export interface ScreenCurve {
 /** The middle of a line on the screen. */
 export interface ScreenMidpoint {
   readonly line: NameId;
+  readonly screen: ScreenPoint;
+  readonly position: SketchPosition;
+}
+
+/** A point the kernel offers to snap to, on the screen. */
+export interface ScreenSnapPoint {
+  readonly offered: Revived<SnapKindView>;
   readonly screen: ScreenPoint;
   readonly position: SketchPosition;
 }
@@ -52,13 +59,22 @@ export interface ScreenIndex {
   readonly points: readonly ScreenSketchPoint[];
   readonly curves: readonly ScreenCurve[];
   readonly midpoints: readonly ScreenMidpoint[];
+  /** The points the kernel offers to snap to. */
+  readonly snapPoints: readonly ScreenSnapPoint[];
   readonly labels: readonly ScreenLabel[];
   /** The origin's mark, if drawn. */
   readonly origin: ScreenOrigin | null;
 }
 
 /** The index before anything was drawn. */
-export const EMPTY_INDEX: ScreenIndex = { points: [], curves: [], midpoints: [], labels: [], origin: null };
+export const EMPTY_INDEX: ScreenIndex = {
+  points: [],
+  curves: [],
+  midpoints: [],
+  snapPoints: [],
+  labels: [],
+  origin: null,
+};
 
 /**
  * The curve nearest to a screen point within a distance, with the nearest point on it.

@@ -1,17 +1,21 @@
 // The controller of the open sketch: it turns pointer and key events into events of the active tool (snapped and
 // hit-tested against the sketch as drawn and the model before it), carries out the tool's effects through the store,
 // and draws the sketch with the tool's preview on the overlay.
-import type { ComposedView, NameId, Revived, SketchView } from '@purrametric/protocol';
-import { type Op, viewObjects } from '@purrametric/store';
+import type { ComposedView, NameId, Revived, SketchView, SnapPointView } from '@purrametric/protocol';
+import { type Op, viewObjects, viewPolyline } from '@purrametric/store';
 import type { OverlayContext, PickKind, ScreenPoint } from '@purrametric/viewer/api';
 
 import type { ControllerDependencies, KeyInput, ModeController, PointerInput } from '../controller';
 import { PRIMARY_BUTTON } from '../controller';
+import type { PlaneBounds } from './grid';
+import { directionsAt, directionsOf } from './guides';
 import { sketchLabels } from './labels';
 import { paintSketch } from './painter';
 import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
-import { lookupSketch, type SketchLookup } from './sketch-model';
-import { hitTest, type ModelPick, type Snap, snap, type ToSketch } from './snap';
+import { lookupSketch, outsideKind, type SketchLookup } from './sketch-model';
+import { hitTest, type ModelPick, type Snap, snap, type SketchHit, type SnapOptions, type ToSketch } from './snap';
+import { EMPTY_MEMORY, remember, type Rested, type SnapMemory } from './snap-memory';
+import { onPlane, sub, unit, X_DIRECTION } from './planar';
 import { createTool } from './tool-registry';
 import type { ToolContext, ToolEffect, ToolEvent, ToolInput, ToolInstance } from './tools';
 
@@ -39,17 +43,31 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   const waiting: ToolEvent[] = [];
   /** The operations the kernel was last asked to preview, as text, or none if it shows no preview of the tool. */
   let previewed: string | null = null;
+  /** What the pointer rested on while the tool is active. */
+  let memory: SnapMemory = EMPTY_MEMORY;
+  /** The points the kernel offers to snap to, for the question asked last that it answered. */
+  let snapPoints: readonly Revived<SnapPointView>[] = [];
+  /** The question the kernel was last asked about them: the revision of the sketch and the anchor. */
+  let askedSnapPoints: string | null = null;
 
   const unsubscribe = ui.subscribe((state, previous) => {
     if (state.sketchTool !== previous.sketchTool) {
       tool = createTool(state.sketchTool);
       waiting.length = 0;
       cursor = null;
+      memory = EMPTY_MEMORY;
       syncPreview();
+      syncSnapPoints();
+      viewer.requestRender();
+    }
+    if (state.gridShown !== previous.gridShown) {
       viewer.requestRender();
     }
   });
   const unsubscribeSketch = app.store.subscribe((state, previous) => {
+    if (state.sketch !== previous.sketch) {
+      syncSnapPoints();
+    }
     if (state.sketch !== previous.sketch || state.selection !== previous.selection || state.hover !== previous.hover) {
       viewer.requestRender();
     }
@@ -95,14 +113,88 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         return null;
       }
       const kind = hit.kind === 'vertex' ? 'point' : hit.kind === 'face' ? 'face' : 'curve';
-      return { kind, name: hit.name, position };
+      return kind === 'curve'
+        ? { kind, name: hit.name, position, screen: polylineOnScreen(hit.name) }
+        : { kind, name: hit.name, position };
     };
+
+  /** The polyline of an object of the model before the sketch on the screen; empty if the view has none. */
+  const polylineOnScreen = (name: NameId): readonly (ScreenPoint | null)[] => {
+    const polyline = viewPolyline(app.store.getState().views.Base, name) ?? [];
+    const screen: (ScreenPoint | null)[] = [];
+    for (let i = 0; i + 2 < polyline.length; i += 3) {
+      screen.push(viewer.project([polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0]));
+    }
+    return screen;
+  };
+
+  /** What the pointer is over, as something it can rest on: a point, or a line of the sketch or of the model. */
+  const restedOn = (hit: SketchHit | null, open: Revived<SketchView>, toSketch: ToSketch): Rested | null => {
+    const known = lookupOf(open);
+    if (hit?.kind === 'point') {
+      const position = known.position(hit.name) ?? modelPickPosition(hit.name, toSketch);
+      return position && { kind: 'point', name: hit.name, position };
+    }
+    if (hit?.kind !== 'curve') {
+      return null;
+    }
+    const geometry = known.entity(hit.name)?.geometry;
+    const outside = known.outside(hit.name);
+    if (geometry?.type === 'line') {
+      // The direction of a line of the sketch is read again when it is used.
+      return { kind: 'line', name: hit.name, direction: X_DIRECTION };
+    }
+    if (outside === null || outsideKind(outside) !== 'line') {
+      return null;
+    }
+    const screen = polylineOnScreen(hit.name);
+    const [first, last] = [screen[0], screen[screen.length - 1]];
+    const start = first && toSketch(first);
+    const end = last && toSketch(last);
+    return start && end
+      ? {
+          kind: 'line',
+          name: hit.name,
+          direction: unit(sub(onPlane(end), onPlane(start)), X_DIRECTION),
+        }
+      : null;
+  };
+
+  /** Where a vertex of the model lies in the plane of the sketch. */
+  const modelPickPosition = (name: NameId, toSketch: ToSketch) => {
+    const [screen] = polylineOnScreen(name);
+    return screen ? toSketch(screen) : null;
+  };
+
+  /** What the pointer snaps to besides what is drawn, for a pointer event. */
+  const snapOptions = (pointer: PointerInput, open: Revived<SketchView>): SnapOptions => {
+    const known = lookupOf(open);
+    const { originShown, angleRaster, gridSnap } = ui.getState();
+    const lineFrom = tool.lineFrom();
+    const remembered = memory.points.flatMap(({ name, position }) => {
+      const now = known.position(name) ?? (known.outside(name) ? position : null);
+      return now ? [{ name, position: now }] : [];
+    });
+    return {
+      suppressed: pointer.suppressSnap,
+      excluded: tool.excluded(known),
+      alignWith: originShown ? [{ name: known.origin, position: [0, 0, 0] }, ...remembered] : remembered,
+      directions: lineFrom
+        ? [
+            ...(lineFrom.point === null ? [] : directionsAt(lineFrom.point, known)),
+            ...directionsOf(memory.lines, known),
+          ]
+        : [],
+      angleRaster,
+      grid: gridSnap,
+    };
+  };
 
   const input = (pointer: PointerInput, open: Revived<SketchView>): ToolInput => {
     const toSketch = toSketchOf(open);
     const model = modelPickOf(open);
     return {
-      snap: snap(pointer.screen, index, toSketch, tool.anchor(), model),
+      snap: snap(pointer.screen, index, toSketch, tool.anchor(), model, snapOptions(pointer, open)),
       position: toSketch(pointer.screen),
       hit: hitTest(pointer.screen, index, toSketch, model),
       screen: pointer.screen,
@@ -194,12 +286,36 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     });
   };
 
+  /**
+   * Asks the kernel for the points to snap to if the question changed: another state of the sketch's history, or another
+   * start of a line. A preview or a drag asks nothing: it changes neither. An answer to an older question is dropped.
+   */
+  const syncSnapPoints = () => {
+    const open = sketch();
+    if (!open) {
+      return;
+    }
+    const anchor = tool.lineFrom() ? tool.anchor() : null;
+    const question = JSON.stringify([open.revision, anchor]);
+    if (question === askedSnapPoints) {
+      return;
+    }
+    askedSnapPoints = question;
+    void app.actions.snapPoints(anchor).then((points) => {
+      if (points && question === askedSnapPoints) {
+        snapPoints = points;
+        viewer.requestRender();
+      }
+    });
+  };
+
   /** Hands an event to the tool now. */
   const deliver = (event: ToolEvent) => {
     const open = sketch();
     if (open) {
       apply(tool.handle(event, context(open)));
       syncPreview();
+      syncSnapPoints();
     }
   };
 
@@ -254,9 +370,34 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       ui.setState({ cursor: toolInput.position });
       const hit = toolInput.hit;
       app.actions.setHover(hit === null ? null : hit.kind === 'label' ? hit.constraint : hit.name);
+      memory = remember(memory, restedOn(hit, open, toSketchOf(open)), performance.now());
     }
     dispatch({ type, input: toolInput });
   };
+
+  /** The part of the sketch's plane the corners of the view show, or none where one looks along the plane. */
+  const shownBounds = (overlay: OverlayContext, open: Revived<SketchView>): PlaneBounds | null => {
+    const toSketch = toSketchOf(open);
+    const { clientWidth: width, clientHeight: height } = overlay.context.canvas;
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (const [x, y] of [
+      [0, 0],
+      [width, 0],
+      [0, height],
+      [width, height],
+    ] as const) {
+      const corner = toSketch({ x, y });
+      if (!corner) {
+        return null;
+      }
+      xs.push(corner[0]);
+      ys.push(corner[1]);
+    }
+    return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+  };
+
+  syncSnapPoints();
 
   return {
     pickable: () => SKETCH_PICKABLE,
@@ -306,6 +447,9 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         preview: tool.preview(cursor),
         labels: sketchLabels(ui.getState().locale),
         originShown: ui.getState().originShown,
+        snapPoints,
+        snap: tool.marksSnap() ? cursor : null,
+        grid: ui.getState().gridShown ? shownBounds(overlay, open) : null,
       });
     },
     dispose() {

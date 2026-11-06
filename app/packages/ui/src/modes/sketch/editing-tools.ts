@@ -13,9 +13,9 @@ import {
   placementOps,
 } from './dimensions';
 import { onPlane, sub } from './planar';
-import type { SketchLookup } from './sketch-model';
-import type { SketchHit } from './snap';
-import { NO_PREVIEW, send, type SketchTool, type ToolEffect, type ToolStep } from './tools';
+import { entityPoints, type SketchLookup } from './sketch-model';
+import type { SketchHit, Snap } from './snap';
+import { NO_PREVIEW, send, type SketchTool, snapPoint, type ToolEffect, type ToolStep } from './tools';
 
 /**
  * What the selection tool pressed: a point or an entity, which a drag moves (from the position it was grabbed at), or
@@ -56,6 +56,34 @@ function pressedOf(hit: SketchHit, lookup: SketchLookup, at: ScreenPoint): Press
     case 'curve':
       return lookup.entity(hit.name) ? { kind: 'curve', entity: hit.name, grab: hit.position, at } : null;
   }
+}
+
+/** The batch of what a point let go at a snap means, or none if it means nothing. */
+function letGo(point: NameId, snapped: Snap | null): ToolEffect | null {
+  if (!snapped) {
+    return null;
+  }
+  const batch = new SketchBatch();
+  snapPoint(point, snapped, batch);
+  return batch.ops.length > 0 ? send(batch) : null;
+}
+
+/**
+ * What a dragged point must not snap to: itself, the entities on it, and the other points of those, which it would
+ * collapse them onto.
+ */
+function hangingOn(point: NameId, lookup: SketchLookup): ReadonlySet<NameId> {
+  const names = new Set<NameId>([point]);
+  for (const { name, geometry } of lookup.sketch.entities) {
+    const points = entityPoints(geometry);
+    if (points.includes(point)) {
+      names.add(name);
+      for (const other of points) {
+        names.add(other);
+      }
+    }
+  }
+  return names;
 }
 
 /** The effect that lets the user change the value of an existing dimension. */
@@ -129,8 +157,10 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
         switch (pressed.kind) {
           case 'label':
             return { state: { ...next, label: dragging ? position : null }, effects: [] };
-          case 'point':
-            return { state: next, effects: dragging ? [{ type: 'drag', point: pressed.point, target: position }] : [] };
+          case 'point': {
+            const target = event.input.snap?.position ?? position;
+            return { state: next, effects: dragging ? [{ type: 'drag', point: pressed.point, target }] : [] };
+          }
           case 'curve':
             return {
               state: next,
@@ -146,7 +176,8 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
           return { state: RELEASED, effects: [] };
         }
         if (pressed.kind !== 'label') {
-          return { state: RELEASED, effects: [{ type: 'endDrag' }] };
+          const relations = pressed.kind === 'point' ? letGo(pressed.point, event.input.snap) : null;
+          return { state: RELEASED, effects: [{ type: 'endDrag' }, ...(relations ? [relations] : [])] };
         }
         const effect = label && moveLabel(pressed.constraint, label, context.lookup);
         return { state: RELEASED, effects: effect ? [effect] : [] };
@@ -168,6 +199,8 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
       ? { ...NO_PREVIEW, movedLabel: { constraint: state.pressed.constraint, label: state.label } }
       : NO_PREVIEW,
   anchor: () => null,
+  excluded: ({ pressed }, lookup) => (pressed?.kind === 'point' ? hangingOn(pressed.point, lookup) : new Set()),
+  marksSnap: ({ pressed, dragging }) => pressed?.kind === 'point' && dragging,
 };
 
 /**
@@ -191,6 +224,7 @@ export const TRIM_TOOL: SketchTool<null> = {
   },
   preview: () => NO_PREVIEW,
   anchor: () => null,
+  marksSnap: () => false,
 };
 
 /** The state of the dimension tool. */
@@ -278,6 +312,7 @@ export const DIMENSION_TOOL: SketchTool<DimensionState> = {
     };
   },
   anchor: () => null,
+  marksSnap: () => false,
 };
 
 /** Whether two picks are the same, in the same order. */

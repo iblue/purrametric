@@ -8,8 +8,8 @@ import { named, type Op, type Ref, type SketchBatch, type SketchPosition } from 
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
 import type { Candidate, DimensionDraft, ValuePlace } from './dimensions';
-import type { SketchLookup } from './sketch-model';
-import type { Inference, SketchHit, Snap } from './snap';
+import type { OpConstraint, SketchLookup } from './sketch-model';
+import type { SketchHit, Snap } from './snap';
 
 /** The tools of the sketcher. */
 export type SketchToolId =
@@ -97,8 +97,6 @@ export interface ToolStep<S> {
 export interface ToolPreview {
   readonly segments: readonly (readonly [SketchPosition, SketchPosition])[];
   readonly points: readonly SketchPosition[];
-  /** An alignment with the anchor, drawn as a marker at the pointer. */
-  readonly inference: { readonly kind: Inference; readonly at: SketchPosition } | null;
   /** Objects the tool has picked so far, emphasized like the selection. */
   readonly picked: readonly NameId[];
   /** A dimension about to be placed, with its label at a position of the sketch, drawn in the preview's colour. */
@@ -111,7 +109,6 @@ export interface ToolPreview {
 export const NO_PREVIEW: ToolPreview = {
   segments: [],
   points: [],
-  inference: null,
   picked: [],
   dimension: null,
   movedLabel: null,
@@ -130,6 +127,15 @@ export interface SketchTool<S> {
   preview(state: S, cursor: Snap | null): ToolPreview;
   /** The position the tool draws from, for aligning the pointer with it, or none. */
   anchor(state: S): SketchPosition | null;
+  /**
+   * Whether the tool draws a line from its anchor now, so that the directions and the tangent points and feet from the
+   * anchor mean something, and the existing point the line starts at, if it starts at one. None if it draws none.
+   */
+  lineFrom?(state: S): { readonly point: NameId | null } | null;
+  /** The objects that are no targets for the pointer, e.g. what is being dragged; none if not given. */
+  excluded?(state: S, lookup: SketchLookup): ReadonlySet<NameId>;
+  /** Whether the tool uses what the pointer snaps to now, so that it is marked; yes if not given. */
+  marksSnap?(state: S): boolean;
 }
 
 /** A tool together with its current state, so that tools of different state types can be held alike. */
@@ -140,7 +146,16 @@ export interface ToolInstance {
   draft(cursor: Snap, context: ToolContext): readonly Op[] | null;
   preview(cursor: Snap | null): ToolPreview;
   anchor(): SketchPosition | null;
+  /** See `SketchTool.lineFrom`. */
+  lineFrom(): { readonly point: NameId | null } | null;
+  /** See `SketchTool.excluded`. */
+  excluded(lookup: SketchLookup): ReadonlySet<NameId>;
+  /** See `SketchTool.marksSnap`. */
+  marksSnap(): boolean;
 }
+
+/** No objects excluded. */
+const NOTHING_EXCLUDED: ReadonlySet<NameId> = new Set();
 
 /**
  * Starts a tool in its initial state.
@@ -160,28 +175,115 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
     draft: (cursor, context) => tool.draft?.(state, cursor, context)?.ops ?? null,
     preview: (cursor) => tool.preview(state, cursor),
     anchor: () => tool.anchor(state),
+    lineFrom: () => tool.lineFrom?.(state) ?? null,
+    excluded: (lookup) => tool.excluded?.(state, lookup) ?? NOTHING_EXCLUDED,
+    marksSnap: () => tool.marksSnap?.(state) ?? true,
   };
 }
 
 /**
- * Adds the point a snap stands for to a batch and returns the reference to it: the existing point it snapped to, or
- * a new point with the relation to what it snapped to (`Midpoint` on a line's middle, `PointOnCurve` on a curve).
+ * The existing point a snap stands for, if it stands for one: a point it snapped to, or the centre or middle of an edge
+ * outside the sketch, which is a point of its reference geometry.
+ */
+function existingPoint({ target }: Snap): Ref | null {
+  if (target.kind === 'point') {
+    return named(target.point);
+  }
+  if (target.kind !== 'offered') {
+    return null;
+  }
+  switch (target.offered.type) {
+    case 'center':
+      return { type: 'pointOf', curve: target.offered.curve, role: 'center' };
+    case 'arcMiddle':
+      return { type: 'pointOf', curve: target.offered.curve, role: 'mid' };
+    case 'intersection':
+    case 'quadrant':
+    case 'tangent':
+    case 'foot':
+    case 'midpoint':
+      return null;
+  }
+}
+
+/**
+ * Adds to a batch the relations a snap implies for a point of the sketch that lies where it is not yet related:
+ * `Midpoint` on a line's middle, `PointOnCurve` on a curve and on what the kernel's points lie on, horizontal or vertical
+ * with the centre of a quadrant and with every point it is aligned with.
+ *
+ * # Preconditions
+ * `snapped` stands for no existing point.
+ */
+function relate(point: Ref, snapped: Snap, batch: SketchBatch): void {
+  const constrain = (constraint: OpConstraint) => batch.add({ type: 'addConstraint', constraint });
+  const onCurve = (curve: NameId) => constrain({ type: 'pointOnCurve', point, curve: named(curve) });
+  const { target, alignments } = snapped;
+  if (target.kind === 'midpoint') {
+    constrain({ type: 'midpoint', point, line: named(target.line) });
+  } else if (target.kind === 'curve') {
+    onCurve(target.curve);
+  } else if (target.kind === 'offered') {
+    const { offered } = target;
+    switch (offered.type) {
+      case 'intersection':
+        onCurve(offered.curveA);
+        onCurve(offered.curveB);
+        break;
+      case 'quadrant': {
+        onCurve(offered.curve);
+        const type = offered.axis === 'horizontal' ? 'horizontalPoints' : 'verticalPoints';
+        constrain({ type, a: point, b: { type: 'pointOf', curve: offered.curve, role: 'center' } });
+        break;
+      }
+      case 'tangent':
+      case 'foot':
+        onCurve(offered.curve);
+        break;
+      case 'midpoint':
+        constrain({ type: 'midpoint', point, line: named(offered.curve) });
+        break;
+      case 'center':
+      case 'arcMiddle':
+        break;
+    }
+  }
+  for (const { axis, point: other } of alignments) {
+    const type = axis === 'horizontal' ? 'horizontalPoints' : 'verticalPoints';
+    constrain({ type, a: point, b: named(other) });
+  }
+}
+
+/**
+ * Adds the point a snap stands for to a batch and returns the reference to it: the existing point it stands for, or a
+ * new point with the relations of the snap.
  *
  * # Preconditions
  * None.
  */
 export function pointRef(snapped: Snap, batch: SketchBatch): Ref {
-  const { target, position } = snapped;
-  if (target.kind === 'point') {
-    return named(target.point);
+  const existing = existingPoint(snapped);
+  if (existing) {
+    return existing;
   }
-  const point = batch.add({ type: 'addPoint', position });
-  if (target.kind === 'midpoint') {
-    batch.add({ type: 'addConstraint', constraint: { type: 'midpoint', point, line: named(target.line) } });
-  } else if (target.kind === 'curve') {
-    batch.add({ type: 'addConstraint', constraint: { type: 'pointOnCurve', point, curve: named(target.curve) } });
-  }
+  const point = batch.add({ type: 'addPoint', position: snapped.position });
+  relate(point, snapped, batch);
   return point;
+}
+
+/**
+ * Adds to a batch what a snap means for an existing point of the sketch let go there: it becomes the existing point the
+ * snap stands for, or gets the relations of the snap.
+ *
+ * # Preconditions
+ * `point` is a point of the sketch and no target of the snap.
+ */
+export function snapPoint(point: NameId, snapped: Snap, batch: SketchBatch): void {
+  const existing = existingPoint(snapped);
+  if (existing) {
+    batch.add({ type: 'mergePoints', keep: existing, remove: named(point) });
+  } else {
+    relate(named(point), snapped, batch);
+  }
 }
 
 /** The effect that sends a batch. */

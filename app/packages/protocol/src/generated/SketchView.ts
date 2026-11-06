@@ -61,4 +61,9 @@ canUndo: boolean,
 /**
  * Whether the open sketch has a state to go forward to.
  */
-canRedo: boolean, };
+canRedo: boolean, 
+/**
+ * A number that changes whenever the state of the sketch's history does, and only then: not with a preview or a
+ * drag. What the UI asked about the sketch stays valid while it stays the same.
+ */
+revision: number, };

@@ -28,6 +28,7 @@ import {
   type ModelViews,
   type NameId,
   type PartView,
+  type SnapPointView,
   type ReplyBody,
   type RequestBody,
   type RequestError,
@@ -55,6 +56,9 @@ export const PREVIEW_TAG = 'preview';
  * waiting.
  */
 export const SKETCH_PREVIEW_TAG = 'sketchPreview';
+
+/** The replace tag of questions about the points to snap to: only the newest question waiting is sent. */
+const SNAP_POINTS_TAG = 'snapPoints';
 
 /** The replace tag of drag steps in the sketch: only the newest pointer position waiting is sent. */
 export const DRAG_TAG = 'drag';
@@ -223,6 +227,12 @@ export interface AppActions {
    * none if the kernel refused or did not answer.
    */
   dimensionCandidates(picks: readonly NameId[]): Promise<readonly Revived<DimensionCandidate>[] | null>;
+  /**
+   * The points of the open sketch and of the model before it that the pointer snaps to, as the sketch's history has them
+   * now, with the tangent points and feet from where a line starts. None if the kernel did not answer; a refusal is not
+   * reported, as the pointer then only snaps to less.
+   */
+  snapPoints(anchor: SketchPosition | null): Promise<readonly Revived<SnapPointView>[] | null>;
   /**
    * Pulls a point of the open sketch towards a position, without a step in the history; only the newest waiting
    * position is sent.
@@ -911,6 +921,15 @@ export function createApp(dependencies: AppDependencies): App {
     async dimensionCandidates(picks) {
       const outcome = await send({ type: 'dimensionCandidates', picks: [...picks] });
       return outcome.kind === 'ok' && outcome.body.type === 'dimensionCandidates' ? outcome.body.candidates : null;
+    },
+
+    async snapPoints(anchor) {
+      const outcome = await send(
+        { type: 'snapPoints', anchor: anchor && [anchor[0], anchor[1], anchor[2]] },
+        { replace: SNAP_POINTS_TAG },
+        false,
+      );
+      return outcome.kind === 'ok' && outcome.body.type === 'snapPoints' ? outcome.body.points : null;
     },
 
     dragPoint(point, target) {

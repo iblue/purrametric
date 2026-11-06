@@ -7,7 +7,7 @@ import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type Prev
 import { type AppState, createApp } from './app-store';
 import { REGION_NAMES } from './held.fixture';
 import { activeView, bodyNames, isReady, selectedFeature, shownAnswer, sketchStatus } from './selectors';
-import { bodyOfFace, isTopologyOf, sketchOfRegion, viewObjects } from './views';
+import { bodyOfFace, isTopologyOf, sketchOfRegion, viewObjects, viewPolyline } from './views';
 
 describe('the questions about a view', () => {
   it('finds the body of a face and the sketch of a region', () => {
@@ -71,6 +71,32 @@ describe('viewObjects', () => {
     expect(objects.get(40)).toEqual({ kind: 'vertex', bodies: new Set([9]) });
     expect(objects.get(50)).toEqual({ kind: 'sketchCurve', curve: null });
     expect(objects.has(9)).toBe(false);
+  });
+});
+
+describe('viewPolyline', () => {
+  it('gives the points of edges, vertices and sketch curves, and none for what the view does not have', () => {
+    const empty = new Float32Array(0);
+    const face = {
+      ...mesh(1, 9),
+      positions: new Float32Array([0, 0, 0, 1, 2, 3, 4, 5, 6]),
+      edges: [
+        { edge: 30, curve: 'line' as const, indices: new Uint32Array([1, 2]), tangents: empty, curvatures: empty },
+      ],
+      vertices: [{ vertex: 40, index: 2 }],
+    };
+    const sketch = {
+      feature: 20,
+      frame: { origin: [0, 0, 0] as const, x: [1, 0, 0] as const, y: [0, 1, 0] as const, z: [0, 0, 1] as const },
+      curves: [{ entity: 50, curve: 'line' as const, polyline: new Float32Array([7, 8, 9]) }],
+      points: [],
+      regions: [],
+    };
+    const view = composeView(EMPTY_VIEW, change({ faces: [face], sketches: [sketch] }));
+    expect(viewPolyline(view, 30)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(viewPolyline(view, 40)).toEqual([4, 5, 6]);
+    expect(viewPolyline(view, 50)).toEqual([7, 8, 9]);
+    expect(viewPolyline(view, 1)).toBeNull();
   });
 });
 
@@ -145,6 +171,7 @@ describe('sketchStatus', () => {
     regions: [],
     created: [],
     previewed: false,
+    revision: 0,
     derivations: [],
     canUndo: false,
     canRedo: false,

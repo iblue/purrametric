@@ -121,7 +121,7 @@ impl Sketch {
                 None => return Ok(Vec::new()),
             }
         }
-        let (hits, _) = intersections(&curves, true)?;
+        let (hits, _) = intersections(&curves, 1)?;
         let mut points: Vec<EntityIntersection> = hits
             .iter()
             .map(|h| EntityIntersection {
@@ -162,7 +162,7 @@ impl Sketch {
                 });
             }
         }
-        let (hits, overlaps) = intersections(&curves, false)?;
+        let (hits, overlaps) = intersections(&curves, curves.len())?;
         let (nodes, occurrences) = self.nodes(&curves, &hits)?;
         let mut edges = Vec::new();
         let mut edges_of: Vec<Vec<usize>> = Vec::with_capacity(curves.len());
@@ -295,8 +295,10 @@ fn passes_through_nodes(curves: &[ArrangedCurve], nodes: &[Vec3], occurrences: &
     }
 }
 
-/// Step 2: the intersection points of every candidate pair, and the sections lying on each other. With `first_only`
-/// only the pairs of the first curve with the others, as trimming needs them; the hits then all have a = 0.
+/// Step 2: the intersection points of the candidate pairs whose first curve is among the first `firsts` curves, and
+/// the sections lying on each other: all of them for the regions (`firsts` the number of curves), those of the first
+/// curve with the others for trimming (1, the hits then all have a = 0), those of the curves of a sketch with each
+/// other and with the curves after them for the points a pointer snaps to.
 ///
 /// # Errors
 /// [`SketchError::IntersectionFailed`] with the names of the first pair whose intersection fails.
@@ -306,7 +308,7 @@ fn passes_through_nodes(curves: &[ArrangedCurve], nodes: &[Vec3], occurrences: &
 #[allow(clippy::type_complexity, reason = "a step of the regions and of trimming")]
 pub(crate) fn intersections(
     curves: &[ArrangedCurve],
-    first_only: bool,
+    firsts: usize,
 ) -> Result<(Vec<Hit>, Vec<(usize, usize, pm_geometric_algorithms::CurveOverlap)>), SketchError> {
     let mut hits = Vec::new();
     let mut overlaps = Vec::new();
@@ -315,7 +317,6 @@ pub(crate) fn intersections(
     }
     let boxes = curve_boxes(curves);
     let tree = BoxTree::new(boxes.clone());
-    let firsts = if first_only { 1 } else { boxes.len() };
     for (i, b) in boxes.iter().enumerate().take(firsts) {
         for j in tree.query(b) {
             if j <= i {
