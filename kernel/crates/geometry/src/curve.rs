@@ -1,14 +1,15 @@
 //! The enum of all curves in space; it forwards every method of [`CurveEval`] to its variant with one `match`.
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{BitHash, Box3, SolveError, Transform, Vec3};
+use pm_numerics::{BitHash, Box3, Range, SolveError, Transform, Vec3, compare_exact, cos_sin_derivative, sqrt};
 use pm_trace::{Counter, Trace};
 
 use crate::circle::Circle;
-use crate::derivatives::CurveDerivatives;
+use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER};
 use crate::domain::CurveDomain;
 use crate::ellipse::Ellipse;
 use crate::eval::CurveEval;
@@ -18,6 +19,7 @@ use crate::line::Line;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::NurbsCurve;
 use crate::surface_curve::SurfaceCurve;
+use crate::wave::Wave;
 
 /// A curve in space. Only the variants of the types that exist are present; a new type is a new variant.
 ///
@@ -144,6 +146,168 @@ impl Curve {
             Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => None,
         }
     }
+
+    /// The signed arc length s from `t0` to `t` and its derivatives by t up to `order`: s = the length over [t0, t] for
+    /// t ≥ t0 and minus the length over [t, t0] before it ([`CurveEval::length`]), s′ = |C′(t)| (the speed),
+    /// s″ = T · C″ (the change of the speed, T the unit tangent) and s‴ = (|C″|² + C′ · C‴ − s″²) / |C′|, from
+    /// differentiating s′² = C′ · C′ twice. E.g. for a value that changes with the arc length along an edge, such as the
+    /// radius of a variable blend or the angle of a twisted sweep.
+    ///
+    /// # Parameters
+    /// - `t0`: the parameter from which the length is measured, where s = 0.
+    /// - `t`: the parameter at which s and its derivatives are taken.
+    /// - `order`: the highest derivative of s wanted; the slots above it are 0.
+    ///
+    /// # Returns
+    /// [s, s′, s″, s‴] at `t`, the slots above `order` 0.
+    ///
+    /// # Preconditions
+    /// `t0` and `t` are finite; `order` ≤ [`MAX_DERIVATIVE_ORDER`]; the curve is regular at `t` for `order` ≥ 2 (s″ and
+    /// s‴ divide by the speed).
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if the length does not converge ([`CurveEval::length`]).
+    ///
+    /// # Cost
+    /// One [`CurveEval::length`] and, for `order` ≥ 1, one evaluation of the derivatives up to `order`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // On a circle of radius 2 the arc length grows by 2 per radian, and the speed does not change.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let [s, speed, change, _] = circle.arc_length_from(1.0, 0.5, 2).expect("closed form");
+    /// assert_eq!(s, -1.0);
+    /// assert!((speed - 2.0).abs() < 1e-15 && change.abs() < 1e-15);
+    /// ```
+    pub fn arc_length_from(
+        &self,
+        t0: f64,
+        t: f64,
+        order: usize,
+    ) -> Result<[f64; MAX_DERIVATIVE_ORDER + 1], SolveError> {
+        assert!(
+            order <= MAX_DERIVATIVE_ORDER,
+            "an arc length has derivatives up to the order {MAX_DERIVATIVE_ORDER}, asked for {order}"
+        );
+        let s = match compare_exact(t, t0, "a parameter against the start, where both arc lengths are zero") {
+            Ordering::Greater | Ordering::Equal => self.length(t0, t)?,
+            Ordering::Less => -self.length(t, t0)?,
+        };
+        let mut out = [s, 0.0, 0.0, 0.0];
+        if order == 0 {
+            return Ok(out);
+        }
+        let d = self.derivatives(t, order);
+        let speed = d.at(1).length();
+        out[1] = speed;
+        if order >= 2 {
+            out[2] = d.at(1).dot(d.at(2)) / speed;
+        }
+        if order >= 3 {
+            out[3] = (d.at(2).dot(d.at(2)) + d.at(1).dot(d.at(3)) - out[2] * out[2]) / speed;
+        }
+        Ok(out)
+    }
+
+    /// The fourth derivative C⁗(t), one order above [`MAX_DERIVATIVE_ORDER`]: for whoever differentiates a frame that
+    /// turns with the tangent of the curve three times, e.g. the third derivative of a surface swept along it. 0 on a
+    /// line; on a circle and an ellipse that of the angle, C⁗ = C − centre; on a NURBS curve that is not rational the
+    /// derivative of its third derivative in Bernstein form (0 in the cubic extension beyond its range). Empty for a
+    /// rational NURBS curve and for the curves of other types, which have no closed form of it.
+    ///
+    /// # Parameters
+    /// - `t`: the parameter.
+    ///
+    /// # Returns
+    /// The fourth derivative by the parameter, or nothing where the type has no closed form of it.
+    ///
+    /// # Preconditions
+    /// `t` is finite and lies in the domain.
+    ///
+    /// # Cost
+    /// O(1) for the analytic types; for a NURBS curve the extraction of the piece that holds `t` to Bernstein form,
+    /// O(degree²), without allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, CurveEval, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The derivatives of a circle by its angle repeat every four orders: the fourth is the radius vector itself.
+    /// let frame = Frame::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let fourth = circle.fourth_derivative(0.0).expect("a closed form");
+    /// assert!(fourth.dist(circle.eval(0.0) - Vec3::new(1.0, 0.0, 0.0)) < 1e-15);
+    /// ```
+    pub fn fourth_derivative(&self, t: f64) -> Option<Vec3> {
+        const FOURTH: usize = MAX_DERIVATIVE_ORDER + 1;
+        match self {
+            Curve::Line(_) => Some(Vec3::ZERO),
+            Curve::Circle(c) => Some(c.frame().radial_derivative(t, FOURTH) * c.radius()),
+            Curve::Ellipse(e) => {
+                let (c, s) = cos_sin_derivative(t, FOURTH);
+                Some(e.frame().x() * (e.major() * c) + e.frame().y() * (e.minor() * s))
+            }
+            Curve::Nurbs(n) => n.fourth_derivative_at(t),
+            Curve::Intersection(_) | Curve::Surface(_) => None,
+        }
+    }
+
+    /// A range that surely holds the signed curvature κ = (C′ × C″) · `normal` / |C′|³ over [t0, t1] of a curve in a
+    /// plane with the unit normal `normal`: positive where the curve turns counterclockwise seen against `normal`.
+    /// Exact on a line (0), a circle (±1/ρ) and an ellipse (ab / D^(3/2) with D = a²·sin² t + b²·cos² t, whose range is
+    /// that of a [`Wave`] in 2t); on a NURBS curve that is not rational the interval quotient of the hulls of its first
+    /// and second derivatives per piece in Bernstein form (the hodographs), which shrinks with the range. Empty for a
+    /// rational NURBS curve, for one whose first derivative is not bounded away from 0 over a piece, and for the curves
+    /// of other types. For the bounds of a surface swept along the curve, whose frame turns at the rate κ · |C′|.
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range.
+    /// - `t1`: the end of the range.
+    /// - `normal`: the unit normal of the plane of the curve, which gives κ its sign.
+    ///
+    /// # Returns
+    /// The range of κ, conservative up to the rounding of its formula, or nothing where the type has no bound it can
+    /// prove.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; `normal` is a unit vector, and the curve lies in a plane perpendicular to it.
+    ///
+    /// # Cost
+    /// O(1) for the analytic types; for a NURBS curve one pass over its pieces in the range, O(degree²) each.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Ellipse, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // An ellipse with the half axes 2 and 1 is most curved at the ends of its major axis, a / b² = 2, and least at
+    /// // those of its minor axis, b / a² = 1/4; seen against its normal it turns counterclockwise.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let ellipse = Curve::Ellipse(Ellipse::new(frame, 2.0, 1.0));
+    /// let k = ellipse.signed_curvature_range(0.0, 1.6, Vec3::Z).expect("a closed form");
+    /// assert!((k.lo() - 0.25).abs() < 1e-12 && (k.hi() - 2.0).abs() < 1e-12);
+    /// ```
+    pub fn signed_curvature_range(&self, t0: f64, t1: f64, normal: Vec3) -> Option<Range> {
+        let conic = |frame: &Frame, a: f64, b: f64| {
+            let sign = frame.x().cross(frame.y()).dot(normal);
+            let half = (a * a - b * b) / 2.0;
+            let d = Wave::new((a * a + b * b) / 2.0, -half, 0.0).range(2.0 * t0, 2.0 * t1);
+            let kappa = |d: f64| a * b / (d * sqrt(d));
+            Range::spanning(kappa(d.lo()), kappa(d.hi())).scaled(sign)
+        };
+        match self {
+            Curve::Line(_) => Some(Range::point(0.0)),
+            Curve::Circle(c) => Some(conic(c.frame(), c.radius(), c.radius())),
+            Curve::Ellipse(e) => Some(conic(e.frame(), e.major(), e.minor())),
+            Curve::Nurbs(n) => n.curvature_range_about(t0, t1, normal),
+            Curve::Intersection(_) | Curve::Surface(_) => None,
+        }
+    }
 }
 
 impl fmt::Display for Curve {
@@ -230,6 +394,104 @@ mod tests {
         assert!(circle.expect("a closed form").dist(Vec3::Z * (PI * 4.0)) < 1e-14);
         let ellipse = Curve::Ellipse(Ellipse::new(frame, 3.0, 2.0)).area_vector(1.0, 1.0 + TAU);
         assert!(ellipse.expect("a closed form").dist(Vec3::Z * (PI * 6.0)) < 1e-13);
+    }
+
+    /// A planar quintic Bézier, not rational, whose fourth derivative is not zero.
+    fn quintic() -> Curve {
+        let k = Arc::new(
+            crate::KnotVector::new(
+                5,
+                vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+                false,
+            )
+            .expect("valid knots"),
+        );
+        let points = vec![
+            Vec3::ZERO,
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(2.0, -1.0, 0.0),
+            Vec3::new(3.0, 2.0, 0.0),
+            Vec3::new(4.0, 0.5, 0.0),
+            Vec3::new(5.0, 1.0, 0.0),
+        ];
+        Curve::Nurbs(Arc::new(
+            NurbsCurve::new(k, points, Vec::new()).expect("a regular quintic"),
+        ))
+    }
+
+    fn tilted_ellipse() -> Curve {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 0.0), Vec3::Z, Vec3::new(1.0, 1.0, 0.0)).expect("not parallel");
+        Curve::Ellipse(Ellipse::new(frame, 3.0, 1.5))
+    }
+
+    #[test]
+    fn the_arc_length_and_its_derivatives_match_the_length_and_differences() {
+        const H: f64 = 1e-5;
+        for (curve, t0, t) in [
+            (tilted_ellipse(), 0.4, 1.7),
+            (tilted_ellipse(), 0.4, -0.8),
+            (quintic(), 0.2, 0.7),
+        ] {
+            let [s, s1, s2, s3] = curve.arc_length_from(t0, t, 3).expect("converges");
+            let length = curve.length(t0.min(t), t0.max(t)).expect("converges");
+            assert!((s.abs() - length).abs() < 1e-12 && (s > 0.0) == (t > t0));
+            let at = |x: f64| curve.arc_length_from(t0, x, 3).expect("converges");
+            assert!((s1 - (at(t + H)[0] - at(t - H)[0]) / (2.0 * H)).abs() < 1e-6);
+            assert!((s2 - (at(t + H)[1] - at(t - H)[1]) / (2.0 * H)).abs() < 1e-6);
+            assert!((s3 - (at(t + H)[2] - at(t - H)[2]) / (2.0 * H)).abs() < 1e-5);
+        }
+        // Lower orders leave the slots above them 0, and the length alone needs no derivative.
+        let [_, _, s2, s3] = tilted_ellipse().arc_length_from(0.0, 1.0, 1).expect("converges");
+        assert_eq!((s2, s3), (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_fourth_derivative_is_the_difference_of_the_third() {
+        const H: f64 = 1e-5;
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::Y, Vec3::Z, Vec3::X).expect("a frame"),
+            2.0,
+        ));
+        for curve in [line, circle, tilted_ellipse(), quintic()] {
+            for t in [0.3, 0.65] {
+                let third = |x: f64| curve.derivatives(x, 3).at(3);
+                let difference = (third(t + H) - third(t - H)) * (0.5 / H);
+                let fourth = curve.fourth_derivative(t).expect("a closed form");
+                assert!(
+                    fourth.dist(difference) < 1e-5 * (1.0 + fourth.length()),
+                    "{curve} at {t}"
+                );
+            }
+        }
+        // Beyond its range a NURBS curve continues as a cubic.
+        assert_eq!(quintic().fourth_derivative(1.5), Some(Vec3::ZERO));
+    }
+
+    #[test]
+    fn the_curvature_range_holds_the_sampled_curvatures_and_shrinks() {
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::Y, -Vec3::Z, Vec3::X).expect("a frame"),
+            2.0,
+        ));
+        for curve in [tilted_ellipse(), quintic(), circle] {
+            let kappa = |t: f64| {
+                let d = curve.derivatives(t, 2);
+                d.at(1).cross(d.at(2)).dot(Vec3::Z) / (d.at(1).length() * d.at(1).length() * d.at(1).length())
+            };
+            for (t0, t1) in [(0.1, 0.9), (0.4, 0.45)] {
+                let r = curve.signed_curvature_range(t0, t1, Vec3::Z).expect("a bound");
+                for i in 0..=20 {
+                    let k = kappa(t0 + (t1 - t0) * f64::from(i) / 20.0);
+                    assert!(r.lo() - 1e-12 <= k && k <= r.hi() + 1e-12, "{curve}: {k} outside {r:?}");
+                }
+            }
+            let wide = curve.signed_curvature_range(0.1, 0.9, Vec3::Z).expect("a bound");
+            let narrow = curve.signed_curvature_range(0.4, 0.45, Vec3::Z).expect("a bound");
+            assert!(narrow.hi() - narrow.lo() <= wide.hi() - wide.lo());
+        }
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        assert_eq!(line.signed_curvature_range(0.0, 1.0, Vec3::Z), Some(Range::point(0.0)));
     }
 
     #[test]

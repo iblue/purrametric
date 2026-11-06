@@ -263,6 +263,38 @@ impl Range {
         Range::spanning(product_of_bounds(self.lo, factor), product_of_bounds(self.hi, factor))
     }
 
+    /// The values of `a · b` for a in the range and b in `other`: the hull of the four products of the ends, each a
+    /// [`product_of_bounds`], so that a zero end stays 0 against an infinite one. The interval product of interval
+    /// arithmetic, for bounds assembled from bounded factors, e.g. a coordinate of a rotating frame times a coordinate
+    /// of a point in it.
+    ///
+    /// # Parameters
+    /// - `other`: the range of the second factor.
+    ///
+    /// # Returns
+    /// The smallest range that holds every product, exact up to the rounding of the four products.
+    ///
+    /// # Cost
+    /// O(1), four products.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Range;
+    ///
+    /// // The products of [−1, 2] and [3, 4] range from −1 · 4 to 2 · 4.
+    /// assert_eq!(Range::new(-1.0, 2.0).times(Range::new(3.0, 4.0)), Range::new(-4.0, 8.0));
+    /// ```
+    #[inline]
+    pub fn times(self, other: Range) -> Range {
+        let corners = [
+            product_of_bounds(self.lo, other.lo),
+            product_of_bounds(self.lo, other.hi),
+            product_of_bounds(self.hi, other.lo),
+            product_of_bounds(self.hi, other.hi),
+        ];
+        Range::hull(corners).expect("four products are a value at least")
+    }
+
     /// The inner ends of two ranges of one parameter: the later start and the earlier end. They may lie past each other,
     /// the order says whether and how the ranges meet; [`Range::meet`] and [`Range::meet_exact`] are the two ways to read
     /// it.
@@ -387,6 +419,26 @@ fn backwards(lo: f64, hi: f64) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_product_of_two_ranges_holds_every_product_and_no_more() {
+        let (a, b) = (Range::new(-1.5, 2.0), Range::new(-3.0, 0.5));
+        let p = a.times(b);
+        assert_eq!(p, Range::new(-6.0, 4.5));
+        for i in 0..=10 {
+            for j in 0..=10 {
+                let x = -1.5 + 3.5 * f64::from(i) / 10.0;
+                let y = -3.0 + 3.5 * f64::from(j) / 10.0;
+                assert!(p.lo() <= x * y && x * y <= p.hi());
+            }
+        }
+        // A zero factor gives 0 against an unbounded one, not NaN.
+        assert_eq!(Range::point(0.0).times(Range::ALL), Range::point(0.0));
+        assert_eq!(
+            Range::new(1.0, 2.0).times(Range::new(0.0, f64::INFINITY)),
+            Range::new(0.0, f64::INFINITY)
+        );
+    }
 
     #[test]
     fn the_distance_of_a_value_from_a_range_is_its_excess_over_the_nearer_end() {

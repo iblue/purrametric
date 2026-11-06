@@ -1138,7 +1138,8 @@ impl BlendSurface {
 
     /// The radius at u and its first two derivatives by u: the course at the fraction f = s(u) / L of the arc length
     /// of the edge from t0, r′ = law′(f) · |E′| / L and r″ = law′(f) · (T · E″) / L, the change of the speed of the
-    /// edge; every course is piecewise linear in f ([`Law`]), so law″ = 0 within a piece.
+    /// edge, all three from [`Curve::arc_length_from`]; every course is piecewise linear in f ([`Law`]), so law″ = 0
+    /// within a piece.
     fn radius(&self, u: f64) -> Result<[f64; 3], SolveError> {
         let BlendSection::Circular(law) = self.section.as_ref();
         if let Law::Constant(r) = law {
@@ -1152,18 +1153,8 @@ impl BlendSurface {
         {
             return Ok([law.at(0.0), 0.0, 0.0]);
         }
-        let s = match compare_exact(
-            u,
-            self.t0,
-            "a parameter against the start, where both arc lengths are zero",
-        ) {
-            Ordering::Greater | Ordering::Equal => self.edge.length(self.t0, u)?,
-            Ordering::Less => -self.edge.length(u, self.t0)?,
-        };
+        let [s, speed, speed_rate, _] = self.edge.arc_length_from(self.t0, u, 2)?;
         let f = s / self.length;
-        let d = self.edge.derivatives(u, 2);
-        let speed = d.at(1).length();
-        let speed_rate = d.at(1).dot(d.at(2)) / speed;
         let slope = law.derivative(f);
         Ok([law.at(f), slope * speed / self.length, slope * speed_rate / self.length])
     }
