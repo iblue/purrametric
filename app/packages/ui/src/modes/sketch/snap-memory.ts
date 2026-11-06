@@ -1,16 +1,10 @@
-// What the pointer rested on while drawing: the points new positions align with and the lines new lines run parallel or
-// perpendicular to. Only what the pointer rested on, or every point of a large sketch would pull at the pointer, and
-// the user would never know why.
+// What the pointer touched while drawing: the points new positions align with and the lines new lines run parallel or
+// perpendicular to. Only what it touched, or every point of a large sketch would pull at the pointer, and the user would
+// never know why.
 import type { NameId } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 
 import type { Planar } from './planar';
-
-/**
- * How long the pointer must rest on an object for it to be remembered, in milliseconds: longer than crossing it on the
- * way somewhere, shorter than a pause a user notices.
- */
-export const REST_MS = 250;
 
 /** How many points are remembered: more alignment lines than this at once cannot be told apart on the screen. */
 export const REMEMBERED_POINTS = 3;
@@ -30,18 +24,17 @@ export interface RememberedLine {
   readonly direction: Planar;
 }
 
-/** What the pointer is over. */
-export type Rested = ({ readonly kind: 'point' } & RememberedPoint) | ({ readonly kind: 'line' } & RememberedLine);
+/** What the pointer touches. */
+export type Touched = ({ readonly kind: 'point' } & RememberedPoint) | ({ readonly kind: 'line' } & RememberedLine);
 
-/** The memory: the newest first, and what the pointer is resting on since when. */
+/** The memory: the newest first. */
 export interface SnapMemory {
   readonly points: readonly RememberedPoint[];
   readonly lines: readonly RememberedLine[];
-  readonly resting: { readonly name: NameId; readonly since: number } | null;
 }
 
 /** Nothing remembered. */
-export const EMPTY_MEMORY: SnapMemory = { points: [], lines: [], resting: null };
+export const EMPTY_MEMORY: SnapMemory = { points: [], lines: [] };
 
 /** `item` in front of the others without its older entry, at most `limit` long. */
 function moved<T extends { readonly name: NameId }>(items: readonly T[], item: T, limit: number): readonly T[] {
@@ -49,32 +42,19 @@ function moved<T extends { readonly name: NameId }>(items: readonly T[], item: T
 }
 
 /**
- * The memory after the pointer moved at the time `now`, over `over` or nothing: what it rested on long enough is
- * remembered.
+ * The memory after the pointer moved over `over`, or over nothing.
  *
  * # Preconditions
- * `now` does not run backwards.
+ * None.
  *
  * # Cost
  * O(1): the lists are short.
  */
-export function remember(memory: SnapMemory, over: Rested | null, now: number): SnapMemory {
+export function remember(memory: SnapMemory, over: Touched | null): SnapMemory {
   if (!over) {
-    return memory.resting ? { ...memory, resting: null } : memory;
-  }
-  if (memory.resting?.name !== over.name) {
-    return { ...memory, resting: { name: over.name, since: now } };
-  }
-  if (now - memory.resting.since < REST_MS) {
     return memory;
   }
   return over.kind === 'point'
-    ? {
-        ...memory,
-        points: moved(memory.points, { name: over.name, position: over.position }, REMEMBERED_POINTS),
-      }
-    : {
-        ...memory,
-        lines: moved(memory.lines, { name: over.name, direction: over.direction }, REMEMBERED_LINES),
-      };
+    ? { ...memory, points: moved(memory.points, { name: over.name, position: over.position }, REMEMBERED_POINTS) }
+    : { ...memory, lines: moved(memory.lines, { name: over.name, direction: over.direction }, REMEMBERED_LINES) };
 }

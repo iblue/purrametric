@@ -8,8 +8,9 @@ import { named, type Op, type Ref, type SketchBatch, type SketchPosition } from 
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
 import type { Candidate, DimensionDraft, ValuePlace } from './dimensions';
+import type { OutsideCurves } from './guides';
 import type { OpConstraint, SketchLookup } from './sketch-model';
-import type { SketchHit, Snap } from './snap';
+import { type SketchHit, type Snap, type SnapScope, WHOLE_SCOPE } from './snap';
 
 /** The tools of the sketcher. */
 export type SketchToolId =
@@ -21,9 +22,16 @@ export type SketchToolId =
   | 'circle'
   | 'arc'
   | 'threePointArc'
+  | 'tangentArc'
   | 'point'
   | 'dimension'
   | 'trim';
+
+/** What a line being drawn starts on: an existing point, if it starts at one, and the curves its start lies on. */
+export interface LineOrigin {
+  readonly point: NameId | null;
+  readonly curves: readonly NameId[];
+}
 
 /** The pointer as a tool sees it. */
 export interface ToolInput {
@@ -85,6 +93,8 @@ export interface ToolContext {
   /** Whether new entities are construction geometry. */
   readonly construction: boolean;
   readonly lookup: SketchLookup;
+  /** What the lookup does not hold of the curves outside the sketch. */
+  readonly outside: OutsideCurves;
 }
 
 /** A tool's new state and its effects. */
@@ -129,13 +139,15 @@ export interface SketchTool<S> {
   anchor(state: S): SketchPosition | null;
   /**
    * Whether the tool draws a line from its anchor now, so that the directions and the tangent points and feet from the
-   * anchor mean something, and the existing point the line starts at, if it starts at one. None if it draws none.
+   * anchor mean something, and what the line starts on. None if it draws none.
    */
-  lineFrom?(state: S): { readonly point: NameId | null } | null;
+  lineFrom?(state: S): LineOrigin | null;
   /** The objects that are no targets for the pointer, e.g. what is being dragged; none if not given. */
   excluded?(state: S, lookup: SketchLookup): ReadonlySet<NameId>;
   /** Whether the tool uses what the pointer snaps to now, so that it is marked; yes if not given. */
   marksSnap?(state: S): boolean;
+  /** What the pointer can snap to now; everything if not given. */
+  snapScope?(state: S): SnapScope;
 }
 
 /** A tool together with its current state, so that tools of different state types can be held alike. */
@@ -147,11 +159,13 @@ export interface ToolInstance {
   preview(cursor: Snap | null): ToolPreview;
   anchor(): SketchPosition | null;
   /** See `SketchTool.lineFrom`. */
-  lineFrom(): { readonly point: NameId | null } | null;
+  lineFrom(): LineOrigin | null;
   /** See `SketchTool.excluded`. */
   excluded(lookup: SketchLookup): ReadonlySet<NameId>;
   /** See `SketchTool.marksSnap`. */
   marksSnap(): boolean;
+  /** See `SketchTool.snapScope`. */
+  snapScope(): SnapScope;
 }
 
 /** No objects excluded. */
@@ -178,6 +192,7 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
     lineFrom: () => tool.lineFrom?.(state) ?? null,
     excluded: (lookup) => tool.excluded?.(state, lookup) ?? NOTHING_EXCLUDED,
     marksSnap: () => tool.marksSnap?.(state) ?? true,
+    snapScope: () => tool.snapScope?.(state) ?? WHOLE_SCOPE,
   };
 }
 
@@ -208,8 +223,8 @@ function existingPoint({ target }: Snap): Ref | null {
 
 /**
  * Adds to a batch the relations a snap implies for a point of the sketch that lies where it is not yet related:
- * `Midpoint` on a line's middle, `PointOnCurve` on a curve and on what the kernel's points lie on, horizontal or vertical
- * with the centre of a quadrant and with every point it is aligned with.
+ * `Midpoint` on a line's middle, `PointOnCurve` on a curve, on what the kernel's points lie on and on the extension of a
+ * line, horizontal or vertical with the centre of a quadrant and with every point it is aligned with.
  *
  * # Preconditions
  * `snapped` stands for no existing point.
@@ -217,7 +232,7 @@ function existingPoint({ target }: Snap): Ref | null {
 function relate(point: Ref, snapped: Snap, batch: SketchBatch): void {
   const constrain = (constraint: OpConstraint) => batch.add({ type: 'addConstraint', constraint });
   const onCurve = (curve: NameId) => constrain({ type: 'pointOnCurve', point, curve: named(curve) });
-  const { target, alignments } = snapped;
+  const { target, alignments, paths } = snapped;
   if (target.kind === 'midpoint') {
     constrain({ type: 'midpoint', point, line: named(target.line) });
   } else if (target.kind === 'curve') {
@@ -250,6 +265,12 @@ function relate(point: Ref, snapped: Snap, batch: SketchBatch): void {
   for (const { axis, point: other } of alignments) {
     const type = axis === 'horizontal' ? 'horizontalPoints' : 'verticalPoints';
     constrain({ type, a: point, b: named(other) });
+  }
+  // The straight line through a line holds a point; the tangent at the end of an arc is no object a relation could name.
+  for (const { curve, straight } of paths) {
+    if (straight) {
+      onCurve(curve);
+    }
   }
 }
 

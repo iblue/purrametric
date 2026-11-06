@@ -81,8 +81,8 @@ export interface SketchLabels {
   glyph(constraint: ViewConstraint): string | null;
   /** The text of a dimension with its value and unit. */
   dimension(constraint: ValueConstraint): string;
-  /** The symbol of how a line lies from the anchor, or of an alignment along an axis. */
-  inference(kind: Inference['kind']): string;
+  /** The symbol of how a line lies from the anchor, of an alignment along an axis, or of a path from an end of a curve. */
+  inference(kind: Inference['kind'] | 'collinear'): string;
 }
 
 /** What to draw. */
@@ -493,13 +493,13 @@ function traceSnapMark(context: CanvasRenderingContext2D, target: SnapTarget, { 
   }
 }
 
-/** Draws what the pointer snapped to: its mark, the guides from the points it aligns with, and the symbols. */
+/** Draws what the pointer snapped to: its mark, the dashed guides it lies on, and the symbols. */
 function drawSnap(context: CanvasRenderingContext2D, snap: Snap, project: Project, labels: SketchLabels): void {
   const at = project(snap.position);
   if (!at) {
     return;
   }
-  for (const { from } of snap.alignments) {
+  for (const from of snap.guideOrigins) {
     stroke(context, [project(from), at], SKETCH_COLORS.inference, SNAP_MARK_WIDTH, true);
   }
   context.strokeStyle = SKETCH_COLORS.inference;
@@ -510,6 +510,7 @@ function drawSnap(context: CanvasRenderingContext2D, snap: Snap, project: Projec
   const symbols = [
     ...(snap.inference ? [labels.inference(snap.inference.kind)] : []),
     ...snap.alignments.map(({ axis }) => labels.inference(axis)),
+    ...snap.paths.map(({ straight }) => labels.inference(straight ? 'collinear' : 'tangent')),
   ];
   if (symbols.length > 0) {
     drawLabel(context, symbols.join(' '), { x: at.x + LABEL_OFFSET, y: at.y + LABEL_OFFSET }, SKETCH_COLORS.inference);

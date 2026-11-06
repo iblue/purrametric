@@ -7,6 +7,7 @@ import {
   POINT_TOOL,
   RECTANGLE_TOOL,
   SLOT_TOOL,
+  TANGENT_ARC_TOOL,
   THREE_POINT_ARC_TOOL,
 } from './drawing-tools';
 import { DIMENSION_TOOL, SELECT_TOOL, TRIM_TOOL } from './editing-tools';
@@ -21,6 +22,7 @@ export const DRAWING_TOOLS: ReadonlySet<SketchToolId> = new Set([
   'circle',
   'arc',
   'threePointArc',
+  'tangentArc',
   'point',
 ]);
 
@@ -48,6 +50,8 @@ export function createTool(id: SketchToolId): ToolInstance {
       return instantiate(ARC_TOOL);
     case 'threePointArc':
       return instantiate(THREE_POINT_ARC_TOOL);
+    case 'tangentArc':
+      return instantiate(TANGENT_ARC_TOOL);
     case 'point':
       return instantiate(POINT_TOOL);
     case 'dimension':

@@ -1,5 +1,5 @@
 // The tools that draw: line (as a chain), rectangle (from two corners, or from its centre), straight slot, circle, arc
-// (from its centre, or through three points) and point.
+// (from its centre, through three points, or continuing a curve along its tangent) and point.
 // Each collects clicks and says which batch a click at the pointer would send: the points the snaps stand for, the
 // entity or the shape the kernel constructs from them, and the relations the snaps implied. The kernel previews that
 // batch at every position of the pointer and applies it on the last click, so that what the tool shows is what it
@@ -7,9 +7,10 @@
 import type { NameId } from '@purrametric/protocol';
 import { named, type Ref, resolveRef, SketchBatch, type SketchPosition } from '@purrametric/store';
 
-import { onPlane, type Planar, signedAngle, sub, X_DIRECTION } from './planar';
+import { leavingCurves, leavingPoint, type Leaving } from './guides';
+import { dot, norm, onPlane, type Planar, signedAngle, sub, X_DIRECTION } from './planar';
 import type { OpConstraint, OpGeometry, OpShape } from './sketch-model';
-import type { Snap } from './snap';
+import { type Snap, type SnapScope, WHOLE_SCOPE } from './snap';
 import {
   NO_PREVIEW,
   pointRef,
@@ -20,8 +21,12 @@ import {
   type ToolContext,
   type ToolEvent,
   type ToolPreview,
+  type LineOrigin,
   type ToolStep,
 } from './tools';
+
+/** Only existing points as targets. */
+const ONLY_POINTS: SnapScope = { kind: 'points' };
 
 /** A step that changes nothing. */
 function stay<S>(state: S): ToolStep<S> {
@@ -64,6 +69,32 @@ function startPoint(start: LineStart): NameId | null {
     return start.ref.type === 'name' ? start.ref.name : null;
   }
   return start.snap.target.kind === 'point' ? start.snap.target.point : null;
+}
+
+/** The curves a line's start lies on by what it snapped to; a point that exists tells it by its constraints. */
+function startCurves(start: LineStart): readonly NameId[] {
+  if (start.kind !== 'snap') {
+    return [];
+  }
+  const { target } = start.snap;
+  switch (target.kind) {
+    case 'curve':
+      return [target.curve];
+    case 'midpoint':
+      return [target.line];
+    case 'offered':
+      return target.offered.type === 'intersection'
+        ? [target.offered.curveA, target.offered.curveB]
+        : [target.offered.curve];
+    case 'point':
+    case 'free':
+      return [];
+  }
+}
+
+/** What a line starts on. */
+function lineOrigin(start: LineStart): LineOrigin {
+  return { point: startPoint(start), curves: startCurves(start) };
 }
 
 /** The position a line starts at. */
@@ -172,7 +203,7 @@ export const LINE_TOOL: SketchTool<LineState> = {
     return { ...NO_PREVIEW, segments: [[startPosition(state.start), cursor.position]] };
   },
   anchor: (state) => (state.start ? startPosition(state.start) : null),
-  lineFrom: ({ start }) => (start ? { point: startPoint(start) } : null),
+  lineFrom: ({ start }) => (start ? lineOrigin(start) : null),
 };
 
 /** The clicks a tool collected, in order. */
@@ -200,6 +231,13 @@ function shapeTool<C extends Clicks>(
     readonly preview?: (clicks: Clicks, cursor: Snap) => ToolPreview;
     /** See `SketchTool.anchor`. */
     readonly anchor?: (clicks: Clicks) => SketchPosition | null;
+    /**
+     * Whether the last click only sets a value of the shape (a radius, a width, a bulge), no point of it: then nothing
+     * but an existing point means anything to it.
+     */
+    readonly lastSetsValue?: boolean;
+    /** See `SketchTool.lineFrom`. */
+    readonly lineFrom?: (clicks: Clicks) => LineOrigin | null;
   } = {},
 ): SketchTool<Clicks> {
   const complete = (clicks: Clicks): clicks is C => clicks.length === given;
@@ -225,6 +263,8 @@ function shapeTool<C extends Clicks>(
     draft,
     preview: (state, cursor) => (cursor && view.preview?.(state, cursor)) ?? NO_PREVIEW,
     anchor: (state) => view.anchor?.(state) ?? null,
+    snapScope: (state) => (view.lastSetsValue && complete(state) ? ONLY_POINTS : WHOLE_SCOPE),
+    lineFrom: (state) => view.lineFrom?.(state) ?? null,
   };
 }
 
@@ -289,7 +329,7 @@ export const SLOT_TOOL = shapeTool<readonly [Snap, Snap]>(
     addShape(batch, { type: 'slot', first, second, width: last.position }, context);
     return batch;
   },
-  { preview: rubberBand, anchor: firstClick },
+  { preview: rubberBand, anchor: firstClick, lastSetsValue: true },
 );
 
 /** A circle from its centre and a point on it; a point it was snapped to gets `PointOnCurve`. */
@@ -302,7 +342,7 @@ export const CIRCLE_TOOL = shapeTool<readonly [Snap]>(
     onCurve(last, addShape(batch, { type: 'circle', center, on: last.position }, context), batch);
     return batch;
   },
-  { preview: rubberBand },
+  { preview: rubberBand, lastSetsValue: true },
 );
 
 /** The state of the arc tool: centre, start, and the angle swept by the pointer since the start. */
@@ -331,6 +371,11 @@ function swept(state: ArcState, position: SketchPosition): ArcState {
   return { ...state, sweep: state.sweep + signedAngle(state.last, direction), last: direction };
 }
 
+/** Whether a snap means more than a place: it stands for a point, or relates a point to something. */
+function isRelated({ target, alignments, paths }: Snap): boolean {
+  return target.kind !== 'free' || alignments.length > 0 || paths.some(({ straight }) => straight);
+}
+
 /** The batch of an arc to `cursor`; none before the pointer moved around the centre or after a full turn. */
 function arcDraft(state: ArcState, cursor: Snap, context: ToolContext): SketchBatch | null {
   const { sweep } = swept(state, cursor.position);
@@ -340,7 +385,7 @@ function arcDraft(state: ArcState, cursor: Snap, context: ToolContext): SketchBa
   const batch = new SketchBatch();
   const center = pointRef(state.center, batch);
   const start = pointRef(state.start, batch);
-  const end = cursor.target.kind === 'point' ? pointRef(cursor, batch) : null;
+  const end = isRelated(cursor) ? pointRef(cursor, batch) : null;
   const shape: OpShape = {
     type: 'centerArc',
     center,
@@ -355,7 +400,8 @@ function arcDraft(state: ArcState, cursor: Snap, context: ToolContext): SketchBa
 
 /**
  * A circular arc from its centre, its start and its end (see `ShapeSpec`). The pointer's motion around the centre is
- * the gesture that decides the direction; the end lies on the circle through the start unless it snaps to a point.
+ * the gesture that decides the direction; the end lies on the circle through the start, and where that circle meets
+ * what it snaps to (a point, a curve, the extension of a line) on that as well.
  */
 export const ARC_TOOL: SketchTool<ArcState> = {
   id: 'arc',
@@ -395,11 +441,97 @@ export const ARC_TOOL: SketchTool<ArcState> = {
     return { ...NO_PREVIEW, segments: [[state.center.position, (state.start ?? cursor).position]] };
   },
   anchor: () => null,
+  excluded: ({ start }) => new Set(start?.target.kind === 'point' ? [start.target.point] : []),
+  // With its centre and start placed its radius is fixed: its end can only lie on that circle.
+  snapScope: ({ center, start }) =>
+    center && start
+      ? {
+          kind: 'circle',
+          center: center.position,
+          radius: norm(directionFrom(center, start.position)),
+        }
+      : WHOLE_SCOPE,
+};
+
+/** The state of the tangent arc tool: where the arc starts and how it leaves there, once that is placed. */
+export interface TangentArcState {
+  readonly start: Snap | null;
+  readonly leaving: Leaving | null;
+}
+
+const NO_TANGENT_ARC: TangentArcState = { start: null, leaving: null };
+
+/** How an arc leaves what a click snapped to, or none if that lies on no curve it could be tangent to. */
+function leavingFrom(start: Snap, context: ToolContext): Leaving | null {
+  const { target, position } = start;
+  if (target.kind === 'point') {
+    return leavingPoint(target.point, context.lookup, context.outside);
+  }
+  // The centre of an edge lies on no curve; everything else names the curves it lies on.
+  if (target.kind === 'offered' && target.offered.type === 'center') {
+    return null;
+  }
+  return leavingCurves(startCurves({ kind: 'snap', snap: start }), position, context.lookup, context.outside);
+}
+
+/** The batch of a tangent arc to `cursor`; none before its start is placed or with its end on its start. */
+function tangentArcDraft({ start, leaving }: TangentArcState, cursor: Snap, context: ToolContext): SketchBatch | null {
+  if (!start || !leaving || samePosition(start.position, cursor.position)) {
+    return null;
+  }
+  const chord = sub(onPlane(cursor.position), onPlane(start.position));
+  const forward = leaving.fixed || dot(chord, leaving.direction) >= 0;
+  const [x, y] = leaving.direction;
+  const batch = new SketchBatch();
+  const from = pointRef(start, batch);
+  const to = pointRef(cursor, batch);
+  const arc = addShape(
+    batch,
+    { type: 'tangentArc', start: from, end: to, tangent: forward ? [x, y, 0] : [-x, -y, 0] },
+    context,
+  );
+  batch.add({ type: 'addConstraint', constraint: { type: 'tangent', curveA: arc, curveB: named(leaving.curve) } });
+  return batch;
+}
+
+/**
+ * A circular arc that continues a curve: a click on the end of a line or an arc, or anywhere on a line, a circle or an
+ * arc, starts it there; it leaves along the tangent there and ends at the next click, kept `Tangent` to the curve. From
+ * the end of a curve it runs on away from the curve, wherever its end lies; from the middle of a curve the pointer
+ * chooses the way. A click on nothing that has a tangent starts nothing.
+ */
+export const TANGENT_ARC_TOOL: SketchTool<TangentArcState> = {
+  id: 'tangentArc',
+  initial: () => NO_TANGENT_ARC,
+  handle(state, event, context) {
+    if (event.type === 'escape') {
+      return escape(state.start !== null, NO_TANGENT_ARC);
+    }
+    if (event.type === 'applied') {
+      return stay(NO_TANGENT_ARC);
+    }
+    const snapped = snapOf(event);
+    if (event.type !== 'down' || !snapped) {
+      return stay(state);
+    }
+    if (!state.start) {
+      const leaving = leavingFrom(snapped, context);
+      return stay(leaving ? { start: snapped, leaving } : state);
+    }
+    const batch = tangentArcDraft(state, snapped, context);
+    return batch ? { state, effects: [send(batch)] } : stay(state);
+  },
+  draft: tangentArcDraft,
+  preview: () => NO_PREVIEW,
+  anchor: () => null,
+  excluded: ({ start }) => new Set(start?.target.kind === 'point' ? [start.target.point] : []),
 };
 
 /**
  * A circular arc through three points: its start, its end, and a third point that sets its bulge (see `ShapeSpec`). A
- * third point snapped to a point of the sketch gets `PointOnCurve`.
+ * third point snapped to a point of the sketch gets `PointOnCurve`. Between start and end the chord is drawn like a line
+ * and snaps like one (tangent, perpendicular, parallel). The chord is no entity a relation could name: this places the
+ * end, and only the relations of the end itself (`PointOnCurve` on what it snapped to) stay.
  */
 export const THREE_POINT_ARC_TOOL = shapeTool<readonly [Snap, Snap]>(
   'threePointArc',
@@ -411,7 +543,15 @@ export const THREE_POINT_ARC_TOOL = shapeTool<readonly [Snap, Snap]>(
     onCurve(last, addShape(batch, { type: 'arcThrough', start, end, through: last.position }, context), batch);
     return batch;
   },
-  { preview: rubberBand, anchor: firstClick },
+  {
+    preview: rubberBand,
+    anchor: firstClick,
+    lastSetsValue: true,
+    lineFrom: (clicks) => {
+      const [first] = clicks;
+      return first && clicks.length === 1 ? lineOrigin({ kind: 'snap', snap: first }) : null;
+    },
+  },
 );
 
 /** A point entity: a point that means something on its own, e.g. the centre of a hole. */

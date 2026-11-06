@@ -162,6 +162,7 @@ export const en = {
   'tip.tool.slot': 'Draw a straight slot from the centres of its ends and its width.',
   'tip.tool.circle': 'Draw a circle from its centre and a point on it.',
   'tip.tool.arc': 'Draw an arc from its centre, its start and its end.',
+  'tip.tool.tangentArc': 'Continue a curve with an arc that leaves along its tangent.',
   'tip.tool.threePointArc': 'Draw an arc from its start and its end through a third point.',
   'tip.tool.point': 'Place a point.',
   'tip.tool.dimension': 'Add a distance, radius, diameter or angle with its value.',
@@ -187,6 +188,7 @@ export const en = {
   'tool.slot': 'Slot',
   'tool.circle': 'Circle',
   'tool.arc': 'Arc',
+  'tool.tangentArc': 'Tangent arc',
   'tool.threePointArc': '3-point arc',
   'tool.point': 'Point',
   'tool.dimension': 'Dimension',
@@ -352,6 +354,7 @@ export const en = {
   'hint.tool.slot': 'Click the centres of both ends, then a point that sets the width.',
   'hint.tool.circle': 'Click the centre, then a point on the circle.',
   'hint.tool.arc': 'Click the centre, the start and the end. The pointer’s motion sets the direction.',
+  'hint.tool.tangentArc': 'Click the end of a line or an arc, or anywhere on a curve, then the end of the arc.',
   'hint.tool.threePointArc': 'Click the start and the end, then a point the arc runs through.',
   'hint.tool.point': 'Click to place a point.',
   'hint.tool.dimension':

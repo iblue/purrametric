@@ -72,7 +72,9 @@ describe('paintSketch', () => {
         position: [1, 1, 0],
         target,
         inference: { kind: 'horizontal' },
-        alignments: [{ axis: 'vertical', point: 1, from: [1, 5, 0] }],
+        alignments: [{ axis: 'vertical', point: 1 }],
+        paths: [{ curve: 1000, straight: false }],
+        guideOrigins: [[1, 5, 0]],
       };
       expect(() =>
         paintSketch(OVERLAY, {

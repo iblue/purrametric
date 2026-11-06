@@ -36,7 +36,19 @@ end: R | null,
 /**
  * Whether the arc runs counterclockwise from `start`, else clockwise.
  */
-counterclockwise: boolean, } | { "type": "slot", 
+counterclockwise: boolean, } | { "type": "tangentArc", 
+/**
+ * Start point.
+ */
+start: R, 
+/**
+ * End point.
+ */
+end: R, 
+/**
+ * The direction the arc leaves its start in.
+ */
+tangent: [number, number, number], } | { "type": "slot", 
 /**
  * The centre of the arc at the start of the axis.
  */

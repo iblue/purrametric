@@ -5,14 +5,17 @@ import { describe, expect, it } from 'vitest';
 import {
   ARC_TOOL,
   CENTER_RECTANGLE_TOOL,
+  type Clicks,
   CIRCLE_TOOL,
   LINE_TOOL,
   POINT_TOOL,
   RECTANGLE_TOOL,
   SLOT_TOOL,
+  TANGENT_ARC_TOOL,
   THREE_POINT_ARC_TOOL,
 } from './drawing-tools';
 import { DIMENSION_TOOL, SELECT_TOOL, TRIM_TOOL } from './editing-tools';
+import { NO_OUTSIDE_CURVES } from './guides';
 import { type Candidate, OFFSET_PAGE } from './dimensions';
 import { lookupSketch } from './sketch-model';
 import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP, TEST_SKETCH } from './sketch.fixture';
@@ -20,20 +23,20 @@ import type { SketchHit, Snap, SnapTarget } from './snap';
 import { instantiate, NO_PREVIEW, type SketchTool, type ToolContext, type ToolEffect, type ToolEvent } from './tools';
 
 function context(construction = false): ToolContext {
-  return { construction, lookup: TEST_LOOKUP };
+  return { construction, lookup: TEST_LOOKUP, outside: NO_OUTSIDE_CURVES };
 }
 
 /** The tools' context with the model before the sketch. */
 function modelContext(): ToolContext {
-  return { construction: false, lookup: MODEL_LOOKUP };
+  return { construction: false, lookup: MODEL_LOOKUP, outside: NO_OUTSIDE_CURVES };
 }
 
 function free(x: number, y: number, inference: Snap['inference'] = null): Snap {
-  return { position: [x, y, 0], target: { kind: 'free' }, inference, alignments: [] };
+  return { position: [x, y, 0], target: { kind: 'free' }, inference, alignments: [], paths: [], guideOrigins: [] };
 }
 
 function snapped(x: number, y: number, target: SnapTarget): Snap {
-  return { position: [x, y, 0], target, inference: null, alignments: [] };
+  return { position: [x, y, 0], target, inference: null, alignments: [], paths: [], guideOrigins: [] };
 }
 
 function event(
@@ -649,7 +652,9 @@ describe('SELECT_TOOL', () => {
       ],
     });
     const click = event('doubleClick', free(5, 0), { kind: 'curve', name: LINE_1, position: [5, 0, 0] });
-    expect(run(SELECT_TOOL, [click], { construction: false, lookup: offset }).effects).toEqual([
+    expect(
+      run(SELECT_TOOL, [click], { construction: false, lookup: offset, outside: NO_OUTSIDE_CURVES }).effects,
+    ).toEqual([
       {
         type: 'dimension',
         place: OFFSET_PAGE,
@@ -668,6 +673,9 @@ const lineTo = (end: Snap) => batch(run(LINE_TOOL, [event('down', free(0, 0)), e
 const constraintsOf = (ops: readonly Op[]) => ops.flatMap((op) => (op.type === 'addConstraint' ? [op.constraint] : []));
 
 const offered = (kind: Revived<SnapKindView>): SnapTarget => ({ kind: 'offered', offered: kind });
+
+/** A free position on the path from an end of the curve 7. */
+const onPath = (straight: boolean): Snap => ({ ...free(5, 3), paths: [{ curve: 7, straight }] });
 
 describe('what a snap means', () => {
   it('puts a point on both curves of an intersection', () => {
@@ -743,6 +751,24 @@ describe('what a snap means', () => {
     }
   });
 
+  it('keeps a point on the extension of a line, and on the tangent path of an arc makes no relation', () => {
+    expect(constraintsOf(lineTo(onPath(true)))).toEqual([{ type: 'pointOnCurve', point: created(1), curve: named(7) }]);
+    expect(constraintsOf(lineTo(onPath(false)))).toEqual([]);
+  });
+
+  it('ends an arc around a centre on the extension of a line', () => {
+    const clicks = [event('down', free(0, 0)), event('down', free(5, 0)), event('move', free(0, 5))];
+    const end = { ...onPath(true), position: [0, 5, 0] as const };
+    const ops = batch(run(ARC_TOOL, [...clicks, event('down', end)]).effects);
+    expect(ops.at(-1)).toMatchObject({ type: 'addShape', shape: { end: { type: 'created' } } });
+    expect(constraintsOf(ops)).toMatchObject([{ type: 'pointOnCurve', curve: named(7) }]);
+    // Free, or on the tangent path of an arc, it only takes a direction.
+    const direction = batch(
+      run(ARC_TOOL, [...clicks, event('down', { ...onPath(false), position: [0, 5, 0] })]).effects,
+    );
+    expect(direction.at(-1)).toMatchObject({ type: 'addShape', shape: { end: null } });
+  });
+
   it('makes no relation on the angle raster', () => {
     expect(constraintsOf(lineTo(free(5, 5, { kind: 'angle' })))).toEqual([]);
   });
@@ -751,8 +777,8 @@ describe('what a snap means', () => {
     const end: Snap = {
       ...free(5, 3),
       alignments: [
-        { axis: 'horizontal', point: 8, from: [0, 3, 0] },
-        { axis: 'vertical', point: 9, from: [5, 0, 0] },
+        { axis: 'horizontal', point: 8 },
+        { axis: 'vertical', point: 9 },
       ],
     };
     expect(constraintsOf(lineTo(end))).toEqual([
@@ -778,9 +804,15 @@ describe('what a snap means', () => {
 
   it('tells where a line starts, for the directions from there', () => {
     const fromPoint = run(LINE_TOOL, [event('down', snapped(0, 0, { kind: 'point', point: 3 }))]).instance;
-    expect(fromPoint.lineFrom()).toEqual({ point: 3 });
+    expect(fromPoint.lineFrom()).toEqual({ point: 3, curves: [] });
     const fromNothing = run(LINE_TOOL, [event('down', free(0, 0))]).instance;
-    expect(fromNothing.lineFrom()).toEqual({ point: null });
+    expect(fromNothing.lineFrom()).toEqual({ point: null, curves: [] });
+    const fromCurve = run(LINE_TOOL, [event('down', snapped(0, 0, { kind: 'curve', curve: 7 }))]).instance;
+    expect(fromCurve.lineFrom()).toEqual({ point: null, curves: [7] });
+    const fromCrossing = run(LINE_TOOL, [
+      event('down', snapped(0, 0, offered({ type: 'intersection', curveA: 7, curveB: 8 }))),
+    ]).instance;
+    expect(fromCrossing.lineFrom()).toEqual({ point: null, curves: [7, 8] });
     expect(instantiate(LINE_TOOL).lineFrom()).toBeNull();
     expect(instantiate(CIRCLE_TOOL).lineFrom()).toBeNull();
   });
@@ -827,12 +859,143 @@ describe('dragging onto a snap', () => {
   });
 
   it('marks the snap only while dragging a point', () => {
+    expect(instantiate(SELECT_TOOL).marksSnap()).toBe(false);
     const { instance } = run(SELECT_TOOL, [event('down', free(10, 0), point(2))]);
     expect(instance.marksSnap()).toBe(false);
     instance.handle(event('move', free(40, 0)), context());
     expect(instance.marksSnap()).toBe(true);
+    const onCurve = run(SELECT_TOOL, [
+      event('down', free(5, 0), { kind: 'curve', name: LINE_1, position: [5, 0, 0] }),
+      event('move', free(5, 40)),
+    ]).instance;
+    expect(onCurve.marksSnap()).toBe(false);
     expect(instantiate(TRIM_TOOL).marksSnap()).toBe(false);
     expect(instantiate(DIMENSION_TOOL).marksSnap()).toBe(false);
     expect(instantiate(LINE_TOOL).marksSnap()).toBe(true);
+  });
+});
+
+describe('what a tool lets the pointer snap to', () => {
+  it('draws the chord of a 3-point arc like a line, between its first two clicks only', () => {
+    const tool = instantiate<Clicks>(THREE_POINT_ARC_TOOL);
+    expect(tool.lineFrom()).toBeNull();
+    tool.handle(event('down', snapped(0, 0, { kind: 'curve', curve: 7 })), context());
+    expect(tool.lineFrom()).toEqual({ point: null, curves: [7] });
+    tool.handle(event('down', free(5, 0)), context());
+    expect(tool.lineFrom()).toBeNull();
+  });
+
+  it('starts the chord of a 3-point arc at the point it snapped to', () => {
+    const tool = instantiate<Clicks>(THREE_POINT_ARC_TOOL);
+    tool.handle(event('down', snapped(0, 0, { kind: 'point', point: 3 })), context());
+    expect(tool.lineFrom()).toEqual({ point: 3, curves: [] });
+  });
+
+  it('fixes the end of an arc to its circle once its centre and start are placed', () => {
+    const tool = instantiate(ARC_TOOL);
+    expect(tool.snapScope()).toEqual({ kind: 'everything' });
+    tool.handle(event('down', free(1, 1)), context());
+    expect(tool.snapScope()).toEqual({ kind: 'everything' });
+    tool.handle(event('down', free(4, 5)), context());
+    expect(tool.snapScope()).toEqual({ kind: 'circle', center: [1, 1, 0], radius: 5 });
+  });
+
+  it('excludes the start of an arc from its end', () => {
+    const tool = instantiate(ARC_TOOL);
+    tool.handle(event('down', free(1, 1)), context());
+    tool.handle(event('down', snapped(4, 5, { kind: 'point', point: 3 })), context());
+    expect(tool.excluded(TEST_LOOKUP)).toEqual(new Set([3]));
+  });
+
+  it('takes only points for a click that sets a value, not for one that places a point', () => {
+    for (const [tool, placing] of [
+      [CIRCLE_TOOL, 1],
+      [THREE_POINT_ARC_TOOL, 2],
+      [SLOT_TOOL, 2],
+    ] as const) {
+      const instance = instantiate<Clicks>(tool);
+      for (let click = 0; click < placing; click++) {
+        expect(instance.snapScope()).toEqual({ kind: 'everything' });
+        instance.handle(event('down', free(click * 10, 3)), context());
+      }
+      expect(instance.snapScope()).toEqual({ kind: 'points' });
+    }
+    const rectangle = instantiate<Clicks>(RECTANGLE_TOOL);
+    rectangle.handle(event('down', free(0, 3)), context());
+    expect(rectangle.snapScope()).toEqual({ kind: 'everything' });
+  });
+});
+
+/** The shape and the constraints of the arc from a start to (20, 20), on a line from (0, 0) to (10, 0) at the origin. */
+const arcFrom = (start: Snap, end: Snap = free(20, 20)) => {
+  const ops = batch(run(TANGENT_ARC_TOOL, [event('down', start), event('down', end)]).effects);
+  return { shape: ops.find((op) => op.type === 'addShape'), constraints: constraintsOf(ops) };
+};
+
+describe('TANGENT_ARC_TOOL', () => {
+  it('starts nothing on a click in the open', () => {
+    const { instance, effects } = run(TANGENT_ARC_TOOL, [event('down', free(5, 5)), event('down', free(9, 9))]);
+    expect(effects).toEqual([]);
+    expect(instance.draft(free(9, 9), context())).toBeNull();
+  });
+
+  it('runs on from the end of a line, away from the line, wherever its end lies', () => {
+    const ahead = arcFrom(snapped(10, 0, { kind: 'point', point: 2 }));
+    expect(ahead.shape).toMatchObject({ shape: { type: 'tangentArc', start: named(2), tangent: [1, 0, 0] } });
+    const behind = arcFrom(snapped(10, 0, { kind: 'point', point: 2 }), free(-5, 5));
+    expect(behind.shape).toMatchObject({ shape: { tangent: [1, 0, 0] } });
+    expect(ahead.constraints.at(-1)).toMatchObject({ type: 'tangent', curveB: named(LINE_1) });
+  });
+
+  it('leaves the middle of a line either way, as the pointer chooses, staying on the line', () => {
+    const middle = snapped(5, 0, { kind: 'curve', curve: LINE_1 });
+    expect(arcFrom(middle).shape).toMatchObject({ shape: { tangent: [1, 0, 0] } });
+    expect(arcFrom(middle, free(-5, 5)).shape).toMatchObject({ shape: { tangent: [-1, -0, 0] } });
+    const { constraints } = arcFrom(middle);
+    expect(constraints[0]).toMatchObject({ type: 'pointOnCurve', curve: named(LINE_1) });
+    expect(constraints.at(-1)).toMatchObject({ type: 'tangent', curveB: named(LINE_1) });
+  });
+
+  it('leaves a circle along its tangent at any place', () => {
+    // The circle 6 of the test sketch around the point 7.
+    const center = TEST_LOOKUP.position(7) ?? [0, 0, 0];
+    const start = snapped(center[0] + 3, center[1], { kind: 'curve', curve: 6 });
+    const { shape, constraints } = arcFrom(start, free(center[0] + 3, center[1] + 8));
+    expect(shape).toMatchObject({ shape: { tangent: [expect.closeTo(0), expect.closeTo(1), 0] } });
+    expect(constraints.at(-1)).toMatchObject({ type: 'tangent', curveB: named(6) });
+  });
+
+  it('starts nothing on the centre of an edge, which lies on no curve', () => {
+    const centre = snapped(0, 0, offered({ type: 'center', curve: MODEL.circle }));
+    const { effects } = run(TANGENT_ARC_TOOL, [event('down', centre), event('down', free(9, 9))], modelContext());
+    expect(effects).toEqual([]);
+  });
+
+  it('makes the relations of what the end snapped to', () => {
+    const { constraints } = arcFrom(
+      snapped(10, 0, { kind: 'point', point: 2 }),
+      snapped(20, 20, { kind: 'curve', curve: 6 }),
+    );
+    expect(constraints).toContainEqual({ type: 'pointOnCurve', point: created(0), curve: named(6) });
+  });
+
+  it('takes no second click on its start, and starts over after an arc', () => {
+    const start = snapped(10, 0, { kind: 'point', point: 2 });
+    const { instance, effects } = run(TANGENT_ARC_TOOL, [event('down', start), event('down', start)]);
+    expect(effects).toEqual([]);
+    instance.handle({ type: 'applied', created: [] }, context());
+    expect(instance.draft(free(20, 20), context())).toBeNull();
+  });
+
+  it('leaves its start out of what the end can snap to', () => {
+    const { instance } = run(TANGENT_ARC_TOOL, [event('down', snapped(10, 0, { kind: 'point', point: 2 }))]);
+    expect(instance.excluded(TEST_LOOKUP)).toEqual(new Set([2]));
+  });
+
+  it('drops its start on Escape, and leaves the tool on a second', () => {
+    const { instance } = run(TANGENT_ARC_TOOL, [event('down', snapped(10, 0, { kind: 'point', point: 2 }))]);
+    expect(instance.handle({ type: 'escape' }, context())).toEqual([]);
+    expect(instance.draft(free(20, 20), context())).toBeNull();
+    expect(instance.handle({ type: 'escape' }, context())).toEqual([{ type: 'exitTool' }]);
   });
 });

@@ -726,6 +726,11 @@ fn shape_of<R, Q, X>(spec: &ShapeSpec<R>, mut r: impl FnMut(&R) -> Result<Q, X>)
             end: r(end)?,
             through: Vec3::from(*through),
         },
+        ShapeSpec::TangentArc { start, end, tangent } => Shape::TangentArc {
+            start: r(start)?,
+            end: r(end)?,
+            tangent: Vec3::from(*tangent),
+        },
         ShapeSpec::CenterArc {
             center,
             start,
