@@ -44,6 +44,7 @@ mod surface_lift;
 mod surface_special;
 mod surface_straight;
 mod surface_surface;
+mod surface_sweep;
 #[cfg(test)]
 mod surface_test_support;
 mod surface_traced;
@@ -51,7 +52,7 @@ mod traced;
 mod triangulation;
 
 pub use align::LoopPiece;
-pub use create::{Extruded, Revolved};
+pub use create::{Extruded, Revolved, SweptAlong};
 pub use flatten::Flattened;
 pub use result::{
     BranchEnds, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint, CurveSurfaceIntersection,
@@ -62,7 +63,7 @@ pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 
-use pm_geometry::{Curve, CurveEval, Frame, Line, PCurve, Plane, Surface};
+use pm_geometry::{Curve, CurveEval, Frame, Line, PCurve, Plane, Surface, Twist};
 use std::cmp::Ordering;
 
 use pm_numerics::{
@@ -121,6 +122,56 @@ pub trait GeometricAlgorithmsCurve {
     /// # Cost
     /// O(1): three evaluations, an arc tangent and a sine and cosine.
     fn revolve(&self, t0: f64, t1: f64, axis: &Line, angle: f64, tol: f64) -> Option<Revolved>;
+
+    /// The surface the curve over [t0, t1] sweeps moved along `spine` from the parameter `at`, where it lies, to `to`,
+    /// twisted by `twist` (see [`pm_geometry::SweepSurface`]), with the curves in its parameter plane of its rims and
+    /// side lines: a cylinder about a straight spine or a torus about a circular one where the curve is a circle in the
+    /// normal plane with its centre on the spine within `tol`, otherwise a sweep surface. See [`SweptAlong`].
+    ///
+    /// # Parameters
+    /// - `t0`, `t1`: the range of the curve, in whose middle the orientation is read.
+    /// - `spine`: the plane curve along which the curve moves.
+    /// - `binormal`: the unit normal of the plane of the spine.
+    /// - `span`: (at, to), the parameters of the spine where the piece starts (the curve lies there) and where it ends;
+    ///   `to` < `at` runs against the parameter of the spine.
+    /// - `twist`: how the curve turns about the tangent of the spine.
+    /// - `tol`: the distance within which a circle counts as a ring about the spine, in model units.
+    ///
+    /// # Returns
+    /// The surface with the curves of its rims (v = at and v = to) and side lines (u fixed, parameter v).
+    ///
+    /// # Preconditions
+    /// Those of [`pm_geometry::SweepSurface::new`]; t0 ≤ t1; `at` ≠ `to`; `tol` > 0.
+    ///
+    /// # Cost
+    /// One sweep surface and the first derivatives of it once.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Frame, Line, Surface, Twist};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A ring about a straight spine sweeps a cylinder, whatever the twist.
+    /// let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+    /// let ring = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
+    /// let s = ring.sweep_along(0.0, 6.0, &spine, Vec3::X, (0.0, 5.0), Twist::Rate(0.3), 1e-6);
+    /// assert!(matches!(s.surface, Surface::Cylinder(_)));
+    /// ```
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the range of the curve and the five data of the motion"
+    )]
+    fn sweep_along(
+        &self,
+        t0: f64,
+        t1: f64,
+        spine: &Curve,
+        binormal: Vec3,
+        span: (f64, f64),
+        twist: Twist,
+        tol: f64,
+    ) -> SweptAlong;
 
     /// The curve in the parameter plane of `plane` with the same parameter: exact, because the map into the plane is
     /// affine (an isometry).
@@ -761,6 +812,19 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn revolve(&self, t0: f64, t1: f64, axis: &Line, angle: f64, tol: f64) -> Option<Revolved> {
         create::revolve(self, t0, t1, axis, angle, tol)
+    }
+
+    fn sweep_along(
+        &self,
+        t0: f64,
+        t1: f64,
+        spine: &Curve,
+        binormal: Vec3,
+        span: (f64, f64),
+        twist: Twist,
+        tol: f64,
+    ) -> SweptAlong {
+        create::sweep(self, t0, t1, spine, binormal, span, twist, tol)
     }
 
     fn pcurve_on(&self, surface: &Surface, t0: f64, t1: f64, closed: bool) -> Result<(PCurve, f64), IntersectionError> {

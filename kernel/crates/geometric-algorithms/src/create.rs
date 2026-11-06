@@ -14,7 +14,7 @@ use std::f64::consts::{PI, TAU};
 use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame,
     Frame2, Line, Line2, NurbsCurve2, NurbsSurface, PCurve, PCurveEval, Plane, Sinusoid2, Sphere, Surface,
-    SurfaceCurve, SurfaceEval, SurfaceSide, Torus, periods_between, representative_from,
+    SurfaceCurve, SurfaceEval, SurfaceSide, SweepSurface, Torus, Twist, periods_between, representative_from,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
@@ -127,6 +127,168 @@ impl Revolved {
             }
             _ => PCurve::Line2(Line2::new(at, Vec2::X)),
         }
+    }
+}
+
+/// The surface a curve sweeps moved along a piece of a plane spine curve and twisted about it, with everything a sweep
+/// needs for a side face: the profile carried by the motion of a [`SweepSurface`] from the parameter `at` of the spine
+/// to `to`.
+///
+/// Invariant: `surface(start(t))` is curve(t), `surface(end(t))` is curve(t) carried to v = `to`, and
+/// `surface(side(t)(v))` is curve(t) carried to v, for v the parameter of the spine, each within the tolerance of the
+/// sweep (exactly for a sweep surface). Established by [`sweep`].
+///
+/// # Cost
+/// The surface plus two curves in the plane and the description of a side line, about 300 bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SweptAlong {
+    /// The swept surface: a cylinder, a torus or a sweep surface.
+    pub surface: Surface,
+    /// The curve itself in the parameter plane of `surface`, with its parameter.
+    pub start: PCurve,
+    /// The curve carried to v = `to` in the parameter plane of `surface`, with its parameter.
+    pub end: PCurve,
+    /// The normal of `surface` is −(curve′ × w) instead of curve′ × w, with w the velocity of the point of the curve as
+    /// it travels from `at` towards `to`.
+    pub normal_reversed: bool,
+    /// The side line through the start at t is `side_origin(t)` + v · `side_direction`.
+    side_origin: SideOrigin,
+    side_direction: Vec2,
+}
+
+/// Where the side line of a [`SweptAlong`] at the parameter t of the curve lies at v = 0: (a · t + b, c · t + d) with
+/// (a, b, c, d) the four numbers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SideOrigin(f64, f64, f64, f64);
+
+impl SweptAlong {
+    /// The path of the point curve(t) in the parameter plane, with the parameter of the spine: a line along v on a
+    /// sweep surface, an oblique line on a cylinder or a torus, where the twist runs along u.
+    pub fn side(&self, t: f64) -> PCurve {
+        let SideOrigin(a, b, c, d) = self.side_origin;
+        PCurve::Line2(Line2::new(Vec2::new(a * t + b, c * t + d), self.side_direction))
+    }
+}
+
+/// See [`crate::GeometricAlgorithmsCurve::sweep_along`]. A circle in the normal plane of the spine at `at` with its
+/// centre on the spine sweeps a cylinder about a straight spine and a torus about a circular one, whatever the twist,
+/// which is a symmetry of both: its angle within the tolerance against the tangent (|z × T| · r) and its centre within
+/// the tolerance of the spine. Every other curve sweeps a [`SweepSurface`]. Whether the normal is reversed is read in
+/// the middle of the range of the curve, from the derivatives of the sweep surface.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the range of the curve and the five data of the motion"
+)]
+pub(crate) fn sweep(
+    curve: &Curve,
+    t0: f64,
+    t1: f64,
+    spine: &Curve,
+    binormal: Vec3,
+    (at, to): (f64, f64),
+    twist: Twist,
+    tol: f64,
+) -> SweptAlong {
+    assert!(
+        compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") == Ordering::Greater,
+        "a tolerance is positive, got {tol}"
+    );
+    let general = SweepSurface::new(curve.clone(), spine.clone(), binormal, at, twist);
+    let rate = general.rate();
+    let folded = match (curve, spine) {
+        (Curve::Circle(c), Curve::Line(line)) if is_normal_ring(c, spine, at, tol) => {
+            let d = line.direction();
+            let f = c.frame();
+            let eps = signum_of_unit(f.z().dot(d));
+            let frame = Frame::from_axes(f.origin(), f.x(), f.y(), f.z());
+            // u = t + ε·rate·(v − at), v = ε·(v − at) on the cylinder of the frame of the circle.
+            Some((
+                Surface::Cylinder(Cylinder::new(frame, c.radius())),
+                PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+                PCurve::Line2(Line2::new(Vec2::new(eps * rate * (to - at), eps * (to - at)), Vec2::X)),
+                SideOrigin(1.0, -eps * rate * at, 0.0, -eps * at),
+                Vec2::new(eps * rate, eps),
+            ))
+        }
+        (Curve::Circle(c), Curve::Circle(s)) if is_normal_ring(c, spine, at, tol) => {
+            // The torus about the axis of the spine with x towards the centre of the ring: u = v − at along the spine,
+            // and the angle of the tube β + σ·t − rate·R·(v − at), the twist turning the tube about the tangent.
+            let axis = s.frame().z();
+            let centre = s.frame().origin();
+            let out = (c.frame().origin() - centre)
+                .perpendicular_to(axis)
+                .normalized()
+                .expect("a ring on a circle lies off its axis");
+            let frame = Frame::from_axes(centre, out, axis.cross(out), axis);
+            let tube = |p: Vec3| atan2((p).dot(axis), (p).dot(out));
+            let beta = tube(c.frame().x());
+            let sigma = signum_of_unit(c.frame().x().cross(c.frame().y()).dot(out.cross(axis)));
+            let slope = rate * s.radius();
+            Some((
+                Surface::Torus(Torus::new(frame, s.radius(), c.radius())),
+                PCurve::Line2(Line2::new(Vec2::new(0.0, beta), Vec2::new(0.0, sigma))),
+                PCurve::Line2(Line2::new(
+                    Vec2::new(to - at, beta - slope * (to - at)),
+                    Vec2::new(0.0, sigma),
+                )),
+                SideOrigin(0.0, -at, sigma, beta + slope * at),
+                Vec2::new(1.0, -slope),
+            ))
+        }
+        _ => None,
+    };
+    let middle = (t0 + t1) / 2.0;
+    let d = general.derivatives(middle, at, 1);
+    let forward = signum_of_unit(to - at);
+    let swept = d.at(1, 0).cross(d.at(0, 1) * forward);
+    let (surface, start, end, side_origin, side_direction) = match folded {
+        Some(parts) => parts,
+        None => (
+            Surface::Sweep(Arc::new(general)),
+            PCurve::Line2(Line2::new(Vec2::new(0.0, at), Vec2::X)),
+            PCurve::Line2(Line2::new(Vec2::new(0.0, to), Vec2::X)),
+            SideOrigin(1.0, 0.0, 0.0, 0.0),
+            Vec2::Y,
+        ),
+    };
+    let uv = start.eval(middle);
+    let normal_reversed = is_reversed(surface.normal(uv.x, uv.y), swept);
+    SweptAlong {
+        surface,
+        start,
+        end,
+        normal_reversed,
+        side_origin,
+        side_direction,
+    }
+}
+
+/// True if the circle lies in the normal plane of the spine at `at` with its centre on the spine there: its tilt
+/// against the tangent times its radius (the most a point of it leaves the normal plane) and the distance of its centre
+/// from the spine together within `tol`.
+fn is_normal_ring(circle: &Circle, spine: &Curve, at: f64, tol: f64) -> bool {
+    let tangent = spine
+        .derivative(at)
+        .normalized()
+        .expect("the spine of a sweep has a tangent everywhere");
+    let tilt = circle.frame().z().cross(tangent).length() * circle.radius();
+    let offset = circle.frame().origin().dist(spine.eval(at));
+    match classify(tilt + offset, tol) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    }
+}
+
+/// The sign of a number that is not zero by construction (e.g. ±1 from unit vectors, or the change of a parameter
+/// over a segment), as ±1.
+fn signum_of_unit(x: f64) -> f64 {
+    match compare_exact(
+        x,
+        0.0,
+        "a number not zero by construction, whose sign is far from the rounding",
+    ) {
+        Ordering::Greater => 1.0,
+        Ordering::Less | Ordering::Equal => -1.0,
     }
 }
 
@@ -499,6 +661,7 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
         | Surface::Torus(_)
         | Surface::Nurbs(_)
         | Surface::Extrusion(_)
+        | Surface::Sweep(_)
         | Surface::Blend(_) => {
             return None;
         }
@@ -701,7 +864,7 @@ pub(crate) fn has_inverse(surface: &Surface) -> bool {
         | Surface::Sphere(_)
         | Surface::Torus(_)
         | Surface::Nurbs(_) => true,
-        Surface::Extrusion(_) | Surface::Blend(_) => false,
+        Surface::Extrusion(_) | Surface::Blend(_) | Surface::Sweep(_) => false,
     }
 }
 
@@ -997,6 +1160,94 @@ mod tests {
             let swept = curve.derivative(t).cross(vector);
             let n = e.surface.normal(uv.x, uv.y);
             assert_eq!(n.dot(swept) < 0.0, e.normal_reversed, "the orientation at {t}");
+        }
+    }
+
+    /// Checks the invariant of [`SweptAlong`] against the general sweep surface of the same motion: rims and side lines
+    /// on the surface where the general one has its points, and the orientation of the normal.
+    fn check_swept(curve: &Curve, spine: &Curve, (at, to): (f64, f64), twist: Twist, s: &SweptAlong) {
+        let general = SweepSurface::new(curve.clone(), spine.clone(), Vec3::Z, at, twist);
+        let on = |c: &PCurve, x: f64| {
+            let uv = c.eval(x);
+            s.surface.eval(uv.x, uv.y)
+        };
+        let forward = if to > at { 1.0 } else { -1.0 };
+        for i in 0..=8 {
+            let t = 0.7 * i as f64;
+            assert!(on(&s.start, t).dist(curve.eval(t)) < 1e-9, "the start at {t}");
+            assert!(on(&s.end, t).dist(general.eval(t, to)) < 1e-9, "the end at {t}");
+            for v in [at, (at + to) / 2.0, to] {
+                assert!(
+                    on(&s.side(t), v).dist(general.eval(t, v)) < 1e-9,
+                    "the side at {t}, {v}"
+                );
+            }
+            let d = general.derivatives(t, at, 1);
+            let swept = d.at(1, 0).cross(d.at(0, 1) * forward);
+            let uv = s.start.eval(t);
+            assert_eq!(
+                s.surface.normal(uv.x, uv.y).dot(swept) < 0.0,
+                s.normal_reversed,
+                "the orientation at {t}"
+            );
+        }
+    }
+
+    fn ring(spine: &Curve, at: f64, flip: bool) -> Curve {
+        let tangent = spine.derivative(at).normalized().expect("a tangent");
+        let z = if flip { -tangent } else { tangent };
+        Curve::Circle(Circle::new(
+            Frame::new(spine.eval(at), z, Vec3::Z).expect("not parallel"),
+            0.5,
+        ))
+    }
+
+    #[test]
+    fn a_ring_about_a_line_sweeps_a_cylinder_and_about_a_circle_a_torus() {
+        let line = Curve::Line(Line::new(Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.6, 0.8, 0.0)));
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            3.0,
+        ));
+        for flip in [false, true] {
+            for (at, to) in [(0.5, 4.0), (2.0, -1.0)] {
+                for twist in [Twist::Rate(0.0), Twist::Rate(0.7), Twist::Rate(-1.1)] {
+                    let profile = ring(&line, at, flip);
+                    let s = profile.sweep_along(0.0, TAU, &line, Vec3::Z, (at, to), twist, 1e-6);
+                    assert!(matches!(s.surface, Surface::Cylinder(_)), "{}", s.surface);
+                    check_swept(&profile, &line, (at, to), twist, &s);
+                    let profile = ring(&circle, at, flip);
+                    let s = profile.sweep_along(0.0, TAU, &circle, Vec3::Z, (at, to), twist, 1e-6);
+                    assert!(matches!(s.surface, Surface::Torus(_)), "{}", s.surface);
+                    check_swept(&profile, &circle, (at, to), twist, &s);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_other_curve_sweeps_a_sweep_surface() {
+        let ellipse = Curve::Ellipse(Ellipse::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            4.0,
+            2.5,
+        ));
+        let line = Curve::Line(Line::new(Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.6, 0.8, 0.0)));
+        // A ring off the spine, and one about an ellipse.
+        let off = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(1.0, 0.0, 1.0), Vec3::X, Vec3::Z).expect("a frame"),
+            0.5,
+        ));
+        for (profile, spine, span) in [
+            (off, line, (0.0, 3.0)),
+            (ring(&ellipse, 0.4, false), ellipse.clone(), (0.4, 1.5)),
+            (ring(&ellipse, 1.5, true), ellipse, (1.5, 0.4)),
+        ] {
+            for twist in [Twist::Rate(0.0), Twist::Rate(0.9)] {
+                let s = profile.sweep_along(0.0, TAU, &spine, Vec3::Z, span, twist, 1e-6);
+                assert!(matches!(s.surface, Surface::Sweep(_)), "{}", s.surface);
+                check_swept(&profile, &spine, span, twist, &s);
+            }
         }
     }
 

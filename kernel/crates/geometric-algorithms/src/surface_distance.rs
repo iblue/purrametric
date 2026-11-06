@@ -28,7 +28,7 @@ use crate::{DISTANCE_SAMPLES, DistanceCheck, PROJECTION_TARGET};
 /// The projection of a point onto a surface over `uv`: ((u, v), distance).
 ///
 /// # Preconditions
-/// `uv` is finite for a NURBS surface, which has no closed form.
+/// `uv` is finite for a NURBS or a sweep surface, which have no closed form.
 pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
     assert!(!uv.is_empty(), "a projection needs a range, got the empty box");
     Trace::count(Counter::Projections, 1);
@@ -38,7 +38,7 @@ pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
         Surface::Cone(s) => project_analytic(s, point, uv),
         Surface::Sphere(s) => project_analytic(s, point, uv),
         Surface::Torus(s) => project_analytic(s, point, uv),
-        Surface::Nurbs(_) => project_general(surface, point, uv),
+        Surface::Nurbs(_) | Surface::Sweep(_) => project_general(surface, point, uv),
         Surface::Blend(b) => b.nearest(point, uv, PROJECTION_TARGET),
         Surface::Extrusion(s) => project_extrusion(surface, s, point, uv),
     }
@@ -583,7 +583,7 @@ impl<'s> OntoSurface<'s> {
     pub(crate) fn new(surface: &'s Surface, uv: Box2) -> OntoSurface<'s> {
         assert!(!uv.is_empty(), "a projection needs a range, got the empty box");
         let general = match surface {
-            Surface::Nurbs(_) => Some(General::new(surface, uv)),
+            Surface::Nurbs(_) | Surface::Sweep(_) => Some(General::new(surface, uv)),
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)

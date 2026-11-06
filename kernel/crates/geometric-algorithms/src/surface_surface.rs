@@ -9,6 +9,8 @@
 //!   [`crate::surface_axial`].
 //! - **Parallel direction** (straight surfaces along the same direction: their sections across it), see
 //!   [`crate::surface_straight`].
+//! - **Common motion** (sweep surfaces moved by the same motion: their cross sections at a common place along the
+//!   spine), see [`crate::surface_sweep`].
 //! - **Special cases**: two planes; a plane oblique to a cylinder (an ellipse) or to a cone (a conic, or generators
 //!   through its apex); a plane through the axis of a torus (two circles of its tube); two cones with a common apex
 //!   (common generators); two cylinders of equal radius whose axes cross (two ellipses that cross where the cylinders
@@ -37,6 +39,7 @@ use crate::surface_axial::{axial, common_axis, is_of_revolution, lying_about};
 use crate::surface_distance;
 use crate::surface_special::special;
 use crate::surface_straight::{line_range, parallel};
+use crate::surface_sweep::common_motion;
 use crate::surface_traced::traced;
 use crate::{
     BranchEnds, CoincidentRegion, Contact, Hints, IntersectionBranch, IntersectionError, IntersectionPoint,
@@ -262,6 +265,9 @@ fn closed_form(a: &Surface, b: &Surface, region: &SearchRegion, hints: &Hints, t
         return Ok(plane_plane(x, y, region, tol));
     }
     if let Some(g) = axial(a, b, region, tol)? {
+        return Ok(g);
+    }
+    if let Some(g) = common_motion(a, b, region, tol)? {
         return Ok(g);
     }
     if let Some(g) = parallel(a, b, region, tol)? {
@@ -1098,6 +1104,36 @@ mod tests {
         consistent(&e, &c, &x);
         assert_eq!(x.branches.len(), 2);
         assert_eq!(c.intersect(&e, &both, &Hints::default(), TOL), Ok(x.swapped()));
+    }
+
+    #[test]
+    fn two_sweeps_of_one_motion_meet_along_the_paths_of_their_common_points() {
+        use pm_geometry::{Circle, Line, ParameterAxis, SweepSurface, Twist};
+        let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+        let ring = |centre: Vec3| Curve::Circle(Circle::new(frame(centre, Vec3::Z), 1.0));
+        let sweep = |profile: Curve, at: f64| {
+            Surface::Sweep(Arc::new(SweepSurface::new(
+                profile,
+                spine.clone(),
+                Vec3::X,
+                at,
+                Twist::Rate(0.5),
+            )))
+        };
+        let a = sweep(ring(Vec3::ZERO), 0.0);
+        let b = sweep(ring(Vec3::new(1.0, 0.0, 0.0)), 0.0);
+        let r = around(region(3.0), true, true);
+        let x = intersect(&a, &b, &r, &Hints::default());
+        consistent(&a, &b, &x);
+        assert_eq!(x.branches.len(), 2, "{x:?}");
+        assert!(x.regions.is_empty());
+        // The same surface, its profile given where it lies one unit on: it lies on itself.
+        let Surface::Sweep(s) = &a else { unreachable!("a sweep") };
+        let moved = s.parameter_line(ParameterAxis::U, 1.0).expect("the moved profile");
+        let same = sweep(moved, 1.0);
+        let x = intersect(&a, &same, &r, &Hints::default());
+        assert!(x.branches.is_empty(), "{x:?}");
+        assert_eq!(x.regions.len(), 1);
     }
 
     #[test]
