@@ -732,7 +732,8 @@ fn nurbs_pole_limit(
 /// point is sought by Newton from `near` ([`Surface::foot`] to [`PROJECTION_TARGET`]), so that it follows the curve as
 /// the table of [`unrolled`] steps along it; without `near` (the start of the table), or where Newton finds no foot
 /// in the domain (the point lies beside a side that the surface does not continue), the nearest point over the range
-/// of the knots.
+/// of the knots. A sweep surface alike, its nearest point over the whole domain from its cross sections
+/// ([`surface_distance::project_sweep`], which needs no finite range where the spine is a line); it has no pole.
 ///
 /// Decision: Newton is bounded by the ends of the whole domain ([`pm_geometry::Domain::bounds`] over the whole
 /// plane), not by those in the window of a search about `near` ([`Surface::search_window`]), a fraction of a span. A
@@ -742,7 +743,7 @@ fn nurbs_pole_limit(
 /// domain of a NURBS surface is computed once per surface, without fits.
 ///
 /// # Preconditions
-/// The surface is analytic or a NURBS surface.
+/// The surface is analytic, a NURBS or a sweep surface.
 fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: Option<Vec2>) -> Vec2 {
     let p = curve.eval(t);
     let reference = near.unwrap_or(Vec2::ZERO);
@@ -760,9 +761,23 @@ fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: 
                 Err(_) => surface.unrolled(surface_distance::project(surface, p, n.knot_range()).0, near),
             }
         }
+        (Surface::Sweep(sweep), near) => {
+            let domain = surface.domain(Box2::unbounded()).range;
+            let polished = near.and_then(|near| {
+                surface
+                    .foot(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET)
+                    .ok()
+            });
+            let uv = polished.unwrap_or_else(|| surface_distance::project_sweep(surface, sweep, p, domain).0);
+            // No pole: the frame of a sweep is regular wherever it is defined.
+            return match near {
+                Some(near) => surface.unrolled(uv, near),
+                None => uv,
+            };
+        }
         (_, _) => surface
             .uv_of(p, reference)
-            .expect("the curve in the parameter plane is fitted on an analytic or a NURBS surface"),
+            .expect("the curve in the parameter plane is fitted on an analytic, a NURBS or a sweep surface"),
     };
     // The parameters of the table and of the fit reach the end of the range exactly (`part_bound`, the breaks of the
     // spans), so the end is recognized exactly.
@@ -854,8 +869,9 @@ fn reference(table: &[(f64, Vec2)], t: f64) -> Vec2 {
     pa + (pb - pa) * ((t - a) / (b - a))
 }
 
-/// True if [`crate::GeometricAlgorithmsCurve::pcurve_on`] fits curves on `surface`: an analytic or a NURBS surface,
-/// which has an inverse; a procedural surface (an extrusion, a blend surface) has none.
+/// True if [`crate::GeometricAlgorithmsCurve::pcurve_on`] fits curves on `surface`: an analytic, a NURBS or a sweep
+/// surface, which has an inverse (a sweep surface from its cross sections, see
+/// [`surface_distance::project_sweep`]); an extrusion and a blend surface have none.
 pub(crate) fn has_inverse(surface: &Surface) -> bool {
     match surface {
         Surface::Plane(_)
@@ -863,8 +879,9 @@ pub(crate) fn has_inverse(surface: &Surface) -> bool {
         | Surface::Cone(_)
         | Surface::Sphere(_)
         | Surface::Torus(_)
-        | Surface::Nurbs(_) => true,
-        Surface::Extrusion(_) | Surface::Blend(_) | Surface::Sweep(_) => false,
+        | Surface::Nurbs(_)
+        | Surface::Sweep(_) => true,
+        Surface::Extrusion(_) | Surface::Blend(_) => false,
     }
 }
 
@@ -889,7 +906,7 @@ pub(crate) fn distance_along(
 ) -> DistanceCheck {
     assert!(
         has_inverse(surface),
-        "the distance along a curve is measured on an analytic or a NURBS surface, got {surface}"
+        "the distance along a curve is measured on a surface with an inverse, got {surface}"
     );
     assert!(
         !ts.is_empty(),
@@ -1129,7 +1146,7 @@ pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
 mod tests {
     use std::f64::consts::FRAC_PI_2;
 
-    use pm_geometry::{FIT_ACCURACY, KnotVector};
+    use pm_geometry::{FIT_ACCURACY, KnotVector, ParameterAxis};
     use pm_numerics::Transform;
 
     use super::*;
@@ -1494,8 +1511,56 @@ mod tests {
         let (nurbs, cylinder, ellipse) = quarter_cylinder();
         assert!(has_inverse(&nurbs) && has_inverse(&cylinder));
         assert!(has_inverse(&Surface::Plane(Plane::new(frame()))));
-        let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(ellipse, Vec3::Z)));
+        let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(ellipse.clone(), Vec3::Z)));
         assert!(!has_inverse(&extrusion));
+        let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
+        let sweep = SweepSurface::new(ellipse, spine, Vec3::Z, 0.0, Twist::Rate(0.1));
+        assert!(has_inverse(&Surface::Sweep(Arc::new(sweep))));
+    }
+
+    /// A side of a square twisted along the y axis by 0.1 per unit: the line x = 1, z from −1 to 1 at y = 0.
+    fn twisted_side() -> Surface {
+        let profile = Curve::Line(Line::new(Vec3::new(1.0, 0.0, -1.0), Vec3::Z));
+        let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
+        Surface::Sweep(Arc::new(SweepSurface::new(
+            profile,
+            spine,
+            Vec3::Z,
+            0.0,
+            Twist::Rate(0.1),
+        )))
+    }
+
+    #[test]
+    fn a_parameter_line_of_a_sweep_surface_lies_on_its_line_in_the_parameter_plane() {
+        let s = twisted_side();
+        let Surface::Sweep(sweep) = &s else {
+            unreachable!("a sweep")
+        };
+        // The profile moved to v = 3 (a u line) and the path of the point at u = 0.5 (a rail, a v line).
+        let lines = [
+            (
+                sweep.parameter_line(ParameterAxis::U, 3.0).expect("a u line"),
+                (0.0, 2.0),
+                0,
+            ),
+            (
+                sweep.parameter_line(ParameterAxis::V, 0.5).expect("a v line"),
+                (1.0, 8.0),
+                1,
+            ),
+        ];
+        for (curve, (t0, t1), varying) in lines {
+            let (pcurve, error) = curve.pcurve_on(&s, t0, t1, false).expect("fitted on the sweep surface");
+            assert!(error <= FIT_ACCURACY, "{error}");
+            for k in 0..=8 {
+                let t = t0 + (t1 - t0) * f64::from(k) / 8.0;
+                let uv = pcurve.eval(t);
+                let fixed = if varying == 0 { uv.y - 3.0 } else { uv.x - 0.5 };
+                assert!(fixed.abs() < 1e-6, "{curve} at {t}: {uv:?}");
+                assert!(s.eval(uv.x, uv.y).dist(curve.eval(t)) < 1e-6);
+            }
+        }
     }
 
     #[test]

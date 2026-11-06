@@ -306,7 +306,19 @@ fn sweep_square(
     twist: f64,
     operation: ToolOperation,
 ) -> (Reference, Vec<Vec<Name>>) {
-    sketch_on(part, BasePlane::Front, &rectangle(-1.0, -1.0, 2.0, 2.0));
+    sweep_square_at(part, -1.0, path_edits, entities, twist, operation)
+}
+
+/// [`sweep_square`] of the square [x, x + 2] × [−1, 1] on Front.
+fn sweep_square_at(
+    part: &mut Part,
+    x: f64,
+    path_edits: &[SketchEdit],
+    entities: &[usize],
+    twist: f64,
+    operation: ToolOperation,
+) -> (Reference, Vec<Vec<Name>>) {
+    sketch_on(part, BasePlane::Front, &rectangle(x, -1.0, 2.0, 2.0));
     let profile = region(part, 0);
     let names = sketch_on(part, BasePlane::Top, path_edits);
     let entities = entities.iter().map(|&i| reference(part, &names[i][0])).collect();
@@ -615,8 +627,6 @@ fn a_twisted_square_along_a_line_and_a_bend_keeps_its_volume_and_has_a_handle_fo
 }
 
 #[test]
-#[ignore = "fails: the boolean of the pieces of a twisted sweep that runs into itself meets an edge lying in a sweep \
-            face, which has no inverse to fit its curve on (IntersectionFailed, Unsupported)"]
 fn a_twisted_sweep_that_runs_into_itself_builds_their_union_and_warns() {
     let mut part = swept_twisted(&path_into_itself(), &[5, 6], PI);
     part.regenerate(0).expect("the sweep regenerates");
@@ -631,19 +641,84 @@ fn a_twisted_sweep_that_runs_into_itself_builds_their_union_and_warns() {
     assert!(v < along - 1.0 && v > along - 16.0, "{v} against {along}");
 }
 
-/// The volume of all bodies after the last feature.
-fn total_volume(part: &Part) -> f64 {
+/// The chord of the meshes by which [`mesh_volume`] measures: far below the size of the bodies, so that the volume of
+/// the mesh lies within [`MESH_VOLUME_TOL`] of that of the body.
+const MESH_CHORD: f64 = 1e-5;
+
+/// The largest turn of the normal between neighbouring points of the meshes of [`mesh_volume`], in radians: fine
+/// enough that the chord decides.
+const MESH_ANGLE: f64 = 0.01;
+
+/// How close the volume of a mesh of [`MESH_CHORD`] comes to that of the body: measured, the meshes of the long twisted
+/// faces here lose up to some 10⁻⁴ mm³ (6·10⁻⁵ on two squares twisted by a quarter turn over 10 mm), far below the
+/// errors a wrong face would make (10⁻² mm³ and more).
+const MESH_VOLUME_TOL: f64 = 1e-3;
+
+/// The volume of all bodies after the last feature, from their meshes: the divergence theorem over the flat triangles.
+///
+/// Decision: from the meshes, not from the mass properties, whose integration over trimmed twisted faces is off by up
+/// to 2·10⁻² mm³ on these bodies (an open fault of the analysis); the meshes show the faces the boolean built, and
+/// the volume of the common part is checked against its exact value besides.
+fn mesh_volume(part: &Part) -> f64 {
     let state = part.state_after(part.features().len() - 1).expect("computed");
-    state
-        .bodies()
-        .iter()
-        .map(|&b| state.world().body(b).mass_properties(1e-10).expect("converges").volume)
+    let mut volume = 0.0;
+    for &b in state.bodies() {
+        for face in state.world().body(b).faces() {
+            let mesh = face.mesh(pm_analysis::MeshQuality::new(MESH_CHORD, MESH_ANGLE));
+            for t in mesh.triangles.chunks(3) {
+                let [a, b, c] = [0, 1, 2].map(|k| mesh.points[t[k] as usize]);
+                volume += a.dot(b.cross(c)) / 6.0;
+            }
+        }
+    }
+    volume
+}
+
+/// The exact volume of the common part of the square along the line of [`path`] twisted by `twist` and the box from
+/// y = 3 to y = 7 and z = 0 to z = 0.5: the area of the turned square within the slab, by clipping, over y by the
+/// midpoint rule (20,000 steps, an error far below [`MESH_VOLUME_TOL`]).
+fn common_with_the_box(twist: f64) -> f64 {
+    let area = |theta: f64| {
+        let (s, c) = pm_numerics::sin_cos(theta);
+        let mut polygon: Vec<(f64, f64)> = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)]
+            .iter()
+            .map(|&(x, z)| (x * c - z * s, x * s + z * c))
+            .collect();
+        for (level, above) in [(0.0, true), (0.5, false)] {
+            let inside = |q: (f64, f64)| if above { q.1 >= level } else { q.1 <= level };
+            let mut clipped = Vec::new();
+            for k in 0..polygon.len() {
+                let (a, b) = (polygon[k], polygon[(k + 1) % polygon.len()]);
+                if inside(a) {
+                    clipped.push(a);
+                }
+                if inside(a) != inside(b) {
+                    let t = (level - a.1) / (b.1 - a.1);
+                    clipped.push((a.0 + t * (b.0 - a.0), level));
+                }
+            }
+            polygon = clipped;
+        }
+        let twice: f64 = (0..polygon.len())
+            .map(|k| {
+                let (a, b) = (polygon[k], polygon[(k + 1) % polygon.len()]);
+                a.0 * b.1 - b.0 * a.1
+            })
+            .sum();
+        twice.abs() / 2.0
+    };
+    let steps = 20_000;
+    (0..steps)
+        .map(|k| {
+            let y = 3.0 + 4.0 * (f64::from(k) + 0.5) / f64::from(steps);
+            area(twist / 10.0 * y) * 4.0 / f64::from(steps)
+        })
         .sum()
 }
 
 /// The square along the line of [`path`] twisted by `twist` and united with, subtracted from and intersected with a
-/// box across the line, from y = 3 to y = 7 and up to z = 0.5: the volumes obey the identities of the three
-/// operations. Removing the tool cuts the box in two.
+/// box across the line, from y = 3 to y = 7 and up to z = 0.5: the common part has its exact volume, and the volumes
+/// obey the identities of the three operations. Removing the tool cuts the box in two.
 fn twisted_tool_against_a_box(twist: f64) {
     let with = |operation: fn(Vec<Reference>) -> ToolOperation| {
         let mut part = Part::new(Arc::new(Collect::default()));
@@ -655,15 +730,16 @@ fn twisted_tool_against_a_box(twist: f64) {
         let scope = vec![reference(&part, &body)];
         sweep_square(&mut part, &path(Vec3::ZERO, false), &[5], twist, operation(scope));
         part.regenerate(0).expect("the twisted tool and the box regenerate");
-        total_volume(&part)
+        mesh_volume(&part)
     };
     let (block, tool) = (6.0 * 4.0 * 0.5, 4.0 * 10.0);
     let united = with(ToolOperation::Add);
     let removed = with(ToolOperation::Remove);
     let common = with(ToolOperation::Intersect);
-    assert!(common > 0.1 && common < block, "{common}");
-    assert_close(united, block + tool - common);
-    assert_close(removed, block - common);
+    let exact = common_with_the_box(twist);
+    assert!((common - exact).abs() < MESH_VOLUME_TOL, "{common} against {exact}");
+    assert!((united - (block + tool - exact)).abs() < MESH_VOLUME_TOL, "{united}");
+    assert!((removed - (block - exact)).abs() < MESH_VOLUME_TOL, "{removed}");
 }
 
 #[test]
@@ -673,9 +749,49 @@ fn a_twisted_tool_is_united_with_and_subtracted_from_a_box() {
 }
 
 #[test]
-#[ignore = "fails: the intersection of the box with a side face twisted slowly is lost (Inconsistent in the boolean): \
-            the guide of the tracer follows the curve beyond the face towards infinity, where the corrector does not \
-            converge, and a chunk that cannot be built ends the branch at its seed"]
 fn a_tool_twisted_so_that_its_edges_cross_the_box_is_united_with_and_subtracted_from_it() {
-    twisted_tool_against_a_box(FRAC_PI_2 * 3.0);
+    // The branches where the box cuts the slowly twisted faces run off to infinity beyond the faces.
+    for twist in [0.6, 1.0, FRAC_PI_2 * 3.0] {
+        twisted_tool_against_a_box(twist);
+    }
+}
+
+#[test]
+fn two_squares_twisted_alike_side_by_side_unite_into_one_body_without_their_common_wall() {
+    // The squares [-1, 1] and [1, 3] in x share the wall x = 1, which both carry along the same path by the same twist.
+    let twist = FRAC_PI_2;
+    let mut part = Part::new(Arc::new(Collect::default()));
+    sweep_square(&mut part, &path(Vec3::ZERO, false), &[5], twist, ToolOperation::NewBody);
+    let at = part.features().len() - 1;
+    part.regenerate(at).expect("the first sweep regenerates");
+    let body = Name::created(Name::numbered(None, Token::Sweep, 1), Token::Body, vec![]);
+    let scope = vec![reference(&part, &body)];
+    sweep_square_at(
+        &mut part,
+        1.0,
+        &path(Vec3::ZERO, false),
+        &[5],
+        twist,
+        ToolOperation::Add(scope),
+    );
+    part.regenerate(0).expect("both sweeps regenerate");
+    let state = part.current();
+    assert_eq!(state.bodies().len(), 1);
+    assert!(
+        (mesh_volume(&part) - 80.0).abs() < MESH_VOLUME_TOL,
+        "{}",
+        mesh_volume(&part)
+    );
+    // No face lies on the wall: turned back by the twist at its y, a point of the wall has x = 1.
+    let body = state.world().body(state.bodies()[0]);
+    for face in body.faces() {
+        let mesh = face.mesh(pm_analysis::MeshQuality::new(1e-3, 0.1));
+        let on_wall = |sign: f64| {
+            mesh.points.iter().all(|p| {
+                let (s, c) = pm_numerics::sin_cos(sign * twist / 10.0 * p.y);
+                (p.x * c + p.z * s - 1.0).abs() < 1e-6
+            })
+        };
+        assert!(!on_wall(1.0) && !on_wall(-1.0), "{:?} lies on the wall", face.id());
+    }
 }

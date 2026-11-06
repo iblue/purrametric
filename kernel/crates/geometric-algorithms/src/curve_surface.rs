@@ -1775,6 +1775,31 @@ mod tests {
     }
 
     #[test]
+    fn a_curve_lying_in_a_sweep_surface_is_a_section_fitted_on_it() {
+        // An edge of a twisted sweep against a face on the same surface: the rail (the path of a point of the profile,
+        // a helix) and an oblique line in the parameter plane. The sweep has an inverse, so the section is fitted.
+        use pm_geometry::{SweepSurface, Twist};
+        let profile = line(Vec3::new(1.0, 0.0, -1.0), Vec3::Z);
+        let spine = line(Vec3::ZERO, Vec3::Y);
+        let sweep = SweepSurface::new(profile, spine, Vec3::Z, 0.0, Twist::Rate(0.3));
+        let surface = Surface::Sweep(Arc::new(sweep));
+        let Surface::Sweep(s) = &surface else {
+            unreachable!("a sweep")
+        };
+        let rail = s.parameter_line(ParameterAxis::V, 0.5).expect("a rail");
+        let oblique = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(
+            surface.clone(),
+            PCurve::Line2(Line2::new(Vec2::new(0.2, 0.0), Vec2::new(0.1, 1.0))),
+        )));
+        let face = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(2.0, 10.0));
+        for (curve, t0, t1) in [(rail, 1.0, 8.0), (oblique, 0.5, 7.0)] {
+            let x = intersect_surface(&curve, &surface, t0, t1, face, TOL).expect("a section");
+            assert_eq!(x.sections.len(), 1, "{curve}: {x:?}");
+            fitted_on_both(&curve, &surface, &x.sections[0]);
+        }
+    }
+
+    #[test]
     fn a_curve_grazing_a_procedural_surface_over_a_part_of_its_range_touches_it() {
         // The tangent x = 3 of an extruded ellipse with the semi-axes 3 and 1.5 at its vertex, whose radius of
         // curvature is 1.5² / 3 = 0.75: it stays within the tolerance of the surface for 2 · √(2 · 0.75 · tol), about
