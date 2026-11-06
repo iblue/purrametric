@@ -27,22 +27,21 @@
 //! quadrature of 15 evaluations of the curve and of both surfaces per subinterval.
 
 use pm_geometry::{CurveEval, SurfaceEval};
-use pm_numerics::{Quadrature, SolveError, Transform, Vec2, larger_exact, sqrt};
+use pm_numerics::{Quadrature, SolveError, Vec2, larger_exact, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyRef, EdgeRef, LaneRef};
 use pm_trace::{Module, Span, Trace};
 
-use crate::AnalysisBodyRef;
-use crate::mass::{face_density_integral, faces_of, is_positive_target, per_face};
+use crate::mass::{extent, face_density_integral, faces_of, is_positive_target, per_face};
 
-/// See [`AnalysisBodyRef::area_sensitivity`].
+/// See [`crate::AnalysisBodyRef::area_sensitivity`].
 pub(crate) fn area_sensitivity(body: BodyRef<'_>, target: f64) -> Result<f64, SolveError> {
     assert!(
         is_positive_target(target),
         "the target of the area sensitivity is positive, got {target}"
     );
     Trace::span(Span::MassProperties, Module::Analysis, || {
-        let size = body.bounding_box(&Transform::IDENTITY).diagonal();
+        let size = extent(body).diagonal();
         let faces = faces_of(body);
         let edges: Vec<EdgeRef<'_>> = body.edges().collect();
         let share = target / (faces.len() + edges.len()) as f64;

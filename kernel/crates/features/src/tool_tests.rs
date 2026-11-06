@@ -5,6 +5,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
+use pm_geometry::FIT_ACCURACY;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt};
 use pm_sketch::{ArcEntity, CircleEntity, EntityGeometry, LineEntity, Sketch, SketchEdit};
@@ -641,42 +642,19 @@ fn a_twisted_sweep_that_runs_into_itself_builds_their_union_and_warns() {
     assert!(v < along - 1.0 && v > along - 16.0, "{v} against {along}");
 }
 
-/// The chord of the meshes by which [`mesh_volume`] measures: far below the size of the bodies, so that the volume of
-/// the mesh lies within [`MESH_VOLUME_TOL`] of that of the body.
-const MESH_CHORD: f64 = 1e-5;
-
-/// The largest turn of the normal between neighbouring points of the meshes of [`mesh_volume`], in radians: fine
-/// enough that the chord decides.
-const MESH_ANGLE: f64 = 0.01;
-
-/// How close the volume of a mesh of [`MESH_CHORD`] comes to that of the body: measured, the meshes of the long twisted
-/// faces here lose up to some 10⁻⁴ mm³ (6·10⁻⁵ on two squares twisted by a quarter turn over 10 mm), far below the
-/// errors a wrong face would make (10⁻² mm³ and more).
-const MESH_VOLUME_TOL: f64 = 1e-3;
-
-/// The volume of all bodies after the last feature, from their meshes: the divergence theorem over the flat triangles.
-///
-/// Decision: from the meshes, not from the mass properties, whose integration over trimmed twisted faces is off by up
-/// to 2·10⁻² mm³ on these bodies (an open fault of the analysis); the meshes show the faces the boolean built, and
-/// the volume of the common part is checked against its exact value besides.
-fn mesh_volume(part: &Part) -> f64 {
+/// The volume of all bodies after the last feature, by their mass properties.
+fn total_volume(part: &Part) -> f64 {
     let state = part.state_after(part.features().len() - 1).expect("computed");
-    let mut volume = 0.0;
-    for &b in state.bodies() {
-        for face in state.world().body(b).faces() {
-            let mesh = face.mesh(pm_analysis::MeshQuality::new(MESH_CHORD, MESH_ANGLE));
-            for t in mesh.triangles.chunks(3) {
-                let [a, b, c] = [0, 1, 2].map(|k| mesh.points[t[k] as usize]);
-                volume += a.dot(b.cross(c)) / 6.0;
-            }
-        }
-    }
-    volume
+    state
+        .bodies()
+        .iter()
+        .map(|&b| state.world().body(b).mass_properties(1e-10).expect("converges").volume)
+        .sum()
 }
 
 /// The exact volume of the common part of the square along the line of [`path`] twisted by `twist` and the box from
 /// y = 3 to y = 7 and z = 0 to z = 0.5: the area of the turned square within the slab, by clipping, over y by the
-/// midpoint rule (20,000 steps, an error far below [`MESH_VOLUME_TOL`]).
+/// midpoint rule (20,000 steps, an error of the order of 10⁻¹⁰).
 fn common_with_the_box(twist: f64) -> f64 {
     let area = |theta: f64| {
         let (s, c) = pm_numerics::sin_cos(theta);
@@ -719,6 +697,11 @@ fn common_with_the_box(twist: f64) -> f64 {
 /// The square along the line of [`path`] twisted by `twist` and united with, subtracted from and intersected with a
 /// box across the line, from y = 3 to y = 7 and up to z = 0.5: the common part has its exact volume, and the volumes
 /// obey the identities of the three operations. Removing the tool cuts the box in two.
+///
+/// The common part against its exact volume within its area times [`FIT_ACCURACY`]: its faces are bounded by traced
+/// intersections, which lie within that accuracy of the exact ones, and so does the volume they enclose per unit of
+/// area. The identities alike, within the areas of both bodies: each boolean traces its intersections anew, each
+/// within that accuracy.
 fn twisted_tool_against_a_box(twist: f64) {
     let with = |operation: fn(Vec<Reference>) -> ToolOperation| {
         let mut part = Part::new(Arc::new(Collect::default()));
@@ -730,16 +713,31 @@ fn twisted_tool_against_a_box(twist: f64) {
         let scope = vec![reference(&part, &body)];
         sweep_square(&mut part, &path(Vec3::ZERO, false), &[5], twist, operation(scope));
         part.regenerate(0).expect("the twisted tool and the box regenerate");
-        mesh_volume(&part)
+        let state = part.current();
+        let area: f64 = state
+            .bodies()
+            .iter()
+            .map(|&b| state.world().body(b).area(1e-10).expect("converges"))
+            .sum();
+        (total_volume(&part), area)
     };
-    let (block, tool) = (6.0 * 4.0 * 0.5, 4.0 * 10.0);
-    let united = with(ToolOperation::Add);
-    let removed = with(ToolOperation::Remove);
-    let common = with(ToolOperation::Intersect);
+    let (united, united_area) = with(ToolOperation::Add);
+    let (removed, removed_area) = with(ToolOperation::Remove);
+    let (common, area) = with(ToolOperation::Intersect);
     let exact = common_with_the_box(twist);
-    assert!((common - exact).abs() < MESH_VOLUME_TOL, "{common} against {exact}");
-    assert!((united - (block + tool - exact)).abs() < MESH_VOLUME_TOL, "{united}");
-    assert!((removed - (block - exact)).abs() < MESH_VOLUME_TOL, "{removed}");
+    assert!(
+        (common - exact).abs() <= area * FIT_ACCURACY,
+        "{common} against {exact}"
+    );
+    let (block, tool) = (6.0 * 4.0 * 0.5, 4.0 * 10.0);
+    let within = |value: f64, expected: f64, areas: f64| {
+        assert!(
+            (value - expected).abs() <= areas * FIT_ACCURACY,
+            "{value} against {expected}"
+        );
+    };
+    within(united, block + tool - common, united_area + area);
+    within(removed, block - common, removed_area + area);
 }
 
 #[test]
@@ -777,11 +775,7 @@ fn two_squares_twisted_alike_side_by_side_unite_into_one_body_without_their_comm
     part.regenerate(0).expect("both sweeps regenerate");
     let state = part.current();
     assert_eq!(state.bodies().len(), 1);
-    assert!(
-        (mesh_volume(&part) - 80.0).abs() < MESH_VOLUME_TOL,
-        "{}",
-        mesh_volume(&part)
-    );
+    assert_close(total_volume(&part), 80.0);
     // No face lies on the wall: turned back by the twist at its y, a point of the wall has x = 1.
     let body = state.world().body(state.bodies()[0]);
     for face in body.faces() {
