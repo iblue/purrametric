@@ -742,6 +742,87 @@ impl NurbsCurve {
         }
         d
     }
+
+    /// The fourth derivative at t (see [`Curve::fourth_derivative`]): in the range of the knots the derivative of the
+    /// third hodograph of the knot interval that holds t; 0 in the extension, a cubic and a line. Empty for a rational
+    /// curve, whose fourth derivative needs the basis one order above [`MAX_DERIVATIVE_ORDER`].
+    ///
+    /// # Preconditions
+    /// t is finite and lies in the domain.
+    ///
+    /// # Cost
+    /// The extraction of one knot interval, O(degree²), without allocation.
+    pub(crate) fn fourth_derivative_at(&self, t: f64) -> Option<Vec3> {
+        if self.is_rational() {
+            return None;
+        }
+        match self.axis().place(t) {
+            Place::Inside(r) => {
+                let third = self.extracted(self.knots.span(r)).hodograph().hodograph().hodograph();
+                Some(third.value_and_derivative(r).1)
+            }
+            Place::Beyond(..) => Some(Vec3::ZERO),
+        }
+    }
+
+    /// A range of the signed curvature about `normal` over [t0, t1] (see [`Curve::signed_curvature_range`]): per piece
+    /// in Bernstein form the boxes of the first and the second derivative, the hulls of its first and second
+    /// hodograph; (C′ × C″) · n from them by interval arithmetic, over |C′|³ between the cubes of the nearest and the
+    /// farthest point of the box of C′ from the origin. Empty for a rational curve and where the box of C′ of a piece
+    /// holds the origin. A range within the parameter resolution is the curvature at its middle.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; `normal` is a unit vector.
+    ///
+    /// # Cost
+    /// One pass over the pieces of the range ([`Nurbs::pieces`]), O(degree) per piece.
+    pub(crate) fn curvature_range_about(&self, t0: f64, t1: f64, normal: Vec3) -> Option<Range> {
+        if self.is_rational() {
+            return None;
+        }
+        let ranges =
+            |b: &Box3| -> [Range; 3] { std::array::from_fn(|k| Range::new(b.min.component(k), b.max.component(k))) };
+        let curvature = |d1: Box3, d2: Box3| -> Option<Range> {
+            let (a, b) = (ranges(&d1), ranges(&d2));
+            let cross = |i: usize, j: usize| a[i].times(b[j]).plus(a[j].times(b[i]).scaled(-1.0));
+            let turn = cross(1, 2)
+                .scaled(normal.x)
+                .plus(cross(2, 0).scaled(normal.y))
+                .plus(cross(0, 1).scaled(normal.z));
+            let nearest = d1.distance_to(Vec3::ZERO);
+            if compare_exact(
+                nearest,
+                0.0,
+                "a distance from a box, exactly 0 where the box holds the origin",
+            ) == Ordering::Equal
+            {
+                return None;
+            }
+            let farthest = largest_exact(
+                d1.corners().into_iter().map(Vec3::length),
+                0.0,
+                "distances of the corners of a box, the largest of which bounds the speed; a tie changes nothing",
+            );
+            let cube = |x: f64| x * x * x;
+            Some(turn.times(Range::new(1.0 / cube(farthest), 1.0 / cube(nearest))))
+        };
+        if same_parameter(t0, t1) {
+            let d = self.derivatives_at((t0 + t1) / 2.0, 2);
+            return curvature(Box3::from_point(d[1]), Box3::from_point(d[2]));
+        }
+        let mut range: Option<Option<Range>> = None;
+        self.pieces(t0, t1, |s, _| {
+            let first = s.hodograph();
+            let second = first.hodograph();
+            let piece = curvature(Box3::from_points(first.hull()), Box3::from_points(second.hull()));
+            range = Some(match (range, piece) {
+                (None, piece) => piece,
+                (Some(Some(r)), Some(p)) => Some(r.union(p)),
+                (Some(_), _) => None,
+            });
+        });
+        range.flatten()
+    }
 }
 
 impl CurveEval for NurbsCurve {

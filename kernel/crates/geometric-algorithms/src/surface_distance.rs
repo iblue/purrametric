@@ -15,20 +15,22 @@ use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use pm_geometry::{
-    AnalyticSurface, CurveEval, ExtrusionSurface, ParameterAxis, Surface, SurfaceEval, representative_in,
+    AnalyticSurface, Curve, CurveEval, ExtrusionSurface, ParameterAxis, Surface, SurfaceEval, SweepSurface,
+    representative_in,
 };
 use pm_numerics::{
     Box2, Box3, BoxTree, Comparison, Newton, Vec2, Vec3, classify, compare_exact, larger_exact, smaller_exact,
 };
 use pm_trace::{Counter, Trace};
 
-use crate::curve_distance::distance_samples;
+use crate::curve_distance::{Onto, distance_samples};
 use crate::{DISTANCE_SAMPLES, DistanceCheck, PROJECTION_TARGET};
 
 /// The projection of a point onto a surface over `uv`: ((u, v), distance).
 ///
 /// # Preconditions
-/// `uv` is finite for a NURBS surface, which has no closed form.
+/// `uv` is finite for a NURBS surface, which has no closed form; for a sweep surface finite where its spine or its
+/// profile is no line and not periodic (see [`project_sweep`]).
 pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
     assert!(!uv.is_empty(), "a projection needs a range, got the empty box");
     Trace::count(Counter::Projections, 1);
@@ -39,6 +41,7 @@ pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
         Surface::Sphere(s) => project_analytic(s, point, uv),
         Surface::Torus(s) => project_analytic(s, point, uv),
         Surface::Nurbs(_) => project_general(surface, point, uv),
+        Surface::Sweep(sweep) => project_sweep(surface, sweep, point, uv),
         Surface::Blend(b) => b.nearest(point, uv, PROJECTION_TARGET),
         Surface::Extrusion(s) => project_extrusion(surface, s, point, uv),
     }
@@ -240,6 +243,101 @@ fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2)
             )
         };
     project_general(surface, p, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)))
+}
+
+/// The projection onto a sweep surface over `uv`, a special case of the general way tested against it: a start from the
+/// cross sections, polished by Newton ([`Surface::foot`]). A point of the surface lies in the plane across the spine at
+/// its v, so v is a foot of the point on the spine ((p − P(v)) · T(v) = 0); at every foot over the range in v
+/// ([`Onto::feet`], all of them: a spine that comes back near itself has several) the point is moved back by the
+/// motion to where the profile lies at `at` and projected onto the profile over the range in u. The nearest of these
+/// candidates starts Newton on the surface, bounded by `uv`; the nearer of start and foot wins. Without a start (a
+/// range the cross sections cannot be searched over) or a foot, the general projection, where `uv` is finite.
+///
+/// The start is exact for a point of the surface with the profile across the spine; for an oblique profile on a
+/// straight spine, or a point beside the surface, it lies near the foot, which Newton finds.
+///
+/// Decision: from the cross sections, not from the grid of the general way. The surface has no closed form, but its
+/// cross sections reduce the search to two curves, the spine and the profile, which have closed forms where they are
+/// lines and circles, and need no finite range there: the whole surface of an unbounded spine is searched, as the
+/// inverse of a curve on the surface asks. Rejected: the general way over every range, which needs a finite one and
+/// samples the whole range at each projection.
+///
+/// # Preconditions
+/// `uv` is not empty; finite where the general projection is the answer (see [`project`]).
+///
+/// # Cost
+/// The feet on the spine ([`Onto::feet`]), per foot a projection onto the profile and an evaluation; Newton on the
+/// surface from the best.
+pub(crate) fn project_sweep(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Box2) -> (Vec2, f64) {
+    let start = sweep_start(surface, s, p, uv);
+    if let Some((start, d0)) = start {
+        if let Ok(foot) = surface.foot(p, start, uv, PROJECTION_TARGET) {
+            let d = p.dist(surface.eval(foot.x, foot.y));
+            // Newton from the start ends at a minimum no farther, up to its target; on a tie the foot.
+            return if compare_exact(
+                d,
+                d0,
+                "the distances of the foot and its start, the nearer of which wins",
+            ) == Ordering::Greater
+            {
+                (start, d0)
+            } else {
+                (foot, d)
+            };
+        }
+        if !uv.is_finite() {
+            return (start, d0);
+        }
+    }
+    project_general(surface, p, uv)
+}
+
+/// The start of [`project_sweep`]: the nearest of the candidates from the cross sections at the feet of `p` on the
+/// spine, ((u, v), distance); on equal distances the first foot. Empty where the range of the spine or of the profile
+/// cannot be searched (unbounded, the curve neither a line nor periodic).
+fn sweep_start(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Box2) -> Option<(Vec2, f64)> {
+    let (v0, v1) = searched_range(s.spine(), uv.min.y, uv.max.y, s.at())?;
+    let (u0, u1) = searched_range(s.profile(), uv.min.x, uv.max.x, uv.min.x)?;
+    let profile = Onto::new(s.profile(), u0, u1);
+    let mut best: Option<(Vec2, f64)> = None;
+    for (v, _) in Onto::new(s.spine(), v0, v1).feet(p) {
+        let back = s.motion().transform(v).inverse().apply_point(p);
+        let (u, _) = profile.project(back);
+        let d = p.dist(surface.eval(u, v));
+        if best.is_none_or(|(_, b)| {
+            compare_exact(
+                d,
+                b,
+                "distances of the candidates, the nearest of which starts Newton; a tie the first",
+            ) == Ordering::Less
+        }) {
+            best = Some((Vec2::new(u, v), d));
+        }
+    }
+    best
+}
+
+/// The range of a curve the cross sections search over [t0, t1]: the range itself where it is finite or the curve a
+/// line (projected in closed form); otherwise the range of its domain within it where that is finite, or one period
+/// from `anchor` (from the finite end, if any) on a periodic curve. Empty where none of these holds.
+fn searched_range(curve: &Curve, t0: f64, t1: f64, anchor: f64) -> Option<(f64, f64)> {
+    if (t0.is_finite() && t1.is_finite()) || matches!(curve, Curve::Line(_)) {
+        return Some((t0, t1));
+    }
+    if let Some(range) = curve.domain(t0, t1).range
+        && range.lo().is_finite()
+        && range.hi().is_finite()
+    {
+        return Some((range.lo(), range.hi()));
+    }
+    let period = curve.period()?;
+    Some(if t0.is_finite() {
+        (t0, t0 + period)
+    } else if t1.is_finite() {
+        (t1 - period, t1)
+    } else {
+        (anchor, anchor + period)
+    })
 }
 
 /// The general projection over a finite range: the distance at [`crate::DISTANCE_SAMPLES`] start values per span and
@@ -583,7 +681,7 @@ impl<'s> OntoSurface<'s> {
     pub(crate) fn new(surface: &'s Surface, uv: Box2) -> OntoSurface<'s> {
         assert!(!uv.is_empty(), "a projection needs a range, got the empty box");
         let general = match surface {
-            Surface::Nurbs(_) => Some(General::new(surface, uv)),
+            Surface::Nurbs(_) | Surface::Sweep(_) => Some(General::new(surface, uv)),
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)
@@ -847,6 +945,87 @@ mod tests {
                     assert!(dist <= p.dist(q) + 1e-9);
                 }
             }
+        }
+    }
+
+    /// Sweeps of a circle of radius 0.5 off the spine, and of a line across it, along a line, a circle and an ellipse,
+    /// without and with twist, and twisted by whole turns along the circle.
+    fn sweeps() -> Vec<(Surface, Box2)> {
+        use pm_geometry::{Circle, Line, SweepSurface, Twist};
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(-6.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel"),
+            6.0,
+        ));
+        let ellipse = Curve::Ellipse(Ellipse::new(
+            Frame::new(Vec3::new(-6.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel"),
+            6.0,
+            4.0,
+        ));
+        // In the plane y = 0, across every spine at v = 0 (each starts at the origin along y).
+        let round = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.3, 0.0, 0.2), Vec3::Y, Vec3::X).expect("not parallel"),
+            0.5,
+        ));
+        let across = Curve::Line(Line::new(Vec3::new(-1.0, 0.0, -1.0), Vec3::Z));
+        let mut out = Vec::new();
+        for (spine, v1) in [(line, 8.0), (circle, 2.5), (ellipse, 1.2)] {
+            let at = 0.0;
+            for twist in [Twist::Rate(0.0), Twist::Rate(0.3)] {
+                for (profile, u) in [(round.clone(), (0.0, TAU)), (across.clone(), (0.0, 2.0))] {
+                    let sweep = SweepSurface::new(profile, spine.clone(), Vec3::Z, at, twist);
+                    out.push((Surface::Sweep(std::sync::Arc::new(sweep)), b(u.0, u.1, 0.0, v1)));
+                }
+            }
+        }
+        let whole = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(-6.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel"),
+            6.0,
+        ));
+        let turned = SweepSurface::new(round, whole, Vec3::Z, 0.0, Twist::Turns(1));
+        out.push((Surface::Sweep(std::sync::Arc::new(turned)), b(0.0, TAU, 0.0, TAU)));
+        out
+    }
+
+    #[test]
+    fn a_sweep_projects_from_its_cross_sections_as_the_general_way_does() {
+        for (s, range) in sweeps() {
+            let Surface::Sweep(sweep) = &s else {
+                unreachable!("a sweep")
+            };
+            for i in 1..8 {
+                for j in 1..8 {
+                    let (u, v) = (
+                        range.min.x + (range.max.x - range.min.x) * f64::from(i) / 8.0,
+                        range.min.y + (range.max.y - range.min.y) * f64::from(j) / 8.0,
+                    );
+                    let on = s.eval(u, v);
+                    for offset in [0.0, 0.05, -0.1] {
+                        let p = on + s.normal(u, v) * offset;
+                        let (uv, d) = project_sweep(&s, sweep, p, range);
+                        let (_, general) = project_general(&s, p, range);
+                        assert!((p.dist(s.eval(uv.x, uv.y)) - d).abs() < 1e-12);
+                        assert!(
+                            (d - general).abs() < 1e-7,
+                            "{sweep} at ({u}, {v}) + {offset}: {d} against {general}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_sweep_along_a_line_projects_over_the_whole_surface() {
+        let (s, _) = sweeps().swap_remove(3);
+        let Surface::Sweep(sweep) = &s else {
+            unreachable!("a sweep")
+        };
+        let whole = b(f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY);
+        for v in [-40.0, 3.0, 100.0] {
+            let p = s.eval(0.7, v);
+            let (uv, d) = project_sweep(&s, sweep, p, whole);
+            assert!(d < 1e-9 && (uv - Vec2::new(0.7, v)).length() < 1e-9, "{uv:?} {d}");
         }
     }
 }

@@ -38,15 +38,14 @@ use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_4;
 
 use pm_errors::{Bug, BugKind};
-use pm_geometry::{PCurveEval, SurfaceEval};
+use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{
-    Box2, Integrand, Mat3, Quadrature, SolveError, Transform, Vec2, Vec3, compare_exact, larger_exact, smaller_exact,
+    Box2, Box3, Integrand, Mat3, Quadrature, SolveError, Vec2, Vec3, compare_exact, larger_exact, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, BodyRef, FaceId, FaceRef};
 use pm_trace::{Module, Span, Trace};
 
-use crate::AnalysisBodyRef;
 use crate::mesh::MeshQuality;
 use crate::parallel::map_slots;
 use crate::tessellate::PlaneRegion;
@@ -75,7 +74,7 @@ const MOMENTS: usize = 10;
 
 /// The volume, the centroid and the inertia of a solid of density 1.
 ///
-/// Invariants: `volume` > 0; `inertia` is symmetric. Established by [`AnalysisBodyRef::mass_properties`].
+/// Invariants: `volume` > 0; `inertia` is symmetric. Established by [`crate::AnalysisBodyRef::mass_properties`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MassProperties {
     /// The volume, in mm³.
@@ -86,11 +85,11 @@ pub struct MassProperties {
     pub inertia: Mat3,
 }
 
-/// See [`AnalysisBodyRef::mass_properties`].
+/// See [`crate::AnalysisBodyRef::mass_properties`].
 pub(crate) fn mass_properties(body: BodyRef<'_>, target: f64) -> Result<MassProperties, SolveError> {
     check_mass_target(body, target);
     Trace::span(Span::MassProperties, Module::Analysis, || {
-        let bounds = body.bounding_box(&Transform::IDENTITY);
+        let bounds = extent(body);
         let (centre, size) = (bounds.center(), bounds.diagonal());
         let unit = 1.0 / size;
         let m = surface_integral(body, size, target * unit * unit * unit, |p, n| {
@@ -100,7 +99,7 @@ pub(crate) fn mass_properties(body: BodyRef<'_>, target: f64) -> Result<MassProp
     })
 }
 
-/// See [`AnalysisBodyRef::area_and_mass_properties`]: both integrals face by face over one triangulation of each
+/// See [`crate::AnalysisBodyRef::area_and_mass_properties`]: both integrals face by face over one triangulation of each
 /// face, each with its own target, so that each is the same as on its own.
 pub(crate) fn area_and_mass_properties(
     body: BodyRef<'_>,
@@ -110,7 +109,7 @@ pub(crate) fn area_and_mass_properties(
     check_area_target(area_target);
     check_mass_target(body, mass_target);
     Trace::span(Span::MassProperties, Module::Analysis, || {
-        let bounds = body.bounding_box(&Transform::IDENTITY);
+        let bounds = extent(body);
         let (centre, size) = (bounds.center(), bounds.diagonal());
         let unit = 1.0 / size;
         let target = mass_target * unit * unit * unit;
@@ -205,11 +204,11 @@ fn from_moments(body: BodyRef<'_>, m: [f64; MOMENTS], centre: Vec3, size: f64) -
     }
 }
 
-/// See [`AnalysisBodyRef::area`].
+/// See [`crate::AnalysisBodyRef::area`].
 pub(crate) fn area(body: BodyRef<'_>, target: f64) -> Result<f64, SolveError> {
     check_area_target(target);
     Trace::span(Span::MassProperties, Module::Analysis, || {
-        let size = body.bounding_box(&Transform::IDENTITY).diagonal();
+        let size = extent(body).diagonal();
         let faces = faces_of(body);
         let share = target / faces.len() as f64;
         let parts = per_face(body, &faces, size, |face, region| face_area(face, region, share));
@@ -251,6 +250,39 @@ fn surface_integral<T: Integrand + Send>(
         face_integral(face, region, share, &g)
     });
     parts.into_iter().try_fold(T::ZERO, |sum, part| Ok(sum.plus(part?)))
+}
+
+/// The extent of `body` by which its integrals are scaled and its boundaries sampled: the box of points of the body,
+/// the points of its edges at the bounds of their spans (their ends and vertices among them), and the conservative box
+/// of each face without an edge (a whole sphere or torus). Not a box that surely holds the body: a face that bulges
+/// beyond its edges reaches out of it by its bulge, which changes neither the centre nor the scale by more than its
+/// share; the integrals hold for any centre and scale, which only keep their digits.
+///
+/// Decision: from points of the body, not from the conservative box of its faces
+/// ([`crate::AnalysisBodyRef::bounding_box`]).
+/// That box takes the curves of the edges and in the parameter planes by the boxes of their whole pieces, and a traced
+/// intersection along a straight line (a plane across the slowly twisted face of a sweep) has pieces up to the model
+/// extent long: the box of a body 6 mm across reached 5·10⁵ mm. Scaled by it, the integrals of the faces of the size of
+/// that box summed to the volume of 8 mm³ off by 10⁻² (the relative error of the quadrature times the size), and the
+/// boundary, sampled with chords of that size, came out as two triangles a face. Rejected: tighter boxes of the curves
+/// over a range, which enter searches whose results follow from them bit for bit (see [`CurveEval::part_box`]).
+///
+/// # Cost
+/// An evaluation per span bound of every edge; a box per face without an edge.
+pub(crate) fn extent(body: BodyRef<'_>) -> Box3 {
+    let mut b = Box3::empty();
+    for edge in body.edges() {
+        let curve = edge.curve();
+        for t in curve.spans(edge.t0(), edge.t1()) {
+            b = b.union(&Box3::from_point(curve.eval(t)));
+        }
+    }
+    for face in body.faces() {
+        if face.loops().next().is_none() {
+            b = b.union(&face.space_box());
+        }
+    }
+    b
 }
 
 /// The faces of `body`, sorted by ID; a body without faces is a bug.

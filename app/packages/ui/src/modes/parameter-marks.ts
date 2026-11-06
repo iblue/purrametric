@@ -19,7 +19,7 @@ import {
 } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
-import { displayValue, type ExpressionUnit } from '../features/expression';
+import { displayValue, type ExpressionUnit, type ValueRange } from '../features/expression';
 import { changeDraft } from '../features/pages';
 import { withFeature } from '../features/registry';
 import { snapped, stepped, WheelSteps } from '../features/stepping';
@@ -35,6 +35,8 @@ export interface ParameterMark {
   readonly parameter: Revived<FeatureParameter>;
   readonly geometry: Revived<ParameterGeometryView>;
   readonly unit: ExpressionUnit;
+  /** Which values the number takes: a drag or the wheel keeps it within them. */
+  readonly range: ValueRange;
   readonly value: number;
 }
 
@@ -109,7 +111,9 @@ export function pageMarks(state: Pick<AppState, 'mode'>): readonly ParameterMark
     }
     return answer.parameters.flatMap(({ parameter, geometry }) => {
       const value = measures.value(spec, parameter);
-      return value === null ? [] : [{ parameter, geometry, unit: measures.unit(parameter), value }];
+      return value === null
+        ? []
+        : [{ parameter, geometry, unit: measures.unit(parameter), range: measures.range(parameter), value }];
     });
   });
 }
@@ -118,7 +122,7 @@ export function pageMarks(state: Pick<AppState, 'mode'>): readonly ParameterMark
  * The parameters with the number `parameter` set to `value`, through the module of their kind.
  *
  * # Preconditions
- * The parameters have the number (see `pageMarks`); `value` is greater than 0.
+ * The parameters have the number (see `pageMarks`); `value` lies in the range of the number (see `FeatureMeasures.range`).
  */
 export function withMarkValue(spec: Spec, parameter: Revived<FeatureParameter>, value: number): Spec {
   return withFeature(spec, (module, typed): Spec => module.measures?.withValue(typed, parameter, value) ?? typed);
@@ -183,7 +187,7 @@ export function draggedValue(view: MarkView, mark: ParameterMark, drag: MarkDrag
     const perUnit = screenDelta(unitEnd, origin);
     const moved = screenDelta(at, drag.grab);
     const raw = drag.grabValue + (moved.x * perUnit.x + moved.y * perUnit.y) / screenLength(perUnit) ** 2;
-    return snapped(mark.unit, raw);
+    return snapped(mark.unit, raw, mark.range);
   }
   const normal = axisForeshortening(view, frame, Z_AXIS);
   const pointer = view.pointInFrame(at, frame);
@@ -194,7 +198,7 @@ export function draggedValue(view: MarkView, mark: ParameterMark, drag: MarkDrag
   const turned = rate * mark.value;
   // The turn of the pointer's direction nearest the turn now: whole turns taken off the difference to it.
   const nearest = direction - 2 * Math.PI * Math.round((direction - turned) / (2 * Math.PI));
-  return snapped(mark.unit, nearest / rate);
+  return snapped(mark.unit, nearest / rate, mark.range);
 }
 
 /** The screen position of a mark's knob, or none if it lies behind the camera. */
@@ -414,7 +418,7 @@ export function marksController({ app, ui, viewer }: MarksDependencies): MarksCo
       }
       wheeled = { parameter: mark.parameter, at: input.screen };
       const steps = wheel.steps(input);
-      const value = steps === 0 ? mark.value : stepped(mark.unit, mark.value, steps);
+      const value = steps === 0 ? mark.value : stepped(mark.unit, mark.value, steps, mark.range);
       if (value !== mark.value) {
         change(mark.parameter, value);
       }

@@ -570,7 +570,7 @@ fn natural_range(curve: &Curve) -> Option<(f64, f64)> {
 fn check_faces(spec: &BoundarySpec) -> Result<(), ImportError> {
     let faces = spec.solids.iter().flat_map(|s| &s.shells).flatten();
     for (i, face) in faces.enumerate() {
-        if matches!(face.surface, Surface::Extrusion(_)) {
+        if matches!(face.surface, Surface::Extrusion(_) | Surface::Sweep(_)) {
             return Err(ImportError::UnsupportedSurface(i));
         }
         let mut edges: Vec<usize> = face.loops.iter().flatten().map(|&(e, _)| e).collect();

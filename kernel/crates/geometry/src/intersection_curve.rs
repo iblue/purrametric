@@ -24,7 +24,8 @@
 //! a closed branch
 //! then ends exactly on the seed at t = period, an open one with [`DomainLimit::Loop`]. Where the creator fixed the
 //! end of a zone of touch, the branch ends there with [`DomainLimit::Singular`] also where tracing passes it within
-//! the zone ([`TouchZone::end`]).
+//! the zone ([`TouchZone::end`]). The curve ends where its exact points end: where the exact point within a piece
+//! between two nodes cannot be found, at the node before it ([`DomainLimit::Singular`]), however far the guide runs on.
 //!
 //! **The pieces.** Between two nodes the curve and both curves in the parameter planes are one quintic polynomial
 //! after Hermite from the values and the first and second derivatives at both nodes: position, tangent and curvature
@@ -52,6 +53,11 @@
 //!   nodes costs no exact point at all, where a cubic fit needs a dozen exact points per span and a least squares per
 //!   chunk. One piece holds all seven coordinates (the point and both points in the parameter planes), so one
 //!   evaluation gives all three curves.
+//! - The curve ends at the last node before which every exact point was found, not at the start of its chunk, where a
+//!   chunk that cannot be refined to its end ended it before: a branch whose curvature vanishes takes steps up to the
+//!   model extent, its chunk reaches far beyond the faces it is asked for, and the corrector gives out out there (on a
+//!   sweep surface of a line twisted along a straight spine). Rejected: bounding the range of such a surface, which is
+//!   unbounded as its definition; tying the step width to the search region, which the curve does not know.
 //! - Zones where the surfaces touch near an end of a branch are not part of the definition: they join with the
 //!   crossings of branches, which the intersection of surfaces does not resolve yet.
 
@@ -1319,7 +1325,9 @@ struct TracedBranch {
 /// (5 · 10⁻³ mm, 31 mm beyond the end of a cut of two cylinders of radii 41 and 46 that touch there), and a chunk took
 /// the range before it down with it. Rejected: ending the chunks at the region, which a curve does not know.
 ///
-/// Invariant: `errors` holds one deviation per piece of `spline`. Established by [`TracedBranch::refine`].
+/// Invariant: `errors` holds one deviation per piece of `spline`; where `cut` is set, the pieces end short of the end of
+/// the chunk of the guide, at the last node before which every exact point was found, and no chunk of pieces follows.
+/// Established by [`TracedBranch::refine`].
 ///
 /// # Cost
 /// 8 bytes per piece.
@@ -1328,6 +1336,7 @@ struct PieceChunk {
     index: usize,
     spline: GuideSpline,
     errors: Vec<f64>,
+    cut: bool,
 }
 
 impl PartialEq for TracedBranch {
@@ -1868,17 +1877,37 @@ impl TracedBranch {
             Direction::Behind => &self.pieces_behind,
         };
         chain.get(k, |previous| {
+            if previous.is_some_and(|p| p.cut) {
+                // The pieces ended within the chunk before: the curve ends there.
+                return None;
+            }
             let index = previous.map_or(0, |p| p.index + 1);
-            let (spline, errors) = self.refine(direction, index)?;
-            Some(PieceChunk { index, spline, errors })
+            let (spline, errors, cut) = self.refine(direction, index)?;
+            Some(PieceChunk {
+                index,
+                spline,
+                errors,
+                cut,
+            })
         })
     }
 
     /// The pieces of chunk `k` of the guide in `direction`, see the module: its nodes, and wherever the piece between
     /// two deviates at its middle from the exact point there by more than [`FIT_ACCURACY`], a node at the exact point
     /// in between, down to pieces of twice [`MARCH_MIN_STEP`]; with the deviation measured per piece, the distance of
-    /// the exact points on a and b added (up to the tolerance within a zone of touch).
-    fn refine(&self, direction: Direction, k: usize) -> Option<(GuideSpline, Vec<f64>)> {
+    /// the exact points on a and b added (up to the tolerance within a zone of touch). Where an exact point between two
+    /// nodes cannot be found, the pieces end at the node before it in the direction of travel, and the flag says so;
+    /// empty where not even one piece is left (fewer than two nodes).
+    ///
+    /// Decision: the curve ends where its exact points end, not at the start of the chunk. A branch with a curvature
+    /// that vanishes (on a sweep surface of a line twisted along a straight spine, running off from the spine) takes
+    /// steps up to the model extent, so that the nodes of one chunk reach far beyond the faces where the branch is
+    /// asked for, and the corrector gives out out there; the chunk took the part near the seed down with it, and the
+    /// branch ended at its seed. Kept per piece, each piece still depends only on its two nodes and the end only on the
+    /// guide, so the curve stays deterministic however far it is evaluated. Rejected: bounding the range of the sweep
+    /// surface, which is unbounded as its definition; tying the step width to the search region, which the curve, an
+    /// immutable object, does not know.
+    fn refine(&self, direction: Direction, k: usize) -> Option<(GuideSpline, Vec<f64>, bool)> {
         let chunk = self.chunk(direction, k)?;
         if chunk.nodes.len() < 2 {
             return None;
@@ -1888,12 +1917,26 @@ impl TracedBranch {
             nodes.reverse();
         }
         let mut errors = Vec::with_capacity(nodes.len() - 1);
-        let mut i = 0;
-        while i + 1 < nodes.len() {
+        let mut cut = false;
+        // The pieces in the direction of travel, the nodes ascending in t: ahead from the first piece, behind from the
+        // last (at the seed side). A piece depends only on its two nodes, so the order changes nothing of a chunk that
+        // is refined to its end; it only decides where the pieces end when an exact point cannot be found.
+        let ahead = direction == Direction::Ahead;
+        let mut i = if ahead { 0 } else { nodes.len() - 2 };
+        loop {
             let (n0, n1) = (nodes[i], nodes[i + 1]);
             let middle = (n0.t + n1.t) / 2.0;
             let [interpolated, ..] = polynomial(&piece_polynomial(&n0, &n1), 0.5, 0);
-            let exact = self.exact_on(&nodes, middle).ok()?;
+            let Ok(exact) = self.exact_on(&nodes, middle) else {
+                // The pieces end at the node before this piece in the direction of travel.
+                cut = true;
+                if ahead {
+                    nodes.truncate(i + 1);
+                } else {
+                    nodes.drain(..=i);
+                }
+                break;
+            };
             let joint = Joint {
                 xyz: exact.position,
                 a: exact.uv_a,
@@ -1915,13 +1958,33 @@ impl TracedBranch {
                 && let Some(node) = self.pair.node(exact, middle)
             {
                 nodes.insert(i + 1, node);
+                // The half next in the direction of travel: ahead the first, behind the second.
+                if !ahead {
+                    i += 1;
+                }
                 continue;
             }
             let gap = self.pair.b.eval(exact.uv_b.x, exact.uv_b.y).dist(exact.position);
             errors.push(deviation + gap);
-            i += 1;
+            if ahead {
+                i += 1;
+                if i + 1 == nodes.len() {
+                    break;
+                }
+            } else {
+                if i == 0 {
+                    break;
+                }
+                i -= 1;
+            }
         }
-        Some((GuideSpline::new(&nodes), errors))
+        if !ahead {
+            errors.reverse();
+        }
+        if nodes.len() < 2 {
+            return None;
+        }
+        Some((GuideSpline::new(&nodes), errors, cut))
     }
 
     /// The period of a closed branch and the winding of (u, v) over it.
@@ -1966,8 +2029,17 @@ impl TracedBranch {
             let chunk = self
                 .chunk(direction, k)
                 .expect("an open branch ends with a reason in its last chunk");
-            if !self.has_pieces(direction, k) {
+            let Some(pieces) = self.piece_chunk(direction, k) else {
                 return (chunk.nodes[0].t, Some(DomainLimit::Singular));
+            };
+            if pieces.cut {
+                // The exact points end within the chunk: so does the branch, at the end of its pieces.
+                let (a, b) = pieces.spline.pieces.range();
+                let end = if direction == Direction::Ahead { b } else { a };
+                if direction.reaches(end, until) {
+                    return (until, None);
+                }
+                return (end, Some(DomainLimit::Singular));
             }
             let end = chunk.nodes[chunk.nodes.len() - 1].t;
             if direction.reaches(end, until) {

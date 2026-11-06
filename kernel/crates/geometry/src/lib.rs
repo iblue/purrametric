@@ -85,6 +85,7 @@ mod sinusoid2;
 mod sphere;
 mod surface;
 mod surface_curve;
+mod sweep_surface;
 mod torus;
 mod wave;
 
@@ -142,5 +143,6 @@ pub use sinusoid2::Sinusoid2;
 pub use sphere::Sphere;
 pub use surface::{DISTANCE_LIPSCHITZ, Implicit, Surface};
 pub use surface_curve::SurfaceCurve;
+pub use sweep_surface::{SWEEP_SPAN_ANGLE, SweepMotion, SweepSurface, Twist};
 pub use torus::Torus;
 pub use wave::{Wave, WaveZeros};

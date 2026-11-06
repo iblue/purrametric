@@ -1106,3 +1106,53 @@ fn a_pair_of_surfaces_that_cut_across_does_not_fold_on_regular_surfaces() {
     let parallel = SurfacePair::new(plane(Vec3::Z), plane(Vec3::Z), Some(Side::A));
     assert!(!parallel.folds_at(start));
 }
+
+/// A side face of a square twisted slowly along a straight spine: the line x = 1, z ∈ [−1, 1] of the plane y = 0 swept
+/// along the y axis and turned by 0.1 per unit; and the plane z = 0.5, which cuts it at a slant.
+fn twisted_side_and_plane() -> SurfacePair {
+    let sweep = crate::SweepSurface::new(
+        Curve::Line(crate::Line::new(Vec3::new(1.0, 0.0, -1.0), Vec3::Z)),
+        Curve::Line(crate::Line::new(Vec3::ZERO, Vec3::Y)),
+        Vec3::Z,
+        0.0,
+        crate::Twist::Rate(0.1),
+    );
+    let plane = Frame::new(Vec3::new(0.0, 0.0, 0.5), Vec3::Z, Vec3::X).expect("not parallel");
+    SurfacePair::new(
+        Surface::Plane(Plane::new(plane)),
+        Surface::Sweep(Arc::new(sweep)),
+        Some(Side::A),
+    )
+}
+
+#[test]
+fn a_branch_running_off_a_twisted_sweep_ends_where_its_exact_points_end_not_at_its_seed() {
+    // The branch through (1, 0, 0.5) runs off from the spine both ways: its curvature vanishes, the steps grow to the
+    // model extent, and far out the corrector gives out. Near the spine the curve is there and lies on both surfaces.
+    let pair = twisted_side_and_plane();
+    let near = Vec3::new(1.0, 0.0, 0.5);
+    let (uv_a, uv_b) = (Vec2::new(1.0, 0.0), Vec2::new(1.5, 0.0));
+    let n = pair
+        .surface(Side::A)
+        .normal(uv_a.x, uv_a.y)
+        .cross(pair.surface(Side::B).normal(uv_b.x, uv_b.y));
+    let tangent = n.normalized().expect("the surfaces cut across");
+    let start = pair.correct(near, tangent, uv_a, uv_b).expect("the seed lies on both");
+    let curve = IntersectionCurve::new(pair, start, false);
+    let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
+    let range = d.range.expect("the branch reaches beyond its seed");
+    assert!(range.lo() < -5.0 && range.hi() > 5.0, "{d:?}");
+    assert!(d.start.is_some() && d.end.is_some(), "{d:?}");
+    // On both surfaces through its curves in the parameter planes. Not against `exact`, which starts from the guide:
+    // the steps here are long, and the exact point in the plane across the guide lies along the branch from the point
+    // of the curve.
+    for i in 0..=10 {
+        let t = through(-5.0, 5.0, i, 10);
+        let p = curve.eval(t);
+        for side in [Side::A, Side::B] {
+            let uv = curve.uv(side, t);
+            let on = curve.surface(side).eval(uv.x, uv.y);
+            assert!(on.dist(p) <= 2.0 * FIT_ACCURACY, "{side:?} at {t}: {}", on.dist(p));
+        }
+    }
+}

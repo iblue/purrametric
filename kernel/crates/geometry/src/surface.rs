@@ -28,6 +28,7 @@ use crate::pcurve::PCurve;
 use crate::periodic::{covers_period, periods_between, representative_from};
 use crate::plane::Plane;
 use crate::sphere::Sphere;
+use crate::sweep_surface::SweepSurface;
 use crate::torus::Torus;
 
 /// A surface: one of the analytic types, copied, or a procedural type, shared behind an [`Arc`]. Only the variants of
@@ -56,6 +57,8 @@ pub enum Surface {
     Extrusion(Arc<ExtrusionSurface>),
     /// The surface of a blend that does not fold, shared.
     Blend(Arc<BlendSurface>),
+    /// A profile curve moved along a plane spine curve and twisted about it, shared.
+    Sweep(Arc<SweepSurface>),
 }
 
 /// Forwards a method to the variant.
@@ -70,6 +73,7 @@ macro_rules! each {
             Surface::Nurbs($s) => $body,
             Surface::Extrusion($s) => $body,
             Surface::Blend($s) => $body,
+            Surface::Sweep($s) => $body,
         }
     };
 }
@@ -277,7 +281,8 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Extrusion(_)
-            | Surface::Blend(_) => unbounded,
+            | Surface::Blend(_)
+            | Surface::Sweep(_) => unbounded,
         }
     }
 
@@ -356,6 +361,7 @@ impl Surface {
             Surface::Nurbs(_) => 5,
             Surface::Extrusion(_) => 6,
             Surface::Blend(_) => 7,
+            Surface::Sweep(_) => 8,
         }
     }
 
@@ -364,7 +370,8 @@ impl Surface {
     /// radius, which folds the band of its cross sections facing the centre of curvature of that path while its contact
     /// points move on. The others are regular by their definition: the analytic types everywhere but at their poles, a
     /// NURBS by the proof of its constructor over its knots and by its domain beyond them, which ends where the
-    /// extension could fold, and an extrusion by the precondition on its profile (P′ × d ≠ 0).
+    /// extension could fold, an extrusion by the precondition on its profile (P′ × d ≠ 0) and a sweep surface by the
+    /// regularity its creator establishes where it is used.
     ///
     /// Addition: the check of the faces for folds asks only where the type allows one.
     pub fn can_fold(&self) -> bool {
@@ -373,8 +380,9 @@ impl Surface {
 
     /// True if the surface may have a pole ([`Surface::pole_axis`]) somewhere in its domain: the apex of a cone, the
     /// poles of a sphere and of a spindle torus, a side of a NURBS surface that is one point, the end of a blend
-    /// surface whose ball runs out at a point. A plane, a cylinder and an extrusion have none by their definition (an
-    /// extrusion by the precondition on its profile, P′ × d ≠ 0), so a question about poles has its answer there
+    /// surface whose ball runs out at a point. A plane, a cylinder, an extrusion and a sweep surface have none by their
+    /// definition (an extrusion by the precondition on its profile, P′ × d ≠ 0, a sweep surface by the regularity its
+    /// creator establishes), so a question about poles has its answer there
     /// without evaluating the surface.
     ///
     /// Addition: whoever asks about poles at many places (the junctions of the loops of a face) asks only where the
@@ -398,7 +406,7 @@ impl Surface {
     /// ```
     pub fn can_have_poles(&self) -> bool {
         match self {
-            Surface::Plane(_) | Surface::Cylinder(_) | Surface::Extrusion(_) => false,
+            Surface::Plane(_) | Surface::Cylinder(_) | Surface::Extrusion(_) | Surface::Sweep(_) => false,
             Surface::Nurbs(n) => n.poles().iter().any(|&p| p),
             Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Blend(_) => true,
         }
@@ -595,7 +603,7 @@ impl Surface {
             Surface::Cone(s) => s.uv_of(p, near),
             Surface::Sphere(s) => s.uv_of(p, near),
             Surface::Torus(s) => s.uv_of(p, near),
-            Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) => return None,
+            Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) | Surface::Sweep(_) => return None,
         })
     }
 
@@ -670,7 +678,7 @@ impl Surface {
             Surface::Cone(s) => Implicit::Cone(s),
             Surface::Sphere(s) => Implicit::Sphere(s),
             Surface::Torus(s) => Implicit::Torus(s),
-            Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) => return None,
+            Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) | Surface::Sweep(_) => return None,
         };
         implicit.is_implicit().then_some(implicit)
     }
@@ -834,6 +842,7 @@ impl fmt::Display for Surface {
             Surface::Nurbs(n) => write!(f, "{n}"),
             Surface::Extrusion(e) => write!(f, "extrusion of {}", e.profile()),
             Surface::Blend(b) => write!(f, "blend along {}", b.edge()),
+            Surface::Sweep(s) => write!(f, "{s}"),
         }
     }
 }

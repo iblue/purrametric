@@ -220,13 +220,17 @@ pub trait OperationsWorld {
         name: impl FnMut(&World, SweepCell) -> Option<Name>,
     ) -> Result<BodyId, SweepError>;
 
-    /// A new solid in the same world, named `body`: the profile swept along `path`, a chain of lines and arcs. Each
-    /// segment is a motion of the profile, a line the translation from its start to its end, an arc the turn about its
-    /// axis; the profile keeps its place relative to the path (it is carried rigidly, not projected), so a path that
+    /// A new solid in the same world, named `body`: the profile swept along `path`, a chain of plane curves (lines,
+    /// arcs, ellipses, non-rational NURBS curves), twisted about the path by the rate of the path. Each segment is a
+    /// motion of the profile: without twist a line the translation from its start to its end, an arc the turn about
+    /// its axis; any other segment, and every segment with a twist, the motion of the frame of the path along it,
+    /// turned about the tangent by the twist (side faces on sweep surfaces, folded to cylinders and tori where they
+    /// are). The profile keeps its place relative to the path (it is carried rigidly, not projected), so a path that
     /// starts in the plane of the profile and perpendicular to it keeps the profile perpendicular. The product has
     /// side faces per segment and copies of the edges and vertices at every joint, smooth between two segments
-    /// because the path is tangent there, and caps only at the ends of an open path. Everything else as for
-    /// [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`], per segment.
+    /// where the path is tangent and its curvature, times the twist, changes within the tolerance, and caps only at
+    /// the ends of an open path. Everything else as for [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`],
+    /// per segment.
     ///
     /// Not checked: whether segments far apart along the path sweep through each other (a path that comes back across
     /// itself); the result is then not valid.
@@ -235,9 +239,12 @@ pub trait OperationsWorld {
     /// The profile is a sheet of one face on a plane; the path as in [`SweepPath`]; the callback names every face.
     ///
     /// # Errors
-    /// [`SweepError::UnsupportedPath`] for a segment that is neither a line nor an arc; [`SweepError::PathCorner`]
-    /// where the path is not tangent; [`SweepError::Reverses`] for a segment that sweeps to the other side of the
-    /// profile; per segment those of [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`].
+    /// [`SweepError::UnsupportedPath`] for a segment that is no motion of the profile (see [`SweepError`]);
+    /// [`SweepError::PathCorner`] where the path is not tangent; [`SweepError::Reverses`] for a segment that sweeps to
+    /// the other side of the profile; [`SweepError::Folds`] where the profile reaches the centre of curvature of the
+    /// path or a screw line of an oblique profile crosses its plane again; [`SweepError::NotNormalToPath`] for an
+    /// oblique profile at a bending segment; [`SweepError::TwistDoesNotClose`] for a closed path whose twist is no
+    /// whole number of turns; per segment those of [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`].
     ///
     /// # Cost
     /// O(objects of the profile × segments of the path), see the extrusion per segment.

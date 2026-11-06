@@ -2306,3 +2306,40 @@ fn the_normal_at_the_middle_of_a_side_is_that_of_the_face_there_from_both_triang
         }
     }
 }
+
+#[test]
+fn the_extent_of_a_body_is_the_box_of_its_points() {
+    // A box and a cylinder by the points of their edges (a circle at its quarters), a ball without edges by its face:
+    // each the box of the body, within the bounding box of its faces.
+    let mut world = World::new();
+    let (block, _) = solid_box(&mut world, Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0));
+    let cylinder = solid_cylinder(&mut world, 2.0, 3.0);
+    let ball = solid_ball(&mut world, Vec3::new(0.5, 1.0, -1.0), 1.5);
+    let exact = [
+        (
+            block,
+            pm_numerics::Box3::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(5.0, 7.0, 9.0)),
+        ),
+        (
+            cylinder,
+            pm_numerics::Box3::new(Vec3::new(-2.0, -2.0, 0.0), Vec3::new(2.0, 2.0, 3.0)),
+        ),
+        (
+            ball,
+            pm_numerics::Box3::new(Vec3::new(-1.0, -0.5, -2.5), Vec3::new(2.0, 2.5, 0.5)),
+        ),
+    ];
+    for (body, expected) in exact {
+        let e = crate::mass::extent(world.body(body));
+        assert!(
+            e.min.dist(expected.min) < 1e-12 && e.max.dist(expected.max) < 1e-12,
+            "{e:?}"
+        );
+        let conservative = world.body(body).bounding_box(&Transform::IDENTITY);
+        let held = conservative.expanded(1e-12);
+        assert!(
+            held.contains(e.min) && held.contains(e.max),
+            "{e:?} beyond {conservative:?}"
+        );
+    }
+}

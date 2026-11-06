@@ -9,7 +9,7 @@ import type { ComponentType } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { Command } from '../commands/command';
-import type { ExpressionUnit } from './expression';
+import type { ExpressionUnit, ValueRange } from './expression';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
 import type { UiState } from '../ui-store';
@@ -73,13 +73,15 @@ export interface SpecField<S> {
 export interface FeatureMeasures<S> {
   /** Whether a number on the wire is a length or an angle. */
   unit(parameter: Revived<FeatureParameter>): ExpressionUnit;
+  /** Which values a number takes: only positive ones (a length, a turn) or any (e.g. a twist, either way). */
+  range(parameter: Revived<FeatureParameter>): ValueRange;
   /** The value of a number on the wire, or none if the parameters do not have it now (e.g. an end up to a vertex). */
   value(spec: S, parameter: Revived<FeatureParameter>): number | null;
   /**
    * The parameters with a number set to `value`, on the wire.
    *
    * # Preconditions
-   * `value(spec, parameter)` is not none; `value` is greater than 0.
+   * `value(spec, parameter)` is not none; `value` lies in `range(parameter)`.
    */
   withValue(spec: S, parameter: Revived<FeatureParameter>, value: number): S;
 }

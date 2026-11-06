@@ -1,0 +1,1229 @@
+//! The sweep surface: S(u, v) = M(v) · C(u), a profile curve C moved rigidly along a plane spine curve P and twisted
+//! about it as it goes.
+//!
+//! The motion follows the frame of the spine that does not turn about its tangent, which a plane curve has in closed
+//! form: with T(v) = P′ / |P′| the unit tangent, B the fixed unit normal of the plane of the spine and N(v) = B × T(v),
+//! the frame F(v) maps local (x, y, z) to P(v) + x·N(v) + y·B + z·T(v), also through an inflection. The twist turns the
+//! profile about the tangent by θ(v) = rate · s(at → v), s the signed arc length of the spine from the parameter
+//! `at` at which the profile lies as given: M(v) = F(v) · Rot_z(θ(v)) · F(at)⁻¹, so S(u, at) = C(u). A positive rate
+//! turns counterclockwise looking against the direction of travel, a right-handed screw.
+//!
+//! Why a type of its own: the sweep of a profile along a curve with a twist is no analytic surface, and a NURBS would
+//! only approximate it. The type computes from its parts as the extrusion does: derivatives in closed form by the
+//! angular velocity of the frame, boxes and cones by interval arithmetic from those of the profile and the spine, which
+//! shrink with the region; nothing is sampled. The arc length of a spine without a closed form of it (an ellipse, a
+//! NURBS curve) is kept at the boundaries of its spans in a deterministic cache, so that an evaluation integrates
+//! within one span only.
+
+use std::cmp::Ordering;
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::fmt;
+use std::hash::Hasher;
+use std::sync::Arc;
+
+use pm_cache::{Cache, KeyedCache};
+use pm_numerics::{
+    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Mat3, Range, Transform, Vec2, Vec3, atan2, compare_exact,
+    compare_with_tolerance, cos, equal_exact, is_sliver, larger_exact, largest_exact, sin_cos, smaller_exact, sqrt,
+    total_order_key,
+};
+
+use crate::circle::Circle;
+use crate::curve::Curve;
+use crate::cylinder::Cylinder;
+use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
+use crate::domain::{Domain, ParameterAxis, SurfaceSide};
+use crate::eval::{CurveEval, SurfaceEval};
+use crate::frame::Frame;
+use crate::line::Line;
+use crate::line2::Line2;
+use crate::normal_cone::NormalCone;
+use crate::pcurve::PCurve;
+use crate::periodic::periods_from;
+use crate::surface::Surface;
+use crate::surface_curve::SurfaceCurve;
+use crate::torus::Torus;
+use crate::wave::Wave;
+
+/// The largest angle by which the frame of a sweep surface turns over one span in v, by the twist or with the tangent of
+/// the spine: a quarter period, as the angle spans of a cylinder, so that a span sees at most one extreme of each
+/// coordinate of the turning frame and its box and cone stay tight. Depends on nothing else.
+pub const SWEEP_SPAN_ANGLE: f64 = FRAC_PI_2;
+
+/// How the profile of a sweep surface turns about the tangent of its spine.
+///
+/// # Cost
+/// 16 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Twist {
+    /// A rate in radians per length of the spine: θ = rate · s.
+    Rate(f64),
+    /// Whole turns per period of a closed spine: θ = 2π · k · s / L with L the length of a period, so that the surface
+    /// closes in v exactly, by its structure, not by the rounding of a rate.
+    Turns(i32),
+}
+
+impl BitHash for Twist {
+    /// 0 and the rate, or 1 and the turns.
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        match *self {
+            Twist::Rate(r) => {
+                0_u32.bit_hash(state);
+                r.bit_hash(state);
+            }
+            Twist::Turns(k) => {
+                1_u32.bit_hash(state);
+                u32::from_ne_bytes(k.to_ne_bytes()).bit_hash(state);
+            }
+        }
+    }
+}
+
+/// The surface `profile` sweeps along `spine` with `twist` (see the module); u is the parameter of the profile, v that
+/// of the spine.
+///
+/// Invariant: `binormal` is a unit vector, and the spine lies in a plane perpendicular to it; the spine has a tangent
+/// everywhere in its domain and is a line, a circle, an ellipse or a NURBS curve that is not rational (whose fourth
+/// derivative the third derivative of the surface needs, [`Curve::fourth_derivative`]); the profile is no curve on a
+/// surface; `Twist::Turns` only with a closed spine. Established by [`SweepSurface::new`]. The surface is regular
+/// (S_u × S_v ≠ 0) where it is used, which its creator establishes, as for the extrusion: e.g. a profile perpendicular
+/// to the spine is regular where 1 − κ·x ≠ 0 with κ the curvature of the spine and x the coordinate along N.
+///
+/// # Cost
+/// The profile, the spine and the profile in the frame at `at`, behind the `Arc` of [`Surface::Sweep`], and per span of
+/// a spine without a closed arc length an entry of 16 bytes once evaluated there. An evaluation costs one of the
+/// profile, the derivatives of the spine one order higher and its arc length: O(1) on a line and a circle, the
+/// quadrature over at most one span of an ellipse or a NURBS curve.
+#[derive(Clone, Debug)]
+pub struct SweepSurface {
+    profile: Curve,
+    motion: SweepMotion,
+    /// The profile in the frame of the spine at `at`: x along N, y along B, z along T.
+    local: Curve,
+}
+
+/// The motion of a sweep: a frame moved along a plane spine curve that does not turn about its tangent, turned by the
+/// twist, from the parameter `at` of the spine on (see the module). M(v) = F(v) · Rot_z(θ(v)) · F(at)⁻¹ carries what
+/// lies at v = `at` to v. For a sweep surface and for whoever places a profile along a path.
+///
+/// Invariant: `binormal` is a unit vector, and the spine lies in a plane perpendicular to it; the spine has a tangent
+/// everywhere in its domain and is a line, a circle, an ellipse or a NURBS curve that is not rational (whose fourth
+/// derivative the third derivative of a surface needs, [`Curve::fourth_derivative`]); `Twist::Turns` only with a
+/// closed spine. Established by [`SweepMotion::new`].
+///
+/// # Cost
+/// The spine and 40 bytes; per span of a spine without a closed arc length an entry of 16 bytes once evaluated there.
+/// A place on it costs the derivatives of the spine one order higher than asked and its arc length: O(1) on a line and
+/// a circle, the quadrature over at most one span of an ellipse or a NURBS curve.
+#[derive(Clone, Debug)]
+pub struct SweepMotion {
+    spine: Curve,
+    binormal: Vec3,
+    at: f64,
+    twist: Twist,
+    /// Per span boundary b of the spine above `at`, keyed by its bits, the arc length from `at` to b.
+    ahead: KeyedCache<i64, f64>,
+    /// Per span boundary b of the spine below `at`, keyed by its bits, the arc length from b to `at`.
+    behind: KeyedCache<i64, f64>,
+    /// The length of a period of a closed spine.
+    period_length: Cache<f64>,
+}
+
+/// Two sweep surfaces are the same if their definitions are; what is kept follows from them.
+impl PartialEq for SweepSurface {
+    fn eq(&self, o: &SweepSurface) -> bool {
+        self.profile == o.profile && self.motion == o.motion
+    }
+}
+
+/// Two motions are the same if their definitions are; what is kept follows from them.
+impl PartialEq for SweepMotion {
+    fn eq(&self, o: &SweepMotion) -> bool {
+        self.spine == o.spine
+            && equal_exact(
+                &self.binormal,
+                &o.binormal,
+                "the stored normals of two definitions, the same bits or not",
+            )
+            && self.at.to_bits() == o.at.to_bits()
+            && equal_exact(
+                &self.twist,
+                &o.twist,
+                "the stored twists of two definitions, the same bits or not",
+            )
+    }
+}
+
+/// The frame of the motion at one v, with the derivatives the surface needs: the spine and its derivatives, the turned
+/// axes c1 = cos θ·N + sin θ·B, c2 = −sin θ·N + cos θ·B and T, and the angular velocity ω = θ′·T + α′·B of the frame
+/// (α the angle of the tangent in the plane) with its derivatives, by which every vector fixed in the frame changes:
+/// r′ = ω × r.
+struct Moving {
+    point: [Vec3; MAX_DERIVATIVE_ORDER + 1],
+    c1: Vec3,
+    c2: Vec3,
+    tangent: Vec3,
+    omega: [Vec3; MAX_DERIVATIVE_ORDER],
+}
+
+impl Moving {
+    /// The vector with the local coordinates `x` (along c1, c2, T) and its derivatives by v up to `order`, as a vector
+    /// fixed in the frame: r′ = ω × r, r″ = ω′ × r + ω × r′, r‴ = ω″ × r + 2·ω′ × r′ + ω × r″.
+    fn carried(&self, x: Vec3, order: usize) -> [Vec3; MAX_DERIVATIVE_ORDER + 1] {
+        let w = &self.omega;
+        let mut r = [Vec3::ZERO; MAX_DERIVATIVE_ORDER + 1];
+        r[0] = self.c1 * x.x + self.c2 * x.y + self.tangent * x.z;
+        if order >= 1 {
+            r[1] = w[0].cross(r[0]);
+        }
+        if order >= 2 {
+            r[2] = w[1].cross(r[0]) + w[0].cross(r[1]);
+        }
+        if order >= 3 {
+            r[3] = w[2].cross(r[0]) + w[1].cross(r[1]) * 2.0 + w[0].cross(r[2]);
+        }
+        r
+    }
+}
+
+/// How the span of the spine is divided into the spans of the surface in v.
+enum Division {
+    /// Into this many equal parts of the parameter.
+    Equal(usize),
+    /// At every whole step from the anchor, on a span without end along which the frame turns at a constant rate.
+    Steps { anchor: f64, step: f64 },
+}
+
+impl SweepSurface {
+    /// The sweep of `profile` along `spine` from the parameter `at`, twisted by `twist`, in the plane with the normal
+    /// `binormal`.
+    ///
+    /// # Parameters
+    /// - `profile`: the curve swept, where it lies at v = `at`; in any position, also oblique to the spine.
+    /// - `spine`: the curve along which the profile moves; its parameter is v.
+    /// - `binormal`: the unit normal of the plane of the spine, B of the frame; its sign decides that of N = B × T and
+    ///   so the sense in which the local x runs, not the surface.
+    /// - `at`: the parameter of the spine at which the profile lies as given and the twist is 0.
+    /// - `twist`: how the profile turns about the tangent.
+    ///
+    /// # Returns
+    /// The surface; S(u, `at`) is the profile.
+    ///
+    /// # Preconditions
+    /// Those of the invariant of the type; `at` is finite and lies in the domain of the spine.
+    ///
+    /// # Cost
+    /// The profile transformed into the frame at `at`; for a closed spine with whole turns its length.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, SurfaceEval, SweepSurface, Twist};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A segment from the axis out to x = 1, swept up along z with a quarter turn per unit: a helicoid.
+    /// let profile = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+    /// let s = SweepSurface::new(profile, spine, Vec3::Y, 0.0, Twist::Rate(std::f64::consts::FRAC_PI_2));
+    /// assert!(s.eval(1.0, 1.0).dist(Vec3::new(0.0, 1.0, 1.0)) < 1e-15);
+    /// ```
+    pub fn new(profile: Curve, spine: Curve, binormal: Vec3, at: f64, twist: Twist) -> SweepSurface {
+        assert!(
+            !matches!(profile, Curve::Surface(_)),
+            "the profile of a sweep is no curve on a surface"
+        );
+        let motion = SweepMotion::new(spine, binormal, at, twist);
+        let local = profile.transformed(&motion.start().to_world().inverse());
+        SweepSurface { profile, motion, local }
+    }
+
+    /// The profile, where it lies at v = `at`.
+    pub fn profile(&self) -> &Curve {
+        &self.profile
+    }
+
+    /// The spine.
+    pub fn spine(&self) -> &Curve {
+        &self.motion.spine
+    }
+
+    /// The motion that carries the profile along the spine.
+    pub fn motion(&self) -> &SweepMotion {
+        &self.motion
+    }
+
+    /// The unit normal of the plane of the spine.
+    pub fn binormal(&self) -> Vec3 {
+        self.motion.binormal
+    }
+
+    /// The parameter of the spine at which the profile lies as given.
+    pub fn at(&self) -> f64 {
+        self.motion.at
+    }
+
+    /// The twist.
+    pub fn twist(&self) -> Twist {
+        self.motion.twist
+    }
+
+    /// The ranges of the local coordinates X = x·cos θ − y·sin θ and Y = x·sin θ + y·cos θ for (x, y) in the box `x`,
+    /// `y` and θ in `theta`: X and Y are linear in (x, y) for each θ, so their extremes lie at the corners, and over θ
+    /// each corner is a [`Wave`]. E.g. where a profile in the frame of the motion lies across the spine while it turns.
+    ///
+    /// # Parameters
+    /// - `x`: the range of the coordinate along N before the turn.
+    /// - `y`: the range of the coordinate along B before the turn.
+    /// - `theta`: the range of the angle of the turn about T.
+    ///
+    /// # Returns
+    /// The ranges of X and Y, exact for the box up to rounding.
+    ///
+    /// # Cost
+    /// Eight ranges of a [`Wave`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SweepSurface;
+    /// use pm_numerics::Range;
+    ///
+    /// // The point (1, 0) turned by up to a quarter turn sweeps X over [0, 1] and Y over [0, 1].
+    /// let (x, y) = SweepSurface::turned(Range::point(1.0), Range::point(0.0), Range::new(0.0, 1.5707963267948966));
+    /// assert!(x.lo().abs() < 1e-15 && (x.hi() - 1.0).abs() < 1e-15 && (y.hi() - 1.0).abs() < 1e-15);
+    /// ```
+    pub fn turned(x: Range, y: Range, theta: Range) -> (Range, Range) {
+        let mut out: Option<(Range, Range)> = None;
+        for cx in [x.lo(), x.hi()] {
+            for cy in [y.lo(), y.hi()] {
+                let a = Wave::new(0.0, cx, -cy).range(theta.lo(), theta.hi());
+                let b = Wave::new(0.0, cy, cx).range(theta.lo(), theta.hi());
+                out = Some(out.map_or((a, b), |(p, q)| (p.union(a), q.union(b))));
+            }
+        }
+        out.expect("a box has corners")
+    }
+
+    /// The ranges of the coordinates of the unit directions of `cone` along the axes of the frame: the angle to axis k
+    /// lies within the half angle of the angle γ_k of the axis of the cone to it, and the cosine falls over [0, π].
+    fn unit_ranges(cone: &NormalCone) -> [Range; 3] {
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        std::array::from_fn(|k| {
+            let gamma = cone.axis().angle(axes[k]);
+            let lo = larger_exact(
+                gamma - cone.half_angle(),
+                0.0,
+                "an angle cut to [0, π]; a tie changes nothing",
+            );
+            let hi = larger_exact(
+                PI - (gamma + cone.half_angle()),
+                0.0,
+                "an angle cut to [0, π]; a tie changes nothing",
+            );
+            Range::new(-cos(hi), cos(lo))
+        })
+    }
+
+    /// The local derivative by v over the speed of the spine, g = S_v / σ in the coordinates of (N, B, T): (κ·z −
+    /// rate·Y, rate·X, 1 − κ·X), from S_v = σ·T + ω × r with ω = σ·(rate·T + κ·B).
+    fn velocity_ranges(x: Range, y: Range, z: Range, kappa: Range, rate: f64) -> [Range; 3] {
+        [
+            kappa.times(z).plus(y.scaled(-rate)),
+            x.scaled(rate),
+            Range::point(1.0).plus(kappa.times(x).scaled(-1.0)),
+        ]
+    }
+
+    /// The v line through the profile at u, the path of one point (see [`SurfaceEval::parameter_line`]); empty where
+    /// it is one point, a point on the axis of a circular spine without twist.
+    fn path_of(&self, u: f64) -> Option<Curve> {
+        let q = self.local.eval(u);
+        // Within the linear resolution of the axis of the motion, a point lies on it.
+        let on_axis = |r: f64| match compare_with_tolerance(r, 0.0, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        if on_axis(q.length()) {
+            return Some(self.motion.spine.clone());
+        }
+        let radial = Vec2::new(q.x, q.y).length();
+        let general = || {
+            Some(Curve::Surface(Arc::new(SurfaceCurve::new(
+                Surface::Sweep(Arc::new(self.clone())),
+                PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0))),
+            ))))
+        };
+        let rate = self.motion.rate();
+        match &self.motion.spine {
+            Curve::Line(line) => {
+                let d = line.direction();
+                if self.motion.untwisted() || on_axis(radial) {
+                    return Some(Curve::Line(Line::new(line.origin() + self.local_offset(q), d)));
+                }
+                // The point at v: P(at) + (v − at)·d + ρ·(cos ψ·N + sin ψ·B) + z·d with ψ = ψ0 + rate·(v − at), on the
+                // cylinder about the spine with x = N and y = B at u = ψ, v = (v − at) + z.
+                let start = self.motion.spine.eval(self.motion.at);
+                let frame = Frame::from_axes(start, self.motion.binormal.cross(d), self.motion.binormal, d);
+                let psi = atan2(q.y, q.x);
+                let pcurve = Line2::new(
+                    Vec2::new(psi - rate * self.motion.at, q.z - self.motion.at),
+                    Vec2::new(rate, 1.0),
+                );
+                Some(Curve::Surface(Arc::new(SurfaceCurve::new(
+                    Surface::Cylinder(Cylinder::new(frame, radial)),
+                    PCurve::Line2(pcurve),
+                ))))
+            }
+            Curve::Circle(circle) => {
+                let c = circle.frame().origin();
+                let axis = circle.frame().z();
+                if self.motion.untwisted() {
+                    // A turn about the axis of the circle by v − at: the circle about the axis through the point, its
+                    // x turned back by `at` so that its angle is v.
+                    let p = self.motion.spine.eval(self.motion.at) + self.local_offset(q);
+                    let foot = c + axis * (p - c).dot(axis);
+                    if on_axis((p - foot).length()) {
+                        return None;
+                    }
+                    let frame = Frame::new(foot, axis, p - foot).expect("the point lies off the axis");
+                    let turned = Frame::from_axes(
+                        foot,
+                        frame.radial(-self.motion.at),
+                        frame.radial(FRAC_PI_2 - self.motion.at),
+                        axis,
+                    );
+                    return Some(Curve::Circle(Circle::new(turned, (p - foot).length())));
+                }
+                let major = circle.radius();
+                let near = compare_with_tolerance(radial, major, LINEAR_RESOLUTION) == Comparison::Less;
+                if !on_axis(q.z.abs()) || on_axis(radial) || !near {
+                    return general();
+                }
+                // With the torus about B through the spine at `at` and ε = ±1 the sense of the circle about B: u = ε·(v
+                // − at), and the point c + (R − ε·X)·r(u) + Y·B with (X, Y) = ρ·(cos ψ, sin ψ) lies at the angle π − ψ
+                // of the tube for ε = 1 and ψ for ε = −1; ψ = ψ0 + rate·R·(v − at).
+                let x0 = (self.motion.spine.eval(self.motion.at) - c)
+                    .normalized()
+                    .expect("a circle has a positive radius");
+                let frame = Frame::from_axes(c, x0, self.motion.binormal.cross(x0), self.motion.binormal);
+                let psi = atan2(q.y, q.x);
+                let slope = rate * major;
+                let pcurve = if compare_exact(
+                    axis.dot(self.motion.binormal),
+                    0.0,
+                    "±1, the sense of the circle about B",
+                ) == Ordering::Greater
+                {
+                    Line2::new(
+                        Vec2::new(-self.motion.at, PI - psi + slope * self.motion.at),
+                        Vec2::new(1.0, -slope),
+                    )
+                } else {
+                    Line2::new(
+                        Vec2::new(self.motion.at, psi - slope * self.motion.at),
+                        Vec2::new(-1.0, slope),
+                    )
+                };
+                Some(Curve::Surface(Arc::new(SurfaceCurve::new(
+                    Surface::Torus(Torus::new(frame, major, radial)),
+                    PCurve::Line2(pcurve),
+                ))))
+            }
+            Curve::Ellipse(_) | Curve::Nurbs(_) => general(),
+            Curve::Intersection(_) | Curve::Surface(_) => unreachable!("the spine is no such curve"),
+        }
+    }
+
+    /// The vector from the spine at `at` to the point with the local coordinates `q`.
+    fn local_offset(&self, q: Vec3) -> Vec3 {
+        let start = self.motion.start();
+        start.x() * q.x + start.y() * q.y + start.z() * q.z
+    }
+}
+
+impl SweepMotion {
+    /// The motion along `spine` from the parameter `at`, twisted by `twist`, in the plane with the normal `binormal`.
+    ///
+    /// # Parameters
+    /// - `spine`: the curve along which the frame moves; its parameter is v.
+    /// - `binormal`: the unit normal of the plane of the spine, B of the frame.
+    /// - `at`: the parameter of the spine where the motion starts: M(`at`) is the identity and the twist 0 there.
+    /// - `twist`: how the frame turns about the tangent.
+    ///
+    /// # Returns
+    /// The motion.
+    ///
+    /// # Preconditions
+    /// Those of the invariant of the type; `at` is finite and lies in the domain of the spine.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, SweepMotion, Twist};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // Along a straight spine with half a turn per unit, the point (1, 0, 0) is turned to (−1, 0, 1) after one unit.
+    /// let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+    /// let m = SweepMotion::new(spine, Vec3::Y, 0.0, Twist::Rate(std::f64::consts::PI));
+    /// assert!(m.transform(1.0).apply_point(Vec3::X).dist(Vec3::new(-1.0, 0.0, 1.0)) < 1e-15);
+    /// ```
+    pub fn new(spine: Curve, binormal: Vec3, at: f64, twist: Twist) -> SweepMotion {
+        assert!(
+            binormal.is_unit(),
+            "the binormal of a sweep is a unit vector, got {binormal:?}"
+        );
+        assert!(at.is_finite(), "a sweep starts at a finite parameter, got {at}");
+        match &spine {
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {}
+            Curve::Nurbs(n) => assert!(!n.is_rational(), "the spine of a sweep is no rational NURBS curve"),
+            Curve::Intersection(_) | Curve::Surface(_) => {
+                panic!("the spine of a sweep is a line, a circle, an ellipse or a NURBS curve, got {spine}")
+            }
+        }
+        if let Twist::Turns(_) = twist {
+            assert!(spine.period().is_some(), "whole turns of a sweep need a closed spine");
+        }
+        SweepMotion {
+            spine,
+            binormal,
+            at,
+            twist,
+            ahead: KeyedCache::new(),
+            behind: KeyedCache::new(),
+            period_length: Cache::new(),
+        }
+    }
+
+    /// The spine.
+    pub fn spine(&self) -> &Curve {
+        &self.spine
+    }
+
+    /// The unit normal of the plane of the spine.
+    pub fn binormal(&self) -> Vec3 {
+        self.binormal
+    }
+
+    /// The parameter of the spine where the motion starts.
+    pub fn at(&self) -> f64 {
+        self.at
+    }
+
+    /// The twist.
+    pub fn twist(&self) -> Twist {
+        self.twist
+    }
+
+    /// The frame F(`at`) of the spine where the motion starts: origin on the spine, x = N, y = B, z = T. A profile in
+    /// its coordinates is the profile as the motion turns it.
+    ///
+    /// # Returns
+    /// The frame, right-handed.
+    ///
+    /// # Cost
+    /// One evaluation of the spine and its derivative.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, SweepMotion, Twist};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+    /// let start = SweepMotion::new(spine, Vec3::Y, 0.0, Twist::Rate(0.0)).start();
+    /// assert_eq!((start.x(), start.z()), (Vec3::X, Vec3::Z));
+    /// ```
+    pub fn start(&self) -> Frame {
+        let tangent = self
+            .spine
+            .derivative(self.at)
+            .normalized()
+            .expect("the spine of a sweep has a tangent everywhere");
+        Frame::from_axes(
+            self.spine.eval(self.at),
+            self.binormal.cross(tangent),
+            self.binormal,
+            tangent,
+        )
+    }
+
+    /// The same motion under the rigid motion `t`. A reflection turns the sense of every rotation, so the twist changes
+    /// its sign there: with B the image of B, N = B × T is the reflection of −N, and the turned coordinates turn the
+    /// other way.
+    ///
+    /// # Parameters
+    /// - `t`: the rigid motion, a reflection allowed.
+    ///
+    /// # Returns
+    /// The motion along the transformed spine whose transforms are those of this one conjugated by `t`.
+    ///
+    /// # Preconditions
+    /// `t` is a rigid motion.
+    ///
+    /// # Cost
+    /// The spine transformed.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, SweepMotion, Twist};
+    /// use pm_numerics::{Mat3, Transform, Vec3};
+    ///
+    /// let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+    /// let m = SweepMotion::new(spine, Vec3::Y, 0.0, Twist::Rate(0.5));
+    /// let mirror = Transform::new(Mat3::from_rows(-Vec3::X, Vec3::Y, Vec3::Z), Vec3::ZERO);
+    /// assert_eq!(m.transformed(&mirror).twist(), Twist::Rate(-0.5));
+    /// ```
+    pub fn transformed(&self, t: &Transform) -> SweepMotion {
+        let twist = if t.is_mirror() {
+            match self.twist {
+                Twist::Rate(r) => Twist::Rate(-r),
+                Twist::Turns(k) => Twist::Turns(-k),
+            }
+        } else {
+            self.twist
+        };
+        SweepMotion::new(self.spine.transformed(t), t.apply_vector(self.binormal), self.at, twist)
+    }
+
+    /// The twist as a rate in radians per length of the spine: the rate itself, or 2π · k / L for k whole turns over
+    /// a period of length L.
+    ///
+    /// # Returns
+    /// dθ / ds.
+    ///
+    /// # Cost
+    /// O(1); for whole turns on a spine without a closed arc length the quadrature over a period on the first call.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame, SweepSurface, Twist};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // One turn around a circle of radius 2, 4π long.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let spine = Curve::Circle(Circle::new(frame, 2.0));
+    /// let profile = Curve::Circle(Circle::new(Frame::new(Vec3::new(2.0, 0.0, 0.0), Vec3::Y, Vec3::X).expect("a frame"), 0.5));
+    /// let s = SweepSurface::new(profile, spine, Vec3::Z, 0.0, Twist::Turns(1));
+    /// assert!((s.motion().rate() - 0.5).abs() < 1e-15);
+    /// ```
+    pub fn rate(&self) -> f64 {
+        match self.twist {
+            Twist::Rate(r) => r,
+            Twist::Turns(k) => TAU * f64::from(k) / self.length_of_period(),
+        }
+    }
+
+    /// True if the twist is none at all: a rate of exactly 0 or no whole turn.
+    pub fn untwisted(&self) -> bool {
+        match self.twist {
+            Twist::Rate(r) => compare_exact(r, 0.0, "a rate as given: exactly 0 is no twist at all") == Ordering::Equal,
+            Twist::Turns(k) => k == 0,
+        }
+    }
+
+    /// The length of a period of the closed spine.
+    fn length_of_period(&self) -> f64 {
+        let period = self.spine.period().expect("whole turns need a closed spine");
+        *self
+            .period_length
+            .get_or_build(|| self.ahead_of(self.at + period, 0)[0])
+    }
+
+    /// The signed arc length of the spine from `at` to `v` and its derivatives by v up to `order` (see
+    /// [`Curve::arc_length_from`]): in closed form on a line and a circle; otherwise from the length kept at the
+    /// boundary of the span of `v` nearest to `at` and the quadrature within the span; on a closed spine a whole period
+    /// is the length of a period.
+    pub(crate) fn spine_length(&self, v: f64, order: usize) -> [f64; MAX_DERIVATIVE_ORDER + 1] {
+        const CONVERGES: &str = "the spine is regular, so the quadrature of its speed converges over a span";
+        match &self.spine {
+            Curve::Line(_) | Curve::Circle(_) => {
+                return self.spine.arc_length_from(self.at, v, order).expect(CONVERGES);
+            }
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => {}
+        }
+        if let Some(period) = self.spine.period() {
+            let n = periods_from(v, self.at, period);
+            let w = v + n * period;
+            let mut s = self.ahead_of(w, order);
+            if compare_exact(n, 0.0, "a whole number of periods, exactly 0 within the first") != Ordering::Equal {
+                s[0] -= n * self.length_of_period();
+            }
+            return s;
+        }
+        match compare_exact(
+            v,
+            self.at,
+            "a parameter against the start, where both arc lengths are zero",
+        ) {
+            Ordering::Greater | Ordering::Equal => self.ahead_of(v, order),
+            Ordering::Less => self.behind_of(v, order),
+        }
+    }
+
+    /// [`SweepSurface::spine_length`] at v ≥ `at`: the length kept at the start of the span of v plus that within it.
+    fn ahead_of(&self, v: f64, order: usize) -> [f64; MAX_DERIVATIVE_ORDER + 1] {
+        const CONVERGES: &str = "the spine is regular, so the quadrature of its speed converges over a span";
+        let (lo, _) = self.spine.span_at(v);
+        if compare_exact(
+            lo,
+            self.at,
+            "a boundary of a span against the start, both exact parameters",
+        ) != Ordering::Greater
+        {
+            return self.spine.arc_length_from(self.at, v, order).expect(CONVERGES);
+        }
+        let kept = match self.ahead.get(total_order_key(lo)) {
+            Some(kept) => kept,
+            None => {
+                let bounds = self.spine.spans(self.at, lo);
+                let mut sum = 0.0;
+                for w in bounds.windows(2) {
+                    sum = self.ahead.get_or_build(total_order_key(w[1]), || {
+                        sum + self.spine.length(w[0], w[1]).expect(CONVERGES)
+                    });
+                }
+                sum
+            }
+        };
+        let mut s = self.spine.arc_length_from(lo, v, order).expect(CONVERGES);
+        s[0] += kept;
+        s
+    }
+
+    /// [`SweepSurface::spine_length`] at v < `at` on an open spine: minus the length kept from the end of the span of v
+    /// to `at`, plus the (negative) length from that end back to v.
+    fn behind_of(&self, v: f64, order: usize) -> [f64; MAX_DERIVATIVE_ORDER + 1] {
+        const CONVERGES: &str = "the spine is regular, so the quadrature of its speed converges over a span";
+        let (_, hi) = self.spine.span_at(v);
+        if compare_exact(
+            hi,
+            self.at,
+            "a boundary of a span against the start, both exact parameters",
+        ) != Ordering::Less
+        {
+            return self.spine.arc_length_from(self.at, v, order).expect(CONVERGES);
+        }
+        let kept = match self.behind.get(total_order_key(hi)) {
+            Some(kept) => kept,
+            None => {
+                let bounds = self.spine.spans(hi, self.at);
+                let mut sum = 0.0;
+                for w in bounds.windows(2).rev() {
+                    sum = self.behind.get_or_build(total_order_key(w[0]), || {
+                        sum + self.spine.length(w[0], w[1]).expect(CONVERGES)
+                    });
+                }
+                sum
+            }
+        };
+        let mut s = self.spine.arc_length_from(hi, v, order).expect(CONVERGES);
+        s[0] -= kept;
+        s
+    }
+
+    /// The frame of the motion at v with the derivatives up to `order` (see [`Moving`]). With σ = |P′|, the signed
+    /// turn of the tangent α′ = w / q with w = (P′ × P″) · B and q = σ², and the twist θ = rate · s:
+    /// - α″ = w′/q − α′·q′/q and α‴ = w″/q − w′·q′/q² − α″·q′/q − α′·q″/q + α′·q′²/q², with w′ = (P′ × P‴) · B,
+    ///   w″ = (P″ × P‴ + P′ × P⁗) · B, q′ = 2·P′ · P″, q″ = 2·(P″ · P″ + P′ · P‴);
+    /// - ω = θ′·T + α′·B, ω′ = θ″·T + θ′·α′·N + α″·B, ω″ = (θ‴ − θ′·α′²)·T + (2·θ″·α′ + θ′·α″)·N + α‴·B, from
+    ///   T′ = α′·N and N′ = −α′·T.
+    fn moving(&self, v: f64, order: usize) -> Moving {
+        let d = self.spine.derivatives(v, (order + 1).min(MAX_DERIVATIVE_ORDER));
+        let mut point = [Vec3::ZERO; MAX_DERIVATIVE_ORDER + 1];
+        for (k, slot) in point.iter_mut().enumerate().take(order + 1) {
+            *slot = d.at(k);
+        }
+        let b = self.binormal;
+        let p1 = d.at(1);
+        let tangent = p1.normalized().expect("the spine of a sweep has a tangent everywhere");
+        let normal = b.cross(tangent);
+        let s = self.spine_length(v, order);
+        let rate = self.rate();
+        let (sin, cos) = sin_cos(rate * s[0]);
+        let c1 = normal * cos + b * sin;
+        let c2 = normal * -sin + b * cos;
+        let mut omega = [Vec3::ZERO; MAX_DERIVATIVE_ORDER];
+        if order >= 1 {
+            let p2 = d.at(2);
+            let q = p1.dot(p1);
+            let w = p1.cross(p2).dot(b);
+            let a1 = w / q;
+            let theta = [rate * s[1], rate * s[2], rate * s[3]];
+            omega[0] = tangent * theta[0] + b * a1;
+            if order >= 2 {
+                let p3 = d.at(3);
+                let dq = 2.0 * p1.dot(p2);
+                let dw = p1.cross(p3).dot(b);
+                let a2 = dw / q - a1 * dq / q;
+                omega[1] = tangent * theta[1] + normal * (theta[0] * a1) + b * a2;
+                if order >= 3 {
+                    let p4 = self
+                        .spine
+                        .fourth_derivative(v)
+                        .expect("the spine of a sweep has a fourth derivative in closed form");
+                    let ddq = 2.0 * (p2.dot(p2) + p1.dot(p3));
+                    let ddw = (p2.cross(p3) + p1.cross(p4)).dot(b);
+                    let a3 = ddw / q - dw * dq / (q * q) - a2 * dq / q - a1 * ddq / q + a1 * dq * dq / (q * q);
+                    omega[2] = tangent * (theta[2] - theta[0] * a1 * a1)
+                        + normal * (2.0 * theta[1] * a1 + theta[0] * a2)
+                        + b * a3;
+                }
+            }
+        }
+        Moving {
+            point,
+            c1,
+            c2,
+            tangent,
+            omega,
+        }
+    }
+
+    /// The rigid motion M(v) that carries the profile from v = `at` to v: F(v) · Rot_z(θ(v)) · F(at)⁻¹.
+    ///
+    /// # Parameters
+    /// - `v`: the parameter of the spine.
+    ///
+    /// # Returns
+    /// The motion; the profile transformed by it is the u line at v.
+    ///
+    /// # Preconditions
+    /// `v` is finite and lies in the domain of the spine.
+    ///
+    /// # Cost
+    /// One evaluation of the frame at v and the composition of two transforms.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, CurveEval, Line, SweepSurface, Twist};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // Along a straight spine without twist the motion is the translation along it.
+    /// let profile = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+    /// let s = SweepSurface::new(profile, spine, Vec3::Y, 0.0, Twist::Rate(0.0));
+    /// assert!(s.motion().transform(2.0).apply_point(Vec3::X).dist(Vec3::new(1.0, 0.0, 2.0)) < 1e-15);
+    /// ```
+    pub fn transform(&self, v: f64) -> Transform {
+        let m = self.moving(v, 0);
+        let tangent = self
+            .spine
+            .derivative(self.at)
+            .normalized()
+            .expect("the spine of a sweep has a tangent everywhere");
+        let start = Frame::from_axes(
+            self.spine.eval(self.at),
+            self.binormal.cross(tangent),
+            self.binormal,
+            tangent,
+        );
+        start
+            .to_world()
+            .inverse()
+            .then(&Transform::new(Mat3::from_columns(m.c1, m.c2, m.tangent), m.point[0]))
+    }
+
+    /// The range of the twist angle θ over [v0, v1]: θ at both ends, the arc length growing with v.
+    ///
+    /// # Parameters
+    /// - `v0`: the start of the range of the spine.
+    /// - `v1`: the end of the range of the spine.
+    ///
+    /// # Returns
+    /// The range of θ, in radians.
+    ///
+    /// # Preconditions
+    /// v0 ≤ v1, both finite.
+    ///
+    /// # Cost
+    /// Two arc lengths of the spine.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, SweepMotion, Twist};
+    /// use pm_numerics::{Range, Vec3};
+    ///
+    /// let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+    /// let m = SweepMotion::new(spine, Vec3::Y, 1.0, Twist::Rate(-0.5));
+    /// assert_eq!(m.twist_range(0.0, 3.0), Range::new(-1.0, 0.5));
+    /// ```
+    pub fn twist_range(&self, v0: f64, v1: f64) -> Range {
+        let rate = self.rate();
+        Range::spanning(rate * self.spine_length(v0, 0)[0], rate * self.spine_length(v1, 0)[0])
+    }
+
+    /// The directions e1 and e2 = B × e1 in the plane of the spine and the half width h of the range [−h, h] of the
+    /// angle of the tangent from e1 over [v0, v1]: from the tangent cone of the spine, its axis put into the plane; a
+    /// cone of more than a right angle gives the whole turn, h = π. Then T = cos α·e1 + sin α·e2 and N = cos α·e2 −
+    /// sin α·e1 for some α in [−h, h].
+    fn tangent_angles(&self, v0: f64, v1: f64) -> (Vec3, Vec3, f64) {
+        let cone = self.spine.tangent_cone(v0, v1);
+        let whole = || {
+            let e1 = self.binormal.any_perpendicular();
+            (e1, self.binormal.cross(e1), PI)
+        };
+        let narrow = compare_exact(
+            cone.half_angle(),
+            FRAC_PI_2,
+            "a half angle grown by the angular resolution against a right angle, up to which the axis put into the \
+             plane bounds the angle of the tangent; a tie bounds it too",
+        ) != Ordering::Greater;
+        if !narrow {
+            return whole();
+        }
+        match cone.axis().perpendicular_to(self.binormal).normalized() {
+            Some(e1) => (e1, self.binormal.cross(e1), cone.half_angle()),
+            None => whole(),
+        }
+    }
+
+    /// How the span [a, b] of the spine is divided into spans of the surface: so that over each the twist turns the
+    /// frame by at most [`SWEEP_SPAN_ANGLE`] (at most |rate| · σ_max · width), and on a NURBS spine the tangent as
+    /// well (at most |κ|_max · σ_max · width; a span of a line, a circle or an ellipse turns its tangent by a quarter
+    /// period at most by its own division). A span without end turns the frame at a constant rate, the spine being
+    /// straight there: divided at whole steps from its finite end, or from `at` on a line.
+    fn division(&self, a: f64, b: f64) -> Division {
+        let rate = self.rate().abs();
+        let turning = match &self.spine {
+            Curve::Nurbs(_) if a.is_finite() && b.is_finite() => self
+                .spine
+                .signed_curvature_range(a, b, self.binormal)
+                .map_or(f64::INFINITY, Range::largest_magnitude),
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => 0.0,
+            Curve::Intersection(_) | Curve::Surface(_) => unreachable!("the spine is no such curve"),
+        };
+        let fastest = larger_exact(
+            rate,
+            turning,
+            "two rates of turning, the larger of which divides; a tie changes nothing",
+        );
+        if compare_exact(fastest, 0.0, "a rate of turning, exactly 0 where nothing turns") == Ordering::Equal {
+            return Division::Equal(1);
+        }
+        let speed = self.spine.derivative_bound(a, b).unwrap_or(f64::INFINITY);
+        if !speed.is_finite() {
+            // No bound of the speed, no division that bounds the turn: the span stays whole, as wide as the spine
+            // gives it.
+            return Division::Equal(1);
+        }
+        if !(a.is_finite() && b.is_finite()) {
+            let anchor = match (a.is_finite(), b.is_finite()) {
+                (true, _) => a,
+                (false, true) => b,
+                (false, false) => self.at,
+            };
+            return Division::Steps {
+                anchor,
+                step: SWEEP_SPAN_ANGLE / (fastest * speed),
+            };
+        }
+        let parts = (fastest * speed * (b - a) / SWEEP_SPAN_ANGLE).ceil();
+        // A span so short or so slowly turning that it needs no division gives 1; the number is a whole number of
+        // parts, finite for a bounded speed.
+        Division::Equal(if parts.is_finite() { (parts as usize).max(1) } else { 1 })
+    }
+
+    /// The boundaries of the spans in v strictly inside (w0, w1), a piece of the span [a, b] of the spine, ascending:
+    /// those of its [`Division`] that lie a sliver or more inside.
+    fn inner_bounds(&self, a: f64, b: f64, w0: f64, w1: f64, out: &mut Vec<f64>) {
+        let mut push = |x: f64| {
+            let inside = compare_exact(x, w0, "a boundary against the start of the piece") == Ordering::Greater
+                && compare_exact(x, w1, "a boundary against the end of the piece") == Ordering::Less;
+            if inside && !is_sliver(w0, x) && !is_sliver(x, w1) {
+                out.push(x);
+            }
+        };
+        match self.division(a, b) {
+            Division::Equal(n) => {
+                for k in 1..n {
+                    push(a + (b - a) * (k as f64 / n as f64));
+                }
+            }
+            // A piece without end has steps without end: it is not divided, as the precondition of the spans of a
+            // direction whose spans are angles excludes it.
+            Division::Steps { .. } if !(w0.is_finite() && w1.is_finite()) => {}
+            Division::Steps { anchor, step } => {
+                let first = ((w0 - anchor) / step).floor() + 1.0;
+                let last = ((w1 - anchor) / step).ceil() - 1.0;
+                let mut k = first;
+                while compare_exact(k, last, "whole numbers of steps") != Ordering::Greater {
+                    push(anchor + k * step);
+                    k += 1.0;
+                }
+            }
+        }
+    }
+
+    /// The spans in v over [v0, v1] (see [`SweepSurface::division`]), with v0 and v1.
+    fn v_spans(&self, v0: f64, v1: f64) -> Vec<f64> {
+        let natural = self.spine.spans(v0, v1);
+        if natural.len() < 2 {
+            return natural;
+        }
+        let mut out = vec![natural[0]];
+        for w in natural.windows(2) {
+            let (a, b) = self.spine.span_at((w[0] + w[1]) / 2.0);
+            self.inner_bounds(a, b, w[0], w[1], &mut out);
+            out.push(w[1]);
+        }
+        out
+    }
+
+    /// The span in v that holds v (see [`SweepSurface::division`]); on a boundary the one that begins there.
+    fn v_span_at(&self, v: f64) -> (f64, f64) {
+        let (a, b) = self.spine.span_at(v);
+        match self.division(a, b) {
+            Division::Equal(1) => (a, b),
+            Division::Equal(n) => {
+                // A cast to a whole number saturates: a v a rounding before the span is part 0.
+                let k = ((((v - a) / (b - a)) * n as f64).floor() as usize).min(n - 1);
+                let at = |k: usize| a + (b - a) * (k as f64 / n as f64);
+                (at(k), at(k + 1))
+            }
+            Division::Steps { anchor, step } => {
+                let k = ((v - anchor) / step).floor();
+                let lo = larger_exact(anchor + k * step, a, "a step cut to the span; a tie changes nothing");
+                let hi = smaller_exact(
+                    anchor + (k + 1.0) * step,
+                    b,
+                    "a step cut to the span; a tie changes nothing",
+                );
+                (lo, hi)
+            }
+        }
+    }
+}
+
+impl SurfaceEval for SweepSurface {
+    fn eval(&self, u: f64, v: f64) -> Vec3 {
+        let m = self.motion.moving(v, 0);
+        let q = self.local.eval(u);
+        m.point[0] + m.c1 * q.x + m.c2 * q.y + m.tangent * q.z
+    }
+
+    /// ∂u^i ∂v^j S = (R q^(i))^(j) + [i = 0]·P^(j): every derivative of the profile is a vector fixed in the turning
+    /// frame, carried by its angular velocity ([`Moving`]). One evaluation of the profile and of the frame.
+    fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
+        let m = self.motion.moving(v, order);
+        let q = self.local.derivatives(u, order);
+        let mut d = SurfaceDerivatives::new(order);
+        for i in 0..=order {
+            let carried = m.carried(q.at(i), order - i);
+            for (j, r) in carried.iter().enumerate().take(order - i + 1) {
+                let value = if i == 0 { *r + m.point[j] } else { *r };
+                d.set(i, j, value);
+            }
+        }
+        d
+    }
+
+    fn normal(&self, u: f64, v: f64) -> Vec3 {
+        let d = self.derivatives(u, v, 1);
+        d.at(1, 0)
+            .cross(d.at(0, 1))
+            .normalized()
+            .expect("a sweep surface is regular where it is used")
+    }
+
+    /// (the period of the profile, the period of the spine where the twist closes over it: whole turns or none).
+    fn periods(&self) -> (Option<f64>, Option<f64>) {
+        let v = match self.motion.twist {
+            Twist::Turns(_) => self.motion.spine.period(),
+            Twist::Rate(_) if self.motion.untwisted() => self.motion.spine.period(),
+            Twist::Rate(_) => None,
+        };
+        (self.profile.period(), v)
+    }
+
+    /// In u the domain of the profile, in v that of the spine, each with its reasons. An empty request asks nothing.
+    fn domain(&self, within: Box2) -> Domain {
+        if within.is_empty() {
+            return Domain::unlimited(Box2::empty());
+        }
+        let u = self.profile.domain(within.min.x, within.max.x);
+        let v = self.motion.spine.domain(within.min.y, within.max.y);
+        let mut limits = [None; 4];
+        limits[SurfaceSide::UMin.index()] = u.start;
+        limits[SurfaceSide::UMax.index()] = u.end;
+        limits[SurfaceSide::VMin.index()] = v.start;
+        limits[SurfaceSide::VMax.index()] = v.end;
+        let range = match (u.range, v.range) {
+            (Some(u), Some(v)) => Box2::new(Vec2::new(u.lo(), v.lo()), Vec2::new(u.hi(), v.hi())),
+            _ => Box2::empty(),
+        };
+        Domain { range, limits }
+    }
+
+    /// Per coordinate k: P_k + X·N_k + Y·B_k + z·T_k with interval products, P from the box of the spine, (x, y, z)
+    /// from the box of the profile in the frame at `at`, X and Y turned by the range of the twist
+    /// ([`SweepSurface::turned`]), and N_k, T_k as [`Wave`]s over the range of the angle of the tangent. Conservative,
+    /// and every factor shrinks with the region.
+    fn bounding_box(&self, region: Box2) -> Box3 {
+        let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+        let q = self.local.bounding_box(u0, u1);
+        let (x, y, z) = (
+            Range::new(q.min.x, q.max.x),
+            Range::new(q.min.y, q.max.y),
+            Range::new(q.min.z, q.max.z),
+        );
+        let (big_x, big_y) = SweepSurface::turned(x, y, self.motion.twist_range(v0, v1));
+        let spine = self.motion.spine.bounding_box(v0, v1);
+        let (e1, e2, h) = self.motion.tangent_angles(v0, v1);
+        let coordinate = |k: usize| {
+            let n = Wave::new(0.0, e2.component(k), -e1.component(k)).range(-h, h);
+            let t = Wave::new(0.0, e1.component(k), e2.component(k)).range(-h, h);
+            Range::new(spine.min.component(k), spine.max.component(k))
+                .plus(big_x.times(n))
+                .plus(big_y.scaled(self.motion.binormal.component(k)))
+                .plus(z.times(t))
+        };
+        let ranges = [coordinate(0), coordinate(1), coordinate(2)];
+        Box3::new(
+            Vec3::new(ranges[0].lo(), ranges[1].lo(), ranges[2].lo()),
+            Vec3::new(ranges[0].hi(), ranges[1].hi(), ranges[2].hi()),
+        )
+    }
+
+    /// The normal in the frame (N, B, T) is h × g with h the unit tangent of the profile turned by the twist and g =
+    /// S_v / σ ([`SweepSurface::velocity_ranges`]), both as boxes by interval arithmetic; a box of normals that misses
+    /// the origin lies in the cone about its centre through its farthest corner (the cone being convex up to a right
+    /// angle). Into space by the frame at the axis of the tangent cone of the spine, grown by its half angle, by which
+    /// the frame turns about B. No statement where the profile has no tangent cone, the spine no curvature bound
+    /// ([`Curve::signed_curvature_range`]) or the box holds the origin.
+    fn normal_cone(&self, region: Box2) -> NormalCone {
+        let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+        let Some(kappa) = self.motion.spine.signed_curvature_range(v0, v1, self.motion.binormal) else {
+            return NormalCone::all();
+        };
+        let tangents = self.local.tangent_cone(u0, u1);
+        if tangents.is_all() {
+            return NormalCone::all();
+        }
+        let theta = self.motion.twist_range(v0, v1);
+        let [tx, ty, tz] = SweepSurface::unit_ranges(&tangents);
+        let (hx, hy) = SweepSurface::turned(tx, ty, theta);
+        let q = self.local.bounding_box(u0, u1);
+        let (x, y, z) = (
+            Range::new(q.min.x, q.max.x),
+            Range::new(q.min.y, q.max.y),
+            Range::new(q.min.z, q.max.z),
+        );
+        let (big_x, big_y) = SweepSurface::turned(x, y, theta);
+        let g = SweepSurface::velocity_ranges(big_x, big_y, z, kappa, self.motion.rate());
+        let h = [hx, hy, tz];
+        let cross = |i: usize, j: usize| h[i].times(g[j]).plus(h[j].times(g[i]).scaled(-1.0));
+        let n = [cross(1, 2), cross(2, 0), cross(0, 1)];
+        let normals = Box3::new(
+            Vec3::new(n[0].lo(), n[1].lo(), n[2].lo()),
+            Vec3::new(n[0].hi(), n[1].hi(), n[2].hi()),
+        );
+        let Some(axis) = normals.center().normalized() else {
+            return NormalCone::all();
+        };
+        if normals.contains(Vec3::ZERO) {
+            return NormalCone::all();
+        }
+        let spread = largest_exact(
+            normals.corners().into_iter().map(|c| axis.angle(c)),
+            0.0,
+            "angles to the corners of a box, the largest of which bounds the cone; a tie changes nothing",
+        );
+        if compare_exact(
+            spread,
+            FRAC_PI_2,
+            "an angle against the right angle up to which a cone is convex",
+        ) == Ordering::Greater
+        {
+            return NormalCone::all();
+        }
+        let (e1, e2, turn) = self.motion.tangent_angles(v0, v1);
+        let world = e2 * axis.x + self.motion.binormal * axis.y + e1 * axis.z;
+        let world = world.normalized().expect("a unit vector in an orthonormal frame");
+        NormalCone::rounded(world, spread + turn)
+    }
+
+    /// (the spans of the profile, the spans of the spine divided by the turning of the frame, see
+    /// [`SweepSurface::division`]).
+    fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
+        (
+            self.profile.spans(region.min.x, region.max.x),
+            self.motion.v_spans(region.min.y, region.max.y),
+        )
+    }
+
+    /// The bound of the profile, and σ_max · |g|_max: S_u is the turned derivative of the profile, of the same length,
+    /// and S_v = σ·g ([`SweepSurface::velocity_ranges`]). Empty where the profile or the spine has no bound or the
+    /// spine no bound of its curvature.
+    fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
+        let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+        let along = self.profile.derivative_bound(u0, u1)?;
+        let speed = self.motion.spine.derivative_bound(v0, v1)?;
+        let kappa = self.motion.spine.signed_curvature_range(v0, v1, self.motion.binormal)?;
+        let q = self.local.bounding_box(u0, u1);
+        let (x, y, z) = (
+            Range::new(q.min.x, q.max.x),
+            Range::new(q.min.y, q.max.y),
+            Range::new(q.min.z, q.max.z),
+        );
+        let (big_x, big_y) = SweepSurface::turned(x, y, self.motion.twist_range(v0, v1));
+        let g = SweepSurface::velocity_ranges(big_x, big_y, z, kappa, self.motion.rate());
+        let squared: f64 = g.iter().map(|r| r.largest_magnitude() * r.largest_magnitude()).sum();
+        Some(Vec2::new(along, speed * sqrt(squared)))
+    }
+
+    /// The u line at v is the profile moved by M(v), exact. The v line at u is the path of one point: the spine for a
+    /// point on it; a line along a straight spine without twist or for a point on it, a helix on the cylinder about a
+    /// straight spine, a circle about the axis of a circular spine without twist, a line of the ring torus about a
+    /// circular spine for a point in its normal plane nearer to it than its radius; otherwise the curve of the line u =
+    /// const on this surface. Each with the parameter v.
+    fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
+        match axis {
+            ParameterAxis::U => Some(self.profile.transformed(&self.motion.transform(at))),
+            ParameterAxis::V => self.path_of(at),
+        }
+    }
+
+    /// The span of the profile in u, the span in v ([`SweepSurface::division`]).
+    fn span_widths(&self, u: f64, v: f64) -> Vec2 {
+        let (u0, u1) = self.profile.span_at(u);
+        let (v0, v1) = self.motion.v_span_at(v);
+        Vec2::new(u1 - u0, v1 - v0)
+    }
+
+    /// The transformed profile carried by the transformed motion ([`SweepMotion::transformed`]).
+    fn transformed(&self, t: &Transform) -> Surface {
+        let motion = self.motion.transformed(t);
+        let local = self
+            .profile
+            .transformed(t)
+            .transformed(&motion.start().to_world().inverse());
+        Surface::Sweep(Arc::new(SweepSurface {
+            profile: self.profile.transformed(t),
+            motion,
+            local,
+        }))
+    }
+}
+
+impl BitHash for SweepSurface {
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.profile.bit_hash(state);
+        self.motion.spine.bit_hash(state);
+        self.motion.binormal.bit_hash(state);
+        self.motion.at.bit_hash(state);
+        self.motion.twist.bit_hash(state);
+    }
+}
+
+/// A short description for developers, e.g. `sweep of circle r=1 along ellipse a=5 b=3, twist 0.5/mm`.
+impl fmt::Display for SweepSurface {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "sweep of {} along {}", self.profile, self.motion.spine)?;
+        match self.motion.twist {
+            Twist::Rate(r) => write!(f, ", twist {r}/mm"),
+            Twist::Turns(k) => write!(f, ", {k} turns"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

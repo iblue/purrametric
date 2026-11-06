@@ -387,6 +387,31 @@ impl Onto<'_> {
         best
     }
 
+    /// Every foot of `point` on the curve over its range: the parameters where the distance has a local minimum, with
+    /// the distance, and the nearest point (the projection) among them, which may be an end of the range. On a line or
+    /// a circle the projection alone, the only local minimum of the distance there (on a circle the azimuth of the
+    /// point; the opposite one is the maximum). Otherwise every span is visited as the general projection visits it
+    /// ([`Onto::project_general`]), without leaving out the far ones, and every foot Newton reaches is kept.
+    ///
+    /// For the cross sections of a sweep, whose plane holds a point at a foot of the point on the spine, which need
+    /// not be the nearest one where the spine comes back near itself.
+    ///
+    /// # Cost
+    /// The visit of every span ([`visit_span`]); one allocation.
+    pub(crate) fn feet(&self, point: Vec3) -> Vec<(f64, f64)> {
+        let mut out = vec![self.project(point)];
+        if let Some(spans) = &self.spans {
+            for i in 0..spans.boxes.len() {
+                span_candidates(self.curve, spans, i, point, &mut |t, d, foot| {
+                    if foot {
+                        out.push((t, d));
+                    }
+                });
+            }
+        }
+        out
+    }
+
     /// The projection of `point` continued from `near`, a parameter whose point lies near the foot (the foot of a
     /// nearby point, on a walk along another curve): (t, distance) as the general projection finds it
     /// ([`Onto::project_general`]), with the foot of Newton from `near` in place of the start values of the span that
@@ -512,12 +537,27 @@ impl Onto<'_> {
 /// [`DISTANCE_SAMPLES`] + 1 evaluations (with the first derivative at the ends), Newton from each local minimum among
 /// them and an evaluation per foot.
 fn visit_span(curve: &Curve, spans: &SpanBoxes<'_>, i: usize, point: Vec3, best: &mut (f64, f64)) {
-    let (w0, w1) = (spans.bounds[i], spans.bounds[i + 1]);
-    let mut consider = |t: f64, d: f64| {
+    span_candidates(curve, spans, i, point, &mut |t, d, _| {
         if is_nearer((t, d), *best) {
             *best = (t, d);
         }
-    };
+    });
+}
+
+/// The candidates of span `i` for the projection of `point`, each given to `consider` with its distance and whether
+/// Newton found it (a foot, a local minimum of the distance inside the span) or it is a start value: as
+/// [`visit_span`] takes them.
+///
+/// # Cost
+/// As [`visit_span`].
+fn span_candidates(
+    curve: &Curve,
+    spans: &SpanBoxes<'_>,
+    i: usize,
+    point: Vec3,
+    consider: &mut impl FnMut(f64, f64, bool),
+) {
+    let (w0, w1) = (spans.bounds[i], spans.bounds[i + 1]);
     let at = |j: usize| part_bound(w0, w1, DISTANCE_SAMPLES, j);
     let mut distances = [0.0; DISTANCE_SAMPLES + 1];
     // Whether the distance falls into the span at its start and at its end.
@@ -533,7 +573,7 @@ fn visit_span(curve: &Curve, spans: &SpanBoxes<'_>, i: usize, point: Vec3, best:
     }
     for j in 0..=DISTANCE_SAMPLES {
         let start = at(j);
-        consider(start, distances[j]);
+        consider(start, distances[j], false);
         // The ends of the span count as minima towards the inside: a minimum beyond an end is that of the
         // neighbouring span.
         let falling = j == 0
@@ -558,7 +598,7 @@ fn visit_span(curve: &Curve, spans: &SpanBoxes<'_>, i: usize, point: Vec3, best:
             && rising
             && let Some(t) = newton_foot(curve, point, start, w0, w1)
         {
-            consider(t, point.dist(curve.eval(t)));
+            consider(t, point.dist(curve.eval(t)), true);
         }
     }
 }

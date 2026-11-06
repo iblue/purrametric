@@ -294,6 +294,15 @@ impl Coded for SweepError {
             SweepError::Reverses(segment) => {
                 data.segment("Reverses").number(f64::from(*segment));
             }
+            SweepError::Folds(segment) => {
+                data.segment("Folds").number(f64::from(*segment));
+            }
+            SweepError::NotNormalToPath(segment) => {
+                data.segment("NotNormalToPath").number(f64::from(*segment));
+            }
+            SweepError::TwistDoesNotClose => {
+                data.segment("TwistDoesNotClose");
+            }
         }
     }
 }

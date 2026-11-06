@@ -77,6 +77,7 @@ function withAngle(extent: Extent, parameter: Revived<FeatureParameter>, angle: 
     case 'radius':
     case 'distance':
     case 'angle':
+    case 'twist':
       return null;
   }
 }
@@ -84,6 +85,7 @@ function withAngle(extent: Extent, parameter: Revived<FeatureParameter>, angle: 
 /** The angles of a revolution: of one side, the total of a symmetric extent, or each of two sides. */
 export const REVOLVE_MEASURES: FeatureMeasures<RevolveSpec> = {
   unit: () => 'angle',
+  range: () => 'positive',
   value({ extent }, parameter) {
     switch (parameter.type) {
       case 'extent':
@@ -94,6 +96,7 @@ export const REVOLVE_MEASURES: FeatureMeasures<RevolveSpec> = {
       case 'radius':
       case 'distance':
       case 'angle':
+      case 'twist':
         return null;
     }
   },

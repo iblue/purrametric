@@ -82,6 +82,7 @@ fn kind(surface: &Surface) -> &'static str {
         Surface::Torus(_) => "torus",
         Surface::Nurbs(_) => "nurbs",
         Surface::Extrusion(_) => "extrusion",
+        Surface::Sweep(_) => "sweep",
         Surface::Blend(_) => "blend",
     }
 }

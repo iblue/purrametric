@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { displayValue, evaluateExpression, positiveWireValue, RADIANS_PER_DEGREE, wireValue } from './expression';
+import {
+  displayValue,
+  enteredWireValue,
+  evaluateExpression,
+  positiveWireValue,
+  RADIANS_PER_DEGREE,
+  wireValue,
+} from './expression';
 
 describe('evaluateExpression', () => {
   it('reads numbers with a decimal comma or point, and the operations in their order', () => {
@@ -56,5 +63,23 @@ describe('positiveWireValue', () => {
     expect(positiveWireValue('-5', 'length')).toBeNull();
     expect(positiveWireValue('abc', 'length')).toBeNull();
     expect(positiveWireValue('3mm', 'angle')).toBeNull();
+  });
+});
+
+describe('enteredWireValue', () => {
+  it('takes zero and negative values in the range of any sign, not in the positive one', () => {
+    expect(enteredWireValue('-90', 'angle', 'any')).toBeCloseTo(-Math.PI / 2);
+    expect(enteredWireValue('0', 'angle', 'any')).toBe(0);
+    expect(enteredWireValue('720', 'angle', 'any')).toBeCloseTo(4 * Math.PI);
+    expect(enteredWireValue('-90', 'angle', 'positive')).toBeNull();
+  });
+
+  it('is none for what is no expression of the unit in either range', () => {
+    expect(enteredWireValue('abc', 'angle', 'any')).toBeNull();
+    expect(enteredWireValue('3mm', 'angle', 'any')).toBeNull();
+  });
+
+  it('is in the positive range what positiveWireValue is', () => {
+    expect(enteredWireValue('2cm + 5mm', 'length', 'positive')).toBe(positiveWireValue('2cm + 5mm', 'length'));
   });
 });

@@ -67,6 +67,11 @@ regions: Array<NameId>,
  */
 path: Array<NameId>, 
 /**
+ * The angle in radians by which the profile turns about the path from its start to its end, of any size;
+ * positive counterclockwise looking against the direction of travel.
+ */
+twist: number, 
+/**
  * What happens to the swept bodies.
  */
 operation: ToolOperation, } | { "type": "boolean", 

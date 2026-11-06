@@ -222,6 +222,11 @@ enum FeatureFile {
         suppressed: bool,
         regions: Vec<ReferenceFile>,
         path: Vec<ReferenceFile>,
+        /// The whole angle of the twist in radians. Absent in files written before a sweep could twist, whose sweeps
+        /// have none, and not written where it is 0, so that such files stay as they were. Rejected: a new version of
+        /// the format, which would refuse those files for a setting that has a natural default.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        twist: f64,
         operation: OperationFile,
     },
     Boolean {
@@ -268,6 +273,11 @@ enum OverflowFile {
     KeepEdge,
     KeepEdgeOrFallback,
     KeepSurface,
+}
+
+/// Whether a number is exactly 0, the default of a number that is not written then.
+fn is_zero(value: &f64) -> bool {
+    compare_exact(*value, 0.0, "a number as the user gave it: exactly 0 is the default") == Ordering::Equal
 }
 
 impl OverflowFile {
@@ -985,6 +995,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             suppressed: f.header().is_suppressed(),
             regions: f.regions().iter().map(|r| reference(r, table)).collect(),
             path: f.path().iter().map(|r| reference(r, table)).collect(),
+            twist: f.twist(),
             operation: operation_file(f.operation(), table),
         },
         Feature::Boolean(f) => {
@@ -1778,6 +1789,7 @@ impl NameReader<'_> {
                 name,
                 regions,
                 path,
+                twist,
                 operation,
                 ..
             } => {
@@ -1789,7 +1801,7 @@ impl NameReader<'_> {
                 let regions = regions.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
                 let path = path.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
                 let operation = self.operation(operation)?;
-                Feature::Sweep(SweepFeature::new(self.at(*name)?, regions, path, operation))
+                Feature::Sweep(SweepFeature::new(self.at(*name)?, regions, path, *twist, operation))
             }
             FeatureFile::Boolean { name, spec, .. } => {
                 let list =

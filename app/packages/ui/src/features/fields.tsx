@@ -6,7 +6,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useId, u
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { formatNumber, type MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
-import { displayValue, type ExpressionUnit, positiveWireValue } from './expression';
+import { displayValue, enteredWireValue, type ExpressionUnit, type ValueRange } from './expression';
 import { itemName, type PickedItem, type SpecField } from './feature-module';
 import { stepped, WheelSteps } from './stepping';
 
@@ -43,8 +43,10 @@ export interface MeasureFieldProps {
   readonly unit: ExpressionUnit;
   /** The value on the wire: millimetres or radians. */
   readonly value: number;
-  /** Called with every valid value the user types: one greater than 0, on the wire. */
+  /** Called with every valid value the user types: one of `range`, on the wire. */
   readonly change: (value: number) => void;
+  /** The values the field accepts; by default `positive`, the range of lengths and of the angles of a turn. */
+  readonly range?: ValueRange;
   /** A control in front of the input that belongs to the value, e.g. the button that reverses its direction. */
   readonly leading?: ReactNode;
 }
@@ -59,13 +61,14 @@ export const UNIT_LABELS: Readonly<Record<ExpressionUnit, MessageKey>> = { lengt
 function useWheelSteps(
   input: HTMLInputElement | null,
   unit: ExpressionUnit,
+  range: ValueRange,
   value: number,
   change: (v: number) => void,
 ) {
   const turned = useEffectEvent((event: WheelEvent, wheel: WheelSteps) => {
     event.preventDefault();
     const steps = wheel.steps(event);
-    const next = steps === 0 ? value : stepped(unit, value, steps);
+    const next = steps === 0 ? value : stepped(unit, value, steps, range);
     if (next !== value) {
       change(next);
     }
@@ -83,25 +86,25 @@ function useWheelSteps(
 }
 
 /**
- * A positive length or angle, its unit inside the field. The user types a number or an expression with units, as for a
- * dimension (see `evaluateExpression`); an invalid entry is marked and not passed on. The wheel over the input steps
- * the value by a millimetre or a degree.
+ * A length or an angle of a range (positive unless the field says otherwise), its unit inside the field. The user
+ * types a number or an expression with units, as for a dimension (see `evaluateExpression`); an invalid entry, or one
+ * outside the range, is marked and not passed on. The wheel over the input steps the value by a millimetre or a degree.
  */
-export function MeasureField({ label, unit, value, change, leading }: MeasureFieldProps) {
+export function MeasureField({ label, unit, value, change, range = 'positive', leading }: MeasureFieldProps) {
   const t = useTranslate();
   const [input, setInput] = useState<HTMLInputElement | null>(null);
-  useWheelSteps(input, unit, value, change);
+  useWheelSteps(input, unit, range, value, change);
   const locale = useUi((state) => state.locale);
   const [text, setText] = useState(() => formatNumber(locale, displayValue(unit, value)));
   const [shown, setShown] = useState(value);
   if (shown !== value) {
     // A value changed from outside (e.g. switching the extent) replaces what is shown, unless it is what was typed.
     setShown(value);
-    if (positiveWireValue(text, unit) !== value) {
+    if (enteredWireValue(text, unit, range) !== value) {
       setText(formatNumber(locale, displayValue(unit, value)));
     }
   }
-  const valid = positiveWireValue(text, unit) !== null;
+  const valid = enteredWireValue(text, unit, range) !== null;
   // Not a wrapping label: a click on the label would also press a button in front of the input.
   const id = useId();
   return (
@@ -120,7 +123,7 @@ export function MeasureField({ label, unit, value, change, leading }: MeasureFie
             value={text}
             onChange={(event) => {
               setText(event.target.value);
-              const next = positiveWireValue(event.target.value, unit);
+              const next = enteredWireValue(event.target.value, unit, range);
               if (next !== null) {
                 change(next);
               }

@@ -384,6 +384,8 @@ fn a_square_along_a_line_a_bend_and_a_line_keeps_its_area_along_the_path() {
             straight(Vec3::new(3.0, 0.0, 5.0), Vec3::new(5.0, 0.0, 5.0)),
         ],
         closed: false,
+        normal: Vec3::Y,
+        twist: 0.0,
     };
     let (volume, faces) = swept(&path);
     assert_volume(volume, 2.0 + 3.0 * FRAC_PI_2 + 2.0);
@@ -398,6 +400,8 @@ fn the_place_along_a_path_carries_its_start_to_the_point_with_the_tangent_of_the
             arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
         ],
         closed: false,
+        normal: Vec3::Y,
+        twist: 0.0,
     };
     let (start, up) = (Vec3::ZERO, Vec3::Z);
     // At the start nothing moves, half way up the line only a translation.
@@ -422,6 +426,8 @@ fn the_place_along_a_path_carries_its_start_to_the_point_with_the_tangent_of_the
     let back = SweepPath {
         segments: vec![against],
         closed: false,
+        normal: Vec3::Y,
+        twist: 0.0,
     };
     let from = segment.curve.eval(FRAC_PI_2);
     let halfway = back.place_at(0, FRAC_PI_2 / 2.0).expect("a circle");
@@ -437,6 +443,8 @@ fn the_pieces_of_a_path_add_up_to_the_sweep_along_it() {
             straight(Vec3::new(3.0, 0.0, 5.0), Vec3::new(5.0, 0.0, 5.0)),
         ],
         closed: false,
+        normal: Vec3::Y,
+        twist: 0.0,
     };
     let (whole, _) = swept(&path);
     let pieces = path.pieces().expect("lines and arcs");
@@ -463,6 +471,8 @@ fn the_pieces_of_a_path_add_up_to_the_sweep_along_it() {
             arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::new(6.0, 0.0, 0.0), PI),
         ],
         closed: true,
+        normal: Vec3::Y,
+        twist: 0.0,
     };
     let around = ring.pieces().expect("arcs");
     assert_eq!(
@@ -476,6 +486,8 @@ fn a_closed_path_has_no_caps() {
     let ring = SweepPath {
         segments: vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)],
         closed: true,
+        normal: Vec3::Y,
+        twist: 0.0,
     };
     let (volume, faces) = swept(&ring);
     assert_volume(volume, TAU * 3.0);
@@ -489,6 +501,8 @@ fn a_closed_path_has_no_caps() {
             arc(Vec3::new(1.0, 0.0, 0.0), Vec3::Y, Vec3::new(2.0, 0.0, 0.0), PI),
         ],
         closed: true,
+        normal: Vec3::Y,
+        twist: 0.0,
     };
     let (volume, faces) = swept(&stadium);
     assert_volume(volume, 4.0 + TAU);
@@ -505,6 +519,8 @@ fn failures_of_the_sweep_along_a_path() {
             straight(Vec3::new(0.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0)),
         ],
         closed: false,
+        normal: Vec3::Y,
+        twist: 0.0,
     };
     let result = world.sweep(profile, &corner, name(Token::Body, 2), by_cell);
     assert_eq!(result, Err(SweepError::PathCorner(1)));
@@ -515,8 +531,266 @@ fn failures_of_the_sweep_along_a_path() {
             arc(Vec3::new(0.3, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
         ],
         closed: false,
+        normal: Vec3::Y,
+        twist: 0.0,
     };
     let result = world.sweep(profile, &tight, name(Token::Body, 2), by_cell);
     assert_eq!(result, Err(SweepError::CrossesAxis(1)));
     assert_eq!(world.bodies().live(), 1, "a failure leaves nothing behind");
+}
+
+/// `path` with the twist `rate` in radians per length.
+fn with_twist(path: &SweepPath, rate: f64) -> SweepPath {
+    SweepPath {
+        twist: rate,
+        ..path.clone()
+    }
+}
+
+/// The path of `segments` in the plane y = 0.
+fn in_xz(segments: Vec<PathSegment>, closed: bool) -> SweepPath {
+    SweepPath {
+        segments,
+        closed,
+        normal: Vec3::Y,
+        twist: 0.0,
+    }
+}
+
+/// The length of the path.
+fn path_length(path: &SweepPath) -> f64 {
+    path.segments
+        .iter()
+        .map(|s| s.curve.length(s.t0, s.t1).expect("converges"))
+        .sum()
+}
+
+/// The checked volume, the number of faces and of smooth edges, and the surfaces of the faces of a sweep.
+type Checked = (f64, usize, usize, Vec<Surface>);
+
+/// Sweeps `profile` along `path`: the checked result ([`Checked`]), or the failure.
+fn sweep_checked(profile: &[ProfileLoop], path: &SweepPath) -> Result<Checked, SweepError> {
+    let mut world = World::new();
+    let sheet = sheet(&mut world, profile);
+    let solid = world.sweep(sheet, path, name(Token::Body, 2), by_cell)?;
+    let smooth = world.edges().iter().filter(|(_, e)| e.is_smooth()).count();
+    let surfaces = world.body(solid).faces().map(|f| f.surface().clone()).collect();
+    let (volume, faces) = checked(&mut world, sheet, solid);
+    Ok((volume, faces, smooth, surfaces))
+}
+
+/// The unit square about (x, 0, 0) in the ground plane.
+fn square_at(x: f64) -> ProfileLoop {
+    polygon(&[
+        Vec3::new(x - 0.5, -0.5, 0.0),
+        Vec3::new(x + 0.5, -0.5, 0.0),
+        Vec3::new(x + 0.5, 0.5, 0.0),
+        Vec3::new(x - 0.5, 0.5, 0.0),
+    ])
+}
+
+#[test]
+fn a_square_twisted_along_a_line_keeps_the_volume_of_cavalieri() {
+    let path = in_xz(vec![straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 3.0))], false);
+    for angle in [FRAC_PI_2, 4.0 * PI] {
+        let (volume, faces, _, surfaces) =
+            sweep_checked(&[square()], &with_twist(&path, angle / 3.0)).expect("a twisted prism");
+        assert_volume(volume, 3.0);
+        assert_eq!(faces, 6);
+        assert_eq!(surfaces.iter().filter(|s| matches!(s, Surface::Sweep(_))).count(), 4);
+    }
+}
+
+#[test]
+fn a_circle_about_a_twisted_path_sweeps_a_cylinder() {
+    let path = in_xz(vec![straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 3.0))], false);
+    let ring = circle(Vec3::ZERO, 0.5, Direction::Along);
+    let (volume, _, _, surfaces) = sweep_checked(&[ring], &with_twist(&path, 0.7)).expect("a cylinder");
+    assert_volume(volume, PI * 0.25 * 3.0);
+    assert!(surfaces.iter().any(|s| matches!(s, Surface::Cylinder(_))));
+}
+
+#[test]
+fn an_arc_with_twist_has_the_volume_of_the_turned_centroid() {
+    // About the axis through (3, 0, 0) along y, up from the origin: N = B × T points at the centre, κ = 1/3.
+    let path = in_xz(
+        vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, FRAC_PI_2)],
+        false,
+    );
+    let (length, kappa, centroid, rate) = (3.0 * FRAC_PI_2, 1.0 / 3.0, 0.3, 0.5);
+    let (volume, ..) = sweep_checked(&[square_at(centroid)], &with_twist(&path, rate)).expect("a twisted bend");
+    // V = ∫ A·(1 − κ·x̄(s)) ds with x̄(s) = x̄0 · cos(rate · s).
+    let exact = length - kappa * centroid * pm_numerics::sin(rate * length) / rate;
+    assert_volume(volume, exact);
+}
+
+#[test]
+fn a_line_a_bend_and_a_line_with_twist_are_not_smooth_at_the_joints() {
+    let path = in_xz(
+        vec![
+            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+            arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
+            straight(Vec3::new(3.0, 0.0, 5.0), Vec3::new(5.0, 0.0, 5.0)),
+        ],
+        false,
+    );
+    let (volume, faces, smooth, _) = sweep_checked(&[square()], &with_twist(&path, 0.4)).expect("a twisted path");
+    assert_volume(volume, path_length(&path));
+    assert_eq!(faces, 4 * 3 + 2);
+    assert_eq!(
+        smooth, 0,
+        "the side faces kink where the curvature of a twisted path jumps"
+    );
+    let (_, _, smooth, _) = sweep_checked(&[square()], &path).expect("a path without twist");
+    assert_eq!(smooth, 8, "without twist the copies between two segments are smooth");
+}
+
+#[test]
+fn a_closed_path_turns_by_whole_turns_or_fails() {
+    let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
+    let length = path_length(&ring);
+    let (volume, ..) = sweep_checked(&[square()], &with_twist(&ring, TAU / length)).expect("a twisted ring");
+    assert_volume(volume, TAU * 3.0);
+    let stadium = in_xz(
+        vec![
+            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+            arc(Vec3::new(1.5, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), PI),
+            straight(Vec3::new(3.0, 0.0, 2.0), Vec3::new(3.0, 0.0, 0.0)),
+            arc(Vec3::new(1.5, 0.0, 0.0), Vec3::Y, Vec3::new(3.0, 0.0, 0.0), PI),
+        ],
+        true,
+    );
+    let length = path_length(&stadium);
+    let (volume, faces, ..) = sweep_checked(&[square()], &with_twist(&stadium, -TAU / length)).expect("a stadium");
+    assert_volume(volume, length);
+    assert_eq!(faces, 16);
+    let quarter = sweep_checked(&[square()], &with_twist(&stadium, FRAC_PI_2 / length));
+    assert_eq!(quarter.err(), Some(SweepError::TwistDoesNotClose));
+}
+
+/// The quarter of the ellipse with the half axes 3 and 2 about (3, 0, 0) in the plane y = 0, up from the origin.
+fn ellipse_quarter() -> PathSegment {
+    let frame = Frame::new(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, -Vec3::X).expect("not parallel");
+    PathSegment {
+        curve: Curve::Ellipse(pm_geometry::Ellipse::new(frame, 3.0, 2.0)),
+        t0: 0.0,
+        t1: FRAC_PI_2,
+        direction: Direction::Along,
+    }
+}
+
+#[test]
+fn an_elliptic_arc_carries_the_profile_with_and_without_twist_also_against_its_parameter() {
+    let along = in_xz(vec![ellipse_quarter()], false);
+    let length = path_length(&along);
+    for rate in [0.0, 0.8] {
+        let (volume, faces, ..) = sweep_checked(&[square()], &with_twist(&along, rate)).expect("along an ellipse");
+        assert_volume(volume, length);
+        assert_eq!(faces, 6);
+    }
+    // Down from the origin: the lower quarter, run against its parameter from 0 to −π/2.
+    let against = in_xz(
+        vec![PathSegment {
+            t0: -FRAC_PI_2,
+            t1: 0.0,
+            direction: Direction::Against,
+            ..ellipse_quarter()
+        }],
+        false,
+    );
+    for rate in [0.0, -0.6] {
+        let (volume, ..) = sweep_checked(&[square()], &with_twist(&against, rate)).expect("against an ellipse");
+        assert_volume(volume, length);
+    }
+    // A whole ellipse closes with whole turns.
+    let whole = in_xz(
+        vec![PathSegment {
+            t1: TAU,
+            ..ellipse_quarter()
+        }],
+        true,
+    );
+    let length = path_length(&whole);
+    for rate in [0.0, TAU / length] {
+        let (volume, ..) = sweep_checked(&[square()], &with_twist(&whole, rate)).expect("around an ellipse");
+        assert_volume(volume, length);
+    }
+}
+
+#[test]
+fn a_nurbs_path_carries_the_profile() {
+    let knots = pm_geometry::KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("valid");
+    let points = vec![
+        Vec3::ZERO,
+        Vec3::new(0.0, 0.0, 1.5),
+        Vec3::new(1.5, 0.0, 3.0),
+        Vec3::new(3.0, 0.0, 3.5),
+    ];
+    let curve = pm_geometry::NurbsCurve::new(std::sync::Arc::new(knots), points, Vec::new()).expect("regular");
+    let path = in_xz(
+        vec![PathSegment {
+            curve: Curve::Nurbs(std::sync::Arc::new(curve)),
+            t0: 0.0,
+            t1: 1.0,
+            direction: Direction::Along,
+        }],
+        false,
+    );
+    let length = path_length(&path);
+    for rate in [0.0, 0.5] {
+        let (volume, ..) = sweep_checked(&[square()], &with_twist(&path, rate)).expect("along a NURBS curve");
+        assert_volume(volume, length);
+    }
+}
+
+#[test]
+fn a_twisted_bend_tighter_than_the_profile_folds() {
+    // The square turned by the twist reaches 0.71 from the path, beyond the radius 0.6 of the bend.
+    let path = in_xz(
+        vec![arc(Vec3::new(0.6, 0.0, 0.0), Vec3::Y, Vec3::ZERO, FRAC_PI_2)],
+        false,
+    );
+    assert_eq!(
+        sweep_checked(&[square()], &with_twist(&path, 1.0)).err(),
+        Some(SweepError::Folds(0))
+    );
+}
+
+#[test]
+fn a_twisted_bend_needs_the_profile_across_the_path() {
+    // The tangent at the origin leans by atan(1/3) against the normal of the profile.
+    let path = in_xz(vec![arc(Vec3::new(3.0, 0.0, 1.0), Vec3::Y, Vec3::ZERO, 0.5)], false);
+    assert_eq!(
+        sweep_checked(&[square()], &with_twist(&path, 0.5)).err(),
+        Some(SweepError::NotNormalToPath(0))
+    );
+}
+
+#[test]
+fn an_oblique_profile_on_a_twisted_line_holds_up_to_where_its_screw_lines_cross_it() {
+    // tan φ = 1/3, the profile reaches about 0.75 from the line: the limit lies at a rate of about 4.
+    let d = Vec3::new(1.0, 0.0, 3.0);
+    let path = in_xz(vec![straight(Vec3::ZERO, d)], false);
+    let (volume, ..) = sweep_checked(&[square()], &with_twist(&path, 1.0)).expect("a slow screw");
+    // Every plane parallel to the profile cuts it in the square turned and moved: the area times the height.
+    assert_volume(volume, d.z);
+    assert_eq!(
+        sweep_checked(&[square()], &with_twist(&path, 6.0)).err(),
+        Some(SweepError::Folds(0))
+    );
+}
+
+#[test]
+fn a_twist_below_the_tolerance_is_none_at_all() {
+    let path = in_xz(
+        vec![
+            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+            arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
+        ],
+        false,
+    );
+    let plain = sweep_checked(&[square()], &path).expect("without twist");
+    let tiny = sweep_checked(&[square()], &with_twist(&path, 1e-9)).expect("with a twist below the tolerance");
+    assert_eq!(plain.0.to_bits(), tiny.0.to_bits());
+    assert_eq!(plain.3, tiny.3);
 }

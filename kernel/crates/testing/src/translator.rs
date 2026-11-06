@@ -5196,7 +5196,7 @@ mod tests {
             .bodies()
             .iter()
             .map(|&b| figures(state.world().body(b)).expect("measurable"))
-            .find(|f| f.volume < 500.0)
+            .min_by(|a, b| a.volume.total_cmp(&b.volume))
             .expect("the disc");
         let normal = Vec3::new(1.0, 0.0, 2.0) * (1.0 / sqrt(5.0));
         let expected = Vec3::new(4.0 + sqrt(20.0), -2.5, 8.0 - sqrt(5.0)) + normal * 0.5;
