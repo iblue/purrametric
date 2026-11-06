@@ -635,6 +635,23 @@ fn a_round_keeping_the_rim_of_a_hole_rolls_along_it_and_leaves_more_than_the_not
 }
 
 #[test]
+fn a_round_keeping_the_rim_of_a_hole_goes_on_up_to_near_its_axis() {
+    // The contact curve y = -20 + r reaches the axis of the hole at r = 6. Near it the ball pivots about one point of
+    // the rim, and swings to the other within a short stretch of u, its foot turning hundreds of times as fast as it
+    // moves. The volume goes on smoothly: by about the same over two equal steps of the radius.
+    let volume_at = |radius: f64| {
+        let mut world = World::new();
+        let (body, edge) = block_with_a_hole_near_its_side(&mut world);
+        let result = fillet_with(&mut world, body, &[(vec![edge], radius)], keeping_every_edge()).expect("the round");
+        assert_eq!(result.faces.len(), 3, "r = {radius}");
+        world.body(body).mass_properties(1e-3).expect("measures").volume
+    };
+    let volumes = [5.9, 5.94, 5.98].map(volume_at);
+    let (first, second) = (volumes[1] - volumes[0], volumes[2] - volumes[1]);
+    assert!((first - second).abs() < 0.2 * first.abs(), "{volumes:?}");
+}
+
+#[test]
 fn a_round_that_cannot_keep_the_rim_of_a_hole_fails_where_the_defaults_build() {
     // r = 8: the contact curve runs past the axis, and the near half of the rim lies under the strip. r = 13: it runs
     // past the hole altogether, and nothing crosses the rim the strip covers.

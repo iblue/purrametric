@@ -358,6 +358,7 @@ fn refine<P: FitPoint>(
         known: BTreeMap::new(),
     };
     let mut spans: Vec<Place> = (0..=last).map(Place::start).collect();
+    let mut irregular = 0;
     loop {
         let n = spans.len() - 1;
         if n > FIT_MAX_SPANS {
@@ -381,15 +382,25 @@ fn refine<P: FitPoint>(
         }
         samples.push((ts[n], places.exact(spans[n])?));
         let solved = least_squares(&knots, &points, offset, free, &samples)?;
-        // A fit of a smooth curve is regular; one that is not would not converge either.
         let spline = match layout {
             Layout::Open => {
                 let control: Vec<P> = points.iter().map(|p| p.value(&solved)).collect();
                 Nurbs::new(knots, control, Vec::new())
             }
             Layout::Periodic(winding) => Nurbs::wound(knots, solved, Vec::new(), winding),
-        }
-        .map_err(refinement_failed)?;
+        };
+        // A spline too coarse for a steep stretch can stand still between its knots although the curve never does: no
+        // verdict on the curve yet, see [`FIT_IRREGULAR_HALVINGS`].
+        let spline = match spline {
+            Ok(spline) => spline,
+            Err(NurbsError::Singular(_)) if irregular < FIT_IRREGULAR_HALVINGS => {
+                irregular += 1;
+                spans = halved(&spans, |_| true);
+                continue;
+            }
+            Err(other) => return Err(refinement_failed(other)),
+        };
+        irregular = 0;
         let mut errors = Vec::with_capacity(n);
         for w in spans.windows(2) {
             let mut worst: f64 = 0.0;
@@ -487,9 +498,9 @@ impl<P: FitPoint> Nurbs<P> {
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] if more than [`FIT_MAX_SPANS`] spans would be needed, if halving would bring two
-    /// knots within the parameter resolution, or if a round gives a spline that is not regular: the refinement cannot
-    /// reach the accuracy, e.g. at a jump of `exact`; the error of `exact` where it fails; [`SolveError::Singular`] if
-    /// the least squares have no unique solution.
+    /// knots within the parameter resolution, or if more than [`FIT_IRREGULAR_HALVINGS`] rounds in a row give a spline
+    /// that is not regular: the refinement cannot reach the accuracy, e.g. at a jump of `exact`; the error of `exact`
+    /// where it fails; [`SolveError::Singular`] if the least squares have no unique solution.
     ///
     /// # Cost
     /// As for the fits of procedural geometry: a few rounds of the normal equations, `exact` at
@@ -537,6 +548,19 @@ impl<P: FitPoint> Nurbs<P> {
 /// no margin above them; a required fall by a factor (e.g. 2), which would also stop the slow but steady convergence
 /// at a singular end (the error of √(u* − u) falls by √2 per halving).
 pub const FIT_STALLED_HALVINGS: usize = 3;
+
+/// How many rounds in a row a refinement goes on over a spline that is not regular, halving every span, as nothing has
+/// been measured on it, before it gives up.
+///
+/// A spline too coarse for a steep stretch can stand still between its knots although the curve never does, and then
+/// only says that the spans are too long. The curve of a rim on a round whose ball pivots about it, with u moving
+/// thousands of times as fast as the parameter of the rim, is irregular once at 64 spans and meets the accuracy at 476
+/// (r = 13.84 over a hole of r = 10.65). A jump or a real standstill of the exact curve is irregular round after round.
+///
+/// Decision: 3, as a stall of a refinement ([`FIT_STALLED_HALVINGS`]): the spans have shrunk eightfold by then. Rejected:
+/// ending at the first such spline, which that round failed on; no limit, which took a failing fit up to
+/// [`FIT_MAX_SPANS`] and the exact points of all its rounds, ten times the Newton solves on the foot of a wide boss.
+pub const FIT_IRREGULAR_HALVINGS: usize = 3;
 
 /// The progress of a refinement by halving, per span: the error each span had when it was measured last, inherited by
 /// both halves of a span that was halved, and how often in a row the error did not fall from one halving to the next.
@@ -622,13 +646,30 @@ pub(crate) fn halved(spans: &[Place], mut split: impl FnMut(usize) -> bool) -> V
 mod tests {
     use std::f64::consts::{FRAC_1_SQRT_2, TAU};
 
-    use pm_numerics::{cos, sin};
+    use pm_numerics::{atan2, cos, sin};
 
     use super::*;
 
     /// A helix of radius 5 and pitch 3.
     fn helix(t: f64) -> Vec3 {
         Vec3::new(5.0 * cos(t), 5.0 * sin(t), 3.0 * t / TAU)
+    }
+
+    #[test]
+    fn a_spline_too_coarse_to_be_regular_is_refined_as_any_other() {
+        // A hairpin passed fast at its middle and slowly at its ends: the spline over the first breaks stands still
+        // where its overshoots turn back, while the curve moves everywhere.
+        let hairpin = |t: f64| {
+            let s = atan2(400.0 * (t - 0.5), 1.0);
+            Ok(Vec3::new(s, s * s, 0.0))
+        };
+        let (fitted, error) = Nurbs::fit(vec![0.0, 0.25, 0.5, 0.75, 1.0], hairpin, distance).expect("converges");
+        assert!(error <= FIT_ACCURACY, "{error}");
+        for k in 0..=1000 {
+            let t = f64::from(k) / 1000.0;
+            let exact = hairpin(t).expect("everywhere");
+            assert!(fitted.eval(t).dist(exact) <= 10.0 * FIT_ACCURACY, "at {t}");
+        }
     }
 
     fn distance(_: f64, f: Vec3, e: Vec3) -> f64 {

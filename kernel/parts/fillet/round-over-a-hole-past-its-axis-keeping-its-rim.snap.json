@@ -64,14 +64,14 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 13,
-        "CurveEvaluations": 32940,
-        "NewtonSolves": 198,
-        "NewtonSteps": 1090,
+        "CurveEvaluations": 32762,
+        "NewtonSolves": 237,
+        "NewtonSteps": 1108,
         "NotConverged": 88,
         "Projections": 173,
         "QuadratureIntervals": 20,
         "RootSteps": 87,
-        "SurfaceEvaluations": 16845
+        "SurfaceEvaluations": 16756
       }
     }
   ]

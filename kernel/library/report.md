@@ -120,18 +120,18 @@ Correct among the supported parts: 93.1 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00906876 | 15964 | Built |
-| 00546993 | 8984 | Correct |
-| 00126663 | 8651 | FeatureFailed |
-| 00124464 | 6408 | Correct |
-| 00229646 | 5596 | Unsupported |
-| 00380763 | 5129 | ReferenceFailed |
-| 00751904 | 5028 | Unsupported |
-| 00620643 | 4032 | Built |
-| 00646310 | 2736 | ReferenceFailed |
-| 00945693 | 2678 | ReferenceFailed |
-| 00898553 | 2642 | Correct |
-| 00309251 | 2287 | ReferenceFailed |
-| 00839344 | 2007 | Unsupported |
-| 00297916 | 1941 | Unsupported |
-| 00730930 | 1929 | FeatureFailed |
+| 00906876 | 16503 | Built |
+| 00380763 | 12518 | ReferenceFailed |
+| 00126663 | 9534 | FeatureFailed |
+| 00546993 | 8212 | Correct |
+| 00124464 | 6374 | Correct |
+| 00229646 | 5938 | Unsupported |
+| 00751904 | 5020 | Unsupported |
+| 00620643 | 4198 | Built |
+| 00646310 | 2854 | ReferenceFailed |
+| 00067828 | 2725 | ReferenceFailed |
+| 00945693 | 2695 | ReferenceFailed |
+| 00898553 | 2694 | Correct |
+| 00309251 | 2432 | ReferenceFailed |
+| 00730930 | 2158 | FeatureFailed |
+| 00365514 | 2001 | ReferenceFailed |

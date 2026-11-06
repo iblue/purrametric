@@ -89,6 +89,10 @@ impl SurfaceEval for Surface {
         each!(self, s => s.normal(u, v))
     }
 
+    fn area_density(&self, u: f64, v: f64) -> f64 {
+        each!(self, s => s.area_density(u, v))
+    }
+
     fn periods(&self) -> (Option<f64>, Option<f64>) {
         each!(self, s => s.periods())
     }

@@ -16,11 +16,11 @@ num.find-in | 0: t = -0.00634167, f = -7.782e-6
 1: t = -0.00630713, f = 2.474e-5
 2: t = -0.00634167, f = -7.782e-6
 3: t = -0.00633341, f = -2.396e-13
-num.isolate | depth 0: 1 parts of reach h = 1.13175, L·h + ε = 1.13416: 0 excluded, 1 halved, 0 leaves (width 9.98e-5)
-num.isolate | depth 1: 2 parts of reach h = 0.56587, L·h + ε = 0.56708: 1 excluded, 1 halved, 0 leaves (width 9.98e-5)
+num.isolate | depth 0: 1 parts of reach h = 1.13175, L·h + ε = 1.13415: 0 excluded, 1 halved, 0 leaves (width 9.98e-5)
+num.isolate | depth 1: 2 parts of reach h = 0.56587, L·h + ε = 0.56707: 1 excluded, 1 halved, 0 leaves (width 9.98e-5)
 num.isolate | depth 2: 2 parts of reach h = 0.28294, L·h + ε = 0.28354: 1 excluded, 1 halved, 0 leaves (width 9.98e-5)
 num.isolate | depth 3: 2 parts of reach h = 0.14147, L·h + ε = 0.14177: 1 excluded, 1 halved, 0 leaves (width 9.98e-5)
-num.isolate | depth 4: 2 parts of reach h = 0.07073, L·h + ε = 0.07089: 1 excluded, 1 halved, 0 leaves (width 9.98e-5)
+num.isolate | depth 4: 2 parts of reach h = 0.07073, L·h + ε = 0.07088: 1 excluded, 1 halved, 0 leaves (width 9.98e-5)
 num.isolate | depth 5: 2 parts of reach h = 0.03537, L·h + ε = 0.03544: 1 excluded, 1 halved, 0 leaves (width 9.98e-5)
 num.isolate | depth 6: 2 parts of reach h = 0.01768, L·h + ε = 0.01772: 1 excluded, 1 halved, 0 leaves (width 9.98e-5)
 num.isolate | depth 7: 2 parts of reach h = 0.00884, L·h + ε = 0.00886: 1 excluded, 1 halved, 0 leaves (width 9.98e-5)

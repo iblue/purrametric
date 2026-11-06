@@ -117,7 +117,8 @@ pub use ellipse2::Ellipse2;
 pub use eval::{AnalyticSurface, CurveEval, PCurveEval, ParameterScales, SCALE_SAMPLES, SurfaceEval};
 pub use extrusion::ExtrusionSurface;
 pub use fit::{
-    FIT_ACCURACY, FIT_DEGREE, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN, FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY, FitPoint,
+    FIT_ACCURACY, FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN, FIT_STALLED_HALVINGS,
+    FIT_TRUE_ACCURACY, FitPoint,
 };
 pub use frame::{AxialSpread, Frame, Frame2};
 pub use intersection_curve::{

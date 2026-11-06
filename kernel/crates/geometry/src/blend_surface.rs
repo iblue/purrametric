@@ -139,12 +139,17 @@ const RUN_OUT_END_RATE: [f64; 5] = [-25.0 / 12.0, 4.0, -3.0, 4.0 / 3.0, -1.0 / 4
 /// about 3 % of the span, where the opening of a span that closes linearly still is 3 % of its largest.
 const RUN_OUT_SPAN_DIVISOR: f64 = 32.0;
 
-/// The residual a cross section of a surface that runs out is corrected to, as far as the rounding of the supports
-/// allows, in mm: a thousandth of [`CORRECTOR_TARGET`]. The system is conditioned like the inverse of the opening, so
-/// that at [`CORRECTOR_TARGET`] the exact cross sections scatter by more than [`crate::FIT_ACCURACY`] where the opening
-/// is about a hundredth, as beside the end of the fit (a blend of r = 20 on two tubes of 7.25 mm stalled on its last
-/// span at 8 · 10⁻⁶ mm). A Newton step more costs little: Newton converges quadratically there.
-const RUN_OUT_CORRECTOR_TARGET: f64 = CORRECTOR_TARGET / 1000.0;
+/// The residual a badly conditioned cross section is corrected to, as far as the rounding of the supports allows, in
+/// mm: a thousandth of [`CORRECTOR_TARGET`]. Two systems need it, in which that target leaves the exact cross sections
+/// scattered by more than [`crate::FIT_ACCURACY`], so that a fit through them stalls:
+/// - a surface that runs out, conditioned like the inverse of the opening, where the opening is about a hundredth, as
+///   beside the end of the fit (a blend of r = 20 on two tubes of 7.25 mm stalled on its last span at 8 · 10⁻⁶ mm);
+/// - a ball that rolls along a curve, whose foot turns up to R / ρ times as fast as the ball moves, with ρ the distance
+///   of the contact curve from the centre of curvature of the curve (a round of r = 13.82 over a hole of r = 10.65,
+///   0.03 from its axis, stalled at 2 · 10⁻⁶ mm after 319 spans, and needs 170 with this target).
+///
+/// A Newton step more costs little: Newton converges quadratically there.
+const CONDITIONED_CORRECTOR_TARGET: f64 = CORRECTOR_TARGET / 1000.0;
 
 /// The largest deviation of a contact curve fitted through the contact points that the fit of the cross sections
 /// carries ([`BlendSurface::contact_pcurves`]), in mm: twice [`crate::FIT_ACCURACY`]. Such a curve has two
@@ -1263,10 +1268,14 @@ impl BlendSurface {
             upper,
             CORRECTOR_TARGET,
         )?;
-        // Beside a run-out the system is conditioned like the inverse of the opening, which multiplies what is left of
-        // the residual in the solution. Where the rounding of the supports allows no less, the solution above stands.
-        let x = match self.start {
-            BlendStart::RunOuts(_) => Newton::solve(
+        // Beside a run-out, and on a ball that rolls along a curve, the system is badly conditioned, which multiplies
+        // what is left of the residual in the solution. Where the rounding of the supports allows no less, the solution
+        // above stands.
+        let badly_conditioned = matches!(self.start, BlendStart::RunOuts(_))
+            || matches!(self.left, BlendSupport::Curve(_))
+            || matches!(self.right, BlendSupport::Curve(_));
+        let x = if badly_conditioned {
+            Newton::solve(
                 |x: &[f64; 4]| match self.system(u, x, r) {
                     Some((value, jacobian, _, _)) => (value, jacobian),
                     None => ([f64::NAN; 4], [[0.0; 4]; 4]),
@@ -1274,10 +1283,11 @@ impl BlendSurface {
                 x,
                 lower,
                 upper,
-                RUN_OUT_CORRECTOR_TARGET,
+                CONDITIONED_CORRECTOR_TARGET,
             )
-            .unwrap_or(x),
-            BlendStart::Edge(_) | BlendStart::Section(..) => x,
+            .unwrap_or(x)
+        } else {
+            x
         };
         let on_sheet = |side: usize| {
             let near = Vec2::new(start[2 * side], start[2 * side + 1]);
@@ -3509,6 +3519,32 @@ impl SurfaceEval for BlendSurface {
             .expect("a blend surface is regular in its domain: the circle moves along its axis")
     }
 
+    /// |S_u × S_v|, with the sign of its side of the radius of the cross section at (u, v), in the space of the
+    /// definition. S_u × S_v is a smooth length times the normal away from the centre of the ball, which keeps
+    /// its side of the radius and passes smoothly through a fold, while the length vanishes and turns negative there:
+    /// that length is the density. X × Y points against the motion of the ball, which goes forward
+    /// ([`BlendSurface::cross_section`]), so that S_u × S_v points out along the radius where the surface is regular,
+    /// and the density is positive there.
+    ///
+    /// # Cost
+    /// One evaluation of the first derivatives of the fit, a sine and a cosine.
+    fn area_density(&self, u: f64, v: f64) -> f64 {
+        let [p, rate, ..] = self.fitted(u, 1);
+        let (s, c) = sin_cos(v);
+        let radius = p.x * c + p.y * s;
+        let along_u = rate.centre + rate.x * c + rate.y * s;
+        let along_v = p.y * c - p.x * s;
+        let area = along_u.cross(along_v);
+        match compare_exact(
+            area.dot(radius),
+            0.0,
+            "the side of the area vector, on which only the sign of a length hangs: a tie is an area vector of no length",
+        ) {
+            Ordering::Less => -area.length(),
+            Ordering::Equal | Ordering::Greater => area.length(),
+        }
+    }
+
     /// (the period of the edge if it is closed, 2π).
     fn periods(&self) -> (Option<f64>, Option<f64>) {
         (self.is_closed().then_some(self.t1 - self.t0), Some(TAU))
@@ -5047,6 +5083,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_area_density_is_the_norm_of_the_area_vector_and_turns_negative_behind_a_fold() {
+        // The band of r = 20 on two tubes of 7.25 passes through a fold of its shoulder at the middle of its edge: the
+        // path of the centre has the radius 19.27 there.
+        let b = tubes_in_a_t(7.25, 20.0);
+        let range = b.domain(Box2::new(Vec2::new(b.t0, -PI), Vec2::new(b.t1, PI))).range;
+        let mut behind = 0;
+        for i in 1..40 {
+            let u = range.min.x + (range.max.x - range.min.x) * f64::from(i) / 40.0;
+            for j in 0..64 {
+                let v = -PI + TAU * f64::from(j) / 64.0;
+                let d = b.derivatives(u, v, 1);
+                let norm = d.at(1, 0).cross(d.at(0, 1)).length();
+                let density = b.area_density(u, v);
+                // The general case: the norm of S_u × S_v, up to the sign on one side of the fold.
+                assert!(
+                    (density.abs() - norm).abs() <= 1e-6 * (1.0 + norm),
+                    "{density} {norm} at ({u}, {v})"
+                );
+                behind += usize::from(density < -1e-6);
+            }
+        }
+        assert!(behind > 0, "the surface folds");
+        // On a surface without a fold it is the norm itself, also through a mirror, which keeps the area.
+        let regular = growing();
+        let d = regular.derivatives(3.3, 0.4, 1);
+        let norm = d.at(1, 0).cross(d.at(0, 1)).length();
+        assert!((regular.area_density(3.3, 0.4) - norm).abs() <= 1e-9 * norm);
+        let Surface::Blend(mirrored) = regular.transformed(&reflection()) else {
+            panic!("a blend stays a blend");
+        };
+        assert!((mirrored.area_density(3.3, 0.4) - norm).abs() <= 1e-9 * norm);
     }
 
     #[test]

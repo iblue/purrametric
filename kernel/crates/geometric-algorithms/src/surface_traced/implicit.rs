@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     Box2, Box3, Comparison, Enclosure, Isolated, Lipschitz, MIN_FEATURE_FACTOR, Roots, SolveError, Vec2, Vec3,
-    classify, compare_exact, larger_exact, parameter_resolution_at,
+    classify, compare_exact, larger_exact, largest_exact, parameter_resolution_at, smaller_exact,
 };
 
 use super::{
@@ -248,9 +248,10 @@ impl Search<'_> {
     /// The start points on the rims `rims` of leaves of P, which lie on one parameter line C of P, ascending: the
     /// intervals of the rims merged (a rim that two leaves share, or that continues along the line, is searched
     /// once), and over each interval the zeros of f(t) = d(C(t)): by the closed form of C against the implicit surface
-    /// where it has one ([`closed_roots`]), otherwise isolated by [`Lipschitz::isolate`] ([`isolated_roots`]), with
-    /// the bound of the speed of C over the interval as the Lipschitz constant (d is 1-Lipschitz in space). A root is
-    /// a start point ([`Search::push_start`]); a place where f may touch zero gives those of [`touch_crossings`].
+    /// where it has one ([`closed_roots`]), otherwise isolated by [`Lipschitz::isolate`] ([`isolated_roots`]), span by
+    /// span of C with the bound of the speed of C over the span as the Lipschitz constant (d is 1-Lipschitz in space,
+    /// [`isolation_spans`]). A root is a start point ([`Search::push_start`]); a place where f may touch zero gives
+    /// those of [`touch_crossings`].
     ///
     /// The leaves of the isolation are at most the minimum size long in space: their width in t is the minimum size
     /// over the bound of the speed. Decision: from that bound, not from the lengths of a unit step of the surface
@@ -307,9 +308,7 @@ impl Search<'_> {
                 }
                 continue;
             }
-            let bound = curve.derivative_bound(lo, hi).filter(|b| b.is_finite());
-            let width = bound.map(|b| min_size / b);
-            let (Some(constant), Some(width)) = (bound, width) else {
+            let Some(spans) = isolation_spans(&curve, (lo, hi), min_size) else {
                 general.push(Rim {
                     t0: lo,
                     t1: hi,
@@ -317,30 +316,18 @@ impl Search<'_> {
                 });
                 continue;
             };
-            // A width of the isolation, a parameter: within the parameter resolution it isolates nothing.
-            let magnitude = larger_exact(
-                lo.abs(),
-                hi.abs(),
-                "magnitudes of the ends of an interval, the larger of which sets its resolution; a tie changes nothing",
+            let constant = largest_exact(
+                spans.iter().map(|s| s.constant),
+                0.0,
+                "bounds of the spans, the largest of which is shown for the whole rim; a tie changes nothing",
             );
-            let empty =
-                compare_exact(lo, hi, "the ends of merged rims, ascending; equal where empty") != Ordering::Less;
-            let unresolved = match classify(width, parameter_resolution_at(magnitude)) {
-                Comparison::Less | Comparison::Within => true,
-                Comparison::Greater => false,
-            };
-            if empty || unresolved {
-                general.push(Rim {
-                    t0: lo,
-                    t1: hi,
-                    ..rims[0]
-                });
-                continue;
-            }
             let failed = |_| IntersectionError::NotConverged(curve.eval(lo));
-            self.step_rim(&curve, line, (lo, hi), &f, RimWay::Lipschitz { constant, width }, None);
-            let roots = pm_trace::Trace::detail(|| isolated_roots(&f, &bend, (lo, hi), constant, width, self.tol))
-                .map_err(failed)?;
+            let way = RimWay::Lipschitz {
+                constant,
+                width: min_size / constant,
+            };
+            self.step_rim(&curve, line, (lo, hi), &f, way, None);
+            let roots = pm_trace::Trace::detail(|| isolated_roots(&f, &bend, &spans, self.tol)).map_err(failed)?;
             pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.rim-done", || {
                 let at: Vec<String> = roots.iter().map(|t| format!("{t:.6}")).collect();
                 (format!("zeros at t = [{}]", at.join(", ")), Vec::new())
@@ -456,13 +443,110 @@ fn distance_along<'c, D: Level + 'c>(
     (f, bend)
 }
 
-/// The zeros of f (with its slope; `bend` the slope of the slope or an approximation of it) over [lo, hi], ascending,
-/// isolated by [`Lipschitz::isolate`] with the Lipschitz constant `constant` in leaves `width` wide: the roots, and at
-/// a place where f may touch zero those of [`touch_crossings`], then those between which f stays within `tol` joined
-/// ([`joined`]). The general way of [`Search::isolated_starts`].
+/// A span of a rim line with what [`Lipschitz::isolate`] needs over it.
+///
+/// Invariants ([`isolation_spans`] establishes them): lo < hi; `constant` bounds the speed of the line over the span and
+/// is finite; `width` lies above the parameter resolution at the ends of the span.
+#[derive(Clone, Copy, Debug)]
+struct IsolationSpan {
+    /// The start of the span.
+    lo: f64,
+    /// The end of the span.
+    hi: f64,
+    /// The bound of |f′| over the span: the speed of the line, as the distance to a surface is 1-Lipschitz in space.
+    constant: f64,
+    /// The width of the leaves in the parameter of the line.
+    width: f64,
+}
+
+/// How far the bounds of the speed of neighbouring spans of a rim line may differ for them to be isolated as one: a
+/// factor of the evaluations that a shared bound may cost, against the additional decisions at each boundary between
+/// isolations, where a zero or a touch is found from both sides. Two: the same number of evaluations within a factor of
+/// two, so that a circle or a spline of even speed stays one isolation, and only a stretch much faster than the rest of
+/// the line stands apart. Depends on nothing else.
+const ISOLATION_BOUND_RATIO: f64 = 2.0;
+
+/// The parts of `curve` over `range`, neighbouring spans whose bounds of the speed lie within [`ISOLATION_BOUND_RATIO`]
+/// of each other as one, each with its own bound of the speed and with leaves at most `min_size` long in space. `None`
+/// where the interval is empty, a span has no finite bound, or its leaves would fall below the parameter resolution:
+/// the isolation has no hold there.
+///
+/// Decision: a bound per span, not one over the interval. The speed of a curve can peak in one short stretch: along a
+/// parameter line of a round whose contact curve passes near the axis of a hole the foot on the rim turns about a
+/// hundred times faster there than elsewhere. A single bound judged the whole line by that peak, and where the line
+/// runs close to the other surface (the isolation halves a part until its reach falls below |f| / L) that took millions
+/// of evaluations per line, seconds for one intersection. Rejected: passing a bound of f″ to
+/// [`Lipschitz::isolate_curved`], which no curve here offers and which grows by the same peak.
 ///
 /// # Preconditions
-/// lo < hi; `constant` bounds |f′| over [lo, hi]; `width` > 0.
+/// `range` is finite and ascending or empty; `min_size` > 0.
+///
+/// # Cost
+/// A bound of the speed per span.
+fn isolation_spans(curve: &Curve, (lo, hi): (f64, f64), min_size: f64) -> Option<Vec<IsolationSpan>> {
+    if compare_exact(lo, hi, "the ends of merged rims, ascending; equal where empty") != Ordering::Less {
+        return None;
+    }
+    let magnitude = larger_exact(
+        lo.abs(),
+        hi.abs(),
+        "magnitudes of the ends of an interval, the larger of which sets its resolution; a tie changes nothing",
+    );
+    let resolution = parameter_resolution_at(magnitude);
+    let mut parts: Vec<IsolationSpan> = Vec::new();
+    for w in curve.spans(lo, hi).windows(2) {
+        if compare_exact(w[0], w[1], "boundaries of spans, ascending; equal is no span") != Ordering::Less {
+            continue;
+        }
+        let constant = curve.derivative_bound(w[0], w[1]).filter(|b| b.is_finite())?;
+        // Exact: the ratio only decides how the line is cut into isolations; every cut holds its bound.
+        let joins = |bound: f64| {
+            compare_exact(
+                larger_exact(
+                    bound,
+                    constant,
+                    "two bounds, the larger of which holds for both; a tie the same",
+                ),
+                ISOLATION_BOUND_RATIO
+                    * smaller_exact(
+                        bound,
+                        constant,
+                        "two bounds, of which the ratio is taken; a tie the same",
+                    ),
+                "the ratio of two bounds, which only decides how the line is cut into isolations",
+            ) != Ordering::Greater
+        };
+        match parts.last_mut() {
+            Some(part) if joins(part.constant) => {
+                part.hi = w[1];
+                part.constant = larger_exact(part.constant, constant, "the bound of both spans; a tie the same");
+            }
+            _ => parts.push(IsolationSpan {
+                lo: w[0],
+                hi: w[1],
+                constant,
+                width: 0.0,
+            }),
+        }
+    }
+    for part in &mut parts {
+        part.width = min_size / part.constant;
+        // A width of the isolation, a parameter: within the parameter resolution it isolates nothing.
+        match classify(part.width, resolution) {
+            Comparison::Less | Comparison::Within => return None,
+            Comparison::Greater => {}
+        }
+    }
+    (!parts.is_empty()).then_some(parts)
+}
+
+/// The zeros of f (with its slope; `bend` the slope of the slope or an approximation of it) over the spans `spans`,
+/// ascending, each isolated by [`Lipschitz::isolate`] with its own constant and leaves: the roots, and a place where f
+/// may touch zero those of [`touch_crossings`], then those between which f stays within `tol` joined ([`joined`]), as
+/// a zero on the boundary of two spans, which both report. The general way of [`Search::isolated_starts`].
+///
+/// # Preconditions
+/// The spans ascend and hold the invariants of [`IsolationSpan`] for f.
 ///
 /// # Errors
 /// [`SolveError`] if the isolation or a refinement fails.
@@ -472,36 +556,36 @@ fn distance_along<'c, D: Level + 'c>(
 fn isolated_roots(
     f: &impl Fn(f64) -> (f64, f64),
     bend: &impl Fn(f64) -> f64,
-    (lo, hi): (f64, f64),
-    constant: f64,
-    width: f64,
+    spans: &[IsolationSpan],
     tol: f64,
 ) -> Result<Vec<f64>, SolveError> {
     let mut points = Vec::new();
-    for place in Lipschitz::isolate(f, lo, hi, constant, width, PROJECTION_TARGET)? {
-        match place {
-            Isolated::Root { t, .. } => points.push(t),
-            Isolated::Touch(e) => {
-                let crossings = touch_crossings(f, bend, &e)?;
-                pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.touch", || {
-                    (
-                        format!(
-                            "touch over [{:.6}, {:.6}], f {:.3e} .. {:.3e}: {} crossings",
-                            e.t0,
-                            e.t1,
-                            e.f0,
-                            e.f1,
-                            crossings.len()
-                        ),
-                        vec![pm_trace::Tagged::value(
-                            "plot.root",
-                            pm_numerics::TracedPoints::new(
-                                crossings.iter().map(|&t| pm_numerics::Vec3::new(t, 0.0, 0.0)).collect(),
+    for s in spans {
+        for place in Lipschitz::isolate(f, s.lo, s.hi, s.constant, s.width, PROJECTION_TARGET)? {
+            match place {
+                Isolated::Root { t, .. } => points.push(t),
+                Isolated::Touch(e) => {
+                    let crossings = touch_crossings(f, bend, &e)?;
+                    pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.touch", || {
+                        (
+                            format!(
+                                "touch over [{:.6}, {:.6}], f {:.3e} .. {:.3e}: {} crossings",
+                                e.t0,
+                                e.t1,
+                                e.f0,
+                                e.f1,
+                                crossings.len()
                             ),
-                        )],
-                    )
-                });
-                points.extend(crossings);
+                            vec![pm_trace::Tagged::value(
+                                "plot.root",
+                                pm_numerics::TracedPoints::new(
+                                    crossings.iter().map(|&t| pm_numerics::Vec3::new(t, 0.0, 0.0)).collect(),
+                                ),
+                            )],
+                        )
+                    });
+                    points.extend(crossings);
+                }
             }
         }
     }
@@ -713,7 +797,9 @@ fn touch_crossings(
 mod tests {
     use std::f64::consts::{FRAC_1_SQRT_2, TAU};
 
-    use pm_geometry::{Circle, Cylinder, Line, ParameterAxis, Plane, Sphere, Torus};
+    use std::sync::Arc;
+
+    use pm_geometry::{Circle, Cylinder, KnotVector, Line, NurbsCurve, ParameterAxis, Plane, Sphere, Torus};
     use pm_numerics::Vec3;
 
     use super::*;
@@ -721,19 +807,61 @@ mod tests {
     use crate::surface_traced::RimLine;
 
     /// The roots of f = d ∘ C over the range `range` of `curve` against the implicit surface `surface` over its whole
-    /// range: by the closed form ([`closed_roots`]) and by the isolation ([`isolated_roots`]), with the constant and
-    /// the width of the leaves as [`Search::isolated_starts`] takes them.
+    /// range: by the closed form ([`closed_roots`]) and by the isolation ([`isolated_roots`]), with the spans as
+    /// [`Search::isolated_starts`] takes them.
     fn both_roots(curve: &Curve, surface: &Surface, range: (f64, f64)) -> (Option<Vec<f64>>, Vec<f64>) {
         let distance = surface.implicit().expect("an implicit surface");
         let (f, bend) = distance_along(curve, distance);
         let uv = region(surface, surface).uv_a;
         let closed = closed_roots(curve, (surface, uv), range, &f, &bend, TOL).map(|r| r.expect("closed form"));
-        let constant = curve
-            .derivative_bound(range.0, range.1)
-            .expect("a line or a conic has a bound");
-        let width = MIN_FEATURE_FACTOR * TOL / constant;
-        let isolated = isolated_roots(&f, &bend, range, constant, width, TOL).expect("the isolation converges");
+        let spans = isolation_spans(curve, range, MIN_FEATURE_FACTOR * TOL).expect("a line or a conic has a bound");
+        let isolated = isolated_roots(&f, &bend, &spans, TOL).expect("the isolation converges");
         (closed, isolated)
+    }
+
+    #[test]
+    fn a_line_is_isolated_span_by_span_with_the_speed_of_each() {
+        // A cubic whose control points lie 1 apart at both ends and 100 apart in the middle: a curve that passes one
+        // stretch fast.
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 5.0, 5.0, 5.0];
+        let knots = KnotVector::new(3, knots, false).expect("valid knots");
+        let points = [0.0, 1.0, 2.0, 3.0, 103.0, 104.0, 105.0, 106.0].map(|x| Vec3::new(x, 0.0, 0.0));
+        let curve = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points.to_vec(), Vec::new()).expect("regular"),
+        ));
+        let min_size = MIN_FEATURE_FACTOR * TOL;
+        let spans = isolation_spans(&curve, (0.0, 5.0), min_size).expect("a bound per span");
+        assert!((2..=5).contains(&spans.len()), "{spans:?}");
+        // Each bound holds the speed of its span, and the ends are far below the bound of the whole.
+        let whole = curve.derivative_bound(0.0, 5.0).expect("a NURBS has a bound");
+        let (first, last) = (&spans[0], &spans[spans.len() - 1]);
+        assert!(
+            first.constant < whole / 10.0 && last.constant < whole / 10.0,
+            "{spans:?} of {whole}"
+        );
+        for s in &spans {
+            for k in 0..=8 {
+                let t = s.lo + (s.hi - s.lo) * f64::from(k) / 8.0;
+                assert!(
+                    curve.derivatives(t, 1).at(1).length() <= s.constant + 1e-9,
+                    "{s:?} at {t}"
+                );
+            }
+            assert!((s.width * s.constant - min_size).abs() < 1e-12, "{s:?}");
+        }
+        assert!(
+            isolation_spans(&curve, (1.0, 1.0), min_size).is_none(),
+            "an empty interval"
+        );
+        // The general case: a plane across every part of the line, and one through a knot, on the boundary of two spans
+        // that both report it, one root all the same.
+        for x in [1.5, curve.eval(1.0).x, 50.0, curve.eval(3.0).x, 105.0] {
+            let plane = Surface::Plane(Plane::new(frame(Vec3::new(x, 0.0, 0.0), Vec3::X)));
+            let (f, bend) = distance_along(&curve, plane.implicit().expect("a plane is implicit"));
+            let roots = isolated_roots(&f, &bend, &spans, TOL).expect("the isolation converges");
+            assert_eq!(roots.len(), 1, "{x}: {roots:?}");
+            assert!((curve.eval(roots[0]).x - x).abs() < 1e-6, "{x}: {roots:?}");
+        }
     }
 
     #[test]

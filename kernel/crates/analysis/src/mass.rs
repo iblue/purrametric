@@ -62,9 +62,10 @@ const MASS_BOUNDARY_ANGLE: f64 = FRAC_PI_4;
 ///
 /// Why: the triangles of a face reach out to their chords, and where those leave the region the surface need not be
 /// regular (a round that rolls along the rim of a hole folds just beyond its contact curve there, where its cross
-/// section turns about a point inside the circle). The norm of the area vector has a kink along the fold, which no
-/// number of cells resolves: on the round of r = 13 over a hole of r = 10.65 the rule needed more than 1000 cells with
-/// eight chords a circle and a few with 32. Three halvings reach 64 chords a circle. Rejected: sampling every face that
+/// section turns about a point inside the circle). The density of the area stays smooth through the fold
+/// ([`SurfaceEval::area_density`]), but it and the curve of a side change fast about it, which a long side takes many
+/// cells to resolve: on the round of r = 13.8 over a hole of r = 10.65 the rule needed more than 1000 cells with eight
+/// chords a circle and few with 64. Three halvings reach 64 chords a circle. Rejected: sampling every face that
 /// finely, which costs each of them more triangles and sides where the coarse sampling converges and gives the same
 /// result.
 const MASS_BOUNDARY_REFINEMENTS: usize = 3;
@@ -114,12 +115,11 @@ pub(crate) fn area_and_mass_properties(
         let unit = 1.0 / size;
         let target = mass_target * unit * unit * unit;
         let mass = |p: Vec3, n: Vec3| moments((p - centre) * unit, n * (unit * unit));
-        let area = |_: Vec3, n: Vec3| n.length();
         let faces = faces_of(body);
         let (area_share, mass_share) = (area_target / faces.len() as f64, target / faces.len() as f64);
         let parts = per_face(body, &faces, size, |face, region| {
             Ok((
-                face_integral(face, region, area_share, &area)?,
+                face_area(face, region, area_share)?,
                 face_integral(face, region, mass_share, &mass)?,
             ))
         });
@@ -210,7 +210,10 @@ pub(crate) fn area(body: BodyRef<'_>, target: f64) -> Result<f64, SolveError> {
     check_area_target(target);
     Trace::span(Span::MassProperties, Module::Analysis, || {
         let size = body.bounding_box(&Transform::IDENTITY).diagonal();
-        surface_integral(body, size, target, |_, n| n.length())
+        let faces = faces_of(body);
+        let share = target / faces.len() as f64;
+        let parts = per_face(body, &faces, size, |face, region| face_area(face, region, share));
+        parts.into_iter().sum()
     })
 }
 
@@ -304,6 +307,13 @@ fn face_integral<T: Integrand>(
         let d = surface.derivatives(uv.x, uv.y, 1);
         g(d.at(0, 0), d.at(1, 0).cross(d.at(0, 1)) * sign)
     })
+}
+
+/// The area of one face: the integral of [`SurfaceEval::area_density`], which stays smooth where the triangles of the
+/// face reach into a fold of its surface.
+fn face_area(face: FaceRef<'_>, region: &PlaneRegion<'_>, target: f64) -> Result<f64, SolveError> {
+    let surface = face.surface();
+    face_density_integral(face, region, target, &|uv: Vec2| surface.area_density(uv.x, uv.y))
 }
 
 /// The integral over one face of `at`, a density per area of the parameter plane at (u, v) (e.g. g(S, S_u × S_v)

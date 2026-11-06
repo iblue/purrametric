@@ -250,11 +250,45 @@ impl KnotVector {
     /// # Cost
     /// O(1) per interval, no allocation.
     pub fn intervals(&self) -> impl DoubleEndedIterator<Item = (usize, f64, f64)> + '_ {
-        let (first, last) = if self.periodic {
+        self.intervals_in_range(self.interval_range().0)
+    }
+
+    /// [`KnotVector::intervals`] from the one before the first that reaches up to `t` on, found by bisection, so that a
+    /// walk to a place in the middle of a long knot vector does not pass all the intervals before it. The one before
+    /// keeps a caller safe who compares a shifted knot with a shifted parameter, where rounding can move them past each
+    /// other; whoever walks decides per interval whether it counts.
+    ///
+    /// Why: the box of a part of a fitted curve went through every interval before the part, so that the boxes along a
+    /// curve took a time that grows with the square of its spans: the third of the time of the classification of a point
+    /// on a face bounded by a curve of 476 spans.
+    ///
+    /// # Cost
+    /// O(log n), then O(1) per interval, no allocation.
+    pub fn intervals_from(&self, t: f64) -> impl DoubleEndedIterator<Item = (usize, f64, f64)> + '_ {
+        let (first, _) = self.interval_range();
+        let above = self.knots.partition_point(|&k| {
+            compare_exact(
+                k,
+                t,
+                "knots against a place of the walk, the search of a start; a tie is above",
+            ) == Ordering::Less
+        });
+        // Its upper end `above` is the first knot at t or beyond, and one more interval before that.
+        self.intervals_in_range(first.max(above.saturating_sub(2)))
+    }
+
+    /// The indices of the first and the last knot interval of one range, of positive width or not.
+    fn interval_range(&self) -> (usize, usize) {
+        if self.periodic {
             (0, self.knots.len() - 2)
         } else {
             (self.degree, self.count() - 1)
-        };
+        }
+    }
+
+    /// The knot intervals of positive width from the index `first` up to the last of one range.
+    fn intervals_in_range(&self, first: usize) -> impl DoubleEndedIterator<Item = (usize, f64, f64)> + '_ {
+        let (_, last) = self.interval_range();
         (first..=last)
             .filter(|&i| {
                 compare_exact(
@@ -714,6 +748,23 @@ mod tests {
         let intervals: Vec<(usize, f64, f64)> = double.intervals().collect();
         assert_eq!(intervals, vec![(4, 0.0, 1.0), (6, 1.0, 3.0)]);
         assert_eq!(double.end_widths(), (1.0, 2.0));
+    }
+
+    #[test]
+    fn the_intervals_from_a_place_are_those_of_the_whole_walk_that_reach_it() {
+        for k in [open(), periodic()] {
+            let all: Vec<(usize, f64, f64)> = k.intervals().collect();
+            for t in [-1.0, 0.0, 0.5, 1.0, 1.7, 2.5, 3.0, 3.5, 4.0, 9.0] {
+                let from: Vec<(usize, f64, f64)> = k.intervals_from(t).collect();
+                // The general case: every interval of the whole walk that reaches t, and nothing but intervals of it.
+                let reaching: Vec<&(usize, f64, f64)> = all.iter().filter(|i| i.2 >= t).collect();
+                assert!(reaching.iter().all(|i| from.contains(i)), "at {t}: {from:?}");
+                assert!(from.iter().all(|i| all.contains(i)), "at {t}: {from:?}");
+                // At most two intervals that end before t: the walk does not start at the beginning.
+                assert!(from.iter().filter(|i| i.2 < t).count() <= 2, "at {t}: {from:?}");
+            }
+            assert_eq!(k.intervals_from(f64::NEG_INFINITY).collect::<Vec<_>>(), all);
+        }
     }
 
     #[test]

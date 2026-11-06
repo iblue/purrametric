@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The block of round-over-a-hole-keeping-its-rim, its edge rounded with r = 13.8: the contact curve passes 0.05 from the axis of the hole, where the foot of the ball on the rim turns about 200 times as fast as the ball moves, and a fold of the surface runs just outside the face."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 23
+vertices = 14
+genus = 1
+volume = 1178223.4508522393
+area = 76384.27465398598
+centroid = [0.08996045617127177, 0.9639747273851302, -35.19286088358482]

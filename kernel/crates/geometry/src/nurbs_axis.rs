@@ -289,7 +289,7 @@ impl Axis<'_> {
     /// Visits the knot intervals meeting [a, b] in the period `turn` periods (`shift` in the parameter) from the
     /// range of the knots, each cut to [a, b].
     pub(crate) fn intervals(&self, a: f64, b: f64, turn: f64, shift: f64, visit: &mut impl FnMut(Piece)) {
-        for (span, x0, y0) in self.knots.intervals() {
+        for (span, x0, y0) in self.knots.intervals_from(a - shift) {
             let (x, y) = (x0 + shift, y0 + shift);
             // An interval that ends where a range of positive width starts meets it in a point only.
             let (ends_at_a, ends_by_b) = (

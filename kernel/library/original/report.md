@@ -116,18 +116,18 @@ Correct among the supported parts: 86.2 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00013409 | 23997 | Unsupported |
-| 00518456 | 13391 | Correct |
-| 00126663 | 8862 | FeatureFailed |
-| 00546993 | 8768 | Correct |
-| 00600312 | 5955 | Correct |
-| 00229646 | 5863 | Unsupported |
-| 00124464 | 5486 | ReferenceFailed |
-| 00751904 | 5044 | Unsupported |
-| 00898553 | 2849 | Correct |
-| 00730930 | 2099 | FeatureFailed |
-| 00297916 | 1976 | Unsupported |
-| 00839344 | 1891 | Unsupported |
-| 00175349 | 1823 | Unsupported |
-| 00662785 | 1796 | Built |
-| 00010215 | 1781 | Correct |
+| 00013409 | 17994 | Unsupported |
+| 00518456 | 13599 | Correct |
+| 00126663 | 9458 | FeatureFailed |
+| 00546993 | 8236 | Correct |
+| 00600312 | 6580 | Correct |
+| 00229646 | 6137 | Unsupported |
+| 00124464 | 5830 | ReferenceFailed |
+| 00751904 | 5192 | Unsupported |
+| 00898553 | 2543 | Correct |
+| 00297916 | 2118 | Unsupported |
+| 00100012 | 1988 | Unsupported |
+| 00730930 | 1968 | FeatureFailed |
+| 00839344 | 1938 | Unsupported |
+| 00175349 | 1927 | Unsupported |
+| 00010215 | 1751 | Correct |

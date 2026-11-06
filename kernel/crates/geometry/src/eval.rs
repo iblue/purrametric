@@ -76,6 +76,21 @@ pub trait SurfaceEval {
     /// The unit normal in the direction S_u × S_v; at a pole the limit.
     fn normal(&self, u: f64, v: f64) -> Vec3;
 
+    /// The area of the surface per area of the parameter plane at (u, v): |S_u × S_v| where the surface is regular. A
+    /// type that continues beyond a fold (a [`crate::BlendSurface`]) continues the density smoothly there, negative
+    /// behind the fold, where the norm has a kink.
+    ///
+    /// Why: an integral over a face reaches out of the face with the triangles of its polygon and takes that back with
+    /// the corrections of its sides, so that the density has to be integrable by the rule there as well. No sampling of
+    /// the boundary keeps the triangles out of a fold that runs along it.
+    ///
+    /// # Cost
+    /// First derivatives of the surface.
+    fn area_density(&self, u: f64, v: f64) -> f64 {
+        let d = self.derivatives(u, v, 1);
+        d.at(1, 0).cross(d.at(0, 1)).length()
+    }
+
     /// The period in u and in v; empty where the direction is not periodic.
     fn periods(&self) -> (Option<f64>, Option<f64>);
 

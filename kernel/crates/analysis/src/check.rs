@@ -9,10 +9,10 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, UV_CROSSING_TOL};
 use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, MIN_FEATURE_FACTOR, Vec2, Vec3, classify, compare_exact, larger_exact,
-    largest_exact, total_order_key,
+    largest_exact, same_parameter, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -225,7 +225,7 @@ pub(crate) fn fold_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
 /// normals of its two sides point apart by nearly a half turn at any distance, while on a regular surface a cell of
 /// that size turns its normal by far less. The cell is a fold of the face if its centre lies inside it. Cells that touch
 /// a pole are left out: around a pole the normals of a regular surface fan over every direction. So is a cell that no
-/// curve of the loops crosses (it meets none of their boxes per span, [`boundary_boxes`]) and whose centre lies outside
+/// curve of the loops crosses (it meets none of their boxes, [`BoundarySpan::crosses`]) and whose centre lies outside
 /// the face: it lies wholly outside, and so do its smaller cells.
 ///
 /// Decision: cells outside the face are left out before they are halved, not only at the minimum size. A fold of the
@@ -257,7 +257,7 @@ fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
     }
     let minimum = MIN_FEATURE_FACTOR * face.largest_edge_tolerance();
     let pole_tol = face.largest_edge_tolerance();
-    let mut boundary: Option<Vec<Box2>> = None;
+    let mut boundary: Option<Vec<BoundarySpan<'_>>> = None;
     let mut cells = vec![face.uv_box()];
     while let Some(cell) = cells.pop() {
         let narrow = compare_exact(
@@ -283,9 +283,9 @@ fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
         // of the crossings of a curve counts as crossed: there the side of its centre is not decided (beside the tip of
         // a blend at a run-out, where both contact curves come together, every path to the centre runs along them).
         let crossed = boundary
-            .get_or_insert_with(|| boundary_boxes(face))
+            .get_or_insert_with(|| boundary_spans(face))
             .iter()
-            .any(|b| b.expanded(UV_CROSSING_TOL).intersects(&cell));
+            .any(|span| span.crosses(cell));
         if !crossed && face.classify(cell.center()) == Containment::Outside {
             continue;
         }
@@ -315,19 +315,72 @@ fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
     None
 }
 
-/// The boxes in the parameter plane of the curves of the loops of `face`, one per span of each curve over the range of
-/// its edge: a bound of the boundary of the face, so that a cell that meets none of them is crossed by no edge.
+/// A span of the curve of a lane in the parameter plane, with its box.
+struct BoundarySpan<'w> {
+    /// The curve.
+    pcurve: &'w PCurve,
+    /// The range of the span.
+    range: (f64, f64),
+    /// The box of the curve over the range.
+    bounds: Box2,
+}
+
+impl BoundarySpan<'_> {
+    /// Whether the curve comes to within [`UV_CROSSING_TOL`] of `cell`: the box of the span, then of ever smaller parts
+    /// of it that meet the cell, until a part is no larger than the cell.
+    ///
+    /// Why: the box of a whole span says little where a contact curve turns fast in the parameter plane. Beside the
+    /// round of a rim whose contact curve runs near the axis of the hole a fold of the surface runs just outside the
+    /// face, inside the boxes of the spans: every cell along it counted as crossed, went down to the minimum size and
+    /// was classified, more than two minutes for one face (r = 13.8 on a hole of r = 10.65).
+    ///
+    /// # Cost
+    /// A box per part, O(log(span / cell)) parts per place where the curve meets the cell.
+    fn crosses(&self, cell: Box2) -> bool {
+        let wide = cell.expanded(UV_CROSSING_TOL);
+        if !self.bounds.intersects(&wide) {
+            return false;
+        }
+        let size = cell.diagonal();
+        let mut parts = vec![(self.range, self.bounds)];
+        while let Some(((t0, t1), bounds)) = parts.pop() {
+            if !bounds.intersects(&wide) {
+                continue;
+            }
+            let small = compare_exact(
+                bounds.diagonal(),
+                size,
+                "the size of a part of a curve against the size of a cell, where the search stops: either side only \
+                 decides how far it looks",
+            ) != Ordering::Greater;
+            if small || same_parameter(t0, t1) {
+                return true;
+            }
+            let middle = (t0 + t1) / 2.0;
+            parts.push(((t0, middle), self.pcurve.bounding_box(t0, middle)));
+            parts.push(((middle, t1), self.pcurve.bounding_box(middle, t1)));
+        }
+        false
+    }
+}
+
+/// The spans of the curves of the loops of `face` in the parameter plane over the range of their edges, with their boxes:
+/// a bound of the boundary of the face, so that a cell that meets none of them is crossed by no edge.
 ///
 /// # Cost
 /// The box of every span of every curve of the loops, once per face.
-fn boundary_boxes(face: FaceRef<'_>) -> Vec<Box2> {
-    let mut boxes = Vec::new();
+fn boundary_spans<'w>(face: FaceRef<'w>) -> Vec<BoundarySpan<'w>> {
+    let mut spans = Vec::new();
     for lane in face.lanes() {
         let (t0, t1) = (lane.edge().t0(), lane.edge().t1());
         let pcurve = lane.pcurve();
-        boxes.extend(pcurve.spans(t0, t1).windows(2).map(|w| pcurve.bounding_box(w[0], w[1])));
+        spans.extend(pcurve.spans(t0, t1).windows(2).map(|w| BoundarySpan {
+            pcurve,
+            range: (w[0], w[1]),
+            bounds: pcurve.bounding_box(w[0], w[1]),
+        }));
     }
-    boxes
+    spans
 }
 
 /// The point of `face` at the centre of `cell` if the normals S_u × S_v at the `corners` of the cell and at its centre

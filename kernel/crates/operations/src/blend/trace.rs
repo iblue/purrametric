@@ -3862,15 +3862,9 @@ fn bounds_a_hole_of_a_support(piece: &TracedPiece, crossed: EdgeRef<'_>) -> bool
         })
 }
 
-/// How near to the axis of a hole the contact curve of a round may run for a ball to roll along its rim, as a share of
-/// the radius of the rim. Past this the foot of the ball on the rim turns more than 64 times as fast as the ball moves,
-/// and the fit of the blend needs ever more spans: on a hole of r = 10.65 the round takes 0.9 s at 0.85 from the axis,
-/// 6 s at 0.15 (1/71 of the rim) and more than 2 minutes at 0.05. A fillet that fails at once tells the user more than
-/// one that does not come back. Depends on what a preview may take, not on the model.
-const RIM_AXIS_CLEARANCE: f64 = 1.0 / 64.0;
-
 /// Whether `crossed` is the rim of a hole of a support of `piece` that no ball can keep: the contact curve runs past the
-/// centre of curvature of the rim, seen from the blended edge, or within [`RIM_AXIS_CLEARANCE`] of it.
+/// centre of curvature of the rim, seen from the blended edge, or within the linear resolution of it, where the ball
+/// has no foot that it could follow.
 ///
 /// Decision: keeping such a rim fails ([`keeps_or_fails`]) where the ball would otherwise be sent along it. Past the
 /// axis the ball stands square to the rim at its nearest point, now on the far side, and the near side is cut away by
@@ -3898,7 +3892,6 @@ fn no_ball_keeps_the_rim(world: &World, piece: &TracedPiece, crossed: EdgeRef<'_
         return false;
     }
     let centre = d.at(0) + bend * (1.0 / reach);
-    let clearance = RIM_AXIS_CLEARANCE * centre.dist(d.at(0));
     let e = world.edge(piece.edge);
     let (t0, t1) = piece.edge_range(world);
     let (u, _) = e.curve().project(centre, t0, t1);
@@ -3907,7 +3900,7 @@ fn no_ball_keeps_the_rim(world: &World, piece: &TracedPiece, crossed: EdgeRef<'_
         return false;
     };
     !matches!(
-        classify((centre - on_contact).dot(towards), clearance),
+        classify((centre - on_contact).dot(towards), LINEAR_RESOLUTION),
         Comparison::Less
     )
 }
