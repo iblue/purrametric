@@ -157,6 +157,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
         Feature::Sweep(f) => FeatureSpec::Sweep {
             regions: f.regions().iter().map(|r| names.id(r.name())).collect(),
             path: f.path().iter().map(|r| names.id(r.name())).collect(),
+            twist: f.twist(),
             operation: operation_view(f.operation(), names),
         },
         Feature::Boolean(f) => {
@@ -443,12 +444,15 @@ pub fn build_feature(
         FeatureSpec::Sweep {
             regions,
             path,
+            twist,
             operation,
         } => {
             let regions = references(regions, "a sweep sweeps at least one region", input, names)?;
             let path = references(path, "a sweep follows a path of at least one entity", input, names)?;
             let operation = kernel_operation(operation, input, names)?;
-            Ok(Feature::Sweep(SweepFeature::new(name, regions, path, operation)))
+            Ok(Feature::Sweep(SweepFeature::new(
+                name, regions, path, *twist, operation,
+            )))
         }
         FeatureSpec::Boolean { operation } => {
             let mut list = |ids: &[NameId]| -> Result<Vec<Reference>, Refusal> {
@@ -713,6 +717,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             regions,
             path,
             operation,
+            ..
         }) => {
             found.extend(regions);
             found.extend(path);
@@ -776,6 +781,7 @@ fn parameter_view(location: &ParameterLocation) -> ParameterView {
         },
         KernelParameter::Distance => FeatureParameter::Distance,
         KernelParameter::Angle => FeatureParameter::Angle,
+        KernelParameter::Twist => FeatureParameter::Twist,
     };
     let geometry = match location.geometry {
         ParameterGeometry::Linear { frame, rate } => ParameterGeometryView::Linear {

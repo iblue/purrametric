@@ -1,10 +1,11 @@
 //! The sweep of a planar profile along a path, built as a product of the profile with the path. The path is a chain of
-//! motions of the profile, each a translation or a turn about an axis: an extrusion is one translation, a revolution
-//! one turn, a sweep along a chain of lines and arcs one motion per piece.
+//! motions of the profile, each a translation, a turn about an axis or the motion along a plane curve with a twist about
+//! it: an extrusion is one translation, a revolution one turn, a sweep along a chain of plane curves one motion per
+//! piece (a line or an arc without twist a translation or a turn, every other piece a motion along it).
 //!
 //! | Profile | × vertex (joint) of the path | × segment of the path |
 //! |---|---|---|
-//! | vertex | vertex (a copy of it) | edge (side edge: a line, or a circle about the axis of a turn) |
+//! | vertex | vertex (a copy of it) | edge (side edge: a line, a circle about the axis, a rail along a curve) |
 //! | edge | edge (a copy of it) | face (side face) |
 //! | face | face (a cap at the start and the end of an open path) | the volume, no object of its own |
 //!
@@ -270,7 +271,7 @@ enum Motion {
     /// Carried along a piece of a plane curve and twisted about it: the motion of a sweep from the parameter of the
     /// curve where the segment starts (its `at`) to the parameter where it ends. Every segment that is no translation
     /// or turn without twist: a line or an arc with twist, an ellipse or a NURBS curve with or without.
-    Along(SweepMotion, f64),
+    Along(Box<SweepMotion>, f64),
 }
 
 /// How often the cells of the profile and of a bending segment are halved at most in the search for a fold
@@ -557,7 +558,10 @@ impl Motion {
             return unsupported;
         }
         let (at, to) = s.direction.ordered(s.t0, s.t1);
-        Ok(Motion::Along(SweepMotion::new(s.curve.clone(), normal, at, twist), to))
+        Ok(Motion::Along(
+            Box::new(SweepMotion::new(s.curve.clone(), normal, at, twist)),
+            to,
+        ))
     }
 
     /// The rigid motion that maps the profile at the start of the segment onto the profile at its end.
@@ -929,8 +933,8 @@ fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Resul
         let mut on_axis_v = Vec::new();
         let mut on_axis_e = Vec::new();
         let mut surfaces = BTreeMap::new();
-        let segment_up = match motion {
-            &Motion::Translation(v) => {
+        let segment_up = match *motion {
+            Motion::Translation(v) => {
                 let height = v.dot(normal);
                 // A height within the tolerance of the minimum size does not surely reach it, and fails as below it.
                 match compare_with_tolerance(height.abs(), minimum, tol) {
@@ -944,7 +948,7 @@ fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Resul
                 }
                 compare_exact(height, 0.0, "a height beyond the minimum size, which is not zero") == Ordering::Greater
             }
-            &Motion::Turn(axis, angle) => {
+            Motion::Turn(axis, angle) => {
                 let a = axis.direction();
                 let origin = place.apply_point(p.origin);
                 let tilt = a.dot(normal).abs() * p.size;
@@ -1005,7 +1009,7 @@ fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Resul
                     "(axis × side) · N of three directions of one frame, ±1: far from zero",
                 ) == Ordering::Greater
             }
-            &Motion::Along(ref motion, to) => {
+            Motion::Along(ref motion, to) => {
                 let at = motion.at();
                 let spine = motion.spine();
                 let forward = match compare_exact(to, at, "the ends of a segment, which differ") {

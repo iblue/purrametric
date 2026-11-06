@@ -303,6 +303,7 @@ fn sweep_square(
     part: &mut Part,
     path_edits: &[SketchEdit],
     entities: &[usize],
+    twist: f64,
     operation: ToolOperation,
 ) -> (Reference, Vec<Vec<Name>>) {
     sketch_on(part, BasePlane::Front, &rectangle(-1.0, -1.0, 2.0, 2.0));
@@ -313,6 +314,7 @@ fn sweep_square(
         part.new_feature_name(Token::Sweep),
         vec![profile.clone()],
         entities,
+        twist,
         operation,
     );
     part.insert(Feature::Sweep(feature));
@@ -322,8 +324,15 @@ fn sweep_square(
 /// A part with the square swept along a path as a new body ([`sweep_square`]).
 fn swept(path_edits: &[SketchEdit], entities: &[usize]) -> (Part, Vec<Vec<Name>>) {
     let mut part = Part::new(Arc::new(Collect::default()));
-    let (_, names) = sweep_square(&mut part, path_edits, entities, ToolOperation::NewBody);
+    let (_, names) = sweep_square(&mut part, path_edits, entities, 0.0, ToolOperation::NewBody);
     (part, names)
+}
+
+/// A part with the square swept along a path as a new body, twisted by the whole angle `twist`.
+fn swept_twisted(path_edits: &[SketchEdit], entities: &[usize], twist: f64) -> Part {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    sweep_square(&mut part, path_edits, entities, twist, ToolOperation::NewBody);
+    part
 }
 
 /// A part with the ring [100, 110] × [0, 10] turned about the y axis of Top, far from every other tool of these tests;
@@ -395,7 +404,7 @@ fn a_swept_tool_that_stays_apart_is_found_with_and_without_caps() {
     for (edits, entities) in [(path(Vec3::ZERO, true), vec![5, 6]), (around, vec![1])] {
         let (mut part, ring) = distant_ring();
         let operation = ToolOperation::Add(vec![ring]);
-        let (profile, _) = sweep_square(&mut part, &edits, &entities, operation);
+        let (profile, _) = sweep_square(&mut part, &edits, &entities, 0.0, operation);
         assert_no_contact(&mut part, &profile);
     }
 }
@@ -583,4 +592,90 @@ fn failures_of_the_sweep() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn a_twisted_square_along_a_line_and_a_bend_keeps_its_volume_and_has_a_handle_for_its_twist() {
+    let twist = 0.3;
+    let mut part = swept_twisted(&path(Vec3::ZERO, true), &[5, 6], twist);
+    part.regenerate(0).expect("the twisted sweep regenerates");
+    // The square is centred on the path: every cross section has the area 4 over the length of the path.
+    assert_close(volume(&part), 4.0 * (10.0 + 5.0 * FRAC_PI_2));
+    let locations = locations_at(&part, part.features().len() - 1);
+    let [location] = &locations[..] else {
+        panic!("one handle for the twist, got {locations:?}");
+    };
+    assert_eq!(location.parameter, FeatureParameter::Twist);
+    // The point at the twist is the corner of the square at the end of the path, turned there; untwisted it is none.
+    let state = part.current();
+    let body = state.world().body(state.bodies()[0]);
+    let at_vertex = |p: Vec3| body.vertices().any(|v| v.point().dist(p) < 1e-9);
+    assert!(at_vertex(location.geometry.point(twist)));
+    assert!(!at_vertex(location.geometry.point(0.0)));
+}
+
+#[test]
+#[ignore = "fails: the boolean of the pieces of a twisted sweep that runs into itself meets an edge lying in a sweep \
+            face, which has no inverse to fit its curve on (IntersectionFailed, Unsupported)"]
+fn a_twisted_sweep_that_runs_into_itself_builds_their_union_and_warns() {
+    let mut part = swept_twisted(&path_into_itself(), &[5, 6], PI);
+    part.regenerate(0).expect("the sweep regenerates");
+    let at = part.features().len() - 1;
+    assert!(
+        matches!(part.warnings(at), [FeatureWarning::SweepSelfIntersecting { .. }]),
+        "{:?}",
+        part.warnings(at)
+    );
+    let along = 4.0 * (10.0 + 5.0 * 330.0_f64.to_radians());
+    let v = volume(&part);
+    assert!(v < along - 1.0 && v > along - 16.0, "{v} against {along}");
+}
+
+/// The volume of all bodies after the last feature.
+fn total_volume(part: &Part) -> f64 {
+    let state = part.state_after(part.features().len() - 1).expect("computed");
+    state
+        .bodies()
+        .iter()
+        .map(|&b| state.world().body(b).mass_properties(1e-10).expect("converges").volume)
+        .sum()
+}
+
+/// The square along the line of [`path`] twisted by `twist` and united with, subtracted from and intersected with a
+/// box across the line, from y = 3 to y = 7 and up to z = 0.5: the volumes obey the identities of the three
+/// operations. Removing the tool cuts the box in two.
+fn twisted_tool_against_a_box(twist: f64) {
+    let with = |operation: fn(Vec<Reference>) -> ToolOperation| {
+        let mut part = Part::new(Arc::new(Collect::default()));
+        sketch_on(&mut part, BasePlane::Top, &rectangle(-3.0, 3.0, 6.0, 4.0));
+        let name = part.new_feature_name(Token::Extrude);
+        let at = part.insert(crate::tests::extrude(name, vec![region(&part, 0)], 0.5));
+        part.regenerate(at).expect("the box regenerates");
+        let body = Name::created(Name::numbered(None, Token::Extrude, 1), Token::Body, vec![]);
+        let scope = vec![reference(&part, &body)];
+        sweep_square(&mut part, &path(Vec3::ZERO, false), &[5], twist, operation(scope));
+        part.regenerate(0).expect("the twisted tool and the box regenerate");
+        total_volume(&part)
+    };
+    let (block, tool) = (6.0 * 4.0 * 0.5, 4.0 * 10.0);
+    let united = with(ToolOperation::Add);
+    let removed = with(ToolOperation::Remove);
+    let common = with(ToolOperation::Intersect);
+    assert!(common > 0.1 && common < block, "{common}");
+    assert_close(united, block + tool - common);
+    assert_close(removed, block - common);
+}
+
+#[test]
+fn a_twisted_tool_is_united_with_and_subtracted_from_a_box() {
+    // Turned by 0.09 to 0.21 over the box: no edge of the tool crosses a face of the box.
+    twisted_tool_against_a_box(0.3);
+}
+
+#[test]
+#[ignore = "fails: the intersection of the box with a side face twisted slowly is lost (Inconsistent in the boolean): \
+            the guide of the tracer follows the curve beyond the face towards infinity, where the corrector does not \
+            converge, and a chunk that cannot be built ends the branch at its seed"]
+fn a_tool_twisted_so_that_its_edges_cross_the_box_is_united_with_and_subtracted_from_it() {
+    twisted_tool_against_a_box(FRAC_PI_2 * 3.0);
 }

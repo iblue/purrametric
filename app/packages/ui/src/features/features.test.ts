@@ -26,7 +26,7 @@ import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolv
 import { canStandOn, DEFAULT_PLANE_CHOICE, startingChoice } from './plane-choice';
 import { DEFAULT_PLANE_DISTANCE, newPlane, PLANE_MEASURES } from './plane-feature';
 import { newSketch } from './sketch-feature';
-import { isPathCurve, newSweep } from './sweep-feature';
+import { DEFAULT_SWEEP_TWIST, isPathCurve, newSweep } from './sweep-feature';
 import { newOperation, operationComplete, operationOf, selectedRegions, withOperationKind } from './tool-body';
 
 /** The German texts. */
@@ -466,23 +466,25 @@ describe('the extent of a revolution', () => {
 });
 
 describe('newSweep', () => {
-  it('sweeps the selected regions along the selected lines and arcs into a new body', () => {
+  it('sweeps the selected regions along the selected lines, arcs and ellipses into a new body without a twist', () => {
     expect(newSweep(stateWithFaces([8, 6, 5, 10, 7]))).toEqual({
       type: 'sweep',
       regions: [6],
-      path: [8, 7],
+      path: [8, 10, 7],
+      twist: DEFAULT_SWEEP_TWIST,
       operation: { type: 'newBody' },
     });
   });
 
-  it('takes lines and arcs of sketches into the path, no edge and no ellipse', () => {
+  it('takes lines, arcs and ellipses of sketches into the path, no edge and no face', () => {
     const state = stateWithFaces([]);
-    expect([7, 8, 5, 10, 1].map((name) => isPathCurve(state, name))).toEqual([true, true, false, false, false]);
+    expect([7, 8, 5, 10, 1].map((name) => isPathCurve(state, name))).toEqual([true, true, false, true, false]);
     const spec = newSweep(state);
     const path = FEATURES.sweep.fields(spec).find((field) => field.id === 'path');
     const picked = path?.pick(spec, { kind: 'sketchCurve', name: 8 }, state);
     expect(picked?.path).toEqual([8]);
-    expect(path?.pick(spec, { kind: 'sketchCurve', name: 10 }, state)).toBeNull();
+    expect(path?.pick(spec, { kind: 'sketchCurve', name: 10 }, state)?.path).toEqual([10]);
+    expect(path?.pick(spec, { kind: 'edge', name: 5 }, state)).toBeNull();
     expect(FEATURES.sweep.complete({ ...spec, regions: [6] })).toBe(false);
     expect(picked && FEATURES.sweep.complete({ ...picked, regions: [6] })).toBe(true);
   });
@@ -698,7 +700,7 @@ describe('SPEC_NAMES', () => {
       axis: 102,
       operation: { type: 'add', scope: [103] },
     });
-    const sweep = { type: 'sweep', regions: [1], path: [4, 5], operation: { type: 'newBody' } } as const;
+    const sweep = { type: 'sweep', regions: [1], path: [4, 5], twist: 0.5, operation: { type: 'newBody' } } as const;
     expect(SPEC_NAMES.names(sweep)).toEqual([1, 4, 5]);
     expect(SPEC_NAMES.renamed(sweep, plus)).toEqual({ ...sweep, regions: [101], path: [104, 105] });
   });

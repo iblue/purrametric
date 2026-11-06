@@ -110,7 +110,8 @@ export const en = {
   'tip.extrude': 'Extrude regions of a sketch into a body.',
   'tip.cut': 'Remove material by extruding regions of a sketch.',
   'tip.revolve': 'Turn regions of a sketch about an axis into a body.',
-  'tip.sweep': 'Sweep regions of a sketch along a path of lines and arcs into a body.',
+  'tip.sweep':
+    'Sweep regions of a sketch along a path of lines, arcs and ellipses into a body, twisted about the path if wanted.',
   'tip.fillet': 'Round edges with a radius.',
   'tip.xray': 'See inside the kernel: name, geometry and mesh of a face, an edge or a vertex.',
   'tip.boolean': 'Unite, subtract or intersect bodies.',
@@ -262,7 +263,8 @@ export const en = {
   'revolve.firstAngle': 'Angle of direction 1',
   'revolve.secondAngle': 'Angle of direction 2',
   'sweep.path': 'Path',
-  'sweep.pathHint': 'Pick lines and arcs of a sketch that form a chain.',
+  'sweep.pathHint': 'Pick lines, arcs and ellipses of a sketch that form a chain.',
+  'sweep.twist': 'Twist',
   'toolBody.operationSection': 'Result',
   'toolBody.operation': 'Operation',
   'toolBody.operation.newBody': 'New body',
@@ -667,8 +669,17 @@ export const en = {
   'error.Operation.Sweep.CrossesAxis': 'The profile crosses the axis. Keep it on one side of the axis.',
   'error.Operation.Sweep.Unsupported':
     '{o0} cannot be turned about an axis yet: only lines, circles and arcs of circles are turned.',
-  'error.Operation.Sweep.UnsupportedPath': 'The path may only consist of lines and arcs.',
-  'error.Operation.Sweep.PathCorner': 'The path has a corner. Its lines and arcs must meet tangentially.',
+  'error.Operation.Sweep.UnsupportedPath':
+    'The profile cannot be swept along a curve of the path: it may consist of lines, arcs and ellipses in one plane.',
+  'error.Operation.Sweep.PathCorner': 'The path has a corner. Its curves must meet tangentially.',
+  'error.Operation.Sweep.Folds':
+    'The profile would fold over itself along the path: a part of it reaches the centre of curvature of the path, ' +
+    'or the twist is too fast for the length of the path.',
+  'error.Operation.Sweep.NotNormalToPath':
+    'The profile is not perpendicular to the path where the path bends. An oblique profile is swept along a straight ' +
+    'line only.',
+  'error.Operation.Sweep.TwistDoesNotClose':
+    'The path is closed, but the twist is no whole number of turns: the profile would not meet itself at the start.',
   'error.Operation.Sweep.Reverses':
     'The path leads the profile back to the other side of its plane; the body would fold onto itself.',
   'error.Operation.Offset.TooCurved': 'The offset is too large for the curvature of the surface.',

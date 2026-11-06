@@ -212,14 +212,40 @@ export function wireValue(unit: ExpressionUnit, entered: number): number {
 }
 
 /**
- * The value on the wire of what the user typed, or none if the text is no expression of a positive value (see
- * `evaluateExpression`). Whether a length may be zero or negative is the kernel's decision; this is what an input
- * passes on.
+ * Which values a field accepts: `positive` only values greater than 0 (a length, a radius, the angle of a turn), `any`
+ * every finite value, 0 and negative ones too (e.g. the twist of a sweep, which turns either way and through any
+ * number of turns). Whether a value of the range is valid for the model is the kernel's decision.
+ */
+export type ValueRange = 'positive' | 'any';
+
+/**
+ * The value on the wire of what the user typed, or none if the text is no expression (see `evaluateExpression`) or its
+ * value lies outside `range`. This is what an input passes on.
+ *
+ * # Preconditions
+ * None.
+ */
+export function enteredWireValue(text: string, unit: ExpressionUnit, range: ValueRange): number | null {
+  const entered = evaluateExpression(text, unit);
+  if (entered === null) {
+    return null;
+  }
+  switch (range) {
+    case 'positive':
+      return entered > 0 ? wireValue(unit, entered) : null;
+    case 'any':
+      return wireValue(unit, entered);
+  }
+}
+
+/**
+ * The value on the wire of what the user typed, or none if the text is no expression of a positive value: the
+ * `positive` range of `enteredWireValue`. Whether a length may be zero or negative is the kernel's decision; this is
+ * what an input passes on.
  *
  * # Preconditions
  * None.
  */
 export function positiveWireValue(text: string, unit: ExpressionUnit): number | null {
-  const entered = evaluateExpression(text, unit);
-  return entered === null || entered <= 0 ? null : wireValue(unit, entered);
+  return enteredWireValue(text, unit, 'positive');
 }

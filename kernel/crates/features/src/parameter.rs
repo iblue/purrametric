@@ -29,6 +29,8 @@ pub enum FeatureParameter {
     Distance,
     /// The angle of a construction plane about its line.
     Angle,
+    /// The whole angle of the twist of a sweep.
+    Twist,
 }
 
 /// The line or the circle along which a parameter's value is measured, each in a frame of its own, so that whoever

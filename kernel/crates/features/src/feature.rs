@@ -248,7 +248,8 @@ impl Feature {
     /// application can draw a mark for each and let the user drag it: the lengths of an extrusion
     /// ([`ExtrudeFeature::parameter_locations`]), the angles of a revolution
     /// ([`RevolveFeature::parameter_locations`]), the radii of a fillet ([`FilletFeature::parameter_locations`]), the
-    /// distance of a construction plane ([`PlaneFeature::parameter_locations`]); none for the kinds without such a
+    /// distance of a construction plane ([`PlaneFeature::parameter_locations`]), the twist of a sweep
+    /// ([`SweepFeature::parameter_locations`]); none for the kinds without such a
     /// number. The references resolve as in [`Feature::regenerate`], through a context of
     /// the feature on `input` whose state is never written; the feature's result does not count, so a feature that
     /// fails (e.g. a radius too large) still tells where its numbers lie.
@@ -266,7 +267,8 @@ impl Feature {
             Feature::Revolve(f) => f.parameter_locations(&mut ctx),
             Feature::Fillet(f) => f.parameter_locations(&mut ctx),
             Feature::Plane(f) => f.parameter_locations(&mut ctx),
-            Feature::Sketch(_) | Feature::Sweep(_) | Feature::Boolean(_) => Ok(Vec::new()),
+            Feature::Sweep(f) => f.parameter_locations(&mut ctx),
+            Feature::Sketch(_) | Feature::Boolean(_) => Ok(Vec::new()),
         }
     }
 }

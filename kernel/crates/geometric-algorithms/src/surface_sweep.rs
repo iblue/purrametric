@@ -18,10 +18,19 @@ use crate::{CoincidentRegion, GeometricAlgorithmsCurve, SearchRegion};
 /// True if the two sweep surfaces move their profiles by the same motion: the same spine, the same normal of its plane
 /// and the same twist, bit for bit, as the pieces of one sweep and the faces merged from them have them.
 fn same_motion(a: &SweepSurface, b: &SweepSurface) -> bool {
-    const SAME: &str = "stored definitions of two sweep surfaces: one motion has the same bits in both";
-    equal_exact(a.spine(), b.spine(), SAME)
-        && equal_exact(&a.binormal(), &b.binormal(), SAME)
-        && equal_exact(&a.twist(), &b.twist(), SAME)
+    equal_exact(
+        a.spine(),
+        b.spine(),
+        "stored spines of two sweep surfaces: one motion has the same bits in both",
+    ) && equal_exact(
+        &a.binormal(),
+        &b.binormal(),
+        "stored normals of the planes of two spines: one motion has the same bits in both",
+    ) && equal_exact(
+        &a.twist(),
+        &b.twist(),
+        "stored twists of two sweep surfaces: one motion has the same bits in both",
+    )
 }
 
 /// The range of u of `uv` on a profile with the period `period`: one period from 0 where the range is unbounded, one

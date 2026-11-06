@@ -5,10 +5,12 @@ import { EXTRUDE_MEASURES } from './extrude-feature';
 import type { SpecOf } from './feature-module';
 import { FILLET_MEASURES } from './fillet-feature';
 import { REVOLVE_MEASURES } from './revolve-feature';
+import { SWEEP_MEASURES } from './sweep-feature';
 
 const EXTENT: FeatureParameter = { type: 'extent' };
 const FIRST: FeatureParameter = { type: 'first' };
 const SECOND: FeatureParameter = { type: 'second' };
+const TWIST: FeatureParameter = { type: 'twist' };
 
 /** An extrusion of region 5 with `extent`. */
 function extrusion(extent: SpecOf<'extrude'>['extent']): SpecOf<'extrude'> {
@@ -70,6 +72,26 @@ describe('the angles of a revolution', () => {
     expect([FIRST, SECOND, EXTENT].map((p) => REVOLVE_MEASURES.value(two, p))).toEqual([1, 2, null]);
     expect(REVOLVE_MEASURES.withValue(two, SECOND, 0.5).extent).toEqual({ type: 'twoSides', first: 1, second: 0.5 });
     expect(REVOLVE_MEASURES.value(one, FIRST)).toBeNull();
+  });
+});
+
+describe('the twist of a sweep', () => {
+  it('is an angle of any sign, the one number of a sweep', () => {
+    const sweep: SpecOf<'sweep'> = { type: 'sweep', regions: [5], path: [6], twist: 1, operation: { type: 'newBody' } };
+    expect(SWEEP_MEASURES.unit(TWIST)).toBe('angle');
+    expect(SWEEP_MEASURES.range(TWIST)).toBe('any');
+    expect(SWEEP_MEASURES.value(sweep, TWIST)).toBe(1);
+    expect(SWEEP_MEASURES.withValue(sweep, TWIST, -7).twist).toBe(-7);
+    expect([EXTENT, FIRST, SECOND].map((p) => SWEEP_MEASURES.value(sweep, p))).toEqual([null, null, null]);
+    expect(SWEEP_MEASURES.withValue(sweep, EXTENT, 2)).toBe(sweep);
+  });
+
+  it('stands apart from the numbers of other features, which take positive values only', () => {
+    expect([EXTRUDE_MEASURES, REVOLVE_MEASURES, FILLET_MEASURES].map((m) => m.range(EXTENT))).toEqual([
+      'positive',
+      'positive',
+      'positive',
+    ]);
   });
 });
 

@@ -112,7 +112,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.extrude': 'Bereiche einer Skizze zu einem Körper extrudieren.',
   'tip.cut': 'Material entfernen, indem Bereiche einer Skizze extrudiert werden.',
   'tip.revolve': 'Bereiche einer Skizze um eine Achse zu einem Körper drehen.',
-  'tip.sweep': 'Bereiche einer Skizze entlang eines Pfads aus Linien und Bögen zu einem Körper austragen.',
+  'tip.sweep':
+    'Bereiche einer Skizze entlang eines Pfads aus Linien, Bögen und Ellipsen zu einem Körper austragen, auf Wunsch ' +
+    'um den Pfad verdreht.',
   'tip.fillet': 'Kanten mit einem Radius verrunden.',
   'tip.xray': 'In den Kernel schauen: Name, Geometrie und Netz einer Fläche, Kante oder eines Punkts.',
   'tip.boolean': 'Körper vereinigen, voneinander abziehen oder schneiden.',
@@ -267,7 +269,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'revolve.firstAngle': 'Winkel der Richtung 1',
   'revolve.secondAngle': 'Winkel der Richtung 2',
   'sweep.path': 'Pfad',
-  'sweep.pathHint': 'Linien und Bögen einer Skizze wählen, die eine Kette bilden.',
+  'sweep.pathHint': 'Linien, Bögen und Ellipsen einer Skizze wählen, die eine Kette bilden.',
+  'sweep.twist': 'Verdrehung',
   'toolBody.operationSection': 'Ergebnis',
   'toolBody.operation': 'Operation',
   'toolBody.operation.newBody': 'Neuer Körper',
@@ -694,9 +697,19 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Sweep.CrossesAxis': 'Das Profil kreuzt die Achse. Das Profil auf einer Seite der Achse halten.',
   'error.Operation.Sweep.Unsupported':
     '{o0} lässt sich noch nicht um eine Achse drehen: Nur Linien, Kreise und Kreisbögen werden gedreht.',
-  'error.Operation.Sweep.UnsupportedPath': 'Der Pfad darf nur aus Linien und Bögen bestehen.',
-  'error.Operation.Sweep.PathCorner':
-    'Der Pfad hat eine Ecke. Seine Linien und Bögen müssen tangential ineinander übergehen.',
+  'error.Operation.Sweep.UnsupportedPath':
+    'Entlang einer Kurve des Pfads lässt sich das Profil nicht austragen: Der Pfad darf aus Linien, Bögen und ' +
+    'Ellipsen in einer Ebene bestehen.',
+  'error.Operation.Sweep.PathCorner': 'Der Pfad hat eine Ecke. Seine Kurven müssen tangential ineinander übergehen.',
+  'error.Operation.Sweep.Folds':
+    'Das Profil würde sich entlang des Pfads überschlagen: Ein Teil davon reicht bis zum Krümmungsmittelpunkt des ' +
+    'Pfads, oder die Verdrehung ist für die Länge des Pfads zu schnell.',
+  'error.Operation.Sweep.NotNormalToPath':
+    'Das Profil steht dort, wo sich der Pfad krümmt, nicht senkrecht zum Pfad. Ein schräges Profil lässt sich nur ' +
+    'entlang einer Geraden austragen.',
+  'error.Operation.Sweep.TwistDoesNotClose':
+    'Der Pfad ist geschlossen, die Verdrehung aber keine ganze Zahl von Umdrehungen: Das Profil träfe am Anfang ' +
+    'nicht auf sich selbst.',
   'error.Operation.Sweep.Reverses':
     'Der Pfad führt das Profil auf die andere Seite seiner Ebene zurück; der Körper würde sich selbst überlagern.',
   'error.Operation.Offset.TooCurved': 'Der Versatz ist zu groß für die Krümmung der Fläche.',

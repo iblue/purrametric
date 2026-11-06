@@ -360,11 +360,13 @@ fn cell_name(feature: &Name, regions: &[Name], path: Option<&[Name]>, world: &Wo
 fn sweep_failure(world: &World, operation: OperationKind, error: SweepError, path: Option<&[Name]>) -> FeatureError {
     let segment = |k: u32| path.map(|p| p[k as usize].clone());
     let objects: Vec<Name> = match error {
-        SweepError::TooShort(_) | SweepError::CrossesAxis(_) => Vec::new(),
+        SweepError::TooShort(_) | SweepError::CrossesAxis(_) | SweepError::TwistDoesNotClose => Vec::new(),
         SweepError::Unsupported(edge, _) => world.edge(edge).name().cloned().into_iter().collect(),
-        SweepError::AxisNotInPlane(k) | SweepError::UnsupportedPath(k) | SweepError::Reverses(k) => {
-            segment(k).into_iter().collect()
-        }
+        SweepError::AxisNotInPlane(k)
+        | SweepError::UnsupportedPath(k)
+        | SweepError::Reverses(k)
+        | SweepError::Folds(k)
+        | SweepError::NotNormalToPath(k) => segment(k).into_iter().collect(),
         SweepError::PathCorner(joint) => match path {
             Some(p) => {
                 let after = joint as usize;

@@ -2734,6 +2734,17 @@ fn a_rectangle_revolves_about_its_side_into_a_cylinder_and_survives_the_file() {
 
 #[test]
 fn a_rectangle_swept_along_a_line_of_another_sketch_is_a_block_and_survives_the_file() {
+    swept_through_the_file(0.0);
+}
+
+#[test]
+fn a_twisted_sweep_survives_the_file_with_its_twist() {
+    swept_through_the_file(0.7);
+}
+
+/// A rectangle swept along a line of another sketch with the twist `twist`: a block of six faces, saved and opened
+/// again with the same spec; a twist of 0 is not written.
+fn swept_through_the_file(twist: f64) {
     let mut ui = Ui::new();
     let (region, _) = rectangle_on_top(&mut ui);
     let (with_path, _) = part(ui.send(RequestBody::Edit {
@@ -2773,6 +2784,7 @@ fn a_rectangle_swept_along_a_line_of_another_sketch_is_a_block_and_survives_the_
     let sweep = FeatureSpec::Sweep {
         regions: vec![region],
         path: vec![path.entities[0].name],
+        twist,
         operation: ToolOperation::NewBody,
     };
     let (swept, views) = part(ui.send(RequestBody::Edit {
@@ -2787,8 +2799,13 @@ fn a_rectangle_swept_along_a_line_of_another_sketch_is_a_block_and_survives_the_
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
+    assert_eq!(content.contains("twist"), twist != 0.0, "a twist of 0 is not written");
     let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(opened.features[2].status, FeatureStatus::Ok);
+    let FeatureSpec::Sweep { twist: reopened, .. } = &opened.features[2].spec else {
+        panic!("a sweep")
+    };
+    assert_eq!(*reopened, twist);
     assert_eq!(views[0].bodies[0].faces.len(), 6);
 }
 

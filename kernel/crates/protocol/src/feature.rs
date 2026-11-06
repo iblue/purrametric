@@ -47,12 +47,15 @@ pub enum FeatureSpec {
         /// What happens to the revolved bodies.
         operation: ToolOperation,
     },
-    /// Regions of a planar sketch swept along a path of lines and arcs.
+    /// Regions of a planar sketch swept along a path of lines, arcs and ellipses, twisted about it.
     Sweep {
         /// The regions, all of one sketch.
         regions: Vec<NameId>,
         /// The entities of the path, all of one sketch, forming one chain.
         path: Vec<NameId>,
+        /// The angle in radians by which the profile turns about the path from its start to its end, of any size;
+        /// positive counterclockwise looking against the direction of travel.
+        twist: f64,
         /// What happens to the swept bodies.
         operation: ToolOperation,
     },
@@ -534,6 +537,8 @@ pub enum FeatureParameter {
     Distance,
     /// The angle of a construction plane about its line, in radians.
     Angle,
+    /// The whole angle of the twist of a sweep, in radians.
+    Twist,
 }
 
 /// The line or the circle along which a parameter's value is measured, each in a frame of its own, so that the UI

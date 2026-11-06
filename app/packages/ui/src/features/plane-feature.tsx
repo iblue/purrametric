@@ -553,6 +553,7 @@ export function withMiddleKind(kind: MiddleKind): Middle {
 /** The distance of a plane from its base, or the angle of a plane about its line: the numbers the 3D view shows as marks. */
 export const PLANE_MEASURES: FeatureMeasures<PlaneSpec> = {
   unit: (parameter) => (parameter.type === 'angle' ? 'angle' : 'length'),
+  range: () => 'positive',
   value({ definition }, parameter) {
     if (parameter.type === 'distance' && definition.type === 'offset') {
       return definition.distance;

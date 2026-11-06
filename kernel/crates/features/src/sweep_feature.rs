@@ -15,36 +15,58 @@ use pm_topology::Direction;
 
 use crate::error::{FeatureError, FeatureWarning, OperationError, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{
     Tool, ToolMotion, ToolOperation, marker, resolve_in_sketches, resolve_regions, sketch_names, swept_tool,
 };
 
-/// Regions of a planar sketch swept along a path of lines and arcs.
+/// Regions of a planar sketch swept along a path of lines, arcs and ellipses, twisted about it.
 ///
-/// Invariant: at least one region reference and one path reference. Established by [`SweepFeature::new`].
+/// Invariant: at least one region reference and one path reference. Established by [`SweepFeature::new`]. The twist
+/// is finite; this is checked when the feature regenerates, as the angles of a revolution are, so that a violation
+/// fails there and not where the feature is built.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SweepFeature {
     header: FeatureHeader,
     regions: Vec<Reference>,
     path: Vec<Reference>,
+    twist: f64,
     operation: ToolOperation,
 }
 
 impl SweepFeature {
     /// A sweep named `name` (e.g. Sweep 1), not suppressed: the regions along the entities of `path`, which form one
-    /// chain in one sketch.
+    /// chain in one sketch, twisted by the whole angle `twist` over the path.
+    ///
+    /// # Parameters
+    /// - `name`: the name of the feature.
+    /// - `regions`: the references to the regions swept.
+    /// - `path`: the references to the entities of the path.
+    /// - `twist`: the angle in radians by which the profile turns about the path from its start to its end, of any
+    ///   size; positive counterclockwise looking against the direction of travel.
+    /// - `operation`: what happens to the tool bodies.
+    ///
+    /// # Returns
+    /// The feature.
     ///
     /// # Preconditions
     /// At least one region and one entity of the path.
-    pub fn new(name: Name, regions: Vec<Reference>, path: Vec<Reference>, operation: ToolOperation) -> SweepFeature {
+    pub fn new(
+        name: Name,
+        regions: Vec<Reference>,
+        path: Vec<Reference>,
+        twist: f64,
+        operation: ToolOperation,
+    ) -> SweepFeature {
         assert!(!regions.is_empty(), "a sweep sweeps at least one region");
         assert!(!path.is_empty(), "a sweep follows a path of at least one entity");
         SweepFeature {
             header: FeatureHeader::new(name),
             regions,
             path,
+            twist,
             operation,
         }
     }
@@ -67,6 +89,11 @@ impl SweepFeature {
     /// The references to the entities of the path, each resolved with [`Need::Many`].
     pub fn path(&self) -> &[Reference] {
         &self.path
+    }
+
+    /// The whole angle of the twist over the path, in radians.
+    pub fn twist(&self) -> f64 {
+        self.twist
     }
 
     /// What happens to the tool bodies.
@@ -105,7 +132,8 @@ impl SweepFeature {
     /// 1. **Regions:** every reference resolved with [`Need::Many`]; all hits must be regions of the same sketch.
     /// 2. **Scope:** as for the extrusion ([`ToolOperation::resolve_scope`]).
     /// 3. **Path:** every reference resolved with [`Need::Many`] to entities, all of one sketch; joined into one chain
-    ///    ([`pm_sketch::Sketch::path`]) and carried into space.
+    ///    ([`pm_sketch::Sketch::path`]) and carried into space, with the normal of its sketch and the twist as a rate:
+    ///    the whole angle over the length of the path, the sum of the lengths of its entities.
     /// 4. **Start:** the path starts in the plane of the profile, where the profile begins its way. An open path at
     ///    the end nearer to the plane, a closed path at the point between two entities nearest to it; it must lie in
     ///    the plane within the linear resolution, the accuracy to which sketches are solved. A closed path of one
@@ -139,6 +167,11 @@ impl SweepFeature {
     /// The profiles and the path of the sketches, per profile O(segments × segments of the path) objects; then the
     /// booleans as for the extrusion.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
+        assert!(
+            self.twist.is_finite(),
+            "the twist of a sweep is finite, got {}",
+            self.twist
+        );
         let (sketch, regions) = resolve_regions(ctx, 0..self.regions.len())?;
         let first_scope = self.regions.len() + self.path.len();
         let targets = self.operation.resolve_scope(ctx, first_scope)?;
@@ -147,7 +180,7 @@ impl SweepFeature {
         let frame = *entry.sketch.frame();
         let (path, place) = self.resolve_path(ctx, &frame)?;
         let names: Vec<Name> = path.segments.iter().map(|s| s.entity.clone()).collect();
-        let sweep_path = swept_path(&path, &place);
+        let sweep_path = swept_path(&path, &place, self.twist);
         let back = start_of_profile(&sweep_path, &frame, &profiles)
             .map_err(|distance| FeatureError::Parameter(ParameterError::PathOffProfile { distance }))?;
         let to_world = frame.to_world().then(&back);
@@ -164,6 +197,57 @@ impl SweepFeature {
             });
         }
         self.operation.apply(ctx, &targets, &tools)
+    }
+
+    /// Where the twist lies in `ctx`'s input ([`crate::Feature::parameter_locations`]): as
+    /// [`FeatureParameter::Twist`] on the circle about the tangent of the path at its end (in the direction of travel)
+    /// through the point where the start of the outer loop of the first profile arrives without twist, so that the
+    /// point at an angle lies where the twist carries that point. None if that point lies on the path there (within
+    /// the linear resolution): it does not move on a circle.
+    ///
+    /// # Errors
+    /// Those of resolving the regions and the path, and of forming the profiles, as for
+    /// [`SweepFeature::regenerate`]; [`ParameterError::PathOffProfile`].
+    ///
+    /// # Cost
+    /// The resolution of the regions and the path and the place at the end of the path, O(segments).
+    pub fn parameter_locations(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ParameterLocation>, FeatureError> {
+        let (sketch, regions) = resolve_regions(ctx, 0..self.regions.len())?;
+        let entry = ctx.input().sketch_at(sketch);
+        let profiles = entry.sketch.profiles(&regions).map_err(FeatureError::Sketch)?;
+        let frame = *entry.sketch.frame();
+        let (path, place) = self.resolve_path(ctx, &frame)?;
+        let untwisted = swept_path(&path, &place, 0.0);
+        let back = start_of_profile(&untwisted, &frame, &profiles)
+            .map_err(|distance| FeatureError::Parameter(ParameterError::PathOffProfile { distance }))?;
+        let last = untwisted.segments.len() - 1;
+        let end = &untwisted.segments[last];
+        let t = match end.direction {
+            Direction::Along => end.t1,
+            Direction::Against => end.t0,
+        };
+        let arrive = untwisted
+            .place_at(last, t)
+            .unwrap_or_else(|e| impossible(OperationError::Sweep(e)));
+        let first = &profiles[0].loops[0].segments[0];
+        let mark = arrive.apply_point(back.apply_point(frame.to_world().apply_point(first.curve.eval(first.t0))));
+        let center = end.curve.eval(t);
+        let tangent = match end.direction {
+            Direction::Along => end.curve.derivative(t),
+            Direction::Against => -end.curve.derivative(t),
+        };
+        let axis = tangent.normalized().expect("a path has a tangent everywhere");
+        let from = (mark - center).perpendicular_to(axis);
+        if classify(from.length(), LINEAR_RESOLUTION) != Comparison::Greater {
+            return Ok(Vec::new());
+        }
+        Ok(ParameterGeometry::angular(center, axis, from, 1.0)
+            .map(|geometry| ParameterLocation {
+                parameter: FeatureParameter::Twist,
+                geometry,
+            })
+            .into_iter()
+            .collect())
     }
 
     /// The path in the coordinates of its sketch, begun in the plane of the profile `frame` if it has an end there (see
@@ -272,9 +356,21 @@ fn united_pieces(
     })
 }
 
-/// The path `path` in space, by the transform `place` from the coordinates of its sketch.
-fn swept_path(path: &SketchPath, place: &Transform) -> SweepPath {
+/// The path `path` in space, by the transform `place` from the coordinates of its sketch, in the plane of the sketch,
+/// twisted by the whole angle `twist` over its length.
+fn swept_path(path: &SketchPath, place: &Transform, twist: f64) -> SweepPath {
+    let length: f64 = path
+        .segments
+        .iter()
+        .map(|s| {
+            s.curve
+                .length(s.t0, s.t1)
+                .expect("an entity of a sketch has its length in closed form or converges")
+        })
+        .sum();
     SweepPath {
+        normal: place.apply_vector(Vec3::Z),
+        twist: twist / length,
         segments: path
             .segments
             .iter()
@@ -329,7 +425,7 @@ fn start_of_profile(path: &SweepPath, frame: &Frame, profiles: &[SketchProfile])
         let crossings = s
             .curve
             .plane_crossings(s.t0, s.t1, frame, LINEAR_RESOLUTION)
-            .expect("the segments of a path are lines and arcs, whose crossings are closed forms");
+            .expect("the segments of a path are lines and conics, whose crossings are closed forms");
         for t in crossings {
             let distance = s.curve.eval(t).dist(centre);
             let nearer = nearest.is_none_or(|(.., best)| {
@@ -347,6 +443,6 @@ fn start_of_profile(path: &SweepPath, frame: &Frame, profiles: &[SketchProfile])
     let (segment, t, _) = nearest.ok_or(height)?;
     let place = path
         .place_at(segment, t)
-        .expect("the segments of a path of sketch entities are lines and arcs");
+        .expect("the segments of a path of sketch entities lie in the plane of their sketch");
     Ok(place.inverse())
 }

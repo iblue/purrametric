@@ -61,7 +61,7 @@ function onCircle(degrees: number): ScreenPoint {
 /** A length along the world's x axis from (10, 0, 0), at `rate`. */
 function alongX(value: number, rate = 1): ParameterMark {
   const geometry = { type: 'linear' as const, frame: frameAt([10, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]), rate };
-  return { parameter: { type: 'extent' }, geometry, unit: 'length', value };
+  return { parameter: { type: 'extent' }, geometry, unit: 'length', range: 'positive', value };
 }
 
 /** An angle about the world's z axis through the origin from the x axis, radius 20. */
@@ -72,7 +72,7 @@ function aboutZ(value: number): ParameterMark {
     radius: 20,
     rate: 1,
   };
-  return { parameter: { type: 'first' }, geometry, unit: 'angle', value };
+  return { parameter: { type: 'first' }, geometry, unit: 'angle', range: 'positive', value };
 }
 
 describe('markPoint', () => {
@@ -100,7 +100,13 @@ describe('draggedValue', () => {
 
   it('gives no value along a line seen end on', () => {
     const geometry = { type: 'linear' as const, frame: frameAt([0, 0, 0], [0, 0, 1], [1, 0, 0], [0, 1, 0]), rate: 1 };
-    const mark: ParameterMark = { parameter: { type: 'extent' }, geometry, unit: 'length', value: 5 };
+    const mark: ParameterMark = {
+      parameter: { type: 'extent' },
+      geometry,
+      unit: 'length',
+      range: 'positive',
+      value: 5,
+    };
     const drag = { parameter: mark.parameter, grab: { x: 0, y: 0 }, grabValue: 5 };
     expect(draggedValue(TOP_VIEW, mark, drag, { x: 3, y: 3 })).toBeNull();
   });
@@ -121,7 +127,7 @@ describe('draggedValue', () => {
       radius: 20,
       rate: 1,
     };
-    const mark: ParameterMark = { parameter: { type: 'extent' }, geometry, unit: 'angle', value: 1 };
+    const mark: ParameterMark = { parameter: { type: 'extent' }, geometry, unit: 'angle', range: 'positive', value: 1 };
     const drag = { parameter: mark.parameter, grab: { x: 0, y: 0 }, grabValue: 1 };
     expect(draggedValue(TOP_VIEW, mark, drag, { x: 5, y: 5 })).toBeNull();
   });
