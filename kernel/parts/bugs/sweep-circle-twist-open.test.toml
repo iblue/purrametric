@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The rectangle swept around a circle with 45 degrees of twist, which does not close: the ends step at the profile as drawn."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 16
+edges = 36
+vertices = 20
+genus = 1
+volume = 364886.78060888284
+area = 63894.6900705892
+centroid = [0.026255661607348824, 0.00656392329930755, 0.09845875962683898]

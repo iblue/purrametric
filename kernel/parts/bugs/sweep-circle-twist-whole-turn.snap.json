@@ -1,0 +1,70 @@
+{
+  "test": "bugs/sweep-circle-twist-whole-turn",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "fd1a0da734876953",
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 16,
+      "vertices": 8,
+      "genus": 1,
+      "volume": 364886.78555233876,
+      "area": 63808.04473595909,
+      "centroid": [
+        -9.158559316592752e-15,
+        -1.6104770786627293e-6,
+        1.6518111465978032e-16
+      ],
+      "min": [
+        -124.0205986424971,
+        -124.0205986424971,
+        -16.997594407508313
+      ],
+      "max": [
+        124.0205986424971,
+        124.0205986424971,
+        16.997594407508316
+      ],
+      "faceNames": [
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1) ‹Sweep 1: Twin, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1) ‹Sweep 1: Twin, Rank 2›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2) ‹Sweep 1: Twin, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2) ‹Sweep 1: Twin, Rank 2›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3) ‹Sweep 1: Twin, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3) ‹Sweep 1: Twin, Rank 2›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4) ‹Sweep 1: Twin, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4) ‹Sweep 1: Twin, Rank 2›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 40,
+        "LeafCopies": 2,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 1977,
+        "Projections": 4,
+        "QuadratureIntervals": 24,
+        "SurfaceEvaluations": 1432
+      }
+    }
+  ]
+}

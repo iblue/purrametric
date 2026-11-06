@@ -8,10 +8,12 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, Frame, Plane};
 use pm_naming::{EntityKind, Name, Reference};
-use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify, compare_exact};
-use pm_operations::{BoolOp, PathSegment, SweepPath};
+use pm_numerics::{
+    Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify, compare_exact, compare_with_tolerance,
+};
+use pm_operations::{BoolOp, PathSegment, SweepError, SweepPath};
 use pm_sketch::{EntityId, SketchPath, SketchProfile};
-use pm_topology::Direction;
+use pm_topology::{BodyId, Direction};
 
 use crate::error::{FeatureError, FeatureWarning, OperationError, ParameterError};
 use crate::feature::FeatureHeader;
@@ -153,15 +155,25 @@ impl SweepFeature {
     ///    ([`FeatureWarning::SweepSelfIntersecting`]). Rejected: failing, because the shape exists and the user asks for
     ///    it; and keeping the crossing faces, a body that is no boundary of a solid, whose volume counts the overlap
     ///    twice.
-    /// 8. **Result** by the operation ([`ToolOperation::apply`]).
+    /// 8. **A twist that does not close:** a closed path whose twist is no whole number of turns has no product with
+    ///    the profile ([`SweepError::TwistDoesNotClose`]). The tool is then the union of the two halves
+    ///    ([`SweepPath::halves`]) of the path cut open where the profile lies ([`SweepPath::opened`]), each built as in
+    ///    steps 6 and 7: it starts in the profile as drawn and ends in the
+    ///    profile turned by the twist, in one plane. The two ends share what they overlap and step by what they do not;
+    ///    a profile that the twist maps onto itself (a rectangle by half a turn) has no step and no caps left. Rejected:
+    ///    failing, because the shape exists and the user asks for it; ignoring the twist, which builds another shape
+    ///    than the one asked for; and cutting at the start of a circle, an arbitrary point the user cannot see, where
+    ///    the step would lie away from the profile. No warning: unlike a path that runs through itself nothing about
+    ///    the shape is unexpected.
+    /// 9. **Result** by the operation ([`ToolOperation::apply`]).
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for a region, an entity of the path or a body of the scope;
     /// [`ParameterError::RegionsFromDifferentSketches`]; [`ParameterError::PathFromDifferentSketches`];
     /// [`FeatureError::Sketch`] if no profile can be formed or the entities form no chain;
     /// [`ParameterError::PathOffProfile`]; [`FeatureError::Operation`] with the errors of the sweep along a path a
-    /// valid feature can cause (every one but a profile that is no planar sheet) or of a boolean; those of
-    /// [`ToolOperation::apply`].
+    /// valid feature can cause (every one but a profile that is no planar sheet and a twist that does not close, see
+    /// step 8) or of a boolean; those of [`ToolOperation::apply`].
     ///
     /// # Cost
     /// The profiles and the path of the sketches, per profile O(segments × segments of the path) objects; then the
@@ -181,27 +193,42 @@ impl SweepFeature {
         let (path, place) = self.resolve_path(ctx, &frame)?;
         let names: Vec<Name> = path.segments.iter().map(|s| s.entity.clone()).collect();
         let sweep_path = swept_path(&path, &place, self.twist);
-        let back = start_of_profile(&sweep_path, &frame, &profiles)
+        let crossing = crossing_of_profile(&sweep_path, &frame, &profiles)
             .map_err(|distance| FeatureError::Parameter(ParameterError::PathOffProfile { distance }))?;
+        let back = start_of_profile(&sweep_path, crossing);
         let to_world = frame.to_world().then(&back);
         let plane = Plane::new(frame.transformed(&back));
         let motion = ToolMotion::Path(&sweep_path, &names);
         let mut tools = Vec::with_capacity(profiles.len());
         for profile in &profiles {
-            let tool = swept_tool(ctx, profile, &to_world, plane, motion)?;
-            let crosses = sweep_path.segments.len() > 1 && ctx.state().world().body(tool.body).crosses_itself();
-            tools.push(if crosses {
-                united_pieces(ctx, tool, profile, &to_world, plane, &sweep_path, &names)?
-            } else {
-                tool
-            });
+            let tool = match swept_tool(ctx, profile, &to_world, plane, motion) {
+                Err(FeatureError::Operation(failure))
+                    if failure.error == OperationError::Sweep(SweepError::TwistDoesNotClose) =>
+                {
+                    let (opened, origin) = sweep_path.opened(crossing);
+                    let names: Vec<Name> = origin.iter().map(|&k| names[k].clone()).collect();
+                    tools.push(united_halves(ctx, profile, &frame, &opened, &names)?);
+                    continue;
+                }
+                tool => tool?,
+            };
+            tools.push(through_itself(
+                ctx,
+                tool,
+                profile,
+                &to_world,
+                plane,
+                &sweep_path,
+                &names,
+            )?);
         }
         self.operation.apply(ctx, &targets, &tools)
     }
 
     /// Where the twist lies in `ctx`'s input ([`crate::Feature::parameter_locations`]): as
     /// [`FeatureParameter::Twist`] on the circle about the tangent of the path at its end (in the direction of travel)
-    /// through the point where the start of the outer loop of the first profile arrives without twist, so that the
+    /// through the point where the start of the outer loop of the first profile arrives without twist (a closed path
+    /// from the profile once around back to it, wherever its segments start), so that the
     /// point at an angle lies where the twist carries that point. None if that point lies on the path there (within
     /// the linear resolution): it does not move on a circle.
     ///
@@ -218,8 +245,14 @@ impl SweepFeature {
         let frame = *entry.sketch.frame();
         let (path, place) = self.resolve_path(ctx, &frame)?;
         let untwisted = swept_path(&path, &place, 0.0);
-        let back = start_of_profile(&untwisted, &frame, &profiles)
+        let crossing = crossing_of_profile(&untwisted, &frame, &profiles)
             .map_err(|distance| FeatureError::Parameter(ParameterError::PathOffProfile { distance }))?;
+        let (untwisted, back) = if untwisted.closed {
+            (untwisted.opened(crossing).0, Transform::IDENTITY)
+        } else {
+            let back = start_of_profile(&untwisted, crossing);
+            (untwisted, back)
+        };
         let last = untwisted.segments.len() - 1;
         let end = &untwisted.segments[last];
         let t = match end.direction {
@@ -318,8 +351,63 @@ impl SweepFeature {
     }
 }
 
-/// The tool of `profile` along `path` that runs through itself, `crossing`, built again as the union of the pieces of
-/// the path (see step 7 of [`SweepFeature::regenerate`]); `place` and `plane` as for the whole sweep.
+/// The tool of `profile` along the open `path` from the plane `frame` as the union of its two halves (see step 8 of
+/// [`SweepFeature::regenerate`]).
+///
+/// # Errors
+/// Those of [`swept_tool`] for a half, those of the boolean.
+///
+/// # Cost
+/// Two sweeps and their union, a further sweep per segment where a half runs through itself.
+fn united_halves(
+    ctx: &mut Regeneration<'_>,
+    profile: &SketchProfile,
+    frame: &Frame,
+    path: &SweepPath,
+    names: &[Name],
+) -> Result<Tool, FeatureError> {
+    let halves = path.halves().unwrap_or_else(|e| impossible(OperationError::Sweep(e)));
+    let mut bodies = Vec::with_capacity(halves.len());
+    for half in &halves {
+        let names: Vec<Name> = half.segments.iter().map(|&k| names[k].clone()).collect();
+        let place = frame.to_world().then(&half.place);
+        let plane = Plane::new(frame.transformed(&half.place));
+        let motion = ToolMotion::Path(&half.path, &names);
+        let tool = swept_tool(ctx, profile, &place, plane, motion)?;
+        bodies.push(through_itself(ctx, tool, profile, &place, plane, &half.path, &names)?.body);
+    }
+    united(ctx, profile, &bodies)
+}
+
+/// `tool`, the sweep of `profile` along `path`, or, if it runs through itself, the union of the pieces of the path that
+/// replaces it, with a warning (see step 7 of [`SweepFeature::regenerate`]); `place` and `plane` as for the sweep.
+///
+/// # Errors
+/// Those of [`united_pieces`].
+///
+/// # Cost
+/// The check of the faces of the tool for a path of several segments, [`united_pieces`] if it crosses itself.
+fn through_itself(
+    ctx: &mut Regeneration<'_>,
+    tool: Tool,
+    profile: &SketchProfile,
+    place: &Transform,
+    plane: Plane,
+    path: &SweepPath,
+    names: &[Name],
+) -> Result<Tool, FeatureError> {
+    if path.segments.len() == 1 || !ctx.state().world().body(tool.body).crosses_itself() {
+        return Ok(tool);
+    }
+    ctx.warn(FeatureWarning::SweepSelfIntersecting {
+        regions: profile.regions.clone(),
+    });
+    ctx.state_mut().world_mut().remove_body(tool.body);
+    united_pieces(ctx, profile, place, plane, path, names)
+}
+
+/// The tool of `profile` along `path` as the union of the pieces of the path (see step 7 of
+/// [`SweepFeature::regenerate`]); `place` and `plane` as for the whole sweep.
 ///
 /// # Errors
 /// Those of [`swept_tool`] for a piece, those of the boolean.
@@ -328,17 +416,12 @@ impl SweepFeature {
 /// A sweep per piece and their union.
 fn united_pieces(
     ctx: &mut Regeneration<'_>,
-    crossing: Tool,
     profile: &SketchProfile,
     place: &Transform,
     plane: Plane,
     path: &SweepPath,
     names: &[Name],
 ) -> Result<Tool, FeatureError> {
-    ctx.warn(FeatureWarning::SweepSelfIntersecting {
-        regions: profile.regions.clone(),
-    });
-    ctx.state_mut().world_mut().remove_body(crossing.body);
     let pieces = path.pieces().unwrap_or_else(|e| impossible(OperationError::Sweep(e)));
     let mut bodies = Vec::with_capacity(pieces.len());
     for piece in &pieces {
@@ -347,6 +430,17 @@ fn united_pieces(
         let motion = ToolMotion::Path(&piece.path, &names);
         bodies.push(swept_tool(ctx, profile, &place.then(&piece.place), on_piece, motion)?.body);
     }
+    united(ctx, profile, &bodies)
+}
+
+/// The tool of `profile` as the union of `bodies`, which meet in one body.
+///
+/// # Errors
+/// Those of the boolean.
+///
+/// # Cost
+/// The boolean of the bodies.
+fn united(ctx: &mut Regeneration<'_>, profile: &SketchProfile, bodies: &[BodyId]) -> Result<Tool, FeatureError> {
     let united = ctx.boolean(bodies[0], &bodies[1..], BoolOp::Unite)?;
     let body = united.bodies[0];
     Ok(Tool {
@@ -389,17 +483,23 @@ fn swept_path(path: &SketchPath, place: &Transform, twist: f64) -> SweepPath {
     }
 }
 
-/// The rigid motion that carries the profiles `profiles` in the plane `frame` to the start of `path`, so that sweeping
-/// them along the path takes them through the plane: the identity if the path starts in the plane, otherwise the way
-/// back from the crossing of the path with the plane nearest to the profiles (see step 4 of
-/// [`SweepFeature::regenerate`]).
+/// Where the profiles `profiles` in the plane `frame` lie on `path`: None if the path starts in the plane, otherwise
+/// the segment and the parameter of the crossing of the path with the plane nearest to the profiles (see step 4 of
+/// [`SweepFeature::regenerate`]). A closed path that starts in the plane may cross it again nearer to the profiles (a
+/// circle crosses a plane through its centre twice, and its start has no meaning): the crossing wins if it is nearer
+/// by more than the linear resolution, because the motion of a twist or of a curve that is no arc carries a profile
+/// only where it lies on the path.
 ///
 /// # Errors
 /// The distance of the start of the path from the plane if the path does not reach the plane.
 ///
 /// # Cost
 /// O(segments of the path + segments of the profiles).
-fn start_of_profile(path: &SweepPath, frame: &Frame, profiles: &[SketchProfile]) -> Result<Transform, f64> {
+fn crossing_of_profile(
+    path: &SweepPath,
+    frame: &Frame,
+    profiles: &[SketchProfile],
+) -> Result<Option<(usize, f64)>, f64> {
     let first = &path.segments[0];
     let start = first.curve.eval(match first.direction {
         Direction::Along => first.t0,
@@ -407,9 +507,12 @@ fn start_of_profile(path: &SweepPath, frame: &Frame, profiles: &[SketchProfile])
     });
     let height = (start - frame.origin()).dot(frame.z()).abs();
     // A distance is not negative: within the linear resolution the path starts on the plane of the profile.
-    match classify(height, LINEAR_RESOLUTION) {
-        Comparison::Less | Comparison::Within => return Ok(Transform::IDENTITY),
-        Comparison::Greater => {}
+    let in_plane = match classify(height, LINEAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    };
+    if in_plane && !path.closed {
+        return Ok(None);
     }
     let centre = profiles
         .iter()
@@ -440,9 +543,30 @@ fn start_of_profile(path: &SweepPath, frame: &Frame, profiles: &[SketchProfile])
             }
         }
     }
+    if in_plane {
+        let nearer = nearest.is_some_and(|(.., best)| {
+            match compare_with_tolerance(best, start.dist(centre), LINEAR_RESOLUTION) {
+                Comparison::Less => true,
+                Comparison::Within | Comparison::Greater => false,
+            }
+        });
+        return Ok(nearest.filter(|_| nearer).map(|(segment, t, _)| (segment, t)));
+    }
     let (segment, t, _) = nearest.ok_or(height)?;
-    let place = path
-        .place_at(segment, t)
-        .expect("the segments of a path of sketch entities lie in the plane of their sketch");
-    Ok(place.inverse())
+    Ok(Some((segment, t)))
+}
+
+/// The rigid motion that carries profiles at `crossing` ([`crossing_of_profile`]) to the start of `path`, so that
+/// sweeping them along the path takes them through their plane: the identity if the path starts there, otherwise the
+/// way back from the crossing.
+///
+/// # Cost
+/// O(segments of the path).
+fn start_of_profile(path: &SweepPath, crossing: Option<(usize, f64)>) -> Transform {
+    let Some((segment, t)) = crossing else {
+        return Transform::IDENTITY;
+    };
+    path.place_at(segment, t)
+        .expect("the segments of a path of sketch entities lie in the plane of their sketch")
+        .inverse()
 }

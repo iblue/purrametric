@@ -1,0 +1,81 @@
+{
+  "test": "bugs/sweep-circle-twist-half-turn",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "5b164979bcf1c545",
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 16,
+      "vertices": 8,
+      "genus": 1,
+      "volume": 364886.7855523389,
+      "area": 63700.825822710365,
+      "centroid": [
+        1.367015370315289e-6,
+        -0.07732885623581254,
+        1.0252615343507703e-6
+      ],
+      "min": [
+        -124.0205986424971,
+        -124.02059864252075,
+        -16.99759440752004
+      ],
+      "max": [
+        124.02059864252075,
+        124.02059864252075,
+        16.997594407531963
+      ],
+      "faceNames": [
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1) ‹Sweep 1: Twin, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1) ‹Sweep 1: Twin, Rank 2›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2) ‹Sweep 1: Twin, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2) ‹Sweep 1: Twin, Rank 2›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3) ‹Sweep 1: Twin, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3) ‹Sweep 1: Twin, Rank 2›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4) ‹Sweep 1: Twin, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4) ‹Sweep 1: Twin, Rank 2›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 40,
+        "LeafCopies": 2,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CandidatePairs": 382,
+        "Classifications": 354,
+        "CurveEvaluations": 3884284,
+        "CurveSurfaceIntersections": 208,
+        "FaceIntersections": 32,
+        "Fits": 48,
+        "NewtonSolves": 229966,
+        "NewtonSteps": 575518,
+        "NotConverged": 14702,
+        "Projections": 14238,
+        "QuadratureIntervals": 16,
+        "RootSteps": 2765,
+        "SubdivisionPairs": 76,
+        "SurfaceEvaluations": 3290629,
+        "SurfaceIntersections": 32
+      }
+    }
+  ]
+}

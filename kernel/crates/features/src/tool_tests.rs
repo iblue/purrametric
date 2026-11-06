@@ -8,7 +8,7 @@ use pm_analysis::prelude::*;
 use pm_geometry::FIT_ACCURACY;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt};
-use pm_sketch::{ArcEntity, CircleEntity, EntityGeometry, LineEntity, Sketch, SketchEdit};
+use pm_sketch::{ArcEntity, CircleEntity, EllipseEntity, EntityGeometry, LineEntity, Sketch, SketchEdit};
 
 use crate::prelude::*;
 use crate::tests::{Collect, created, distance_to_role, failure, locations_at, rectangle};
@@ -787,5 +787,203 @@ fn two_squares_twisted_alike_side_by_side_unite_into_one_body_without_their_comm
             })
         };
         assert!(!on_wall(1.0) && !on_wall(-1.0), "{:?} lies on the wall", face.id());
+    }
+}
+
+/// The edits of the circle of radius `radius` about (`radius`, 0) on Top, through the square at the origin on Front; it
+/// starts on the far side, in the plane of the square as well (edit 1 the circle).
+fn circle_through_square(radius: f64) -> Vec<SketchEdit> {
+    vec![
+        SketchEdit::AddPoint {
+            position: Vec3::new(radius, 0.0, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Circle(CircleEntity {
+                center: created(0),
+                radius,
+            }),
+            construction: false,
+        },
+    ]
+}
+
+/// The edits of the same circle as two arcs, joined at (10, ±10): the square lies in the middle of the first arc (edits
+/// 4 and 5 the arcs).
+fn two_arcs_through_square() -> Vec<SketchEdit> {
+    let mut edits: Vec<SketchEdit> = [
+        Vec3::new(10.0, 0.0, 0.0),
+        Vec3::new(10.0, 10.0, 0.0),
+        Vec3::new(10.0, -10.0, 0.0),
+        Vec3::ZERO,
+    ]
+    .into_iter()
+    .map(|position| SketchEdit::AddPoint { position })
+    .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: created(0),
+            start: created(1),
+            mid: created(3),
+            end: created(2),
+        }),
+        construction: false,
+    });
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(20.0, 0.0, 0.0),
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: created(0),
+            start: created(2),
+            mid: created(5),
+            end: created(1),
+        }),
+        construction: false,
+    });
+    edits
+}
+
+/// The number of faces of the only body after the last feature, and whether all four corners of the square at the origin
+/// on Front are vertices of it.
+fn faces_and_corners(part: &Part) -> (usize, bool) {
+    let state = part.current();
+    let [body] = state.bodies()[..] else {
+        panic!("one body, got {:?}", state.bodies());
+    };
+    let body = state.world().body(body);
+    let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+    let at_corners = corners.iter().all(|&(x, z)| {
+        let corner = Vec3::new(x, 0.0, z);
+        body.vertices().any(|v| v.point().dist(corner) < 1e-9)
+    });
+    (body.faces().count(), at_corners)
+}
+
+#[test]
+fn whole_turns_of_twist_around_a_circle_build_a_ring_of_two_halves() {
+    for twist in [TAU, -TAU, 2.0 * TAU] {
+        let mut part = swept_twisted(&circle_through_square(10.0), &[1], twist);
+        part.regenerate(0).expect("the twisted ring regenerates");
+        assert_close(volume(&part), 4.0 * TAU * 10.0);
+        assert_eq!(faces_and_corners(&part).0, 8);
+    }
+}
+
+#[test]
+fn a_whole_ellipse_as_path_builds_with_and_without_twist() {
+    // The arc length of the ellipse with the half axes 10 and 5, by a sum over 2·10⁶ points.
+    let length = 48.442_241_102_738_38;
+    let ellipse = vec![
+        SketchEdit::AddPoint {
+            position: Vec3::new(10.0, 0.0, 0.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(20.0, 0.0, 0.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(10.0, 5.0, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Ellipse(EllipseEntity {
+                center: created(0),
+                major: created(1),
+                minor: created(2),
+            }),
+            construction: false,
+        },
+    ];
+    for twist in [0.0, TAU, 1.0] {
+        let mut part = swept_twisted(&ellipse, &[3], twist);
+        part.regenerate(0).expect("the sweep along the ellipse regenerates");
+        assert_close(volume(&part), 4.0 * length);
+    }
+}
+
+#[test]
+fn a_twist_that_does_not_close_steps_at_the_profile_as_drawn() {
+    // Every cross section has the area 4, and the path the length of the circle, whatever the turn.
+    for twist in [0.01, 1.0, FRAC_PI_2 / 2.0, -1.0, TAU + 1.0] {
+        let mut part = swept_twisted(&circle_through_square(10.0), &[1], twist);
+        part.regenerate(0).expect("the twisted ring regenerates");
+        assert_close(volume(&part), 4.0 * TAU * 10.0);
+        let (faces, corners) = faces_and_corners(&part);
+        assert_eq!(
+            faces, 16,
+            "four sides per half and the eight flaps of the two ends, at {twist}"
+        );
+        assert!(corners, "the step lies at the square as drawn, at {twist}");
+        assert!(part.warnings(part.features().len() - 1).is_empty());
+    }
+}
+
+#[test]
+fn a_twist_that_maps_the_profile_onto_itself_leaves_no_step() {
+    for twist in [FRAC_PI_2, PI, -FRAC_PI_2, TAU + PI] {
+        let mut part = swept_twisted(&circle_through_square(10.0), &[1], twist);
+        part.regenerate(0).expect("the twisted ring regenerates");
+        assert_close(volume(&part), 4.0 * TAU * 10.0);
+        assert_eq!(faces_and_corners(&part).0, 8, "no cap is left at {twist}");
+    }
+}
+
+#[test]
+fn a_closed_chain_is_cut_open_inside_the_segment_at_the_profile() {
+    let mut part = swept_twisted(&two_arcs_through_square(), &[4, 6], 1.0);
+    part.regenerate(0).expect("the twisted ring regenerates");
+    assert_close(volume(&part), 4.0 * TAU * 10.0);
+    assert!(faces_and_corners(&part).1, "the step lies at the square as drawn");
+    let untwisted = {
+        let mut part = swept_twisted(&two_arcs_through_square(), &[4, 6], 0.0);
+        part.regenerate(0).expect("the ring regenerates");
+        volume(&part)
+    };
+    assert_close(untwisted, 4.0 * TAU * 10.0);
+}
+
+#[test]
+fn the_handle_of_a_twist_around_a_circle_lies_at_the_profile() {
+    let twist = 1.0;
+    let mut part = swept_twisted(&circle_through_square(10.0), &[1], twist);
+    part.regenerate(0).expect("the twisted ring regenerates");
+    let locations = locations_at(&part, part.features().len() - 1);
+    let [location] = &locations[..] else {
+        panic!("one handle for the twist, got {locations:?}");
+    };
+    let state = part.current();
+    let body = state.world().body(state.bodies()[0]);
+    let at_vertex = |p: Vec3| body.vertices().any(|v| v.point().dist(p) < 1e-9);
+    assert!(
+        at_vertex(location.geometry.point(0.0)),
+        "a corner of the square as drawn"
+    );
+    assert!(
+        at_vertex(location.geometry.point(twist)),
+        "the same corner turned by the twist"
+    );
+}
+
+#[test]
+fn a_failure_in_the_second_half_of_a_circle_names_the_circle() {
+    // The radius 1 lies inside the reach of the square: the ring folds, by either half.
+    for twist in [TAU, 1.0] {
+        let mut part = Part::new(Arc::new(Collect::default()));
+        let (_, names) = sweep_square(
+            &mut part,
+            &circle_through_square(1.0),
+            &[1],
+            twist,
+            ToolOperation::NewBody,
+        );
+        let last = part.features().len() - 1;
+        match failure(&mut part, last).1 {
+            FeatureError::Operation(failure) => {
+                assert!(
+                    matches!(failure.error, OperationError::Sweep(SweepError::Folds(0))),
+                    "{failure:?}"
+                );
+                assert_eq!(failure.objects, vec![names[1][0].clone()]);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

@@ -165,7 +165,8 @@ impl<'a> ToolMotion<'a> {
 /// new body named `Body()` of the feature, the sides on one surface merged into one face with both names
 /// ([`Regeneration::merge_swept`]), the sheet removed. The faces are named by [`cell_name`], the regions those of the
 /// profile, whatever the operation of the feature; edges and vertices stay implicit and are named after their faces
-/// at the end of the feature. The marker of the tool comes from [`marker`].
+/// at the end of the feature. The marker of the tool comes from [`marker`]. A failed sweep leaves no body behind, so
+/// that the feature can sweep otherwise.
 ///
 /// # Errors
 /// [`FeatureError::Operation`] with the error of the sweep ([`sweep_failure`]).
@@ -190,7 +191,14 @@ pub(crate) fn swept_tool(
         ToolMotion::Revolve(axis, angle) => world.revolve(sheet, axis, angle, body, name),
         ToolMotion::Path(path, _) => world.sweep(sheet, path, body, name),
     });
-    let solid = swept.map_err(|e| sweep_failure(ctx.state().world(), kind, e, names))?;
+    let solid = match swept {
+        Ok(solid) => solid,
+        Err(error) => {
+            let failure = sweep_failure(ctx.state().world(), kind, error, names);
+            ctx.state_mut().world_mut().remove_body(sheet);
+            return Err(failure);
+        }
+    };
     ctx.merge_swept(solid);
     let marker = marker(ctx, solid, &profile.regions);
     ctx.state_mut().world_mut().remove_body(sheet);

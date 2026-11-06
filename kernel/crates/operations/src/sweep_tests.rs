@@ -8,7 +8,7 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Surface};
 use pm_naming::{Name, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{Transform, Vec3};
 use pm_topology::{BodyId, CheckScope, Closedness, Direction, World};
 
 use crate::prelude::*;
@@ -793,4 +793,113 @@ fn a_twist_below_the_tolerance_is_none_at_all() {
     let tiny = sweep_checked(&[square()], &with_twist(&path, 1e-9)).expect("with a twist below the tolerance");
     assert_eq!(plain.0.to_bits(), tiny.0.to_bits());
     assert_eq!(plain.3, tiny.3);
+}
+
+/// The ring of radius 3 about (−3, 0, 0) as two half circles from (−3, 0, ±3), through the origin in the middle of the
+/// first, twisted by the rate.
+fn ring_of_two_arcs(rate: f64) -> SweepPath {
+    let centre = Vec3::new(-3.0, 0.0, 0.0);
+    let from = |z: f64| arc(centre, Vec3::Y, Vec3::new(-3.0, 0.0, z), PI);
+    with_twist(&in_xz(vec![from(3.0), from(-3.0)], true), rate)
+}
+
+#[test]
+fn a_closed_path_is_opened_at_a_point_of_a_segment_at_its_ends_or_at_its_start() {
+    let ring = ring_of_two_arcs(0.1);
+    let ranges = |path: &SweepPath| path.segments.iter().map(|s| (s.t0, s.t1)).collect::<Vec<_>>();
+    let (from_start, origin) = ring.opened(None);
+    assert!(!from_start.closed);
+    assert_eq!(origin, vec![0, 1]);
+    assert_eq!(from_start.segments, ring.segments);
+    assert_eq!(from_start.twist, ring.twist);
+    let (inside, origin) = ring.opened(Some((0, FRAC_PI_2)));
+    assert_eq!(origin, vec![0, 1, 0]);
+    assert_eq!(ranges(&inside), vec![(FRAC_PI_2, PI), (0.0, PI), (0.0, FRAC_PI_2)]);
+    assert!(inside.segments[0].curve.eval(FRAC_PI_2).dist(Vec3::ZERO) < 1e-12);
+    let (at_start, origin) = ring.opened(Some((1, 0.0)));
+    assert_eq!(origin, vec![1, 0]);
+    assert_eq!(at_start.segments[0], ring.segments[1]);
+    let (at_end, origin) = ring.opened(Some((1, PI)));
+    assert_eq!(origin, vec![0, 1]);
+    assert_eq!(at_end.segments[0], ring.segments[0]);
+    // Against the direction of the curve the part after t is the one below it.
+    let mut back = ring.segments[0].clone();
+    back.direction = Direction::Against;
+    let against = SweepPath {
+        segments: vec![back, ring.segments[1].clone()],
+        ..ring.clone()
+    };
+    assert_eq!(ranges(&against.opened(Some((0, 1.0))).0)[0], (0.0, 1.0));
+}
+
+#[test]
+fn a_lone_closed_segment_is_opened_by_shifting_its_range() {
+    let circle = arc(Vec3::ZERO, Vec3::Y, Vec3::new(3.0, 0.0, 0.0), TAU);
+    let ring = in_xz(vec![circle.clone()], true);
+    let (along, origin) = ring.opened(Some((0, 1.0)));
+    assert_eq!(origin, vec![0]);
+    assert_eq!((along.segments[0].t0, along.segments[0].t1), (1.0, 1.0 + TAU));
+    let against = in_xz(
+        vec![PathSegment {
+            direction: Direction::Against,
+            ..circle
+        }],
+        true,
+    );
+    let (opened, _) = against.opened(Some((0, 1.0)));
+    assert_eq!((opened.segments[0].t0, opened.segments[0].t1), (1.0 - TAU, 1.0));
+}
+
+#[test]
+fn the_halves_of_an_open_path_join_at_the_middle_of_its_middle_segment() {
+    let (open, _) = ring_of_two_arcs(0.1).opened(Some((0, FRAC_PI_2)));
+    let [first, second] = open.halves().expect("arcs");
+    assert_eq!(first.segments, vec![0, 1]);
+    assert_eq!(second.segments, vec![1, 2]);
+    assert_eq!(first.place, Transform::IDENTITY);
+    assert_eq!(second.place, open.place_at(1, PI / 2.0).expect("an arc"));
+    let length = |p: &SweepPath| path_length(p);
+    assert_volume(length(&first.path) + length(&second.path), length(&open));
+    // One segment gives its two halves.
+    let line = in_xz(vec![straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0))], false);
+    let [a, b] = line.halves().expect("a line");
+    assert_eq!((a.segments.clone(), b.segments.clone()), (vec![0], vec![0]));
+    assert_eq!(a.path.segments[0].t1, b.path.segments[0].t0);
+}
+
+#[test]
+fn the_two_halves_of_a_closed_segment_name_it_as_one() {
+    let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
+    let mut sides = Vec::new();
+    let mut joints = Vec::new();
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[square()]);
+    world
+        .sweep(
+            profile,
+            &with_twist(&ring, 1.0 / 3.0),
+            name(Token::Body, 2),
+            |world, cell| {
+                match cell {
+                    SweepCell::Side(_, k) | SweepCell::Rail(_, k) => sides.push(k),
+                    SweepCell::EdgeCopy(_, j) | SweepCell::VertexCopy(_, j) => joints.push(j),
+                    SweepCell::Cap(..) => panic!("a closed path has no caps"),
+                }
+                by_cell(world, cell)
+            },
+        )
+        .expect("a twisted ring");
+    assert_eq!(sides.len(), 4 * 2 + 4 * 2, "a side face and a side edge per half");
+    assert!(sides.iter().all(|&k| k == 0));
+    assert!(joints.contains(&1), "the joint at the middle keeps its number");
+}
+
+#[test]
+fn a_failure_in_a_half_of_a_closed_segment_names_segment_0() {
+    let ring = in_xz(vec![arc(Vec3::new(0.6, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
+    let length = path_length(&ring);
+    assert_eq!(
+        sweep_checked(&[square()], &with_twist(&ring, TAU / length)).err(),
+        Some(SweepError::Folds(0))
+    );
 }

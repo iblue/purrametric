@@ -32,7 +32,7 @@ use pm_geometry::{
 use pm_naming::Name;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Range, Transform, Vec2, Vec3,
-    classify, compare_exact, compare_with_tolerance, larger_exact, largest_tolerance, smaller_exact,
+    classify, compare_exact, compare_with_tolerance, larger_exact, largest_tolerance, same_parameter, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -55,6 +55,8 @@ pub enum SweepEnd {
 /// What an object of the result arises from: an object of the profile times an object of the path. The IDs are those
 /// of the profile, which lies in the same world as the result; segments and joints are numbered along the path from
 /// 0, joint k at the start of segment k (an open path of n segments has the joints 0 to n, a closed one 0 to n − 1).
+/// A closed segment that the sweep carries the profile along as its two halves ([`sweep`]) gives two cells per object
+/// of the profile with the number 0, and has a second joint 1 at its middle.
 ///
 /// Deviation: the cells of edges and vertices carry the segment or the joint of the path instead of only the two ends,
 /// because a path of several segments has side faces per segment and copies at every joint between them.
@@ -100,7 +102,8 @@ pub enum SweepError {
     /// The profile does not lie in the plane perpendicular to the path at the start of this segment, which bends: an
     /// oblique profile is swept only along a straight segment.
     NotNormalToPath(u32),
-    /// The twist of a closed path is no whole number of turns: the profile would not meet itself at the start.
+    /// The twist of a closed path is no whole number of turns: the profile does not meet itself at the start, so the
+    /// path has no product with it. The caller can sweep the path cut open ([`SweepPath::opened`]) instead.
     TwistDoesNotClose,
     /// The path has a corner at this joint: the segments before and after it do not join tangentially.
     PathCorner(u32),
@@ -153,14 +156,64 @@ pub struct SweepPiece {
     pub segments: Vec<usize>,
 }
 
+impl SweepCell {
+    /// The cell of the only segment of a path that the sweep cut into two halves: a side face or a side edge of either
+    /// half is one of segment 0. Joints stay as they are: the joint at the middle has no number on the path as given.
+    fn of_halved_segment(self) -> SweepCell {
+        match self {
+            SweepCell::Side(e, _) => SweepCell::Side(e, 0),
+            SweepCell::Rail(v, _) => SweepCell::Rail(v, 0),
+            SweepCell::Cap(..) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => self,
+        }
+    }
+}
+
+impl SweepError {
+    /// The error of the only segment of a path that the sweep cut into two halves: what a half names is segment 0.
+    fn of_halved_segment(self) -> SweepError {
+        match self {
+            SweepError::AxisNotInPlane(_) => SweepError::AxisNotInPlane(0),
+            SweepError::CrossesAxis(_) => SweepError::CrossesAxis(0),
+            SweepError::Unsupported(e, _) => SweepError::Unsupported(e, 0),
+            SweepError::UnsupportedPath(_) => SweepError::UnsupportedPath(0),
+            SweepError::Folds(_) => SweepError::Folds(0),
+            SweepError::NotNormalToPath(_) => SweepError::NotNormalToPath(0),
+            SweepError::PathCorner(_) => SweepError::PathCorner(0),
+            SweepError::Reverses(_) => SweepError::Reverses(0),
+            SweepError::TooShort(_) | SweepError::TwistDoesNotClose => self,
+        }
+    }
+}
+
 impl PathSegment {
     /// The first half of the segment in its direction of travel, or the second.
     fn half(&self, first: bool) -> PathSegment {
-        let middle = (self.t0 + self.t1) / 2.0;
-        let (t0, t1) = if first == (self.direction == Direction::Along) {
-            (self.t0, middle)
-        } else {
-            (middle, self.t1)
+        let (before, after) = self.split_at((self.t0 + self.t1) / 2.0);
+        if first { before } else { after }
+    }
+
+    /// The segment cut at the parameter `t` in its range: the part before `t` and the part after it, in the direction
+    /// of travel.
+    fn split_at(&self, t: f64) -> (PathSegment, PathSegment) {
+        let part = |t0, t1| PathSegment {
+            curve: self.curve.clone(),
+            t0,
+            t1,
+            direction: self.direction,
+        };
+        match self.direction {
+            Direction::Along => (part(self.t0, t), part(t, self.t1)),
+            Direction::Against => (part(t, self.t1), part(self.t0, t)),
+        }
+    }
+
+    /// The closed segment run from its parameter `t` once around: the range of the same length that starts at `t` in
+    /// the direction of travel, beyond the range of the curve where it wraps.
+    fn around_from(&self, t: f64) -> PathSegment {
+        let period = self.t1 - self.t0;
+        let (t0, t1) = match self.direction {
+            Direction::Along => (t, t + period),
+            Direction::Against => (t - period, t),
         };
         PathSegment {
             curve: self.curve.clone(),
@@ -177,6 +230,114 @@ impl PathSegment {
 }
 
 impl SweepPath {
+    /// The closed path cut open, for a twist that does not close it: the same way with the same rate, from the
+    /// parameter `t` of the segment `segment` once around to the same point, or from the start of the path for None.
+    /// Returns the open path and, per segment, the segment of this path it comes from: a segment cut at `t` gives its
+    /// part after `t` first and its part before `t` last, a `t` at an end of a segment (the same parameter) cuts between
+    /// two segments, and a lone closed segment stays one segment, whose range starts at `t` and may run beyond that of
+    /// its curve.
+    ///
+    /// # Preconditions
+    /// The path is closed; `segment` is below the number of segments; `t` lies in the range of the segment; a lone
+    /// segment is a curve periodic in its parameter (a circle or an ellipse).
+    ///
+    /// # Cost
+    /// O(segments), a clone of every curve.
+    pub fn opened(&self, at: Option<(usize, f64)>) -> (SweepPath, Vec<usize>) {
+        assert!(self.closed, "only a closed path is cut open");
+        let n = self.segments.len();
+        let mut segments = Vec::with_capacity(n + 1);
+        let mut origin = Vec::with_capacity(n + 1);
+        match at {
+            None => {
+                segments.extend_from_slice(&self.segments);
+                origin.extend(0..n);
+            }
+            Some((k, t)) if n == 1 => {
+                assert!(k == 0, "a path of one segment is cut in segment 0, got {k}");
+                segments.push(self.segments[0].around_from(t));
+                origin.push(0);
+            }
+            Some((k, t)) => {
+                assert!(k < n, "a path of {n} segments is cut in one of them, got {k}");
+                let cut = &self.segments[k];
+                let (start, end) = cut.direction.ordered(cut.t0, cut.t1);
+                let first = if same_parameter(t, start) {
+                    Some(k)
+                } else if same_parameter(t, end) {
+                    Some((k + 1) % n)
+                } else {
+                    None
+                };
+                if let Some(first) = first {
+                    for i in 0..n {
+                        segments.push(self.segments[(first + i) % n].clone());
+                        origin.push((first + i) % n);
+                    }
+                } else {
+                    let (before, after) = cut.split_at(t);
+                    segments.push(after);
+                    origin.push(k);
+                    for i in 1..n {
+                        segments.push(self.segments[(k + i) % n].clone());
+                        origin.push((k + i) % n);
+                    }
+                    segments.push(before);
+                    origin.push(k);
+                }
+            }
+        }
+        let path = SweepPath {
+            segments,
+            closed: false,
+            normal: self.normal,
+            twist: self.twist,
+        };
+        (path, origin)
+    }
+
+    /// The open path cut in two at the middle of its middle segment, the fewest pieces in which its ends lie in
+    /// different bodies. [`SweepPiece::segments`] numbers the segments of this path.
+    ///
+    /// Decision: at a middle for the reason of [`SweepPath::pieces`]. Rejected: [`SweepPath::pieces`] itself for a path
+    /// that does not run through itself, a union of one more body per segment.
+    ///
+    /// # Preconditions
+    /// The path is open.
+    ///
+    /// # Errors
+    /// [`SweepError::UnsupportedPath`] for a segment that is no motion of the profile (see [`SweepPath::place_at`]).
+    ///
+    /// # Cost
+    /// O(segments), a clone of every curve.
+    pub fn halves(&self) -> Result<[SweepPiece; 2], SweepError> {
+        assert!(!self.closed, "only an open path has two ends to keep apart");
+        let n = self.segments.len();
+        let k = n / 2;
+        let open = |segments: Vec<PathSegment>| SweepPath {
+            segments,
+            closed: false,
+            normal: self.normal,
+            twist: self.twist,
+        };
+        let mut before = self.segments[..k].to_vec();
+        before.push(self.segments[k].half(true));
+        let mut after = vec![self.segments[k].half(false)];
+        after.extend_from_slice(&self.segments[k + 1..]);
+        Ok([
+            SweepPiece {
+                place: Transform::IDENTITY,
+                path: open(before),
+                segments: (0..=k).collect(),
+            },
+            SweepPiece {
+                place: self.place_at(k, self.segments[k].middle())?,
+                path: open(after),
+                segments: (k..n).collect(),
+            },
+        ])
+    }
+
     /// The path cut at the middle of every segment: each piece holds one joint and two half segments (an end of an
     /// open path gets a half segment of its own), so that it does not run through itself unless two neighbouring
     /// segments alone do, and two pieces meet in a plane across a segment, on the same side surfaces. The pieces of a
@@ -1140,7 +1301,7 @@ pub(crate) fn sweep(
     profile_body: BodyId,
     path: &SweepPath,
     body: Name,
-    name: impl FnMut(&World, SweepCell) -> Option<Name>,
+    mut name: impl FnMut(&World, SweepCell) -> Option<Name>,
 ) -> Result<BodyId, SweepError> {
     assert!(!path.segments.is_empty(), "a path has at least one segment");
     assert!(
@@ -1152,8 +1313,11 @@ pub(crate) fn sweep(
         let Some(p) = profile(world, profile_body) else {
             panic!("the profile {profile_body:?} of a sweep is a sheet of one face on a plane");
         };
+        let segments = path.segments.len();
         let (path, twist) = twist_of(world, &p, path)?;
-        let motions = motions(&path, twist)?;
+        let halved = path.segments.len() > segments;
+        let given = |error: SweepError| if halved { error.of_halved_segment() } else { error };
+        let motions = motions(&path, twist).map_err(given)?;
         if let [Motion::Turn(_, angle)] = motions[..] {
             assert!(
                 !path.closed
@@ -1162,7 +1326,8 @@ pub(crate) fn sweep(
                 "a closed path of one segment is a full circle, got the angle {angle}"
             );
         }
-        product(world, profile_body, motions, path.closed, body, name)
+        let name = |world: &World, cell: SweepCell| name(world, if halved { cell.of_halved_segment() } else { cell });
+        product(world, profile_body, motions, path.closed, body, name).map_err(given)
     })
 }
 
