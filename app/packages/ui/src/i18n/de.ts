@@ -771,6 +771,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Auf {o0} liegt etwas, das die Verrundung entfernen würde, etwa eine Bohrung oder eine andere Kante; das lässt sich noch nicht bauen.',
   'error.Operation.Blend.Unsupported.Fold':
     'Die Verrundung entlang {o0} ist größer als die Krümmung des Bogens, dem sie folgt, und die Verrundungen daneben können dort nicht übernehmen; das lässt sich noch nicht bauen. Einen kleineren Radius wählen.',
+  'error.Operation.Blend.Unsupported.Crease':
+    'Die Verrundung kann den Knick quer zur Kette bei {o0} nicht überqueren, wo ein verdrehter Sweep einen Krümmungssprung seines Pfads passiert.',
   'error.Operation.Boolean.OpenOperand': '{o0} ist nicht geschlossen.',
   'error.Operation.Boolean.ToleranceExceeded': 'Die Verknüpfung bräuchte eine Toleranz über der Obergrenze.',
   'error.Operation.Boolean.BelowMinimumSize': '{o0} und {o1} kommen sich näher als die Mindestgröße.',

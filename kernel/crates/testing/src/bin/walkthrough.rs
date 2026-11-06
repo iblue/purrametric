@@ -114,11 +114,12 @@ fn blend_code(e: &BlendError) -> &'static str {
             BlendUnsupported::Vertex(_) => "Operation.Blend.Unsupported.Vertex",
             BlendUnsupported::Strip(_) => "Operation.Blend.Unsupported.Strip",
             BlendUnsupported::Fold(_) => "Operation.Blend.Unsupported.Fold",
+            BlendUnsupported::Crease(_) => "Operation.Blend.Unsupported.Crease",
         },
     }
 }
 
-const BLEND_CODES: [&str; 27] = [
+const BLEND_CODES: [&str; 28] = [
     "Operation.Blend.LaminarEdge",
     "Operation.Blend.SlitEdge",
     "Operation.Blend.SmoothEdge",
@@ -146,6 +147,7 @@ const BLEND_CODES: [&str; 27] = [
     "Operation.Blend.Unsupported.Vertex",
     "Operation.Blend.Unsupported.Strip",
     "Operation.Blend.Unsupported.Fold",
+    "Operation.Blend.Unsupported.Crease",
 ];
 
 /// The same for an intersection.
