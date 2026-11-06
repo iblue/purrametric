@@ -1107,6 +1107,40 @@ mod tests {
     }
 
     #[test]
+    fn a_plane_cuts_a_slowly_twisted_face_along_a_branch_that_runs_off_beyond_it() {
+        // A side of a square twisted by 0.1 per unit along the y axis and the plane z = 0.5: within the face (u the
+        // profile from z = -1 to 1, v from 0 to 10) the branch runs from the start of the face to its side u = 2,
+        // beyond which it runs off to infinity, where its guide cannot be followed.
+        use pm_geometry::{SweepSurface, Twist};
+        let profile = Curve::Line(Line::new(Vec3::new(1.0, 0.0, -1.0), Vec3::Z));
+        let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
+        let side = Surface::Sweep(Arc::new(SweepSurface::new(
+            profile,
+            spine,
+            Vec3::Z,
+            0.0,
+            Twist::Rate(0.1),
+        )));
+        let top = plane(Vec3::new(0.0, 0.0, 0.5), Vec3::Z);
+        let face = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.0, 0.0), Vec2::new(2.0, 10.0)),
+            uv_b: Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(5.0, 15.0)),
+            space: Box3::new(Vec3::new(-2.0, -1.0, -2.0), Vec3::new(2.0, 11.0, 2.0)),
+        };
+        let x = intersect(&side, &top, &face, &Hints::default());
+        consistent(&side, &top, &x);
+        assert_eq!(x.branches.len(), 1, "{x:?}");
+        let br = &x.branches[0];
+        let ends = [br.curve.eval(br.t0), br.curve.eval(br.t1)];
+        assert!(ends.iter().any(|p| p.dist(Vec3::new(1.0, 0.0, 0.5)) < 1e-6), "{ends:?}");
+        // The other end where the corner (1, 0, 1) of the square comes down to z = 0.5, at x² + z² = 2.
+        assert!(
+            ends.iter().any(|p| (p.x * p.x + p.z * p.z - 2.0).abs() < 1e-6),
+            "{ends:?}"
+        );
+    }
+
+    #[test]
     fn two_sweeps_of_one_motion_meet_along_the_paths_of_their_common_points() {
         use pm_geometry::{Circle, Line, ParameterAxis, SweepSurface, Twist};
         let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
