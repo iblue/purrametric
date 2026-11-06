@@ -3,9 +3,8 @@
 //! faces, points and triangles and the evaluations counted in a run with the trace at `Spans`; and per kind of surface
 //! the faces, points, triangles and boundary points of the meshes with an independent measure of their quality: the
 //! largest deviation from the surface at [`PROBES`] places per triangle over the chord, the triangles beyond
-//! [`OVER_CHORD`] chords, and the largest angle between the normals of two corners of a triangle longer than the chord
-//! over the angle. Times depend on the machine and its load; the ratios within one run and the counts are what
-//! compares.
+//! [`OVER_CHORD`] chords, and the largest angle between the normals at the ends of a side longer than the chord over
+//! the angle. Times depend on the machine and its load; the ratios within one run and the counts are what compares.
 //!
 //! ```text
 //! tess_bench <chord> <angle> library <data> <id>…
@@ -31,6 +30,7 @@ use pm_analysis::{FaceMesh, MeshQuality, Tessellation};
 use pm_api::file::read_part;
 use pm_api::{TraceLevel, monotonic_clock};
 use pm_features::Part;
+use pm_geometric_algorithms::GeometricAlgorithmsSurface;
 use pm_geometry::{Surface, SurfaceEval};
 use pm_numerics::{Box2, Vec2, Vec3};
 use pm_testing::{BugFiles, FeatureScriptTranslator, Library, LibraryManifest, repository_library};
@@ -97,7 +97,7 @@ struct Sums {
     worst: f64,
     /// The triangles deviating by more than [`OVER_CHORD`] chords.
     over: usize,
-    /// The largest angle between the normals of two corners of a triangle longer than the chord, over the angle.
+    /// The largest angle between the normals at the ends of a side longer than the chord, over the angle.
     worst_angle: f64,
 }
 
@@ -113,33 +113,49 @@ impl Sums {
     }
 }
 
+/// The distance of the point `p` of a triangle from `surface`, with `uv` its place interpolated over the triangle: the
+/// smaller of the distances from the point there and from a foot sought from there, and where those miss the chord
+/// the distance from the projection over `region`, the box in (u, v) of the mesh.
+///
+/// Decision: a deviation beyond the chord is confirmed by the projection. Both quick distances only bound the true one
+/// from above: the middle in (u, v) can lie far beside a point of the mesh, where a parameter line turns fast, and
+/// Newton fails there on a blend surface near a fold of it, the distance from the point at `uv` then standing for the
+/// deviation. On the round about a rim near its axis that reported 10.4 chords for a triangle 0.65 chords from the
+/// surface. Rejected: the projection for every place, which would make the measure far slower than the tessellation
+/// it measures.
+fn deviation_at(surface: &Surface, p: Vec3, uv: Vec2, region: Box2, quality: MeshQuality) -> f64 {
+    let at_uv = surface.eval(uv.x, uv.y).dist(p);
+    let quick = match surface.foot(p, uv, Box2::unbounded(), quality.chord() / FOOT_DIVISOR) {
+        Ok(f) => surface.eval(f.x, f.y).dist(p).min(at_uv),
+        Err(_) => at_uv,
+    };
+    if quick <= quality.chord() {
+        return quick;
+    }
+    quick.min(surface.project(p, region).1)
+}
+
 /// The measure of the quality of `mesh` on `surface` (see the module): the largest deviation over the chord, the
 /// triangles beyond [`OVER_CHORD`] and the largest angle over the angle.
 fn quality_of(surface: &Surface, mesh: &FaceMesh, quality: MeshQuality) -> (f64, usize, f64) {
     let (mut worst, mut over, mut worst_angle) = (0.0f64, 0, 0.0f64);
+    let region = Box2::from_points(mesh.uvs.iter().copied());
     for t in mesh.triangles.chunks(3) {
         let c = [t[0] as usize, t[1] as usize, t[2] as usize];
         let mut deviation = 0.0f64;
         for b in &PROBES {
             let p: Vec3 = mesh.points[c[0]] * b[0] + mesh.points[c[1]] * b[1] + mesh.points[c[2]] * b[2];
             let uv: Vec2 = mesh.uvs[c[0]] * b[0] + mesh.uvs[c[1]] * b[1] + mesh.uvs[c[2]] * b[2];
-            let at_uv = surface.eval(uv.x, uv.y).dist(p);
-            let d = match surface.foot(p, uv, Box2::unbounded(), quality.chord() / FOOT_DIVISOR) {
-                Ok(f) => surface.eval(f.x, f.y).dist(p).min(at_uv),
-                Err(_) => at_uv,
-            };
-            deviation = deviation.max(d / quality.chord());
+            deviation = deviation.max(deviation_at(surface, p, uv, region, quality) / quality.chord());
         }
         if deviation > OVER_CHORD {
             over += 1;
         }
         worst = worst.max(deviation);
-        let longest = (0..3)
-            .map(|i| mesh.points[c[i]].dist(mesh.points[c[(i + 1) % 3]]))
-            .fold(0.0, f64::max);
-        if longest > quality.chord() {
-            for i in 0..3 {
-                worst_angle = worst_angle.max(mesh.normals[c[i]].angle(mesh.normals[c[(i + 1) % 3]]) / quality.angle());
+        for i in 0..3 {
+            let j = (i + 1) % 3;
+            if mesh.points[c[i]].dist(mesh.points[c[j]]) > quality.chord() {
+                worst_angle = worst_angle.max(mesh.normals[c[i]].angle(mesh.normals[c[j]]) / quality.angle());
             }
         }
     }
