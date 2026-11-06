@@ -194,7 +194,7 @@ pub(crate) fn sweep(
         "a tolerance is positive, got {tol}"
     );
     let general = SweepSurface::new(curve.clone(), spine.clone(), binormal, at, twist);
-    let rate = general.rate();
+    let rate = general.motion().rate();
     let folded = match (curve, spine) {
         (Curve::Circle(c), Curve::Line(line)) if is_normal_ring(c, spine, at, tol) => {
             let d = line.direction();

@@ -112,7 +112,7 @@ fn the_speed_along_the_spine_and_the_normal_follow_the_formulas() {
         Twist::Rate(rate),
     );
     for (u, v) in [(0.2, 0.1), (1.9, 1.0), (4.0, -0.8)] {
-        let m = s.moving(v, 0);
+        let m = s.motion().moving(v, 0);
         let d = s.derivatives(u, v, 1);
         let r = d.at(0, 0) - m.point[0];
         let normal = Vec3::Z.cross(m.tangent);
@@ -238,7 +238,7 @@ fn the_arc_length_of_an_ellipse_and_a_nurbs_spine_is_that_of_the_quadrature() {
         );
         for v in [at, at + 0.01, at + 0.6, at - 0.25, 0.95, 1.4, -0.2] {
             let direct = spine.arc_length_from(at, v, 0).expect("converges")[0];
-            let kept = s.spine_length(v, 0)[0];
+            let kept = s.motion().spine_length(v, 0)[0];
             assert!((kept - direct).abs() < 1e-10, "{spine} at {v}: {kept} against {direct}");
         }
     }
@@ -253,7 +253,7 @@ fn the_arc_length_of_an_ellipse_and_a_nurbs_spine_is_that_of_the_quadrature() {
     );
     let period = spine.length(0.0, TAU).expect("converges");
     for k in [-2.0, 1.0, 3.0] {
-        let shifted = s.spine_length(2.0 + k * TAU, 0)[0] - s.spine_length(2.0, 0)[0];
+        let shifted = s.motion().spine_length(2.0 + k * TAU, 0)[0] - s.motion().spine_length(2.0, 0)[0];
         assert!((shifted - k * period).abs() < 1e-9, "{shifted} against {}", k * period);
     }
 }
@@ -274,7 +274,7 @@ fn whole_turns_close_over_a_period_and_a_rate_does_not() {
         assert!(turns.eval(u, v).dist(turns.eval(u, v + TAU)) < 1e-10);
     }
     let length = spine.length(0.0, TAU).expect("converges");
-    assert!((turns.rate() - 2.0 * TAU / length).abs() < 1e-12);
+    assert!((turns.motion().rate() - 2.0 * TAU / length).abs() < 1e-12);
     let rate = SweepSurface::new(
         ring_about(&spine, Vec3::Z, at, 0.3),
         spine.clone(),
@@ -424,7 +424,7 @@ fn the_spans_in_v_bound_the_turn_of_the_frame() {
 fn the_motion_carries_the_profile_onto_the_u_line() {
     let spine = ellipse_spine();
     let s = SweepSurface::new(oblique_about(&spine, 1.2), spine, Vec3::Z, 1.2, Twist::Rate(FRAC_PI_4));
-    let m = s.motion(2.0);
+    let m = s.motion().transform(2.0);
     assert!(!m.is_mirror());
     for u in [0.0, 1.0, 3.0] {
         assert!(m.apply_point(s.profile().eval(u)).dist(s.eval(u, 2.0)) < 1e-12);
