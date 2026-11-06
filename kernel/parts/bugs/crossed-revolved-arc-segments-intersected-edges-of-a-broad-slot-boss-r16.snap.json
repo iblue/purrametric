@@ -78,7 +78,7 @@
       "counters": {
         "CandidatePairs": 56,
         "Classifications": 217,
-        "CurveEvaluations": 48333,
+        "CurveEvaluations": 48330,
         "CurveSurfaceIntersections": 79,
         "FaceIntersections": 9,
         "Fits": 8,
@@ -108,7 +108,7 @@
       "counters": {
         "CandidatePairs": 109,
         "Classifications": 268,
-        "CurveEvaluations": 35072,
+        "CurveEvaluations": 35066,
         "CurveSurfaceIntersections": 111,
         "FaceIntersections": 17,
         "Fits": 3,
@@ -129,7 +129,7 @@
       "feature": "Fillet 22",
       "counters": {
         "Classifications": 109,
-        "CurveEvaluations": 491916,
+        "CurveEvaluations": 494750,
         "Fits": 31,
         "MarchingSteps": 22,
         "NewtonSolves": 9258,

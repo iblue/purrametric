@@ -58,6 +58,17 @@ use crate::tessellate::PlaneRegion;
 /// cell or two of the rule for rectangles resolve it. Depends on nothing else.
 const MASS_BOUNDARY_ANGLE: f64 = FRAC_PI_4;
 
+/// How often the turn of the tangent between sampled points is halved for a face whose integral does not converge.
+///
+/// Why: the triangles of a face reach out to their chords, and where those leave the region the surface need not be
+/// regular (a round that rolls along the rim of a hole folds just beyond its contact curve there, where its cross
+/// section turns about a point inside the circle). The norm of the area vector has a kink along the fold, which no
+/// number of cells resolves: on the round of r = 13 over a hole of r = 10.65 the rule needed more than 1000 cells with
+/// eight chords a circle and a few with 32. Three halvings reach 64 chords a circle. Rejected: sampling every face that
+/// finely, which costs each of them more triangles and sides where the coarse sampling converges and gives the same
+/// result.
+const MASS_BOUNDARY_REFINEMENTS: usize = 3;
+
 /// The number of integrals of the mass properties: the volume, the three first moments and the six second moments.
 const MOMENTS: usize = 10;
 
@@ -255,19 +266,27 @@ pub(crate) fn faces_of(body: BodyRef<'_>) -> Vec<FaceId> {
 }
 
 /// `f` of every face of `faces` (of `body`) with its triangulation for integrals ([`PlaneRegion`], the boundary
-/// sampled with chords of at most `chord` and turns of at most [`MASS_BOUNDARY_ANGLE`]), in parallel, in the order
-/// of `faces`.
+/// sampled with chords of at most `chord` and turns of at most [`MASS_BOUNDARY_ANGLE`], finer up to
+/// [`MASS_BOUNDARY_REFINEMENTS`] times where `f` fails on it), in parallel, in the order of `faces`.
 pub(crate) fn per_face<R: Send>(
     body: BodyRef<'_>,
     faces: &[FaceId],
     chord: f64,
-    f: impl Fn(FaceRef<'_>, &PlaneRegion<'_>) -> R + Sync,
-) -> Vec<R> {
+    f: impl Fn(FaceRef<'_>, &PlaneRegion<'_>) -> Result<R, SolveError> + Sync,
+) -> Vec<Result<R, SolveError>> {
     let world = body.world();
-    let quality = MeshQuality::new(chord, MASS_BOUNDARY_ANGLE);
     map_slots(Module::Analysis, faces, |&id| {
         let face = world.face(id);
-        f(face, &PlaneRegion::new(face, quality))
+        let mut angle = MASS_BOUNDARY_ANGLE;
+        let mut result = f(face, &PlaneRegion::new(face, MeshQuality::new(chord, angle)));
+        for _ in 0..MASS_BOUNDARY_REFINEMENTS {
+            if !matches!(result, Err(SolveError::NotConverged)) {
+                break;
+            }
+            angle /= 2.0;
+            result = f(face, &PlaneRegion::new(face, MeshQuality::new(chord, angle)));
+        }
+        result
     })
 }
 

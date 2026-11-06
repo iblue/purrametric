@@ -1017,7 +1017,11 @@ fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_all_but_t
         "a file without the field overflows by convexity"
     );
     // The round of 2 overflows no edge of the block of 10: every choice builds the same lid.
-    for (choice, text) in [(Overflow::KeepEdge, "KeepEdge"), (Overflow::KeepSurface, "KeepSurface")] {
+    for (choice, text) in [
+        (Overflow::KeepEdge, "KeepEdge"),
+        (Overflow::KeepEdgeOrFallback, "KeepEdgeOrFallback"),
+        (Overflow::KeepSurface, "KeepSurface"),
+    ] {
         let (kept, _) = part(ui.send(RequestBody::Edit {
             edit: FeatureEdit::Replace {
                 feature: by_convexity.features[2].name,

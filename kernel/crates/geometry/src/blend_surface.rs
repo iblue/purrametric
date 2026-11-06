@@ -1097,12 +1097,19 @@ impl BlendSurface {
         }
     }
 
-    /// `place` as the representative next to `near`: on a periodic direction of a surface, and of the angle about a
-    /// curve.
+    /// `place` as the representative next to `near`: on a periodic direction of a surface, of the angle about a curve,
+    /// and of the place along a closed curve, which Newton moves as freely (a rim of a hole, whose foot turns fast where
+    /// the ball passes its axis).
     fn support_unrolled(&self, side: usize, place: Vec2, near: Vec2) -> Vec2 {
         match self.support_at(side) {
             BlendSupport::Surface(s, _) => s.unrolled(place, near),
-            BlendSupport::Curve(_) => Vec2::new(place.x, crate::periodic::unroll(place.y, near.y, TAU)),
+            BlendSupport::Curve(c) => {
+                let along = c
+                    .curve()
+                    .period()
+                    .map_or(place.x, |p| crate::periodic::unroll(place.x, near.x, p));
+                Vec2::new(along, crate::periodic::unroll(place.y, near.y, TAU))
+            }
         }
     }
 
@@ -1307,8 +1314,12 @@ impl BlendSurface {
         // Towards a run-out the two balls that touch both supports come together: the other one has no cross section,
         // since the contact points lie on the wrong sides of its shoulder, and a step that lands on it is too long.
         let runs_out = matches!(self.start, BlendStart::RunOuts(_));
+        // A ball on a curve lies at the same distance from it on the far side of the curve too, the other solution of
+        // the same contact point, and a long step can land there: on the round of r = 6 over a hole of r = 10.65 the
+        // step over a whole span landed 6 above the top of the block, where no cross section stands.
+        let on_a_curve = matches!(self.left, BlendSupport::Curve(_)) || matches!(self.right, BlendSupport::Curve(_));
         let solved = self.solve(u, predicted).and_then(|s| {
-            if self.follows(from, &s) && (!runs_out || self.cross_section(&s).is_ok()) {
+            if self.follows(from, &s) && (!(runs_out || on_a_curve) || self.cross_section(&s).is_ok()) {
                 Ok(s)
             } else {
                 Err(SolveError::NotConverged)
@@ -1353,6 +1364,7 @@ impl BlendSurface {
             Comparison::Greater => false,
         };
         on_branch
+            && (0..2).all(|side| self.same_foot(side, from, to))
             && (0..2).all(|side| {
                 let at = |x: &[f64; 4]| Vec2::new(x[2 * side], x[2 * side + 1]);
                 let (place, before) = (at(&to.x), at(&from.x));
@@ -1366,6 +1378,37 @@ impl BlendSurface {
                 };
                 same(unrolled.x, place.x) && same(unrolled.y, place.y)
             })
+    }
+
+    /// Whether the balls `from` and `to` touch the curve the support `side` rolls on from the same side of its centres
+    /// of curvature; always on a support by a surface.
+    ///
+    /// Why: a ball over a closed curve stands square to it twice, at the nearest and at the farthest point of it, and
+    /// both are cross sections. The first has (C − P) · P″ − |P′|² below 0, the second above; between them lies the centre
+    /// of curvature, where the foot turns as fast as the ball passes it. On the round of r = 13 whose contact curve runs
+    /// 0.86 past the axis of a hole of r = 10.65, the predictor over the turn landed on the far side of the rim, 1.7
+    /// from the near one, less than the step: [`Self::follows`] took it, and the fit through both did not converge.
+    /// Rejected: asking Newton to correct the parameter by less than the predictor moved it, which the fast turn itself
+    /// defeats; a shorter step near the turn, which knows no length of the turn.
+    ///
+    /// # Cost
+    /// The derivatives of the curve at both feet.
+    fn same_foot(&self, side: usize, from: &Solution, to: &Solution) -> bool {
+        let BlendSupport::Curve(curve) = self.support_at(side) else {
+            return true;
+        };
+        let turn = |s: &Solution| {
+            let foot = curve.at(s.x[2 * side], s.x[2 * side + 1]);
+            let along = foot.su.length();
+            classify(
+                (s.ball - foot.point).dot(foot.suu) - along * along,
+                LINEAR_RESOLUTION * along,
+            )
+        };
+        !matches!(
+            (turn(from), turn(to)),
+            (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less)
+        )
     }
 
     /// The first cross section, at the start ([`BlendStart`]): at a known cross section solved there with the full

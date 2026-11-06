@@ -20,7 +20,7 @@ import {
   withExtentKind,
 } from './extrude-feature';
 import { nameListField, type PickedObject } from './feature-module';
-import { DEFAULT_FILLET_RADIUS, newFillet } from './fillet-feature';
+import { DEFAULT_FILLET_RADIUS, newFillet, overflowAtFault, overflowOptions } from './fillet-feature';
 import { FEATURE_TOOLBAR, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES } from './registry';
 import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolveExtentKind } from './revolve-feature';
 import { canStandOn, DEFAULT_PLANE_CHOICE, startingChoice } from './plane-choice';
@@ -179,6 +179,28 @@ describe('the feature modules', () => {
     expect(once?.regions).toEqual([5]);
     expect(once && regions?.pick(once, hit, state)?.regions).toEqual([]);
     expect(regions?.pick(extrusion, { kind: 'edge', name: 6 }, state)).toBeNull();
+  });
+
+  it('offer the overflow of a translated fillet only on a part that holds it', () => {
+    expect(overflowOptions('keepEdge').map((option) => option.value)).toEqual([
+      'byConvexity',
+      'keepEdge',
+      'keepSurface',
+    ]);
+    expect(overflowOptions('keepEdgeOrFallback').map((option) => option.value)).toContain('keepEdgeOrFallback');
+  });
+
+  it('mark the overflow of a fillet only where keeping the edge is why it failed', () => {
+    const fillet = {
+      type: 'fillet' as const,
+      sets: [{ targets: [1], radius: 1 }],
+      propagate: true,
+      overflow: 'keepEdge' as const,
+    };
+    expect(overflowAtFault(fillet, 'Operation.Blend.Overflow')).toBe(true);
+    expect(overflowAtFault(fillet, 'Operation.Blend.TooBig')).toBe(false);
+    expect(overflowAtFault(fillet, null)).toBe(false);
+    expect(overflowAtFault({ ...fillet, overflow: 'keepSurface' }, 'Operation.Blend.Overflow')).toBe(false);
   });
 
   it('give a fillet one selection field per set', () => {

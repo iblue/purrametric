@@ -27,6 +27,20 @@ export const DEFAULT_FILLET_RADIUS = 1;
 /** The overflow of a new fillet: by the convexity of the overflowed edge, as the kernel's default. */
 export const DEFAULT_FILLET_OVERFLOW: Overflow = 'byConvexity';
 
+/** The code of the error of a fillet that cannot keep an overflowed edge. */
+const OVERFLOW_FAILURE = 'Operation.Blend.Overflow';
+
+/**
+ * Whether the choice of the overflow is why the fillet failed: it keeps the edges, and the kernel reports an edge it
+ * cannot keep. Another choice builds the fillet there, which is what the marked field tells the user.
+ *
+ * # Preconditions
+ * None.
+ */
+export function overflowAtFault(spec: SpecOf<'fillet'>, failure: string | null): boolean {
+  return spec.overflow === 'keepEdge' && failure === OVERFLOW_FAILURE;
+}
+
 const OVERFLOW_OPTIONS: readonly ChoiceOption<Overflow>[] = [
   { value: 'byConvexity', label: 'fillet.overflow.byConvexity' },
   { value: 'keepEdge', label: 'fillet.overflow.keepEdge' },
@@ -94,7 +108,7 @@ export function newFillet(state: AppState, on: PickedObject | null = null): Fill
   };
 }
 
-function FilletPage({ spec, change }: FeaturePageProps<'fillet'>) {
+function FilletPage({ spec, change, failure }: FeaturePageProps<'fillet'>) {
   const t = useTranslate();
   const { ui } = useUiContext();
   return (
@@ -146,12 +160,26 @@ function FilletPage({ spec, change }: FeaturePageProps<'fillet'>) {
         <ChoiceField
           label="fillet.overflow"
           value={spec.overflow}
-          options={OVERFLOW_OPTIONS}
+          options={overflowOptions(spec.overflow)}
+          invalid={overflowAtFault(spec, failure)}
           change={(overflow) => change({ ...spec, overflow })}
         />
       </Section>
     </>
   );
+}
+
+/**
+ * The options of the overflow of a fillet with the choice `overflow`: the three a user chooses from, and on a translated
+ * part the one it holds, which is shown and not offered otherwise.
+ *
+ * # Preconditions
+ * None.
+ */
+export function overflowOptions(overflow: Overflow): readonly ChoiceOption<Overflow>[] {
+  return overflow === 'keepEdgeOrFallback'
+    ? [...OVERFLOW_OPTIONS, { value: overflow, label: 'fillet.overflow.keepEdgeOrFallback' }]
+    : OVERFLOW_OPTIONS;
 }
 
 /** The fillet feature in the registry. */

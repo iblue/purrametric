@@ -4,4 +4,4 @@
  * What a fillet does where a round overflows a sharp edge of its support, e.g. the round of the foot of a boss
  * standing nearer to the rim of the block than the radius, whose contact curve on the top runs past that rim.
  */
-export type Overflow = "byConvexity" | "keepEdge" | "keepSurface";
+export type Overflow = "byConvexity" | "keepEdge" | "keepEdgeOrFallback" | "keepSurface";

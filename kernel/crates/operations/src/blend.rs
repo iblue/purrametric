@@ -216,7 +216,9 @@ pub struct OverflowPolicy {
     /// Notch allowed: the blend runs on along the continuation of its support, and the face behind the edge grows or
     /// shrinks up to it.
     pub notch: bool,
-    /// Every overflowed edge stays, whatever its convexity: the cliff edge comes before the notch.
+    /// Every overflowed edge stays, whatever its convexity: the cliff edge comes before the notch. Where none can be
+    /// built the blend notches if `notch` allows it, and fails with [`BlendError::Overflow`] otherwise. The end of a
+    /// chain is no overflowed edge: the faces there end the blend, as without this option.
     pub keep: bool,
     /// Also a smooth edge to an older round of the opposite convexity stays, onto which the ball could roll on. For the
     /// caller whose blend does not close with the ball on that round.

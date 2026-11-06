@@ -58,11 +58,24 @@ pub enum Overflow {
     #[default]
     ByConvexity,
     /// The ball rolls along every overflowed boundary edge, which stays (a cliff edge), whatever its convexity or
-    /// earlier G1 status. A smooth rim of an earlier blend remains a constraint and may become a crease. Where no
-    /// cliff edge can be built over an edge of the same convexity (the ball would leave the edge at once, or its blend
-    /// has no cross section), the blend notches there as with [`Overflow::KeepSurface`]; where the blend fails with
-    /// the edges kept, the fillet overflows by convexity ([`FilletFeature::regenerate`]).
+    /// earlier G1 status: also along the rim of a hole, from where its contact curve leaves the support to where it
+    /// comes back. A smooth rim of an earlier blend remains a constraint and may become a crease.
+    ///
+    /// Decision: where no such cliff edge can be built the fillet fails with [`BlendError::Overflow`] naming the edge,
+    /// and never notches over it: an option that asks to keep an edge and silently removes it builds geometry the user
+    /// did not ask for. Rejected: falling back to the defaults of the blend, which made the choice look without effect
+    /// (a round over a hole gave the same body with all three choices); a warning beside the fallback, which still
+    /// leaves that body in the model.
     KeepEdge,
+    /// [`Overflow::KeepEdge`] as far as it can be built, and the notch or the defaults of the blend where not: what a
+    /// program from another system means that asks to keep the edges, whose references hold the notch where the edge
+    /// cannot stay (library parts 00736335, 00740638). For translated programs only: the user chooses between the other
+    /// three, and a part that holds this one shows it without offering it.
+    ///
+    /// Decision: a choice of its own and not a flag of the translator, as the feature has to rebuild alike from the
+    /// file. Rejected: translating to [`Overflow::KeepEdge`], which fails where those references hold a body (20 parts
+    /// of 10,000); to [`Overflow::ByConvexity`], which loses the kept edges where they can be built.
+    KeepEdgeOrFallback,
     /// The round runs on along the continuation of its support and is cut off by the face behind every overflowed
     /// edge, which grows or shrinks up to it (a notch), e.g. the side of a block that grows up to the round of a boss
     /// standing near its rim.
@@ -71,12 +84,19 @@ pub enum Overflow {
 
 impl Overflow {
     /// The policy of the blend for the choice: its defaults for [`Overflow::ByConvexity`]; the cliff edge over every
-    /// overflowed edge ([`OverflowPolicy::keep`]) for [`Overflow::KeepEdge`], with the notch where none can be built;
+    /// overflowed edge ([`OverflowPolicy::keep`]) for [`Overflow::KeepEdge`], and no notch where none can be built; with
+    /// the notch for [`Overflow::KeepEdgeOrFallback`];
     /// the notch alone for [`Overflow::KeepSurface`].
     pub fn policy(self) -> OverflowPolicy {
         match self {
             Overflow::ByConvexity => OverflowPolicy::default(),
             Overflow::KeepEdge => OverflowPolicy {
+                cliff: true,
+                notch: false,
+                keep: true,
+                keep_before_rounds: false,
+            },
+            Overflow::KeepEdgeOrFallback => OverflowPolicy {
                 cliff: true,
                 notch: true,
                 keep: true,
@@ -303,26 +323,14 @@ impl FilletFeature {
                     older_rounds: OlderRounds::Keep,
                     ..options.clone()
                 };
-                let with = |world: &mut World, overflow: Overflow| {
-                    *world = before.clone();
-                    let overflow = overflow.policy();
-                    world.blend(
-                        body,
-                        &chains,
-                        BlendOptions {
-                            overflow,
-                            ..plain.clone()
-                        },
-                        name,
-                    )
-                };
                 let tried = (|| {
                     let result = world.blend(body, &chains, plain.clone(), name);
-                    if self.overflow != Overflow::KeepEdge || result.is_ok() {
+                    let keeps = matches!(self.overflow, Overflow::KeepEdge | Overflow::KeepEdgeOrFallback);
+                    if !keeps || result.is_ok() {
                         return result;
                     }
-                    // A ball on an older round of the opposite convexity that does not close: the kept rim, as far as
-                    // it can be built, before giving up keeping edges.
+                    // A ball on an older round of the opposite convexity that does not close: the rim of that round
+                    // kept as well, before the fillet fails.
                     if before.body(body).faces().any(|f| f.blend().is_some()) {
                         *world = before.clone();
                         let kept = BlendOptions {
@@ -337,6 +345,22 @@ impl FilletFeature {
                             return kept;
                         }
                     }
+                    if self.overflow == Overflow::KeepEdge {
+                        return result;
+                    }
+                    let with = |world: &mut World, overflow: Overflow| {
+                        *world = before.clone();
+                        let overflow = overflow.policy();
+                        world.blend(
+                            body,
+                            &chains,
+                            BlendOptions {
+                                overflow,
+                                ..plain.clone()
+                            },
+                            name,
+                        )
+                    };
                     let by_convexity = with(world, Overflow::ByConvexity);
                     if by_convexity.is_ok() {
                         return by_convexity;

@@ -266,6 +266,7 @@ enum OverflowFile {
     #[default]
     ByConvexity,
     KeepEdge,
+    KeepEdgeOrFallback,
     KeepSurface,
 }
 
@@ -1023,6 +1024,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             overflow: match f.overflow() {
                 Overflow::ByConvexity => OverflowFile::ByConvexity,
                 Overflow::KeepEdge => OverflowFile::KeepEdge,
+                Overflow::KeepEdgeOrFallback => OverflowFile::KeepEdgeOrFallback,
                 Overflow::KeepSurface => OverflowFile::KeepSurface,
             },
         },
@@ -1833,6 +1835,7 @@ impl NameReader<'_> {
                         OverflowFile::ByConvexity if *keeps_edges => Overflow::KeepEdge,
                         OverflowFile::ByConvexity => Overflow::ByConvexity,
                         OverflowFile::KeepEdge => Overflow::KeepEdge,
+                        OverflowFile::KeepEdgeOrFallback => Overflow::KeepEdgeOrFallback,
                         OverflowFile::KeepSurface => Overflow::KeepSurface,
                     }),
                 )

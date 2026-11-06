@@ -282,6 +282,7 @@ export const en = {
   'fillet.overflow': 'Overflow',
   'fillet.overflow.byConvexity': 'Default',
   'fillet.overflow.keepEdge': 'Keep edge',
+  'fillet.overflow.keepEdgeOrFallback': 'Keep edge, else overflow',
   'fillet.overflow.keepSurface': 'Keep surface',
   'plane.offsetSection': 'Offset',
   'plane.base': 'Parallel to',
@@ -680,7 +681,8 @@ export const en = {
   'error.Operation.Blend.Consumed':
     '{o0} vanishes completely under a round of the other convexity in the same feature; nothing is left to round.',
   'error.Operation.Blend.TooBig': 'The radius is too large along {o0}.',
-  'error.Operation.Blend.Overflow': 'The round along {o0} runs over the edge {o1}.',
+  'error.Operation.Blend.Overflow':
+    'The round along {o0} runs over the edge {o1}, which cannot be kept. Choose another overflow or another radius.',
   'error.Operation.Blend.CannotExtend': 'A surface would have to grow beyond its end. Choose a smaller radius.',
   'error.Operation.Blend.NoCap': 'The round cannot be closed at {o0}.',
   'error.Operation.Blend.CornerFailed': 'The corner at {o0} could not be built.',

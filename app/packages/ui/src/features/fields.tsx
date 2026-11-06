@@ -188,10 +188,19 @@ export interface ChoiceFieldProps<T extends string> {
   readonly change: (value: T) => void;
   /** A control in front of the list that belongs to the choice, e.g. the button that reverses a direction. */
   readonly leading?: ReactNode;
+  /** Whether the chosen option is why the feature failed: the field is marked, as an invalid entry is. */
+  readonly invalid?: boolean;
 }
 
 /** One of several options. */
-export function ChoiceField<T extends string>({ label, value, options, change, leading }: ChoiceFieldProps<T>) {
+export function ChoiceField<T extends string>({
+  label,
+  value,
+  options,
+  change,
+  leading,
+  invalid = false,
+}: ChoiceFieldProps<T>) {
   const t = useTranslate();
   // Not a wrapping label: a click on the label would also press a button in front of the list.
   const id = useId();
@@ -204,7 +213,8 @@ export function ChoiceField<T extends string>({ label, value, options, change, l
         {leading}
         <select
           id={id}
-          className="pm-input"
+          className={`pm-input${invalid ? ' invalid' : ''}`}
+          aria-invalid={invalid}
           value={value}
           onChange={(event) => {
             const chosen = options.find((option) => option.value === event.target.value);

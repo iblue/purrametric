@@ -19,6 +19,14 @@ const PREVIEW_OPTIONS: readonly IconSelectOption<PreviewMode>[] = [
   { value: 'full', label: 'preview.full', tip: 'preview.fullTip', icon: 'previewFull' },
 ];
 
+/** The code of the error with which the previewed feature failed, or none; it stays as the error of the page does. */
+function draftFailure(draft: FeatureDraft): string | null {
+  const answer = shownAnswer(draft.preview);
+  return answer?.status === 'shown' && answer.feature?.status.type === 'failed'
+    ? answer.feature.status.error.code
+    : null;
+}
+
 /**
  * The error of the preview the page shows: the kernel refused it, or the previewed feature failed. It stays while the
  * next preview is pending, like the preview itself.
@@ -73,6 +81,7 @@ function DraftPage({ draft, confirmation }: { readonly draft: FeatureDraft; read
       <module.Page
         spec={spec}
         awaiting={draft.awaiting}
+        failure={draftFailure(draft)}
         change={(next, awaiting) => changeDraft(app, next, awaiting)}
       />
     </>

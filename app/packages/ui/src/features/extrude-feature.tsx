@@ -272,7 +272,7 @@ export function newExtrude(state: AppState, operation: 'newBody' | 'remove'): Ex
 }
 
 /** Properties of the editor of one end. */
-interface EndEditorProps extends FeaturePageProps<'extrude'> {
+interface EndEditorProps extends Omit<FeaturePageProps<'extrude'>, 'failure'> {
   readonly slot: EndSlot;
   /** Whether the user chooses how the end is given; else the extent's kind decides it. */
   readonly choosable: boolean;

@@ -287,6 +287,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'fillet.overflow': 'Überlauf',
   'fillet.overflow.byConvexity': 'Standard',
   'fillet.overflow.keepEdge': 'Kante behalten',
+  'fillet.overflow.keepEdgeOrFallback': 'Kante behalten, sonst überlaufen',
   'fillet.overflow.keepSurface': 'Fläche behalten',
   'plane.offsetSection': 'Versatz',
   'plane.base': 'Parallel zu',
@@ -708,7 +709,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.Consumed':
     '{o0} verschwindet unter einer Verrundung der anderen Konvexität desselben Features vollständig; es bleibt nichts zu verrunden.',
   'error.Operation.Blend.TooBig': 'Der Radius ist entlang {o0} zu groß.',
-  'error.Operation.Blend.Overflow': 'Die Verrundung entlang {o0} läuft über die Kante {o1}.',
+  'error.Operation.Blend.Overflow':
+    'Die Verrundung entlang {o0} läuft über die Kante {o1}, die sich nicht erhalten lässt. Einen anderen Überlauf oder einen anderen Radius wählen.',
   'error.Operation.Blend.CannotExtend':
     'Eine Fläche müsste über ihr Ende hinaus wachsen. Einen kleineren Radius wählen.',
   'error.Operation.Blend.NoCap': 'Die Verrundung lässt sich bei {o0} nicht abschließen.',

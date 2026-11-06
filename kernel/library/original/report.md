@@ -7,8 +7,8 @@
 | Bug | 1 |
 | Built | 133 |
 | Correct | 4543 |
-| FeatureFailed | 66 |
-| ReferenceFailed | 478 |
+| FeatureFailed | 65 |
+| ReferenceFailed | 479 |
 | TranslationFailed | 50 |
 | Unsupported | 4729 |
 
@@ -63,7 +63,7 @@ Correct among the supported parts: 86.2 %.
 |---|---|---|
 | 14 | Fillet Operation.Blend.Unclosed | 00039647 |
 | 9 | Fillet Operation.Blend.NoCap | 00126663 |
-| 9 | Fillet Operation.Blend.TooBig | 00014088 |
+| 8 | Fillet Operation.Blend.TooBig | 00014088 |
 | 5 | Fillet Operation.Blend.IntersectionFailed | 00730930 |
 | 4 | Fillet Operation.Blend.CannotExtend | 00541491 |
 | 3 | Extrude Operation.Boolean.NotManifold | 00189517 |
@@ -88,7 +88,7 @@ Correct among the supported parts: 86.2 %.
 | Parts | Reason | Example |
 |---|---|---|
 | 250 | Unsupported( | 00001406 |
-| 216 | Nurbs( | 00000716 |
+| 217 | Nurbs( | 00000716 |
 | 10 | Import(VertexOffCurve { edge | 00085200 |
 | 2 | Import(OutOfTolerance { cell | 00367231 |
 
@@ -116,18 +116,18 @@ Correct among the supported parts: 86.2 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00013409 | 17812 | Unsupported |
-| 00518456 | 13648 | Correct |
-| 00126663 | 9355 | FeatureFailed |
-| 00546993 | 9145 | Correct |
-| 00229646 | 6504 | Unsupported |
-| 00600312 | 6394 | Correct |
-| 00124464 | 5879 | ReferenceFailed |
-| 00751904 | 5277 | Unsupported |
-| 00898553 | 2706 | Correct |
-| 00297916 | 2373 | Unsupported |
-| 00730930 | 2017 | FeatureFailed |
-| 00839344 | 2016 | Unsupported |
-| 00175349 | 1935 | Unsupported |
-| 00061682 | 1674 | Unsupported |
-| 00662785 | 1665 | Built |
+| 00013409 | 23997 | Unsupported |
+| 00518456 | 13391 | Correct |
+| 00126663 | 8862 | FeatureFailed |
+| 00546993 | 8768 | Correct |
+| 00600312 | 5955 | Correct |
+| 00229646 | 5863 | Unsupported |
+| 00124464 | 5486 | ReferenceFailed |
+| 00751904 | 5044 | Unsupported |
+| 00898553 | 2849 | Correct |
+| 00730930 | 2099 | FeatureFailed |
+| 00297916 | 1976 | Unsupported |
+| 00839344 | 1891 | Unsupported |
+| 00175349 | 1823 | Unsupported |
+| 00662785 | 1796 | Built |
+| 00010215 | 1781 | Correct |

@@ -60,9 +60,9 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 672,
-        "NewtonSolves": 16,
-        "NewtonSteps": 16
+        "CurveEvaluations": 336,
+        "NewtonSolves": 8,
+        "NewtonSteps": 8
       }
     }
   ]

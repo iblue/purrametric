@@ -588,6 +588,71 @@ fn the_bottom_of_a_blind_hole_rounded_with_its_radius_becomes_a_hemisphere() {
     assert_valid_with_volume(&mut world, body, 1000.0 - PI * 4.0 * 4.0 - 2.0 / 3.0 * PI * 8.0);
 }
 
+/// A block 80 x 40 x 30 under z = 0 with a through hole of r = 5 whose axis stands 6 from the side y = -20, and the
+/// top edge of that side.
+fn block_with_a_hole_near_its_side(world: &mut World) -> (BodyId, EdgeId) {
+    let body = block(world, 1, Vec3::new(-40.0, -20.0, -30.0), Vec3::new(40.0, 20.0, 0.0));
+    let frame = Frame::new(Vec3::new(0.0, -14.0, -40.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let tool = column_on(world, 2, frame, 5.0, 50.0);
+    world.boolean(body, &[tool], BoolOp::Subtract).expect("the hole");
+    name_all(world);
+    let edge = edge_between(world, body, Vec3::new(-40.0, -20.0, 0.0), Vec3::new(40.0, -20.0, 0.0));
+    (body, edge)
+}
+
+/// What keeps every overflowed edge or fails.
+fn keeping_every_edge() -> BlendOptions {
+    BlendOptions {
+        overflow: OverflowPolicy {
+            cliff: true,
+            notch: false,
+            keep: true,
+            keep_before_rounds: false,
+        },
+        ..BlendOptions::default()
+    }
+}
+
+#[test]
+fn a_round_keeping_the_rim_of_a_hole_rolls_along_it_and_leaves_more_than_the_notch() {
+    // r = 4 and 5: the contact curve y = -20 + r runs on the side of the axis towards the edge, over the hole. The ball
+    // rolls along the near half of the rim between its crossings, three faces in all, and the round takes less than the
+    // cylinder, which cuts the wall of the hole.
+    for radius in [4.0, 5.0] {
+        let mut kept = World::new();
+        let (body, edge) = block_with_a_hole_near_its_side(&mut kept);
+        let result = fillet_with(&mut kept, body, &[(vec![edge], radius)], keeping_every_edge()).expect("the kept rim");
+        assert_eq!(result.faces.len(), 3, "r = {radius}");
+        let target = 1e-6;
+        let volume = kept.body(body).mass_properties(target).expect("measures").volume;
+        assert_valid_with_volume(&mut kept, body, volume);
+        let mut notched = World::new();
+        let (other, edge) = block_with_a_hole_near_its_side(&mut notched);
+        fillet(&mut notched, other, &[(vec![edge], radius)]).expect("the notch");
+        let plain = notched.body(other).mass_properties(target).expect("measures").volume;
+        assert!(volume > plain + 1.0, "r = {radius}: {volume} kept, {plain} notched");
+    }
+}
+
+#[test]
+fn a_round_that_cannot_keep_the_rim_of_a_hole_fails_where_the_defaults_build() {
+    // r = 8: the contact curve runs past the axis, and the near half of the rim lies under the strip. r = 13: it runs
+    // past the hole altogether, and nothing crosses the rim the strip covers.
+    for radius in [8.0, 13.0] {
+        let mut world = World::new();
+        let (body, edge) = block_with_a_hole_near_its_side(&mut world);
+        let failure = fillet_with(&mut world, body, &[(vec![edge], radius)], keeping_every_edge())
+            .expect_err("no ball keeps that rim");
+        assert!(
+            matches!(failure, BlendError::Overflow(e, _) if e == edge),
+            "r = {radius}: {failure:?}"
+        );
+        let mut world = World::new();
+        let (body, edge) = block_with_a_hole_near_its_side(&mut world);
+        fillet(&mut world, body, &[(vec![edge], radius)]).expect("the defaults run over it");
+    }
+}
+
 #[test]
 fn a_concave_round_runs_straight_over_a_hole_its_contact_curve_crosses() {
     // The inner edge of `l_block` rounded with r = 2, a hole of radius 1 through the wall y = 4 about the contact curve

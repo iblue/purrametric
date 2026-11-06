@@ -381,8 +381,11 @@ pub enum Overflow {
     /// By the convexity of the overflowed edge: it stays where it has the opposite convexity in the middle of the
     /// chain, otherwise the round runs on over it; the default.
     ByConvexity,
-    /// The ball rolls along every overflowed edge, which stays.
+    /// The ball rolls along every overflowed edge, which stays; the fillet fails where it cannot.
     KeepEdge,
+    /// As `KeepEdge` where a ball can keep the edge, a notch or the defaults otherwise: what a translated program holds.
+    /// The UI shows it on such a part and does not offer it.
+    KeepEdgeOrFallback,
     /// The round runs on along the continuation of its support over every overflowed edge and is cut off by the face
     /// behind the edge, which grows or shrinks up to it.
     KeepSurface,
@@ -425,6 +428,7 @@ mod tests {
         for (overflow, text) in [
             (Overflow::ByConvexity, "byConvexity"),
             (Overflow::KeepEdge, "keepEdge"),
+            (Overflow::KeepEdgeOrFallback, "keepEdgeOrFallback"),
             (Overflow::KeepSurface, "keepSurface"),
         ] {
             let spec = FeatureSpec::Fillet {

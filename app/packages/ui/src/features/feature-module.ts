@@ -92,6 +92,8 @@ export interface FeaturePageProps<K extends FeatureKind> {
   readonly spec: SpecOf<K>;
   /** The ids of the selection fields the draft awaits (see `FeatureDraft.awaiting` of the store). */
   readonly awaiting: readonly string[];
+  /** The code of the error with which the kernel failed the previewed feature, or none: a field may show it is at fault. */
+  readonly failure: string | null;
   /**
    * Changes the draft; the page passes the complete new parameters, and the fields the draft awaits if they change
    * (else they stay as they are).

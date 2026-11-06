@@ -7,8 +7,8 @@
 | Bug | 1 |
 | Built | 100 |
 | Correct | 4901 |
-| FeatureFailed | 66 |
-| ReferenceFailed | 147 |
+| FeatureFailed | 65 |
+| ReferenceFailed | 148 |
 | TranslationFailed | 50 |
 | Unsupported | 4735 |
 
@@ -63,7 +63,7 @@ Correct among the supported parts: 93.1 %.
 |---|---|---|
 | 14 | Fillet Operation.Blend.Unclosed | 00039647 |
 | 9 | Fillet Operation.Blend.NoCap | 00126663 |
-| 9 | Fillet Operation.Blend.TooBig | 00014088 |
+| 8 | Fillet Operation.Blend.TooBig | 00014088 |
 | 5 | Fillet Operation.Blend.IntersectionFailed | 00730930 |
 | 4 | Fillet Operation.Blend.CannotExtend | 00541491 |
 | 3 | Extrude Operation.Boolean.NotManifold | 00189517 |
@@ -87,7 +87,7 @@ Correct among the supported parts: 93.1 %.
 
 | Parts | Reason | Example |
 |---|---|---|
-| 112 | Unsupported( | 00009641 |
+| 113 | Unsupported( | 00009641 |
 | 17 | Import(OutOfTolerance { cell | 00026188 |
 | 12 | Import(VertexOffCurve { edge | 00306480 |
 | 2 | Import(Fit { face | 00067828 |
@@ -120,18 +120,18 @@ Correct among the supported parts: 93.1 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00906876 | 16146 | Built |
-| 00546993 | 9961 | Correct |
-| 00126663 | 9605 | FeatureFailed |
-| 00124464 | 7085 | Correct |
-| 00229646 | 6334 | Unsupported |
-| 00380763 | 5626 | ReferenceFailed |
-| 00751904 | 5355 | Unsupported |
-| 00620643 | 4314 | Built |
-| 00646310 | 2907 | ReferenceFailed |
-| 00945693 | 2728 | ReferenceFailed |
-| 00898553 | 2692 | Correct |
-| 00309251 | 2520 | ReferenceFailed |
-| 00839344 | 2276 | Unsupported |
-| 00297916 | 2225 | Unsupported |
-| 00175349 | 2148 | Unsupported |
+| 00906876 | 15964 | Built |
+| 00546993 | 8984 | Correct |
+| 00126663 | 8651 | FeatureFailed |
+| 00124464 | 6408 | Correct |
+| 00229646 | 5596 | Unsupported |
+| 00380763 | 5129 | ReferenceFailed |
+| 00751904 | 5028 | Unsupported |
+| 00620643 | 4032 | Built |
+| 00646310 | 2736 | ReferenceFailed |
+| 00945693 | 2678 | ReferenceFailed |
+| 00898553 | 2642 | Correct |
+| 00309251 | 2287 | ReferenceFailed |
+| 00839344 | 2007 | Unsupported |
+| 00297916 | 1941 | Unsupported |
+| 00730930 | 1929 | FeatureFailed |

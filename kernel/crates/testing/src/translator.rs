@@ -1267,12 +1267,13 @@ impl Builder<'_> {
 
     /// A fillet of constant radius along edges and the edges of faces, with or without tangent propagation.
     ///
-    /// `allowEdgeOverflow : false` asks to keep the edges a blend overflows, [`Overflow::KeepEdge`]: the ball rolls along
-    /// such an edge where the blend can build that, and notches where not. Where a contact curve overflows a whole rim
-    /// (a round wider than the side it stands on, around a ring) no cliff edge is built yet, and the shape is the
-    /// notch's. Library part 00805167 shows the difference: four rounds of radius 3 overflowing a convex edge of 6.6° on
-    /// an extrusion 7 deep take 17.887 mm² per corner with the notch, 16.695 mm² in Onshape. Without it, or with
-    /// `true`, the program leaves the overflow to the defaults of its system, which resolve it by the convexity of the
+    /// `allowEdgeOverflow : false` asks to keep the edges a blend overflows, [`Overflow::KeepEdgeOrFallback`]: the ball
+    /// rolls along such an edge where the blend can build that, and the round notches where not, as the system of the
+    /// references does. Where a contact curve overflows a whole rim (a round wider than the side it stands on, around a
+    /// ring) no cliff edge is built yet, and the shape is the notch's. Library part 00805167 shows the difference: four
+    /// rounds of radius 3 overflowing a convex edge of 6.6° on an extrusion 7 deep take 17.887 mm² per corner with the
+    /// notch, 16.695 mm² in Onshape. Without it, or with `true`, the program leaves the overflow to the defaults of its
+    /// system, which resolve it by the convexity of the
     /// overflowed edge as the blend does, [`Overflow::ByConvexity`].
     ///
     /// `tangentPropagation` propagates only when the program says `true`: a parameter the program leaves out is unset,
@@ -1373,7 +1374,7 @@ impl Builder<'_> {
         let name = self.part.new_feature_name(Token::Fillet);
         self.features.insert(id.to_string(), name.clone());
         let overflow = if map.get("allowEdgeOverflow") == Some(&Expr::Bool(false)) {
-            Overflow::KeepEdge
+            Overflow::KeepEdgeOrFallback
         } else {
             Overflow::ByConvexity
         };
@@ -5666,7 +5667,7 @@ mod tests {
         let allowed = kept.replace("\"allowEdgeOverflow\" : false", "\"allowEdgeOverflow\" : true");
         let left = kept.replace(", \"allowEdgeOverflow\" : false", "");
         for (program, overflow) in [
-            (kept, Overflow::KeepEdge),
+            (kept, Overflow::KeepEdgeOrFallback),
             (allowed, Overflow::ByConvexity),
             (left, Overflow::ByConvexity),
         ] {

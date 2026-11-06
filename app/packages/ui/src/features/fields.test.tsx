@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { translate } from '../i18n/i18n';
-import { IconSelectField, type IconSelectOption } from './fields';
+import { ChoiceField, IconSelectField, type IconSelectOption } from './fields';
 
 // The field needs nothing of the context but the language.
 vi.mock('../context', async (original) => ({
@@ -109,5 +109,30 @@ describe('IconSelectField', () => {
     fireEvent.blur(button);
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(change).not.toHaveBeenCalled();
+  });
+});
+
+const noChange = () => undefined;
+
+/** A list of one option, marked or not. */
+const choiceField = (invalid: boolean) => (
+  <ChoiceField
+    label="preview.label"
+    value="none"
+    options={[{ value: 'none', label: 'preview.none' }]}
+    change={noChange}
+    invalid={invalid}
+  />
+);
+
+describe('ChoiceField', () => {
+  it('marks the list only where its choice is why the feature failed', () => {
+    const { rerender } = render(choiceField(false));
+    const list = screen.getByRole('combobox');
+    expect(list.className).not.toContain('invalid');
+    expect(list.getAttribute('aria-invalid')).toBe('false');
+    rerender(choiceField(true));
+    expect(list.className).toContain('invalid');
+    expect(list.getAttribute('aria-invalid')).toBe('true');
   });
 });

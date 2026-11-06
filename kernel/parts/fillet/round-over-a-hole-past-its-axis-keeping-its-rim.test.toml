@@ -1,0 +1,8 @@
+description = "The block of round-over-a-hole-keeping-its-rim, its edge rounded with r = 20, keeping the edges. The contact curve runs past the axis of the hole, so that the near half of the rim lies under the strip: no ball keeps it, and the fillet says so."
+
+# Only the failure is expected: the body before the failing feature is not checked by hand, the snapshot keeps it so
+# that a change shows.
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Overflow"

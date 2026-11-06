@@ -50,6 +50,7 @@ pub fn kernel_overflow(overflow: Overflow) -> KernelOverflow {
     match overflow {
         Overflow::ByConvexity => KernelOverflow::ByConvexity,
         Overflow::KeepEdge => KernelOverflow::KeepEdge,
+        Overflow::KeepEdgeOrFallback => KernelOverflow::KeepEdgeOrFallback,
         Overflow::KeepSurface => KernelOverflow::KeepSurface,
     }
 }
@@ -59,6 +60,7 @@ pub fn wire_overflow(overflow: KernelOverflow) -> Overflow {
     match overflow {
         KernelOverflow::ByConvexity => Overflow::ByConvexity,
         KernelOverflow::KeepEdge => Overflow::KeepEdge,
+        KernelOverflow::KeepEdgeOrFallback => Overflow::KeepEdgeOrFallback,
         KernelOverflow::KeepSurface => Overflow::KeepSurface,
     }
 }

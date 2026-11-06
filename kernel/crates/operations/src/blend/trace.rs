@@ -2203,6 +2203,9 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
                 first.get_or_insert(failure);
                 options.no_roll_edges.push(crossed);
             }
+            Err(BlendError::Unsupported(BlendUnsupported::Overflow(edge, crossed))) if keeps_or_fails(&options) => {
+                return Err(BlendError::Overflow(edge, crossed));
+            }
             // A sheet reaching farther or a notch is one more try: its failure says less than the first.
             Err(failure) => return Err(first.unwrap_or(failure)),
         }
@@ -2786,6 +2789,7 @@ fn change_supports(
                 Some(edge) if options.overflow.notch && !options.cliff_edges.contains(&edge) => {
                     Ok(Some((edge, failure)))
                 }
+                Some(edge) if keeps_or_fails(options) => Err(BlendError::Overflow(piece.edge, edge)),
                 Some(_) | None => Err(failure),
             };
         }
@@ -2809,6 +2813,9 @@ fn change_supports(
                 if options.overflow.notch && !options.cliff_edges.contains(&edge) =>
             {
                 return Ok(Some((edge, failure)));
+            }
+            (Err(BlendError::CannotExtend(..) | BlendError::TooBig(..)), Some(edge)) if keeps_or_fails(options) => {
+                return Err(BlendError::Overflow(piece.edge, edge));
             }
             (walked, _) => walked?,
         };
@@ -2846,6 +2853,18 @@ fn change_supports(
             // The last piece of the walk is the last part above the change, appended, or the first below it, which
             // keeps the index.
             asked.insert(if upper { traced.len() - 1 } else { i }, last);
+        }
+    }
+    if keeps_or_fails(options) {
+        let rolled_along: BTreeSet<EdgeId> = traced.iter().flat_map(|p| p.rolls_on).flatten().collect();
+        for piece in traced.iter() {
+            for side in 0..2 {
+                if piece.rolls_on[side].is_none()
+                    && let Some(edge) = covered_edge(world, chains, &rolled_along, piece, side)
+                {
+                    return Err(BlendError::Overflow(piece.edge, edge));
+                }
+            }
         }
     }
     Ok(None)
@@ -3126,6 +3145,25 @@ fn walk_beyond(
         } else {
             range_end
         };
+        // A ball that comes back over the edge stands on its support at the crossing there, and past it has no cross
+        // section to rest on: the piece reaches exactly there, and the walk goes on from the support.
+        if let Some((back, on_support)) = at.comes_back {
+            let blended =
+                blend(toward(back)).map_err(|BlendSurfaceError::NoSection(t)| BlendError::TooBig(piece.edge, t))?;
+            let rolled = rolled_piece(piece, blended, toward(back), supports, rolls_on)?;
+            kept_seed = support_place(world, &rolled, 1 - at.side, back);
+            out.push(rolled);
+            at = Change {
+                side: at.side,
+                t: back,
+                kind: leaving,
+                beyond: at.beyond,
+                uv_beyond: on_support,
+                rolls_on: None,
+                comes_back: None,
+            };
+            continue;
+        }
         // A ball on a cliff edge ends where it reaches the face beyond the edge, before anything past that counts, and
         // the blend beyond that end may fold, where its fit is dear: the reach grows from the change in steps that
         // double, each piece asked where the ball leaves the edge.
@@ -3480,6 +3518,9 @@ fn cliff_from_start(
             && rolls_onto_opposite_round(world, options, piece.convex, edge, support))
         .then(|| edge.faces().map(|f| f.id()).find(|&f| f != support))
         .flatten();
+        if second && beyond.is_none() && entry != Overflowed::Cliff && keeps_or_fails(options) {
+            return Err(BlendError::Overflow(piece.edge, crossed));
+        }
         if (edge.is_smooth() && !options.overflow.keep && beyond.is_none())
             || rounded
             || (beyond.is_none() && !rolls_along(entry))
@@ -3695,15 +3736,20 @@ fn rolls_along(entry: Overflowed) -> bool {
     matches!(entry, Overflowed::Cliff | Overflowed::Kept)
 }
 
+/// Whether the options keep every overflowed edge and allow no notch where that cannot be built, so that the blend
+/// fails instead of notching over an edge that was asked to stay.
+fn keeps_or_fails(options: &BlendOptions) -> bool {
+    options.overflow.keep && !options.overflow.notch
+}
+
 /// The entry of the table of overflows: at the end of a chain a notch, a cliff edge only if `crossed` is named one; in
 /// the middle of a chain, over an edge of the opposite convexity a cliff edge if the options allow it, else a notch if
 /// they allow it, else a cliff edge if the edge is named one.
 ///
 /// Addition: the option `keep` asks for a cliff edge over an edge of the same convexity or a smooth edge too, as far
 /// as one can be built. A smooth boundary of an earlier blend still constrains an explicitly kept contact; its G1
-/// status must not select a different overflow policy.
-/// Where none can, the blend notches as without it. Measured on the library, whose programs say to keep edges: over 7
-/// parts the notch gives what their references hold, so such a program does not rule the notch out.
+/// status must not select a different overflow policy. Where none can, the blend notches if the options allow a notch
+/// and fails otherwise ([`keeps_or_fails`]).
 ///
 /// # Cost
 /// The convexity of the edge at its middle.
@@ -3721,7 +3767,7 @@ fn overflowed(options: &BlendOptions, convex: bool, crossed: EdgeRef<'_>, at_cha
     }
     if of_opposite_convexity(convex, crossed) && options.overflow.cliff {
         Overflowed::Cliff
-    } else if options.overflow.keep && options.overflow.cliff && options.overflow.notch {
+    } else if options.overflow.keep && options.overflow.cliff {
         Overflowed::Kept
     } else if options.overflow.notch {
         Overflowed::Notch
@@ -3798,11 +3844,11 @@ fn crosses_chain_square(world: &World, piece: &TracedPiece, crossed: EdgeRef<'_>
 /// and is convex. A concave edge in such a loop is the foot of something standing on the support: nothing opens there,
 /// and the ball rolls along it as along any edge (library part 00735373, whose reference holds that round).
 ///
-/// Decision: a contact curve that crosses such an edge comes back to its support beyond the hole, and the blend runs
-/// straight over the hole, which opens on it: no ball rolls around the rim, whatever the convexity of the edge. In the
-/// reference of library part 00216418 the concave round of r = 5 is one cylinder through a hole of r = 2.75 in its
-/// wall. Rejected: the cliff edge the table gives over an edge of the opposite convexity, which rolled into a place
-/// with no cross section and failed with `TooBig`.
+/// Decision: unless the options keep the edge or fail, a contact curve that crosses such an edge comes back to its support
+/// beyond the hole, and the blend runs straight over the hole, which opens on it: no ball rolls around the rim, whatever
+/// the convexity of the edge. In the reference of library part 00216418 the concave round of r = 5 is one cylinder
+/// through a hole of r = 2.75 in its wall. Rejected: the cliff edge the table gives over an edge of the opposite
+/// convexity, which is what a program that keeps the edge asks for, not what the defaults give.
 ///
 /// # Cost
 /// The outer loop of each support that holds the edge.
@@ -3814,6 +3860,56 @@ fn bounds_a_hole_of_a_support(piece: &TracedPiece, crossed: EdgeRef<'_>) -> bool
                     .outer_loop()
                     .is_some_and(|outer| l.face().loops().position(|lp| lp.id() == l.r#loop().id()) != Some(outer))
         })
+}
+
+/// How near to the axis of a hole the contact curve of a round may run for a ball to roll along its rim, as a share of
+/// the radius of the rim. Past this the foot of the ball on the rim turns more than 64 times as fast as the ball moves,
+/// and the fit of the blend needs ever more spans: on a hole of r = 10.65 the round takes 0.9 s at 0.85 from the axis,
+/// 6 s at 0.15 (1/71 of the rim) and more than 2 minutes at 0.05. A fillet that fails at once tells the user more than
+/// one that does not come back. Depends on what a preview may take, not on the model.
+const RIM_AXIS_CLEARANCE: f64 = 1.0 / 64.0;
+
+/// Whether `crossed` is the rim of a hole of a support of `piece` that no ball can keep: the contact curve runs past the
+/// centre of curvature of the rim, seen from the blended edge, or within [`RIM_AXIS_CLEARANCE`] of it.
+///
+/// Decision: keeping such a rim fails ([`keeps_or_fails`]) where the ball would otherwise be sent along it. Past the
+/// axis the ball stands square to the rim at its nearest point, now on the far side, and the near side is cut away by
+/// the band it spans.
+///
+/// # Cost
+/// The derivatives of the rim at its middle, a projection on the blended edge and a point of the contact curve.
+fn no_ball_keeps_the_rim(world: &World, piece: &TracedPiece, crossed: EdgeRef<'_>) -> bool {
+    if !bounds_a_hole_of_a_support(piece, crossed) {
+        return false;
+    }
+    let Some(contact) = (0..2)
+        .find(|&side| crossed.lanes().any(|l| l.face().id() == piece.supports[side]))
+        .and_then(|side| piece.contacts[side].as_ref())
+    else {
+        return false;
+    };
+    let at = (crossed.t0() + crossed.t1()) / 2.0;
+    let d = crossed.curve().derivatives(at, 2);
+    let Some(bend) = d.curvature() else {
+        return false;
+    };
+    let reach = bend.dot(bend);
+    if !matches!(classify(reach, ANGULAR_RESOLUTION), Comparison::Greater) {
+        return false;
+    }
+    let centre = d.at(0) + bend * (1.0 / reach);
+    let clearance = RIM_AXIS_CLEARANCE * centre.dist(d.at(0));
+    let e = world.edge(piece.edge);
+    let (t0, t1) = piece.edge_range(world);
+    let (u, _) = e.curve().project(centre, t0, t1);
+    let on_contact = contact.curve.eval(u);
+    let Some(towards) = (e.curve().eval(u) - on_contact).normalized() else {
+        return false;
+    };
+    !matches!(
+        classify((centre - on_contact).dot(towards), clearance),
+        Comparison::Less
+    )
 }
 
 /// The change of support of `piece` where the contact curve on `side` crosses an edge that the table of overflows
@@ -3865,7 +3961,10 @@ fn cliff_at(
     if at_end(piece.range.0) || at_end(piece.range.1) {
         return None;
     }
-    if crosses_chain_square(world, piece, edge, lane_t, t) || bounds_a_hole_of_a_support(piece, edge) {
+    if crosses_chain_square(world, piece, edge, lane_t, t)
+        || (bounds_a_hole_of_a_support(piece, edge) && !keeps_or_fails(options))
+        || no_ball_keeps_the_rim(world, piece, edge)
+    {
         return None;
     }
     let curve = cliff_support(world, support, edge.id())?;
@@ -3876,6 +3975,7 @@ fn cliff_at(
         beyond: support,
         uv_beyond: curve.place(lane_t, piece.blended.centre_at(t)),
         rolls_on: Some(edge.id()),
+        comes_back: None,
     })
 }
 
@@ -3976,6 +4076,7 @@ fn cliff_exit(
         beyond: face,
         uv_beyond: world.edge(edge).lane_in(face)?.pcurve().eval(s),
         rolls_on: None,
+        comes_back: None,
     })
 }
 
@@ -4033,6 +4134,9 @@ struct Change {
     /// The cliff edge the ball rolls along beyond the crossing; `beyond` is then the support before it, whose edge it
     /// is.
     rolls_on: Option<EdgeId>,
+    /// Where the ball that rolls along that edge stands on the support again ([`returns_over`]), as the next crossing
+    /// of the same edge by the same contact curve has it: the parameter, and the parameters of the place on the support.
+    comes_back: Option<(f64, Vec2)>,
 }
 
 /// The changes of support of a piece along its edge ([`change_supports`]): the crossings of its contact curves with
@@ -4086,9 +4190,12 @@ fn changes(
             continue;
         };
         // A ball on a cliff edge leaves it where it comes to the face beyond; its contact curve is that edge, which
-        // crosses nothing of the loop it belongs to.
+        // crosses nothing of the loop it belongs to. A ball that returns over the edge ends with its piece
+        // ([`pair_returns`]); its angle says nothing near the ends, where it turns less than the angular resolution.
         if let Some(edge) = piece.rolls_on[side] {
-            out.extend(cliff_end(world, piece, side, edge));
+            if !(keeps_or_fails(rules.0) && returns_over(piece, world.edge(edge))) {
+                out.extend(cliff_end(world, piece, side, edge));
+            }
             continue;
         }
         let support = piece.supports[side];
@@ -4163,7 +4270,11 @@ fn changes(
                 beyond,
                 uv_beyond,
                 rolls_on: None,
+                comes_back: None,
             });
+        }
+        if keeps_or_fails(rules.0) {
+            pair_returns(world, piece, side, contact, &mut out);
         }
         *slot = crossings;
     }
@@ -4171,6 +4282,118 @@ fn changes(
         changes: out,
         crossings: all,
     })
+}
+
+/// Whether a ball that rolls along `edge`, a sharp edge of a support of `piece`, stands on that support again where its
+/// contact curve comes back over the same edge, and nowhere else: over an edge of the same convexity, whose wedge the
+/// centre of the ball never enters ([`cliff_exit`]), and over the rim of a hole. The centre runs over the hole or the
+/// bay there, and the ball touches the near side of the rim up to where the centre passes the rim again.
+///
+/// # Cost
+/// The convexity of the edge at its middle and the outer loop of each support that holds it.
+fn returns_over(piece: &TracedPiece, edge: EdgeRef<'_>) -> bool {
+    !edge.is_smooth() && (!of_opposite_convexity(piece.convex, edge) || bounds_a_hole_of_a_support(piece, edge))
+}
+
+/// Tells the changes of `out` on `side` onto an edge the ball returns over ([`returns_over`]) where it comes back: at
+/// the nearest change of the other kind over the same edge, on the side of the change the ball rolls away to.
+///
+/// Decision: from the crossing itself, not from the angle of the ball on the edge as over an edge of the opposite
+/// convexity. The crossing is the place where the curve on the support, which the next piece stands on, meets the edge;
+/// the angle comes to rest within the angular resolution before it (on the round of r = 13 over a hole of r = 10.65,
+/// 1.3e-4 before), and the next piece would then cross the edge again and roll on it once more.
+///
+/// # Cost
+/// Quadratic in the changes on the side, of which a contact curve has few; a point of the curve per pair.
+fn pair_returns(world: &World, piece: &TracedPiece, side: usize, contact: &ContactCurve, out: &mut [Change]) {
+    let found: Vec<Option<(f64, Vec2)>> = out
+        .iter()
+        .map(|change| {
+            let edge = change
+                .rolls_on
+                .filter(|&e| change.side == side && returns_over(piece, world.edge(e)))?;
+            let ahead = match change.kind {
+                Transition::Leaving => Comparison::Greater,
+                Transition::Entering | Transition::Touching => Comparison::Less,
+            };
+            out.iter()
+                .filter(|other| {
+                    other.side == side
+                        && other.rolls_on == Some(edge)
+                        && other.kind != change.kind
+                        && compare_parameters(other.t, change.t) == ahead
+                })
+                .map(|other| other.t)
+                .min_by(|a, b| {
+                    compare_exact(
+                        (a - change.t).abs(),
+                        (b - change.t).abs(),
+                        "distances in u from the change, the nearest of which is the next; a tie is the same place",
+                    )
+                })
+                .map(|t| (t, contact.on_support.eval(t)))
+        })
+        .collect();
+    for (change, back) in out.iter_mut().zip(found) {
+        if back.is_some() {
+            change.comes_back = back;
+        }
+    }
+}
+
+/// The first sharp edge of a hole or of the foot of something standing on the support `side` of `piece`, neither rounded
+/// itself nor rolled along by a ball (`rolled_along`), that no contact curve crosses and the strip of the blend covers: it lies between the contact curve and the blended edge, and the
+/// blend removes it whole.
+///
+/// Why: the crossings of a contact curve tell of what it runs over, and nothing crosses the rim of a hole that lies
+/// wholly under the round, e.g. the round of r = 30 of a block whose hole of r = 10.65 stands 3.2 from its side.
+/// Where edges are to be kept that rim is lost like any other ([`keeps_or_fails`]).
+///
+/// # Cost
+/// A projection and two points per edge in the other loops of the support.
+fn covered_edge(
+    world: &World,
+    chains: &[Chain],
+    rolled_along: &BTreeSet<EdgeId>,
+    piece: &TracedPiece,
+    side: usize,
+) -> Option<EdgeId> {
+    let contact = piece.contacts[side].as_ref()?;
+    let face = world.face(piece.supports[side]);
+    let outer = face.outer_loop()?;
+    let e = world.edge(piece.edge);
+    let (t0, t1) = piece.edge_range(world);
+    face.loops()
+        .enumerate()
+        .filter(|&(k, _)| k != outer)
+        .find_map(|(_, lp)| {
+            lp.lanes()
+                .map(|l| l.edge())
+                .filter(|edge| {
+                    !edge.is_smooth()
+                        && !rolled_along.contains(&edge.id())
+                        && !chains.iter().any(|c| c.edges.contains(&edge.id()))
+                })
+                .find_map(|edge| {
+                    let point = edge.curve().eval((edge.t0() + edge.t1()) / 2.0);
+                    let (u, _) = e.curve().project(point, t0, t1);
+                    let inside = matches!(
+                        (compare_parameters(u, t0), compare_parameters(u, t1)),
+                        (Comparison::Greater, Comparison::Less)
+                    );
+                    let on_edge = e.curve().eval(u);
+                    let covered = inside
+                        && matches!(
+                            compare_with_tolerance(
+                                point.dist(on_edge),
+                                contact.curve.eval(u).dist(on_edge),
+                                LINEAR_RESOLUTION
+                            ),
+                            Comparison::Less
+                        );
+                    covered.then(|| edge.id())
+                })
+        })
 }
 
 /// The face a contact curve enters where it crosses the loop of its support `support` across smooth edges only, with
@@ -7829,7 +8052,11 @@ impl<'w> Builder<'w> {
             crosses_chain_square(self.world, piece, crossed, at, t)
         };
         match overflowed(self.options, chain.convex, crossed, at_chain_end) {
-            Overflowed::Notch | Overflowed::Kept => Ok(()),
+            Overflowed::Notch => Ok(()),
+            Overflowed::Kept | Overflowed::Cliff if keeps_or_fails(self.options) => {
+                Err(BlendError::Overflow(piece.edge, crossed.id()))
+            }
+            Overflowed::Kept => Ok(()),
             Overflowed::Cliff
                 if self.options.overflow.notch && (square() || bounds_a_hole_of_a_support(piece, crossed)) =>
             {
@@ -9399,6 +9626,7 @@ mod tests {
         let face = ring.pieces[0].supports[0];
         let change = |t: f64| Change {
             rolls_on: None,
+            comes_back: None,
             side: 0,
             t,
             kind: Transition::Leaving,
@@ -9525,6 +9753,7 @@ mod tests {
         let beyond = world.body(body).faces().next().expect("a face").id();
         let change = |side: usize, t: f64, kind: Transition| Change {
             rolls_on: None,
+            comes_back: None,
             side,
             t,
             kind,

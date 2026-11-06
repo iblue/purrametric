@@ -1618,7 +1618,7 @@ impl<'s> Search<'s> {
             }
             if !raw.closed
                 && singular.is_empty()
-                && !is_longer_than(&raw.curve, raw.t0, raw.t1, MIN_FEATURE_FACTOR * self.tol)
+                && (point || !is_longer_than(&raw.curve, raw.t0, raw.t1, MIN_FEATURE_FACTOR * self.tol))
             {
                 // The branch leaves the parameter ranges both ways within the minimum size of its seed: it touches a
                 // bound from outside or grazes it, and within the ranges it is no edge, only a point of the bound.

@@ -831,8 +831,19 @@ fn the_round_of_the_rim_of_a_wall_lower_than_the_radius_rolls_along_its_foot_at_
 }
 
 #[test]
-fn the_round_of_the_rim_of_a_wall_lower_than_the_radius_keeping_the_edges_rolls_along_its_foot_at_every_radius() {
-    sweep_wall(WALL_KEEPING_THE_EDGE_TEST);
+fn the_round_of_the_rim_of_a_wall_lower_than_the_radius_keeping_the_edges_fails_where_it_takes_the_whole_top() {
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test(WALL_KEEPING_THE_EDGE_TEST);
+    let (stays, gone): (Vec<f64>, Vec<f64>) = wall_radii().into_iter().partition(|&r| r < WALL_TOP_GONE);
+    let points = runner
+        .sweep_fillet(&test, "Fillet 1", &stays)
+        .expect("the part has the fillet");
+    assert_builds_following(&points, 1, Volume::Falls);
+    assert_faces(&points, |_| WALL_FACES.0);
+    let points = runner
+        .sweep_fillet(&test, "Fillet 1", &gone)
+        .expect("the part has the fillet");
+    assert_fails_cleanly(&points, 1, "Fillet 1");
 }
 
 /// The same round keeping the surface: it runs on along the continuation of the face of the wall, cut off by the plate.

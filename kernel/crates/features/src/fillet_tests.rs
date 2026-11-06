@@ -329,7 +329,7 @@ fn a_fillet_overflows_by_convexity_unless_asked_to_keep_the_edge_or_the_surface(
     }];
     let plain = FilletFeature::new(name, sets, true);
     assert_eq!(plain.overflow(), Overflow::ByConvexity);
-    for overflow in [Overflow::KeepEdge, Overflow::KeepSurface] {
+    for overflow in [Overflow::KeepEdge, Overflow::KeepEdgeOrFallback, Overflow::KeepSurface] {
         let chosen = plain.clone().with_overflow(overflow);
         assert_eq!(chosen.overflow(), overflow);
         assert_eq!(chosen.with_overflow(Overflow::ByConvexity), plain);
@@ -340,7 +340,9 @@ fn a_fillet_overflows_by_convexity_unless_asked_to_keep_the_edge_or_the_surface(
 fn the_overflow_by_convexity_is_the_default_of_the_blend_and_the_others_resolve_every_edge_alike() {
     assert_eq!(Overflow::ByConvexity.policy(), OverflowPolicy::default());
     let edge = Overflow::KeepEdge.policy();
-    assert!(edge.cliff && edge.notch && edge.keep, "{edge:?}");
+    assert!(edge.cliff && !edge.notch && edge.keep, "{edge:?}");
+    let fallback = Overflow::KeepEdgeOrFallback.policy();
+    assert!(fallback.cliff && fallback.notch && fallback.keep, "{fallback:?}");
     let surface = Overflow::KeepSurface.policy();
     assert!(!surface.cliff && surface.notch && !surface.keep, "{surface:?}");
 }
@@ -348,7 +350,13 @@ fn the_overflow_by_convexity_is_the_default_of_the_blend_and_the_others_resolve_
 #[test]
 fn the_lid_of_the_block_is_the_same_whatever_the_overflow() {
     // A round of 2 on the block of 20 × 10 × 5 overflows no edge: the choice changes nothing.
-    let volumes = [Overflow::ByConvexity, Overflow::KeepEdge, Overflow::KeepSurface].map(|overflow| {
+    let volumes = [
+        Overflow::ByConvexity,
+        Overflow::KeepEdge,
+        Overflow::KeepEdgeOrFallback,
+        Overflow::KeepSurface,
+    ]
+    .map(|overflow| {
         let mut block = block();
         let lid = face_reference(&block.part, 1, Token::End);
         let name = block.part.new_feature_name(Token::Fillet);
