@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The same round at a twist of one degree, where the crease is a quarter of a degree."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Unsupported.Crease"
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 154772.9246367044
+area = 20953.558197311595
+centroid = [3.593532001797297, -0.02811642507798576, 54.18021837014683]

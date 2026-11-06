@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A round without propagation of the edge along the arc of a sweep along a line and a tangent arc: it ends at its cross section at the joint with an end face."
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 10
+edges = 23
+vertices = 15
+genus = 0
+volume = 154707.78350146557
+area = 20911.596503438555
+centroid = [3.580314182055762, -0.004781549187180927, 54.177442962212524]

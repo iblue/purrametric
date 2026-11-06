@@ -259,6 +259,14 @@ why = "Two contact curves lie on each other along a part of their length only, a
 part = "fillet/library-part-00610229-whose-contact-curves-lie-on-each-other-along-a-part-only"
 stops = [[2.5, "Operation.Blend.Unsupported.Strip"]]
 
+[[case]]
+id = "crease-across-a-chain"
+title = "Crease across a chain"
+group = "error"
+why = "A twisted sweep at the jump of the curvature of its path: the edge goes on, its faces end in a slight crease, and the balls of both sides leave a gap at a ridge."
+part = "bugs/round-across-the-crease-of-a-sweep-twisted-by-half-a-turn"
+stops = [[3.0, "Operation.Blend.Unsupported.Crease"]]
+
 [[uncovered]]
 error = "Operation.Blend.ConsumesBody"
 reason = "Needs rounds whose regions all lose their boundary, or a choice of regions that fails. The rims of a cylinder as high as wide now close around a ball, and no model in the parts reaches it."

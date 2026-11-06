@@ -66,6 +66,12 @@
 //!   those blends do not meet, fold themselves or change their support on the side of the fold,
 //!   [`BlendUnsupported::Fold`]; a fold at the end of a chain or around a ring edge, where no blend takes over, and
 //!   every fold of a procedural blend surface stay [`BlendError::TooBig`].
+//! - **Creases across a chain:** where an edge goes on almost along itself at a vertex and both of its faces end there
+//!   in a slight crease (a twisted sweep at a jump of the curvature of its path), the contact curves of both sides
+//!   cross the edges of the crease at different places. At a valley the blends and the faces cut each other in curves
+//!   that close; at a ridge the ball rolls over the crease, and a gap stays that needs a patch of its own. The plane of
+//!   a cross section does not close it either: it leans against the edges of the crease by the twist, so that the
+//!   contact curves leave their supports before they reach it. [`BlendUnsupported::Crease`].
 //! - **Options:** propagation, the style of corners, the order of rounds, the policy of overflows and the cliff
 //!   edges; setbacks join with the setback patch.
 //! - **Errors of the second round** name the edges and vertices of the call where the second round works on their
@@ -311,6 +317,10 @@ pub enum BlendUnsupported {
     /// cross; or the contact curve of the trimmed band changes its support. Where none of this holds, the band is
     /// trimmed at its apex and the blends beside it meet each other.
     Fold(EdgeId),
+    /// The edge goes on at the vertex almost along itself, but no face goes on with it: both of its faces end at the
+    /// vertex in edges across the chain with a slight crease, as where a twisted sweep passes a jump of the curvature
+    /// of its path. The balls of both sides leave a gap at a ridge of such a crease, which needs a patch of its own.
+    Crease(VertexId),
 }
 
 /// Why a blend failed. All are failures, not bugs: they depend on the model.
@@ -465,7 +475,7 @@ fn step_failed(world: &World, e: &BlendError) {
                 | BlendUnsupported::Ring(x)
                 | BlendUnsupported::Fold(x) => edges.push(*x),
                 BlendUnsupported::Overflow(a, b) | BlendUnsupported::Support(a, b) => edges.extend([*a, *b]),
-                BlendUnsupported::Vertex(v) => vertices.push(*v),
+                BlendUnsupported::Vertex(v) | BlendUnsupported::Crease(v) => vertices.push(*v),
                 BlendUnsupported::Strip(f) => faces.push(*f),
             },
         }
@@ -1208,6 +1218,7 @@ impl Lineage {
                 BlendUnsupported::Overflow(x, y) => BlendUnsupported::Overflow(e(x), e(y)),
                 BlendUnsupported::Support(x, y) => BlendUnsupported::Support(e(x), e(y)),
                 BlendUnsupported::Vertex(x) => BlendUnsupported::Vertex(v(x)),
+                BlendUnsupported::Crease(x) => BlendUnsupported::Crease(v(x)),
                 BlendUnsupported::Strip(f) => BlendUnsupported::Strip(f),
             }),
             BlendError::CannotExtend(ExtendTarget::Face(_), _)

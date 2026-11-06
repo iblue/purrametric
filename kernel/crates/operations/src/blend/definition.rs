@@ -182,6 +182,13 @@ pub(super) fn chains(
         }
     }
     let refused = grow(world, &mut edges, propagate);
+    for &edge in edges.keys() {
+        for v in world.edge(edge).vertices() {
+            if ends_in_a_crease(world, edge, v.id()) {
+                return Err(BlendError::Unsupported(BlendUnsupported::Crease(v.id())));
+            }
+        }
+    }
     let links = links(world, &edges)?;
     let mut chains = order(world, &edges, &links);
     for chain in &mut chains {
@@ -373,6 +380,58 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
         .edges()
         .all(|x| x.id() == e || x.id() == f || smooth_at_joint(x))
 }
+
+/// True if `e` goes on at `v` almost along itself in an edge with none of its faces, and the only other edges at `v` run
+/// across it between their faces in slight creases, at least one of them not smooth ([`BlendUnsupported::Crease`]).
+///
+/// Decision: decided before the search for the sheet, which would fail in any case and spend up to a second per pair
+/// of faces on it: the blends cross each other and the faces beyond at a shallow angle, where the subdivision for the
+/// start points gives up. Rejected: taking the end as a cap, which leaves the gap at a ridge open; and ending at the
+/// cross section, whose plane the contact curves do not reach on their supports, since it leans against the crease.
+///
+/// # Cost
+/// The tangents and openings of the edges at the vertex.
+fn ends_in_a_crease(world: &World, e: EdgeId, v: VertexId) -> bool {
+    let edge = world.edge(e);
+    let own = faces(edge);
+    let slight = |angle: f64| compare_with_tolerance(angle, CREASE_ANGLE, ANGULAR_RESOLUTION) != Comparison::Greater;
+    let vertex = world.vertex(v);
+    // Whether a face goes on first, which takes no evaluation: at most vertices of a chain one does.
+    let goes_on = |f: EdgeRef<'_>| {
+        f.id() != e
+            && f.lanes().count() == 2
+            && !f.is_smooth()
+            && !f.is_slit()
+            && !faces(f).iter().any(|x| own.contains(x))
+            && {
+                let (_, leaving) = edge.leaving(v);
+                let (_, tangent) = f.leaving(v);
+                slight(leaving.angle(-tangent))
+            }
+    };
+    let Some(next) = vertex.edges().find(|&f| goes_on(f)) else {
+        return false;
+    };
+    let across: Vec<EdgeRef<'_>> = vertex.edges().filter(|x| x.id() != e && x.id() != next.id()).collect();
+    let creased = |x: &EdgeRef<'_>| {
+        let (t, _) = x.leaving(v);
+        match x.convexity(t) {
+            Convexity::Convex(a) | Convexity::Concave(a) => slight(a),
+            Convexity::Smooth => false,
+        }
+    };
+    !across.is_empty()
+        && across
+            .iter()
+            .all(|x| x.lanes().count() == 2 && (x.is_smooth() || creased(x)))
+        && across.iter().any(|x| !x.is_smooth() && creased(x))
+}
+
+/// The largest angle at which an edge goes on and a crease lies across a chain for [`ends_in_a_crease`], in radians: 30
+/// degrees. A rectangle swept along a line and an arc tangent to it creases by up to 17 degrees at a twist of 90 degrees
+/// (measured on a part of 59 by 24 mm with a radius of 62 mm), and the balls of the blends reach over the crease from
+/// both sides up to this angle. A round value above it, far from the sharp edges that cap a blend.
+const CREASE_ANGLE: f64 = std::f64::consts::PI / 6.0;
 
 /// The largest kink at a vertex over which a blend with propagation goes on along the next edge, in radians: 5 degrees,
 /// between the tangents of both edges and across the edge between their side faces.

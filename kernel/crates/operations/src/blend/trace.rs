@@ -7633,7 +7633,12 @@ impl<'w> Builder<'w> {
             };
             let span = crossing.lanes[0];
             let x = face.lane_at(span.lane).edge();
-            if x.is_smooth() {
+            // Decision: where the next edge of the chain lies almost along it and was left out, the blend ends at x, whose
+            // support continues tangentially: its contact curve would go on with no ball to carry it, as a part with the
+            // round of one of two tangent edges asks. Rejected: failing with `NoCap` there, for a fillet of an edge the
+            // user chose without its continuation.
+            let left_out = self.tangent.iter().any(|&(e, end, _)| e == piece.edge && end == k);
+            if x.is_smooth() && !left_out {
                 // The support continues across x tangentially: the blend changes its support there instead of ending
                 // (B2), which the segments resolve or refuse.
                 return Ok(None);

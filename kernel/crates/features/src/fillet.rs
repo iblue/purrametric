@@ -577,7 +577,7 @@ fn blend_failure(world: &World, error: BlendError) -> FeatureError {
             BlendUnsupported::Overflow(e, x) | BlendUnsupported::Support(e, x) => {
                 (vec![world.edge_name(e), world.edge_name(x)], None)
             }
-            BlendUnsupported::Vertex(v) => (vec![world.vertex_name(v)], None),
+            BlendUnsupported::Vertex(v) | BlendUnsupported::Crease(v) => (vec![world.vertex_name(v)], None),
             BlendUnsupported::Strip(f) => (vec![world.face_name(f)], None),
         },
     };

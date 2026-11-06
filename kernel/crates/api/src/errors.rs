@@ -421,6 +421,7 @@ impl Coded for BlendError {
                     BlendUnsupported::Support(..) => "Support",
                     BlendUnsupported::Ring(_) => "Ring",
                     BlendUnsupported::Fold(_) => "Fold",
+                    BlendUnsupported::Crease(_) => "Crease",
                 });
             }
         }

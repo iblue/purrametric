@@ -739,6 +739,8 @@ export const en = {
     'Something lies on {o0} where the round would remove it, such as a hole or another edge; such a round cannot be built yet.',
   'error.Operation.Blend.Unsupported.Fold':
     'The round along {o0} is larger than the curvature of the arc it follows, and the rounds beside it cannot take over there; such a round cannot be built yet. Choose a smaller radius.',
+  'error.Operation.Blend.Unsupported.Crease':
+    'The round cannot pass the crease across the chain at {o0}, where a twisted sweep passes a jump in the curvature of its path.',
   'error.Operation.Boolean.OpenOperand': '{o0} is not closed.',
   'error.Operation.Boolean.ToleranceExceeded': 'The combination needs a tolerance above the limit.',
   'error.Operation.Boolean.BelowMinimumSize': '{o0} and {o1} come closer than the minimum size.',
