@@ -1,5 +1,6 @@
 //! Shapes: what one gesture of a drawing tool creates at once, from the points it was given and the positions of its
-//! last clicks: an arc through three points, an arc around a centre, a straight slot, a rectangle, a circle.
+//! last clicks: an arc through three points, an arc around a centre, an arc leaving along a tangent, a straight slot, a
+//! rectangle, a circle.
 //!
 //! The construction belongs to the sketch and not to the tool: the sketch decides by its tolerances whether the clicks
 //! determine a shape ([`SketchError::NoShape`] if not), and the preview of a batch and the batch itself are one
@@ -23,7 +24,7 @@ use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 
-/// Names a [`Shape::ArcThrough`] creates: the arc, its centre and the point in its middle.
+/// Names a [`Shape::ArcThrough`] or a [`Shape::TangentArc`] creates: the arc, its centre and the point in its middle.
 const ARC_THROUGH_NAMES: usize = 3;
 
 /// Names a [`Shape::CenterArc`] creates at least: the arc and the point in its middle; a new end is one more.
@@ -67,6 +68,17 @@ pub enum Shape<R> {
         end: Option<R>,
         /// Whether the arc runs counterclockwise from `start`, else clockwise.
         counterclockwise: bool,
+    },
+    /// The circular arc from `start` to `end` that leaves `start` in the direction `tangent`, with a new centre and a new
+    /// point in its middle. Fills a gap: the arc a user continues from a curve. What it is tangent to is a relation the
+    /// tool adds, as for every snap; `tangent` only decides where the arc lies, as the positions of the other shapes do.
+    TangentArc {
+        /// Start point.
+        start: R,
+        /// End point.
+        end: R,
+        /// The direction the arc leaves its start in; its length does not matter.
+        tangent: Vec3,
     },
     /// A straight slot around the centres of its ends: two lines and two half circles on four new points, the lines
     /// `Tangent` to both arcs (which makes them parallel) and the arcs `EqualRadius`. In order around the slot: the line
@@ -113,7 +125,7 @@ impl<R> Shape<R> {
     /// O(1).
     pub fn created(&self) -> usize {
         match self {
-            Shape::ArcThrough { .. } => ARC_THROUGH_NAMES,
+            Shape::ArcThrough { .. } | Shape::TangentArc { .. } => ARC_THROUGH_NAMES,
             Shape::CenterArc { end: Some(_), .. } => CENTER_ARC_NAMES,
             Shape::CenterArc { end: None, .. } => CENTER_ARC_NAMES + 1,
             Shape::Slot { .. } => SLOT_NAMES,
@@ -130,6 +142,11 @@ impl<R> Shape<R> {
                 start: f(start)?,
                 end: f(end)?,
                 through: *through,
+            },
+            Shape::TangentArc { start, end, tangent } => Shape::TangentArc {
+                start: f(start)?,
+                end: f(end)?,
+                tangent: *tangent,
             },
             Shape::CenterArc {
                 center,
@@ -252,6 +269,36 @@ impl ShapeBuilder<'_> {
         let center = self.point(at);
         // The middle lies on the bisector of the chord, on the side of the third point, also beyond a half circle.
         let mid = self.point(at + bulge * (a - at).length());
+        let geometry = ArcEntity {
+            center,
+            start,
+            mid,
+            end,
+        };
+        self.arc(geometry).map(drop)
+    }
+
+    /// See [`Shape::TangentArc`]. The circle touching the tangent at the start through the end has its centre on the
+    /// normal at the start, equally far from both: r = |c|² / (2 c · n) for the chord c and the unit normal n.
+    fn tangent_arc(&mut self, start: SketchPointId, end: SketchPointId, tangent: Vec2) -> Result<(), SketchError> {
+        let (from, to) = (self.at(start), self.at(end));
+        let (leaving, _) = span(Vec2::ZERO, tangent)?;
+        let (chord, length) = span(from, to)?;
+        let left = leaving.perpendicular();
+        let height = (to - from).dot(left);
+        // An end on the tangent itself has no circle: its height says how far it lies off a straight line.
+        let counterclockwise = match classify(height, LINEAR_RESOLUTION) {
+            Comparison::Greater => true,
+            Comparison::Less => false,
+            Comparison::Within => return Err(SketchError::NoShape),
+        };
+        let signed_radius = length * length / (2.0 * height);
+        let at = from + left * signed_radius;
+        let center = self.point(at);
+        // An arc running counterclockwise lies right of its chord, whichever part of a turn it covers.
+        let side = chord.perpendicular();
+        let radius = (from - at).length();
+        let mid = self.point(at + if counterclockwise { -side } else { side } * radius);
         let geometry = ArcEntity {
             center,
             start,
@@ -413,6 +460,7 @@ impl Sketch {
         };
         match *shape {
             Shape::ArcThrough { start, end, through } => builder.arc_through(start, end, through.xy())?,
+            Shape::TangentArc { start, end, tangent } => builder.tangent_arc(start, end, tangent.xy())?,
             Shape::CenterArc {
                 center,
                 start,
@@ -434,7 +482,7 @@ impl Sketch {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{FRAC_1_SQRT_2, PI};
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 
     use pm_geometry::CurveEval;
     use pm_naming::Name;
@@ -502,6 +550,16 @@ mod tests {
             through,
         };
         sketch.add_shape(shape, false).expect("an arc")
+    }
+
+    fn tangent_arc(end: (f64, f64), tangent: Vec3) -> Result<(Sketch, Vec<Name>), SketchError> {
+        let (sketch, points) = with_points(&[(0.0, 0.0), end]);
+        let shape = Shape::TangentArc {
+            start: points[0].clone(),
+            end: points[1].clone(),
+            tangent,
+        };
+        sketch.add_shape(shape, false)
     }
 
     /// The signed sweep of an arc: positive counterclockwise, from its curve at the start and at its middle.
@@ -615,6 +673,57 @@ mod tests {
             counterclockwise,
         };
         sketch.add_shape(shape, false).expect("an arc")
+    }
+
+    #[test]
+    fn a_tangent_arc_leaves_along_its_tangent_on_the_side_of_its_end() {
+        // A quarter to the left of the x axis, and the same to the right: centres on the normal at the start.
+        let (left, names) = tangent_arc((5.0, 5.0), at(1.0, 0.0)).expect("an arc");
+        assert_near(position(&left, &names, 1), 0.0, 5.0);
+        assert!((sweep_of(&left, &names) - FRAC_PI_2).abs() < 1e-9);
+        let (right, names) = tangent_arc((5.0, -5.0), at(1.0, 0.0)).expect("an arc");
+        assert_near(position(&right, &names, 1), 0.0, -5.0);
+        assert!((sweep_of(&right, &names) + FRAC_PI_2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_tangent_arc_to_behind_its_start_runs_beyond_a_half_circle() {
+        let (sketch, names) = tangent_arc((-5.0, 5.0), at(1.0, 0.0)).expect("an arc");
+        assert_near(position(&sketch, &names, 1), 0.0, 5.0);
+        assert!((sweep_of(&sketch, &names) - 3.0 * FRAC_PI_2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_tangent_arc_does_not_depend_on_the_length_of_its_tangent() {
+        let (a, names) = tangent_arc((3.0, 7.0), at(1.0, 2.0)).expect("an arc");
+        let (b, _) = tangent_arc((3.0, 7.0), at(10.0, 20.0)).expect("an arc");
+        for index in 1..3 {
+            let (p, q) = (position(&a, &names, index), position(&b, &names, index));
+            assert_near(p, q.x, q.y);
+        }
+    }
+
+    #[test]
+    fn a_tangent_arc_is_the_arc_through_its_middle() {
+        let (tangent, names) = tangent_arc((5.0, 5.0), at(1.0, 0.0)).expect("an arc");
+        let middle = position(&tangent, &names, 2);
+        let (through, others) = arc_through((0.0, 0.0), (5.0, 5.0), middle.with_z(0.0));
+        for index in 1..3 {
+            let q = position(&through, &others, index);
+            assert_near(position(&tangent, &names, index), q.x, q.y);
+        }
+    }
+
+    #[test]
+    fn a_tangent_arc_needs_an_end_off_its_tangent_and_off_its_start() {
+        for (end, tangent) in [
+            ((5.0, 0.0), at(1.0, 0.0)),
+            ((-5.0, 0.0), at(1.0, 0.0)),
+            ((0.0, 0.0), at(1.0, 0.0)),
+            ((5.0, 5.0), at(0.0, 0.0)),
+        ] {
+            assert_eq!(tangent_arc(end, tangent).err(), Some(SketchError::NoShape));
+        }
     }
 
     #[test]

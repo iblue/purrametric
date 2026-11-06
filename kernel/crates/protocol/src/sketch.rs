@@ -355,6 +355,16 @@ pub enum ShapeSpec<R> {
         /// Whether the arc runs counterclockwise from `start`, else clockwise.
         counterclockwise: bool,
     },
+    /// The circular arc from `start` to `end` that leaves `start` in a direction, with a new centre and a new point in
+    /// its middle.
+    TangentArc {
+        /// Start point.
+        start: R,
+        /// End point.
+        end: R,
+        /// The direction the arc leaves its start in.
+        tangent: [f64; 3],
+    },
     /// A straight slot around the centres of its ends: two lines and two half circles, tangent, of equal radius.
     Slot {
         /// The centre of the arc at the start of the axis.

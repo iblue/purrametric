@@ -228,6 +228,11 @@ const BODIES = {
     `<path d="M12 17L4 17M12 17L19.66 9.5" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
     ` stroke-dasharray="1.4 1.4"/><path d="M4 17A8 8 0 0 1 17.66 11.34" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="12" cy="17" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  tangentArc:
+    `<path d="M3 18H12" stroke="${REFERENCE}" stroke-width="1.6"/>` +
+    `<path d="M12 18A7 7 0 0 0 19 11" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="12" cy="18" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="19" cy="11" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
   threePointArc:
     `<path d="M4 17A8.5 8.5 0 0 1 20 17" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="4" cy="17" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +

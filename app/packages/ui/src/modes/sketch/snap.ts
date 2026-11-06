@@ -2,10 +2,14 @@
 // middle of a line, a vertex of the model, a point the kernel offers (an intersection, a quadrant, a tangent point, a
 // foot, the middle or centre of an edge), a curve, an edge of the model, and else the free position.
 //
-// Guides are lines through the anchor and through points the user rested on (the horizontal and vertical of each, the
-// directions the tool gives). A position within reach of a guide lies on it, and where two guides meet it lies on both;
+// Guides are lines through the anchor and through points the pointer touched (the horizontal and vertical of each, the
+// directions the tool gives), and the paths that go on from the ends of lines and arcs, near those ends. A position within reach of a guide lies on it, and where two guides meet it lies on both;
 // a position on a curve near a guide lies where the guide crosses the curve, so that it keeps both. Without a guide in
 // reach, the angle raster and then the grid pull at it, if they are on. Holding Ctrl gives the free position.
+//
+// A tool can narrow this (`SnapScope`): where a click only sets a value, no point, only existing points mean anything;
+// where the end of an arc can only lie on a circle, the pointer stands for its image on the circle, and only what meets
+// the circle there is a target, so that snapping never changes the radius.
 //
 // What the pointer snapped to becomes a relation when the tool creates its objects (the existing point is reused, a
 // point on a curve gets `PointOnCurve`, ...); the kernel solves them, so a position here is only where it starts. An
@@ -30,6 +34,18 @@ export const INFERENCE_PX = 7;
  * a step of the pointer by one pixel moves their meeting point by more than ten.
  */
 export const MIN_CROSSING_SINE = 0.087;
+
+/**
+ * How far in pixels the path from an end of a curve pulls at the pointer: paths are active without the pointer having
+ * touched anything, so that a long one across the sketch would pull everywhere; 400 is about half a view.
+ */
+export const PATH_REACH_PX = 400;
+
+/**
+ * How far in pixels a point may lie off the circle of an arc to be its end. The solve pulls it onto the circle, which then
+ * changes the radius by that much: 2 is less than a user sees, and more than the rounding of a point drawn on the circle.
+ */
+export const ON_CIRCLE_PX = 2;
 
 /** The step of the angle raster in radians: 15°, which holds the angles of a drawing board (30°, 45°, 60°). */
 export const ANGLE_STEP = Math.PI / 12;
@@ -56,8 +72,23 @@ export type Inference =
 export interface Alignment {
   readonly axis: 'horizontal' | 'vertical';
   readonly point: NameId;
-  /** Where the point is, which the guide is drawn from. */
-  readonly from: SketchPosition;
+}
+
+/**
+ * A position on the path that goes on from an end of a curve: on the straight extension of a line, or on the tangent at
+ * the end of an arc.
+ */
+export interface PathFollow {
+  /** The line or arc. */
+  readonly curve: NameId;
+  /** Whether the curve is a line, whose straight line the position then lies on; else an arc. */
+  readonly straight: boolean;
+}
+
+/** A path that goes on from an end of a curve, as a ray from there; `direction` has length 1. */
+export interface PathRay extends PathFollow {
+  readonly origin: SketchPosition;
+  readonly direction: Planar;
 }
 
 /** A snapped position. */
@@ -67,6 +98,10 @@ export interface Snap {
   readonly inference: Inference | null;
   /** The points it is aligned with. */
   readonly alignments: readonly Alignment[];
+  /** The paths from ends of curves it lies on. */
+  readonly paths: readonly PathFollow[];
+  /** Where the guides it lies on start, which they are drawn from. */
+  readonly guideOrigins: readonly SketchPosition[];
 }
 
 /** A direction a line from the anchor can follow, with what following it means; `direction` has length 1. */
@@ -112,6 +147,15 @@ export type ModelPick = (at: ScreenPoint) => ModelTarget | null;
 /** A pick that finds nothing, where no model is shown. */
 export const NO_MODEL: ModelPick = () => null;
 
+/** What a position can snap to: everything, only existing points, or what lies on a circle. */
+export type SnapScope =
+  | { readonly kind: 'everything' }
+  | { readonly kind: 'points' }
+  | { readonly kind: 'circle'; readonly center: SketchPosition; readonly radius: number };
+
+/** Everything. */
+export const WHOLE_SCOPE: SnapScope = { kind: 'everything' };
+
 /** What else snapping depends on besides the sketch on the screen. */
 export interface SnapOptions {
   /** Whether snapping is off for this position (Ctrl held): it is the free position, which makes no relation. */
@@ -122,10 +166,16 @@ export interface SnapOptions {
   readonly alignWith: readonly AlignmentPoint[];
   /** The directions a line from the anchor can follow besides the axes. */
   readonly directions: readonly Direction[];
+  /** The paths that go on from the ends of curves. */
+  readonly paths: readonly PathRay[];
   /** Whether the segment from the anchor is pulled onto the angle raster. */
   readonly angleRaster: boolean;
   /** Whether a free position is pulled onto the grid. */
   readonly grid: boolean;
+  /** What the position can snap to. */
+  readonly scope: SnapScope;
+  /** The screen position of a position of the sketch, or none behind the camera; needed for a circle as the scope. */
+  readonly toScreen: (position: SketchPosition) => ScreenPoint | null;
 }
 
 /** Nothing else. */
@@ -134,8 +184,11 @@ export const NO_OPTIONS: SnapOptions = {
   excluded: new Set(),
   alignWith: [],
   directions: [],
+  paths: [],
   angleRaster: false,
   grid: false,
+  scope: WHOLE_SCOPE,
+  toScreen: () => null,
 };
 
 /** A line a position can be pulled onto, and what lying on it means. */
@@ -144,6 +197,8 @@ interface Guide {
   readonly direction: Planar;
   readonly inference?: Inference;
   readonly alignment?: Alignment;
+  /** Set for a ray: it reaches only forward, and only `PATH_REACH_PX` far. */
+  readonly path?: PathFollow;
 }
 
 /** The kernel's point says which curves it hangs on. */
@@ -183,14 +238,19 @@ function guidesOf(anchor: SketchPosition | null, options: SnapOptions): readonly
       {
         origin: position,
         direction: X_DIRECTION,
-        alignment: { axis: 'horizontal', point: name, from: position },
+        alignment: { axis: 'horizontal', point: name },
       },
       {
         origin: position,
         direction: Y_DIRECTION,
-        alignment: { axis: 'vertical', point: name, from: position },
+        alignment: { axis: 'vertical', point: name },
       },
     );
+  }
+  for (const { curve, straight, origin, direction } of options.paths) {
+    if (!options.excluded.has(curve) && !(anchor && origin[0] === anchor[0] && origin[1] === anchor[1])) {
+      guides.push({ origin, direction, path: { curve, straight } });
+    }
   }
   return guides;
 }
@@ -208,7 +268,9 @@ function inReach(free: SketchPosition, pixel: number, guides: readonly Guide[]):
   for (const guide of guides) {
     const offset = sub(onPlane(free), onPlane(guide.origin));
     const distance = Math.abs(cross(offset, guide.direction));
-    if (distance < tolerance && Math.abs(dot(offset, guide.direction)) > tolerance) {
+    const along = dot(offset, guide.direction);
+    const within = guide.path ? along > tolerance && along <= PATH_REACH_PX * pixel : Math.abs(along) > tolerance;
+    if (distance < tolerance && within) {
       reached.push({ guide, distance });
     }
   }
@@ -238,12 +300,14 @@ function onGuides(position: SketchPosition, target: SnapTarget, guides: readonly
     target,
     inference: guides.find((guide) => guide.inference)?.inference ?? null,
     alignments: guides.flatMap((guide) => (guide.alignment ? [guide.alignment] : [])),
+    paths: guides.flatMap((guide) => (guide.path ? [guide.path] : [])),
+    guideOrigins: guides.map((guide) => guide.origin),
   };
 }
 
 /** A snapped position that has no guide. */
 function plain(position: SketchPosition, target: SnapTarget): Snap {
-  return { position, target, inference: null, alignments: [] };
+  return { position, target, inference: null, alignments: [], paths: [], guideOrigins: [] };
 }
 
 /**
@@ -317,6 +381,8 @@ function onAngleRaster(free: SketchPosition, anchor: SketchPosition, pixel: numb
     target: { kind: 'free' },
     inference: { kind: 'angle' },
     alignments: [],
+    paths: [],
+    guideOrigins: [anchor],
   };
 }
 
@@ -352,6 +418,150 @@ function infer(
   return plain(options.grid ? nearestOnGrid(free, gridStep(pixel)) : free, target);
 }
 
+/** The points where a straight line meets a circle, as the distances along the line from `origin`. */
+function lineOnCircle(
+  origin: SketchPosition,
+  direction: Planar,
+  center: SketchPosition,
+  radius: number,
+): readonly number[] {
+  const offset = sub(onPlane(origin), onPlane(center));
+  const middle = -dot(offset, direction);
+  const beside = cross(offset, direction);
+  const square = radius * radius - beside * beside;
+  if (square < 0) {
+    return [];
+  }
+  const half = Math.sqrt(square);
+  return [middle - half, middle + half];
+}
+
+/** The point of `along` on a line nearest to a position, as a position. */
+function nearestAlong(
+  origin: SketchPosition,
+  direction: Planar,
+  along: readonly number[],
+  near: SketchPosition,
+): SketchPosition | null {
+  let best: SketchPosition | null = null;
+  let bestDistance = Infinity;
+  for (const t of along) {
+    const position: SketchPosition = [origin[0] + t * direction[0], origin[1] + t * direction[1], 0];
+    const distance = Math.hypot(position[0] - near[0], position[1] - near[1]);
+    if (distance < bestDistance) {
+      best = position;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+/** Where a curve as drawn meets a circle near a screen position, in the sketch's coordinates. */
+function curveOnCircle(
+  curve: readonly (ScreenPoint | null)[],
+  scope: Extract<SnapScope, { kind: 'circle' }>,
+  at: ScreenPoint,
+  near: SketchPosition,
+  toSketch: ToSketch,
+): SketchPosition | null {
+  for (let i = 1; i < curve.length; i++) {
+    const a = curve[i - 1];
+    const b = curve[i];
+    if (!a || !b || nearestOnSegment(at, a, b).distance > POINT_PICK_RADIUS) {
+      continue;
+    }
+    const start = toSketch(a);
+    const end = toSketch(b);
+    if (!start || !end) {
+      continue;
+    }
+    const segment = sub(onPlane(end), onPlane(start));
+    const length = Math.hypot(segment[0], segment[1]);
+    if (length === 0) {
+      continue;
+    }
+    const direction = unit(segment, X_DIRECTION);
+    const within = lineOnCircle(start, direction, scope.center, scope.radius).filter((t) => t >= 0 && t <= length);
+    const position = nearestAlong(start, direction, within, near);
+    if (position) {
+      return position;
+    }
+  }
+  return null;
+}
+
+/**
+ * Snaps a position whose scope is a circle: the pointer stands for its image on the circle, seen from the centre, and
+ * only what meets the circle near that image is a target. Without one it is the image itself.
+ */
+function snapOnCircle(
+  at: ScreenPoint,
+  index: ScreenIndex,
+  toSketch: ToSketch,
+  model: ModelPick,
+  options: SnapOptions,
+  scope: Extract<SnapScope, { kind: 'circle' }>,
+): Snap | null {
+  const free = toSketch(at);
+  if (!free) {
+    return null;
+  }
+  const { center, radius } = scope;
+  const offset = sub(onPlane(free), onPlane(center));
+  const length = Math.hypot(offset[0], offset[1]);
+  if (length === 0) {
+    return plain(free, { kind: 'free' });
+  }
+  const image: SketchPosition = [
+    center[0] + (offset[0] * radius) / length,
+    center[1] + (offset[1] * radius) / length,
+    0,
+  ];
+  const screen = options.toScreen(image);
+  const pixel = screen && pixelAt(screen, image, toSketch);
+  if (!screen || pixel === null) {
+    return plain(image, { kind: 'free' });
+  }
+  const fits = ({ position }: { readonly position: SketchPosition }) =>
+    Math.abs(Math.hypot(position[0] - center[0], position[1] - center[1]) - radius) <= ON_CIRCLE_PX * pixel;
+  const point = nearest(index.points.filter(fits), screen, POINT_PICK_RADIUS);
+  if (point) {
+    return plain(point.position, { kind: 'point', point: point.name });
+  }
+  const middle = nearest(index.midpoints.filter(fits), screen, POINT_PICK_RADIUS);
+  if (middle) {
+    return plain(middle.position, { kind: 'midpoint', line: middle.line });
+  }
+  const picked = model(screen);
+  if (picked?.kind === 'point' && fits(picked)) {
+    return plain(picked.position, { kind: 'point', point: picked.name });
+  }
+  const offered = nearest(index.snapPoints.filter(fits), screen, POINT_PICK_RADIUS);
+  if (offered) {
+    return plain(offered.position, { kind: 'offered', offered: offered.offered });
+  }
+  for (const curve of index.curves) {
+    const position = curveOnCircle(curve.screen, scope, screen, image, toSketch);
+    if (position) {
+      return plain(position, { kind: 'curve', curve: curve.name });
+    }
+  }
+  if (picked?.kind === 'curve' && picked.screen) {
+    const position = curveOnCircle(picked.screen, scope, screen, image, toSketch);
+    if (position) {
+      return plain(position, { kind: 'curve', curve: picked.name });
+    }
+  }
+  for (const guide of inReach(image, pixel, guidesOf(null, options))) {
+    const along = lineOnCircle(guide.origin, guide.direction, center, radius).filter((t) => !guide.path || t > 0);
+    const position = nearestAlong(guide.origin, guide.direction, along, image);
+    if (position) {
+      return onGuides(position, { kind: 'free' }, [guide]);
+    }
+  }
+  return plain(image, { kind: 'free' });
+}
+
 /**
  * Snaps a screen position.
  *
@@ -378,9 +588,21 @@ export function snap(
     return position && plain(position, { kind: 'free' });
   }
   const index = without(drawn, options.excluded);
+  const { scope } = options;
+  if (scope.kind === 'circle') {
+    return snapOnCircle(at, index, toSketch, model, options, scope);
+  }
   const point = nearest(index.points, at, POINT_PICK_RADIUS);
   if (point) {
     return plain(point.position, { kind: 'point', point: point.name });
+  }
+  if (scope.kind === 'points') {
+    const vertex = model(at);
+    if (vertex?.kind === 'point') {
+      return plain(vertex.position, { kind: 'point', point: vertex.name });
+    }
+    const position = toSketch(at);
+    return position && plain(position, { kind: 'free' });
   }
   const middle = nearest(index.midpoints, at, POINT_PICK_RADIUS);
   if (middle) {

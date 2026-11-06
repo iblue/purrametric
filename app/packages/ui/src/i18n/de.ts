@@ -164,6 +164,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.tool.slot': 'Ein Langloch aus den Mittelpunkten seiner Enden und seiner Breite zeichnen.',
   'tip.tool.circle': 'Einen Kreis aus Mittelpunkt und einem Punkt darauf zeichnen.',
   'tip.tool.arc': 'Einen Bogen aus Mittelpunkt, Anfang und Ende zeichnen.',
+  'tip.tool.tangentArc': 'Eine Kurve mit einem Bogen fortsetzen, der entlang ihrer Tangente abgeht.',
   'tip.tool.threePointArc': 'Einen Bogen aus Anfang und Ende durch einen dritten Punkt zeichnen.',
   'tip.tool.point': 'Einen Punkt setzen.',
   'tip.tool.dimension': 'Einen Abstand, Radius, Durchmesser oder Winkel mit seinem Wert hinzufügen.',
@@ -190,6 +191,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tool.slot': 'Langloch',
   'tool.circle': 'Kreis',
   'tool.arc': 'Bogen',
+  'tool.tangentArc': 'Tangentialbogen',
   'tool.threePointArc': '3-Punkt-Bogen',
   'tool.point': 'Punkt',
   'tool.dimension': 'Bemaßung',
@@ -358,6 +360,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.slot': 'Die Mittelpunkte beider Enden klicken, dann einen Punkt, der die Breite bestimmt.',
   'hint.tool.circle': 'Mittelpunkt klicken, dann einen Punkt auf dem Kreis.',
   'hint.tool.arc': 'Mittelpunkt, Anfang und Ende klicken. Die Bewegung des Zeigers bestimmt die Richtung.',
+  'hint.tool.tangentArc':
+    'Das Ende einer Linie oder eines Bogens oder eine beliebige Stelle einer Kurve klicken, dann das Ende des Bogens.',
   'hint.tool.threePointArc': 'Anfang und Ende klicken, dann einen Punkt, durch den der Bogen läuft.',
   'hint.tool.point': 'Klicken, um einen Punkt zu setzen.',
   'hint.tool.dimension':

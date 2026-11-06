@@ -8,13 +8,13 @@ import type { OverlayContext, PickKind, ScreenPoint } from '@purrametric/viewer/
 import type { ControllerDependencies, KeyInput, ModeController, PointerInput } from '../controller';
 import { PRIMARY_BUTTON } from '../controller';
 import type { PlaneBounds } from './grid';
-import { directionsAt, directionsOf } from './guides';
+import { directionsAt, directionsOf, directionsOn, nearestLines, type OutsideCurves, pathsOf } from './guides';
 import { sketchLabels } from './labels';
 import { paintSketch } from './painter';
 import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
 import { lookupSketch, outsideKind, type SketchLookup } from './sketch-model';
 import { hitTest, type ModelPick, type Snap, snap, type SketchHit, type SnapOptions, type ToSketch } from './snap';
-import { EMPTY_MEMORY, remember, type Rested, type SnapMemory } from './snap-memory';
+import { EMPTY_MEMORY, remember, type SnapMemory, type Touched } from './snap-memory';
 import { onPlane, sub, unit, X_DIRECTION } from './planar';
 import { createTool } from './tool-registry';
 import type { ToolContext, ToolEffect, ToolEvent, ToolInput, ToolInstance } from './tools';
@@ -43,7 +43,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   const waiting: ToolEvent[] = [];
   /** The operations the kernel was last asked to preview, as text, or none if it shows no preview of the tool. */
   let previewed: string | null = null;
-  /** What the pointer rested on while the tool is active. */
+  /** What the pointer touched while the tool is active. */
   let memory: SnapMemory = EMPTY_MEMORY;
   /** The points the kernel offers to snap to, for the question asked last that it answered. */
   let snapPoints: readonly Revived<SnapPointView>[] = [];
@@ -128,8 +128,8 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     return screen;
   };
 
-  /** What the pointer is over, as something it can rest on: a point, or a line of the sketch or of the model. */
-  const restedOn = (hit: SketchHit | null, open: Revived<SketchView>, toSketch: ToSketch): Rested | null => {
+  /** What the pointer is over, as something to remember: a point, or a line of the sketch or of the model. */
+  const touched = (hit: SketchHit | null, open: Revived<SketchView>, toSketch: ToSketch): Touched | null => {
     const known = lookupOf(open);
     if (hit?.kind === 'point') {
       const position = known.position(hit.name) ?? modelPickPosition(hit.name, toSketch);
@@ -138,27 +138,32 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     if (hit?.kind !== 'curve') {
       return null;
     }
-    const geometry = known.entity(hit.name)?.geometry;
-    const outside = known.outside(hit.name);
-    if (geometry?.type === 'line') {
+    if (known.entity(hit.name)?.geometry.type === 'line') {
       // The direction of a line of the sketch is read again when it is used.
       return { kind: 'line', name: hit.name, direction: X_DIRECTION };
     }
+    const direction = outsideDirection(hit.name, known, toSketch);
+    return direction && { kind: 'line', name: hit.name, direction };
+  };
+
+  /** The unit direction of a line outside the sketch in its plane, or none for another object. */
+  const outsideDirection = (name: NameId, known: SketchLookup, toSketch: ToSketch) => {
+    const outside = known.outside(name);
     if (outside === null || outsideKind(outside) !== 'line') {
       return null;
     }
-    const screen = polylineOnScreen(hit.name);
+    const screen = polylineOnScreen(name);
     const [first, last] = [screen[0], screen[screen.length - 1]];
     const start = first && toSketch(first);
     const end = last && toSketch(last);
-    return start && end
-      ? {
-          kind: 'line',
-          name: hit.name,
-          direction: unit(sub(onPlane(end), onPlane(start)), X_DIRECTION),
-        }
-      : null;
+    return start && end ? unit(sub(onPlane(end), onPlane(start)), X_DIRECTION) : null;
   };
+
+  /** What the sketch does not hold of the curves outside it: their centres from the kernel, their directions as drawn. */
+  const outsideCurves = (known: SketchLookup, toSketch: ToSketch): OutsideCurves => ({
+    center: (name) => snapPoints.find(({ kind }) => kind.type === 'center' && kind.curve === name)?.position ?? null,
+    direction: (name) => outsideDirection(name, known, toSketch),
+  });
 
   /** Where a vertex of the model lies in the plane of the sketch. */
   const modelPickPosition = (name: NameId, toSketch: ToSketch) => {
@@ -171,6 +176,8 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     const known = lookupOf(open);
     const { originShown, angleRaster, gridSnap } = ui.getState();
     const lineFrom = tool.lineFrom();
+    const anchor = tool.anchor();
+    const outside = outsideCurves(known, toSketchOf(open));
     const remembered = memory.points.flatMap(({ name, position }) => {
       const now = known.position(name) ?? (known.outside(name) ? position : null);
       return now ? [{ name, position: now }] : [];
@@ -179,12 +186,25 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       suppressed: pointer.suppressSnap,
       excluded: tool.excluded(known),
       alignWith: originShown ? [{ name: known.origin, position: [0, 0, 0] }, ...remembered] : remembered,
-      directions: lineFrom
-        ? [
-            ...(lineFrom.point === null ? [] : directionsAt(lineFrom.point, known)),
-            ...directionsOf(memory.lines, known),
-          ]
-        : [],
+      directions:
+        lineFrom && anchor
+          ? [
+              ...(lineFrom.point === null ? [] : directionsAt(lineFrom.point, known, outside)),
+              ...lineFrom.curves.flatMap((curve) => directionsOn(curve, anchor, known, outside)),
+              ...directionsOf(memory.lines, known),
+              ...directionsOf(nearestLines(index.curves, pointer.screen, known), known),
+            ]
+          : [],
+      paths: pathsOf(known),
+      scope: tool.snapScope(),
+      toScreen: ([x, y, z]) => {
+        const { origin, x: ax, y: ay, z: az } = open.frame;
+        return viewer.project([
+          origin[0] + x * ax[0] + y * ay[0] + z * az[0],
+          origin[1] + x * ax[1] + y * ay[1] + z * az[1],
+          origin[2] + x * ax[2] + y * ay[2] + z * az[2],
+        ]);
+      },
       angleRaster,
       grid: gridSnap,
     };
@@ -205,6 +225,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   const context = (open: Revived<SketchView>): ToolContext => ({
     construction: ui.getState().construction,
     lookup: lookupOf(open),
+    outside: outsideCurves(lookupOf(open), toSketchOf(open)),
   });
 
   const apply = (effects: readonly ToolEffect[]) => {
@@ -370,7 +391,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       ui.setState({ cursor: toolInput.position });
       const hit = toolInput.hit;
       app.actions.setHover(hit === null ? null : hit.kind === 'label' ? hit.constraint : hit.name);
-      memory = remember(memory, restedOn(hit, open, toSketchOf(open)), performance.now());
+      memory = remember(memory, touched(hit, open, toSketchOf(open)));
     }
     dispatch({ type, input: toolInput });
   };
