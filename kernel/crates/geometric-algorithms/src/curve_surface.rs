@@ -2,10 +2,10 @@
 //! where it lies on it, decided with a tolerance.
 //!
 //! Closed forms: a line or a conic against a plane (the height of the curve is linear or a sinusoid of its
-//! parameter), a line against a cylinder (a quadratic), a curve against a cylinder or an extrusion when it lies in
-//! a plane perpendicular to their direction, or is a line along it: then the curve meets the cross section of the
-//! surface in that plane, a curve × curve problem; a circle about the axis of a cylinder, a cone, a sphere or a torus,
-//! which keeps its distance from the surface; an ellipse that is an oblique plane section of a cylinder, which lies on
+//! parameter), a line against a cylinder (a quadratic), a circle against a cylinder or a curve against an extrusion
+//! when it lies in a plane perpendicular to their direction, or a line along it: then the curve meets the cross
+//! section of the surface in that plane, a curve × curve problem; a circle about the axis of a cylinder, a cone, a
+//! sphere or a torus, which keeps its distance from the surface; an ellipse that is an oblique plane section of a cylinder, which lies on
 //! it; and a line or a conic against a cone, a sphere or a torus when it lies
 //! in a plane through the axis: then it meets the surface where it meets the profiles of the surface in that plane,
 //! again curve × curve. Every other position of a line or a conic against a cylinder, a cone, a sphere or a torus with
@@ -666,10 +666,19 @@ impl<'g> Job<'g> {
         self.cross_section(cylinder).or_else(|| self.monotone())
     }
 
-    /// A conic against a cylinder by the whole circle the cylinder cuts out of the plane of the conic, if the plane
-    /// is perpendicular to the axis (rule for directions); otherwise the general way. The
-    /// general case of [`Job::conic_cylinder`].
+    /// A circle against a cylinder by the whole circle the cylinder cuts out of the plane of the circle, if the plane
+    /// is perpendicular to the axis (rule for directions); otherwise the general way. The general case of
+    /// [`Job::conic_cylinder`].
+    ///
+    /// Decision: not for an ellipse, which the monotone pieces decide in every position. Two circles have a closed form,
+    /// a circle and an ellipse only the start values of the general way of two curves, which see no minimum of the
+    /// distance where a maximum lies between the same two of them. A hole of r = 10.668 cut through a plane oblique on a
+    /// cylinder of r = 10.795 crossed the ellipse of that plane and the cylinder 0.2 rad after such a maximum, and the
+    /// lost crossing left a net of edges on the wall of the hole open (library part 00583889).
     fn cross_section(&self, cylinder: &Cylinder) -> Closed {
+        if matches!(self.curve, Curve::Ellipse(_)) {
+            return None;
+        }
         let f = cylinder.frame();
         let plane = conic_frame(self.curve)?;
         if !plane.z().is_parallel_within(f.z(), self.size(), self.tol) {
@@ -2539,6 +2548,42 @@ mod tests {
             1.0,
         ));
         agree(&ellipse, &cylinder(), (0.0, TAU), around());
+    }
+
+    #[test]
+    fn an_ellipse_in_a_plane_square_to_a_cylinder_crosses_it_also_just_after_the_ellipse_turned_away() {
+        // The section of a cylinder of r = 10.795 by an oblique plane, and a cylinder of r = 10.668 square to that plane
+        // that nearly runs along it: between two start values of the general way of two curves the distance has a
+        // maximum and then the zero at t = 3.285.
+        let (axis, along) = (
+            Vec3::new(-0.0476, -0.939692, 0.338691).normalized().expect("not zero"),
+            Vec3::new(0.998719, -0.05059, 0.0),
+        );
+        let centre = Vec3::new(-58.131554, 10.795, 121.964055);
+        let major = Vec3::new(0.017134, 0.338257, 0.940897);
+        let ellipse = Curve::Ellipse(Ellipse::new(
+            Frame::new(centre, -axis, major).expect("not parallel"),
+            31.87265,
+            10.795,
+        ));
+        let hole = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::new(-59.19555, -20.20434, 110.726995), axis, along).expect("not parallel"),
+            10.668,
+        ));
+        let range = (3.090981, 4.881115);
+        let x = agree(
+            &ellipse,
+            &hole,
+            range,
+            Box2::new(Vec2::new(-TAU, -50.0), Vec2::new(TAU, 50.0)),
+        );
+        let places: Vec<f64> = x.points.iter().map(|p| p.t).collect();
+        assert_eq!(places.len(), 2, "{x:?}");
+        assert!(
+            (places[0] - 3.285).abs() < 0.005 && (places[1] - 4.1625).abs() < 0.005,
+            "{places:?}"
+        );
+        assert!(x.points.iter().all(|p| p.contact == Contact::Transversal), "{x:?}");
     }
 
     #[test]

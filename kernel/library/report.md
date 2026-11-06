@@ -1,16 +1,15 @@
 # Library
 
-10000 parts, 5265 supported.
+10000 parts, 5264 supported.
 
 | Outcome | Parts |
 |---|---|
-| Bug | 1 |
 | Built | 100 |
 | Correct | 4901 |
 | FeatureFailed | 65 |
 | ReferenceFailed | 148 |
 | TranslationFailed | 50 |
-| Unsupported | 4735 |
+| Unsupported | 4736 |
 
 Correct among the supported parts: 93.1 %.
 
@@ -29,7 +28,7 @@ Correct among the supported parts: 93.1 %.
 | 282 | shell | 00000316 |
 | 273 | skText | 00012224 |
 | 256 | face query makeQuery IMPRINT | 00003810 |
-| 208 | extrude endBound BoundingType.UP_TO_SURFACE | 00003569 |
+| 209 | extrude endBound BoundingType.UP_TO_SURFACE | 00003569 |
 | 185 | extrude endBound BoundingType.UP_TO_NEXT | 00001625 |
 | 140 | extrude surfaceEntities qUnion | 00002418 |
 | 139 | an imprint face that names several regions | 00008265 |
@@ -77,12 +76,6 @@ Correct among the supported parts: 93.1 %.
 | 1 | Extrude Sketch.BelowMinimumSize | 00964094 |
 | 1 | Fillet Operation.Blend.Unsupported.Fold | 00770078 |
 
-## Bug
-
-| Parts | Reason | Example |
-|---|---|---|
-| 1 | Extrude Internal.Inconsistent | 00583889 |
-
 ## ReferenceFailed
 
 | Parts | Reason | Example |
@@ -120,18 +113,18 @@ Correct among the supported parts: 93.1 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00906876 | 16503 | Built |
-| 00380763 | 12518 | ReferenceFailed |
-| 00126663 | 9534 | FeatureFailed |
-| 00546993 | 8212 | Correct |
-| 00124464 | 6374 | Correct |
-| 00229646 | 5938 | Unsupported |
-| 00751904 | 5020 | Unsupported |
-| 00620643 | 4198 | Built |
-| 00646310 | 2854 | ReferenceFailed |
-| 00067828 | 2725 | ReferenceFailed |
-| 00945693 | 2695 | ReferenceFailed |
-| 00898553 | 2694 | Correct |
-| 00309251 | 2432 | ReferenceFailed |
-| 00730930 | 2158 | FeatureFailed |
-| 00365514 | 2001 | ReferenceFailed |
+| 00906876 | 15636 | Built |
+| 00380763 | 12969 | ReferenceFailed |
+| 00126663 | 9173 | FeatureFailed |
+| 00546993 | 8626 | Correct |
+| 00124464 | 6377 | Correct |
+| 00229646 | 5833 | Unsupported |
+| 00751904 | 4665 | Unsupported |
+| 00620643 | 4194 | Built |
+| 00646310 | 2767 | ReferenceFailed |
+| 00898553 | 2668 | Correct |
+| 00945693 | 2622 | ReferenceFailed |
+| 00067828 | 2603 | ReferenceFailed |
+| 00309251 | 2336 | ReferenceFailed |
+| 00730930 | 2270 | FeatureFailed |
+| 00297916 | 2083 | Unsupported |

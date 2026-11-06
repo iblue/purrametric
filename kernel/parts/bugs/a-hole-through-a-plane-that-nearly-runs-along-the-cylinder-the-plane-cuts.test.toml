@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A hole of r = 10.668 square to a plane oblique on a cylinder of r = 10.795 crosses the ellipse of both just after the ellipse turned away from it, between two start values of the general way; the lost crossing left the net on the wall of the hole open."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 80
+edges = 244
+vertices = 159
+genus = 6
+volume = 131044.45566583857
+area = 69501.0679443281
+centroid = [-50.4750282465824, 9.564022382567067, 54.54255020504485]

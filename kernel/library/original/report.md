@@ -1,16 +1,15 @@
 # Library
 
-10000 parts, 5271 supported.
+10000 parts, 5270 supported.
 
 | Outcome | Parts |
 |---|---|
-| Bug | 1 |
 | Built | 133 |
 | Correct | 4543 |
 | FeatureFailed | 65 |
 | ReferenceFailed | 479 |
 | TranslationFailed | 50 |
-| Unsupported | 4729 |
+| Unsupported | 4730 |
 
 Correct among the supported parts: 86.2 %.
 
@@ -29,7 +28,7 @@ Correct among the supported parts: 86.2 %.
 | 282 | shell | 00000316 |
 | 273 | skText | 00012224 |
 | 256 | face query makeQuery IMPRINT | 00003810 |
-| 208 | extrude endBound BoundingType.UP_TO_SURFACE | 00003569 |
+| 209 | extrude endBound BoundingType.UP_TO_SURFACE | 00003569 |
 | 185 | extrude endBound BoundingType.UP_TO_NEXT | 00001625 |
 | 141 | extrude surfaceEntities qUnion | 00002418 |
 | 139 | an imprint face that names several regions | 00008265 |
@@ -77,12 +76,6 @@ Correct among the supported parts: 86.2 %.
 | 1 | Extrude Sketch.BelowMinimumSize | 00964094 |
 | 1 | Fillet Operation.Blend.Unsupported.Fold | 00770078 |
 
-## Bug
-
-| Parts | Reason | Example |
-|---|---|---|
-| 1 | Extrude Internal.Inconsistent | 00583889 |
-
 ## ReferenceFailed
 
 | Parts | Reason | Example |
@@ -116,18 +109,18 @@ Correct among the supported parts: 86.2 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00013409 | 17994 | Unsupported |
-| 00518456 | 13599 | Correct |
-| 00126663 | 9458 | FeatureFailed |
-| 00546993 | 8236 | Correct |
-| 00600312 | 6580 | Correct |
-| 00229646 | 6137 | Unsupported |
-| 00124464 | 5830 | ReferenceFailed |
-| 00751904 | 5192 | Unsupported |
-| 00898553 | 2543 | Correct |
-| 00297916 | 2118 | Unsupported |
-| 00100012 | 1988 | Unsupported |
-| 00730930 | 1968 | FeatureFailed |
-| 00839344 | 1938 | Unsupported |
-| 00175349 | 1927 | Unsupported |
-| 00010215 | 1751 | Correct |
+| 00013409 | 15719 | Unsupported |
+| 00518456 | 13101 | Correct |
+| 00126663 | 8875 | FeatureFailed |
+| 00229646 | 8235 | Unsupported |
+| 00546993 | 7985 | Correct |
+| 00600312 | 5887 | Correct |
+| 00124464 | 5689 | ReferenceFailed |
+| 00751904 | 4989 | Unsupported |
+| 00898553 | 2470 | Correct |
+| 00297916 | 2424 | Unsupported |
+| 00010215 | 2163 | Correct |
+| 00839344 | 1909 | Unsupported |
+| 00175349 | 1901 | Unsupported |
+| 00061682 | 1789 | Unsupported |
+| 00730930 | 1767 | FeatureFailed |
