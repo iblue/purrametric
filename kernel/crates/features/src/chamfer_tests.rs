@@ -1,0 +1,405 @@
+//! Tests of the chamfer feature on the block of the part tests: the measures and their conversion to offsets, the
+//! failures of the parameters and where the numbers lie.
+
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6, PI};
+
+use pm_analysis::prelude::*;
+use pm_naming::{Name, NameBody, Reference, Token};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, tan};
+
+use crate::prelude::*;
+use crate::tests::{block, face_reference};
+use crate::{
+    ChamferFeature, ChamferMeasure, ChamferSet, Feature, FeatureError, FeatureParameter, ParameterError, Part,
+    ReferenceError,
+};
+
+const EPS: f64 = 1e-12;
+
+/// Inserts a chamfer with `sets` at the marker and regenerates it; returns its index.
+fn chamfer(part: &mut Part, sets: Vec<ChamferSet>) -> Result<usize, FeatureError> {
+    let name = part.new_feature_name(Token::Chamfer);
+    let at = part.insert(Feature::Chamfer(ChamferFeature::new(name, sets, true)));
+    part.regenerate(at).map(|()| at).map_err(|f| f.error)
+}
+
+/// The volume of the only body of the state after `at`.
+fn volume(part: &Part, at: usize) -> f64 {
+    let state = part.state_after(at).expect("computed");
+    let body = state.bodies()[0];
+    state
+        .world()
+        .body(body)
+        .mass_properties(LINEAR_RESOLUTION)
+        .expect("converges")
+        .volume
+}
+
+/// The references to the edges of the current state of `part`, first of all those between the faces with the roles
+/// `End` and `Side`, by name.
+fn top_edge(part: &Part) -> Reference {
+    let state = part.current();
+    let role = |n: &Name| match n.body() {
+        NameBody::Created { role, .. } => Some(*role),
+        _ => None,
+    };
+    let mut edges: Vec<Name> = state
+        .world()
+        .edges()
+        .iter()
+        .filter(|&(id, _)| {
+            state
+                .world()
+                .edge(id)
+                .lanes()
+                .any(|l| role(l.face().name()) == Some(Token::End))
+        })
+        .map(|(_, e)| e.name().expect("named").clone())
+        .collect();
+    edges.sort();
+    Reference::new(state, edges[0].clone()).expect("the edge exists")
+}
+
+fn equal(width: f64) -> ChamferMeasure {
+    ChamferMeasure::Equal { width }
+}
+
+#[test]
+fn every_length_of_a_measure_has_to_be_positive() {
+    for bad in [0.0, -1.0, f64::NAN] {
+        for measure in [
+            equal(bad),
+            ChamferMeasure::TwoOffsets {
+                first: bad,
+                second: 1.0,
+                flip: false,
+            },
+            ChamferMeasure::TwoOffsets {
+                first: 1.0,
+                second: bad,
+                flip: false,
+            },
+            ChamferMeasure::OffsetAngle {
+                width: bad,
+                angle: FRAC_PI_4,
+                flip: false,
+            },
+        ] {
+            assert!(
+                matches!(measure.check(), Err(ParameterError::LengthNotPositive { .. })),
+                "{measure:?}"
+            );
+        }
+    }
+    assert_eq!(equal(1.0).check(), Ok(()));
+}
+
+#[test]
+fn an_angle_lies_strictly_between_zero_and_a_right_angle() {
+    for angle in [0.0, -0.1, FRAC_PI_2, 2.0, f64::NAN] {
+        let measure = ChamferMeasure::OffsetAngle {
+            width: 1.0,
+            angle,
+            flip: false,
+        };
+        assert!(
+            matches!(measure.check(), Err(ParameterError::ChamferAngleOutOfRange { .. })),
+            "{angle}"
+        );
+    }
+    let fine = ChamferMeasure::OffsetAngle {
+        width: 1.0,
+        angle: 0.1,
+        flip: false,
+    };
+    assert_eq!(fine.check(), Ok(()));
+}
+
+#[test]
+fn flip_swaps_the_offsets_of_every_measure_that_has_a_side() {
+    let two = |flip| ChamferMeasure::TwoOffsets {
+        first: 1.0,
+        second: 3.0,
+        flip,
+    };
+    assert_eq!(two(false).offsets(FRAC_PI_2), Some([1.0, 3.0]));
+    assert_eq!(two(true).offsets(FRAC_PI_2), Some([3.0, 1.0]));
+    let angled = |flip| ChamferMeasure::OffsetAngle {
+        width: 2.0,
+        angle: FRAC_PI_6,
+        flip,
+    };
+    let [a, b] = angled(false).offsets(FRAC_PI_2).expect("fits");
+    let [c, d] = angled(true).offsets(FRAC_PI_2).expect("fits");
+    assert_eq!([a, b], [d, c]);
+}
+
+#[test]
+fn an_equal_measure_does_not_depend_on_the_opening() {
+    for opening in [0.1, FRAC_PI_2, 3.0] {
+        assert_eq!(equal(2.0).offsets(opening), Some([2.0, 2.0]));
+    }
+}
+
+#[test]
+fn at_a_right_angled_edge_an_angle_is_the_tangent_of_the_offsets() {
+    let measure = ChamferMeasure::OffsetAngle {
+        width: 2.0,
+        angle: FRAC_PI_6,
+        flip: false,
+    };
+    let [left, right] = measure.offsets(FRAC_PI_2).expect("fits");
+    assert_eq!(left, 2.0);
+    assert!((right - 2.0 * tan(FRAC_PI_6)).abs() < EPS);
+}
+
+#[test]
+fn half_the_opening_is_the_limit_of_equal_offsets_at_every_opening() {
+    // The special case against the general one: the chord that makes equal angles with both supports has equal offsets.
+    for opening in [0.5, 1.0, FRAC_PI_2, 2.0, 2.8] {
+        let measure = ChamferMeasure::OffsetAngle {
+            width: 1.5,
+            angle: opening / 2.0,
+            flip: false,
+        };
+        let [left, right] = measure.offsets(opening).expect("fits");
+        assert!((left - right).abs() < EPS, "{opening}");
+    }
+}
+
+#[test]
+fn the_chord_of_an_angle_makes_that_angle_with_the_right_support_at_every_opening() {
+    // Worked out in the plane of the cross section: the left support along x with its normal along y, the right support
+    // leaving the edge at the angle π − a to it, with C at the two offsets.
+    for (opening, angle) in [(FRAC_PI_2, 0.4), (1.2, 0.9), (2.2, 1.0), (0.8, 0.5)] {
+        let measure = ChamferMeasure::OffsetAngle {
+            width: 1.0,
+            angle,
+            flip: false,
+        };
+        let [left, right] = measure.offsets(opening).expect("fits");
+        let wedge = PI - opening;
+        let (c, s) = (pm_numerics::cos(wedge), pm_numerics::sin(wedge));
+        let on_left = (right + left * c) / s;
+        let on_right = (left + right * c) / s;
+        let foot_left = Vec3::new(on_left, 0.0, 0.0);
+        let foot_right = Vec3::new(on_right * c, on_right * s, 0.0);
+        let chord = (foot_left - foot_right).normalized().expect("a chord");
+        let along = (-Vec3::new(c, s, 0.0)).normalized().expect("a direction");
+        assert!((chord.angle(along) - angle).abs() < 1e-10, "{opening} {angle}");
+    }
+}
+
+#[test]
+fn an_angle_that_cannot_run_between_the_supports_has_no_offsets() {
+    let of = |angle| ChamferMeasure::OffsetAngle {
+        width: 1.0,
+        angle,
+        flip: false,
+    };
+    // Above the opening the chord misses the left support, below a − π/2 the centre leaves the wedge.
+    assert_eq!(of(0.6).offsets(0.5), None);
+    assert_eq!(of(0.2).offsets(2.0), None);
+    assert_eq!(of(0.5).offsets(0.5), None, "on the limit");
+    assert!(of(0.45).offsets(0.5).is_some());
+}
+
+#[test]
+fn a_set_of_a_failed_measure_fails_the_feature_before_any_reference() {
+    let mut block = block();
+    let error = chamfer(
+        &mut block.part,
+        vec![ChamferSet {
+            targets: Vec::new(),
+            measure: equal(-1.0),
+        }],
+    )
+    .expect_err("a negative width");
+    assert!(matches!(
+        error,
+        FeatureError::Parameter(ParameterError::LengthNotPositive { length }) if length == -1.0
+    ));
+}
+
+#[test]
+fn a_reference_to_neither_edge_nor_face_fails() {
+    let mut block = block();
+    let state = block.part.current();
+    let body = state.world().body(state.bodies()[0]).name().clone();
+    let targets = vec![Reference::new(state, body).expect("the body exists")];
+    let error = chamfer(
+        &mut block.part,
+        vec![ChamferSet {
+            targets,
+            measure: equal(1.0),
+        }],
+    )
+    .expect_err("a body");
+    assert!(matches!(error, FeatureError::Reference(0, ReferenceError::WrongKind)));
+}
+
+#[test]
+fn an_edge_in_two_sets_with_different_measures_fails() {
+    let mut block = block();
+    let edge = top_edge(&block.part);
+    let sets = vec![
+        ChamferSet {
+            targets: vec![edge.clone()],
+            measure: equal(1.0),
+        },
+        ChamferSet {
+            targets: vec![edge],
+            measure: equal(2.0),
+        },
+    ];
+    let error = chamfer(&mut block.part, sets).expect_err("two widths");
+    assert!(matches!(
+        error,
+        FeatureError::Parameter(ParameterError::EdgeInTwoSets { ref sets, .. }) if *sets == vec![0, 1]
+    ));
+}
+
+#[test]
+fn a_right_angled_edge_loses_the_triangle_of_its_offsets() {
+    // The block is 20 × 10 × 5. An edge of the lid of length 10 or 20 loses the triangle l·r/2 along its length.
+    let cases = [
+        equal(1.0),
+        ChamferMeasure::TwoOffsets {
+            first: 1.0,
+            second: 2.0,
+            flip: false,
+        },
+        ChamferMeasure::TwoOffsets {
+            first: 1.0,
+            second: 2.0,
+            flip: true,
+        },
+        ChamferMeasure::OffsetAngle {
+            width: 2.0,
+            angle: FRAC_PI_6,
+            flip: false,
+        },
+    ];
+    for measure in cases {
+        let mut block = block();
+        let edge = top_edge(&block.part);
+        let at = chamfer(
+            &mut block.part,
+            vec![ChamferSet {
+                targets: vec![edge.clone()],
+                measure,
+            }],
+        )
+        .unwrap_or_else(|error| panic!("{measure:?}: {error:?}"));
+        let state = block.part.state_after(at).expect("computed");
+        let located = state.world().edges().iter().count();
+        assert!(located > 0);
+        let [left, right] = measure.offsets(FRAC_PI_2).expect("fits");
+        let before = block.part.state_before(at).expect("computed");
+        let length = before
+            .world()
+            .edges()
+            .iter()
+            .find(|(_, e)| e.name() == Some(edge.name()))
+            .map(|(id, _)| {
+                let e = before.world().edge(id);
+                let (a, b) = (e.start().expect("a start"), e.end().expect("an end"));
+                (a.point() - b.point()).length()
+            })
+            .expect("the edge");
+        let exact = 1000.0 - length * left * right / 2.0;
+        assert!(
+            (volume(&block.part, at) - exact).abs() < 1e-6,
+            "{measure:?}: {}",
+            volume(&block.part, at)
+        );
+    }
+}
+
+#[test]
+fn the_faces_of_a_chamfer_are_named_after_its_edges_with_the_feature_as_creator() {
+    let mut block = block();
+    let edge = top_edge(&block.part);
+    let at = chamfer(
+        &mut block.part,
+        vec![ChamferSet {
+            targets: vec![edge],
+            measure: equal(1.0),
+        }],
+    )
+    .expect("the chamfer regenerates");
+    let state = block.part.state_after(at).expect("computed");
+    let feature = Name::numbered(None, Token::Chamfer, 1);
+    let blends = state
+        .world()
+        .faces()
+        .iter()
+        .filter(|(_, f)| matches!(f.name().body(), NameBody::Created { role: Token::Blend, .. }))
+        .filter(|(_, f)| f.name().features().contains(&feature))
+        .count();
+    assert_eq!(blends, 1);
+}
+
+#[test]
+fn a_face_as_target_cuts_its_edges() {
+    let mut block = block();
+    let lid = face_reference(&block.part, 1, Token::End);
+    let at = chamfer(
+        &mut block.part,
+        vec![ChamferSet {
+            targets: vec![lid],
+            measure: equal(1.0),
+        }],
+    )
+    .expect("the chamfer regenerates");
+    // Every edge of the lid: four bands with mitres at the corners, around the smaller lid and four shortened sides.
+    assert_eq!(block.part.state_after(at).expect("computed").world().faces().live(), 10);
+}
+
+#[test]
+fn the_numbers_of_a_measure_lie_where_they_act() {
+    let block = block();
+    let edge = top_edge(&block.part);
+    let locate = |measure| {
+        let name = Name::numbered(None, Token::Chamfer, 1);
+        let targets = vec![edge.clone()];
+        Feature::Chamfer(ChamferFeature::new(name, vec![ChamferSet { targets, measure }], true))
+            .parameter_locations(block.part.current())
+            .expect("the edge resolves")
+    };
+    let of = |locations: &[crate::ParameterLocation]| -> Vec<FeatureParameter> {
+        locations.iter().map(|l| l.parameter).collect()
+    };
+    let equal_at = locate(equal(1.0));
+    assert_eq!(of(&equal_at), [FeatureParameter::ChamferFirst(0)]);
+    let two = |flip| ChamferMeasure::TwoOffsets {
+        first: 1.0,
+        second: 2.0,
+        flip,
+    };
+    let plain = locate(two(false));
+    assert_eq!(
+        of(&plain),
+        [FeatureParameter::ChamferFirst(0), FeatureParameter::ChamferSecond(0)]
+    );
+    // Flipping moves the marks to the other support.
+    let flipped = locate(two(true));
+    assert!((plain[0].geometry.point(1.0) - flipped[1].geometry.point(1.0)).length() < EPS);
+    assert!((plain[1].geometry.point(1.0) - flipped[0].geometry.point(1.0)).length() < EPS);
+    // The angle goes round the contact on the support: at 0 it lies at the edge, at a right angle above its contact.
+    let measure = ChamferMeasure::OffsetAngle {
+        width: 2.0,
+        angle: FRAC_PI_6,
+        flip: false,
+    };
+    let angled = locate(measure);
+    assert_eq!(
+        of(&angled),
+        [FeatureParameter::ChamferFirst(0), FeatureParameter::ChamferAngle(0)]
+    );
+    let contact = angled[0].geometry.point(2.0);
+    let edge_point = angled[0].geometry.point(0.0);
+    assert!((angled[1].geometry.point(0.0) - edge_point).length() < 1e-9);
+    let up = angled[1].geometry.point(FRAC_PI_2);
+    assert!(((up - contact).length() - 2.0).abs() < 1e-9);
+}
