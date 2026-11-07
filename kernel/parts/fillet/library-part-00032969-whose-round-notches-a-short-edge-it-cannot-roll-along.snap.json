@@ -115,12 +115,12 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 42,
-        "CurveEvaluations": 3296,
+        "CurveEvaluations": 3313,
         "CurveSurfaceIntersections": 47,
         "LeafCopies": 34,
         "NewtonSolves": 31,
         "NewtonSteps": 14,
-        "Projections": 241,
+        "Projections": 244,
         "QuadratureIntervals": 4,
         "RootSteps": 103,
         "SurfaceEvaluations": 2479,
@@ -131,7 +131,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 41,
-        "CurveEvaluations": 3123,
+        "CurveEvaluations": 3134,
         "CurveSurfaceIntersections": 20,
         "LeafCopies": 25,
         "NewtonSolves": 18,

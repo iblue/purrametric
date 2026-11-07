@@ -48,6 +48,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
+use std::ops::Bound;
 use std::sync::Arc;
 
 use pm_face_algorithms::prelude::*;
@@ -2422,6 +2423,102 @@ struct SectionEnd {
     grows: [Option<FaceId>; 2],
 }
 
+impl SectionEnd {
+    /// True if this end at a wall that grows over one side only ([`Builder::flush_end`]) does not end the `piece`
+    /// because another blend of the operation takes part at it: an edge of a chain through its vertex (the wall itself
+    /// is rounded there, also by a later round of the operation), or the contact curve on the support it stays on lying
+    /// on that of another piece (two rounds share the whole face between them and leave nothing for the rim).
+    ///
+    /// Decision: the search for a cap decides such an end, whose sheets cut each other as at any meeting of two blends.
+    /// Rejected: the rim on the shared contact curve, which would need a corner no cross section of the other blend
+    /// has.
+    ///
+    /// # Cost
+    /// O(edges of the chains + overlapping pairs).
+    fn stands_beside_a_blend(
+        &self,
+        world: &World,
+        chains: &[Chain],
+        index: usize,
+        piece: &TracedPiece,
+        overlapping: &[Overlap],
+    ) -> bool {
+        let Some(stays) = self.along.iter().position(Option::is_none) else {
+            return false;
+        };
+        let at_vertex = chains
+            .iter()
+            .flat_map(|chain| &chain.edges)
+            .any(|&edge| edge != piece.edge && world.edge(edge).vertices().any(|w| w.id() == self.vertex));
+        let support = piece.supports[stays];
+        at_vertex
+            || overlapping
+                .iter()
+                .any(|&(a, b, face)| face == support && (a == index || b == index))
+    }
+}
+
+/// The ends at a cross section decided before the loops whose rims run along one edge from its two ends and pass each
+/// other there: the balls of the two blends overlap on that edge, the strips cut each other in the air in front of the
+/// wall, and neither cross section is an end of its blend.
+///
+/// Decision: such ends stay open for the search for a cap, whose sheets cut each other as at any other meeting of two
+/// blends. Rejected: a corner where the rims meet, since no cross section of either blend passes through it.
+///
+/// # Cost
+/// Quadratic in the ends at a cross section, which are few per fillet; a sorted map keeps the result deterministic.
+fn rims_passing_each_other(world: &World, sections: &BTreeMap<(usize, usize), SectionEnd>) -> BTreeSet<(usize, usize)> {
+    let rim = |section: &SectionEnd, side: usize| {
+        let x = world.edge(section.along[side]?);
+        let at_vertex = if x.start().is_some_and(|w| w.id() == section.vertex) {
+            x.t0()
+        } else {
+            x.t1()
+        };
+        let corner = match section.on[side] {
+            CornerOn::Edge(_, s) => s,
+            CornerOn::Vertex(_) => x.t0() + x.t1() - at_vertex,
+            CornerOn::Nothing => return None,
+        };
+        Some((x.id(), at_vertex, corner))
+    };
+    let mut crossing = BTreeSet::new();
+    for (&a, first) in sections {
+        for (&b, second) in sections.range((Bound::Excluded(a), Bound::Unbounded)) {
+            for (p, q) in (0..2).flat_map(|p| (0..2).map(move |q| (p, q))) {
+                let (Some(r), Some(s)) = (rim(first, p), rim(second, q)) else {
+                    continue;
+                };
+                let away = compare_parameters(r.1, s.1);
+                let passes = r.0 == s.0
+                    && match away {
+                        Comparison::Within => false,
+                        // The rim from the lower end against the rim from the higher one.
+                        Comparison::Less => compare_parameters(s.2, r.2) == Comparison::Less,
+                        Comparison::Greater => compare_parameters(r.2, s.2) == Comparison::Less,
+                    };
+                if passes {
+                    crossing.insert(a);
+                    crossing.insert(b);
+                }
+            }
+        }
+    }
+    crossing
+}
+
+/// Which end at a cross section [`Builder::end_at_cross_section`] is asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SectionAsked {
+    /// After the search for a cap found none: a contact curve stays on its support up to the end of the sheet.
+    Fallback,
+    /// Before the loops: both contact curves leave their supports at the vertex, onto faces flush with the section.
+    Flush,
+    /// Before the loops: one contact curve leaves its support at the vertex, the other lies inside its support there,
+    /// whatever ends it farther on ([`Builder::flush_end`]).
+    GrowingWall,
+}
+
 /// The corners of the sheet while it is built, each place once, on the objects of `world`.
 struct Corners<'w> {
     world: &'w World,
@@ -2800,10 +2897,16 @@ fn trace_reaching(
                 continue;
             };
             if let Some(section) = builder.flush_end((i, &traced[i]), k, v, &meets)? {
-                end_at_section(world, &mut traced[i], end, k);
                 sections.insert((i, k), section);
             }
         }
+    }
+    let passing = rims_passing_each_other(world, &sections);
+    sections.retain(|&(i, k), section| {
+        !passing.contains(&(i, k)) && !section.stands_beside_a_blend(world, chains, i, &traced[i], &overlapping)
+    });
+    for &(i, k) in sections.keys() {
+        end_at_section(world, &mut traced[i], &mut ends[i][k], k);
     }
     let before = (
         builder.corners.corners.clone(),
@@ -8017,21 +8120,31 @@ impl<'w> Builder<'w> {
         v: VertexId,
         meets: &Meets,
     ) -> Result<Option<SectionEnd>, BlendError> {
-        self.end_at_cross_section((index, piece), k, v, meets, false)
+        self.end_at_cross_section((index, piece), k, v, meets, SectionAsked::Fallback)
     }
 
-    /// The end `k` of the piece `index` at the vertex `v` where its chain ends, if both contact curves leave their
-    /// supports right there and a face beyond their edges lies flush with the cross section. No face caps such a blend:
-    /// two faces on one plane meet in v (the walls of an arm and of the column on it, at the foot of the column), the
-    /// cross section of the blend lies in that plane, and the spandrel between it and v closes the plane between them.
-    /// The search for a cap finds nothing wrong there, since the contact curves do leave their supports, and the faces
-    /// find no path around the spandrel in C5. So the end is decided before the loops, as a [`SectionEnd`].
+    /// The end `k` of the piece `index` at the vertex `v` where its chain ends, if a plane face at `v` lies flush with
+    /// the cross section and no cap of the blend lies nearer. Two cases, decided before the loops as a [`SectionEnd`]:
+    ///
+    /// - Both contact curves leave their supports right there, and a face beyond their edges lies flush with the cross
+    ///   section. No face caps such a blend: two faces on one plane meet in v (the walls of an arm and of the column on
+    ///   it, at the foot of the column), the cross section of the blend lies in that plane, and the spandrel between it
+    ///   and v closes the plane between them. The search for a cap finds nothing wrong there, since the contact curves
+    ///   do leave their supports, and the faces find no path around the spandrel in C5.
+    /// - One contact curve leaves its support right there into a wall that grows over the end face, and the other lies
+    ///   inside its support there, whatever ends it farther on: the wall and the material behind it go on beyond the
+    ///   vertex, on both sides of the support the first curve left.
+    ///
+    /// Decision: the second case comes before the search for a cap, which would run the blend on along the support that
+    /// goes on and find a cap beyond the wall, through material the blend does not concern: a plate that carries a
+    /// block, whose edge ends at the wall of the block, would be cut across the plate. Rejected: asking it only after
+    /// the search for a cap failed, since a far cap makes the search succeed, or fail only in the sewing.
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if a crossing or a continuation fails.
     ///
     /// # Cost
-    /// That of [`Builder::section_end`].
+    /// That of [`Builder::section_end`], at most twice; only with a plane face at the vertex across the edge.
     fn flush_end(
         &mut self,
         (index, piece): (usize, &TracedPiece),
@@ -8039,7 +8152,6 @@ impl<'w> Builder<'w> {
         v: VertexId,
         meets: &Meets,
     ) -> Result<Option<SectionEnd>, BlendError> {
-        // A plain cap is one face in the plane of the cross section at the vertex: only two are worth a look.
         let edge = self.world.edge(piece.edge);
         let u = if k == 0 { edge.t0() } else { edge.t1() };
         let Some(tangent) = edge.curve().derivative(u).normalized() else {
@@ -8052,14 +8164,55 @@ impl<'w> Builder<'w> {
                 .is_parallel_within(tangent, piece.width, LINEAR_RESOLUTION),
             _ => false,
         };
-        if self.world.vertex(v).faces().filter(across).count() < 2 {
+        let flush_faces = self.world.vertex(v).faces().filter(across).count();
+        if flush_faces >= 2 {
+            match self.end_at_cross_section((index, piece), k, v, meets, SectionAsked::Flush) {
+                Ok(section) => {
+                    if let Some(section) = section.filter(|s| matches!(s.grows, [Some(a), Some(b)] if a != b)) {
+                        return Ok(Some(section));
+                    }
+                }
+                Err(BlendError::NoCap(_)) => {}
+                Err(other) => return Err(other),
+            }
+        }
+        if flush_faces == 0 {
             return Ok(None);
         }
-        match self.end_at_cross_section((index, piece), k, v, meets, true) {
-            Ok(section) => Ok(section.filter(|s| matches!(s.grows, [Some(a), Some(b)] if a != b))),
+        // A plain cap: the face meets both supports along edges towards their contact points. Most ends stop here.
+        let plain_cap = (0..2).all(|side| {
+            let contact = piece.contact(side).curve.eval(u);
+            self.rim_along_an_edge(piece, side, v, contact)
+        });
+        if plain_cap {
+            return Ok(None);
+        }
+        match self.end_at_cross_section((index, piece), k, v, meets, SectionAsked::GrowingWall) {
+            Ok(section) => Ok(section.filter(|s| s.grows.iter().any(Option::is_some))),
             Err(BlendError::NoCap(_)) => Ok(None),
             Err(other) => Err(other),
         }
+    }
+
+    /// True if an edge of the support of `side` leaves the vertex `v` towards the point `target` of the contact curve:
+    /// the rim of an end face from `v` to there would start along that edge, where the wall of the edge already bounds
+    /// the support: the support rises past the wall farther on, so the wall does not reach across the blend.
+    fn rim_along_an_edge(&self, piece: &TracedPiece, side: usize, v: VertexId, target: Vec3) -> bool {
+        let vertex = self.world.vertex(v);
+        let Some(towards) = (target - vertex.point()).normalized() else {
+            return false;
+        };
+        self.world.face(piece.supports[side]).lanes().any(|lane| {
+            let edge = lane.edge();
+            let leaving = if edge.start().is_some_and(|w| w.id() == v) {
+                edge.curve().derivative(edge.t0()).normalized()
+            } else if edge.end().is_some_and(|w| w.id() == v) {
+                edge.curve().derivative(edge.t1()).normalized().map(|d| -d)
+            } else {
+                None
+            };
+            leaving.is_some_and(|d| d.is_same_direction_within(towards, piece.width, LINEAR_RESOLUTION))
+        })
     }
 
     /// True if a plane face at the vertex `v` at the end `k` of the chain of the convex `piece` lies in the plane of
@@ -8097,7 +8250,7 @@ impl<'w> Builder<'w> {
         k: usize,
         v: VertexId,
         meets: &Meets,
-        flush: bool,
+        asked: SectionAsked,
     ) -> Result<Option<SectionEnd>, BlendError> {
         if self.beyond.contains(&(index, 0)) || self.beyond.contains(&(index, 1)) {
             // Beyond a mitre: the part goes.
@@ -8110,7 +8263,7 @@ impl<'w> Builder<'w> {
             // section at the vertex is no cross section of it.
             return Ok(None);
         }
-        if !flush && self.wall_turned_away(piece, k, v) {
+        if asked != SectionAsked::Flush && self.wall_turned_away(piece, k, v) {
             return Ok(None);
         }
         let mut crossings: [Vec<Crossing>; 2] = [Vec::new(), Vec::new()];
@@ -8131,6 +8284,13 @@ impl<'w> Builder<'w> {
             }
             let face = self.world.face(piece.supports[side]);
             let contact = piece.contact(side);
+            if asked == SectionAsked::GrowingWall {
+                let leaves = crossings[side]
+                    .iter()
+                    .any(|c| same_parameter(c.t0, u) && same_parameter(c.t1, u));
+                stays[side] = !leaves;
+                continue;
+            }
             let containment = face.classify(contact.on_support.eval((from + to) / 2.0));
             if containment == Containment::Outside || self.continued((index, piece), side, v, k, (from, to))?.is_some()
             {
@@ -8155,8 +8315,20 @@ impl<'w> Builder<'w> {
             }
             stays[side] = true;
         }
-        if stays.contains(&true) == flush {
+        let asked_for = match asked {
+            SectionAsked::Fallback => stays.contains(&true),
+            SectionAsked::Flush => !stays.contains(&true),
+            SectionAsked::GrowingWall => stays[0] != stays[1],
+        };
+        if !asked_for {
             return Ok(None);
+        }
+        if asked == SectionAsked::GrowingWall {
+            let stay = usize::from(stays[1]);
+            let at_end = piece.contact(stay).on_support.eval(u);
+            if self.world.face(piece.supports[stay]).classify(at_end) != Containment::Inside {
+                return Ok(None);
+            }
         }
         let mut on = [CornerOn::Nothing; 2];
         let mut along = [None; 2];
@@ -8180,7 +8352,10 @@ impl<'w> Builder<'w> {
                 // (B2), which the segments resolve or refuse.
                 return Ok(None);
             }
-            if !matches!(x.curve(), Curve::Line(_)) || !x.vertices().any(|w| w.id() == v) {
+            // The wall that grows bounds the rim to its own edge in its plane, whatever the curve; elsewhere only a line
+            // through the vertex and the corner is known to lie in the plane of the cross section.
+            let in_plane = asked == SectionAsked::GrowingWall || matches!(x.curve(), Curve::Line(_));
+            if !in_plane || !x.vertices().any(|w| w.id() == v) {
                 return Err(BlendError::NoCap(v));
             }
             on[side] = match vertex_at(x, span.lane_t0) {
@@ -8195,6 +8370,13 @@ impl<'w> Builder<'w> {
         let Some(normal) = (p[0] - centre).cross(p[1] - centre).normalized() else {
             return Err(BlendError::NoCap(v));
         };
+        if asked == SectionAsked::GrowingWall {
+            for side in (0..2).filter(|&side| stays[side]) {
+                if self.rim_along_an_edge(piece, side, v, p[side]) {
+                    return Ok(None);
+                }
+            }
+        }
         let vertex = self.world.vertex(v);
         let tol = vertex.tolerance() + larger_tolerance(piece.contact(0).tolerance(), piece.contact(1).tolerance());
         match classify((vertex.point() - centre).dot(normal), tol) {
