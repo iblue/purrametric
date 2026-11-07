@@ -219,9 +219,6 @@ pub(super) fn chains(
             if chosen.section.rolls_a_ball() && ends_in_a_crease(world, edge, v.id()) {
                 return Err(BlendError::Unsupported(BlendUnsupported::Crease(v.id())));
             }
-            if meets_itself_at(world, &edges, edge, v.id()) {
-                return Err(BlendError::Unsupported(BlendUnsupported::Vertex(v.id())));
-            }
         }
     }
     let links = links(world, &edges)?;
@@ -265,8 +262,9 @@ fn check_for(
     }
 }
 
-/// The checks of one edge: two lanes in different loops (in different faces, or on two rims of one face, as a side
-/// edge of a twisted sweep on both rims of its side face), the radius above its minimum size, and an opening of one
+/// The checks of one edge: two lanes that form no slit (in different faces, or in one face at two places of it, as
+/// the side edge of a twisted sweep on both rims of its side face), the radius above its minimum size, and an opening
+/// of one
 /// sign along it.
 ///
 /// The opening counts as zero where its angle times the radius is at most the tolerance of the edge: there the
@@ -443,30 +441,6 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
         .vertex(v)
         .edges()
         .all(|x| x.id() == e || x.id() == f || smooth_at_joint(x))
-}
-
-/// True if a face of `e` meets itself at `v`: an edge there that is not blended has both lanes in that face at two
-/// places of it ([`pm_topology::EdgeRef::lies_at_two_places`]), as a piece of the side edge of a ring whose side face
-/// has both rims on it does after a notch into a corner of the ring. The face is then a support of the blend at one
-/// place and the face beyond the vertex at the other, which caps the sheet, and the sewing tells the support from the
-/// cap by the face ([`BlendUnsupported::Vertex`]).
-///
-/// Decision: refused before the search for the sheet, as a configuration at the vertex the sewing does not resolve.
-/// The sewing took the cap for the support and left the sheet open, or rerouted the face across both of its places and
-/// lost a lane it had removed. Rejected: telling support and cap apart by their places in the face, which every step
-/// of the sewing would have to carry where it carries a face now.
-///
-/// # Cost
-/// The lanes of the edges at `v`; per edge with both lanes in a face of `e` its places.
-fn meets_itself_at(world: &World, edges: &BTreeMap<EdgeId, Chosen>, e: EdgeId, v: VertexId) -> bool {
-    let faces: Vec<FaceId> = world.edge(e).faces().map(|f| f.id()).collect();
-    world.vertex(v).edges().any(|x| {
-        let mut lanes = x.lanes();
-        !edges.contains_key(&x.id())
-            && matches!((lanes.next(), lanes.next()), (Some(a), Some(b))
-                if a.face().id() == b.face().id() && faces.contains(&a.face().id()))
-            && x.lies_at_two_places()
-    })
 }
 
 /// True if `e` goes on at `v` almost along itself in an edge with none of its faces, and the only other edges at `v` run

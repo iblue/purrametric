@@ -3880,7 +3880,7 @@ fn a_side_edge_of_a_ring_twisted_by_whole_or_half_turns_is_rounded_as_a_ring_edg
 // ---- The chamfer ----
 
 /// Chamfers the edges with the offsets `left` and `right` on `body`, as one chain spec, with the default options.
-fn chamfer(
+pub(crate) fn chamfer(
     world: &mut World,
     body: BodyId,
     edges: Vec<EdgeId>,

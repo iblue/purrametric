@@ -54,7 +54,7 @@ use pm_geometric_algorithms::{
 use pm_geometry::{Curve, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
+    Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
     Range, Vec2, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance, consecutive_stops,
     exceeds_local_tolerance, floored_tolerance, larger_tolerance, largest_tolerance, orient, part_bound,
     second_order_reach, smaller_exact,
@@ -558,8 +558,14 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 }
             }
         }
+        // The faces on the surface of a support at another place of it near the piece ([`at_other_places`]): the
+        // sheet cuts them like any face there, while it touches the surface along its contact curves at the places of
+        // the supports. A support among them is cut with those curves handed over as known branches
+        // ([`known_contacts`]).
+        let at_other_places = at_other_places(world, &piece.supports, &on_supports[i], &blended, &space);
         for &f in &body_faces {
-            if on_supports[i].binary_search(&f).is_ok() || touching.contains(&f) || world.faces().try_get(f).is_none() {
+            let on_a_support = on_supports[i].binary_search(&f).is_ok() && !at_other_places.contains(&f);
+            if on_a_support || touching.contains(&f) || world.faces().try_get(f).is_none() {
                 continue;
             }
             let face = world.face(f);
@@ -611,6 +617,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
             for &rim in &rims {
                 let c = &sheet.curves[rim];
+                // A contact curve beyond its support on the surface of the face lies on it: a known branch, no hint.
+                if matches!(&c.kind, SheetCurveKind::Off(g, _) if world.face(*g).surface() == face.surface()) {
+                    continue;
+                }
                 let x = c
                     .curve
                     .intersect_surface(face.surface(), c.t0, c.t1, face_region, c.tol)
@@ -641,15 +651,22 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 uv_b: face_region,
                 space: space.union(&face.space_box().expanded(reach)),
             };
-            // The face lies on the surface of no support of the piece and continues no support across a joint, the
-            // faces the piece touches by its construction; it touches the piece only beside a smooth edge of a support that
-            // the contact curve passes without crossing it, at the points after those of `through`.
+            // The face lies on the surface of no support of the piece, or meets itself where the piece reaches it,
+            // and continues no support across a joint, the faces the piece touches by its construction; it touches the
+            // piece only beside a smooth edge of a support that the contact curve passes without crossing it, at the
+            // points after those of `through`, and along the contact curves of the piece on its surface, the known
+            // branches.
             let tol = face.largest_edge_tolerance();
+            let known = if at_other_places.contains(&f) && piece.supports.contains(&f) {
+                known_contacts(world, traced, i, face.surface(), &mut through)
+            } else {
+                Vec::new()
+            };
             let touches =
                 touches_beyond(world, piece, f, tol).map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
             let hints = Hints {
                 through: through.iter().map(|&(p, _)| p).chain(touches.iter().copied()).collect(),
-                known: Vec::new(),
+                known,
                 touching: (through.len()..through.len() + touches.len()).collect(),
             };
             let x = piece
@@ -1589,6 +1606,132 @@ pub(super) fn merge_extension(
     }
     world.merge_edges_at(v, piece, far, pcurves, tol);
     Ok(())
+}
+
+/// The faces among `on_supports` (the faces on the surface of one of `supports`, ascending) that lie at another place of
+/// that surface within `space` than the supports: per edge in `space` that lies at two places of one surface
+/// ([`pm_topology::EdgeRef::lies_at_two_places`]) and is none of the `blended` edges, its face if both its lanes lie in
+/// one face, otherwise the face of each lane that is no support. The surface comes back across such an edge at the
+/// other place, as the side face of a twisted sweep with both rims on one side edge does: a face beyond it on the
+/// surface of a support, or the support itself where it meets itself, at the angle of the profile. A blended edge
+/// brings no other place: its lanes are the supports of its blend.
+///
+/// Decision: by the edges at two places, not by every face on the surface of a support. The sheet touches that surface
+/// along its contact curves and meets it nowhere else near the place of the support (phase B finds no ball where it
+/// would); only where the surface comes back does it meet the surface again. A support whose surface comes back only
+/// in another face (the run of a ring cut across) is not cut: the intersection with the face that touches the sheet
+/// along a known branch whose ends lie beyond the face found its hints off the surface there and failed with
+/// `NotConverged`. Rejected: every face on the surface of a support with an edge at two places near the piece, which
+/// took the run cut across for a face at another place.
+///
+/// # Cost
+/// Per face of `on_supports` per edge a test of its box; per edge in `space` at two places of one surface its places.
+fn at_other_places(
+    world: &World,
+    supports: &[FaceId; 2],
+    on_supports: &[FaceId],
+    blended: &BTreeSet<EdgeId>,
+    space: &Box3,
+) -> BTreeSet<FaceId> {
+    let mut out = BTreeSet::new();
+    for &f in on_supports {
+        for e in world.face(f).edges() {
+            if blended.contains(&e.id()) || !e.space_box().intersects(space) || !e.lies_at_two_places() {
+                continue;
+            }
+            let faces: Vec<FaceId> = e.faces().map(|g| g.id()).collect();
+            if let [a, b] = faces[..]
+                && a == b
+            {
+                out.insert(a);
+            } else {
+                out.extend(faces.into_iter().filter(|g| !supports.contains(g)));
+            }
+        }
+    }
+    out
+}
+
+/// The contact curves of the piece `i` on `surface`, the surface of a support it is cut with where the support meets
+/// itself ([`at_other_places`]): per side whose support lies on that surface its contact curve over the range of the
+/// piece, as a known branch of the cut, with its curves on the blend and on the surface. The sheet meets the surface
+/// along it by its construction, tangentially for a round and across it for a chamfer, on the support, beyond it and
+/// beyond the end of the chain alike; the intersection takes it over instead of tracing it, and finds what it meets of
+/// the surface at its other places. The corners of the piece at the ends of the curve join `through` (positions with
+/// the indices of their points) where they are not there yet: the ends of an open known branch are hints.
+///
+/// Decision: the contact curve over the range of the piece, not the curves of its rim on the face. Beyond the end of
+/// the chain the contact curve is a free rim, while the sheet still touches the surface along it: the round of an edge
+/// of a notch into a twisted ring, whose side face goes on below the floor of the notch, failed with `NotConverged`
+/// there. Rejected: the curves of the rim of every kind that lie on the contact curve, the same curve in pieces.
+///
+/// # Cost
+/// O(uses of the piece), and per side on the surface a pass over `through`.
+fn known_contacts(
+    world: &World,
+    traced: &Traced,
+    i: usize,
+    surface: &Surface,
+    through: &mut Vec<(Vec3, usize)>,
+) -> Vec<IntersectionBranch> {
+    let sheet = &traced.sheet;
+    let piece = &traced.pieces[i];
+    let contact = if piece.blended.contacts_tangential() {
+        Contact::Tangential
+    } else {
+        Contact::Transversal
+    };
+    // The corners of the piece: the ends of the curves of its rim.
+    let corners: BTreeSet<usize> = sheet.pieces[i]
+        .loops
+        .iter()
+        .flatten()
+        .flat_map(|u| [sheet.curves[u.curve].start, sheet.curves[u.curve].end])
+        .flatten()
+        .collect();
+    let mut known = Vec::new();
+    for side in 0..2 {
+        let (Some(curve), Some(support)) = (&piece.contacts[side], world.faces().try_get(piece.supports[side])) else {
+            continue;
+        };
+        if support.surface() != surface {
+            continue;
+        }
+        let (t0, t1) = piece.range;
+        // The corner of the piece at an end of the curve, within the tolerances of both.
+        let at = |t: f64| {
+            let p = curve.curve.eval(t);
+            corners
+                .iter()
+                .copied()
+                .find(|&k| sheet.corners[k].position.coincides(p, sheet.corners[k].tol + curve.tolerance()))
+        };
+        let ends = match (piece.is_ring(), at(t0), at(t1)) {
+            (true, _, _) => BranchEnds::Closed,
+            (false, Some(a), Some(b)) => {
+                let mut hint = |k: usize| match through.iter().position(|&(_, q)| q == k) {
+                    Some(h) => h,
+                    None => {
+                        through.push((sheet.corners[k].position, k));
+                        through.len() - 1
+                    }
+                };
+                BranchEnds::Open(hint(a), hint(b))
+            }
+            (false, _, _) => continue,
+        };
+        known.push(IntersectionBranch {
+            curve: curve.curve.clone(),
+            pcurve_a: curve.on_blend.clone(),
+            pcurve_b: curve.on_support.clone(),
+            t0,
+            t1,
+            ends,
+            contact,
+            deviation: curve.deviation,
+        });
+    }
+    known
 }
 
 /// The points where the blend of `piece` touches the face `f` beyond a smooth edge of one of its supports without its
@@ -2974,6 +3117,12 @@ fn shared_corners(sheet: &super::sheet::Sheet, ci: &BTreeSet<usize>, cj: &BTreeS
 /// every face beyond it. The architecture asks only that no face that is no support be entered; a strip ends at every
 /// sharp edge of its support anyway (a cap, a mitre or an overflow), so the rule only states what it means.
 ///
+/// Decision: the strip passes from a piece of a support to another piece of it only where the edge between them lies
+/// at one place of their surface. Across an edge at two places ([`pm_topology::EdgeRef::lies_at_two_places`]) the
+/// support continues at another place, as the side face of a twisted sweep with both rims on one side edge does: a
+/// notch that ends a round at that edge leaves the support in one face on both sides of it, and the strip spread over
+/// the whole face. Rejected: the faces of the pieces, which are one face there.
+///
 /// Decision: the barrier is the contact curves of the run, not of the chain or of all pieces. A contact curve of
 /// another piece may run through a strip (two rounds on a face narrower than both, two chains whose strips overlap),
 /// and the strip continues beyond it; the contact curves of joined pieces continue each other and bound their strips
@@ -3077,7 +3226,8 @@ fn strips(
                 let passes = l.edge().is_smooth() || blended.contains(&l.edge().id());
                 for o in l.edge().lanes() {
                     let g = o.face().id();
-                    let same_support = support_of.get(&g).is_some_and(|s| support_of.get(&f) == Some(s));
+                    let same_support = support_of.get(&g).is_some_and(|s| support_of.get(&f) == Some(s))
+                        && !l.edge().lies_at_two_places();
                     if g != f && allowed.contains(&g) && !seen.contains(&g) && (passes || same_support) {
                         stack.push(g);
                     }

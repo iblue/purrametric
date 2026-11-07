@@ -1181,22 +1181,58 @@ fn a_round_of_an_edge_of_a_cut_across_the_square_ring_ends_at_its_side_edge_on_t
         let mut world = World::new();
         let (body, _) = square_ring_cut_by(&mut world, min, max);
         let before = world.body(body).mass_properties(1e-6).expect("converges").volume;
+        let estimate = lost_by_cross_section(&world, edge, 0.05);
         crate::blend_tests::fillet(&mut world, body, &[(vec![edge], 0.05)]).expect("the round");
         assert!(world.check_topology(CheckScope::Operation).is_empty());
         name_edges_and_vertices(&mut world);
         assert_eq!(world.deep_check(Some(body)), vec![]);
-        // About (1 − π/4) · r² along the side of 1 of a corner of about a right angle, 0.000537.
+        // About (1 − π/4) · r² along the side of 1 of a corner of about a right angle, 0.000537; the ends add or take
+        // a few percent.
         let lost = before - world.body(body).mass_properties(1e-6).expect("converges").volume;
-        assert!(lost > 0.0003 && lost < 0.0009, "{edge:?}: {lost}");
+        assert!((lost / estimate - 1.0).abs() < 0.05, "{edge:?}: {lost} against {estimate}");
     }
 }
 
+/// The volume a blend takes from the convex edge `edge` by its cross section, whose area is `area` of φ, the angle
+/// between the normals of the faces: integrated along the edge at the middles of [`LOST_SAMPLES`] parts. Without the
+/// ends, where the sheet meets its caps.
+fn lost_along(world: &World, edge: EdgeId, area: impl Fn(f64) -> f64) -> f64 {
+    let e = world.edge(edge);
+    let step = (e.t1() - e.t0()) / LOST_SAMPLES as f64;
+    (0..LOST_SAMPLES)
+        .map(|k| {
+            let t = e.t0() + (k as f64 + 0.5) * step;
+            let Convexity::Convex(phi) = e.convexity(t) else {
+                panic!("{edge:?} is convex at {t}");
+            };
+            area(phi) * e.curve().derivative(t).length() * step
+        })
+        .sum()
+}
+
+/// [`lost_along`] for a round of radius `r`: r² · (tan(φ/2) − φ/2) per unit of length, the corner between the faces
+/// and the arc.
+fn lost_by_cross_section(world: &World, edge: EdgeId, r: f64) -> f64 {
+    lost_along(world, edge, |phi| r * r * ((phi / 2.0).tan() - phi / 2.0))
+}
+
+/// [`lost_along`] for a chamfer of the distance `d` on both sides: its centre lies d from both faces, its contact
+/// points at d · tan(φ/2) from the edge, and the triangle between them and the edge has ½ · d² · tan²(φ/2) · sin φ.
+fn lost_by_chamfer(world: &World, edge: EdgeId, d: f64) -> f64 {
+    lost_along(world, edge, |phi| 0.5 * d * d * (phi / 2.0).tan().powi(2) * phi.sin())
+}
+
+/// The parts of an edge at whose middles [`lost_by_cross_section`] samples the cross section: the angle of the faces
+/// changes slowly along an edge of a cut into a twisted ring, by the twist over the length of the edge.
+const LOST_SAMPLES: usize = 16;
+
 #[test]
-fn a_round_of_an_edge_of_a_notch_into_the_square_ring_that_ends_where_its_side_face_meets_itself_is_unsupported() {
+fn a_round_of_an_edge_of_a_notch_into_the_square_ring_ends_where_its_side_face_meets_itself() {
     // The notch y ≥ 0.2 at three quarters cuts one run of the side face across and the runs beside it in part: the
     // side face stays one face, and the pieces of the side edge at the notch have both lanes in it. The edges of the
     // faces x = 2.8 and x = 3.2 of the block end at such pieces, where the side face is the support of the round at
-    // one place and its cap at the other.
+    // one place and its cap at the other: the sewing cuts the side face there, along the contact curve as a known
+    // branch, and keeps the strip of the round from spreading across the side edge.
     let (min, max) = (Vec3::new(2.8, 0.2, -5.0), Vec3::new(3.2, 3.0, -1.0));
     let mut world = World::new();
     let (body, cut) = square_ring_cut_by(&mut world, min, max);
@@ -1214,13 +1250,17 @@ fn a_round_of_an_edge_of_a_notch_into_the_square_ring_that_ends_where_its_side_f
         6,
         "the run cut across on both faces of the block, the runs beside it in part"
     );
+    let before = world.body(body).mass_properties(1e-6).expect("converges").volume;
     for edge in across {
         let mut copy = world.clone();
-        let result = crate::blend_tests::fillet(&mut copy, body, &[(vec![edge], 0.05)]);
-        assert!(
-            matches!(result, Err(BlendError::Unsupported(BlendUnsupported::Vertex(_)))),
-            "{edge:?}: {result:?}"
-        );
+        crate::blend_tests::fillet(&mut copy, body, &[(vec![edge], 0.05)]).expect("the round");
+        assert!(copy.check_topology(CheckScope::Operation).is_empty());
+        name_edges_and_vertices(&mut copy);
+        assert_eq!(copy.deep_check(Some(body)), vec![]);
+        let lost = before - copy.body(body).mass_properties(1e-6).expect("converges").volume;
+        // The ends add or take up to 3 % at r = 0.05 against edges of 0.06 to 1.
+        let estimate = lost_by_cross_section(&world, edge, 0.05);
+        assert!((lost / estimate - 1.0).abs() < 0.05, "{edge:?}: {lost} against {estimate}");
     }
 }
 
@@ -1253,4 +1293,62 @@ fn the_pieces_of_the_side_face_of_the_square_ring_cut_across_meet_at_its_side_ed
     );
     assert!(rails.iter().all(|&e| world.edges().try_get(e).is_some()));
     assert_eq!(world.deep_check(Some(body)), vec![]);
+}
+
+
+#[test]
+fn a_chamfer_of_an_edge_of_a_cut_into_the_square_ring_ends_at_its_side_edge() {
+    // Across the ring and a notch into it, as for the rounds: each edge of the cut ends at a piece of the side edge,
+    // beyond which the side face caps the chamfer at another place, in another face across the ring and in the same
+    // face at the notch. The straight cross section meets its supports across them, and the contact curves are
+    // known branches of its cut with the side face as well.
+    let cuts = [
+        (Vec3::new(2.8, -3.0, -5.0), Vec3::new(3.2, 3.0, -1.0), 8),
+        (Vec3::new(2.8, 0.2, -5.0), Vec3::new(3.2, 3.0, -1.0), 8),
+    ];
+    for (min, max, count) in cuts {
+        let mut world = World::new();
+        let (body, cut) = square_ring_cut_by(&mut world, min, max);
+        assert_eq!(cut.len(), count, "{min:?}");
+        let before = world.body(body).mass_properties(1e-6).expect("converges").volume;
+        for edge in cut {
+            let mut copy = world.clone();
+            crate::blend_tests::chamfer(&mut copy, body, vec![edge], 0.05, 0.05).expect("the chamfer");
+            assert!(copy.check_topology(CheckScope::Operation).is_empty());
+            name_edges_and_vertices(&mut copy);
+            assert_eq!(copy.deep_check(Some(body)), vec![]);
+            // The ends add or take up to 6 % on the shortest edge, 0.06 long, little more than the strip is wide.
+            let lost = before - copy.body(body).mass_properties(1e-6).expect("converges").volume;
+            let estimate = lost_by_chamfer(&world, edge, 0.05);
+            assert!((lost / estimate - 1.0).abs() < 0.1, "{edge:?}: {lost} against {estimate}");
+        }
+    }
+}
+
+#[test]
+fn a_chamfer_of_the_side_edge_of_a_square_twisted_by_a_quarter_turn_runs_on_both_rims_of_its_side_face() {
+    // The one side edge runs four times around the ring, and both supports of its chamfer are the one side face, at
+    // its two places along the edge: about ½ · d² along a length of about 4 · 2π · 3.
+    let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
+    let mut world = World::new();
+    let sheet = sheet(&mut world, &[square()]);
+    let body = world
+        .sweep(
+            sheet,
+            &with_twist(&ring, FRAC_PI_2 / path_length(&ring)),
+            name(Token::Body, 2),
+            by_cell,
+        )
+        .expect("a twisted ring");
+    world.remove_body(sheet);
+    let edges: Vec<EdgeId> = world.body(body).edges().map(|e| e.id()).collect();
+    assert_eq!(edges.len(), 1, "one side edge");
+    let before = world.body(body).mass_properties(1e-6).expect("converges").volume;
+    let estimate = lost_by_chamfer(&world, edges[0], 0.05);
+    crate::blend_tests::chamfer(&mut world, body, edges, 0.05, 0.05).expect("the chamfer");
+    assert!(world.check_topology(CheckScope::Operation).is_empty());
+    name_edges_and_vertices(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![]);
+    let lost = before - world.body(body).mass_properties(1e-6).expect("converges").volume;
+    assert!((lost / estimate - 1.0).abs() < 0.01, "{lost} against {estimate}");
 }
