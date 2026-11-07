@@ -714,8 +714,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Der Winkel zwischen den Flächen ändert sich entlang {o0}, ein Winkel ergibt dort keine gleichmäßige Fase. Zwei Abstände oder gleiche Abstände wählen.',
   'error.Parameter.ChamferAngleMissesSupport':
     'Bei der Öffnung von {o0} verläuft eine Sehne dieses Winkels nicht zwischen den Flächen. Einen anderen Winkel wählen.',
-  'error.Parameter.ChamferLengthsLeaveWedge':
-    'Bei der Öffnung von {o0} verläuft keine Fase dieser beiden Längen zwischen den Flächen. Andere Längen wählen.',
   'error.Parameter.ChamferAngleOutOfRange': 'Der Winkel der Fase muss zwischen 0° und 90° liegen.',
   'error.Reference.WrongKind': 'Eine Referenz nennt ein Objekt der falschen Art.',
   'error.Reference.Lost': 'Eine Referenz ist verloren: Ihr Objekt gibt es nicht mehr. Es neu wählen.',

@@ -1,27 +1,24 @@
 {
-  "test": "chamfer/library-part-00586971-whose-lengths-put-the-centre-outside-the-wedge",
+  "test": "chamfer/library-part-00586971-whose-lengths-put-the-centre-beyond-a-support",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 3,
-    "name": "Chamfer 2",
-    "error": "Parameter.ChamferLengthsLeaveWedge"
+    "type": "built"
   },
-  "hash": "3c829d6b0ba87023",
+  "hash": "895d495b68f912b0",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 11,
-      "edges": 27,
-      "vertices": 18,
+      "faces": 12,
+      "edges": 30,
+      "vertices": 20,
       "genus": 0,
-      "volume": 13787.02844048575,
-      "area": 7972.605072757884,
+      "volume": 13777.714237749555,
+      "area": 7897.325295546612,
       "centroid": [
-        -88.78664744198846,
-        -2.250915188549735,
-        41.40189364410713
+        -88.79001760926063,
+        -2.2597713376235564,
+        41.40346517891541
       ],
       "min": [
         -105.0,
@@ -35,6 +32,7 @@
       ],
       "faceNames": [
         "Chamfer 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 1), Revolve 1 · Side(Sketch 1 / Line 2)))",
+        "Chamfer 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 6), Revolve 1 · Side(Sketch 1 / Line 7)))",
         "Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Right, Sketch 1 / Line 8 Right)›)",
         "Revolve 1 · Side(Sketch 1 / Line 1)",
         "Revolve 1 · Side(Sketch 1 / Line 2)",
@@ -78,7 +76,14 @@
     {
       "feature": "Chamfer 2",
       "counters": {
-        "CurveEvaluations": 9
+        "Classifications": 17,
+        "CurveEvaluations": 1168,
+        "CurveSurfaceIntersections": 30,
+        "LeafCopies": 10,
+        "Projections": 110,
+        "RootSteps": 14,
+        "SurfaceEvaluations": 875,
+        "SurfaceIntersections": 5
       }
     }
   ]

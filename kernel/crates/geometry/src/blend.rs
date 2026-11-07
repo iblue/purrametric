@@ -255,8 +255,16 @@ pub enum BlendSection {
     /// all follow the offset. Rejected: a length along the surface and a length perpendicular to the edge in the plane
     /// of the cross section (the same on a plane), both refuted by those edges.
     ///
-    /// Invariant: both courses are positive along the edge. The caller establishes it (a feature checks its measures,
-    /// the operation the minimum size).
+    /// Decision: an offset may be below 0, a centre beyond its support, so that every chord between two contact points
+    /// has a section. A narrow wedge with one long and one short length has it, and parts from other systems show such
+    /// chords at their lengths (6 of 6 parts with such an edge that build through). The contacts are still the feet of C and the system of
+    /// the section is the same. Rejected: a section of the contacts themselves, which would take a second system for the
+    /// same chord and for no other gain.
+    ///
+    /// Invariant: both courses are positive along the edge, or one is below 0 and both feet lie on their supports. The
+    /// caller establishes it (two positive lengths along the supports always give that; a feature checks its measures,
+    /// the operation the minimum size). Only the fold knows a centre beyond a support: between supports without a
+    /// symmetry the procedural surface finds no first cross section and the blend reports that.
     Chamfer(Law, Law),
 }
 
@@ -272,18 +280,33 @@ impl BlendSection {
         }
     }
 
-    /// A lower bound of the size of the cross section along the edge: the smallest radius, or the smallest offset of
-    /// both courses of a chamfer.
+    /// A lower bound of the size of the cross section along the edge: the smallest radius, the smallest offset of both
+    /// courses of a chamfer whose centre lies inside the wedge, and the largest offset where it lies beyond a support: the
+    /// other then says nothing about the chord, which it can leave wide at an offset of nearly 0.
     ///
     /// Addition: what the operation compares with the minimum size, one question instead of a match on every kind.
     pub fn min_size(&self) -> f64 {
         match self {
             BlendSection::Circular(radius) => radius.min(),
-            BlendSection::Chamfer(left, right) => smaller_exact(
-                left.min(),
-                right.min(),
-                "bounds of two courses, of which the smaller bounds both; a tie changes nothing",
-            ),
+            BlendSection::Chamfer(left, right) => {
+                let (smaller, larger) = (
+                    smaller_exact(
+                        left.min(),
+                        right.min(),
+                        "bounds of two courses, of which the smaller bounds both; a tie changes nothing",
+                    ),
+                    larger_exact(
+                        left.min(),
+                        right.min(),
+                        "bounds of two courses, of which the larger bounds the chord beyond a support; a tie changes \
+                         nothing",
+                    ),
+                );
+                match classify(smaller, LINEAR_RESOLUTION) {
+                    Comparison::Greater => smaller,
+                    Comparison::Less | Comparison::Within => larger,
+                }
+            }
         }
     }
 
@@ -1526,9 +1549,21 @@ impl Surface {
         }
         let middle = (cl + cr) * 0.5;
         let x = (cr - cl) * (1.0 / width);
-        // The side of the chord away from the centre; with the centre on the chord there is none.
+        // The side of the chord away from the centre; with the centre on the chord there is none. Beyond a support the
+        // centre crosses the chord (edge, feet and centre lie on a circle with the diameter from the edge to the centre,
+        // and the centre passes a foot on it), so there the side towards the edge says the same: the feet then lie on
+        // their supports ([`BlendSection::Chamfer`]).
         let normal = x.perpendicular();
-        let away = match classify(normal.dot(middle - cross.centre), LINEAR_RESOLUTION) {
+        let inside = cross
+            .offsets
+            .iter()
+            .all(|&offset| classify(offset, LINEAR_RESOLUTION) == Comparison::Greater);
+        let side = if inside {
+            middle - cross.centre
+        } else {
+            cross.edge_point - middle
+        };
+        let away = match classify(normal.dot(side), LINEAR_RESOLUTION) {
             Comparison::Greater => normal,
             Comparison::Less => -normal,
             Comparison::Within => return no_section,
@@ -4210,6 +4245,12 @@ mod tests {
         let same = BlendSection::Chamfer(Law::Constant(2.0), Law::Constant(2.0));
         assert_eq!(same.constant_size(), None, "not even where they are equal");
         assert_eq!((chord.min_size(), chord.max_size()), (2.0, 3.0));
+        let beyond = BlendSection::Chamfer(Law::Constant(-0.5), Law::Constant(3.0));
+        assert_eq!(
+            (beyond.min_size(), beyond.max_size()),
+            (3.0, 3.0),
+            "the centre beyond a support"
+        );
         let mixed = BlendSection::Chamfer(Law::Constant(2.0), growing.clone());
         assert_eq!(mixed.constant_offsets(), None, "one course varies");
         assert_eq!((mixed.min_size(), mixed.max_size()), (1.0, 4.0));
@@ -4752,6 +4793,32 @@ mod tests {
         // ρ(M) = 2: the range stops at v = −2, inside the margin of the band of width 3 / √2 · √2 = 2.12...
         let (lo, _) = b.section_range();
         assert!((lo + 2.0).abs() < LINEAR_RESOLUTION, "{lo}");
+    }
+
+    #[test]
+    fn a_centre_beyond_a_support_keeps_the_feet_at_their_lengths_and_the_chord_its_sides() {
+        // The wedge θ = π − a is narrow: the lengths 1 and 5 along the supports put the centre beyond one of them.
+        let a = 2.0 * PI / 3.0;
+        let (left, right, edge) = opened_planes(a);
+        let wedge = PI - a;
+        let (c, s) = (cos(wedge), sin(wedge));
+        for [on_right, on_left] in [[1.0, 5.0], [5.0, 1.0]] {
+            // With the wedge: l = (c_R − c_L cos θ) / sin θ and r = (c_L − c_R cos θ) / sin θ.
+            let offsets = [(on_right - on_left * c) / s, (on_left - on_right * c) / s];
+            assert!(offsets[0] < 0.0 || offsets[1] < 0.0, "{offsets:?}");
+            let b = fold_convex(&left, &right, &edge, offsets).expect("folds");
+            assert!(matches!(b.surface, Surface::Plane(_)));
+            let (vl, vr) = b.contact_places();
+            assert!(
+                vl < 0.0 && vr > 0.0,
+                "the left support at negative place: {vl} and {vr}"
+            );
+            for u in [0.0, 1.0, 4.0] {
+                let length = |side: SupportSide| b.contact_at(side, u).expect("folded").dist(edge.eval(u));
+                assert!((length(SupportSide::Right) - on_right).abs() < CHORD_EXACT, "{u}");
+                assert!((length(SupportSide::Left) - on_left).abs() < CHORD_EXACT, "{u}");
+            }
+        }
     }
 
     #[test]
