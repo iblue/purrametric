@@ -428,7 +428,8 @@ fn seal_tolerances(world: &mut World, edges: &[EdgeId]) -> Result<(), BooleanErr
     let mut vertices = BTreeSet::new();
     for &e in edges {
         let edge = world.edge(e);
-        // The ends of an analytic curve are the vertices it was split at; those of another curve are found by iterating.
+        // The ends of an analytic curve are the vertices it was split at; those of another curve are found by
+        // iterating.
         if !matches!(edge.curve(), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_)) {
             vertices.extend(edge.vertices().map(|v| v.id()));
         }
