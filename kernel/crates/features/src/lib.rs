@@ -25,6 +25,7 @@
 //! plane.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
+mod blend_targets;
 mod boolean_feature;
 mod derive;
 mod error;

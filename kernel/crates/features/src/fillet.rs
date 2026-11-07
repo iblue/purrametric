@@ -2,24 +2,19 @@
 //! the feature collects the edges, splits them by body and gives the names.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use pm_geometry::{BlendSection, CurveEval, Law};
-use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{ANGULAR_RESOLUTION, Vec3, compare_exact};
+use pm_geometry::{BlendSection, Law};
+use pm_naming::{Name, Reference};
+use pm_numerics::compare_exact;
 use pm_operations::prelude::*;
-use pm_operations::{
-    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, OlderRounds, OverflowPolicy,
-    SewPartner,
-};
-use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, EdgeId, World};
+use pm_operations::{BlendCell, BlendChainSpec, BlendError, BlendOptions, OlderRounds, OverflowPolicy};
+use pm_topology::World;
 
-use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::blend_targets::{between_faces, blend_each_body, blend_failure, cell_name, collect, resolve_target};
+use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
-use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
-use crate::reference::{Located, Need, ReferenceError};
+use crate::parameter::{FeatureParameter, ParameterLocation};
 use crate::regeneration::Regeneration;
 
 /// A set of edges rounded with one radius.
@@ -245,59 +240,33 @@ impl FilletFeature {
                 length: set.radius,
             }));
         }
-        let edges = self.collect(ctx)?;
-        let world = ctx.input().world();
-        let mut by_body: BTreeMap<BodyId, Vec<(Name, EdgeId, Chosen)>> = BTreeMap::new();
-        for (edge, chosen) in edges {
-            let body = world
-                .edge(edge)
-                .lanes()
-                .next()
-                .expect("an edge of a body has a lane")
-                .face()
-                .body()
-                .id();
-            let name = ctx.input().name_of(Located::Edge(edge));
-            by_body.entry(body).or_default().push((name, edge, chosen));
-        }
-        let mut bodies: Vec<(Name, BodyId)> = by_body.keys().map(|&b| (world.body(b).name().clone(), b)).collect();
-        bodies.sort();
+        let edges = collect(
+            ctx,
+            self.sets.iter().map(|s| (s.targets.as_slice(), s.radius)),
+            |a, b| {
+                compare_exact(
+                    a,
+                    b,
+                    "radii as the user gave them: an edge in two sets with the same number has one radius",
+                ) == Ordering::Equal
+            },
+        )?;
         let options = BlendOptions {
             propagate: self.propagate,
             overflow: self.overflow.policy(),
             ..BlendOptions::default()
         };
         let feature = ctx.feature().clone();
-        let mut faces = 0;
-        for (_, body) in bodies {
-            let mut edges = by_body.remove(&body).expect("every body of the list has edges");
-            edges.sort_by(|a, b| a.0.cmp(&b.0));
+        blend_each_body(ctx, edges, |ctx, body, edges| {
             let chains: Vec<BlendChainSpec> = edges
                 .iter()
                 .map(|&(_, edge, chosen)| BlendChainSpec {
                     edges: vec![edge],
-                    section: Arc::new(BlendSection::Circular(Law::Constant(chosen.radius))),
+                    section: Arc::new(BlendSection::Circular(Law::Constant(chosen.measure))),
                     skip_unblendable: !chosen.explicit,
                 })
                 .collect();
-            let name = |world: &World, cell: BlendCell| match cell {
-                BlendCell::Blend(e) => world
-                    .edge(e)
-                    .name()
-                    .map(|n| Name::created(feature.clone(), Token::Blend, vec![n.clone()])),
-                BlendCell::Corner(v) => world
-                    .vertex(v)
-                    .name()
-                    .map(|n| Name::created(feature.clone(), Token::Corner, vec![n.clone()])),
-                BlendCell::End(e, v) => match (world.edge(e).name(), world.vertex(v).name()) {
-                    (Some(edge), Some(vertex)) => Some(Name::created(
-                        feature.clone(),
-                        Token::End,
-                        vec![edge.clone(), vertex.clone()],
-                    )),
-                    _ => None,
-                },
-            };
+            let name = |world: &World, cell: BlendCell| cell_name(&feature, world, cell);
             // Keeping every edge is a wish: a blend the sheet cannot build with them overflows by convexity, the
             // defaults of the blend, and where the ball cannot roll along an edge of the opposite convexity either, it
             // runs on along its support and the face behind that edge grows up to it: the round of a block past the
@@ -383,14 +352,8 @@ impl FilletFeature {
                     world.blend(body, &chains, rebuild, name).map_err(|_| failure)
                 })
             });
-            let new = result.map_err(|error| blend_failure(ctx.input().world(), error))?.faces;
-            faces += new.len();
-            ctx.merge_blended(&new);
-        }
-        if faces == 0 {
-            return Err(FeatureError::Parameter(ParameterError::NothingToBlend));
-        }
-        Ok(())
+            Ok(result.map_err(|error| blend_failure(ctx.input().world(), error))?.faces)
+        })
     }
 
     /// Where the radii lie in `ctx`'s input ([`crate::Feature::parameter_locations`]): the radius of every set with a
@@ -414,7 +377,7 @@ impl FilletFeature {
         for (set, s) in self.sets.iter().enumerate() {
             if let Some(target) = s.targets.first() {
                 let hits = resolve_target(ctx, index, target)?;
-                if let Some(geometry) = radius_geometry(ctx.input().world(), hits[0]) {
+                if let Some(geometry) = between_faces(ctx.input().world(), hits[0]) {
                     locations.push(ParameterLocation {
                         parameter: FeatureParameter::Radius(set),
                         geometry,
@@ -425,166 +388,4 @@ impl FilletFeature {
         }
         Ok(locations)
     }
-
-    /// Steps 2 and 3: every edge with its radius and whether it was chosen explicitly, ascending by ID.
-    ///
-    /// # Errors
-    /// [`FeatureError::Reference`]; [`ParameterError::EdgeInTwoSets`].
-    fn collect(&self, ctx: &mut Regeneration<'_>) -> Result<BTreeMap<EdgeId, Chosen>, FeatureError> {
-        let mut edges: BTreeMap<EdgeId, Chosen> = BTreeMap::new();
-        let mut index = 0;
-        for (set, s) in self.sets.iter().enumerate() {
-            for target in &s.targets {
-                let hits = resolve_target(ctx, index, target)?;
-                index += 1;
-                let world = ctx.input().world();
-                let mut found: Vec<(EdgeId, bool)> = Vec::new();
-                for hit in hits {
-                    match hit {
-                        Located::Edge(edge) => found.push((edge, true)),
-                        Located::Face(face) => found.extend(world.face(face).lanes().map(|l| (l.edge().id(), false))),
-                        other => panic!("a reference to an edge or a face hit {other:?}"),
-                    }
-                }
-                for (edge, explicit) in found {
-                    let chosen = Chosen {
-                        radius: s.radius,
-                        explicit,
-                        set,
-                    };
-                    match edges.get_mut(&edge) {
-                        None => {
-                            edges.insert(edge, chosen);
-                        }
-                        Some(before)
-                            if compare_exact(
-                                before.radius,
-                                chosen.radius,
-                                "radii as the user gave them: an edge in two sets with the same number has one radius",
-                            ) == Ordering::Equal =>
-                        {
-                            before.explicit |= explicit
-                        }
-                        Some(before) => {
-                            return Err(FeatureError::Parameter(ParameterError::EdgeInTwoSets {
-                                edge: ctx.input().name_of(Located::Edge(edge)),
-                                sets: vec![before.set, set],
-                            }));
-                        }
-                    }
-                }
-            }
-        }
-        Ok(edges)
-    }
-}
-
-/// The hits of `target`, reference number `index` of the fillet, resolved with [`Need::Many`] (step 2 of
-/// [`FilletFeature::regenerate`]).
-///
-/// # Errors
-/// [`FeatureError::Reference`] with [`ReferenceError::WrongKind`] for a target that is neither an edge nor a face,
-/// otherwise with the error of resolving it.
-fn resolve_target(ctx: &mut Regeneration<'_>, index: usize, target: &Reference) -> Result<Vec<Located>, FeatureError> {
-    let kind = target.kind();
-    if kind != EntityKind::Edge && kind != EntityKind::Face {
-        return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
-    }
-    Ok(ctx.resolve(index, kind, Need::Many)?.hits)
-}
-
-/// The line of the radius at the hit of a target, as [`FilletFeature::parameter_locations`] describes it.
-fn radius_geometry(world: &World, hit: Located) -> Option<ParameterGeometry> {
-    let edge = match hit {
-        Located::Edge(edge) => world.edge(edge),
-        Located::Face(face) => world.face(face).lanes().next()?.edge(),
-        other => panic!("a reference to an edge or a face hit {other:?}"),
-    };
-    let t = (edge.t0() + edge.t1()) / 2.0;
-    let normals = edge.lanes().fold(Vec3::ZERO, |sum, lane| sum + lane.normal(t));
-    // The normals of the faces cancel where they meet back to back: the faces fold onto each other at the blade of a
-    // wedge without angle. As the wedge closes, the sum of the normals turns towards the tip of the wedge, out of the
-    // material along the faces, which is against the directions into both faces.
-    let direction = if normals.coincides(Vec3::ZERO, ANGULAR_RESOLUTION) {
-        -edge.lanes().fold(Vec3::ZERO, |sum, lane| sum + lane.inward(t))
-    } else {
-        normals
-    };
-    // Both sums cancel only where faces with opposite normals continue each other across the edge, which no valid
-    // body has: then there is no side to measure the radius on.
-    if direction.coincides(Vec3::ZERO, ANGULAR_RESOLUTION) {
-        return None;
-    }
-    Some(ParameterGeometry::linear(edge.point(t), direction.normalized()?, 1.0))
-}
-
-/// How an edge was chosen: its radius, whether explicitly, and the first set it came from.
-#[derive(Clone, Copy, Debug)]
-struct Chosen {
-    radius: f64,
-    explicit: bool,
-    set: usize,
-}
-
-/// The failure of a blend as the error of the feature: the IDs it names become the names of the objects in `world`,
-/// the world before the blend, where the IDs of the body are those of the error; a parameter on an edge becomes its
-/// point.
-fn blend_failure(world: &World, error: BlendError) -> FeatureError {
-    let cell = |c| match c {
-        BlendCell::Blend(e) => world.edge_name(e),
-        BlendCell::Corner(v) | BlendCell::End(_, v) => world.vertex_name(v),
-    };
-    let (objects, position): (Vec<Option<Name>>, Option<Vec3>) = match &error {
-        BlendError::LaminarEdge(e)
-        | BlendError::SlitEdge(e)
-        | BlendError::SmoothEdge(e)
-        | BlendError::TooSmall(e)
-        | BlendError::Consumed(e)
-        | BlendError::ConsumesBody(e)
-        | BlendError::SplitsBody(e) => (vec![world.edge_name(*e)], None),
-        BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => {
-            (vec![world.vertex_name(*v)], None)
-        }
-        BlendError::TooBig(e, t) => (
-            vec![world.edge_name(*e)],
-            world.edges().try_get(*e).map(|_| world.edge(*e).curve().eval(*t)),
-        ),
-        BlendError::IntersectionFailed(c, partner, why) => {
-            let partner = match *partner {
-                SewPartner::Face(f) => world.face_name(f),
-                SewPartner::Edge(e) => world.edge_name(e),
-                SewPartner::Sheet(other) => cell(other),
-            };
-            (vec![cell(*c), partner], Some(why.near()))
-        }
-        BlendError::Overflow(e, x) => (vec![world.edge_name(*e), world.edge_name(*x)], None),
-        BlendError::CannotExtend(what, _) => (
-            vec![match *what {
-                ExtendTarget::Face(f) => world.face_name(f),
-                ExtendTarget::Edge(e) => world.edge_name(e),
-            }],
-            None,
-        ),
-        BlendError::ToleranceExceeded(p, _) => (Vec::new(), Some(*p)),
-        BlendError::BelowMinimumSize(a, b) => (vec![world.vertex_name(*a), world.vertex_name(*b)], None),
-        BlendError::Unclosed(f) | BlendError::Breakthrough(f) => (vec![world.face_name(*f)], None),
-        BlendError::NotManifold(at) => (Vec::new(), at.first().copied()),
-        BlendError::Unsupported(reason) => match *reason {
-            BlendUnsupported::RunOut(e)
-            | BlendUnsupported::Surface(e)
-            | BlendUnsupported::Ring(e)
-            | BlendUnsupported::Fold(e) => (vec![world.edge_name(e)], None),
-            BlendUnsupported::Overflow(e, x) | BlendUnsupported::Support(e, x) => {
-                (vec![world.edge_name(e), world.edge_name(x)], None)
-            }
-            BlendUnsupported::Vertex(v) | BlendUnsupported::Crease(v) => (vec![world.vertex_name(v)], None),
-            BlendUnsupported::Strip(f) => (vec![world.face_name(f)], None),
-        },
-    };
-    FeatureError::Operation(OperationFailure {
-        operation: OperationKind::Blend,
-        error: OperationError::Blend(Box::new(error)),
-        objects: objects.into_iter().flatten().collect(),
-        position,
-    })
 }
