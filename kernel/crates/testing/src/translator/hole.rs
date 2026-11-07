@@ -241,7 +241,8 @@ impl Builder<'_> {
     /// the faces by the lines of that profile. Measured on the library: the swept edge of `core_line_2` and
     /// `core_line_3` is the rim of the bore at the start of the hole (00404709: a chamfer of 0.5 mm at the start of a
     /// blind bore of 10.3 mm; 00272469: a round of 1.27 mm at the start of a bore of 2.54 mm), so `core_line_2` sweeps
-    /// the bore and `core_line_3` the cap at its start.
+    /// the bore and `core_line_3` the cap at its start. 00477336 tells the pieces of a split cap by the bores of the
+    /// two instances of a hole and builds right so.
     ///
     /// Decision: the instance `hole-N` is the point number N in the order of the locations, as Onshape makes one
     /// instance per location, and as the kernel names an instance by its points. No part of the library the
