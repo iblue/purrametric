@@ -1166,13 +1166,16 @@ fn frame_of(plane: &Plane, frame: &Frame2) -> Frame {
 /// are exact where no analytic one is.
 pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
     match pcurve {
-        PCurve::Line2(line) => {
+        // A curve keeps the parameter of the curve in the plane, and a line runs at unit speed: a line in the plane
+        // that takes over the parameter of its edge at another speed stays a curve on the plane.
+        PCurve::Line2(line) if line.direction().is_unit() => {
             let origin = line.origin();
             Curve::Line(Line::new(
                 plane.eval(origin.x, origin.y),
                 plane.frame().in_plane(line.direction()),
             ))
         }
+        PCurve::Line2(_) => Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Plane(*plane), pcurve.clone()))),
         PCurve::Circle2(circle) => Curve::Circle(Circle::new(frame_of(plane, circle.frame()), circle.radius())),
         PCurve::Ellipse2(ellipse) => Curve::Ellipse(Ellipse::new(
             frame_of(plane, ellipse.frame()),
@@ -1199,6 +1202,23 @@ mod tests {
 
     use super::*;
     use crate::GeometricAlgorithmsCurve;
+
+    #[test]
+    fn a_line_in_a_plane_at_another_speed_keeps_its_parameter_on_the_plane() {
+        // The speed of a line in the parameter plane is that of its edge: 0.359 per unit of t. A line in space runs at
+        // unit speed, so the image is the curve on the plane, the same points at the same parameters.
+        let plane = Plane::new(frame());
+        let slow = PCurve::Line2(Line2::new(Vec2::new(1.0, 2.0), Vec2::new(0.0, 0.359)));
+        let image = on(&slow, &plane);
+        assert!(matches!(image, Curve::Surface(_)));
+        for t in [0.0, 0.5, 3.0] {
+            let expected = plane.eval(1.0, 2.0 + 0.359 * t);
+            assert!(image.eval(t).coincides(expected, 1e-12), "at {t}");
+        }
+        // At unit speed it is the line itself.
+        let unit = PCurve::Line2(Line2::new(Vec2::new(1.0, 2.0), Vec2::Y));
+        assert!(matches!(on(&unit, &plane), Curve::Line(_)));
+    }
 
     fn frame() -> Frame {
         Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel")
