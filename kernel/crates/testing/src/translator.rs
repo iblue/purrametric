@@ -62,9 +62,9 @@ use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
     AngleFrom, BasePlane, BugSink, ChamferFeature, ChamferMeasure, ChamferSet, EndCondition, ExtrudeExtent,
-    ExtrudeFeature, Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Located, Need, Overflow,
-    ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, RevolveExtent,
-    RevolveFeature, SketchEntry, SketchFeature, State, ToolOperation,
+    ExtrudeFeature, Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Located, LoftFeature, Need,
+    Overflow, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
+    RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State, ToolOperation,
 };
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame, PCurveEval, Surface, SurfaceEval};
@@ -296,6 +296,7 @@ impl FeatureScriptTranslator {
             added: BTreeSet::new(),
             further: BTreeMap::new(),
             sketches: BTreeMap::new(),
+            starts: BTreeMap::new(),
             own_regions: BTreeMap::new(),
             face_edges: BTreeMap::new(),
             open: None,
@@ -335,6 +336,9 @@ struct OpenSketch {
     ends: Vec<(Vec2, usize)>,
     /// Per entity of the program its id and the edit that creates it.
     entities: Vec<(String, usize)>,
+    /// The edit that creates the point at the start of the first line or arc that is no construction geometry, as the
+    /// program draws it.
+    first_start: Option<usize>,
 }
 
 /// The state of a translation.
@@ -354,6 +358,9 @@ struct Builder<'a> {
     further: BTreeMap<String, Vec<Name>>,
     /// Per id of a sketch of the program the names of its entities by their ids in the program.
     sketches: BTreeMap<String, BTreeMap<String, Name>>,
+    /// Per id of a sketch of the program the name of the point at the start of its first line or arc that is no
+    /// construction geometry, where Onshape begins the matching of a loft ([`Builder::loft_start`]).
+    starts: BTreeMap<String, Name>,
     /// The ids of the sketches of the program whose imprint faces a query of the program names (`IMPRINT` faces),
     /// which alone get the edges of their faces imprinted (see [`Builder::imprint`]).
     imprinted: BTreeSet<String>,
@@ -380,6 +387,7 @@ impl Builder<'_> {
             "skLineSegment" | "skArc" | "skCircle" | "skPoint" | "skEllipse" => self.entity(f, &call.args),
             "extrude" => self.extrude(&call.args),
             "revolve" => self.revolve(&call.args),
+            "loft" => self.loft(&call.args),
             "fillet" => self.fillet(&call.args),
             "chamfer" => self.chamfer(&call.args),
             "cPlane" => self.construction_plane(&call.args),
@@ -427,6 +435,7 @@ impl Builder<'_> {
             points: BTreeMap::new(),
             ends: Vec::new(),
             entities: Vec::new(),
+            first_start: None,
         });
         Ok(Ok(()))
     }
@@ -486,6 +495,12 @@ impl Builder<'_> {
             }
             other => return Err(TranslationError::Unsupported(other.to_string())),
         };
+        if !construction && sketch.first_start.is_none() && matches!(function, "skLineSegment" | "skArc") {
+            // The start as the program draws it, also of an arc the kernel runs the other way ([`arc`]): every end of
+            // a line or an arc is one of the points of the sketch by its coordinates.
+            let (x, y) = point("start")?;
+            sketch.first_start = sketch.points.get(&(x.to_bits(), y.to_bits())).copied();
+        }
         sketch.entities.push((id.clone(), sketch.edits.len()));
         sketch.edits.push(SketchEdit::AddEntity { geometry, construction });
         Ok(Ok(()))
@@ -534,6 +549,9 @@ impl Builder<'_> {
             }
         }
         self.sketches.insert(open.id.clone(), entities);
+        if let Some(edit) = open.first_start {
+            self.starts.insert(open.id.clone(), names[edit][0].clone());
+        }
         if let Some(own) = own {
             self.own_regions.insert(open.id.clone(), own);
         }
@@ -1331,21 +1349,10 @@ impl Builder<'_> {
         if groups.is_empty() {
             return Err(query_error("a region", entities));
         }
-        let kind = match map.get("operationType") {
-            None => "NEW",
-            Some(Expr::Name(n)) => match n.rsplit('.').next() {
-                Some(kind @ ("NEW" | "ADD" | "REMOVE")) => kind,
-                Some("INTERSECT") if groups.len() == 1 => "INTERSECT",
-                Some("INTERSECT") => {
-                    return Err(unsupported(&format!("{what} INTERSECT of regions of several sketches")));
-                }
-                _ => return Err(unsupported(&format!("{what} operationType {n}"))),
-            },
-            Some(other) => return Err(unsupported(&format!("{what} operationType {}", describe(other)))),
-        };
+        let kind = result_kind(map, what, groups.len() == 1)?;
         let name = self.part.new_feature_name(sweep.token());
         self.features.insert(id.to_string(), name.clone());
-        if kind == "ADD" {
+        if kind == ResultKind::Add {
             self.added.insert(id.to_string());
         }
         for (k, regions) in groups.into_iter().enumerate() {
@@ -1354,27 +1361,177 @@ impl Builder<'_> {
             } else {
                 self.part.new_feature_name(sweep.token())
             };
-            let all = self.body_names();
-            let scope = if kind == "ADD" {
-                self.touched(&name, &regions, sweep, all.clone())
-            } else {
-                all.clone()
-            };
-            let bodies = |names: &[Name]| -> Result<Vec<Reference>, TranslationError> {
-                names.iter().map(|n| reference(self.state(), n.clone())).collect()
-            };
-            let operation = match kind {
-                "ADD" if scope.is_empty() => ToolOperation::NewBody,
-                "ADD" => ToolOperation::Add(bodies(&scope)?),
-                "REMOVE" => ToolOperation::Remove(bodies(&all)?),
-                "INTERSECT" => ToolOperation::Intersect(bodies(&all)?),
-                _ => ToolOperation::NewBody,
-            };
+            let operation = self.tool_operation(kind, &name, &regions, sweep)?;
             if let Err(failure) = self.insert_tool(id, name, regions, sweep, operation) {
                 return Ok(Err(failure));
             }
         }
         Ok(Ok(()))
+    }
+
+    /// The operation of the tool feature named `name` of `regions` swept by `sweep` with the result kind `kind`, on the
+    /// bodies of the part: an `Add` on those its tools touch ([`Builder::touched`]), a new body where they touch none;
+    /// a removal and an intersection on every body.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if a body cannot be referred to.
+    ///
+    /// # Cost
+    /// That of [`Builder::touched`] for an `Add`, a reference per body.
+    fn tool_operation(
+        &mut self,
+        kind: ResultKind,
+        name: &Name,
+        regions: &[Reference],
+        sweep: &Sweep,
+    ) -> Result<ToolOperation, TranslationError> {
+        let all = self.body_names();
+        let scope = if kind == ResultKind::Add {
+            self.touched(name, regions, sweep, all.clone())
+        } else {
+            all.clone()
+        };
+        let bodies = |names: &[Name]| -> Result<Vec<Reference>, TranslationError> {
+            names.iter().map(|n| reference(self.state(), n.clone())).collect()
+        };
+        Ok(match kind {
+            ResultKind::Add if scope.is_empty() => ToolOperation::NewBody,
+            ResultKind::Add => ToolOperation::Add(bodies(&scope)?),
+            ResultKind::Remove => ToolOperation::Remove(bodies(&all)?),
+            ResultKind::Intersect => ToolOperation::Intersect(bodies(&all)?),
+            ResultKind::New => ToolOperation::NewBody,
+        })
+    }
+
+    /// A loft through regions of planar sketches, as Onshape's `loft` defines its parameters:
+    ///
+    /// - `sheetProfilesArray`: per entry the regions its `sheetProfileEntities` names, one section, in the order of the
+    ///   array; each entry names regions of one sketch, and no two entries the same sketch. An entry that names a
+    ///   point (a query of a `VERTEX`) is a section the kernel's loft does not take yet.
+    /// - `operationType` and the scope of the operation as for an extrude ([`Builder::sweep`]); the loft is one
+    ///   feature, so an intersection is one too.
+    /// - The start of the matching, which the program does not carry, as Onshape chooses it ([`Builder::loft_start`]).
+    ///
+    /// Guides, start and end conditions, connections, a spine, wire profiles, a body type and added sections are
+    /// options the kernel's loft does not have, each unsupported with its own reason; `false` for a switch of them is
+    /// its default and changes nothing.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for an option or a value the kernel does not have, each with its own reason;
+    /// [`TranslationError::Syntax`] for missing profiles; [`TranslationError::Query`] for a profile that names no
+    /// region; those of [`Builder::regions`] and [`Builder::tool_operation`].
+    fn loft(&mut self, args: &[Expr]) -> Step {
+        (self.started)(self.part.features().len());
+        let (id, _) = args
+            .get(1)
+            .and_then(Expr::feature_id)
+            .ok_or_else(|| syntax("the id of a loft"))?;
+        let map = args.get(2).ok_or_else(|| syntax("the parameters of a loft"))?;
+        let Expr::Map(entries) = map else {
+            return Err(syntax("the parameters of a loft"));
+        };
+        for (key, value) in entries {
+            let reason = match key.as_str() {
+                "sheetProfilesArray" | "operationType" => continue,
+                "addGuides" | "matchConnections" | "addSections" if *value == Expr::Bool(false) => continue,
+                "guidesArray" | "addGuides" => "loft guides",
+                "startCondition" | "startMagnitude" => "loft startCondition",
+                "endCondition" | "endMagnitude" => "loft endCondition",
+                "connections" | "matchConnections" => "loft connections",
+                "spine" => "loft spine",
+                "wireProfilesArray" => "loft wireProfilesArray",
+                "bodyType" => "loft bodyType",
+                "addSections" | "sectionCount" => "loft addSections",
+                _ => {
+                    return Err(TranslationError::Unsupported(format!("loft {key} {}", describe(value))));
+                }
+            };
+            return Err(unsupported(reason));
+        }
+        let Some(Expr::List(profiles)) = map.get("sheetProfilesArray") else {
+            return Err(syntax("the profiles of a loft"));
+        };
+        let mut sections: Vec<Vec<Reference>> = Vec::with_capacity(profiles.len());
+        let mut sketches: Vec<u32> = Vec::with_capacity(profiles.len());
+        for profile in profiles {
+            let entities = profile
+                .get("sheetProfileEntities")
+                .ok_or_else(|| syntax("the entities of a profile of a loft"))?;
+            if let Expr::Call(_, queries) = entities
+                && queries
+                    .iter()
+                    .flat_map(|q| match q {
+                        Expr::List(list) => list.iter().collect(),
+                        one => vec![one],
+                    })
+                    .any(is_point_query)
+            {
+                return Err(unsupported("loft point section"));
+            }
+            let section = match <[Vec<Reference>; 1]>::try_from(self.regions(entities)?) {
+                Ok([section]) => section,
+                Err(groups) if groups.is_empty() => return Err(query_error("a region", entities)),
+                Err(_) => return Err(unsupported("loft profile of regions of several sketches")),
+            };
+            let sketch = match self.state().locate(section[0].name()) {
+                Some(Located::Region(sketch, _)) => sketch,
+                _ => return Err(query_error("a region of a sketch", entities)),
+            };
+            if sketches.contains(&sketch) {
+                return Err(unsupported("loft profiles in one sketch"));
+            }
+            sketches.push(sketch);
+            sections.push(section);
+        }
+        let kind = result_kind(map, "loft", true)?;
+        let start = self.loft_start(&sketches, &sections)?;
+        let sweep = Sweep::Loft { start };
+        let name = self.part.new_feature_name(sweep.token());
+        self.features.insert(id.to_string(), name.clone());
+        if kind == ResultKind::Add {
+            self.added.insert(id.to_string());
+        }
+        let regions: Vec<Reference> = sections.into_iter().flatten().collect();
+        let operation = self.tool_operation(kind, &name, &regions, &sweep)?;
+        Ok(self.insert_tool(id, name, regions, &sweep, operation))
+    }
+
+    /// The start of the matching of a loft through the sections `sections` in the sketches `sketches` (indices in the
+    /// state), as Onshape chooses it: the start of the first line or arc that is no construction geometry, as the
+    /// program draws it, in the sketch of the first section whose profile has corners. None where no section has
+    /// corners (rings against rings start at their seams) or that sketch has no such line or arc.
+    ///
+    /// Decision, measured on the references of lofts (a ring against a loop with corners): where a ring is split
+    /// unevenly against the corners, the split begins in the direction of the start of the first entity of the
+    /// sketch, at the first or the last section alike (100 of 101). It is no geometric rule, so the kernel's loft takes
+    /// it as a parameter, which the program does not carry. Rejected: the default of the kernel, the smallest corner,
+    /// which builds those lofts in another shape.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if the point cannot be referred to.
+    ///
+    /// # Cost
+    /// The profile of each section up to the first with corners.
+    fn loft_start(&self, sketches: &[u32], sections: &[Vec<Reference>]) -> Result<Option<Reference>, TranslationError> {
+        let state = self.state();
+        for (&sketch, section) in sketches.iter().zip(sections) {
+            let entry = state.sketch_at(sketch);
+            let regions: Vec<Name> = section.iter().map(|r| r.name().clone()).collect();
+            let has_corners = entry
+                .sketch
+                .profiles(&regions)
+                .is_ok_and(|profiles| profiles.first().is_some_and(|p| !p.loops[0].corners.is_empty()));
+            if !has_corners {
+                continue;
+            }
+            let point = self
+                .features
+                .iter()
+                .find(|(_, name)| **name == entry.name)
+                .and_then(|(id, _)| self.starts.get(id));
+            return point.map(|p| reference(state, p.clone())).transpose();
+        }
+        Ok(None)
     }
 
     /// A fillet of constant radius along edges and the edges of faces, with or without tangent propagation.
@@ -1819,6 +1976,7 @@ impl Builder<'_> {
                     creators,
                     roles: &[Token::Side],
                     entities,
+                    rule: FaceRule::Each,
                 };
                 let criteria = [EdgeCriterion::OnAnOlderPlane { wall: wall.clone() }];
                 let found = self.edges_meeting(&criteria).unwrap_or_default();
@@ -2030,11 +2188,13 @@ impl Builder<'_> {
                             creators: creators.clone(),
                             roles: &[Token::Side],
                             entities: entities.clone(),
+                            rule: FaceRule::Each,
                         };
                         let cap = FaceCriterion {
                             creators: creators.clone(),
                             roles,
                             entities,
+                            rule: FaceRule::Each,
                         };
                         EdgeCriterion::Between(vec![side], vec![cap])
                     })
@@ -2458,6 +2618,21 @@ impl Builder<'_> {
                 error: FeatureError::Parameter(ParameterError::NoContact(apart)),
                 ..
             }) => self.separate(id, at, sweep, regions, operation, &apart),
+            Err(FeatureFailure {
+                error: FeatureError::Parameter(ParameterError::StartNotOnSection),
+                ..
+            }) => {
+                // Decision: the start of the first entity of a sketch lies at no corner of the profile of its section
+                // where that entity bounds other regions or none, and the program tells nothing of how Onshape begins
+                // then. The loft begins at its own default, the smallest corner. Rejected: failing, which loses a part
+                // whose shape the start may not even change (equal numbers of corners match by distance).
+                let name = self.part.features()[at].name().clone();
+                self.part.remove(at);
+                if self.features.get(id) != Some(&name) {
+                    self.further.entry(id.to_string()).or_default().pop();
+                }
+                self.insert_tool(id, name, regions, &Sweep::Loft { start: None }, operation)
+            }
             Err(FeatureFailure {
                 error: FeatureError::Parameter(ParameterError::NothingRemoved),
                 ..
@@ -3279,10 +3454,13 @@ impl Builder<'_> {
             .and_then(Expr::feature_id)
             .ok_or_else(|| query_error("the feature of a face query", query))?;
         let blend = is_blend(op) && kind_of(args) == Some("BLEND_FACE");
+        let data = args.get(3);
+        if op == "opLoft" {
+            return self.lofted_face(id, kind_of(args), data, query);
+        }
         if !is_sweep(op) && !blend {
             return Err(TranslationError::Unsupported(format!("face query {}", describe(query))));
         }
-        let data = args.get(3);
         let roles: &'static [Token] = match (kind_of(args), data.and_then(|d| d.get("isStart"))) {
             (Some("BLEND_FACE"), _) if blend => &[Token::Blend],
             (Some("SWEPT_FACE"), _) => &[Token::Side],
@@ -3307,6 +3485,39 @@ impl Builder<'_> {
             creators,
             roles,
             entities,
+            rule: FaceRule::Each,
+        })
+    }
+
+    /// The criterion of the faces a face query of the loft `id` of the program names: `CAP_FACE` with `isStart` its
+    /// cap `Start` or `End`, `SWEPT_FACE` every side face whose entities lie among those its original set names
+    /// ([`FaceRule::Among`]).
+    ///
+    /// Onshape builds one side face over a chain of pieces that meet smoothly, where the kernel builds a face per
+    /// matched piece; its query names the face by all entities of the chain, so it names several faces here. A loft has
+    /// one cap at each end, so the role tells it; the regions its query names by imprint faces need not be read.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for another kind, and for a cap without `isStart`; those of
+    /// [`Builder::disambiguation_entities`].
+    fn lofted_face(
+        &self,
+        id: &str,
+        kind: Option<&str>,
+        data: Option<&Expr>,
+        query: &Expr,
+    ) -> Result<FaceCriterion, TranslationError> {
+        let (roles, entities): (&'static [Token], Vec<Name>) = match (kind, data.and_then(|d| d.get("isStart"))) {
+            (Some("SWEPT_FACE"), _) => (&[Token::Side], self.disambiguation_entities(data, query)?),
+            (Some("CAP_FACE"), Some(Expr::Bool(true))) => (&[Token::Start], Vec::new()),
+            (Some("CAP_FACE"), Some(Expr::Bool(false))) => (&[Token::End], Vec::new()),
+            _ => return Err(TranslationError::Unsupported(format!("face query {}", describe(query)))),
+        };
+        Ok(FaceCriterion {
+            creators: self.creators(id)?,
+            roles,
+            entities,
+            rule: FaceRule::Among,
         })
     }
 
@@ -3365,7 +3576,8 @@ impl Builder<'_> {
 }
 
 /// How a tool feature of the program sweeps its regions, everything of it but the regions and the operation: what
-/// the translation keeps the same over the features it makes of one operation of the program ([`Builder::sweep`]).
+/// the translation keeps the same over the features it makes of one operation of the program ([`Builder::sweep`],
+/// [`Builder::loft`]).
 #[derive(Clone, Debug)]
 enum Sweep {
     /// An extrude along the normal of the sketch.
@@ -3384,6 +3596,11 @@ enum Sweep {
         /// The other way about the axis.
         flip: bool,
     },
+    /// A loft through the sections of the regions, one per sketch.
+    Loft {
+        /// The point where the matching begins; none for the default of the kernel.
+        start: Option<Reference>,
+    },
 }
 
 impl Sweep {
@@ -3401,6 +3618,7 @@ impl Sweep {
                 *flip,
                 operation,
             )),
+            Sweep::Loft { start } => Feature::Loft(LoftFeature::new(name, regions, start.clone(), operation)),
         }
     }
 
@@ -3409,6 +3627,7 @@ impl Sweep {
         match self {
             Sweep::Extrude { .. } => Token::Extrude,
             Sweep::Revolve { .. } => Token::Revolve,
+            Sweep::Loft { .. } => Token::Loft,
         }
     }
 
@@ -3417,8 +3636,56 @@ impl Sweep {
         match self {
             Sweep::Extrude { .. } => "extrude",
             Sweep::Revolve { .. } => "revolve",
+            Sweep::Loft { .. } => "loft",
         }
     }
+}
+
+/// The result kind of a tool feature of the program, its `operationType`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResultKind {
+    /// `NEW`, the default: new bodies.
+    New,
+    /// `ADD`: united with the bodies it touches.
+    Add,
+    /// `REMOVE`: subtracted from every body.
+    Remove,
+    /// `INTERSECT`: what lies in the tools of every body.
+    Intersect,
+}
+
+/// The result kind the `operationType` of the parameters `map` of the operation `what` of the program asks for, `NEW`
+/// where it gives none. An intersection only where the translation makes one feature of the operation (`single`):
+/// intersecting with the union of the tools is not intersecting with each tool in turn.
+///
+/// # Errors
+/// [`TranslationError::Unsupported`] for another kind, and for an intersection of several features.
+fn result_kind(map: &Expr, what: &str, single: bool) -> Result<ResultKind, TranslationError> {
+    match map.get("operationType") {
+        None => Ok(ResultKind::New),
+        Some(Expr::Name(n)) => match n.rsplit('.').next() {
+            Some("NEW") => Ok(ResultKind::New),
+            Some("ADD") => Ok(ResultKind::Add),
+            Some("REMOVE") => Ok(ResultKind::Remove),
+            Some("INTERSECT") if single => Ok(ResultKind::Intersect),
+            Some("INTERSECT") => Err(unsupported(&format!("{what} INTERSECT of regions of several sketches"))),
+            _ => Err(unsupported(&format!("{what} operationType {n}"))),
+        },
+        Some(other) => Err(unsupported(&format!("{what} operationType {}", describe(other)))),
+    }
+}
+
+/// True if the query `query` names points: a `qCreatedBy`, `sQuery` or `makeQuery` of the entity type `VERTEX`.
+fn is_point_query(query: &Expr) -> bool {
+    let Expr::Call(f, args) = query else {
+        return false;
+    };
+    let kind = match f.as_str() {
+        "qCreatedBy" | "sQuery" => args.get(1),
+        "makeQuery" => args.get(2),
+        _ => None,
+    };
+    matches!(kind, Some(Expr::Name(n)) if n == "VERTEX" || n.ends_with(".VERTEX"))
 }
 
 /// True for the operation of an id of the program that makes the faces of a blend: `opFillet` or `opChamfer`, whose
@@ -3570,17 +3837,29 @@ impl ImprintEdge {
     }
 }
 
-/// What a face query of an extrude or a revolve names, structurally: a face the feature `creator` created in one of
-/// `roles`, whose sources (for `Side`), whose regions' bounds (for `Start` and `End`) or the walls of the edge it comes
-/// from (for `Blend`) contain all `entities`.
+/// What a face query of a tool feature or a blend names, structurally: a face one of the features `creators` created
+/// in one of `roles`, told by `entities` by the rule `rule`.
 #[derive(Clone)]
 struct FaceCriterion {
     /// The features that may have created the face ([`Builder::creators`]).
     creators: Vec<Name>,
     /// The roles of the face.
     roles: &'static [Token],
-    /// The entities that name the face, not empty (`Builder::disambiguation_entities`).
+    /// The entities that name the face (`Builder::disambiguation_entities`); not empty for [`FaceRule::Each`].
     entities: Vec<Name>,
+    /// How the entities tell the face.
+    rule: FaceRule,
+}
+
+/// How the entities of a [`FaceCriterion`] tell its faces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FaceRule {
+    /// Every entity names the face: its sources (for `Side`), the bounds of its regions (for `Start` and `End`) or the
+    /// walls of the edge it comes from (for `Blend`) contain all of them. The faces of an extrude, a revolve or a blend.
+    Each,
+    /// The sources of a side face lie among the entities; a cap is told by its role alone. The faces of a loft, whose
+    /// side faces each come from one entity per section, and which has one cap at each end.
+    Among,
 }
 
 /// What an edge query names, by the faces on both sides of its edges.
@@ -3731,7 +4010,10 @@ fn blended_from(face: &Name, creators: &[Name], edge: &EdgeCriterion) -> bool {
 impl FaceCriterion {
     /// True if the face named `name` meets the criterion: its stem, or for a merged face the stem of one of its parts.
     fn matches(&self, name: &Name) -> bool {
-        self.score(name) == self.entities.len()
+        match self.rule {
+            FaceRule::Each => self.score(name) == self.entities.len(),
+            FaceRule::Among => self.score(name) > 0,
+        }
     }
 
     /// How many of the entities name the face named `name`: of its stem, or for a merged face of its parts together,
@@ -3741,7 +4023,12 @@ impl FaceCriterion {
     /// too. Library part 00651052 rounds the rim of a wall merged from a line of a rectangle and a longer one lying on
     /// it by both lines, and its reference has that round. Rejected: the part with the most entities, by which no part
     /// of such a wall meets the query.
+    ///
+    /// By [`FaceRule::Among`] 1 for a face that meets the criterion and 0 otherwise.
     fn score(&self, name: &Name) -> usize {
+        if self.rule == FaceRule::Among {
+            return usize::from(face_parts(name).iter().any(|part| self.among(part)));
+        }
         let mut bounded: Vec<Name> = Vec::new();
         for part in face_parts(name) {
             let NameBody::Created { creator, role, sources } = part.body() else {
@@ -3764,6 +4051,21 @@ impl FaceCriterion {
             }
         }
         self.entities.iter().filter(|e| bounded.contains(e)).count()
+    }
+
+    /// True if one of the creators created the face `part` in one of the roles and, for a side face, every source of it
+    /// has an origin among the entities ([`FaceRule::Among`]).
+    fn among(&self, part: &Name) -> bool {
+        let NameBody::Created { creator, role, sources } = part.body() else {
+            return false;
+        };
+        if !self.creators.contains(creator) || !self.roles.contains(role) {
+            return false;
+        }
+        *role != Token::Side
+            || sources
+                .iter()
+                .all(|source| entity_origins(source).iter().any(|o| self.entities.contains(o)))
     }
 }
 
@@ -7548,5 +7850,212 @@ mod tests {
             2,
             "the translation stops at the failure"
         );
+    }
+
+    /// The statements of a loft `F3` from the sketch `F0` on Top with the entities `bottom` to the sketch `F2` with the
+    /// entities `top` on the plane `F1` 10 mm above Top, with the parameters `more` and the faces of the loft queried
+    /// by `after`.
+    fn loft_program(bottom: &str, top: &str, more: &str, after: &str) -> String {
+        format!(
+            "var sketch = newSketch(context, id + \"F0\", {{\"sketchPlane\" : qUnion([{TOP}])}});\n\
+             {bottom}\n\
+             skSolve(sketch);\n\
+             cPlane(context, id + \"F1\", {{\"entities\" : qUnion([{TOP}]), \"cplaneType\" : CPlaneType.OFFSET, \
+             \"offset\" : 10 * mm, \"width\" : 150 * mm, \"height\" : 150 * mm}});\n\
+             var sketch = newSketch(context, id + \"F2\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(id + \"F1.planeOp\", FACE)])}});\n\
+             {top}\n\
+             skSolve(sketch);\n\
+             loft(context, id + \"F3\", {{\"sheetProfilesArray\" : [\
+             {{ \"sheetProfileEntities\" : qUnion([qSketchRegion(id + \"F0\", false)]) }}, \
+             {{ \"sheetProfileEntities\" : qUnion([qSketchRegion(id + \"F2\", false)]) }}]{more}}});\n\
+             {after}"
+        )
+    }
+
+    /// The lines of the rectangle [−4, 4] × [−2, 2], drawn counterclockwise from the corner `first` (0 lower left,
+    /// 1 lower right, 2 upper right, 3 upper left), the ids `E1` to `E4`.
+    fn loft_rectangle(first: usize) -> String {
+        let corners = [(-4, -2), (4, -2), (4, 2), (-4, 2)];
+        (0..4)
+            .map(|k| {
+                let (a, b) = (corners[(first + k) % 4], corners[(first + k + 1) % 4]);
+                format!(
+                    "skLineSegment(sketch, \"E{}\", {{\"start\": v({}, {}) * mm, \"end\": v({}, {}) * mm}});",
+                    k + 1,
+                    a.0,
+                    a.1,
+                    b.0,
+                    b.1
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The square [−half, half]² as the lines `E{first}` to `E{first + 3}`, the first along the bottom.
+    fn loft_square(half: f64, first: usize) -> String {
+        let corners = [(-half, -half), (half, -half), (half, half), (-half, half)];
+        (0..4)
+            .map(|k| {
+                let (a, b) = (corners[k], corners[(k + 1) % 4]);
+                format!(
+                    "skLineSegment(sketch, \"E{}\", {{\"start\": v({:?}, {:?}) * mm, \"end\": v({:?}, {:?}) * mm}});",
+                    first + k,
+                    a.0,
+                    a.1,
+                    b.0,
+                    b.1
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    const LOFT_CIRCLE: &str = "skCircle(sketch, \"E0\", {\"center\": v(0, 0) * mm, \"radius\": 5 * mm});";
+
+    /// True if the newest body of the translation has a vertex on Top on the circle of radius 5 in the direction of
+    /// (x, y).
+    fn split_toward(translation: &Translation, x: f64, y: f64) -> bool {
+        let state = translation.part.current();
+        let body = state.world().body(*state.bodies().last().expect("the loft"));
+        let toward = Vec3::new(x, y, 0.0) * (5.0 / sqrt(x * x + y * y));
+        body.vertices().any(|v| v.point().dist(toward) < 1e-9)
+    }
+
+    #[test]
+    fn a_loft_begins_at_the_start_of_the_first_entity_of_the_first_sketch_with_corners() {
+        for (first, corner) in [(0, (-4.0, -2.0)), (1, (4.0, -2.0)), (2, (4.0, 2.0))] {
+            let translation =
+                translate(&loft_program(LOFT_CIRCLE, &loft_rectangle(first), "", "")).expect("translated");
+            assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+            let Some(Feature::Loft(loft)) = translation.part.features().last() else {
+                panic!("a loft");
+            };
+            assert!(loft.start().is_some(), "the start of the first line");
+            assert!(
+                split_toward(&translation, corner.0, corner.1),
+                "the circle is split toward the start of the first line from corner {first}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_first_entity_off_the_profile_leaves_the_start_to_the_loft() {
+        let top = format!(
+            "skLineSegment(sketch, \"E9\", {{\"start\": v(20, 20) * mm, \"end\": v(30, 20) * mm}});\n{}",
+            loft_rectangle(1)
+        );
+        let translation = translate(&loft_program(LOFT_CIRCLE, &top, "", "")).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        let Some(Feature::Loft(loft)) = translation.part.features().last() else {
+            panic!("a loft");
+        };
+        assert!(loft.start().is_none(), "the loose line bounds no corner of the section");
+        assert!(
+            split_toward(&translation, -4.0, -2.0),
+            "the default: the smallest corner"
+        );
+    }
+
+    #[test]
+    fn two_squares_loft_into_a_frustum_whose_faces_queries_name() {
+        let cap = |start: bool| {
+            format!(
+                "makeQuery(id + \"F3.opLoft\", \"CAP_FACE\", FACE, {{\"disambiguationData\" : [OSD([{}])], \
+                 \"isStart\" : {start}}})",
+                imprint_face("E0", 1.0, "")
+            )
+        };
+        let side = "makeQuery(id + \"F3.opLoft\", \"SWEPT_FACE\", FACE, {\"disambiguationData\" : \
+                    [OSD([sQuery(id + \"F0.wireOp\", EDGE, \"E0\"), sQuery(id + \"F2.wireOp\", EDGE, \"E4\")])]})";
+        for (query, normal) in [
+            (cap(false), Vec3::Z),
+            (cap(true), -Vec3::Z),
+            (
+                side.to_string(),
+                Vec3::new(0.0, -5.0, 1.0).normalized().expect("not zero"),
+            ),
+        ] {
+            let after = format!(
+                "var sketch = newSketch(context, id + \"F4\", {{\"sketchPlane\" : qUnion([{query}])}});\n\
+                 skSolve(sketch);"
+            );
+            let program = loft_program(&loft_square(3.0, 0), &loft_square(1.0, 4), "", &after);
+            let translation = translate(&program).expect("translated");
+            assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+            assert_volumes(&translation, &[10.0 / 3.0 * (36.0 + 4.0 + 12.0)]);
+            let state = translation.part.current();
+            let frame = state.sketches().last().expect("the sketch on the face").sketch.frame();
+            assert!(frame.z().dist(normal) < 1e-9, "{query}: {:?}", frame.z());
+        }
+    }
+
+    #[test]
+    fn a_loft_with_an_option_the_kernel_lacks_is_unsupported_with_its_reason() {
+        let cases = [
+            (
+                ", \"startCondition\" : LoftEndDerivativeType.NORMAL_TO_PROFILE",
+                "loft startCondition",
+            ),
+            (
+                ", \"endCondition\" : LoftEndDerivativeType.NORMAL_TO_PROFILE",
+                "loft endCondition",
+            ),
+            (", \"addGuides\" : true", "loft guides"),
+            (", \"matchConnections\" : true", "loft connections"),
+            (", \"spine\" : qUnion([])", "loft spine"),
+            (", \"bodyType\" : ToolBodyType.SURFACE", "loft bodyType"),
+            (", \"addSections\" : true", "loft addSections"),
+            (", \"wireProfilesArray\" : []", "loft wireProfilesArray"),
+        ];
+        for (more, reason) in cases {
+            let program = loft_program(LOFT_CIRCLE, &loft_rectangle(0), more, "");
+            match translate(&program) {
+                Err(TranslationError::Unsupported(why)) => assert_eq!(why, reason),
+                other => panic!("{more}: {:?}", other.map(|t| t.result.is_ok())),
+            }
+        }
+        let program = loft_program(LOFT_CIRCLE, &loft_rectangle(0), ", \"addGuides\" : false", "");
+        let translation = translate(&program).expect("a switch that is off changes nothing");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+    }
+
+    #[test]
+    fn a_loft_to_a_point_is_unsupported() {
+        let program = program(&format!(
+            "var sketch = newSketch(context, id + \"F0\", {{\"sketchPlane\" : qUnion([{TOP}])}});\n\
+             {LOFT_CIRCLE}\n\
+             skSolve(sketch);\n\
+             loft(context, id + \"F3\", {{\"sheetProfilesArray\" : [\
+             {{ \"sheetProfileEntities\" : qUnion([qSketchRegion(id + \"F0\", false)]) }}, \
+             {{ \"sheetProfileEntities\" : qUnion([{ORIGIN}]) }}]}});"
+        ));
+        match FeatureScriptTranslator.translate(&program, Arc::new(NoBugs), &mut |_| {}) {
+            Err(TranslationError::Unsupported(why)) => assert_eq!(why, "loft point section"),
+            other => panic!("{:?}", other.map(|t| t.result.is_ok())),
+        }
+    }
+
+    #[test]
+    fn a_loft_removed_from_a_block_takes_the_operation_of_an_extrude() {
+        let after = format!(
+            "var sketch = newSketch(context, id + \"F4\", {{\"sketchPlane\" : qUnion([{TOP}])}});\n\
+             skLineSegment(sketch, \"E20\", {{\"start\": v(-10, -10) * mm, \"end\": v(10, -10) * mm}});\n\
+             skLineSegment(sketch, \"E21\", {{\"start\": v(10, -10) * mm, \"end\": v(10, 10) * mm}});\n\
+             skLineSegment(sketch, \"E22\", {{\"start\": v(10, 10) * mm, \"end\": v(-10, 10) * mm}});\n\
+             skLineSegment(sketch, \"E23\", {{\"start\": v(-10, 10) * mm, \"end\": v(-10, -10) * mm}});\n\
+             skSolve(sketch);\n\
+             {}\n\
+             loft(context, id + \"F6\", {{\"operationType\" : NewBodyOperationType.REMOVE, \"sheetProfilesArray\" : [\
+             {{ \"sheetProfileEntities\" : qUnion([qSketchRegion(id + \"F0\", false)]) }}, \
+             {{ \"sheetProfileEntities\" : qUnion([qSketchRegion(id + \"F2\", false)]) }}]}});",
+            extrude("F5", "qUnion([qSketchRegion(id + \"F4\", false)])", 20.0)
+        );
+        let program = loft_program(&loft_square(3.0, 0), &loft_square(1.0, 4), "", &after);
+        let translation = translate(&program).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        // The second loft removes itself from the block and from the first loft, which lies inside it and goes.
+        assert_volumes(&translation, &[8000.0 - 10.0 / 3.0 * 52.0]);
     }
 }
