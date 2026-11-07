@@ -214,6 +214,50 @@ pub fn largest_exact(values: impl IntoIterator<Item = f64>, floor: f64, reason: 
         .fold(floor, |largest, value| larger_exact(largest, value, reason))
 }
 
+/// The place of the first of the measured `values` that lies within `tol` of the least of them: the least value, where
+/// the values within the tolerance of it are a tie that their order decides, the knowledge of the construction that
+/// put them in that order (e.g. the order of the points of a loop). The least is found exactly, so that the answer
+/// does not depend on the order in which near values are met: a tolerance is not transitive, and a running minimum
+/// with a tolerance could drift along a chain of values each within the tolerance of the one before.
+///
+/// # Parameters
+/// - `values`: the measured values, in the order that decides a tie.
+/// - `tol`: the tolerance of the values, as for [`compare_with_tolerance`].
+///
+/// # Returns
+/// The place in `values` of the first value within `tol` of the least.
+///
+/// # Preconditions
+/// `values` is not empty and holds no NaN; `tol` ≥ 0 and finite.
+///
+/// # Cost
+/// O(n) for n values, without allocation.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::first_of_least;
+///
+/// // 2.0 and 2.05 tie within 0.1, and the first of them is taken; 1.0 is the least without a rival.
+/// assert_eq!(first_of_least(&[3.0, 2.05, 2.0], 0.1), 1);
+/// assert_eq!(first_of_least(&[3.0, 1.0, 2.0], 0.1), 1);
+/// ```
+pub fn first_of_least(values: &[f64], tol: f64) -> usize {
+    assert!(!values.is_empty(), "the least of no values");
+    let least = smallest_exact(
+        values.iter().copied(),
+        f64::INFINITY,
+        "measured values, the least of which the others are compared against with the tolerance",
+    );
+    values
+        .iter()
+        .position(|&value| match compare_with_tolerance(value, least, tol) {
+            // Nothing lies below the least; within its tolerance a value ties with it.
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        })
+        .expect("the least value lies within the tolerance of itself")
+}
+
 /// True if two values of floating-point numbers (a point, a vector, an optional or a slice of parameters) are equal
 /// number by number, with the reason why an exact comparison is right at the call, as for [`compare_exact`]: values
 /// of one origin, copied and not computed again, a definition compared with a definition, or a number that is exactly
@@ -281,6 +325,26 @@ mod tests {
     use super::*;
 
     const REASON: &str = "values of a test";
+
+    #[test]
+    fn the_first_of_the_values_within_the_tolerance_of_the_least_is_taken() {
+        // The least without a rival.
+        assert_eq!(first_of_least(&[3.0, 1.0, 2.0], 0.1), 1);
+        // A tie within the tolerance: the first in the order of the values, also before the least itself.
+        assert_eq!(first_of_least(&[3.0, 2.05, 2.0], 0.1), 1);
+        assert_eq!(first_of_least(&[2.0, 2.05, 3.0], 0.1), 0);
+        // Against the least, not against a running minimum: 1.08 lies within 0.1 of 1.0, 1.16 only of 1.08.
+        assert_eq!(first_of_least(&[1.16, 1.08, 1.0], 0.1), 1);
+        // A single value, and equal values.
+        assert_eq!(first_of_least(&[5.0], 0.0), 0);
+        assert_eq!(first_of_least(&[4.0, 4.0], 0.0), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "the least of no values")]
+    fn no_values_have_no_least() {
+        first_of_least(&[], 0.1);
+    }
 
     #[test]
     fn values_are_equal_number_by_number() {

@@ -14,8 +14,8 @@ use std::cmp::Ordering;
 
 use pm_geometry::{PCurveEval, Surface, SurfaceEval, SurfaceSide, periods_from};
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Quadrature, TARGET_DIVISOR, Vec2, classify, compare_exact,
-    larger_exact, same_parameter,
+    Box2, Comparison, Integrand, LINEAR_RESOLUTION, MODEL_EXTENT, Quadrature, SolveError, TARGET_DIVISOR, Vec2,
+    classify, compare_exact, larger_exact, same_parameter,
 };
 use pm_topology::{FaceRef, Facing, LaneRef, LoopRef};
 
@@ -67,16 +67,14 @@ pub(crate) fn uv_winding(l: LoopRef<'_>) -> (i32, i32) {
     if l.face().is_uv_mirrored() { (-u, -v) } else { (u, v) }
 }
 
-/// See [`OrientedLoopRef::surrounds_face`]: the sign of the area by Green's theorem, ∮ u dv over the curves of the
-/// lanes, each span of a curve integrated on its own, so that the integrand is smooth. Every span is integrated to the
-/// target t, so the error of the sum is at most t times the number of spans; the sign is certain once the area
-/// exceeds that, otherwise the target is refined.
+/// See [`OrientedLoopRef::surrounds_face`]: the sign of the area by Green's theorem, ∮ u dv ([`around_loop`]). Every
+/// span is integrated to the target t, so the error of the sum is at most t times the number of spans; the sign is
+/// certain once the area exceeds that, otherwise the target is refined.
 pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
     if l.winding() != (0, 0) {
         return None;
     }
     let size = l.uv_box().area();
-    let facing = l.face().facing();
     // An unbounded box (an infinite or NaN size) decides nothing.
     if !size.is_finite() {
         return None;
@@ -95,23 +93,13 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
             "a target is a factor times the area of the box, 0 for a box without area",
         ) == Ordering::Greater
     {
-        let (mut area, mut spans) = (0.0, 0.0);
-        let lanes: Vec<LaneRef<'_>> = l.lanes().collect();
-        for (k, &lane) in lanes.iter().enumerate() {
-            let e = lane.edge();
-            let pcurve = lane.pcurve();
-            let mut along = 0.0;
-            for span in pcurve.spans(e.t0(), e.t1()).windows(2) {
-                let integrand = |t: f64| {
-                    let d = pcurve.derivatives(t, 1);
-                    d.at(0).x * d.at(1).y
-                };
-                along += Quadrature::integrate(integrand, span[0], span[1], target).ok()?;
-                spans += 1.0;
-            }
-            area += along * sign::uv_tangent(facing, lane.direction());
-            area += along_pole(lane, lanes[(k + 1) % lanes.len()]) * sign::normal(facing);
-        }
+        let (area, spans) = around_loop(
+            l,
+            target,
+            |p, d| p.x * d.y,
+            |from, to| (from.x + to.x) / 2.0 * (to.y - from.y),
+        )
+        .ok()?;
         // The error of the area is at most the target per span: within it the sign is not certain yet, and the target
         // is refined.
         match classify(area, spans * target) {
@@ -124,18 +112,104 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
     None
 }
 
-/// The part of the integral of u dv around a loop on the way from the end of `lane` to the start of `next` along a pole
-/// that contracts a parameter line, where they lie apart in (u, v) and the loop has no lane: the chord between them;
-/// 0 where they meet. On the pole of a sphere or a cone v stays the same along it and so does the integral; a side of a
-/// NURBS patch that is one point runs along v, and without it the area of the wedge came out negative.
-fn along_pole(lane: LaneRef<'_>, next: LaneRef<'_>) -> f64 {
+/// See [`OrientedLoopRef::uv_area_centroid`]: by Green's theorem ([`around_loop`]) the area ∮ u dv and the first
+/// moments ∬ u dA = ∮ u²/2 dv and ∬ v dA = −∮ v²/2 du, in coordinates relative to the centre of the box of the loop
+/// and in units of its diagonal, so that all three are of the size of the area, one target bounds them all, and a loop
+/// far from the origin keeps its digits. Along a chord at a pole the integrands are those of a segment in closed form.
+pub(crate) fn uv_area_centroid(l: LoopRef<'_>, target: f64) -> Result<(f64, Vec2), SolveError> {
+    assert!(
+        l.winding() == (0, 0),
+        "a loop that winds encloses no area, got the winding {:?}",
+        l.winding()
+    );
+    let b = l.uv_box();
+    let centre = (b.min + b.max) * 0.5;
+    let size = (b.max - b.min).length();
+    assert!(
+        size.is_finite()
+            && compare_exact(
+                size,
+                0.0,
+                "the diagonal of a box as given, a precondition checked as given"
+            ) == Ordering::Greater,
+        "a loop that encloses an area has a box of a finite, positive diagonal, got {size}"
+    );
+    let scale = 1.0 / size;
+    let local = |p: Vec2| (p - centre) * scale;
+    let (sum, spans) = around_loop(
+        l,
+        target,
+        |p, d| {
+            let (q, dq) = (local(p), d * scale);
+            [q.x * dq.y, q.x * q.x / 2.0 * dq.y, -(q.y * q.y) / 2.0 * dq.x]
+        },
+        |from, to| {
+            let (a, c) = (local(from), local(to));
+            let (du, dv) = (c.x - a.x, c.y - a.y);
+            [
+                (a.x + c.x) / 2.0 * dv,
+                (a.x * a.x + a.x * c.x + c.x * c.x) / 6.0 * dv,
+                -(a.y * a.y + a.y * c.y + c.y * c.y) / 6.0 * du,
+            ]
+        },
+    )?;
+    let [area, mu, mv] = sum;
+    // The error of the area is at most the target per span: within it the loop encloses no area to divide by.
+    match classify(area, spans * target) {
+        Comparison::Within => panic!("a loop whose area lies within the accuracy of its integral has no centroid"),
+        Comparison::Less | Comparison::Greater => {}
+    }
+    Ok((area * size * size, centre + Vec2::new(mu / area, mv / area) * size))
+}
+
+/// The integral around the loop `l` in the parameter plane, signed so that the loop runs with the face on its left: of
+/// `along(point, derivative)` over the curve of every lane, each span of a curve integrated on its own to `target` so
+/// that the integrand is smooth, and of `chord(from, to)` over the way along a pole between two lanes
+/// ([`pole_chord`]). Returns the integral and the number of spans integrated.
+///
+/// Addition: one walk around the loop for every integral of Green's theorem, the sign of its area and its centroid.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] if the quadrature of a span does not converge.
+///
+/// # Cost
+/// An adaptive quadrature per span of each lane; one allocation for the lanes.
+fn around_loop<T: Integrand>(
+    l: LoopRef<'_>,
+    target: f64,
+    along: impl Fn(Vec2, Vec2) -> T,
+    chord: impl Fn(Vec2, Vec2) -> T,
+) -> Result<(T, f64), SolveError> {
+    let facing = l.face().facing();
+    let (mut sum, mut spans) = (T::ZERO, 0.0);
+    let lanes: Vec<LaneRef<'_>> = l.lanes().collect();
+    for (k, &lane) in lanes.iter().enumerate() {
+        let e = lane.edge();
+        let pcurve = lane.pcurve();
+        let mut integral = T::ZERO;
+        for span in pcurve.spans(e.t0(), e.t1()).windows(2) {
+            let integrand = |t: f64| {
+                let d = pcurve.derivatives(t, 1);
+                along(d.at(0), d.at(1))
+            };
+            integral = integral.plus(Quadrature::integrate(integrand, span[0], span[1], target)?);
+            spans += 1.0;
+        }
+        sum = sum.plus(integral.times(sign::uv_tangent(facing, lane.direction())));
+        let at_pole = pole_chord(lane, lanes[(k + 1) % lanes.len()]).map_or(T::ZERO, |(from, to)| chord(from, to));
+        sum = sum.plus(at_pole.times(sign::normal(facing)));
+    }
+    Ok((sum, spans))
+}
+
+/// The way of a loop along a pole from the end of `lane` to the start of `next`, where they lie apart in (u, v) and the
+/// loop has no lane: the chord between them, which a pole that contracts a parameter line makes one point in space;
+/// empty where they meet. On the pole of a sphere or a cone v stays the same along it; a side of a NURBS patch that is
+/// one point runs along v, and without it the area of the wedge came out negative.
+fn pole_chord(lane: LaneRef<'_>, next: LaneRef<'_>) -> Option<(Vec2, Vec2)> {
     let (from, to) = (lane.end_uv(), next.start_uv());
     let apart = !(same_parameter(from.x, to.x) && same_parameter(from.y, to.y));
-    if apart && lane.face().surface().is_pole(from, LINEAR_RESOLUTION) {
-        (from.x + to.x) / 2.0 * (to.y - from.y)
-    } else {
-        0.0
-    }
+    (apart && lane.face().surface().is_pole(from, LINEAR_RESOLUTION)).then_some((from, to))
 }
 
 /// Whether a face on `surface` whose loops do not wind surely lies inside one of them, as far as the domain over

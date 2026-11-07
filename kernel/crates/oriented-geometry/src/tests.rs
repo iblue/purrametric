@@ -757,3 +757,111 @@ fn a_borrowed_face_plan_reads_the_same_geometry_as_its_created_face() {
     let plan = crate::PlannedFace::new(&world, face.surface(), face.facing(), &loops);
     assert_eq!(plan.uv_curvature(&loops[0].lanes[0], 0.5), Some(0.0));
 }
+
+/// Asserts that the area and the centroid of the only loop of `face` are `area` and `centroid`.
+fn assert_area_centroid(world: &World, face: FaceId, area: f64, centroid: Vec2) {
+    let lp = world.face(face).loops().next().expect("a loop");
+    let (a, c) = lp.uv_area_centroid(1e-12).expect("converges");
+    assert!((a - area).abs() < 1e-9 * area.abs(), "area {a} against {area}");
+    assert!((c - centroid).length() < 1e-9, "centroid {c:?} against {centroid:?}");
+}
+
+#[test]
+fn a_disc_encloses_its_area_about_its_centre_and_a_hole_the_negative() {
+    // The sign as that of surrounds_face: the face inside the circle, or outside it.
+    for (facing, direction, sign) in [
+        (Facing::Outward, Direction::Along, 1.0),
+        (Facing::Inward, Direction::Against, 1.0),
+        (Facing::Outward, Direction::Against, -1.0),
+        (Facing::Inward, Direction::Along, -1.0),
+    ] {
+        let mut world = World::new();
+        let face = disc(&mut world, facing, direction);
+        assert_area_centroid(&world, face, sign * 9.0 * PI, Vec2::ZERO);
+    }
+}
+
+#[test]
+fn a_rectangle_far_from_the_origin_has_its_centroid_in_its_middle() {
+    for inside in [true, false] {
+        let mut world = World::new();
+        let plane = Surface::Plane(Plane::new(frame(0.0)));
+        let at_v = |v: f64| Curve::Line(Line::new(Vec3::new(0.0, v, 0.0), Vec3::X));
+        let at_u = |u: f64| Curve::Line(Line::new(Vec3::new(u, 0.0, 0.0), Vec3::Y));
+        let (u, v) = ((1000.0, 1004.0), (-2000.0, -1997.0));
+        let lp = rectangle(&mut world, &plane, u, v, at_v, at_u, inside);
+        let face = sheet_face(&mut world, plane, vec![lp]);
+        let area = if inside { 12.0 } else { -12.0 };
+        assert_area_centroid(&world, face, area, Vec2::new(1002.0, -1998.5));
+    }
+}
+
+#[test]
+fn a_sector_of_a_sphere_closed_along_its_pole_counts_the_chord_there() {
+    // Up the meridian at a + π/2 from the south pole to the latitude v0, back along it to a, down the meridian at a,
+    // and along the pole: in (u, v) the rectangle [a, a + π/2] × [−π/2, v0], whose side at the pole has no lane.
+    let mut world = World::new();
+    let sphere = Surface::Sphere(Sphere::new(frame(0.0), 1.0));
+    let (a, v0) = (1.0, 0.5);
+    let south = world.add_vertex(sphere.eval(0.0, -FRAC_PI_2), None, None);
+    let corners = [a, a + FRAC_PI_2].map(|u| world.add_vertex(sphere.eval(u, v0), None, None));
+    let mut meridian = |u: f64, top: pm_topology::VertexId| {
+        let out = sphere.eval(u, 0.0);
+        let plane = Frame::new(Vec3::ZERO, out.cross(Vec3::Z), out).expect("not parallel");
+        let edge = world.add_edge(
+            Curve::Circle(Circle::new(plane, 1.0)),
+            -FRAC_PI_2,
+            v0,
+            Some(south),
+            Some(top),
+            None,
+            None,
+        );
+        (edge, PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0))))
+    };
+    let ((up, p_up), (down, p_down)) = (meridian(a + FRAC_PI_2, corners[1]), meridian(a, corners[0]));
+    let latitude = world.add_edge(
+        Curve::Circle(Circle::new(frame(sin(v0)), cos(v0))),
+        a,
+        a + FRAC_PI_2,
+        Some(corners[0]),
+        Some(corners[1]),
+        None,
+        None,
+    );
+    let lanes = vec![
+        LaneSpec {
+            edge: up,
+            direction: Direction::Along,
+            pcurve: p_up,
+        },
+        LaneSpec {
+            edge: latitude,
+            direction: Direction::Against,
+            pcurve: rim(v0),
+        },
+        LaneSpec {
+            edge: down,
+            direction: Direction::Against,
+            pcurve: p_down,
+        },
+    ];
+    let face = sheet_face(&mut world, sphere, vec![LoopSpec { lanes }]);
+    assert_eq!(world.face(face).loops().next().expect("a loop").winding(), (0, 0));
+    let height = v0 + FRAC_PI_2;
+    assert_area_centroid(
+        &world,
+        face,
+        FRAC_PI_2 * height,
+        Vec2::new(a + PI / 4.0, -FRAC_PI_2 + height / 2.0),
+    );
+}
+
+#[test]
+#[should_panic(expected = "a loop that winds encloses no area")]
+fn a_loop_that_winds_has_no_centroid() {
+    let mut world = World::new();
+    let (face, _) = mantle(&mut world, Facing::Outward, Direction::Along);
+    let lp = world.face(face).loops().next().expect("a rim");
+    let _ = lp.uv_area_centroid(1e-12);
+}

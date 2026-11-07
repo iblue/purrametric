@@ -1,0 +1,540 @@
+//! Tests of the matching of the sections of a loft: equal counts by the least shift, rings against points split from
+//! the point nearest to the start, rings seam on seam, poorer loops against richer ones by the fraction of the arc
+//! length, the start on any section, ties resolved by the order of the loop, and every failure of the matching.
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+use pm_geometry::{Circle, Curve, CurveEval, Ellipse, Frame, Plane};
+use pm_naming::Token;
+use pm_numerics::{Vec3, atan2, cos, sin, sqrt};
+use pm_topology::{BodyId, CheckScope, Direction, VertexId, World};
+
+use super::*;
+use crate::tests::{entity, name, segment};
+use crate::{ProfileLoop, ProfileSegment};
+
+/// The plane z = `z`, its normal up (or down for `down`), its x axis along x.
+fn plane_at(z: f64, down: bool) -> Plane {
+    let normal = if down { -Vec3::Z } else { Vec3::Z };
+    Plane::new(Frame::new(Vec3::new(0.0, 0.0, z), normal, Vec3::X).expect("not parallel"))
+}
+
+/// The closed polygon through `corners` (x, y) at the height `z`, in their order.
+fn polygon(corners: &[(f64, f64)], z: f64) -> ProfileLoop {
+    let corners: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, z)).collect();
+    let n = corners.len();
+    let segments = (0..n)
+        .map(|i| segment(corners[i], corners[(i + 1) % n], i as u32 + 1))
+        .collect();
+    ProfileLoop { segments, corners }
+}
+
+/// The corners of the regular polygon of `n` corners on the circle of radius `r` about `(cx, cy)`, counterclockwise from
+/// the angle `phase`.
+fn regular(n: usize, r: f64, phase: f64, (cx, cy): (f64, f64)) -> Vec<(f64, f64)> {
+    (0..n)
+        .map(|i| {
+            let a = phase + TAU * i as f64 / n as f64;
+            (cx + r * cos(a), cy + r * sin(a))
+        })
+        .collect()
+}
+
+/// A ring on `curve`, run counterclockwise seen from +z for `Along`.
+fn ring(curve: Curve, direction: Direction) -> ProfileLoop {
+    ProfileLoop {
+        segments: vec![ProfileSegment {
+            curve,
+            t0: 0.0,
+            t1: TAU,
+            direction,
+            name: entity(20),
+        }],
+        corners: vec![],
+    }
+}
+
+/// The circle of radius `r` about `centre` in the plane z = `centre.z`.
+fn circle(centre: Vec3, r: f64, direction: Direction) -> ProfileLoop {
+    let frame = Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel");
+    ring(Curve::Circle(Circle::new(frame, r)), direction)
+}
+
+/// A sheet of `loops` on the plane z = `z`.
+fn sheet(world: &mut World, loops: &[ProfileLoop], z: f64, down: bool) -> BodyId {
+    world
+        .planar_sheet(plane_at(z, down), loops, name(Token::Region, 1), name(Token::Body, 1))
+        .expect("a valid profile")
+}
+
+/// The vertex of `world` at `point`.
+fn vertex_at(world: &World, point: Vec3) -> VertexId {
+    world
+        .vertices()
+        .iter()
+        .map(|(v, _)| v)
+        .find(|&v| world.vertex(v).point().dist(point) < 1e-9)
+        .expect("a vertex there")
+}
+
+/// The points of the side edges of the first chain, per side edge, per section.
+fn rail_points(world: &World, m: &Matching) -> Vec<Vec<Vec3>> {
+    m.loops[0]
+        .rails
+        .iter()
+        .map(|rail| rail.iter().map(|&v| world.vertex(v).point()).collect())
+        .collect()
+}
+
+/// Asserts that the sheets are valid after splitting and that every chain has as many pieces in every section, each
+/// piece an edge of its section, its range that of its edge in its direction, and that the pieces of a section follow
+/// each other around its loop: piece i ends where piece i + 1 begins.
+fn assert_consistent(world: &World, m: &Matching) {
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    for chain in &m.loops {
+        for (i, piece) in chain.pieces.iter().enumerate() {
+            assert_eq!(piece.len(), m.sections.len());
+            for (k, p) in piece.iter().enumerate() {
+                let edge = world.edge(p.edge);
+                assert_eq!(p.range, p.direction.ordered(edge.t0(), edge.t1()));
+                let next = &chain.pieces[(i + 1) % chain.pieces.len()][k];
+                let (end, start) = (
+                    edge.curve().eval(p.range.1),
+                    world.edge(next.edge).curve().eval(next.range.0),
+                );
+                assert!(
+                    end.dist(start) < 1e-9,
+                    "piece {i} of section {k} ends where the next begins"
+                );
+                if let Some(rail) = chain.rails.get(i) {
+                    let begins = world.edge(p.edge).curve().eval(p.range.0);
+                    assert!(begins.dist(world.vertex(rail[k]).point()) < 1e-9);
+                }
+            }
+        }
+    }
+}
+
+/// The angle of the point `p` about the z axis, in [0, 2π).
+fn angle_of(p: Vec3) -> f64 {
+    let a = atan2(p.y, p.x);
+    if a < 0.0 { a + TAU } else { a }
+}
+
+/// The square of side 2 about the origin at the height `z`, counterclockwise from (−1, −1).
+fn square(z: f64) -> ProfileLoop {
+    polygon(&[(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)], z)
+}
+
+#[test]
+fn a_square_against_a_turned_square_is_shifted_to_the_nearest_corners() {
+    let mut world = World::new();
+    let bottom = sheet(&mut world, &[square(0.0)], 0.0, false);
+    // Turned by 30°, listed from the corner at 165°, so that the shift is not 0.
+    let turned = regular(4, sqrt(2.0), PI / 4.0 + PI / 6.0 + FRAC_PI_2, (0.0, 0.0));
+    let top = sheet(&mut world, &[polygon(&turned, 5.0)], 5.0, false);
+    let m = match_sections(&mut world, &[bottom, top], None).expect("matches");
+    assert_eq!(world.edges().live(), 8, "no split");
+    assert_consistent(&world, &m);
+    let rails = rail_points(&world, &m);
+    assert_eq!(rails.len(), 4);
+    assert!(
+        rails[0][0].dist(Vec3::new(-1.0, -1.0, 0.0)) < 1e-12,
+        "from the start of the reference"
+    );
+    for rail in &rails {
+        let turn = angle_of(rail[1]) - angle_of(rail[0]);
+        let turn = if turn < 0.0 { turn + TAU } else { turn };
+        assert!(
+            (turn - PI / 6.0).abs() < 1e-9,
+            "every corner to the one turned by 30°, got {turn}"
+        );
+    }
+}
+
+#[test]
+fn a_square_against_one_turned_by_45_degrees_takes_the_first_of_the_tied_shifts() {
+    let mut world = World::new();
+    let bottom = sheet(&mut world, &[square(0.0)], 0.0, false);
+    let turned = regular(4, sqrt(2.0), 0.0, (0.0, 0.0));
+    let top = sheet(&mut world, &[polygon(&turned, 5.0)], 5.0, false);
+    let m = match_sections(&mut world, &[bottom, top], None).expect("matches");
+    // (−1, −1) lies as far from (−√2, 0) as from (0, −√2); the first of the two in the order of the loop is taken.
+    let rails = rail_points(&world, &m);
+    assert!(rails[0][1].dist(Vec3::new(-sqrt(2.0), 0.0, 5.0)) < 1e-12);
+}
+
+#[test]
+fn a_section_turned_upside_down_is_read_backwards() {
+    let mut world = World::new();
+    let bottom = sheet(&mut world, &[square(0.0)], 0.0, false);
+    // Counterclockwise seen from below: the same square, its normal down.
+    let top = sheet(
+        &mut world,
+        &[polygon(&[(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)], 5.0)],
+        5.0,
+        true,
+    );
+    let m = match_sections(&mut world, &[bottom, top], None).expect("matches");
+    assert!(!m.courses[0].reversed);
+    assert!(m.courses[1].reversed);
+    assert_consistent(&world, &m);
+    for rail in rail_points(&world, &m) {
+        assert!(
+            (rail[1] - rail[0]).dist(Vec3::new(0.0, 0.0, 5.0)) < 1e-12,
+            "every corner to the one above it"
+        );
+    }
+    // The pieces of the reversed section run against their lanes, and so the same way about the loft.
+    let piece = &m.loops[0].pieces[0];
+    let directions: Vec<Vec3> = piece
+        .iter()
+        .map(|p| {
+            let curve = world.edge(p.edge).curve();
+            curve.eval(p.range.1) - curve.eval(p.range.0)
+        })
+        .collect();
+    assert!((directions[0] - Vec3::new(directions[1].x, directions[1].y, 0.0)).length() < 1e-12);
+}
+
+#[test]
+fn a_circle_against_a_rectangle_is_split_in_the_direction_of_the_start_corner() {
+    let corners = [(-2.0, -1.0), (2.0, -1.0), (2.0, 1.0), (-2.0, 1.0)];
+    let mut first_points = Vec::new();
+    for &(x, y) in &corners {
+        let mut world = World::new();
+        let rectangle = sheet(&mut world, &[polygon(&corners, 0.0)], 0.0, false);
+        let round = sheet(
+            &mut world,
+            &[circle(Vec3::new(0.0, 0.0, 5.0), 3.0, Direction::Along)],
+            5.0,
+            false,
+        );
+        let start = vertex_at(&world, Vec3::new(x, y, 0.0));
+        let m = match_sections(&mut world, &[rectangle, round], Some(start)).expect("matches");
+        assert_consistent(&world, &m);
+        let rails = rail_points(&world, &m);
+        assert_eq!(rails.len(), 4, "the circle in four arcs");
+        assert_eq!(m.loops[0].rails[0][0], start);
+        // The first split point in the polar direction of the start corner, the others a quarter turn on each.
+        let polar = angle_of(Vec3::new(x, y, 0.0));
+        for (i, rail) in rails.iter().enumerate() {
+            let expected = polar + FRAC_PI_2 * i as f64;
+            let at = Vec3::new(3.0 * cos(expected), 3.0 * sin(expected), 5.0);
+            assert!(
+                rail[1].dist(at) < 1e-9,
+                "split point {i} at {expected}, got {:?}",
+                rail[1]
+            );
+        }
+        first_points.push(rails[0][1]);
+    }
+    // A rectangle that is no square: the corners lie in four different polar directions, which give two shapes.
+    assert!(first_points[0].dist(first_points[1]) > 1.0);
+}
+
+#[test]
+fn a_circle_before_a_square_is_split_at_the_polar_directions_of_its_corners() {
+    let mut world = World::new();
+    let round = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
+    let top = sheet(&mut world, &[square(4.0)], 4.0, false);
+    // Without a start the reference is the first section with vertices, the square, from the start of its loop.
+    let m = match_sections(&mut world, &[round, top], None).expect("matches");
+    assert_consistent(&world, &m);
+    let rails = rail_points(&world, &m);
+    assert!(rails[0][1].dist(Vec3::new(-1.0, -1.0, 4.0)) < 1e-12);
+    for (i, rail) in rails.iter().enumerate() {
+        let a = 5.0 * PI / 4.0 + FRAC_PI_2 * i as f64;
+        // The closed form of the projection onto a circle against the polar direction of the corner.
+        assert!(rail[0].dist(Vec3::new(2.0 * cos(a), 2.0 * sin(a), 0.0)) < 1e-9);
+    }
+    assert_eq!(m.loops[0].pieces.len(), 4);
+}
+
+#[test]
+fn an_ellipse_against_a_square_is_split_in_equal_parameter_arcs_from_the_nearest_point() {
+    let mut world = World::new();
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let ellipse = Curve::Ellipse(Ellipse::new(frame, 3.0, 1.5));
+    let bottom = sheet(&mut world, &[ring(ellipse.clone(), Direction::Along)], 0.0, false);
+    let top = sheet(&mut world, &[square(4.0)], 4.0, false);
+    let m = match_sections(&mut world, &[bottom, top], None).expect("matches");
+    assert_consistent(&world, &m);
+    let (t, _) = ellipse.project(Vec3::new(-1.0, -1.0, 4.0), 0.0, TAU);
+    let rails = rail_points(&world, &m);
+    // The first split point is the point of the ellipse nearest to the start corner, by the general projection: no
+    // sample of the ellipse lies nearer.
+    let start = Vec3::new(-1.0, -1.0, 4.0);
+    assert!(rails[0][0].dist(ellipse.eval(t)) < 1e-9);
+    for i in 0..360 {
+        let sample = ellipse.eval(TAU * f64::from(i) / 360.0);
+        assert!(sample.dist(start) >= rails[0][0].dist(start) - 1e-9);
+    }
+    // The arcs have equal parameter lengths, not equal arc lengths.
+    let mut lengths = Vec::new();
+    for piece in &m.loops[0].pieces {
+        let p = &piece[0];
+        assert!(((p.range.1 - p.range.0).abs() - FRAC_PI_2).abs() < 1e-12);
+        let (lo, hi) = (p.range.0.min(p.range.1), p.range.0.max(p.range.1));
+        lengths.push(ellipse.length(lo, hi).expect("converges"));
+    }
+    assert!((lengths[0] - lengths[1]).abs() > 1e-3);
+}
+
+#[test]
+fn two_rings_lie_seam_on_seam() {
+    let mut world = World::new();
+    let bottom = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
+    let frame = Frame::new(Vec3::new(1.0, 0.5, 5.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let ellipse = Curve::Ellipse(Ellipse::new(frame, 2.0, 1.0));
+    let top = sheet(&mut world, &[ring(ellipse, Direction::Along)], 5.0, false);
+    let m = match_sections(&mut world, &[bottom, top], None).expect("matches");
+    assert_consistent(&world, &m);
+    assert_eq!(world.vertices().live(), 0, "no split");
+    assert_eq!(m.loops[0].pieces.len(), 1);
+    assert!(m.loops[0].rails.is_empty());
+    for p in &m.loops[0].pieces[0] {
+        assert_eq!(p.range, (0.0, TAU), "each ring from the start of its curve");
+    }
+}
+
+#[test]
+fn a_triangle_against_a_square_is_matched_by_fraction_and_its_long_side_halved() {
+    let mut world = World::new();
+    let triangle = sheet(
+        &mut world,
+        &[polygon(&[(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0)], 0.0)],
+        0.0,
+        false,
+    );
+    let top = sheet(&mut world, &[square(5.0)], 5.0, false);
+    let m = match_sections(&mut world, &[triangle, top], None).expect("matches");
+    assert_consistent(&world, &m);
+    // Fractions 0, 0.29, 0.71 against 0, 0.25, 0.5, 0.75: the hypotenuse holds the corner (1, 1), and is halved.
+    let rails = rail_points(&world, &m);
+    let expected = [
+        ((-1.0, -1.0), (-1.0, -1.0)),
+        ((1.0, -1.0), (1.0, -1.0)),
+        ((0.0, 0.0), (1.0, 1.0)),
+        ((-1.0, 1.0), (-1.0, 1.0)),
+    ];
+    assert_eq!(rails.len(), 4);
+    for (rail, ((ax, ay), (bx, by))) in rails.iter().zip(expected) {
+        assert!(rail[0].dist(Vec3::new(ax, ay, 0.0)) < 1e-12, "{:?}", rail[0]);
+        assert!(rail[1].dist(Vec3::new(bx, by, 5.0)) < 1e-12, "{:?}", rail[1]);
+    }
+}
+
+#[test]
+fn a_square_against_a_hexagon_halves_two_sides_and_resolves_ties_by_the_order_of_the_loop() {
+    let mut world = World::new();
+    let bottom = sheet(&mut world, &[square(0.0)], 0.0, false);
+    // A regular hexagon with a corner at 225°, listed from the corner at 345°.
+    let hexagon = regular(6, 1.5, 5.0 * PI / 4.0 + 2.0 * PI / 3.0, (0.0, 0.0));
+    let top = sheet(&mut world, &[polygon(&hexagon, 5.0)], 5.0, false);
+    let m = match_sections(&mut world, &[bottom, top], None).expect("matches");
+    assert_consistent(&world, &m);
+    let rails = rail_points(&world, &m);
+    assert_eq!(rails.len(), 6);
+    // Fractions 0, 1/4, 1/2, 3/4 against k/6: 1/4 and 3/4 lie midway between two corners, the earlier is taken, so the
+    // second and the fourth side of the square are halved.
+    let bottom_points = [
+        (-1.0, -1.0),
+        (1.0, -1.0),
+        (1.0, 0.0),
+        (1.0, 1.0),
+        (-1.0, 1.0),
+        (-1.0, 0.0),
+    ];
+    for (i, (rail, (x, y))) in rails.iter().zip(bottom_points).enumerate() {
+        assert!(rail[0].dist(Vec3::new(x, y, 0.0)) < 1e-12, "{:?}", rail[0]);
+        let a = 5.0 * PI / 4.0 + PI / 3.0 * i as f64;
+        assert!(rail[1].dist(Vec3::new(1.5 * cos(a), 1.5 * sin(a), 5.0)) < 1e-9);
+    }
+}
+
+#[test]
+fn a_start_on_the_middle_section_matches_to_both_sides() {
+    let mut world = World::new();
+    let corners = [(-2.0, -1.0), (2.0, -1.0), (2.0, 1.0), (-2.0, 1.0)];
+    let below = sheet(&mut world, &[circle(Vec3::ZERO, 3.0, Direction::Along)], 0.0, false);
+    let middle = sheet(&mut world, &[polygon(&corners, 3.0)], 3.0, false);
+    let above = sheet(
+        &mut world,
+        &[circle(Vec3::new(0.0, 0.0, 6.0), 2.0, Direction::Along)],
+        6.0,
+        false,
+    );
+    let start = vertex_at(&world, Vec3::new(2.0, 1.0, 3.0));
+    let m = match_sections(&mut world, &[below, middle, above], Some(start)).expect("matches");
+    assert_consistent(&world, &m);
+    assert_eq!(m.loops[0].rails[0][1], start);
+    let rails = rail_points(&world, &m);
+    let polar = angle_of(Vec3::new(2.0, 1.0, 0.0));
+    for (i, rail) in rails.iter().enumerate() {
+        let a = polar + FRAC_PI_2 * i as f64;
+        assert!(rail[0].dist(Vec3::new(3.0 * cos(a), 3.0 * sin(a), 0.0)) < 1e-9);
+        assert!(rail[2].dist(Vec3::new(2.0 * cos(a), 2.0 * sin(a), 6.0)) < 1e-9);
+    }
+}
+
+#[test]
+fn a_poorer_reference_is_split_together_with_every_section_matched_before() {
+    let mut world = World::new();
+    let hexagon = regular(6, 1.5, 5.0 * PI / 4.0, (0.0, 0.0));
+    let below = sheet(&mut world, &[polygon(&hexagon, 0.0)], 0.0, false);
+    let middle = sheet(&mut world, &[square(3.0)], 3.0, false);
+    let above = sheet(
+        &mut world,
+        &[polygon(&[(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0)], 6.0)],
+        6.0,
+        false,
+    );
+    let start = vertex_at(&world, Vec3::new(-1.0, -1.0, 3.0));
+    // The triangle above is split to the four pieces of the square first; then the hexagon below splits the square,
+    // and the triangle with it.
+    let m = match_sections(&mut world, &[below, middle, above], Some(start)).expect("matches");
+    assert_consistent(&world, &m);
+    assert_eq!(m.loops[0].pieces.len(), 6);
+    let rails = rail_points(&world, &m);
+    // The square is split as against the hexagon alone; the triangle along with it, its hypotenuse in three parts and
+    // its last side halved.
+    assert!(rails[2][1].dist(Vec3::new(1.0, 0.0, 3.0)) < 1e-12);
+    assert!(rails[5][1].dist(Vec3::new(-1.0, 0.0, 3.0)) < 1e-12);
+    assert!(rails[3][2].dist(Vec3::new(0.0, 0.0, 6.0)) < 1e-12);
+    assert!(rails[2][2].dist(Vec3::new(0.5, -0.5, 6.0)) < 1e-12);
+    assert!(rails[4][2].dist(Vec3::new(-1.0, 1.0, 6.0)) < 1e-12);
+    assert!(rails[5][2].dist(Vec3::new(-1.0, 0.0, 6.0)) < 1e-12);
+}
+
+#[test]
+fn holes_are_matched_to_the_nearest_hole() {
+    let mut world = World::new();
+    let outer = |z| polygon(&[(-4.0, -4.0), (4.0, -4.0), (4.0, 4.0), (-4.0, 4.0)], z);
+    let hole = |x: f64, z: f64| circle(Vec3::new(x, 0.0, z), 0.5, Direction::Against);
+    let bottom = sheet(&mut world, &[outer(0.0), hole(-2.0, 0.0), hole(2.0, 0.0)], 0.0, false);
+    // Listed the other way round above.
+    let top = sheet(&mut world, &[outer(5.0), hole(2.2, 5.0), hole(-2.2, 5.0)], 5.0, false);
+    let m = match_sections(&mut world, &[bottom, top], None).expect("matches");
+    assert_consistent(&world, &m);
+    assert_eq!(m.loops.len(), 3);
+    for chain in &m.loops[1..] {
+        let piece = &chain.pieces[0];
+        let x: Vec<f64> = piece
+            .iter()
+            .map(|p| world.edge(p.edge).curve().eval(p.range.0).x)
+            .collect();
+        assert!(x[0] * x[1] > 0.0, "a hole to the hole on its side, got {x:?}");
+    }
+}
+
+#[test]
+fn failures_of_the_matching() {
+    // The second section within the minimum size of the plane of the first.
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square(0.0)], 0.0, false);
+    let b = sheet(&mut world, &[square(1e-4)], 1e-4, false);
+    assert_eq!(
+        match_sections(&mut world, &[a, b], None).err(),
+        Some(LoftError::TooShort(1))
+    );
+
+    // A section standing upright on the course of the loft.
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square(0.0)], 0.0, false);
+    let upright = Plane::new(Frame::new(Vec3::new(0.0, 0.0, 5.0), -Vec3::Y, Vec3::X).expect("not parallel"));
+    let corners: Vec<Vec3> = [(-1.0, 4.0), (1.0, 4.0), (1.0, 6.0), (-1.0, 6.0)]
+        .iter()
+        .map(|&(x, z)| Vec3::new(x, 0.0, z))
+        .collect();
+    let lp = ProfileLoop {
+        segments: (0..4)
+            .map(|i| segment(corners[i], corners[(i + 1) % 4], i as u32 + 1))
+            .collect(),
+        corners,
+    };
+    let b = world
+        .planar_sheet(upright, &[lp], name(Token::Region, 2), name(Token::Body, 2))
+        .expect("a valid profile");
+    assert_eq!(
+        match_sections(&mut world, &[a, b], None).err(),
+        Some(LoftError::SectionAlongLoft(1))
+    );
+
+    // A hole below, none above.
+    let mut world = World::new();
+    let hole = circle(Vec3::ZERO, 0.5, Direction::Against);
+    let a = sheet(&mut world, &[square(0.0), hole], 0.0, false);
+    let b = sheet(&mut world, &[square(5.0)], 5.0, false);
+    assert_eq!(
+        match_sections(&mut world, &[a, b], None).err(),
+        Some(LoftError::LoopCountMismatch(1))
+    );
+
+    // Two holes on the x axis below, two on the y axis above: each upper one as near to both lower ones.
+    let mut world = World::new();
+    let big = |z| polygon(&[(-4.0, -4.0), (4.0, -4.0), (4.0, 4.0), (-4.0, 4.0)], z);
+    let hole = |x: f64, y: f64, z: f64| circle(Vec3::new(x, y, z), 0.5, Direction::Against);
+    let a = sheet(
+        &mut world,
+        &[big(0.0), hole(-2.0, 0.0, 0.0), hole(2.0, 0.0, 0.0)],
+        0.0,
+        false,
+    );
+    let b = sheet(
+        &mut world,
+        &[big(5.0), hole(0.0, 2.0, 5.0), hole(0.0, -2.0, 5.0)],
+        5.0,
+        false,
+    );
+    assert_eq!(
+        match_sections(&mut world, &[a, b], None).err(),
+        Some(LoftError::HolesAmbiguous(1))
+    );
+
+    // A square with two extra corners close together on its right side against an octagon: both fall to the same
+    // corner of the octagon.
+    let mut world = World::new();
+    let poorer = polygon(
+        &[(0.0, 0.0), (2.0, 0.0), (2.0, 1.2), (2.0, 1.28), (2.0, 2.0), (0.0, 2.0)],
+        0.0,
+    );
+    let a = sheet(&mut world, &[poorer], 0.0, false);
+    let octagon = regular(8, sqrt(2.0), 5.0 * PI / 4.0, (1.0, 1.0));
+    let b = sheet(&mut world, &[polygon(&octagon, 5.0)], 5.0, false);
+    let edges = world.edges().live();
+    assert_eq!(
+        match_sections(&mut world, &[a, b], None).err(),
+        Some(LoftError::MatchAmbiguous(0))
+    );
+    assert_eq!(
+        world.edges().live(),
+        edges,
+        "nothing is split before the matching is decided"
+    );
+
+    // A thin rectangle against the same with extra corners: its short side would be halved below the minimum size.
+    let mut world = World::new();
+    // Halves of 8·10⁻⁵ against the minimum size of 10⁻⁴, ten times the tolerance of the section.
+    let h = 1.6e-4;
+    let a = sheet(
+        &mut world,
+        &[polygon(&[(0.0, 0.0), (1.0, 0.0), (1.0, h), (0.0, h)], 0.0)],
+        0.0,
+        false,
+    );
+    let richer = [
+        (0.0, 0.0),
+        (0.5, 0.0),
+        (1.0, 0.0),
+        (1.0, h / 2.0),
+        (1.0, h),
+        (0.5, h),
+        (0.0, h),
+    ];
+    let b = sheet(&mut world, &[polygon(&richer, 5.0)], 5.0, false);
+    assert_eq!(
+        match_sections(&mut world, &[a, b], None).err(),
+        Some(LoftError::PieceTooShort(0))
+    );
+}

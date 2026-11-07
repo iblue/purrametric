@@ -24,6 +24,7 @@ mod blend;
 mod boolean;
 mod import;
 mod imprint;
+mod loft;
 mod merge;
 mod product;
 mod profile;
