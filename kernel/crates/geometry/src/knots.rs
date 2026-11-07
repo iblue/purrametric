@@ -66,6 +66,72 @@ pub enum NurbsError {
     Singular(Vec2),
 }
 
+/// Inserts the knot `u` once into B-spline data that a [`KnotVector`] does not hold yet, in every line of homogeneous
+/// control points (w · P, w), without moving the spline: e.g. to bring a knot of a file to the full multiplicity at
+/// which a spline falls apart into two pieces. Algorithm: Boehm's insertion.
+///
+/// # Parameters
+/// - `degree`: the degree of the spline.
+/// - `knots`: the knots, which gain `u`.
+/// - `lines`: the lines of points, each of which gains one.
+/// - `u`: the value to insert.
+///
+/// # Preconditions
+/// `knots` has `n + degree + 1` values for lines of n points each and does not fall; the last knot not above `u` has
+/// the index k with `degree` ≤ k < n; `u` has at most `degree` − 1 equal knots.
+///
+/// # Cost
+/// O(n) per line, for the shift; one allocation per line.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::insert_knot;
+/// use pm_numerics::Vec3;
+///
+/// let mut knots = vec![0.0, 0.0, 1.0, 1.0];
+/// let mut lines = vec![vec![(Vec3::ZERO, 1.0), (Vec3::X * 2.0, 1.0)]];
+/// insert_knot(1, &mut knots, &mut lines, 0.5);
+/// assert_eq!(knots, [0.0, 0.0, 0.5, 1.0, 1.0]);
+/// assert_eq!(lines[0][1].0, Vec3::X);
+/// ```
+pub fn insert_knot(degree: usize, knots: &mut Vec<f64>, lines: &mut [Vec<(Vec3, f64)>], u: f64) {
+    let k = knots
+        .iter()
+        .rposition(|&x| {
+            compare_exact(
+                x,
+                u,
+                "knots of one vector against one of their values: equal is one knot",
+            ) != Ordering::Greater
+        })
+        .expect("the knot to insert lies inside the knots");
+    assert!(
+        k >= degree,
+        "the knot to insert has {degree} knots before it, got the index {k}"
+    );
+    let weights: Vec<f64> = (k + 1 - degree..=k)
+        .map(|i| (u - knots[i]) / (knots[i + degree] - knots[i]))
+        .collect();
+    for line in lines.iter_mut() {
+        assert!(
+            k < line.len(),
+            "the knot to insert has a control point beyond it, got the index {k}"
+        );
+        let mut new = Vec::with_capacity(line.len() + 1);
+        new.extend_from_slice(&line[..=k - degree]);
+        for (offset, &a) in weights.iter().enumerate() {
+            let i = k + 1 - degree + offset;
+            new.push((
+                line[i].0 * a + line[i - 1].0 * (1.0 - a),
+                line[i].1 * a + line[i - 1].1 * (1.0 - a),
+            ));
+        }
+        new.extend_from_slice(&line[k..]);
+        *line = new;
+    }
+    knots.insert(k + 1, u);
+}
+
 /// Removes the knot at index `last` of `knots` once from B-spline data that a [`KnotVector`] does not hold yet, if every
 /// line of homogeneous control points (w · P, w) stays within `tol` of itself: e.g. for a file whose spline carries a knot
 /// of too high a multiplicity although it is smooth there, a smooth spline with the knot inserted. `last` is the last
@@ -906,24 +972,10 @@ mod tests {
 
     /// Boehm's insertion of `u` into a B-spline of `degree`, once, on one line of points.
     fn inserted(degree: usize, knots: &[f64], line: &[(Vec3, f64)], u: f64) -> (Vec<f64>, Vec<(Vec3, f64)>) {
-        let k = knots.iter().rposition(|&x| x <= u).expect("inside");
-        let mut out = Vec::with_capacity(line.len() + 1);
-        for i in 0..=line.len() {
-            out.push(if i + degree <= k {
-                line[i]
-            } else if i > k {
-                line[i - 1]
-            } else {
-                let a = (u - knots[i]) / (knots[i + degree] - knots[i]);
-                (
-                    line[i].0 * a + line[i - 1].0 * (1.0 - a),
-                    line[i].1 * a + line[i - 1].1 * (1.0 - a),
-                )
-            });
-        }
         let mut new = knots.to_vec();
-        new.insert(k + 1, u);
-        (new, out)
+        let mut lines = vec![line.to_vec()];
+        insert_knot(degree, &mut new, &mut lines, u);
+        (new, lines.remove(0))
     }
 
     #[test]

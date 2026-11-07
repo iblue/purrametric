@@ -49,6 +49,44 @@ pub struct BoundaryEdge {
     pub end: usize,
 }
 
+impl BoundarySpec {
+    /// The range of edge `i` on its curve, from the projections of its vertices, and the larger of their distances
+    /// from the curve: ((t0, t1), distance). A reader that has to divide an edge needs the same range as the import.
+    ///
+    /// # Parameters
+    /// - `i`: the index of the edge.
+    ///
+    /// # Returns
+    /// The range with t0 < t1, on a periodic curve one period at most, and the distance.
+    ///
+    /// # Preconditions
+    /// `i` is an index of `edges`; the indices of its vertices refer to `vertices`.
+    ///
+    /// # Errors
+    /// [`ImportError::UnsupportedCurve`] for a curve without a natural range, [`ImportError::EmptyEdge`] for vertices
+    /// that leave the edge no length.
+    ///
+    /// # Cost
+    /// Two projections onto the curve.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::{BoundaryEdge, BoundarySpec};
+    ///
+    /// let spec = BoundarySpec {
+    ///     vertices: vec![Vec3::new(1.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)],
+    ///     edges: vec![BoundaryEdge { curve: Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), start: 0, end: 1 }],
+    ///     solids: Vec::new(),
+    /// };
+    /// assert_eq!(spec.edge_range(0).expect("an edge with a length").0, (1.0, 3.0));
+    /// ```
+    pub fn edge_range(&self, i: usize) -> Result<((f64, f64), f64), ImportError> {
+        edge_range(self, i)
+    }
+}
+
 /// A solid: its outer shell, then its cavities.
 #[derive(Clone, Debug)]
 pub struct BoundarySolid {

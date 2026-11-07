@@ -757,8 +757,19 @@ fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: 
             match surface.foot(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {
                 Ok(uv) => uv,
                 // The foot lies beyond the domain (a point beside a side the surface does not continue): the nearest
-                // point of the range of the knots, unrolled nearest to `near`.
-                Err(_) => surface.unrolled(surface_distance::project(surface, p, n.knot_range()).0, near),
+                // point of the domain, unrolled nearest to `near`. Beyond the range of the knots where the other
+                // direction continues: a point beside the ruled side of a surface and near its end in the other
+                // direction would otherwise jump to the range of the knots, and the fit never close that jump.
+                Err(_) => {
+                    let knots = n.knot_range();
+                    let (reach_u, reach_v) = (knots.max.x - knots.min.x, knots.max.y - knots.min.y);
+                    let wider = Box2::new(
+                        Vec2::new(knots.min.x - reach_u, knots.min.y - reach_v),
+                        Vec2::new(knots.max.x + reach_u, knots.max.y + reach_v),
+                    );
+                    let held = surface.domain(wider).range;
+                    surface.unrolled(surface_distance::project(surface, p, held).0, near)
+                }
             }
         }
         (Surface::Sweep(sweep), near) => {
