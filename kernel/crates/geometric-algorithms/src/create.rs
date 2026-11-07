@@ -956,9 +956,44 @@ pub(crate) fn uv_box_on(
         "a reach is not negative, got {reach}"
     );
     let table = unrolled(curve, surface, t0, t1)?;
-    let grow = surface.parameter_reach(table.iter().map(|&(_, uv)| uv), reach);
+    let grow = surface.parameter_reach(table.iter().map(|&(_, uv)| uv), reach) + largest_bulge(&table);
     let uv = Box2::from_points(table.into_iter().map(|(_, uv)| uv));
     Ok(Box2::new(uv.min - grow, uv.max + grow))
+}
+
+/// How far the unrolled curve may leave the box of the samples of `table` between two of them, per coordinate: the
+/// sagitta h² / 8 · |f''| of the longer step h about a sample, f'' the second divided difference of the three samples
+/// there. An extremum between two samples lies at most h / 2 from one of them.
+///
+/// Decision: part of the box, because the extremum of a curve lies between its samples as a rule. A closed curve of 20
+/// spans along a cylinder of radius 12.8 mm passed its top between samples 1.5 mm apart, 1.1 · 10⁻² mm beyond their
+/// box, and a search in that box cut the intersection there into three branches. Rejected: a larger reach at the
+/// caller, which knows nothing of the samples and would grow every box; more samples, which only shrink the bulge.
+///
+/// # Cost
+/// O(samples), no allocation.
+fn largest_bulge(table: &[(f64, Vec2)]) -> Vec2 {
+    let mut bulge = Vec2::ZERO;
+    for w in table.windows(3) {
+        let [(ta, a), (tb, b), (tc, c)] = [w[0], w[1], w[2]];
+        let (before, after) = (tb - ta, tc - tb);
+        let second = (((c - b) * (1.0 / after)) - ((b - a) * (1.0 / before))) * (2.0 / (tc - ta));
+        let step = larger_exact(before, after, "the two steps about a sample; a tie changes nothing");
+        let sagitta = step * step / 8.0;
+        bulge = Vec2::new(
+            larger_exact(
+                bulge.x,
+                second.x.abs() * sagitta,
+                "bulges at the samples, of which the largest bounds all; a tie changes nothing",
+            ),
+            larger_exact(
+                bulge.y,
+                second.y.abs() * sagitta,
+                "bulges at the samples, of which the largest bounds all; a tie changes nothing",
+            ),
+        );
+    }
+    bulge
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::pcurve_on`].
@@ -1669,6 +1704,23 @@ mod tests {
             "{near:?}"
         );
         assert!((near.max.x - near.min.x - TAU - 0.1).abs() < 1e-12, "{near:?}");
+    }
+
+    #[test]
+    fn the_box_on_a_surface_holds_the_top_of_a_curve_between_its_samples() {
+        // A circle whose samples miss the extremes of its coordinates: the frame is turned against the axes of the plane.
+        let plane = Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+        ));
+        let radial = Vec3::new(0.3_f64.sin(), 0.3_f64.cos(), 0.0);
+        let radius = 10.0;
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, radial).expect("not parallel"),
+            radius,
+        ));
+        let uv = circle.uv_box_on(&plane, 0.0, TAU, 0.0).expect("a smooth curve");
+        assert!(uv.max.x >= radius && uv.min.x <= -radius, "{uv:?}");
+        assert!(uv.max.y >= radius && uv.min.y <= -radius, "{uv:?}");
     }
 
     #[test]
