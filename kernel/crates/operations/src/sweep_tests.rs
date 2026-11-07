@@ -9,15 +9,13 @@ use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, PCurveEval, Surface};
 use pm_naming::{Name, Token};
-use pm_numerics::{Transform, Vec3};
+use pm_numerics::{Transform, Vec3, sin, tan};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, CheckScope, Closedness, Direction, EdgeId, World};
 
 use crate::prelude::*;
 use crate::tests::{assert_mesh_encloses, circle, entity, name, name_edges_and_vertices, segment, sheet};
-use crate::{
-    BlendError, BlendUnsupported, PathSegment, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath,
-};
+use crate::{PathSegment, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath};
 
 /// The axis of the revolutions: the y axis, in the ground plane of the profiles.
 fn y_axis() -> Line {
@@ -1189,7 +1187,10 @@ fn a_round_of_an_edge_of_a_cut_across_the_square_ring_ends_at_its_side_edge_on_t
         // About (1 − π/4) · r² along the side of 1 of a corner of about a right angle, 0.000537; the ends add or take
         // a few percent.
         let lost = before - world.body(body).mass_properties(1e-6).expect("converges").volume;
-        assert!((lost / estimate - 1.0).abs() < 0.05, "{edge:?}: {lost} against {estimate}");
+        assert!(
+            (lost / estimate - 1.0).abs() < 0.05,
+            "{edge:?}: {lost} against {estimate}"
+        );
     }
 }
 
@@ -1213,13 +1214,16 @@ fn lost_along(world: &World, edge: EdgeId, area: impl Fn(f64) -> f64) -> f64 {
 /// [`lost_along`] for a round of radius `r`: r² · (tan(φ/2) − φ/2) per unit of length, the corner between the faces
 /// and the arc.
 fn lost_by_cross_section(world: &World, edge: EdgeId, r: f64) -> f64 {
-    lost_along(world, edge, |phi| r * r * ((phi / 2.0).tan() - phi / 2.0))
+    lost_along(world, edge, |phi| r * r * (tan(phi / 2.0) - phi / 2.0))
 }
 
 /// [`lost_along`] for a chamfer of the distance `d` on both sides: its centre lies d from both faces, its contact
 /// points at d · tan(φ/2) from the edge, and the triangle between them and the edge has ½ · d² · tan²(φ/2) · sin φ.
 fn lost_by_chamfer(world: &World, edge: EdgeId, d: f64) -> f64 {
-    lost_along(world, edge, |phi| 0.5 * d * d * (phi / 2.0).tan().powi(2) * phi.sin())
+    lost_along(world, edge, |phi| {
+        let t = tan(phi / 2.0);
+        0.5 * d * d * t * t * sin(phi)
+    })
 }
 
 /// The parts of an edge at whose middles [`lost_by_cross_section`] samples the cross section: the angle of the faces
@@ -1260,7 +1264,10 @@ fn a_round_of_an_edge_of_a_notch_into_the_square_ring_ends_where_its_side_face_m
         let lost = before - copy.body(body).mass_properties(1e-6).expect("converges").volume;
         // The ends add or take up to 3 % at r = 0.05 against edges of 0.06 to 1.
         let estimate = lost_by_cross_section(&world, edge, 0.05);
-        assert!((lost / estimate - 1.0).abs() < 0.05, "{edge:?}: {lost} against {estimate}");
+        assert!(
+            (lost / estimate - 1.0).abs() < 0.05,
+            "{edge:?}: {lost} against {estimate}"
+        );
     }
 }
 
@@ -1295,7 +1302,6 @@ fn the_pieces_of_the_side_face_of_the_square_ring_cut_across_meet_at_its_side_ed
     assert_eq!(world.deep_check(Some(body)), vec![]);
 }
 
-
 #[test]
 fn a_chamfer_of_an_edge_of_a_cut_into_the_square_ring_ends_at_its_side_edge() {
     // Across the ring and a notch into it, as for the rounds: each edge of the cut ends at a piece of the side edge,
@@ -1320,7 +1326,10 @@ fn a_chamfer_of_an_edge_of_a_cut_into_the_square_ring_ends_at_its_side_edge() {
             // The ends add or take up to 6 % on the shortest edge, 0.06 long, little more than the strip is wide.
             let lost = before - copy.body(body).mass_properties(1e-6).expect("converges").volume;
             let estimate = lost_by_chamfer(&world, edge, 0.05);
-            assert!((lost / estimate - 1.0).abs() < 0.1, "{edge:?}: {lost} against {estimate}");
+            assert!(
+                (lost / estimate - 1.0).abs() < 0.1,
+                "{edge:?}: {lost} against {estimate}"
+            );
         }
     }
 }

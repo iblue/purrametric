@@ -1,0 +1,77 @@
+{
+  "test": "bugs/chamfer-of-the-side-edge-of-a-square-twisted-by-a-quarter-turn",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "38861e5281ee72cb",
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 2,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 9684583.266793162,
+      "area": 387976.0619897956,
+      "centroid": [
+        6.806150616852484e-11,
+        -182.9203559652175,
+        -1.3745897635745151e-11
+      ],
+      "min": [
+        -247.40842091176586,
+        -430.32878815093886,
+        -64.48805367259284
+      ],
+      "max": [
+        247.40842091176586,
+        64.48805367259284,
+        64.48805367259284
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Merged(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1))))",
+        "Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 893,
+        "Projections": 2,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 788
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 3,
+        "CurveEvaluations": 143524,
+        "Fits": 3,
+        "LeafCopies": 4,
+        "NewtonSolves": 2406,
+        "NewtonSteps": 4988,
+        "Projections": 997,
+        "QuadratureIntervals": 1892,
+        "SurfaceEvaluations": 140915
+      }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A chamfer of width 40 along the side edge of a square of side 107.8 swept once around a circle of radius 182.9 with a quarter turn of twist: one side face with both rims on one side edge, which runs through all four corners, so that both supports of the chamfer are that face at its two places along the edge. The reference was made for a round of the same edge. Checked against the tube of 13 361 239 less four corners of ½ · 40² carried around the circle, 9 683 407, and the area of 495 685 less four corners of (2 − √2) · 40 around the circle, 387 959: within 0.03 % of what the chamfer takes and 0.005 % of the area."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 2
+edges = 2
+vertices = 0
+genus = 1
+volume = 9684583.266793162
+area = 387976.0619897956
+centroid = [0.00000000006806150616852484, -182.9203559652175, -0.000000000013745897635745151]

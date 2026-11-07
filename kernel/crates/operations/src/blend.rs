@@ -95,7 +95,7 @@ use pm_geometry::CurveEval;
 use pm_geometry::{BlendSection, DomainLimit, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};
-use pm_topology::{BodyId, CheckScope, EdgeId, FaceId, VertexId, World};
+use pm_topology::{BodyId, CheckScope, EdgeId, FaceId, LaneRef, VertexId, World};
 
 use crate::EdgePieces;
 use definition::Chain;
@@ -994,6 +994,20 @@ pub(super) fn is_on_a_support(world: &World, supports: &[FaceId], face: FaceId) 
         }
     }
     false
+}
+
+/// Whether the face beyond `lane`, a lane of a support of a blend, lies on the surface of one of `supports` at the
+/// place where the sheet touches it ([`is_on_a_support`]): not across an edge that lies at two places of one surface
+/// ([`pm_topology::EdgeRef::lies_at_two_places`]). Beyond such an edge the surface comes back at another place, as the
+/// side face of a twisted sweep with both rims on one side edge does, at the angle of the profile; the sheet does not
+/// touch it there, and the face beyond caps the blend like any face, though it is the support itself. False where the
+/// lane has no partner.
+///
+/// # Cost
+/// That of [`is_on_a_support`]; for a face on the surface of a support the places of the edge.
+pub(super) fn beyond_on_a_support(world: &World, supports: &[FaceId], lane: LaneRef<'_>) -> bool {
+    lane.partner()
+        .is_some_and(|o| is_on_a_support(world, supports, o.face().id()) && !lane.edge().lies_at_two_places())
 }
 
 /// The second round on the result of the first: its chains built anew from the surviving pieces of their edges and

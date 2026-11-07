@@ -54,10 +54,10 @@ use pm_geometric_algorithms::{
 use pm_geometry::{Curve, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
-    Range, Vec2, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance, consecutive_stops,
-    exceeds_local_tolerance, floored_tolerance, larger_tolerance, largest_tolerance, orient, part_bound,
-    second_order_reach, smaller_exact,
+    Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING,
+    Placement, Range, Vec2, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance,
+    consecutive_stops, exceeds_local_tolerance, floored_tolerance, larger_tolerance, largest_tolerance, orient,
+    part_bound, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
@@ -1608,8 +1608,8 @@ pub(super) fn merge_extension(
     Ok(())
 }
 
-/// The faces among `on_supports` (the faces on the surface of one of `supports`, ascending) that lie at another place of
-/// that surface within `space` than the supports: per edge in `space` that lies at two places of one surface
+/// The faces among `on_supports` that lie on the surface of one of `supports` ([`is_on_a_support`]) at another place of
+/// it within `space` than the supports: per edge in `space` that lies at two places of one surface
 /// ([`pm_topology::EdgeRef::lies_at_two_places`]) and is none of the `blended` edges, its face if both its lanes lie in
 /// one face, otherwise the face of each lane that is no support. The surface comes back across such an edge at the
 /// other place, as the side face of a twisted sweep with both rims on one side edge does: a face beyond it on the
@@ -1625,7 +1625,12 @@ pub(super) fn merge_extension(
 /// took the run cut across for a face at another place.
 ///
 /// # Cost
-/// Per face of `on_supports` per edge a test of its box; per edge in `space` at two places of one surface its places.
+/// Per face of `on_supports` [`is_on_a_support`] and per edge a test of its box; per edge in `space` at two places of
+/// one surface its places. Each face found costs an intersection with the piece over its whole range: a support that
+/// meets itself is intersected along its contact curves, which the parameter lines of the piece touch, while the
+/// start points of the intersection search those lines against the whole range of the face. The round of radius 10 of
+/// an edge of a notch into the ring of bug report 2026-11-07-101551, whose side face winds four times around a circle
+/// of radius 183, spends about 4 s there, against below a millisecond for each other face.
 fn at_other_places(
     world: &World,
     supports: &[FaceId; 2],
@@ -1634,7 +1639,7 @@ fn at_other_places(
     space: &Box3,
 ) -> BTreeSet<FaceId> {
     let mut out = BTreeSet::new();
-    for &f in on_supports {
+    for &f in on_supports.iter().filter(|&&f| is_on_a_support(world, supports, f)) {
         for e in world.face(f).edges() {
             if blended.contains(&e.id()) || !e.space_box().intersects(space) || !e.lies_at_two_places() {
                 continue;
@@ -1701,10 +1706,11 @@ fn known_contacts(
         // The corner of the piece at an end of the curve, within the tolerances of both.
         let at = |t: f64| {
             let p = curve.curve.eval(t);
-            corners
-                .iter()
-                .copied()
-                .find(|&k| sheet.corners[k].position.coincides(p, sheet.corners[k].tol + curve.tolerance()))
+            corners.iter().copied().find(|&k| {
+                sheet.corners[k]
+                    .position
+                    .coincides(p, sheet.corners[k].tol + curve.tolerance())
+            })
         };
         let ends = match (piece.is_ring(), at(t0), at(t1)) {
             (true, _, _) => BranchEnds::Closed,

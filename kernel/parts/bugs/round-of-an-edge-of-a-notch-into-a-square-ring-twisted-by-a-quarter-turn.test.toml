@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The square of side 107.8 swept once around a circle of radius 182.9 with a quarter turn of twist, notched where it crosses the plane x = 0 by a slab 30 thick above z = 20: at its start the slab takes the top of the square across and its sides in part, at the far crossing, where the square has turned by an eighth, its top corner. A round of radius 10 of the edge across the top on the face x = −15 of the notch, from corner to corner of the square: both its ends lie on pieces of the side edge, where the one side face is the support of the round at one place and its cap at the other. Before, with the ring as two halves, every round of an edge of this notch failed. Checked against the cross section (1 − π/4) · 10² along the edge of about 107.8 / cos 4.7° = 108.2 (the plane meets the ring 4.7° off its normal plane), 2 322: the round takes 2 301, the ends at the side edge a little less."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 8
+edges = 24
+vertices = 16
+genus = 1
+volume = 13154106.470224222
+area = 505907.54201276676
+centroid = [0.002968990248165687, -183.1585322064364, -0.5974207971761786]

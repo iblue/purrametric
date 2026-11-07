@@ -264,8 +264,7 @@ fn check_for(
 
 /// The checks of one edge: two lanes that form no slit (in different faces, or in one face at two places of it, as
 /// the side edge of a twisted sweep on both rims of its side face), the radius above its minimum size, and an opening
-/// of one
-/// sign along it.
+/// of one sign along it.
 ///
 /// The opening counts as zero where its angle times the radius is at most the tolerance of the edge: there the
 /// contact points lie closer than the tolerance, and the blend has no width.

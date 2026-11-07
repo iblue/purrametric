@@ -81,7 +81,7 @@ use super::sheet::{
     centre_side, inside, mitre_limit, reversed,
 };
 use super::{
-    BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, is_on_a_support,
+    BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, beyond_on_a_support,
 };
 
 /// Rolling balls drawn along an edge.
@@ -1265,11 +1265,9 @@ fn cap_reach<'w>(
             let mut l = x;
             for _ in 0..world.face(blend.faces[side]).lanes().count() {
                 // The face beyond the lane is the next face of the cap; a support of the blend, or a face on the
-                // surface of one (a support cut in two by a hole), caps nothing: the sheet touches it along the
-                // contact curve, and beyond it the loop runs along the strip.
-                if l.partner()
-                    .is_none_or(|o| is_on_a_support(world, &blend.faces, o.face().id()))
-                {
+                // surface of one (a support cut in two by a hole), caps nothing at the place where the sheet touches
+                // it along the contact curve, and beyond it the loop runs along the strip.
+                if l.partner().is_none() || beyond_on_a_support(world, &blend.faces, l) {
                     break;
                 }
                 let Some(q) = far(l) else {
@@ -1326,7 +1324,7 @@ fn cap_reach<'w>(
 /// How far along the chain, from its end at `origin` in the direction `d`, the edge `x` of a support that leaves the
 /// end along the chain reaches the side of the contact curve, `w` from the chain in the direction `c`: where the
 /// contact curve leaves its support. None if `x` does not reach that side (a line that goes on along the chain) or the
-/// face beyond it is a support.
+/// face beyond it is a support at its place ([`beyond_on_a_support`]).
 ///
 /// Decision: the place where the edge itself crosses that side, not its chord: an arc leaves along the chain and
 /// reaches the side late, 13.42 along the chain where its chord says 5 (a round of r = 5 at the foot of a wall that
@@ -1344,7 +1342,7 @@ fn tangent_edge_reach(
     (supports, origin, d): ([FaceId; 2], Vec3, Vec3),
     (c, w): (Vec3, f64),
 ) -> Option<f64> {
-    if is_on_a_support(world, &supports, x.partner()?.face().id()) {
+    if x.partner().is_none() || beyond_on_a_support(world, &supports, x) {
         return None;
     }
     let far = if forward { x.end_vertex() } else { x.start_vertex() }?;

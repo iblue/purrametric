@@ -126,16 +126,19 @@ pub trait SurfaceEval {
     /// halfway between them in the parameter plane (`b` unrolled next to `a`, [`SurfaceEval::unrolled`]) lies within
     /// `reach` of the point at `a`. A surface may reach one point from two places that are no period apart, e.g. the
     /// side of a profile twisted around a closed path onto the side of its neighbour, which meets itself along its
-    /// rims, or a closed spline that is not periodic. Between two such places it leaves the point by the width of
-    /// what lies between them; at a pole, where one point has many parameters, it stays there, and next to a point the
-    /// halfway point lies within half the distance.
+    /// rims, or a closed spline that is not periodic, and so does a surface that runs on beyond a closed curve it
+    /// does not take for periodic (a blend along a closed curve of an intersection over more than one turn of it).
+    /// Between two such places it leaves the point by the width of what lies between them; at a pole, where one point
+    /// has many parameters, it stays there, and next to a point the halfway point lies within half the distance.
     ///
     /// Decision: halfway in the parameter plane, not the first derivatives at `a` times the step. At a pole and
     /// beside it a step in u is a step along a small circle, whose length the derivatives at `a` overrate by up to π
     /// over its chord; the halfway point stays within the chord.
     ///
     /// # Preconditions
-    /// `a` and `b` are finite and lie in the domain.
+    /// `a` and `b` are finite and lie in the domain; their points coincide within `reach`; and the surface does not
+    /// come back to that point halfway between them, as between two places of the boundary of a face, whose interior
+    /// the surface reaches once. Otherwise two places count as one.
     ///
     /// # Cost
     /// Two evaluations.

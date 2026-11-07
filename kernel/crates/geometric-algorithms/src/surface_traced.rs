@@ -2968,6 +2968,12 @@ impl<'s> Search<'s> {
     /// tolerance itself would part a point beside a pole from its foot on the pole by the length of a small circle,
     /// up to twice their distance.
     ///
+    /// The same holds where a surface runs on beyond a closed curve it does not take for periodic, a blend along a
+    /// closed curve of an intersection over more than one turn of it: a branch there is traced at both turns. Before,
+    /// one start stood for both, and the other turn was found from another start or not at all; the chamfers of the
+    /// part tests of a planned loop that gives no path to a probe and of library part 00635830 march 8 and 18 % more
+    /// steps for it.
+    ///
     /// # Cost
     /// Four evaluations of the surfaces.
     fn at_places(&self, p: &GuidePoint, uv_a: Vec2, uv_b: Vec2) -> bool {
