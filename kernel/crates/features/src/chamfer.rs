@@ -11,8 +11,8 @@ use pm_face_algorithms::prelude::*;
 use pm_geometry::{BlendSection, Law};
 use pm_naming::{Name, Reference};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, Vec3, classify, compare_exact, compare_with_tolerance, cos, larger_exact,
-    part_bounds, sin, tan,
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_with_tolerance, cos,
+    larger_exact, part_bounds, sin,
 };
 use pm_operations::prelude::*;
 use pm_operations::{BlendCell, BlendChainSpec, BlendOptions, CONVEXITY_SAMPLES};
@@ -29,11 +29,12 @@ use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::reference::Located;
 use crate::regeneration::Regeneration;
 
-/// How far a chamfer cuts: its two offsets, directly or through an angle.
+/// How far a chamfer cuts: one offset, two lengths along the supports, or a length and an angle.
 ///
-/// An offset is the distance of the centre of the cross section from a support ([`BlendSection::Chamfer`]), not a length
-/// along a face. At a right-angled edge the contact on one support lies at the offset of the other from the edge; at an
-/// edge whose normals enclose the angle a, the contact curves of [`ChamferMeasure::Equal`] lie at w · tan(a/2) from it.
+/// An offset is the distance of the centre of the cross section from a support ([`BlendSection::Chamfer`]). At an edge
+/// whose normals enclose the angle a, the contact curves of [`ChamferMeasure::Equal`] lie at w · tan(a/2) from it, those
+/// of the measures with a side at their lengths; [`ChamferMeasure::offsets`] converts. At a right-angled edge a length
+/// along one support is the offset from the other.
 ///
 /// `flip` swaps the two sides. Left and right are seen along the chain from outside the material: the chain that grows
 /// from the first edge of a set, in the direction of that edge. On a concave edge as on a convex one.
@@ -51,18 +52,18 @@ pub enum ChamferMeasure {
         /// The offset from both supports, greater than 0.
         width: f64,
     },
-    /// Two offsets of their own.
+    /// Two lengths along the supports, measured from the edge.
     TwoOffsets {
-        /// The offset from the left support, greater than 0.
+        /// The distance of the contact curve on the right support from the edge, greater than 0.
         first: f64,
-        /// The offset from the right support, greater than 0.
+        /// The distance of the contact curve on the left support from the edge, greater than 0.
         second: f64,
         /// Swaps the sides.
         flip: bool,
     },
-    /// One offset and the angle of the chord against the other support.
+    /// One length along a support and the angle of the chord against that support.
     OffsetAngle {
-        /// The offset from the left support, greater than 0.
+        /// The distance of the contact curve on the right support from the edge, greater than 0.
         width: f64,
         /// The angle in radians between the chord and the right support, inside the triangle of the chord and the two
         /// supports; in (0, π/2).
@@ -138,23 +139,28 @@ impl ChamferMeasure {
     /// The offsets [left, right] of the cross section at an edge of the given opening, with `flip` applied: the only
     /// conversion from the measure of a chamfer to the offsets of its cross section.
     ///
-    /// For [`ChamferMeasure::OffsetAngle`] the angle a between the normals of the supports decides: with the offset l
-    /// from the left support, the other offset is r = l · (sin a · tan α + cos a). So the chord makes the angle α with
-    /// the right support, at a right-angled edge r = l · tan α, and α = a/2 gives r = l, the limit of equal offsets.
+    /// A measure with a side is measured along the supports, and the angle a between their normals gives the offsets of
+    /// the chord through those contact points ([`contact_offsets`]). [`ChamferMeasure::TwoOffsets`]: the contact curve
+    /// on the right support at the distance `first` from the edge, on the left at `second`.
+    /// [`ChamferMeasure::OffsetAngle`]: the contact on the right support at `width`, and the chord makes the angle α with
+    /// the right support, so that in the triangle over the edge the contact on the left lies at
+    /// `width` · sin α / sin(a − α). At a right-angled edge the distances are the offsets.
     ///
-    /// Decision: the width stays an offset at every opening, as for the other measures, whose limiting case it is; what
-    /// a width means at an edge that is not right-angled is a choice here, parts of other systems show only right-angled
-    /// edges with this measure. Rejected: the width as the length along the support, which would make this measure the
-    /// only one measured along a face.
+    /// Decision: along the supports, as parts of another system show at edges that are not right-angled. Measured at
+    /// plane edges more than half a degree off a right angle: of the 34 with two lengths whose contact curves were found
+    /// 33 lie at those lengths (19 of 20 parts), one at the offsets; of the 34 with an angle all lie at the width and at
+    /// the triangle, none at offsets. Two equal lengths are lengths as well, not the limit of equal offsets: three parts.
+    /// An equal measure stays an offset ([`BlendSection::Chamfer`]): 428 such edges against 4. Rejected: the offsets of
+    /// the cross section as the numbers of every measure, which the data refute for all but that one. Of the 115 parts
+    /// with such a measure at a slanted edge, 12 built correctly with that reading and 38 with this one.
     ///
     /// # Parameters
-    /// - `opening`: the angle between the normals of the supports in radians, in (0, π); used only by
-    ///   [`ChamferMeasure::OffsetAngle`].
+    /// - `opening`: the angle between the normals of the supports in radians, in (0, π); not used by an equal measure.
     ///
     /// # Returns
-    /// The offsets [left, right]; empty for a chord that cannot run between the supports at this opening: an angle α
-    /// not in (a − π/2, a) (within the angular resolution), below which the centre leaves the wedge between the
-    /// supports and above which the chord misses the left support.
+    /// The offsets [left, right]; empty for a chord that the cross section cannot hold at this opening: where the centre
+    /// lies outside the wedge between the supports, one offset not positive, or, with an angle, above which the chord
+    /// misses the left support.
     ///
     /// # Preconditions
     /// [`ChamferMeasure::check`] passed.
@@ -169,7 +175,8 @@ impl ChamferMeasure {
     /// use pm_features::ChamferMeasure;
     ///
     /// let measure = ChamferMeasure::TwoOffsets { first: 1.0, second: 2.0, flip: true };
-    /// assert_eq!(measure.offsets(FRAC_PI_2), Some([2.0, 1.0]));
+    /// let [left, right] = measure.offsets(FRAC_PI_2).expect("a right angle fits");
+    /// assert!((left - 2.0).abs() < 1e-12 && (right - 1.0).abs() < 1e-12);
     /// ```
     pub fn offsets(self, opening: f64) -> Option<[f64; 2]> {
         let [first, second] = self.unflipped_offsets(opening)?;
@@ -193,19 +200,38 @@ impl ChamferMeasure {
         }
     }
 
+    /// Whether the two sides of the edge differ under this measure, so that [`ChamferMeasure::offsets`] depends on `flip`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::ChamferMeasure;
+    ///
+    /// assert!(!ChamferMeasure::Equal { width: 1.0 }.has_side());
+    /// assert!(!ChamferMeasure::TwoOffsets { first: 1.0, second: 1.0, flip: false }.has_side());
+    /// assert!(ChamferMeasure::TwoOffsets { first: 1.0, second: 2.0, flip: false }.has_side());
+    /// ```
+    pub fn has_side(self) -> bool {
+        match self {
+            ChamferMeasure::Equal { .. } => false,
+            ChamferMeasure::TwoOffsets { first, second, .. } => {
+                match compare_with_tolerance(first, second, LINEAR_RESOLUTION) {
+                    Comparison::Within => false,
+                    Comparison::Less | Comparison::Greater => true,
+                }
+            }
+            ChamferMeasure::OffsetAngle { .. } => true,
+        }
+    }
+
     /// The offsets of [`ChamferMeasure::offsets`] without `flip`.
     fn unflipped_offsets(self, opening: f64) -> Option<[f64; 2]> {
         match self {
             ChamferMeasure::Equal { width } => Some([width, width]),
-            ChamferMeasure::TwoOffsets { first, second, .. } => Some([first, second]),
+            ChamferMeasure::TwoOffsets { first, second, .. } => contact_offsets(first, second, opening),
             ChamferMeasure::OffsetAngle { width, angle, .. } => {
-                let above = compare_with_tolerance(angle, opening - FRAC_PI_2, ANGULAR_RESOLUTION);
-                let below = compare_with_tolerance(angle, opening, ANGULAR_RESOLUTION);
-                match (above, below) {
-                    (Comparison::Greater, Comparison::Less) => {
-                        Some([width, width * (sin(opening) * tan(angle) + cos(opening))])
-                    }
-                    (Comparison::Less | Comparison::Within | Comparison::Greater, _) => None,
+                match compare_with_tolerance(angle, opening, ANGULAR_RESOLUTION) {
+                    Comparison::Less => contact_offsets(width, width * sin(angle) / sin(opening - angle), opening),
+                    Comparison::Within | Comparison::Greater => None,
                 }
             }
         }
@@ -233,7 +259,30 @@ impl ChamferMeasure {
 
     /// Whether the offsets depend on the opening of the edge.
     fn uses_opening(self) -> bool {
+        !matches!(self, ChamferMeasure::Equal { .. })
+    }
+
+    /// Whether the measure has no meaning where the opening changes along the edge: an angle, whose chord would turn.
+    /// Two lengths are taken at a right angle there: cross sections with a varying offset have no such measure yet, and
+    /// the edge between a plane and a cylinder that meet at a changing angle built with them before.
+    fn needs_steady_opening(self) -> bool {
         matches!(self, ChamferMeasure::OffsetAngle { .. })
+    }
+}
+
+/// The offsets [left, right] of the chord through the contact points at `on_right` and `on_left` from an edge whose
+/// supports have normals at the angle `opening`: with the wedge θ = π − a, the foot of a centre at the offsets l and r
+/// lies on the right support at (l + r cos θ) / sin θ and on the left at (r + l cos θ) / sin θ. Empty where an offset is
+/// not positive, the centre outside the wedge: the cross section has no such centre.
+///
+/// # Preconditions
+/// `opening` lies in (0, π), the lengths are positive.
+fn contact_offsets(on_right: f64, on_left: f64, opening: f64) -> Option<[f64; 2]> {
+    let (c, s) = (cos(opening), sin(opening));
+    let (left, right) = ((on_right + on_left * c) / s, (on_left + on_right * c) / s);
+    match (classify(left, LINEAR_RESOLUTION), classify(right, LINEAR_RESOLUTION)) {
+        (Comparison::Greater, Comparison::Greater) => Some([left, right]),
+        _ => None,
     }
 }
 
@@ -353,6 +402,7 @@ impl ChamferFeature {
     /// # Errors
     /// [`ParameterError::LengthNotPositive`]; [`ParameterError::ChamferAngleOutOfRange`];
     /// [`ParameterError::ChamferAngleMissesSupport`] for an angle that does not fit the opening of an edge;
+    /// [`ParameterError::ChamferLengthsLeaveWedge`] for two lengths that do not fit it;
     /// [`ParameterError::ChamferOpeningVaries`] for an angle on an edge whose opening changes along it;
     /// [`FeatureError::Reference`] for a target; [`ParameterError::EdgeInTwoSets`]; [`FeatureError::Operation`] with the
     /// error of a blend; [`ParameterError::NothingToBlend`].
@@ -388,7 +438,7 @@ impl ChamferFeature {
                 })
             });
             let new = result.map_err(|error| blend_failure(ctx.input().world(), error))?.faces;
-            if edges.iter().any(|(_, _, chosen)| chosen.measure.uses_opening()) {
+            if edges.iter().any(|(_, _, chosen)| chosen.measure.needs_steady_opening()) {
                 let world = ctx.input().world();
                 let lever = edges.iter().map(|(_, _, c)| c.measure.lever()).fold(0.0, |a, b| {
                     larger_exact(
@@ -450,7 +500,8 @@ impl ChamferFeature {
 /// The chains of a blend of `edges`, in their order, one per edge. See step 3 of [`ChamferFeature::regenerate`].
 ///
 /// # Errors
-/// [`ParameterError::ChamferAngleMissesSupport`]; [`ParameterError::ChamferOpeningVaries`].
+/// [`ParameterError::ChamferAngleMissesSupport`]; [`ParameterError::ChamferLengthsLeaveWedge`];
+/// [`ParameterError::ChamferOpeningVaries`].
 fn chains(ctx: &Regeneration<'_>, edges: &[TargetEdge<ChamferMeasure>]) -> Result<Vec<BlendChainSpec>, FeatureError> {
     let world = ctx.input().world();
     let mut openings: Vec<f64> = Vec::new();
@@ -462,7 +513,7 @@ fn chains(ctx: &Regeneration<'_>, edges: &[TargetEdge<ChamferMeasure>]) -> Resul
             // An edge without an opening is refused by the blend or passed over, before any cross section counts:
             // its offsets are those of the limit of an equal measure at any opening.
             let [left, right] = match opening(world.edge(edge), measure.lever()) {
-                Err(()) if measure.uses_opening() => {
+                Err(()) if measure.needs_steady_opening() => {
                     return Err(FeatureError::Parameter(ParameterError::ChamferOpeningVaries {
                         edge: name(),
                     }));
@@ -470,9 +521,14 @@ fn chains(ctx: &Regeneration<'_>, edges: &[TargetEdge<ChamferMeasure>]) -> Resul
                 Ok(Some(at)) if measure.uses_opening() => {
                     let at = settled(&mut openings, at, measure.lever(), world.edge(edge).tolerance());
                     measure.offsets(at).ok_or_else(|| {
-                        FeatureError::Parameter(ParameterError::ChamferAngleMissesSupport {
-                            edge: name(),
-                            opening: at,
+                        let edge = name();
+                        FeatureError::Parameter(match measure {
+                            ChamferMeasure::OffsetAngle { .. } => {
+                                ParameterError::ChamferAngleMissesSupport { edge, opening: at }
+                            }
+                            ChamferMeasure::Equal { .. } | ChamferMeasure::TwoOffsets { .. } => {
+                                ParameterError::ChamferLengthsLeaveWedge { edge, opening: at }
+                            }
                         })
                     })?
                 }

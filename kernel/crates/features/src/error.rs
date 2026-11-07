@@ -202,6 +202,15 @@ pub enum ParameterError {
         /// The angle between the normals of its faces, in rad.
         opening: f64,
     },
+    /// Chamfer with two lengths: the chord through contact curves at those lengths from this edge has the centre of its
+    /// cross section outside the wedge between the supports, one offset not positive, which a chamfer cross section
+    /// cannot hold.
+    ChamferLengthsLeaveWedge {
+        /// The edge.
+        edge: Name,
+        /// The angle between the normals of its faces, in rad.
+        opening: f64,
+    },
     /// Chamfer with an angle: the opening changes along this edge, so one angle gives no chord of one shape. Rejected: a
     /// mean of the opening, which silently builds another angle than the one asked for.
     ChamferOpeningVaries {
