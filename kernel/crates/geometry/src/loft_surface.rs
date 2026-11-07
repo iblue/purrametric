@@ -1,0 +1,1565 @@
+//! The loft surface: S(u, v) = Σⱼ Lⱼ(v) · Pⱼ(u) with Pⱼ(u) = Cⱼ(φⱼ(u)), j = 0 … n, the surface through a stack of
+//! n + 1 pieces of curves, one per section. u runs along the pieces over [0, 1], v from section to section over the
+//! nodes v₀ < … < vₙ.
+//!
+//! - **The pieces** ([`LoftSection`]): per section a curve of a sketch and the map φⱼ from u to its parameter
+//!   ([`SectionMap`]), strictly monotone, affine or a monotone cubic. The map decides which point of a section belongs
+//!   to which point of the next, so it decides the shape; where every section is smooth at a matched vertex, a cubic
+//!   map gives both pieces beside it the same S_u there, and the side faces join tangentially.
+//! - **The weights** ([`LoftBlend`]): the cardinal functions of the interpolation in v, Lⱼ(vᵢ) = δᵢⱼ, as B-spline
+//!   functions over one shared knot vector: for two sections the lines of degree 1, so the surface is ruled; for more
+//!   the cubic interpolation with simple knots at the nodes and natural ends (Lⱼ″ = 0 at v₀ and vₙ), C2 across every
+//!   inner section. S(u, vⱼ) is the piece of section j, bit for bit.
+//!
+//! Why a type of its own: the curves of the sections stay exact. A NURBS would have to approximate every circle and
+//! ellipse of a section, its edges along the sections would lie on the surface only within the accuracy of a fit, and
+//! the knots of the pieces united would multiply its patches. Like the sweep surface the type computes from its parts:
+//! derivatives in closed form by the chain rule (Faà di Bruno for Cⱼ ∘ φⱼ), boxes and cones by interval arithmetic
+//! from those of the curves, the maps and the weights, which shrink with the region; nothing is sampled, and no
+//! solver runs in an evaluation.
+//!
+//! Beyond u ∈ [0, 1] each map continues by the rule of the extension of a NURBS (a C2 transition, then a ray), beyond
+//! [v₀, vₙ] each weight likewise; the natural ends and the lines of degree 1 have no bend there, so the surface runs
+//! on along its tangents in v. The rule is linear in the data at the end, so the continuation of the sum is the sum of
+//! the continuations.
+
+use std::cmp::Ordering;
+use std::fmt;
+use std::hash::Hasher;
+use std::sync::Arc;
+
+use pm_numerics::{
+    BitHash, Box2, Box3, Matrix, Range, Roots, Transform, Vec2, Vec3, Vector, compare_exact, cross_of_ranges,
+    is_sliver, larger_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
+};
+
+use crate::analytic_box::box3;
+use crate::bernstein::cone_of;
+use crate::curve::Curve;
+use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
+use crate::domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SurfaceSide};
+use crate::eval::{CurveEval, SurfaceEval};
+use crate::knots::KnotVector;
+use crate::line2::Line2;
+use crate::normal_cone::NormalCone;
+use crate::nurbs::{Extension, Nurbs, NurbsCurve};
+use crate::pcurve::PCurve;
+use crate::surface::Surface;
+use crate::surface_curve::SurfaceCurve;
+
+/// The largest slope of a cubic map at either end relative to the slope of its secant, (t_end − t_start) / 1: up to
+/// it a cubic with these values and slopes at u = 0 and u = 1 is monotone (Fritsch and Carlson: the square [0, 3]² of
+/// the relative slopes lies in the region of monotone cubics, which it touches only at its corner (3, 3), where the
+/// derivative vanishes in the middle). Follows from the mathematics of the cubic.
+const MONOTONE_SLOPE: f64 = 3.0;
+
+/// The degree of the weights of a loft through three or more sections: cubic, the lowest degree of an interpolation
+/// that is C2 across its nodes. Follows from the continuity every surface has within a face.
+const INTERPOLATION_DEGREE: usize = 3;
+
+/// The map φ: [0, 1] → [t_start, t_end] from the parameter u of a loft surface to the parameter of the curve of one
+/// section, strictly monotone; t_start > t_end where the piece runs against its curve. Beyond [0, 1] it continues by
+/// the rule of the extension of a NURBS, of which a cubic over [0, 1] is one knot interval: an affine map as its line,
+/// a cubic map with a C2 transition into a ray, regular as long as its derivative does not vanish
+/// ([`SectionMap::regular_range`]).
+///
+/// The map is affine in the parameter of the curve, not in its arc length: a loft matches the points of two sections
+/// in proportion to their parameters, and on lines and arcs that is the same as in proportion to their lengths.
+///
+/// Invariant: t_start ≠ t_end, both finite; a cubic has the slopes at both ends of the sign of t_end − t_start, each at
+/// most [`MONOTONE_SLOPE`] times t_end − t_start, and not both that large: a monotone cubic whose derivative vanishes
+/// nowhere in [0, 1]. Established by [`LoftSection::new`], which asserts it.
+///
+/// # Cost
+/// 40 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SectionMap {
+    /// t_start + (t_end − t_start) · u: the special case of `Hermite` with both slopes t_end − t_start, and its fast
+    /// path.
+    Affine {
+        /// The parameter of the curve at u = 0.
+        t_start: f64,
+        /// The parameter of the curve at u = 1.
+        t_end: f64,
+    },
+    /// The cubic with the values t_start and t_end and the slopes `slope_start` and `slope_end` at u = 0 and u = 1:
+    /// t_start · h₀₀ + t_end · h₀₁ + slope_start · h₁₀ + slope_end · h₁₁ with the Hermite basis h₀₀ = 2u³ − 3u² + 1,
+    /// h₀₁ = −2u³ + 3u², h₁₀ = u³ − 2u² + u, h₁₁ = u³ − u², monotone by its invariant.
+    Hermite {
+        /// The parameter of the curve at u = 0.
+        t_start: f64,
+        /// The parameter of the curve at u = 1.
+        t_end: f64,
+        /// dt/du at u = 0.
+        slope_start: f64,
+        /// dt/du at u = 1.
+        slope_end: f64,
+    },
+}
+
+/// Where a parameter u lies against the cubic of a [`SectionMap`] over [0, 1].
+enum Place {
+    /// Before 0, at s = −u ≥ 0 on the extension at the start.
+    Before(f64),
+    /// In [0, 1].
+    Inside,
+    /// Beyond 1, at s = u − 1 ≥ 0 on the extension at the end.
+    Beyond(f64),
+}
+
+impl SectionMap {
+    /// The parameter of the curve at u = 0.
+    pub fn t_start(&self) -> f64 {
+        match *self {
+            SectionMap::Affine { t_start, .. } | SectionMap::Hermite { t_start, .. } => t_start,
+        }
+    }
+
+    /// The parameter of the curve at u = 1.
+    pub fn t_end(&self) -> f64 {
+        match *self {
+            SectionMap::Affine { t_end, .. } | SectionMap::Hermite { t_end, .. } => t_end,
+        }
+    }
+
+    /// The slopes dt/du at u = 0 and u = 1: for an affine map both t_end − t_start.
+    pub fn slopes(&self) -> (f64, f64) {
+        match *self {
+            SectionMap::Affine { t_start, t_end } => (t_end - t_start, t_end - t_start),
+            SectionMap::Hermite {
+                slope_start, slope_end, ..
+            } => (slope_start, slope_end),
+        }
+    }
+
+    /// True for an affine map.
+    pub fn is_affine(&self) -> bool {
+        matches!(self, SectionMap::Affine { .. })
+    }
+
+    /// True if the map runs with the parameter of its curve: t_end > t_start.
+    pub fn is_increasing(&self) -> bool {
+        compare_exact(
+            self.t_end(),
+            self.t_start(),
+            "the ends of a map as given, apart by its invariant",
+        ) == Ordering::Greater
+    }
+
+    /// Asserts the invariant of the type.
+    fn assert_valid(&self) {
+        let (t_start, t_end) = (self.t_start(), self.t_end());
+        assert!(
+            t_start.is_finite()
+                && t_end.is_finite()
+                && compare_exact(t_start, t_end, "the ends of a map as given, checked as its invariant")
+                    != Ordering::Equal,
+            "a map of a section runs between two different finite parameters, got {self:?}"
+        );
+        if let SectionMap::Hermite {
+            slope_start, slope_end, ..
+        } = *self
+        {
+            let secant = t_end - t_start;
+            let (alpha, beta) = (slope_start / secant, slope_end / secant);
+            let within = |r: f64| {
+                compare_exact(r, 0.0, "a relative slope as given, checked as the invariant") == Ordering::Greater
+                    && compare_exact(r, MONOTONE_SLOPE, "a relative slope as given, checked as the invariant")
+                        != Ordering::Greater
+            };
+            assert!(
+                within(alpha)
+                    && within(beta)
+                    && compare_exact(
+                        alpha + beta,
+                        2.0 * MONOTONE_SLOPE,
+                        "relative slopes as given, checked as the invariant",
+                    ) == Ordering::Less,
+                "a cubic map of a section has slopes in (0, {MONOTONE_SLOPE}] times its secant, not both at the bound, \
+                 got {self:?}"
+            );
+        }
+    }
+
+    /// Where `u` lies against the cubic over [0, 1].
+    fn place(u: f64) -> Place {
+        if compare_exact(
+            u,
+            0.0,
+            "a parameter against the end of the cubic, where the extension joins it C2",
+        ) == Ordering::Less
+        {
+            return Place::Before(-u);
+        }
+        if compare_exact(
+            u,
+            1.0,
+            "a parameter against the end of the cubic, where the extension joins it C2",
+        ) == Ordering::Greater
+        {
+            return Place::Beyond(u - 1.0);
+        }
+        Place::Inside
+    }
+
+    /// The extensions of a cubic map at its start (s = −u, pointing outwards, D = −φ′(0)) and at its end (s = u − 1),
+    /// with the data of the cubic there and the width 1 of its one knot interval; for an affine map its line, which
+    /// has no bend and runs on for every s.
+    fn extensions(&self) -> [Extension<f64>; 2] {
+        let (t_start, t_end) = (self.t_start(), self.t_end());
+        let (m0, m1) = self.slopes();
+        let bend_start = -6.0 * t_start + 6.0 * t_end - 4.0 * m0 - 2.0 * m1;
+        let bend_end = 6.0 * t_start - 6.0 * t_end + 2.0 * m0 + 4.0 * m1;
+        [
+            Extension::new(t_start, -m0, bend_start, 1.0),
+            Extension::new(t_end, m1, bend_end, 1.0),
+        ]
+    }
+
+    /// The parameter of the curve at `u` with its derivatives by u up to the third: in closed form over [0, 1], and
+    /// beyond by the extension (see the type).
+    ///
+    /// # Parameters
+    /// - `u`: the parameter of the loft surface.
+    ///
+    /// # Returns
+    /// [φ, φ′, φ″, φ‴] at `u`; φ(0) = t_start and φ(1) = t_end exactly.
+    ///
+    /// # Preconditions
+    /// `u` is finite and lies in [`SectionMap::regular_range`].
+    ///
+    /// # Cost
+    /// O(1); beyond [0, 1] a cubic map builds its extension, a square root at most.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SectionMap;
+    ///
+    /// // From 2 down to 1: the piece runs against its curve.
+    /// let map = SectionMap::Affine { t_start: 2.0, t_end: 1.0 };
+    /// assert_eq!(map.derivatives(0.25), [1.75, -1.0, 0.0, 0.0]);
+    /// ```
+    pub fn derivatives(&self, u: f64) -> [f64; MAX_DERIVATIVE_ORDER + 1] {
+        let (t_start, t_end) = (self.t_start(), self.t_end());
+        if self.is_affine() {
+            return [t_start * (1.0 - u) + t_end * u, t_end - t_start, 0.0, 0.0];
+        }
+        let (m0, m1) = self.slopes();
+        match SectionMap::place(u) {
+            Place::Inside => {
+                let (u2, u3) = (u * u, u * u * u);
+                let h = [
+                    2.0 * u3 - 3.0 * u2 + 1.0,
+                    -2.0 * u3 + 3.0 * u2,
+                    u3 - 2.0 * u2 + u,
+                    u3 - u2,
+                ];
+                let h1 = [
+                    6.0 * u2 - 6.0 * u,
+                    -6.0 * u2 + 6.0 * u,
+                    3.0 * u2 - 4.0 * u + 1.0,
+                    3.0 * u2 - 2.0 * u,
+                ];
+                let h2 = [12.0 * u - 6.0, -12.0 * u + 6.0, 6.0 * u - 4.0, 6.0 * u - 2.0];
+                let h3 = [12.0, -12.0, 6.0, 6.0];
+                let combine = |h: [f64; 4]| t_start * h[0] + t_end * h[1] + m0 * h[2] + m1 * h[3];
+                [combine(h), combine(h1), combine(h2), combine(h3)]
+            }
+            Place::Before(s) => {
+                let d = self.extensions()[0].at(s);
+                [d[0], -d[1], d[2], -d[3]]
+            }
+            Place::Beyond(s) => self.extensions()[1].at(s),
+        }
+    }
+
+    /// The parameter of the curve at `u`: [`SectionMap::derivatives`] without the derivatives, the same bits.
+    ///
+    /// # Preconditions
+    /// As for [`SectionMap::derivatives`].
+    pub fn eval(&self, u: f64) -> f64 {
+        self.derivatives(u)[0]
+    }
+
+    /// The range in u in which the map is regular, its derivative vanishing nowhere: everything for an affine map; for
+    /// a cubic map as far as its extensions reach at both ends, where the domain of a surface built on it ends with
+    /// [`DomainLimit::Folds`].
+    ///
+    /// # Returns
+    /// The range, ±∞ at an end without a fold.
+    ///
+    /// # Cost
+    /// O(1), a square root per end at most.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SectionMap;
+    /// use pm_numerics::Range;
+    ///
+    /// assert_eq!(SectionMap::Affine { t_start: 0.0, t_end: 3.0 }.regular_range(), Range::ALL);
+    /// ```
+    pub fn regular_range(&self) -> Range {
+        if self.is_affine() {
+            return Range::ALL;
+        }
+        let [start, end] = self.extensions();
+        Range::new(-start.reach, 1.0 + end.reach)
+    }
+
+    /// The range of the parameter of the curve over [u0, u1]: the images of the ends, the map being monotone; an end at
+    /// ±∞ maps to the end of the parameter in the direction of the map.
+    ///
+    /// # Parameters
+    /// - `u0`: the start of the range of u.
+    /// - `u1`: its end.
+    ///
+    /// # Returns
+    /// The range of t = φ(u).
+    ///
+    /// # Preconditions
+    /// u0 ≤ u1; [u0, u1] lies in [`SectionMap::regular_range`].
+    ///
+    /// # Cost
+    /// Two evaluations of the map.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SectionMap;
+    /// use pm_numerics::Range;
+    ///
+    /// let map = SectionMap::Affine { t_start: 2.0, t_end: 1.0 };
+    /// assert_eq!(map.image(0.0, 0.5), Range::new(1.5, 2.0));
+    /// ```
+    pub fn image(&self, u0: f64, u1: f64) -> Range {
+        let sign = if self.is_increasing() { 1.0 } else { -1.0 };
+        let at = |u: f64| if u.is_finite() { self.eval(u) } else { u * sign };
+        Range::spanning(at(u0), at(u1))
+    }
+
+    /// The range of the derivative φ′ over [u0, u1]: over [0, 1] a quadratic, so its values at the ends and at its
+    /// vertex; on the extensions φ′ is monotone over the transition and constant on the ray, so its values at the ends
+    /// of those pieces.
+    ///
+    /// # Parameters
+    /// - `u0`: the start of the range of u, also −∞.
+    /// - `u1`: its end, also ∞.
+    ///
+    /// # Returns
+    /// The range of φ′, up to rounding exact.
+    ///
+    /// # Preconditions
+    /// u0 ≤ u1; [u0, u1] lies in [`SectionMap::regular_range`].
+    ///
+    /// # Cost
+    /// O(1): at most seven evaluations of the map.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SectionMap;
+    /// use pm_numerics::Range;
+    ///
+    /// // Slopes 1 and 3 times the secant 2: the derivative runs from 2 down and up to 6.
+    /// let map = SectionMap::Hermite { t_start: 0.0, t_end: 2.0, slope_start: 2.0, slope_end: 6.0 };
+    /// let r = map.slope_range(0.0, 1.0);
+    /// assert!(r.hi() == 6.0 && r.lo() > 0.0 && r.lo() < 2.0);
+    /// ```
+    pub fn slope_range(&self, u0: f64, u1: f64) -> Range {
+        if self.is_affine() {
+            return Range::point(self.t_end() - self.t_start());
+        }
+        let breaks = self.breaks().expect("a cubic map has pieces");
+        // An end at infinity lies on a ray, whose slope is that where it begins.
+        let lo = if u0.is_finite() {
+            u0
+        } else {
+            smaller_exact(breaks[0], u1, "a place on a ray; a tie is that place")
+        };
+        let hi = if u1.is_finite() {
+            u1
+        } else {
+            larger_exact(breaks[3], lo, "a place on a ray; a tie is that place")
+        };
+        let slope = |u: f64| self.derivatives(u)[1];
+        let mut range = Range::spanning(slope(lo), slope(hi));
+        let inside = |u: f64| {
+            compare_exact(u, lo, "a place of the map against an end of the range asked") == Ordering::Greater
+                && compare_exact(u, hi, "a place of the map against an end of the range asked") == Ordering::Less
+        };
+        for b in breaks {
+            if inside(b) {
+                range = range.union(Range::point(slope(b)));
+            }
+        }
+        // The vertex of the quadratic φ′ = A·u² + B·u + C over [0, 1], at −B / (2A).
+        let (t_start, t_end) = (self.t_start(), self.t_end());
+        let (m0, m1) = self.slopes();
+        let a = -6.0 * (t_end - t_start) + 3.0 * m0 + 3.0 * m1;
+        let b = 6.0 * (t_end - t_start) - 4.0 * m0 - 2.0 * m1;
+        if compare_exact(a, 0.0, "a coefficient as computed: only exactly 0 has no vertex") != Ordering::Equal {
+            let vertex = -b / (2.0 * a);
+            let on_cubic = compare_exact(vertex, 0.0, "the vertex against the ends of the cubic") == Ordering::Greater
+                && compare_exact(vertex, 1.0, "the vertex against the ends of the cubic") == Ordering::Less;
+            if on_cubic && inside(vertex) {
+                range = range.union(Range::point(slope(vertex)));
+            }
+        }
+        range
+    }
+
+    /// The parameter u at which the map reaches the parameter `t` of the curve: in closed form for an affine map and on
+    /// the rays of the extensions of a cubic one, otherwise the root of φ(u) − t on the piece of the map that reaches
+    /// t ([`Roots::find_in`]), which brackets it, the map being monotone.
+    ///
+    /// # Parameters
+    /// - `t`: the parameter of the curve, also ±∞ where the map is regular to infinity.
+    ///
+    /// # Returns
+    /// u with φ(u) = t, within the parameter resolution of t over φ′; exactly 0 at t_start and 1 at t_end.
+    ///
+    /// # Preconditions
+    /// `t` is not NaN and lies in the image of [`SectionMap::regular_range`].
+    ///
+    /// # Cost
+    /// O(1) where the closed form holds; otherwise the steps of the root search, a few evaluations of the cubic.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SectionMap;
+    ///
+    /// let map = SectionMap::Hermite { t_start: 0.0, t_end: 2.0, slope_start: 1.0, slope_end: 3.0 };
+    /// let u = map.inverse(0.7);
+    /// assert!((map.eval(u) - 0.7).abs() < 1e-12);
+    /// ```
+    pub fn inverse(&self, t: f64) -> f64 {
+        let (t_start, t_end) = (self.t_start(), self.t_end());
+        if self.is_affine() {
+            return (t - t_start) / (t_end - t_start);
+        }
+        let sign = if self.is_increasing() { 1.0 } else { -1.0 };
+        if !t.is_finite() {
+            return t * sign;
+        }
+        let along = |a: f64, b: f64| {
+            compare_exact(
+                a * sign,
+                b * sign,
+                "parameters of the curve in the direction of a monotone map, whose order is the order of u",
+            )
+        };
+        match (along(t, t_start), along(t, t_end)) {
+            (Ordering::Equal, _) => 0.0,
+            (_, Ordering::Equal) => 1.0,
+            (Ordering::Greater, Ordering::Less) => self.root(t, 0.0, 1.0),
+            (Ordering::Less, _) => -self.inverse_beyond(0, t),
+            (_, Ordering::Greater) => 1.0 + self.inverse_beyond(1, t),
+        }
+    }
+
+    /// The s ≥ 0 on the extension at `end` (0 the start, 1 the end) at which the map reaches `t`: the root over the
+    /// transition, or the closed form on the ray beyond it, φ = B + s · D + (ℓ²/3 + (s − ℓ) · ℓ/2) · E.
+    fn inverse_beyond(&self, end: usize, t: f64) -> f64 {
+        let e = self.extensions()[end];
+        let ell = e.length;
+        let at = |s: f64| e.at(s)[0];
+        let transition = smaller_exact(
+            ell,
+            e.reach,
+            "the end of the transition and the reach of the extension, the nearer of which ends its regular part",
+        );
+        let sign = if (end == 1) == self.is_increasing() { 1.0 } else { -1.0 };
+        let within = compare_exact(
+            t * sign,
+            at(transition) * sign,
+            "a parameter of the curve against the end of the transition, in the direction of the extension",
+        ) != Ordering::Greater;
+        if within {
+            let f = |s: f64| {
+                let d = e.at(s);
+                (d[0] - t, d[1])
+            };
+            return Roots::find_in(f, 0.0, transition, parameter_resolution_at(t.abs()))
+                .expect("a monotone transition brackets its image, and the map is finite");
+        }
+        assert!(
+            !e.reach.is_finite(),
+            "the parameter {t} lies beyond the regular range of the map {self:?}"
+        );
+        ell + (t - at(ell)) / (e.outward + e.bend * (ell / 2.0))
+    }
+
+    /// The root of φ(u) − t on [a, b], where the map brackets t.
+    fn root(&self, t: f64, a: f64, b: f64) -> f64 {
+        let f = |u: f64| {
+            let d = self.derivatives(u);
+            (d[0] - t, d[1])
+        };
+        Roots::find_in(f, a, b, parameter_resolution_at(t.abs()))
+            .expect("a monotone map brackets its image, and the map is finite")
+    }
+
+    /// The places in u where the map changes its piece: 0 and 1 for a cubic, and the ends of the transitions of its
+    /// extensions; none for an affine map, which is one line. Boundaries of the spans of a surface on it.
+    fn breaks(&self) -> Option<[f64; 4]> {
+        if self.is_affine() {
+            return None;
+        }
+        let [start, end] = self.extensions();
+        Some([-start.length, 0.0, 1.0, 1.0 + end.length])
+    }
+
+    /// True if the two maps are the same within the parameter resolution of each of their numbers, an affine map the
+    /// same as a cubic with both slopes its secant: e.g. the maps of a section and its translate, which a loft between
+    /// them takes for an extrusion.
+    ///
+    /// # Parameters
+    /// - `other`: the other map.
+    ///
+    /// # Returns
+    /// True if the ends and the slopes agree within the parameter resolution ([`same_parameter`]).
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SectionMap;
+    ///
+    /// let affine = SectionMap::Affine { t_start: 1.0, t_end: 3.0 };
+    /// let cubic = SectionMap::Hermite { t_start: 1.0, t_end: 3.0, slope_start: 2.0, slope_end: 2.0 };
+    /// assert!(affine.same_as(&cubic));
+    /// ```
+    pub fn same_as(&self, other: &SectionMap) -> bool {
+        let (a, b) = (self.slopes(), other.slopes());
+        same_parameter(self.t_start(), other.t_start())
+            && same_parameter(self.t_end(), other.t_end())
+            && same_parameter(a.0, b.0)
+            && same_parameter(a.1, b.1)
+    }
+}
+
+impl BitHash for SectionMap {
+    /// 0 and the ends, or 1, the ends and the slopes.
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        match *self {
+            SectionMap::Affine { t_start, t_end } => {
+                0_u32.bit_hash(state);
+                t_start.bit_hash(state);
+                t_end.bit_hash(state);
+            }
+            SectionMap::Hermite {
+                t_start,
+                t_end,
+                slope_start,
+                slope_end,
+            } => {
+                1_u32.bit_hash(state);
+                t_start.bit_hash(state);
+                t_end.bit_hash(state);
+                slope_start.bit_hash(state);
+                slope_end.bit_hash(state);
+            }
+        }
+    }
+}
+
+/// The piece of one section of a loft: a curve and the map φ from the parameter u of the surface to the parameter of
+/// the curve; Pⱼ(u) = Cⱼ(φⱼ(u)). The surface reads its sections only through the methods of this type, so that another
+/// kind of section (a point) can join as a kind of its own.
+///
+/// Invariant: the curve is a line, a circle, an ellipse or a NURBS curve that is not rational (the sections come from
+/// sketches); the map is valid ([`SectionMap`]). Established by [`LoftSection::new`].
+///
+/// # Cost
+/// The curve (cheap to clone) and the map, about 170 bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoftSection {
+    curve: Curve,
+    map: SectionMap,
+}
+
+impl LoftSection {
+    /// The piece of `curve` that `map` runs through.
+    ///
+    /// # Parameters
+    /// - `curve`: the curve of the section.
+    /// - `map`: the map from u to the parameter of the curve.
+    ///
+    /// # Returns
+    /// The section.
+    ///
+    /// # Preconditions
+    /// Those of the invariant of the type.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, LoftSection, SectionMap};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let section = LoftSection::new(edge, SectionMap::Affine { t_start: 0.0, t_end: 2.0 });
+    /// assert_eq!(section.point(0.5), Vec3::new(1.0, 0.0, 0.0));
+    /// ```
+    pub fn new(curve: Curve, map: SectionMap) -> LoftSection {
+        match &curve {
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {}
+            Curve::Nurbs(n) => assert!(!n.is_rational(), "the curve of a section is no rational NURBS curve"),
+            Curve::Intersection(_) | Curve::Surface(_) => {
+                panic!("the curve of a section is a line, a circle, an ellipse or a NURBS curve, got {curve}")
+            }
+        }
+        map.assert_valid();
+        LoftSection { curve, map }
+    }
+
+    /// The curve.
+    pub fn curve(&self) -> &Curve {
+        &self.curve
+    }
+
+    /// The map from u to the parameter of the curve.
+    pub fn map(&self) -> &SectionMap {
+        &self.map
+    }
+
+    /// The point Pⱼ(u) = C(φ(u)).
+    ///
+    /// # Parameters
+    /// - `u`: the parameter of the surface.
+    ///
+    /// # Returns
+    /// The point of the curve at φ(u).
+    ///
+    /// # Preconditions
+    /// `u` is finite and lies in the domain of the section ([`LoftSection::domain`]).
+    ///
+    /// # Cost
+    /// One evaluation of the map and of the curve.
+    pub fn point(&self, u: f64) -> Vec3 {
+        self.curve.eval(self.map.eval(u))
+    }
+
+    /// The point Pⱼ(u) and its derivatives by u up to `order`, by the rule of Faà di Bruno with the derivatives f of
+    /// the map and c of the curve: P′ = c′ f′, P″ = c″ f′² + c′ f″, P‴ = c‴ f′³ + 3 c″ f′ f″ + c′ f‴.
+    ///
+    /// # Parameters
+    /// - `u`: the parameter of the surface.
+    /// - `order`: the highest order wanted; the slots above it are zero.
+    ///
+    /// # Returns
+    /// [P, P′, P″, P‴] at `u`; the point has the bits of [`LoftSection::point`].
+    ///
+    /// # Preconditions
+    /// As for [`LoftSection::point`]; `order` ≤ [`MAX_DERIVATIVE_ORDER`].
+    ///
+    /// # Cost
+    /// One evaluation of the map and of the derivatives of the curve.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, LoftSection, SectionMap};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // Along a line under a map from 3 down to 1: P′ is the direction times φ′ = −2.
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
+    /// let p = LoftSection::new(line, SectionMap::Affine { t_start: 3.0, t_end: 1.0 }).derivatives(0.5, 2);
+    /// assert_eq!((p[0], p[1], p[2]), (Vec3::new(0.0, 2.0, 0.0), Vec3::new(0.0, -2.0, 0.0), Vec3::ZERO));
+    /// ```
+    pub fn derivatives(&self, u: f64, order: usize) -> [Vec3; MAX_DERIVATIVE_ORDER + 1] {
+        let f = self.map.derivatives(u);
+        let c = self.curve.derivatives(f[0], order);
+        let mut p = [Vec3::ZERO; MAX_DERIVATIVE_ORDER + 1];
+        p[0] = c.at(0);
+        if order >= 1 {
+            p[1] = c.at(1) * f[1];
+        }
+        if order >= 2 {
+            p[2] = c.at(2) * (f[1] * f[1]) + c.at(1) * f[2];
+        }
+        if order >= 3 {
+            p[3] = c.at(3) * (f[1] * f[1] * f[1]) + c.at(2) * (3.0 * f[1] * f[2]) + c.at(1) * f[3];
+        }
+        p
+    }
+
+    /// The box of the curve over the image of [u0, u1] under the map, which is the range of the parameters between the
+    /// images of the ends, the map being monotone.
+    ///
+    /// # Parameters
+    /// - `u0`: the start of the range of u.
+    /// - `u1`: its end.
+    ///
+    /// # Returns
+    /// A box that holds Pⱼ(u) for every u in [u0, u1], as conservative as that of the curve.
+    ///
+    /// # Preconditions
+    /// u0 ≤ u1; [u0, u1] lies in the domain of the section.
+    ///
+    /// # Cost
+    /// Two evaluations of the map and the box of the curve.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, LoftSection, SectionMap};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let section = LoftSection::new(line, SectionMap::Affine { t_start: 0.0, t_end: 4.0 });
+    /// let b = section.bounding_box(0.25, 0.5);
+    /// assert_eq!((b.min, b.max), (Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)));
+    /// ```
+    pub fn bounding_box(&self, u0: f64, u1: f64) -> Box3 {
+        let t = self.map.image(u0, u1);
+        self.curve.bounding_box(t.lo(), t.hi())
+    }
+
+    /// The ranges of the coordinates of P′ = C′(φ) · φ′ over [u0, u1]: the derivative box of the curve over the image
+    /// ([`CurveEval::derivative_box`]) times the range of φ′, by interval arithmetic.
+    ///
+    /// # Parameters
+    /// - `u0`: the start of the range of u.
+    /// - `u1`: its end.
+    ///
+    /// # Returns
+    /// The ranges of the coordinates x, y, z of P′.
+    ///
+    /// # Preconditions
+    /// u0 ≤ u1; [u0, u1] lies in the domain of the section.
+    ///
+    /// # Cost
+    /// The derivative box of the curve and the range of the slope of the map.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, LoftSection, SectionMap};
+    /// use pm_numerics::{Range, Vec3};
+    ///
+    /// // A line run backwards over 4 units of its parameter: P′ = −4 · x.
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let section = LoftSection::new(line, SectionMap::Affine { t_start: 4.0, t_end: 0.0 });
+    /// assert_eq!(section.derivative_ranges(0.0, 1.0)[0], Range::point(-4.0));
+    /// ```
+    pub fn derivative_ranges(&self, u0: f64, u1: f64) -> [Range; 3] {
+        let t = self.map.image(u0, u1);
+        let d = self.curve.derivative_box(t.lo(), t.hi());
+        let slopes = self.map.slope_range(u0, u1);
+        std::array::from_fn(|k| Range::new(d.min.component(k), d.max.component(k)).times(slopes))
+    }
+
+    /// True if the piece is a whole period of a closed curve under an affine map: the surface then closes in u with
+    /// the period 1. The length of the range against the period within the parameter resolution: the creator puts the
+    /// end a period after the start, which only the rounding of that sum moves.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame, LoftSection, SectionMap};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 1.0));
+    /// let whole = SectionMap::Affine { t_start: 0.5, t_end: 0.5 + std::f64::consts::TAU };
+    /// assert!(LoftSection::new(circle.clone(), whole).is_ring());
+    /// assert!(!LoftSection::new(circle, SectionMap::Affine { t_start: 0.0, t_end: 3.0 }).is_ring());
+    /// ```
+    pub fn is_ring(&self) -> bool {
+        let Some(period) = self.curve.period() else {
+            return false;
+        };
+        self.map.is_affine() && same_parameter((self.map.t_end() - self.map.t_start()).abs(), period)
+    }
+
+    /// The part of [u0, u1] in which the section is defined and regular, with the reason at each end where it ends: the
+    /// regular range of the map ([`DomainLimit::Folds`]) and the domain of the curve over the image, mapped back.
+    ///
+    /// # Parameters
+    /// - `u0`: the start of the request in u.
+    /// - `u1`: its end.
+    ///
+    /// # Returns
+    /// The domain in u, within the request; empty with its reasons where nothing of the request is regular.
+    ///
+    /// # Preconditions
+    /// u0 ≤ u1, neither is NaN.
+    ///
+    /// # Cost
+    /// The domain of the curve and at most two inverses of the map.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, LoftSection, SectionMap};
+    /// use pm_numerics::{Range, Vec3};
+    ///
+    /// // A line under an affine map is defined everywhere.
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let d = LoftSection::new(line, SectionMap::Affine { t_start: 0.0, t_end: 1.0 }).domain(-5.0, 5.0);
+    /// assert_eq!((d.range, d.start, d.end), (Some(Range::new(-5.0, 5.0)), None, None));
+    /// ```
+    pub fn domain(&self, u0: f64, u1: f64) -> CurveDomain {
+        let regular = self.map.regular_range();
+        let (mut lo, mut hi) = (u0, u1);
+        let (mut start, mut end) = (None, None);
+        if compare_exact(
+            regular.lo(),
+            lo,
+            "the end of the regular range against a request, the inner of which bounds the domain",
+        ) == Ordering::Greater
+        {
+            (lo, start) = (regular.lo(), Some(DomainLimit::Folds));
+        }
+        if compare_exact(
+            regular.hi(),
+            hi,
+            "the end of the regular range against a request, the inner of which bounds the domain",
+        ) == Ordering::Less
+        {
+            (hi, end) = (regular.hi(), Some(DomainLimit::Folds));
+        }
+        if compare_exact(
+            lo,
+            hi,
+            "the ends of a range as cut, past each other where nothing is left",
+        ) == Ordering::Greater
+        {
+            return CurveDomain {
+                range: None,
+                start,
+                end,
+            };
+        }
+        let image = self.map.image(lo, hi);
+        let curve = self.curve.domain(image.lo(), image.hi());
+        let increasing = self.map.is_increasing();
+        let (low, high) = if increasing {
+            (curve.start, curve.end)
+        } else {
+            (curve.end, curve.start)
+        };
+        let Some(range) = curve.range else {
+            return CurveDomain {
+                range: None,
+                start: low.or(start),
+                end: high.or(end),
+            };
+        };
+        let (t_low, t_high) = if increasing {
+            (range.lo(), range.hi())
+        } else {
+            (range.hi(), range.lo())
+        };
+        if let Some(limit) = low {
+            lo = larger_exact(
+                self.map.inverse(t_low),
+                lo,
+                "an end mapped back, kept within the request against rounding; a tie changes nothing",
+            );
+            start = Some(limit);
+        }
+        if let Some(limit) = high {
+            hi = smaller_exact(
+                self.map.inverse(t_high),
+                hi,
+                "an end mapped back, kept within the request against rounding; a tie changes nothing",
+            );
+            end = Some(limit);
+        }
+        CurveDomain {
+            range: Range::checked(lo, hi),
+            start,
+            end,
+        }
+    }
+
+    /// `t` held in the image of the regular range of the map, where the inverse is defined.
+    fn held(&self, t: f64) -> f64 {
+        let regular = self.map.regular_range();
+        let image = self.map.image(regular.lo(), regular.hi());
+        smaller_exact(
+            larger_exact(t, image.lo(), "a parameter held in a range; a tie changes nothing"),
+            image.hi(),
+            "a parameter held in a range; a tie changes nothing",
+        )
+    }
+
+    /// The boundaries of the spans of the section strictly inside (u0, u1), in no particular order: those of the curve
+    /// over the image mapped back, and the places where a cubic map changes its piece ([`SectionMap::breaks`]).
+    fn inner_bounds(&self, u0: f64, u1: f64, out: &mut Vec<f64>) {
+        let image = self.map.image(u0, u1);
+        let inside = |u: f64| {
+            compare_exact(u, u0, "a boundary against the start of the range") == Ordering::Greater
+                && compare_exact(u, u1, "a boundary against the end of the range") == Ordering::Less
+        };
+        let spans = self.curve.spans(image.lo(), image.hi());
+        if spans.len() > 2 {
+            for &t in &spans[1..spans.len() - 1] {
+                let u = self.map.inverse(t);
+                if inside(u) {
+                    out.push(u);
+                }
+            }
+        }
+        for b in self.map.breaks().into_iter().flatten() {
+            if inside(b) {
+                out.push(b);
+            }
+        }
+    }
+
+    /// The span of the section that holds `u`: that of the curve at φ(u) mapped back, cut by the pieces of a cubic
+    /// map; on a boundary the one that begins there.
+    fn span_at(&self, u: f64) -> (f64, f64) {
+        let (a, b) = self.curve.span_at(self.map.eval(u));
+        let (a, b) = (self.map.inverse(self.held(a)), self.map.inverse(self.held(b)));
+        let (mut lo, mut hi) = if self.map.is_increasing() { (a, b) } else { (b, a) };
+        for x in self.map.breaks().into_iter().flatten() {
+            if compare_exact(
+                x,
+                u,
+                "a place of the map against the parameter asked; at a tie the span begins there",
+            ) == Ordering::Greater
+            {
+                hi = smaller_exact(
+                    x,
+                    hi,
+                    "two ends of spans, the nearer of which ends the span; a tie changes nothing",
+                );
+            } else {
+                lo = larger_exact(
+                    x,
+                    lo,
+                    "two starts of spans, the nearer of which starts the span; a tie changes nothing",
+                );
+            }
+        }
+        (lo, hi)
+    }
+
+    /// The same section under the rigid motion `t`: the curve transformed, the map kept.
+    ///
+    /// # Parameters
+    /// - `t`: the rigid motion.
+    ///
+    /// # Returns
+    /// The section whose points are those of this one moved by `t`, at the same u.
+    ///
+    /// # Preconditions
+    /// `t` is a rigid motion, a reflection allowed.
+    ///
+    /// # Cost
+    /// The curve transformed.
+    pub fn transformed(&self, t: &Transform) -> LoftSection {
+        LoftSection {
+            curve: self.curve.transformed(t),
+            map: self.map,
+        }
+    }
+}
+
+/// The cardinal functions of the interpolation in v of a loft: Lⱼ(vᵢ) = δᵢⱼ at the nodes v₀ < … < vₙ, as B-spline
+/// functions ([`Nurbs::function`]) over one shared knot vector. For two sections the lines of degree 1 over one span,
+/// L₀ = (v₁ − v) / (v₁ − v₀) and L₁ = (v − v₀) / (v₁ − v₀); for more the cubic interpolation with simple knots at the
+/// nodes and natural ends (Lⱼ″ = 0 at v₀ and vₙ), C2 everywhere, whose sum is 1 and whose derivatives sum to 0. Beyond
+/// the ends each continues by the rule of the extension, without bend at a natural end: the line of its tangent.
+///
+/// Decision: natural ends, as interpolating references build lofts through three and more sections; the clamped
+/// ends of a curve through its points need tangents a loft without end conditions does not have.
+///
+/// Decision: the weights as values, not each behind an `Arc`: they share their knots already, and the whole surface is
+/// shared behind the `Arc` of [`Surface::Loft`].
+///
+/// Invariant: at least two nodes, ascending apart by more than the parameter resolution; one weight per node, over the
+/// knots of the nodes as described. Established by [`LoftBlend::new`].
+///
+/// # Cost
+/// The nodes and n + 1 functions of n + 3 coefficients over one shared knot vector: about 100 bytes per section.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoftBlend {
+    nodes: Vec<f64>,
+    weights: Vec<Nurbs<f64>>,
+}
+
+impl LoftBlend {
+    /// The cardinal functions of the interpolation at `nodes`: for two nodes the lines, for more the system of the
+    /// natural cubic interpolation, with the basis of its knots ([`KnotVector::basis`]) in the rows of the nodes and of
+    /// the second derivatives at both ends, solved once per node by the QR decomposition of the numerics.
+    ///
+    /// # Parameters
+    /// - `nodes`: the parameters v of the sections, in their order.
+    ///
+    /// # Returns
+    /// The weights.
+    ///
+    /// # Preconditions
+    /// At least two nodes, finite, each beyond the one before by more than the parameter resolution.
+    ///
+    /// # Cost
+    /// For n + 1 ≥ 3 nodes one QR decomposition of an (n + 3) × (n + 3) matrix, O(n³), and n + 1 solutions, O(n²) each;
+    /// a few allocations.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::LoftBlend;
+    ///
+    /// // Three sections: each weight is 1 at its node and 0 at the others.
+    /// let blend = LoftBlend::new(&[0.0, 1.0, 3.0]);
+    /// let middle = &blend.weights()[1];
+    /// assert!((middle.eval(1.0) - 1.0).abs() < 1e-15 && middle.eval(3.0).abs() < 1e-15);
+    /// ```
+    pub fn new(nodes: &[f64]) -> LoftBlend {
+        assert!(
+            nodes.len() >= 2
+                && nodes.iter().all(|v| v.is_finite())
+                && nodes.windows(2).all(|w| {
+                    compare_exact(w[0], w[1], "nodes as given, checked as the precondition") == Ordering::Less
+                        && !same_parameter(w[0], w[1])
+                }),
+            "a loft has at least two nodes, ascending apart by more than the parameter resolution, got {nodes:?}"
+        );
+        const SPACED: &str = "the nodes are apart by more than the parameter resolution, the precondition";
+        let n = nodes.len() - 1;
+        if n == 1 {
+            let knots =
+                Arc::new(KnotVector::new(1, vec![nodes[0], nodes[0], nodes[1], nodes[1]], false).expect(SPACED));
+            let line = |c: [f64; 2]| Nurbs::function(Arc::clone(&knots), c.to_vec()).expect("two coefficients");
+            return LoftBlend {
+                nodes: nodes.to_vec(),
+                weights: vec![line([1.0, 0.0]), line([0.0, 1.0])],
+            };
+        }
+        let p = INTERPOLATION_DEGREE;
+        let mut values = Vec::with_capacity(nodes.len() + 2 * p);
+        values.extend([nodes[0]; INTERPOLATION_DEGREE + 1]);
+        values.extend_from_slice(&nodes[1..n]);
+        values.extend([nodes[n]; INTERPOLATION_DEGREE + 1]);
+        let knots = Arc::new(KnotVector::new(p, values, false).expect(SPACED));
+        let count = knots.count();
+        // Rows 0 … n: the value at each node; rows n + 1 and n + 2: the second derivative at the first and the last.
+        let mut a = vec![0.0; count * count];
+        let rows = (0..=n)
+            .map(|i| (i, nodes[i], 0))
+            .chain([(n + 1, nodes[0], 2), (n + 2, nodes[n], 2)]);
+        for (row, v, order) in rows {
+            let basis = knots.basis(v, order);
+            for r in 0..=p {
+                let column = usize::try_from(basis.first()).expect("an open basis starts at a control point") + r;
+                a[row * count + column] = basis.at(order, r);
+            }
+        }
+        let qr = Matrix::from_rows(count, count, a).qr();
+        let weights = (0..=n)
+            .map(|j| {
+                let mut b = Vector::zeros(count);
+                b.values_mut()[j] = 1.0;
+                let coefficients = qr.solve(&b).into_values();
+                Nurbs::function(Arc::clone(&knots), coefficients).expect("one coefficient per basis function")
+            })
+            .collect();
+        LoftBlend {
+            nodes: nodes.to_vec(),
+            weights,
+        }
+    }
+
+    /// The nodes v₀ < … < vₙ.
+    pub fn nodes(&self) -> &[f64] {
+        &self.nodes
+    }
+
+    /// The weights L₀ … Lₙ, one per node, over one shared knot vector.
+    pub fn weights(&self) -> &[Nurbs<f64>] {
+        &self.weights
+    }
+
+    /// The index of the node that is exactly `v`, if one is: there the surface is the piece of that section, bit for
+    /// bit, where the weights would give it only within their rounding.
+    ///
+    /// # Parameters
+    /// - `v`: the parameter of the surface across the sections.
+    ///
+    /// # Returns
+    /// The index j with vⱼ = `v` exactly; empty for every other `v`.
+    ///
+    /// # Cost
+    /// O(log n), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::LoftBlend;
+    ///
+    /// let blend = LoftBlend::new(&[0.0, 1.0, 3.0]);
+    /// assert_eq!((blend.node_at(1.0), blend.node_at(1.5)), (Some(1), None));
+    /// ```
+    pub fn node_at(&self, v: f64) -> Option<usize> {
+        self.nodes
+            .binary_search_by(|x| {
+                compare_exact(
+                    *x,
+                    v,
+                    "a parameter against the nodes, at which the surface is the section itself bit for bit",
+                )
+            })
+            .ok()
+    }
+
+    /// The knots shared by the weights.
+    fn knots(&self) -> &Arc<KnotVector> {
+        self.weights[0].knots()
+    }
+}
+
+impl BitHash for LoftBlend {
+    /// The nodes, from which the weights follow.
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        (self.nodes.len() as u64).bit_hash(state);
+        for v in &self.nodes {
+            v.bit_hash(state);
+        }
+    }
+}
+
+/// The surface through a stack of curve pieces, one per section (see the module); u runs along the pieces over [0, 1],
+/// v from section to section over the nodes of the blend.
+///
+/// Invariant: at least two sections, one per node of the blend; those of the sections and of the blend. Established by
+/// [`LoftSurface::new`]. The surface is regular (S_u × S_v ≠ 0) where it is used, which its creator establishes and
+/// checks, as for the sweep surface: a loft whose matched points cross over folds.
+///
+/// # Cost
+/// n + 1 curves, shared, with their maps and the weights, behind the `Arc` of [`Surface::Loft`]. An evaluation costs
+/// n + 1 evaluations of curves and maps and n + 1 of the weights, each of degree 1 or 3: an interpolation C2 in v is
+/// global, so every section contributes everywhere; for two sections two curves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoftSurface {
+    sections: Vec<LoftSection>,
+    blend: LoftBlend,
+}
+
+/// The ranges of the coordinates of a box.
+fn ranges_of(b: &Box3) -> [Range; 3] {
+    std::array::from_fn(|k| Range::new(b.min.component(k), b.max.component(k)))
+}
+
+/// The middle of coordinate ranges, where all are finite; otherwise the origin. The reference about which the ranges of
+/// a loft are summed (see [`LoftSurface::bounding_box`]).
+fn middle_of(r: &[Range; 3]) -> Vec3 {
+    let finite = r.iter().all(|x| x.lo().is_finite() && x.hi().is_finite());
+    if finite {
+        Vec3::new(
+            (r[0].lo() + r[0].hi()) / 2.0,
+            (r[1].lo() + r[1].hi()) / 2.0,
+            (r[2].lo() + r[2].hi()) / 2.0,
+        )
+    } else {
+        Vec3::ZERO
+    }
+}
+
+/// `sum` plus the ranges of `weight` times (`ranges` − `reference`), per coordinate by interval arithmetic.
+fn add_weighted(sum: &mut [Range; 3], weight: Range, ranges: &[Range; 3], reference: Vec3) {
+    for (k, s) in sum.iter_mut().enumerate() {
+        let c = reference.component(k);
+        let about = Range::new(ranges[k].lo() - c, ranges[k].hi() - c);
+        *s = s.plus(weight.times(about));
+    }
+}
+
+/// The length of the longest vector in coordinate ranges.
+fn longest(r: &[Range; 3]) -> f64 {
+    sqrt(r.iter().map(|x| x.largest_magnitude() * x.largest_magnitude()).sum())
+}
+
+impl LoftSurface {
+    /// The loft through `sections` with the weights of `blend`: S(u, vⱼ) is the piece of section j.
+    ///
+    /// # Parameters
+    /// - `sections`: the pieces of the sections, in the order of the nodes.
+    /// - `blend`: the weights in v.
+    ///
+    /// # Returns
+    /// The surface.
+    ///
+    /// # Preconditions
+    /// As many sections as nodes, at least two.
+    ///
+    /// # Cost
+    /// The sections and the blend are moved in.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, LoftBlend, LoftSection, LoftSurface, SectionMap, SurfaceEval};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // Two skew segments: a hyperbolic paraboloid, ruled by the lines between their points at equal u.
+    /// let map = SectionMap::Affine { t_start: 0.0, t_end: 1.0 };
+    /// let bottom = LoftSection::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), map);
+    /// let top = LoftSection::new(Curve::Line(Line::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Y)), map);
+    /// let s = LoftSurface::new(vec![bottom, top], LoftBlend::new(&[0.0, 1.0]));
+    /// assert!(s.eval(1.0, 0.5).dist(Vec3::new(0.5, 0.5, 0.5)) < 1e-15);
+    /// ```
+    pub fn new(sections: Vec<LoftSection>, blend: LoftBlend) -> LoftSurface {
+        assert!(
+            sections.len() >= 2 && sections.len() == blend.nodes().len(),
+            "a loft has one section per node, at least two, got {} sections and {} nodes",
+            sections.len(),
+            blend.nodes().len()
+        );
+        LoftSurface { sections, blend }
+    }
+
+    /// The sections, in the order of the nodes.
+    pub fn sections(&self) -> &[LoftSection] {
+        &self.sections
+    }
+
+    /// The weights in v.
+    pub fn blend(&self) -> &LoftBlend {
+        &self.blend
+    }
+
+    /// A range that surely contains d · S_v(u, v) for every (u, v) of `region`, by interval arithmetic from the ranges
+    /// of the coordinates of S_v (see [`SurfaceEval::normal_cone`] of this type, which bounds S_v the same way): e.g.
+    /// on which side of the plane of a section the surface leaves it, over a piece of the section (a region of no
+    /// height at its node).
+    ///
+    /// Addition: the side to which a loft leaves its first and its last section decides how its caps face, and it must
+    /// be one side all along a section; only the surface can bound its derivative in v over a region.
+    ///
+    /// # Parameters
+    /// - `region`: the region of the parameter plane, possibly of no width in u or v.
+    /// - `direction`: the direction to measure S_v along, e.g. the normal of a section.
+    ///
+    /// # Returns
+    /// The range of d · S_v over `region`: conservative, deterministic, and shrinking with the region.
+    ///
+    /// # Preconditions
+    /// `region` is not empty and bounded.
+    ///
+    /// # Cost
+    /// Per section a box of its piece and of its derivative, and the ranges of its weight and its slope.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, LoftBlend, LoftSection, LoftSurface, SectionMap};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// // A segment and the same segment 2 above it, over v from 0 to 1: S_v = (0, 0, 2) everywhere.
+    /// let map = SectionMap::Affine { t_start: 0.0, t_end: 1.0 };
+    /// let piece = |z: f64| LoftSection::new(Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::X)), map);
+    /// let s = LoftSurface::new(vec![piece(0.0), piece(2.0)], LoftBlend::new(&[0.0, 1.0]));
+    /// let along = s.v_slope_range(Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)), Vec3::Z);
+    /// assert!(along.lo() <= 2.0 && 2.0 <= along.hi() && along.lo() > 0.0);
+    /// ```
+    pub fn v_slope_range(&self, region: Box2, direction: Vec3) -> Range {
+        let (_, sv) = self.derivative_ranges(region);
+        let along = |k: usize| sv[k].times(Range::point(direction.component(k)));
+        along(0).plus(along(1)).plus(along(2))
+    }
+
+    /// The ranges of the coordinates of S_u and of S_v over `region`, by interval arithmetic about references:
+    /// S_u = c′ + Σⱼ Lⱼ · (Pⱼ′ − c′), because the weights sum to 1, and S_v = Σⱼ Lⱼ′ · (Pⱼ − c), because their
+    /// derivatives sum to 0, with c and c′ the middles of the boxes of section 0. Summed about a reference, the ranges do
+    /// not grow with the distance of the surface from the origin, and a wide range of a weight multiplies only the
+    /// spread of the sections about it.
+    fn derivative_ranges(&self, region: Box2) -> ([Range; 3], [Range; 3]) {
+        let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+        let first = &self.sections[0];
+        let reference = middle_of(&ranges_of(&first.bounding_box(u0, u1)));
+        let slope_reference = middle_of(&first.derivative_ranges(u0, u1));
+        let mut su = <[f64; 3]>::from(slope_reference).map(Range::point);
+        let mut sv = [Range::point(0.0); 3];
+        for (section, weight) in self.sections.iter().zip(self.blend.weights()) {
+            add_weighted(
+                &mut su,
+                weight.value_range(v0, v1),
+                &section.derivative_ranges(u0, u1),
+                slope_reference,
+            );
+            add_weighted(
+                &mut sv,
+                weight.slope_range(v0, v1),
+                &ranges_of(&section.bounding_box(u0, u1)),
+                reference,
+            );
+        }
+        (su, sv)
+    }
+
+    /// The curve of the line `line` on this surface, closing with the period of the surface in u where it has one along
+    /// the line.
+    fn curve_on(&self, line: Line2, closes: Option<f64>) -> Curve {
+        let surface = Surface::Loft(Arc::new(self.clone()));
+        let pcurve = PCurve::Line2(line);
+        Curve::Surface(Arc::new(match closes {
+            Some(period) => SurfaceCurve::closing(surface, pcurve, period),
+            None => SurfaceCurve::new(surface, pcurve),
+        }))
+    }
+
+    /// The u line at the node of section `j`, where its map is affine and increasing and its curve a NURBS curve: the
+    /// curve with its knots mapped affinely to u, exact. Empty where the knots so mapped come too close or the curve
+    /// is no NURBS curve.
+    fn reparametrized(&self, j: usize) -> Option<Curve> {
+        let section = &self.sections[j];
+        let (Curve::Nurbs(n), true, true) = (&section.curve, section.map.is_affine(), section.map.is_increasing())
+        else {
+            return None;
+        };
+        let (t_start, t_end) = (section.map.t_start(), section.map.t_end());
+        let knots = n.knots();
+        let mapped = knots
+            .knots()
+            .iter()
+            .map(|&k| (k - t_start) / (t_end - t_start))
+            .collect();
+        let knots = KnotVector::new(knots.degree(), mapped, knots.is_periodic()).ok()?;
+        let curve = NurbsCurve::wound(Arc::new(knots), n.points().to_vec(), n.weights().to_vec(), n.winding()).ok()?;
+        Some(Curve::Nurbs(Arc::new(curve)))
+    }
+}
+
+impl SurfaceEval for LoftSurface {
+    /// The section itself at a node, bit for bit; otherwise Σⱼ Lⱼ(v) · Pⱼ(u).
+    fn eval(&self, u: f64, v: f64) -> Vec3 {
+        if let Some(j) = self.blend.node_at(v) {
+            return self.sections[j].point(u);
+        }
+        self.sections
+            .iter()
+            .zip(self.blend.weights())
+            .fold(Vec3::ZERO, |sum, (section, weight)| {
+                sum + section.point(u) * weight.eval(v)
+            })
+    }
+
+    /// ∂u^i ∂v^m S = Σⱼ Lⱼ^(m)(v) · Pⱼ^(i)(u) ([`LoftSection::derivatives`]); at a node the derivatives along u are
+    /// those of the section there, bit for bit. One evaluation per section and weight, no allocation.
+    fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
+        let node = self.blend.node_at(v);
+        let mut sum = [[Vec3::ZERO; MAX_DERIVATIVE_ORDER + 1]; MAX_DERIVATIVE_ORDER + 1];
+        for (j, (section, weight)) in self.sections.iter().zip(self.blend.weights()).enumerate() {
+            let p = section.derivatives(u, order);
+            let l = weight.derivatives_at(v, order);
+            for i in 0..=order {
+                for m in 0..=order - i {
+                    match (m, node) {
+                        (0, Some(k)) if k == j => sum[i][0] = p[i],
+                        (0, Some(_)) => {}
+                        _ => sum[i][m] = sum[i][m] + p[i] * l[m],
+                    }
+                }
+            }
+        }
+        let mut d = SurfaceDerivatives::new(order);
+        for (i, row) in sum.iter().enumerate().take(order + 1) {
+            for (m, &value) in row.iter().enumerate().take(order - i + 1) {
+                d.set(i, m, value);
+            }
+        }
+        d
+    }
+
+    fn normal(&self, u: f64, v: f64) -> Vec3 {
+        let d = self.derivatives(u, v, 1);
+        d.at(1, 0)
+            .cross(d.at(0, 1))
+            .normalized()
+            .expect("a loft surface is regular where it is used")
+    }
+
+    /// (1 where every piece is a whole period of a closed curve, [`LoftSection::is_ring`]; never in v).
+    fn periods(&self) -> (Option<f64>, Option<f64>) {
+        let ring = self.sections.iter().all(LoftSection::is_ring);
+        (ring.then_some(1.0), None)
+    }
+
+    /// In u the range in which every section is defined and regular ([`LoftSection::domain`]), each with its reason;
+    /// in v everything, the weights continuing without a fold. An empty request asks nothing.
+    fn domain(&self, within: Box2) -> Domain {
+        if within.is_empty() {
+            return Domain::unlimited(Box2::empty());
+        }
+        let (mut lo, mut hi) = (within.min.x, within.max.x);
+        let mut limits = [None; 4];
+        for section in &self.sections {
+            let d = section.domain(lo, hi);
+            if d.start.is_some() {
+                limits[SurfaceSide::UMin.index()] = d.start;
+            }
+            if d.end.is_some() {
+                limits[SurfaceSide::UMax.index()] = d.end;
+            }
+            match d.range {
+                Some(range) => (lo, hi) = range.ends(),
+                None => {
+                    return Domain {
+                        range: Box2::empty(),
+                        limits,
+                    };
+                }
+            }
+        }
+        Domain {
+            range: Box2::new(Vec2::new(lo, within.min.y), Vec2::new(hi, within.max.y)),
+            limits,
+        }
+    }
+
+    /// c + Σⱼ range(Lⱼ over [v0, v1]) · (box(Pⱼ over [u0, u1]) − c) per coordinate, with c the middle of the box of
+    /// section 0: S = c + Σⱼ Lⱼ · (Pⱼ − c), because the weights sum to 1. The image of a range under a monotone map is
+    /// the range of the images of its ends, and the range of a weight the hull of its Bernstein coefficients.
+    /// Conservative up to the rounding of the sum of the weights, and every factor shrinks with the region.
+    ///
+    /// Decision: about a reference, not Σⱼ range(Lⱼ) · box(Pⱼ) as such: a weight ranges over [0, 1] across a face, and
+    /// the bare sum of the boxes of two sections far from the origin over [0, 1] reached from the origin to twice
+    /// their distance.
+    fn bounding_box(&self, region: Box2) -> Box3 {
+        let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+        let reference = middle_of(&ranges_of(&self.sections[0].bounding_box(u0, u1)));
+        let mut sum = <[f64; 3]>::from(reference).map(Range::point);
+        for (section, weight) in self.sections.iter().zip(self.blend.weights()) {
+            add_weighted(
+                &mut sum,
+                weight.value_range(v0, v1),
+                &ranges_of(&section.bounding_box(u0, u1)),
+                reference,
+            );
+        }
+        box3(sum)
+    }
+
+    /// The cone about the box of S_u × S_v, from the ranges of S_u and S_v (summed about references as the box) by the
+    /// interval arithmetic of the cross product ([`cross_of_ranges`]): a box of normals that misses the origin lies in
+    /// the cone of its corners ([`cone_of`]). No statement where the box holds the origin or is unbounded.
+    fn normal_cone(&self, region: Box2) -> NormalCone {
+        let (su, sv) = self.derivative_ranges(region);
+        let normals = box3(cross_of_ranges(su, sv));
+        if !normals.is_finite() || normals.contains(Vec3::ZERO) {
+            return NormalCone::all();
+        }
+        cone_of(normals.corners().into_iter())
+    }
+
+    /// (the boundaries of the spans of the curve of every section mapped back to u, and the places where a cubic map
+    /// changes its piece, merged and without slivers; the spans of the weights: the knot intervals between the nodes,
+    /// the transitions and
+    /// the rays beyond them).
+    ///
+    /// # Preconditions
+    /// Those of the trait; the region is bounded in u where a section is a circle or an ellipse.
+    fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
+        let (u0, u1) = (region.min.x, region.max.x);
+        let mut inner = Vec::new();
+        for section in &self.sections {
+            section.inner_bounds(u0, u1, &mut inner);
+        }
+        inner.sort_by(|a, b| compare_exact(*a, *b, "boundaries of spans in u, sorted"));
+        let mut us = vec![u0];
+        for x in inner {
+            let last = *us.last().expect("the start is there");
+            if !is_sliver(last, x) && !is_sliver(x, u1) {
+                us.push(x);
+            }
+        }
+        us.push(u1);
+        (us, self.blend.weights()[0].spans(region.min.y, region.max.y))
+    }
+
+    /// Bounds of |S_u| and |S_v|: the longest vectors of their ranges, summed about references as for the normal cone;
+    /// ∞ over a region on which a range is unbounded.
+    ///
+    /// Decision: from the boxes of the derivatives, not from the bounds of the speeds of the curves times those of the
+    /// weights and the maps: the sum of bounds adds the speeds of the sections where they cancel (S_v = Σⱼ Lⱼ′ · Pⱼ
+    /// with Σⱼ Lⱼ′ = 0), and the boxes are built for the cone anyway. Over a whole face the bound of |S_v| is a few
+    /// times the largest speed, the more the more sections; over a small region it approaches it.
+    fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
+        let (su, sv) = self.derivative_ranges(region);
+        Some(Vec2::new(longest(&su), longest(&sv)))
+    }
+
+    /// The v line at u is Σₖ Nₖ(v) · Qₖ with Qₖ = Σⱼ cⱼₖ · Pⱼ(u) and cⱼₖ the coefficients of the weights: a NURBS curve
+    /// over their knots, not rational, exact, with the same extension. The u line at a node vⱼ is the curve of section
+    /// j with its knots mapped to u where its map is affine and increasing and it is a NURBS curve, exact. Otherwise,
+    /// and where the curve of a v line cannot be proven regular, the curve of the line on this surface. Each with the
+    /// parameter of the surface.
+    ///
+    /// Deviation: never empty. A u line that is no curve of a simpler type is the curve of the line on the surface, not
+    /// nothing: an empty line means a pole, which a loft through curves does not have.
+    fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
+        match axis {
+            ParameterAxis::V => {
+                let knots = self.blend.knots();
+                let points: Vec<Vec3> = self.sections.iter().map(|s| s.point(at)).collect();
+                let control = (0..knots.count())
+                    .map(|k| {
+                        points
+                            .iter()
+                            .zip(self.blend.weights())
+                            .fold(Vec3::ZERO, |sum, (&p, w)| sum + p * w.points()[k])
+                    })
+                    .collect();
+                match NurbsCurve::new(Arc::clone(knots), control, Vec::new()) {
+                    Ok(curve) => Some(Curve::Nurbs(Arc::new(curve))),
+                    Err(_) => Some(self.curve_on(Line2::new(Vec2::new(at, 0.0), Vec2::Y), None)),
+                }
+            }
+            ParameterAxis::U => {
+                let exact = self.blend.node_at(at).and_then(|j| self.reparametrized(j));
+                Some(exact.unwrap_or_else(|| self.curve_on(Line2::new(Vec2::new(0.0, at), Vec2::X), self.periods().0)))
+            }
+        }
+    }
+
+    /// The span of every section at u (that of its curve mapped back, cut by the pieces of a cubic map), intersected;
+    /// the span of the weights at v.
+    fn span_widths(&self, u: f64, v: f64) -> Vec2 {
+        let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+        for section in &self.sections {
+            let (a, b) = section.span_at(u);
+            lo = larger_exact(
+                lo,
+                a,
+                "starts of spans, the latest of which starts the span; a tie changes nothing",
+            );
+            hi = smaller_exact(
+                hi,
+                b,
+                "ends of spans, the earliest of which ends the span; a tie changes nothing",
+            );
+        }
+        let (v0, v1) = self.blend.weights()[0].span_at(v);
+        Vec2::new(hi - lo, v1 - v0)
+    }
+
+    /// Every curve transformed ([`LoftSection::transformed`]), the maps and the weights kept.
+    fn transformed(&self, t: &Transform) -> Surface {
+        Surface::Loft(Arc::new(LoftSurface {
+            sections: self.sections.iter().map(|s| s.transformed(t)).collect(),
+            blend: self.blend.clone(),
+        }))
+    }
+}
+
+impl BitHash for LoftSurface {
+    /// Per section its curve and its map, then the blend.
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        (self.sections.len() as u64).bit_hash(state);
+        for s in &self.sections {
+            s.curve.bit_hash(state);
+            s.map.bit_hash(state);
+        }
+        self.blend.bit_hash(state);
+    }
+}
+
+/// A short description for developers, e.g. `loft sections=3`.
+impl fmt::Display for LoftSurface {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "loft sections={}", self.sections.len())
+    }
+}
+
+#[cfg(test)]
+mod tests;

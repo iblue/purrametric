@@ -1,6 +1,7 @@
-//! What the features that sweep regions of a sketch into tool bodies share (Extrude, Revolve, Sweep): resolving the
-//! regions and the scope, building the tool of a profile (carrying it into space as a planar sheet, sweeping that,
-//! naming the cells of the sweep, translating its failures), and what happens to the tools by the result kind.
+//! What the features that sweep regions of a sketch into tool bodies share (Extrude, Revolve, Sweep, and Loft through
+//! the regions of several sketches): resolving the regions and the scope, building the tool of a profile (carrying it
+//! into space as a planar sheet, sweeping that, naming the cells of the sweep, translating its failures), and what
+//! happens to the tools by the result kind.
 //!
 //! **One feature with a result kind instead of a cut of its own.** The kind of the feature is part of the name of
 //! every face it creates (`Extrude 3 · Side(…)`). Were a cut a feature of its own, every reference to its faces would
@@ -24,8 +25,8 @@ use crate::state::State;
 /// What happens to the tool bodies of a feature. The scope is explicit: which bodies are affected stands in it, and
 /// nothing is united by itself.
 ///
-/// Deviation: one type for the result kind of Extrude, Revolve and Sweep, named after what it applies to instead of
-/// `ExtrudeOperation`, because the three features share it and its meaning.
+/// Deviation: one type for the result kind of Extrude, Revolve, Sweep and Loft, named after what it applies to instead
+/// of `ExtrudeOperation`, because these features share it and its meaning.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ToolOperation {
     /// Every tool becomes a body of its own.
@@ -290,27 +291,32 @@ pub(crate) fn resolve_regions(
     ctx: &mut Regeneration<'_>,
     indices: std::ops::Range<usize>,
 ) -> Result<(u32, Vec<Name>), FeatureError> {
-    let (sketches, names) = resolve_in_sketches(ctx, indices, EntityKind::Region)?;
-    match sketches[..] {
-        [sketch] => Ok((sketch, names)),
-        _ => Err(FeatureError::Parameter(ParameterError::RegionsFromDifferentSketches(
-            sketch_names(ctx, sketches),
-        ))),
+    let mut groups = resolve_in_sketches(ctx, indices, EntityKind::Region)?;
+    if groups.len() == 1 {
+        return Ok(groups.remove(0));
     }
+    let sketches = groups.into_iter().map(|(sketch, _)| sketch).collect();
+    Err(FeatureError::Parameter(ParameterError::RegionsFromDifferentSketches(
+        sketch_names(ctx, sketches),
+    )))
 }
 
-/// The sketches (in the order they are first hit) and the names of the objects of kind `kind` (regions or entities)
-/// the references at `indices` resolve to, each with [`Need::Many`].
+/// The objects of kind `kind` (regions or entities) the references at `indices` resolve to, each with [`Need::Many`],
+/// grouped by sketch: per sketch, in the order the sketches are first hit, its index and the names of its hits in the
+/// order of the references. One group for the regions of an extrusion; one group per section for a loft, whose
+/// sections follow the order in which the user chose them.
 ///
 /// # Errors
 /// [`FeatureError::Reference`] for a reference that does not resolve.
+///
+/// # Cost
+/// The resolutions, plus O(hits × sketches) to group them.
 pub(crate) fn resolve_in_sketches(
     ctx: &mut Regeneration<'_>,
     indices: std::ops::Range<usize>,
     kind: EntityKind,
-) -> Result<(Vec<u32>, Vec<Name>), FeatureError> {
-    let mut sketches: Vec<u32> = Vec::new();
-    let mut names = Vec::new();
+) -> Result<Vec<(u32, Vec<Name>)>, FeatureError> {
+    let mut groups: Vec<(u32, Vec<Name>)> = Vec::new();
     for index in indices {
         let resolution = ctx.resolve(index, kind, Need::Many)?;
         for hit in resolution.hits {
@@ -318,13 +324,14 @@ pub(crate) fn resolve_in_sketches(
                 Located::Region(sketch, _) | Located::SketchEntity(sketch, _) => sketch,
                 _ => panic!("a reference to a region or an entity resolves to objects of a sketch"),
             };
-            if !sketches.contains(&sketch) {
-                sketches.push(sketch);
+            let name = ctx.input().name_of(hit);
+            match groups.iter_mut().find(|(s, _)| *s == sketch) {
+                Some((_, names)) => names.push(name),
+                None => groups.push((sketch, vec![name])),
             }
-            names.push(ctx.input().name_of(hit));
         }
     }
-    Ok((sketches, names))
+    Ok(groups)
 }
 
 /// The middle of the profile of the regions `regions` (named in `state`) of the sketch in `frame`, in space: the centre
@@ -382,6 +389,20 @@ fn profile_loops(loops: &[SketchLoop], place: &Transform) -> Vec<ProfileLoop> {
             corners: l.corners.iter().map(|&c| place.apply_point(c)).collect(),
         })
         .collect()
+}
+
+/// The planar sheet of the loops of `profile` carried from the sketch into space by `place`, on `plane`, named
+/// `Start(regions)` and `Body()` of the feature ([`sheet`]): an intermediate result the feature removes after using it,
+/// e.g. a section of a loft.
+pub(crate) fn profile_sheet(
+    ctx: &mut Regeneration<'_>,
+    profile: &SketchProfile,
+    place: &Transform,
+    plane: Plane,
+) -> BodyId {
+    let loops = profile_loops(&profile.loops, place);
+    let cap = ctx.created(Token::Start, profile.regions.clone());
+    sheet(ctx, &loops, plane, cap)
 }
 
 /// The planar sheet of `loops` on `plane`, its face named `face` and the body `Body()` of the feature: an intermediate

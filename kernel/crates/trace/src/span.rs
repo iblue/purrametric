@@ -22,6 +22,8 @@ pub enum Span {
     Revolve,
     /// Operations: a sweep along a path.
     Sweep,
+    /// Operations: a loft through sections.
+    Loft,
     /// Operations: the import of solids from a boundary description.
     Import,
     /// Operations: a boolean.
@@ -78,6 +80,7 @@ impl Span {
             Span::Extrude => "Extrude",
             Span::Revolve => "Revolve",
             Span::Sweep => "Sweep",
+            Span::Loft => "Loft",
             Span::Import => "Import",
             Span::Boolean => "Boolean",
             Span::BooleanPresort => "BooleanPresort",

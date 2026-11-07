@@ -10,6 +10,7 @@ use crate::error::FeatureError;
 use crate::extrude::ExtrudeFeature;
 use crate::fillet::FilletFeature;
 use crate::hole::HoleFeature;
+use crate::loft_feature::LoftFeature;
 use crate::parameter::ParameterLocation;
 use crate::plane_feature::PlaneFeature;
 use crate::regeneration::Regeneration;
@@ -78,6 +79,8 @@ pub enum Feature {
     Revolve(RevolveFeature),
     /// Regions of a sketch swept along a path.
     Sweep(SweepFeature),
+    /// Regions of sketches lofted through their sections.
+    Loft(LoftFeature),
     /// Bodies united, subtracted or intersected.
     Boolean(BooleanFeature),
     /// Edges rounded.
@@ -98,6 +101,7 @@ impl Feature {
             Feature::Extrude(f) => f.header(),
             Feature::Revolve(f) => f.header(),
             Feature::Sweep(f) => f.header(),
+            Feature::Loft(f) => f.header(),
             Feature::Boolean(f) => f.header(),
             Feature::Fillet(f) => f.header(),
             Feature::Chamfer(f) => f.header(),
@@ -118,6 +122,7 @@ impl Feature {
             Feature::Extrude(_) => Token::Extrude,
             Feature::Revolve(_) => Token::Revolve,
             Feature::Sweep(_) => Token::Sweep,
+            Feature::Loft(_) => Token::Loft,
             Feature::Boolean(_) => Token::Boolean,
             Feature::Fillet(_) => Token::Fillet,
             Feature::Chamfer(_) => Token::Chamfer,
@@ -138,6 +143,7 @@ impl Feature {
             Feature::Extrude(f) => f.header_mut(),
             Feature::Revolve(f) => f.header_mut(),
             Feature::Sweep(f) => f.header_mut(),
+            Feature::Loft(f) => f.header_mut(),
             Feature::Boolean(f) => f.header_mut(),
             Feature::Fillet(f) => f.header_mut(),
             Feature::Chamfer(f) => f.header_mut(),
@@ -162,6 +168,7 @@ impl Feature {
             Feature::Extrude(_)
             | Feature::Revolve(_)
             | Feature::Sweep(_)
+            | Feature::Loft(_)
             | Feature::Boolean(_)
             | Feature::Fillet(_)
             | Feature::Chamfer(_)
@@ -207,6 +214,7 @@ impl Feature {
             Feature::Extrude(f) => f.references(),
             Feature::Revolve(f) => f.references(),
             Feature::Sweep(f) => f.references(),
+            Feature::Loft(f) => f.references(),
             Feature::Boolean(f) => f.references(),
             Feature::Fillet(f) => f.references(),
             Feature::Chamfer(f) => f.references(),
@@ -226,6 +234,7 @@ impl Feature {
             Feature::Extrude(f) => f.set_reference(index, reference),
             Feature::Revolve(f) => f.set_reference(index, reference),
             Feature::Sweep(f) => f.set_reference(index, reference),
+            Feature::Loft(f) => f.set_reference(index, reference),
             Feature::Boolean(f) => f.set_reference(index, reference),
             Feature::Fillet(f) => f.set_reference(index, reference),
             Feature::Chamfer(f) => f.set_reference(index, reference),
@@ -257,6 +266,7 @@ impl Feature {
             Feature::Extrude(f) => f.regenerate(ctx),
             Feature::Revolve(f) => f.regenerate(ctx),
             Feature::Sweep(f) => f.regenerate(ctx),
+            Feature::Loft(f) => f.regenerate(ctx),
             Feature::Boolean(f) => f.regenerate(ctx),
             Feature::Fillet(f) => f.regenerate(ctx),
             Feature::Chamfer(f) => f.regenerate(ctx),
@@ -277,6 +287,7 @@ impl Feature {
             | Feature::Extrude(_)
             | Feature::Revolve(_)
             | Feature::Sweep(_)
+            | Feature::Loft(_)
             | Feature::Boolean(_)
             | Feature::Fillet(_)
             | Feature::Chamfer(_)
@@ -310,7 +321,7 @@ impl Feature {
             Feature::Hole(f) => f.parameter_locations(&mut ctx),
             Feature::Plane(f) => f.parameter_locations(&mut ctx),
             Feature::Sweep(f) => f.parameter_locations(&mut ctx),
-            Feature::Sketch(_) | Feature::Boolean(_) => Ok(Vec::new()),
+            Feature::Sketch(_) | Feature::Loft(_) | Feature::Boolean(_) => Ok(Vec::new()),
         }
     }
 }

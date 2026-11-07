@@ -13,7 +13,7 @@ use pm_errors::{BugId, BugKind, BugPayload};
 use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
 use pm_numerics::Vec3;
-use pm_operations::{BlendError, BooleanError, ProfileError, SweepError};
+use pm_operations::{BlendError, BooleanError, LoftError, ProfileError, SweepError};
 use pm_sketch::SketchError;
 use pm_trace::Module;
 
@@ -109,6 +109,15 @@ pub enum ParameterError {
         /// The distance of the nearest of them from the plane, in mm.
         distance: f64,
     },
+    /// Loft: the regions lie in fewer than two sketches. A loft takes one section per sketch and needs two at least.
+    TooFewSections,
+    /// Loft: the regions chosen in this sketch form more than one profile; a section is one connected profile.
+    SectionNotConnected {
+        /// The sketch.
+        sketch: Name,
+    },
+    /// Loft: the start is no point of a sketch of a section at a corner of the outer loop of its profile.
+    StartNotOnSection,
     /// Construction plane offset from a plane: the distance is below 0 or not a number. The distance goes along the
     /// normal of the source and has no sign; 0 is the plane of the source itself.
     DistanceNegative {
@@ -320,6 +329,8 @@ pub enum OperationKind {
     Revolve,
     /// The sweep of a sheet along a path.
     Sweep,
+    /// The loft through the sheets of sections.
+    Loft,
     /// A boolean.
     Boolean,
     /// Merging the faces on one surface after a boolean.
@@ -340,6 +351,8 @@ pub enum OperationError {
     Profile(ProfileError),
     /// A sweep.
     Sweep(SweepError),
+    /// A loft.
+    Loft(LoftError),
     /// A boolean; boxed, because its error is the largest and would make every result of a feature larger.
     Boolean(Box<BooleanError>),
     /// A blend; boxed for the reason of the boolean.

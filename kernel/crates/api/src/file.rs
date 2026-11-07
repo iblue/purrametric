@@ -32,8 +32,8 @@ use pm_arena::PersistentMap;
 use pm_features::{
     AngleFrom, BasePlane, BooleanFeature, BooleanSpec, BugFile, ChamferFeature, ChamferMeasure, ChamferSet,
     EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead,
-    HoleShape, HoleStart, Overflow, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
-    RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, Thread, ThreadDesignation, ThreadExtent,
+    HoleShape, HoleStart, LoftFeature, Overflow, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle,
+    PointChoice, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, Thread, ThreadDesignation, ThreadExtent,
     ThreadStandard, ToolOperation,
 };
 use pm_naming::{
@@ -229,6 +229,15 @@ enum FeatureFile {
         /// the format, which would refuse those files for a setting that has a natural default.
         #[serde(default, skip_serializing_if = "is_zero")]
         twist: f64,
+        operation: OperationFile,
+    },
+    Loft {
+        name: NameIndex,
+        suppressed: bool,
+        regions: Vec<ReferenceFile>,
+        /// The point where the matching begins; not written where the loft has none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<ReferenceFile>,
         operation: OperationFile,
     },
     Boolean {
@@ -1147,6 +1156,13 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             twist: f.twist(),
             operation: operation_file(f.operation(), table),
         },
+        Feature::Loft(f) => FeatureFile::Loft {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            regions: f.regions().iter().map(|r| reference(r, table)).collect(),
+            start: f.start().map(|r| reference(r, table)),
+            operation: operation_file(f.operation(), table),
+        },
         Feature::Boolean(f) => {
             let mut list = |refs: &[Reference]| refs.iter().map(|r| reference(r, table)).collect::<Vec<_>>();
             let spec = match f.spec() {
@@ -1996,6 +2012,21 @@ impl NameReader<'_> {
                 let operation = self.operation(operation)?;
                 Feature::Sweep(SweepFeature::new(self.at(*name)?, regions, path, *twist, operation))
             }
+            FeatureFile::Loft {
+                name,
+                regions,
+                start,
+                operation,
+                ..
+            } => {
+                if regions.is_empty() {
+                    return Err(Refusal::BadRequest("a loft without regions".to_string()));
+                }
+                let regions = regions.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
+                let start = start.as_ref().map(|r| self.reference(r)).transpose()?;
+                let operation = self.operation(operation)?;
+                Feature::Loft(LoftFeature::new(self.at(*name)?, regions, start, operation))
+            }
             FeatureFile::Boolean { name, spec, .. } => {
                 let list =
                     |refs: &[ReferenceFile]| refs.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>();
@@ -2132,6 +2163,7 @@ impl NameReader<'_> {
         | FeatureFile::Extrude { suppressed, .. }
         | FeatureFile::Revolve { suppressed, .. }
         | FeatureFile::Sweep { suppressed, .. }
+        | FeatureFile::Loft { suppressed, .. }
         | FeatureFile::Boolean { suppressed, .. }
         | FeatureFile::Fillet { suppressed, .. }
         | FeatureFile::Chamfer { suppressed, .. }

@@ -80,6 +80,11 @@ impl CurveEval for Line {
         Some(self.direction.length())
     }
 
+    /// The direction, constant.
+    fn derivative_box(&self, _t0: f64, _t1: f64) -> Box3 {
+        Box3::from_point(self.direction)
+    }
+
     /// Unbounded.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)
@@ -161,5 +166,11 @@ mod tests {
         let bound = check_curve_derivative_bound(&line(), -3.0, 5.0, exact_bound());
         assert!((bound - 1.0).abs() < 1e-15);
         assert_eq!(line().derivative_bound(f64::NEG_INFINITY, f64::INFINITY), Some(bound));
+    }
+
+    #[test]
+    fn the_derivative_box_is_the_direction() {
+        check_curve_derivative_box(&line(), -3.0, 5.0);
+        assert_eq!(line().derivative_box(-3.0, 5.0), Box3::from_point(line().direction()));
     }
 }

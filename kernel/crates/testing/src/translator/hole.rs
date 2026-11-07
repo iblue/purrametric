@@ -13,7 +13,8 @@ use pm_features::{
 use pm_naming::{Reference, Token};
 
 use super::{
-    Builder, FaceCriterion, Step, TranslationError, describe, kind_of, query_error, reference, syntax, unsupported,
+    Builder, FaceCriterion, FaceRule, Step, TranslationError, describe, kind_of, query_error, reference, syntax,
+    unsupported,
 };
 use crate::featurescript::Expr;
 
@@ -277,6 +278,7 @@ impl Builder<'_> {
             creators: self.creators(id)?,
             roles: &[Token::Bore],
             entities: vec![point.clone()],
+            rule: FaceRule::Each,
         })
     }
 }

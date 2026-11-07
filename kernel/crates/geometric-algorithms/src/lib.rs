@@ -52,7 +52,7 @@ mod traced;
 mod triangulation;
 
 pub use align::LoopPiece;
-pub use create::{Extruded, Revolved, SweptAlong};
+pub use create::{Extruded, Lofted, Revolved, SweptAlong, loft};
 pub use flatten::Flattened;
 pub use result::{
     BranchEnds, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint, CurveSurfaceIntersection,
@@ -257,7 +257,18 @@ pub trait GeometricAlgorithmsCurve {
     /// The nearest point of the curve over [t0, t1] to `point`: (t, distance). Analytic types in closed form; in
     /// general [`DISTANCE_SAMPLES`] start values per span and Newton on the derivative of the squared distance from
     /// each, the ends as candidates. The result is the smallest minimum, on equal distances the one with the smallest
-    /// parameter, so that it does not depend on any order.
+    /// parameter, so that it does not depend on any order. On a circle the foot of a point off its axis is the
+    /// direction of the point about the centre, also for a point outside the plane of the circle.
+    ///
+    /// The one public way to project a point onto a curve; the closed forms, the general way and the projection
+    /// continued from a nearby foot behind it stay private to this crate.
+    ///
+    /// # Parameters
+    /// - `point`: the point to project.
+    /// - `t0`, `t1`: the range of the curve the foot lies in; a foot beyond it is the nearer end.
+    ///
+    /// # Returns
+    /// The parameter of the foot in [t0, t1] and the distance of `point` from the curve there.
     ///
     /// # Preconditions
     /// t0 ≤ t1; the range is finite unless the curve is a line.
@@ -265,6 +276,30 @@ pub trait GeometricAlgorithmsCurve {
     /// # Cost
     /// O(1) for line and circle; otherwise O(spans · [`DISTANCE_SAMPLES`]) Newton solves, no allocation besides the
     /// spans.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::{FRAC_PI_4, TAU};
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Ellipse, Frame};
+    /// use pm_numerics::{Vec3, sqrt};
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// // A point above the circle of radius 2, in the direction of 45° about its centre: the foot lies at 45°, at the
+    /// // distance of the point from the circle point (√2, √2, 0).
+    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let (t, distance) = circle.project(Vec3::new(3.0, 3.0, 4.0), 0.0, TAU);
+    /// assert!((t - FRAC_PI_4).abs() < 1e-12);
+    /// let foot = Vec3::new(sqrt(2.0), sqrt(2.0), 0.0);
+    /// assert!((distance - Vec3::new(3.0, 3.0, 4.0).dist(foot)).abs() < 1e-12);
+    ///
+    /// // The general way on an ellipse: a point on its major axis beyond its end has the end as its foot.
+    /// let ellipse = Curve::Ellipse(Ellipse::new(frame, 3.0, 1.0));
+    /// let (t, distance) = ellipse.project(Vec3::new(5.0, 0.0, 0.0), 0.0, TAU);
+    /// assert!(t.abs() < 1e-9 || (t - TAU).abs() < 1e-9);
+    /// assert!((distance - 2.0).abs() < 1e-9);
+    /// ```
     fn project(&self, point: Vec3, t0: f64, t1: f64) -> (f64, f64);
 
     /// The affine map s ↦ a·s + b from the parameter of `other` over [s0, s1] to that of this curve over [t0, t1], as

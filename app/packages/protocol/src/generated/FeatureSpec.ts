@@ -79,6 +79,20 @@ twist: number,
 /**
  * What happens to the swept bodies.
  */
+operation: ToolOperation, } | { "type": "loft", 
+/**
+ * The regions, grouped by sketch into sections; the sections follow the order in which their sketches are
+ * first hit, the order of the choice.
+ */
+regions: Array<NameId>, 
+/**
+ * A point of a sketch of a section at a corner of the outer loop of its profile, where the matching of the
+ * sections begins; none for the default, the start of the outer loop of the first section with corners.
+ */
+start: NameId | null, 
+/**
+ * What happens to the lofted body.
+ */
 operation: ToolOperation, } | { "type": "boolean", 
 /**
  * What happens to which bodies.

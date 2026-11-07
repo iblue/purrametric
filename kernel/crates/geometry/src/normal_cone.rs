@@ -9,8 +9,8 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, Vec3, asin, compare_exact, compare_with_tolerance, larger_exact, largest_exact,
-    sin, sin_cos, smaller_exact,
+    ANGULAR_RESOLUTION, Comparison, Range, Vec3, asin, compare_exact, compare_with_tolerance, cos, larger_exact,
+    largest_exact, sin, sin_cos, smaller_exact,
 };
 
 /// A cone of directions around a unit axis.
@@ -138,6 +138,45 @@ impl NormalCone {
         )
     }
 
+    /// The ranges of the coordinates x, y, z of the unit directions of the cone: the angle of a direction to axis k
+    /// lies within the half angle of the angle γ_k of the axis of the cone to it, and the cosine falls over [0, π].
+    /// E.g. the directions of a tangent as a box, to be multiplied by the range of a speed by interval arithmetic.
+    ///
+    /// # Returns
+    /// Per coordinate [cos(min(π, γ_k + h)), cos(max(0, γ_k − h))] with h the half angle: [−1, 1] for a cone of every
+    /// direction, the coordinates of the axis for a cone of no width (grown by the rounding of the angles).
+    ///
+    /// # Cost
+    /// Three angles and six cosines.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::NormalCone;
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A cone of a right angle about z holds every direction with z ≥ 0, and any x and y.
+    /// let r = NormalCone::new(Vec3::Z, std::f64::consts::FRAC_PI_2).coordinate_ranges();
+    /// assert!(r[2].lo().abs() < 1e-15 && r[2].hi() == 1.0);
+    /// assert!(r[0].lo() == -1.0 && r[0].hi() == 1.0);
+    /// ```
+    pub fn coordinate_ranges(&self) -> [Range; 3] {
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        std::array::from_fn(|k| {
+            let gamma = self.axis.angle(axes[k]);
+            let lo = larger_exact(
+                gamma - self.half_angle,
+                0.0,
+                "an angle cut to [0, π]; a tie changes nothing",
+            );
+            let hi = larger_exact(
+                PI - (gamma + self.half_angle),
+                0.0,
+                "an angle cut to [0, π]; a tie changes nothing",
+            );
+            Range::new(-cos(hi), cos(lo))
+        })
+    }
+
     /// The smallest cone containing both. With γ the angle between the axes: if `other` lies in `self` (γ +
     /// other.half_angle ≤ half_angle), `self`; conversely `other`. Otherwise the half angle is h = (γ + half_angle +
     /// other.half_angle) / 2, and the axis is turned from `axis` by h − half_angle in the plane of both axes towards
@@ -235,6 +274,38 @@ mod tests {
 
     fn unit(x: f64, y: f64, z: f64) -> Vec3 {
         Vec3::new(x, y, z).normalized().expect("not zero")
+    }
+
+    #[test]
+    fn the_coordinate_ranges_hold_every_direction_of_the_cone() {
+        for cone in [
+            NormalCone::new(unit(1.0, -2.0, 0.5), 0.3),
+            NormalCone::new(Vec3::Z, 0.0),
+            NormalCone::new(unit(0.0, 1.0, 1.0), 2.0),
+            NormalCone::all(),
+        ] {
+            let r = cone.coordinate_ranges();
+            let side = cone.axis().any_perpendicular().normalized().expect("not zero");
+            let other = cone.axis().cross(side);
+            for k in 0..=8 {
+                let tilt = cone.half_angle() * k as f64 / 8.0;
+                for l in 0..16 {
+                    let (s, c) = sin_cos(l as f64 * TAU / 16.0);
+                    let (st, ct) = sin_cos(tilt);
+                    let d = cone.axis() * ct + (side * c + other * s) * st;
+                    for (range, x) in r.iter().zip([d.x, d.y, d.z]) {
+                        assert!(
+                            range.lo() - 1e-15 <= x && x <= range.hi() + 1e-15,
+                            "{x} outside {range:?}"
+                        );
+                    }
+                }
+            }
+        }
+        // A cone of one direction gives that direction.
+        let axis = unit(0.6, 0.0, 0.8);
+        let r = NormalCone::new(axis, 0.0).coordinate_ranges();
+        assert!((r[0].lo() - 0.6).abs() < 1e-15 && (r[0].hi() - 0.6).abs() < 1e-15);
     }
 
     #[test]

@@ -134,6 +134,13 @@ impl CurveEval for Ellipse {
         Some(conic_speed(self.major, self.minor, t0, t1))
     }
 
+    /// C′ = −a · sin t · x + b · cos t · y, the arc cos t · by + sin t · (−ax) about the origin: exact ranges per
+    /// coordinate.
+    fn derivative_box(&self, t0: f64, t1: f64) -> Box3 {
+        let f = &self.frame;
+        box3(conic_box(Vec3::ZERO, f.y() * self.minor, f.x() * -self.major, t0, t1))
+    }
+
     /// Periodic.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)
@@ -203,6 +210,17 @@ mod tests {
         check_curve_derivatives(&ellipse(), 4.0);
         for (t0, t1) in [(0.1, 0.4), (-1.0, 2.0), (2.5, 2.5 + PI - 1e-3), (0.0, 7.0)] {
             check_curve_bounds(&ellipse(), t0, t1);
+        }
+    }
+
+    #[test]
+    fn the_derivative_box_holds_the_derivatives_and_is_that_of_the_circle_with_equal_axes() {
+        for (t0, t1) in [(0.1, 0.4), (-1.0, 2.0), (2.5, 2.5 + PI - 1e-3), (0.0, 7.0)] {
+            check_curve_derivative_box(&ellipse(), t0, t1);
+            // The special case against the general one: a circle is the ellipse with a = b.
+            let circle = crate::Circle::new(*ellipse().frame(), 1.2);
+            let round = Ellipse::new(*ellipse().frame(), 1.2, 1.2);
+            assert_eq!(round.derivative_box(t0, t1), circle.derivative_box(t0, t1));
         }
     }
 

@@ -29,23 +29,21 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{Extruded, Revolved, SweptAlong};
 use pm_geometry::{
-    Circle, Curve, CurveEval, Frame, Line, PCurve, ParameterAxis, Surface, SurfaceEval, SweepMotion, SweepSurface,
-    Twist,
+    Circle, Curve, CurveEval, Frame, Line, PCurve, ParameterAxis, SurfaceEval, SweepMotion, SweepSurface, Twist,
 };
 use pm_naming::Name;
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Range, Transform, Vec2, Vec3,
-    classify, compare_exact, compare_with_tolerance, larger_exact, largest_tolerance, same_parameter, smaller_exact,
+    ANGULAR_RESOLUTION, Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Range, Transform, Vec3,
+    classify, compare_exact, compare_with_tolerance, larger_exact, same_parameter, smaller_exact,
 };
-use pm_oriented_geometry::prelude::*;
-use pm_topology::{
-    BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneId, LaneSpec, LoopSpec, ShellId, VertexId, World,
-};
+use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, LaneId, LaneSpec, ShellId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
-use crate::align::aligned;
+use crate::product::{
+    Profile, SideLoops, Swept, add_cap, add_side, is_smooth, profile, rail_directions, rim_directions, side_facing,
+    tolerance,
+};
 use crate::unnamed;
 
 /// An end of the path of a sweep.
@@ -735,147 +733,6 @@ impl Motion {
             Motion::Along(motion, to) => {
                 compare_exact(*to, motion.at(), "the ends of a segment, which differ") == Ordering::Less
             }
-        }
-    }
-}
-
-/// The profile of a sweep, gathered over the loops of its face.
-struct Profile {
-    face: FaceId,
-    facing: Facing,
-    plane: Surface,
-    /// The normal of the face (out of the material of the sheet), where the material of a sweep goes for `up`.
-    normal: Vec3,
-    /// A point of the plane.
-    origin: Vec3,
-    /// The diagonal of the box of the face: the length over which the angle of an axis to the plane counts.
-    size: f64,
-    /// The lanes, loop by loop.
-    loops: Vec<Vec<LaneId>>,
-    /// The edges in the order they first occur.
-    edges: Vec<EdgeId>,
-    /// The vertices in the order they first occur at the edges.
-    vertices: Vec<VertexId>,
-    /// Per vertex the lane that ends there and the lane that starts there, in the loop of their first occurrence.
-    joins: BTreeMap<VertexId, (LaneId, LaneId)>,
-}
-
-/// The profile of `body` if it is a sheet of one face on a plane.
-fn profile(world: &World, body: BodyId) -> Option<Profile> {
-    let b = world.body(body);
-    if b.kind() != BodyKind::Sheet {
-        return None;
-    }
-    let mut faces = b.faces();
-    let face = faces.next()?;
-    if faces.next().is_some() || !matches!(face.surface(), Surface::Plane(_)) {
-        return None;
-    }
-    let (edges, vertices) = world.edges_and_vertices(&[face.id()]);
-    let mut loops = Vec::new();
-    let mut joins = BTreeMap::new();
-    for lp in face.loops() {
-        let lanes: Vec<LaneId> = lp.lanes().map(|l| l.id()).collect();
-        for lane in lp.lanes() {
-            if let Some(v) = lane.end_vertex() {
-                joins.entry(v.id()).or_insert((lane.id(), lane.next().id()));
-            }
-        }
-        loops.push(lanes);
-    }
-    let Surface::Plane(plane) = face.surface() else {
-        unreachable!("the surface of the face was matched as a plane");
-    };
-    let space = face.space_box();
-    Some(Profile {
-        face: face.id(),
-        facing: face.facing(),
-        plane: face.surface().clone(),
-        normal: face.normal(Vec2::ZERO),
-        origin: plane.frame().origin(),
-        size: (space.max - space.min).length(),
-        loops,
-        edges,
-        vertices,
-        joins,
-    })
-}
-
-/// The largest tolerance of the profile, at least the linear resolution: the tolerance of the decisions about it.
-fn tolerance(world: &World, p: &Profile) -> f64 {
-    let edges = p.edges.iter().map(|&e| world.edge(e).tolerance());
-    let vertices = p.vertices.iter().map(|&v| world.vertex(v).tolerance());
-    largest_tolerance(edges.chain(vertices))
-}
-
-/// True if the two edges of the profile at the vertex join tangentially: the angle between the tangents of the lane
-/// that ends there and the lane that starts there, times the length of the shorter edge, at most the tolerance of the
-/// vertex.
-fn is_smooth(world: &World, vertex: VertexId, (incoming, outgoing): (LaneId, LaneId)) -> bool {
-    let (a, b) = (world.lane(incoming), world.lane(outgoing));
-    let ta = a.tangent(a.range().1);
-    let tb = b.tangent(b.range().0);
-    let angle = ta.angle(tb);
-    let shorter = smaller_exact(
-        a.edge().length(),
-        b.edge().length(),
-        "lengths of two edges, the shorter of which is the lever; a tie changes nothing",
-    );
-    match classify(angle * shorter, world.vertex(vertex).tolerance()) {
-        // An angle is not negative; within the tolerance the edges join tangentially.
-        Comparison::Less | Comparison::Within => true,
-        Comparison::Greater => false,
-    }
-}
-
-/// The surface an edge sweeps in one segment, with the curves of its rims and side edges in its parameter plane.
-enum Swept {
-    /// Along a translation.
-    Extruded(Extruded),
-    /// In a turn.
-    Revolved(Revolved),
-    /// Carried along a curve.
-    Along(SweptAlong),
-}
-
-impl Swept {
-    fn surface(&self) -> &Surface {
-        match self {
-            Swept::Extruded(e) => &e.surface,
-            Swept::Revolved(r) => &r.surface,
-            Swept::Along(a) => &a.surface,
-        }
-    }
-
-    fn start(&self) -> &PCurve {
-        match self {
-            Swept::Extruded(e) => &e.start,
-            Swept::Revolved(r) => &r.start,
-            Swept::Along(a) => &a.start,
-        }
-    }
-
-    fn end(&self) -> &PCurve {
-        match self {
-            Swept::Extruded(e) => &e.end,
-            Swept::Revolved(r) => &r.end,
-            Swept::Along(a) => &a.end,
-        }
-    }
-
-    fn side(&self, t: f64) -> PCurve {
-        match self {
-            Swept::Extruded(e) => e.side(t),
-            Swept::Revolved(r) => r.side(t),
-            Swept::Along(a) => a.side(t),
-        }
-    }
-
-    fn normal_reversed(&self) -> bool {
-        match self {
-            Swept::Extruded(e) => e.normal_reversed,
-            Swept::Revolved(r) => r.normal_reversed,
-            Swept::Along(a) => a.normal_reversed,
         }
     }
 }
@@ -1752,51 +1609,32 @@ fn arrange_shells(world: &mut World, body: BodyId) {
 
 impl Sweep {
     /// The copy of the profile face at the joint `joint` (the start or the end of an open path), named `name`: the
-    /// plane of the profile moved there, loops of the copied edges with the curves of the lanes of the profile (a
-    /// rigid motion of a plane keeps its parametrization). `reversed` switches the facing, reverses every loop and
-    /// switches every direction, as reversing a shell does.
+    /// plane of the profile moved there, with the copies of the edges there ([`add_cap`]).
     fn add_cap(&self, world: &mut World, p: &Profile, joint: usize, reversed: bool, name: Name) {
         let surface = if joint == 0 {
             p.plane.clone()
         } else {
             p.plane.transformed(&self.plan.places[joint])
         };
-        let loops = p
-            .loops
-            .iter()
-            .map(|lanes| {
-                let copy = LoopSpec {
-                    lanes: lanes
-                        .iter()
-                        .map(|&l| {
-                            let lane = world.lane(l);
-                            LaneSpec {
-                                edge: self.edge_copy[&(lane.edge().id(), joint)],
-                                direction: lane.direction(),
-                                pcurve: lane.pcurve().clone(),
-                            }
-                        })
-                        .collect(),
-                };
-                if reversed { copy.reversed() } else { copy }
-            })
-            .collect();
-        let facing = if reversed { p.facing.reversed() } else { p.facing };
-        world.add_face(self.shell, surface, facing, name, None, loops);
+        add_cap(
+            world,
+            self.shell,
+            p,
+            surface,
+            |e| self.edge_copy[&(e, joint)],
+            reversed,
+            name,
+        );
     }
 
     /// The side face of the edge of `lane` in segment `k`, named `name`. The edge swept in the segment gives the
     /// surface and the curves of its rims and side edges in the parameter plane, exact from the construction. With
-    /// `bottom` the direction of the copy at the start of the segment (the lane's direction if up, reversed otherwise)
-    /// and a, b the vertices at its start and end, the loop runs: the copy at the start in `bottom`, the side edge at b
-    /// forwards, the copy at the end reversed, the side edge at a backwards; a side edge is missing where its vertex
-    /// lies on the axis of a turn. A full turn has no copies, and every side edge (a ring edge) is a loop of its own;
-    /// a ring edge of the profile gives two loops, its copies at both ends, or none in a full turn.
-    ///
-    /// The curves of a loop on the surface of a translation are aligned (without effect on a plane; on a cylinder from
-    /// an arc it normalizes the start). Those of a turn are built in one chain from u = 0 and stay as they are: a loop
-    /// through a pole jumps there in u, where every u is the same point, and aligning would move the next curve by a
-    /// period.
+    /// `bottom` the direction of the copy at the start of the segment ([`rim_directions`]) and a, b the vertices at its
+    /// start and end, the loop runs: the copy at the start in `bottom`, the side edge at b forwards, the copy at the
+    /// end reversed, the side edge at a backwards; a side edge is missing where its vertex lies on the axis of a turn.
+    /// A full turn has no copies, and every side edge (a ring edge) is a loop of its own; a ring edge of the profile
+    /// gives two loops, its copies at both ends, or none in a full turn. The side edge of a vertex in an orbit is that
+    /// of the first vertex of the orbit, its curve in the parameter plane moved back by the steps between them.
     fn add_side(&self, world: &mut World, lane: LaneId, k: usize, name: Name) {
         let l = world.lane(lane);
         let e = l.edge();
@@ -1804,21 +1642,12 @@ impl Sweep {
         let swept = &self.plan.swept[k][&edge];
         let joints = self.plan.joints() > 0;
         let end = self.plan.end_joint(k);
-        let bottom = if self.plan.up {
-            l.direction()
-        } else {
-            l.direction().reversed()
-        };
-        let top = bottom.reversed();
+        let (bottom, top) = rim_directions(l.direction(), self.plan.up);
         let motion = &self.plan.motions[k];
         let (r0, r1) = motion.rail_range();
         // The side edges run from the copy at the start of the segment to that at its end, unless they run against
         // their parameter there.
-        let (ahead, back) = if motion.rails_reversed() {
-            (Direction::Against, Direction::Along)
-        } else {
-            (Direction::Along, Direction::Against)
-        };
+        let (ahead, back) = rail_directions(motion.rails_reversed());
         let lane_spec = |edge, direction, pcurve: PCurve| LaneSpec {
             edge,
             direction,
@@ -1831,8 +1660,7 @@ impl Sweep {
                 e.t1(),
             )
         };
-        let mut loops = Vec::new();
-        match (e.start(), e.end()) {
+        let loops = match (e.start(), e.end()) {
             (Some(start), Some(end_vertex)) => {
                 let ((a, b), (ta, tb)) = (
                     bottom.ordered(start.id(), end_vertex.id()),
@@ -1851,42 +1679,23 @@ impl Sweep {
                 let forwards = rail(b, ahead, tb);
                 let backwards = rail(a, back, ta);
                 if joints {
-                    let mut lanes = vec![copy(k, bottom, swept.start())];
-                    lanes.extend(forwards);
-                    lanes.push(copy(end, top, swept.end()));
-                    lanes.extend(backwards);
-                    loops.push(lanes);
+                    SideLoops::Between {
+                        bottom: copy(k, bottom, swept.start()),
+                        ahead: forwards,
+                        top: copy(end, top, swept.end()),
+                        back: backwards,
+                    }
                 } else {
-                    loops.extend(forwards.into_iter().chain(backwards).map(|r| vec![r]));
+                    SideLoops::Rails(forwards.into_iter().chain(backwards).collect())
                 }
             }
-            _ if joints => {
-                loops.push(vec![copy(k, bottom, swept.start())]);
-                loops.push(vec![copy(end, top, swept.end())]);
-            }
-            _ => {}
-        }
-        let along = l.direction() == Direction::Along;
-        let facing = if along == self.plan.up {
-            Facing::Outward
-        } else {
-            Facing::Inward
+            _ if joints => SideLoops::Rings {
+                bottom: copy(k, bottom, swept.start()),
+                top: copy(end, top, swept.end()),
+            },
+            _ => SideLoops::Rails(Vec::new()),
         };
-        let facing = if swept.normal_reversed() {
-            facing.reversed()
-        } else {
-            facing
-        };
-        let surface = swept.surface().clone();
-        let loops = loops
-            .into_iter()
-            .map(|pieces| LoopSpec {
-                lanes: match swept {
-                    Swept::Extruded(_) => aligned(world, &surface, pieces, None, facing),
-                    Swept::Revolved(_) | Swept::Along(_) => pieces.into_iter().map(|(spec, _, _)| spec).collect(),
-                },
-            })
-            .collect();
-        world.add_face(self.shell, surface, facing, name, None, loops);
+        let facing = side_facing(l.direction(), self.plan.up, swept);
+        add_side(world, self.shell, swept, facing, loops, name);
     }
 }

@@ -1,0 +1,666 @@
+use std::f64::consts::{FRAC_PI_4, PI, TAU};
+
+use super::*;
+use crate::circle::Circle;
+use crate::ellipse::Ellipse;
+use crate::frame::Frame;
+use crate::line::Line;
+use crate::test_support::*;
+
+fn level(z: f64, x: Vec3) -> Frame {
+    Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, x).expect("not parallel")
+}
+
+/// A segment along x at y = −1 in the plane z = 0, from x = −1 to 1.
+fn segment() -> LoftSection {
+    let line = Curve::Line(Line::new(Vec3::new(-1.0, -1.0, 0.0), Vec3::X));
+    LoftSection::new(
+        line,
+        SectionMap::Affine {
+            t_start: 0.0,
+            t_end: 2.0,
+        },
+    )
+}
+
+/// The lower arc of a circle of radius 1.4 in z = 1, from −3π/4 to −π/4: about above the segment.
+fn arc() -> LoftSection {
+    let circle = Curve::Circle(Circle::new(level(1.0, Vec3::X), 1.4));
+    LoftSection::new(
+        circle,
+        SectionMap::Affine {
+            t_start: -3.0 * FRAC_PI_4,
+            t_end: -FRAC_PI_4,
+        },
+    )
+}
+
+/// The lower arc of an ellipse in z = 2.5, under a cubic map.
+fn elliptic() -> LoftSection {
+    let frame = Frame::new(Vec3::new(0.0, 0.2, 2.5), Vec3::Z, Vec3::X).expect("not parallel");
+    let ellipse = Curve::Ellipse(Ellipse::new(frame, 1.8, 1.2));
+    let (t_start, t_end) = (-5.0 * PI / 6.0, -PI / 6.0);
+    let secant = t_end - t_start;
+    LoftSection::new(
+        ellipse,
+        SectionMap::Hermite {
+            t_start,
+            t_end,
+            slope_start: 0.8 * secant,
+            slope_end: 1.3 * secant,
+        },
+    )
+}
+
+/// A plane cubic in z = 4 run against its parameter under a cubic map, from x = −1.2 to 1.1.
+fn spline() -> LoftSection {
+    let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    let points = [(1.1, -0.9), (0.6, -1.4), (0.0, -1.5), (-0.6, -1.3), (-1.2, -0.8)]
+        .map(|(x, y)| Vec3::new(x, y, 4.0))
+        .to_vec();
+    let curve = Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+    ));
+    LoftSection::new(
+        curve,
+        SectionMap::Hermite {
+            t_start: 1.0,
+            t_end: 0.0,
+            slope_start: -1.2,
+            slope_end: -0.7,
+        },
+    )
+}
+
+fn two() -> LoftSurface {
+    LoftSurface::new(vec![segment(), arc()], LoftBlend::new(&[0.0, 1.0]))
+}
+
+fn three() -> LoftSurface {
+    LoftSurface::new(vec![segment(), arc(), elliptic()], LoftBlend::new(&[0.0, 1.1, 2.4]))
+}
+
+fn four() -> LoftSurface {
+    LoftSurface::new(
+        vec![segment(), arc(), elliptic(), spline()],
+        LoftBlend::new(&[0.0, 1.0, 2.6, 4.1]),
+    )
+}
+
+/// A circle of radius 1 in z = 0 to an ellipse in z = 3, both whole turns, seam on seam.
+fn ring() -> LoftSurface {
+    let circle = Curve::Circle(Circle::new(level(0.0, Vec3::X), 1.0));
+    let ellipse = Curve::Ellipse(Ellipse::new(level(3.0, Vec3::new(1.0, 0.3, 0.0)), 2.0, 1.5));
+    LoftSurface::new(
+        vec![
+            LoftSection::new(
+                circle,
+                SectionMap::Affine {
+                    t_start: 0.0,
+                    t_end: TAU,
+                },
+            ),
+            LoftSection::new(
+                ellipse,
+                SectionMap::Affine {
+                    t_start: 1.0,
+                    t_end: 1.0 + TAU,
+                },
+            ),
+        ],
+        LoftBlend::new(&[0.0, 3.0]),
+    )
+}
+
+fn lofts() -> Vec<LoftSurface> {
+    vec![two(), three(), four(), ring()]
+}
+
+/// The last node.
+fn top(s: &LoftSurface) -> f64 {
+    *s.blend().nodes().last().expect("nodes")
+}
+
+#[test]
+fn the_surface_is_each_section_at_its_node_bit_for_bit() {
+    for s in lofts() {
+        for (section, &v) in s.sections().iter().zip(s.blend().nodes()) {
+            for u in [0.0, 0.13, 0.5, 0.77, 1.0] {
+                assert_eq!(s.eval(u, v), section.point(u), "{s} at ({u}, {v})");
+                let d = s.derivatives(u, v, 3);
+                let p = section.derivatives(u, 3);
+                for (i, &along) in p.iter().enumerate() {
+                    assert_eq!(d.at(i, 0), along, "{s}: order {i} along u at ({u}, {v})");
+                }
+            }
+        }
+        // Between the nodes the weights blend the sections: the general sum, continuous into the node.
+        let v = s.blend().nodes()[1];
+        assert!(s.eval(0.4, v - 1e-9).dist(s.eval(0.4, v)) < 1e-8);
+    }
+}
+
+#[test]
+fn derivatives_match_differences_inside_and_on_the_extensions() {
+    for s in lofts() {
+        let v_end = top(&s);
+        for (u, v) in [
+            (0.3, 0.4),
+            (0.85, 0.6 * v_end),
+            (0.55, 0.93 * v_end),
+            (-0.25, 0.3),
+            (1.4, 0.7 * v_end),
+            (0.6, -0.5),
+            (0.2, v_end + 0.7),
+        ] {
+            check_surface_derivatives(&s, u, v);
+        }
+    }
+}
+
+#[test]
+fn the_ruled_surface_between_two_sections_is_the_lines_between_their_points() {
+    let s = two();
+    let (a, b) = (segment(), arc());
+    for u in [0.0, 0.3, 1.0] {
+        for v in [0.25, 0.5, -0.5, 1.5] {
+            let expected = a.point(u) * (1.0 - v) + b.point(u) * v;
+            assert!(s.eval(u, v).dist(expected) < 1e-14);
+        }
+        assert!(s.derivatives(u, 0.4, 2).at(0, 2).length() < 1e-14, "straight along v");
+    }
+}
+
+#[test]
+fn boxes_and_cones_hold_the_samples() {
+    for s in lofts() {
+        let v_end = top(&s);
+        for (u0, u1, v0, v1) in [
+            (0.0, 1.0, 0.0, v_end),
+            (0.1, 0.4, 0.2, 0.9),
+            (0.6, 0.65, 0.55 * v_end, 0.6 * v_end),
+            (-0.2, 1.2, -0.3, v_end + 0.2),
+        ] {
+            check_surface_bounds(&s, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+        }
+    }
+}
+
+#[test]
+fn the_bounds_shrink_with_the_region() {
+    for s in lofts() {
+        let region = Box2::new(Vec2::new(0.2, 0.2), Vec2::new(0.8, 0.8 * top(&s)));
+        let mut b = s.bounding_box(region).diagonal();
+        let mut r = region;
+        for _ in 0..8 {
+            r = r.quarters()[2];
+            let nb = s.bounding_box(r).diagonal();
+            assert!(nb < b * 0.75, "{s}: the box of a quarter, {nb}, against {b}");
+            check_surface_bounds(&s, r);
+            b = nb;
+        }
+        let cone = s.normal_cone(r).half_angle();
+        assert!(cone < 0.05, "{s}: the cone of a small region is narrow, got {cone}");
+        // Interval arithmetic sums the spreads of the sections without their cancellation: the box of a region a
+        // hundredth of the face wide is a few times its size, not more.
+        check_surface_box_is_tight(&s, r, 0.05);
+    }
+}
+
+#[test]
+fn a_box_far_from_the_origin_is_as_tight_as_near_it() {
+    // About a reference: the box of a face far away is the box near the origin moved, not one grown by its distance.
+    let s = three();
+    let far = s.transformed(&Transform::from_translation(Vec3::new(1e4, -2e4, 3e4)));
+    let region = Box2::new(Vec2::new(0.4, 0.8), Vec2::new(0.5, 1.0));
+    let (near, away) = (s.bounding_box(region), far.bounding_box(region));
+    assert!(
+        (near.diagonal() - away.diagonal()).abs() < 1e-9,
+        "{near:?} against {away:?}"
+    );
+    let (near, away) = (s.normal_cone(region), far.normal_cone(region));
+    assert!(
+        (near.half_angle() - away.half_angle()).abs() < 1e-9,
+        "{near:?} against {away:?}"
+    );
+    assert!(near.half_angle() < FRAC_PI_4, "{near:?}");
+}
+
+#[test]
+fn the_derivative_bounds_hold_and_tighten_with_the_region() {
+    // Over a whole face the ranges of the sections add without their cancellation, the more the more sections; over
+    // a small region the bounds approach the largest speeds.
+    for s in lofts() {
+        for (u0, u1, f0, f1, quality) in [
+            (0.1, 0.9, 0.1, 0.9, 8.0),
+            (0.4, 0.5, 0.3, 0.35, 1.5),
+            (0.7, 0.71, 0.6, 0.61, 1.2),
+        ] {
+            let region = Box2::new(Vec2::new(u0, f0 * top(&s)), Vec2::new(u1, f1 * top(&s)));
+            check_surface_derivative_bounds(&s, region, Vec2::new(quality, quality));
+        }
+    }
+}
+
+#[test]
+fn transformed_keeps_the_parametrization_also_in_a_mirror() {
+    for s in lofts() {
+        check_surface_transform(&s, &motion(), 0.4, 0.3);
+        check_surface_transform(&s, &reflection(), 0.7, 0.8);
+    }
+}
+
+#[test]
+fn an_affine_map_is_the_cubic_with_its_secant_as_both_slopes() {
+    let affine = SectionMap::Affine {
+        t_start: 0.4,
+        t_end: -1.3,
+    };
+    let secant = -1.7;
+    let cubic = SectionMap::Hermite {
+        t_start: 0.4,
+        t_end: -1.3,
+        slope_start: secant,
+        slope_end: secant,
+    };
+    assert!(affine.same_as(&cubic));
+    for u in [-2.0, -0.4, 0.0, 0.3, 0.9, 1.0, 1.6, 5.0] {
+        let (a, c) = (affine.derivatives(u), cubic.derivatives(u));
+        for (k, (x, y)) in a.iter().zip(c).enumerate() {
+            assert!((x - y).abs() < 1e-14, "order {k} at {u}");
+        }
+        assert!((affine.inverse(a[0]) - cubic.inverse(a[0])).abs() < 1e-12);
+    }
+    assert_eq!(affine.regular_range(), Range::ALL);
+    assert_eq!(cubic.regular_range(), Range::ALL);
+    // A surface with either map is the same surface.
+    let section = |map: SectionMap| LoftSection::new(Curve::Circle(Circle::new(level(1.0, Vec3::X), 1.4)), map);
+    let s = |map| LoftSurface::new(vec![segment(), section(map)], LoftBlend::new(&[0.0, 1.0]));
+    let (a, c) = (s(affine), s(cubic));
+    for (u, v) in [(0.2, 0.3), (0.9, 0.7)] {
+        assert!(a.eval(u, v).dist(c.eval(u, v)) < 1e-13);
+    }
+}
+
+#[test]
+fn a_cubic_map_is_monotone_up_to_the_bounds_of_its_slopes() {
+    for (alpha, beta) in [
+        (3.0, 2.999),
+        (2.999, 3.0),
+        (3.0, 0.01),
+        (0.01, 3.0),
+        (0.01, 0.01),
+        (1.0, 1.0),
+    ] {
+        for (t_start, t_end) in [(0.0, 2.0), (1.0, -0.5)] {
+            let secant = t_end - t_start;
+            let map = SectionMap::Hermite {
+                t_start,
+                t_end,
+                slope_start: alpha * secant,
+                slope_end: beta * secant,
+            };
+            LoftSection::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), map);
+            for k in 0..=200 {
+                let u = f64::from(k) / 200.0;
+                let slope = map.derivatives(u)[1];
+                assert!(slope * secant > 0.0, "{map:?} at {u}");
+                assert!(
+                    (map.eval(map.inverse(map.eval(u))) - map.eval(u)).abs() < 1e-11,
+                    "{map:?} at {u}"
+                );
+            }
+            assert_eq!(map.eval(0.0), t_start);
+            assert_eq!(map.eval(1.0), t_end);
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "not both at the bound")]
+fn a_cubic_map_with_both_slopes_at_the_bound_stops_in_the_middle() {
+    let map = SectionMap::Hermite {
+        t_start: 0.0,
+        t_end: 1.0,
+        slope_start: 3.0,
+        slope_end: 3.0,
+    };
+    // The derivative 3·(1 − 2u)² vanishes at u = ½.
+    assert_eq!(map.derivatives(0.5)[1], 0.0);
+    LoftSection::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), map);
+}
+
+#[test]
+#[should_panic(expected = "not both at the bound")]
+fn a_cubic_map_against_its_secant_is_refused() {
+    let map = SectionMap::Hermite {
+        t_start: 0.0,
+        t_end: 1.0,
+        slope_start: -0.5,
+        slope_end: 1.0,
+    };
+    LoftSection::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), map);
+}
+
+#[test]
+#[should_panic(expected = "two different finite parameters")]
+fn a_map_without_length_is_refused() {
+    LoftSection::new(
+        Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+        SectionMap::Affine {
+            t_start: 1.0,
+            t_end: 1.0,
+        },
+    );
+}
+
+#[test]
+fn the_map_continues_c2_and_its_ranges_and_inverse_hold_on_the_extensions() {
+    let maps = [
+        *elliptic().map(),
+        *spline().map(),
+        SectionMap::Hermite {
+            t_start: 0.0,
+            t_end: 1.0,
+            slope_start: 0.5,
+            slope_end: 0.5,
+        },
+    ];
+    for map in maps {
+        for u in [0.0, 1.0] {
+            let (a, b) = (map.derivatives(u - 1e-9), map.derivatives(u + 1e-9));
+            for (k, (x, y)) in a.iter().zip(b).take(3).enumerate() {
+                assert!((x - y).abs() < 1e-7, "{map:?}: order {k} at {u}");
+            }
+        }
+        let regular = map.regular_range();
+        let lo = (regular.lo() + 1e-6).max(-3.0);
+        let hi = (regular.hi() - 1e-6).min(4.0);
+        for (u0, u1) in [(lo, hi), (0.2, 0.7), (lo, 0.1), (0.9, hi)] {
+            let (image, slopes) = (map.image(u0, u1), map.slope_range(u0, u1));
+            for k in 0..=100 {
+                let u = u0 + (u1 - u0) * f64::from(k) / 100.0;
+                let d = map.derivatives(u);
+                assert!(
+                    image.lo() - 1e-12 <= d[0] && d[0] <= image.hi() + 1e-12,
+                    "{map:?} at {u}"
+                );
+                assert!(
+                    slopes.lo() - 1e-12 <= d[1] && d[1] <= slopes.hi() + 1e-12,
+                    "{map:?} at {u}"
+                );
+                // Near a fold the slope vanishes and u is ill-conditioned; the parameter of the curve is not.
+                assert!((map.eval(map.inverse(d[0])) - d[0]).abs() < 1e-11, "{map:?} at {u}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cubic_map_that_bends_back_ends_the_domain_where_it_would_fold() {
+    // Slopes of half the secant at both ends: the bend at the end is −3 times the secant, which turns the slope of the
+    // extension to zero within its transition.
+    let map = SectionMap::Hermite {
+        t_start: 0.0,
+        t_end: 1.0,
+        slope_start: 0.5,
+        slope_end: 0.5,
+    };
+    let regular = map.regular_range();
+    assert!(regular.lo().is_finite() && regular.hi().is_finite(), "{regular:?}");
+    assert!(map.derivatives(regular.hi() - 1e-9)[1] > 0.0);
+    let line = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 1.0), Vec3::X));
+    let s = LoftSurface::new(
+        vec![segment(), LoftSection::new(line, map)],
+        LoftBlend::new(&[0.0, 1.0]),
+    );
+    let d = s.domain(Box2::new(Vec2::new(-10.0, -5.0), Vec2::new(10.0, 5.0)));
+    assert_eq!((d.range.min.x, d.range.max.x), (regular.lo(), regular.hi()));
+    assert_eq!(d.limit(SurfaceSide::UMin), Some(DomainLimit::Folds));
+    assert_eq!(d.limit(SurfaceSide::UMax), Some(DomainLimit::Folds));
+    assert_eq!((d.range.min.y, d.range.max.y), (-5.0, 5.0));
+    // A request within the regular range is the request.
+    let inner = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+    assert_eq!(s.domain(inner), Domain::unlimited(inner));
+}
+
+#[test]
+fn the_domain_ends_where_the_extension_of_a_nurbs_section_folds() {
+    // The general case of a section with a limit of its own: the fold of the curve mapped back to u.
+    let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    // The end bends back hard: its extension folds a little beyond.
+    let points = [(-1.0, -1.0), (0.0, -1.5), (1.0, -1.5), (1.1, -1.5)]
+        .map(|(x, y)| Vec3::new(x, y, 1.0))
+        .to_vec();
+    let nurbs = NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular");
+    let fold = nurbs.domain(0.0, 100.0).range.expect("a range").hi();
+    assert!(fold < 100.0, "the extension folds at {fold}");
+    let section = LoftSection::new(
+        Curve::Nurbs(Arc::new(nurbs)),
+        SectionMap::Affine {
+            t_start: 0.0,
+            t_end: 0.5,
+        },
+    );
+    let s = LoftSurface::new(vec![segment(), section], LoftBlend::new(&[0.0, 1.0]));
+    let d = s.domain(Box2::new(Vec2::new(-1.0, 0.0), Vec2::new(1000.0, 1.0)));
+    assert!((d.range.max.x - fold / 0.5).abs() < 1e-12, "{d:?}");
+    assert_eq!(d.limit(SurfaceSide::UMax), Some(DomainLimit::Folds));
+    assert_eq!(d.limit(SurfaceSide::UMin), None);
+}
+
+#[test]
+fn a_loft_between_whole_turns_is_periodic_in_u() {
+    let s = ring();
+    assert_eq!(s.periods(), (Some(1.0), None));
+    for (u, v) in [(0.1, 0.5), (0.7, 2.2), (0.95, -0.3)] {
+        assert!(s.eval(u + 1.0, v).dist(s.eval(u, v)) < 1e-12);
+        assert!(s.normal(u - 1.0, v).dist(s.normal(u, v)) < 1e-12);
+    }
+    for s in [two(), three(), four()] {
+        assert_eq!(s.periods(), (None, None));
+    }
+}
+
+#[test]
+fn the_weights_continue_c2_beyond_the_nodes_and_the_surface_with_them() {
+    for s in lofts() {
+        let step = Vec2::new(1e-9, 0.0);
+        let across = [
+            (Vec2::new(0.0, 0.4), step),
+            (Vec2::new(1.0, 0.4), step),
+            (Vec2::new(0.4, 0.0), step.perpendicular()),
+            (Vec2::new(0.4, top(&s)), step.perpendicular()),
+        ];
+        for (at, step) in across {
+            let (a, b) = (at - step, at + step);
+            let (a, b) = (s.derivatives(a.x, a.y, 2), s.derivatives(b.x, b.y, 2));
+            for i in 0..=2 {
+                for m in 0..=2 - i {
+                    assert!(a.at(i, m).dist(b.at(i, m)) < 1e-6, "{s}: ({i}, {m}) at {at:?}");
+                }
+            }
+        }
+        // The natural ends: no bend in v at the first and the last node, and the surface runs on along its tangents.
+        for v in [0.0, top(&s)] {
+            assert!(s.derivatives(0.3, v, 2).at(0, 2).length() < 1e-12, "{s} at {v}");
+        }
+    }
+}
+
+#[test]
+fn the_weights_are_cardinal_sum_to_one_and_are_natural_at_the_ends() {
+    for nodes in [
+        vec![0.0, 1.5],
+        vec![0.0, 1.1, 2.4],
+        vec![0.0, 1.0, 2.6, 4.1],
+        vec![-1.0, 0.0, 0.5, 3.0, 3.2],
+    ] {
+        let blend = LoftBlend::new(&nodes);
+        let weights = blend.weights();
+        assert_eq!(weights.len(), nodes.len());
+        for (i, &v) in nodes.iter().enumerate() {
+            for (j, w) in weights.iter().enumerate() {
+                let expected = if i == j { 1.0 } else { 0.0 };
+                assert!((w.eval(v) - expected).abs() < 1e-13, "L{j}({v})");
+            }
+            assert_eq!(blend.node_at(v), Some(i));
+        }
+        assert_eq!(blend.node_at(nodes[0] + 0.25), None);
+        for k in 0..=40 {
+            let v = nodes[0] - 1.0 + (nodes[nodes.len() - 1] - nodes[0] + 2.0) * f64::from(k) / 40.0;
+            let sum: [f64; 4] = weights.iter().fold([0.0; 4], |s, w| {
+                let d = w.derivatives_at(v, 3);
+                [s[0] + d[0], s[1] + d[1], s[2] + d[2], s[3] + d[3]]
+            });
+            assert!(
+                (sum[0] - 1.0).abs() < 1e-13 && sum[1].abs() < 1e-12 && sum[2].abs() < 1e-11,
+                "{v}: {sum:?}"
+            );
+        }
+        for w in weights {
+            for v in [nodes[0], nodes[nodes.len() - 1]] {
+                assert!(w.derivatives_at(v, 2)[2].abs() < 1e-12, "a natural end at {v}");
+            }
+        }
+    }
+    // Two nodes: the lines.
+    let blend = LoftBlend::new(&[0.5, 2.5]);
+    for v in [-1.0, 0.5, 1.0, 2.5, 4.0] {
+        assert!((blend.weights()[0].eval(v) - (2.5 - v) / 2.0).abs() < 1e-15);
+        assert!((blend.weights()[1].eval(v) - (v - 0.5) / 2.0).abs() < 1e-15);
+    }
+}
+
+#[test]
+#[should_panic(expected = "at least two nodes")]
+fn nodes_must_ascend() {
+    LoftBlend::new(&[0.0, 1.0, 1.0]);
+}
+
+#[test]
+fn the_v_line_is_the_exact_nurbs_curve_of_the_surface() {
+    for s in lofts() {
+        for u in [0.0, 0.35, 1.0, 1.2] {
+            let line = s.parameter_line(ParameterAxis::V, u).expect("a line");
+            assert!(matches!(line, Curve::Nurbs(_)), "{s}: {line}");
+            for v in [-0.6, 0.0, 0.45, 0.8 * top(&s), top(&s), top(&s) + 0.5] {
+                assert!(line.eval(v).dist(s.eval(u, v)) < 1e-12, "{s} at ({u}, {v})");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_u_line_is_the_curve_of_the_section_at_its_node_or_the_line_on_the_surface() {
+    // At the node of an increasing affine map on a NURBS curve, that curve with its knots mapped to u.
+    let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    let points = [(-1.2, -0.8), (-0.6, -1.3), (0.0, -1.5), (0.6, -1.4), (1.1, -0.9)]
+        .map(|(x, y)| Vec3::new(x, y, 2.0))
+        .to_vec();
+    let nurbs = Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+    ));
+    let section = LoftSection::new(
+        nurbs,
+        SectionMap::Affine {
+            t_start: 0.2,
+            t_end: 0.9,
+        },
+    );
+    let s = LoftSurface::new(vec![segment(), section], LoftBlend::new(&[0.0, 2.0]));
+    let exact = s.parameter_line(ParameterAxis::U, 2.0).expect("a line");
+    assert!(matches!(exact, Curve::Nurbs(_)), "{exact}");
+    let general = s.parameter_line(ParameterAxis::U, 0.7).expect("a line");
+    assert!(matches!(general, Curve::Surface(_)), "{general}");
+    for u in [-0.3, 0.0, 0.4, 1.0, 1.5] {
+        assert!(exact.eval(u).dist(s.eval(u, 2.0)) < 1e-12);
+        assert!(general.eval(u).dist(s.eval(u, 0.7)) < 1e-12);
+    }
+    // A ring closes its u lines with the period 1.
+    let r = ring();
+    let line = r.parameter_line(ParameterAxis::U, 1.2).expect("a line");
+    assert_eq!(line.period(), Some(1.0));
+    assert!(line.eval(0.3).dist(r.eval(0.3, 1.2)) < 1e-12);
+}
+
+#[test]
+fn the_spans_are_those_of_the_sections_mapped_to_u() {
+    let s = three();
+    let (us, vs) = s.spans(Box2::new(Vec2::new(-0.5, -1.0), Vec2::new(1.5, 3.0)));
+    assert_eq!(vs, vec![-1.0, 0.0, 1.1, 2.4, 3.0]);
+    // The arc runs over a quarter turn from −3π/4: its span boundary at −π/2 lies at u = ½; the extension of the arc
+    // beyond reaches −π and 0 at u = −½ and u = 1.5 (the ends); the cubic map of the ellipse adds 0 and 1 and the ends
+    // of its transitions.
+    for x in [0.0, 0.5, 1.0] {
+        assert!(us.iter().any(|&b| (b - x).abs() < 1e-12), "{x} in {us:?}");
+    }
+    assert!(us.windows(2).all(|w| w[0] < w[1]), "{us:?}");
+    // The span widths are those of the spans.
+    for w in us.windows(2) {
+        let middle = (w[0] + w[1]) / 2.0;
+        let widths = s.span_widths(middle, 0.5);
+        assert!(widths.x <= w[1] - w[0] + 1e-12, "{widths:?} at {middle} in {us:?}");
+        assert!((widths.y - 1.1).abs() < 1e-15);
+    }
+}
+
+#[test]
+fn the_description_names_the_sections() {
+    assert_eq!(format!("{}", four()), "loft sections=4");
+    assert_eq!(Surface::Loft(Arc::new(three())).to_string(), "loft sections=3");
+    assert_eq!(three(), three());
+    assert_ne!(three(), four());
+}
+
+#[test]
+#[should_panic(expected = "no rational NURBS curve")]
+fn a_rational_curve_is_no_section() {
+    let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    let points = vec![Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y];
+    let arc = NurbsCurve::new(Arc::new(knots), points, vec![1.0, 0.5, 1.0]).expect("regular");
+    LoftSection::new(
+        Curve::Nurbs(Arc::new(arc)),
+        SectionMap::Affine {
+            t_start: 0.0,
+            t_end: 1.0,
+        },
+    );
+}
+
+#[test]
+fn the_slope_in_v_along_a_direction_holds_the_samples_and_shrinks_with_the_region() {
+    for s in lofts() {
+        let v_end = top(&s);
+        let d = Vec3::new(0.3, -0.4, 0.866).normalized().expect("not zero");
+        for region in [
+            Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)),
+            Box2::new(Vec2::new(0.0, v_end), Vec2::new(1.0, v_end)),
+            Box2::new(Vec2::new(0.1, 0.2), Vec2::new(0.4, 0.9)),
+        ] {
+            let range = s.v_slope_range(region, d);
+            for i in 0..=10 {
+                for k in 0..=10 {
+                    let u = region.min.x + (region.max.x - region.min.x) * f64::from(i) / 10.0;
+                    let v = region.min.y + (region.max.y - region.min.y) * f64::from(k) / 10.0;
+                    let value = s.derivatives(u, v, 1).at(0, 1).dot(d);
+                    assert!(
+                        range.lo() - 1e-12 <= value && value <= range.hi() + 1e-12,
+                        "{s}: {value} outside {range:?} at ({u}, {v})"
+                    );
+                }
+            }
+        }
+        let mut r = Box2::new(Vec2::new(0.2, 0.0), Vec2::new(0.8, 0.0));
+        let mut width = s.v_slope_range(r, d).hi() - s.v_slope_range(r, d).lo();
+        for _ in 0..6 {
+            r = Box2::new(r.min, Vec2::new((r.min.x + r.max.x) / 2.0, r.max.y));
+            let range = s.v_slope_range(r, d);
+            assert!(
+                range.hi() - range.lo() <= width + 1e-12,
+                "{s}: the range of a half is no wider"
+            );
+            width = range.hi() - range.lo();
+        }
+    }
+}

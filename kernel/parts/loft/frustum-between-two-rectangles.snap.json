@@ -1,0 +1,69 @@
+{
+  "test": "loft/frustum-between-two-rectangles",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "718b8984acd4aade",
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 1166.6666666666677,
+      "area": 748.7711154904667,
+      "centroid": [
+        8.035714285714286,
+        4.017857142857142,
+        3.928571428571429
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        20.0,
+        10.0,
+        10.000000000000002
+      ],
+      "faceNames": [
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Line 4 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 4)",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 380,
+        "QuadratureIntervals": 8,
+        "SurfaceEvaluations": 266
+      }
+    }
+  ]
+}

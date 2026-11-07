@@ -19,7 +19,8 @@ import {
   newExtrude,
   withExtentKind,
 } from './extrude-feature';
-import { nameListField, type PickedObject, type SpecOf } from './feature-module';
+import { nameListField, optionalNameField, type PickedObject, type SpecOf } from './feature-module';
+import { MIN_LOFT_REGIONS, newLoft } from './loft-feature';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
 import { DEFAULT_FILLET_RADIUS, newFillet, overflowAtFault, overflowOptions } from './fillet-feature';
 import { FEATURE_TOOLBAR, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES } from './registry';
@@ -492,6 +493,43 @@ describe('newSweep', () => {
   });
 });
 
+describe('newLoft', () => {
+  it('lofts the selected regions in the order selected into a new body, without a start', () => {
+    expect(newLoft(stateWithFaces([8, 6, 5, 10, 7]))).toEqual({
+      type: 'loft',
+      regions: [6],
+      start: null,
+      operation: { type: 'newBody' },
+    });
+  });
+
+  it('takes one point of a sketch as its start, which a new pick replaces and the same pick clears', () => {
+    const state = stateWithFaces([]);
+    const spec = newLoft(state);
+    const start = FEATURES.loft.fields(spec).find((field) => field.id === 'start');
+    const picked = start?.pick(spec, { kind: 'sketchPoint', name: 12 }, state);
+    expect(picked?.start).toBe(12);
+    expect(picked && start?.pick(picked, { kind: 'sketchPoint', name: 13 }, state)?.start).toBe(13);
+    expect(picked && start?.pick(picked, { kind: 'sketchPoint', name: 12 }, state)?.start).toBeNull();
+    expect(start?.pick(spec, { kind: 'vertex', name: 3 }, state)).toBeNull();
+    expect(picked && start?.remove(picked, { kind: 'name', name: 12 }).start).toBeNull();
+    expect(picked && start?.items(picked)).toEqual([{ kind: 'name', name: 12 }]);
+  });
+
+  it('is complete with two regions at least and a scope where the operation needs one', () => {
+    const spec = { ...newLoft(stateWithFaces([])), regions: [6, 9] };
+    expect(MIN_LOFT_REGIONS).toBe(2);
+    expect(FEATURES.loft.complete(spec)).toBe(true);
+    expect(FEATURES.loft.complete({ ...spec, regions: [6] })).toBe(false);
+    expect(FEATURES.loft.complete({ ...spec, operation: { type: 'add', scope: [] } })).toBe(false);
+    expect(FEATURES.loft.fields(spec).map((field) => field.label)).toEqual([
+      'loft.sections',
+      'loft.start',
+      'toolBody.scope',
+    ]);
+  });
+});
+
 /** A chamfer of one set. */
 const chamferOf = (targets: readonly number[], measure: SpecOf<'chamfer'>['sets'][number]['measure']) =>
   ({ type: 'chamfer', sets: [{ targets, measure }], propagate: true }) as const;
@@ -596,6 +634,8 @@ describe('the registry of features', () => {
       'revolve',
       SEPARATOR,
       'sweep',
+      SEPARATOR,
+      'loft',
       SEPARATOR,
       'boolean',
       SEPARATOR,
@@ -785,6 +825,20 @@ describe('SPEC_NAMES', () => {
     const sweep = { type: 'sweep', regions: [1], path: [4, 5], twist: 0.5, operation: { type: 'newBody' } } as const;
     expect(SPEC_NAMES.names(sweep)).toEqual([1, 4, 5]);
     expect(SPEC_NAMES.renamed(sweep, plus)).toEqual({ ...sweep, regions: [101], path: [104, 105] });
+    const loft = { type: 'loft', regions: [1, 2], start: 4, operation: { type: 'remove', scope: [3] } } as const;
+    expect(SPEC_NAMES.names(loft)).toEqual([1, 2, 4, 3]);
+    expect(SPEC_NAMES.renamed(loft, plus)).toEqual({
+      ...loft,
+      regions: [101, 102],
+      start: 104,
+      operation: { type: 'remove', scope: [103] },
+    });
+    const withoutStart = { ...loft, start: null };
+    expect(SPEC_NAMES.renamed(withoutStart, plus)).toEqual({
+      ...withoutStart,
+      regions: [101, 102],
+      operation: { type: 'remove', scope: [103] },
+    });
   });
 
   it('reads and replaces the targets of every set of a fillet, a name in two sets once', () => {
@@ -853,6 +907,39 @@ describe('nameListField', () => {
 
   it('renames every name', () => {
     expect(field.renamed(spec, (name) => name + 10)).toEqual({ names: [14, 15], other: 'kept' });
+  });
+});
+
+describe('optionalNameField', () => {
+  interface Held {
+    readonly name: number | null;
+    readonly other: string;
+  }
+  const texts = { id: 'held', label: 'loft.start', hint: 'loft.startHint', kinds: ['vertex'] } as const;
+  const field = optionalNameField(
+    texts,
+    (spec: Held) => spec.name,
+    (spec: Held, name: number | null): Held => ({ ...spec, name }),
+  );
+  const spec: Held = { name: 4, other: 'kept' };
+  const state = stateWithFaces([]);
+
+  it('shows the name as an item, none while empty', () => {
+    expect(field.items(spec)).toEqual([{ kind: 'name', name: 4 }]);
+    expect(field.items({ ...spec, name: null })).toEqual([]);
+  });
+
+  it('replaces the name by a picked object of its kinds, clears it by the same, and refuses another kind', () => {
+    expect(field.pick(spec, { kind: 'vertex', name: 6 }, state)).toEqual({ name: 6, other: 'kept' });
+    expect(field.pick(spec, { kind: 'vertex', name: 4 }, state)).toEqual({ name: null, other: 'kept' });
+    expect(field.pick(spec, { kind: 'edge', name: 6 }, state)).toBeNull();
+  });
+
+  it('is emptied by removing and renames its name', () => {
+    expect(field.remove(spec, { kind: 'name', name: 4 })).toEqual({ name: null, other: 'kept' });
+    expect(field.renamed(spec, (name) => name + 10)).toEqual({ name: 14, other: 'kept' });
+    const empty = { ...spec, name: null };
+    expect(field.renamed(empty, (name) => name + 10)).toBe(empty);
   });
 });
 

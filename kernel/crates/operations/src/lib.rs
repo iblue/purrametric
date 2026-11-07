@@ -10,9 +10,9 @@
 //! object with what the object arises from. The operation does not know what a name means, and the feature not in
 //! which order the operation creates.
 //!
-//! Present are the operations the features Extrude, Revolve and Sweep need: [`OperationsWorld::planar_sheet`] builds a
-//! planar sheet from a profile, [`OperationsWorld::extrude`], [`OperationsWorld::revolve`] and
-//! [`OperationsWorld::sweep`] sweep it into a solid, and the boolean unites, subtracts and intersects
+//! Present are the operations the features Extrude, Revolve, Sweep and Loft need: [`OperationsWorld::planar_sheet`]
+//! builds a planar sheet from a profile, [`OperationsWorld::extrude`], [`OperationsWorld::revolve`] and
+//! [`OperationsWorld::sweep`] sweep it into a solid, [`OperationsWorld::loft`] lofts a stack of them into one, and the boolean unites, subtracts and intersects
 //! the tools with the bodies of a scope, on the building blocks of imprinting ([`OperationsWorld::split_edges`],
 //! [`OperationsWorld::imprint_face`], [`PointGroups`]); [`OperationsWorld::merge_faces_along`] merges the faces a
 //! boolean leaves side by side on one surface. Blends join with their feature. [`OperationsWorld::surface_sheet`] builds
@@ -24,7 +24,9 @@ mod blend;
 mod boolean;
 mod import;
 mod imprint;
+mod loft;
 mod merge;
+mod product;
 mod profile;
 mod sheet;
 mod sweep;
@@ -36,6 +38,7 @@ pub use blend::{
 pub use boolean::{BoolOp, BooleanError, BooleanResult, CandidatePair};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
+pub use loft::{LoftCell, LoftError};
 pub use profile::{ProfileError, ProfileLoop, ProfileSegment};
 pub use sheet::SheetError;
 pub use sweep::{PathSegment, SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
@@ -46,7 +49,7 @@ use pm_errors::{Bug, BugKind};
 use pm_geometry::{Line, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{Vec2, Vec3};
-use pm_topology::{BodyId, EdgeId, FaceId, Facing, World};
+use pm_topology::{BodyId, EdgeId, FaceId, Facing, VertexId, World};
 use pm_trace::Module;
 
 /// The operations of this layer as methods of the world.
@@ -255,6 +258,141 @@ pub trait OperationsWorld {
         body: Name,
         name: impl FnMut(&World, SweepCell) -> Option<Name>,
     ) -> Result<BodyId, SweepError>;
+
+    /// A new solid in the same world, named `body`: the loft through the planar sheets `sections`, in their order, with
+    /// two caps (the faces of the first and the last section) and one side face per matched piece through all
+    /// sections, no edges at the sections between. `name` gives the names of the other objects from the cell of the loft
+    /// they arise from (see [`LoftCell`]): for faces it must give a name; for edges and vertices an empty name means
+    /// implicit (the feature layer names them from their faces).
+    ///
+    /// 1. **Matching** (see the module of the loft): per section its profile and the centroids of its loops; the
+    ///    direction of the loft at each section between the centroids of its neighbours, a section whose normal points
+    ///    against it read backwards; outer loop to outer loop, a hole to the nearest hole; from the section of `start`
+    ///    (or the first section with vertices, from the start of its loop) to both sides section by section: equal
+    ///    numbers of vertices in order with the shift of the least sum of distances, a ring against m vertices in m arcs
+    ///    of equal parameter length from its point nearest to the start of its neighbour, two rings seam on seam, a
+    ///    poorer loop against a richer one by the nearest fraction of the arc length, its pieces split into equal
+    ///    parameter parts. The sheets are split at the split points.
+    /// 2. **Surfaces:** the nodes in v from the chord lengths between the centroids of the sections, from 0; per
+    ///    matched piece the map of each section, affine in the parameter of its curve except at an end at a vertex where
+    ///    every section is smooth (a smooth vertex of the sheet, or a split point inside a curve): there a monotone cubic
+    ///    whose slope gives the shared speed, the harmonic mean of the lengths of the two pieces beside it (Fritsch and
+    ///    Butland), at most twice the secant of either, so that the side faces join tangentially and the side edge is
+    ///    smooth; the surface through the pieces ([`pm_geometric_algorithms::loft`]), a plane, a cylinder, a cone or an
+    ///    extrusion where the loft of two sections is one.
+    /// 3. **Checks:** the loft surface of every piece regular over its face (its normal cone excludes the zero over the
+    ///    face, or over its quarters, down to [`pm_geometry::REGULARITY_MAX_DEPTH`]), and leaving the first and the last
+    ///    section to one side, the same for every piece (the sign of the normal of the section times S_v over the
+    ///    section, by interval arithmetic).
+    /// 4. **Cells:** the copies of the vertices and edges of the first and the last section, one side edge per matched
+    ///    vertex, the cap at the start reversed if the material lies on the side of the normal of the first section (n₀
+    ///    · S_v > 0), the cap at the end reversed if nₙ · S_v < 0, a side face per piece facing by the rule of the sweep
+    ///    with S_v in place of the vector; a ring gives a side face of two loops.
+    /// 5. **Penetration:** a result whose faces cut each other is removed and fails.
+    ///
+    /// Deviations: the callback gets the world to read besides the cell, as for [`OperationsWorld::extrude`]; the names
+    /// of all faces are asked before anything of the result is created, after the sheets are split; a failure of the
+    /// fit of the curve of a section in the parameter plane of a side face fails as [`LoftError::NotConverged`], a
+    /// variant the plan did not have.
+    ///
+    /// # Parameters
+    /// - `sections`: the planar sheets of the sections in the order of the loft, each of one face on a plane.
+    /// - `start`: a vertex on the outer loop of one of the sheets, where the matching begins, e.g. the start of the first
+    ///   entity of a sketch; empty for the start of the outer loop of the first section with vertices.
+    /// - `body`: the name of the new solid.
+    /// - `name`: called with the world and what an object arises from ([`LoftCell`]); returns its name, which it must
+    ///   give for the caps and the side faces.
+    ///
+    /// # Returns
+    /// The new solid.
+    ///
+    /// Postcondition: the edges of the sheets are split at the split points, also where the loft fails after the
+    /// matching; the sheets stay valid, and the caller removes them, as after a sweep.
+    ///
+    /// # Preconditions
+    /// At least two sections, each a sheet of one face on a plane; `start`, if given, a vertex on the outer loop of one
+    /// of them; the callback names every face, otherwise [`pm_errors::BugKind::Unnamed`], raised before the result is
+    /// created.
+    ///
+    /// # Errors
+    /// [`LoftError::TooShort`] where the centroid of a section lies within the minimum size of the plane of the one
+    /// before; [`LoftError::SectionAlongLoft`] where the plane of a section contains the direction of the loft;
+    /// [`LoftError::LoopCountMismatch`] and [`LoftError::HolesAmbiguous`] for loops that do not match;
+    /// [`LoftError::MatchAmbiguous`] where two vertices of a poorer section fall to one of the richer;
+    /// [`LoftError::PieceTooShort`] for a split piece below the minimum size; [`LoftError::Folds`] for a side face that
+    /// is not regular; [`LoftError::Reverses`] where the side faces leave a cap to both sides;
+    /// [`LoftError::NotConverged`] where the curve of a section on a side face does not converge;
+    /// [`LoftError::CrossesItself`] where two faces of the result cut each other.
+    ///
+    /// # Cost
+    /// The matching (O(m²) per pair of sections for m vertices, an area integral per loop, a split per split point);
+    /// per matched piece a surface from n + 1 shared curves, its normal cone and the intervals of S_v at its ends; O
+    /// (pieces × sections) objects; for the penetration O(faces²) box tests and an intersection per pair whose boxes
+    /// meet.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{LoftCell, ProfileLoop, ProfileSegment, SweepEnd};
+    /// use pm_topology::{BodyId, Direction, World};
+    ///
+    /// # fn named(token: Token, n: u32) -> Name {
+    /// #     Name::numbered(None, token, n)
+    /// # }
+    /// // The square of side `side` about the z axis at the height `z`, as a planar sheet.
+    /// # fn square(world: &mut World, side: f64, z: f64) -> BodyId {
+    /// #     let h = side / 2.0;
+    /// #     let corners = [(-h, -h), (h, -h), (h, h), (-h, h)].map(|(x, y)| Vec3::new(x, y, z));
+    /// #     let segments = (0..4)
+    /// #         .map(|i| {
+    /// #             let (a, b) = (corners[i], corners[(i + 1) % 4]);
+    /// #             ProfileSegment {
+    /// #                 curve: Curve::Line(Line::new(a, (b - a) * (1.0 / side))),
+    /// #                 t0: 0.0,
+    /// #                 t1: side,
+    /// #                 direction: Direction::Along,
+    /// #                 name: named(Token::Line, i as u32 + 1),
+    /// #             }
+    /// #         })
+    /// #         .collect();
+    /// #     let plane = Plane::new(Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel"));
+    /// #     let square = [ProfileLoop { segments, corners: corners.to_vec() }];
+    /// #     world.planar_sheet(plane, &square, named(Token::Region, 1), named(Token::Body, 1)).expect("a valid profile")
+    /// # }
+    /// let mut world = World::new();
+    /// let (below, above) = (square(&mut world, 4.0, 0.0), square(&mut world, 2.0, 3.0));
+    ///
+    /// let loft = Name::numbered(None, Token::Loft, 1);
+    /// let solid = world
+    ///     .loft(&[below, above], None, named(Token::Body, 2), |_, cell| {
+    ///         let created = |role| Some(Name::created(loft.clone(), role, vec![]));
+    ///         match cell {
+    ///             LoftCell::Side(_) => created(Token::Side),
+    ///             LoftCell::Cap(_, SweepEnd::Start) => created(Token::Start),
+    ///             LoftCell::Cap(_, SweepEnd::End) => created(Token::End),
+    ///             LoftCell::Rail(_) | LoftCell::EdgeCopy(..) | LoftCell::VertexCopy(..) => None,
+    ///         }
+    ///     })
+    ///     .expect("two squares one above the other");
+    /// world.remove_body(below);
+    /// world.remove_body(above);
+    ///
+    /// // A frustum of a pyramid: two caps and four planar sides, h/3 · (A₁ + A₂ + √(A₁ A₂)) = 1 · (16 + 4 + 8).
+    /// assert_eq!(world.body(solid).faces().count(), 6);
+    /// let volume = world.body(solid).mass_properties(1e-9).expect("converges").volume;
+    /// assert!((volume - 28.0).abs() < 1e-6);
+    /// ```
+    fn loft(
+        &mut self,
+        sections: &[BodyId],
+        start: Option<VertexId>,
+        body: Name,
+        name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
+    ) -> Result<BodyId, LoftError>;
 
     /// Splits every edge at all its places. Per edge: places whose vertex is already the start or the end of the edge
     /// fall away, places with the same vertex count once with the smallest t; the rest sorted by t. A ring edge
@@ -635,6 +773,16 @@ impl OperationsWorld for World {
         name: impl FnMut(&World, SweepCell) -> Option<Name>,
     ) -> Result<BodyId, SweepError> {
         sweep::sweep(self, profile, path, body, name)
+    }
+
+    fn loft(
+        &mut self,
+        sections: &[BodyId],
+        start: Option<VertexId>,
+        body: Name,
+        name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
+    ) -> Result<BodyId, LoftError> {
+        loft::loft(self, sections, start, body, name)
     }
 
     fn split_edges(&mut self, splits: &[EdgeSplit]) -> Vec<EdgePieces> {

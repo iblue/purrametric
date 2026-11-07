@@ -7,10 +7,10 @@ use pm_features::{
     ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, EndCondition as KernelEnd,
     ExtrudeExtent as KernelExtent, ExtrudeFeature, Feature, FeatureFailure, FeatureParameter as KernelParameter,
     FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
-    HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, Overflow as KernelOverflow, ParameterGeometry,
-    ParameterLocation, Part, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
-    PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, ReferenceError, RevolveExtent as KernelRevolveExtent,
-    RevolveFeature, SketchFeature, State, SweepFeature, Thread as KernelThread,
+    HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, LoftFeature, Overflow as KernelOverflow,
+    ParameterGeometry, ParameterLocation, Part, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition,
+    PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, ReferenceError,
+    RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature, State, SweepFeature, Thread as KernelThread,
     ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
 };
@@ -189,6 +189,11 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             regions: f.regions().iter().map(|r| names.id(r.name())).collect(),
             path: f.path().iter().map(|r| names.id(r.name())).collect(),
             twist: f.twist(),
+            operation: operation_view(f.operation(), names),
+        },
+        Feature::Loft(f) => FeatureSpec::Loft {
+            regions: f.regions().iter().map(|r| names.id(r.name())).collect(),
+            start: f.start().map(|r| names.id(r.name())),
             operation: operation_view(f.operation(), names),
         },
         Feature::Boolean(f) => {
@@ -484,6 +489,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Extrude { .. } => Token::Extrude,
         FeatureSpec::Revolve { .. } => Token::Revolve,
         FeatureSpec::Sweep { .. } => Token::Sweep,
+        FeatureSpec::Loft { .. } => Token::Loft,
         FeatureSpec::Boolean { .. } => Token::Boolean,
         FeatureSpec::Fillet { .. } => Token::Fillet,
         FeatureSpec::Chamfer { .. } => Token::Chamfer,
@@ -497,8 +503,9 @@ fn kind_of(spec: &FeatureSpec) -> Token {
 /// `previous` (applying the spec to an existing sketch feature changes only where it lies); a new sketch is empty.
 ///
 /// # Errors
-/// [`Refusal::BadRequest`] for an extrusion, revolution or sweep without regions, a revolution without an axis, a
-/// sweep without a path, a fillet or a chamfer without sets or a set without targets, or a name the session did not give;
+/// [`Refusal::BadRequest`] for an extrusion, revolution, sweep or loft without regions, a revolution without an axis,
+/// a sweep without a path, a fillet or a chamfer without sets or a set without targets, or a name the session did not
+/// give;
 /// [`Refusal::NotInInput`] for an object that is not in `input`; [`Refusal::Reference`] for an object that cannot be
 /// found again reliably; [`Refusal::WrongState`] with `InputComputed` if `input` cannot be computed.
 pub fn build_feature(
@@ -578,6 +585,16 @@ pub fn build_feature(
             Ok(Feature::Sweep(SweepFeature::new(
                 name, regions, path, *twist, operation,
             )))
+        }
+        FeatureSpec::Loft {
+            regions,
+            start,
+            operation,
+        } => {
+            let regions = references(regions, "a loft lofts at least one region", input, names)?;
+            let start = start.map(|start| reference(start, input, names)).transpose()?;
+            let operation = kernel_operation(operation, input, names)?;
+            Ok(Feature::Loft(LoftFeature::new(name, regions, start, operation)))
         }
         FeatureSpec::Boolean { operation } => {
             let mut list = |ids: &[NameId]| -> Result<Vec<Reference>, Refusal> {
@@ -892,6 +909,15 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         }) => {
             found.extend(regions);
             found.extend(path);
+            found.extend(operation.scope());
+        }
+        Some(FeatureSpec::Loft {
+            regions,
+            start,
+            operation,
+        }) => {
+            found.extend(regions);
+            found.extend(*start);
             found.extend(operation.scope());
         }
         Some(FeatureSpec::Boolean { operation }) => match operation {

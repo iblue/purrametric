@@ -84,6 +84,10 @@ impl CurveEval for Curve {
         each!(self, c => c.derivative_bound(t0, t1))
     }
 
+    fn derivative_box(&self, t0: f64, t1: f64) -> Box3 {
+        each!(self, c => c.derivative_box(t0, t1))
+    }
+
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         each!(self, c => c.domain(t0, t1))
     }
@@ -353,6 +357,7 @@ mod tests {
         assert_eq!(c.eval(2.0), Vec3::new(1.0, 2.0, 0.0));
         assert_eq!(c.period(), None);
         assert_eq!(c.length(0.0, 3.0), Ok(3.0));
+        assert_eq!(c.derivative_box(0.0, 3.0), Box3::from_point(Vec3::Y));
         assert!(std::mem::size_of::<Curve>() <= 128);
     }
 

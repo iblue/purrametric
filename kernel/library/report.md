@@ -1,130 +1,129 @@
 # Library
 
-10000 parts, 5264 supported.
+5000 parts, 3074 supported.
 
 | Outcome | Parts |
 |---|---|
-| Built | 100 |
-| Correct | 4902 |
-| FeatureFailed | 64 |
-| ReferenceFailed | 148 |
-| TranslationFailed | 50 |
-| Unsupported | 4736 |
+| Built | 80 |
+| Correct | 2900 |
+| FeatureFailed | 65 |
+| Invalid | 1 |
+| ReferenceFailed | 2 |
+| TranslationFailed | 26 |
+| Unsupported | 1926 |
 
-Correct among the supported parts: 93.1 %.
+Correct among the supported parts: 94.3 %.
 
 ## Regressions
 
 
-0 regressions, 0 improvements.
+0 regressions, 435 improvements.
 
 ## Unsupported
 
 | Parts | Reason | Example |
 |---|---|---|
-| 582 | chamfer | 00001183 |
-| 532 | skFitSpline | 00004129 |
-| 397 | hole | 00010527 |
-| 282 | shell | 00000316 |
-| 273 | skText | 00012224 |
-| 256 | face query makeQuery IMPRINT | 00003810 |
-| 209 | extrude endBound BoundingType.UP_TO_SURFACE | 00003569 |
-| 185 | extrude endBound BoundingType.UP_TO_NEXT | 00001625 |
-| 140 | extrude surfaceEntities qUnion | 00002418 |
-| 139 | an imprint face that names several regions | 00008265 |
-| 137 | loft | 00007767 |
-| 136 | imprint of model geometry makeQuery IMPRINT | 00008596 |
-| 131 | assignVariable | 00033645 |
-| 129 | sweep | 00002526 |
-| 119 | an imprint edge named by the order of intersections | 00007485 |
+| 258 | skFitSpline | 00034394 |
+| 150 | skText | 00027112 |
+| 139 | face query makeQuery IMPRINT | 00003810 |
+| 131 | shell | 00000316 |
+| 110 | extrude endBound BoundingType.UP_TO_SURFACE | 00003569 |
+| 103 | extrude endBound BoundingType.UP_TO_NEXT | 00009907 |
+| 73 | extrude surfaceEntities qUnion | 00002418 |
+| 73 | loft | 00016167 |
+| 70 | an imprint edge named by the order of intersections | 00007485 |
+| 69 | sweep | 00012297 |
+| 67 | an imprint face that names several regions | 00038908 |
+| 64 | imprint of model geometry makeQuery IMPRINT | 00012126 |
+| 61 | assignVariable | 00047109 |
+| 57 | region query makeQuery CAP_FACE | 00002598 |
+| 44 | circularPattern | 00005149 |
 
 ## TranslationFailed
 
 | Parts | Reason | Example |
 |---|---|---|
-| 27 | an edge or a face named so | 00047226 |
-| 5 | a face named so | 00187844 |
-| 4 | a region | 00074927 |
-| 3 | the plane of a sketch | 00262884 |
-| 2 | an entity a sketch has | 00141366 |
-| 2 | no point inside the region Sketch | 00740556 |
+| 15 | an edge or a face named so | 00127147 |
+| 2 | the plane of a sketch | 00262884 |
 | 1 | ')' at | 00903030 |
+| 1 | a face named so | 00226182 |
 | 1 | a line named so | 00734220 |
+| 1 | a region | 00074927 |
 | 1 | a single plane named so | 00715831 |
-| 1 | no feature F | 00157960 |
-| 1 | no feature FblKMbQ | 00668220 |
-| 1 | no feature FcdIcV | 00152712 |
+| 1 | an entity a sketch has | 00671260 |
+| 1 | no feature F | 00673209 |
 | 1 | no feature FrM | 00212224 |
+| 1 | no point inside the region Sketch | 00740556 |
 
 ## FeatureFailed
 
 | Parts | Reason | Example |
 |---|---|---|
-| 14 | Fillet Operation.Blend.Unclosed | 00039647 |
-| 8 | Fillet Operation.Blend.NoCap | 00126663 |
-| 8 | Fillet Operation.Blend.TooBig | 00014088 |
-| 5 | Fillet Operation.Blend.IntersectionFailed | 00730930 |
-| 4 | Fillet Operation.Blend.CannotExtend | 00541491 |
-| 3 | Extrude Operation.Boolean.NotManifold | 00189517 |
-| 3 | Fillet Operation.Blend.Unsupported.Overflow | 00582579 |
-| 3 | Fillet Operation.Blend.Unsupported.Strip | 00097879 |
-| 2 | Extrude Check.EdgeTooShort | 00186883 |
-| 2 | Fillet Operation.Blend.Breakthrough | 00225097 |
-| 2 | Fillet Operation.Blend.NotManifold | 00504825 |
-| 2 | Fillet Operation.Blend.Unsupported.Support | 00365325 |
-| 1 | Extrude Operation.Sweep.TooShort | 00685670 |
-| 1 | Extrude Sketch.BelowMinimumSize | 00964094 |
-| 1 | Fillet Operation.Blend.Unsupported.Fold | 00770078 |
+| 8 | Fillet Operation.Blend.Unclosed | 00039647 |
+| 7 | Fillet Operation.Blend.NoCap | 00116359 |
+| 6 | Chamfer Operation.Blend.Unclosed | 00283917 |
+| 5 | Fillet Operation.Blend.IntersectionFailed | 00086357 |
+| 4 | Fillet Operation.Blend.Unsupported.Support | 00088895 |
+| 3 | Chamfer Operation.Blend.NotManifold | 00472255 |
+| 3 | Fillet Operation.Blend.NotManifold | 00178686 |
+| 3 | Fillet Operation.Blend.TooBig | 00236234 |
+| 3 | Fillet Operation.Blend.Unsupported.RunOut | 00423471 |
+| 2 | Chamfer Operation.Blend.NoCap | 00163369 |
+| 2 | Extrude Operation.Boolean.NotManifold | 00189517 |
+| 2 | Fillet Operation.Blend.CannotExtend | 00541491 |
+| 2 | Hole Operation.Boolean.Unresolved | 00238496 |
+| 1 | Chamfer Operation.Blend.CannotExtend | 00395916 |
+| 1 | Chamfer Operation.Blend.Unsupported.Overflow | 00565709 |
+
+## Invalid
+
+| Parts | Reason | Example |
+|---|---|---|
+| 1 | Extrude | 00872922 |
 
 ## ReferenceFailed
 
 | Parts | Reason | Example |
 |---|---|---|
-| 113 | Unsupported( | 00009641 |
-| 17 | Import(OutOfTolerance { cell | 00026188 |
-| 12 | Import(VertexOffCurve { edge | 00306480 |
-| 2 | Import(Fit { face | 00067828 |
-| 1 | Import(Seam( | 00723529 |
-| 1 | Nurbs( | 00806958 |
-| 1 | a sliver of volume | 00008413 |
+| 1 | Import(VertexOffCurve { edge | 00330491 |
 | 1 | invalid | 00734643 |
 
 ## Built
 
 | Parts | Reason | Example |
 |---|---|---|
-| 53 | volume | 00024747 |
-| 12 | 1 bodies (1 solids) instead of 2 solids | 00067951 |
-| 9 | area | 00187239 |
-| 4 | 2 bodies (2 solids) instead of 1 solids | 00160388 |
-| 3 | 1 bodies (1 solids) instead of 4 solids | 00405817 |
+| 44 | volume | 00089597 |
+| 13 | area | 00146218 |
+| 7 | 1 bodies (1 solids) instead of 2 solids | 00067951 |
 | 2 | 1 bodies (1 solids) instead of 6 solids | 00364778 |
-| 2 | 2 bodies (2 solids) instead of 3 solids | 00330760 |
-| 2 | 5 bodies (5 solids) instead of 4 solids | 00307354 |
-| 1 | 1 bodies (1 solids) instead of 3 solids | 00618622 |
-| 1 | 1 bodies (1 solids) instead of 9 solids | 00803840 |
+| 2 | 2 bodies (2 solids) instead of 1 solids | 00551518 |
+| 2 | 5 bodies (5 solids) instead of 4 solids | 00601044 |
+| 1 | 1 bodies (1 solids) instead of 4 solids | 00481651 |
+| 1 | 1 bodies (1 solids) instead of 5 solids | 00564680 |
 | 1 | 13 bodies (13 solids) instead of 15 solids | 00371960 |
 | 1 | 2 bodies (2 solids) instead of 16 solids | 00223807 |
 | 1 | 3 bodies (3 solids) instead of 9 solids | 00496136 |
-| 1 | 35 bodies (35 solids) instead of 125 solids | 00126918 |
 | 1 | 38 bodies (38 solids) instead of 35 solids | 00139416 |
+| 1 | 4 bodies (4 solids) instead of 14 solids | 00418760 |
+| 1 | 4 bodies (4 solids) instead of 6 solids | 00550102 |
+| 1 | 5 bodies (5 solids) instead of 29 solids | 00772922 |
 
 ## Slowest parts
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00906876 | 25063 | Built |
-| 00380763 | 11100 | ReferenceFailed |
-| 00126663 | 8359 | FeatureFailed |
-| 00546993 | 8255 | Correct |
-| 00124464 | 5456 | Correct |
-| 00229646 | 4643 | Unsupported |
-| 00751904 | 4543 | Unsupported |
-| 00620643 | 4130 | Built |
-| 00945693 | 3502 | ReferenceFailed |
-| 00646310 | 2695 | ReferenceFailed |
-| 00067828 | 2585 | ReferenceFailed |
-| 00297916 | 2212 | Unsupported |
-| 00309251 | 2193 | ReferenceFailed |
-| 00898553 | 2081 | Correct |
-| 00175349 | 1970 | Unsupported |
+| 00945693 | 15991 | Correct |
+| 00806958 | 14950 | Correct |
+| 00851599 | 10842 | Correct |
+| 00822892 | 8761 | Correct |
+| 00431181 | 7100 | Correct |
+| 00175349 | 5197 | Correct |
+| 00365514 | 4544 | Built |
+| 00525448 | 3597 | Correct |
+| 00560167 | 3134 | Correct |
+| 00751904 | 2981 | Unsupported |
+| 00309251 | 2734 | Built |
+| 00580906 | 2639 | Correct |
+| 00740955 | 2153 | Built |
+| 00380763 | 2112 | Built |
+| 00398403 | 2043 | Correct |

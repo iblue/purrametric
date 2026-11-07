@@ -74,6 +74,42 @@ describe('the codes of a chamfer', () => {
   });
 });
 
+describe('the codes of a loft', () => {
+  it('have a text in both languages', () => {
+    const codes = [
+      'Parameter.TooFewSections',
+      'Parameter.SectionNotConnected',
+      'Parameter.StartNotOnSection',
+      'Operation.Loft.SectionAlongLoft',
+      'Operation.Loft.LoopCountMismatch',
+      'Operation.Loft.HolesAmbiguous',
+      'Operation.Loft.TooShort',
+      'Operation.Loft.PieceTooShort',
+      'Operation.Loft.MatchAmbiguous',
+      'Operation.Loft.Reverses.Start',
+      'Operation.Loft.Reverses.End',
+      'Operation.Loft.Folds',
+      'Operation.Loft.NotConverged',
+      'Operation.Loft.CrossesItself',
+    ];
+    for (const locale of LOCALES) {
+      for (const code of codes) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
+      }
+      for (const key of [
+        'token.Loft',
+        'tip.loft',
+        'loft.sections',
+        'loft.sectionsHint',
+        'loft.start',
+        'loft.startHint',
+      ]) {
+        expect([locale, key, Object.hasOwn(DICTIONARIES[locale], key)]).toEqual([locale, key, true]);
+      }
+    }
+  });
+});
+
 describe('the codes of a hole', () => {
   /** The measures of a hole, the last segment of the code of a measure not above 0. */
   const MEASURES = [

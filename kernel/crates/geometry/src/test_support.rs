@@ -227,6 +227,18 @@ pub(crate) fn check_curve_bounds(c: &impl CurveEval, t0: f64, t1: f64) {
     }
 }
 
+/// Every sampled derivative over [t0, t1] lies in the derivative box, up to the rounding of the evaluation.
+pub(crate) fn check_curve_derivative_box(c: &impl CurveEval, t0: f64, t1: f64) {
+    let b = c.derivative_box(t0, t1);
+    for t in samples(t0, t1) {
+        let d = c.derivative(t);
+        assert!(
+            b.expanded(SLACK * (1.0 + d.length())).contains(d),
+            "the derivative at {t}, {d:?}, lies outside {b:?}"
+        );
+    }
+}
+
 /// The transformed curve evaluates to the transformed points.
 pub(crate) fn check_curve_transform(c: &impl CurveEval, t: &Transform, at: f64) {
     let image = c.transformed(t);

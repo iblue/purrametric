@@ -75,8 +75,8 @@ pub use bit_hash::BitHash;
 pub use box_tree::{BOX_TREE_LEAF, BoxTree, NearestFirst};
 pub use boxes::{Box2, Box3, is_finite_range};
 pub use compare::{
-    Comparison, clamp_exact, classify, compare_exact, compare_with_tolerance, equal_exact, larger_exact, largest_exact,
-    smaller_exact, smallest_exact,
+    Comparison, clamp_exact, classify, compare_exact, compare_with_tolerance, equal_exact, first_of_least,
+    larger_exact, largest_exact, smaller_exact, smallest_exact,
 };
 pub use graphs::bridges;
 pub use hasher::StableHasher;
@@ -91,7 +91,7 @@ pub use matrix3::Mat3;
 pub use parts::{part_at, part_bound, part_bounds};
 pub use predicates::{in_circle, orient};
 pub use quadrature::{Integrand, QUADRATURE_MAX_INTERVALS, Quadrature};
-pub use range::{Meeting, Placement, Range, consecutive_stops, product_of_bounds};
+pub use range::{Meeting, Placement, Range, consecutive_stops, cross_of_ranges, product_of_bounds};
 pub use roots::{Polynomial, ROOT_MAX_STEPS, Roots};
 pub use sets::DisjointSets;
 pub use solve::{
