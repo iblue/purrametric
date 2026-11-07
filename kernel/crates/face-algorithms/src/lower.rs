@@ -7,8 +7,9 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Contact, CurveIntersection, CurveSurfacePoint, IntersectionError};
 use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, SINGULAR_PIVOT, Vec2, Vec3, classify as classify_value, compare_exact,
-    compare_parameters, touch_zone,
+    Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SINGULAR_PIVOT, Vec2, Vec3, clamp_exact,
+    classify as classify_value, compare_exact, compare_parameters, compare_with_tolerance, first_order_reach,
+    touch_zone,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeRef, FaceRef, VertexRef};
@@ -150,6 +151,55 @@ fn end_in_touch_zone(
     })
 }
 
+/// True if the zone of the transversal crossing `p` of `edge` with `face` reaches the boundary of the face: along the
+/// edge, over the reach tol / sin β at which a curve crossing a surface at the angle β leaves its tolerance
+/// ([`first_order_reach`]), a point of the edge lies on the boundary of the face or outside it. Within the tolerance
+/// the crossing lies anywhere in that stretch, and where the stretch meets the boundary the crossing is a place of
+/// the boundary, which the question of the edge against the edges of the face answers. The edge of a wall crossing the
+/// slanted side of a prism at 1.2° came 1.8·10⁻⁴ before the apex edge of the side, which lies on the wall within its
+/// tolerance; both places were events, and the cuts of the wall and of its neighbour ended at different ones.
+///
+/// Decision: asked only where the zone is longer than the minimum size of an edge with that tolerance
+/// ([`MIN_FEATURE_FACTOR`] times it), at angles below about 5.7°; the two ends of the stretch are classified in the
+/// face. A shorter zone that reaches the boundary leaves a piece of the edge between the crossing and the boundary
+/// below the minimum size, which the grouping of the points refuses. Asking at every angle below 30°, where the zone
+/// exceeds the tolerance by the linear resolution, raised the classifications of booleans of cylinders and tori by up
+/// to 40 % for no other result. Rejected: the tolerance of the event grown to the reach, which raises the tolerance of every vertex
+/// at a flat crossing and joins it with what lies in its zone elsewhere; snapping the crossing onto the boundary,
+/// which moves it along the edge without asking where the boundary is.
+///
+/// # Cost
+/// A derivative and a normal per transversal point; at a flat angle two evaluations, two projections and two
+/// classifications.
+fn zone_reaches_boundary(edge: EdgeRef<'_>, face: FaceRef<'_>, p: &CurveSurfacePoint, tol: f64) -> bool {
+    if p.contact != Contact::Transversal {
+        return false;
+    }
+    let curve = edge.curve();
+    let derivative = curve.derivative(p.t);
+    let Some(tangent) = derivative.normalized() else {
+        return false;
+    };
+    let normal = face.surface().normal(p.uv.x, p.uv.y);
+    let reach = first_order_reach(tangent.dot(normal), tol);
+    match compare_with_tolerance(reach, MIN_FEATURE_FACTOR * tol, LINEAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => return false,
+        Comparison::Greater => {}
+    }
+    let step = reach / derivative.length();
+    let (lo, hi) = (edge.t0(), edge.t1());
+    [p.t - step, p.t + step].into_iter().any(|t| {
+        let t = clamp_exact(
+            t,
+            lo,
+            hi,
+            "a parameter of the stretch about a crossing, kept on the edge",
+        );
+        let (uv, _) = face.surface().project(curve.eval(t), face.uv_box());
+        classify(face, uv) != Containment::Inside
+    })
+}
+
 /// See [`crate::FaceAlgorithmsEdgeRef::intersect_face`].
 pub(crate) fn intersect_face(edge: EdgeRef<'_>, face: FaceRef<'_>) -> Result<EdgeFaceIntersection, IntersectionError> {
     let curve = edge.curve();
@@ -162,6 +212,7 @@ pub(crate) fn intersect_face(edge: EdgeRef<'_>, face: FaceRef<'_>) -> Result<Edg
             !at_end(edge, p.position, LINEAR_RESOLUTION)
                 && !(p.contact == Contact::Tangential && touch_at_end_on_face(edge, face, p, tol))
                 && classify(face, p.uv) == Containment::Inside
+                && !zone_reaches_boundary(edge, face, p, tol)
         })
         .map(|p| EdgeFacePoint {
             t: p.t,

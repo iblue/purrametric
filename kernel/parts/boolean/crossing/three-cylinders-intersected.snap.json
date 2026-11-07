@@ -71,7 +71,7 @@
       "counters": {
         "CandidatePairs": 1,
         "Classifications": 17,
-        "CurveEvaluations": 4136,
+        "CurveEvaluations": 4140,
         "FaceIntersections": 1,
         "LeafCopies": 6,
         "NewtonSolves": 225,
@@ -94,7 +94,7 @@
       "counters": {
         "CandidatePairs": 10,
         "Classifications": 101,
-        "CurveEvaluations": 22180,
+        "CurveEvaluations": 22196,
         "CurveSurfaceIntersections": 4,
         "FaceIntersections": 4,
         "LeafCopies": 14,
