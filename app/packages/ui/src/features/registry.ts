@@ -19,6 +19,7 @@ import {
   type SpecOf,
 } from './feature-module';
 import { FILLET_FEATURE } from './fillet-feature';
+import { LOFT_FEATURE } from './loft-feature';
 import { PLANE_FEATURE } from './plane-feature';
 import { REVOLVE_FEATURE } from './revolve-feature';
 import { SKETCH_FEATURE } from './sketch-feature';
@@ -30,6 +31,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   extrude: EXTRUDE_FEATURE,
   revolve: REVOLVE_FEATURE,
   sweep: SWEEP_FEATURE,
+  loft: LOFT_FEATURE,
   boolean: BOOLEAN_FEATURE,
   fillet: FILLET_FEATURE,
   chamfer: CHAMFER_FEATURE,
@@ -55,6 +57,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.revolve, spec);
     case 'sweep':
       return apply(FEATURES.sweep, spec);
+    case 'loft':
+      return apply(FEATURES.loft, spec);
     case 'boolean':
       return apply(FEATURES.boolean, spec);
     case 'fillet':
@@ -97,6 +101,7 @@ const MODULES: readonly AnyFeatureModule[] = [
   FEATURES.extrude,
   FEATURES.revolve,
   FEATURES.sweep,
+  FEATURES.loft,
   FEATURES.boolean,
   FEATURES.fillet,
   FEATURES.chamfer,

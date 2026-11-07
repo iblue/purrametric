@@ -163,6 +163,13 @@ const BODIES = {
     `C15.84 6.52 8.16 6.52 3.43 9.25" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M7.41 17.15L7.41 11.55C9.95 10.09 14.05 10.09 16.59 11.55L16.59 17.15M16.59 11.55L20.57 9.25"` +
     ` stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  // A frustum lofted from a large square section below to a small one above.
+  loft:
+    `<path d="M12 4.5L16.33 7L12 9.5L7.67 7Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M3.34 17L12 22L12 9.5L7.67 7Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M12 22L20.66 17L16.33 7L12 9.5Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12 4.5L16.33 7L20.66 17L12 22L3.34 17L7.67 7Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.67 7L12 9.5L16.33 7M12 9.5L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
   boolean:
     `<path d="M8.06 5.98L15.85 10.48L10.22 13.73L2.43 9.23Z" fill="${GREY_LIGHT}" stroke="none"/>` +
     `<path d="M2.43 9.23L10.22 13.73L10.22 20.23L2.43 15.73Z" fill="${GREY_MID}" stroke="none"/>` +

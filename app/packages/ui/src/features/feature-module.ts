@@ -223,3 +223,35 @@ export function nameListField<S>(
     renamed: (spec, rename) => set(spec, get(spec).map(rename)),
   };
 }
+
+/**
+ * The selection field of one optional name, on parameters of type `S` that hold it where `get` and `set` say. Picking
+ * the name `accept` makes of a hit (by default the name of an object of one of the field's kinds) replaces the name, or
+ * clears it if it is the same; a hit it makes no name of does not fit the field.
+ *
+ * # Preconditions
+ * `set` stores the name so that `get` returns it.
+ */
+export function optionalNameField<S>(
+  texts: Pick<SpecField<S>, 'id' | 'label' | 'hint' | 'kinds'>,
+  get: (spec: S) => NameId | null,
+  set: (spec: S, name: NameId | null) => S,
+  accept: (hit: PickedObject, spec: S, state: AppState) => NameId | null = namedOfKinds(texts.kinds),
+): SpecField<S> {
+  return {
+    ...texts,
+    items(spec) {
+      const name = get(spec);
+      return name === null ? [] : nameItems([name]);
+    },
+    pick(spec, hit, state) {
+      const name = accept(hit, spec, state);
+      return name === null ? null : set(spec, get(spec) === name ? null : name);
+    },
+    remove: (spec) => set(spec, null),
+    renamed(spec, rename) {
+      const name = get(spec);
+      return name === null ? spec : set(spec, rename(name));
+    },
+  };
+}

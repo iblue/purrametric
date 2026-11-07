@@ -112,6 +112,7 @@ export const en = {
   'tip.revolve': 'Turn regions of a sketch about an axis into a body.',
   'tip.sweep':
     'Sweep regions of a sketch along a path of lines, arcs and ellipses into a body, twisted about the path if wanted.',
+  'tip.loft': 'Loft regions of several sketches into a body, one section per sketch in the order picked.',
   'tip.fillet': 'Round edges with a radius.',
   'tip.chamfer': 'Cut edges along a straight chord: equal offsets, two offsets, or an offset and an angle.',
   'tip.xray': 'See inside the kernel: name, geometry and mesh of a face, an edge or a vertex.',
@@ -277,6 +278,11 @@ export const en = {
   'sweep.path': 'Path',
   'sweep.pathHint': 'Pick lines, arcs and ellipses of a sketch that form a chain.',
   'sweep.twist': 'Twist',
+  'loft.sections': 'Sections',
+  'loft.sectionsHint':
+    'Pick regions of two or more sketches, in the order the loft runs through them: one section per sketch.',
+  'loft.start': 'Start',
+  'loft.startHint': 'Optional: pick a corner point of a section where the matching of the sections begins.',
   'toolBody.operationSection': 'Result',
   'toolBody.operation': 'Operation',
   'toolBody.operation.newBody': 'New body',
@@ -663,6 +669,11 @@ export const en = {
   'error.Parameter.AxisNotStraight': '{o0} is not straight. Choose a line or a straight edge as the axis.',
   'error.Parameter.PathFromDifferentSketches':
     'The path lies in more than one sketch ({objects}). Choose lines and arcs of one sketch.',
+  'error.Parameter.TooFewSections': 'A loft needs regions of at least two sketches, one section per sketch.',
+  'error.Parameter.SectionNotConnected':
+    'The regions chosen in {o0} form more than one profile. A section is one connected profile.',
+  'error.Parameter.StartNotOnSection':
+    'The start is no point of a section at a corner of its outer boundary. Pick such a corner, or none.',
   'error.Parameter.PathOffProfile':
     'The path does not start in the plane of the profile (distance {n0} mm). Let the path begin on that plane.',
   'error.Parameter.NotPlanarFace': '{o0} is not planar. Choose a planar face or a plane.',
@@ -719,6 +730,25 @@ export const en = {
     'The path is closed, but the twist is no whole number of turns: the profile would not meet itself at the start.',
   'error.Operation.Sweep.Reverses':
     'The path leads the profile back to the other side of its plane; the body would fold onto itself.',
+  'error.Operation.Loft.SectionAlongLoft':
+    'The plane of {o0} runs along the loft. The sections must lie across the direction from one to the next.',
+  'error.Operation.Loft.LoopCountMismatch':
+    '{o0} has another number of boundaries (holes) than the section before it. Every section needs as many.',
+  'error.Operation.Loft.HolesAmbiguous':
+    'The holes of {o0} cannot be matched to those of the section before: two lie as near to one of them.',
+  'error.Operation.Loft.TooShort': '{o0} lies too close to the plane of the section before it.',
+  'error.Operation.Loft.PieceTooShort':
+    'Matching {o0} to its neighbour splits it into a piece shorter than the minimum size.',
+  'error.Operation.Loft.MatchAmbiguous':
+    'Two corners of {o0} fall to the same corner of its neighbour; the sections cannot be matched.',
+  'error.Operation.Loft.Reverses.Start':
+    'The loft leaves the first section to both sides; the body would fold onto itself.',
+  'error.Operation.Loft.Reverses.End':
+    'The loft leaves the last section to both sides; the body would fold onto itself.',
+  'error.Operation.Loft.Folds':
+    'A side face of the loft folds over itself (piece {n0}). Change the sections or the start of the matching.',
+  'error.Operation.Loft.NotConverged': 'A side face of the loft could not be computed (piece {n0}).',
+  'error.Operation.Loft.CrossesItself': 'The loft runs through itself.',
   'error.Operation.Offset.TooCurved': 'The offset is too large for the curvature of the surface.',
   'error.Operation.Blend.LaminarEdge': '{o0} is an open edge and cannot be rounded or chamfered.',
   'error.Operation.Blend.SlitEdge': '{o0} lies twice in the same face and cannot be rounded or chamfered.',

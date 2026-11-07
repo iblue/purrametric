@@ -11,6 +11,7 @@ import {
   type FeatureModule,
   type FeaturePageProps,
   openPage,
+  optionalNameField,
   type SelectionField,
   type SpecOf,
 } from './feature-module';
@@ -133,21 +134,12 @@ const REGIONS: SelectionField<'revolve'> = regionsField();
 const SCOPE: SelectionField<'revolve'> = scopeField();
 
 /** The field of the axis: one line, which a new pick replaces. */
-const AXIS: SelectionField<'revolve'> = {
-  id: 'axis',
-  label: 'revolve.axis',
-  hint: 'revolve.axisHint',
-  kinds: ['sketchCurve', 'edge'],
-  items: (spec) => (spec.axis === null ? [] : [{ kind: 'name', name: spec.axis }]),
-  pick(spec, hit, state) {
-    if (hit.kind === 'basePlane' || hit.kind === 'origin' || !isAxis(state, hit.name)) {
-      return null;
-    }
-    return { ...spec, axis: spec.axis === hit.name ? null : hit.name };
-  },
-  remove: (spec) => ({ ...spec, axis: null }),
-  renamed: (spec, rename) => ({ ...spec, axis: spec.axis === null ? null : rename(spec.axis) }),
-};
+const AXIS: SelectionField<'revolve'> = optionalNameField(
+  { id: 'axis', label: 'revolve.axis', hint: 'revolve.axisHint', kinds: ['sketchCurve', 'edge'] },
+  (spec) => spec.axis,
+  (spec, axis) => ({ ...spec, axis }),
+  (hit, _, state) => (hit.kind !== 'basePlane' && hit.kind !== 'origin' && isAxis(state, hit.name) ? hit.name : null),
+);
 
 /** Whether the parameters describe a revolution the kernel can build. */
 function complete(spec: RevolveSpec): boolean {

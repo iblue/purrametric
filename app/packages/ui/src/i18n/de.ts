@@ -115,6 +115,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.sweep':
     'Bereiche einer Skizze entlang eines Pfads aus Linien, Bögen und Ellipsen zu einem Körper austragen, auf Wunsch ' +
     'um den Pfad verdreht.',
+  'tip.loft':
+    'Bereiche mehrerer Skizzen zu einem Körper ausformen, ein Querschnitt je Skizze in der Reihenfolge der Auswahl.',
   'tip.fillet': 'Kanten mit einem Radius verrunden.',
   'tip.chamfer':
     'Kanten entlang einer geraden Sehne abschrägen: gleiche Abstände, zwei Abstände oder Abstand und Winkel.',
@@ -284,6 +286,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sweep.path': 'Pfad',
   'sweep.pathHint': 'Linien, Bögen und Ellipsen einer Skizze wählen, die eine Kette bilden.',
   'sweep.twist': 'Verdrehung',
+  'loft.sections': 'Querschnitte',
+  'loft.sectionsHint':
+    'Bereiche von zwei oder mehr Skizzen wählen, in der Reihenfolge, in der die Ausformung sie durchläuft: ein ' +
+    'Querschnitt je Skizze.',
+  'loft.start': 'Start',
+  'loft.startHint':
+    'Optional: einen Eckpunkt eines Querschnitts wählen, an dem die Zuordnung der Querschnitte beginnt.',
   'toolBody.operationSection': 'Ergebnis',
   'toolBody.operation': 'Operation',
   'toolBody.operation.newBody': 'Neuer Körper',
@@ -688,6 +697,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.AxisNotStraight': '{o0} ist nicht gerade. Eine Linie oder eine gerade Kante als Achse wählen.',
   'error.Parameter.PathFromDifferentSketches':
     'Der Pfad liegt in mehr als einer Skizze ({objects}). Linien und Bögen einer Skizze wählen.',
+  'error.Parameter.TooFewSections':
+    'Eine Ausformung braucht Bereiche von mindestens zwei Skizzen, einen Querschnitt je Skizze.',
+  'error.Parameter.SectionNotConnected':
+    'Die in {o0} gewählten Bereiche bilden mehr als ein Profil. Ein Querschnitt ist ein zusammenhängendes Profil.',
+  'error.Parameter.StartNotOnSection':
+    'Der Start ist kein Punkt eines Querschnitts an einer Ecke seines äußeren Rands. Eine solche Ecke wählen oder keine.',
   'error.Parameter.PathOffProfile':
     'Der Pfad beginnt nicht in der Ebene des Profils (Abstand {n0} mm). Den Pfad auf dieser Ebene beginnen lassen.',
   'error.Parameter.NotPlanarFace': '{o0} ist nicht eben. Eine ebene Fläche oder eine Ebene wählen.',
@@ -750,6 +765,26 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'nicht auf sich selbst.',
   'error.Operation.Sweep.Reverses':
     'Der Pfad führt das Profil auf die andere Seite seiner Ebene zurück; der Körper würde sich selbst überlagern.',
+  'error.Operation.Loft.SectionAlongLoft':
+    'Die Ebene von {o0} verläuft entlang der Ausformung. Die Querschnitte müssen quer zur Richtung von einem zum ' +
+    'nächsten liegen.',
+  'error.Operation.Loft.LoopCountMismatch':
+    '{o0} hat eine andere Zahl von Rändern (Löchern) als der Querschnitt davor. Jeder Querschnitt braucht gleich viele.',
+  'error.Operation.Loft.HolesAmbiguous':
+    'Die Löcher von {o0} lassen sich denen des Querschnitts davor nicht zuordnen: Zwei liegen einem gleich nahe.',
+  'error.Operation.Loft.TooShort': '{o0} liegt zu nahe an der Ebene des Querschnitts davor.',
+  'error.Operation.Loft.PieceTooShort':
+    'Die Zuordnung von {o0} zu seinem Nachbarn teilt ihn in ein Stück, das kürzer als die Mindestgröße ist.',
+  'error.Operation.Loft.MatchAmbiguous':
+    'Zwei Ecken von {o0} fallen auf dieselbe Ecke seines Nachbarn; die Querschnitte lassen sich nicht zuordnen.',
+  'error.Operation.Loft.Reverses.Start':
+    'Die Ausformung verlässt den ersten Querschnitt zu beiden Seiten; der Körper würde sich auf sich selbst falten.',
+  'error.Operation.Loft.Reverses.End':
+    'Die Ausformung verlässt den letzten Querschnitt zu beiden Seiten; der Körper würde sich auf sich selbst falten.',
+  'error.Operation.Loft.Folds':
+    'Eine Seitenfläche der Ausformung faltet sich (Stück {n0}). Die Querschnitte oder den Start der Zuordnung ändern.',
+  'error.Operation.Loft.NotConverged': 'Eine Seitenfläche der Ausformung ließ sich nicht berechnen (Stück {n0}).',
+  'error.Operation.Loft.CrossesItself': 'Die Ausformung durchdringt sich selbst.',
   'error.Operation.Offset.TooCurved': 'Der Versatz ist zu groß für die Krümmung der Fläche.',
   'error.Operation.Blend.LaminarEdge': '{o0} ist eine offene Kante und lässt sich nicht verrunden oder fasen.',
   'error.Operation.Blend.SlitEdge': '{o0} liegt zweimal in derselben Fläche und lässt sich nicht verrunden oder fasen.',
