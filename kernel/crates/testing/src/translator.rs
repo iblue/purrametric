@@ -6428,7 +6428,7 @@ mod tests {
             assert_eq!(round.sets()[0].targets.len(), 1, "{absent}");
             assert!(
                 matches!(
-                    translate(&format!("{base}\n{}", fillet(&[absent.clone()], 1.0, ""))).err(),
+                    translate(&format!("{base}\n{}", fillet(std::slice::from_ref(&absent), 1.0, ""))).err(),
                     Some(TranslationError::Query(_))
                 ),
                 "alone it names nothing: {absent}"
