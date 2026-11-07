@@ -613,9 +613,10 @@ impl Surface {
     /// periodic directions unrolled to lie nearest to `start`, where an end of the surface (the apex of a cone, the end
     /// of the arc of a spindle) can be that nearest point. Where it lies outside `region`, and on every other surface,
     /// the foot is sought by Newton on the gradient of ½·|S − p|² from `start` clamped into `region`
-    /// ([`SurfaceDerivatives::squared_distance_derivatives`]), until the gradient is below `accuracy` times the larger
-    /// of |S_u| and |S_v| at the start, so `accuracy` is a distance along the surface. Newton finds a foot of the
-    /// nearest kind, not surely the nearest point: a projection seeks it from several starts.
+    /// ([`SurfaceDerivatives::squared_distance_derivatives`]), until each component of the gradient is below `accuracy`
+    /// times the speed of its own direction at the start, |S_u| or |S_v|, so `accuracy` is a distance along the surface
+    /// in both directions. Newton finds a foot of the nearest kind, not surely the nearest point: a projection seeks it
+    /// from several starts.
     ///
     /// Decision: the closed form is the special case of Newton and keeps its contract, up to which foot it is: from a
     /// `start` near a foot both agree within `accuracy`; from a far one Newton may end at a farther stationary point
@@ -684,6 +685,17 @@ impl Surface {
     }
 }
 
+/// The smallest speed along one direction, as a part of the larger speed, by which [`foot`] divides the component of
+/// the gradient of that direction: where a direction degenerates (next to a pole) the target stays above the rounding
+/// of the gradient, 10⁻¹⁶ of its size, down to accuracies of 10⁻¹⁰ mm.
+///
+/// Decision: the target per direction, not the larger speed for both as before. A patch of a file over a range of 0.008
+/// of its parameter has a speed of 340 mm per unit across and 2 along: a foot stopped 2 · 10⁻⁶ mm from where it belongs
+/// along the slow direction, at an accuracy of 10⁻⁸ mm, and feet of neighbouring points scattered by more than the
+/// accuracy of the fit that asks for them, which failed. A thousandth leaves such a ratio to the speed and depends on
+/// nothing else than the rounding of the gradient.
+const FOOT_SPEED_RATIO: f64 = 1e-3;
+
 /// Asserts the preconditions of a foot.
 fn assert_foot_is_asked_well(region: Box2, accuracy: f64) {
     assert!(
@@ -734,13 +746,31 @@ pub(crate) fn foot<S: SurfaceEval + ?Sized>(
     {
         return Err(SolveError::Singular);
     }
+    // Each row of the gradient per the speed of its own direction, so that the target is a distance along that
+    // direction; held off the larger speed where a direction degenerates.
+    let least = scale * FOOT_SPEED_RATIO;
+    let weight = |speed: f64| {
+        1.0 / larger_exact(
+            speed,
+            least,
+            "a speed and the bound that holds it off zero; a tie changes nothing",
+        )
+    };
+    let weights = [weight(first.at(1, 0).length()), weight(first.at(0, 1).length())];
+    let weighted = |(mut f, mut j): ([f64; 2], [[f64; 2]; 2])| {
+        for row in 0..2 {
+            f[row] *= weights[row];
+            j[row] = j[row].map(|x| x * weights[row]);
+        }
+        (f, j)
+    };
     let x = Newton::solve_from(
-        |x: &[f64; 2]| s.derivatives(x[0], x[1], 2).squared_distance_derivatives(p),
-        first.squared_distance_derivatives(p),
+        |x: &[f64; 2]| weighted(s.derivatives(x[0], x[1], 2).squared_distance_derivatives(p)),
+        weighted(first.squared_distance_derivatives(p)),
         [start.x, start.y],
         [region.min.x, region.min.y],
         [region.max.x, region.max.y],
-        accuracy * scale,
+        accuracy,
     )?;
     Ok(Vec2::new(x[0], x[1]))
 }
