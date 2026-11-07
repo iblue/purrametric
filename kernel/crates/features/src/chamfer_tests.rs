@@ -1,11 +1,11 @@
 //! Tests of the chamfer feature on the block of the part tests: the measures and their conversion to offsets, the
 //! failures of the parameters and where the numbers lie.
 
-use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6, PI};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4, FRAC_PI_6, PI};
 
 use pm_analysis::prelude::*;
 use pm_naming::{Name, NameBody, Reference, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, tan};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, sin, tan};
 
 use pm_oriented_geometry::prelude::*;
 
@@ -125,8 +125,9 @@ fn flip_swaps_the_offsets_of_every_measure_that_has_a_side() {
         second: 3.0,
         flip,
     };
-    assert_eq!(two(false).offsets(FRAC_PI_2), Some([1.0, 3.0]));
-    assert_eq!(two(true).offsets(FRAC_PI_2), Some([3.0, 1.0]));
+    let [a, b] = two(false).offsets(FRAC_PI_2).expect("fits");
+    assert!((a - 1.0).abs() < EPS && (b - 3.0).abs() < EPS);
+    assert_eq!(two(true).offsets(FRAC_PI_2), Some([b, a]));
     let angled = |flip| ChamferMeasure::OffsetAngle {
         width: 2.0,
         angle: FRAC_PI_6,
@@ -185,6 +186,10 @@ fn the_chord_of_an_angle_makes_that_angle_with_the_right_support_at_every_openin
         let (c, s) = (pm_numerics::cos(wedge), pm_numerics::sin(wedge));
         let on_left = (right + left * c) / s;
         let on_right = (left + right * c) / s;
+        assert!(
+            (on_right - 1.0).abs() < EPS,
+            "the width lies on the right support: {opening} {angle}"
+        );
         let foot_left = Vec3::new(on_left, 0.0, 0.0);
         let foot_right = Vec3::new(on_right * c, on_right * s, 0.0);
         let chord = (foot_left - foot_right).normalized().expect("a chord");
@@ -194,15 +199,101 @@ fn the_chord_of_an_angle_makes_that_angle_with_the_right_support_at_every_openin
 }
 
 #[test]
-fn an_angle_that_cannot_run_between_the_supports_has_no_offsets() {
+fn two_lengths_lie_along_the_supports_at_every_opening() {
+    // The feet of the centre at the returned offsets, worked out in the plane of the cross section as above.
+    for opening in [0.8, 1.2, FRAC_PI_2, 1.9, 2.0 * FRAC_PI_3] {
+        let measure = ChamferMeasure::TwoOffsets {
+            first: 2.0,
+            second: 3.0,
+            flip: false,
+        };
+        let [left, right] = measure.offsets(opening).expect("fits");
+        let wedge = PI - opening;
+        let (c, s) = (pm_numerics::cos(wedge), pm_numerics::sin(wedge));
+        assert!(((left + right * c) / s - 2.0).abs() < EPS, "{opening}");
+        assert!(((right + left * c) / s - 3.0).abs() < EPS, "{opening}");
+    }
+    // By hand at a wedge of 60 degrees: (2 − 3/2) / sin 60 and (3 − 2/2) / sin 60.
+    let measure = ChamferMeasure::TwoOffsets {
+        first: 2.0,
+        second: 3.0,
+        flip: true,
+    };
+    let [left, right] = measure.offsets(2.0 * FRAC_PI_3).expect("fits");
+    assert!((left - 2.0 / sin(FRAC_PI_3)).abs() < EPS, "flipped");
+    assert!((right - 0.5 / sin(FRAC_PI_3)).abs() < EPS, "flipped");
+}
+
+#[test]
+fn equal_lengths_are_the_equal_offsets_whose_contacts_lie_there() {
+    // The special case against the general one: a width w has its contacts at w · tan(a/2).
+    for opening in [0.5, 1.0, FRAC_PI_2, 2.0, 2.8] {
+        let width = 1.5;
+        let on_support = width * tan(opening / 2.0);
+        let measure = ChamferMeasure::TwoOffsets {
+            first: on_support,
+            second: on_support,
+            flip: false,
+        };
+        let [left, right] = measure.offsets(opening).expect("fits");
+        assert!((left - width).abs() < EPS, "{opening}");
+        assert!((right - width).abs() < EPS, "{opening}");
+    }
+}
+
+#[test]
+fn lengths_whose_centre_leaves_the_wedge_have_an_offset_below_zero() {
+    let of = |first, second| ChamferMeasure::TwoOffsets {
+        first,
+        second,
+        flip: false,
+    };
+    // At a wedge of 60 degrees the left offset is (first − second / 2) / sin 60, below 0 from second > 2 · first on.
+    let opening = 2.0 * FRAC_PI_3;
+    let [left, right] = of(1.0, 5.0).offsets(opening).expect("two lengths fit every opening");
+    assert!((left - (1.0 - 2.5) / sin(FRAC_PI_3)).abs() < EPS);
+    assert!((right - (5.0 - 0.5) / sin(FRAC_PI_3)).abs() < EPS);
+    let [left, right] = of(5.0, 1.0).offsets(opening).expect("two lengths fit every opening");
+    assert!(left > 0.0 && right < 0.0, "the other side");
+    let [left, right] = of(1.0, 50.0).offsets(1.0).expect("two lengths fit every opening");
+    assert!(
+        left > 0.0 && right > 0.0,
+        "a wedge wider than a right angle keeps every centre"
+    );
+}
+
+#[test]
+fn only_a_measure_with_two_different_sides_has_a_side() {
+    assert!(!equal(1.0).has_side());
+    let two = |first, second| ChamferMeasure::TwoOffsets {
+        first,
+        second,
+        flip: false,
+    };
+    assert!(!two(1.0, 1.0).has_side());
+    assert!(two(1.0, 1.1).has_side());
+    let angle = ChamferMeasure::OffsetAngle {
+        width: 1.0,
+        angle: FRAC_PI_4,
+        flip: false,
+    };
+    assert!(
+        angle.has_side(),
+        "at 45 degrees the sides differ wherever the edge is not right-angled"
+    );
+}
+
+#[test]
+fn an_angle_at_or_above_the_opening_has_no_offsets() {
     let of = |angle| ChamferMeasure::OffsetAngle {
         width: 1.0,
         angle,
         flip: false,
     };
-    // Above the opening the chord misses the left support, below a − π/2 the centre leaves the wedge.
+    // At and above the opening the chord misses the left support; below a − π/2 the centre only leaves the wedge.
     assert_eq!(of(0.6).offsets(0.5), None);
-    assert_eq!(of(0.2).offsets(2.0), None);
+    let [_, right] = of(0.2).offsets(2.0).expect("reaches the left support");
+    assert!(right < 0.0, "the centre beyond the right support");
     assert_eq!(of(0.5).offsets(0.5), None, "on the limit");
     assert!(of(0.45).offsets(0.5).is_some());
 }

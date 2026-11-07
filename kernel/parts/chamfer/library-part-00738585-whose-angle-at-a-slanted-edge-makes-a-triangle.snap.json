@@ -1,0 +1,89 @@
+{
+  "test": "chamfer/library-part-00738585-whose-angle-at-a-slanted-edge-makes-a-triangle",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "e09a53ac8be3d969",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 5,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 50207.04135062457,
+      "area": 11434.381966650091,
+      "centroid": [
+        2.104285157088442e-17,
+        -3.1317917185404055e-16,
+        88.9940642998619
+      ],
+      "min": [
+        -9.525,
+        -9.525,
+        0.0
+      ],
+      "max": [
+        9.525,
+        9.525,
+        203.2
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Chamfer 2 · Blend(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))))",
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Chamfer 2 · Blend(Edge(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))))))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 145,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 3,
+        "CurveEvaluations": 265,
+        "LeafCopies": 4,
+        "Projections": 7,
+        "SurfaceEvaluations": 213,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Chamfer 2",
+      "counters": {
+        "Classifications": 3,
+        "CurveEvaluations": 327,
+        "LeafCopies": 4,
+        "Projections": 5,
+        "SurfaceEvaluations": 275
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 5,
+        "CurveEvaluations": 386,
+        "LeafCopies": 4,
+        "Projections": 8,
+        "SurfaceEvaluations": 343
+      }
+    }
+  ]
+}

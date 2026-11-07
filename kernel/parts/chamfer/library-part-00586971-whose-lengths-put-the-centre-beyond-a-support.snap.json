@@ -1,0 +1,90 @@
+{
+  "test": "chamfer/library-part-00586971-whose-lengths-put-the-centre-beyond-a-support",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "895d495b68f912b0",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 12,
+      "edges": 30,
+      "vertices": 20,
+      "genus": 0,
+      "volume": 13777.714237749555,
+      "area": 7897.325295546612,
+      "centroid": [
+        -88.79001760926063,
+        -2.2597713376235564,
+        41.40346517891541
+      ],
+      "min": [
+        -105.0,
+        -13.0,
+        0.0
+      ],
+      "max": [
+        -57.85088487178853,
+        11.7,
+        80.4346665274927
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 1), Revolve 1 · Side(Sketch 1 / Line 2)))",
+        "Chamfer 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 6), Revolve 1 · Side(Sketch 1 / Line 7)))",
+        "Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Right, Sketch 1 / Line 8 Right)›)",
+        "Revolve 1 · Side(Sketch 1 / Line 1)",
+        "Revolve 1 · Side(Sketch 1 / Line 2)",
+        "Revolve 1 · Side(Sketch 1 / Line 3)",
+        "Revolve 1 · Side(Sketch 1 / Line 4)",
+        "Revolve 1 · Side(Sketch 1 / Line 5)",
+        "Revolve 1 · Side(Sketch 1 / Line 6)",
+        "Revolve 1 · Side(Sketch 1 / Line 7)",
+        "Revolve 1 · Side(Sketch 1 / Line 8)",
+        "Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Right, Sketch 1 / Line 8 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 72
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 664,
+        "SurfaceEvaluations": 528
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 17,
+        "CurveEvaluations": 1091,
+        "CurveSurfaceIntersections": 30,
+        "LeafCopies": 9,
+        "Projections": 112,
+        "RootSteps": 12,
+        "SurfaceEvaluations": 805,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Chamfer 2",
+      "counters": {
+        "Classifications": 17,
+        "CurveEvaluations": 1168,
+        "CurveSurfaceIntersections": 30,
+        "LeafCopies": 10,
+        "Projections": 110,
+        "RootSteps": 14,
+        "SurfaceEvaluations": 875,
+        "SurfaceIntersections": 5
+      }
+    }
+  ]
+}

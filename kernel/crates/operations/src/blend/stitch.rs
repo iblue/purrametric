@@ -55,8 +55,9 @@ use pm_geometry::{Curve, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceE
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
-    Range, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, consecutive_stops, floored_tolerance,
-    larger_tolerance, largest_tolerance, orient, part_bound, second_order_reach, smaller_exact,
+    Range, Vec2, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance, consecutive_stops,
+    floored_tolerance, larger_tolerance, largest_tolerance, orient, part_bound, same_parameter, second_order_reach,
+    smaller_exact,
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
@@ -3042,7 +3043,7 @@ fn strips(
                     .iter()
                     .flat_map(|&p| traced.pieces[p].passed.into_iter().flatten()),
             )
-            .chain(inherited.iter().flat_map(|i| i.faces))
+            .chain(inherited.iter().flat_map(|i| i.bordered()))
             .chain(vanished.iter().flat_map(|&e| world.edge(e).faces().map(|f| f.id())))
             .flat_map(|s| support_pieces.get(&s).cloned().unwrap_or_default())
             .filter(|&f| world.faces().try_get(f).is_some())
@@ -3050,14 +3051,14 @@ fn strips(
         let blended: BTreeSet<EdgeId> = members
             .iter()
             .map(|&p| traced.pieces[p].edge)
-            .chain(inherited.iter().map(|i| i.edge))
+            .chain(inherited.iter().flat_map(|i| i.crossed()))
             .chain(vanished.iter().copied())
             .flat_map(|e| pieces_of(split_pieces, e))
             .collect();
         let mut stack: Vec<FaceId> = members
             .iter()
             .map(|&p| traced.pieces[p].edge)
-            .chain(inherited.iter().map(|i| i.edge))
+            .chain(inherited.iter().flat_map(|i| i.edges.iter().copied()))
             .chain(vanished.iter().copied())
             .flat_map(|e| world.edge(e).faces().map(|f| f.id()))
             .collect();
@@ -3527,13 +3528,14 @@ fn reroute(
                         .lanes()
                         .filter_map(|l| l.start_vertex().map(|v| v.id()))
                         .collect();
-                    let cycles = starts
-                        .iter()
-                        .filter(|v| on_this_loop.contains(v))
-                        .chain(starts.iter())
-                        .map(|&start| paths_between(&mine, &|k, s| vertex_of(k, s), start, start))
-                        .find(|cycles| !cycles.is_empty())
-                        .unwrap_or_default();
+                    let mut cycles = Vec::new();
+                    for &start in starts.iter().filter(|v| on_this_loop.contains(v)).chain(starts.iter()) {
+                        cycles = paths_between(&mine, &|k, s| vertex_of(k, s), start, start)
+                            .ok_or(BlendError::Unclosed(c))?;
+                        if !cycles.is_empty() {
+                            break;
+                        }
+                    }
                     // A cut in the wedge of another blend bounds nothing: two rounds of a wall overlapping across a
                     // bore each cut all of the bore, and each stays only up to their common ridge.
                     let oriented: Vec<&Vec<(usize, bool)>> = cycles
@@ -3602,17 +3604,18 @@ fn reroute(
             let (Some(start), Some(end)) = (start, end) else {
                 return Err(BlendError::Unclosed(c));
             };
-            let mut paths = paths_between(&mine, &|k, s| vertex_of(k, s), start, end);
+            let mut paths = paths_between(&mine, &|k, s| vertex_of(k, s), start, end).ok_or(BlendError::Unclosed(c))?;
             if paths.is_empty() {
                 let (past_from, past_to) = tips_beside_gap(world, traced, sheet_edges, from, to);
-                let widened = past_from.iter().find_map(|&(lane, vertex)| {
-                    past_to.iter().find_map(|&(other, beyond)| {
-                        let found = paths_between(&mine, &|k, s| vertex_of(k, s), vertex, beyond);
-                        (!found.is_empty()).then_some((lane, other, found))
-                    })
-                });
-                if let Some((lane, other, found)) = widened {
-                    (from, to, paths) = (lane, other, found);
+                'widen: for &(lane, vertex) in &past_from {
+                    for &(other, beyond) in &past_to {
+                        let found = paths_between(&mine, &|k, s| vertex_of(k, s), vertex, beyond)
+                            .ok_or(BlendError::Unclosed(c))?;
+                        if !found.is_empty() {
+                            (from, to, paths) = (lane, other, found);
+                            break 'widen;
+                        }
+                    }
                 }
             }
             if paths.len() > 1 && mitres_beyond {
@@ -3631,6 +3634,7 @@ fn reroute(
             if paths.len() > 1 {
                 paths.retain(|path| !path.iter().any(|&(k, _)| k < n && beyond_contacts[k]));
             }
+            paths.retain(|path| !runs_around_the_back(world, c, path, cuts));
             if paths.len() > 1 {
                 // A cut can run around a crossing face in either direction between the same anchors. Only a path
                 // with the retained material on its left can replace the old loop. The other arc of a bore, for
@@ -4021,6 +4025,56 @@ fn ring_facing_rim(
     })
 }
 
+/// Whether `path` runs around the back of the surface of `c`, so that it cannot bound the face: the face takes less than
+/// half a period of a periodic surface (a band of a round on a cylinder), and the path travels half a period or more.
+/// Two points of such a face are joined across it by the shorter way; the longer one leaves the face on the far side,
+/// where the surface bounds nothing of the body, and a loop along it does not close in the parameter plane.
+///
+/// Decision: refused, whether it is the only path or not, so that the gap has no path and the blend reports it. Taking
+/// it leaves a loop the check of the result finds as a bug (library parts 00635830 and 00993717, where a plane cuts a
+/// round of radius 2 along the far arc of an ellipse and no cut gives the near arc). No part test has such a path, so
+/// that a face that grows around a cylinder is not lost by this. Rejected: the shorter of several paths as the choice,
+/// which decides nothing where there is one; a loop closed by a period, which is the same wrong boundary.
+///
+/// # Cost
+/// O(cuts on the path) evaluations on a periodic surface, none otherwise; the box of the face in the parameter plane
+/// only for a path that travels that far.
+fn runs_around_the_back(world: &World, c: FaceId, path: &[(usize, bool)], cuts: &[SewCut]) -> bool {
+    let face = world.face(c);
+    let periods = face.surface().periods();
+    let below_half = |value: f64, period: f64| match compare_parameters(value, period / 2.0) {
+        Comparison::Less => true,
+        Comparison::Within | Comparison::Greater => false,
+    };
+    // The way between two points of a cut along one parameter, the shorter way around its period: a cut runs less than
+    // half a period between its end and its middle, being a piece of a section the face meets once.
+    let travels_far = |period: f64, coordinate: fn(Vec2) -> f64| {
+        let step = |from: f64, to: f64| {
+            let turns = (to - from) / period;
+            (turns - turns.round()).abs() * period
+        };
+        let travel: f64 = path
+            .iter()
+            .filter(|&&(k, _)| k < cuts.len())
+            .map(|&(k, _)| {
+                let cut = &cuts[k];
+                let at = |t: f64| coordinate(cut.on_other.eval(t));
+                let middle = at((cut.t0 + cut.t1) / 2.0);
+                step(at(cut.t0), middle) + step(middle, at(cut.t1))
+            })
+            .sum();
+        !below_half(travel, period)
+    };
+    let far_u = periods.0.filter(|&p| travels_far(p, |uv| uv.x));
+    let far_v = periods.1.filter(|&p| travels_far(p, |uv| uv.y));
+    if far_u.is_none() && far_v.is_none() {
+        return false;
+    }
+    let span = face.uv_box();
+    far_u.is_some_and(|p| below_half(span.max.x - span.min.x, p))
+        || far_v.is_some_and(|p| below_half(span.max.y - span.min.y, p))
+}
+
 /// Whether the face `c` that stays lies to the left of `cut` along its curve, seen from the normal of the face: at the
 /// middle of the cut the side of the face out of the wedge of the piece, which is what the sheet takes (the material
 /// of a convex blend) or fills (the air of a concave one), and a face can grow or shrink to the cut alike. None where
@@ -4061,18 +4115,35 @@ fn centre_behind_face(world: &World, traced: &Traced, c: FaceId, cut: &SewCut) -
     }
 }
 
+/// How many partial paths [`paths_between`] looks at before it gives up: 2^16, so that it searches a face in full where
+/// a path has two ways to go at each of 16 cuts, more than a face that closes has. The number of paths grows with the
+/// factorial of the cuts where many of them join the same vertices: a chamfer far wider than its faces leaves that, and
+/// a search without a bound takes all memory within seconds (library part 00748184).
+const PATH_SEARCH_LIMIT: usize = 1 << 16;
+
 /// The paths from `start` to `end` along the cuts `mine`, each cut once, as (cut, forward) in the order of travel;
-/// `vertex(k, side)` the vertex at the start (0) or end (1) of cut k. A search over at most every cut, which a face
-/// has a handful of.
+/// `vertex(k, side)` the vertex at the start (0) or end (1) of cut k.
+///
+/// # Returns
+/// The paths; empty where there is none; `None` where the search exceeds [`PATH_SEARCH_LIMIT`], so that no answer is
+/// known. Several paths are that many open questions to the caller, so no path is chosen out of an incomplete list.
+///
+/// # Cost
+/// At most [`PATH_SEARCH_LIMIT`] partial paths, each a clone of its cuts.
 fn paths_between(
     mine: &[usize],
     vertex: &dyn Fn(usize, usize) -> Option<VertexId>,
     start: VertexId,
     end: VertexId,
-) -> Vec<Vec<(usize, bool)>> {
+) -> Option<Vec<Vec<(usize, bool)>>> {
     let mut out = Vec::new();
     let mut stack: Vec<(VertexId, Vec<(usize, bool)>)> = vec![(start, Vec::new())];
+    let mut searched = 0;
     while let Some((at, path)) = stack.pop() {
+        searched += 1;
+        if searched > PATH_SEARCH_LIMIT {
+            return None;
+        }
         if at == end && !path.is_empty() {
             out.push(path);
             continue;
@@ -4092,7 +4163,7 @@ fn paths_between(
             }
         }
     }
-    out
+    Some(out)
 }
 
 /// The lost faces: the strips (removed already, their edges `strip_edges`) and the consumed faces, and every face
@@ -5462,8 +5533,34 @@ mod tests {
 
     use pm_topology::{Direction, World};
 
-    use super::{CutPlace, SewCut, SewOther, check_sheet, split_cuts};
+    use super::{CutPlace, SewCut, SewOther, check_sheet, paths_between, split_cuts};
     use crate::imprint::{GroupMember, PointGroups};
+
+    #[test]
+    fn the_paths_between_two_vertices_are_every_way_along_the_cuts_once_each() {
+        let mut world = World::new();
+        let [a, b, c] = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|point| world.add_vertex(point, None, None));
+        // Two ways from a to b, one of them through c.
+        let cuts = [(a, b), (a, c), (c, b)];
+        let vertex = |k: usize, side: usize| Some(if side == 0 { cuts[k].0 } else { cuts[k].1 });
+        let paths = paths_between(&[0, 1, 2], &vertex, a, b).expect("a small search");
+        assert_eq!(paths.len(), 2, "directly and through c");
+        assert!(paths.contains(&vec![(0, true)]));
+        assert!(paths.contains(&vec![(1, true), (2, true)]));
+        let none = paths_between(&[1], &vertex, a, b).expect("a small search");
+        assert!(none.is_empty(), "nothing leads to b");
+    }
+
+    #[test]
+    fn a_search_for_paths_gives_up_instead_of_taking_all_memory() {
+        let mut world = World::new();
+        let [a, b, nowhere] = [Vec3::ZERO, Vec3::X, Vec3::Y].map(|point| world.add_vertex(point, None, None));
+        // Parallel cuts between two vertices and a goal that none reaches: every walk back and forth is tried, the
+        // factorial of the cuts.
+        let mine: Vec<usize> = (0..40).collect();
+        let vertex = |_: usize, side: usize| Some(if side == 0 { a } else { b });
+        assert_eq!(paths_between(&mine, &vertex, a, nowhere), None);
+    }
 
     /// The frame of the surfaces of the tests.
     fn axes() -> Frame {

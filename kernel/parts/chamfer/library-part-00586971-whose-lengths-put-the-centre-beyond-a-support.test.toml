@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A chamfer with two lengths at a sharp edge: the centre of its chord lies beyond one support, and the contact curves still lie at the lengths."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 12
+edges = 30
+vertices = 20
+genus = 0
+volume = 13777.714237749555
+area = 7897.325295546612
+centroid = [-88.79001760926063, -2.2597713376235564, 41.40346517891541]

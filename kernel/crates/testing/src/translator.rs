@@ -1485,17 +1485,14 @@ impl Builder<'_> {
         let measure = match map.get("chamferType") {
             None => equal(length("width")?),
             Some(Expr::Name(kind)) if kind.ends_with(".EQUAL_OFFSETS") => equal(length("width")?),
-            Some(Expr::Name(kind)) if kind.ends_with(".TWO_OFFSETS") => {
-                let (first, second) = (length("width1")?, length("width2")?);
-                match compare_with_tolerance(first, second, LINEAR_RESOLUTION) {
-                    Comparison::Within => equal(first),
-                    Comparison::Less | Comparison::Greater => ChamferMeasure::TwoOffsets {
-                        first,
-                        second,
-                        flip: false,
-                    },
-                }
-            }
+            Some(Expr::Name(kind)) if kind.ends_with(".TWO_OFFSETS") => ChamferMeasure::TwoOffsets {
+                first: length("width1")?,
+                second: length("width2")?,
+                flip: false,
+            },
+            // An angle of 45 degrees is an equal chamfer at every opening, as parts of the other system show: at an edge
+            // whose normals enclose 45 degrees (where a chord at that angle would never reach the other support) the
+            // contact curves of three parts lie at width · tan(a/2) on both sides, those of an equal chamfer.
             Some(Expr::Name(kind)) if kind.ends_with(".OFFSET_ANGLE") => {
                 let angle = map
                     .get("angle")
@@ -1519,7 +1516,7 @@ impl Builder<'_> {
         };
         let propagate = map.get("tangentPropagation") == Some(&Expr::Bool(true));
         let targets = self.blend_targets(map, "chamfer")?;
-        let sets = if matches!(measure, ChamferMeasure::Equal { .. }) {
+        let sets = if !measure.has_side() {
             vec![ChamferSet { targets, measure }]
         } else {
             let opposite = map.get("oppositeDirection") == Some(&Expr::Bool(true));
@@ -6292,23 +6289,34 @@ mod tests {
     }
 
     #[test]
-    fn a_chamfer_with_equal_offsets_is_equal_whatever_it_is_written_as() {
+    fn a_chamfer_keeps_the_measure_it_is_written_as() {
         let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
         let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
-        for more in [
-            ", \"width\" : 1 * mm",
-            ", \"chamferType\" : ChamferType.EQUAL_OFFSETS, \"width\" : 1 * mm",
-            ", \"chamferType\" : ChamferType.TWO_OFFSETS, \"width1\" : 1 * mm, \"width2\" : 1 * mm, \
-             \"oppositeDirection\" : true",
-            ", \"chamferType\" : ChamferType.OFFSET_ANGLE, \"width\" : 1 * mm, \"angle\" : 45 * degree, \
-             \"oppositeDirection\" : true",
+        for (more, measure) in [
+            (", \"width\" : 1 * mm", ChamferMeasure::Equal { width: 1.0 }),
+            (
+                ", \"chamferType\" : ChamferType.EQUAL_OFFSETS, \"width\" : 1 * mm",
+                ChamferMeasure::Equal { width: 1.0 },
+            ),
+            // Equal lengths along the faces are not equal offsets at an edge that is not right-angled, so they stay
+            // lengths; they have no side, so `oppositeDirection` changes nothing.
+            (
+                ", \"chamferType\" : ChamferType.TWO_OFFSETS, \"width1\" : 1 * mm, \"width2\" : 1 * mm, \
+                 \"oppositeDirection\" : true",
+                ChamferMeasure::TwoOffsets {
+                    first: 1.0,
+                    second: 1.0,
+                    flip: false,
+                },
+            ),
+            (
+                ", \"chamferType\" : ChamferType.OFFSET_ANGLE, \"width\" : 1 * mm, \"angle\" : 45 * degree, \
+                 \"oppositeDirection\" : true",
+                ChamferMeasure::Equal { width: 1.0 },
+            ),
         ] {
             let program = format!("{base}\n{}", chamfer(std::slice::from_ref(&cap), more));
-            assert_eq!(
-                chamfer_measure(&program),
-                ChamferMeasure::Equal { width: 1.0 },
-                "{more}"
-            );
+            assert_eq!(chamfer_measure(&program), measure, "{more}");
         }
     }
 
