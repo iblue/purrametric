@@ -4929,7 +4929,8 @@ fn a_chamfer_wider_than_the_mitre_of_two_chamfers_cuts_across_it() {
             assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
         } else {
             chamfer(&mut world, body, vec![side], 2.0, 2.0).expect("the chamfer across the mitre");
-            let overlap = 2.0 / 3.0 * 0.1f64.powi(3) + 2.0 * (1.9 * 0.1f64.powi(2) / 2.0 - 0.1f64.powi(3) / 6.0);
+            let d: f64 = 0.1;
+            let overlap = 2.0 / 3.0 * d * d * d + 2.0 * (1.9 * d * d / 2.0 - d * d * d / 6.0);
             assert_valid_with_volume(&mut world, body, before - 20.0 + overlap);
         }
     }
@@ -4989,4 +4990,42 @@ fn three_chamfers_at_a_corner_on_a_cone_stay_on_the_sheet_of_its_loop() {
         .expect("converges")
         .volume;
     assert!(left < full);
+}
+
+#[test]
+fn a_chamfer_under_a_rounded_slab_picks_the_arc_of_its_section_on_the_sheet_of_the_slab() {
+    // A block below a slab of x in [−33, 33] up to z = 25, its corners rounded by r = 5 about the axes at x = ±28,
+    // z = 20. The concave edge at y = 0, z = 10 by 15 fills the triangle of the legs 15 in a section up to the top of
+    // the slab; over t = |x| − 28 up to 5 the round takes the height 5 − √(25 − t²) off its tip, and the walls of the
+    // rounds grow down to the plane. There the plane cuts each cylinder in an ellipse, and only the arc of it on the
+    // sheet of the wall closes the loop of the wall.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::new(-33.0, -20.0, 0.0), Vec3::new(33.0, 0.0, 10.0));
+    let slab = block(&mut world, 2, Vec3::new(-33.0, 0.0, 0.0), Vec3::new(33.0, 2.0, 25.0));
+    world
+        .boolean(body, &[slab], BoolOp::Unite)
+        .expect("the pillar and the slab");
+    name_all(&mut world);
+    let corners = vec![
+        edge_between(&world, body, Vec3::new(-33.0, 0.0, 25.0), Vec3::new(-33.0, 2.0, 25.0)),
+        edge_between(&world, body, Vec3::new(33.0, 0.0, 25.0), Vec3::new(33.0, 2.0, 25.0)),
+    ];
+    fillet(&mut world, body, &[(corners, 5.0)]).expect("the rounds");
+    name_all(&mut world);
+    let before = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET)
+        .expect("converges")
+        .volume;
+    let edge = edge_between(&world, body, Vec3::new(-33.0, 0.0, 10.0), Vec3::new(33.0, 0.0, 10.0));
+    let alone = BlendOptions {
+        propagate: false,
+        ..BlendOptions::default()
+    };
+    let section = Arc::new(BlendSection::Chamfer(Law::Constant(15.0), Law::Constant(15.0)));
+    blend_sections(&mut world, body, &[(vec![edge], section)], alone).expect("the chamfer");
+    let t: f64 = 5.0;
+    let root = sqrt(25.0 - t * t);
+    let clipped = 25.0 * t - 5.0 * (t / 2.0 * root + 12.5 * asin(t / 5.0)) - t * t * t / 6.0;
+    assert_valid_with_volume(&mut world, body, before + 112.5 * 66.0 - 2.0 * clipped);
 }

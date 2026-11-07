@@ -2076,7 +2076,9 @@ impl Blended {
     /// use pm_geometry::{BlendSection, BlendStart, BlendSupport, Curve, Frame, Law, Line, NormalSide, Plane, Surface};
     /// use pm_numerics::{Vec2, Vec3};
     ///
-    /// let plane = |n: Vec3| Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, n, n.any_perpendicular()).expect("frame")));
+    /// let plane = |n: Vec3| {
+    ///     Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, n, n.any_perpendicular()).expect("frame")))
+    /// };
     /// let (front, top) = (plane(-Vec3::Y), plane(Vec3::Z));
     /// let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
     /// let blend = |section: BlendSection, folds: bool| {
@@ -2088,7 +2090,10 @@ impl Blended {
     ///         0.0,
     ///         5.0,
     ///         folds,
-    ///         BlendStart::Edge([front.uv_of(Vec3::ZERO, Vec2::ZERO).expect("a plane"), top.uv_of(Vec3::ZERO, Vec2::ZERO).expect("a plane")]),
+    ///         BlendStart::Edge([
+    ///             front.uv_of(Vec3::ZERO, Vec2::ZERO).expect("a plane"),
+    ///             top.uv_of(Vec3::ZERO, Vec2::ZERO).expect("a plane"),
+    ///         ]),
     ///     )
     ///     .expect("both fit between two perpendicular planes")
     /// };
