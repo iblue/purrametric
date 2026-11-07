@@ -90,6 +90,8 @@ mod extrude_tests;
 #[cfg(test)]
 mod fillet_tests;
 #[cfg(test)]
+mod hole_tests;
+#[cfg(test)]
 mod plane_tests;
 #[cfg(test)]
 mod tests;
