@@ -4898,3 +4898,61 @@ fn three_chamfers_of_a_concave_corner_end_in_a_flat_triangle_too() {
     let added = 3.0 * w * w / 2.0 * (4.0 - w) + w * w * w * 5.0 / 6.0;
     assert_valid_with_volume(&mut world, body, 1000.0 - 4.0 * 4.0 * 4.0 + added);
 }
+
+/// A block of 60 by 40 by 100 with the rim of its top chamfered by 5, its edges at the corner (60, 40) rounded as the
+/// array says, each with r = 5: the sharp edge below the corner and the mitre between the two bands above it. Returns
+/// the volume the rounds take off.
+fn lost_to_rounds_at_a_vertex_of_four_edges(sharp_edge: bool, mitre: bool) -> f64 {
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(60.0, 40.0, 100.0));
+    name_all(&mut world);
+    let top = |x: f64, y: f64| Vec3::new(x, y, 100.0);
+    let rim = [
+        edge_between(&world, body, top(0.0, 0.0), top(60.0, 0.0)),
+        edge_between(&world, body, top(60.0, 0.0), top(60.0, 40.0)),
+        edge_between(&world, body, top(60.0, 40.0), top(0.0, 40.0)),
+        edge_between(&world, body, top(0.0, 40.0), top(0.0, 0.0)),
+    ];
+    chamfer(&mut world, body, rim.to_vec(), 5.0, 5.0).expect("the chamfer of the rim");
+    let before = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET * 1000.0)
+        .expect("converges")
+        .volume;
+    let vertex = Vec3::new(60.0, 40.0, 95.0);
+    let mut chains = Vec::new();
+    if sharp_edge {
+        let edge = edge_between(&world, body, Vec3::new(60.0, 40.0, 0.0), vertex);
+        chains.push((vec![edge], 5.0));
+    }
+    if mitre {
+        let edge = edge_between(&world, body, Vec3::new(55.0, 35.0, 100.0), vertex);
+        chains.push((vec![edge], 5.0));
+    }
+    fillet(&mut world, body, &chains).expect("the rounds");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    let after = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET * 1000.0)
+        .expect("converges")
+        .volume;
+    before - after
+}
+
+#[test]
+fn rounds_of_two_edges_opposite_each_other_at_a_vertex_of_four_meet_at_their_common_tip() {
+    // The two rounds take off what each takes off alone, less what both take: the tip of the corner between the bands,
+    // which lies within the ball of the sharp edge and beyond the contact curves of the mitre.
+    let sharp_edge = lost_to_rounds_at_a_vertex_of_four_edges(true, false);
+    let mitre = lost_to_rounds_at_a_vertex_of_four_edges(false, true);
+    let both = lost_to_rounds_at_a_vertex_of_four_edges(true, true);
+    assert!(
+        both < sharp_edge + mitre,
+        "the rounds overlap at the tip: {both} of {sharp_edge} and {mitre}"
+    );
+    assert!(
+        both > sharp_edge.max(mitre),
+        "each takes something off the other leaves: {both}"
+    );
+}
