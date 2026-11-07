@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
-    AngleFrom, BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet,
-    Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
-    RevolveExtent, ToolOperation,
+    AngleFrom, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet, EndCondition, ExtrudeExtent, FeatureParameter,
+    FeatureSpec, FilletSet, Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle,
+    PointChoice, RevolveExtent, ToolOperation,
 };
 use pm_protocol::model::{MeshQualityView, ModelView, ViewKind};
 use pm_protocol::name::NameBody;
@@ -979,6 +979,104 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
         quality: None,
     }));
     assert!(none.is_empty(), "an edit that changes no parameters has no locations");
+}
+
+#[test]
+fn a_chamfer_refuses_empty_sets_and_tells_where_its_numbers_lie_and_every_measure_survives_the_file() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let lid = views[0]
+        .faces
+        .iter()
+        .map(|f| f.face)
+        .find(|&f| ui.text(f).contains("· End("))
+        .expect("the lid");
+    assert!(matches!(
+        ui.refused(RequestBody::Edit {
+            edit: FeatureEdit::Insert {
+                spec: FeatureSpec::Chamfer {
+                    sets: Vec::new(),
+                    propagate: true,
+                },
+            },
+            quality: None,
+        }),
+        RequestError::BadRequest { detail } if detail == "a chamfer has at least one set"
+    ));
+    let chamfer = |measure: ChamferMeasure| FeatureSpec::Chamfer {
+        sets: vec![ChamferSet {
+            targets: vec![lid],
+            measure,
+        }],
+        propagate: true,
+    };
+    let bad = ChamferMeasure::OffsetAngle {
+        width: 1.0,
+        angle: 0.0,
+        flip: false,
+    };
+    let (failed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: chamfer(bad) },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[2].status else {
+        panic!("an angle of 0 fails")
+    };
+    assert_eq!(error.code, "Parameter.ChamferAngleOutOfRange");
+    assert_eq!(error.numbers, vec![0.0]);
+    let name = failed.features[2].name;
+    let (_, _, parameters) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: name,
+            spec: chamfer(ChamferMeasure::TwoOffsets {
+                first: 1.0,
+                second: 2.0,
+                flip: true,
+            }),
+        },
+        quality: None,
+    }));
+    assert_eq!(
+        parameters.iter().map(|p| p.parameter).collect::<Vec<_>>(),
+        [
+            FeatureParameter::ChamferFirst { set: 0 },
+            FeatureParameter::ChamferSecond { set: 0 }
+        ]
+    );
+    part(ui.send(RequestBody::EndPreview));
+    for measure in [
+        ChamferMeasure::Equal { width: 1.5 },
+        ChamferMeasure::TwoOffsets {
+            first: 1.0,
+            second: 2.0,
+            flip: true,
+        },
+        ChamferMeasure::OffsetAngle {
+            width: 1.0,
+            angle: 0.5,
+            flip: true,
+        },
+    ] {
+        let (edited, _) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Replace {
+                feature: name,
+                spec: chamfer(measure),
+            },
+            quality: None,
+        }));
+        assert_eq!(edited.features[2].spec, chamfer(measure));
+        let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+            panic!("a file")
+        };
+        let mut fresh = Ui::new();
+        let (opened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
+        let FeatureSpec::Chamfer { sets, propagate } = &opened.features[2].spec else {
+            panic!("a chamfer: {:?}", opened.features[2].spec)
+        };
+        assert!(*propagate);
+        assert_eq!(sets[0].measure, measure);
+        assert_eq!(sets[0].targets.len(), 1);
+    }
 }
 
 #[test]

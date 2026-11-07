@@ -177,6 +177,17 @@ impl Coded for ParameterError {
             ParameterError::NothingToBlend => {
                 data.segment("NothingToBlend");
             }
+            ParameterError::ChamferAngleOutOfRange { angle } => {
+                data.segment("ChamferAngleOutOfRange").number(*angle);
+            }
+            ParameterError::ChamferAngleMissesSupport { edge, opening } => {
+                data.segment("ChamferAngleMissesSupport")
+                    .objects([edge])
+                    .number(*opening);
+            }
+            ParameterError::ChamferOpeningVaries { edge } => {
+                data.segment("ChamferOpeningVaries").objects([edge]);
+            }
             ParameterError::PierceFailed { edge, near } => {
                 data.segment("PierceFailed").objects([edge]);
                 data.position = Some(*near);

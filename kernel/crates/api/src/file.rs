@@ -30,9 +30,10 @@ use std::sync::Arc;
 
 use pm_arena::PersistentMap;
 use pm_features::{
-    AngleFrom, BasePlane, BooleanFeature, BooleanSpec, BugFile, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature,
-    FilletFeature, FilletSet, Overflow, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
-    RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, ToolOperation,
+    AngleFrom, BasePlane, BooleanFeature, BooleanSpec, BugFile, ChamferFeature, ChamferMeasure, ChamferSet,
+    EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature, FilletSet, Overflow, Part, PlaneChoice,
+    PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, RevolveExtent, RevolveFeature, SketchFeature,
+    SweepFeature, ToolOperation,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -247,6 +248,12 @@ enum FeatureFile {
         #[serde(default, skip_serializing_if = "OverflowFile::is_default")]
         overflow: OverflowFile,
     },
+    Chamfer {
+        name: NameIndex,
+        suppressed: bool,
+        sets: Vec<ChamferSetFile>,
+        propagate: bool,
+    },
     Plane {
         name: NameIndex,
         suppressed: bool,
@@ -262,6 +269,28 @@ enum FeatureFile {
 struct FilletSetFile {
     targets: Vec<ReferenceFile>,
     radius: f64,
+}
+
+/// A set of a chamfer: its edges or faces and its measure.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ChamferSetFile {
+    targets: Vec<ReferenceFile>,
+    measure: ChamferMeasureFile,
+}
+
+/// How far a chamfer cuts, the variants of the kernel's measure.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum ChamferMeasureFile {
+    Equal { width: f64 },
+    TwoOffsets { first: f64, second: f64, flip: bool },
+    OffsetAngle { width: f64, angle: f64, flip: bool },
 }
 
 /// What a fillet does where a round overflows a sharp edge. The default is not written, so
@@ -1038,6 +1067,27 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 Overflow::KeepEdgeOrFallback => OverflowFile::KeepEdgeOrFallback,
                 Overflow::KeepSurface => OverflowFile::KeepSurface,
             },
+        },
+        Feature::Chamfer(f) => FeatureFile::Chamfer {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            sets: f
+                .sets()
+                .iter()
+                .map(|s| ChamferSetFile {
+                    targets: s.targets.iter().map(|r| reference(r, table)).collect(),
+                    measure: match s.measure {
+                        ChamferMeasure::Equal { width } => ChamferMeasureFile::Equal { width },
+                        ChamferMeasure::TwoOffsets { first, second, flip } => {
+                            ChamferMeasureFile::TwoOffsets { first, second, flip }
+                        }
+                        ChamferMeasure::OffsetAngle { width, angle, flip } => {
+                            ChamferMeasureFile::OffsetAngle { width, angle, flip }
+                        }
+                    },
+                })
+                .collect(),
+            propagate: f.propagate(),
         },
         Feature::Plane(f) => FeatureFile::Plane {
             name: table.name(f.header().name()),
@@ -1852,6 +1902,32 @@ impl NameReader<'_> {
                     }),
                 )
             }
+            FeatureFile::Chamfer {
+                name, sets, propagate, ..
+            } => {
+                if sets.is_empty() {
+                    return Err(Refusal::BadRequest("a chamfer without sets".to_string()));
+                }
+                let sets = sets
+                    .iter()
+                    .map(|s| {
+                        let targets = s.targets.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
+                        Ok(ChamferSet {
+                            targets,
+                            measure: match s.measure {
+                                ChamferMeasureFile::Equal { width } => ChamferMeasure::Equal { width },
+                                ChamferMeasureFile::TwoOffsets { first, second, flip } => {
+                                    ChamferMeasure::TwoOffsets { first, second, flip }
+                                }
+                                ChamferMeasureFile::OffsetAngle { width, angle, flip } => {
+                                    ChamferMeasure::OffsetAngle { width, angle, flip }
+                                }
+                            },
+                        })
+                    })
+                    .collect::<Result<_, Refusal>>()?;
+                Feature::Chamfer(ChamferFeature::new(self.at(*name)?, sets, *propagate))
+            }
             FeatureFile::Plane {
                 name,
                 hidden,
@@ -1871,6 +1947,7 @@ impl NameReader<'_> {
         | FeatureFile::Sweep { suppressed, .. }
         | FeatureFile::Boolean { suppressed, .. }
         | FeatureFile::Fillet { suppressed, .. }
+        | FeatureFile::Chamfer { suppressed, .. }
         | FeatureFile::Plane { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)

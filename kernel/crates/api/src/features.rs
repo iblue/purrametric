@@ -3,7 +3,8 @@
 
 use pm_features::prelude::*;
 use pm_features::{
-    AngleFrom as KernelAngleFrom, BasePlane as KernelPlane, BooleanFeature, BooleanSpec, EndCondition as KernelEnd,
+    AngleFrom as KernelAngleFrom, BasePlane as KernelPlane, BooleanFeature, BooleanSpec, ChamferFeature,
+    ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, EndCondition as KernelEnd,
     ExtrudeExtent as KernelExtent, ExtrudeFeature, Feature, FeatureFailure, FeatureParameter as KernelParameter,
     FilletFeature, FilletSet, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part,
     PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle,
@@ -13,9 +14,10 @@ use pm_features::{
 use pm_naming::{Reference, Token};
 use pm_protocol::NameId;
 use pm_protocol::feature::{
-    AngleFrom, BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec,
-    FilletSet as WireFilletSet, Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition,
-    PlaneMiddle, PointChoice, RevolveExtent, ToolOperation,
+    AngleFrom, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure, ChamferSet as WireChamferSet,
+    EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet as WireFilletSet, Overflow,
+    ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, RevolveExtent,
+    ToolOperation,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -42,6 +44,32 @@ pub fn wire_plane(plane: KernelPlane) -> BasePlane {
         KernelPlane::Top => BasePlane::Top,
         KernelPlane::Front => BasePlane::Front,
         KernelPlane::Right => BasePlane::Right,
+    }
+}
+
+/// The wire form of the measure of a chamfer.
+fn wire_measure(measure: KernelChamferMeasure) -> WireChamferMeasure {
+    match measure {
+        KernelChamferMeasure::Equal { width } => WireChamferMeasure::Equal { width },
+        KernelChamferMeasure::TwoOffsets { first, second, flip } => {
+            WireChamferMeasure::TwoOffsets { first, second, flip }
+        }
+        KernelChamferMeasure::OffsetAngle { width, angle, flip } => {
+            WireChamferMeasure::OffsetAngle { width, angle, flip }
+        }
+    }
+}
+
+/// The kernel's form of the measure of a chamfer.
+fn kernel_measure(measure: WireChamferMeasure) -> KernelChamferMeasure {
+    match measure {
+        WireChamferMeasure::Equal { width } => KernelChamferMeasure::Equal { width },
+        WireChamferMeasure::TwoOffsets { first, second, flip } => {
+            KernelChamferMeasure::TwoOffsets { first, second, flip }
+        }
+        WireChamferMeasure::OffsetAngle { width, angle, flip } => {
+            KernelChamferMeasure::OffsetAngle { width, angle, flip }
+        }
     }
 }
 
@@ -189,6 +217,17 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 .collect(),
             propagate: f.propagate(),
             overflow: wire_overflow(f.overflow()),
+        },
+        Feature::Chamfer(f) => FeatureSpec::Chamfer {
+            sets: f
+                .sets()
+                .iter()
+                .map(|s| WireChamferSet {
+                    targets: s.targets.iter().map(|r| names.id(r.name())).collect(),
+                    measure: wire_measure(s.measure),
+                })
+                .collect(),
+            propagate: f.propagate(),
         },
         Feature::Plane(f) => FeatureSpec::Plane {
             definition: definition_view(f.definition(), names),
@@ -363,6 +402,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Sweep { .. } => Token::Sweep,
         FeatureSpec::Boolean { .. } => Token::Boolean,
         FeatureSpec::Fillet { .. } => Token::Fillet,
+        FeatureSpec::Chamfer { .. } => Token::Chamfer,
         FeatureSpec::Plane { .. } => Token::Plane,
     }
 }
@@ -373,7 +413,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] for an extrusion, revolution or sweep without regions, a revolution without an axis, a
-/// sweep without a path, a fillet without sets or a set without targets, or a name the session did not give;
+/// sweep without a path, a fillet or a chamfer without sets or a set without targets, or a name the session did not give;
 /// [`Refusal::NotInInput`] for an object that is not in `input`; [`Refusal::Reference`] for an object that cannot be
 /// found again reliably; [`Refusal::WrongState`] with `InputComputed` if `input` cannot be computed.
 pub fn build_feature(
@@ -493,6 +533,21 @@ pub fn build_feature(
             Ok(Feature::Fillet(
                 FilletFeature::new(name, sets, *propagate).with_overflow(kernel_overflow(*overflow)),
             ))
+        }
+        FeatureSpec::Chamfer { sets, propagate } => {
+            if sets.is_empty() {
+                return Err(Refusal::BadRequest("a chamfer has at least one set".to_string()));
+            }
+            let sets = sets
+                .iter()
+                .map(|s| {
+                    Ok(KernelChamferSet {
+                        targets: references(&s.targets, "a set of a chamfer cuts at least one edge", input, names)?,
+                        measure: kernel_measure(s.measure),
+                    })
+                })
+                .collect::<Result<_, Refusal>>()?;
+            Ok(Feature::Chamfer(ChamferFeature::new(name, sets, *propagate)))
         }
         FeatureSpec::Plane { definition, flip } => {
             let definition = kernel_definition(definition, input, names)?;
@@ -728,6 +783,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             BooleanOperation::Subtract { targets, tools, .. } => found.extend(targets.iter().chain(tools)),
         },
         Some(FeatureSpec::Fillet { sets, .. }) => found.extend(sets.iter().flat_map(|s| s.targets.iter().copied())),
+        Some(FeatureSpec::Chamfer { sets, .. }) => found.extend(sets.iter().flat_map(|s| s.targets.iter().copied())),
         None => {}
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -770,15 +826,21 @@ pub fn parameter_views(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Ve
     locations.iter().map(parameter_view).collect()
 }
 
+/// The index of a set of a fillet or a chamfer on the wire.
+fn wire_set(set: usize) -> u32 {
+    u32::try_from(set).expect("the sets of a feature are numbered on the wire")
+}
+
 /// The wire form of where a number of a feature's parameters lies.
 fn parameter_view(location: &ParameterLocation) -> ParameterView {
     let parameter = match location.parameter {
         KernelParameter::Extent => FeatureParameter::Extent,
         KernelParameter::First => FeatureParameter::First,
         KernelParameter::Second => FeatureParameter::Second,
-        KernelParameter::Radius(set) => FeatureParameter::Radius {
-            set: u32::try_from(set).expect("the sets of a fillet are numbered on the wire"),
-        },
+        KernelParameter::Radius(set) => FeatureParameter::Radius { set: wire_set(set) },
+        KernelParameter::ChamferFirst(set) => FeatureParameter::ChamferFirst { set: wire_set(set) },
+        KernelParameter::ChamferSecond(set) => FeatureParameter::ChamferSecond { set: wire_set(set) },
+        KernelParameter::ChamferAngle(set) => FeatureParameter::ChamferAngle { set: wire_set(set) },
         KernelParameter::Distance => FeatureParameter::Distance,
         KernelParameter::Angle => FeatureParameter::Angle,
         KernelParameter::Twist => FeatureParameter::Twist,
