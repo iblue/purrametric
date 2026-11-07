@@ -267,8 +267,9 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   }
   context.restore();
   const snapPoints: ScreenSnapPoint[] = [];
-  for (const { position, kind } of paint.snapPoints) {
-    const screen = project(position);
+  // A point is found where it is seen, which for the middle of a curve off the plane is not where it snaps to.
+  for (const { position, seen, kind } of paint.snapPoints) {
+    const screen = project(seen);
     if (screen) {
       snapPoints.push({ offered: kind, screen, position });
     }

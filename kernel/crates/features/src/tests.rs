@@ -1989,3 +1989,89 @@ fn the_sides_of_two_lines_in_a_row_are_one_face_with_both_names() {
     let expected = volume(block.part.state_after(1).expect("computed"));
     assert!((volume(state) - expected).abs() < 1e-9 * expected);
 }
+
+/// A part with one sketch on Right: a line from (−110, 6) to (0, 6) (edits 0–2), a construction line from (0, −6) to
+/// (−110, 6) (edits 3–4) and a point entity at (−55, 6) (edits 5–6).
+fn lines_on_right() -> Part {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let point = |x: f64, y: f64| SketchEdit::AddPoint {
+        position: Vec3::new(x, y, 0.0),
+    };
+    let line = |start: usize, end: usize, construction: bool| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(start),
+            end: created(end),
+        }),
+        construction,
+    };
+    let edits = [
+        point(-110.0, 6.0),
+        point(0.0, 6.0),
+        line(0, 1, false),
+        point(0.0, -6.0),
+        line(3, 0, true),
+        point(-55.0, 6.0),
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Point(pm_sketch::PointEntity { point: created(5) }),
+            construction: false,
+        },
+    ];
+    sketch_on(&mut part, PlaneChoice::Base(BasePlane::Right), &edits);
+    part
+}
+
+#[test]
+fn a_sketch_offers_its_drawn_curves_to_snap_to_in_another_plane() {
+    let part = lines_on_right();
+    let state = part.current();
+    let entry = state.sketches().next().expect("the sketch on Right");
+    let right = entry.sketch.frame();
+    let top = BasePlane::Top.frame(false);
+    let curves = state.snap_curves(&top, &[]);
+    let line = entry
+        .sketch
+        .entities()
+        .find(|(_, e)| matches!(e.geometry, EntityGeometry::Line(_)) && !e.construction)
+        .map(|(_, e)| e.name.clone())
+        .expect("the line");
+    assert_eq!(curves.len(), 1, "only the line: no construction line, no point entity");
+    assert_eq!(curves[0].name, line);
+    let EntityGeometry::Line(LineEntity { start, end }) = curves[0].geometry else {
+        panic!("a line seen from another plane is a line");
+    };
+    let image = |x: f64, y: f64| {
+        let local = top.local(right.global(Vec3::new(x, y, 0.0)));
+        Vec3::new(local.x, local.y, 0.0)
+    };
+    assert!(start.dist(image(-110.0, 6.0)) <= LINEAR_RESOLUTION);
+    assert!(end.dist(image(0.0, 6.0)) <= LINEAR_RESOLUTION);
+    // The middle of the line lies 6 above the plane of the sketch on Top, where the line on Right has it.
+    let source = curves[0]
+        .source
+        .expect("a curve outside the plane has its source points");
+    assert!(source.middle.dist(top.local(right.global(Vec3::new(-55.0, 6.0, 0.0)))) <= LINEAR_RESOLUTION);
+    assert!((source.middle.z.abs() - 6.0).abs() <= LINEAR_RESOLUTION);
+    assert_eq!(source.center, None);
+}
+
+#[test]
+fn a_hidden_sketch_offers_nothing_to_snap_to() {
+    let mut part = lines_on_right();
+    part.hide(0, true);
+    let top = BasePlane::Top.frame(false);
+    assert!(part.current().snap_curves(&top, &part.hidden()).is_empty());
+}
+
+#[test]
+fn a_sketch_beside_a_model_offers_its_curves_after_the_edges() {
+    let block = block();
+    let state = block.part.current();
+    let front = BasePlane::Front.frame(false);
+    let curves = state.snap_curves(&front, &[]);
+    let edges = state.snap_curves(&front, &[block.part.features()[0].name()]);
+    assert!(!edges.is_empty(), "the edges of the block, seen from the front");
+    assert_eq!(curves[..edges.len()], edges[..], "the edges come first");
+    let lines: Vec<&Name> = curves[edges.len()..].iter().map(|c| &c.name).collect();
+    // Seen from the front, the lines along y of the rectangle on Top stand along the normal: points, no curves.
+    assert_eq!(lines, [&block.lines[0], &block.lines[2]]);
+}

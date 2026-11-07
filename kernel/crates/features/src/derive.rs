@@ -30,13 +30,13 @@ use pm_numerics::{
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, Derived, DerivedKey, EllipseEntity, EllipticalArcEntity, EntityGeometry,
-    EntityId, LineEntity, SketchPointId, SnapCurve,
+    EntityId, LineEntity, SketchPointId, SnapCurve, SourcePoints,
 };
 use pm_topology::{EdgeId, FaceId, VertexRef};
 
 use crate::error::{FeatureError, ParameterError};
 use crate::reference::Located;
-use crate::state::State;
+use crate::state::{State, sketch_index};
 
 /// A curve to project with the names of what lies on it.
 struct CurveSource {
@@ -55,6 +55,22 @@ struct CurveSource {
     center: DerivedKey,
     /// The key of the point in the middle of the image of an arc.
     mid: DerivedKey,
+}
+
+impl CurveSource {
+    /// Where the curve has its middle and its centre in the coordinates of `frame`, off its plane z = 0 by its height
+    /// above it: the middle of its range, and the centre of a circle or an ellipse.
+    fn source_points(&self, frame: &Frame) -> SourcePoints {
+        let center = match &self.curve {
+            Curve::Circle(circle) => Some(circle.frame().origin()),
+            Curve::Ellipse(ellipse) => Some(ellipse.frame().origin()),
+            Curve::Line(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => None,
+        };
+        SourcePoints {
+            middle: frame.local(self.curve.eval((self.t0 + self.t1) / 2.0)),
+            center: center.map(|c| frame.local(c)),
+        }
+    }
 }
 
 /// What a derivation yields while it is built: points without duplicate keys, entities in the order of their sources.
@@ -234,29 +250,59 @@ impl State {
         }
     }
 
-    /// The edges of this state as curves a pointer in a sketch snaps to: each projected into the plane z = 0 of `frame`
-    /// as `Convert` projects it, named by the edge. An edge whose image no entity of a sketch can hold offers nothing,
-    /// and neither does one seen as a point: a pointer has no reference to take from it.
+    /// The edges of this state and the curves of its shown sketches as curves a pointer in a sketch snaps to: each
+    /// projected into the plane z = 0 of `frame` as `Convert` projects it, named by the edge or the entity. A curve whose
+    /// image no entity of a sketch can hold offers nothing, and neither does one seen as a point: a pointer has no
+    /// reference to take from it.
+    ///
+    /// Of a sketch, the entities the model view draws: those that are no construction geometry and no point entity, of
+    /// the sketches that are not hidden. Decision: the curves the user sees, so that a middle or a crossing is offered
+    /// exactly where a curve is drawn. Rejected: the construction geometry as well, whose middles would be targets on
+    /// nothing visible, and the sketches only, without the edges, which a sketch on a face needs as much.
     ///
     /// # Parameters
     /// - `frame`: the frame of the sketch.
+    /// - `hidden`: the names of the hidden features; a sketch among them offers nothing.
     ///
     /// # Returns
-    /// The curves, ascending by the ID of the edge.
+    /// The curves: first those of the edges, ascending by the ID of the edge, then those of the sketches in the order
+    /// of their features, each ascending by the ID of the entity.
     ///
     /// # Cost
-    /// One projection per edge of the world; the list is allocated.
-    pub fn snap_curves(&self, frame: &Frame) -> Vec<SnapCurve> {
+    /// One projection per edge of the world and per curve of a shown sketch, O(sketches · hidden) to leave out the
+    /// hidden sketches; the list is allocated.
+    pub fn snap_curves(&self, frame: &Frame, hidden: &[&Name]) -> Vec<SnapCurve> {
+        let edges = self
+            .world()
+            .edges()
+            .iter()
+            .map(|(id, _)| Source::Curve(Box::new(self.edge_source(id))));
+        let entities = self
+            .sketches()
+            .enumerate()
+            .filter(|(_, entry)| !hidden.contains(&&entry.name))
+            .flat_map(|(s, entry)| {
+                let s = sketch_index(s);
+                entry
+                    .sketch
+                    .entities()
+                    .filter(|(_, e)| !e.construction && !matches!(e.geometry, EntityGeometry::Point(_)))
+                    .filter_map(move |(e, _)| self.entity_source(s, e))
+            });
         let mut curves = Vec::new();
-        for (id, _) in self.world().edges().iter() {
-            let name = self.name_of(Located::Edge(id));
-            let source = Source::Curve(Box::new(self.edge_source(id)));
+        for source in edges.chain(entities) {
+            let Source::Curve(curve) = &source else {
+                panic!("an edge or an entity with a curve is a curve");
+            };
+            let name = curve.name.clone();
+            let points = curve.source_points(frame);
             let Ok(derived) = projection(vec![source], frame) else {
                 continue;
             };
             curves.extend(derived.entities.iter().map(|entity| SnapCurve {
                 name: name.clone(),
                 geometry: entity.geometry.map(|&point| derived.points[point].position),
+                source: Some(points),
             }));
         }
         curves
