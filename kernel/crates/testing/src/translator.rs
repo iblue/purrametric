@@ -1652,11 +1652,12 @@ impl Builder<'_> {
     }
 
     /// The criteria of a `BLEND_EDGE` of the fillet or chamfer `id`: the edge between its face `Blend` from the edge
-    /// `blendedFrom` names first and the face `blendedInto` names, where its contact curve lies. The edge the blend comes
-    /// from no longer exists; its name lives on as the source of that face.
+    /// `blendedFrom` names first and the face `blendedInto` names, where its contact curve lies; with an empty
+    /// `blendedInto` the edge between its faces `Blend` from the two edges `blendedFrom` names, where two bands meet at a
+    /// corner. The edges a blend comes from no longer exist; their names live on as the sources of those faces.
     ///
     /// An `OD(i)` among the data tells the pieces of one such edge apart by an order the kernel does not reproduce: it
-    /// is unsupported with its own reason. Rejected: all pieces, which rounds more than the program names.
+    /// is unsupported with its own reason. Rejected: all pieces, which blends more than the program names.
     ///
     /// # Errors
     /// [`TranslationError::Query`] for missing or malformed data; [`TranslationError::Unsupported`] for an `OD`.
@@ -1666,22 +1667,40 @@ impl Builder<'_> {
         {
             return Err(unsupported("blend edge disambiguation OD"));
         }
-        let first = |key: &str| match data.and_then(|d| d.get(key)) {
-            Some(Expr::List(list)) => list
-                .first()
-                .ok_or_else(|| query_error("what a blend edge names", query)),
-            Some(one) => Ok(one),
+        let list = |key: &str| match data.and_then(|d| d.get(key)) {
+            Some(Expr::List(list)) => Ok(list.iter().collect::<Vec<_>>()),
+            Some(one) => Ok(vec![one]),
             None => Err(query_error("what a blend edge names", query)),
         };
         let creators = self.creators(id)?;
-        let from = self.edge_criteria(first("blendedFrom")?)?;
-        let into = self.face_criteria(first("blendedInto")?)?;
-        Ok(from
-            .into_iter()
-            .map(|edge| EdgeCriterion::Blended {
-                creators: creators.clone(),
-                edge: Box::new(edge),
-                into: into.clone(),
+        let from = list("blendedFrom")?;
+        let into = list("blendedInto")?;
+        let first = from
+            .first()
+            .ok_or_else(|| query_error("what a blend edge names", query))?;
+        let edges = self.edge_criteria(first)?;
+        if let Some(face) = into.first() {
+            let into = self.face_criteria(face)?;
+            return Ok(edges
+                .into_iter()
+                .map(|edge| EdgeCriterion::Blended {
+                    creators: creators.clone(),
+                    edge: Box::new(edge),
+                    into: into.clone(),
+                })
+                .collect());
+        }
+        let [_, second] = from[..] else {
+            return Err(query_error("the two edges of a blend edge", query));
+        };
+        let seconds = self.edge_criteria(second)?;
+        Ok(edges
+            .iter()
+            .flat_map(|a| {
+                seconds.iter().map(|b| EdgeCriterion::BetweenBlends {
+                    creators: creators.clone(),
+                    edges: Box::new((a.clone(), b.clone())),
+                })
             })
             .collect())
     }
@@ -3126,6 +3145,12 @@ enum EdgeCriterion {
         edge: Box<EdgeCriterion>,
         into: Vec<FaceCriterion>,
     },
+    /// Both faces are faces `Blend` of one of `creators`, one from an edge that met the first of `edges` in the state
+    /// before it, the other from an edge that met the second: where two bands meet at a corner.
+    BetweenBlends {
+        creators: Vec<Name>,
+        edges: Box<(EdgeCriterion, EdgeCriterion)>,
+    },
 }
 
 impl EdgeCriterion {
@@ -3141,7 +3166,10 @@ impl EdgeCriterion {
                         .vertices()
                         .any(|v| v.faces().any(|f| faces.iter().any(|c| c.matches(f.name()))))
             }
-            EdgeCriterion::Between(..) | EdgeCriterion::Sides { .. } | EdgeCriterion::Blended { .. } => true,
+            EdgeCriterion::Between(..)
+            | EdgeCriterion::Sides { .. }
+            | EdgeCriterion::Blended { .. }
+            | EdgeCriterion::BetweenBlends { .. } => true,
         }
     }
 
@@ -3150,25 +3178,10 @@ impl EdgeCriterion {
         match self {
             EdgeCriterion::Touching { edges, .. } => edges.matches(a, b),
             EdgeCriterion::Blended { creators, edge, into } => {
-                into.iter().any(|c| c.matches(b))
-                    && face_parts(a).iter().any(|part| {
-                        let NameBody::Created {
-                            creator,
-                            role: Token::Blend,
-                            sources,
-                        } = part.body()
-                        else {
-                            return false;
-                        };
-                        creators.contains(creator)
-                            && sources.iter().any(|source| match source.stem().body() {
-                                NameBody::Edge { faces } => match faces.as_slice() {
-                                    [x, y] => edge.matches(x, y) || edge.matches(y, x),
-                                    _ => false,
-                                },
-                                _ => false,
-                            })
-                    })
+                into.iter().any(|c| c.matches(b)) && blended_from(a, creators, edge)
+            }
+            EdgeCriterion::BetweenBlends { creators, edges } => {
+                blended_from(a, creators, &edges.0) && blended_from(b, creators, &edges.1)
             }
             EdgeCriterion::Between(x, y) => x.iter().any(|c| c.matches(a)) && y.iter().any(|c| c.matches(b)),
             EdgeCriterion::Sides { creators, walls } => {
@@ -3203,6 +3216,29 @@ impl EdgeCriterion {
             }
         }
     }
+}
+
+/// True if the face named `face` (or a part of it) is a face `Blend` of one of `creators` from an edge that met `edge`,
+/// whose faces its name keeps.
+fn blended_from(face: &Name, creators: &[Name], edge: &EdgeCriterion) -> bool {
+    face_parts(face).iter().any(|part| {
+        let NameBody::Created {
+            creator,
+            role: Token::Blend,
+            sources,
+        } = part.body()
+        else {
+            return false;
+        };
+        creators.contains(creator)
+            && sources.iter().any(|source| match source.stem().body() {
+                NameBody::Edge { faces } => match faces.as_slice() {
+                    [x, y] => edge.matches(x, y) || edge.matches(y, x),
+                    _ => false,
+                },
+                _ => false,
+            })
+    })
 }
 
 impl FaceCriterion {
@@ -6102,6 +6138,39 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_blend_edge_into_nothing_names_where_two_bands_of_a_corner_meet() {
+        let bottom = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let left = extrude_query("CAP_EDGE", "EDGE", &["E1"], ", \"isStart\" : false");
+        let blend = format!(
+            "{}\n{}\nchamfer(context, id + \"F2\", {{\"entities\" : qUnion([{bottom}, {left}]), \"width\" : 1 * mm}});",
+            rectangle(""),
+            extrude("F1", ALL_REGIONS, 5.0)
+        );
+        let query = format!(
+            "makeQuery(id + \"F2.opChamfer\", \"BLEND_EDGE\", EDGE, {{\"blendedFrom\" : [{bottom}, {left}], \
+             \"blendedInto\" : []}})"
+        );
+        let translation = translate(&format!("{blend}\n{}", round_after(&query))).expect("translated");
+        let at = translation.part.features().len() - 1;
+        let Feature::Fillet(round) = &translation.part.features()[at] else {
+            panic!("the last feature is the round");
+        };
+        assert_eq!(round.sets()[0].targets.len(), 1);
+        let state = translation.part.state_before(at).expect("the state before the round");
+        let Some(Located::Edge(edge)) = state.locate(round.sets()[0].targets[0].name()) else {
+            panic!("an edge");
+        };
+        assert!(
+            state
+                .world()
+                .edge(edge)
+                .lanes()
+                .all(|l| matches!(l.face().name().body(), NameBody::Created { role: Token::Blend, .. })),
+            "both sides are bands of the chamfer"
+        );
     }
 
     #[test]
