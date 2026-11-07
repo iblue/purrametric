@@ -1,5 +1,5 @@
-# Checked by hand: the volume by the derivation in the description, to 10⁻⁶ of it. Faces, edges and vertices by
-# counting; area and centroid follow from the same faces.
+# Checked by hand: only the volume, by the derivation in the description, to 10⁻⁶ of it. Counts, area and centroid
+# are the result of the kernel, read but not derived.
 description = "The vertical edge of 120° of a prism by 1: the feet of the centre lie d = w / tan 60° from the edge, and the prism loses d²·sin 120°/2 over its height 5."
 
 [[bodies]]

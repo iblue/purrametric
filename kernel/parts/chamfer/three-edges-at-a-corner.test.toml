@@ -1,5 +1,5 @@
-# Checked by hand: the volume by the derivation in the description, to 10⁻⁶ of it. Faces, edges and vertices by
-# counting; area and centroid follow from the same faces.
+# Checked by hand: only the volume, by the derivation in the description, to 10⁻⁶ of it. Counts, area and centroid
+# are the result of the kernel, read but not derived.
 description = "Three edges at a corner of a cube by 1, a flat triangle a + b + c = 2w: of the box of side w at the corner the tetrahedron above the triangle stays, w³/6, and beyond it each edge loses its prism over 10 − w."
 
 [[bodies]]

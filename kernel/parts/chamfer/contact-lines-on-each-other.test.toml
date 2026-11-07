@@ -1,5 +1,5 @@
-# Checked by hand: the volume by the derivation in the description, to 10⁻⁶ of it. Faces, edges and vertices by
-# counting; area and centroid follow from the same faces.
+# Checked by hand: only the volume, by the derivation in the description, to 10⁻⁶ of it. Counts, area and centroid
+# are the result of the kernel, read but not derived.
 description = "Both top edges of a rib 4 wide by 2: the contact lines lie on each other on the top: a roof with its ridge there, losing 2 · 2 · 2 / 2 over 10."
 
 [[bodies]]

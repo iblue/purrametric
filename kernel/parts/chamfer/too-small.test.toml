@@ -1,4 +1,4 @@
-# Checked by hand: the error, and the body before the feature stays as it was.
+# Checked by hand: the error. Counts, volume, area and centroid are those of the body before the feature.
 description = "An offset of 10⁻⁶ below the minimum size, TooSmall."
 
 [fails]

@@ -1,5 +1,5 @@
-# Checked by hand: the volume by the derivation in the description, to 10⁻⁶ of it. Faces, edges and vertices by
-# counting; area and centroid follow from the same faces.
+# Checked by hand: only the volume, by the derivation in the description, to 10⁻⁶ of it. Counts, area and centroid
+# are the result of the kernel, read but not derived.
 description = "The concave edge of an L and the two convex top edges at its vertex by 1, in two rounds: the concave one first adds 5, then each top edge loses its wedge up to the plane of the face the first left, x + y = 9, which runs on to cap it: at the depth t = y − 3 it has the height t and the length 4 + t, ∫₀¹ t·(4 + t) dt = 7/3."
 
 [[bodies]]

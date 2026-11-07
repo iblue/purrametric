@@ -1,5 +1,5 @@
-# Checked by hand: the volume by the derivation in the description, to 10⁻⁶ of it. Faces, edges and vertices by
-# counting; area and centroid follow from the same faces.
+# Checked by hand: only the volume, by the derivation in the description, to 10⁻⁶ of it. Counts, area and centroid
+# are the result of the kernel, read but not derived.
 description = "Three edges at a corner of a cube with the offsets 1 and 2 of one chain seen along its first edge: the cube less the three half spaces and a fourth through the meetings of their contact lines on the faces of the cube, 972 for every way the sides fall that does not turn around the corner."
 
 [[bodies]]

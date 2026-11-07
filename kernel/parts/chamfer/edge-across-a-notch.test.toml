@@ -1,5 +1,5 @@
-# Checked by hand: the volume by the derivation in the description, to 10⁻⁶ of it. Faces, edges and vertices by
-# counting; area and centroid follow from the same faces.
+# Checked by hand: only the volume, by the derivation in the description, to 10⁻⁶ of it. Counts, area and centroid
+# are the result of the kernel, read but not derived.
 description = "The two pieces of a top edge of a cube that a notch 2 wide and 2 deep cuts apart, by 1: each loses the triangle 1/2 over its 4."
 
 [[bodies]]

@@ -1,5 +1,5 @@
-# Checked by hand: the volume by the derivation in the description, to 10⁻⁶ of it. Faces, edges and vertices by
-# counting; area and centroid follow from the same faces.
+# Checked by hand: only the volume, by the derivation in the description, to 10⁻⁶ of it. Counts, area and centroid
+# are the result of the kernel, read but not derived.
 description = "The round of a top edge by 1, then the other top edge at its end by 1, along the arc of the round and down the vertical edge: a prism over 9 + 9 and, at the arc, a quarter of the triangle turned about its axis, a cone to the apex on the axis, π/6."
 
 [[bodies]]

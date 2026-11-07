@@ -1,4 +1,4 @@
-# Checked by hand: the error, and the body before the feature stays as it was.
+# Checked by hand: the error. Counts, volume, area and centroid are those of the body before the feature.
 description = "The rim of a rod of R = 5 by 6: a contact point lies beyond the axis, TooBig."
 
 [fails]

@@ -1,5 +1,5 @@
-# Checked by hand: the volume by the derivation in the description, to 10⁻⁶ of it. Faces, edges and vertices by
-# counting; area and centroid follow from the same faces.
+# Checked by hand: only the volume, by the derivation in the description, to 10⁻⁶ of it. Counts, area and centroid
+# are the result of the kernel, read but not derived.
 description = "A hole of r = 1 through a cube inside the strip of the top edge chamfered by 3: the hole takes 10π, the chamfer 45, and the disc under the height 3 − 1.5 of the plane over its centre has gone twice."
 
 [[bodies]]

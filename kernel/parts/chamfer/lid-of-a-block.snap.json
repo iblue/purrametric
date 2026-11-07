@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "692c0703ba05a613",
+  "hash": "4055c63f17cc578e",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -61,12 +61,12 @@
     {
       "feature": "Chamfer 1",
       "counters": {
-        "Classifications": 135,
-        "CurveEvaluations": 2656,
+        "Classifications": 143,
+        "CurveEvaluations": 2704,
         "CurveSurfaceIntersections": 96,
         "LeafCopies": 9,
         "Projections": 320,
-        "SurfaceEvaluations": 1167,
+        "SurfaceEvaluations": 1175,
         "SurfaceIntersections": 16
       }
     }

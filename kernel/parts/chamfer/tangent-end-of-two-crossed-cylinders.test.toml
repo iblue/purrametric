@@ -1,4 +1,4 @@
-# Checked by hand: the error, and the body before the feature stays as it was.
+# Checked by hand: the error. Counts, volume, area and centroid are those of the body before the feature.
 description = "The edge between two equal crossed cylinders by 1: its walls are tangent at its end at the top, and a chamfer has no ball to run out with: CannotRunOut."
 
 [fails]
