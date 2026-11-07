@@ -56,7 +56,7 @@ use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
     Range, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, consecutive_stops, floored_tolerance,
-    larger_tolerance, largest_tolerance, orient, part_bound, same_parameter, second_order_reach, smaller_exact,
+    larger_tolerance, largest_tolerance, orient, part_bound, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
@@ -1126,19 +1126,17 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             })
             .map(|(_, c)| c)
             .collect();
-        // Decision: a piece with such a mitre, or with two cuts crossing off their faces ([`off_face_cuts_cross`]),
-        // splits first at the cuts on its faces. The surface of a face goes on beyond the face, and a cut there crosses
-        // the mitre without a common vertex: as a chord it would split the piece across the place the mitre bounds.
-        // Rejected: a classification per cut of every blend for the rare case, or leaving such cuts out, which a face
-        // that grows needs.
-        let (on_faces, off_faces): (Vec<&SewCut>, Vec<&SewCut>) =
-            if on_piece.iter().any(|c| is_mitre_beyond(c)) || off_face_cuts_cross(world, &on_piece, &support_pieces) {
-                on_piece
-                    .into_iter()
-                    .partition(|c| !off_its_face(world, c, &support_pieces))
-            } else {
-                (on_piece, Vec::new())
-            };
+        // Decision: a piece with such a mitre splits first at the cuts on its faces. The surface of a face goes on
+        // beyond the face, and a cut there crosses the mitre without a common vertex: as a chord it would split the
+        // piece across the place the mitre bounds. Rejected: asking this of every piece, a classification per cut
+        // of every blend for the rare case, or leaving such cuts out, which a face that grows needs.
+        let (on_faces, off_faces): (Vec<&SewCut>, Vec<&SewCut>) = if on_piece.iter().any(|c| is_mitre_beyond(c)) {
+            on_piece
+                .into_iter()
+                .partition(|c| !off_its_face(world, c, &support_pieces))
+        } else {
+            (on_piece, Vec::new())
+        };
         all_regions.extend(split_region(world, traced, r, &on_faces, &off_faces)?);
     }
 
@@ -3233,56 +3231,6 @@ fn off_its_face(world: &World, cut: &SewCut, support_pieces: &BTreeMap<FaceId, V
         .iter()
         .filter(|&&g| world.faces().try_get(g).is_some())
         .all(|&g| world.face(g).classify(middle) == Containment::Outside)
-}
-
-/// Whether two cuts of a piece with neighbouring faces cross inside both, each on the continuation of the surface of
-/// its face: two chamfers that meet in a mitre, cut by a wider blend across their common edge, both go on beyond the edge
-/// they share where nothing makes a vertex of the crossing, and as chords they would split the region across each
-/// other. Neither bounds a region that stays there.
-///
-/// Decision: only cuts of neighbouring faces whose straight chords in the parameter plane of the piece cross are asked
-/// at all. The exact sign decides here for a filter, and the intersection of the cuts themselves decides the crossing.
-/// A pair of curved cuts that crosses twice with chords that do not cross stays with the order of the cuts as they
-/// come. Rejected: asking every pair of cuts with faces, or only one of the two filters: each still took a
-/// classification per cut in part tests that have no such crossing, over their budgets.
-///
-/// # Cost
-/// O(cuts²) evaluations of the ends of the cuts and, for pairs whose chords cross, a walk over the edges of a face.
-/// For a pair that remains two classifications and, off both faces, an intersection.
-fn off_face_cuts_cross(world: &World, cuts: &[&SewCut], support_pieces: &BTreeMap<FaceId, Vec<FaceId>>) -> bool {
-    let chord = |c: &SewCut| [c.on_piece.eval(c.t0), c.on_piece.eval(c.t1)];
-    let may_cross = |a: &SewCut, b: &SewCut| {
-        let (SewOther::Face(f), SewOther::Face(g)) = (a.other, b.other) else {
-            return false;
-        };
-        if f == g || a.piece != b.piece || a.ends.is_none() || b.ends.is_none() {
-            return false;
-        }
-        let ([p, q], [r, s]) = (chord(a), chord(b));
-        let apart = |x: Ordering, y: Ordering| x != Ordering::Equal && y != Ordering::Equal && x != y;
-        apart(orient(p, q, r), orient(p, q, s))
-            && apart(orient(r, s, p), orient(r, s, q))
-            && world.faces().try_get(f).is_some()
-            && world.faces().try_get(g).is_some()
-            && world.face(f).edges().any(|e| e.faces().any(|x| x.id() == g))
-    };
-    cuts.iter().enumerate().any(|(k, a)| {
-        cuts[k + 1..].iter().any(|b| {
-            may_cross(a, b)
-                && off_its_face(world, a, support_pieces)
-                && off_its_face(world, b, support_pieces)
-                && a.on_piece
-                    .intersect_pcurve(&b.on_piece, a.t0, a.t1, b.t0, b.t1, LINEAR_RESOLUTION)
-                    .is_ok_and(|hits| {
-                        hits.points.iter().any(|h| {
-                            !same_parameter(h.t, a.t0)
-                                && !same_parameter(h.t, a.t1)
-                                && !same_parameter(h.s, b.t0)
-                                && !same_parameter(h.s, b.t1)
-                        })
-                    })
-        })
-    })
 }
 
 /// Whether the world would take `tol` as a bug on a vertex or an edge: beyond the largest local tolerance.
