@@ -77,7 +77,7 @@ use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, EllipseEntity, EntityGeometry, EntityId, LineEntity, PointEntity, Region,
     Sketch, SketchEdit, SketchObject, SketchRef, SketchSegment,
 };
-use pm_topology::{BodyRef, EdgeRef};
+use pm_topology::{BodyRef, Direction, EdgeId, EdgeRef, FaceId, LaneRef, World};
 
 use crate::featurescript::{Call, Expr, read_program};
 use crate::sketch_sources::{CircleDirections, SketchSources};
@@ -111,6 +111,85 @@ pub struct Translation {
     pub part: Part,
     /// The failure of the feature at which the translation stopped, or success.
     pub result: Result<(), FeatureFailure>,
+}
+
+/// A decided edge of a chamfer with a side: its first face, its other face and whether it needs `flip`.
+///
+/// Invariant: `first` and `second` are the two faces of `edge`. Established by [`ChamferSide::new`].
+struct ChamferSide {
+    edge: EdgeId,
+    first: FaceId,
+    second: FaceId,
+    flip: bool,
+}
+
+impl ChamferSide {
+    /// The two lanes of `edge`.
+    ///
+    /// # Preconditions
+    /// The edge lies between two faces: the edges a query names do.
+    fn lanes(world: &World, edge: EdgeId) -> [LaneRef<'_>; 2] {
+        let mut lanes = world.edge(edge).lanes();
+        match (lanes.next(), lanes.next()) {
+            (Some(a), Some(b)) => [a, b],
+            _ => panic!("a query names edges between two faces, {edge:?} is not one"),
+        }
+    }
+
+    /// The side of `edge` with `first` as its first face.
+    ///
+    /// # Preconditions
+    /// `first` is a face of the edge.
+    fn new(world: &World, edge: EdgeId, first: FaceId) -> ChamferSide {
+        let [a, b] = ChamferSide::lanes(world, edge);
+        let (on_first, other) = if a.face().id() == first { (a, b) } else { (b, a) };
+        ChamferSide {
+            edge,
+            first,
+            second: other.face().id(),
+            // A lane along its edge has its face on the left of the edge.
+            flip: on_first.direction() == Direction::Along,
+        }
+    }
+
+    /// The first face of `edge` from an edge of `decided` it shares a face with; see [`Builder::chamfer_flips`].
+    fn shared(world: &World, edge: EdgeId, decided: &[ChamferSide]) -> Option<FaceId> {
+        let [a, b] = ChamferSide::lanes(world, edge).map(|l| l.face().id());
+        decided.iter().find_map(|d| {
+            let touching = world
+                .edge(edge)
+                .vertices()
+                .any(|v| world.edge(d.edge).vertices().any(|w| w.id() == v.id()));
+            let carries = |face: FaceId| touching || !matches!(world.face(face).name().body(), NameBody::Merged { .. });
+            for (face, other) in [(a, b), (b, a)] {
+                if face == d.first && carries(face) {
+                    return Some(face);
+                }
+                if face == d.second && carries(face) {
+                    return Some(other);
+                }
+            }
+            None
+        })
+    }
+
+    /// The first face of an `edge` that shares none with a decided one, named by a query of `kind`.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a kind of query the rule has no data for.
+    fn first_of(world: &World, edge: EdgeId, kind: &str, opposite: bool) -> Result<FaceId, TranslationError> {
+        let left = match kind {
+            "CAP_EDGE" | "SPLIT" | "BLEND_EDGE" | "COPY" => !opposite,
+            "SWEPT_EDGE" | "INTERSECT" => opposite,
+            _ => return Err(TranslationError::Unsupported(format!("chamfer side of a {kind}"))),
+        };
+        let [a, b] = ChamferSide::lanes(world, edge);
+        Ok(if (a.direction() == Direction::Along) == left {
+            a.face().id()
+        } else {
+            b.face().id()
+        })
+    }
 }
 
 /// The translator of FeatureScript programs into parts. Without state.
@@ -1336,13 +1415,14 @@ impl Builder<'_> {
     ///
     /// `width` alone or `ChamferType.EQUAL_OFFSETS` is [`ChamferMeasure::Equal`]. `ChamferType.TWO_OFFSETS` with
     /// `width1` = `width2`, and `ChamferType.OFFSET_ANGLE` at 45°, have equal offsets at a right-angled edge and no side,
-    /// and are equal measures too: `oppositeDirection` means nothing for them.
+    /// and are equal measures too: `oppositeDirection` means nothing for them. Any other measure has a side per edge
+    /// ([`Self::chamfer_flips`]): the edges that want the same `flip` make a set.
     ///
-    /// Decision: every other `TWO_OFFSETS` and `OFFSET_ANGLE` is unsupported with the reason `chamfer side`, until a rule
-    /// is found for which face of an edge comes first. Measured on the library at lines: 29 parts left of the direction
-    /// of our edge, 49 right of it, and 53 at the cap against 22 at the wall. Rejected: guessing a side, which builds a
-    /// wrong part where a missing one is honest; the reference as an oracle for the side, by which the comparison would
-    /// check nothing any more.
+    /// Measured on the library by where the reference has the contact curves: at right-angled edges `width1` and the
+    /// `width` of an angle are the distance of the contact curve from the edge on the first face, `width2` and
+    /// `width` · tan(`angle`) on the other (488 edges with an angle, 389 with two offsets). `width` at 45° is the distance
+    /// on either face at 185 of 203 edges; the others are cut by later features. Too few edges of the library are not
+    /// right-angled (11 among 1,189) to settle what the numbers mean there.
     fn chamfer(&mut self, args: &[Expr]) -> Step {
         let (id, _) = args
             .get(1)
@@ -1377,14 +1457,19 @@ impl Builder<'_> {
                 .and_then(Expr::number)
                 .ok_or_else(|| syntax(&format!("the {key} of a chamfer")))
         };
-        let width = match map.get("chamferType") {
-            None => length("width")?,
-            Some(Expr::Name(kind)) if kind.ends_with(".EQUAL_OFFSETS") => length("width")?,
+        let equal = |width: f64| ChamferMeasure::Equal { width };
+        let measure = match map.get("chamferType") {
+            None => equal(length("width")?),
+            Some(Expr::Name(kind)) if kind.ends_with(".EQUAL_OFFSETS") => equal(length("width")?),
             Some(Expr::Name(kind)) if kind.ends_with(".TWO_OFFSETS") => {
                 let (first, second) = (length("width1")?, length("width2")?);
                 match compare_with_tolerance(first, second, LINEAR_RESOLUTION) {
-                    Comparison::Within => first,
-                    Comparison::Less | Comparison::Greater => return Err(unsupported("chamfer side")),
+                    Comparison::Within => equal(first),
+                    Comparison::Less | Comparison::Greater => ChamferMeasure::TwoOffsets {
+                        first,
+                        second,
+                        flip: false,
+                    },
                 }
             }
             Some(Expr::Name(kind)) if kind.ends_with(".OFFSET_ANGLE") => {
@@ -1393,8 +1478,12 @@ impl Builder<'_> {
                     .and_then(Expr::angle)
                     .ok_or_else(|| syntax("the angle of a chamfer"))?;
                 match compare_with_tolerance(angle, FRAC_PI_4, ANGULAR_RESOLUTION) {
-                    Comparison::Within => length("width")?,
-                    Comparison::Less | Comparison::Greater => return Err(unsupported("chamfer side")),
+                    Comparison::Within => equal(length("width")?),
+                    Comparison::Less | Comparison::Greater => ChamferMeasure::OffsetAngle {
+                        width: length("width")?,
+                        angle,
+                        flip: false,
+                    },
                 }
             }
             Some(other) => {
@@ -1406,16 +1495,127 @@ impl Builder<'_> {
         };
         let propagate = map.get("tangentPropagation") == Some(&Expr::Bool(true));
         let targets = self.blend_targets(map, "chamfer")?;
+        let sets = if matches!(measure, ChamferMeasure::Equal { .. }) {
+            vec![ChamferSet { targets, measure }]
+        } else {
+            let opposite = map.get("oppositeDirection") == Some(&Expr::Bool(true));
+            self.chamfer_sets(map, measure, opposite)?
+        };
         let name = self.part.new_feature_name(Token::Chamfer);
         self.features.insert(id.to_string(), name.clone());
-        let set = ChamferSet {
-            targets,
-            measure: ChamferMeasure::Equal { width },
-        };
         let at = self
             .part
-            .insert(Feature::Chamfer(ChamferFeature::new(name, vec![set], propagate)));
+            .insert(Feature::Chamfer(ChamferFeature::new(name, sets, propagate)));
         Ok(self.part.regenerate(at))
+    }
+
+    /// The sets of a chamfer with a side: the edges `entities` name, by the `flip` of [`Self::chamfer_flips`].
+    ///
+    /// # Errors
+    /// As for [`Self::chamfer_flips`].
+    fn chamfer_sets(
+        &self,
+        map: &Expr,
+        measure: ChamferMeasure,
+        opposite: bool,
+    ) -> Result<Vec<ChamferSet>, TranslationError> {
+        let flips = self.chamfer_flips(map, opposite)?;
+        let state = self.state();
+        [false, true]
+            .into_iter()
+            .filter_map(|flip| {
+                let names: Vec<Name> = flips
+                    .iter()
+                    .filter(|(_, f)| *f == flip)
+                    .map(|(n, _)| n.clone())
+                    .collect();
+                (!names.is_empty()).then_some((names, flip))
+            })
+            .map(|(names, flip)| {
+                Ok(ChamferSet {
+                    targets: names
+                        .into_iter()
+                        .map(|n| reference(state, n))
+                        .collect::<Result<Vec<Reference>, TranslationError>>()?,
+                    measure: measure.with_flip(flip),
+                })
+            })
+            .collect()
+    }
+
+    /// Per sharp edge the `entities` of a chamfer name, whether it needs `flip`: the rule the programs of the library
+    /// follow for which face of an edge the first number of a chamfer is measured on. Edges in the order of their queries:
+    ///
+    /// 1. An edge that shares a face with an edge already decided keeps that face in its role: the first face stays
+    ///    the first. Except a merged face shared by edges that do not touch: the faces of two bosses joined on a wall.
+    /// 2. Otherwise the first face of the edge is the one left of its direction from outside for a cap edge or a split,
+    ///    the one right of it for a swept edge or an intersection: `oppositeDirection` swaps them.
+    ///
+    /// Our cap edges run along their sketch entities, so the rule is in effect that the other kernel measures from the
+    /// left of the entity along which it runs; its swept edges run against ours. The first face is on the right of the
+    /// edge where `flip` is false: the first offset belongs to the left support, and a contact curve lies at the offset
+    /// of the other support ([`ChamferMeasure`]).
+    ///
+    /// Decision: per edge, with the reference used only to find the rule. Measured by the contact curves the reference
+    /// has, at edges with a side: 162 of 166 edges of the 10,000 parts it was found on (83 of 85 features), and 393 of 412
+    /// edges of the parts out of a further 2,000 with a chamfer, which it had not seen (95.4 %; 181 of 192 features).
+    /// Built and audited: 57 of 62 parts of the first set have the shape of their reference, 110 of 126 of the second.
+    /// Rule 1 without the exception for merged faces: 389. The edge of a mirrored entity follows the same rule (4 of 4).
+    /// Rejected: the direction of our edge alone (29 parts left of it, 49 right of it), the entity's region side, the
+    /// sense of the extrude and the order of the numbers, none of which tell the features apart; a set per chain that
+    /// keeps a chain direction, which fails at two parallel edges of one cap.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] with `chamfer side of a face` for `entities` that name a face: which of its edges
+    /// the other kernel starts from is not known, and the sketch order found it at 14 of 19 features, too few to build
+    /// on; with `chamfer side of a <kind>` where the rule has to decide by a kind of query it has no data for.
+    fn chamfer_flips(&self, map: &Expr, opposite: bool) -> Result<Vec<(Name, bool)>, TranslationError> {
+        let Some(Expr::Call(_, union)) = map.get("entities") else {
+            return Err(syntax("the entities of a chamfer"));
+        };
+        let [Expr::List(queries)] = union.as_slice() else {
+            return Err(syntax("the entities of a chamfer"));
+        };
+        let state = self.state();
+        let world = state.world();
+        let mut pending: Vec<(Name, EdgeId, &str)> = Vec::new();
+        for query in queries {
+            let Expr::Call(_, args) = query else {
+                return Err(query_error("an edge or a face", query));
+            };
+            if args.get(2) != Some(&Expr::Name("EDGE".to_string())) {
+                return Err(unsupported("chamfer side of a face"));
+            }
+            let kind = kind_of(args).unwrap_or_default();
+            for name in self.edge_names(query)? {
+                if let Some(Located::Edge(edge)) = state.locate(&name)
+                    && !world.edge(edge).is_smooth()
+                    && pending.iter().all(|(_, known, _)| *known != edge)
+                {
+                    pending.push((name, edge, kind));
+                }
+            }
+        }
+        let mut decided: Vec<ChamferSide> = Vec::new();
+        let mut flips = Vec::with_capacity(pending.len());
+        while !pending.is_empty() {
+            let shared = pending
+                .iter()
+                .enumerate()
+                .find_map(|(i, (_, edge, _))| ChamferSide::shared(world, *edge, &decided).map(|first| (i, first)));
+            let (at, first) = match shared {
+                Some(found) => found,
+                None => {
+                    let (_, edge, kind) = pending[0];
+                    (0, ChamferSide::first_of(world, edge, kind, opposite)?)
+                }
+            };
+            let (name, edge, _) = pending.remove(at);
+            let side = ChamferSide::new(world, edge, first);
+            flips.push((name, side.flip));
+            decided.push(side);
+        }
+        Ok(flips)
     }
 
     /// The references to what the `entities` of a fillet or a chamfer name: the edges and faces of the queries of its
@@ -5996,21 +6196,79 @@ mod tests {
         }
     }
 
+    /// The chamfer of `program`, the third feature: per set its measure and the names of its edges.
+    fn chamfer_sets_of(program: &str) -> Vec<(ChamferMeasure, usize)> {
+        let translation = translate(program).expect("translates");
+        let Feature::Chamfer(chamfer) = &translation.part.features()[2] else {
+            panic!("the third feature is the chamfer");
+        };
+        chamfer.sets().iter().map(|s| (s.measure, s.targets.len())).collect()
+    }
+
     #[test]
-    fn a_chamfer_with_a_side_is_unsupported_until_a_rule_is_known() {
+    fn a_cap_edge_measures_from_the_left_of_it_and_a_swept_edge_from_the_right() {
         let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
         let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
-        for more in [
-            ", \"chamferType\" : ChamferType.TWO_OFFSETS, \"width1\" : 1 * mm, \"width2\" : 2 * mm",
-            ", \"chamferType\" : ChamferType.OFFSET_ANGLE, \"width\" : 1 * mm, \"angle\" : 30 * degree",
-        ] {
-            let program = format!("{base}\n{}", chamfer(std::slice::from_ref(&cap), more));
-            assert_eq!(
-                translate(&program).err(),
-                Some(TranslationError::Unsupported("chamfer side".to_string())),
-                "{more}"
-            );
-        }
+        let swept = extrude_query("SWEPT_EDGE", "EDGE", &["E0", "E1"], "");
+        let two = ", \"chamferType\" : ChamferType.TWO_OFFSETS, \"width1\" : 1 * mm, \"width2\" : 2 * mm";
+        let flip_of = |query: &str, more: &str| {
+            let sets = chamfer_sets_of(&format!("{base}\n{}", chamfer(&[query.to_string()], more)));
+            assert_eq!(sets.len(), 1, "one edge, one set");
+            let ChamferMeasure::TwoOffsets { first, second, flip } = sets[0].0 else {
+                panic!("two offsets");
+            };
+            assert_eq!((first, second), (1.0, 2.0));
+            flip
+        };
+        let opposite = format!("{two}, \"oppositeDirection\" : true");
+        // The first face left of a cap edge is its flip; the option swaps it, and so does a swept edge.
+        assert!(flip_of(&cap, two));
+        assert!(!flip_of(&cap, &opposite));
+        assert!(!flip_of(&swept, two));
+        assert!(flip_of(&swept, &opposite));
+        let angle = ", \"chamferType\" : ChamferType.OFFSET_ANGLE, \"width\" : 1 * mm, \"angle\" : 30 * degree";
+        let sets = chamfer_sets_of(&format!("{base}\n{}", chamfer(std::slice::from_ref(&cap), angle)));
+        assert!(
+            matches!(sets[0].0, ChamferMeasure::OffsetAngle { flip: true, .. }),
+            "{sets:?}"
+        );
+    }
+
+    #[test]
+    fn edges_of_one_cap_keep_it_as_their_first_face_whatever_their_direction() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let queries: Vec<String> = ["E0", "E1", "E2", "E3"]
+            .iter()
+            .map(|e| extrude_query("CAP_EDGE", "EDGE", &[e], ", \"isStart\" : false"))
+            .collect();
+        let two = ", \"chamferType\" : ChamferType.TWO_OFFSETS, \"width1\" : 1 * mm, \"width2\" : 0.5 * mm";
+        let program = format!("{base}\n{}", chamfer(&queries, two));
+        let translation = translate(&program).expect("translates");
+        translation.result.as_ref().expect("the chamfer builds");
+        // Every edge keeps the face of the first one as its first, although their directions differ. With 1 mm on the
+        // cap and 0.5 mm down the sides: a box of 20 × 10 × 4.5 mm below a frustum 0.5 mm high up to 18 × 8 mm, by the
+        // formula of the prismatoid. With the numbers on the other faces it would be 985.33 mm³.
+        let state = translation.part.current();
+        let volume = state
+            .world()
+            .body(state.bodies()[0])
+            .mass_properties(1e-6)
+            .expect("converges")
+            .volume;
+        let expected = 20.0 * 10.0 * 4.5 + 0.5 / 6.0 * (20.0 * 10.0 + 18.0 * 8.0 + 4.0 * 19.0 * 9.0);
+        assert!((volume - expected).abs() < 1e-3, "{volume} against {expected}");
+    }
+
+    #[test]
+    fn a_chamfer_with_a_side_that_names_a_face_is_unsupported() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let cap = extrude_query("CAP_FACE", "FACE", &["E0"], ", \"isStart\" : false");
+        let two = ", \"chamferType\" : ChamferType.TWO_OFFSETS, \"width1\" : 1 * mm, \"width2\" : 2 * mm";
+        let program = format!("{base}\n{}", chamfer(&[cap], two));
+        assert_eq!(
+            translate(&program).err(),
+            Some(TranslationError::Unsupported("chamfer side of a face".to_string()))
+        );
     }
 
     #[test]
