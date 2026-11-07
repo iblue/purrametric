@@ -200,12 +200,12 @@ pub enum Passage {
 }
 
 /// Why the crossings of a line with a solid cannot be found.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LineCrossingError {
     /// The line runs in the surface of this face over a stretch.
     InSurface(FaceId),
-    /// The line cannot be intersected with the surface of this face.
-    IntersectionFailed(FaceId),
+    /// The line cannot be intersected with the surface of this face, for this reason.
+    IntersectionFailed(FaceId, IntersectionError),
 }
 
 /// A point where an edge pierces or touches a face, in the interior of both.

@@ -895,7 +895,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'hat.',
   'error.Operation.LineCrossings.InSurface':
     'Die Achse einer Bohrung verläuft in der Fläche von {o0}; wo sie ins Bauteil eintritt, ist unklar. Den Punkt verschieben.',
-  'error.Operation.LineCrossings.IntersectionFailed': 'Die Achse einer Bohrung ließ sich nicht mit {o0} schneiden.',
+  'error.Operation.LineCrossings.IntersectionFailed.NotConverged':
+    'Der Schnitt der Achse einer Bohrung mit {o0} ist nicht konvergiert.',
+  'error.Operation.LineCrossings.IntersectionFailed.Coincident':
+    'Die Achse einer Bohrung liegt dort auf {o0}; dieser Schnitt wird noch nicht unterstützt.',
+  'error.Operation.LineCrossings.IntersectionFailed.Tangential':
+    'Die Achse einer Bohrung berührt {o0}; dieser Schnitt wird noch nicht unterstützt.',
+  'error.Operation.LineCrossings.IntersectionFailed.Unsupported':
+    'Die Achse einer Bohrung lässt sich noch nicht mit {o0} schneiden.',
   'error.Sketch.Overconstrained': 'Die Skizze ist überbestimmt: {objects} widersprechen sich.',
   'error.Sketch.NotConverged': 'Die Skizze ließ sich nicht lösen.',
   'error.Sketch.Unknown': 'Ein Objekt der Skizze gibt es nicht (ein Fehler der Anwendung).',

@@ -189,7 +189,7 @@ fn hits_along(
         let face = world.face(index.faces[i]);
         let x = curve
             .intersect_surface(face.surface(), range.lo(), range.hi(), face.uv_box(), LINEAR_RESOLUTION)
-            .map_err(|_| LineCrossingError::IntersectionFailed(face.id()))?;
+            .map_err(|why| LineCrossingError::IntersectionFailed(face.id(), why))?;
         if !x.sections.is_empty() {
             return Err(LineCrossingError::InSurface(face.id()));
         }

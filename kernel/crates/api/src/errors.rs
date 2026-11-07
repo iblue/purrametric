@@ -249,6 +249,16 @@ impl Coded for ParameterError {
     }
 }
 
+/// The code of why an intersection failed, the last segment of the code of the error that carries it.
+fn intersection_why(why: &IntersectionError) -> &'static str {
+    match why {
+        IntersectionError::NotConverged(_) => "NotConverged",
+        IntersectionError::Coincident(_) => "Coincident",
+        IntersectionError::Tangential(_) => "Tangential",
+        IntersectionError::Unsupported(_) => "Unsupported",
+    }
+}
+
 /// The code of a measure of a hole, a segment of the code of its error.
 fn hole_measure(measure: HoleMeasure) -> &'static str {
     match measure {
@@ -310,10 +320,14 @@ impl Coded for OperationFailure {
             }
             OperationError::LineCrossings(error) => {
                 data.segment("LineCrossings");
-                data.segment(match error {
-                    LineCrossingError::InSurface(_) => "InSurface",
-                    LineCrossingError::IntersectionFailed(_) => "IntersectionFailed",
-                });
+                match error {
+                    LineCrossingError::InSurface(_) => {
+                        data.segment("InSurface");
+                    }
+                    LineCrossingError::IntersectionFailed(_, why) => {
+                        data.segment("IntersectionFailed").segment(intersection_why(why));
+                    }
+                }
             }
         }
         data.objects(&self.objects);
@@ -402,13 +416,7 @@ impl Coded for BooleanError {
                 data.segment("Unresolved");
             }
             BooleanError::IntersectionFailed(_, why) => {
-                data.segment("IntersectionFailed");
-                data.segment(match why {
-                    IntersectionError::NotConverged(_) => "NotConverged",
-                    IntersectionError::Coincident(_) => "Coincident",
-                    IntersectionError::Tangential(_) => "Tangential",
-                    IntersectionError::Unsupported(_) => "Unsupported",
-                });
+                data.segment("IntersectionFailed").segment(intersection_why(why));
             }
         }
     }

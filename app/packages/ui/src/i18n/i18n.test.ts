@@ -102,7 +102,10 @@ describe('the codes of a hole', () => {
       'Parameter.EmptyScope',
       'Parameter.NothingRemoved',
       'Operation.LineCrossings.InSurface',
-      'Operation.LineCrossings.IntersectionFailed',
+      'Operation.LineCrossings.IntersectionFailed.NotConverged',
+      'Operation.LineCrossings.IntersectionFailed.Coincident',
+      'Operation.LineCrossings.IntersectionFailed.Tangential',
+      'Operation.LineCrossings.IntersectionFailed.Unsupported',
     ];
     for (const locale of LOCALES) {
       for (const code of codes) {

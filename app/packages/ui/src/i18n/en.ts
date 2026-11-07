@@ -859,7 +859,14 @@ export const en = {
     'The kernel cannot intersect {o0} and {o1} yet: their intersection needs something it does not have.',
   'error.Operation.LineCrossings.InSurface':
     'The axis of a hole runs in the surface of {o0}, so where it enters the part is unclear. Move the point.',
-  'error.Operation.LineCrossings.IntersectionFailed': 'The axis of a hole could not be intersected with {o0}.',
+  'error.Operation.LineCrossings.IntersectionFailed.NotConverged':
+    'The intersection of the axis of a hole with {o0} did not converge.',
+  'error.Operation.LineCrossings.IntersectionFailed.Coincident':
+    'The axis of a hole lies on {o0} where they meet; their intersection is not supported yet.',
+  'error.Operation.LineCrossings.IntersectionFailed.Tangential':
+    'The axis of a hole touches {o0}; their intersection is not supported yet.',
+  'error.Operation.LineCrossings.IntersectionFailed.Unsupported':
+    'The axis of a hole cannot be intersected with {o0} yet.',
   'error.Sketch.Overconstrained': 'The sketch is over constrained: {objects} contradict each other.',
   'error.Sketch.NotConverged': 'The sketch could not be solved.',
   'error.Sketch.Unknown': 'An object of the sketch does not exist (an error of the application).',

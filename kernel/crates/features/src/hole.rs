@@ -705,7 +705,7 @@ fn undecided_start(world: &World, instance: &Instance, face: FaceId) -> FeatureE
 fn crossing_failure(world: &World, error: pm_face_algorithms::LineCrossingError) -> FeatureError {
     let face = match error {
         pm_face_algorithms::LineCrossingError::InSurface(f)
-        | pm_face_algorithms::LineCrossingError::IntersectionFailed(f) => f,
+        | pm_face_algorithms::LineCrossingError::IntersectionFailed(f, _) => f,
     };
     FeatureError::Operation(OperationFailure {
         operation: OperationKind::LineCrossings,
