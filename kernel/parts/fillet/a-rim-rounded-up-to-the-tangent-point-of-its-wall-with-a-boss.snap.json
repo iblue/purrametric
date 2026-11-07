@@ -13,11 +13,11 @@
       "edges": 81,
       "vertices": 42,
       "genus": 3,
-      "volume": 193319.27943531016,
+      "volume": 193319.2794353101,
       "area": 31077.32183505858,
       "centroid": [
-        -21.271993362429264,
-        -1.5342704685518875e-9,
+        -21.27199336242926,
+        -1.5342631916432594e-9,
         17.97058281439137
       ],
       "min": [
@@ -152,13 +152,13 @@
         "LeafCopies": 49,
         "MarchingSteps": 4014,
         "NewtonSolves": 18985,
-        "NewtonSteps": 120871,
+        "NewtonSteps": 120869,
         "NotConverged": 4472,
         "Projections": 96053,
         "QuadratureIntervals": 2608,
         "RootSteps": 63793,
         "SubdivisionPairs": 60212,
-        "SurfaceEvaluations": 1484838,
+        "SurfaceEvaluations": 1484840,
         "SurfaceIntersections": 22
       }
     }
