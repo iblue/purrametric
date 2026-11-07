@@ -55,9 +55,8 @@ use pm_geometry::{Curve, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceE
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
-    Range, Vec2, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance, consecutive_stops,
-    floored_tolerance, larger_tolerance, largest_tolerance, orient, part_bound, same_parameter, second_order_reach,
-    smaller_exact,
+    Range, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, consecutive_stops, floored_tolerance,
+    larger_tolerance, largest_tolerance, orient, part_bound, same_parameter, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
@@ -3685,9 +3684,6 @@ fn reroute(
                 paths.retain(|path| !path.iter().any(|&(k, _)| k < n && beyond_contacts[k]));
             }
             if paths.len() > 1 {
-                paths = paths_not_around_the_back(world, c, paths, cuts);
-            }
-            if paths.len() > 1 {
                 // A cut can run around a crossing face in either direction between the same anchors. Only a path
                 // with the retained material on its left can replace the old loop. The other arc of a bore, for
                 // example, would grow its wall into the air instead of trimming it to the round. Reuse the same
@@ -4057,69 +4053,6 @@ fn ring_facing_rim(
             "distances of rings from a rim, the nearest of which closes it; a tie keeps the first",
         )
     })
-}
-
-/// Of `paths`, those that do not run around the back of the surface of `c`: where the face takes less than half a period
-/// of a periodic surface (a band of a round on a cylinder), a closed section of the surface between two points of the
-/// face has two arcs, and the one that travels half a period or more leaves the face on the far side. Every path where
-/// the face is wider, or where no path stays.
-///
-/// Decision: decided by the way along the parameter, before the side of the material is asked. That question looks at
-/// the normal of the surface at the middle of a cut, which points the other way on the back of the cylinder, so that it
-/// took the far arc and left the near one in the middle of the face (a chamfer across the ends of a round, library part
-/// 00473648). Rejected: the classification of the middle against the face, which sees both outside where the face grows
-/// to the cut; the shorter of two arcs, which also rejects a longer way that stays on the near side; asking this of a
-/// path that is the only one, which breaks faces of the part tests that grow along such a way.
-///
-/// # Cost
-/// O(cuts on the paths) evaluations and the box of the face in the parameter plane.
-fn paths_not_around_the_back(
-    world: &World,
-    c: FaceId,
-    paths: Vec<Vec<(usize, bool)>>,
-    cuts: &[SewCut],
-) -> Vec<Vec<(usize, bool)>> {
-    let face = world.face(c);
-    let (periods, width) = (face.surface().periods(), face.uv_box());
-    let below_half = |value: f64, period: f64| match compare_parameters(value, period / 2.0) {
-        Comparison::Less => true,
-        Comparison::Within | Comparison::Greater => false,
-    };
-    let narrow = |period: Option<f64>, span: f64| period.filter(|&p| below_half(span, p));
-    let (narrow_u, narrow_v) = (
-        narrow(periods.0, width.max.x - width.min.x),
-        narrow(periods.1, width.max.y - width.min.y),
-    );
-    if narrow_u.is_none() && narrow_v.is_none() {
-        return paths;
-    }
-    // The way along one parameter between two points of a cut, as the shorter way around its period. A cut runs less
-    // than half a period between its end and its middle: it is a piece of a section the face meets once.
-    let step = |from: f64, to: f64, period: f64| {
-        let turns = (to - from) / period;
-        (turns - turns.round()).abs() * period
-    };
-    let stays = |path: &Vec<(usize, bool)>, period: Option<f64>, coordinate: fn(Vec2) -> f64| {
-        period.is_none_or(|p| {
-            let travel: f64 = path
-                .iter()
-                .filter(|&&(k, _)| k < cuts.len())
-                .map(|&(k, _)| {
-                    let cut = &cuts[k];
-                    let at = |t: f64| coordinate(cut.on_other.eval(t));
-                    let middle = at((cut.t0 + cut.t1) / 2.0);
-                    step(at(cut.t0), middle, p) + step(middle, at(cut.t1), p)
-                })
-                .sum();
-            below_half(travel, p)
-        })
-    };
-    let near: Vec<Vec<(usize, bool)>> = paths
-        .iter()
-        .filter(|path| stays(path, narrow_u, |uv| uv.x) && stays(path, narrow_v, |uv| uv.y))
-        .cloned()
-        .collect();
-    if near.is_empty() { paths } else { near }
 }
 
 /// Whether the face `c` that stays lies to the left of `cut` along its curve, seen from the normal of the face: at the
