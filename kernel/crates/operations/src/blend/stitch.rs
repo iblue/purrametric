@@ -1126,19 +1126,23 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             })
             .map(|(_, c)| c)
             .collect();
-        // Decision: a piece with such a mitre, or with two cuts crossing off their faces ([`off_face_cuts_cross`]),
-        // splits first at the cuts on its faces. The surface of a face goes on
-        // beyond the face, and a cut there crosses the mitre without a common vertex: as a chord it would split the
-        // piece across the place the mitre bounds. Rejected: asking this of every piece, a classification per cut
-        // of every blend for the rare case, or leaving such cuts out, which a face that grows needs.
-        let (on_faces, off_faces): (Vec<&SewCut>, Vec<&SewCut>) =
-            if on_piece.iter().any(|c| is_mitre_beyond(c)) || off_face_cuts_cross(world, &on_piece, &support_pieces) {
-                on_piece
-                    .into_iter()
-                    .partition(|c| !off_its_face(world, c, &support_pieces))
-            } else {
-                (on_piece, Vec::new())
-            };
+        // Decision: a piece with such a mitre, or a flat piece with two cuts crossing off their faces
+        // ([`off_face_cuts_cross`]), splits first at the cuts on its faces. The surface of a face goes on beyond the
+        // face, and a cut there crosses the mitre without a common vertex: as a chord it would split the piece across
+        // the place the mitre bounds. Only a flat piece, the band of a chamfer, asks for the crossing: it runs on
+        // beyond its faces in straight cuts, and only such mitres have been seen to do this. Rejected: asking this of
+        // every piece, a classification per cut of every blend for the rare case, or leaving such cuts out, which a
+        // face that grows needs.
+        let flat = matches!(traced.sheet.pieces[r.piece].surface, Surface::Plane(_));
+        let (on_faces, off_faces): (Vec<&SewCut>, Vec<&SewCut>) = if on_piece.iter().any(|c| is_mitre_beyond(c))
+            || (flat && off_face_cuts_cross(world, &on_piece, &support_pieces))
+        {
+            on_piece
+                .into_iter()
+                .partition(|c| !off_its_face(world, c, &support_pieces))
+        } else {
+            (on_piece, Vec::new())
+        };
         all_regions.extend(split_region(world, traced, r, &on_faces, &off_faces)?);
     }
 
