@@ -53,7 +53,7 @@ pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning,
     OperationError, OperationFailure, OperationKind, ParameterError,
 };
-pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature, THROUGH_ALL_MARGIN};
+pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature};
 pub use feature::{Feature, FeatureHeader};
 pub use fillet::{FilletFeature, FilletSet, Overflow};
 pub use index::{IndexEntry, NameIndex};
@@ -68,7 +68,7 @@ pub use revolve::{RevolveExtent, RevolveFeature};
 pub use sketch_feature::SketchFeature;
 pub use state::{PlaneEntry, SketchEntry, State};
 pub use sweep_feature::SweepFeature;
-pub use tool::ToolOperation;
+pub use tool::{THROUGH_ALL_MARGIN, ToolOperation};
 
 /// The extensions of the features, to import with `use pm_features::prelude::*`.
 pub mod prelude {

@@ -4,10 +4,9 @@
 
 use std::cmp::Ordering;
 
-use pm_analysis::prelude::*;
 use pm_geometry::{Frame, Plane};
 use pm_naming::{EntityKind, Name, Reference};
-use pm_numerics::{Box3, Comparison, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Transform, Vec3, classify, compare_exact};
+use pm_numerics::{Comparison, MAX_LOCAL_TOL, Transform, Vec3, classify, compare_exact};
 use pm_topology::BodyId;
 
 use crate::error::{FeatureError, ParameterError};
@@ -15,14 +14,9 @@ use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
-use crate::tool::{ToolMotion, ToolOperation, profile_center, resolve_regions, swept_tool};
-
-/// What an end through all adds to the diagonal of the box of the part and the profiles, in mm: the minimum size of an
-/// edge at the largest local tolerance ([`MIN_FEATURE_FACTOR`] · [`MAX_LOCAL_TOL`], 10⁻² mm). So the end lies apart
-/// from every face of the part by more than the sum of any two tolerances, also where the diagonal is exactly the
-/// distance to the far side (a part flat in the direction across the sketch), and the piece of a tool beyond the part
-/// has edges no check refuses. Its value is measured too, see [`EndCondition::ThroughAll`].
-pub const THROUGH_ALL_MARGIN: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
+use crate::tool::{
+    THROUGH_ALL_MARGIN, ToolMotion, ToolOperation, bodies_box, profile_center, resolve_regions, swept_tool,
+};
 
 /// Where one side of an extrusion ends.
 #[derive(Clone, Debug, PartialEq)]
@@ -419,17 +413,15 @@ fn through_all_length(
         return Err(FeatureError::Parameter(ParameterError::NoBodyToGoThrough));
     }
     let state = ctx.input();
-    let box_of = |bodies: &[BodyId]| {
-        bodies.iter().fold(Box3::empty(), |reach, &body| {
-            reach.union(&state.world().body(body).bounding_box(&Transform::IDENTITY))
-        })
-    };
-    let (_, far) = box_of(through.bodies).extent_along(side);
+    let (_, far) = bodies_box(state, through.bodies).extent_along(side);
     let distance = far - frame.origin().dot(side);
-    let whole = through.regions.iter().fold(box_of(state.bodies()), |reach, name| {
-        let region = state.locate(name).expect("a resolved region is in the state");
-        reach.union(&state.box_of(region, &Transform::IDENTITY).expect("a region has a box"))
-    });
+    let whole = through
+        .regions
+        .iter()
+        .fold(bodies_box(state, state.bodies()), |reach, name| {
+            let region = state.locate(name).expect("a resolved region is in the state");
+            reach.union(&state.box_of(region, &Transform::IDENTITY).expect("a region has a box"))
+        });
     // The box of a body flush with the plane of the sketch sticks out of it by at most the tolerances of its vertices
     // and edges, which `MAX_LOCAL_TOL` bounds: within it the bodies lie in the plane and leave this side nothing to go
     // through, as when they lie behind it.

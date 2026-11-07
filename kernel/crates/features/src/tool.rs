@@ -7,9 +7,10 @@
 //! lose its target as soon as the user switched between a new body and removing material, because Extrude 3 would
 //! become Cut 1. The same holds for a revolved cut.
 
+use pm_analysis::prelude::*;
 use pm_geometry::{CurveEval, Frame, Line, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{Box3, Transform, Vec3};
+use pm_numerics::{Box3, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Transform, Vec3};
 use pm_operations::prelude::*;
 use pm_operations::{BoolOp, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath};
 use pm_sketch::{SketchLoop, SketchProfile};
@@ -54,29 +55,16 @@ impl ToolOperation {
         }
     }
 
-    /// The bodies of the scope by the common rules: every reference (the first at `first` in the order of the
-    /// references of the feature) resolved with [`Need::Many`] to bodies, double hits removed, ordered by their names
-    /// (not by the order of the references: the first is the target of a union and keeps its name, which must not
-    /// depend on the order the user clicked); empty for a new body.
+    /// The bodies of the scope ([`resolve_scope`] over the references of the scope, the first at `first` in the order
+    /// of the references of the feature); empty for a new body.
     ///
     /// # Errors
-    /// [`ParameterError::EmptyScope`] for an operation with a scope without references; [`FeatureError::Reference`]
-    /// for a reference that does not resolve or names no body; [`ParameterError::NotSolid`] for a sheet.
+    /// [`ParameterError::EmptyScope`] for an operation with a scope without references; those of [`resolve_scope`].
     pub(crate) fn resolve_scope(&self, ctx: &mut Regeneration<'_>, first: usize) -> Result<Vec<BodyId>, FeatureError> {
-        let scope = self.scope();
         if *self == ToolOperation::NewBody {
             return Ok(Vec::new());
         }
-        if scope.is_empty() {
-            return Err(FeatureError::Parameter(ParameterError::EmptyScope));
-        }
-        let bodies = ctx.resolve_bodies(first..first + scope.len())?;
-        for (name, body) in &bodies {
-            if ctx.input().world().body(*body).kind() != BodyKind::Solid {
-                return Err(FeatureError::Parameter(ParameterError::NotSolid { body: name.clone() }));
-            }
-        }
-        Ok(bodies.into_iter().map(|(_, b)| b).collect())
+        resolve_scope(ctx, self.scope(), first)
     }
 
     /// Applies the result kind to the tools (see the variants).
@@ -112,6 +100,48 @@ impl ToolOperation {
             ToolOperation::Intersect(_) => intersect(ctx, targets, &bodies),
         }
     }
+}
+
+/// The bodies of a scope by the common rules: every reference of `scope` (the first at `first` in the order of the
+/// references of the feature) resolved with [`Need::Many`] to bodies, double hits removed, ordered by their names
+/// (not by the order of the references: the first is the target of a union and keeps its name, which must not depend
+/// on the order the user clicked), every body a solid.
+///
+/// # Errors
+/// [`ParameterError::EmptyScope`] without references; [`FeatureError::Reference`] for a reference that does not resolve
+/// or names no body; [`ParameterError::NotSolid`] for a sheet.
+pub(crate) fn resolve_scope(
+    ctx: &mut Regeneration<'_>,
+    scope: &[Reference],
+    first: usize,
+) -> Result<Vec<BodyId>, FeatureError> {
+    if scope.is_empty() {
+        return Err(FeatureError::Parameter(ParameterError::EmptyScope));
+    }
+    let bodies = ctx.resolve_bodies(first..first + scope.len())?;
+    for (name, body) in &bodies {
+        if ctx.input().world().body(*body).kind() != BodyKind::Solid {
+            return Err(FeatureError::Parameter(ParameterError::NotSolid { body: name.clone() }));
+        }
+    }
+    Ok(bodies.into_iter().map(|(_, b)| b).collect())
+}
+
+/// What an end through all adds beyond the bodies it goes through, in mm: the minimum size of an edge at the largest
+/// local tolerance ([`MIN_FEATURE_FACTOR`] · [`MAX_LOCAL_TOL`], 10⁻² mm). So the end lies apart from every face of the
+/// bodies by more than the sum of any two tolerances, also where the box is exactly as far as the end (a part flat in
+/// the direction of the tool), and the piece of a tool beyond the bodies has edges no check refuses. Its value is
+/// measured for the extrusion, see [`crate::EndCondition::ThroughAll`]; a hole uses it at both ends of its tool.
+pub const THROUGH_ALL_MARGIN: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
+
+/// The box of the bodies `bodies` of the state `state`: the union of their boxes in space.
+///
+/// # Cost
+/// A box per face of every body, plus O(faces of the world) per body to find them.
+pub(crate) fn bodies_box(state: &State, bodies: &[BodyId]) -> Box3 {
+    bodies.iter().fold(Box3::empty(), |reach, &body| {
+        reach.union(&state.world().body(body).bounding_box(&Transform::IDENTITY))
+    })
 }
 
 /// A tool body of one profile, with what tells it apart after a union.
@@ -161,19 +191,15 @@ impl<'a> ToolMotion<'a> {
     }
 }
 
-/// The tool of one profile: the sheet of `profile` placed by `place` on `plane` ([`sheet`]), swept by `motion` into a
-/// new body named `Body()` of the feature, the sides on one surface merged into one face with both names
-/// ([`Regeneration::merge_swept`]), the sheet removed. The faces are named by [`cell_name`], the regions those of the
-/// profile, whatever the operation of the feature; edges and vertices stay implicit and are named after their faces
-/// at the end of the feature. The marker of the tool comes from [`marker`]. A failed sweep leaves no body behind, so
-/// that the feature can sweep otherwise.
+/// The tool of one profile: the loops of `profile` carried from the sketch into space by `place`, swept on `plane` by
+/// `motion` ([`swept_body`]), the faces named by [`cell_name`], the regions those of the profile, whatever the
+/// operation of the feature; the sheet's face is named `Start(regions)`. The marker of the tool comes from [`marker`].
 ///
 /// # Errors
-/// [`FeatureError::Operation`] with the error of the sweep ([`sweep_failure`]).
+/// Those of [`swept_body`].
 ///
 /// # Cost
-/// Per segment of the profile a transformed curve, a vertex, an edge and a lane of the sheet, and the sweep: O(segments
-/// × segments of the path) objects.
+/// As [`swept_body`].
 pub(crate) fn swept_tool(
     ctx: &mut Regeneration<'_>,
     profile: &SketchProfile,
@@ -181,11 +207,47 @@ pub(crate) fn swept_tool(
     plane: Plane,
     motion: ToolMotion<'_>,
 ) -> Result<Tool, FeatureError> {
-    let sheet = sheet(ctx, profile, place, plane);
+    let loops = profile_loops(&profile.loops, place);
     let feature = ctx.feature().clone();
+    let cap = ctx.created(Token::Start, profile.regions.clone());
+    let names = motion.path_names();
+    let name = |world: &World, cell| cell_name(&feature, &profile.regions, names, world, cell);
+    let solid = swept_body(ctx, &loops, plane, motion, cap, name)?;
+    let marker = marker(ctx, solid, &profile.regions);
+    Ok(Tool {
+        body: solid,
+        marker,
+        regions: profile.regions.clone(),
+    })
+}
+
+/// A body swept from loops in space: the planar sheet of `loops` on `plane` (its face named `sheet_face`, the edges
+/// named as the segments), swept by `motion` into a new body named `Body()` of the feature, the cells named by `name`,
+/// the sides on one surface merged into one face with both names ([`Regeneration::merge_swept`]), the sheet removed.
+/// Edges and vertices `name` leaves implicit are named after their faces at the end of the feature. A failed sweep
+/// leaves no body behind, so that the feature can sweep otherwise.
+///
+/// # Preconditions
+/// `loops` bound a planar region on `plane` as [`pm_operations::OperationsWorld::planar_sheet`] requires.
+///
+/// # Errors
+/// [`FeatureError::Operation`] with the error of the sweep ([`sweep_failure`]), its objects named by the edges of the
+/// sheet.
+///
+/// # Cost
+/// Per segment of the loops a vertex, an edge and a lane of the sheet, and the sweep: O(segments × segments of the
+/// path) objects.
+pub(crate) fn swept_body(
+    ctx: &mut Regeneration<'_>,
+    loops: &[ProfileLoop],
+    plane: Plane,
+    motion: ToolMotion<'_>,
+    sheet_face: Name,
+    name: impl Fn(&World, SweepCell) -> Option<Name>,
+) -> Result<BodyId, FeatureError> {
+    let sheet = sheet(ctx, loops, plane, sheet_face);
     let body = ctx.created(Token::Body, Vec::new());
     let (kind, names) = (motion.kind(), motion.path_names());
-    let name = |world: &World, cell| cell_name(&feature, &profile.regions, names, world, cell);
     let swept = ctx.operation(kind, |world| match motion {
         ToolMotion::Extrude(vector) => world.extrude(sheet, vector, body, name),
         ToolMotion::Revolve(axis, angle) => world.revolve(sheet, axis, angle, body, name),
@@ -200,13 +262,8 @@ pub(crate) fn swept_tool(
         }
     };
     ctx.merge_swept(solid);
-    let marker = marker(ctx, solid, &profile.regions);
     ctx.state_mut().world_mut().remove_body(sheet);
-    Ok(Tool {
-        body: solid,
-        marker,
-        regions: profile.regions.clone(),
-    })
+    Ok(solid)
 }
 
 /// The marker of the tool `solid` of the regions `regions` (see [`Tool::marker`]): the name `Start(regions)` of its cap
@@ -327,14 +384,12 @@ fn profile_loops(loops: &[SketchLoop], place: &Transform) -> Vec<ProfileLoop> {
         .collect()
 }
 
-/// The planar sheet of `profile` placed in space by `place` (from the coordinates of the sketch), on `plane`, named
-/// `Start(regions)` and `Body()` of the feature: an intermediate result the feature removes after sweeping it.
-fn sheet(ctx: &mut Regeneration<'_>, profile: &SketchProfile, place: &Transform, plane: Plane) -> BodyId {
-    let loops = profile_loops(&profile.loops, place);
-    let cap = ctx.created(Token::Start, profile.regions.clone());
+/// The planar sheet of `loops` on `plane`, its face named `face` and the body `Body()` of the feature: an intermediate
+/// result the feature removes after sweeping it.
+fn sheet(ctx: &mut Regeneration<'_>, loops: &[ProfileLoop], plane: Plane, face: Name) -> BodyId {
     let body = ctx.created(Token::Body, Vec::new());
     ctx.operation(OperationKind::PlanarSheet, |world| {
-        world.planar_sheet(plane, &loops, cap, body)
+        world.planar_sheet(plane, loops, face, body)
     })
     .unwrap_or_else(|e| impossible(OperationError::Profile(e)))
 }
