@@ -1773,8 +1773,8 @@ impl Builder<'_> {
     /// What `query`, in a union of a blend none of which names anything, names where a tool was added to an older body:
     /// a cap edge of that tool whose cap lay on a plane face of the body is now the edge of its wall on that face, and a
     /// swept edge of it with an entity of an older sketch is now the edge between its wall and the wall of that entity.
-    /// A merge names what the edges it derives from name. Nothing for any other query; a query that fails so names
-    /// nothing.
+    /// A merge or a split names what the edges it derives from name. Nothing for any other query; a query that fails so
+    /// names nothing.
     ///
     /// Decision: an added tool loses a cap to the face it lies on, and the edge of that cap goes on as the rim of the wall
     /// on that face, in the plane of the cap. A tool that removes has no cap in the body at all, and a first feature no
@@ -1796,7 +1796,7 @@ impl Builder<'_> {
         };
         let data = args.get(3);
         let kind = kind_of(args);
-        if op.ends_with("opBoolean") && kind == Some("MERGE") {
+        if op.ends_with("opBoolean") && matches!(kind, Some("MERGE" | "SPLIT")) {
             let derived: Vec<&Expr> = match data.and_then(|d| d.get("derivedFrom")) {
                 Some(Expr::List(list)) => list.iter().collect(),
                 Some(one) => vec![one],
@@ -3258,10 +3258,21 @@ impl Builder<'_> {
             _ => return Err(TranslationError::Unsupported(format!("face query {}", describe(query)))),
         };
         let creators = self.creators(id)?;
+        let mut entities = self.disambiguation_entities(data, query)?;
+        // Decision: a wall is named by every entity lying on it, also those that bound no face of their own, as a swept
+        // edge is: library part 00847634 rounds the wall of a long line by that line and three shorter ones on it. Where
+        // each entity has exactly one wall those walls are what the query names. Rejected: requiring a face from every
+        // entity, which names no face there.
+        if roles == [Token::Side] {
+            let walls = self.walls_of(&creators, &entities);
+            if !walls.is_empty() && walls.iter().all(|w| w.len() == 1) {
+                entities = walls.into_iter().flatten().collect();
+            }
+        }
         Ok(FaceCriterion {
             creators,
             roles,
-            entities: self.disambiguation_entities(data, query)?,
+            entities,
         })
     }
 
@@ -6859,6 +6870,33 @@ mod tests {
             .collect();
         assert!(faces.iter().any(|f| f.starts_with("Extrude 2 · Side")), "{faces:?}");
         assert!(faces.iter().any(|f| f.starts_with("Extrude 1 · End")), "{faces:?}");
+    }
+
+    #[test]
+    fn a_split_of_a_cap_an_added_tool_lost_names_the_foot_of_its_wall_too() {
+        let split = format!(
+            "makeQuery(id + \"F3.boolean.opBoolean\", \"SPLIT\", EDGE, {{\"derivedFrom\" : {}}})",
+            boss_cap("E5", true)
+        );
+        let program = format!("{}\n{}", block_with_a_boss(), round_of_a_boss(&[split]));
+        let translation = translate(&program).expect("translated");
+        let Feature::Fillet(round) = translation.part.features().last().expect("features") else {
+            panic!("the last feature is the round");
+        };
+        assert_eq!(round.sets()[0].targets.len(), 1);
+    }
+
+    #[test]
+    fn a_wall_named_by_its_line_and_one_lying_on_it_is_the_wall_of_its_line() {
+        let on = rectangle("skLineSegment(sketch, \"E4\", {\"start\": v(0, 0) * mm, \"end\": v(10, 0) * mm});");
+        let wall = extrude_query("SWEPT_FACE", "FACE", &["E0", "E4"], "");
+        let program = format!(
+            "{on}\n{}\n{}",
+            extrude("F1", ALL_REGIONS, 5.0),
+            fillet(&[wall], 1.0, "")
+        );
+        let translation = translate(&program).expect("translated");
+        assert!(matches!(translation.part.features().last(), Some(Feature::Fillet(_))));
     }
 
     #[test]
