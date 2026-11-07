@@ -3839,6 +3839,22 @@ fn a_convex_edge_of_a_cube_loses_a_prism_of_the_triangle_of_its_offsets() {
 }
 
 #[test]
+fn a_chamfer_across_the_whole_end_of_a_tube_has_a_hole_of_four_sides() {
+    // A square tube 10 x 10 with walls 2 thick, and a plane from the far side of the top to 3 below its near side. It
+    // takes the prism of the wall section up to the mean height over that section, whose centroid lies under the middle
+    // of the plane.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0));
+    let tool = block(&mut world, 2, Vec3::new(2.0, 2.0, -5.0), Vec3::new(8.0, 8.0, 15.0));
+    world.boolean(body, &[tool], BoolOp::Subtract).expect("the tube");
+    name_all(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    let result = chamfer(&mut world, body, vec![edge], 3.0, 10.0).expect("the chamfer succeeds");
+    assert_eq!(result.faces.len(), 1);
+    assert_valid_with_volume(&mut world, body, 64.0 * 10.0 - 64.0 * 3.0 / 2.0);
+}
+
+#[test]
 fn an_oblique_edge_chamfers_with_the_contact_points_of_the_ball() {
     // A prism with a corner of 120° between its faces at (10, 0): the normals at 60°, the contact points w · tan(30°)
     // from the edge along both faces. It loses the triangle of two legs of that length at the angle of 120°.
