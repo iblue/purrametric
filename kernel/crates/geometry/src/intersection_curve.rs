@@ -3248,6 +3248,15 @@ mod tests {
     }
 
     #[test]
+    fn the_defined_reach_ends_with_the_branch() {
+        let curve = line_to_the_apex_of_a_cone();
+        let t1 = end_of_the_reach(&curve);
+        assert_eq!(curve.defined_reach(t1 - 1.0, 1000.0, false), Some((t1 - 1.0, t1)));
+        // The range it gives can be asked of the curve, which aborts beyond the reach.
+        assert!(!curve.spans(t1 - 1.0, t1).is_empty());
+    }
+
+    #[test]
     fn a_request_beyond_the_reach_holds_nothing_of_the_branch() {
         let curve = line_to_the_apex_of_a_cone();
         let t1 = end_of_the_reach(&curve);

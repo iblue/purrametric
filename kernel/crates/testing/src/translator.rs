@@ -1727,10 +1727,7 @@ impl Builder<'_> {
         if names.is_empty()
             && let Some(failure) = missing
         {
-            names = self.named_beside_gone_faces(queries);
-            if names.is_empty() {
-                return Err(failure);
-            }
+            return Err(failure);
         }
         names.sort();
         names.dedup();
@@ -1799,32 +1796,6 @@ impl Builder<'_> {
         absent
     }
 
-    /// What `queries`, a union of a blend none of which names anything, name when read as beside the faces a boolean took
-    /// away; a query that fails so names nothing.
-    ///
-    /// Decision: only where the whole union names nothing. A cap the boolean took away names nothing beside other
-    /// queries, and an older wall counts for no swept edge there, as measured for those rules; alone, the program would
-    /// otherwise not translate at all, and it holds a blend. Measured on the library: of the 12 parts that failed so,
-    /// 00451798 builds right with this and 00279428 builds, 295 mm³ off of 242,855; the others stop at something else or
-    /// still name nothing, and no part that translated before changes (10,000 parts). Rejected: leaving the feature out,
-    /// which drops a blend the program has.
-    fn named_beside_gone_faces(&self, queries: &[Expr]) -> Vec<Name> {
-        let mut names = Vec::new();
-        for query in queries {
-            match query {
-                Expr::Call(_, q) if q.get(2) == Some(&Expr::Name("EDGE".to_string())) => {
-                    let found = self
-                        .edge_criteria_read(query, EdgeReading::BesideGoneFaces)
-                        .and_then(|criteria| self.edges_meeting(&criteria));
-                    names.extend(found.unwrap_or_default());
-                }
-                Expr::Call(..) => names.extend(self.face_names(query).unwrap_or_default()),
-                _ => {}
-            }
-        }
-        names
-    }
-
     /// The names of the edges in the current state an edge query names: the edges between two faces that meet one of
     /// its criteria.
     fn edge_names(&self, query: &Expr) -> Result<Vec<Name>, TranslationError> {
@@ -1858,12 +1829,6 @@ impl Builder<'_> {
 
     /// The criteria of the faces on both sides of the edges an edge query names.
     fn edge_criteria(&self, query: &Expr) -> Result<Vec<EdgeCriterion>, TranslationError> {
-        self.edge_criteria_read(query, EdgeReading::Strict)
-    }
-
-    /// [`Self::edge_criteria`] with the reading `reading`: under [`EdgeReading::BesideGoneFaces`] a cap edge whose cap the
-    /// boolean took away is the edge of its wall beside an older face, and an entity of an older sketch counts as a wall.
-    fn edge_criteria_read(&self, query: &Expr, reading: EdgeReading) -> Result<Vec<EdgeCriterion>, TranslationError> {
         let Expr::Call(f, args) = query else {
             return Err(query_error("an edge query", query));
         };
@@ -1886,13 +1851,18 @@ impl Builder<'_> {
         if op.ends_with("opBoolean") && matches!(kind, Some("COPY" | "MERGE" | "SPLIT")) {
             let mut pairs = Vec::new();
             for d in derived()? {
-                let criteria = self.edge_criteria_read(d, reading)?;
+                // What the program lacks takes no edge away from a merge, as it names nothing anywhere: library part
+                // 00281402 merges an edge of an older boolean with one of a feature deleted from its program, and its
+                // reference rounds the edge that is left.
+                if kind == Some("MERGE") && self.names_what_is_absent(d) {
+                    continue;
+                }
+                let criteria = self.edge_criteria(d)?;
                 // Decision: a merge names one edge from all the edges it derives from, and an edge it derives from that
                 // is gone leaves nothing to name. Library part 00059484 merges the rim of a wall with the start edge of
                 // the pocket that took that rim's cap edge away, and the reference of its program has no such round.
                 // Rejected: the edges of any of them, which rounds that wall.
-                if reading == EdgeReading::Strict && kind == Some("MERGE") && self.edges_meeting(&criteria)?.is_empty()
-                {
+                if kind == Some("MERGE") && self.edges_meeting(&criteria)?.is_empty() {
                     return Ok(Vec::new());
                 }
                 pairs.extend(criteria);
@@ -1914,16 +1884,12 @@ impl Builder<'_> {
             )]);
         }
         if is_blend(op) && kind == Some("BLEND_EDGE") {
-            return self.blend_edge(id, data, query, reading);
+            return self.blend_edge(id, data, query);
         }
         if !is_sweep(op) || !matches!(kind, Some("CAP_EDGE" | "SWEPT_EDGE")) {
             return Err(TranslationError::Unsupported(format!("edge query {}", describe(query))));
         }
-        let creators = match reading {
-            EdgeReading::Strict => self.creators(id)?,
-            EdgeReading::BesideGoneFaces if kind == Some("SWEPT_EDGE") => self.features.values().cloned().collect(),
-            EdgeReading::BesideGoneFaces => self.creators(id)?,
-        };
+        let creators = self.creators(id)?;
         let entities = self.named_entities(data, query)?;
         // An edge of an entity no sketch has names nothing, as any object the program does not have: the program of
         // library part 00039647 still names lines deleted from its sketch.
@@ -1953,18 +1919,6 @@ impl Builder<'_> {
                 // instead the edge of the wall on the plane of the cap: 17 parts stop building like their references
                 // from the program, among them 00187318, whose rounds only the original model has. Rejected for that
                 // reason.
-                if reading == EdgeReading::BesideGoneFaces {
-                    return Ok(named
-                        .into_iter()
-                        .map(|entities| EdgeCriterion::BesideOlder {
-                            wall: FaceCriterion {
-                                creators: creators.clone(),
-                                roles: &[Token::Side],
-                                entities,
-                            },
-                        })
-                        .collect());
-                }
                 Ok(named
                     .into_iter()
                     .map(|entities| {
@@ -2023,13 +1977,7 @@ impl Builder<'_> {
     ///
     /// # Errors
     /// [`TranslationError::Query`] for missing or malformed data; [`TranslationError::Unsupported`] for an `OD`.
-    fn blend_edge(
-        &self,
-        id: &str,
-        data: Option<&Expr>,
-        query: &Expr,
-        reading: EdgeReading,
-    ) -> Result<Vec<EdgeCriterion>, TranslationError> {
+    fn blend_edge(&self, id: &str, data: Option<&Expr>, query: &Expr) -> Result<Vec<EdgeCriterion>, TranslationError> {
         if let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData"))
             && items.iter().any(|item| matches!(item, Expr::Call(od, _) if od == "OD"))
         {
@@ -2046,7 +1994,7 @@ impl Builder<'_> {
         let first = from
             .first()
             .ok_or_else(|| query_error("what a blend edge names", query))?;
-        let edges = self.edge_criteria_read(first, reading)?;
+        let edges = self.edge_criteria(first)?;
         if let Some(face) = into.first() {
             let into = self.face_criteria(face)?;
             return Ok(edges
@@ -2061,7 +2009,7 @@ impl Builder<'_> {
         let [_, second] = from[..] else {
             return Err(query_error("the two edges of a blend edge", query));
         };
-        let seconds = self.edge_criteria_read(second, reading)?;
+        let seconds = self.edge_criteria(second)?;
         Ok(edges
             .iter()
             .flat_map(|a| {
@@ -3486,15 +3434,6 @@ struct FaceCriterion {
     entities: Vec<Name>,
 }
 
-/// How an edge query of a union that names nothing is read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EdgeReading {
-    /// What the query says of the current state; the faces it names are all there.
-    Strict,
-    /// The reading of last resort: a face the boolean took away was replaced by the older face it lay on.
-    BesideGoneFaces,
-}
-
 /// What an edge query names, by the faces on both sides of its edges.
 #[derive(Clone)]
 enum EdgeCriterion {
@@ -3510,9 +3449,6 @@ enum EdgeCriterion {
     /// that end face. Measured on the library: that part and 00582579 change, no other. Rejected: the first of
     /// `creators` alone, which named that edge.
     Sides { creators: Vec<Name>, walls: Vec<Vec<Name>> },
-    /// One face meets `wall`, the other is no face of the creators of `wall`: where a wall of a tool ends on an older
-    /// face that took the place of its cap.
-    BesideOlder { wall: FaceCriterion },
     /// An edge of `edges` that touches a face of `faces`, at least at a vertex.
     Touching {
         edges: Box<EdgeCriterion>,
@@ -3548,7 +3484,6 @@ impl EdgeCriterion {
             }
             EdgeCriterion::Between(..)
             | EdgeCriterion::Sides { .. }
-            | EdgeCriterion::BesideOlder { .. }
             | EdgeCriterion::Blended { .. }
             | EdgeCriterion::BetweenBlends { .. } => true,
         }
@@ -3558,10 +3493,6 @@ impl EdgeCriterion {
     fn matches(&self, a: &Name, b: &Name) -> bool {
         match self {
             EdgeCriterion::Touching { edges, .. } => edges.matches(a, b),
-            EdgeCriterion::BesideOlder { wall } => wall.matches(a)
-                && face_parts(b).iter().all(
-                    |part| !matches!(part.body(), NameBody::Created { creator, .. } if wall.creators.contains(creator)),
-                ),
             EdgeCriterion::Blended { creators, edge, into } => {
                 into.iter().any(|c| c.matches(b)) && blended_from(a, creators, edge)
             }
@@ -6771,26 +6702,23 @@ mod tests {
     }
 
     #[test]
-    fn a_union_that_names_only_a_cap_the_boolean_took_names_the_foot_of_its_wall() {
+    fn a_merge_leaves_out_an_edge_of_a_feature_the_program_lacks() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let top = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let lacked = top.replace("F1.opExtrude", "F76PT.opExtrude");
+        let merge = format!(
+            "makeQuery(id + \"F76PT.boolean.opBoolean\", \"MERGE\", EDGE, {{\"derivedFrom\" : [{top}, {lacked}]}})"
+        );
+        let translation = translate(&format!("{base}\n{}", fillet(&[merge], 1.0, ""))).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        let spandrel = 1.0 - std::f64::consts::PI / 4.0;
+        assert_volumes(&translation, &[1000.0 - spandrel * 20.0]);
+    }
+
+    #[test]
+    fn a_union_that_names_only_a_cap_the_boolean_took_fails() {
         let program = format!("{}\n{}", block_with_a_boss(), round_of_a_boss(&[boss_cap("E5", true)]));
-        let translation = translate(&program).expect("translated");
-        let at = translation.part.features().len() - 1;
-        let Feature::Fillet(round) = &translation.part.features()[at] else {
-            panic!("the last feature is the round");
-        };
-        assert_eq!(round.sets()[0].targets.len(), 1);
-        let state = translation.part.state_before(at).expect("the state before the round");
-        let Some(Located::Edge(edge)) = state.locate(round.sets()[0].targets[0].name()) else {
-            panic!("an edge");
-        };
-        let faces: Vec<String> = state
-            .world()
-            .edge(edge)
-            .lanes()
-            .map(|l| l.face().name().to_text())
-            .collect();
-        assert!(faces.iter().any(|f| f.starts_with("Extrude 2 · Side")), "{faces:?}");
-        assert!(faces.iter().any(|f| f.starts_with("Extrude 1 · End")), "{faces:?}");
+        assert!(matches!(translate(&program).err(), Some(TranslationError::Query(_))));
     }
 
     #[test]

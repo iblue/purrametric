@@ -308,15 +308,7 @@ fn sharp_vertex(
     let e = world.edge(edge);
     let at_start = e.start().map(|v| v.id()) == Some(p);
     let (t_p, _) = e.leaving(p);
-    let reach = e.curve().parameter_reach(t_p, SHARP_EDGE_REACH * radius);
-    let asked = if at_start {
-        (t_p - reach, t_p)
-    } else {
-        (t_p, t_p + reach)
-    };
-    // A curve traced along an intersection is defined only as far as that intersection goes.
-    let defined = e.curve().domain(asked.0, asked.1).range?;
-    let range = (defined.lo(), defined.hi());
+    let range = e.curve().defined_reach(t_p, SHARP_EDGE_REACH * radius, at_start)?;
     let other = world.face(beyond);
     let tol = floored_tolerance(e.tolerance());
     let region = other.surface().grown_range(other.uv_box(), SHARP_EDGE_REACH * radius);

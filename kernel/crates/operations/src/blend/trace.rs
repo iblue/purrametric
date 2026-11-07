@@ -5345,7 +5345,10 @@ impl<'w> Builder<'w> {
                         if !on_it.is_empty() {
                             overlapping.push((i, j, support));
                         }
-                        for o in on_it {
+                        // Two rings lie on each other whole: a closed curve without corners, which both share.
+                        let both_rings =
+                            matches!(ends[i][0], PieceEnd::Around) && matches!(ends[j][0], PieceEnd::Around);
+                        for o in on_it.into_iter().filter(|_| !both_rings) {
                             for (t, s) in [(o.t0, o.s0), (o.t1, o.s1)] {
                                 // The end lies on the curve that ends there, known exactly from its joint.
                                 let position = if inside(a.range.0, a.range.1, t) {
@@ -5912,10 +5915,28 @@ impl<'w> Builder<'w> {
             }
             let end = if k == 0 { t0 } else { t1 };
             let inwards = if k == 0 { Comparison::Greater } else { Comparison::Less };
-            if meets
-                .iter()
-                .any(|m| inside(a, b, m.t) && compare_parameters(m.t, end) != inwards)
-            {
+            // Only a meeting before the contact curve leaves decides: one farther out, where it comes back onto the
+            // support, concerns no ball of this blend. The foot of a boss on a plate beside a rib, with the edges of the
+            // rib against the boss rounded as well: the contact curve on the boss leaves across the edge at the vertex
+            // and comes back beyond the rib, where it meets the contact curve of the far edge of the rib.
+            let leaving = if k == 0 {
+                Transition::Entering
+            } else {
+                Transition::Leaving
+            };
+            let leaves_at = {
+                let mut out = crossings
+                    .iter()
+                    .filter(|c| crosses_within(c, (a, b)) && c.kind == leaving)
+                    .map(|c| if k == 0 { c.t0 } else { c.t1 })
+                    .filter(|&t| compare_parameters(t, end) != inwards);
+                if k == 0 { out.next_back() } else { out.next() }
+            };
+            if meets.iter().any(|m| {
+                inside(a, b, m.t)
+                    && compare_parameters(m.t, end) != inwards
+                    && leaves_at.is_none_or(|at| compare_parameters(m.t, at) == inwards)
+            }) {
                 return None;
             }
             let mut places: Vec<&Crossing> = crossings
@@ -6941,8 +6962,10 @@ impl<'w> Builder<'w> {
     /// part before the last one ends the side, the last one decides it at the open end.
     ///
     /// The search on a side stops at a part whose ball rolls along a cliff edge there, whose contact point is a pole,
-    /// or whose contact curve meets that of another blend (a mitre or a notch between the blends decides there): the
-    /// last part decides that side, as without parts.
+    /// or whose contact curve meets that of another blend at or beyond the end of the chain (a mitre or a notch between
+    /// the blends decides there): the last part decides that side, as without parts. A meeting inside the chain does not
+    /// stop it: a concave edge between a rib and a boss, whose contact curve on the boss meets that of the foot of the
+    /// boss far below the top of the rib, where the top of the rib caps it before the round of the top of the boss.
     ///
     /// Decision: the parts are asked from the end of the chain outwards, before the loops, and not only the last part
     /// at the open end. The continuation of the edge at the vertex meets the contact curve where the face beyond that
@@ -6984,9 +7007,13 @@ impl<'w> Builder<'w> {
                     }
                     for (n, &(p, kp)) in inner.iter().enumerate() {
                         let piece = &pieces[p];
+                        // A meeting on the way from the far end of the chain to its end here decides nothing beyond it.
+                        let inwards = if k == 0 { Comparison::Greater } else { Comparison::Less };
                         if piece.rolls_on[side].is_some()
                             || piece.contacts[side].is_none()
-                            || meets.get(&(p, side)).is_some_and(|list| !list.is_empty())
+                            || meets
+                                .get(&(p, side))
+                                .is_some_and(|list| list.iter().any(|m| compare_parameters(m.t, end) != inwards))
                         {
                             break;
                         }
@@ -7223,11 +7250,11 @@ impl<'w> Builder<'w> {
     fn pierced_beyond(&self, piece: &TracedPiece, x: EdgeRef<'_>, v: VertexId) -> Result<Option<Pierced>, BlendError> {
         let at_start = x.start().is_some_and(|w| w.id() == v);
         let s_v = if at_start { x.t0() } else { x.t1() };
-        let reach = x.curve().parameter_reach(s_v, BLEND_EXTENSION_LIMIT * piece.width);
-        let (s0, s1) = if at_start {
-            (s_v - reach, s_v)
-        } else {
-            (s_v, s_v + reach)
+        let Some((s0, s1)) = x
+            .curve()
+            .defined_reach(s_v, BLEND_EXTENSION_LIMIT * piece.width, at_start)
+        else {
+            return Ok(None);
         };
         let tol = floored_tolerance(x.tolerance());
         let hits = x
@@ -7365,7 +7392,6 @@ impl<'w> Builder<'w> {
             .get(&(piece.edge, k))
             .copied()
             .unwrap_or(BLEND_EXTENSION_LIMIT * piece.width);
-        let reach = e.curve().parameter_reach(s_v, length);
         let edge = self.world.edge(piece.edge);
         let middle = (edge.t0() + edge.t1()) / 2.0;
         let on_contact = if k == 0 {
@@ -7393,6 +7419,10 @@ impl<'w> Builder<'w> {
             // crosses strictly inside.
             Comparison::Within | Comparison::Greater => return Ok(None),
         }
+        // The edge of a boolean on a traced intersection: its branch may end nearer behind the vertex than the extension.
+        let Some(on_edge) = e.curve().defined_reach(s_v, length, at_start) else {
+            return Ok(None);
+        };
         let search = ContinuationSearch {
             contact: piece.contact(side),
             on_contact,
@@ -7400,11 +7430,7 @@ impl<'w> Builder<'w> {
             end: if k == 0 { edge.t0() } else { edge.t1() },
             edge: e,
             s_v,
-            on_edge: if at_start {
-                (s_v - reach, s_v)
-            } else {
-                (s_v, s_v + reach)
-            },
+            on_edge,
             outwards: if at_start {
                 Comparison::Less
             } else {
