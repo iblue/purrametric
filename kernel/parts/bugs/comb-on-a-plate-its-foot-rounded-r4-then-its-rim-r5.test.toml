@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-07-143153: the comb on a plate of comb-on-a-plate-its-foot-rounded-r5 with its foot rounded with r = 4 (Fillet 2), then the rim of the free face of the comb rounded with r = 5 (Fillet 3): one tangent chain from the back up an outer side, around the teeth and down the other outer side. When reported, Fillet 3 aborted with a bug (17: every path to a point in a face is degenerate from every lane after 4 moves); it builds."
+
+# Checked by hand: Fillet 2 adds 1572.8170 against 1572.82, worked out as in comb-on-a-plate-its-foot-rounded-r5 with
+# r = 4. Fillet 3 removes (1 − π/4) r² along 8 sides of 40 and two outer sides of 75, five half circles at radius
+# 5 − 1.1168 and four at 5 + 1.1168: 3261.2130 against 3261.22. The volume 167204.30315 against 167204.30320.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 55
+edges = 127
+vertices = 74
+genus = 0
+volume = 167204.30319726263
+area = 32708.94537743688
+centroid = [-2.1117319724809662, -35.000000000061235, -24.48209370835618]

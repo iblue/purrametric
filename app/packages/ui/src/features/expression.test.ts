@@ -82,6 +82,15 @@ describe('enteredWireValue', () => {
     expect(enteredWireValue('-1', 'angle', 'belowHalfTurn')).toBeNull();
   });
 
+  it('takes zero but no negative value in the range that is not negative', () => {
+    expect(enteredWireValue('0', 'length', 'nonNegative')).toBe(0);
+    expect(enteredWireValue('0', 'angle', 'nonNegative')).toBe(0);
+    expect(enteredWireValue('12.5', 'length', 'nonNegative')).toBe(12.5);
+    expect(enteredWireValue('30', 'angle', 'nonNegative')).toBeCloseTo(Math.PI / 6);
+    expect(enteredWireValue('-0.1', 'length', 'nonNegative')).toBeNull();
+    expect(enteredWireValue('-1', 'angle', 'nonNegative')).toBeNull();
+  });
+
   it('takes zero and negative values in the range of any sign, not in the positive one', () => {
     expect(enteredWireValue('-90', 'angle', 'any')).toBeCloseTo(-Math.PI / 2);
     expect(enteredWireValue('0', 'angle', 'any')).toBe(0);

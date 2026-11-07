@@ -1,0 +1,17 @@
+description = "Bug report 2026-11-04-222955: a plate 24 thick on Top, a square of 38 with an arm along its diagonal to a disc of radius 24; a square of 33 in the outer corner of the square cut 20 deep from below, which leaves a shelf 4 thick over a step open on two sides; the step rounded with r = 5 and propagation (Fillet 2): the two concave edges under the shelf, the concave edge in the corner of the step and the two convex edges where its walls meet the bottom. When reported, Fillet 2 failed with Operation.Blend.Unsupported.Overflow, and the reporter saw it fail at r = 4 and r = 6 as well; it builds from r = 1 to 10."
+
+# Checked by hand: before Fillet 2 the body is 47891.76686. The three concave edges meet in a corner: the ball corner
+# (1 − π/6) r³ and (1 − π/4) r² per length beyond it, 28, 28 and 15. The convex rims at the bottom take (1 − π/4) r²
+# along 28 and 28 and along a quarter circle at radius 5 + 1.1168 around the rounded corner (the quarter torus). The
+# round adds 88.47368, the volume agrees within 2e-7.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 50
+vertices = 31
+genus = 0
+volume = 47980.24368005278
+area = 13538.866890135967
+centroid = [0.9197605008685947, -0.9197605009062331, 13.031037378741564]

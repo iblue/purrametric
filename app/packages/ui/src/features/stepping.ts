@@ -1,7 +1,8 @@
 // Changing a length or an angle of a feature in steps: a whole millimetre or a whole degree per notch of the wheel over
 // its field or its mark in the 3D view, and the values a drag of the mark snaps to. Every value stays within what the
-// field accepts (`ValueRange`): a positive value above 0 and a positive angle at most a full turn; an acute angle and
-// one below a half turn a step from either end; a value of any sign as it is.
+// field accepts (`ValueRange`): a positive value above 0, a value that is not negative at 0 or above, and an angle of
+// either at most a full turn; an acute angle and one below a half turn a step from either end; a value of any sign as
+// it is.
 import { type ExpressionUnit, HALF_TURN, RADIANS_PER_DEGREE, RIGHT_ANGLE, type ValueRange } from './expression';
 
 /** The step of each kind of value, on the wire: one millimetre, one degree (in radians). */
@@ -18,8 +19,8 @@ const ON_GRID_SHARE = 1e-9;
 
 /**
  * A value within what a field of `range` accepts: a positive one at least one step (the smallest value a step down or a
- * drag reaches) and, for an angle, at most a full turn; an acute one and one below a half turn at least a step from both
- * of their ends; one of any sign as it is.
+ * drag reaches), one that is not negative at least 0, and an angle of either at most a full turn; an acute one and one
+ * below a half turn at least a step from both of their ends; one of any sign as it is.
  *
  * # Preconditions
  * None.
@@ -28,6 +29,10 @@ export function bounded(unit: ExpressionUnit, value: number, range: ValueRange):
   switch (range) {
     case 'positive': {
       const lowest = Math.max(value, VALUE_STEPS[unit]);
+      return unit === 'angle' ? Math.min(lowest, FULL_TURN) : lowest;
+    }
+    case 'nonNegative': {
+      const lowest = Math.max(value, 0);
       return unit === 'angle' ? Math.min(lowest, FULL_TURN) : lowest;
     }
     case 'any':
@@ -42,7 +47,7 @@ export function bounded(unit: ExpressionUnit, value: number, range: ValueRange):
 /**
  * The value `steps` steps on from `value` (down for a negative count), on the grid of the steps: a value between two
  * steps goes to the next one in the direction of the steps, so that 10.3 mm goes to 11 mm up and to 10 mm down.
- * Bounded as `bounded` says; a step down from the lowest positive value stays there.
+ * Bounded as `bounded` says; a step down from the lowest value of the range stays there.
  *
  * # Preconditions
  * `steps` is a whole number.

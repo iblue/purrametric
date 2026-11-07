@@ -1,0 +1,17 @@
+description = "Bug report 2026-10-29-020959: the bar of rounded-swept-triangle-crossed-by-a-cylinder-both-feet-rounded-r9 (a triangle inscribed in a circle of radius 60.2 on Right, swept along a line of 160.9 and an arc of radius 114.3 on Front, all its edges rounded with r = 10 by Fillet 3), with the cylinder of radius 36.2 on Right, extruded 447, removed instead of added; one rim of the bore rounded with r = 2 (Fillet 5), a chain over two sides of the bent part and the round between them. When reported, Fillet 5 aborted with a bug (137: the empty box has no distance); it builds."
+
+# Not checked by hand: the values are the kernel's. Against the body before Fillet 5, 2318612.87, the convex round
+# removes 1402.20. The removed volume over r² grows smoothly with the radius (333.8 at r = 0.25, 341.2 at r = 1, 350.6
+# at r = 2), as for a round along one edge. From r = 3 on Fillet 5 fails with Operation.Blend.TooBig, which is not
+# examined.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 36
+edges = 77
+vertices = 42
+genus = 1
+volume = 2317210.6667044894
+area = 164744.6333190742
+centroid = [177.97892470763412, -4.122454257457789, -92.39522606363971]

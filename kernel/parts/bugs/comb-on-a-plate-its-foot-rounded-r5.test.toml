@@ -1,0 +1,18 @@
+description = "Bug report 2026-11-07-143126: a comb on Right, five teeth 10 wide and 50 long on a back 90 × 30 with gaps 10 wide, extruded by 10; the ends of the teeth and the bottoms of the gaps rounded with r = 5 (Fillet 1, 18 edges, each end and bottom a half cylinder); a plate 90 × 130 on the start face of the comb, flush with its back and its outer sides, extruded by 10 and added; the foot of the comb on the plate rounded with r = 5 (Fillet 2): one tangent chain around the teeth from one outer side to the other, where the side faces of the plate cut the round off. When reported, Fillet 2 aborted with a bug (13: every path to a point in a face is degenerate from every lane after 4 moves); it builds."
+
+# Checked by hand: the comb is 5200 × 10 = 52000; Fillet 1 removes 2 · (1 − π/4) · 25 · 10 = 107.30 (ten convex and
+# eight concave edges); the plate adds 117000. Fillet 2 adds the spandrel (1 − π/4) r² along the path of its centroid,
+# 1.1168 off the edge: 8 straight sides of 40, five half circles at radius 5 + 1.1168 and four at 5 − 1.1168, less the
+# parts of the two outer half circles beyond the side faces of the plate (18.840 each, integrated numerically):
+# 2456.4244 against 2456.4237.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 37
+edges = 89
+vertices = 54
+genus = 0
+volume = 171349.12371062985
+area = 33846.194880102805
+centroid = [-1.883812728169236, -34.99999999790443, -24.576636688102486]
