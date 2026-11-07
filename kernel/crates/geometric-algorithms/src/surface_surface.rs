@@ -1177,6 +1177,65 @@ mod tests {
     }
 
     #[test]
+    fn a_plane_through_the_end_line_of_a_ruled_loft_meets_it_within_the_faces() {
+        // A twisted ruled loft between the line along x at y = 0 and a steep line at y = -20, and the plane of the
+        // neighbouring face that holds the steep line within rounding: the face of the plane ends along the whole
+        // line, whose rim the search fits on the loft from u = -2 on, its continuation. Along the line the curvature
+        // of a branch vanishes, its guide takes one step of the model extent, and the corrector gives out within
+        // it: the branch ends where its exact points end. Every end lies at the faces.
+        use pm_geometry::{LoftBlend, LoftSection, LoftSurface, Plane, SectionMap};
+        let bottom = LoftSection::new(
+            Curve::Line(Line::new(
+                Vec3::new(-0.9827637857816027, 0.0, 9.95159159840054),
+                Vec3::X,
+            )),
+            SectionMap::Affine {
+                t_start: 0.002617563617770501,
+                t_end: 1.9629100079454487,
+            },
+        );
+        let top = LoftSection::new(
+            Curve::Line(Line::new(
+                Vec3::new(-2.8303881473518437, -20.0, 34.88536803497034),
+                Vec3::new(0.09801714032956049, 0.0, -0.9951847266721969),
+            )),
+            SectionMap::Affine {
+                t_start: 16.670518459545793,
+                t_end: 25.00577768931869,
+            },
+        );
+        let loft = Surface::Loft(Arc::new(LoftSurface::new(
+            vec![bottom, top],
+            LoftBlend::new(&[0.0, 20.02077990351976]),
+        )));
+        let side = Surface::Plane(Plane::new(Frame::from_axes(
+            Vec3::new(-3.4279571905395847, 0.0, 34.831210006388964),
+            Vec3::new(0.09801714032956066, 5.326783336083913e-19, -0.9951847266721968),
+            Vec3::new(0.02984211586818011, -0.9995503035223668, 0.0029391918710041606),
+            Vec3::new(-0.9947371956060181, -0.029986509105670574, -0.09797306236680679),
+        )));
+        let faces = SearchRegion {
+            uv_a: Box2::new(
+                Vec2::new(0.0, -1.0841799294339027e-17),
+                Vec2::new(24.999487110149612, 20.00899797591074),
+            ),
+            uv_b: Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 20.02077990351976)),
+            space: Box3::new(
+                Vec3::new(-2.1765578222998543, -20.00002, 9.952082259729615),
+                Vec3::new(-0.38044811829369785, 2e-5, 18.295142678323447),
+            ),
+        };
+        let x = intersect(&side, &loft, &faces, &Hints::default());
+        consistent(&side, &loft, &x);
+        for br in &x.branches {
+            for t in [br.t0, br.t1] {
+                let p = br.curve.eval(t);
+                assert!(faces.space.expanded(1e-3).contains(p), "{p:?} of {x:?}");
+            }
+        }
+    }
+
+    #[test]
     fn two_sweeps_of_one_motion_meet_along_the_paths_of_their_common_points() {
         use pm_geometry::{Circle, Line, ParameterAxis, SweepSurface, Twist};
         let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
