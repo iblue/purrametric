@@ -58,9 +58,16 @@ pub const SWEEP_SPAN_ANGLE: f64 = FRAC_PI_2;
 pub enum Twist {
     /// A rate in radians per length of the spine: θ = rate · s.
     Rate(f64),
-    /// Whole turns per period of a closed spine: θ = 2π · k · s / L with L the length of a period, so that the surface
-    /// closes in v exactly, by its structure, not by the rounding of a rate.
-    Turns(i32),
+    /// `turns` whole turns over `runs` periods of a closed spine: θ = 2π · turns · s / (runs · L) with L the length of
+    /// a period, so that the surface closes in v after `runs` periods exactly, by its structure, not by the rounding of
+    /// a rate. More than one run is a profile that a part of a turn maps onto itself: a rectangle by half a turn around
+    /// a ring, a band of Möbius, runs twice around, one side face after the other.
+    Turns {
+        /// The whole turns of the frame.
+        turns: i32,
+        /// The periods of the spine, at least one.
+        runs: u32,
+    },
 }
 
 impl BitHash for Twist {
@@ -71,9 +78,10 @@ impl BitHash for Twist {
                 0_u32.bit_hash(state);
                 r.bit_hash(state);
             }
-            Twist::Turns(k) => {
+            Twist::Turns { turns, runs } => {
                 1_u32.bit_hash(state);
-                u32::from_ne_bytes(k.to_ne_bytes()).bit_hash(state);
+                u32::from_ne_bytes(turns.to_ne_bytes()).bit_hash(state);
+                runs.bit_hash(state);
             }
         }
     }
@@ -246,6 +254,23 @@ impl SweepSurface {
         &self.motion.spine
     }
 
+    /// The parameters in `range` at which the surface passes the point of the spine at `v`: `v` itself and, on a
+    /// surface that runs several times around its closed spine, the same point on the other runs, each with the profile
+    /// turned differently. Whoever goes from a point of the spine to the surface needs all of them.
+    ///
+    /// # Cost
+    /// O(runs), no allocation.
+    pub fn parameters_at_spine_point(&self, v: f64, range: Range) -> impl Iterator<Item = f64> {
+        let (runs, period) = match (self.motion.twist, self.motion.spine.period()) {
+            (Twist::Turns { runs, .. }, Some(period)) => (i64::from(runs), period),
+            _ => (1, 0.0),
+        };
+        (1 - runs..runs).filter_map(move |k| {
+            let at = v + k as f64 * period;
+            (k == 0 || range.holds(at) == pm_numerics::Placement::Within).then_some(at)
+        })
+    }
+
     /// The motion that carries the profile along the spine.
     pub fn motion(&self) -> &SweepMotion {
         &self.motion
@@ -346,10 +371,10 @@ impl SweepSurface {
         }
         let radial = Vec2::new(q.x, q.y).length();
         let general = || {
-            Some(Curve::Surface(Arc::new(SurfaceCurve::new(
+            Some(self.curve_on(
                 Surface::Sweep(Arc::new(self.clone())),
-                PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0))),
-            ))))
+                Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0)),
+            ))
         };
         let rate = self.motion.rate();
         match &self.motion.spine {
@@ -422,14 +447,21 @@ impl SweepSurface {
                         Vec2::new(-1.0, slope),
                     )
                 };
-                Some(Curve::Surface(Arc::new(SurfaceCurve::new(
-                    Surface::Torus(Torus::new(frame, major, radial)),
-                    PCurve::Line2(pcurve),
-                ))))
+                Some(self.curve_on(Surface::Torus(Torus::new(frame, major, radial)), pcurve))
             }
             Curve::Ellipse(_) | Curve::Nurbs(_) => general(),
             Curve::Intersection(_) | Curve::Surface(_) => unreachable!("the spine is no such curve"),
         }
+    }
+
+    /// The path of a point as the line `line` on `surface`: closing with the period of this surface in v, where it has
+    /// one.
+    fn curve_on(&self, surface: Surface, line: Line2) -> Curve {
+        let pcurve = PCurve::Line2(line);
+        Curve::Surface(Arc::new(match self.periods().1 {
+            Some(period) => SurfaceCurve::closing(surface, pcurve, period),
+            None => SurfaceCurve::new(surface, pcurve),
+        }))
     }
 
     /// The vector from the spine at `at` to the point with the local coordinates `q`.
@@ -480,8 +512,9 @@ impl SweepMotion {
                 panic!("the spine of a sweep is a line, a circle, an ellipse or a NURBS curve, got {spine}")
             }
         }
-        if let Twist::Turns(_) = twist {
+        if let Twist::Turns { runs, .. } = twist {
             assert!(spine.period().is_some(), "whole turns of a sweep need a closed spine");
+            assert!(runs > 0, "a sweep runs at least once around a closed spine");
         }
         SweepMotion {
             spine,
@@ -576,7 +609,7 @@ impl SweepMotion {
         let twist = if t.is_mirror() {
             match self.twist {
                 Twist::Rate(r) => Twist::Rate(-r),
-                Twist::Turns(k) => Twist::Turns(-k),
+                Twist::Turns { turns, runs } => Twist::Turns { turns: -turns, runs },
             }
         } else {
             self.twist
@@ -584,8 +617,8 @@ impl SweepMotion {
         SweepMotion::new(self.spine.transformed(t), t.apply_vector(self.binormal), self.at, twist)
     }
 
-    /// The twist as a rate in radians per length of the spine: the rate itself, or 2π · k / L for k whole turns over
-    /// a period of length L.
+    /// The twist as a rate in radians per length of the spine: the rate itself, or 2π · k / (n · L) for k whole turns
+    /// over n periods of length L.
     ///
     /// # Returns
     /// dθ / ds.
@@ -602,13 +635,13 @@ impl SweepMotion {
     /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
     /// let spine = Curve::Circle(Circle::new(frame, 2.0));
     /// let profile = Curve::Circle(Circle::new(Frame::new(Vec3::new(2.0, 0.0, 0.0), Vec3::Y, Vec3::X).expect("a frame"), 0.5));
-    /// let s = SweepSurface::new(profile, spine, Vec3::Z, 0.0, Twist::Turns(1));
+    /// let s = SweepSurface::new(profile, spine, Vec3::Z, 0.0, Twist::Turns { turns: 1, runs: 1 });
     /// assert!((s.motion().rate() - 0.5).abs() < 1e-15);
     /// ```
     pub fn rate(&self) -> f64 {
         match self.twist {
             Twist::Rate(r) => r,
-            Twist::Turns(k) => TAU * f64::from(k) / self.length_of_period(),
+            Twist::Turns { turns, runs } => TAU * f64::from(turns) / (f64::from(runs) * self.length_of_period()),
         }
     }
 
@@ -616,7 +649,7 @@ impl SweepMotion {
     pub fn untwisted(&self) -> bool {
         match self.twist {
             Twist::Rate(r) => compare_exact(r, 0.0, "a rate as given: exactly 0 is no twist at all") == Ordering::Equal,
-            Twist::Turns(k) => k == 0,
+            Twist::Turns { turns, .. } => turns == 0,
         }
     }
 
@@ -1027,7 +1060,7 @@ impl SurfaceEval for SweepSurface {
     /// (the period of the profile, the period of the spine where the twist closes over it: whole turns or none).
     fn periods(&self) -> (Option<f64>, Option<f64>) {
         let v = match self.motion.twist {
-            Twist::Turns(_) => self.motion.spine.period(),
+            Twist::Turns { runs, .. } => self.motion.spine.period().map(|p| p * f64::from(runs)),
             Twist::Rate(_) if self.motion.untwisted() => self.motion.spine.period(),
             Twist::Rate(_) => None,
         };
@@ -1220,7 +1253,8 @@ impl fmt::Display for SweepSurface {
         write!(f, "sweep of {} along {}", self.profile, self.motion.spine)?;
         match self.motion.twist {
             Twist::Rate(r) => write!(f, ", twist {r}/mm"),
-            Twist::Turns(k) => write!(f, ", {k} turns"),
+            Twist::Turns { turns, runs: 1 } => write!(f, ", {turns} turns"),
+            Twist::Turns { turns, runs } => write!(f, ", {turns} turns over {runs} runs"),
         }
     }
 }

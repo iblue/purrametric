@@ -9,6 +9,11 @@
 //! | edge | edge (a copy of it) | face (side face) |
 //! | face | face (a cap at the start and the end of an open path) | the volume, no object of its own |
 //!
+//! **A closed segment with a twist.** Whole turns of the frame over the path close it without a joint: side faces and
+//! side edges are rings. A twist that maps the profile onto itself after a part of a turn (a rectangle by half a turn)
+//! closes too, a band: the edges of the profile fall into orbits under that part, and one side face and one side edge
+//! run through the whole orbit, several times around the path, named after all its members.
+//!
 //! **Degenerate cells.** An object of the profile on the axis of a turn does not move: a vertex there gives no side
 //! edge, and its copies at both ends of the turn are one vertex; an edge there gives no side face, and its copies are
 //! one edge. A full turn has no joints at all: no caps and no copies, the side edges are ring edges, and a vertex or
@@ -154,35 +159,6 @@ pub struct SweepPiece {
     pub path: SweepPath,
     /// Per segment of the piece the segment of the whole path it comes from.
     pub segments: Vec<usize>,
-}
-
-impl SweepCell {
-    /// The cell of the only segment of a path that the sweep cut into two halves: a side face or a side edge of either
-    /// half is one of segment 0. Joints stay as they are: the joint at the middle has no number on the path as given.
-    fn of_halved_segment(self) -> SweepCell {
-        match self {
-            SweepCell::Side(e, _) => SweepCell::Side(e, 0),
-            SweepCell::Rail(v, _) => SweepCell::Rail(v, 0),
-            SweepCell::Cap(..) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => self,
-        }
-    }
-}
-
-impl SweepError {
-    /// The error of the only segment of a path that the sweep cut into two halves: what a half names is segment 0.
-    fn of_halved_segment(self) -> SweepError {
-        match self {
-            SweepError::AxisNotInPlane(_) => SweepError::AxisNotInPlane(0),
-            SweepError::CrossesAxis(_) => SweepError::CrossesAxis(0),
-            SweepError::Unsupported(e, _) => SweepError::Unsupported(e, 0),
-            SweepError::UnsupportedPath(_) => SweepError::UnsupportedPath(0),
-            SweepError::Folds(_) => SweepError::Folds(0),
-            SweepError::NotNormalToPath(_) => SweepError::NotNormalToPath(0),
-            SweepError::PathCorner(_) => SweepError::PathCorner(0),
-            SweepError::Reverses(_) => SweepError::Reverses(0),
-            SweepError::TooShort(_) | SweepError::TwistDoesNotClose => self,
-        }
-    }
 }
 
 impl PathSegment {
@@ -639,7 +615,7 @@ fn path_of_vertex(world: &World, p: &Profile, v: VertexId, place: &Transform, mo
 fn untwisted(twist: Twist) -> bool {
     match twist {
         Twist::Rate(r) => compare_exact(r, 0.0, "a rate decided beforehand: exactly 0 is no twist") == Ordering::Equal,
-        Twist::Turns(k) => k == 0,
+        Twist::Turns { turns, .. } => turns == 0,
     }
 }
 
@@ -719,6 +695,11 @@ impl Motion {
             return unsupported;
         }
         let (at, to) = s.direction.ordered(s.t0, s.t1);
+        // A profile that the twist maps onto itself runs on around the closed path until it meets itself.
+        let to = match twist {
+            Twist::Turns { runs, .. } => at + (to - at) * f64::from(runs),
+            Twist::Rate(_) => to,
+        };
         Ok(Motion::Along(
             Box::new(SweepMotion::new(s.curve.clone(), normal, at, twist)),
             to,
@@ -1250,8 +1231,10 @@ struct Sweep {
     plan: Plan,
     /// Per edge and joint its copy.
     edge_copy: BTreeMap<(EdgeId, usize), EdgeId>,
-    /// Per vertex and segment its side edge; none for a vertex on the axis of the turn.
+    /// Per vertex and segment its side edge; none for a vertex on the axis of the turn; only the first of an orbit.
     rail: BTreeMap<(VertexId, usize), EdgeId>,
+    /// The objects of the profile that are one side face or side edge.
+    orbits: Orbits,
 }
 
 /// See [`crate::OperationsWorld::extrude`].
@@ -1268,6 +1251,7 @@ pub(crate) fn extrude(
             profile_body,
             vec![Motion::Translation(vector)],
             false,
+            &Orbits::default(),
             body,
             name,
         )
@@ -1291,7 +1275,15 @@ pub(crate) fn revolve(
     Trace::span(Span::Revolve, Module::Operations, || {
         let closes = profile(world, profile_body).is_some_and(|p| closes_the_turn(world, &p, axis, angle));
         let (angle, full) = if closes { (TAU, true) } else { (angle, false) };
-        product(world, profile_body, vec![Motion::Turn(*axis, angle)], full, body, name)
+        product(
+            world,
+            profile_body,
+            vec![Motion::Turn(*axis, angle)],
+            full,
+            &Orbits::default(),
+            body,
+            name,
+        )
     })
 }
 
@@ -1301,7 +1293,7 @@ pub(crate) fn sweep(
     profile_body: BodyId,
     path: &SweepPath,
     body: Name,
-    mut name: impl FnMut(&World, SweepCell) -> Option<Name>,
+    name: impl FnMut(&World, SweepCell) -> Option<Name>,
 ) -> Result<BodyId, SweepError> {
     assert!(!path.segments.is_empty(), "a path has at least one segment");
     assert!(
@@ -1313,11 +1305,8 @@ pub(crate) fn sweep(
         let Some(p) = profile(world, profile_body) else {
             panic!("the profile {profile_body:?} of a sweep is a sheet of one face on a plane");
         };
-        let segments = path.segments.len();
-        let (path, twist) = twist_of(world, &p, path)?;
-        let halved = path.segments.len() > segments;
-        let given = |error: SweepError| if halved { error.of_halved_segment() } else { error };
-        let motions = motions(&path, twist).map_err(given)?;
+        let (path, twist, orbits) = twist_of(world, &p, path)?;
+        let motions = motions(&path, twist)?;
         if let [Motion::Turn(_, angle)] = motions[..] {
             assert!(
                 !path.closed
@@ -1326,8 +1315,7 @@ pub(crate) fn sweep(
                 "a closed path of one segment is a full circle, got the angle {angle}"
             );
         }
-        let name = |world: &World, cell: SweepCell| name(world, if halved { cell.of_halved_segment() } else { cell });
-        product(world, profile_body, motions, path.closed, body, name).map_err(given)
+        product(world, profile_body, motions, path.closed, &orbits, body, name)
     })
 }
 
@@ -1337,16 +1325,19 @@ pub(crate) fn sweep(
 ///   path without twist and the result is the same bit for bit.
 /// - **A closed path** turns by a whole number k of turns: the angle within the tolerance at the same lever of 2π · k,
 ///   then exactly so, the rate 2π · k / L over the length L of the path, so that the profile meets itself at the start.
-///   One segment that carries the profile along its whole curve (an ellipse, or a circle with twist) is swept as its
-///   two halves with `Twist::Turns(k)` about the closed curve.
+/// - **A closed path of one segment** whose profile the twist maps onto itself runs n > 1 times around, where n times
+///   the angle is k whole turns ([`profile_orbits`]): the side face of an edge goes on as the side faces of the edges
+///   it is turned onto, a rectangle by half a turn a band of Möbius with two side faces and two side edges.
 ///
-/// Deviation: a closed path of one carried segment is swept as two halves. A side face that ran around the whole
-/// curve would meet itself along the copy of its edge at the start, an edge that one face uses twice, which the faces
-/// of the kernel do not have; two halves have two joints with a copy of every edge each.
+/// Decision: a closed path of one segment is swept whole, as a full turn is, with side faces between ring edges and no
+/// copy of the profile. Rejected: its two halves with two joints, whose copies of the edges lean against the cross
+/// sections of a twisted surface by the rate of the twist: a round that runs along a side edge crosses them away from
+/// its joints, and it failed on the ring and on the band.
 ///
 /// # Errors
-/// [`SweepError::TwistDoesNotClose`] for a closed path whose twist is no whole number of turns.
-fn twist_of(world: &World, p: &Profile, path: &SweepPath) -> Result<(SweepPath, Twist), SweepError> {
+/// [`SweepError::TwistDoesNotClose`] for a closed path whose twist is no whole number of turns and does not map the
+/// profile onto itself.
+fn twist_of(world: &World, p: &Profile, path: &SweepPath) -> Result<(SweepPath, Twist, Orbits), SweepError> {
     let tol = tolerance(world, p);
     let length: f64 = path
         .segments
@@ -1367,29 +1358,193 @@ fn twist_of(world: &World, p: &Profile, path: &SweepPath) -> Result<(SweepPath, 
         ..path.clone()
     };
     if !path.closed {
-        return Ok((path, Twist::Rate(rate)));
+        return Ok((path, Twist::Rate(rate), Orbits::default()));
     }
-    let turns = (rate * length / TAU).round();
-    // The angle off a whole number of turns times the lever against the tolerance: within it the twist closes.
-    match classify((rate * length - TAU * turns).abs() * reach, tol) {
-        Comparison::Less | Comparison::Within => {}
-        Comparison::Greater => return Err(SweepError::TwistDoesNotClose),
-    }
-    let turns = turns as i32;
-    path.twist = TAU * f64::from(turns) / length;
-    let carried_whole = match &path.segments[..] {
+    let carried_whole = |path: &SweepPath, turns: i32| match &path.segments[..] {
         [s] => match s.curve {
             Curve::Circle(_) => turns != 0,
             Curve::Line(_) | Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => true,
         },
         _ => false,
     };
-    if !carried_whole {
-        return Ok((path.clone(), Twist::Rate(path.twist)));
+    // The angle off a whole number of turns times the lever against the tolerance: within it the twist closes.
+    let closing = |runs: f64| {
+        let turns = (rate * length * runs / TAU).round();
+        match classify((rate * length * runs - TAU * turns).abs() * reach, tol) {
+            Comparison::Less | Comparison::Within => Some(turns),
+            Comparison::Greater => None,
+        }
+    };
+    if let Some(turns) = closing(1.0) {
+        let whole = turns as i32;
+        path.twist = TAU * turns / length;
+        let twist = if carried_whole(&path, whole) {
+            Twist::Turns { turns: whole, runs: 1 }
+        } else {
+            Twist::Rate(path.twist)
+        };
+        return Ok((path, twist, Orbits::default()));
     }
-    let whole = path.segments[0].clone();
-    path.segments = vec![whole.half(true), whole.half(false)];
-    Ok((path, Twist::Turns(turns)))
+    let [segment] = &path.segments[..] else {
+        return Err(SweepError::TwistDoesNotClose);
+    };
+    // A profile is mapped onto itself at most by as many parts of a turn as it has edges.
+    let (runs, turns) = (2..=p.edges.len() as u32)
+        .find_map(|runs| closing(f64::from(runs)).map(|turns| (runs, turns as i32)))
+        .ok_or(SweepError::TwistDoesNotClose)?;
+    let twist = Twist::Turns { turns, runs };
+    let (at, to) = segment.direction.ordered(segment.t0, segment.t1);
+    let around = SweepMotion::new(segment.curve.clone(), path.normal, at, twist).transform(to);
+    let orbits = profile_orbits(world, p, (&around, to - at), runs, tol).ok_or(SweepError::TwistDoesNotClose)?;
+    path.twist = TAU * f64::from(turns) / (f64::from(runs) * length);
+    Ok((path, twist, orbits))
+}
+
+/// The objects of a profile that a twist around a closed path maps onto each other. The side face of the first edge of
+/// an orbit goes on as those of the others, and the side edge of the first vertex as those of the others, each a period
+/// of the path later per step of the orbit. Empty for a path that closes after one period.
+#[derive(Clone, Debug, Default)]
+struct Orbits {
+    /// Per edge the first edge of its orbit: the edge that the turn maps onto it after some steps.
+    edges: BTreeMap<EdgeId, EdgeId>,
+    /// Per vertex the first vertex of its orbit, and how many steps of the turn map that onto this one.
+    vertices: BTreeMap<VertexId, (VertexId, usize)>,
+    /// The signed change of the parameter of the path over one period along the path: a point turned by one step lies
+    /// at v where the point before it lies at v plus this.
+    step: f64,
+}
+
+impl Orbits {
+    /// The first edge of the orbit of `edge`, whose side face is that of `edge` too.
+    fn first_of_edge(&self, edge: EdgeId) -> EdgeId {
+        self.edges.get(&edge).copied().unwrap_or(edge)
+    }
+
+    /// The first vertex of the orbit of `vertex`, whose side edge is that of `vertex` too, and by how much the
+    /// parameter of that side edge exceeds the parameter of the path at which `vertex` lies there.
+    fn of_vertex(&self, vertex: VertexId) -> (VertexId, f64) {
+        match self.vertices.get(&vertex) {
+            Some(&(first, steps)) => (first, steps as f64 * self.step),
+            None => (vertex, 0.0),
+        }
+    }
+
+    /// True if `vertex` makes a side edge of its own.
+    fn starts_with_vertex(&self, vertex: VertexId) -> bool {
+        self.of_vertex(vertex).0 == vertex
+    }
+}
+
+/// The orbits of the edges and vertices of the profile `p` under the rigid motion `turn`, n = `runs` of whose steps are
+/// the identity, with the change `step` of the parameter of the path over one of them; empty where it does not map the
+/// profile onto itself within the tolerance `tol`, or an object onto itself before n steps, whose side face would run
+/// over itself (a circle about the path, an edge across it), or where both rims of a side face would be one side edge
+/// (a square by a quarter turn).
+///
+/// Decision: no face with both rims on one side edge. A point of that edge then lies at two places (u, v) of one face,
+/// while the intersection of two surfaces and the assembling of a boolean tell the points of a face apart by their
+/// position in space: the search took the start of the second curve through such a point for the end of the first,
+/// half of the cuts across the ring were missing, and no block could cut it. The ring is built as the union of its two
+/// halves then, as for a profile the twist does not map onto itself. Rejected: comparing the starts of the search in
+/// the parameter planes as well, which changes what a point of a face is for every operation, for a rare profile.
+///
+/// # Cost
+/// O(edges²) comparisons of end points and middles.
+fn profile_orbits(world: &World, p: &Profile, (turn, step): (&Transform, f64), runs: u32, tol: f64) -> Option<Orbits> {
+    let image_of = |e: EdgeId| -> Option<EdgeId> {
+        let edge = world.edge(e);
+        let (start, end) = (edge.start()?, edge.end()?);
+        let middle = turn.apply_point(edge.curve().eval((edge.t0() + edge.t1()) / 2.0));
+        let (a, b) = (turn.apply_point(start.point()), turn.apply_point(end.point()));
+        p.edges.iter().copied().find(|&f| {
+            let other = world.edge(f);
+            other.start().is_some_and(|s| s.point().coincides(a, tol))
+                && other.end().is_some_and(|s| s.point().coincides(b, tol))
+                && other
+                    .curve()
+                    .eval((other.t0() + other.t1()) / 2.0)
+                    .coincides(middle, tol)
+        })
+    };
+    let mut orbits = Orbits {
+        step,
+        ..Orbits::default()
+    };
+    for &e in &p.edges {
+        if orbits.edges.contains_key(&e) {
+            continue;
+        }
+        let mut at = e;
+        for step in 0..runs {
+            if step > 0 && at == e {
+                return None;
+            }
+            orbits.edges.insert(at, e);
+            at = image_of(at)?;
+        }
+        if at != e {
+            return None;
+        }
+    }
+    for &v in &p.vertices {
+        if orbits.vertices.contains_key(&v) {
+            continue;
+        }
+        let mut at = v;
+        for step in 0..runs as usize {
+            if step > 0 && at == v {
+                return None;
+            }
+            orbits.vertices.insert(at, (v, step));
+            let image = turn.apply_point(world.vertex(at).point());
+            at = p
+                .vertices
+                .iter()
+                .copied()
+                .find(|&w| world.vertex(w).point().coincides(image, tol))?;
+        }
+        if at != v {
+            return None;
+        }
+    }
+    let closes_onto_itself = p.edges.iter().any(|&e| {
+        let edge = world.edge(e);
+        match (edge.start(), edge.end()) {
+            (Some(a), Some(b)) => orbits.of_vertex(a.id()).0 == orbits.of_vertex(b.id()).0,
+            _ => false,
+        }
+    });
+    (!closes_onto_itself).then_some(orbits)
+}
+
+/// The names of the side edges that run through several vertices of the profile, by the first vertex of the orbit: each
+/// the merged edges between the sides at those vertices. All side edges of such a sweep can lie between the same two
+/// faces, so the names of the faces do not tell them apart, while a corner of the profile does: a reference to the
+/// edge between two sides finds the one side edge that runs through their corner.
+fn merged_rail_names(
+    world: &World,
+    p: &Profile,
+    orbits: &Orbits,
+    side_names: &BTreeMap<(EdgeId, usize), Name>,
+) -> BTreeMap<VertexId, Name> {
+    let mut parts: BTreeMap<VertexId, Vec<Name>> = BTreeMap::new();
+    for &v in p.vertices.iter().filter(|&&v| orbits.vertices.contains_key(&v)) {
+        let at_vertex = |&&e: &&EdgeId| {
+            let edge = world.edge(e);
+            edge.start().is_some_and(|s| s.id() == v) || edge.end().is_some_and(|s| s.id() == v)
+        };
+        let sides = p
+            .edges
+            .iter()
+            .filter(at_vertex)
+            .map(|&e| side_names[&(e, 0)].clone())
+            .collect();
+        parts.entry(orbits.of_vertex(v).0).or_default().push(Name::edge(sides));
+    }
+    parts
+        .into_iter()
+        .map(|(first, of_orbit)| (first, Name::merged_or_single(of_orbit)))
+        .collect()
 }
 
 /// The product of the profile of `profile_body` with the path of `motions`: plans, asks the names of all faces, then
@@ -1399,6 +1554,7 @@ fn product(
     profile_body: BodyId,
     motions: Vec<Motion>,
     closed: bool,
+    orbits: &Orbits,
     body: Name,
     mut name: impl FnMut(&World, SweepCell) -> Option<Name>,
 ) -> Result<BodyId, SweepError> {
@@ -1416,14 +1572,27 @@ fn product(
             face_name(SweepCell::Cap(p.face, SweepEnd::End)),
         )
     });
-    let mut sides = BTreeMap::new();
+    let mut side_names = BTreeMap::new();
     for k in 0..segments {
         for &e in &p.edges {
             if plan.swept[k].contains_key(&e) {
-                sides.insert((e, k), face_name(SweepCell::Side(e, cell_index(k))));
+                side_names.insert((e, k), face_name(SweepCell::Side(e, cell_index(k))));
             }
         }
     }
+    // A face is the side of every edge of its orbit, and a reference to any of them finds it.
+    let mut parts: BTreeMap<(EdgeId, usize), Vec<Name>> = BTreeMap::new();
+    for (&(e, k), side) in &side_names {
+        parts
+            .entry((orbits.first_of_edge(e), k))
+            .or_default()
+            .push(side.clone());
+    }
+    let sides: BTreeMap<_, _> = parts
+        .into_iter()
+        .map(|(at, of_orbit)| (at, Name::merged_or_single(of_orbit)))
+        .collect();
+    let rail_names = merged_rail_names(world, &p, orbits, &side_names);
     let result = world.add_body(BodyKind::Solid, body);
     let shell = world.add_shell(result);
     let mut vertex_copy: BTreeMap<(VertexId, usize), VertexId> = BTreeMap::new();
@@ -1445,6 +1614,7 @@ fn product(
         plan,
         edge_copy: BTreeMap::new(),
         rail: BTreeMap::new(),
+        orbits: orbits.clone(),
     };
     for &e in &p.edges {
         let classes = sweep.plan.classes(|k| sweep.plan.edges_on_axis[k].contains(&e));
@@ -1478,7 +1648,7 @@ fn product(
             sweep.edge_copy.insert((e, j), copy);
         }
     }
-    for &v in &p.vertices {
+    for &v in p.vertices.iter().filter(|&&v| orbits.starts_with_vertex(v)) {
         let (point, tol) = (world.vertex(v).point(), world.vertex(v).tol());
         let smooth = p.joins.get(&v).is_some_and(|&join| is_smooth(world, v, join));
         for k in 0..segments {
@@ -1511,7 +1681,7 @@ fn product(
                 ends.map(|(a, _)| a),
                 ends.map(|(_, b)| b),
                 tol,
-                name(world, cell),
+                name(world, cell).or_else(|| rail_names.get(&v).cloned()),
             );
             if smooth {
                 world.edge_mut(rail).set_smooth(true);
@@ -1670,9 +1840,14 @@ impl Sweep {
                     bottom.ordered(e.t0(), e.t1()),
                 );
                 let rail = |v: VertexId, direction: Direction, t: f64| {
-                    self.rail
-                        .get(&(v, k))
-                        .map(|&r| (lane_spec(r, direction, swept.side(t)), r0, r1))
+                    let (first, ahead_by) = self.orbits.of_vertex(v);
+                    self.rail.get(&(first, k)).map(|&r| {
+                        let side = match swept.side(t) {
+                            PCurve::Line2(line) => PCurve::Line2(line.reparametrized(1.0, -ahead_by)),
+                            side => side,
+                        };
+                        (lane_spec(r, direction, side), r0, r1)
+                    })
                 };
                 let forwards = rail(b, ahead, tb);
                 let backwards = rail(a, back, ta);

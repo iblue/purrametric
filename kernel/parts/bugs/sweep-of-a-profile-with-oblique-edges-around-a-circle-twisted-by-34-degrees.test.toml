@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A profile with oblique straight edges, one vertex on the path, swept around a circle with 34 degrees of twist, which does not close: the union of two halves whose sides meet the planes of their ends along straight lines. Tracing those lines past the axis of the circle jumped to other sheets of the sides, and the refinement between them ran for minutes. The volume is the analytic one: the area of the profile times the way of each of its points."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 20
+edges = 44
+vertices = 24
+genus = 1
+volume = 5917242.979320379
+area = 444924.3123082503
+centroid = [0.32334565668983783, -220.53761105845948, 1.706756293178536]
