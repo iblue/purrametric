@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 
-use pm_geometric_algorithms::{Extruded, Revolved, SweptAlong};
+use pm_geometric_algorithms::{Extruded, Lofted, Revolved, SweptAlong};
 use pm_geometry::{PCurve, Surface};
 use pm_naming::Name;
 use pm_numerics::{Comparison, Vec2, Vec3, classify, largest_tolerance, smaller_exact};
@@ -146,7 +146,8 @@ pub(crate) fn is_smooth(world: &World, vertex: VertexId, (incoming, outgoing): (
     }
 }
 
-/// The surface an edge sweeps in one segment, with the curves of its rims and side edges in its parameter plane.
+/// The surface an edge sweeps in one segment, or a matched piece of a loft sweeps through its sections, with the curves
+/// of its rims and side edges in its parameter plane.
 pub(crate) enum Swept {
     /// Along a translation.
     Extruded(Extruded),
@@ -154,6 +155,9 @@ pub(crate) enum Swept {
     Revolved(Revolved),
     /// Carried along a curve.
     Along(SweptAlong),
+    /// Through the sections of a loft: the rims are the pieces of the first and the last section, the side edges its
+    /// rails.
+    Lofted(Box<Lofted>),
 }
 
 impl Swept {
@@ -163,6 +167,7 @@ impl Swept {
             Swept::Extruded(e) => &e.surface,
             Swept::Revolved(r) => &r.surface,
             Swept::Along(a) => &a.surface,
+            Swept::Lofted(l) => &l.surface,
         }
     }
 
@@ -172,6 +177,7 @@ impl Swept {
             Swept::Extruded(e) => &e.start,
             Swept::Revolved(r) => &r.start,
             Swept::Along(a) => &a.start,
+            Swept::Lofted(l) => &l.sections[0],
         }
     }
 
@@ -181,16 +187,22 @@ impl Swept {
             Swept::Extruded(e) => &e.end,
             Swept::Revolved(r) => &r.end,
             Swept::Along(a) => &a.end,
+            Swept::Lofted(l) => l.sections.last().expect("a loft has at least two sections"),
         }
     }
 
     /// The curve in the parameter plane of the side edge through the point of the edge at its parameter `t`, in the
     /// parameter of the side edge.
+    ///
+    /// # Preconditions
+    /// The surface is swept along a path: a loft has side edges only at the ends of its pieces, its rails
+    /// ([`Lofted::rails`]), not through every point of a section.
     pub(crate) fn side(&self, t: f64) -> PCurve {
         match self {
             Swept::Extruded(e) => e.side(t),
             Swept::Revolved(r) => r.side(t),
             Swept::Along(a) => a.side(t),
+            Swept::Lofted(_) => panic!("a loft has side edges only at the ends of its pieces, its rails"),
         }
     }
 
@@ -201,6 +213,7 @@ impl Swept {
             Swept::Extruded(e) => e.normal_reversed,
             Swept::Revolved(r) => r.normal_reversed,
             Swept::Along(a) => a.normal_reversed,
+            Swept::Lofted(l) => l.normal_reversed,
         }
     }
 }
@@ -364,10 +377,11 @@ pub(crate) fn add_cap(
 
 /// The side face on the surface of `swept` in `shell`, facing `facing`, with `loops`, named `name`.
 ///
-/// The curves of a loop on the surface of a translation are aligned (without effect on a plane; on a cylinder from an
-/// arc it normalizes the start). Those of a turn or a motion along a curve are built in one chain from u = 0 and stay
-/// as they are: a loop through a pole jumps there in u, where every u is the same point, and aligning would move the
-/// next curve by a period.
+/// The curves of a loop on the surface of a translation or a loft are aligned (without effect on a plane; on a cylinder
+/// from an arc it normalizes the start, and the curves of a loft come from several pieces and folds, each with its own
+/// representation). Those of a turn or a motion along a curve are built in one chain from u = 0 and stay as they are: a
+/// loop through a pole jumps there in u, where every u is the same point, and aligning would move the next curve by a
+/// period. A loft has no pole: its sections lie apart, and none is a point.
 ///
 /// # Parameters
 /// - `world`: the world of the result.
@@ -386,7 +400,7 @@ pub(crate) fn add_side(world: &mut World, shell: ShellId, swept: &Swept, facing:
         .into_iter()
         .map(|pieces| LoopSpec {
             lanes: match swept {
-                Swept::Extruded(_) => aligned(world, &surface, pieces, None, facing),
+                Swept::Extruded(_) | Swept::Lofted(_) => aligned(world, &surface, pieces, None, facing),
                 Swept::Revolved(_) | Swept::Along(_) => pieces.into_iter().map(|(spec, _, _)| spec).collect(),
             },
         })

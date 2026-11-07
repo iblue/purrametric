@@ -1,7 +1,8 @@
 //! The loft through planar sections: a solid from a stack of planar sheets, one per section, with two caps and one
-//! side face per matched piece through all sections. This module holds the matching of the sections: which piece of
-//! each section runs into which piece of the next, and where a section is split so that every section has as many
-//! pieces as the richest one.
+//! side face per matched piece through all sections ([`crate::OperationsWorld::loft`]). This module holds the matching
+//! of the sections, steps 1 to 7 below: which piece of each section runs into which piece of the next, and where a
+//! section is split so that every section has as many pieces as the richest one. The surfaces, their checks and the
+//! cells of the result, steps 8 to 10, are built from it in [`build`].
 //!
 //! 1. **Profiles:** per sheet its profile ([`profile`]), the centroid of the area of every loop and of the face.
 //! 2. **Course:** per section the direction of the loft there, from the centroid of the section before to that of the
@@ -38,7 +39,7 @@ use pm_numerics::{
     compare_with_tolerance, first_of_least, larger_exact, part_bounds, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, Direction, EdgeId, LaneId, VertexId, World};
+use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, VertexId, World};
 
 use crate::prelude::*;
 use crate::product::{Profile, profile, tolerance};
@@ -73,10 +74,33 @@ pub enum LoftError {
     MatchAmbiguous(u32),
     /// The side faces leave this cap to both sides.
     Reverses(SweepEnd),
-    /// The side face of this matched piece is not regular.
+    /// The side face of this matched piece is not regular. The pieces are numbered through the chains of loops, the
+    /// outer loop first, each from the piece at its start.
     Folds(u32),
+    /// The curve of a section in the parameter plane of the side face of this matched piece does not converge: the fit
+    /// that a cubic map needs, where every section is smooth at an end of the piece. Numbered as for `Folds`.
+    ///
+    /// Deviation: a variant of its own for the failure of [`pm_geometric_algorithms::loft`]. It is no fold and no
+    /// failure of the matching, and naming it as one of them would send the user looking for the wrong cause.
+    NotConverged(u32),
     /// Two faces of the result cut each other.
     CrossesItself,
+}
+
+/// What an object of a loft arises from. The IDs are those of the section sheets, which lie in the same world; the
+/// sections are in the order of the loft, and the edges and vertices of the sheets are those after splitting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LoftCell<'a> {
+    /// A side face: per section, in order, the edge of the piece it runs through.
+    Side(&'a [EdgeId]),
+    /// A cap: the face of the first or the last section.
+    Cap(FaceId, SweepEnd),
+    /// A side edge: per section the vertex or the split point it runs through.
+    Rail(&'a [VertexId]),
+    /// The copy of an edge of the first or the last section.
+    EdgeCopy(EdgeId, SweepEnd),
+    /// The copy of a vertex of the first or the last section.
+    VertexCopy(VertexId, SweepEnd),
 }
 
 /// A section of a loft as the matching reads it.
@@ -175,13 +199,11 @@ pub(crate) struct MatchedLoop {
 
 /// The sections of a loft matched and split.
 ///
-/// Invariant: `sections` and `courses` have one entry per section; `loops` holds the outer chain first, then the
-/// chains of the holes in the order of the holes of section 0. Established by [`match_sections`].
+/// Invariant: `sections` has one entry per section; `loops` holds the outer chain first, then the chains of the holes
+/// in the order of the holes of section 0. Established by [`match_sections`].
 pub(crate) struct Matching {
     /// The sections, their profiles read after splitting.
     pub(crate) sections: Vec<Section>,
-    /// How the loft runs through each section.
-    pub(crate) courses: Vec<Course>,
     /// The matched chains of loops.
     pub(crate) loops: Vec<MatchedLoop>,
 }
@@ -208,7 +230,7 @@ fn index(k: usize) -> u32 {
 ///   first section with vertices.
 ///
 /// # Returns
-/// The sections, their courses and the matched chains of loops.
+/// The sections and the matched chains of loops; the course of the loft lives on in the direction of each piece.
 ///
 /// # Preconditions
 /// At least two sections, each a sheet of one face on a plane; `start` lies on the outer loop of one of them.
@@ -247,11 +269,7 @@ pub(crate) fn match_sections(
             ..s
         })
         .collect();
-    Ok(Matching {
-        sections,
-        courses,
-        loops,
-    })
+    Ok(Matching { sections, loops })
 }
 
 /// The section of the sheet `body`: its profile, tolerance and the centroids of its loops and its face.
@@ -955,5 +973,11 @@ fn split(world: &mut World, plans: &[Vec<Vec<Piece>>]) -> Vec<MatchedLoop> {
         .collect()
 }
 
+mod build;
+
+pub(crate) use build::loft;
+
+#[cfg(test)]
+mod operation_tests;
 #[cfg(test)]
 mod tests;

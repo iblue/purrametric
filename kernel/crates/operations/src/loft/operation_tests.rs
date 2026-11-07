@@ -1,0 +1,521 @@
+//! Tests of the loft as an operation: every result checked (topology, names, the deep check, a closed shell), measured
+//! against its volume (by the prismatoid rule for ruled surfaces between parallel planes, h/6 · (A₀ + 4 A_m + A₁) with
+//! A_m the area of the midpoints of the rulings) and tessellated; the shapes of the matching, the smooth side edges,
+//! three sections, holes, the names of all cells, the loft against the extrusion, and every failure.
+
+use std::f64::consts::{FRAC_PI_2, PI};
+
+use pm_analysis::prelude::*;
+use pm_geometry::{Circle, Curve, CurveEval, Ellipse, Frame, PCurveEval, Surface, SurfaceEval};
+use pm_naming::{Name, Token};
+use pm_numerics::{Vec3, cos, sin, sqrt};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BodyId, CheckScope, Closedness, Direction, World};
+
+use super::tests::{angle_of, circle, polygon, regular, ring, sheet, square, vertex_at};
+use super::{LoftCell, LoftError};
+use crate::prelude::*;
+use crate::tests::{assert_mesh_encloses, entity, name, name_edges_and_vertices, segment};
+use crate::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
+
+/// Names the faces after their cell, as the feature does, a side face after the edges of its piece and its place
+/// among the side faces; edges and vertices implicit.
+fn namer() -> impl FnMut(&World, LoftCell<'_>) -> Option<Name> {
+    let feature = name(Token::Loft, 1);
+    let mut sides = 0;
+    move |world, cell| match cell {
+        LoftCell::Side(edges) => {
+            sides += 1;
+            let mut sources: Vec<Name> = edges
+                .iter()
+                .map(|&e| world.edge(e).name().cloned().expect("the edges of a section are named"))
+                .collect();
+            sources.push(name(Token::Arc, sides));
+            Some(Name::created(feature.clone(), Token::Side, sources))
+        }
+        LoftCell::Cap(_, SweepEnd::Start) => Some(Name::created(feature.clone(), Token::Start, vec![])),
+        LoftCell::Cap(_, SweepEnd::End) => Some(Name::created(feature.clone(), Token::End, vec![])),
+        LoftCell::Rail(_) | LoftCell::EdgeCopy(..) | LoftCell::VertexCopy(..) => None,
+    }
+}
+
+/// Lofts `sections`, removes them, checks the topology, names and deep-checks the result, tessellates it and returns
+/// its world, the solid, its exact volume and the number of its faces.
+fn lofted(world: &mut World, sections: &[BodyId], start: Option<pm_topology::VertexId>) -> (BodyId, f64, usize) {
+    let solid = world
+        .loft(sections, start, name(Token::Body, 2), namer())
+        .expect("a loft");
+    for &s in sections {
+        world.remove_body(s);
+    }
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    name_edges_and_vertices(world);
+    assert_eq!(world.check_topology(CheckScope::Feature), vec![]);
+    assert_eq!(world.deep_check(None), vec![]);
+    let body = world.body(solid);
+    assert_eq!(body.outer_shell().expect("a shell").closedness(), Closedness::Closed);
+    let volume = body.mass_properties(1e-10).expect("converges").volume;
+    assert_mesh_encloses(world, solid, volume);
+    (solid, volume, body.faces().count())
+}
+
+fn assert_volume(volume: f64, exact: f64) {
+    assert!(
+        (volume - exact).abs() <= 1e-7 * exact,
+        "volume {volume} against {exact}"
+    );
+}
+
+/// The area of the polygon through `points` in the xy plane, counterclockwise positive.
+fn area_of(points: &[Vec3]) -> f64 {
+    let n = points.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (points[i], points[(i + 1) % n]);
+            a.x * b.y - b.x * a.y
+        })
+        .sum::<f64>()
+        / 2.0
+}
+
+/// The square of side `side` about the origin at the height `z`, counterclockwise from its lower left corner.
+fn square_of(side: f64, z: f64) -> ProfileLoop {
+    let h = side / 2.0;
+    polygon(&[(-h, -h), (h, -h), (h, h), (-h, h)], z)
+}
+
+#[test]
+fn two_squares_make_a_frustum_of_a_pyramid() {
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(4.0, 0.0)], 0.0, false);
+    let b = sheet(&mut world, &[square_of(2.0, 3.0)], 3.0, false);
+    let (_, volume, faces) = lofted(&mut world, &[a, b], None);
+    let (a1, a2, h) = (16.0, 4.0, 3.0);
+    assert_volume(volume, h / 3.0 * (a1 + a2 + sqrt(a1 * a2)));
+    assert_eq!(faces, 6);
+}
+
+#[test]
+fn a_square_upside_down_makes_the_same_frustum() {
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(4.0, 0.0)], 0.0, false);
+    // Counterclockwise seen from below, its normal down.
+    let b = sheet(
+        &mut world,
+        &[polygon(&[(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)], 3.0)],
+        3.0,
+        true,
+    );
+    let (_, volume, faces) = lofted(&mut world, &[a, b], None);
+    assert_volume(volume, 28.0);
+    assert_eq!(faces, 6);
+}
+
+#[test]
+fn two_coaxial_circles_make_a_frustum_of_a_cone() {
+    let mut world = World::new();
+    let a = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
+    let b = sheet(
+        &mut world,
+        &[circle(Vec3::new(0.0, 0.0, 3.0), 1.0, Direction::Along)],
+        3.0,
+        false,
+    );
+    let (solid, volume, faces) = lofted(&mut world, &[a, b], None);
+    let (r1, r2, h) = (2.0, 1.0, 3.0);
+    assert_volume(volume, PI * h * (r1 * r1 + r1 * r2 + r2 * r2) / 3.0);
+    assert_eq!(faces, 3, "two caps and one side face of two rings");
+    let cones = world
+        .body(solid)
+        .faces()
+        .filter(|f| matches!(f.surface(), Surface::Cone(_)))
+        .count();
+    assert_eq!(cones, 1);
+}
+
+#[test]
+fn a_circle_against_a_square_has_four_arcs_and_the_volume_of_its_rulings() {
+    let mut world = World::new();
+    let a = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
+    let b = sheet(&mut world, &[square(4.0)], 4.0, false);
+    let (_, volume, faces) = lofted(&mut world, &[a, b], None);
+    assert_eq!(faces, 6, "two caps and four side faces");
+    assert_eq!(
+        world.edges().live(),
+        4 + 4 + 4,
+        "four arcs, four sides, four side edges"
+    );
+    // The rulings run from the arc of the circle between the polar directions of two corners to the side between
+    // them, in proportion to the parameters.
+    let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+    let samples = 2000;
+    let mut middle = Vec::new();
+    for k in 0..4 {
+        let (a, b) = (corners[k], corners[(k + 1) % 4]);
+        for i in 0..samples {
+            let u = f64::from(i) / f64::from(samples);
+            let angle = 5.0 * PI / 4.0 + FRAC_PI_2 * (k as f64 + u);
+            let below = Vec3::new(2.0 * cos(angle), 2.0 * sin(angle), 0.0);
+            let above = Vec3::new(a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u, 0.0);
+            middle.push((below + above) * 0.5);
+        }
+    }
+    let h = 4.0;
+    assert!((volume - h / 6.0 * (4.0 * PI + 4.0 * area_of(&middle) + 4.0)).abs() < 1e-5);
+}
+
+/// The rectangle of `w` by `h` about the origin with its corners rounded by `r`, counterclockwise from the start of its
+/// bottom side: four lines and four quarter arcs, each tangent to the next.
+fn rounded(w: f64, h: f64, r: f64, z: f64) -> ProfileLoop {
+    let (x, y) = (w / 2.0, h / 2.0);
+    let p = |a: f64, b: f64| Vec3::new(a, b, z);
+    let arc = |cx: f64, cy: f64, from: f64, n: u32| ProfileSegment {
+        curve: Curve::Circle(Circle::new(
+            Frame::new(p(cx, cy), Vec3::Z, Vec3::X).expect("not parallel"),
+            r,
+        )),
+        t0: from,
+        t1: from + FRAC_PI_2,
+        direction: Direction::Along,
+        name: entity(n),
+    };
+    let corners = vec![
+        p(-x + r, -y),
+        p(x - r, -y),
+        p(x, -y + r),
+        p(x, y - r),
+        p(x - r, y),
+        p(-x + r, y),
+        p(-x, y - r),
+        p(-x, -y + r),
+    ];
+    let segments = vec![
+        segment(corners[0], corners[1], 1),
+        arc(x - r, -y + r, -FRAC_PI_2, 2),
+        segment(corners[2], corners[3], 3),
+        arc(x - r, y - r, 0.0, 4),
+        segment(corners[4], corners[5], 5),
+        arc(-x + r, y - r, FRAC_PI_2, 6),
+        segment(corners[6], corners[7], 7),
+        arc(-x + r, -y + r, PI, 8),
+    ];
+    ProfileLoop { segments, corners }
+}
+
+/// Asserts that the faces on both sides of every smooth edge of `solid` have the same normal at its middle, and returns
+/// the number of smooth edges.
+fn assert_smooth_edges_are_tangent(world: &World, solid: BodyId) -> usize {
+    let mut smooth = 0;
+    for edge in world.body(solid).edges().filter(|e| e.is_smooth()) {
+        smooth += 1;
+        let t = (edge.t0() + edge.t1()) / 2.0;
+        let normals: Vec<Vec3> = edge
+            .lanes()
+            .map(|lane| lane.face().normal(lane.pcurve().eval(t)))
+            .collect();
+        assert_eq!(normals.len(), 2);
+        assert!(
+            normals[0].angle(normals[1]) < 1e-8,
+            "the faces at a smooth edge are tangent, at an angle of {}",
+            normals[0].angle(normals[1])
+        );
+    }
+    smooth
+}
+
+#[test]
+fn a_circle_against_a_rounded_rectangle_has_eight_arcs_and_smooth_side_edges() {
+    let mut world = World::new();
+    let a = sheet(&mut world, &[circle(Vec3::ZERO, 3.0, Direction::Along)], 0.0, false);
+    let b = sheet(&mut world, &[rounded(4.0, 2.0, 0.5, 5.0)], 5.0, false);
+    let (solid, _, faces) = lofted(&mut world, &[a, b], None);
+    assert_eq!(faces, 10, "two caps and eight side faces");
+    assert_eq!(
+        assert_smooth_edges_are_tangent(&world, solid),
+        8,
+        "every side edge is smooth"
+    );
+}
+
+#[test]
+fn two_rounded_rectangles_of_different_proportion_join_tangentially() {
+    let mut world = World::new();
+    let a = sheet(&mut world, &[rounded(6.0, 2.0, 0.8, 0.0)], 0.0, false);
+    let b = sheet(&mut world, &[rounded(3.0, 4.0, 0.4, 4.0)], 4.0, false);
+    let (solid, _, faces) = lofted(&mut world, &[a, b], None);
+    assert_eq!(faces, 10);
+    assert_eq!(assert_smooth_edges_are_tangent(&world, solid), 8);
+}
+
+#[test]
+fn three_sections_are_interpolated_twice_continuously_across_the_middle() {
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(4.0, 0.0)], 0.0, false);
+    let b = sheet(
+        &mut world,
+        &[circle(Vec3::new(0.0, 0.0, 2.0), 1.5, Direction::Along)],
+        2.0,
+        false,
+    );
+    let c = sheet(&mut world, &[square_of(2.0, 5.0)], 5.0, false);
+    let (solid, volume, faces) = lofted(&mut world, &[a, b, c], None);
+    assert_eq!(faces, 6, "no edges at the middle section");
+    assert!(volume > 0.0);
+    for face in world.body(solid).faces() {
+        let Surface::Loft(loft) = face.surface() else {
+            continue;
+        };
+        let nodes = loft.blend().nodes();
+        assert_eq!(nodes.len(), 3);
+        let (v, eps) = (nodes[1], 1e-6);
+        for u in [0.1, 0.5, 0.9] {
+            let below = face.surface().derivatives(u, v - eps, 2).at(0, 2);
+            let above = face.surface().derivatives(u, v + eps, 2).at(0, 2);
+            assert!(
+                below.dist(above) < 1e-3,
+                "S_vv jumps at the middle section: {below:?} {above:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_tube_with_a_hole_lofts_its_hole_too() {
+    let mut world = World::new();
+    let hole = |z: f64, r: f64| circle(Vec3::new(0.0, 0.0, z), r, Direction::Against);
+    let a = sheet(&mut world, &[square_of(4.0, 0.0), hole(0.0, 1.0)], 0.0, false);
+    let b = sheet(&mut world, &[square_of(2.0, 3.0), hole(3.0, 0.5)], 3.0, false);
+    let (_, volume, faces) = lofted(&mut world, &[a, b], None);
+    assert_volume(volume, 28.0 - PI * 3.0 * (1.0 + 0.5 + 0.25) / 3.0);
+    assert_eq!(faces, 7);
+}
+
+#[test]
+fn an_ellipse_against_an_ellipse_is_matched_in_the_parameter() {
+    let mut world = World::new();
+    let ellipse = |c: Vec3, a: f64, b: f64| {
+        let frame = Frame::new(c, Vec3::Z, Vec3::X).expect("not parallel");
+        ring(Curve::Ellipse(Ellipse::new(frame, a, b)), Direction::Along)
+    };
+    let a = sheet(&mut world, &[ellipse(Vec3::ZERO, 3.0, 1.0)], 0.0, false);
+    let b = sheet(&mut world, &[ellipse(Vec3::new(0.5, 0.2, 3.0), 2.0, 1.5)], 3.0, false);
+    let (_, volume, faces) = lofted(&mut world, &[a, b], None);
+    assert_eq!(faces, 3);
+    // The midpoints of the rulings at the same parameter form the ellipse of the mean axes, 2.5 by 1.25.
+    assert_volume(volume, 3.0 / 6.0 * (3.0 * PI + 4.0 * PI * 2.5 * 1.25 + 3.0 * PI));
+}
+
+#[test]
+fn a_profile_lofted_to_its_translate_is_its_extrusion() {
+    let vector = Vec3::new(0.5, 0.3, 4.0);
+    let profile = |z: f64| rounded(4.0, 2.0, 0.5, z);
+    let mut world = World::new();
+    let a = sheet(&mut world, &[profile(0.0)], 0.0, false);
+    let moved = {
+        let p = profile(0.0);
+        let t = pm_numerics::Transform::from_translation(vector);
+        ProfileLoop {
+            segments: p
+                .segments
+                .iter()
+                .map(|s| ProfileSegment {
+                    curve: s.curve.transformed(&t),
+                    ..s.clone()
+                })
+                .collect(),
+            corners: p.corners.iter().map(|&c| c + vector).collect(),
+        }
+    };
+    let b = sheet(&mut world, &[moved], 4.0, false);
+    let (solid, volume, faces) = lofted(&mut world, &[a, b], None);
+    let mut other = World::new();
+    let c = sheet(&mut other, &[profile(0.0)], 0.0, false);
+    let extruded = other
+        .extrude(c, vector, name(Token::Body, 3), |w, cell| match cell {
+            SweepCell::Side(e, _) => Some(Name::created(
+                name(Token::Extrude, 1),
+                Token::Side,
+                vec![w.edge(e).name().cloned().expect("named")],
+            )),
+            SweepCell::Cap(_, SweepEnd::Start) => Some(Name::created(name(Token::Extrude, 1), Token::Start, vec![])),
+            SweepCell::Cap(_, SweepEnd::End) => Some(Name::created(name(Token::Extrude, 1), Token::End, vec![])),
+            SweepCell::Rail(..) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => None,
+        })
+        .expect("an extrusion");
+    let expected = other.body(extruded).mass_properties(1e-10).expect("converges").volume;
+    assert_volume(volume, expected);
+    assert_eq!(faces, other.body(extruded).faces().count());
+    let kinds = |w: &World, b: BodyId| {
+        let mut kinds: Vec<String> = w
+            .body(b)
+            .faces()
+            .map(|f| format!("{:?}", std::mem::discriminant(f.surface())))
+            .collect();
+        kinds.sort();
+        kinds
+    };
+    assert_eq!(
+        kinds(&world, solid),
+        kinds(&other, extruded),
+        "the same kinds of surfaces"
+    );
+}
+
+#[test]
+fn a_circle_against_a_rectangle_from_two_corners_gives_two_shapes() {
+    let corners = [(-2.0, -1.0), (2.0, -1.0), (2.0, 1.0), (-2.0, 1.0)];
+    let mut first = Vec::new();
+    for (x, y) in [(-2.0, -1.0), (2.0, -1.0)] {
+        let mut world = World::new();
+        let a = sheet(&mut world, &[polygon(&corners, 0.0)], 0.0, false);
+        let b = sheet(
+            &mut world,
+            &[circle(Vec3::new(0.0, 0.0, 4.0), 3.0, Direction::Along)],
+            4.0,
+            false,
+        );
+        let start = vertex_at(&world, Vec3::new(x, y, 0.0));
+        let (solid, _, faces) = lofted(&mut world, &[a, b], Some(start));
+        assert_eq!(faces, 6);
+        // The vertices of the circle above, after splitting: the first in the polar direction of the start corner.
+        let top: Vec<Vec3> = world
+            .body(solid)
+            .vertices()
+            .map(|v| v.point())
+            .filter(|p| (p.z - 4.0).abs() < 1e-9)
+            .collect();
+        let polar = angle_of(Vec3::new(x, y, 0.0));
+        let expected = Vec3::new(3.0 * cos(polar), 3.0 * sin(polar), 4.0);
+        assert!(top.iter().any(|p| p.dist(expected) < 1e-9));
+        first.push(expected);
+    }
+    assert!(first[0].dist(first[1]) > 1.0, "the arcs of the circle lie elsewhere");
+}
+
+#[test]
+fn every_cell_is_named_once_by_what_it_arises_from() {
+    let mut world = World::new();
+    let a = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
+    let b = sheet(&mut world, &[square(4.0)], 4.0, false);
+    let mut cells = Vec::new();
+    world
+        .loft(&[a, b], None, name(Token::Body, 2), |w, cell| {
+            cells.push(format!("{cell:?}"));
+            match cell {
+                LoftCell::Side(edges) => {
+                    assert_eq!(edges.len(), 2, "one edge per section");
+                    assert!(
+                        w.body(a).edges().any(|e| e.id() == edges[0]),
+                        "the arc of the circle below"
+                    );
+                    assert!(
+                        w.body(b).edges().any(|e| e.id() == edges[1]),
+                        "the side of the square above"
+                    );
+                    Some(name(Token::Side, cells.len() as u32))
+                }
+                LoftCell::Cap(face, end) => {
+                    let sheet = if end == SweepEnd::Start { a } else { b };
+                    assert_eq!(w.body(sheet).faces().next().map(|f| f.id()), Some(face));
+                    Some(name(Token::Start, cells.len() as u32))
+                }
+                LoftCell::Rail(vertices) => {
+                    assert_eq!(vertices.len(), 2, "one vertex per section");
+                    None
+                }
+                LoftCell::EdgeCopy(..) | LoftCell::VertexCopy(..) => None,
+            }
+        })
+        .expect("a loft");
+    let count = |kind: &str| cells.iter().filter(|c| c.starts_with(kind)).count();
+    assert_eq!(count("Side"), 4);
+    assert_eq!(count("Cap"), 2);
+    assert_eq!(count("Rail"), 4);
+    assert_eq!(count("EdgeCopy"), 8, "four arcs below, four sides above");
+    assert_eq!(count("VertexCopy"), 8);
+    assert_eq!(cells.len(), 26, "every cell once");
+}
+
+#[test]
+fn failures_of_the_loft() {
+    // Of the matching, through the operation.
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square(0.0)], 0.0, false);
+    let b = sheet(&mut world, &[square(1e-4)], 1e-4, false);
+    let result = world.loft(&[a, b], None, name(Token::Body, 2), namer());
+    assert_eq!(result.err(), Some(LoftError::TooShort(1)));
+
+    // A square below, a C-shape above: a piece of the square running along −x is matched to the inner side of the C
+    // running along +x, and the ruled surface between them has no normal where its rulings meet.
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(4.0, 0.0)], 0.0, false);
+    let c = [
+        (-2.0, -2.0),
+        (2.0, -2.0),
+        (2.0, -1.0),
+        (-1.0, -1.0),
+        (-1.0, 1.0),
+        (2.0, 1.0),
+        (2.0, 2.0),
+        (-2.0, 2.0),
+    ];
+    let b = sheet(&mut world, &[polygon(&c, 3.0)], 3.0, false);
+    let result = world.loft(&[a, b], None, name(Token::Body, 2), namer());
+    assert!(matches!(result, Err(LoftError::Folds(_))), "{result:?}");
+
+    // A square above tilted by 70° about x: its side along y folds where the side faces turn from leaving it upwards
+    // to leaving it downwards.
+    let tilted = |world: &mut World, top: &[ProfileLoop], frame: Frame| {
+        world
+            .planar_sheet(
+                pm_geometry::Plane::new(frame),
+                top,
+                name(Token::Region, 2),
+                name(Token::Body, 3),
+            )
+            .expect("a valid profile")
+    };
+    let tilt = 70.0 * PI / 180.0;
+    let (normal, along) = (
+        Vec3::new(0.0, -sin(tilt), cos(tilt)),
+        Vec3::new(0.0, cos(tilt), sin(tilt)),
+    );
+    let centre = Vec3::new(0.0, 0.0, 1.0);
+    let frame = Frame::new(centre, normal, Vec3::X).expect("not parallel");
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square(0.0)], 0.0, false);
+    let corners: Vec<Vec3> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+        .iter()
+        .map(|&(x, y)| centre + Vec3::X * x + along * y)
+        .collect();
+    let top = ProfileLoop {
+        segments: (0..4)
+            .map(|i| segment(corners[i], corners[(i + 1) % 4], i as u32 + 1))
+            .collect(),
+        corners,
+    };
+    let b = tilted(&mut world, &[top], frame);
+    let result = world.loft(&[a, b], None, name(Token::Body, 2), namer());
+    assert_eq!(result.err(), Some(LoftError::Folds(1)));
+
+    // A circle of radius 2 below a circle of radius 1 tilted the same way: the side face leaves the tilted circle
+    // upwards on one side and downwards on the other, without folding.
+    let mut world = World::new();
+    let a = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
+    let top = ring(Curve::Circle(Circle::new(frame, 1.0)), Direction::Along);
+    let b = tilted(&mut world, &[top], frame);
+    let result = world.loft(&[a, b], None, name(Token::Body, 2), namer());
+    assert_eq!(result.err(), Some(LoftError::Reverses(SweepEnd::End)));
+
+    // A hole that stays a cylinder of radius 1.45 inside a square of side 3 turned by 45° along the loft: the twisted
+    // side faces of the square come closer than that to the axis halfway up, and cut the cylinder.
+    let mut world = World::new();
+    let hole = |z: f64| circle(Vec3::new(0.0, 0.0, z), 1.45, Direction::Against);
+    let a = sheet(&mut world, &[square_of(3.0, 0.0), hole(0.0)], 0.0, false);
+    let turned = regular(4, 1.5 * sqrt(2.0), FRAC_PI_2, (0.0, 0.0));
+    let b = sheet(&mut world, &[polygon(&turned, 3.0), hole(3.0)], 3.0, false);
+    let bodies = world.bodies().live();
+    let result = world.loft(&[a, b], None, name(Token::Body, 2), namer());
+    assert_eq!(result.err(), Some(LoftError::CrossesItself));
+    assert_eq!(world.bodies().live(), bodies, "the result is removed");
+}

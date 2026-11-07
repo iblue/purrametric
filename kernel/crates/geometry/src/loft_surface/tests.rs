@@ -627,3 +627,40 @@ fn a_rational_curve_is_no_section() {
         },
     );
 }
+
+#[test]
+fn the_slope_in_v_along_a_direction_holds_the_samples_and_shrinks_with_the_region() {
+    for s in lofts() {
+        let v_end = top(&s);
+        let d = Vec3::new(0.3, -0.4, 0.866).normalized().expect("not zero");
+        for region in [
+            Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)),
+            Box2::new(Vec2::new(0.0, v_end), Vec2::new(1.0, v_end)),
+            Box2::new(Vec2::new(0.1, 0.2), Vec2::new(0.4, 0.9)),
+        ] {
+            let range = s.v_slope_range(region, d);
+            for i in 0..=10 {
+                for k in 0..=10 {
+                    let u = region.min.x + (region.max.x - region.min.x) * f64::from(i) / 10.0;
+                    let v = region.min.y + (region.max.y - region.min.y) * f64::from(k) / 10.0;
+                    let value = s.derivatives(u, v, 1).at(0, 1).dot(d);
+                    assert!(
+                        range.lo() - 1e-12 <= value && value <= range.hi() + 1e-12,
+                        "{s}: {value} outside {range:?} at ({u}, {v})"
+                    );
+                }
+            }
+        }
+        let mut r = Box2::new(Vec2::new(0.2, 0.0), Vec2::new(0.8, 0.0));
+        let mut width = s.v_slope_range(r, d).hi() - s.v_slope_range(r, d).lo();
+        for _ in 0..6 {
+            r = Box2::new(r.min, Vec2::new((r.min.x + r.max.x) / 2.0, r.max.y));
+            let range = s.v_slope_range(r, d);
+            assert!(
+                range.hi() - range.lo() <= width + 1e-12,
+                "{s}: the range of a half is no wider"
+            );
+            width = range.hi() - range.lo();
+        }
+    }
+}

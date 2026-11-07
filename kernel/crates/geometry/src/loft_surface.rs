@@ -1219,6 +1219,45 @@ impl LoftSurface {
         &self.blend
     }
 
+    /// A range that surely contains d · S_v(u, v) for every (u, v) of `region`, by interval arithmetic from the ranges
+    /// of the coordinates of S_v (see [`SurfaceEval::normal_cone`] of this type, which bounds S_v the same way): e.g.
+    /// on which side of the plane of a section the surface leaves it, over a piece of the section (a region of no
+    /// height at its node).
+    ///
+    /// Addition: the side to which a loft leaves its first and its last section decides how its caps face, and it must
+    /// be one side all along a section; only the surface can bound its derivative in v over a region.
+    ///
+    /// # Parameters
+    /// - `region`: the region of the parameter plane, possibly of no width in u or v.
+    /// - `direction`: the direction to measure S_v along, e.g. the normal of a section.
+    ///
+    /// # Returns
+    /// The range of d · S_v over `region`: conservative, deterministic, and shrinking with the region.
+    ///
+    /// # Preconditions
+    /// `region` is not empty and bounded.
+    ///
+    /// # Cost
+    /// Per section a box of its piece and of its derivative, and the ranges of its weight and its slope.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, LoftBlend, LoftSection, LoftSurface, SectionMap};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// // A segment and the same segment 2 above it, over v from 0 to 1: S_v = (0, 0, 2) everywhere.
+    /// let map = SectionMap::Affine { t_start: 0.0, t_end: 1.0 };
+    /// let piece = |z: f64| LoftSection::new(Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::X)), map);
+    /// let s = LoftSurface::new(vec![piece(0.0), piece(2.0)], LoftBlend::new(&[0.0, 1.0]));
+    /// let along = s.v_slope_range(Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)), Vec3::Z);
+    /// assert!(along.lo() <= 2.0 && 2.0 <= along.hi() && along.lo() > 0.0);
+    /// ```
+    pub fn v_slope_range(&self, region: Box2, direction: Vec3) -> Range {
+        let (_, sv) = self.derivative_ranges(region);
+        let along = |k: usize| sv[k].times(Range::point(direction.component(k)));
+        along(0).plus(along(1)).plus(along(2))
+    }
+
     /// The ranges of the coordinates of S_u and of S_v over `region`, by interval arithmetic about references:
     /// S_u = c′ + Σⱼ Lⱼ · (Pⱼ′ − c′), because the weights sum to 1, and S_v = Σⱼ Lⱼ′ · (Pⱼ − c), because their
     /// derivatives sum to 0, with c and c′ the middles of the boxes of section 0. Summed about a reference, the ranges do

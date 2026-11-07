@@ -14,13 +14,13 @@ use crate::tests::{entity, name, segment};
 use crate::{ProfileLoop, ProfileSegment};
 
 /// The plane z = `z`, its normal up (or down for `down`), its x axis along x.
-fn plane_at(z: f64, down: bool) -> Plane {
+pub(super) fn plane_at(z: f64, down: bool) -> Plane {
     let normal = if down { -Vec3::Z } else { Vec3::Z };
     Plane::new(Frame::new(Vec3::new(0.0, 0.0, z), normal, Vec3::X).expect("not parallel"))
 }
 
 /// The closed polygon through `corners` (x, y) at the height `z`, in their order.
-fn polygon(corners: &[(f64, f64)], z: f64) -> ProfileLoop {
+pub(super) fn polygon(corners: &[(f64, f64)], z: f64) -> ProfileLoop {
     let corners: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, z)).collect();
     let n = corners.len();
     let segments = (0..n)
@@ -31,7 +31,7 @@ fn polygon(corners: &[(f64, f64)], z: f64) -> ProfileLoop {
 
 /// The corners of the regular polygon of `n` corners on the circle of radius `r` about `(cx, cy)`, counterclockwise from
 /// the angle `phase`.
-fn regular(n: usize, r: f64, phase: f64, (cx, cy): (f64, f64)) -> Vec<(f64, f64)> {
+pub(super) fn regular(n: usize, r: f64, phase: f64, (cx, cy): (f64, f64)) -> Vec<(f64, f64)> {
     (0..n)
         .map(|i| {
             let a = phase + TAU * i as f64 / n as f64;
@@ -41,7 +41,7 @@ fn regular(n: usize, r: f64, phase: f64, (cx, cy): (f64, f64)) -> Vec<(f64, f64)
 }
 
 /// A ring on `curve`, run counterclockwise seen from +z for `Along`.
-fn ring(curve: Curve, direction: Direction) -> ProfileLoop {
+pub(super) fn ring(curve: Curve, direction: Direction) -> ProfileLoop {
     ProfileLoop {
         segments: vec![ProfileSegment {
             curve,
@@ -55,20 +55,20 @@ fn ring(curve: Curve, direction: Direction) -> ProfileLoop {
 }
 
 /// The circle of radius `r` about `centre` in the plane z = `centre.z`.
-fn circle(centre: Vec3, r: f64, direction: Direction) -> ProfileLoop {
+pub(super) fn circle(centre: Vec3, r: f64, direction: Direction) -> ProfileLoop {
     let frame = Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel");
     ring(Curve::Circle(Circle::new(frame, r)), direction)
 }
 
 /// A sheet of `loops` on the plane z = `z`.
-fn sheet(world: &mut World, loops: &[ProfileLoop], z: f64, down: bool) -> BodyId {
+pub(super) fn sheet(world: &mut World, loops: &[ProfileLoop], z: f64, down: bool) -> BodyId {
     world
         .planar_sheet(plane_at(z, down), loops, name(Token::Region, 1), name(Token::Body, 1))
         .expect("a valid profile")
 }
 
 /// The vertex of `world` at `point`.
-fn vertex_at(world: &World, point: Vec3) -> VertexId {
+pub(super) fn vertex_at(world: &World, point: Vec3) -> VertexId {
     world
         .vertices()
         .iter()
@@ -116,13 +116,13 @@ fn assert_consistent(world: &World, m: &Matching) {
 }
 
 /// The angle of the point `p` about the z axis, in [0, 2π).
-fn angle_of(p: Vec3) -> f64 {
+pub(super) fn angle_of(p: Vec3) -> f64 {
     let a = atan2(p.y, p.x);
     if a < 0.0 { a + TAU } else { a }
 }
 
 /// The square of side 2 about the origin at the height `z`, counterclockwise from (−1, −1).
-fn square(z: f64) -> ProfileLoop {
+pub(super) fn square(z: f64) -> ProfileLoop {
     polygon(&[(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)], z)
 }
 
@@ -176,8 +176,9 @@ fn a_section_turned_upside_down_is_read_backwards() {
         true,
     );
     let m = match_sections(&mut world, &[bottom, top], None).expect("matches");
-    assert!(!m.courses[0].reversed);
-    assert!(m.courses[1].reversed);
+    let courses = courses(&m.sections).expect("the course of a matched loft");
+    assert!(!courses[0].reversed);
+    assert!(courses[1].reversed);
     assert_consistent(&world, &m);
     for rail in rail_points(&world, &m) {
         assert!(
