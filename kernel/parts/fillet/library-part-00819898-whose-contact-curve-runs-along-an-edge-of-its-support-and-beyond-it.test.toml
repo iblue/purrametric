@@ -1,0 +1,5 @@
+description = "Library part 00819898: a plate as thick as twice the radius, rounded on both rims of its sides. A contact curve along an edge of its support goes on past the end of that edge, and what lies between them has no width. The sewing does not join such a sliver, so the blend refuses the support as a strip."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Unsupported.Strip"

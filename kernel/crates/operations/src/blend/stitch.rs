@@ -3043,7 +3043,7 @@ fn strips(
                     .iter()
                     .flat_map(|&p| traced.pieces[p].passed.into_iter().flatten()),
             )
-            .chain(inherited.iter().flat_map(|i| i.faces))
+            .chain(inherited.iter().flat_map(|i| i.bordered()))
             .chain(vanished.iter().flat_map(|&e| world.edge(e).faces().map(|f| f.id())))
             .flat_map(|s| support_pieces.get(&s).cloned().unwrap_or_default())
             .filter(|&f| world.faces().try_get(f).is_some())
@@ -3051,14 +3051,14 @@ fn strips(
         let blended: BTreeSet<EdgeId> = members
             .iter()
             .map(|&p| traced.pieces[p].edge)
-            .chain(inherited.iter().map(|i| i.edge))
+            .chain(inherited.iter().flat_map(|i| i.crossed()))
             .chain(vanished.iter().copied())
             .flat_map(|e| pieces_of(split_pieces, e))
             .collect();
         let mut stack: Vec<FaceId> = members
             .iter()
             .map(|&p| traced.pieces[p].edge)
-            .chain(inherited.iter().map(|i| i.edge))
+            .chain(inherited.iter().flat_map(|i| i.edges.iter().copied()))
             .chain(vanished.iter().copied())
             .flat_map(|e| world.edge(e).faces().map(|f| f.id()))
             .collect();
