@@ -4917,7 +4917,11 @@ fn a_chamfer_wider_than_the_mitre_of_two_chamfers_cuts_across_it() {
             .collect();
         chamfer(&mut world, body, rim, 0.1, 0.1).expect("the rim");
         name_all(&mut world);
-        let before = world.body(body).mass_properties(VOLUME_TARGET * 1000.0).expect("converges").volume;
+        let before = world
+            .body(body)
+            .mass_properties(VOLUME_TARGET * 1000.0)
+            .expect("converges")
+            .volume;
         let side = edge_between(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 9.9));
         if round {
             fillet(&mut world, body, &[(vec![side], 2.0)]).expect("the round across the mitre");
@@ -4929,4 +4933,60 @@ fn a_chamfer_wider_than_the_mitre_of_two_chamfers_cuts_across_it() {
             assert_valid_with_volume(&mut world, body, before - 20.0 + overlap);
         }
     }
+}
+
+#[test]
+fn three_chamfers_at_a_corner_on_a_cone_stay_on_the_sheet_of_its_loop() {
+    // A rod of R = 5 with a flat at x = -3, its arc across the seam of its circle. Its top rim and the two vertical
+    // edges of the flat meet in corners of a cone and two planes, whose cut runs along a generator of the cone.
+    let (radius, flat, height) = (5.0_f64, -3.0_f64, 10.0_f64);
+    let half = atan2(4.0, flat);
+    let (a, b) = (Vec3::new(flat, 4.0, 0.0), Vec3::new(flat, -4.0, 0.0));
+    let loops = [ProfileLoop {
+        segments: vec![
+            ProfileSegment {
+                curve: Curve::Circle(Circle::new(
+                    Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+                    radius,
+                )),
+                t0: -half,
+                t1: half,
+                direction: Direction::Along,
+                name: Name::numbered(None, Token::Circle, 1),
+            },
+            segment(a, b, 2),
+        ],
+        corners: vec![b, a],
+    }];
+    let mut world = World::new();
+    let body = extruded(&mut world, 1, 0.0, &loops, height);
+    name_all(&mut world);
+    let top = |p: Vec3| Vec3::new(p.x, p.y, height);
+    // The arc and the line of the top rim have the same ends.
+    let mut edges: Vec<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| {
+            (e.curve().eval(e.t0()).z - height).abs() < 1e-9 && (e.curve().eval(e.t1()).z - height).abs() < 1e-9
+        })
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(edges.len(), 2, "the arc and the line of the top rim");
+    edges.push(edge_between(&world, body, a, top(a)));
+    edges.push(edge_between(&world, body, b, top(b)));
+    let full = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET * 1000.0)
+        .expect("converges")
+        .volume;
+    let result = chamfer(&mut world, body, edges, 1.0, 1.0).expect("the corners");
+    assert_eq!(result.faces.len(), 6, "four bands and two triangles");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    let left = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET * 1000.0)
+        .expect("converges")
+        .volume;
+    assert!(left < full);
 }
