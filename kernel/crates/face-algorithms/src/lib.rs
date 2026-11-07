@@ -39,8 +39,8 @@ use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveIntersection, GeometricAlgorithmsCurve, IntersectionBranch, IntersectionError,
     IntersectionPoint, Orientation,
 };
-use pm_geometry::{Curve, PCurve};
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, floored_tolerance};
+use pm_geometry::{Curve, Line, PCurve};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3, floored_tolerance};
 use pm_oriented_geometry::{OrientedFaceRef, PlannedFace};
 use pm_topology::{BodyRef, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexRef};
 
@@ -169,6 +169,43 @@ pub struct Crossing {
     pub lanes: Vec<LaneSpan>,
     /// From the side before `t0` to the side after `t1`.
     pub kind: Transition,
+}
+
+/// Where a line crosses the boundary of a solid ([`FaceAlgorithmsBodyRef::line_crossings`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineCrossing {
+    /// The parameter along the line; with its unit direction, the distance from its origin.
+    pub t: f64,
+    /// The face crossed.
+    pub face: FaceId,
+    /// The place in the face.
+    pub uv: Vec2,
+    /// Into or out of the material, or not decided.
+    pub passage: Passage,
+}
+
+/// How a line passes the boundary of a solid at one crossing.
+///
+/// Deviation: its own type instead of [`Transition`], which tells how a curve passes the boundary of a face and knows
+/// touching, but not a place the tolerance leaves undecided.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Passage {
+    /// Into the material: the line runs against the normal of the face.
+    Enter,
+    /// Out of the material: the line runs along the normal.
+    Leave,
+    /// Not decided within the tolerance: the place lies on the boundary of its face, the line grazes the surface there,
+    /// or another crossing lies as near within the sum of their tolerances.
+    Undecided,
+}
+
+/// Why the crossings of a line with a solid cannot be found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LineCrossingError {
+    /// The line runs in the surface of this face over a stretch.
+    InSurface(FaceId),
+    /// The line cannot be intersected with the surface of this face.
+    IntersectionFailed(FaceId),
 }
 
 /// A point where an edge pierces or touches a face, in the interior of both.
@@ -589,6 +626,31 @@ pub trait FaceAlgorithmsBodyRef {
     /// # Cost
     /// As [`FaceAlgorithmsBodyRef::classify`].
     fn side(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3;
+
+    /// Where `line` crosses the boundary of the solid over `range`, in the order of the parameter (then of the faces),
+    /// each crossing entering, leaving or undecided. An undecided crossing (on the boundary of a face, grazing, or as
+    /// near as another within their tolerances) is reported as such and not guessed: the caller decides whether it
+    /// matters, e.g. only crossings before the first entry. The hits are found as for
+    /// [`FaceAlgorithmsBodyRef::classify`]. `index`: built before over the faces of the body; empty, then the method
+    /// builds it.
+    ///
+    /// # Preconditions
+    /// The body is a solid; the direction of `line` is a unit vector.
+    ///
+    /// # Errors
+    /// [`LineCrossingError::InSurface`] where the line runs in the surface of a face over a stretch;
+    /// [`LineCrossingError::IntersectionFailed`] for a face whose surface the line cannot be intersected with.
+    ///
+    /// # Cost
+    /// The faces whose boxes the segment meets, from the index in O(log faces) each; per face a curve-surface
+    /// intersection and the classification of its hits in the face; O(k²) for k hits to find those equally near
+    /// (without an index, building one first).
+    fn line_crossings(
+        self,
+        line: &Line,
+        range: Range,
+        index: Option<&FaceIndex>,
+    ) -> Result<Vec<LineCrossing>, LineCrossingError>;
 }
 
 /// The extension of [`ShellRef`].
@@ -763,6 +825,18 @@ impl FaceAlgorithmsBodyRef for BodyRef<'_> {
         match index {
             Some(index) => body::side(self, p, index),
             None => body::side(self, p, &FaceIndex::new(self)),
+        }
+    }
+
+    fn line_crossings(
+        self,
+        line: &Line,
+        range: Range,
+        index: Option<&FaceIndex>,
+    ) -> Result<Vec<LineCrossing>, LineCrossingError> {
+        match index {
+            Some(index) => body::line_crossings(self, line, range, index),
+            None => body::line_crossings(self, line, range, &FaceIndex::new(self)),
         }
     }
 }

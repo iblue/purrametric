@@ -1,17 +1,20 @@
-//! Whether a point lies in the material of a solid. The nearest hit decides, not the parity: a segment from the point
-//! to a point surely inside a face meets the boundary of the body first at a place h; there it comes from inside if it
-//! runs along the normal of the face (out of the material). Only one hit counts, so a failure or a degeneracy farther
-//! along the segment changes nothing.
+//! Whether a point lies in the material of a solid, and where a line crosses its boundary. The nearest hit decides, not
+//! the parity: a segment from the point to a point surely inside a face meets the boundary of the body first at a place
+//! h; there it comes from inside if it runs along the normal of the face (out of the material). Only one hit counts, so
+//! a failure or a degeneracy farther along the segment changes nothing.
+//!
+//! Both questions take their hits from one source ([`hits_along`]); what they decide from them differs: the point in
+//! body only the nearest hit, the crossings of a line every hit on its own, each entering, leaving or undecided.
 
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, Line};
+use pm_geometry::{Curve, CurveEval, Line};
 use pm_naming::Name;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3,
+    ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec2, Vec3,
     classify as classify_value, compare_exact, compare_with_tolerance, smallest_exact,
 };
 use pm_oriented_geometry::prelude::*;
@@ -19,7 +22,9 @@ use pm_topology::{BodyKind, BodyRef, EdgeId, FaceId, FaceRef, ShellRef, VertexId
 use pm_trace::{Counter, Module, Trace};
 
 use crate::classify::{classify as classify_in_face, inner_point};
-use crate::{Containment, Containment3, FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef};
+use crate::{
+    Containment, Containment3, FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef, LineCrossing, LineCrossingError, Passage,
+};
 
 /// A spatial index over the faces of a body: for many points against the same body, built once.
 ///
@@ -139,19 +144,131 @@ pub(crate) fn distance_below(face: FaceRef<'_>, p: Vec3, bound: f64) -> Option<f
     is_below(on_boundary).then_some(on_boundary)
 }
 
-/// A hit of the segment on the boundary of the body.
+/// A hit of a line on the boundary of the body.
 #[derive(Clone, Copy, Debug)]
 struct Hit {
-    /// The distance from the point along the segment.
+    /// The parameter along the line; with a unit direction, the distance from its origin.
     t: f64,
     face: FaceId,
     uv: Vec2,
+    /// The point of the hit in space.
+    position: Vec3,
     /// The tolerance of the place: of the edge on a boundary, otherwise the linear resolution.
     tol: f64,
     /// On the boundary of its face.
     boundary: bool,
-    /// The segment only touches the surface there.
+    /// The line only touches the surface there.
     grazing: bool,
+}
+
+/// The hits of `line` over `range` with the faces of `index`, each classified in its face (inside or on its boundary,
+/// with the tolerance of the place; points outside the face dropped) and as grazing or not, sorted by the parameter
+/// and then by face. The one source of the hits of a line for the point in body and for [`line_crossings`]: what each
+/// decides from them is its own.
+///
+/// # Preconditions
+/// The direction of `line` is a unit vector, so that differences of parameters are lengths.
+///
+/// # Errors
+/// [`LineCrossingError::InSurface`] for a face in whose surface the line runs over a stretch;
+/// [`LineCrossingError::IntersectionFailed`] for a face whose surface the line cannot be intersected with.
+///
+/// # Cost
+/// The faces whose boxes the segment meets, from the tree; per face a curve-surface intersection and the
+/// classification of its points in the face; O(k log k) to sort k hits.
+fn hits_along(world: &World, index: &FaceIndex, line: &Line, range: Range) -> Result<Vec<Hit>, LineCrossingError> {
+    let curve = Curve::Line(*line);
+    let direction = line.direction();
+    let mut hits: Vec<Hit> = Vec::new();
+    for i in index.tree.query_segment(line.eval(range.lo()), line.eval(range.hi())) {
+        let face = world.face(index.faces[i]);
+        let x = curve
+            .intersect_surface(face.surface(), range.lo(), range.hi(), face.uv_box(), LINEAR_RESOLUTION)
+            .map_err(|_| LineCrossingError::IntersectionFailed(face.id()))?;
+        if !x.sections.is_empty() {
+            return Err(LineCrossingError::InSurface(face.id()));
+        }
+        for point in &x.points {
+            let (boundary, tol) = match classify_in_face(face, point.uv) {
+                Containment::Inside => (false, LINEAR_RESOLUTION),
+                Containment::Boundary(lane, _) => (true, face.lane_at(lane).edge().tolerance()),
+                Containment::Outside => continue,
+            };
+            let grazing = point.contact == pm_geometric_algorithms::Contact::Tangential
+                || direction.is_perpendicular_within(face.normal(point.uv), 1.0, ANGULAR_RESOLUTION);
+            hits.push(Hit {
+                t: point.t,
+                face: face.id(),
+                uv: point.uv,
+                position: point.position,
+                tol,
+                boundary,
+                grazing,
+            });
+        }
+    }
+    sort_hits(&mut hits);
+    Ok(hits)
+}
+
+/// Sorts hits along one line by their parameter, then by face.
+fn sort_hits(hits: &mut [Hit]) {
+    hits.sort_by(|a, b| {
+        compare_exact(
+            a.t,
+            b.t,
+            "parameters of hits along one line, sorted exactly: a tolerance would not be transitive",
+        )
+        .then(a.face.cmp(&b.face))
+    });
+}
+
+/// True if another of the sorted `hits` lies as near along the line as hit `i`, within the sum of their tolerances:
+/// two faces met at one place, which tells neither of them.
+fn has_twin(hits: &[Hit], i: usize) -> bool {
+    let near = |h: &Hit| match compare_with_tolerance(h.t, hits[i].t, hits[i].tol + h.tol) {
+        Comparison::Within => true,
+        Comparison::Less | Comparison::Greater => false,
+    };
+    hits.iter().enumerate().any(|(j, h)| j != i && near(h))
+}
+
+/// See [`crate::FaceAlgorithmsBodyRef::line_crossings`].
+pub(crate) fn line_crossings(
+    body: BodyRef<'_>,
+    line: &Line,
+    range: Range,
+    index: &FaceIndex,
+) -> Result<Vec<LineCrossing>, LineCrossingError> {
+    assert!(body.kind() == BodyKind::Solid, "only a solid has an inside to enter");
+    let world = body.world();
+    let hits = hits_along(world, index, line, range)?;
+    Ok(hits
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            let passage = if h.boundary || h.grazing || has_twin(&hits, i) {
+                Passage::Undecided
+            } else {
+                // Not grazing: the dot product of the direction and the normal exceeds the angular resolution in
+                // magnitude, so its sign is decided.
+                match compare_exact(
+                    line.direction().dot(world.face(h.face).normal(h.uv)),
+                    0.0,
+                    "the dot product of a line and the normal of a face it does not graze, which is not zero",
+                ) {
+                    Ordering::Greater => Passage::Leave,
+                    Ordering::Less | Ordering::Equal => Passage::Enter,
+                }
+            };
+            LineCrossing {
+                t: h.t,
+                face: h.face,
+                uv: h.uv,
+                passage,
+            }
+        })
+        .collect())
 }
 
 /// See [`crate::FaceAlgorithmsBodyRef::classify`].
@@ -249,52 +366,23 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
         return Some(Containment3::OnFace(target.id(), uv));
     }
     let direction = (q - p) * (1.0 / length);
-    let segment = Curve::Line(Line::new(p, direction));
-    let mut hits: Vec<Hit> = vec![Hit {
+    let line = Line::new(p, direction);
+    // The hit at q on the target is known (see above); the one the intersection reports there is the same hit.
+    let mut hits: Vec<Hit> = hits_along(world, index, &line, Range::new(0.0, length))
+        .ok()?
+        .into_iter()
+        .filter(|h| h.face != target.id() || !h.position.coincides(q, LINEAR_RESOLUTION))
+        .collect();
+    hits.push(Hit {
         t: length,
         face: target.id(),
         uv,
+        position: q,
         tol: LINEAR_RESOLUTION,
         boundary: false,
         grazing: direction.is_perpendicular_within(target.normal(uv), 1.0, ANGULAR_RESOLUTION),
-    }];
-    for i in index.tree.query_segment(p, q) {
-        let face = world.face(index.faces[i]);
-        let x = segment
-            .intersect_surface(face.surface(), 0.0, length, face.uv_box(), LINEAR_RESOLUTION)
-            .ok()?;
-        if !x.sections.is_empty() {
-            return None;
-        }
-        for point in &x.points {
-            if face.id() == target.id() && point.position.coincides(q, LINEAR_RESOLUTION) {
-                continue;
-            }
-            let (boundary, tol) = match classify_in_face(face, point.uv) {
-                Containment::Inside => (false, LINEAR_RESOLUTION),
-                Containment::Boundary(lane, _) => (true, face.lane_at(lane).edge().tolerance()),
-                Containment::Outside => continue,
-            };
-            let grazing = point.contact == pm_geometric_algorithms::Contact::Tangential
-                || direction.is_perpendicular_within(face.normal(point.uv), 1.0, ANGULAR_RESOLUTION);
-            hits.push(Hit {
-                t: point.t,
-                face: face.id(),
-                uv: point.uv,
-                tol,
-                boundary,
-                grazing,
-            });
-        }
-    }
-    hits.sort_by(|a, b| {
-        compare_exact(
-            a.t,
-            b.t,
-            "arc lengths of hits along one segment, sorted exactly: a tolerance would not be transitive",
-        )
-        .then(a.face.cmp(&b.face))
     });
+    sort_hits(&mut hits);
     let nearest = hits[0];
     match classify_value(nearest.t, nearest.tol) {
         // The nearest hit lies within its tolerance of p: p lies on that face. The intersection reports hits on the
@@ -303,14 +391,8 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
         Comparison::Less | Comparison::Within => return Some(Containment3::OnFace(nearest.face, nearest.uv)),
         Comparison::Greater => {}
     }
-    let twin = hits[1..]
-        .iter()
-        .any(|h| match compare_with_tolerance(h.t, nearest.t, nearest.tol + h.tol) {
-            // Another hit as near within the sum of the tolerances; the hits are sorted, so none lies before the
-            // nearest.
-            Comparison::Less | Comparison::Within => true,
-            Comparison::Greater => false,
-        });
+    // The hits are sorted, so none lies before the nearest.
+    let twin = has_twin(&hits, 0);
     if nearest.boundary || nearest.grazing || twin {
         return None;
     }

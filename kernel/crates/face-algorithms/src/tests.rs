@@ -12,7 +12,7 @@ use pm_geometry::{
     Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, Surface, Torus,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, Range, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, LaneSpec, LoopSpec, VertexId, World};
 
@@ -20,7 +20,10 @@ use crate::classify::first_crossing;
 use crate::face_face::{Lying, encloses_nothing, lying_on, tolerance};
 use crate::lower::{touch_at_end, touch_at_end_on_face};
 use crate::prelude::*;
-use crate::{Containment, Containment3, Convexity, FaceExtent, FaceIndex, FaceIntersection, LaneIndex, Transition};
+use crate::{
+    Containment, Containment3, Convexity, FaceExtent, FaceIndex, FaceIntersection, LaneIndex, LineCrossingError,
+    Passage, Transition,
+};
 
 fn name(n: u32) -> Name {
     Name::numbered(None, Token::Extrude, n)
@@ -1630,6 +1633,127 @@ fn points_lie_in_on_or_outside_a_box_and_a_cylinder() {
     assert_eq!(r.classify(Vec3::new(0.9, 0.9, 1.0), None), Containment3::Outside);
     assert_eq!(r.classify(Vec3::new(0.0, 0.0, 2.5), None), Containment3::Outside);
     assert_eq!(r.classify(Vec3::new(-0.5, 0.0, 0.1), None), Containment3::Inside);
+}
+
+/// The passages and parameters of the crossings of the line from `origin` along `direction` over [0, `length`].
+fn crossings_of(world: &World, body: BodyId, origin: Vec3, direction: Vec3, length: f64) -> Vec<(Passage, f64)> {
+    let line = Line::new(origin, direction.normalized().expect("a direction"));
+    world
+        .body(body)
+        .line_crossings(&line, Range::new(0.0, length), None)
+        .expect("the line runs in no surface")
+        .into_iter()
+        .map(|c| (c.passage, c.t))
+        .collect()
+}
+
+#[test]
+fn a_line_enters_and_leaves_a_box_and_a_cylinder_where_their_faces_lie() {
+    let mut world = World::new();
+    let cube = unit(&mut world);
+    let crossings = crossings_of(&world, cube, Vec3::new(-1.0, 0.5, 0.25), Vec3::X, 3.0);
+    assert_eq!(crossings.len(), 2);
+    assert_eq!(crossings[0].0, Passage::Enter);
+    assert_eq!(crossings[1].0, Passage::Leave);
+    assert!(
+        (crossings[0].1 - 1.0).abs() < 1e-12 && (crossings[1].1 - 2.0).abs() < 1e-12,
+        "{crossings:?}"
+    );
+    // From inside the box: only the exit.
+    let crossings = crossings_of(&world, cube, Vec3::new(0.5, 0.5, 0.5), Vec3::Z, 2.0);
+    assert_eq!(crossings.iter().map(|c| c.0).collect::<Vec<_>>(), vec![Passage::Leave]);
+    // Across the cylinder of radius 1 about z at height 1, x = ±0.6 at y = 0.8.
+    let round = cylinder(&mut world);
+    let crossings = crossings_of(&world, round, Vec3::new(-3.0, 0.8, 1.0), Vec3::X, 6.0);
+    assert_eq!(
+        crossings.iter().map(|c| c.0).collect::<Vec<_>>(),
+        vec![Passage::Enter, Passage::Leave]
+    );
+    assert!(
+        (crossings[0].1 - 2.4).abs() < 1e-9 && (crossings[1].1 - 3.6).abs() < 1e-9,
+        "{crossings:?}"
+    );
+    // Along the axis of the cylinder through both caps.
+    let crossings = crossings_of(&world, round, Vec3::new(0.0, 0.0, 3.0), -Vec3::Z, 4.0);
+    assert_eq!(
+        crossings.iter().map(|c| c.0).collect::<Vec<_>>(),
+        vec![Passage::Enter, Passage::Leave]
+    );
+    // Nothing beyond the range.
+    assert!(crossings_of(&world, round, Vec3::new(0.0, 0.0, 3.0), Vec3::Z, 4.0).is_empty());
+}
+
+#[test]
+fn crossings_at_an_edge_or_grazing_a_surface_are_undecided_and_the_others_still_decided() {
+    let mut world = World::new();
+    let cube = unit(&mut world);
+    // Into the edge between the top and the side x = 0, out through the bottom at x = 0.5: two undecided hits at the
+    // edge (one per face), then a decided exit.
+    let crossings = crossings_of(&world, cube, Vec3::new(-0.5, 0.5, 2.0), Vec3::new(1.0, 0.0, -2.0), 3.0);
+    let passages: Vec<Passage> = crossings.iter().map(|c| c.0).collect();
+    assert_eq!(
+        passages,
+        vec![Passage::Undecided, Passage::Undecided, Passage::Leave],
+        "{crossings:?}"
+    );
+    // Grazing the mantle of the cylinder at y = 1.
+    let round = cylinder(&mut world);
+    let crossings = crossings_of(&world, round, Vec3::new(-3.0, 1.0, 1.0), Vec3::X, 6.0);
+    assert!(crossings.iter().all(|c| c.0 == Passage::Undecided), "{crossings:?}");
+}
+
+#[test]
+fn a_line_in_the_plane_of_a_face_cannot_be_crossed() {
+    let mut world = World::new();
+    let cube = unit(&mut world);
+    let line = Line::new(Vec3::new(-1.0, 0.5, 1.0), Vec3::X);
+    let top = box_face(&world, cube, 1);
+    assert_eq!(
+        world.body(cube).line_crossings(&line, Range::new(0.0, 3.0), None),
+        Err(LineCrossingError::InSurface(top))
+    );
+}
+
+#[test]
+fn the_material_between_an_entry_and_the_next_exit_is_inside_as_the_point_in_body_decides() {
+    let mut world = World::new();
+    let bodies = [unit(&mut world), cylinder(&mut world)];
+    let lines = [
+        (Vec3::new(-1.0, 0.3, 0.7), Vec3::new(1.0, 0.2, 0.1)),
+        (Vec3::new(0.2, -2.0, 0.1), Vec3::new(0.1, 1.0, 0.25)),
+        (Vec3::new(-2.0, -1.5, 3.0), Vec3::new(1.0, 0.7, -1.2)),
+        (Vec3::new(0.3, 0.4, -1.0), Vec3::new(0.05, -0.02, 1.0)),
+    ];
+    for body in bodies {
+        let index = FaceIndex::new(world.body(body));
+        for (origin, direction) in lines {
+            let d = direction.normalized().expect("a direction");
+            let crossings = crossings_of(&world, body, origin, direction, 8.0);
+            let at = |t: f64| origin + d * t;
+            let mut previous = 0.0;
+            let mut inside = world.body(body).classify(origin, Some(&index)) == Containment3::Inside;
+            for (passage, t) in crossings {
+                let middle = at((previous + t) / 2.0);
+                let expected = if inside {
+                    Containment3::Inside
+                } else {
+                    Containment3::Outside
+                };
+                assert_eq!(
+                    world.body(body).classify(middle, Some(&index)),
+                    expected,
+                    "{origin:?} {direction:?}"
+                );
+                match passage {
+                    Passage::Enter => inside = true,
+                    Passage::Leave => inside = false,
+                    Passage::Undecided => panic!("a general line crosses decided: {origin:?} {direction:?} at {t}"),
+                }
+                previous = t;
+            }
+            assert!(!inside, "a line leaves the body it entered");
+        }
+    }
 }
 
 /// A solid bounded by one face without loops on `torus`.
