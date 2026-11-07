@@ -56,8 +56,7 @@ use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
     Range, Vec2, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance, consecutive_stops,
-    floored_tolerance, larger_tolerance, largest_tolerance, orient, part_bound, same_parameter, second_order_reach,
-    smaller_exact,
+    floored_tolerance, larger_tolerance, largest_tolerance, orient, part_bound, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
@@ -3489,25 +3488,6 @@ fn reroute(
                 Some(j) => ext[j].1 == [None, None],
             })
         };
-        let planned = |path: &[(usize, bool)]| -> Vec<PlannedLane> {
-            path.iter()
-                .map(|&(k, forward)| {
-                    let (edge, pcurve) = match k.checked_sub(n) {
-                        Some(j) => (ext[j].0.edge, ext[j].0.pcurve.clone()),
-                        None => (
-                            cuts[k].edge.expect("every cut is an edge before C5"),
-                            cuts[k].on_other.clone(),
-                        ),
-                    };
-                    let direction = if forward { Direction::Along } else { Direction::Against };
-                    PlannedLane {
-                        edge,
-                        direction,
-                        pcurve,
-                    }
-                })
-                .collect()
-        };
         let path = if kind == Gap::Strip {
             // Behind an edge of the opposite convexity the face grows into the wedge up to the cuts, the wall at the
             // foot of a boss rounded all around; else it shrinks to them.
@@ -3650,37 +3630,6 @@ fn reroute(
                     paths.retain(on_the_face);
                 }
             }
-            // A chain that adds material lets the walls beyond it grow down to its sheet (a slab that overhangs a
-            // concave chamfer). The closed curve of a plane through such a wall, a cylinder, has two arcs between the
-            // same anchors, and the path replaces the lanes from `from` to `to`: it has to make the same move on the
-            // periodic surface as they do. The arc around the far side ends a whole period off, and the loop would not
-            // close. The lanes may run over the closing of a loop around the surface, so their moves add up, not the
-            // two ends.
-            let adds_material = |path: &Vec<(usize, bool)>| {
-                path.iter()
-                    .all(|&(k, _)| k >= n || !traced.pieces[cuts[k].piece].convex)
-            };
-            if paths.len() > 1 && world.face(c).surface().is_periodic() && paths.iter().all(adds_material) {
-                let face = world.face(c);
-                let anchor = world.lane(from).start_uv();
-                let mut lane = world.lane(from);
-                let mut target = lane.end_uv();
-                while lane.id() != to {
-                    lane = lane.next();
-                    target = target + (lane.end_uv() - lane.start_uv());
-                }
-                paths.retain(|path: &Vec<(usize, bool)>| {
-                    let aligned = align(face.surface(), &planned(path), world, Some(anchor), face.facing());
-                    let last = aligned.last().expect("a path has a link");
-                    let edge = world.edge(last.edge);
-                    let reached = last.pcurve.eval(match last.direction {
-                        Direction::Along => edge.t1(),
-                        Direction::Against => edge.t0(),
-                    });
-                    let same_sheet = face.surface().unrolled(reached, target);
-                    same_parameter(same_sheet.x, reached.x) && same_parameter(same_sheet.y, reached.y)
-                });
-            }
             if paths.len() > 1 {
                 paths.retain(|path| !path.iter().any(|&(k, _)| k < n && beyond_contacts[k]));
             }
@@ -3701,8 +3650,26 @@ fn reroute(
                 _ => return Err(BlendError::Unclosed(c)),
             }
         };
-        let lanes = planned(&path);
-        on_paths.extend(path.iter().filter(|&&(k, _)| k < n).filter_map(|&(k, _)| cuts[k].edge));
+        let fixed: Vec<(EdgeId, PCurve)> = ext.iter().map(|(x, _)| (x.edge, x.pcurve.clone())).collect();
+        let mut lanes: Vec<PlannedLane> = Vec::with_capacity(path.len());
+        for &(k, forward) in &path {
+            let direction = if forward { Direction::Along } else { Direction::Against };
+            if let Some(j) = k.checked_sub(n) {
+                lanes.push(PlannedLane {
+                    edge: fixed[j].0,
+                    direction,
+                    pcurve: fixed[j].1.clone(),
+                });
+                continue;
+            }
+            let edge = cuts[k].edge.expect("every cut is an edge before C5");
+            on_paths.insert(edge);
+            lanes.push(PlannedLane {
+                edge,
+                direction: if forward { Direction::Along } else { Direction::Against },
+                pcurve: cuts[k].on_other.clone(),
+            });
+        }
         // The path attaches where the gap began: its curves moved by whole periods to start there.
         let first = world.lane(from);
         let e = first.edge();

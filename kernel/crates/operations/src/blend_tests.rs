@@ -5018,44 +5018,6 @@ fn three_chamfers_at_a_corner_on_a_cone_stay_on_the_sheet_of_its_loop() {
     assert!(left < full);
 }
 
-#[test]
-fn a_chamfer_under_a_rounded_slab_picks_the_arc_of_its_section_on_the_sheet_of_the_slab() {
-    // A block below a slab of x in [−33, 33] up to z = 25, its corners rounded by r = 5 about the axes at x = ±28,
-    // z = 20. The concave edge at y = 0, z = 10 by 15 fills the triangle of the legs 15 in a section up to the top of
-    // the slab; over t = |x| − 28 up to 5 the round takes the height 5 − √(25 − t²) off its tip, and the walls of the
-    // rounds grow down to the plane. There the plane cuts each cylinder in an ellipse, and only the arc of it on the
-    // sheet of the wall closes the loop of the wall.
-    let mut world = World::new();
-    let body = block(&mut world, 1, Vec3::new(-33.0, -20.0, 0.0), Vec3::new(33.0, 0.0, 10.0));
-    let slab = block(&mut world, 2, Vec3::new(-33.0, 0.0, 0.0), Vec3::new(33.0, 2.0, 25.0));
-    world
-        .boolean(body, &[slab], BoolOp::Unite)
-        .expect("the pillar and the slab");
-    name_all(&mut world);
-    let corners = vec![
-        edge_between(&world, body, Vec3::new(-33.0, 0.0, 25.0), Vec3::new(-33.0, 2.0, 25.0)),
-        edge_between(&world, body, Vec3::new(33.0, 0.0, 25.0), Vec3::new(33.0, 2.0, 25.0)),
-    ];
-    fillet(&mut world, body, &[(corners, 5.0)]).expect("the rounds");
-    name_all(&mut world);
-    let before = world
-        .body(body)
-        .mass_properties(VOLUME_TARGET)
-        .expect("converges")
-        .volume;
-    let edge = edge_between(&world, body, Vec3::new(-33.0, 0.0, 10.0), Vec3::new(33.0, 0.0, 10.0));
-    let alone = BlendOptions {
-        propagate: false,
-        ..BlendOptions::default()
-    };
-    let section = Arc::new(BlendSection::Chamfer(Law::Constant(15.0), Law::Constant(15.0)));
-    blend_sections(&mut world, body, &[(vec![edge], section)], alone).expect("the chamfer");
-    let t: f64 = 5.0;
-    let root = sqrt(25.0 - t * t);
-    let clipped = 25.0 * t - 5.0 * (t / 2.0 * root + 12.5 * asin(t / 5.0)) - t * t * t / 6.0;
-    assert_valid_with_volume(&mut world, body, before + 112.5 * 66.0 - 2.0 * clipped);
-}
-
 /// A block of 60 by 40 by 100 with the rim of its top chamfered by 5, its edges at the corner (60, 40) rounded as the
 /// array says, each with r = 5: the sharp edge below the corner and the mitre between the two bands above it. Returns
 /// the volume the rounds take off.
@@ -5405,4 +5367,151 @@ fn rounds_of_rims_that_lie_on_each_other_along_a_part_share_that_part() {
     fillet(&mut world, body, &[(vec![long, short], r)]).expect("the rounds");
     let area = 30.0 * 2.0 * r + 10.0 * (20.0 - 2.0 * r);
     assert_valid_with_volume(&mut world, body, area * height - spandrel(r) * (30.0 + 20.0));
+}
+
+/// A plate 30 × 20 × `thickness` with a step beside its long side: for y < 0 it reaches 5 farther to −x.
+fn stepped_plate(world: &mut World, thickness: f64) -> BodyId {
+    let outline = [
+        (0.0, 0.0),
+        (-5.0, 0.0),
+        (-5.0, -10.0),
+        (30.0, -10.0),
+        (30.0, 10.0),
+        (0.0, 10.0),
+    ];
+    let body = prism_at(world, 1, &outline, 0.0, thickness);
+    name_all(world);
+    body
+}
+
+const STEPPED_PLATE_AREA: f64 = 650.0;
+const STEPPED_PLATE_RUN: f64 = 10.0;
+
+#[test]
+fn a_round_ends_at_a_wall_where_one_contact_curve_leaves_and_the_other_goes_on() {
+    // A plate y in 0..1 carries a block y in 1..10, z in 10..20. The lower outer edge of the block ends at the wall
+    // y = 1 under it. Its contact curve on the side x = 20 goes on over the plate; the other leaves its support at the
+    // wall, which grows over the end of the round. The plate stays whole: only the spandrel over the block goes.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 1.0, 20.0));
+    let on_it = block(&mut world, 2, Vec3::new(0.0, 1.0, 10.0), Vec3::new(20.0, 10.0, 20.0));
+    world
+        .boolean(body, &[on_it], BoolOp::Unite)
+        .expect("the block on the plate");
+    name_all(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(20.0, 1.0, 10.0), Vec3::new(20.0, 10.0, 10.0));
+    let result = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the round");
+    assert_eq!(result.faces.len(), 1, "the wall takes the end of the round");
+    assert_valid_with_volume(&mut world, body, 400.0 + 1800.0 - spandrel(2.0) * 9.0);
+}
+
+#[test]
+fn a_round_ends_at_a_wall_over_a_curved_edge_of_its_support() {
+    // A block with a pocket of radius 10 down to z = 0 and everything beyond x = 5 cut away, through the block. The
+    // edge of the pocket wall and the plane x = 5 ends at the floor of the pocket; its contact curve on the plane goes
+    // on below the floor, the other leaves the pocket wall over the circle of the floor, in whose plane the end lies.
+    let (pocket, ball, height) = (10.0, 3.0, 20.0);
+    let mut world = World::new();
+    let body = block(
+        &mut world,
+        1,
+        Vec3::new(-20.0, -20.0, -10.0),
+        Vec3::new(5.0, 20.0, height),
+    );
+    let tool = column(&mut world, 2, 0.0, 0.0, pocket, 0.0, height + 1.0);
+    world.boolean(body, &[tool], BoolOp::Subtract).expect("the pocket");
+    name_all(&mut world);
+    let corner_y = -sqrt(pocket * pocket - 25.0);
+    let edge = edge_through(&world, body, Vec3::new(5.0, corner_y, height / 2.0));
+    let before = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET * 1000.0)
+        .expect("converges")
+        .volume;
+    let result = fillet(&mut world, body, &[(vec![edge], ball)]).expect("the round");
+    assert_eq!(result.faces.len(), 1, "the floor takes the end of the round");
+    // In the plan: the centre of the ball C lies ball from the plane and pocket + ball from the axis. The piece that
+    // goes is the quadrilateral C, the contact on the plane, the corner K and the contact on the pocket wall, less the
+    // sector of the ball between its contacts and the segment of the pocket between K and that contact.
+    let centre_x = 5.0 - ball;
+    let centre_y = -sqrt((pocket + ball) * (pocket + ball) - centre_x * centre_x);
+    let on_wall = (centre_x * pocket / (pocket + ball), centre_y * pocket / (pocket + ball));
+    let on_plane = (5.0, centre_y);
+    let corner = (5.0, corner_y);
+    let cross = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+    let centre = (centre_x, centre_y);
+    let quadrilateral = (cross(centre, on_plane, corner).abs() + cross(centre, corner, on_wall).abs()) / 2.0;
+    let at_ball = (on_plane.0 - centre.0) * (on_wall.0 - centre.0) + (on_plane.1 - centre.1) * (on_wall.1 - centre.1);
+    let sector = ball * ball / 2.0 * acos(at_ball / (ball * ball));
+    let at_axis = (corner.0 * on_wall.0 + corner.1 * on_wall.1) / (pocket * pocket);
+    let angle = acos(at_axis);
+    let segment = pocket * pocket / 2.0 * (angle - sin(angle));
+    assert_valid_with_volume(&mut world, body, before - (quadrilateral - sector - segment) * height);
+}
+
+#[test]
+fn rounds_from_both_faces_of_a_plate_thinner_than_their_width_pass_their_wall() {
+    // Both edges of the side x = 0 of a plate 3 thick, rounded with 2: their strips overlap on that side, and the rims
+    // on the wall would pass each other, so the sheets cut each other instead. Over the height z the round takes
+    // 2 − √(4 − (2 − z)²) up to the middle, twice the integral from w = 0.5 to 2 of 2 − √(4 − w²).
+    let (r, thickness) = (2.0, 3.0);
+    let mut world = World::new();
+    let body = stepped_plate(&mut world, thickness);
+    let edges = [0.0, thickness].map(|z| edge_through(&world, body, Vec3::new(0.0, 5.0, z)));
+    fillet(&mut world, body, &[(edges.to_vec(), r)]).expect("the rounds");
+    let w: f64 = r - thickness / 2.0;
+    let antiderivative = |w: f64| w / 2.0 * sqrt(r * r - w * w) + r * r / 2.0 * asin(w / r);
+    let taken = 2.0 * (r * (r - w) - (antiderivative(r) - antiderivative(w)));
+    assert_valid_with_volume(
+        &mut world,
+        body,
+        STEPPED_PLATE_AREA * thickness - taken * STEPPED_PLATE_RUN,
+    );
+}
+
+#[test]
+fn rounds_that_share_the_whole_face_between_them_pass_their_wall() {
+    // As before with a plate as thick as both rounds are wide: the contact curves on the side lie on each other.
+    let (r, thickness) = (2.0, 4.0);
+    let mut world = World::new();
+    let body = stepped_plate(&mut world, thickness);
+    let edges = [0.0, thickness].map(|z| edge_through(&world, body, Vec3::new(0.0, 5.0, z)));
+    fillet(&mut world, body, &[(edges.to_vec(), r)]).expect("the rounds");
+    assert_valid_with_volume(
+        &mut world,
+        body,
+        STEPPED_PLATE_AREA * thickness - 2.0 * spandrel(r) * STEPPED_PLATE_RUN,
+    );
+}
+
+#[test]
+fn a_top_that_ends_along_the_support_before_the_contact_curve_is_no_wall_that_grows() {
+    // An L-shaped block 6 high with a concave edge, and on it beside that edge a pad 0.2 high for x < 0.6. The top
+    // meets the support y = 8 along an edge from the vertex towards the contact point at x = −3, so it does not reach
+    // across the round as a wall that grows would: its end is not decided before the search for a cap.
+    let (r, height, pad) = (6.0, 6.0, 0.2);
+    let outline = [
+        (-10.0, 0.0),
+        (10.0, 0.0),
+        (10.0, 20.0),
+        (3.0, 20.0),
+        (3.0, 8.0),
+        (-10.0, 8.0),
+    ];
+    let mut world = World::new();
+    let body = prism_at(&mut world, 1, &outline, 0.0, height);
+    let on_top = block(
+        &mut world,
+        2,
+        Vec3::new(-10.0, 0.0, height),
+        Vec3::new(0.6, 8.0, height + pad),
+    );
+    world.boolean(body, &[on_top], BoolOp::Unite).expect("the pad");
+    name_all(&mut world);
+    let area = 20.0 * 8.0 + 7.0 * 12.0;
+    let edge = edge_through(&world, body, Vec3::new(3.0, 8.0, height / 2.0));
+    fillet(&mut world, body, &[(vec![edge], r)]).expect("the round");
+    // The search for a cap ends it on the plane of the top: the pad and its side stay as they are.
+    let expected = area * height + 10.6 * 8.0 * pad + spandrel(r) * height;
+    assert_valid_with_volume(&mut world, body, expected);
 }

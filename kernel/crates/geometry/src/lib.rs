@@ -127,7 +127,9 @@ pub use intersection_curve::{
     IntersectionCurve, IntersectionPCurve, MARCH_ANGLE_MARGIN, MARCH_MAX_ANGLE, MARCH_MIN_STEP, MARCH_STEPS_PER_SPAN,
     MARCH_TARGET_ANGLE, Side, SurfacePair, TouchZone,
 };
-pub use knots::{BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE, remove_knot};
+pub use knots::{
+    BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE, insert_knot, remove_knot,
+};
 pub use line::Line;
 pub use line2::Line2;
 pub use normal_cone::NormalCone;
