@@ -5007,3 +5007,26 @@ fn rounds_of_a_rib_against_a_boss_end_at_the_top_of_the_rib_below_the_round_of_t
         after - before
     );
 }
+
+#[test]
+fn rounds_of_both_rims_of_an_annulus_as_wide_as_twice_the_radius_share_a_contact_circle() {
+    let (inner, outer, height, r) = (5.0, 9.0, 6.0, 2.0);
+    let mut world = World::new();
+    let body = column(&mut world, 1, 0.0, 0.0, outer, 0.0, height);
+    let bore = column(&mut world, 2, 0.0, 0.0, inner, -1.0, height + 2.0);
+    world.boolean(body, &[bore], BoolOp::Subtract).expect("the bore");
+    name_all(&mut world);
+    let rims: Vec<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| e.is_ring())
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(rims.len(), 4, "two rims of each circle");
+    let chains: Vec<(Vec<EdgeId>, f64)> = rims.into_iter().map(|e| (vec![e], r)).collect();
+    fillet(&mut world, body, &chains).expect("the full rounds of both end faces");
+    // Pappus for the section, a rectangle with four corners rounded, symmetric about the middle radius.
+    let width = outer - inner;
+    let section = width * height - (4.0 - PI) * r * r;
+    assert_valid_with_volume(&mut world, body, 2.0 * PI * (inner + outer) / 2.0 * section);
+}

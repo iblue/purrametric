@@ -5345,7 +5345,10 @@ impl<'w> Builder<'w> {
                         if !on_it.is_empty() {
                             overlapping.push((i, j, support));
                         }
-                        for o in on_it {
+                        // Two rings lie on each other whole: a closed curve without corners, which both share.
+                        let both_rings =
+                            matches!(ends[i][0], PieceEnd::Around) && matches!(ends[j][0], PieceEnd::Around);
+                        for o in on_it.into_iter().filter(|_| !both_rings) {
                             for (t, s) in [(o.t0, o.s0), (o.t1, o.s1)] {
                                 // The end lies on the curve that ends there, known exactly from its joint.
                                 let position = if inside(a.range.0, a.range.1, t) {
