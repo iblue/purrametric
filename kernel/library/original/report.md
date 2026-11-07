@@ -1,50 +1,50 @@
 # Library
 
-10000 parts, 6059 supported.
+10000 parts, 6105 supported.
 
 | Outcome | Parts |
 |---|---|
 | Bug | 1 |
-| Built | 198 |
-| Correct | 5236 |
-| FeatureFailed | 114 |
+| Built | 200 |
+| Correct | 5245 |
+| FeatureFailed | 130 |
 | Invalid | 1 |
-| ReferenceFailed | 468 |
-| TranslationFailed | 41 |
-| Unsupported | 3941 |
+| ReferenceFailed | 486 |
+| TranslationFailed | 42 |
+| Unsupported | 3895 |
 
-Correct among the supported parts: 86.4 %.
+Correct among the supported parts: 85.9 %.
 
 ## Regressions
 
 
-0 regressions, 693 improvements.
+0 regressions, 9 improvements.
 
 ## Unsupported
 
 | Parts | Reason | Example |
 |---|---|---|
 | 533 | skFitSpline | 00004129 |
-| 295 | shell | 00000316 |
+| 306 | shell | 00000316 |
 | 292 | skText | 00012224 |
 | 280 | face query makeQuery IMPRINT | 00003810 |
 | 222 | extrude endBound BoundingType.UP_TO_SURFACE | 00003569 |
-| 197 | extrude endBound BoundingType.UP_TO_NEXT | 00001625 |
-| 149 | extrude surfaceEntities qUnion | 00002418 |
+| 199 | extrude endBound BoundingType.UP_TO_NEXT | 00001625 |
+| 151 | extrude surfaceEntities qUnion | 00002418 |
 | 149 | imprint of model geometry makeQuery IMPRINT | 00008596 |
 | 141 | an imprint face that names several regions | 00008265 |
-| 139 | loft | 00007767 |
 | 131 | assignVariable | 00033645 |
-| 130 | sweep | 00002526 |
+| 131 | sweep | 00002526 |
 | 125 | an imprint edge named by the order of intersections | 00007485 |
-| 121 | region query makeQuery CAP_FACE | 00002598 |
-| 115 | mirror | 00010326 |
+| 122 | region query makeQuery CAP_FACE | 00002598 |
+| 117 | mirror | 00010326 |
+| 90 | transform | 00004391 |
 
 ## TranslationFailed
 
 | Parts | Reason | Example |
 |---|---|---|
-| 22 | an edge or a face named so | 00047226 |
+| 23 | an edge or a face named so | 00047226 |
 | 4 | a region | 00074927 |
 | 3 | a face named so | 00226182 |
 | 3 | the plane of a sketch | 00262884 |
@@ -69,12 +69,12 @@ Correct among the supported parts: 86.4 %.
 | 5 | Chamfer Operation.Blend.NotManifold | 00423125 |
 | 5 | Fillet Operation.Blend.CannotExtend | 00541491 |
 | 5 | Fillet Operation.Blend.Unsupported.Support | 00088895 |
+| 5 | Loft Operation.Boolean.IntersectionFailed.Unsupported | 00112403 |
 | 4 | Fillet Operation.Blend.Unsupported.Overflow | 00368717 |
+| 3 | Chamfer Operation.Blend.NoCap | 00163369 |
 | 3 | Extrude Operation.Boolean.NotManifold | 00189517 |
 | 3 | Fillet Operation.Blend.Breakthrough | 00225097 |
 | 3 | Fillet Operation.Blend.Unsupported.RunOut | 00423471 |
-| 2 | Chamfer Operation.Blend.Breakthrough | 00020712 |
-| 2 | Chamfer Operation.Blend.NoCap | 00163369 |
 
 ## Bug
 
@@ -92,9 +92,9 @@ Correct among the supported parts: 86.4 %.
 
 | Parts | Reason | Example |
 |---|---|---|
-| 257 | Nurbs( | 00000716 |
-| 146 | Unsupported( | 00001406 |
-| 62 | Malformed( | 00002691 |
+| 268 | Nurbs( | 00000716 |
+| 152 | Unsupported( | 00001406 |
+| 63 | Malformed( | 00002691 |
 | 2 | panic | 00028825 |
 | 1 | Import(VertexOffCurve { edge | 00725119 |
 
@@ -102,7 +102,7 @@ Correct among the supported parts: 86.4 %.
 
 | Parts | Reason | Example |
 |---|---|---|
-| 126 | volume | 00004952 |
+| 128 | volume | 00004952 |
 | 26 | area | 00032969 |
 | 12 | 2 bodies (2 solids) instead of 1 solids | 00005667 |
 | 6 | 1 bodies (1 solids) instead of 2 solids | 00042098 |
@@ -122,18 +122,18 @@ Correct among the supported parts: 86.4 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00013409 | 18255 | Unsupported |
-| 00518456 | 8900 | Correct |
-| 00546993 | 5402 | Correct |
-| 00229646 | 4002 | Unsupported |
-| 00600312 | 3860 | Correct |
-| 00124464 | 3732 | ReferenceFailed |
-| 00751904 | 2982 | Unsupported |
-| 00398403 | 2193 | Correct |
-| 00100012 | 1767 | Correct |
-| 00898553 | 1693 | Correct |
-| 00164463 | 1664 | ReferenceFailed |
-| 00221914 | 1624 | Unsupported |
-| 00589301 | 1432 | FeatureFailed |
-| 00839344 | 1343 | Unsupported |
-| 00175349 | 1315 | ReferenceFailed |
+| 00518456 | 11596 | Correct |
+| 00546993 | 7146 | Correct |
+| 00751904 | 6398 | Unsupported |
+| 00229646 | 4716 | Unsupported |
+| 00940605 | 4681 | ReferenceFailed |
+| 00600312 | 4479 | Correct |
+| 00124464 | 3792 | ReferenceFailed |
+| 00013409 | 3735 | Unsupported |
+| 00398403 | 2868 | Correct |
+| 00898553 | 2680 | Correct |
+| 00839344 | 2559 | Unsupported |
+| 00589301 | 2125 | FeatureFailed |
+| 00825783 | 2014 | Correct |
+| 00872922 | 1960 | Invalid |
+| 00477789 | 1932 | ReferenceFailed |
