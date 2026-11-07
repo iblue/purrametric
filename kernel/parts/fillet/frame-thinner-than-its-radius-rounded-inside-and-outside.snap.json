@@ -401,13 +401,13 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 547,
-        "CurveEvaluations": 14880,
+        "Classifications": 551,
+        "CurveEvaluations": 15073,
         "CurveSurfaceIntersections": 668,
         "LeafCopies": 40,
-        "Projections": 2406,
+        "Projections": 2428,
         "RootSteps": 160,
-        "SurfaceEvaluations": 6754,
+        "SurfaceEvaluations": 6753,
         "SurfaceIntersections": 88
       }
     }

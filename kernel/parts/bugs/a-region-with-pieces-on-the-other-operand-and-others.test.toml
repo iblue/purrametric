@@ -1,0 +1,5 @@
+description = "A region of the union holds pieces lying on the other operand and others: the cuts that part them are missing, and the boolean fails instead of raising a bug."
+
+[fails]
+feature = "Extrude 6"
+error = "Operation.Boolean.Unresolved"

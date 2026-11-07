@@ -557,3 +557,175 @@ fn the_numbers_of_a_measure_lie_where_they_act() {
     let up = angled[1].geometry.point(FRAC_PI_2);
     assert!(((up - contact).length() - 2.0).abs() < 1e-9);
 }
+
+#[test]
+fn a_rib_exactly_twice_as_wide_as_the_chamfer_comes_to_a_ridge() {
+    use pm_geometry::CurveEval;
+
+    use crate::tests::{extrude, rectangle, region_reference, sketch_feature};
+
+    let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
+    let (feature, _, _) = sketch_feature(&mut part, &rectangle(0.0, 0.0, 20.0, 10.0));
+    part.insert(feature);
+    part.regenerate(0).expect("the sketch regenerates");
+    let region = region_reference(&part, 0, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    part.insert(extrude(name, vec![region], 12.0));
+    part.regenerate(1).expect("the extrusion regenerates");
+    let state = part.current();
+    let long_edges_of_the_lid: Vec<Reference> = state
+        .world()
+        .body(state.bodies()[0])
+        .edges()
+        .filter(|e| {
+            let (a, b) = (e.curve().eval(e.t0()), e.curve().eval(e.t1()));
+            (a.z - 12.0).abs() < EPS && (b.z - 12.0).abs() < EPS && (a.dist(b) - 20.0).abs() < EPS
+        })
+        .map(|e| Reference::new(state, e.name().expect("named").clone()).expect("the edge exists"))
+        .collect();
+    assert_eq!(long_edges_of_the_lid.len(), 2);
+    let at = chamfer(
+        &mut part,
+        vec![ChamferSet {
+            targets: long_edges_of_the_lid,
+            measure: equal(5.0),
+        }],
+    )
+    .expect("the chords meet on the middle of the lid");
+    // Two triangles of 5 · 5 / 2 over a length of 20 off a block of 20 · 10 · 12.
+    assert!((volume(&part, at) - 1900.0).abs() < 1e-6);
+    let state = part.state_after(at).expect("computed");
+    assert_eq!(
+        state.world().body(state.bodies()[0]).faces().count(),
+        7,
+        "no lid is left: two chords, two sides, two ends and the bottom"
+    );
+}
+
+/// A plate of 40 · 30 · 3 with a block of 10 · 30 · 10 standing on it from x = 15 to 25 and reaching 10 beyond its
+/// front at y = 0; the part and the edge along the top of the front of the plate left of the block, which ends at the
+/// side of the block.
+fn plate_with_a_block() -> (Part, Reference) {
+    use pm_geometry::CurveEval;
+
+    use crate::tests::{extrude, extrude_into, rectangle, region_reference, sketch_feature, sketch_on};
+    use crate::{EndCondition, ExtrudeExtent, PlaneChoice, ToolOperation};
+
+    let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
+    let (feature, _, _) = sketch_feature(&mut part, &rectangle(0.0, 0.0, 40.0, 30.0));
+    part.insert(feature);
+    part.regenerate(0).expect("the sketch regenerates");
+    let region = region_reference(&part, 0, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    part.insert(extrude(name, vec![region], 3.0));
+    part.regenerate(1).expect("the plate regenerates");
+    let sketch = sketch_on(
+        &mut part,
+        PlaneChoice::Base(crate::BasePlane::Top),
+        &rectangle(15.0, -10.0, 10.0, 30.0),
+    );
+    let scope = vec![crate::tests::body_reference(&part, 1)];
+    extrude_into(
+        &mut part,
+        sketch,
+        &[0],
+        ExtrudeExtent::OneSide(EndCondition::Blind(10.0)),
+        false,
+        ToolOperation::Add(scope),
+    )
+    .expect("the block stands on the plate");
+    let state = part.current();
+    let edge = state
+        .world()
+        .body(state.bodies()[0])
+        .edges()
+        .find(|e| {
+            let (a, b) = (e.curve().eval(e.t0()), e.curve().eval(e.t1()));
+            [a, b].iter().all(|p| p.y.abs() < EPS && (p.z - 3.0).abs() < EPS) && a.x.min(b.x) < 1.0
+        })
+        .map(|e| Reference::new(state, e.name().expect("named").clone()).expect("the edge exists"))
+        .expect("the top edge of the front left of the block");
+    (part, edge)
+}
+
+#[test]
+fn a_chamfer_wider_than_its_plate_is_thick_lets_the_wall_it_ends_at_grow_down_to_the_bottom() {
+    // The cross section of the plate loses the trapezoid between the front, the top up to 5 behind the front, the
+    // chord down to 2 behind the front on the bottom, and the bottom: (2 + 5) / 2 · 3 = 10.5, over the 15 of the edge.
+    // The plate holds 40 · 30 · 3 = 3600 and the block 10 · 30 · 10 = 3000 less the 10 · 20 · 3 = 600 inside the plate.
+    let (mut part, edge) = plate_with_a_block();
+    let at = chamfer(
+        &mut part,
+        vec![ChamferSet {
+            targets: vec![edge],
+            measure: equal(5.0),
+        }],
+    )
+    .expect("the side of the block grows down into the notch");
+    assert!((volume(&part, at) - (3600.0 + 2400.0 - 10.5 * 15.0)).abs() < 1e-6);
+}
+
+#[test]
+fn a_chamfer_narrower_than_its_plate_is_thick_ends_at_the_wall_as_the_wider_one() {
+    // The special case of the test above without the notch: the chord of 2 runs from the top down the front, a
+    // triangle of 2 · 2 / 2 over the 15 of the edge, against the same rule of the wall that grows.
+    let (mut part, edge) = plate_with_a_block();
+    let at = chamfer(
+        &mut part,
+        vec![ChamferSet {
+            targets: vec![edge],
+            measure: equal(2.0),
+        }],
+    )
+    .expect("the side of the block grows into the triangle");
+    assert!((volume(&part, at) - (3600.0 + 2400.0 - 2.0 * 15.0)).abs() < 1e-6);
+}
+
+#[test]
+fn a_measure_scaled_to_a_size_keeps_its_kind_its_ratio_its_angle_and_its_side() {
+    assert_eq!(equal(1.0).with_size(2.5), equal(2.5));
+    let offsets = ChamferMeasure::TwoOffsets {
+        first: 2.0,
+        second: 3.0,
+        flip: true,
+    };
+    assert_eq!(
+        offsets.with_size(4.0),
+        ChamferMeasure::TwoOffsets {
+            first: 4.0,
+            second: 6.0,
+            flip: true,
+        }
+    );
+    let angle = ChamferMeasure::OffsetAngle {
+        width: 1.0,
+        angle: FRAC_PI_6,
+        flip: true,
+    };
+    assert_eq!(
+        angle.with_size(2.0),
+        ChamferMeasure::OffsetAngle {
+            width: 2.0,
+            angle: FRAC_PI_6,
+            flip: true,
+        }
+    );
+    // Scaled offsets are the offsets of the scaled measure: the conversion is linear in the lengths.
+    let [l, r] = offsets.offsets(FRAC_PI_2).expect("a right angle fits");
+    let [l2, r2] = offsets.with_size(4.0).offsets(FRAC_PI_2).expect("a right angle fits");
+    assert!((l2 - 2.0 * l).abs() < EPS && (r2 - 2.0 * r).abs() < EPS);
+}
+
+#[test]
+fn a_chamfer_scaled_to_a_size_changes_every_set_and_keeps_the_rest() {
+    let set_of = |w: f64| ChamferSet {
+        targets: Vec::new(),
+        measure: equal(w),
+    };
+    let name = Name::numbered(None, Token::Chamfer, 1);
+    let feature = ChamferFeature::new(name.clone(), vec![set_of(1.0), set_of(2.0)], false);
+    let scaled = feature.with_size(3.0);
+    assert!(scaled.sets().iter().all(|s| s.measure == equal(3.0)));
+    assert!(!scaled.propagate());
+    assert_eq!(scaled.header().name(), &name);
+}

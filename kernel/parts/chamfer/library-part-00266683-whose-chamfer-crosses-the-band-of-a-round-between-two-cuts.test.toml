@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Library part 00266683: a chamfer crosses the band of an earlier round, where several cuts join the anchors of its gap, all but one beyond the contact curves, and that one runs around the back of the cylinder of the band. Of those beyond, the one across the band bounds it; the part builds as its reference (shape and areas within its tolerance)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 19
+edges = 46
+vertices = 25
+genus = 4
+volume = 18177.73561949809
+area = 14954.090944760212
+centroid = [-35.334683286483134, -35.35542245478891, 4.309536187154237]

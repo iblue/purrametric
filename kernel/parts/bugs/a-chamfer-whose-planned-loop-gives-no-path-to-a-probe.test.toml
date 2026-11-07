@@ -1,0 +1,5 @@
+description = "A planned loop leaves every path to a probe degenerate: the sewing fails without a bug."
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.Unclosed"

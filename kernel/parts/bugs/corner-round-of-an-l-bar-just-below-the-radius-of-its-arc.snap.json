@@ -79,16 +79,16 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 36,
+        "Classifications": 38,
         "CurveEvaluations": 1168,
         "CurveSurfaceIntersections": 41,
         "LeafCopies": 32,
         "NewtonSolves": 4,
         "NewtonSteps": 1,
-        "Projections": 207,
+        "Projections": 211,
         "RootSteps": 453,
         "SubdivisionPairs": 16,
-        "SurfaceEvaluations": 440,
+        "SurfaceEvaluations": 442,
         "SurfaceIntersections": 11
       }
     }

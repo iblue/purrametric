@@ -93,7 +93,7 @@
       "counters": {
         "CandidatePairs": 5,
         "Classifications": 31,
-        "CurveEvaluations": 28609,
+        "CurveEvaluations": 28617,
         "CurveSurfaceIntersections": 24,
         "FaceIntersections": 3,
         "LeafCopies": 5,
@@ -104,7 +104,7 @@
         "QuadratureIntervals": 160,
         "RootSteps": 1047,
         "SubdivisionPairs": 79,
-        "SurfaceEvaluations": 7850,
+        "SurfaceEvaluations": 7866,
         "SurfaceIntersections": 3
       }
     }

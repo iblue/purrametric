@@ -199,6 +199,40 @@ impl ChamferMeasure {
         }
     }
 
+    /// The same measure scaled so that its first length is `size`: an equal measure gets the width `size`, two offsets
+    /// keep their ratio, an offset and an angle keep the angle. The one number of a chamfer that a sweep varies, as the
+    /// radius of a fillet, e.g. for the stops of the documentation.
+    ///
+    /// Fills a gap: the architecture changes a measure only by editing the parameters of the feature.
+    ///
+    /// # Preconditions
+    /// The first length of the measure is greater than 0 ([`ChamferMeasure::check`]); `size` is greater than 0.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::ChamferMeasure;
+    ///
+    /// assert_eq!(ChamferMeasure::Equal { width: 1.0 }.with_size(3.0), ChamferMeasure::Equal { width: 3.0 });
+    /// let measure = ChamferMeasure::TwoOffsets { first: 1.0, second: 2.0, flip: true };
+    /// assert_eq!(measure.with_size(3.0), ChamferMeasure::TwoOffsets { first: 3.0, second: 6.0, flip: true });
+    /// ```
+    #[must_use]
+    pub fn with_size(self, size: f64) -> ChamferMeasure {
+        match self {
+            ChamferMeasure::Equal { .. } => ChamferMeasure::Equal { width: size },
+            ChamferMeasure::TwoOffsets { first, second, flip } => ChamferMeasure::TwoOffsets {
+                first: size,
+                second: second * size / first,
+                flip,
+            },
+            ChamferMeasure::OffsetAngle { angle, flip, .. } => ChamferMeasure::OffsetAngle {
+                width: size,
+                angle,
+                flip,
+            },
+        }
+    }
+
     /// Whether the two sides of the edge differ under this measure, so that [`ChamferMeasure::offsets`] depends on `flip`.
     ///
     /// # Examples
@@ -352,6 +386,23 @@ impl ChamferFeature {
     /// The targets of all sets, set by set.
     pub fn references(&self) -> Vec<&Reference> {
         self.sets.iter().flat_map(|s| &s.targets).collect()
+    }
+
+    /// The chamfer with the measure of every set scaled to `size` ([`ChamferMeasure::with_size`]) and everything else
+    /// kept (its name, targets, propagation and whether it is suppressed), e.g. for a sweep of the size, as
+    /// [`crate::FilletFeature::with_radius`] for a fillet.
+    ///
+    /// Fills a gap: the architecture changes a measure only by editing the parameters of the feature.
+    ///
+    /// # Preconditions
+    /// As for [`ChamferMeasure::with_size`], for every set.
+    #[must_use]
+    pub fn with_size(&self, size: f64) -> ChamferFeature {
+        let mut changed = self.clone();
+        for set in &mut changed.sets {
+            set.measure = set.measure.with_size(size);
+        }
+        changed
     }
 
     /// Replaces the reference at `index` (in the order of [`ChamferFeature::references`]).

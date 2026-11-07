@@ -209,15 +209,15 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 93,
-        "CurveEvaluations": 5229,
+        "Classifications": 96,
+        "CurveEvaluations": 5289,
         "CurveSurfaceIntersections": 177,
         "LeafCopies": 78,
         "NewtonSolves": 54,
         "NewtonSteps": 21,
-        "Projections": 879,
+        "Projections": 891,
         "RootSteps": 60,
-        "SurfaceEvaluations": 2673,
+        "SurfaceEvaluations": 2676,
         "SurfaceIntersections": 24
       }
     }

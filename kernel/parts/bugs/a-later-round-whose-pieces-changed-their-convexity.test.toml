@@ -1,0 +1,5 @@
+description = "Pieces of a chain changed their convexity after an earlier round, and their strips overlap: no bug."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.Unclosed"

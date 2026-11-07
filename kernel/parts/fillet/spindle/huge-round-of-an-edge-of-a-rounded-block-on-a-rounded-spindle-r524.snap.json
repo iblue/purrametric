@@ -123,7 +123,7 @@
       "counters": {
         "CandidatePairs": 34,
         "Classifications": 53,
-        "CurveEvaluations": 37048,
+        "CurveEvaluations": 37060,
         "CurveSurfaceIntersections": 25,
         "FaceIntersections": 11,
         "Fits": 6,
@@ -135,7 +135,7 @@
         "QuadratureIntervals": 2806,
         "RootSteps": 1633,
         "SubdivisionPairs": 34,
-        "SurfaceEvaluations": 62684,
+        "SurfaceEvaluations": 62708,
         "SurfaceIntersections": 11
       }
     },
@@ -169,7 +169,7 @@
       "feature": "Fillet 21",
       "counters": {
         "Classifications": 14,
-        "CurveEvaluations": 2286,
+        "CurveEvaluations": 2294,
         "NewtonSolves": 112,
         "NewtonSteps": 46,
         "Projections": 228,

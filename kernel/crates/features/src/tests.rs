@@ -123,7 +123,7 @@ pub(crate) fn sketch_feature(part: &mut Part, edits: &[SketchEdit]) -> (Feature,
 }
 
 /// The region of the sketch at `at` as a reference.
-fn region_reference(part: &Part, at: usize, region: usize) -> Reference {
+pub(crate) fn region_reference(part: &Part, at: usize, region: usize) -> Reference {
     let state = part.state_after(at).expect("computed");
     let entry = state.sketches().last().expect("a sketch");
     Reference::new(state, entry.regions[region].name.clone()).expect("the region exists")

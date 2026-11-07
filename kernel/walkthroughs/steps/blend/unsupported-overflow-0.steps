@@ -71,6 +71,6 @@ blend.C2 | 35 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(1)), piece 
 blend.C3 | 100 points in 58 groups
 blend.C4 | 13 strips: [FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(8), FaceId(9), FaceId(10), FaceId(11), FaceId(12), FaceId(13), FaceId(14), FaceId(15)]
 blend.C5 | rerouted {FaceId(1)}, lost {FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(8), FaceId(9), FaceId(10), FaceId(11), FaceId(12), FaceId(13), FaceId(14), FaceId(15)}
-blend.C6 | 40 regions, 4 kept
+blend.C6 | 32 regions, 4 kept
 blend.C7 | 4 new faces
 blend.D | check_topology: 0 errors

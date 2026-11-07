@@ -347,6 +347,9 @@ impl Coded for BooleanError {
             BooleanError::SeamedRing(_) => {
                 data.segment("SeamedRing");
             }
+            BooleanError::Unresolved(_) => {
+                data.segment("Unresolved");
+            }
             BooleanError::IntersectionFailed(_, why) => {
                 data.segment("IntersectionFailed");
                 data.segment(match why {

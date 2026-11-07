@@ -1,0 +1,21 @@
+blend.A | chain of 1 edges, convex, cross section None
+fold.symmetry | Translation(Vec3 { x: 0.0, y: 0.0, z: 1.0 }), both supports keep their shape: plane, plane; offsets 1, 1
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 1.0, y: 0.5773502691896258 })
+fold.surface | plane
+fold.facing | normal Vec3 { x: 0.5000000000000001, y: -0.8660254037844387, z: 0.0 }, away from the centre Vec3 { x: 0.5000000000000001, y: -0.8660254037844387, z: -0.0 }: reversed false
+blend.B1 | plane: normal_reversed false, radius 1, width 0.5774
+blend.B4 | edge over [0.000, 5.000], piece over [-1.155, 6.155]
+blend.B2 | piece 0 side 0 on FaceId(4): [Entering, Leaving]; piece 0 side 1 on FaceId(3): [Entering, Leaving]
+blend.B6 | 1 pieces, 8 curves, 8 corners, supports [FaceId(3), FaceId(4)]
+blend.C1 | 8 corners became vertices, 4 edges of the body split at them, 8 curves became edges
+ssi.closed-form | plane x plane: a closed form applies, 1 branches
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | plane x plane: a closed form applies, 1 branches
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+blend.C2 | 2 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(2)); 12 points
+blend.C3 | 12 points in 8 groups
+blend.C4 | 2 strips: [FaceId(3), FaceId(9)]
+blend.C5 | rerouted {FaceId(1), FaceId(2)}, lost {FaceId(3), FaceId(9)}
+blend.C6 | 3 regions, 1 kept
+blend.C7 | 1 new faces
+blend.D | check_topology: 0 errors

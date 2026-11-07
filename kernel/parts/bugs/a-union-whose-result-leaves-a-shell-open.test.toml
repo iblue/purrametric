@@ -1,0 +1,5 @@
+description = "The regions of a union are decided so that the result leaves a shell open: the boolean fails instead of raising a bug."
+
+[fails]
+feature = "Extrude 4"
+error = "Operation.Boolean.Unresolved"

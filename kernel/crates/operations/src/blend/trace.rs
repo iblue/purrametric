@@ -1414,9 +1414,19 @@ pub(super) enum PieceEnd {
 /// material between their extensions that the trimmed torus removes, and jumps in volume as the radius passes that of
 /// the arc.
 ///
+/// A piece that folds without a joint at an end (its chain ends at a vertex of the edge, or the edge is a ring) has no
+/// blend beside it to take over beyond the apex. Its fold may still belong to the continuation of a support only: a
+/// concave round of the floor of a pocket whose wall is shorter than the radius, where the ball rolls along the rim of
+/// the wall and its centre stays on this side of the axis. Such a piece is returned instead of failed, and the change
+/// of supports rolls it along that cliff edge ([`change_supports`]); where it still folds after that, the ball does not
+/// fit around the arc ([`unfitted_fold`]).
+///
+/// Decision: the check of these pieces waits for the cliff edge, as the reference results have it (a round of r = 10
+/// in a pocket of r = 5 and depth 1, one of r = 9 in a step of r = 8.5 and height 2, both a spindle torus about the
+/// rim). Rejected: failing them here as before, which failed rounds that fit; and asking for the cliff edge here,
+/// which would duplicate the change of supports that finds it.
+///
 /// # Errors
-/// [`BlendError::TooBig`] where the piece has no joint at an end (its chain ends at a vertex of the edge, or the edge
-/// is a ring): no blend beside it can take over beyond the apex, and the ball does not fit around the arc;
 /// [`BlendUnsupported::Fold`] where the blends beside it are one blend, fold themselves, or touch another support on
 /// the side of the fold. That the contact curves of the blends beside it cross on the common support is checked where
 /// their segments are built.
@@ -1424,18 +1434,19 @@ pub(super) enum PieceEnd {
 /// # Cost
 /// O(pieces).
 fn trimmed_folds(
-    world: &World,
     edges: &[(usize, EdgeId)],
     blends: &[EdgeBlended],
     ends: &[[PieceEnd; 2]],
-) -> Result<(), BlendError> {
+) -> Result<Vec<EdgeId>, BlendError> {
+    let mut unjoined = Vec::new();
     for (i, blend) in blends.iter().enumerate() {
         let Some(apex) = blend.apex else {
             continue;
         };
         let edge = edges[i].1;
         let [PieceEnd::Joint(p, kp), PieceEnd::Joint(q, kq)] = ends[i] else {
-            return Err(BlendError::TooBig(edge, world.edge(edge).t0()));
+            unjoined.push(edge);
+            continue;
         };
         let unsupported = BlendError::Unsupported(BlendUnsupported::Fold(edge));
         if p == i || q == i || p == q || blends[p].apex.is_some() || blends[q].apex.is_some() {
@@ -1449,7 +1460,20 @@ fn trimmed_folds(
             }
         }
     }
-    Ok(())
+    Ok(unjoined)
+}
+
+/// The failure of a piece that folds without a joint at an end ([`trimmed_folds`]) and still folds once the change of
+/// supports has rolled it along the cliff edges it overflows: the ball does not fit around the arc. None where every
+/// such piece lost its fold.
+///
+/// # Cost
+/// O(pieces · unjoined).
+fn unfitted_fold(world: &World, traced: &[TracedPiece], unjoined: &[EdgeId]) -> Option<BlendError> {
+    traced
+        .iter()
+        .find(|piece| piece.apex.is_some() && unjoined.contains(&piece.edge))
+        .map(|piece| BlendError::TooBig(piece.edge, world.edge(piece.edge).t0()))
 }
 
 /// Where a piece meets a piece trimmed at its apex across a joint ([`trimmed_folds`]), seen from the first piece.
@@ -2600,11 +2624,11 @@ impl Corners<'_> {
 
 /// What phase B found for the chains of a round.
 pub(super) enum Tracing {
-    /// The sheet, ready to be sewn; boxed, the other variant is two IDs.
+    /// The sheet, ready to be sewn; boxed, the other variant is one ID.
     Traced(Box<Traced>),
-    /// The strips of the blends along the two edges, of different convexity, overlap (B6): the chains need two rounds,
+    /// The strip of the blend along the edge overlaps one of different convexity (B6): the chains need two rounds,
     /// and nothing of the sheet is kept.
-    Overlap(EdgeId, EdgeId),
+    Overlap(EdgeId),
 }
 
 /// The phase B of the chains in general, see the module; stops where strips of different convexity overlap.
@@ -2764,7 +2788,7 @@ fn trace_reaching(
             })
         }));
     }
-    trimmed_folds(world, &edges, &blends, &ends)?;
+    let unjoined = trimmed_folds(&edges, &blends, &ends)?;
     // B5, the corners: per vertex where three or more chains end, a sphere where one fits. The ends there end at
     // the cross sections through its centre instead of reaching beyond the vertex.
     let mut spheres: Vec<SphereCorner> = Vec::new();
@@ -2877,10 +2901,13 @@ fn trace_reaching(
     )? {
         return Ok(Attempt::NoRoll(edge, failure));
     }
+    if let Some(failure) = unfitted_fold(world, &traced, &unjoined) {
+        return Err(failure);
+    }
     let (crossed, overlapping, stretch_ends, rim_mitres) = builder.crossed(&traced, &ends)?;
     builder.free_mitres.extend(rim_mitres);
-    if let Some((i, j)) = mixed_overlap(&traced, &crossed, &overlapping) {
-        return Ok(Attempt::Done(Tracing::Overlap(traced[i].edge, traced[j].edge)));
+    if let Some((i, _)) = mixed_overlap(&traced, &crossed, &overlapping) {
+        return Ok(Attempt::Done(Tracing::Overlap(traced[i].edge)));
     }
     mitre_extensions(world, &mut traced, &ends, &crossed);
     let mut meets = builder.meets(&traced, &ends, &crossed, &stretch_ends);
@@ -7732,6 +7759,16 @@ impl<'w> Builder<'w> {
     /// Without the continuation the wall found no anchor there, and the path of its gap ran around its whole loop
     /// (`Unclosed`).
     ///
+    /// Addition: behind an edge `crossed` of the same convexity, whose face behind shrinks to its cut, the edges of that
+    /// face at a vertex in the strip are continued only where they run along a face at an end of the blended edge that
+    /// meets a support there in a corner of the opposite convexity: the wall the blended edge ends at, which grows into
+    /// the notch, bounded by the continuation of its edge with the face behind. A chamfer of 5 on the top front edge of
+    /// a plate of 3, ending at the side of a block that stands on the plate and reaches beyond its front, notches the
+    /// front and the bottom, and the side of the block grows down to the bottom along the continuation of its edge with
+    /// the bottom (library parts 00270369 and 00847634). Rejected: every such edge, which continued the edges of a face
+    /// at a convex end of a round (00548673, 00979439 and four more, then built wrong); the walk along the loop below,
+    /// which follows a rim that steps down beside a face behind that grows.
+    ///
     /// From the vertices of `crossed` in the strip the walk goes on along the loop of the support, to the first vertex
     /// outside the strip or on the blended edge: the rim of the support may step down beside the edge crossed, and the
     /// edge between the faces of that step grows up to the blend as well. Decision: a walk along the loop, not every
@@ -7779,7 +7816,37 @@ impl<'w> Builder<'w> {
             })
             .map(|(v, x)| (v.id(), x.id()))
             .collect();
-        if candidates.is_empty() || !of_opposite_convexity(piece.convex, crossed) {
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        // Behind an edge of the same convexity the face behind shrinks to its cut, and only an edge along a face at an
+        // end of the blended edge that meets a support there in a corner of the opposite convexity grows: the wall the
+        // edge ends at.
+        let opposite = of_opposite_convexity(piece.convex, crossed);
+        let ends: Vec<VertexId> = self.world.edge(piece.edge).vertices().map(|v| v.id()).collect();
+        let grows_at_an_end = |f: FaceId| {
+            !piece.supports.contains(&f)
+                && ends.iter().any(|&v| {
+                    self.world.vertex(v).edges().any(|y| {
+                        y.id() != piece.edge
+                            && y.lane_in(f).is_some()
+                            && piece.supports.iter().any(|&s| y.lane_in(s).is_some())
+                            && of_opposite_convexity(piece.convex, y)
+                    })
+                })
+        };
+        let candidates: Vec<(VertexId, EdgeId)> = candidates
+            .into_iter()
+            .filter(|&(_, x)| {
+                opposite
+                    || self
+                        .world
+                        .edge(x)
+                        .faces()
+                        .any(|f| f.id() != behind && grows_at_an_end(f.id()))
+            })
+            .collect();
+        if candidates.is_empty() {
             return Ok(());
         }
         let mut in_the_strip: BTreeMap<VertexId, bool> = BTreeMap::new();
@@ -7795,6 +7862,9 @@ impl<'w> Builder<'w> {
                 let corner = self.add_extension(c);
                 self.inner.insert((index, corner));
             }
+        }
+        if !opposite {
+            return Ok(());
         }
         // On along the loop of the support: the strip holds the vertices of a step in the rim of the support as well
         // (a wall one level lower beside the edge crossed), and the edge between the faces of that step grows up to the
@@ -9078,7 +9148,7 @@ impl<'w> Builder<'w> {
     ///
     /// # Errors
     /// Those of [`Builder::segments`] and [`Builder::contact_use`]; [`BlendError::TooBig`] where neither contact curve
-    /// lies on its support anywhere beside the edge.
+    /// of a section tangent to its supports lies on its support anywhere beside the edge.
     fn loop_of(
         &mut self,
         others: &[TracedPiece],
@@ -9125,11 +9195,16 @@ impl<'w> Builder<'w> {
         // TooBig also where one side alone lies off its support everywhere, which would refuse the notch of a narrow
         // face; Overflow, which says that the options allow no resolution, while they allow the notch on each side
         // and the radius is what does not fit; an error of its own, while TooBig already says that the ball does not
-        // fit between the faces.
+        // fit between the faces. Only for a section tangent to its supports ([`Blended::contacts_tangential`]): a
+        // chamfer touches nothing by construction, and its plane wider than both faces of the edge cuts through to the
+        // faces behind them (a post 3 × 3 chamfered by 5 keeps a triangle of legs 1), which the sewing resolves like
+        // the overflow of each side alone. Rejected: TooBig for a chamfer as well, which refuses a cut that is well
+        // defined.
         let (t0, t1) = piece.edge_range(self.world);
         // A piece beside the edge not longer than the parameter resolution is a sliver, with no strip of its own.
         let beside = Range::new(piece.range.0, piece.range.1).overlap(Range::new(t0, t1));
         if let Some(beside) = beside
+            && piece.blended.contacts_tangential()
             && !segments.iter().any(|s| touches_within(s, beside))
         {
             // Where a contact curve lies along an edge that is rounded itself, the ball does fit (a lid as wide as the
