@@ -1,6 +1,7 @@
 //! Tests of the matching of the sections of a loft: equal counts by the least shift, rings against points split from
-//! the point nearest to the start, rings seam on seam, poorer loops against richer ones by the fraction of the arc
-//! length, the start on any section, ties resolved by the order of the loop, and every failure of the matching.
+//! the point nearest to the start and matched to the point nearest to it, rings from the point nearest to the start of
+//! the ring before, poorer loops against richer ones by the fraction of the arc length in the order of the least sum,
+//! the start on any section, ties resolved by the order of the loop, and every failure of the matching.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -87,8 +88,8 @@ fn rail_points(world: &World, m: &Matching) -> Vec<Vec<Vec3>> {
 }
 
 /// Asserts that the sheets are valid after splitting and that every chain has as many pieces in every section, each
-/// piece an edge of its section, its range that of its edge in its direction, and that the pieces of a section follow
-/// each other around its loop: piece i ends where piece i + 1 begins.
+/// piece an edge of its section, its range that of its edge in its direction (for a ring not split a period of its
+/// curve), and that the pieces of a section follow each other around its loop: piece i ends where piece i + 1 begins.
 fn assert_consistent(world: &World, m: &Matching) {
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     for chain in &m.loops {
@@ -96,7 +97,17 @@ fn assert_consistent(world: &World, m: &Matching) {
             assert_eq!(piece.len(), m.sections.len());
             for (k, p) in piece.iter().enumerate() {
                 let edge = world.edge(p.edge);
-                assert_eq!(p.range, p.direction.ordered(edge.t0(), edge.t1()));
+                if chain.rails.is_empty() {
+                    let period = edge.curve().period().expect("a ring is closed");
+                    let (lo, hi) = p.direction.ordered(0.0, period);
+                    assert!(
+                        (p.range.1 - p.range.0 - (hi - lo)).abs() < 1e-12,
+                        "{:?} once around",
+                        p.range
+                    );
+                } else {
+                    assert_eq!(p.range, p.direction.ordered(edge.t0(), edge.t1()));
+                }
                 let next = &chain.pieces[(i + 1) % chain.pieces.len()][k];
                 let (end, start) = (
                     edge.curve().eval(p.range.1),
@@ -283,11 +294,14 @@ fn an_ellipse_against_a_square_is_split_in_equal_parameter_arcs_from_the_nearest
 }
 
 #[test]
-fn two_rings_lie_seam_on_seam() {
+fn two_rings_on_one_axis_lie_seam_on_seam() {
     let mut world = World::new();
     let bottom = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
-    let frame = Frame::new(Vec3::new(1.0, 0.5, 5.0), Vec3::Z, Vec3::X).expect("not parallel");
-    let ellipse = Curve::Ellipse(Ellipse::new(frame, 2.0, 1.0));
+    let frame = Frame::new(Vec3::new(0.0, 0.0, 5.0), Vec3::Z, Vec3::X).expect("not parallel");
+    // The centre of curvature at the end of the major axis, 3 − 2.5²/3 ≈ 0.92 from the centre, lies inside the circle:
+    // the point of the ellipse nearest to the seam of the circle (2, 0) is the end of its major axis, its own seam, and
+    // the general rule gives seam on seam.
+    let ellipse = Curve::Ellipse(Ellipse::new(frame, 3.0, 2.5));
     let top = sheet(&mut world, &[ring(ellipse, Direction::Along)], 5.0, false);
     let m = match_sections(&mut world, &[bottom, top], None).expect("matches");
     assert_consistent(&world, &m);
@@ -295,8 +309,73 @@ fn two_rings_lie_seam_on_seam() {
     assert_eq!(m.loops[0].pieces.len(), 1);
     assert!(m.loops[0].rails.is_empty());
     for p in &m.loops[0].pieces[0] {
-        assert_eq!(p.range, (0.0, TAU), "each ring from the start of its curve");
+        assert!(
+            (p.range.0).abs() < 1e-9 && (p.range.1 - TAU).abs() < 1e-9,
+            "{:?}",
+            p.range
+        );
     }
+}
+
+#[test]
+fn a_ring_begins_at_its_point_nearest_to_the_start_of_the_ring_before() {
+    // Library part 00883094 scaled down: an ellipse above, its centre offset, its major axis pointing the other way.
+    // Seam on seam twists the loft by half a turn; the reference begins the upper ellipse at its point nearest to the
+    // seam of the lower one, 27.535° from the end of its major axis that faces the same way.
+    let mut world = World::new();
+    let lower = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let bottom = sheet(
+        &mut world,
+        &[ring(Curve::Ellipse(Ellipse::new(lower, 5.08, 1.27)), Direction::Along)],
+        0.0,
+        false,
+    );
+    let upper = Frame::new(Vec3::new(0.0, -5.08, 12.7), Vec3::Z, -Vec3::X).expect("not parallel");
+    let ellipse = Curve::Ellipse(Ellipse::new(upper, 1.5875, 0.635));
+    let top = sheet(&mut world, &[ring(ellipse.clone(), Direction::Along)], 12.7, false);
+    let m = match_sections(&mut world, &[bottom, top], None).expect("matches");
+    assert_consistent(&world, &m);
+    assert_eq!(world.vertices().live(), 0, "no split");
+    let pieces = &m.loops[0].pieces[0];
+    assert_eq!(pieces[0].range, (0.0, TAU), "the first ring from its seam");
+    let (t0, t1) = pieces[1].range;
+    assert!((t1 - t0 - TAU).abs() < 1e-12, "once around, along the curve");
+    // The frame of the upper ellipse is turned by half a turn: its parameter 180° + 27.535° faces +x turned by 27.535°.
+    let expected = PI + 27.535_f64.to_radians();
+    assert!(
+        (t0 - expected).abs() < 1e-4,
+        "begins at {t0}, the reference at {expected}"
+    );
+    let seam = Vec3::new(5.08, 0.0, 0.0);
+    for i in 0..3600 {
+        let sample = ellipse.eval(TAU * f64::from(i) / 3600.0);
+        assert!(sample.dist(seam) >= ellipse.eval(t0).dist(seam) - 1e-9);
+    }
+}
+
+#[test]
+fn a_ring_split_against_points_is_matched_to_the_point_nearest_to_its_first_split() {
+    // Library part 00706912 scaled down: a rectangle below, a circle above off its centre. The circle is split from its
+    // point in the direction of the start (−5, 0), and that split point lies nearer to the corner (−5, −5) than to the
+    // start, as in the reference, which matches it there.
+    let mut world = World::new();
+    let corners = [(-5.0, -5.0), (5.0, -5.0), (5.0, 0.0), (-5.0, 0.0)];
+    let below = sheet(&mut world, &[polygon(&corners, 0.0)], 0.0, false);
+    let centre = Vec3::new(0.0, -3.71, 5.0);
+    let above = sheet(&mut world, &[circle(centre, 2.0, Direction::Along)], 5.0, false);
+    let start = vertex_at(&world, Vec3::new(-5.0, 0.0, 0.0));
+    let m = match_sections(&mut world, &[below, above], Some(start)).expect("matches");
+    assert_consistent(&world, &m);
+    let rails = rail_points(&world, &m);
+    let first = centre + (Vec3::new(-5.0, 0.0, 5.0) - centre).normalized().expect("apart") * 2.0;
+    let paired: Vec<&Vec<Vec3>> = rails.iter().filter(|r| r[1].dist(first) < 1e-9).collect();
+    assert_eq!(paired.len(), 1, "the circle is split in the direction of the start");
+    assert!(
+        paired[0][0].dist(Vec3::new(-5.0, -5.0, 0.0)) < 1e-12,
+        "{:?}",
+        paired[0][0]
+    );
+    assert!(first.dist(Vec3::new(-5.0, -5.0, 0.0)) < first.dist(Vec3::new(-5.0, 0.0, 0.0)));
 }
 
 #[test]
@@ -493,27 +572,6 @@ fn failures_of_the_matching() {
         Some(LoftError::HolesAmbiguous(1))
     );
 
-    // A square with two extra corners close together on its right side against an octagon: both fall to the same
-    // corner of the octagon.
-    let mut world = World::new();
-    let poorer = polygon(
-        &[(0.0, 0.0), (2.0, 0.0), (2.0, 1.2), (2.0, 1.28), (2.0, 2.0), (0.0, 2.0)],
-        0.0,
-    );
-    let a = sheet(&mut world, &[poorer], 0.0, false);
-    let octagon = regular(8, sqrt(2.0), 5.0 * PI / 4.0, (1.0, 1.0));
-    let b = sheet(&mut world, &[polygon(&octagon, 5.0)], 5.0, false);
-    let edges = world.edges().live();
-    assert_eq!(
-        match_sections(&mut world, &[a, b], None).err(),
-        Some(LoftError::MatchAmbiguous(0))
-    );
-    assert_eq!(
-        world.edges().live(),
-        edges,
-        "nothing is split before the matching is decided"
-    );
-
     // A thin rectangle against the same with extra corners: its short side would be halved below the minimum size.
     let mut world = World::new();
     // Halves of 8·10⁻⁵ against the minimum size of 10⁻⁴, ten times the tolerance of the section.
@@ -534,8 +592,50 @@ fn failures_of_the_matching() {
         (0.0, h),
     ];
     let b = sheet(&mut world, &[polygon(&richer, 5.0)], 5.0, false);
+    let edges = world.edges().live();
     assert_eq!(
         match_sections(&mut world, &[a, b], None).err(),
         Some(LoftError::PieceTooShort(0))
     );
+    assert_eq!(
+        world.edges().live(),
+        edges,
+        "nothing is split before the matching is decided"
+    );
+}
+
+#[test]
+fn two_corners_that_would_fall_to_one_are_matched_by_the_least_sum_of_fractions() {
+    // A square with two extra corners close together on its right side against an octagon: by the nearest fraction
+    // both corners (2, 1.2) and (2, 1.28) would fall to the corner (1 + √2, 1); the least sum gives the second the
+    // next corner instead.
+    let mut world = World::new();
+    let poorer = polygon(
+        &[(0.0, 0.0), (2.0, 0.0), (2.0, 1.2), (2.0, 1.28), (2.0, 2.0), (0.0, 2.0)],
+        0.0,
+    );
+    let a = sheet(&mut world, &[poorer], 0.0, false);
+    let octagon = regular(8, sqrt(2.0), 5.0 * PI / 4.0, (1.0, 1.0));
+    let b = sheet(&mut world, &[polygon(&octagon, 5.0)], 5.0, false);
+    let m = match_sections(&mut world, &[a, b], None).expect("matches");
+    assert_consistent(&world, &m);
+    let rails = rail_points(&world, &m);
+    assert_eq!(rails.len(), 8);
+    // Fractions 0.25, 0.40, 0.41, 0.50 and 0.75 to the corners at k/8 for k = 2, 3, 4, 5, 6 of the octagon: the sum
+    // 0 + 0.025 + 0.09 + 0.125 + 0 is the least of the orders; the first and the last side are halved.
+    let corner = |k: usize| octagon[k];
+    let expected = [
+        ((0.0, 0.0), corner(0)),
+        ((1.0, 0.0), corner(1)),
+        ((2.0, 0.0), corner(2)),
+        ((2.0, 1.2), corner(3)),
+        ((2.0, 1.28), corner(4)),
+        ((2.0, 2.0), corner(5)),
+        ((0.0, 2.0), corner(6)),
+        ((0.0, 1.0), corner(7)),
+    ];
+    for (rail, ((ax, ay), (bx, by))) in rails.iter().zip(expected) {
+        assert!(rail[0].dist(Vec3::new(ax, ay, 0.0)) < 1e-12, "{:?}", rail[0]);
+        assert!(rail[1].dist(Vec3::new(bx, by, 5.0)) < 1e-9, "{:?}", rail[1]);
+    }
 }

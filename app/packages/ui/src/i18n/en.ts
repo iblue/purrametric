@@ -823,8 +823,6 @@ export const en = {
   'error.Operation.Loft.TooShort': '{o0} lies too close to the plane of the section before it.',
   'error.Operation.Loft.PieceTooShort':
     'Matching {o0} to its neighbour splits it into a piece shorter than the minimum size.',
-  'error.Operation.Loft.MatchAmbiguous':
-    'Two corners of {o0} fall to the same corner of its neighbour; the sections cannot be matched.',
   'error.Operation.Loft.Reverses.Start':
     'The loft leaves the first section to both sides; the body would fold onto itself.',
   'error.Operation.Loft.Reverses.End':

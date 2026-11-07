@@ -279,6 +279,7 @@ impl Builder<'_> {
             roles: &[Token::Bore],
             entities: vec![point.clone()],
             rule: FaceRule::Each,
+            scope: Vec::new(),
         })
     }
 }

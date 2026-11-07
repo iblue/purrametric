@@ -1,0 +1,20 @@
+description = "An ellipse of 50.8 × 12.7 on Top and one of 15.875 × 6.35 with its major axis along −x, its centre at (0, −50.8), on a plane offset by 127 from Top, lofted: the upper ring begins at its point nearest to the seam of the lower one (library part 00883094)."
+
+# Checked by hand: the upper ellipse begins at its point nearest to (50.8, 0, 0), 27.535° from +x in its own angle, as
+# in the reference; seam on seam would join the ends of the major axes pointing opposite ways and twist the loft by half
+# a turn, which failed as folded. Two rings give one side face, ruled and affine in the parameter of both ellipses, and
+# no edge but the two ellipses. Volume and centroid by the prismatoid rule (exact for a ruled surface between parallel
+# planes: the area of the sections is quadratic and their moments cubic in the height) with the sections at 0, ½ and 1
+# as polygons of 200,000 points: 130117.907; centroid (0, −18.333893, 45.834733). Area: the caps π · 50.8 · 12.7 and
+# π · 15.875 · 6.35, the side face by Gauss–Legendre in the height and 20,000 points around: 21840.4855.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 130117.90751895487
+area = 21840.48543089995
+centroid = [-0.0000000000000010223983839619002, -18.333893019053043, 45.8347325476326]

@@ -1,0 +1,23 @@
+description = "An annulus of radii 30 and 27 on Front extruded by 3; on its far cap a disk of radius 30 lofted to one of radius 23 on a plane offset by 38 from Front; a second loft removes the frustum between radius 20 on the cap of the second section and 27 on the cap of the first, both caps named with isStart true; a ring of radii 22.404 and 12.693 on the cap of the second section added by 2 into the hole (library part 00637868)."
+
+# Checked by hand: the cap of a loft is the one of the section whose face the query names, not the one isStart tells:
+# Onshape writes isStart true for the caps at both ends, and the sketch of the second loft on the cap at y = −38 gives it
+# its length (on the cap at y = −3 the loft failed as too short). Volume: the annulus 513π; the frustum of radii 30 and
+# 23 and height 35, 35/3 · (900 + 690 + 529)π; less the frustum of radii 27 and 20, 35/3 · (729 + 540 + 400)π; the
+# ring fills the hole between radius 12.693 and the inner radius 20 + 0.2 t of the shell over t from 0 to 2:
+# π · (800 + 16 + 0.32/3 − 2 · 12.693²); together 19656.5446. Centroid on the axis, its y by integrating the areas of
+# the sections: −19.558477. Area of the eight faces: the annulus at y = 0, π(900 − 729); the cylinders of radii 30 and
+# 27 over 3; the outer cone π · 53 · √(35² + 7²); the inner cone π · 47 · √(35² + 7²) less its part over the ring,
+# π · 40.4 · √(35² + 7²) · 2/35; the cap at y = −38 from radius 12.693 to 23; the ring's face at y = −36 from 12.693 to
+# 20.4 and its hole, 2π · 12.693 · 2: 14682.5854.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 8
+vertices = 0
+genus = 1
+volume = 19656.544619023436
+area = 14682.585380099948
+centroid = [0.000000000000004932662582892217, -19.55847677770575, -0.000000000000003897511786286572]

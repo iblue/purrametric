@@ -1,0 +1,22 @@
+description = "A circle of radius 20 on Top lofted to a crescent between two arcs on a plane offset by 50 from Top, from the start of the first arc (35, 7.5): the circle is split in four from its point nearest to the start, and that split point is matched to the corner (35, 6.25) nearest to it (library part 00297350)."
+
+# Checked by hand: the crescent lies between the arc of radius 7.5 about (35, 0) through (27.5, 0) and the arc of
+# radius 15 about (48.636, 0) through (33.636, 0), closed by two lines of 1.25 at x = 35; area 76.882. The circle is
+# split at 12.094° (the direction of the start (35, 7.5)) and every quarter turn on; the split point at 12.094° lies
+# nearer to (35, 6.25) than to the start, so the line (35, 6.25)–(35, 7.5) runs into the arc 12.094°–102.094°, the
+# outer arc of the crescent into 102.094°–192.094°, as in the reference; matched to the start, the crescent runs the
+# wrong way round and the loft folded. Every piece affine in its parameter, no vertex smooth in both sections. Volume
+# and centroid by the prismatoid rule with the sections at 0, ½ and 1 as polygons of 200,000 points: 26585.4237;
+# centroid (10.189977, 0.440930, 15.754999). Area: the caps 400π and 76.882, the four side faces by Simpson's rule in
+# the height and the midpoint rule around, converged to 10⁻⁶: 5828.48.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 26585.42371292686
+area = 5828.480121331817
+centroid = [10.18997733839904, 0.4409295935442773, 15.754998714703035]

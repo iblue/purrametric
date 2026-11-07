@@ -305,6 +305,7 @@ impl FeatureScriptTranslator {
             further: BTreeMap::new(),
             sketches: BTreeMap::new(),
             starts: BTreeMap::new(),
+            lofts: BTreeMap::new(),
             own_regions: BTreeMap::new(),
             face_edges: BTreeMap::new(),
             hole_points: BTreeMap::new(),
@@ -370,6 +371,10 @@ struct Builder<'a> {
     /// Per id of a sketch of the program the name of the point at the start of its first line or arc that is no
     /// construction geometry, where Onshape begins the matching of a loft ([`Builder::loft_start`]).
     starts: BTreeMap<String, Name>,
+    /// Per id of a loft of the program the names of the sketches of its first and its last section, which tell its
+    /// caps apart, and the entities of the loops of all its sections in their order around each loop, which tell its
+    /// side faces apart ([`Builder::lofted_face`]).
+    lofts: BTreeMap<String, LoftNaming>,
     /// The ids of the sketches of the program whose imprint faces a query of the program names (`IMPRINT` faces),
     /// which alone get the edges of their faces imprinted (see [`Builder::imprint`]).
     imprinted: BTreeSet<String>,
@@ -1499,6 +1504,8 @@ impl Builder<'_> {
             sections.push(section);
         }
         let kind = result_kind(map, "loft", true)?;
+        let naming = self.loft_naming(&sketches, &sections);
+        self.lofts.insert(id.to_string(), naming);
         let start = self.loft_start(&sketches, &sections)?;
         let sweep = Sweep::Loft { start };
         let name = self.part.new_feature_name(sweep.token());
@@ -1509,6 +1516,38 @@ impl Builder<'_> {
         let regions: Vec<Reference> = sections.into_iter().flatten().collect();
         let operation = self.tool_operation(kind, &name, &regions, &sweep)?;
         Ok(self.insert_tool(id, name, regions, &sweep, operation))
+    }
+
+    /// What tells the faces of a loft through the sections `sections` in the sketches `sketches` (indices in the state)
+    /// apart: the sketches of its first and its last section, and the entities of the loops of every section, in
+    /// order around each loop, each entity once where its pieces follow each other. A section whose profile cannot be
+    /// read adds no loops; its faces are then named by the entities alone.
+    ///
+    /// # Cost
+    /// The profile of each section.
+    fn loft_naming(&self, sketches: &[u32], sections: &[Vec<Reference>]) -> LoftNaming {
+        let state = self.state();
+        let ends = [sketches[0], sketches[sketches.len() - 1]].map(|k| state.sketch_at(k).name.clone());
+        let mut loops = Vec::new();
+        for (&sketch, section) in sketches.iter().zip(sections) {
+            let regions: Vec<Name> = section.iter().map(|r| r.name().clone()).collect();
+            let Ok(profiles) = state.sketch_at(sketch).sketch.profiles(&regions) else {
+                continue;
+            };
+            for lp in profiles.iter().flat_map(|p| &p.loops) {
+                let mut entities: Vec<Name> = Vec::new();
+                for segment in &lp.segments {
+                    if entities.last() != Some(&segment.entity) {
+                        entities.push(segment.entity.clone());
+                    }
+                }
+                if entities.len() > 1 && entities.first() == entities.last() {
+                    entities.pop();
+                }
+                loops.push(entities);
+            }
+        }
+        LoftNaming { ends, loops }
     }
 
     /// The start of the matching of a loft through the sections `sections` in the sketches `sketches` (indices in the
@@ -1992,6 +2031,7 @@ impl Builder<'_> {
                     roles: &[Token::Side],
                     entities,
                     rule: FaceRule::Each,
+                    scope: Vec::new(),
                 };
                 let criteria = [EdgeCriterion::OnAnOlderPlane { wall: wall.clone() }];
                 let found = self.edges_meeting(&criteria).unwrap_or_default();
@@ -2219,12 +2259,14 @@ impl Builder<'_> {
                             roles: &[Token::Side],
                             entities: entities.clone(),
                             rule: FaceRule::Each,
+                            scope: Vec::new(),
                         };
                         let cap = FaceCriterion {
                             creators: creators.clone(),
                             roles,
                             entities,
                             rule: FaceRule::Each,
+                            scope: Vec::new(),
                         };
                         EdgeCriterion::Between(vec![side], vec![cap])
                     })
@@ -3519,20 +3561,31 @@ impl Builder<'_> {
             roles,
             entities,
             rule: FaceRule::Each,
+            scope: Vec::new(),
         })
     }
 
-    /// The criterion of the faces a face query of the loft `id` of the program names: `CAP_FACE` with `isStart` its
-    /// cap `Start` or `End`, `SWEPT_FACE` every side face whose entities lie among those its original set names
-    /// ([`FaceRule::Among`]).
+    /// The criterion of the faces a face query of the loft `id` of the program names: `CAP_FACE` the cap `Start` or
+    /// `End` of the section whose sketch its original set names ([`Builder::loft_cap`]), `SWEPT_FACE` every side face
+    /// whose entities in the sections the original set names lie among its own entities there ([`FaceRule::Among`],
+    /// [`LoftNaming::own`]).
     ///
     /// Onshape builds one side face over a chain of pieces that meet smoothly, where the kernel builds a face per
     /// matched piece; its query names the face by all entities of the chain, so it names several faces here. A loft has
-    /// one cap at each end, so the role tells it; the regions its query names by imprint faces need not be read.
+    /// one cap at each end, so the end tells it; the regions its query names by imprint faces need not be read.
+    ///
+    /// Measured on the programs of the library, in the original sets of the queries of side faces of lofts: Onshape
+    /// names a side face by its entity, or its chain, together with the entity before and the one after it around the
+    /// loop (of 6,856 sets of the entities of one section, 4,204 are three, an entity and its two neighbours, and 1,482
+    /// one ring), and the side face of a loft through more than two sections mostly by its first two sections alone
+    /// (127 of the 155 such queries in the 40 most frequent patterns). Library part 00478865 rounds the end face of a
+    /// loft through three rectangles by the end and both long sides of the first two; its reference has that round
+    /// and no other of that radius. Rejected: every face whose entities lie among those named, which names the
+    /// neighbours too, and none at all where the third section goes unnamed.
     ///
     /// # Errors
-    /// [`TranslationError::Unsupported`] for another kind, and for a cap without `isStart`; those of
-    /// [`Builder::disambiguation_entities`].
+    /// [`TranslationError::Query`] for a loft that was not translated; [`TranslationError::Unsupported`] for another
+    /// kind; those of [`Builder::loft_cap`] and [`Builder::disambiguation_entities`].
     fn lofted_face(
         &self,
         id: &str,
@@ -3540,10 +3593,16 @@ impl Builder<'_> {
         data: Option<&Expr>,
         query: &Expr,
     ) -> Result<FaceCriterion, TranslationError> {
-        let (roles, entities): (&'static [Token], Vec<Name>) = match (kind, data.and_then(|d| d.get("isStart"))) {
-            (Some("SWEPT_FACE"), _) => (&[Token::Side], self.disambiguation_entities(data, query)?),
-            (Some("CAP_FACE"), Some(Expr::Bool(true))) => (&[Token::Start], Vec::new()),
-            (Some("CAP_FACE"), Some(Expr::Bool(false))) => (&[Token::End], Vec::new()),
+        let naming = self
+            .lofts
+            .get(id)
+            .ok_or_else(|| TranslationError::Query(format!("no loft {id}")))?;
+        let (roles, entities, scope): (&'static [Token], Vec<Name>, Vec<Name>) = match kind {
+            Some("SWEPT_FACE") => {
+                let named = self.disambiguation_entities(data, query)?;
+                (&[Token::Side], naming.own(&named), naming.scope(&named))
+            }
+            Some("CAP_FACE") => (self.loft_cap(naming, data, query)?, Vec::new(), Vec::new()),
             _ => return Err(TranslationError::Unsupported(format!("face query {}", describe(query)))),
         };
         Ok(FaceCriterion {
@@ -3551,6 +3610,7 @@ impl Builder<'_> {
             roles,
             entities,
             rule: FaceRule::Among,
+            scope,
         })
     }
 
@@ -3593,6 +3653,7 @@ impl Builder<'_> {
                 roles: &[Token::Side, Token::Start, Token::End],
                 entities: vec![entity],
                 rule: FaceRule::Each,
+                scope: Vec::new(),
             })
             .collect();
         let state = self.state();
@@ -3607,6 +3668,56 @@ impl Builder<'_> {
             return Err(query_error("a body named so", query));
         }
         Ok(names)
+    }
+
+    /// The cap of the loft of `naming` that a `CAP_FACE` query names: `Start` where its original set names the sketch
+    /// of the first section (its imprint face or its entities), `End` where it names that of the last one.
+    ///
+    /// Decision: the section, not `isStart`, tells the cap. Onshape writes `isStart : true` for the caps of a loft at
+    /// either end (3,198 of 3,210 queries of loft caps in a third of the library); library part 00637868 sketches on
+    /// the cap of the last section with `isStart : true` and lofts from there, which on the cap of the first section
+    /// has no length. The original set names the face of the section the cap was made from.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for malformed data, or an original set that names the sketch of neither end or of
+    /// both.
+    fn loft_cap(
+        &self,
+        naming: &LoftNaming,
+        data: Option<&Expr>,
+        query: &Expr,
+    ) -> Result<&'static [Token], TranslationError> {
+        let [first, last] = &naming.ends;
+        let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
+            return Err(query_error("the original set of a cap", query));
+        };
+        let mut named = Vec::new();
+        for item in items {
+            let Expr::Call(osd, osd_args) = item else {
+                return Err(query_error("an original set", query));
+            };
+            let [Expr::List(set)] = osd_args.as_slice() else {
+                return Err(query_error("an original set", query));
+            };
+            if osd != "OSD" {
+                return Err(TranslationError::Unsupported(format!("face disambiguation {osd}")));
+            }
+            for s in set {
+                let sketch = match s {
+                    Expr::Call(_, args) => args.first().and_then(Expr::feature_id).map(|(sketch, _)| sketch),
+                    _ => None,
+                };
+                named.extend(sketch.and_then(|sketch| self.features.get(sketch)));
+            }
+        }
+        match (named.contains(&first), named.contains(&last)) {
+            (true, false) => Ok(&[Token::Start]),
+            (false, true) => Ok(&[Token::End]),
+            _ => Err(query_error(
+                "the face of the first or the last section of a loft",
+                query,
+            )),
+        }
     }
 
     /// The features of the kernel that the feature `id` of the program became: its own and the further ones its
@@ -3948,6 +4059,9 @@ struct FaceCriterion {
     entities: Vec<Name>,
     /// How the entities tell the face.
     rule: FaceRule,
+    /// For [`FaceRule::Among`] the entities of the loops of the sections the query names; a source of a side face from
+    /// none of them is not asked about. Empty otherwise.
+    scope: Vec<Name>,
 }
 
 /// How the entities of a [`FaceCriterion`] tell its faces.
@@ -3957,9 +4071,58 @@ enum FaceRule {
     /// walls of the edge it comes from (for `Blend`) or the points of its instance (for the `Bore` of a hole) contain
     /// all of them. The faces of an extrude, a revolve, a blend or a hole.
     Each,
-    /// The sources of a side face lie among the entities; a cap is told by its role alone. The faces of a loft, whose
-    /// side faces each come from one entity per section, and which has one cap at each end.
+    /// The sources of a side face from the sections the query names (its scope) lie among the entities; a cap is told
+    /// by its role alone. The faces of a loft, whose side faces each come from one entity per section, and which has
+    /// one cap at each end.
     Among,
+}
+
+/// What tells the faces of a loft apart in the queries of the program ([`Builder::loft_naming`]).
+///
+/// Invariant: every loop lists each entity once, in order around the loop, the first not repeated at the end.
+/// Established by [`Builder::loft_naming`].
+struct LoftNaming {
+    /// The sketches of the first and the last section.
+    ends: [Name; 2],
+    /// The entities of every loop of every section.
+    loops: Vec<Vec<Name>>,
+}
+
+impl LoftNaming {
+    /// The loops that hold one of the entities `named`.
+    fn named_loops<'a>(&'a self, named: &'a [Name]) -> impl Iterator<Item = &'a Vec<Name>> {
+        self.loops.iter().filter(|l| l.iter().any(|e| named.contains(e)))
+    }
+
+    /// The entities of the loops that hold one of the entities `named`: the scope of a query of a side face.
+    fn scope(&self, named: &[Name]) -> Vec<Name> {
+        self.named_loops(named).flatten().cloned().collect()
+    }
+
+    /// The entities among `named` that are a side face's own, loop by loop: those whose neighbours on both sides around
+    /// their loop are named too, as Onshape names a side face by its entity, or its chain, and the two around it; all
+    /// those named in a loop where none is surrounded so (one entity, or one named without its neighbours); and those
+    /// of no loop.
+    fn own(&self, named: &[Name]) -> Vec<Name> {
+        let mut own = Vec::new();
+        for l in self.named_loops(named) {
+            let n = l.len();
+            let surrounded: Vec<&Name> = (0..n)
+                .filter(|&i| {
+                    named.contains(&l[i]) && named.contains(&l[(i + n - 1) % n]) && named.contains(&l[(i + 1) % n])
+                })
+                .map(|i| &l[i])
+                .collect();
+            if surrounded.is_empty() {
+                own.extend(l.iter().filter(|e| named.contains(e)).cloned());
+            } else {
+                own.extend(surrounded.into_iter().cloned());
+            }
+        }
+        let scope = self.scope(named);
+        own.extend(named.iter().filter(|e| !scope.contains(e)).cloned());
+        own
+    }
 }
 
 /// What an edge query names, by the faces on both sides of its edges.
@@ -4157,7 +4320,7 @@ impl FaceCriterion {
     }
 
     /// True if one of the creators created the face `part` in one of the roles and, for a side face, every source of it
-    /// has an origin among the entities ([`FaceRule::Among`]).
+    /// with an origin in the scope has an origin among the entities, and one source has ([`FaceRule::Among`]).
     fn among(&self, part: &Name) -> bool {
         let NameBody::Created { creator, role, sources } = part.body() else {
             return false;
@@ -4165,10 +4328,18 @@ impl FaceCriterion {
         if !self.creators.contains(creator) || !self.roles.contains(role) {
             return false;
         }
-        *role != Token::Side
-            || sources
+        if *role != Token::Side {
+            return true;
+        }
+        let asked: Vec<Vec<Name>> = sources
+            .iter()
+            .map(entity_origins)
+            .filter(|origins| origins.iter().any(|o| self.scope.contains(o)))
+            .collect();
+        !asked.is_empty()
+            && asked
                 .iter()
-                .all(|source| entity_origins(source).iter().any(|o| self.entities.contains(o)))
+                .all(|origins| origins.iter().any(|o| self.entities.contains(o)))
     }
 }
 
@@ -6694,6 +6865,54 @@ mod tests {
     }
 
     #[test]
+    fn a_side_face_of_a_loft_is_named_by_its_entity_and_the_two_around_it_in_the_sections_named() {
+        // Three rectangles, entities 10 to 13, 20 to 23 and 30 to 33 around their loops, and a ring 40.
+        let e = |n: u32| Name::numbered(None, Token::Line, n);
+        let rectangle = |first: u32| (first..first + 4).map(e).collect::<Vec<Name>>();
+        let naming = LoftNaming {
+            ends: [e(1), e(3)],
+            loops: vec![
+                rectangle(10),
+                rectangle(20),
+                rectangle(30),
+                vec![e(40)],
+                (50..56).map(e).collect(),
+            ],
+        };
+        // The second side and the two around it in the first two sections, as library part 00478865 names a face.
+        let named = [e(10), e(11), e(12), e(20), e(21), e(22)];
+        let mut own = naming.own(&named);
+        own.sort();
+        assert_eq!(own, vec![e(11), e(21)]);
+        assert_eq!(naming.scope(&named).len(), 8, "the loops of the first two sections");
+        // One entity per section is its own, without its neighbours; so is a ring; and an entity of no loop.
+        assert_eq!(naming.own(&[e(10), e(20)]), vec![e(10), e(20)]);
+        assert_eq!(naming.own(&[e(40)]), vec![e(40)]);
+        assert_eq!(naming.own(&[e(99)]), vec![e(99)]);
+        // A chain of two and the two around it: both of the chain. A loop named whole names all its faces.
+        assert_eq!(naming.own(&[e(50), e(51), e(52), e(53)]), vec![e(51), e(52)]);
+        assert_eq!(naming.own(&[e(10), e(11), e(12), e(13)]).len(), 4);
+
+        // The criterion takes a side face whose sources in the sections named are its own, and asks nothing of the
+        // third section; not the face beside it.
+        let loft = Name::numbered(None, Token::Loft, 1);
+        let criterion = FaceCriterion {
+            creators: vec![loft.clone()],
+            roles: &[Token::Side],
+            entities: naming.own(&named),
+            rule: FaceRule::Among,
+            scope: naming.scope(&named),
+        };
+        let side = |a: u32, b: u32, c: u32| Name::created(loft.clone(), Token::Side, vec![e(a), e(b), e(c)]);
+        assert!(criterion.matches(&side(11, 21, 31)));
+        assert!(!criterion.matches(&side(10, 20, 30)));
+        assert!(
+            !criterion.matches(&side(31, 32, 33)),
+            "a face of no section named is not named"
+        );
+    }
+
+    #[test]
     fn one_choice_from_each_list_of_names() {
         let [a, b, c] = ["a", "b", "c"].map(|n| Name::numbered(None, Token::Extrude, u32::from(n.as_bytes()[0])));
         let choices = one_of_each(&[vec![a.clone(), b.clone()], vec![c.clone()]]);
@@ -8076,18 +8295,21 @@ mod tests {
 
     #[test]
     fn two_squares_loft_into_a_frustum_whose_faces_queries_name() {
-        let cap = |start: bool| {
+        // The cap is the one of the section whose face the original set names; Onshape writes `isStart : true` for
+        // both, so it tells nothing.
+        let cap = |face: &str| {
             format!(
-                "makeQuery(id + \"F3.opLoft\", \"CAP_FACE\", FACE, {{\"disambiguationData\" : [OSD([{}])], \
-                 \"isStart\" : {start}}})",
-                imprint_face("E0", 1.0, "")
+                "makeQuery(id + \"F3.opLoft\", \"CAP_FACE\", FACE, {{\"disambiguationData\" : [OSD([{face}])], \
+                 \"isStart\" : true}})"
             )
         };
+        let bottom = imprint_face("E0", 1.0, "");
+        let top = bottom.replace("F0.", "F2.").replace("\"E0\"", "\"E4\"");
         let side = "makeQuery(id + \"F3.opLoft\", \"SWEPT_FACE\", FACE, {\"disambiguationData\" : \
                     [OSD([sQuery(id + \"F0.wireOp\", EDGE, \"E0\"), sQuery(id + \"F2.wireOp\", EDGE, \"E4\")])]})";
         for (query, normal) in [
-            (cap(false), Vec3::Z),
-            (cap(true), -Vec3::Z),
+            (cap(&top), Vec3::Z),
+            (cap(&bottom), -Vec3::Z),
             (
                 side.to_string(),
                 Vec3::new(0.0, -5.0, 1.0).normalized().expect("not zero"),
@@ -8105,6 +8327,14 @@ mod tests {
             let frame = state.sketches().last().expect("the sketch on the face").sketch.frame();
             assert!(frame.z().dist(normal) < 1e-9, "{query}: {:?}", frame.z());
         }
+        // An original set that names the face of no section names no cap.
+        let elsewhere = cap(&bottom.replace("F0.", "F1."));
+        let after = format!(
+            "var sketch = newSketch(context, id + \"F4\", {{\"sketchPlane\" : qUnion([{elsewhere}])}});\n\
+             skSolve(sketch);"
+        );
+        let program = loft_program(&loft_square(3.0, 0), &loft_square(1.0, 4), "", &after);
+        assert!(matches!(translate(&program), Err(TranslationError::Query(_))));
     }
 
     #[test]
