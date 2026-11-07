@@ -255,14 +255,9 @@ pub enum ParameterError {
         /// The depth of the hole, in mm.
         depth: f64,
     },
-    /// Hole: the axis of the hole at this point enters no body of the scope, or for a hole from the sketch through all,
-    /// the bodies of the scope lie behind the plane of its sketch.
-    HoleMissesScope {
-        /// The point of the sketch.
-        point: Name,
-    },
-    /// Hole starting at the part: the axis at this point meets the boundary of a body before it enters one at a place
-    /// the tolerance leaves undecided (an edge, a surface it grazes), so that where the hole starts is not known.
+    /// Hole starting at the part: the axis at this point, which lies in front of the material, meets the boundary of a
+    /// body before it enters one at a place the tolerance leaves undecided (an edge, a surface it grazes), so that
+    /// where the hole starts is not known.
     ///
     /// Deviation: a parameter error and not the failure of an operation, because the crossings of the line are found;
     /// it is the place of the point that does not fit the model.

@@ -97,7 +97,6 @@ describe('the codes of a hole', () => {
       'Parameter.HeadTooDeep',
       'Parameter.ThreadNotWiderThanBore',
       'Parameter.ThreadTooDeep',
-      'Parameter.HoleMissesScope',
       'Parameter.HoleStartUndecided',
       'Parameter.EmptyScope',
       'Parameter.NothingRemoved',

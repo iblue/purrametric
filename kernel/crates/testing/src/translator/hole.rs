@@ -572,10 +572,7 @@ mod tests {
             let behind = translate(&hole_in_block(&format!("{THROUGH}, {start}"))).expect("translated");
             let failure = behind.result.expect_err("the box lies behind the sketch");
             assert!(
-                matches!(
-                    failure.error,
-                    FeatureError::Parameter(ParameterError::HoleMissesScope { .. })
-                ),
+                matches!(failure.error, FeatureError::Parameter(ParameterError::NothingRemoved)),
                 "{start}: {:?}",
                 failure.error
             );

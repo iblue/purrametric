@@ -787,8 +787,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.ThreadNotWiderThanBore':
     'Der Nenndurchmesser des Gewindes ({n0} mm) muss größer sein als die Bohrung ({n1} mm).',
   'error.Parameter.ThreadTooDeep': 'Das Gewinde ({n0} mm) ist tiefer als die Bohrung ({n1} mm).',
-  'error.Parameter.HoleMissesScope':
-    'Die Bohrung an {o0} trifft die gewählten Körper nicht. Die Richtung umkehren oder andere Körper oder einen anderen Anfang wählen.',
   'error.Parameter.HoleStartUndecided':
     'Wo die Bohrung an {o0} beginnt, ist unklar: Ihre Achse streift {o1} oder läuft durch eine seiner Kanten. Den Punkt verschieben.',
   'error.Reference.WrongKind': 'Eine Referenz nennt ein Objekt der falschen Art.',

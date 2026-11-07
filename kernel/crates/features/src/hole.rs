@@ -18,7 +18,7 @@ use std::f64::consts::{PI, TAU};
 
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{FaceIndex, Passage};
+use pm_face_algorithms::{Containment3, FaceIndex, LineCrossing, LineCrossingError, Passage};
 use pm_geometry::{Curve, Frame, Line, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{
@@ -26,6 +26,7 @@ use pm_numerics::{
     compare_with_tolerance, tan,
 };
 use pm_operations::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
+use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, FaceId, World};
 use pm_trace::Module;
 
@@ -137,8 +138,9 @@ struct Instance {
 struct Reach {
     /// The start of the hole.
     start: f64,
-    /// The near side of the box of the scope.
-    near: f64,
+    /// The back of its tool, at most the start: the start itself, or behind it where the tool runs on from the start
+    /// to clear a slanted or curved face there.
+    back: f64,
     /// The far side of the box of the scope.
     far: f64,
 }
@@ -249,10 +251,13 @@ impl HoleFeature {
     ///    that coincide within the linear resolution with the same direction are one instance with all of them as
     ///    sources, as a cap has all the regions of its profile. The instances are ordered by their names, since the
     ///    result of the boolean depends on the order of the tools within the tolerance.
-    /// 4. **Reach:** per instance the range [near, far] of the box of the scope along its axis.
-    /// 5. **Start:** `Sketch` at the point. `Part` at the first entry into a body of the scope of the line over
-    ///    [near − m, far + m] ([`FaceAlgorithmsBodyRef::line_crossings`], m = [`THROUGH_ALL_MARGIN`]), with an index
-    ///    of the faces per body built once for all instances; an undecided crossing before that entry fails.
+    /// 4. **Reach:** per instance the range [near, far] of the box of the scope along its axis. A hole through all
+    ///    whose scope lies behind its start makes no tool.
+    /// 5. **Start:** `Sketch` at the point. `Part` at the point if it lies on or in the material of the scope,
+    ///    otherwise at the first entry ahead, at the point if the axis meets nothing ahead ([`part_start`]), from the
+    ///    point in body and the crossings of the line over [near − m, far + m]
+    ///    ([`FaceAlgorithmsBodyRef::line_crossings`], m = [`THROUGH_ALL_MARGIN`]), with an index of the faces per
+    ///    body built once for all instances.
     /// 6. **Half-section** per instance, in the plane through the axis spanned with the x axis of the sketch, a
     ///    coordinates along the axis from the start and r from the axis, counterclockwise: along the axis from the
     ///    back to the bottom; the drill point (`Tip`) of a blind hole up to the bore at its depth, or the cap behind
@@ -270,11 +275,11 @@ impl HoleFeature {
     ///
     /// # Errors
     /// Those of [`HoleFeature::check`]; [`FeatureError::Reference`] for a location or a body of the scope;
-    /// [`ParameterError::EmptyScope`]; [`ParameterError::NotSolid`]; [`ParameterError::HoleMissesScope`];
-    /// [`ParameterError::HoleStartUndecided`]; [`ParameterError::HeadTooDeep`] for a head deeper than a hole through
+    /// [`ParameterError::EmptyScope`]; [`ParameterError::NotSolid`]; [`ParameterError::HoleStartUndecided`]; [`ParameterError::HeadTooDeep`] for a head deeper than a hole through
     /// all is long; [`FeatureError::Operation`] with [`OperationKind::LineCrossings`] where the axis runs in a surface
-    /// or cannot be intersected with one, or with the error of the revolution or a boolean;
-    /// [`ParameterError::NothingRemoved`] if no tool shares volume with a body of the scope.
+    /// ahead of a point in front of the material or cannot be intersected with one, or with the error of the
+    /// revolution or a boolean; [`ParameterError::NothingRemoved`] if no tool shares volume with a body of the scope,
+    /// also if no instance makes a tool.
     ///
     /// # Cost
     /// Per instance a half-section of at most six segments and a tool of at most five faces; the box of the scope and,
@@ -289,7 +294,9 @@ impl HoleFeature {
         let reach_box = bodies_box(ctx.input(), &targets);
         let mut tools = Vec::with_capacity(instances.len());
         for instance in &instances {
-            let reach = self.reach(ctx, &targets, &reach_box, &indices, instance)?;
+            let Some(reach) = self.reach(ctx, &targets, &reach_box, &indices, instance)? else {
+                continue;
+            };
             let loops = [self.half_section(ctx, instance, reach)?];
             let feature = ctx.feature().clone();
             let sources = instance.sources.clone();
@@ -377,7 +384,7 @@ impl HoleFeature {
     }
 
     /// Where the measures lie in `ctx`'s input ([`crate::Feature::parameter_locations`]), at the first instance in the
-    /// order of the names of its points, from the start of step 5 of [`HoleFeature::regenerate`]: the depth of a
+    /// order of the names of its points that makes a tool (none if no instance does), from the start of step 5 of [`HoleFeature::regenerate`]: the depth of a
     /// blind hole ([`FeatureParameter::HoleDepth`]) and of a counterbore ([`FeatureParameter::HeadDepth`]) along the
     /// axis from the start; the diameters of the bore ([`FeatureParameter::HoleDiameter`]) and of a head
     /// ([`FeatureParameter::HeadDiameter`]) from the axis at the start along the x axis of the sketch, at half the
@@ -392,10 +399,18 @@ impl HoleFeature {
     pub fn parameter_locations(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ParameterLocation>, FeatureError> {
         let targets = resolve_scope(ctx, &self.scope, self.locations.len())?;
         let instances = self.instances(ctx)?;
-        let instance = &instances[0];
         let indices = self.indices(ctx, &targets);
         let reach_box = bodies_box(ctx.input(), &targets);
-        let reach = self.reach(ctx, &targets, &reach_box, &indices, instance)?;
+        let mut reached = None;
+        for instance in &instances {
+            if let Some(reach) = self.reach(ctx, &targets, &reach_box, &indices, instance)? {
+                reached = Some((instance, reach));
+                break;
+            }
+        }
+        let Some((instance, reach)) = reached else {
+            return Ok(Vec::new());
+        };
         let start = instance.point + instance.direction * reach.start;
         let along = |parameter| ParameterLocation {
             parameter,
@@ -510,12 +525,12 @@ impl HoleFeature {
         }
     }
 
-    /// Steps 4 and 5 of [`HoleFeature::regenerate`] for `instance`, `reach_box` the box of the bodies of the scope.
+    /// Steps 4 and 5 of [`HoleFeature::regenerate`] for `instance`, `reach_box` the box of the bodies of the scope;
+    /// none for a hole through all whose scope lies behind its start (within [`MAX_LOCAL_TOL`], which bounds how far
+    /// the box of a body flush with the start sticks out of it), which makes no tool.
     ///
     /// # Errors
-    /// [`ParameterError::HoleMissesScope`] where the axis enters no body of the scope, or a hole from the sketch
-    /// through all finds the scope behind the sketch; [`ParameterError::HoleStartUndecided`]; the failure of the
-    /// crossings.
+    /// Those of [`part_start`].
     fn reach(
         &self,
         ctx: &Regeneration<'_>,
@@ -523,31 +538,22 @@ impl HoleFeature {
         reach_box: &Box3,
         indices: &[FaceIndex],
         instance: &Instance,
-    ) -> Result<Reach, FeatureError> {
+    ) -> Result<Option<Reach>, FeatureError> {
         let offset = instance.point.dot(instance.direction);
         let (lo, hi) = reach_box.extent_along(instance.direction);
         let (near, far) = (lo - offset, hi - offset);
-        let misses = || {
-            FeatureError::Parameter(ParameterError::HoleMissesScope {
-                point: instance.sources[0].clone(),
-            })
-        };
-        let start = match self.start {
-            HoleStart::Sketch => {
-                // The box of a body flush with the plane of the sketch sticks out of it by at most the tolerances of
-                // its vertices and edges, which `MAX_LOCAL_TOL` bounds: within it the scope lies behind the sketch.
-                if self.end == HoleEnd::ThroughAll && classify(far, MAX_LOCAL_TOL) != Comparison::Greater {
-                    return Err(misses());
-                }
-                0.0
-            }
+        let (start, back) = match self.start {
+            HoleStart::Sketch => (0.0, 0.0),
             HoleStart::Part => {
                 let line = Line::new(instance.point, instance.direction);
                 let range = Range::new(near - THROUGH_ALL_MARGIN, far + THROUGH_ALL_MARGIN);
-                entry(ctx, targets, indices, &line, range, instance)?.ok_or_else(misses)?
+                part_start(ctx, targets, indices, &line, range, instance)?
             }
         };
-        Ok(Reach { start, near, far })
+        if self.end == HoleEnd::ThroughAll && classify(far - start, MAX_LOCAL_TOL) != Comparison::Greater {
+            return Ok(None);
+        }
+        Ok(Some(Reach { start, back, far }))
     }
 
     /// The half-section of step 6 of [`HoleFeature::regenerate`] for `instance`, a loop of line segments in space,
@@ -563,10 +569,7 @@ impl HoleFeature {
     ) -> Result<ProfileLoop, FeatureError> {
         let role = |token| ctx.created(token, instance.sources.clone());
         let r = self.shape.diameter / 2.0;
-        let back = match self.start {
-            HoleStart::Part => reach.near - THROUGH_ALL_MARGIN - reach.start,
-            HoleStart::Sketch => 0.0,
-        };
+        let back = reach.back - reach.start;
         // The bottom of the bore: (a, r) of its end at the far side, and the corner on the axis below it.
         let (bottom, bottom_role, depth) = match self.end {
             HoleEnd::Blind(depth) => (depth + r / tan(self.shape.tip_angle / 2.0), Token::Tip, depth),
@@ -631,65 +634,124 @@ impl HoleFeature {
     }
 }
 
-/// The start of a hole from the part: the parameter of the first entry of `line` over `range` into a body of the
-/// scope; none if it enters none.
+/// Where a hole from the part starts and how far back its tool runs, as parameters of `line` (from the point of
+/// `instance` along its axis) over `range`, which begins in front of the box of every body of the scope:
+///
+/// - **At the point**, if it lies in the material of a body of the scope or on its boundary where the axis enters it
+///   or runs along it (the point on the face a sketch lies on, the middle of a half hole on an edge). Measured on
+///   library part 00025797: a countersink at points on a face with material behind it starts at the points.
+/// - **At the first entry ahead**, if the point lies in front of the material; an undecided crossing before it fails.
+/// - **At the point**, if the axis meets nothing ahead: what the hole reaches with its radius is cut all the same.
+///   Measured on library parts 00918801 (26 of 28 holes cut, two points beside the body cut nothing, the feature
+///   builds) and 00456652 (an axis beside a hexagon, the hole cut into it).
+///
+/// The back: where the tool runs on behind the start to clear a slanted or curved face there, up to the middle of the
+/// gap to the nearest crossing behind the start, or to the start of `range` if there is none; at the start itself
+/// where material lies right behind it (the point inside a body) or the axis runs in a face. Crossings within
+/// [`MAX_LOCAL_TOL`] of a place count as at it, the bound of the tolerances of the faces a point lies on.
+///
+/// Decision: not the first entry coming from behind, which drilled into a wall behind the point (library part
+/// 00021256).
 ///
 /// # Errors
-/// [`ParameterError::HoleStartUndecided`] for an undecided crossing before that entry; [`FeatureError::Operation`]
-/// with [`OperationKind::LineCrossings`] if the crossings cannot be found.
-fn entry(
+/// [`ParameterError::HoleStartUndecided`] for an undecided crossing before the entry ahead; [`FeatureError::Operation`]
+/// with [`OperationKind::LineCrossings`] if the crossings cannot be found for a point in front of the material.
+fn part_start(
     ctx: &Regeneration<'_>,
     targets: &[BodyId],
     indices: &[FaceIndex],
     line: &Line,
     range: Range,
     instance: &Instance,
-) -> Result<Option<f64>, FeatureError> {
+) -> Result<(f64, f64), FeatureError> {
     let world = ctx.input().world();
-    let earlier = |t: f64, than: Option<(f64, FaceId)>| match than {
-        None => true,
-        Some((u, _)) => {
-            compare_exact(
-                t,
-                u,
-                "parameters of crossings along one line, ordered exactly as the crossings are sorted",
-            ) == Ordering::Less
-        }
-    };
-    let mut first: Option<(f64, FaceId)> = None;
-    let mut undecided: Option<(f64, FaceId)> = None;
-    for (&target, index) in targets.iter().zip(indices) {
-        let crossings = world
-            .body(target)
-            .line_crossings(line, range, Some(index))
-            .map_err(|error| crossing_failure(world, error))?;
-        let Some(crossing) = crossings.first() else {
-            continue;
+    let in_material = targets
+        .iter()
+        .zip(indices)
+        .any(|(&body, index)| enters_at(world, body, index, line));
+    let crossings = crossings_of(world, targets, indices, line, range);
+    if in_material {
+        let back = match &crossings {
+            Ok(crossings) => back_of(crossings, 0.0, range.lo()),
+            Err(_) => 0.0,
         };
-        match crossing.passage {
-            Passage::Enter if earlier(crossing.t, first) => first = Some((crossing.t, crossing.face)),
-            Passage::Undecided if earlier(crossing.t, undecided) => undecided = Some((crossing.t, crossing.face)),
-            Passage::Enter | Passage::Undecided => {}
-            // The range begins in front of the box of every body of the scope, so the line comes from outside.
+        return Ok((0.0, back));
+    }
+    let crossings = crossings.map_err(|error| crossing_failure(world, error))?;
+    let ahead = crossings
+        .iter()
+        .find(|c| classify(c.t, MAX_LOCAL_TOL) == Comparison::Greater);
+    let start = match ahead {
+        None => return Ok((0.0, 0.0)),
+        Some(crossing) => match crossing.passage {
+            Passage::Enter => crossing.t,
+            Passage::Undecided => return Err(undecided_start(world, instance, crossing.face)),
+            // The point lies outside every body of the scope, so the line enters before it leaves.
             Passage::Leave => Bug::raise(
                 BugKind::Inconsistent,
                 Module::Features,
-                vec![world.body(target).name().clone(), instance.sources[0].clone()],
-                format!("the axis {line:?} leaves a body over {range:?} before it enters it"),
+                vec![world.face(crossing.face).name().clone(), instance.sources[0].clone()],
+                format!("the axis {line:?} leaves a body ahead of a point outside of it"),
             ),
-        }
-    }
-    match (first, undecided) {
-        (Some((t, _)), None) => Ok(Some(t)),
-        (Some((t, _)), Some((u, face))) => {
-            if earlier(t, Some((u, face))) {
-                Ok(Some(t))
-            } else {
-                Err(undecided_start(world, instance, face))
+        },
+    };
+    Ok((start, back_of(&crossings, start, range.lo())))
+}
+
+/// True if the point of `line` lies in the material of `body`, or on its boundary where the line enters it or runs
+/// along it (within the angular resolution of the plane of the face).
+fn enters_at(world: &World, body: BodyId, index: &FaceIndex, line: &Line) -> bool {
+    match world.body(body).classify(line.origin(), Some(index)) {
+        Containment3::Inside => true,
+        Containment3::Outside => false,
+        Containment3::OnFace(face, uv) => {
+            match line
+                .direction()
+                .side_within(world.face(face).normal(uv), 1.0, ANGULAR_RESOLUTION)
+            {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
             }
         }
-        (None, Some((_, face))) => Err(undecided_start(world, instance, face)),
-        (None, None) => Ok(None),
+    }
+}
+
+/// The crossings of `line` over `range` with every body of the scope, sorted by their parameter.
+fn crossings_of(
+    world: &World,
+    targets: &[BodyId],
+    indices: &[FaceIndex],
+    line: &Line,
+    range: Range,
+) -> Result<Vec<LineCrossing>, LineCrossingError> {
+    let mut crossings = Vec::new();
+    for (&body, index) in targets.iter().zip(indices) {
+        crossings.extend(world.body(body).line_crossings(line, range, Some(index))?);
+    }
+    crossings.sort_by(|a, b| {
+        compare_exact(
+            a.t,
+            b.t,
+            "parameters of crossings along one line, sorted exactly as each body sorts its own",
+        )
+    });
+    Ok(crossings)
+}
+
+/// The back of a tool that starts at `start`, see [`part_start`]: `lo` without a crossing behind the start, the start
+/// itself if the nearest crossing behind it enters the material, otherwise the middle between that crossing and the
+/// start.
+fn back_of(crossings: &[LineCrossing], start: f64, lo: f64) -> f64 {
+    let behind = crossings
+        .iter()
+        .rev()
+        .find(|c| classify(c.t - start, MAX_LOCAL_TOL) == Comparison::Less);
+    match behind {
+        None => lo,
+        Some(crossing) => match crossing.passage {
+            Passage::Enter => start,
+            Passage::Leave | Passage::Undecided => (crossing.t + start) / 2.0,
+        },
     }
 }
 
@@ -702,10 +764,9 @@ fn undecided_start(world: &World, instance: &Instance, face: FaceId) -> FeatureE
 }
 
 /// The failure of the crossings of the axis of a hole with a body, with the face it names.
-fn crossing_failure(world: &World, error: pm_face_algorithms::LineCrossingError) -> FeatureError {
+fn crossing_failure(world: &World, error: LineCrossingError) -> FeatureError {
     let face = match error {
-        pm_face_algorithms::LineCrossingError::InSurface(f)
-        | pm_face_algorithms::LineCrossingError::IntersectionFailed(f, _) => f,
+        LineCrossingError::InSurface(f) | LineCrossingError::IntersectionFailed(f, _) => f,
     };
     FeatureError::Operation(OperationFailure {
         operation: OperationKind::LineCrossings,

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_naming::{Name, NameBody, Reference, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, tan};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt, tan};
 use pm_sketch::{Sketch, SketchEdit};
 
 use crate::prelude::*;
@@ -335,15 +335,14 @@ fn a_countersink_is_a_cone_from_its_diameter_at_the_start_down_to_the_bore() {
 }
 
 #[test]
-fn a_hole_from_the_part_starts_where_the_axis_enters_and_from_the_sketch_at_the_point() {
-    // The block from z = -2.5 to 2.5, the points on Top in its middle. From the part the counterbore starts at the top
-    // face, as Onshape does; from the sketch at z = 0, so that the material above stays and the cap of the tool lies in
-    // it.
+fn a_hole_at_a_point_in_the_material_starts_at_the_point_from_the_part_and_from_the_sketch() {
+    // The block from z = -2.5 to 2.5, the point on Top in its middle: the counterbore starts at z = 0 either way, as
+    // Onshape builds a point in the material; the material above stays and the cap of the tool lies in it.
     let head = HoleHead::Counterbore {
         diameter: 4.0,
         depth: 1.0,
     };
-    for (start, shoulder_z, start_in_result) in [(HoleStart::Part, 1.5, false), (HoleStart::Sketch, -1.0, true)] {
+    for start in [HoleStart::Part, HoleStart::Sketch] {
         let (mut part, at) = block(ExtrudeExtent::Symmetric(5.0));
         let (sketch, names) = points_on(&mut part, PlaneChoice::Base(BasePlane::Top), &[(5.0, 5.0)]);
         let locations = located(&part, sketch, &names);
@@ -357,26 +356,83 @@ fn a_hole_from_the_part_starts_where_the_axis_enters_and_from_the_sketch_at_the_
         let hole = drill(&mut part, locations, scope, &holes).expect("the hole");
         let state = after(&part, hole);
         let feature = part.features()[hole].name();
-        let shoulder = crate::tests::distance_to_role(state, feature, Token::Shoulder, Vec3::new(6.5, 5.0, shoulder_z));
+        let shoulder = crate::tests::distance_to_role(state, feature, Token::Shoulder, Vec3::new(6.5, 5.0, -1.0));
         assert!(shoulder < 1e-9, "{start:?}: {shoulder}");
-        assert_eq!(
-            roles_of(state, feature).contains(&Token::Start),
-            start_in_result,
-            "{start:?}"
-        );
+        assert!(roles_of(state, feature).contains(&Token::Start), "{start:?}");
         let removed = PI * 4.0 * 1.0 + PI * R * R * 0.5 + cone(R, tip_height());
         assert_volume(volume(state), 1000.0 - removed);
     }
 }
 
 #[test]
-fn a_hole_whose_axis_misses_the_scope_fails_with_its_point() {
-    let (_, result, names) = drill_top(&[(30.0, 5.0)], &Holes::through());
+fn a_hole_from_the_part_at_a_point_on_a_face_clears_up_to_the_middle_of_the_gap_behind_it() {
+    // A plate from z = 0 to 2 and one from 4 to 6, both in the scope; a counterbore down from the top of the lower
+    // plate. Its tool runs back from the start to z = 3, the middle of the gap, and leaves the upper plate whole.
+    let (mut part, lower) = block(ExtrudeExtent::OneSide(EndCondition::Blind(2.0)));
+    let name = part.new_feature_name(Token::Plane);
+    let definition = crate::PlaneDefinition::Offset {
+        base: PlaneChoice::Base(BasePlane::Top),
+        distance: 4.0,
+        reverse: false,
+    };
+    let plane = part.insert(Feature::Plane(crate::PlaneFeature::new(name, definition, false)));
+    part.regenerate(plane).expect("the plane");
+    let on_plane = {
+        let state = after(&part, plane);
+        PlaneChoice::On(Reference::new(state, part.features()[plane].name().clone()).expect("the plane exists"))
+    };
+    let sketch = sketch_on(&mut part, on_plane, &rectangle(0.0, 0.0, 20.0, 10.0));
+    let upper = extrude_into(
+        &mut part,
+        sketch,
+        &[0],
+        ExtrudeExtent::OneSide(EndCondition::Blind(2.0)),
+        false,
+        ToolOperation::NewBody,
+    )
+    .expect("the upper plate");
+    let state = after(&part, upper);
+    let scope: Vec<Reference> = state
+        .bodies()
+        .iter()
+        .map(|&body| Reference::new(state, state.world().body(body).name().clone()).expect("a body"))
+        .collect();
+    let top = PlaneChoice::On(end_cap(&part, lower));
+    let (points, names) = points_on(&mut part, top, &[(5.0, 5.0)]);
+    let locations = located(&part, points, &names);
+    let holes = Holes {
+        shape: shape(HoleHead::Counterbore {
+            diameter: 4.0,
+            depth: 0.5,
+        }),
+        ..Holes::through()
+    };
+    let at = drill(&mut part, locations, scope, &holes).expect("the hole");
+    let state = after(&part, at);
+    assert_volume(volume(state), 400.0 + 400.0 - PI * 4.0 * 0.5 - PI * R * R * 1.5);
+    assert!(!roles_of(state, part.features()[at].name()).contains(&Token::Start));
+}
+
+#[test]
+fn an_instance_whose_axis_misses_the_scope_starts_at_its_point_and_cuts_what_it_reaches() {
+    // Beside the block, the axis 0.5 off its side x = 20: the bore of radius 1 still cuts into it, from the point.
+    let (part, result, _) = drill_top(&[(20.5, 5.0)], &Holes::through());
+    let at = result.expect("the hole");
+    // The circular segment of a circle of radius 1 beyond a chord 0.5 from its centre: π/3 − √3/4.
+    let segment = PI / 3.0 - sqrt(3.0) / 4.0;
+    assert_volume(volume(after(&part, at)), 1000.0 - segment * 5.0);
+    // Beside the block by more than the radius it cuts nothing, and beside a hole that cuts it builds.
+    let (_, result, _) = drill_top(&[(30.0, 5.0)], &Holes::through());
     assert!(
-        matches!(result, Err(FeatureError::Parameter(ParameterError::HoleMissesScope { ref point })) if *point == names[0]),
+        matches!(result, Err(FeatureError::Parameter(ParameterError::NothingRemoved))),
         "{result:?}"
     );
-    // From the sketch, through all along the normal: the block lies behind the plane of the sketch.
+    let (part, result, _) = drill_top(&[(30.0, 5.0), (5.0, 5.0)], &Holes::through());
+    assert_volume(
+        volume(after(&part, result.expect("the hole"))),
+        1000.0 - PI * R * R * 5.0,
+    );
+    // From the sketch, through all along the normal: the block lies behind the plane of the sketch, no tool.
     let holes = Holes {
         start: HoleStart::Sketch,
         flip: true,
@@ -384,10 +440,7 @@ fn a_hole_whose_axis_misses_the_scope_fails_with_its_point() {
     };
     let (_, result, _) = drill_top(&[(5.0, 5.0)], &holes);
     assert!(
-        matches!(
-            result,
-            Err(FeatureError::Parameter(ParameterError::HoleMissesScope { .. }))
-        ),
+        matches!(result, Err(FeatureError::Parameter(ParameterError::NothingRemoved))),
         "{result:?}"
     );
 }
@@ -468,11 +521,11 @@ fn points_at_one_place_are_one_instance_with_both_as_sources() {
 
 #[test]
 fn a_countersink_into_a_cylinder_keeps_the_cylinder_in_front_of_it() {
-    // A cylinder of radius 5 about z from z = 0 to 10, the point on Front at (3, 5): the axis along y enters the
-    // mantle at y = -4, where it is slanted. Towards x = 0 the mantle lies in front of the start, so the cylinder in
-    // front of the countersink cuts it and stays.
+    // A cylinder of radius 5 about the line x = 0, y = 10 from z = 0 to 10, the point on Front at (3, 5) in front of
+    // it: the axis along y enters the mantle ahead at y = 6, where it is slanted. Towards x = 0 the mantle lies in
+    // front of the start, so the cylinder in front of the countersink cuts it and stays.
     let mut part = Part::new(Arc::new(Collect::default()));
-    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 5.0));
+    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 10.0, 5.0));
     let round = extrude_into(
         &mut part,
         sketch,
@@ -631,9 +684,10 @@ fn measures_that_do_not_fit_fail_before_anything_is_built() {
 
 #[test]
 fn a_start_at_the_part_that_the_tolerance_leaves_undecided_fails() {
-    // The axis along y at x = 5 grazes the cylinder of radius 5 about z: where the hole would start is not decided.
+    // The axis along y at x = 5 from a point in front grazes the cylinder of radius 5 about x = 0, y = 10: where the
+    // hole would start is not decided.
     let mut part = Part::new(Arc::new(Collect::default()));
-    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 5.0));
+    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 10.0, 5.0));
     let round = extrude_into(
         &mut part,
         sketch,
@@ -651,13 +705,44 @@ fn a_start_at_the_part_that_the_tolerance_leaves_undecided_fails() {
         matches!(&result, Err(FeatureError::Parameter(ParameterError::HoleStartUndecided { point, .. })) if *point == names[0]),
         "{result:?}"
     );
-    // An axis in the plane of a side face of the block cannot be crossed.
-    let (_, result, _) = drill_top(&[(0.0, 5.0)], &Holes::through());
+    // From a point in front of a block from x = 2 whose axis runs in the plane of its side face y = 0, the crossings
+    // cannot be found.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let sketch = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &rectangle(2.0, 0.0, 20.0, 10.0),
+    );
+    let at = extrude_into(
+        &mut part,
+        sketch,
+        &[0],
+        ExtrudeExtent::OneSide(EndCondition::Blind(5.0)),
+        false,
+        ToolOperation::NewBody,
+    )
+    .expect("the block");
+    let (points, names) = points_on(&mut part, PlaneChoice::Base(BasePlane::Right), &[(0.0, 2.5)]);
+    let locations = located(&part, points, &names);
+    let holes = Holes {
+        flip: true,
+        ..Holes::through()
+    };
+    let scope = vec![body_reference(&part, at)];
+    let result = drill(&mut part, locations, scope, &holes);
     assert!(
         matches!(&result, Err(FeatureError::Operation(f)) if f.operation == OperationKind::LineCrossings
             && matches!(f.error, OperationError::LineCrossings(pm_face_algorithms::LineCrossingError::InSurface(_)))),
         "{result:?}"
     );
+}
+
+#[test]
+fn a_half_hole_on_the_edge_of_a_face_starts_at_its_point() {
+    // The point on the edge of the top at y = 0: the axis runs in the side face, the hole cuts half a bore.
+    let (part, result, _) = drill_top(&[(5.0, 0.0)], &Holes::through());
+    let at = result.expect("the half hole");
+    assert_volume(volume(after(&part, at)), 1000.0 - PI * R * R * 5.0 / 2.0);
 }
 
 #[test]

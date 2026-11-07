@@ -757,8 +757,6 @@ export const en = {
   'error.Parameter.ThreadNotWiderThanBore':
     'The major diameter of the thread ({n0} mm) must be larger than the hole ({n1} mm).',
   'error.Parameter.ThreadTooDeep': 'The thread ({n0} mm) is deeper than the hole ({n1} mm).',
-  'error.Parameter.HoleMissesScope':
-    'The hole at {o0} does not meet the chosen bodies. Reverse the direction, or choose other bodies or another start.',
   'error.Parameter.HoleStartUndecided':
     'Where the hole at {o0} starts is unclear: its axis grazes {o1} or runs through one of its edges. Move the point.',
   'error.Reference.WrongKind': 'A reference names the wrong kind of object.',

@@ -239,9 +239,6 @@ impl Coded for ParameterError {
             ParameterError::ThreadTooDeep { thread, depth } => {
                 data.segment("ThreadTooDeep").number(*thread).number(*depth);
             }
-            ParameterError::HoleMissesScope { point } => {
-                data.segment("HoleMissesScope").objects([point]);
-            }
             ParameterError::HoleStartUndecided { point, face } => {
                 data.segment("HoleStartUndecided").objects([point, face]);
             }
