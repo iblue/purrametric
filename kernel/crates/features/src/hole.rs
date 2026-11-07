@@ -263,7 +263,7 @@ impl HoleFeature {
     ///    back to the bottom; the drill point (`Tip`) of a blind hole up to the bore at its depth, or the cap behind
     ///    the scope (`End`) of a hole through all at far + m; the bore (`Bore`) back to the head; a counterbore as its
     ///    shoulder (`Shoulder`) and its cylinder (`Counterbore`), a countersink as its cone (`Countersink`) up to its
-    ///    diameter at the start and, from the part, the cylinder in front of it (`Entry`); the cap at the back
+    ///    diameter at the start and, where the tool runs back behind the start, the cylinder in front of it (`Entry`); the cap at the back
     ///    (`Start`). Starting at the part, the back lies at near − m and the first face runs on from the start to it,
     ///    so that the tool clears a slanted or curved face at the start and no face of the tool lies on the face of
     ///    the body; from the sketch the back lies at the start and what lies behind the sketch stays. The extension
@@ -569,7 +569,14 @@ impl HoleFeature {
     ) -> Result<ProfileLoop, FeatureError> {
         let role = |token| ctx.created(token, instance.sources.clone());
         let r = self.shape.diameter / 2.0;
-        let back = reach.back - reach.start;
+        // A tool that runs back by no more than the linear resolution runs back not at all: no segment of the
+        // half-section shorter than that.
+        let back = match classify(reach.back - reach.start, LINEAR_RESOLUTION) {
+            Comparison::Less => Some(reach.back - reach.start),
+            Comparison::Within | Comparison::Greater => None,
+        };
+        let runs_back = back.is_some();
+        let back = back.unwrap_or(0.0);
         // The bottom of the bore: (a, r) of its end at the far side, and the corner on the axis below it.
         let (bottom, bottom_role, depth) = match self.end {
             HoleEnd::Blind(depth) => (depth + r / tan(self.shape.tip_angle / 2.0), Token::Tip, depth),
@@ -596,7 +603,7 @@ impl HoleFeature {
                 let head = countersink_depth(diameter, self.shape.diameter, angle);
                 self.reaches_beyond(head, depth)?;
                 corners.push((Vec2::new(head, r), Token::Countersink));
-                if let HoleStart::Part = self.start {
+                if runs_back {
                     corners.push((Vec2::new(0.0, diameter / 2.0), Token::Entry));
                 }
                 diameter / 2.0

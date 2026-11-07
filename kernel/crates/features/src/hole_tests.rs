@@ -365,6 +365,43 @@ fn a_hole_at_a_point_in_the_material_starts_at_the_point_from_the_part_and_from_
 }
 
 #[test]
+fn a_countersink_at_a_point_in_the_material_has_no_cylinder_in_front_of_it() {
+    // The point in the middle of the block from z = -2.5 to 2.5: the tool starts at the point and runs not back, so
+    // the countersink ends at its diameter in the plane of the point.
+    let (mut part, at) = block(ExtrudeExtent::Symmetric(5.0));
+    let (sketch, names) = points_on(&mut part, PlaneChoice::Base(BasePlane::Top), &[(5.0, 5.0)]);
+    let locations = located(&part, sketch, &names);
+    let holes = Holes {
+        shape: shape(HoleHead::Countersink {
+            diameter: 4.0,
+            angle: PI / 2.0,
+        }),
+        ..Holes::through()
+    };
+    let scope = vec![body_reference(&part, at)];
+    let hole = drill(&mut part, locations, scope, &holes).expect("the hole");
+    let state = after(&part, hole);
+    let frustum = PI * 1.0 / 3.0 * (4.0 + 2.0 + 1.0);
+    assert_volume(volume(state), 1000.0 - frustum - PI * R * R * 1.5);
+    assert_eq!(
+        roles_of(state, part.features()[hole].name()),
+        vec![Token::Start, Token::Bore, Token::Countersink]
+    );
+}
+
+#[test]
+fn a_hole_from_the_part_whose_point_has_nothing_ahead_starts_where_it_enters_from_behind() {
+    // The point on the floor of the block, the hole down and away from it: nothing lies ahead, so the hole starts at
+    // the top, where the axis enters coming from behind, and goes through the block.
+    let (mut part, at) = high_block();
+    let (sketch, names) = points_on(&mut part, PlaneChoice::Base(BasePlane::Top), &[(5.0, 5.0)]);
+    let locations = located(&part, sketch, &names);
+    let scope = vec![body_reference(&part, at)];
+    let hole = drill(&mut part, locations, scope, &Holes::through()).expect("the hole");
+    assert_volume(volume(after(&part, hole)), 1000.0 - PI * R * R * 5.0);
+}
+
+#[test]
 fn a_hole_from_the_part_at_a_point_on_a_face_clears_up_to_the_middle_of_the_gap_behind_it() {
     // A plate from z = 0 to 2 and one from 4 to 6, both in the scope; a counterbore down from the top of the lower
     // plate. Its tool runs back from the start to z = 3, the middle of the gap, and leaves the upper plate whole.
