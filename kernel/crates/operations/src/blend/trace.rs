@@ -7223,11 +7223,11 @@ impl<'w> Builder<'w> {
     fn pierced_beyond(&self, piece: &TracedPiece, x: EdgeRef<'_>, v: VertexId) -> Result<Option<Pierced>, BlendError> {
         let at_start = x.start().is_some_and(|w| w.id() == v);
         let s_v = if at_start { x.t0() } else { x.t1() };
-        let reach = x.curve().parameter_reach(s_v, BLEND_EXTENSION_LIMIT * piece.width);
-        let (s0, s1) = if at_start {
-            (s_v - reach, s_v)
-        } else {
-            (s_v, s_v + reach)
+        let Some((s0, s1)) = x
+            .curve()
+            .defined_reach(s_v, BLEND_EXTENSION_LIMIT * piece.width, at_start)
+        else {
+            return Ok(None);
         };
         let tol = floored_tolerance(x.tolerance());
         let hits = x
@@ -7365,7 +7365,6 @@ impl<'w> Builder<'w> {
             .get(&(piece.edge, k))
             .copied()
             .unwrap_or(BLEND_EXTENSION_LIMIT * piece.width);
-        let reach = e.curve().parameter_reach(s_v, length);
         let edge = self.world.edge(piece.edge);
         let middle = (edge.t0() + edge.t1()) / 2.0;
         let on_contact = if k == 0 {
@@ -7393,6 +7392,10 @@ impl<'w> Builder<'w> {
             // crosses strictly inside.
             Comparison::Within | Comparison::Greater => return Ok(None),
         }
+        // The edge of a boolean on a traced intersection: its branch may end nearer behind the vertex than the extension.
+        let Some(on_edge) = e.curve().defined_reach(s_v, length, at_start) else {
+            return Ok(None);
+        };
         let search = ContinuationSearch {
             contact: piece.contact(side),
             on_contact,
@@ -7400,11 +7403,7 @@ impl<'w> Builder<'w> {
             end: if k == 0 { edge.t0() } else { edge.t1() },
             edge: e,
             s_v,
-            on_edge: if at_start {
-                (s_v - reach, s_v)
-            } else {
-                (s_v, s_v + reach)
-            },
+            on_edge,
             outwards: if at_start {
                 Comparison::Less
             } else {
