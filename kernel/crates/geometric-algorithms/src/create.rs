@@ -956,44 +956,44 @@ pub(crate) fn uv_box_on(
         "a reach is not negative, got {reach}"
     );
     let table = unrolled(curve, surface, t0, t1)?;
-    let grow = surface.parameter_reach(table.iter().map(|&(_, uv)| uv), reach) + largest_bulge(&table);
-    let uv = Box2::from_points(table.into_iter().map(|(_, uv)| uv));
+    let grow = surface.parameter_reach(table.iter().map(|&(_, uv)| uv), reach);
+    let uv = Box2::from_points(table.iter().map(|&(_, uv)| uv).chain(tops_between_samples(&table)));
     Ok(Box2::new(uv.min - grow, uv.max + grow))
 }
 
-/// How far the unrolled curve may leave the box of the samples of `table` between two of them, per coordinate: the
-/// sagitta h² / 8 · |f''| of the longer step h about a sample, f'' the second divided difference of the three samples
-/// there. An extremum between two samples lies at most h / 2 from one of them.
+/// The extrema of each coordinate of the unrolled curve between the samples of `table`: of the parabola through each
+/// three neighbouring samples, where its vertex lies among them, the sample in the middle in the other coordinate. A
+/// coordinate that runs monotonically over the three has none.
 ///
 /// Decision: part of the box, because the extremum of a curve lies between its samples as a rule. A closed curve of 20
 /// spans along a cylinder of radius 12.8 mm passed its top between samples 1.5 mm apart, 1.1 · 10⁻² mm beyond their
 /// box, and a search in that box cut the intersection there into three branches. Rejected: a larger reach at the
-/// caller, which knows nothing of the samples and would grow every box; more samples, which only shrink the bulge.
+/// caller, which knows nothing of the samples and would grow every box; growing the box by the largest sagitta of the
+/// table, which widens it along coordinates that have no extremum there; more samples, which only shrink the gap.
 ///
 /// # Cost
 /// O(samples), no allocation.
-fn largest_bulge(table: &[(f64, Vec2)]) -> Vec2 {
-    let mut bulge = Vec2::ZERO;
-    for w in table.windows(3) {
+fn tops_between_samples(table: &[(f64, Vec2)]) -> impl Iterator<Item = Vec2> + '_ {
+    table.windows(3).flat_map(|w| {
         let [(ta, a), (tb, b), (tc, c)] = [w[0], w[1], w[2]];
-        let (before, after) = (tb - ta, tc - tb);
-        let second = (((c - b) * (1.0 / after)) - ((b - a) * (1.0 / before))) * (2.0 / (tc - ta));
-        let step = larger_exact(before, after, "the two steps about a sample; a tie changes nothing");
-        let sagitta = step * step / 8.0;
-        bulge = Vec2::new(
-            larger_exact(
-                bulge.x,
-                second.x.abs() * sagitta,
-                "bulges at the samples, of which the largest bounds all; a tie changes nothing",
-            ),
-            larger_exact(
-                bulge.y,
-                second.y.abs() * sagitta,
-                "bulges at the samples, of which the largest bounds all; a tie changes nothing",
-            ),
-        );
-    }
-    bulge
+        let vertex = |a: f64, b: f64, c: f64| {
+            let first = (b - a) / (tb - ta);
+            let second = ((c - b) / (tc - tb) - first) / (tc - ta);
+            let slope = |t: f64| first + second * (2.0 * t - ta - tb);
+            let inside = compare_exact(
+                slope(ta) * slope(tc),
+                0.0,
+                "the slopes of a parabola at its ends: a vertex within rounding of an end is the sample there",
+            ) == Ordering::Less;
+            inside.then(|| {
+                let t = (ta + tb) / 2.0 - first / (2.0 * second);
+                a + first * (t - ta) + second * (t - ta) * (t - tb)
+            })
+        };
+        let u = vertex(a.x, b.x, c.x).map(|x| Vec2::new(x, b.y));
+        let v = vertex(a.y, b.y, c.y).map(|y| Vec2::new(b.x, y));
+        u.into_iter().chain(v)
+    })
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::pcurve_on`].
@@ -1708,19 +1708,21 @@ mod tests {
 
     #[test]
     fn the_box_on_a_surface_holds_the_top_of_a_curve_between_its_samples() {
-        // A circle whose samples miss the extremes of its coordinates: the frame is turned against the axes of the plane.
+        // A circle whose samples miss the extremes of its coordinates by 0.19: the frame is turned against the axes of
+        // the plane. The parabolas reach them within their error, of the fourth order in the step, about 0.01.
         let plane = Surface::Plane(Plane::new(
             Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
         ));
-        let radial = Vec3::new(0.3_f64.sin(), 0.3_f64.cos(), 0.0);
+        let (sin, cos) = sin_cos(0.3);
         let radius = 10.0;
         let circle = Curve::Circle(Circle::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, radial).expect("not parallel"),
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::new(sin, cos, 0.0)).expect("not parallel"),
             radius,
         ));
-        let uv = circle.uv_box_on(&plane, 0.0, TAU, 0.0).expect("a smooth curve");
+        let uv = circle.uv_box_on(&plane, 0.0, TAU, 0.02).expect("a smooth curve");
         assert!(uv.max.x >= radius && uv.min.x <= -radius, "{uv:?}");
         assert!(uv.max.y >= radius && uv.min.y <= -radius, "{uv:?}");
+        assert!(uv.max.x < radius + 0.05 && uv.max.y < radius + 0.05, "{uv:?}");
     }
 
     #[test]
