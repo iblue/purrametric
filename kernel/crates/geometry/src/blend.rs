@@ -12,7 +12,7 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Newton, SolveError,
+    ANGULAR_RESOLUTION, BitHash, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Newton, Range, SolveError,
     Transform, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact, compare_with_tolerance, cos, floored_tolerance,
     larger_exact, largest_exact, sin, smaller_exact, smallest_exact,
 };
@@ -323,6 +323,55 @@ impl BlendSection {
                 (left.is_constant() && right.is_constant()).then(|| [left.at(0.0), right.at(0.0)])
             }
         }
+    }
+
+    /// The same cross section with its two sides exchanged, for the supports in the other order: a circle is symmetric
+    /// and stays as it is, the offsets of a chamfer change places.
+    ///
+    /// Addition: the one conversion from the side of a chain, seen from outside, to the side of the edge of a blend.
+    ///
+    /// # Returns
+    /// The cross section with `left` and `right` exchanged.
+    ///
+    /// # Cost
+    /// O(1) for a circle; a clone of the courses of a chamfer.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{BlendSection, Law};
+    ///
+    /// let chamfer = Arc::new(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0)));
+    /// assert_eq!(BlendSection::swapped(&chamfer).constant_offsets(), Some([2.0, 1.0]));
+    /// ```
+    pub fn swapped(section: &Arc<BlendSection>) -> Arc<BlendSection> {
+        match section.as_ref() {
+            BlendSection::Circular(_) => section.clone(),
+            BlendSection::Chamfer(left, right) => Arc::new(BlendSection::Chamfer(right.clone(), left.clone())),
+        }
+    }
+
+    /// Whether the cross section is that of a ball that rolls along the edge: a chamfer has no ball, so nothing of it
+    /// rolls along a cliff edge, runs out where its supports become tangent, or forms a sphere at a corner.
+    ///
+    /// Addition: what the operation asks before each of those, one question instead of a match on every kind.
+    ///
+    /// # Returns
+    /// True for a circular section, false for a chamfer.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{BlendSection, Law};
+    ///
+    /// assert!(BlendSection::Circular(Law::Constant(1.0)).rolls_a_ball());
+    /// assert!(!BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)).rolls_a_ball());
+    /// ```
+    pub fn rolls_a_ball(&self) -> bool {
+        matches!(self, BlendSection::Circular(_))
     }
 
     /// An upper bound of the size of the cross section along the edge: the largest radius, or the largest offset of
@@ -1968,10 +2017,9 @@ impl Blended {
         match self.shape {
             CrossShape::Arc { radius } => {
                 let centre = self.centre_at(u);
-                let radius = match self.procedural() {
-                    Some(_) => self.contact_at(SupportSide::Left, u).map_or(radius, |c| c.dist(centre)),
-                    None => radius,
-                };
+                let radius = self
+                    .contact_at(SupportSide::Left, u)
+                    .map_or(radius, |c| (c - centre).length());
                 (x - centre).length() - radius
             }
             CrossShape::Chord { middle, .. } => {
@@ -2209,6 +2257,81 @@ impl Blended {
             )
         };
         (unroll(atan2(s.y, s.x), near_u, TAU), across * (s.length() - rho))
+    }
+
+    /// The range of the place v over the box `region` in the parameters of the surface, unrolled next to `near_u`: the
+    /// hull of its corners under [`Blended::place_of`]; on the plane of a ring, whose place v is the radius, the
+    /// nearest and the farthest point of the box from its centre, which its corners do not show where the box holds the
+    /// centre or reaches around it.
+    ///
+    /// Addition: how wide a box of curves on the blend is across it, for the region of a cut.
+    ///
+    /// # Returns
+    /// The range (lo, hi) of v.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{BlendSection, BlendStart, BlendSupport, Curve, Frame, Law, Line, NormalSide, Plane, Surface};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let plane = |normal| Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, normal, Vec3::X).expect("a frame")));
+    /// let chord = Surface::blend(
+    ///     &BlendSupport::Surface(plane(-Vec3::Y), NormalSide::Negative),
+    ///     &BlendSupport::Surface(plane(Vec3::Z), NormalSide::Negative),
+    ///     &Arc::new(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0))),
+    ///     &Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+    ///     0.0,
+    ///     5.0,
+    ///     true,
+    ///     BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
+    /// )
+    /// .expect("fits");
+    /// let region = Box2::new(Vec2::new(0.0, -0.5), Vec2::new(1.0, 0.25));
+    /// assert_eq!(chord.places_across(region, 0.5), (-0.5, 0.25));
+    /// ```
+    pub fn places_across(&self, region: Box2, near_u: f64) -> (f64, f64) {
+        if let PlaceMap::Polar { rho, across } = self.map {
+            let nearest = Vec2::new(
+                clamp_exact(
+                    0.0,
+                    region.min.x,
+                    region.max.x,
+                    "the centre of a ring into a box of its curves",
+                ),
+                clamp_exact(
+                    0.0,
+                    region.min.y,
+                    region.max.y,
+                    "the centre of a ring into a box of its curves",
+                ),
+            );
+            let farthest = largest_exact(
+                [
+                    region.min,
+                    region.max,
+                    Vec2::new(region.min.x, region.max.y),
+                    Vec2::new(region.max.x, region.min.y),
+                ]
+                .map(|s| s.length()),
+                0.0,
+                "distances of the corners of a box from a point, of which the largest bounds it",
+            );
+            let ends = [across * (nearest.length() - rho), across * (farthest - rho)];
+            return Range::hull(ends).expect("two ends").ends();
+        }
+        let across = [
+            region.min,
+            region.max,
+            Vec2::new(region.min.x, region.max.y),
+            Vec2::new(region.max.x, region.min.y),
+        ]
+        .map(|s| self.place_of(s, near_u).y);
+        Range::hull(across).expect("a box has corners").ends()
     }
 
     /// The place v as a place of the cross section: on a circle rolled into (−π, π] about the shoulder point; a chord
@@ -4004,6 +4127,15 @@ mod tests {
     }
 
     #[test]
+    fn a_swapped_section_exchanges_the_offsets_of_a_chamfer_and_keeps_a_circle() {
+        let round = Arc::new(BlendSection::Circular(Law::Constant(2.0)));
+        assert!(Arc::ptr_eq(&BlendSection::swapped(&round), &round));
+        let chord = chamfer(1.0, 2.0);
+        assert_eq!(BlendSection::swapped(&chord).constant_offsets(), Some([2.0, 1.0]));
+        assert!(round.rolls_a_ball() && !chord.rolls_a_ball());
+    }
+
+    #[test]
     fn a_part_of_a_chamfer_is_a_chamfer_with_both_courses_restricted() {
         let whole = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 }]);
         let section = BlendSection::Chamfer(whole.clone(), Law::Constant(2.0));
@@ -4492,6 +4624,12 @@ mod tests {
             }
             // Its range ends at the centre of the ring only where the margin reaches it.
             assert!(lo > -6.0 && hi > 0.0);
+            // The box of a whole contact circle has corners far beyond it and holds the centre: the places across it
+            // reach from the centre to the corners, and hold the band.
+            let (vl, vr) = b.contact_places();
+            let rim = b.contact(SupportSide::Right, 0.0, TAU).expect("exact").on_blend;
+            let (near, far) = b.places_across(rim.bounding_box(0.0, TAU), 0.0);
+            assert!(near <= vl && vr <= far, "{near}, {far} around {vl}, {vr}");
         }
     }
 
