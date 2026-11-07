@@ -10,8 +10,9 @@
 //! (u, v) of each surface changes in each direction by at most 1 / [`MARCH_STEPS_PER_SPAN`] of the width of its span;
 //! the predictor p = x + h · T + h²/2 · κ with (u, v) from the displacement by the derivatives of both surfaces; the
 //! corrector pulls p onto both surfaces in the plane through p perpendicular to T. A step is halved where the corrector
-//! does not converge, moves p further than h · [`MARCH_TARGET_ANGLE`] (it would have found another branch) or the tangent
-//! turns by more than [`MARCH_MAX_ANGLE`]. Ahead runs along n_a × n_b, behind against it; (u, v) run on across the seam
+//! does not converge, moves p further than h · [`MARCH_TARGET_ANGLE`] (it would have found another branch), moves
+//! (u, v) by more than [`MARCH_JUMP_SPANS`] (it would have found another sheet) or the tangent turns by more than
+//! [`MARCH_MAX_ANGLE`]. Ahead runs along n_a × n_b, behind against it; (u, v) run on across the seam
 //! of a periodic surface (unrolled).
 //!
 //! **The end of a branch**: where its predictor crosses the bound of the range of a surface, at the point of the bound,
@@ -131,6 +132,13 @@ pub const MARCH_MIN_STEP: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
 /// The fewest steps with which tracing crosses a span of each surface. So every span holds at least one inner node,
 /// and a shape within a span cannot vanish between two nodes whose tangents happen to match.
 pub const MARCH_STEPS_PER_SPAN: f64 = 2.0;
+
+/// How many spans of a surface a step of tracing may move (u, v) in each direction, measured from its node, before it
+/// counts as a jump to another sheet of the surface: twice what the step width allows along the tangent
+/// (1 / [`MARCH_STEPS_PER_SPAN`] of a span), so that a step at its width whose rates grow on the way is no jump, and
+/// less than the two spans of a half turn of a circle, the nearest other sheet of a sweep along it that lies in the
+/// same plane. Depends on [`MARCH_STEPS_PER_SPAN`].
+pub const MARCH_JUMP_SPANS: f64 = 2.0 / MARCH_STEPS_PER_SPAN;
 
 /// The most steps in a chunk of the guide. At the full turn per step a chunk is about a full circle (2π /
 /// [`MARCH_TARGET_ANGLE`] ≈ 63): an intersection of the size of a face needs one or two chunks, and tracing runs at
@@ -1037,6 +1045,7 @@ impl SurfacePair {
                             "a distance against the bound of the march for a jump, with its margin",
                         ) != Ordering::Greater
                     })
+                    .filter(|q| self.stays_on_sheet(node, q))
                     .map(|q| (q, None)),
             };
             if let Some((q, Some((DomainLimit::Pole, side, axis)))) = next
@@ -1081,6 +1090,36 @@ impl SurfacePair {
             return Step::Fold;
         }
         Step::Singular(self.singular_end(node, sign, h0))
+    }
+
+    /// True if the step from `node` to `to` keeps to the sheet of each surface: (u, v) moved by at most
+    /// [`MARCH_JUMP_SPANS`], with `to` unrolled to `node` on the periodic surfaces ([`Self::unrolled`]).
+    ///
+    /// Decision: a step is also bounded in the parameter planes, not only in space. Where the surfaces touch, the
+    /// tangent of a node is uncertain, and where the branch runs straight with a parameter at rest the step width
+    /// reaches the model extent: from the point where a plane through the axis of a circle meets a side of a twisted
+    /// sweep along it (bug report 2026-11-07-002014, a straight edge of a profile twisted by 34°), a step of 500 m went
+    /// 8 m off the branch, which is within the margin of the corrector at that width. Since the side is nearly parallel
+    /// to the plane there, that moved v by 434 radians, and the corrector converged on another ruling of the sweep, in
+    /// the same plane and turned by little. The pieces between two nodes on different sheets met the accuracy nowhere,
+    /// and the refinement between them ran for 40 seconds. Now the step is halved like one the corrector refuses, and
+    /// the branch ends at the touch as at any singular point. Rejected: bounding the step width by the search region,
+    /// which the curve does not know; [`Self::within_step`] with its window of half a span each way, which is what a
+    /// regular step uses up, and doubled the steps of ordinary branches.
+    ///
+    /// A step onto the bound of a surface is not asked: it is bounded by its reach ([`step_reach`]), and at a pole,
+    /// where the parameter along the pole is free, a move in the parameters says nothing about the sheet.
+    ///
+    /// # Cost
+    /// The span widths of each surface at `node`.
+    fn stays_on_sheet(&self, node: &GuideNode, to: &GuidePoint) -> bool {
+        let to = self.unrolled(*to, &node.point());
+        [Side::A, Side::B].into_iter().all(|side| {
+            let uv = node.point().uv(side);
+            self.surface(side)
+                .span_window(uv, MARCH_JUMP_SPANS)
+                .contains(to.uv(side))
+        })
     }
 
     /// The last node where tracing ran into a singular point: the critical point of the distance near `node`, ahead
@@ -1912,29 +1951,26 @@ impl TracedBranch {
         if chunk.nodes.len() < 2 {
             return None;
         }
-        let mut nodes = chunk.nodes.clone();
-        if direction == Direction::Behind {
-            nodes.reverse();
-        }
-        let mut errors = Vec::with_capacity(nodes.len() - 1);
-        let mut cut = false;
-        // The pieces in the direction of travel, the nodes ascending in t: ahead from the first piece, behind from the
-        // last (at the seed side). A piece depends only on its two nodes, so the order changes nothing of a chunk that
-        // is refined to its end; it only decides where the pieces end when an exact point cannot be found.
         let ahead = direction == Direction::Ahead;
-        let mut i = if ahead { 0 } else { nodes.len() - 2 };
-        loop {
-            let (n0, n1) = (nodes[i], nodes[i + 1]);
+        // The nodes in the direction of travel, as the chunk holds them: those done, and on a stack those still to
+        // reach, the next on top. A node between two goes on the stack, so a refinement costs no shift of the nodes
+        // behind it. A piece depends only on its two nodes, so the order changes nothing of a chunk that is refined to
+        // its end; it only decides where the pieces end when an exact point cannot be found.
+        let mut done = Vec::with_capacity(chunk.nodes.len());
+        done.push(chunk.nodes[0]);
+        let mut pending: Vec<GuideNode> = chunk.nodes[1..].iter().rev().copied().collect();
+        let mut errors = Vec::with_capacity(chunk.nodes.len() - 1);
+        let mut cut = false;
+        while let Some(&to) = pending.last() {
+            let from = done[done.len() - 1];
+            // The piece with its nodes ascending in t.
+            let piece = if ahead { [from, to] } else { [to, from] };
+            let [n0, n1] = piece;
             let middle = (n0.t + n1.t) / 2.0;
             let [interpolated, ..] = polynomial(&piece_polynomial(&n0, &n1), 0.5, 0);
-            let Ok(exact) = self.exact_on(&nodes, middle) else {
+            let Ok(exact) = self.exact_on(&piece, middle) else {
                 // The pieces end at the node before this piece in the direction of travel.
                 cut = true;
-                if ahead {
-                    nodes.truncate(i + 1);
-                } else {
-                    nodes.drain(..=i);
-                }
                 break;
             };
             let joint = Joint {
@@ -1957,34 +1993,22 @@ impl TracedBranch {
                 ) == Ordering::Greater
                 && let Some(node) = self.pair.node(exact, middle)
             {
-                nodes.insert(i + 1, node);
-                // The half next in the direction of travel: ahead the first, behind the second.
-                if !ahead {
-                    i += 1;
-                }
+                pending.push(node);
                 continue;
             }
             let gap = self.pair.b.eval(exact.uv_b.x, exact.uv_b.y).dist(exact.position);
             errors.push(deviation + gap);
-            if ahead {
-                i += 1;
-                if i + 1 == nodes.len() {
-                    break;
-                }
-            } else {
-                if i == 0 {
-                    break;
-                }
-                i -= 1;
-            }
+            done.push(to);
+            pending.pop();
         }
-        if !ahead {
-            errors.reverse();
-        }
-        if nodes.len() < 2 {
+        if done.len() < 2 {
             return None;
         }
-        Some((GuideSpline::new(&nodes), errors, cut))
+        if !ahead {
+            done.reverse();
+            errors.reverse();
+        }
+        Some((GuideSpline::new(&done), errors, cut))
     }
 
     /// The period of a closed branch and the winding of (u, v) over it.

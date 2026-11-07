@@ -240,7 +240,19 @@ impl Surface {
     /// # Cost
     /// The span widths at `uv`.
     pub fn search_window(&self, uv: Vec2) -> Box2 {
-        let reach = self.span_widths(uv.x, uv.y) * SEARCH_WINDOW_SPANS;
+        self.span_window(uv, SEARCH_WINDOW_SPANS)
+    }
+
+    /// The window of `spans` spans ([`SurfaceEval::span_widths`]) about `uv` in each direction, unbounded where the
+    /// spans are.
+    ///
+    /// # Preconditions
+    /// `spans` is positive.
+    ///
+    /// # Cost
+    /// The span widths at `uv`.
+    pub fn span_window(&self, uv: Vec2, spans: f64) -> Box2 {
+        let reach = self.span_widths(uv.x, uv.y) * spans;
         Box2::new(uv - reach, uv + reach)
     }
 
@@ -383,6 +395,20 @@ mod tests {
         let start = Vec2::new(0.5, 1.0);
         let reach = Vec2::new(ANGLE_SPAN, ANGLE_SPAN) * SEARCH_WINDOW_SPANS;
         assert_eq!(sphere.search_window(start), Box2::new(start - reach, start + reach));
+    }
+
+    #[test]
+    fn the_window_of_some_spans_is_unbounded_where_the_spans_are_and_scales_with_their_number() {
+        let plane = Surface::Plane(Plane::new(axis()));
+        assert_eq!(plane.span_window(Vec2::new(1.0, 2.0), 3.0), Box2::unbounded());
+        let sphere = Surface::Sphere(Sphere::new(axis(), 2.0));
+        let start = Vec2::new(0.5, 1.0);
+        let reach = Vec2::new(ANGLE_SPAN, ANGLE_SPAN) * 3.0;
+        assert_eq!(sphere.span_window(start, 3.0), Box2::new(start - reach, start + reach));
+        assert_eq!(
+            sphere.span_window(start, SEARCH_WINDOW_SPANS),
+            sphere.search_window(start)
+        );
     }
 
     #[test]
