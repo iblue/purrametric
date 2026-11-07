@@ -1,4 +1,4 @@
-// The GPU's copy of a view (its faces, edges, regions and sketch curves with their slot states, and the sides of the
+// The GPU's copy of a view (its faces, edges, regions, sketch curves and outlines of threads with their slot states, and the sides of the
 // triangles of its faces where a display style draws them) and of the base planes and the construction planes.
 import type { NameId } from '@purrametric/protocol';
 
@@ -19,6 +19,7 @@ export class ViewBuffers {
   readonly triangleSides: SegmentBuffer;
   readonly regions: VertexBuffer;
   readonly curves: SegmentBuffer;
+  readonly threads: SegmentBuffer;
   readonly states: SlotStateTexture;
 
   constructor(gl: WebGL2RenderingContext) {
@@ -27,6 +28,7 @@ export class ViewBuffers {
     this.triangleSides = new SegmentBuffer(gl);
     this.regions = new VertexBuffer(gl, 'slotVertices');
     this.curves = new SegmentBuffer(gl);
+    this.threads = new SegmentBuffer(gl);
     this.states = new SlotStateTexture(gl);
   }
 
@@ -34,13 +36,14 @@ export class ViewBuffers {
    * Replaces the geometry; the states are those of `codeOf` (the emphasis code by name).
    *
    * # Cost
-   * One upload of the corner records, edge segments, region vertices, curve segments and slot states.
+   * One upload of the corner records, edge segments, region vertices, curve segments, thread segments and slot states.
    */
   upload(geometry: ViewGeometry, codeOf: (name: NameId) => number): void {
     this.faces.upload(geometry.corners, geometry.cornerCount);
     this.edges.upload(geometry.edgeSegments, geometry.edgeSegmentCount);
     this.regions.upload(geometry.regionVertices, geometry.regionVertexCount);
     this.curves.upload(geometry.curveSegments, geometry.curveSegmentCount);
+    this.threads.upload(geometry.threadSegments, geometry.threadSegmentCount);
     this.writeStates(geometry, codeOf);
   }
 
@@ -68,6 +71,7 @@ export class ViewBuffers {
     this.triangleSides.dispose();
     this.regions.dispose();
     this.curves.dispose();
+    this.threads.dispose();
     this.states.dispose();
   }
 }

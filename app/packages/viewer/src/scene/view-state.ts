@@ -10,6 +10,7 @@ import type {
   PlaneDisplay,
   Revived,
   SketchDisplay,
+  ThreadView,
   ViewKind,
 } from '@purrametric/protocol';
 import { EMPTY_VIEW, VIEW_KINDS } from '@purrametric/protocol';
@@ -84,6 +85,11 @@ export class ViewState {
   /** The construction planes that are shown. */
   get planes(): readonly Revived<PlaneDisplay>[] {
     return this.view.planes;
+  }
+
+  /** The cosmetic threads on the faces, with their outlines. */
+  get threads(): readonly Revived<ThreadView>[] {
+    return this.view.threads;
   }
 
   /** The number of changes so far. */

@@ -1,7 +1,7 @@
 // The geometry of one view assembled for drawing and picking: the corner records of all faces in one array, the edges
 // and the sketches' curves as line segments (each edge once, though both its faces send it), the vertices, the
-// sketches' regions, the construction planes, and the slots by which the GPU looks up each object's emphasis and
-// material.
+// sketches' regions, the outlines of the cosmetic threads, the construction planes, and the slots by which the GPU
+// looks up each object's emphasis and material (the faces of a thread have a material of their own).
 import type { NameId, PlaneDisplay, Revived } from '@purrametric/protocol';
 
 import type { Vec3 } from '../api';
@@ -9,7 +9,7 @@ import { check, element } from '../bug';
 import type { Bounds } from '../math/bounds';
 import { BoundsBuilder } from '../math/bounds';
 import { pointAt } from '../math/vec3';
-import { SHEET_MATERIAL_INDEX, SOLID_MATERIAL_INDEX } from '../render/materials';
+import { SHEET_MATERIAL_INDEX, SOLID_MATERIAL_INDEX, THREAD_MATERIAL_INDEX } from '../render/materials';
 import { CORNER_SLOT, CORNER_STRIDE } from './face-corners';
 import type { ViewState } from './view-state';
 
@@ -112,6 +112,12 @@ export interface ViewGeometry {
   /** The sketches' curves as line segments, laid out as `edgeSegments`. */
   readonly curveSegments: Float32Array<ArrayBuffer>;
   readonly curveSegmentCount: number;
+  /**
+   * The outlines of the cosmetic threads as line segments, laid out as `edgeSegments`, each with the slot of the feature
+   * that made its thread. Drawn, not picked: a thread is picked by its faces.
+   */
+  readonly threadSegments: Float32Array<ArrayBuffer>;
+  readonly threadSegmentCount: number;
   /** The regions' triangles, three vertices of [`SLOT_VERTEX_STRIDE`] floats per triangle. */
   readonly regionVertices: Float32Array<ArrayBuffer>;
   readonly regionVertexCount: number;
@@ -176,6 +182,33 @@ function polylineSegments(
   return { segments, count };
 }
 
+/**
+ * The segments of the outlines of threads, in their order, the outlines of one thread (one name) after each other with
+ * one slot of `names` per thread (its name appended, its material solid, which no line reads).
+ *
+ * # Preconditions
+ * The outlines of a thread are adjacent, and no two threads share a name.
+ */
+function threadSegments(
+  outlines: readonly PickPolyline[],
+  names: NameId[],
+  materials: number[],
+): { readonly segments: Float32Array<ArrayBuffer>; readonly count: number } {
+  const count = segmentCount(outlines);
+  const segments = new Float32Array(count * SEGMENT_VERTICES * SLOT_VERTEX_STRIDE);
+  let vertex = 0;
+  let previous: NameId | null = null;
+  for (const outline of outlines) {
+    if (outline.name !== previous) {
+      names.push(outline.name);
+      materials.push(SOLID_MATERIAL_INDEX);
+      previous = outline.name;
+    }
+    vertex = writeSegments(segments, vertex, outline.points, names.length - 1);
+  }
+  return { segments, count };
+}
+
 /** Writes the segments of a polyline with the slot into `out` from vertex `vertex` on; returns the next vertex. */
 export function writeSegments(out: Float32Array, vertex: number, points: ArrayLike<number>, slot: number): number {
   let v = vertex;
@@ -195,12 +228,14 @@ export function writeSegments(out: Float32Array, vertex: number, points: ArrayLi
 /**
  * The geometry of a view for drawing and picking.
  *
- * Slots: the faces first in the view's order, then the edges, then the regions, then the sketch curves. An edge comes
- * from the first face that has it; the polylines of its other face lie at the same place within the edge's tolerance. A
- * vertex likewise.
+ * Slots: the faces first in the view's order, then the edges, then the regions, then the sketch curves, then one per
+ * cosmetic thread (the feature that made it) for its outlines. An edge comes from the first face that has it; the
+ * polylines of its other face lie at the same place within the edge's tolerance. A vertex likewise. A face that carries
+ * a thread of a solid has the material of threads.
  *
- * With `selected`, only the named objects are assembled; a named face includes its boundary and a named sketch its
- * curves and regions. This selects received geometry, without recomputing any model geometry.
+ * With `selected`, only the named objects are assembled; a named face includes its boundary, a named sketch its
+ * curves and regions, and a thread with a named face or a named feature its outlines. This selects received geometry,
+ * without recomputing any model geometry.
  *
  * # Preconditions
  * Every face's body is among the view's bodies, and the edge and vertex indices lie within their face's points.
@@ -209,11 +244,13 @@ export function writeSegments(out: Float32Array, vertex: number, points: ArrayLi
  * Throws `ViewerBug` when a face's body is missing.
  *
  * # Cost
- * O(c + e + r) for c corner records, e points of edges and sketch curves and r region triangles: one copy of the
- * corner records (64 bytes per corner), 32 bytes per segment, and a few allocations per object.
+ * O(c + e + r) for c corner records, e points of edges, sketch curves and outlines of threads, and r region triangles:
+ * one copy of the corner records (64 bytes per corner), 32 bytes per segment, and a few allocations per object; a set
+ * of the faces of the threads.
  */
 export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<NameId>): ViewGeometry {
   const solid = new Map(view.bodies.map((body) => [body.name, body.solid]));
+  const threaded = new Set(view.threads.flatMap((thread) => thread.faces));
   const names: NameId[] = [];
   const materials: number[] = [];
 
@@ -238,7 +275,9 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     if (faceShown) {
       const slot = names.length;
       names.push(mesh.face);
-      materials.push(isSolid ? SOLID_MATERIAL_INDEX : SHEET_MATERIAL_INDEX);
+      materials.push(
+        isSolid ? (threaded.has(mesh.face) ? THREAD_MATERIAL_INDEX : SOLID_MATERIAL_INDEX) : SHEET_MATERIAL_INDEX,
+      );
       corners.set(entry.corners, offset);
       for (let record = offset; record < offset + entry.corners.length; record += CORNER_STRIDE) {
         corners[record + CORNER_SLOT] = slot;
@@ -318,6 +357,15 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     }
   }
   const curveLines = polylineSegments(curves, names, materials);
+  const outlines: PickPolyline[] = [];
+  for (const thread of view.threads) {
+    if (selected === undefined || selected.has(thread.feature) || thread.faces.some((face) => selected.has(face))) {
+      for (const outline of thread.outlines) {
+        outlines.push({ name: thread.feature, points: outline });
+      }
+    }
+  }
+  const threadLines = threadSegments(outlines, names, materials);
 
   return {
     corners,
@@ -326,6 +374,8 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     edgeSegmentCount: edgeLines.count,
     curveSegments: curveLines.segments,
     curveSegmentCount: curveLines.count,
+    threadSegments: threadLines.segments,
+    threadSegmentCount: threadLines.count,
     regionVertices,
     regionVertexCount: regionVertex,
     faces,

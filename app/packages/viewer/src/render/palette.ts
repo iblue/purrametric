@@ -151,6 +151,21 @@ export const BASE_PLANE_BORDER_WIDTHS: EmphasisTable<number> = [
   EMPHASIZED_WIDTH,
 ];
 
+/**
+ * The plain colour of the outlines of cosmetic threads: a dark bronze, the colour of the faces of the thread darkened,
+ * so that the outlines read as part of the thread and apart from the black edges.
+ */
+const THREAD_OUTLINE: Vec3 = rgb(0x6b3f1c);
+
+/** The outlines of cosmetic threads by emphasis: the plain colour, or that of the emphasis. */
+export const THREAD_OUTLINE_COLORS: EmphasisTable<Rgba> = opaque([THREAD_OUTLINE, HOVER, SELECTED, ERROR]);
+
+/**
+ * The width of the outlines of cosmetic threads by emphasis: as wide as a plain sketch curve, a little over a plain
+ * edge, so that the thin circles of a small thread still show beside the edges of its bore.
+ */
+export const THREAD_OUTLINE_WIDTHS: EmphasisTable<number> = [1.4, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH];
+
 /** The plain colour of sketch curves: a dark slate, distinct from the black edges of the model. */
 const SKETCH: Vec3 = rgb(0x3d4b63);
 

@@ -1,6 +1,6 @@
 // One frame of the view, pass by pass: the background, the key light's shadow and the ambient occlusion of the active
 // view's faces, its shaded faces, the base planes, its regions, the ghost of an unapplied change, the sides of its
-// triangles, its edges, the debug values, and the sketch curves on top. The display style decides about faces and edges: shaded with edges draws both,
+// triangles, its edges and the outlines of its cosmetic threads, the debug values, and the sketch curves on top. The display style decides about faces and edges: shaded with edges draws both,
 // shaded with edges and triangles also the sides of the triangles under the edges, shaded only the emphasized edges, a
 // wireframe no faces (nor their shadow and occlusion) and every edge over everything, emphasized ones on top.
 //
@@ -44,6 +44,8 @@ import {
   DEBUG_OPACITY_FRONT,
   DEBUG_STROKE_WIDTH,
   EDGE_COLORS,
+  THREAD_OUTLINE_COLORS,
+  THREAD_OUTLINE_WIDTHS,
   EDGE_WIDTHS,
   edgeWidths,
   edgeWidthScale,
@@ -264,6 +266,11 @@ export class Renderer {
   private readonly triangleSideStyle = lineStyle(uniformTable(TRIANGLE_SIDE_COLOR), uniformTable(TRIANGLE_SIDE_WIDTH));
   private readonly planeBorderStyle = lineStyle(BASE_PLANE_BORDER, BASE_PLANE_BORDER_WIDTHS);
   private readonly ghostEdgeStyle = lineStyle(uniformTable(GHOST_EDGE), uniformTable(GHOST_EDGE_WIDTH));
+  /**
+   * The outlines of cosmetic threads, in every display style: they are how a thread shows where its faces are not
+   * shaded, and over the shaded faces where it begins and ends.
+   */
+  private readonly threadStyle = lineStyle(THREAD_OUTLINE_COLORS, THREAD_OUTLINE_WIDTHS);
   private readonly curveStyle = lineStyle(opaque(SKETCH_STROKE), SKETCH_STROKE_WIDTH);
   private readonly planeFillColors = packColors(BASE_PLANE_FILL);
   private readonly regionColors = packColors(REGION_FILL);
@@ -307,8 +314,8 @@ export class Renderer {
    * Draws a frame into the default framebuffer.
    *
    * # Cost
-   * Three draws of the active view's faces (shadow, occlusion, shading; none in a wireframe), one of its edges, regions
-   * and sketch curves, those of the debug values (see `drawDebug`), a few fullscreen passes, and where the style draws
+   * Three draws of the active view's faces (shadow, occlusion, shading; none in a wireframe), one of its edges, outlines
+   * of threads, regions and sketch curves, those of the debug values (see `drawDebug`), a few fullscreen passes, and where the style draws
    * them one of the sides of the triangles. A line costs one instance of four vertices per segment; the plain edges of
    * a shaded view cost theirs as well, drawn without width.
    */
@@ -369,12 +376,14 @@ export class Renderer {
       }
       if (shaded) {
         this.drawLines(active.buffers.edges, active.buffers.states, this.edgeStyle, lines, 'scene');
+        this.drawLines(active.buffers.threads, active.buffers.states, this.threadStyle, lines, 'scene');
       } else {
         // Over everything, in layers by emphasis, over a depth buffer cleared before and after: nothing of the model
-        // is in it without faces, and what follows meets the depth of no edge.
+        // is in it without faces, and what follows meets the depth of no edge. The outlines of threads likewise.
         gl.depthMask(true);
         gl.clear(gl.DEPTH_BUFFER_BIT);
         this.drawLines(active.buffers.edges, active.buffers.states, this.edgeStyle, lines, 'layered');
+        this.drawLines(active.buffers.threads, active.buffers.states, this.threadStyle, lines, 'layered');
         gl.clear(gl.DEPTH_BUFFER_BIT);
         gl.depthMask(false);
       }
@@ -400,7 +409,7 @@ export class Renderer {
   }
 
   /**
-   * The ghost, over the shaded model: its faces and edges meet only its own depth, never that of the model. So a change
+   * The ghost, over the shaded model: its faces, edges and outlines of threads meet only its own depth, never that of the model. So a change
    * inside the material of the input shows (a blend, a pocket), and no line is left where the ghost passes through the
    * model or touches it tangentially, where a depth test against the model would fight along a jagged line. Only its
    * nearest layer is drawn, so that overlapping faces do not add up. The depth of the model is restored afterwards for
@@ -410,7 +419,7 @@ export class Renderer {
    * Blending is on and depth writes are off, as they are in this part of a frame.
    *
    * # Cost
-   * Two draws of the ghost's faces, one of its edges and one of the active view's faces (`modelFaces`, none in a
+   * Two draws of the ghost's faces, one of its edges, one of the outlines of its threads and one of the active view's faces (`modelFaces`, none in a
    * wireframe), which writes depth only.
    */
   private drawGhost(ghost: ViewBuffers, modelFaces: VertexBuffer | null, view: Mat4, lines: LineFrame): void {
@@ -428,6 +437,7 @@ export class Renderer {
     gl.depthMask(false);
     ghost.faces.draw(gl.TRIANGLES);
     this.drawLines(ghost.edges, ghost.states, this.ghostEdgeStyle, lines, 'scene');
+    this.drawLines(ghost.threads, ghost.states, this.threadStyle, lines, 'scene');
     gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     if (modelFaces !== null) {

@@ -1,6 +1,7 @@
 // The physically based materials the faces are shaded with, and the conversion of their colours into the linear values
-// the shader computes with. Solids and sheets each have one material, a glossy paint: the protocol carries no
-// appearance of faces or bodies. A library of looks (metals, plastics, glass, surface patterns) needs that appearance
+// the shader computes with. Solids and sheets each have one material, a glossy paint, and the faces that carry a
+// cosmetic thread a third, so that the thread shows on the shaded model: the protocol carries no appearance of faces or
+// bodies. A library of looks (metals, plastics, glass, surface patterns) needs that appearance
 // first; without it, it would be code nothing can reach.
 import type { Vec3 } from '../api';
 
@@ -61,6 +62,9 @@ const PAINT_IOR = 1.5;
 /** The roughness of a glossy paint: reflections sharp, a little softened. */
 const GLOSSY_PAINT_ROUGHNESS = 0.1;
 
+/** The roughness of the paint of a thread: matte, its reflections broad, unlike the glossy paint around it. */
+const THREAD_ROUGHNESS = 0.55;
+
 /** A solid: a glossy paint in a cool light grey, neutral enough that the shape reads in every light. */
 export const SOLID_MATERIAL: Material = {
   baseColor: rgb(0xb8bfcc),
@@ -77,11 +81,26 @@ export const SHEET_MATERIAL: Material = {
   ior: PAINT_IOR,
 };
 
+/**
+ * A face that carries a cosmetic thread: a rougher paint in a warm bronze, so that a threaded bore stands out from the
+ * cool grey of the solid around it and from the ochre of a sheet, and its matte look recalls the cut flanks of a
+ * thread.
+ */
+export const THREAD_MATERIAL: Material = {
+  baseColor: rgb(0xb07a4a),
+  metallic: 0,
+  roughness: THREAD_ROUGHNESS,
+  ior: PAINT_IOR,
+};
+
 /** The materials by index, as the shader receives them; a face refers to its material by its index here. */
-export const MATERIALS: readonly Material[] = [SOLID_MATERIAL, SHEET_MATERIAL];
+export const MATERIALS: readonly Material[] = [SOLID_MATERIAL, SHEET_MATERIAL, THREAD_MATERIAL];
 
 /** The index of [`SOLID_MATERIAL`] in [`MATERIALS`]. */
 export const SOLID_MATERIAL_INDEX = 0;
 
 /** The index of [`SHEET_MATERIAL`] in [`MATERIALS`]. */
 export const SHEET_MATERIAL_INDEX = 1;
+
+/** The index of [`THREAD_MATERIAL`] in [`MATERIALS`]. */
+export const THREAD_MATERIAL_INDEX = 2;
