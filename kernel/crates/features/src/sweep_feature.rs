@@ -300,7 +300,8 @@ impl SweepFeature {
     /// entities that form no chain.
     fn resolve_path(&self, ctx: &mut Regeneration<'_>, frame: &Frame) -> Result<(SketchPath, Transform), FeatureError> {
         let first = self.regions.len();
-        let (sketches, _) = resolve_in_sketches(ctx, first..first + self.path.len(), EntityKind::SketchEntity)?;
+        let groups = resolve_in_sketches(ctx, first..first + self.path.len(), EntityKind::SketchEntity)?;
+        let sketches: Vec<u32> = groups.iter().map(|(sketch, _)| *sketch).collect();
         let [sketch] = sketches[..] else {
             return Err(FeatureError::Parameter(ParameterError::PathFromDifferentSketches(
                 sketch_names(ctx, sketches),

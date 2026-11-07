@@ -20,7 +20,7 @@
 //! operation. Sources are names (e.g. the entity of a side face), never a running number in the order of an
 //! algorithm.
 //!
-//! Present are the features Sketch, Extrude, Revolve and Sweep, with every result kind (a new body, or added to,
+//! Present are the features Sketch, Extrude, Revolve, Sweep and Loft, with every result kind (a new body, or added to,
 //! removed from or intersected with the bodies of a scope), the boolean feature, the fillet, the chamfer and the
 //! construction plane.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
@@ -34,6 +34,7 @@ mod extrude;
 mod feature;
 mod fillet;
 mod index;
+mod loft_feature;
 mod namer;
 mod parameter;
 mod part;
@@ -57,6 +58,7 @@ pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature, THROUGH_ALL_MARGI
 pub use feature::{Feature, FeatureHeader};
 pub use fillet::{FilletFeature, FilletSet, Overflow};
 pub use index::{IndexEntry, NameIndex};
+pub use loft_feature::LoftFeature;
 pub use namer::Namer;
 pub use parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 pub use part::{Part, ReorderError};
@@ -85,6 +87,8 @@ mod chamfer_tests;
 mod extrude_tests;
 #[cfg(test)]
 mod fillet_tests;
+#[cfg(test)]
+mod loft_tests;
 #[cfg(test)]
 mod plane_tests;
 #[cfg(test)]
