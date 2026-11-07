@@ -5630,4 +5630,3 @@ fn rounds_meeting_at_the_inner_corner_of_an_end_face_mitre_instead_of_ending_at_
     let removed = spandrel(r) * (short + beyond) + spandrel(r) * (long + beyond);
     assert_valid_with_volume(&mut world, body, area * depth - removed);
 }
-

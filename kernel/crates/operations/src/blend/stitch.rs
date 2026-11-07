@@ -56,7 +56,8 @@ use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
     Range, Vec2, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance, consecutive_stops,
-    floored_tolerance, larger_tolerance, largest_tolerance, orient, part_bound, second_order_reach, smaller_exact,
+    exceeds_local_tolerance, floored_tolerance, larger_tolerance, largest_tolerance, orient, part_bound,
+    second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
@@ -3255,15 +3256,6 @@ fn off_its_face(world: &World, cut: &SewCut, support_pieces: &BTreeMap<FaceId, V
         .iter()
         .filter(|&&g| world.faces().try_get(g).is_some())
         .all(|&g| world.face(g).classify(middle) == Containment::Outside)
-}
-
-/// Whether the world would take `tol` as a bug on a vertex or an edge: beyond the largest local tolerance.
-fn exceeds_local_tolerance(tol: f64) -> bool {
-    compare_exact(
-        tol,
-        MAX_LOCAL_TOL,
-        "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
-    ) == Ordering::Greater
 }
 
 /// The edge of a cut between the vertices of its ends (a ring edge for a closed cut), once. Its tolerance is the

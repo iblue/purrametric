@@ -55,7 +55,7 @@ use pm_face_algorithms::{Containment3, FaceIndex};
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometry::{Curve, CurveEval};
 use pm_naming::Name;
-use pm_numerics::{Box3, BoxTree, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, compare_exact};
+use pm_numerics::{Box3, BoxTree, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, compare_exact, exceeds_local_tolerance};
 use pm_oriented_geometry::faces_space_box;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckError, CheckScope, Closedness, EdgeId, FaceId, VertexId, World};
@@ -471,15 +471,6 @@ fn seal_tolerances(world: &mut World, edges: &[EdgeId]) -> Result<(), BooleanErr
         world.vertex_mut(v).raise_tol(deviation);
     }
     Ok(())
-}
-
-/// True if the measured `deviation` lies above [`MAX_LOCAL_TOL`], the bound of a stored tolerance.
-fn exceeds_local_tolerance(deviation: f64) -> bool {
-    compare_exact(
-        deviation,
-        MAX_LOCAL_TOL,
-        "a deviation against the bound of a stored tolerance, the same comparison the store makes",
-    ) == Ordering::Greater
 }
 
 /// How far apart, at least, the boxes of the tools of a batch lie: each box is grown by it. The largest local
