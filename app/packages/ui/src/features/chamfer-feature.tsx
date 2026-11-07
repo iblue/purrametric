@@ -99,6 +99,10 @@ export const CHAMFER_MEASURES: FeatureMeasures<ChamferSpec> = {
       case 'distance':
       case 'angle':
       case 'twist':
+      case 'holeDiameter':
+      case 'holeDepth':
+      case 'headDiameter':
+      case 'headDepth':
         return null;
     }
   },

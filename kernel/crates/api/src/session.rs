@@ -29,7 +29,7 @@ use crate::sketch::{
     SketchScope, SketchViewParts, dimension_candidates, inexpressible, known, sketch_edits, sketch_view,
     snap_point_views,
 };
-use crate::views::{ViewCache, mesh_quality};
+use crate::views::{ViewCache, applied_features, mesh_quality};
 
 /// Whether an edit regenerates the whole rollback range or stops immediately after the feature being edited.
 #[derive(Clone, Copy)]
@@ -399,9 +399,14 @@ impl SessionState {
                 let part = &self.history.current().part;
                 let at = feature_at(part, *feature, &self.names)?;
                 let input = part.state_before(at).ok_or(Refusal::WrongState("InputComputed"))?;
-                let base = self
-                    .base
-                    .update(input, &part.hidden(), quality, &mut self.names, writer);
+                let base = self.base.update(
+                    input,
+                    &part.features()[..at],
+                    &part.hidden(),
+                    quality,
+                    &mut self.names,
+                    writer,
+                );
                 let references = crate::views::reference_view(input, quality, &mut self.names, writer);
                 Ok(ReplyBody::Views {
                     views: vec![base, references],
@@ -647,8 +652,14 @@ impl SessionState {
     /// The change of the main view to the state the applied part shows, at `quality`.
     fn main_view(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ModelView {
         let part = &self.history.current().part;
-        self.main
-            .update(part.current(), &part.hidden(), quality, &mut self.names, writer)
+        self.main.update(
+            part.current(),
+            applied_features(part),
+            &part.hidden(),
+            quality,
+            &mut self.names,
+            writer,
+        )
     }
 
     /// The views the session shows at `quality`: the main view, and while a sketch is open the base view, which shows
@@ -656,8 +667,19 @@ impl SessionState {
     fn refreshed(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ReplyBody {
         let mut views = vec![self.main_view(quality, writer)];
         if let Some(open) = &self.sketch {
-            let hidden = self.history.current().part.hidden();
-            views.push(self.base.update(&open.input, &hidden, quality, &mut self.names, writer));
+            let part = &self.history.current().part;
+            let at = part
+                .position(&open.feature)
+                .expect("the feature of the open sketch is in the part, which does not change while it is open");
+            let hidden = part.hidden();
+            views.push(self.base.update(
+                &open.input,
+                &part.features()[..at],
+                &hidden,
+                quality,
+                &mut self.names,
+                writer,
+            ));
         }
         ReplyBody::Views { views }
     }
@@ -697,16 +719,27 @@ impl SessionState {
         let replaced = match edit {
             FeatureEdit::Replace { feature, .. } => feature_at(&step.part, *feature, &self.names)
                 .ok()
-                .and_then(|at| step.part.state_before(at)),
+                .and_then(|at| Some((at, step.part.state_before(at)?))),
             _ => None,
         };
-        let input = replaced.unwrap_or_else(|| self.history.current().part.current());
-        let mut views = vec![
-            self.preview
-                .update(step.part.current(), &hidden, quality, &mut self.names, writer),
-        ];
-        if let Some(base) = replaced {
-            views.push(self.base.update(base, &hidden, quality, &mut self.names, writer));
+        let input = replaced.map_or_else(|| self.history.current().part.current(), |(_, base)| base);
+        let mut views = vec![self.preview.update(
+            step.part.current(),
+            applied_features(&step.part),
+            &hidden,
+            quality,
+            &mut self.names,
+            writer,
+        )];
+        if let Some((at, base)) = replaced {
+            views.push(self.base.update(
+                base,
+                &step.part.features()[..at],
+                &hidden,
+                quality,
+                &mut self.names,
+                writer,
+            ));
         }
         views.push(crate::views::reference_view(input, quality, &mut self.names, writer));
         let changed_objects = crate::views::changed_preview_objects(input, step.part.current(), &mut self.names);
@@ -758,9 +791,14 @@ impl SessionState {
             input: base.clone(),
             snap_curves: None,
         });
-        let base = self
-            .base
-            .update(&base, &part.hidden(), quality, &mut self.names, writer);
+        let base = self.base.update(
+            &base,
+            &part.features()[..at],
+            &part.hidden(),
+            quality,
+            &mut self.names,
+            writer,
+        );
         Ok(self.sketch_body(&[], true, vec![base], writer))
     }
 

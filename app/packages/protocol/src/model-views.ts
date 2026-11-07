@@ -3,9 +3,9 @@
 // renderer that starts later (or restarts) takes them as they are.
 //
 // Ownership of the meshes: the composition copies every face mesh that arrives, so that the received envelope, which
-// holds the meshes of all faces of its change, is freed once the next change replaces its bodies, sketches and
-// construction planes (which the kernel always sends complete, so that they hold only the newest envelope). Nothing
-// else copies a mesh.
+// holds the meshes of all faces of its change, is freed once the next change replaces its bodies, sketches,
+// construction planes and threads (which the kernel always sends complete, so that they hold only the newest envelope).
+// Nothing else copies a mesh.
 import type {
   BodyView,
   FaceMesh,
@@ -15,6 +15,7 @@ import type {
   PlaneDisplay,
   ReplyBody,
   SketchDisplay,
+  ThreadView,
   ViewKind,
 } from './generated';
 import type { Revived } from './envelope';
@@ -27,6 +28,8 @@ export interface ComposedView {
   readonly sketches: readonly Revived<SketchDisplay>[];
   /** The construction planes that are shown. */
   readonly planes: readonly Revived<PlaneDisplay>[];
+  /** The cosmetic threads on the faces of the view, by the features that made them in the order of regeneration. */
+  readonly threads: readonly Revived<ThreadView>[];
 }
 
 /** The views of all kinds. */
@@ -36,7 +39,7 @@ export type ModelViews = Readonly<Record<ViewKind, ComposedView>>;
 export const VIEW_KINDS: readonly ViewKind[] = ['Main', 'Preview', 'Base', 'Reference'];
 
 /** A view with nothing in it. */
-export const EMPTY_VIEW: ComposedView = { bodies: [], faces: new Map(), sketches: [], planes: [] };
+export const EMPTY_VIEW: ComposedView = { bodies: [], faces: new Map(), sketches: [], planes: [], threads: [] };
 
 /** The views before the kernel sent any. */
 export const EMPTY_VIEWS: ModelViews = {
@@ -49,7 +52,7 @@ export const EMPTY_VIEWS: ModelViews = {
 /**
  * Applies a change to a view: drops everything first if the change resets the view, removes the removed faces, adds
  * copies of the changed ones or replaces them by those (a replaced face keeps its place in the order), and takes
- * bodies, sketches and construction planes as they are (the kernel always sends them complete).
+ * bodies, sketches, construction planes and threads as they are (the kernel always sends them complete).
  *
  * # Preconditions
  * `change` refers to the view the kernel sent last for its kind, which `view` is.
@@ -65,7 +68,7 @@ export function composeView(view: ComposedView, change: Revived<ModelView>): Com
   for (const mesh of change.faces) {
     faces.set(mesh.face, copiedMesh(mesh));
   }
-  return { bodies: change.bodies, faces, sketches: change.sketches, planes: change.planes };
+  return { bodies: change.bodies, faces, sketches: change.sketches, planes: change.planes, threads: change.threads };
 }
 
 /** The changes of the views a reply carries, in their order; none for a reply without views. */

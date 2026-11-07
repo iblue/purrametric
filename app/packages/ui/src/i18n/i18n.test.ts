@@ -74,6 +74,62 @@ describe('the codes of a chamfer', () => {
   });
 });
 
+describe('the codes of a hole', () => {
+  /** The measures of a hole, the last segment of the code of a measure not above 0. */
+  const MEASURES = [
+    'Diameter',
+    'Depth',
+    'HeadDiameter',
+    'HeadDepth',
+    'HeadAngle',
+    'TipAngle',
+    'ThreadDiameter',
+    'ThreadPitch',
+    'ThreadDepth',
+  ];
+
+  it('have a text in both languages, for every measure', () => {
+    const codes = [
+      ...MEASURES.map((measure) => `Parameter.HoleMeasureNotPositive.${measure}`),
+      'Parameter.HoleAngleNotBelowHalfTurn.HeadAngle',
+      'Parameter.HoleAngleNotBelowHalfTurn.TipAngle',
+      'Parameter.HeadNotWiderThanBore',
+      'Parameter.HeadTooDeep',
+      'Parameter.ThreadNotWiderThanBore',
+      'Parameter.ThreadTooDeep',
+      'Parameter.HoleMissesScope',
+      'Parameter.HoleStartUndecided',
+      'Parameter.EmptyScope',
+      'Parameter.NothingRemoved',
+      'Operation.LineCrossings.InSurface',
+      'Operation.LineCrossings.IntersectionFailed',
+    ];
+    for (const locale of LOCALES) {
+      for (const code of codes) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
+      }
+      expect(Object.hasOwn(DICTIONARIES[locale], 'tip.hole')).toBe(true);
+    }
+  });
+
+  it('give the faces of a hole a word and a noun by their roles', () => {
+    for (const role of ['Hole', 'Bore', 'Counterbore', 'Shoulder', 'Countersink', 'Entry', 'Tip']) {
+      expect([role, Object.hasOwn(DICTIONARIES.en, `token.${role}`)]).toEqual([role, true]);
+    }
+    for (const role of ['Bore', 'Counterbore', 'Shoulder', 'Countersink', 'Entry', 'Tip']) {
+      expect([role, Object.hasOwn(DICTIONARIES.en, `role.${role}`)]).toEqual([role, true]);
+    }
+  });
+
+  it('name the measure and its value', () => {
+    const error = { code: 'Parameter.HeadNotWiderThanBore', objects: [], numbers: [4, 5], position: null };
+    expect(errorText('en', error, nameOf)).toBe(
+      translate('en', 'error.Parameter.HeadNotWiderThanBore', { n0: 4, n1: 5 }),
+    );
+    expect(errorText('en', error, nameOf)).toContain('4 mm');
+  });
+});
+
 describe('translate', () => {
   it('replaces parameters and formats numbers for the language', () => {
     expect(translate('en', 'tree.bodies', { count: 3 })).toBe(DICTIONARIES.en['tree.bodies'].replace('{count}', '3'));

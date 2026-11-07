@@ -76,6 +76,7 @@ const MAIN_VIEW: ModelView = {
   bodies: [{ name: 14, solid: true, faces: [13, 15] }],
   faces: [face(13, true), face(15, false)],
   removedFaces: [],
+  threads: [],
   sketches: [],
   planes: [{ name: 17, frame: { origin: [0, 0, 5], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } }],
 };

@@ -31,7 +31,7 @@ const PARAMETER: ParameterView = {
 
 /** A view change that resets the view to nothing of the kind. */
 function emptyView(kind: ModelView['kind']): ModelView {
-  return { kind, reset: true, bodies: [], faces: [], removedFaces: [], sketches: [], planes: [] };
+  return { kind, reset: true, bodies: [], faces: [], removedFaces: [], sketches: [], planes: [], threads: [] };
 }
 
 /** A face mesh with one edge and no points, as the kernel sends it; the store looks only at its names. */

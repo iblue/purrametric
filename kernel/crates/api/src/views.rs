@@ -13,16 +13,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_analysis::{FaceMesh as KernelMesh, MeshQuality, Tessellation};
-use pm_features::State;
+use pm_features::{Feature, Part, State};
 use pm_geometry::Surface;
 use pm_naming::Name;
 use pm_protocol::model::{
-    BodyView, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView, PlaneDisplay, ViewKind,
+    BodyView, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView, PlaneDisplay, ThreadView, ViewKind,
 };
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_topology::{BodyKind, World};
 
 use crate::errors::Refusal;
+use crate::features::wire_thread;
 use crate::names::NameTable;
 use crate::sketch::{curve_kind, flat, frame_view, sketch_display};
 use crate::{DISPLAY_ANGLE, DISPLAY_CHORD};
@@ -76,7 +77,8 @@ impl ViewCache {
 
     /// The change that brings the UI's view of this kind to `state` at `quality`, and the state taken as sent. The
     /// first change resets the view. The sketches and construction planes of the features named in `hidden` are left
-    /// out.
+    /// out. The threads are those `features`, the features whose results `state` holds, put on its faces
+    /// ([`thread_views`]).
     ///
     /// The state is tessellated incrementally from the state sent last at the same quality, if the view keeps that
     /// quality and the state is of the same family; else anew. The quality becomes the one used last; a quality not
@@ -84,16 +86,18 @@ impl ViewCache {
     /// holds the meshes of the other quality.
     ///
     /// # Preconditions
-    /// `state` is the state after a feature: every edge and vertex has a name.
+    /// `state` is the state after a feature: every edge and vertex has a name. `features` are the features whose
+    /// results it holds (e.g. [`applied_features`] of the part whose state it is).
     ///
     /// # Cost
     /// The tessellation of the faces whose meshes can have changed (all of them in a new family or at a quality the
     /// view does not keep), O(faces · log faces) for the comparison, the sampling of every shown sketch of the state,
-    /// O((sketches + planes) · hidden) to leave out the hidden ones, and the copy of the changed meshes into the
-    /// envelope; O([`MESH_LEVELS_PER_VIEW`]) to find the quality.
+    /// O((sketches + planes) · hidden) to leave out the hidden ones, the threads ([`thread_views`]), and the copy of the
+    /// changed meshes into the envelope; O([`MESH_LEVELS_PER_VIEW`]) to find the quality.
     pub fn update(
         &mut self,
         state: &State,
+        features: &[Feature],
         hidden: &[&Name],
         quality: MeshQuality,
         names: &mut NameTable,
@@ -152,6 +156,7 @@ impl ViewCache {
                 frame: frame_view(&p.frame),
             })
             .collect();
+        let threads = thread_views(state, features, names);
         let reset = self.held.is_none();
         // The level used moves to the front; a new one takes the place of the last.
         let used = kept.unwrap_or(MESH_LEVELS_PER_VIEW - 1);
@@ -169,6 +174,7 @@ impl ViewCache {
             removed_faces,
             sketches,
             planes,
+            threads,
         }
     }
 
@@ -183,6 +189,39 @@ impl ViewCache {
         let level = self.levels[0].as_deref()?;
         level.world.same_version(world).then_some(&level.tessellation)
     }
+}
+
+/// The features whose results [`Part::current`] holds, the state the user sees: those before the first feature before
+/// the rollback marker that is not computed (e.g. one that failed), or before the marker.
+///
+/// # Cost
+/// O(features before the marker) to find the first uncomputed one.
+pub fn applied_features(part: &Part) -> &[Feature] {
+    &part.features()[..part.first_uncomputed().unwrap_or(part.rollback())]
+}
+
+/// The cosmetic threads `features`, the features whose results `state` holds, put on its faces
+/// ([`Feature::threads`]), with the feature that made each, in the order of the features; the suppressed ones put
+/// none.
+///
+/// Decision: asked of the features on every view, not kept with the state: the faces of a thread follow from their
+/// names, which every state has, and a feature without a thread answers at once.
+///
+/// # Cost
+/// O(features), and per feature with a thread O(faces of the state × roots of their names).
+pub fn thread_views(state: &State, features: &[Feature], names: &mut NameTable) -> Vec<ThreadView> {
+    let world = state.world();
+    let mut threads = Vec::new();
+    for feature in features.iter().filter(|f| !f.is_suppressed()) {
+        for threaded in feature.threads(state) {
+            threads.push(ThreadView {
+                feature: names.id(feature.name()),
+                thread: wire_thread(&threaded.thread),
+                faces: threaded.faces.iter().map(|&f| names.id(world.face(f).name())).collect(),
+            });
+        }
+    }
+    threads
 }
 
 /// The quality of a request that asks for none: [`DISPLAY_CHORD`] and [`DISPLAY_ANGLE`].
@@ -289,8 +328,9 @@ pub(crate) fn changed_preview_objects(previous: &State, current: &State, names: 
     changed.into_iter().collect()
 }
 
-/// Input sketches and planes, including hidden ones, for explicit reference hover. No faces are copied: visible
-/// topology is already available in Base. The separate view must never be shaded or picked as the original model.
+/// Input sketches and planes, including hidden ones, for explicit reference hover. No faces (nor threads on them) are
+/// copied: visible topology is already available in Base. The separate view must never be shaded or picked as the
+/// original model.
 ///
 /// # Cost
 /// Sampling the input sketches at the requested quality; no regeneration or face tessellation.
@@ -317,5 +357,6 @@ pub(crate) fn reference_view(
                 frame: frame_view(&plane.frame),
             })
             .collect(),
+        threads: Vec::new(),
     }
 }

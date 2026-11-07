@@ -19,6 +19,7 @@ import {
   type PlaneDisplay,
   type Revived,
   type SketchDisplay,
+  type ThreadView,
   type ViewKind,
 } from '@purrametric/protocol';
 
@@ -79,6 +80,7 @@ export function modelView(change: {
   readonly removedFaces?: readonly NameId[];
   readonly sketches?: readonly Revived<SketchDisplay>[];
   readonly planes?: readonly Revived<PlaneDisplay>[];
+  readonly threads?: readonly Revived<ThreadView>[];
 }): Revived<ModelView> {
   return {
     kind: change.kind ?? 'Main',
@@ -88,6 +90,7 @@ export function modelView(change: {
     removedFaces: change.removedFaces ?? [],
     sketches: change.sketches ?? [],
     planes: change.planes ?? [],
+    threads: change.threads ?? [],
   };
 }
 

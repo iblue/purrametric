@@ -9,8 +9,8 @@ use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet, EndCondition, ExtrudeExtent, FeatureParameter,
-    FeatureSpec, FilletSet, Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle,
-    PointChoice, RevolveExtent, ToolOperation,
+    FeatureSpec, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, Overflow, ParameterGeometryView, ParameterView,
+    PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, RevolveExtent, Thread, ThreadExtent, ToolOperation,
 };
 use pm_protocol::model::{MeshQualityView, ModelView, ViewKind};
 use pm_protocol::name::NameBody;
@@ -3868,4 +3868,134 @@ fn the_revision_of_a_sketch_changes_with_its_history_and_not_with_a_preview() {
     assert_ne!(edited.revision, opened.revision);
     let (undone, _) = sketch(ui.send(RequestBody::UndoSketch));
     assert_ne!(undone.revision, edited.revision);
+}
+
+/// A point at `position` on a new sketch on Top, as the last feature of the session's part; returns the point.
+fn point_on_top(ui: &mut Ui, position: [f64; 3]) -> NameId {
+    let (part_view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    let feature = part_view.features.last().expect("the sketch").name;
+    sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddPoint { position }],
+    }));
+    let point = drawn
+        .points
+        .iter()
+        .find(|p| p.name != drawn.origin)
+        .expect("the point")
+        .name;
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    point
+}
+
+/// A hole through all at `point` from where it enters `scope`, of 5 mm with an M6 thread if `threaded`.
+fn hole(point: NameId, scope: NameId, threaded: bool) -> FeatureSpec {
+    FeatureSpec::Hole {
+        locations: vec![point],
+        shape: HoleShape {
+            diameter: 5.0,
+            head: HoleHead::Plain,
+            tip_angle: 2.0,
+        },
+        start: HoleStart::Part,
+        end: HoleEnd::ThroughAll,
+        flip: false,
+        scope: vec![scope],
+        thread: threaded.then_some(Thread {
+            major_diameter: 6.0,
+            pitch: 1.0,
+            extent: ThreadExtent::Full,
+            designation: None,
+        }),
+    }
+}
+
+/// The only view of `kind` among `views`.
+fn view_of(views: &[ModelView], kind: ViewKind) -> &ModelView {
+    let mut of_kind = views.iter().filter(|v| v.kind == kind);
+    let view = of_kind.next().expect("a view of the kind");
+    assert!(of_kind.next().is_none(), "one view of {kind:?}");
+    view
+}
+
+#[test]
+fn the_views_tell_the_threads_of_the_state_they_show_on_the_faces_of_its_bores() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 8.0);
+    assert!(views[0].threads.is_empty(), "a block has no thread");
+    let body = views[0].bodies[0].name;
+    let point = point_on_top(&mut ui, [10.0, 5.0, 0.0]);
+    let (holed, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: hole(point, body, true),
+        },
+        quality: None,
+    }));
+    let feature = holed.features.last().expect("the hole");
+    assert_eq!(feature.status, FeatureStatus::Ok);
+    let main = view_of(&views, ViewKind::Main);
+    let [thread] = main.threads.as_slice() else {
+        panic!("one thread: {:?}", main.threads)
+    };
+    assert_eq!(thread.feature, feature.name);
+    let FeatureSpec::Hole { thread: spec, .. } = &feature.spec else {
+        panic!("a hole")
+    };
+    assert_eq!(Some(&thread.thread), spec.as_ref());
+    assert!(!thread.faces.is_empty());
+    let shown: Vec<NameId> = main.bodies.iter().flat_map(|b| b.faces.iter().copied()).collect();
+    for &face in &thread.faces {
+        assert!(shown.contains(&face), "a face of the view");
+        assert!(ui.text(face).starts_with("Hole 1 · Bore("), "{}", ui.text(face));
+    }
+    let hole_name = feature.name;
+
+    // The preview of the hole without its thread shows none, and its input, the base view, none either.
+    let (_, views, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: hole_name,
+            spec: hole(point, body, false),
+        },
+        quality: None,
+    }));
+    assert!(view_of(&views, ViewKind::Preview).threads.is_empty());
+    assert!(view_of(&views, ViewKind::Base).threads.is_empty());
+    assert!(view_of(&views, ViewKind::Reference).threads.is_empty());
+    let (_, views, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: hole_name,
+            spec: hole(point, body, true),
+        },
+        quality: None,
+    }));
+    assert_eq!(view_of(&views, ViewKind::Preview).threads, main.threads);
+    part(ui.send(RequestBody::EndPreview));
+
+    // Behind the rollback marker or suppressed, the hole puts no thread on the part; back, it does again.
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::SetRollback { position: 3 },
+        quality: None,
+    }));
+    assert!(views[0].threads.is_empty());
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::SetRollback { position: 4 },
+        quality: None,
+    }));
+    assert_eq!(views[0].threads, main.threads);
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Suppress {
+            feature: hole_name,
+            suppressed: true,
+        },
+        quality: None,
+    }));
+    assert!(views[0].threads.is_empty());
 }

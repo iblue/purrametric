@@ -34,5 +34,15 @@ export function mesh(
 
 /** A change of the main view that, unless the partial says otherwise, adds and removes nothing. */
 export function change(partial: Partial<Revived<ModelView>>): Revived<ModelView> {
-  return { kind: 'Main', reset: false, bodies: [], faces: [], removedFaces: [], sketches: [], planes: [], ...partial };
+  return {
+    kind: 'Main',
+    reset: false,
+    bodies: [],
+    faces: [],
+    removedFaces: [],
+    sketches: [],
+    planes: [],
+    threads: [],
+    ...partial,
+  };
 }

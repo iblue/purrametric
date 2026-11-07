@@ -438,6 +438,35 @@ describe('Shell', () => {
     expect(spec).toMatchObject({ axis: null, flip: false });
   });
 
+  it('opens the page of a new hole, which waits for points, and shows the measures of its head, end and thread', async () => {
+    const { app } = renderShell();
+    await row(feature('Extrude', 1));
+    fireEvent.click(screen.getByRole('button', { name: t('token.Hole') }));
+    expect(await screen.findByText(t('hole.locationsHint'))).toBeDefined();
+    const field = (key: MessageKey) => screen.queryByRole('textbox', { name: t(key) });
+    const draft = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' && mode.draft.spec.type === 'hole' ? mode.draft.spec : null;
+    };
+    const tip = field('hole.tipAngle');
+    expect(tip instanceof HTMLInputElement && tip.value).toBe('118');
+    expect(tip?.nextElementSibling?.textContent).toBe(t('unit.deg'));
+    expect(field('hole.counterboreDepth')).toBeNull();
+    fireEvent.change(screen.getByRole('combobox', { name: t('hole.head') }), { target: { value: 'counterbore' } });
+    expect(field('hole.counterboreDepth')).not.toBeNull();
+    expect(draft()?.shape.head.type).toBe('counterbore');
+    fireEvent.change(screen.getByRole('combobox', { name: t('extent.label') }), { target: { value: 'throughAll' } });
+    expect(field('hole.depth')).toBeNull();
+    expect(field('hole.tipAngle')).toBeNull();
+    expect(draft()?.end).toEqual({ type: 'throughAll' });
+    expect(field('hole.pitch')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: t('hole.thread') }));
+    const pitch = field('hole.pitch');
+    expect(pitch instanceof HTMLInputElement && pitch.value).toBe('1');
+    expect(draft()?.thread).toEqual({ majorDiameter: 6, pitch: 1, extent: { type: 'full' }, designation: null });
+    expect(screen.getByRole('listbox', { name: t('hole.threadFaces') }).textContent).toBe(t('hole.threadFacesEmpty'));
+  });
+
   it('opens the page of a new sweep, which waits for regions and the path', async () => {
     renderShell();
     await row(feature('Extrude', 1));

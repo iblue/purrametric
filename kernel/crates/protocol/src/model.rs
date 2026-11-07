@@ -1,5 +1,5 @@
-//! What the UI shows of a state of the part: the meshes of its faces, the sketches with their regions and the
-//! construction planes.
+//! What the UI shows of a state of the part: the meshes of its faces, the sketches with their regions, the
+//! construction planes and the cosmetic threads on its faces.
 //!
 //! The session tessellates each state incrementally and sends a [`ModelView`] as a change against the view it sent
 //! last for the same [`ViewKind`]: faces that are new or changed, and the names of faces that are gone. A face's mesh
@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::envelope::{F32Buffer, U32Buffer};
+use crate::feature::Thread;
 use crate::name::NameId;
 use crate::sketch::{FrameView, RegionView};
 
@@ -63,6 +64,23 @@ pub struct ModelView {
     pub sketches: Vec<SketchDisplay>,
     /// The construction planes of the state. Always complete; planes are few and small.
     pub planes: Vec<PlaneDisplay>,
+    /// The cosmetic threads on the faces of the state, by the features that made them in the order of regeneration.
+    /// Always complete; threads are few, and their faces are names.
+    pub threads: Vec<ThreadView>,
+}
+
+/// A cosmetic thread on faces of the state: data for drawings, export and manufacturing, not geometry; the meshes of
+/// its faces show no thread.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ThreadView {
+    /// The feature that made it, e.g. a hole with a thread.
+    pub feature: NameId,
+    /// The thread.
+    pub thread: Thread,
+    /// The faces that carry it, never empty: all of them, also the pieces of a face a later feature split.
+    pub faces: Vec<NameId>,
 }
 
 /// A body of the state.
@@ -208,4 +226,33 @@ pub struct SketchCurveView {
     pub curve: Option<CurveKind>,
     /// Points along the curve: `x, y, z` per point.
     pub polyline: F32Buffer,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feature::ThreadExtent;
+
+    #[test]
+    fn a_thread_carries_its_feature_its_numbers_and_its_faces_on_the_wire() {
+        let thread = ThreadView {
+            feature: NameId(4),
+            thread: Thread {
+                major_diameter: 6.0,
+                pitch: 1.0,
+                extent: ThreadExtent::Full,
+                designation: None,
+            },
+            faces: vec![NameId(7), NameId(9)],
+        };
+        let json = serde_json::to_string(&thread).expect("serializes");
+        assert_eq!(
+            json,
+            concat!(
+                r#"{"feature":4,"thread":{"majorDiameter":6.0,"pitch":1.0,"extent":{"type":"full"},"#,
+                r#""designation":null},"faces":[7,9]}"#
+            )
+        );
+        assert_eq!(serde_json::from_str::<ThreadView>(&json).expect("parses"), thread);
+    }
 }

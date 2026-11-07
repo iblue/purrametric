@@ -33,6 +33,7 @@ function kernel(capture: boolean) {
     bodies: [],
     faces: [],
     removedFaces: [],
+    threads: [],
     sketches: [],
     planes: [],
   };

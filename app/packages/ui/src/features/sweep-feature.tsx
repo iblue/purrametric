@@ -66,6 +66,10 @@ export const SWEEP_MEASURES: FeatureMeasures<SweepSpec> = {
       case 'chamferAngle':
       case 'distance':
       case 'angle':
+      case 'holeDiameter':
+      case 'holeDepth':
+      case 'headDiameter':
+      case 'headDepth':
         return null;
     }
   },

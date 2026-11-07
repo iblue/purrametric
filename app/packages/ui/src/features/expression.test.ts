@@ -74,6 +74,14 @@ describe('enteredWireValue', () => {
     expect(enteredWireValue('-1', 'angle', 'acute')).toBeNull();
   });
 
+  it('takes an angle below a half turn only strictly between 0 and 180°', () => {
+    expect(enteredWireValue('118', 'angle', 'belowHalfTurn')).toBeCloseTo((118 * Math.PI) / 180);
+    expect(enteredWireValue('90', 'angle', 'belowHalfTurn')).toBeCloseTo(Math.PI / 2);
+    expect(enteredWireValue('0', 'angle', 'belowHalfTurn')).toBeNull();
+    expect(enteredWireValue('180', 'angle', 'belowHalfTurn')).toBeNull();
+    expect(enteredWireValue('-1', 'angle', 'belowHalfTurn')).toBeNull();
+  });
+
   it('takes zero and negative values in the range of any sign, not in the positive one', () => {
     expect(enteredWireValue('-90', 'angle', 'any')).toBeCloseTo(-Math.PI / 2);
     expect(enteredWireValue('0', 'angle', 'any')).toBe(0);
