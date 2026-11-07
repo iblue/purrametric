@@ -19,7 +19,7 @@ use pm_geometry::{
     representative_in,
 };
 use pm_numerics::{
-    Box2, Box3, BoxTree, Comparison, Newton, Vec2, Vec3, classify, compare_exact, larger_exact, smaller_exact,
+    Box2, Box3, BoxTree, Comparison, Newton, Range, Vec2, Vec3, classify, compare_exact, larger_exact, smaller_exact,
 };
 use pm_trace::{Counter, Trace};
 
@@ -293,14 +293,19 @@ pub(crate) fn project_sweep(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Bo
 }
 
 /// The start of [`project_sweep`]: the nearest of the candidates from the cross sections at the feet of `p` on the
-/// spine, ((u, v), distance); on equal distances the first foot. Empty where the range of the spine or of the profile
-/// cannot be searched (unbounded, the curve neither a line nor periodic).
+/// spine, on every run around a closed spine, ((u, v), distance); on equal distances the first foot. Empty where the
+/// range of the spine or of the profile cannot be searched (unbounded, the curve neither a line nor periodic).
 fn sweep_start(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Box2) -> Option<(Vec2, f64)> {
     let (v0, v1) = searched_range(s.spine(), uv.min.y, uv.max.y, s.at())?;
     let (u0, u1) = searched_range(s.profile(), uv.min.x, uv.max.x, uv.min.x)?;
     let profile = Onto::new(s.profile(), u0, u1);
     let mut best: Option<(Vec2, f64)> = None;
-    for (v, _) in Onto::new(s.spine(), v0, v1).feet(p) {
+    let range = Range::new(v0, v1);
+    let feet = Onto::new(s.spine(), v0, v1).feet(p);
+    for v in feet
+        .into_iter()
+        .flat_map(|(foot, _)| s.parameters_at_spine_point(foot, range))
+    {
         let back = s.motion().transform(v).inverse().apply_point(p);
         let (u, _) = profile.project(back);
         let d = p.dist(surface.eval(u, v));
@@ -982,7 +987,15 @@ mod tests {
             Frame::new(Vec3::new(-6.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel"),
             6.0,
         ));
-        let turned = SweepSurface::new(round, whole, Vec3::Z, 0.0, Twist::Turns(1));
+        let band = SweepSurface::new(
+            round.clone(),
+            whole.clone(),
+            Vec3::Z,
+            0.0,
+            Twist::Turns { turns: 1, runs: 2 },
+        );
+        out.push((Surface::Sweep(std::sync::Arc::new(band)), b(0.0, TAU, 0.0, 2.0 * TAU)));
+        let turned = SweepSurface::new(round, whole, Vec3::Z, 0.0, Twist::Turns { turns: 1, runs: 1 });
         out.push((Surface::Sweep(std::sync::Arc::new(turned)), b(0.0, TAU, 0.0, TAU)));
         out
     }

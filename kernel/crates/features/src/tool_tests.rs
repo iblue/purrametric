@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_geometry::FIT_ACCURACY;
-use pm_naming::{Name, Reference, Token};
+use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt};
 use pm_sketch::{ArcEntity, CircleEntity, EllipseEntity, EntityGeometry, LineEntity, Sketch, SketchEdit};
 
@@ -860,12 +860,12 @@ fn faces_and_corners(part: &Part) -> (usize, bool) {
 }
 
 #[test]
-fn whole_turns_of_twist_around_a_circle_build_a_ring_of_two_halves() {
+fn whole_turns_of_twist_around_a_circle_build_a_ring_without_joints() {
     for twist in [TAU, -TAU, 2.0 * TAU] {
         let mut part = swept_twisted(&circle_through_square(10.0), &[1], twist);
         part.regenerate(0).expect("the twisted ring regenerates");
         assert_close(volume(&part), 4.0 * TAU * 10.0);
-        assert_eq!(faces_and_corners(&part).0, 8);
+        assert_eq!(faces_and_corners(&part).0, 4);
     }
 }
 
@@ -918,11 +918,44 @@ fn a_twist_that_does_not_close_steps_at_the_profile_as_drawn() {
 
 #[test]
 fn a_twist_that_maps_the_profile_onto_itself_leaves_no_step() {
-    for twist in [FRAC_PI_2, PI, -FRAC_PI_2, TAU + PI] {
+    // Half a turn takes each side of the square to the opposite one: one side face per pair. A quarter turn would make
+    // one side face with both rims on one side edge, so that the ring is the union of two halves of four side faces.
+    for (twist, faces) in [(FRAC_PI_2, 8), (PI, 2), (-FRAC_PI_2, 8), (TAU + PI, 2)] {
         let mut part = swept_twisted(&circle_through_square(10.0), &[1], twist);
         part.regenerate(0).expect("the twisted ring regenerates");
         assert_close(volume(&part), 4.0 * TAU * 10.0);
-        assert_eq!(faces_and_corners(&part).0, 8, "no cap is left at {twist}");
+        assert_eq!(faces_and_corners(&part).0, faces, "no cap is left at {twist}");
+    }
+}
+
+#[test]
+fn a_reference_to_an_edge_of_an_untwisted_ring_finds_its_side_edge_when_half_a_turn_merges_opposite_corners() {
+    let ring = |twist| {
+        let mut part = swept_twisted(&circle_through_square(10.0), &[1], twist);
+        part.regenerate(0).expect("the ring regenerates");
+        part
+    };
+    let (plain, twisted) = (ring(0.0), ring(PI));
+    let plain_state = plain.state_after(plain.features().len() - 1).expect("computed");
+    let state = twisted.state_after(twisted.features().len() - 1).expect("computed");
+    let world = plain_state.world();
+    let edges: Vec<_> = world.body(plain_state.bodies()[0]).edges().collect();
+    assert_eq!(edges.len(), 4);
+    let hit = |edge: &pm_topology::EdgeRef<'_>| {
+        let reference = Reference::restore(EntityKind::Edge, edge.name().expect("named").clone());
+        let resolved = reference
+            .resolve(state, crate::Need::One)
+            .expect("the reference finds its side edge");
+        assert_eq!(resolved.hits.len(), 1);
+        resolved.hits[0]
+    };
+    // Two rails at the same place of the path: opposite corners of the square lie its diagonal apart, 2√2 against 2.
+    for a in &edges {
+        for b in edges.iter().filter(|b| b.id() != a.id()) {
+            let apart =
+                pm_geometry::CurveEval::eval(a.curve(), a.t0()).dist(pm_geometry::CurveEval::eval(b.curve(), b.t0()));
+            assert_eq!(hit(a) == hit(b), apart > 2.5, "{apart}");
+        }
     }
 }
 
