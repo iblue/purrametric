@@ -59,6 +59,17 @@ pub enum FeatureSpec {
         /// What happens to the swept bodies.
         operation: ToolOperation,
     },
+    /// Regions of planar sketches lofted through their sections, one section per sketch.
+    Loft {
+        /// The regions, grouped by sketch into sections; the sections follow the order in which their sketches are
+        /// first hit, the order of the choice.
+        regions: Vec<NameId>,
+        /// A point of a sketch of a section at a corner of the outer loop of its profile, where the matching of the
+        /// sections begins; none for the default, the start of the outer loop of the first section with corners.
+        start: Option<NameId>,
+        /// What happens to the lofted body.
+        operation: ToolOperation,
+    },
     /// Bodies united, subtracted or intersected.
     Boolean {
         /// What happens to which bodies.
@@ -309,7 +320,7 @@ pub enum EndCondition {
     ThroughAll,
 }
 
-/// What happens to the bodies an extrusion, a revolution or a sweep makes.
+/// What happens to the bodies an extrusion, a revolution, a sweep or a loft makes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]

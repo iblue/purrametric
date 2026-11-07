@@ -3869,3 +3869,70 @@ fn the_revision_of_a_sketch_changes_with_its_history_and_not_with_a_preview() {
     let (undone, _) = sketch(ui.send(RequestBody::UndoSketch));
     assert_ne!(undone.revision, edited.revision);
 }
+
+#[test]
+fn a_loft_between_two_sketches_survives_the_file_with_its_start() {
+    let mut ui = Ui::new();
+    let (bottom, _) = rectangle_on_top(&mut ui);
+    let top = PlaneChoice::Base { plane: BasePlane::Top };
+    let (planed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: offset_plane(top, 10.0, false),
+        },
+        quality: None,
+    }));
+    let plane = planed.features[1].name;
+    let (sketched, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::On { reference: plane },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    ui.send(RequestBody::OpenSketch {
+        feature: sketched.features[2].name,
+        quality: None,
+    });
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: rectangle(10.0, 5.0),
+    }));
+    ui.send(RequestBody::FinishSketch { quality: None });
+    let corner = drawn
+        .points
+        .iter()
+        .find(|p| p.position == [10.0, 0.0, 0.0])
+        .expect("a corner of the rectangle")
+        .name;
+    let loft = FeatureSpec::Loft {
+        regions: vec![bottom, drawn.regions[0].name],
+        start: Some(corner),
+        operation: ToolOperation::NewBody,
+    };
+    let (lofted, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: loft.clone() },
+        quality: None,
+    }));
+    assert_eq!(lofted.features[3].status, FeatureStatus::Ok);
+    assert_eq!(lofted.features[3].spec, loft);
+    assert_eq!(ui.text(lofted.features[3].name), "Loft 1");
+    assert_eq!(views[0].bodies.len(), 1);
+    assert_eq!(
+        views[0].bodies[0].faces.len(),
+        6,
+        "a prism: two caps and four planar sides"
+    );
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features[3].status, FeatureStatus::Ok);
+    let FeatureSpec::Loft { regions, start, .. } = &opened.features[3].spec else {
+        panic!("a loft")
+    };
+    assert_eq!(regions.len(), 2);
+    assert!(start.is_some(), "the start is saved");
+    assert_eq!(views[0].bodies[0].faces.len(), 6);
+}

@@ -22,7 +22,7 @@ use pm_features::{
 use pm_geometric_algorithms::IntersectionError;
 use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
-use pm_operations::{BlendError, BlendUnsupported, BooleanError, ProfileError, SweepError};
+use pm_operations::{BlendError, BlendUnsupported, BooleanError, LoftError, ProfileError, SweepEnd, SweepError};
 use pm_protocol::error::RequestError;
 use pm_protocol::{ErrorView, PROTOCOL_VERSION};
 use pm_sketch::SketchError;
@@ -144,6 +144,15 @@ impl Coded for ParameterError {
             ParameterError::PathFromDifferentSketches(sketches) => {
                 data.segment("PathFromDifferentSketches").objects(sketches);
             }
+            ParameterError::TooFewSections => {
+                data.segment("TooFewSections");
+            }
+            ParameterError::SectionNotConnected { sketch } => {
+                data.segment("SectionNotConnected").objects([sketch]);
+            }
+            ParameterError::StartNotOnSection => {
+                data.segment("StartNotOnSection");
+            }
             ParameterError::PathOffProfile { distance } => {
                 data.segment("PathOffProfile").number(*distance);
             }
@@ -256,6 +265,10 @@ impl Coded for OperationFailure {
                 data.segment("Sweep");
                 error.describe(data);
             }
+            OperationError::Loft(error) => {
+                data.segment("Loft");
+                error.describe(data);
+            }
             OperationError::Boolean(error) => {
                 data.segment("Boolean");
                 error.describe(data);
@@ -313,6 +326,49 @@ impl Coded for SweepError {
             }
             SweepError::TwistDoesNotClose => {
                 data.segment("TwistDoesNotClose");
+            }
+        }
+    }
+}
+
+/// A section by its index in the order of the loft, a matched piece by its number through the chains of loops, as data;
+/// the sketch of a section comes as an object of the failure, which the feature translated. The end of `Reverses` is a
+/// segment of its own, as the ends of a sweep are no numbers.
+impl Coded for LoftError {
+    fn describe(&self, data: &mut ErrorData) {
+        match self {
+            LoftError::SectionAlongLoft(section) => {
+                data.segment("SectionAlongLoft").number(f64::from(*section));
+            }
+            LoftError::LoopCountMismatch(section) => {
+                data.segment("LoopCountMismatch").number(f64::from(*section));
+            }
+            LoftError::HolesAmbiguous(section) => {
+                data.segment("HolesAmbiguous").number(f64::from(*section));
+            }
+            LoftError::TooShort(section) => {
+                data.segment("TooShort").number(f64::from(*section));
+            }
+            LoftError::PieceTooShort(section) => {
+                data.segment("PieceTooShort").number(f64::from(*section));
+            }
+            LoftError::MatchAmbiguous(section) => {
+                data.segment("MatchAmbiguous").number(f64::from(*section));
+            }
+            LoftError::Reverses(end) => {
+                data.segment("Reverses").segment(match end {
+                    SweepEnd::Start => "Start",
+                    SweepEnd::End => "End",
+                });
+            }
+            LoftError::Folds(piece) => {
+                data.segment("Folds").number(f64::from(*piece));
+            }
+            LoftError::NotConverged(piece) => {
+                data.segment("NotConverged").number(f64::from(*piece));
+            }
+            LoftError::CrossesItself => {
+                data.segment("CrossesItself");
             }
         }
     }
@@ -694,6 +750,43 @@ mod tests {
         assert_eq!(view.numbers, vec![1.0, 4.0]);
         assert_eq!(view.objects, vec![names.id(&face())]);
         assert_eq!(view.position, Some([1.0, 2.0, 3.0]));
+    }
+
+    #[test]
+    fn a_loft_codes_a_section_by_its_index_with_its_sketch_and_an_end_as_a_segment() {
+        let mut names = NameTable::new();
+        let sketch = Name::numbered(None, Token::Sketch, 2);
+        let failure = |error, objects| {
+            FeatureError::Operation(OperationFailure {
+                operation: OperationKind::Loft,
+                error: OperationError::Loft(error),
+                objects,
+                position: None,
+            })
+        };
+        let view = error_view(
+            &failure(LoftError::LoopCountMismatch(1), vec![sketch.clone()]),
+            &mut names,
+        );
+        assert_eq!(view.code, "Operation.Loft.LoopCountMismatch");
+        assert_eq!(view.numbers, vec![1.0]);
+        assert_eq!(view.objects, vec![names.id(&sketch)]);
+        let view = error_view(
+            &failure(LoftError::Reverses(SweepEnd::End), vec![sketch.clone()]),
+            &mut names,
+        );
+        assert_eq!(view.code, "Operation.Loft.Reverses.End");
+        assert!(view.numbers.is_empty());
+        let view = error_view(&failure(LoftError::Folds(3), Vec::new()), &mut names);
+        assert_eq!((view.code.as_str(), view.numbers), ("Operation.Loft.Folds", vec![3.0]));
+        let view = error_view(
+            &FeatureError::Parameter(ParameterError::SectionNotConnected { sketch: sketch.clone() }),
+            &mut names,
+        );
+        assert_eq!(view.code, "Parameter.SectionNotConnected");
+        assert_eq!(view.objects, vec![names.id(&sketch)]);
+        let view = error_view(&FeatureError::Parameter(ParameterError::TooFewSections), &mut names);
+        assert_eq!(view.code, "Parameter.TooFewSections");
     }
 
     #[test]
