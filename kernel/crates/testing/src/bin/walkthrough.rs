@@ -494,6 +494,7 @@ fn freeform_block() -> (World, [EdgeId; 4], [EdgeId; 4]) {
         surface,
         facing: Facing::Outward,
         loops: vec![lanes],
+        points: Vec::new(),
     };
     let faces = vec![
         face(surface, vec![(8, along), (9, along), (10, against), (11, against)]),
@@ -607,6 +608,7 @@ fn slit_block() -> Option<(World, EdgeId)> {
         surface,
         facing: Facing::Outward,
         loops: vec![lanes],
+        points: Vec::new(),
     };
     let faces = vec![
         face(

@@ -1775,6 +1775,25 @@ fn a_box_has_the_volume_centroid_and_inertia_of_a_box() {
 }
 
 #[test]
+fn the_areas_of_the_faces_are_per_face_and_add_up_to_the_area() {
+    let mut world = World::new();
+    let (cube, _) = solid_box(&mut world, Vec3::ZERO, Vec3::new(2.0, 3.0, 4.0));
+    let body = world.body(cube);
+    let areas = body.face_areas(1e-9).expect("the areas converge");
+    let mut faces: Vec<FaceId> = body.faces().map(|f| f.id()).collect();
+    faces.sort();
+    assert_eq!(areas.iter().map(|a| a.0).collect::<Vec<_>>(), faces);
+    let mut values: Vec<f64> = areas.iter().map(|a| a.1).collect();
+    values.sort_by(f64::total_cmp);
+    for (value, expected) in values.iter().zip([6.0, 6.0, 8.0, 8.0, 12.0, 12.0]) {
+        assert!((value - expected).abs() < 1e-9, "{value} against {expected}");
+    }
+    assert_eq!(values.len(), 6);
+    let sum: f64 = areas.iter().map(|a| a.1).sum();
+    assert!((sum - body.area(1e-9).expect("the area converges")).abs() < 1e-12);
+}
+
+#[test]
 fn the_area_and_the_mass_properties_together_are_those_apart() {
     // The special case (one triangulation per face for both) against the general one (each on its own), bit for bit.
     let mut world = World::new();

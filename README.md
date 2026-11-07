@@ -166,6 +166,7 @@ cargo run --release -p pm-testing -- library run --data <daten>             # 50
 cargo run --release -p pm-testing -- library run --data <daten> --limit 500 # weniger Teile
 cargo run --release -p pm-testing -- library run --data <daten> --unlimited # alle 382.609 Teile, weit über eine Stunde
 cargo run --release -p pm-testing -- library run --data <daten> <id>…       # einzelne Teile
+cargo run --release -p pm-testing -- library audit --data <daten> --out <verzeichnis> --ids <datei>  # die Form gegen die Referenz prüfen, schreibt audit.json
 ```
 
 Der Lauf schreibt die Ergebnisse pro Chunk nach `kernel/library/results/` und den Bericht nach `kernel/library/report.md`; beides wird mit dem Code committet.

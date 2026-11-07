@@ -7,6 +7,9 @@
 //! not report in time is killed and the part counts as `Timeout`; one that ends without a result as `Crash`. Either
 //! way the next part gets a new worker. A hanging part so costs at most one timeout, whatever its number of features.
 //!
+//! The same pool serves `audit`: the worker is told what to do with a part ([`Job`]), and everything around a part
+//! (its queue, its timeouts, a new worker after a timeout or a crash) is the same for both ([`PartResult`]).
+//!
 //! Deviation from the documentation, which gives every part a process of its own: a worker serves many parts,
 //! because opening the archives costs more than most parts. It keeps what the rule is for: one part cannot take
 //! others down, and a hanging feature is stopped. Rejected: a budget per part of its number of operations times the
@@ -23,9 +26,11 @@ use std::thread;
 use std::time::Duration;
 
 use pm_testing::{
-    BuildStage, FEATURE_TIMEOUT_SECONDS, Library, LibraryManifest, LibraryOutcome, LibraryResult, build, chunk,
-    panic_text, report,
+    BuildStage, FEATURE_TIMEOUT_SECONDS, Library, LibraryAudit, LibraryManifest, LibraryOutcome, LibraryResult,
+    SketchSources, audit, build, chunk, panic_text, report,
 };
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 /// The prefix of the line with which a worker announces that a stage of a part begins, followed by the stage.
 const STAGE: &str = "stage ";
@@ -42,12 +47,111 @@ const REPORT: &str = "report.md";
 /// The name of the directory of reproduction files of the library in the temporary directory of the system.
 const BUG_DIRECTORY: &str = "purrametric-library-bugs";
 
+/// What a worker does with a part, as the hidden command that starts it names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    /// Builds the part and compares it with its reference.
+    Build,
+    /// Also audits its shape.
+    Audit,
+}
+
+impl Job {
+    /// The hidden command of the worker.
+    fn command(self) -> &'static str {
+        match self {
+            Job::Build => "worker",
+            Job::Audit => "audit-worker",
+        }
+    }
+}
+
+/// Why a part has no result of its worker.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PartFailure {
+    /// The program or the reference cannot be read from the archives, or the worker is lost.
+    Crash(String),
+    /// The source sketches of the part cannot be read.
+    Sketches(String),
+    /// A stage took longer than [`FEATURE_TIMEOUT_SECONDS`].
+    Timeout,
+}
+
+/// A result of a part in the pool of workers.
+pub trait PartResult: Serialize + DeserializeOwned + Send + 'static {
+    /// The result of a part without an answer from its worker.
+    fn failed(id: &str, failure: PartFailure) -> Self;
+    /// The id of the part.
+    fn id(&self) -> &str;
+    /// The worker must not take another part.
+    fn ends_worker(&self) -> bool;
+}
+
+impl PartResult for LibraryResult {
+    fn failed(id: &str, failure: PartFailure) -> LibraryResult {
+        let outcome = match failure {
+            PartFailure::Crash(reason) => LibraryOutcome::Crash { reason },
+            PartFailure::Sketches(reason) => LibraryOutcome::TranslationFailed { reason },
+            PartFailure::Timeout => LibraryOutcome::Timeout,
+        };
+        LibraryResult {
+            id: id.to_string(),
+            outcome,
+            time: 0.0,
+        }
+    }
+
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn ends_worker(&self) -> bool {
+        matches!(self.outcome, LibraryOutcome::Timeout | LibraryOutcome::Crash { .. })
+    }
+}
+
+impl PartResult for LibraryAudit {
+    fn failed(id: &str, failure: PartFailure) -> LibraryAudit {
+        match failure {
+            PartFailure::Crash(reason) => LibraryAudit::failed(id, "Crash", reason),
+            PartFailure::Sketches(reason) => LibraryAudit::failed(id, "TranslationFailed", reason),
+            PartFailure::Timeout => LibraryAudit::failed(id, "Timeout", "a stage of the audit timed out".to_string()),
+        }
+    }
+
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn ends_worker(&self) -> bool {
+        matches!(self.outcome.as_str(), "Timeout" | "Crash")
+    }
+}
+
 /// Serves parts: reads ids from standard input until it ends and answers each with a line per stage as it begins and
-/// its result. Panics inside are caught per part; the hook that prints them is silenced, the text goes into the result.
+/// its result, `job` of the part. Panics inside are caught per part; the hook that prints them is silenced, the text
+/// goes into the result.
 ///
 /// # Errors
 /// A text for the developer if the library cannot be opened.
-pub fn worker(manifest: &LibraryManifest, data: &Path) -> Result<(), String> {
+pub fn worker(job: Job, manifest: &LibraryManifest, data: &Path) -> Result<(), String> {
+    match job {
+        Job::Build => serve_parts(manifest, data, |id, program, sketches, reference, bugs, started| {
+            build(id, program, sketches, reference, bugs, started)
+        }),
+        Job::Audit => serve_parts(manifest, data, |id, program, sketches, reference, bugs, started| {
+            audit(id, program, sketches, reference, bugs, started)
+        }),
+    }
+}
+
+/// The loop of [`worker`] for one `job`, which takes the id, the program, the sketches, the reference, the directory of
+/// the reproduction files and whom to tell of the stages.
+fn serve_parts<R: PartResult>(
+    manifest: &LibraryManifest,
+    data: &Path,
+    job: impl Fn(&str, &str, Option<&SketchSources>, &[u8], &Path, &mut dyn FnMut(BuildStage)) -> R,
+) -> Result<(), String> {
     let mut library = Library::open(manifest, data)?;
     let bugs = std::env::temp_dir().join(BUG_DIRECTORY);
     std::panic::set_hook(Box::new(|_| {}));
@@ -61,18 +165,10 @@ pub fn worker(manifest: &LibraryManifest, data: &Path) -> Result<(), String> {
                 let mut started = |stage: BuildStage| {
                     let _ = writeln!(stdout, "{STAGE}{stage:?}").and_then(|()| stdout.flush());
                 };
-                build(&id, &program, sketches.as_ref(), &reference, &bugs, &mut started)
+                job(&id, &program, sketches.as_ref(), &reference, &bugs, &mut started)
             }
-            (Err(reason), _, _) | (_, Err(reason), _) => LibraryResult {
-                id: id.clone(),
-                outcome: LibraryOutcome::Crash { reason },
-                time: 0.0,
-            },
-            (_, _, Err(reason)) => LibraryResult {
-                id: id.clone(),
-                outcome: LibraryOutcome::TranslationFailed { reason },
-                time: 0.0,
-            },
+            (Err(reason), _, _) | (_, Err(reason), _) => R::failed(&id, PartFailure::Crash(reason)),
+            (_, _, Err(reason)) => R::failed(&id, PartFailure::Sketches(reason)),
         };
         let json = serde_json::to_string(&result).map_err(|e| e.to_string())?;
         writeln!(stdout, "{RESULT}{json}").map_err(|e| e.to_string())?;
@@ -101,7 +197,7 @@ pub fn select(all: &[String], given: &[String], limit: Option<usize>) -> Vec<Str
 /// Runs `ids` in `jobs` workers of the executable `exe` on the data in `data` and returns the results in the order
 /// of the ids; prints the progress to standard error. Every worker reads the same explicit `manifest`, including its
 /// optional source metadata, so a custom audit cannot silently use the default references.
-pub fn run(exe: &Path, data: &Path, manifest: &Path, ids: Vec<String>, jobs: usize) -> Vec<LibraryResult> {
+pub fn run<R: PartResult>(job: Job, exe: &Path, data: &Path, manifest: &Path, ids: Vec<String>, jobs: usize) -> Vec<R> {
     let total = ids.len();
     let queue = Arc::new(Mutex::new(ids.into_iter().collect::<VecDeque<String>>()));
     let results = Arc::new(Mutex::new(Vec::with_capacity(total)));
@@ -109,7 +205,7 @@ pub fn run(exe: &Path, data: &Path, manifest: &Path, ids: Vec<String>, jobs: usi
         .map(|_| {
             let (queue, results) = (queue.clone(), results.clone());
             let (exe, data, manifest) = (exe.to_path_buf(), data.to_path_buf(), manifest.to_path_buf());
-            thread::spawn(move || serve(&exe, &data, &manifest, &queue, &results, total))
+            thread::spawn(move || serve(job, &exe, &data, &manifest, &queue, &results, total))
         })
         .collect();
     for t in threads {
@@ -118,7 +214,7 @@ pub fn run(exe: &Path, data: &Path, manifest: &Path, ids: Vec<String>, jobs: usi
         }
     }
     let mut results = std::mem::take(&mut *results.lock().unwrap_or_else(PoisonError::into_inner));
-    results.sort_by(|a: &LibraryResult, b| a.id.cmp(&b.id));
+    results.sort_by(|a: &R, b: &R| a.id().cmp(b.id()));
     results
 }
 
@@ -130,9 +226,9 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(exe: &Path, data: &Path, manifest: &Path) -> Option<Worker> {
+    fn start(job: Job, exe: &Path, data: &Path, manifest: &Path) -> Option<Worker> {
         let mut child = Command::new(exe)
-            .args(["library", "worker", "--data"])
+            .args(["library", job.command(), "--data"])
             .arg(data)
             .arg("--manifest")
             .arg(manifest)
@@ -158,29 +254,17 @@ impl Worker {
     }
 
     /// Hands the worker one part and waits for its result, each stage within [`FEATURE_TIMEOUT_SECONDS`].
-    fn part(&mut self, id: &str) -> LibraryResult {
-        let failed = |outcome| LibraryResult {
-            id: id.to_string(),
-            outcome,
-            time: 0.0,
-        };
+    fn part<R: PartResult>(&mut self, id: &str) -> R {
         if writeln!(self.stdin, "{id}").and_then(|()| self.stdin.flush()).is_err() {
-            return failed(LibraryOutcome::Crash {
-                reason: "the worker does not take a part".to_string(),
-            });
+            return R::failed(id, PartFailure::Crash("the worker does not take a part".to_string()));
         }
         match await_result(&self.lines, Duration::from_secs(FEATURE_TIMEOUT_SECONDS)) {
-            Awaited::Result(json) => serde_json::from_str(&json).unwrap_or_else(|e| {
-                failed(LibraryOutcome::Crash {
-                    reason: format!("an unreadable result: {e}"),
-                })
-            }),
-            Awaited::Timeout => failed(LibraryOutcome::Timeout),
+            Awaited::Result(json) => serde_json::from_str(&json)
+                .unwrap_or_else(|e| R::failed(id, PartFailure::Crash(format!("an unreadable result: {e}")))),
+            Awaited::Timeout => R::failed(id, PartFailure::Timeout),
             Awaited::Ended => {
                 let status = self.child.wait().map(|s| s.to_string()).unwrap_or_default();
-                failed(LibraryOutcome::Crash {
-                    reason: format!("the worker ended: {status}"),
-                })
+                R::failed(id, PartFailure::Crash(format!("the worker ended: {status}")))
             }
         }
     }
@@ -220,12 +304,13 @@ fn await_result(lines: &Receiver<String>, timeout: Duration) -> Awaited {
 
 /// Takes parts from the queue until it is empty, each in the current worker, starting a new one after a timeout or a
 /// crash.
-fn serve(
+fn serve<R: PartResult>(
+    job: Job,
     exe: &Path,
     data: &Path,
     manifest: &Path,
     queue: &Mutex<VecDeque<String>>,
-    results: &Mutex<Vec<LibraryResult>>,
+    results: &Mutex<Vec<R>>,
     total: usize,
 ) {
     let mut worker: Option<Worker> = None;
@@ -235,25 +320,19 @@ fn serve(
         };
         let current = match worker.take() {
             Some(w) => Some(w),
-            None => Worker::start(exe, data, manifest),
+            None => Worker::start(job, exe, data, manifest),
         };
         let result = match current {
             Some(mut w) => {
-                let result = w.part(&id);
-                if matches!(result.outcome, LibraryOutcome::Timeout | LibraryOutcome::Crash { .. }) {
+                let result: R = w.part(&id);
+                if result.ends_worker() {
                     w.stop();
                 } else {
                     worker = Some(w);
                 }
                 result
             }
-            None => LibraryResult {
-                id: id.clone(),
-                outcome: LibraryOutcome::Crash {
-                    reason: "the worker does not start".to_string(),
-                },
-                time: 0.0,
-            },
+            None => R::failed(&id, PartFailure::Crash("the worker does not start".to_string())),
         };
         let mut all = results.lock().unwrap_or_else(PoisonError::into_inner);
         all.push(result);
@@ -269,6 +348,35 @@ fn serve(
 
 /// Every this many parts the progress is printed.
 const PROGRESS_STEP: usize = 100;
+
+/// The file of the audit in the output directory.
+const AUDIT: &str = "audit.json";
+
+/// Writes the audits into `out/audit.json` as one object from the id of a part to its audit, in the order of the ids,
+/// one line per part. An existing file is merged, the new audit winning, as [`write`] merges results. Returns the path.
+///
+/// # Errors
+/// A text for the developer if the file cannot be read or written.
+pub fn write_audits(out: &Path, audits: &[LibraryAudit]) -> Result<PathBuf, String> {
+    fs::create_dir_all(out).map_err(|e| format!("cannot create {}: {e}", out.display()))?;
+    let path = out.join(AUDIT);
+    let mut merged: BTreeMap<String, LibraryAudit> = match fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{} holds no audits: {e}", path.display()))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
+    };
+    for a in audits {
+        merged.insert(a.id.clone(), a.clone());
+    }
+    let lines = merged
+        .iter()
+        .map(|(id, a)| Ok(format!("{}: {}", serde_json::to_string(id)?, serde_json::to_string(a)?)))
+        .collect::<Result<Vec<String>, serde_json::Error>>()
+        .map_err(|e| e.to_string())?;
+    fs::write(&path, format!("{{\n{}\n}}\n", lines.join(",\n")))
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(path)
+}
 
 /// Writes the results into `out`: merged into the files of their chunks (`results/<chunk>.json`, a JSON array with one
 /// line per part, sorted by id, so that the diff of a commit shows the parts that changed),
@@ -410,6 +518,62 @@ mod tests {
         assert_eq!(stored(&out, "0001"), [second[0].clone(), first[1].clone()]);
         assert_eq!(stored(&out, "0002"), first[2..]);
         let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn audits_go_into_one_object_by_id_and_merge() {
+        let out = directory("audits");
+        let audit = |id: &str, ok: bool| LibraryAudit {
+            id: id.to_string(),
+            ok,
+            reason: if ok { String::new() } else { "off".to_string() },
+            outcome: "Correct".to_string(),
+            shape: None,
+            time: 1.0,
+        };
+        let path = write_audits(&out, &[audit("00020001", true), audit("00010001", false)]).expect("writes");
+        write_audits(&out, &[audit("00010001", true)]).expect("merges");
+        let text = fs::read_to_string(&path).expect("the file exists");
+        let read: serde_json::Value = serde_json::from_str(&text).expect("one object of JSON");
+        assert_eq!(read["00010001"]["ok"], true);
+        assert_eq!(read["00010001"]["reason"], "");
+        assert_eq!(read["00020001"]["ok"], true);
+        assert!(text.find("00010001").expect("present") < text.find("00020001").expect("present"));
+        fs::write(&path, "no json").expect("writes");
+        let error = write_audits(&out, &[audit("00010001", true)]).expect_err("refuses");
+        assert!(error.contains("holds no audits"), "{error}");
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn a_part_without_an_answer_fails_by_its_kind_and_ends_its_worker_where_the_worker_is_lost() {
+        let crash = LibraryResult::failed("1", PartFailure::Crash("gone".to_string()));
+        assert_eq!(
+            crash.outcome,
+            LibraryOutcome::Crash {
+                reason: "gone".to_string()
+            }
+        );
+        assert!(crash.ends_worker());
+        let timeout = LibraryResult::failed("1", PartFailure::Timeout);
+        assert_eq!(timeout.outcome, LibraryOutcome::Timeout);
+        assert!(timeout.ends_worker());
+        let sketches = LibraryResult::failed("1", PartFailure::Sketches("broken".to_string()));
+        assert_eq!(
+            sketches.outcome,
+            LibraryOutcome::TranslationFailed {
+                reason: "broken".to_string()
+            }
+        );
+        assert!(!sketches.ends_worker());
+        let audit = <LibraryAudit as PartResult>::failed("1", PartFailure::Timeout);
+        assert!(!audit.ok);
+        assert!(audit.ends_worker());
+        let audit = <LibraryAudit as PartResult>::failed("1", PartFailure::Crash("gone".to_string()));
+        assert!(audit.ends_worker());
+        assert_eq!(audit.reason, "gone");
+        let audit = <LibraryAudit as PartResult>::failed("1", PartFailure::Sketches("broken".to_string()));
+        assert!(!audit.ends_worker());
     }
 
     #[test]

@@ -154,6 +154,19 @@ pub trait AnalysisBodyRef {
     /// As for [`AnalysisBodyRef::mass_properties`].
     fn area(self, target: f64) -> Result<f64, SolveError>;
 
+    /// The area of every face of the body, by ID, as [`AnalysisBodyRef::area`] measures them: their sum is that area
+    /// with the same `target`, e.g. for whoever compares the area per kind of surface.
+    ///
+    /// # Preconditions
+    /// As for [`AnalysisBodyRef::area`].
+    ///
+    /// # Errors
+    /// As for [`AnalysisBodyRef::area`].
+    ///
+    /// # Cost
+    /// As for [`AnalysisBodyRef::area`].
+    fn face_areas(self, target: f64) -> Result<Vec<(FaceId, f64)>, SolveError>;
+
     /// The area and the mass properties of a solid together, the same values as [`AnalysisBodyRef::area`] with
     /// `area_target` and [`AnalysisBodyRef::mass_properties`] with `mass_target`, bit for bit: both integrals over one
     /// triangulation per face instead of one each, e.g. for whoever measures every body of a part.
@@ -288,6 +301,10 @@ impl AnalysisBodyRef for BodyRef<'_> {
 
     fn area(self, target: f64) -> Result<f64, SolveError> {
         mass::area(self, target)
+    }
+
+    fn face_areas(self, target: f64) -> Result<Vec<(FaceId, f64)>, SolveError> {
+        mass::face_areas(self, target)
     }
 
     fn area_and_mass_properties(self, area_target: f64, mass_target: f64) -> Result<(f64, MassProperties), SolveError> {

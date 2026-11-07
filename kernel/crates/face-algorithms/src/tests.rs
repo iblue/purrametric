@@ -1,7 +1,7 @@
 //! Tests of the face algorithms on bodies built by hand: boxes with exact planes and lines, and a cylinder with ring
 //! edges.
 
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_PI_2, SQRT_2, TAU};
 
 use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
@@ -576,6 +576,87 @@ fn an_edge_pierces_lies_in_or_runs_along_a_face() {
     assert_eq!(x.sections.len(), 1);
     assert!(x.sections[0].along.is_some());
     assert!((x.sections[0].t0 - 0.5).abs() < 1e-9 && (x.sections[0].t1 - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn the_distance_to_a_face_is_that_to_its_foot_inside_and_to_its_boundary_outside() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = world.face(box_face(&world, body, 1));
+    let distance = |p: Vec3| top.distance_below(p, f64::INFINITY).expect("below infinity");
+    // Above the middle, the foot lies in the face.
+    assert!((distance(Vec3::new(0.5, 0.5, 3.0)) - 2.0).abs() < 1e-12);
+    // On the face.
+    assert!(distance(Vec3::new(0.25, 0.75, 1.0)).abs() < 1e-12);
+    // Beyond an edge and beyond a corner, not the distance to the plane.
+    assert!((distance(Vec3::new(2.0, 0.5, 1.0)) - 1.0).abs() < 1e-12);
+    assert!((distance(Vec3::new(2.0, 2.0, 1.0)) - SQRT_2).abs() < 1e-12);
+    // A face is farther than the bound: no answer, and a distance at the bound does not improve on it either.
+    assert_eq!(top.distance_below(Vec3::new(0.5, 0.5, 3.0), 2.0 - 1e-9), None);
+    assert_eq!(top.distance_below(Vec3::new(0.5, 0.5, 3.0), 2.0), None);
+    assert_eq!(top.distance_below(Vec3::new(2.0, 0.5, 1.0), 1.0), None);
+}
+
+#[test]
+fn the_distance_to_a_face_on_a_curved_surface_respects_its_trim() {
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let mantle = world
+        .body(body)
+        .faces()
+        .find(|f| matches!(f.surface(), Surface::Cylinder(_)))
+        .expect("a cylinder has a mantle");
+    let distance = |p: Vec3| mantle.distance_below(p, f64::INFINITY).expect("below infinity");
+    assert!((distance(Vec3::new(3.0, 0.0, 1.0)) - 2.0).abs() < 1e-9);
+    // On the axis every point of the circle is nearest.
+    assert!((distance(Vec3::new(0.0, 0.0, 1.0)) - 1.0).abs() < 1e-9);
+    // Beyond the top of the mantle: the distance to its rim.
+    assert!((distance(Vec3::new(1.0, 0.0, 5.0)) - 3.0).abs() < 1e-9);
+}
+
+#[test]
+fn the_distance_to_a_body_is_the_least_over_its_faces_with_the_nearest_face() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let index = FaceIndex::new(world.body(body));
+    let probes = [
+        Vec3::new(0.5, 0.5, 3.0),
+        Vec3::new(0.5, 0.5, 0.25),
+        Vec3::new(-2.0, -2.0, -2.0),
+        Vec3::new(2.0, 0.5, 2.0),
+        Vec3::new(0.5, 0.5, 0.5),
+        Vec3::new(1.0, 1.0, 1.0),
+    ];
+    for p in probes {
+        let every = world
+            .body(body)
+            .faces()
+            .map(|f| f.distance_below(p, f64::INFINITY).expect("below infinity"))
+            .fold(f64::INFINITY, f64::min);
+        let (distance, face) = index.distance(&world, p, 0.0);
+        assert!((distance - every).abs() < 1e-12, "at {p:?}: {distance} against {every}");
+        let on_face = world
+            .face(face)
+            .distance_below(p, f64::INFINITY)
+            .expect("below infinity");
+        assert!((on_face - distance).abs() < 1e-12);
+    }
+    let (above, top) = index.distance(&world, Vec3::new(0.5, 0.5, 3.0), 0.0);
+    assert!((above - 2.0).abs() < 1e-12);
+    assert_eq!(top, box_face(&world, body, 1));
+    // A point on a corner lies on three faces: enough stops at the first, with the same distance.
+    let (on_corner, _) = index.distance(&world, Vec3::new(1.0, 1.0, 1.0), 1e-9);
+    assert!(on_corner < 1e-9);
+    // Far from the body, what is enough is no reason to report a face that is not the nearest within it.
+    let (coarse, _) = index.distance(&world, Vec3::new(0.5, 0.5, 3.0), 10.0);
+    assert!((2.0 - 1e-12..=10.0).contains(&coarse));
+}
+
+#[test]
+#[should_panic(expected = "a distance needs a face")]
+fn a_distance_to_no_face_is_a_bug() {
+    let world = World::new();
+    FaceIndex::of_faces(&world, Vec::new()).distance(&world, Vec3::ZERO, 0.0);
 }
 
 #[test]
