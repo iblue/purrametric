@@ -5,7 +5,7 @@
 // what the kernel reported.
 import { readFile } from 'node:fs/promises';
 
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import { appUrl, choosePreviewMode, expect, snapshot, test } from './fixtures';
 
@@ -75,6 +75,13 @@ async function previewShown(page: Page): Promise<void> {
   await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
 }
 
+/** Shows the preview of the open page in `mode` and takes a picture of the view into `path`. */
+async function previewPicture(page: Page, canvas: Locator, mode: 'Ghost' | 'Full', path: string): Promise<Buffer> {
+  await choosePreviewMode(page, mode);
+  await previewShown(page);
+  return canvas.screenshot({ path });
+}
+
 /** The number of threads and of their faces of the main view. */
 async function mainThreads(page: Page): Promise<{ readonly threads: number; readonly faces: number }> {
   return page.evaluate(() => {
@@ -138,13 +145,13 @@ test('a hole is drilled at a point of a sketch, threaded, saved, opened and edit
 
   // The ghost and the full preview without a thread, to tell the thread in them below.
   await page.addStyleTag({ content: 'section.viewport canvas.overlay { opacity: 0; }' });
+  // The block filling the view, without the base planes around it, so that the turns of the thread are far wider than
+  // a pixel.
+  await page.getByRole('button', { name: 'Base planes', exact: true }).click();
+  await page.getByRole('button', { name: 'Zoom to fit', exact: true }).click();
   const canvas = page.locator('section.viewport canvas').first();
-  const plain = new Map<'Ghost' | 'Full', Buffer>();
-  for (const mode of ['Ghost', 'Full'] as const) {
-    await choosePreviewMode(page, mode);
-    await previewShown(page);
-    plain.set(mode, await canvas.screenshot({ path: testInfo.outputPath(`plain-${mode}.png`) }));
-  }
+  const plainGhost = await previewPicture(page, canvas, 'Ghost', testInfo.outputPath('plain-ghost.png'));
+  const plainFull = await previewPicture(page, canvas, 'Full', testInfo.outputPath('plain-full.png'));
 
   // A thread, whose faces the page lists from the preview, and a diameter the preview follows.
   await page.getByRole('checkbox', { name: 'Cosmetic thread', exact: true }).check();
@@ -157,13 +164,11 @@ test('a hole is drilled at a point of a sketch, threaded, saved, opened and edit
   await previewShown(page);
   const threaded = page.getByRole('listbox', { name: 'Threaded faces', exact: true }).getByRole('option');
   await expect.poll(async () => threaded.count()).toBeGreaterThan(0);
-  // The thread shows in both previews: its faces in their material and its outlines.
-  for (const mode of ['Full', 'Ghost'] as const) {
-    await choosePreviewMode(page, mode);
-    await previewShown(page);
-    const drawn = await canvas.screenshot({ path: testInfo.outputPath(`threaded-${mode}.png`) });
-    expect(drawn.equals(plain.get(mode) ?? Buffer.alloc(0)), `the thread in the ${mode} preview`).toBe(false);
-  }
+  // The thread shows in both previews: the relief of its turns on its faces.
+  const threadedFull = await previewPicture(page, canvas, 'Full', testInfo.outputPath('threaded-full.png'));
+  expect(threadedFull.equals(plainFull), 'the thread in the full preview').toBe(false);
+  const threadedGhost = await previewPicture(page, canvas, 'Ghost', testInfo.outputPath('threaded-ghost.png'));
+  expect(threadedGhost.equals(plainGhost), 'the thread in the ghost').toBe(false);
   await page.getByRole('textbox', { name: 'Diameter', exact: true }).fill('4.2');
   expect((await draftHole(page))?.shape.diameter).toBe(4.2);
   await previewShown(page);

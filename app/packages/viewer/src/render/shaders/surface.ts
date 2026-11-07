@@ -1,8 +1,9 @@
 // GLSL of the shaded faces: physically based shading in the studio light (image based, split sum), the key light with
-// its soft shadow, ambient occlusion, the quadratic normal over each triangle and the tint of emphasized faces.
+// its soft shadow, ambient occlusion, the quadratic normal over each triangle, the relief of cosmetic threads and the
+// tint of emphasized faces.
 import { EMPHASIS_LEVELS } from '../../emphasis';
 import { MATERIALS } from '../materials';
-import { ATTRIBUTES, HEADER, MICROFACET, OUTPUT, PIXEL_NOISE, SLOT_STATE } from './common';
+import { ATTRIBUTES, HEADER, MICROFACET, OUTPUT, PIXEL_NOISE, SLOT_STATE, THREAD_RELIEF } from './common';
 
 /**
  * The normal laid quadratically over a triangle from the corner normals and the side corrections (see
@@ -28,6 +29,7 @@ flat out vec3 vSide1;
 flat out vec3 vSide2;
 flat out uint vEmphasis;
 flat out uint vMaterial;
+flat out uint vThread;
 void main() {
   // The records are three per triangle, in the order of its corners.
   int corner = gl_VertexID % 3;
@@ -37,9 +39,10 @@ void main() {
   vSide0 = aSide0;
   vSide1 = aSide1;
   vSide2 = aSide2;
-  uvec2 state = slotState(aSlot);
+  uvec4 state = slotState(aSlot);
   vEmphasis = state.x;
   vMaterial = state.y;
+  vThread = slotThread(state);
   gl_Position = uViewProjection * vec4(aPosition, 1.0);
 }
 `;
@@ -56,6 +59,7 @@ ${MICROFACET}
 ${OUTPUT}
 ${PIXEL_NOISE}
 ${QUADRATIC_NORMAL}
+${THREAD_RELIEF}
 in vec3 vWorld;
 in vec3 vNormal;
 in vec3 vBarycentric;
@@ -64,6 +68,7 @@ flat in vec3 vSide1;
 flat in vec3 vSide2;
 flat in uint vEmphasis;
 flat in uint vMaterial;
+flat in uint vThread;
 
 // The materials by index: linear base colour, metalness, perceptual roughness, reflectance at normal incidence.
 const int MATERIAL_COUNT = ${MATERIAL_COUNT};
@@ -182,10 +187,12 @@ void main() {
   V = normalize(vec3(-pv.xy, uEyeDistance));
   vec3 ng = normalize(quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
   if (!gl_FrontFacing) ng = -ng;
+  // The shading sees the relief of a thread; the shadow, which offsets along the normal, the face as it is.
+  vec4 relief = threadRelief(vWorld, ng, vThread);
 
   float roughness = uRoughness[m];
   float alpha = max(roughness * roughness, MIN_ALPHA);
-  vec3 n = normalize(uViewRotation * ng);
+  vec3 n = normalize(uViewRotation * relief.xyz);
   vec3 ngv = n;
   if (dot(n, V) < MIN_FACING) n = normalize(n + V * (MIN_FACING - dot(n, V)));
   float NoV = max(dot(n, V), MIN_NOV);
@@ -193,7 +200,7 @@ void main() {
   vec3 R = reflect(-V, n);
   float horizon = clamp(1.0 + HORIZON_FADE * dot(R, ngv), 0.0, 1.0);
 
-  vec3 base = uBaseColor[m];
+  vec3 base = uBaseColor[m] * relief.w;
   float metal = uMetallic[m];
   vec3 f0 = mix(vec3(uReflectance[m]), base, metal);
   vec3 diffuse = base * (1.0 - metal);
@@ -300,17 +307,49 @@ void main() {
 `;
 
 /**
- * The fragment shader of a ghost, on the vertices of the translucent triangles: a colour lit softly from the view, more
+ * The vertex shader of a ghost: world position and normal data, so that the fragments can lay the relief of a cosmetic
+ * thread over the face, and the thread of the face's slot.
+ */
+export const GHOST_VERTEX = `${HEADER}
+${ATTRIBUTES}
+${SLOT_STATE}
+uniform mat4 uViewProjection;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vBarycentric;
+flat out vec3 vSide0;
+flat out vec3 vSide1;
+flat out vec3 vSide2;
+flat out uint vThread;
+void main() {
+  int corner = gl_VertexID % 3;
+  vBarycentric = vec3(corner == 0, corner == 1, corner == 2);
+  vWorld = aPosition;
+  vNormal = aNormal;
+  vSide0 = aSide0;
+  vSide1 = aSide1;
+  vSide2 = aSide2;
+  vThread = slotThread(slotState(aSlot));
+  gl_Position = uViewProjection * vec4(aPosition, 1.0);
+}
+`;
+
+/**
+ * The fragment shader of a ghost, on the vertices of `GHOST_VERTEX`: a colour lit softly from the view, more
  * opaque towards the silhouette like a glass, with a soft highlight. It does not depend on what lies behind the ghost,
  * so that it has no line where it passes through the model.
  */
 export const GHOST_FRAGMENT = `${HEADER}
 ${QUADRATIC_NORMAL}
+${THREAD_RELIEF}
+in vec3 vWorld;
 in vec3 vNormal;
 in vec3 vBarycentric;
 flat in vec3 vSide0;
 flat in vec3 vSide1;
 flat in vec3 vSide2;
+flat in uint vThread;
+uniform mat4 uView;
 uniform vec3 uColor;
 uniform float uOpacityFacing;
 uniform float uOpacityGrazing;
@@ -324,12 +363,17 @@ const float HIGHLIGHT_STRENGTH = 0.28;
 // How fast the opacity rises towards the silhouette: only near it, so that most of a face stays clear.
 const float GRAZING_EXPONENT = 2.5;
 void main() {
-  vec3 n = normalize(quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
-  if (!gl_FrontFacing) n = -n;
+  vec3 world = normalize(quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
+  if (!gl_FrontFacing) world = -world;
+  mat3 rotation = mat3(uView);
+  vec3 face = normalize(rotation * world);
+  // The light sees the relief of a thread; the opacity, which grows towards the silhouette, the face as it is.
+  vec4 relief = threadRelief(vWorld, world, vThread);
+  vec3 n = normalize(rotation * relief.xyz);
   vec3 light = normalize(LIGHT);
-  float lit = mix(SHADED_STRENGTH, 1.0, max(dot(n, light), 0.0));
+  float lit = mix(SHADED_STRENGTH, 1.0, max(dot(n, light), 0.0)) * relief.w;
   float highlight = pow(max(dot(n, normalize(light + vec3(0.0, 0.0, 1.0))), 0.0), HIGHLIGHT_EXPONENT);
-  float grazing = pow(1.0 - abs(n.z), GRAZING_EXPONENT);
+  float grazing = pow(1.0 - abs(face.z), GRAZING_EXPONENT);
   outColor = vec4(uColor * lit + vec3(highlight * HIGHLIGHT_STRENGTH), mix(uOpacityFacing, uOpacityGrazing, grazing));
 }
 `;

@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { composeView, type FaceMesh, type Revived, type ThreadView } from '@purrametric/protocol';
 
 import type { Vec3 } from '../api';
-import { ViewerBug } from '../bug';
+import { element, ViewerBug } from '../bug';
 import { EMPHASIS_HOVER, EMPHASIS_NONE, EMPHASIS_SELECTED } from '../emphasis';
-import { SHEET_MATERIAL_INDEX, SOLID_MATERIAL_INDEX, THREAD_MATERIAL_INDEX } from '../render/materials';
+import { SHEET_MATERIAL_INDEX, SOLID_MATERIAL_INDEX } from '../render/materials';
 import {
   BASE_PLANES,
   basePlaneView,
@@ -44,6 +44,7 @@ import {
   SLOT_STATE_BYTES,
   SLOT_VERTEX_SLOT,
   SLOT_VERTEX_STRIDE,
+  THREAD_RECORD_FLOATS,
 } from './view-geometry';
 import { ViewState } from './view-state';
 
@@ -154,6 +155,19 @@ describe('ViewState', () => {
   });
 });
 
+/** An M6 thread of feature 90 on two holes: the first on faces 10 and 11 of the cube, the second on face 12. */
+function thread(extent: ThreadView['thread']['extent']): Revived<ThreadView> {
+  return {
+    feature: 90,
+    thread: { majorDiameter: 6, pitch: 1, extent, designation: null },
+    faces: [10, 11, 12],
+    holes: [
+      { start: [1, 2, 10], direction: [0, 0, -1], radial: [1, 0, 0], faces: [10, 11] },
+      { start: [5, 5, 10], direction: [0, 0, -1], radial: [0, 1, 0], faces: [12, 11] },
+    ],
+  };
+}
+
 describe('assembleViewGeometry', () => {
   const { body: box, faces } = cube([0, 0, 0], [10, 10, 10]);
 
@@ -216,46 +230,31 @@ describe('assembleViewGeometry', () => {
     }).toThrow(ViewerBug);
   });
 
-  /** A thread of feature 90 on faces 10 and 11 of the cube, outlined by a triangle and a square, closed. */
-  const thread: Revived<ThreadView> = {
-    feature: 90,
-    thread: { majorDiameter: 6, pitch: 1, extent: { type: 'full' }, designation: null },
-    faces: [10, 11],
-    outlines: [
-      Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0]),
-      Float32Array.from([0, 0, 5, 1, 0, 5, 1, 1, 5, 0, 1, 5, 0, 0, 5]),
-    ],
-  };
-
-  it('gives the faces of a thread its material and its outlines the slot of its feature after everything else', () => {
+  it('puts the holes of the threads into the table and their numbers into the states of their faces', () => {
     const view = new ViewState();
-    view.set(composedView({ bodies: [box], faces, threads: [thread] }));
+    view.set(composedView({ bodies: [box], faces, threads: [thread({ type: 'depth', depth: 4 })] }));
     const geometry = assembleViewGeometry(view);
-    const states = new Uint8Array(geometry.slots.count * SLOT_STATE_BYTES);
-    geometry.slots.writeStates(states, (name) => (name === 90 ? EMPHASIS_SELECTED : EMPHASIS_NONE));
-    expect([0, 1, 2].map((slot) => states[slot * SLOT_STATE_BYTES + 1])).toEqual([
-      THREAD_MATERIAL_INDEX,
-      THREAD_MATERIAL_INDEX,
-      SOLID_MATERIAL_INDEX,
+    expect(geometry.threadHoleCount).toBe(2);
+    expect([...geometry.threadHoles]).toEqual([
+      1, 2, 10, 1, 0, 0, -1, 4, 1, 0, 0, 1, 5, 5, 10, 1, 0, 0, -1, 4, 0, 1, 0, 1,
     ]);
-    // The faces, the edges, then one slot for the thread, emphasized with its feature.
-    expect(geometry.slots.count).toBe(6 + 12 + 1);
-    expect(states[18 * SLOT_STATE_BYTES]).toBe(EMPHASIS_SELECTED);
-    // Three segments of the triangle and four of the square, all with the slot of the thread.
-    expect(geometry.threadSegmentCount).toBe(7);
-    for (let vertex = 0; vertex < 7 * SEGMENT_VERTICES; vertex++) {
-      expect(geometry.threadSegments[vertex * SLOT_VERTEX_STRIDE + SLOT_VERTEX_SLOT]).toBe(18);
-    }
-    // Drawn, not picked.
-    expect(geometry.edges).toHaveLength(12);
+    expect(geometry.threadHoles).toHaveLength(2 * THREAD_RECORD_FLOATS);
+    const states = new Uint8Array(geometry.slots.count * SLOT_STATE_BYTES);
+    geometry.slots.writeStates(states, () => EMPHASIS_NONE);
+    // The number of the hole in the last two bytes, low byte first: face 11 of both holes takes the first.
+    const hole = (slot: number) =>
+      element(states, slot * SLOT_STATE_BYTES + 2) + 256 * element(states, slot * SLOT_STATE_BYTES + 3);
+    expect([0, 1, 2, 3].map(hole)).toEqual([1, 1, 2, 0]);
+    // The edges after the faces carry none.
+    expect(hole(6)).toBe(0);
   });
 
-  it('assembles the outlines of a thread among selected objects only with its faces or its feature', () => {
+  it('marks a thread that runs over its faces as without a depth', () => {
     const view = new ViewState();
-    view.set(composedView({ bodies: [box], faces, threads: [thread] }));
-    expect(assembleViewGeometry(view, new Set([12])).threadSegmentCount).toBe(0);
-    expect(assembleViewGeometry(view, new Set([11])).threadSegmentCount).toBe(7);
-    expect(assembleViewGeometry(view, new Set([90])).threadSegmentCount).toBe(7);
+    view.set(composedView({ bodies: [box], faces, threads: [thread({ type: 'full' })] }));
+    const geometry = assembleViewGeometry(view);
+    expect(geometry.threadHoles[7]).toBe(0);
+    expect(geometry.threadHoles[THREAD_RECORD_FLOATS - 1]).toBe(0);
   });
 
   it('rejects a face of a body the view does not list', () => {
@@ -267,7 +266,7 @@ describe('assembleViewGeometry', () => {
   it('assembles an empty view', () => {
     const geometry = assembleViewGeometry(new ViewState());
     expect(geometry.cornerCount).toBe(0);
-    expect(geometry.threadSegmentCount).toBe(0);
+    expect(geometry.threadHoleCount).toBe(0);
     expect(geometry.slots.count).toBe(0);
     expect(geometry.bounds).toBeNull();
   });

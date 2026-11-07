@@ -1,7 +1,7 @@
 // The geometry of one view assembled for drawing and picking: the corner records of all faces in one array, the edges
 // and the sketches' curves as line segments (each edge once, though both its faces send it), the vertices, the
-// sketches' regions, the outlines of the cosmetic threads, the construction planes, and the slots by which the GPU
-// looks up each object's emphasis and material (the faces of a thread have a material of their own).
+// sketches' regions, the construction planes, the holes of the cosmetic threads, and the slots by which the GPU looks up
+// each object's emphasis, material and thread.
 import type { NameId, PlaneDisplay, Revived } from '@purrametric/protocol';
 
 import type { Vec3 } from '../api';
@@ -9,7 +9,7 @@ import { check, element } from '../bug';
 import type { Bounds } from '../math/bounds';
 import { BoundsBuilder } from '../math/bounds';
 import { pointAt } from '../math/vec3';
-import { SHEET_MATERIAL_INDEX, SOLID_MATERIAL_INDEX, THREAD_MATERIAL_INDEX } from '../render/materials';
+import { SHEET_MATERIAL_INDEX, SOLID_MATERIAL_INDEX } from '../render/materials';
 import { CORNER_SLOT, CORNER_STRIDE } from './face-corners';
 import type { ViewState } from './view-state';
 
@@ -19,8 +19,33 @@ export const SLOT_VERTEX_STRIDE = 4;
 /** The offset of the slot in a vertex of the line and region data. */
 export const SLOT_VERTEX_SLOT = 3;
 
-/** Bytes per slot of the state data: the emphasis code and the material index. */
-export const SLOT_STATE_BYTES = 2;
+/**
+ * Bytes per slot of the state data: the emphasis code, the material index, and the number of the hole of a thread the
+ * object lies on (0 for none, else its index in the thread table plus 1) as two bytes, low byte first.
+ */
+export const SLOT_STATE_BYTES = 4;
+
+/** The offset of the number of the hole of a thread in the state of a slot. */
+const SLOT_STATE_THREAD = 2;
+
+/** The bits of a byte, by which the high byte of the number of a hole is shifted. */
+const BYTE_BITS = 8;
+
+/** The largest byte. */
+const BYTE_MAX = 0xff;
+
+/**
+ * The most holes of threads a view holds: the numbers of two bytes but 0, which means none. A view with more draws the
+ * threads of the first ones only.
+ */
+export const MAX_THREAD_HOLES = 0xffff;
+
+/**
+ * Floats per hole in the thread table, as the thread shader reads them in three texels: the start of the hole on its
+ * axis and the pitch; the direction of the axis into the hole and the depth of the thread from the start; the direction
+ * across the axis the turns are counted from and 1 if the thread ends at that depth (0 if it runs over its faces).
+ */
+export const THREAD_RECORD_FLOATS = 12;
 
 /** Vertices per line segment: a segment record is its start and its end, each of [`SLOT_VERTEX_STRIDE`] floats. */
 export const SEGMENT_VERTICES = 2;
@@ -75,6 +100,8 @@ export class SlotTable {
     private readonly names: readonly NameId[],
     /** The material index per slot; 0 for objects other than faces. */
     private readonly materials: Uint8Array,
+    /** The number of the hole of a thread per slot (see [`SLOT_STATE_BYTES`]); 0 for objects without a thread. */
+    private readonly threads: Uint16Array,
   ) {}
 
   /** The number of slots. */
@@ -83,7 +110,8 @@ export class SlotTable {
   }
 
   /**
-   * Writes the state of every slot into `target`: its emphasis code (from `codeOf`), then its material index.
+   * Writes the state of every slot into `target`: its emphasis code (from `codeOf`), its material index and the
+   * number of the hole of its thread.
    *
    * # Preconditions
    * `target` holds at least `count · SLOT_STATE_BYTES` bytes.
@@ -96,6 +124,9 @@ export class SlotTable {
     this.names.forEach((name, slot) => {
       target[slot * SLOT_STATE_BYTES] = codeOf(name);
       target[slot * SLOT_STATE_BYTES + 1] = element(this.materials, slot);
+      const hole = element(this.threads, slot);
+      target[slot * SLOT_STATE_BYTES + SLOT_STATE_THREAD] = hole & BYTE_MAX;
+      target[slot * SLOT_STATE_BYTES + SLOT_STATE_THREAD + 1] = hole >> BYTE_BITS;
     });
   }
 }
@@ -112,15 +143,15 @@ export interface ViewGeometry {
   /** The sketches' curves as line segments, laid out as `edgeSegments`. */
   readonly curveSegments: Float32Array<ArrayBuffer>;
   readonly curveSegmentCount: number;
-  /**
-   * The outlines of the cosmetic threads as line segments, laid out as `edgeSegments`, each with the slot of the feature
-   * that made its thread. Drawn, not picked: a thread is picked by its faces.
-   */
-  readonly threadSegments: Float32Array<ArrayBuffer>;
-  readonly threadSegmentCount: number;
   /** The regions' triangles, three vertices of [`SLOT_VERTEX_STRIDE`] floats per triangle. */
   readonly regionVertices: Float32Array<ArrayBuffer>;
   readonly regionVertexCount: number;
+  /**
+   * The holes of the cosmetic threads, [`THREAD_RECORD_FLOATS`] floats each, which the faces of a thread refer to by
+   * their number in their slot state.
+   */
+  readonly threadHoles: Float32Array<ArrayBuffer>;
+  readonly threadHoleCount: number;
   readonly faces: readonly PickMesh[];
   readonly edges: readonly PickPolyline[];
   readonly vertices: readonly PickPoint[];
@@ -183,30 +214,41 @@ function polylineSegments(
 }
 
 /**
- * The segments of the outlines of threads, in their order, the outlines of one thread (one name) after each other with
- * one slot of `names` per thread (its name appended, its material solid, which no line reads).
+ * The thread table of a view: the record of every hole of its threads (see [`THREAD_RECORD_FLOATS`]) in their order,
+ * and per face that carries a thread the number of its hole (its index plus 1), the first if it lies on several. At
+ * most [`MAX_THREAD_HOLES`] holes.
  *
- * # Preconditions
- * The outlines of a thread are adjacent, and no two threads share a name.
+ * # Cost
+ * O(h + f) for h holes and f faces of them: 48 bytes per hole, a map entry per face.
  */
-function threadSegments(
-  outlines: readonly PickPolyline[],
-  names: NameId[],
-  materials: number[],
-): { readonly segments: Float32Array<ArrayBuffer>; readonly count: number } {
-  const count = segmentCount(outlines);
-  const segments = new Float32Array(count * SEGMENT_VERTICES * SLOT_VERTEX_STRIDE);
-  let vertex = 0;
-  let previous: NameId | null = null;
-  for (const outline of outlines) {
-    if (outline.name !== previous) {
-      names.push(outline.name);
-      materials.push(SOLID_MATERIAL_INDEX);
-      previous = outline.name;
+function threadTable(view: ViewState): {
+  readonly holes: Float32Array<ArrayBuffer>;
+  readonly count: number;
+  readonly ofFace: ReadonlyMap<NameId, number>;
+} {
+  const all = view.threads.flatMap((thread) => thread.holes.map((hole) => ({ thread: thread.thread, hole })));
+  const count = Math.min(all.length, MAX_THREAD_HOLES);
+  const holes = new Float32Array(count * THREAD_RECORD_FLOATS);
+  const ofFace = new Map<NameId, number>();
+  all.slice(0, count).forEach(({ thread, hole }, index) => {
+    const depth = thread.extent.type === 'depth' ? thread.extent.depth : 0;
+    const bounded = thread.extent.type === 'depth' ? 1 : 0;
+    holes.set(
+      [...hole.start, thread.pitch, ...hole.direction, depth, ...hole.radial, bounded],
+      index * THREAD_RECORD_FLOATS,
+    );
+    for (const face of hole.faces) {
+      if (!ofFace.has(face)) ofFace.set(face, index + 1);
     }
-    vertex = writeSegments(segments, vertex, outline.points, names.length - 1);
-  }
-  return { segments, count };
+  });
+  return { holes, count, ofFace };
+}
+
+/** The numbers of the holes per slot: those of the faces, 0 for every later slot (edges, regions, curves). */
+function threadsOfSlots(ofFaces: readonly number[], slots: number): Uint16Array {
+  const out = new Uint16Array(slots);
+  out.set(ofFaces);
+  return out;
 }
 
 /** Writes the segments of a polyline with the slot into `out` from vertex `vertex` on; returns the next vertex. */
@@ -228,14 +270,13 @@ export function writeSegments(out: Float32Array, vertex: number, points: ArrayLi
 /**
  * The geometry of a view for drawing and picking.
  *
- * Slots: the faces first in the view's order, then the edges, then the regions, then the sketch curves, then one per
- * cosmetic thread (the feature that made it) for its outlines. An edge comes from the first face that has it; the
- * polylines of its other face lie at the same place within the edge's tolerance. A vertex likewise. A face that carries
- * a thread of a solid has the material of threads.
+ * Slots: the faces first in the view's order, then the edges, then the regions, then the sketch curves. An edge comes
+ * from the first face that has it; the polylines of its other face lie at the same place within the edge's tolerance. A
+ * vertex likewise. A face that carries a cosmetic thread refers to its hole in the thread table; a face of two holes
+ * (merged by a later feature) to the first.
  *
- * With `selected`, only the named objects are assembled; a named face includes its boundary, a named sketch its
- * curves and regions, and a thread with a named face or a named feature its outlines. This selects received geometry,
- * without recomputing any model geometry.
+ * With `selected`, only the named objects are assembled; a named face includes its boundary and a named sketch its
+ * curves and regions. This selects received geometry, without recomputing any model geometry.
  *
  * # Preconditions
  * Every face's body is among the view's bodies, and the edge and vertex indices lie within their face's points.
@@ -244,15 +285,16 @@ export function writeSegments(out: Float32Array, vertex: number, points: ArrayLi
  * Throws `ViewerBug` when a face's body is missing.
  *
  * # Cost
- * O(c + e + r) for c corner records, e points of edges, sketch curves and outlines of threads, and r region triangles:
- * one copy of the corner records (64 bytes per corner), 32 bytes per segment, and a few allocations per object; a set
- * of the faces of the threads.
+ * O(c + e + r) for c corner records, e points of edges and sketch curves and r region triangles: one copy of the
+ * corner records (64 bytes per corner), 32 bytes per segment, and a few allocations per object; 48 bytes per hole of a
+ * thread and a map of their faces.
  */
 export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<NameId>): ViewGeometry {
   const solid = new Map(view.bodies.map((body) => [body.name, body.solid]));
-  const threaded = new Set(view.threads.flatMap((thread) => thread.faces));
+  const { holes: threadHoles, count: threadHoleCount, ofFace: holeOf } = threadTable(view);
   const names: NameId[] = [];
   const materials: number[] = [];
+  const threads: number[] = [];
 
   let cornerFloats = 0;
   for (const entry of view.faces.values()) {
@@ -275,9 +317,8 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     if (faceShown) {
       const slot = names.length;
       names.push(mesh.face);
-      materials.push(
-        isSolid ? (threaded.has(mesh.face) ? THREAD_MATERIAL_INDEX : SOLID_MATERIAL_INDEX) : SHEET_MATERIAL_INDEX,
-      );
+      materials.push(isSolid ? SOLID_MATERIAL_INDEX : SHEET_MATERIAL_INDEX);
+      threads.push(holeOf.get(mesh.face) ?? 0);
       corners.set(entry.corners, offset);
       for (let record = offset; record < offset + entry.corners.length; record += CORNER_STRIDE) {
         corners[record + CORNER_SLOT] = slot;
@@ -357,15 +398,6 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     }
   }
   const curveLines = polylineSegments(curves, names, materials);
-  const outlines: PickPolyline[] = [];
-  for (const thread of view.threads) {
-    if (selected === undefined || selected.has(thread.feature) || thread.faces.some((face) => selected.has(face))) {
-      for (const outline of thread.outlines) {
-        outlines.push({ name: thread.feature, points: outline });
-      }
-    }
-  }
-  const threadLines = threadSegments(outlines, names, materials);
 
   return {
     corners,
@@ -374,17 +406,17 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     edgeSegmentCount: edgeLines.count,
     curveSegments: curveLines.segments,
     curveSegmentCount: curveLines.count,
-    threadSegments: threadLines.segments,
-    threadSegmentCount: threadLines.count,
     regionVertices,
     regionVertexCount: regionVertex,
+    threadHoles,
+    threadHoleCount,
     faces,
     edges,
     vertices,
     regions,
     curves,
     sketchPoints,
-    slots: new SlotTable(names, Uint8Array.from(materials)),
+    slots: new SlotTable(names, Uint8Array.from(materials), threadsOfSlots(threads, names.length)),
     planes: selected === undefined ? view.planes : view.planes.filter((plane) => selected.has(plane.name)),
     faceBounds: faceBounds.build(),
     bounds: bounds.build(),

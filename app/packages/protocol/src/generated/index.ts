@@ -104,6 +104,7 @@ export * from './TestOutcome';
 export * from './Thread';
 export * from './ThreadDesignation';
 export * from './ThreadExtent';
+export * from './ThreadHoleView';
 export * from './ThreadStandard';
 export * from './ThreadView';
 export * from './TimeCheck';

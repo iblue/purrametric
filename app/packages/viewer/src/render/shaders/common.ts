@@ -1,5 +1,5 @@
 // GLSL shared by the shaders: the version header, the fixed attribute locations, the microfacet model, sampling of the
-// hemisphere, the slot states, tone mapping and the sRGB encoding of the output.
+// hemisphere, the slot states, the relief of cosmetic threads, tone mapping and the sRGB encoding of the output.
 
 /** The attribute locations, fixed in every vertex shader, so that one vertex array serves all programs. */
 export const ATTRIBUTE_POSITION = 0;
@@ -22,6 +22,7 @@ export const HEADER = `#version 300 es
 precision highp float;
 precision highp int;
 precision highp usampler2D;
+precision highp sampler2D;
 precision highp sampler2DShadow;
 `;
 
@@ -36,15 +37,74 @@ layout(location = ${ATTRIBUTE_SLOT}) in float aSlot;
 `;
 
 /**
- * The state of an object by its slot: x the emphasis code, y the material index. Used in vertex shaders, so that a
+ * The state of an object by its slot: x the emphasis code, y the material index, z and w the low and the high byte of
+ * the number of the hole of its cosmetic thread (0 for none; see `slotThread`). Used in vertex shaders, so that a
  * triangle fetches it once per corner rather than once per pixel.
  */
 export const SLOT_STATE = `
 uniform usampler2D uSlotStates;
 const int SLOT_TEXTURE_WIDTH = ${SLOT_TEXTURE_WIDTH};
-uvec2 slotState(float slot) {
+uvec4 slotState(float slot) {
   int s = int(slot + 0.5);
-  return texelFetch(uSlotStates, ivec2(s % SLOT_TEXTURE_WIDTH, s / SLOT_TEXTURE_WIDTH), 0).xy;
+  return texelFetch(uSlotStates, ivec2(s % SLOT_TEXTURE_WIDTH, s / SLOT_TEXTURE_WIDTH), 0);
+}
+// The number of the hole of a thread from a slot state: 0 for none, else its index in the thread table plus 1.
+uint slotThread(uvec4 state) {
+  return state.z | (state.w << 8u);
+}
+`;
+
+/** Texels per hole in the thread table (see `ViewGeometry.threadHoles`). */
+export const THREAD_RECORD_TEXELS = 3;
+
+/**
+ * The relief of a cosmetic thread, drawn on the faces that carry it, not built: the normal is tilted along the axis by
+ * a wave over the turns of a right-hand helix with the pitch of the thread, so that the light shows its flanks, and
+ * the roots are darkened. The turns are counted along the axis from the start of the hole and around it from the
+ * direction across the axis; a thread of a depth ends that far from the start. Where the turns come closer than a few
+ * pixels the relief fades out, so that a fine thread far away does not flicker.
+ *
+ * Decision: drawn in the viewer from the axis of the hole, which the kernel sends, not built as geometry nor sampled by
+ * the kernel: a cosmetic thread is information, and its look is the viewer's.
+ */
+export const THREAD_RELIEF = `
+uniform sampler2D uThreads;
+const int THREAD_RECORD_TEXELS = ${THREAD_RECORD_TEXELS};
+// The table has as many texels per row as the slot states.
+const int THREAD_TABLE_WIDTH = ${SLOT_TEXTURE_WIDTH};
+const float TAU = 6.28318530718;
+// How far the normal tilts along the axis at the steepest of a flank: about the 30 degrees of a metric flank.
+const float THREAD_FLANK_TILT = 0.6;
+// How much darker the root of a turn is than its crest, as if the light reached less far into it.
+const float THREAD_ROOT_SHADE = 0.35;
+// Between these turns per pixel the relief fades out: sharp below a quarter, gone at half, where it would alias.
+const float THREAD_FADE_START = 0.25;
+const float THREAD_FADE_END = 0.5;
+vec4 threadTexel(int texel) {
+  return texelFetch(uThreads, ivec2(texel % THREAD_TABLE_WIDTH, texel / THREAD_TABLE_WIDTH), 0);
+}
+// The normal with the relief of the thread of the hole numbered hole at world, and the factor on the base colour;
+// the normal unchanged and 1 for hole 0. Computed for every fragment alike, so that the derivatives are defined.
+vec4 threadRelief(vec3 world, vec3 normal, uint hole) {
+  bool threaded = hole != 0u;
+  int texel = (threaded ? int(hole) - 1 : 0) * THREAD_RECORD_TEXELS;
+  vec4 startPitch = threadTexel(texel);
+  vec4 axisDepth = threadTexel(texel + 1);
+  vec4 radialBounded = threadTexel(texel + 2);
+  vec3 axis = axisDepth.xyz;
+  float pitch = threaded ? startPitch.w : 1.0;
+  vec3 q = world - startPitch.xyz;
+  float along = dot(q, axis);
+  float turns = along / pitch;
+  vec3 across = q - axis * along;
+  float angle = atan(dot(across, cross(axis, radialBounded.xyz)), dot(across, radialBounded.xyz));
+  // Constant along a right-hand helix: a turn about the axis advances one pitch into the hole.
+  float wave = TAU * turns - angle;
+  float sharp = 1.0 - smoothstep(THREAD_FADE_START, THREAD_FADE_END, fwidth(turns));
+  bool beyond = radialBounded.w > 0.5 && along > axisDepth.w;
+  float strength = threaded && !beyond ? sharp : 0.0;
+  vec3 tilted = normalize(normal + axis * (THREAD_FLANK_TILT * strength * sin(wave)));
+  return vec4(tilted, 1.0 - THREAD_ROOT_SHADE * strength * (0.5 + 0.5 * cos(wave)));
 }
 `;
 

@@ -87,7 +87,7 @@ export class ViewState {
     return this.view.planes;
   }
 
-  /** The cosmetic threads on the faces, with their outlines. */
+  /** The cosmetic threads on the faces, with their holes. */
   get threads(): readonly Revived<ThreadView>[] {
     return this.view.threads;
   }

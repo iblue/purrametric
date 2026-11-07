@@ -8,7 +8,6 @@ use std::f64::consts::PI;
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
-use pm_geometry::Circle;
 use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt, tan};
 use pm_sketch::{Sketch, SketchEdit};
@@ -839,14 +838,22 @@ fn only_thread(state: &State) -> &ThreadEntry {
     thread
 }
 
-/// Asserts that `circles` are circles of radius 1.25 about vertical axes, with the centres `centres` in their order.
-fn assert_outlines(circles: &[Circle], centres: &[(f64, f64, f64)]) {
-    let got: Vec<Vec3> = circles.iter().map(|c| c.frame().origin()).collect();
-    assert_eq!(got.len(), centres.len(), "{got:?}");
-    for (circle, &(x, y, z)) in circles.iter().zip(centres) {
-        assert!(circle.frame().origin().dist(Vec3::new(x, y, z)) < 1e-9, "{got:?}");
-        assert!((circle.radius() - 1.25).abs() < 1e-12);
-        assert!(circle.frame().z().dist(-Vec3::Z) < 1e-12, "into the hole");
+/// Asserts that the holes of `entry` in `state` start at `starts` in their order, down into the block, each with one
+/// face, and count their turns from a direction across the axis.
+fn assert_holes(entry: &ThreadEntry, state: &State, starts: &[(f64, f64, f64)]) {
+    let holes = entry.holes(state);
+    assert_eq!(holes.len(), starts.len());
+    for ((placement, faces), &(x, y, z)) in holes.iter().zip(starts) {
+        assert!(
+            placement.axis.origin().dist(Vec3::new(x, y, z)) < 1e-9,
+            "{:?}",
+            placement.axis
+        );
+        assert!(placement.axis.direction().dist(-Vec3::Z) < 1e-12, "into the block");
+        assert!(placement.radial.dot(placement.axis.direction()).abs() < 1e-12);
+        assert!((placement.radial.length() - 1.0).abs() < 1e-12);
+        assert_eq!(faces.len(), 1, "the bore of the hole");
+        assert!(entry.faces(state).contains(&faces[0]));
     }
 }
 
@@ -870,11 +877,7 @@ fn a_thread_lies_on_the_bores_of_its_holes_from_top_to_bottom() {
             NameBody::Created { role: Token::Bore, .. }
         ));
     }
-    // Through all, the thread ends where the bore leaves the block, not at the far end of the tool.
-    assert_outlines(
-        &entry.outlines(state),
-        &[(3.0, 3.0, 5.0), (3.0, 3.0, 0.0), (10.0, 5.0, 5.0), (10.0, 5.0, 0.0)],
-    );
+    assert_holes(entry, state, &[(3.0, 3.0, 5.0), (10.0, 5.0, 5.0)]);
     let (part, result, _) = drill_top(&[(3.0, 3.0)], &Holes::through());
     let at = result.expect("the hole");
     assert_eq!(
@@ -885,45 +888,31 @@ fn a_thread_lies_on_the_bores_of_its_holes_from_top_to_bottom() {
 }
 
 #[test]
-fn a_thread_of_a_depth_ends_that_far_from_the_start_and_a_full_one_at_the_end_of_the_bore() {
-    for (extent, end) in [(ThreadExtent::Depth(2.0), 3.0), (ThreadExtent::Full, 2.0)] {
-        let holes = Holes {
-            end: HoleEnd::Blind(3.0),
-            thread: thread(extent),
-            ..Holes::through()
-        };
-        let (part, result, _) = drill_top(&[(5.0, 5.0)], &holes);
-        let state = after(&part, result.expect("the hole"));
-        assert_outlines(&only_thread(state).outlines(state), &[(5.0, 5.0, 5.0), (5.0, 5.0, end)]);
-    }
-}
-
-#[test]
-fn a_thread_below_a_counterbore_begins_at_its_shoulder_and_one_within_it_shows_no_outline() {
+fn a_thread_below_a_counterbore_lies_on_the_bore_of_a_hole_that_starts_at_the_top() {
     let head = HoleHead::Counterbore {
         diameter: 4.0,
         depth: 1.5,
     };
     let holes = Holes {
         shape: shape(head),
-        thread: thread(ThreadExtent::Full),
+        thread: thread(ThreadExtent::Depth(3.0)),
         ..Holes::through()
     };
     let (part, result, _) = drill_top(&[(5.0, 5.0)], &holes);
     let state = after(&part, result.expect("the hole"));
-    assert_outlines(&only_thread(state).outlines(state), &[(5.0, 5.0, 3.5), (5.0, 5.0, 0.0)]);
-    // A thread that ends in the counterbore, above the bore that carries it, lies on none of it.
-    let holes = Holes {
-        thread: thread(ThreadExtent::Depth(1.0)),
-        ..holes
+    let entry = only_thread(state);
+    assert_holes(entry, state, &[(5.0, 5.0, 5.0)]);
+    let [face] = entry.faces(state)[..] else {
+        panic!("the bore alone")
     };
-    let (part, result, _) = drill_top(&[(5.0, 5.0)], &holes);
-    let state = after(&part, result.expect("the hole"));
-    assert!(only_thread(state).outlines(state).is_empty());
+    assert!(matches!(
+        state.world().face(face).name().body(),
+        NameBody::Created { role: Token::Bore, .. }
+    ));
 }
 
 #[test]
-fn a_later_cut_shortens_the_outlines_of_a_thread_and_one_that_removes_its_bore_leaves_none() {
+fn a_thread_follows_its_bore_through_a_later_cut_and_lies_on_no_face_once_the_bore_is_gone() {
     let holes = Holes {
         thread: thread(ThreadExtent::Full),
         ..Holes::through()
@@ -931,7 +920,7 @@ fn a_later_cut_shortens_the_outlines_of_a_thread_and_one_that_removes_its_bore_l
     let (mut part, result, _) = drill_top(&[(3.0, 3.0)], &holes);
     let at = result.expect("the hole");
     let scope = vec![body_reference(&part, at)];
-    // A pocket 2 deep over the whole top: the bore now begins at z = 3.
+    // A pocket 2 deep over the whole top: the bore now begins at z = 3, the hole still where it was made.
     // The block of `drill_top` is its second feature, after its sketch.
     let block = 1;
     let top = PlaneChoice::On(end_cap(&part, block));
@@ -946,8 +935,7 @@ fn a_later_cut_shortens_the_outlines_of_a_thread_and_one_that_removes_its_bore_l
     )
     .expect("the pocket");
     let state = after(&part, pocket);
-    assert_eq!(only_thread(state).faces(state).len(), 1);
-    assert_outlines(&only_thread(state).outlines(state), &[(3.0, 3.0, 3.0), (3.0, 3.0, 0.0)]);
+    assert_holes(only_thread(state), state, &[(3.0, 3.0, 5.0)]);
     // A cut through all around the hole takes its bore: the entry stays, but on no face.
     let (mut part, result, _) = drill_top(&[(3.0, 3.0)], &holes);
     let at = result.expect("the hole");
@@ -965,5 +953,7 @@ fn a_later_cut_shortens_the_outlines_of_a_thread_and_one_that_removes_its_bore_l
     .expect("the cut");
     let state = after(&part, cut);
     assert!(only_thread(state).faces(state).is_empty());
-    assert!(only_thread(state).outlines(state).is_empty());
+    let holes = only_thread(state).holes(state);
+    assert_eq!(holes.len(), 1);
+    assert!(holes[0].1.is_empty());
 }

@@ -13,12 +13,10 @@
 
 use std::cmp::Ordering;
 
-use pm_geometry::{Circle, Frame, Line, Surface};
+use pm_geometry::Line;
 use pm_naming::{Name, NameBody, Token};
-use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance, larger_exact, smaller_exact,
-};
-use pm_topology::{FaceId, FaceRef};
+use pm_numerics::{Vec3, compare_exact};
+use pm_topology::FaceId;
 
 use crate::error::{HoleMeasure, ParameterError};
 use crate::state::State;
@@ -75,7 +73,7 @@ pub enum ThreadStandard {
 /// role `role`. Established by the feature that pushes the entry (the hole, one placement per instance it bored).
 ///
 /// # Cost
-/// The thread, two names and per placement its sources, an axis and a direction: about 100 bytes plus 50 per hole,
+/// The thread, two names and per placement its sources, an axis and a direction: about 100 bytes plus 80 per hole,
 /// shared by the states after the feature.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThreadEntry {
@@ -100,7 +98,7 @@ pub struct ThreadPlacement {
     pub sources: Vec<Name>,
     /// The axis of the hole, from its start into the hole: a [`ThreadExtent::Depth`] is measured from its origin.
     pub axis: Line,
-    /// A direction perpendicular to the axis, where the outlines of the thread begin.
+    /// A direction perpendicular to the axis: the x axis of the sketch of the hole, where its turns are counted from.
     pub radial: Vec3,
 }
 
@@ -151,75 +149,33 @@ impl ThreadEntry {
         faces
     }
 
-    /// The outlines of the thread in `state`, as a drawing shows a cosmetic thread: per hole a circle of the major
-    /// diameter around the axis where the thread begins on the faces of the hole and one where it ends. The thread
-    /// runs along the faces of its hole that lie on a cylinder about the axis, from the nearest of them to the start
-    /// to the farthest, or with [`ThreadExtent::Depth`] at most that far from the start. A hole whose faces are gone,
-    /// or whose thread is shorter than [`LINEAR_RESOLUTION`] on them, has none. Circles in the order of the
-    /// placements, the beginning before the end.
-    ///
-    /// Decision: the span comes from the faces in `state`, not from the hole as it was made, so that a later
-    /// feature that cuts the bore shortens the outlines with it, and a hole through all ends them where the bore
-    /// leaves the material, not at the far end of its tool.
+    /// The holes of the thread in `state`: per placement the faces of its hole that carry the thread, ascending by ID,
+    /// in the order of the placements; a hole whose faces a later feature removed has none.
     ///
     /// # Cost
-    /// O(faces of the bodies × roots of their names) per placement, and O(lanes) per face of the hole.
-    pub fn outlines(&self, state: &State) -> Vec<Circle> {
+    /// O(faces of the bodies × roots of their names) per placement.
+    pub fn holes<'e>(&'e self, state: &State) -> Vec<(&'e ThreadPlacement, Vec<FaceId>)> {
         let world = state.world();
-        let mut circles = Vec::new();
-        for placement in &self.placements {
-            let along = state
-                .bodies()
-                .iter()
-                .flat_map(|&b| world.body(b).faces())
-                .filter(|f| {
-                    f.name()
-                        .roots()
-                        .iter()
-                        .any(|root| self.made(root, Some(&placement.sources)))
-                })
-                .filter_map(|f| axial_extent(f, &placement.axis));
-            let Some((begin, end)) = along.reduce(|(a0, a1), (b0, b1)| {
-                (
-                    smaller_exact(
-                        a0,
-                        b0,
-                        "the nearest end of faces along one axis: of two equal within noise either serves",
-                    ),
-                    larger_exact(
-                        a1,
-                        b1,
-                        "the farthest end of faces along one axis: of two equal within noise either serves",
-                    ),
-                )
-            }) else {
-                continue;
-            };
-            let end = match self.thread.extent {
-                ThreadExtent::Full => end,
-                ThreadExtent::Depth(depth) => smaller_exact(
-                    end,
-                    depth,
-                    "the end of the faces or the depth of the thread along the axis: of two equal within noise either serves",
-                ),
-            };
-            match compare_with_tolerance(end, begin, LINEAR_RESOLUTION) {
-                Comparison::Greater => {}
-                Comparison::Within | Comparison::Less => continue,
-            }
-            let direction = placement.axis.direction();
-            let radius = self.thread.major_diameter / 2.0;
-            for t in [begin, end] {
-                let frame = Frame::from_axes(
-                    placement.axis.origin() + direction * t,
-                    placement.radial,
-                    direction.cross(placement.radial),
-                    direction,
-                );
-                circles.push(Circle::new(frame, radius));
-            }
-        }
-        circles
+        self.placements
+            .iter()
+            .map(|placement| {
+                let mut faces: Vec<FaceId> = state
+                    .bodies()
+                    .iter()
+                    .flat_map(|&b| world.body(b).faces())
+                    .filter(|f| {
+                        f.name()
+                            .roots()
+                            .iter()
+                            .any(|root| self.made(root, Some(&placement.sources)))
+                    })
+                    .map(|f| f.id())
+                    .collect();
+                faces.sort_unstable();
+                faces.dedup();
+                (placement, faces)
+            })
+            .collect()
     }
 
     /// Whether `root`, a root of the name of a face, is a face the feature created in the role of the entry, from
@@ -234,34 +190,6 @@ impl ThreadEntry {
             _ => false,
         }
     }
-}
-
-/// From where to where `face` reaches along `axis`, as parameters of the axis, if it lies on a cylinder: the range of
-/// its lanes along the axis of the cylinder, carried over to `axis`. None on another surface.
-///
-/// # Preconditions
-/// The cylinder is about `axis`, whose direction is a unit vector (a face the thread lies on).
-fn axial_extent(face: FaceRef<'_>, axis: &Line) -> Option<(f64, f64)> {
-    let Surface::Cylinder(cylinder) = face.surface() else {
-        return None;
-    };
-    let frame = cylinder.frame();
-    let box2 = face.lanes().map(|lane| lane.uv_box()).reduce(|a, b| a.union(&b))?;
-    let offset = (frame.origin() - axis.origin()).dot(axis.direction());
-    let rate = frame.z().dot(axis.direction());
-    let (a, b) = (offset + rate * box2.min.y, offset + rate * box2.max.y);
-    Some((
-        smaller_exact(
-            a,
-            b,
-            "the two ends of one face along the axis, ordered: equal within noise only on a face of no length",
-        ),
-        larger_exact(
-            a,
-            b,
-            "the two ends of one face along the axis, ordered: equal within noise only on a face of no length",
-        ),
-    ))
 }
 
 /// `Ok` if `value` of the measure is above 0, otherwise [`ParameterError::HoleMeasureNotPositive`] (also for NaN).

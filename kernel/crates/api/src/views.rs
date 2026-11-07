@@ -10,19 +10,18 @@
 //! of every face at each switch.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_analysis::{FaceMesh as KernelMesh, MeshQuality, Tessellation};
 use pm_features::State;
-use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, Surface};
+use pm_geometry::Surface;
 use pm_naming::Name;
 use pm_protocol::model::{
-    BodyView, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView, PlaneDisplay, ThreadView, ViewKind,
+    BodyView, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView, PlaneDisplay, ThreadHoleView, ThreadView,
+    ViewKind,
 };
 use pm_protocol::{EnvelopeWriter, NameId};
-use pm_topology::{BodyKind, World};
+use pm_topology::{BodyKind, FaceId, World};
 
 use crate::errors::Refusal;
 use crate::features::wire_thread;
@@ -155,7 +154,7 @@ impl ViewCache {
                 frame: frame_view(&p.frame),
             })
             .collect();
-        let threads = thread_views(state, quality, names, writer);
+        let threads = thread_views(state, names);
         let reset = self.held.is_none();
         // The level used moves to the front; a new one takes the place of the last.
         let used = kept.unwrap_or(MESH_LEVELS_PER_VIEW - 1);
@@ -190,21 +189,16 @@ impl ViewCache {
     }
 }
 
-/// The cosmetic threads of `state` ([`State::threads`]) on its faces ([`pm_features::ThreadEntry::faces`]), with the feature that
-/// made each, in the order of the features, and their outlines ([`pm_features::ThreadEntry::outlines`]) as polylines at `quality`.
-/// A thread whose faces are all gone is left out.
+/// The cosmetic threads of `state` ([`State::threads`]) on its faces ([`pm_features::ThreadEntry::faces`]), with the
+/// feature that made each, in the order of the features, and per hole its axis and its faces
+/// ([`pm_features::ThreadEntry::holes`]). A thread whose faces are all gone is left out.
 ///
 /// Decision: the faces are found on every view, not kept with the entry: they follow from their names, which every
 /// state has, so that a later feature that splits or merges them is followed without a rule of its own.
 ///
 /// # Cost
-/// Per thread O(faces of the state × roots of their names) per hole, and the sampling of two circles per hole.
-pub fn thread_views(
-    state: &State,
-    quality: MeshQuality,
-    names: &mut NameTable,
-    writer: &mut EnvelopeWriter,
-) -> Vec<ThreadView> {
+/// Per thread O(faces of the state × roots of their names) per hole.
+pub fn thread_views(state: &State, names: &mut NameTable) -> Vec<ThreadView> {
     let world = state.world();
     let mut threads = Vec::new();
     for entry in state.threads() {
@@ -212,19 +206,23 @@ pub fn thread_views(
         if faces.is_empty() {
             continue;
         }
-        let outlines = entry
-            .outlines(state)
+        let mut name = |f: &FaceId| names.id(world.face(*f).name());
+        let faces = faces.iter().map(&mut name).collect();
+        let holes = entry
+            .holes(state)
             .into_iter()
-            .map(|circle| {
-                let points = Curve::Circle(circle).polyline(0.0, TAU, quality.chord(), Some(quality.angle()));
-                writer.push_f32(&flat(&points, None))
+            .map(|(placement, faces)| ThreadHoleView {
+                start: placement.axis.origin().into(),
+                direction: placement.axis.direction().into(),
+                radial: placement.radial.into(),
+                faces: faces.iter().map(&mut name).collect(),
             })
             .collect();
         threads.push(ThreadView {
             feature: names.id(&entry.feature),
             thread: wire_thread(&entry.thread),
-            faces: faces.iter().map(|&f| names.id(world.face(f).name())).collect(),
-            outlines,
+            faces,
+            holes,
         });
     }
     threads

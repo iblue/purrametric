@@ -261,8 +261,8 @@ function previewing(shown: boolean): AppState {
       kind: 'Preview',
       reset: true,
       threads: [
-        { feature: 21, thread: M6, faces: [40], outlines: [] },
-        { feature: HOLE, thread: M6, faces: [30, 31], outlines: [] },
+        { feature: 21, thread: M6, faces: [40], holes: [] },
+        { feature: HOLE, thread: M6, faces: [30, 31], holes: [] },
       ],
     }),
   );
