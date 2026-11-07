@@ -6,6 +6,7 @@
 //! `OperationsWorld::import_solids`. Writing files joins with its first use.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
+mod kinks;
 mod part21;
 mod step;
 

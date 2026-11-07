@@ -723,12 +723,15 @@ impl NurbsCurve2 {
     /// # Preconditions
     /// `bounds` is not empty.
     ///
+    /// # Errors
+    /// [`NurbsError::Singular`] where the held points leave the curve standing still: a curve that runs beside a side
+    /// of the box for its whole length collapses onto it.
+    ///
     /// # Cost
     /// O(n), one allocation.
-    pub fn held_in(self, bounds: Box2) -> NurbsCurve2 {
+    pub fn held_in(self, bounds: Box2) -> Result<NurbsCurve2, NurbsError> {
         let points = self.points.iter().map(|&p| bounds.held(p)).collect();
         Nurbs::wound(self.knots.clone(), points, self.weights.clone(), self.winding)
-            .expect("the numbers of a curve do not change with its points")
     }
 }
 
@@ -1024,7 +1027,8 @@ mod tests {
         let curve = NurbsCurve2::new(knots, points, Vec::new()).expect("regular");
         let held = curve
             .clone()
-            .held_in(Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(3.0, 1.0)));
+            .held_in(Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(3.0, 1.0)))
+            .expect("still regular");
         assert_eq!(held.points()[1], Vec2::new(1.0, 1.0));
         assert_eq!(held.points()[0], curve.points()[0]);
         assert_eq!(held.eval(0.5).x, curve.eval(0.5).x);

@@ -13,8 +13,9 @@
 //!   torus) bounds no area and becomes no vertex; only where it lies is checked.
 //! - **Surfaces:** plane, cylinder, cone, sphere, torus, the degenerate torus and B-spline surfaces (also rational,
 //!   simple or complex instances, a closed direction in the unclamped form periodic), with the knot rules of the
-//!   kernel. Surfaces of extrusion or revolution are refused ([`StepError::Unsupported`]); no file of the library
-//!   (Onshape writes them as B-spline surfaces) has needed them.
+//!   kernel; a surface with knots of too high a multiplicity along v that cannot go becomes one face per strip between
+//!   them ([`crate::kinks`]). Surfaces of extrusion or revolution are refused ([`StepError::Unsupported`]); no file of
+//!   the library (Onshape writes them as B-spline surfaces) has needed them.
 //! - **Curves:** line, circle, ellipse and B-spline curves (also rational), with the knot rules of the kernel.
 //! - **Units:** the length unit and the plane angle unit of the context of the representation, SI with prefix or a
 //!   conversion-based unit on top of one (e.g. inch, degree).
@@ -48,6 +49,7 @@ use pm_operations::prelude::*;
 use pm_operations::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 use pm_topology::{BodyId, Direction, Facing, World};
 
+use crate::kinks::{KinkedFace, KinkedSurface, SplineNet, allowed_multiplicity, split_faces};
 use crate::part21::{Instance, Parameter, Part21, SyntaxError};
 
 /// Millimetres per metre: the factor of an SI length without prefix.
@@ -233,12 +235,15 @@ pub fn read_step(
         spec: BoundarySpec::default(),
         vertices: BTreeMap::new(),
         edges: BTreeMap::new(),
+        kinked: Vec::new(),
+        shell_at: (0, 0),
     };
     reader.refuse_placements()?;
     for (number, instance) in file.instances() {
         match instance.simple_name() {
             Some("MANIFOLD_SOLID_BREP") => {
                 let outer = Attributes::of(&file, number, "MANIFOLD_SOLID_BREP")?.reference(position::OUTER_SHELL)?;
+                reader.shell_at = (reader.spec.solids.len(), 0);
                 let solid = BoundarySolid {
                     shells: vec![reader.shell(outer, true)?],
                 };
@@ -246,8 +251,10 @@ pub fn read_step(
             }
             Some("BREP_WITH_VOIDS") => {
                 let brep = Attributes::of(&file, number, "BREP_WITH_VOIDS")?;
+                reader.shell_at = (reader.spec.solids.len(), 0);
                 let mut shells = vec![reader.shell(brep.reference(position::OUTER_SHELL)?, true)?];
                 for void in brep.references(position::VOIDS)? {
+                    reader.shell_at.1 = shells.len();
                     shells.push(reader.shell(void, true)?);
                 }
                 reader.spec.solids.push(BoundarySolid { shells });
@@ -258,7 +265,21 @@ pub fn read_step(
     if reader.spec.solids.is_empty() {
         return Err(StepError::NoSolid);
     }
+    let kinked = std::mem::take(&mut reader.kinked);
+    split_faces(&mut reader.spec, kinked)?;
     world.import_solids(&reader.spec, name).map_err(StepError::Import)
+}
+
+/// The net of a B-spline surface as [`Reader::spline_net`] reads it.
+struct ReadNet {
+    u_degree: usize,
+    v_degree: usize,
+    u_closed: bool,
+    v_closed: bool,
+    u_knots: Vec<f64>,
+    v_knots: Vec<f64>,
+    rows: Vec<Vec<Vec3>>,
+    weights: Vec<Vec<f64>>,
 }
 
 /// The factors from the units of the file to millimetres and radians.
@@ -466,6 +487,10 @@ struct Reader<'f> {
     vertices: BTreeMap<u64, usize>,
     /// Index in the description per number of an `EDGE_CURVE`, and whether it runs along its curve.
     edges: BTreeMap<u64, (usize, bool)>,
+    /// The faces on surfaces with kinks, kept apart until all edges are known.
+    kinked: Vec<KinkedFace>,
+    /// The solid and the shell being read, as indices in the description.
+    shell_at: (usize, usize),
 }
 
 impl Reader<'_> {
@@ -542,14 +567,27 @@ impl Reader<'_> {
             return self.shell(inner, along == oriented.flag(position::SHELL_ORIENTATION)?);
         }
         let faces = Attributes::of(self.file, number, "CLOSED_SHELL")?.references(position::SHELL_FACES)?;
-        faces.into_iter().map(|f| self.face(f, along)).collect()
+        let mut read = Vec::with_capacity(faces.len());
+        for f in faces {
+            read.extend(self.face(f, along)?);
+        }
+        Ok(read)
     }
 
-    /// An `ADVANCED_FACE`, turned if `along` is false.
-    fn face(&mut self, number: u64, along: bool) -> Result<BoundaryFace, StepError> {
+    /// An `ADVANCED_FACE`, turned if `along` is false. None for a face on a surface with kinks, which is set aside to
+    /// be divided when all edges are known ([`KinkedFace`]).
+    fn face(&mut self, number: u64, along: bool) -> Result<Option<BoundaryFace>, StepError> {
         let attributes = Attributes::of(self.file, number, "ADVANCED_FACE")?;
         let bounds = attributes.references(position::FACE_BOUNDS)?;
-        let (surface, surface_facing) = self.surface(attributes.reference(position::FACE_SURFACE)?)?;
+        let surface_number = attributes.reference(position::FACE_SURFACE)?;
+        let kinked = self.kinked_surface(surface_number)?;
+        let (surface, surface_facing) = match &kinked {
+            Some(_) => (None, Facing::Outward),
+            None => {
+                let (surface, facing) = self.surface(surface_number)?;
+                (Some(surface), facing)
+            }
+        };
         let same_sense = attributes.flag(position::FACE_SAME_SENSE)?;
         let mut loops = Vec::with_capacity(bounds.len());
         let mut points = Vec::new();
@@ -580,12 +618,23 @@ impl Reader<'_> {
         } else {
             surface_facing.reversed()
         };
-        Ok(BoundaryFace {
+        let Some(surface) = surface else {
+            self.kinked.push(KinkedFace {
+                number,
+                shell: self.shell_at,
+                surface: kinked.expect("a face without a surface of its own has one with kinks"),
+                facing,
+                loops,
+                points,
+            });
+            return Ok(None);
+        };
+        Ok(Some(BoundaryFace {
             surface,
             facing,
             loops,
             points,
-        })
+        }))
     }
 
     /// The point of a `VERTEX_LOOP`, in millimetres; empty for any other loop. Exporters write one for the apex of a
@@ -893,6 +942,71 @@ impl Reader<'_> {
     /// control points, and as [`spline_knots`]; [`StepError::Unsupported`] and [`StepError::Nurbs`] as [`spline_knots`],
     /// and [`StepError::Nurbs`] for weights or a surface that break the rules of the kernel.
     fn spline_surface(&self, number: u64, instance: &Instance) -> Result<Surface, StepError> {
+        let ReadNet {
+            u_degree,
+            v_degree,
+            u_closed,
+            v_closed,
+            u_knots,
+            v_knots,
+            rows,
+            weights,
+        } = self.spline_net(number, instance)?;
+        let columns = rows.first().map_or(0, Vec::len);
+        // The control points (i, j) and (k, l) and their weights agree.
+        let agree = |(i, j): (usize, usize), (k, l): (usize, usize)| {
+            rows[i][j].coincides(rows[k][l], LINEAR_RESOLUTION)
+                && (weights.is_empty() || same_weight(weights[i][j], weights[k][l]))
+        };
+        let (u_knots, u_first) = spline_knots(number, u_degree, rows.len(), u_closed, u_knots, |i, k| {
+            (0..columns).all(|j| agree((i, j), (k, j)))
+        })?;
+        let (v_knots, v_first) = spline_knots(number, v_degree, columns, v_closed, v_knots, |j, l| {
+            (0..rows.len()).all(|i| agree((i, j), (i, l)))
+        })?;
+        let kept = || (u_first..rows.len()).flat_map(|i| (v_first..columns).map(move |j| (i, j)));
+        let points = kept().map(|(i, j)| rows[i][j]).collect();
+        let weights = if weights.is_empty() {
+            Vec::new()
+        } else {
+            kept().map(|(i, j)| weights[i][j]).collect()
+        };
+        let surface = NurbsSurface::new(Arc::new(u_knots), Arc::new(v_knots), points, weights)
+            .map_err(|e| StepError::Nurbs(number, e))?;
+        Ok(Surface::Nurbs(Arc::new(surface)))
+    }
+
+    /// The surface `number` divided at its kinks along v, if it is a B-spline surface that the kernel can hold only so.
+    /// A surface closed across or with kinks across stays with [`Reader::surface`], which refuses it.
+    ///
+    /// # Errors
+    /// As [`SplineNet::split`], and those of reading the net.
+    fn kinked_surface(&self, number: u64) -> Result<Option<KinkedSurface>, StepError> {
+        let instance = self.file.get(number).ok_or(StepError::Missing(number))?;
+        if instance.part("B_SPLINE_SURFACE_WITH_KNOTS").is_none() {
+            return Ok(None);
+        }
+        let net = self.spline_net(number, instance)?;
+        let spline = SplineNet {
+            u_degree: net.u_degree,
+            v_degree: net.v_degree,
+            u_knots: &net.u_knots,
+            v_knots: &net.v_knots,
+            v_closed: net.v_closed,
+            rows: &net.rows,
+            weights: &net.weights,
+        };
+        if net.u_closed || !spline.has_kinks() {
+            return Ok(None);
+        }
+        spline.split(number).map(Some)
+    }
+
+    /// The net of a B-spline surface with the knots of too high a multiplicity gone that can go.
+    ///
+    /// # Errors
+    /// [`StepError::Malformed`] for rows or weights that do not fit.
+    fn spline_net(&self, number: u64, instance: &Instance) -> Result<ReadNet, StepError> {
         let (surface, knots) = spline_parts(
             number,
             instance,
@@ -948,28 +1062,16 @@ impl Reader<'_> {
         let u_knots = repaired_knots(u_degree, u_closed, u_knots, &mut columns_net, &mut column_weights);
         let (mut rows, mut weights) = (transposed(&columns_net), transposed(&column_weights));
         let v_knots = repaired_knots(v_degree, v_closed, v_knots, &mut rows, &mut weights);
-        let columns = rows.first().map_or(0, Vec::len);
-        // The control points (i, j) and (k, l) and their weights agree.
-        let agree = |(i, j): (usize, usize), (k, l): (usize, usize)| {
-            rows[i][j].coincides(rows[k][l], LINEAR_RESOLUTION)
-                && (weights.is_empty() || same_weight(weights[i][j], weights[k][l]))
-        };
-        let (u_knots, u_first) = spline_knots(number, u_degree, rows.len(), u_closed, u_knots, |i, k| {
-            (0..columns).all(|j| agree((i, j), (k, j)))
-        })?;
-        let (v_knots, v_first) = spline_knots(number, v_degree, columns, v_closed, v_knots, |j, l| {
-            (0..rows.len()).all(|i| agree((i, j), (i, l)))
-        })?;
-        let kept = || (u_first..rows.len()).flat_map(|i| (v_first..columns).map(move |j| (i, j)));
-        let points = kept().map(|(i, j)| rows[i][j]).collect();
-        let weights = if weights.is_empty() {
-            Vec::new()
-        } else {
-            kept().map(|(i, j)| weights[i][j]).collect()
-        };
-        let surface = NurbsSurface::new(Arc::new(u_knots), Arc::new(v_knots), points, weights)
-            .map_err(|e| StepError::Nurbs(number, e))?;
-        Ok(Surface::Nurbs(Arc::new(surface)))
+        Ok(ReadNet {
+            u_degree,
+            v_degree,
+            u_closed,
+            v_closed,
+            u_knots,
+            v_knots,
+            rows,
+            weights,
+        })
     }
 
     /// The `CARTESIAN_POINT`s of a list of references, in millimetres.
@@ -1056,7 +1158,7 @@ fn collapse_poles(rows: &mut [Vec<Vec3>]) {
 }
 
 /// True if two weights agree within the linear resolution relative to the first: weights are ratios without unit.
-fn same_weight(a: f64, b: f64) -> bool {
+pub(crate) fn same_weight(a: f64, b: f64) -> bool {
     compare_with_tolerance(a, b, LINEAR_RESOLUTION * a.abs()) == Comparison::Within
 }
 
@@ -1112,17 +1214,12 @@ fn transposed<T: Copy>(net: &[Vec<T>]) -> Vec<Vec<T>> {
 }
 
 /// True if two knots of one spline as a file gives them are one knot of a multiplicity.
-fn same_knot(a: f64, b: f64) -> bool {
+pub(crate) fn same_knot(a: f64, b: f64) -> bool {
     compare_exact(
         a,
         b,
         "knots of one spline as the file gives them: a multiple knot repeats one value",
     ) == Ordering::Equal
-}
-
-/// The largest multiplicity the kernel allows a knot of a spline of `degree` (at least C²).
-fn allowed_multiplicity(degree: usize) -> usize {
-    degree.saturating_sub(2)
 }
 
 /// Prepares a spline for the rules of the kernel where a file carries a knot of too high a multiplicity although the
@@ -1988,6 +2085,8 @@ mod tests {
             spec: BoundarySpec::default(),
             vertices: BTreeMap::new(),
             edges: BTreeMap::new(),
+            kinked: Vec::new(),
+            shell_at: (0, 0),
         }
     }
 
