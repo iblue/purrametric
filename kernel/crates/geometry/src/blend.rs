@@ -1193,8 +1193,12 @@ impl Surface {
             return Err(NotFolded::SupportChangesShape);
         }
         Trace::step(Module::Geometry, "fold.symmetry", || {
+            let shape = match ball {
+                Some(radius) => format!("r = {radius}"),
+                None => format!("offsets {}, {}", distances[0], distances[1]),
+            };
             (
-                format!("{symmetry:?}, both supports keep their shape: {left_surface}, {right_surface}; {section:?}"),
+                format!("{symmetry:?}, both supports keep their shape: {left_surface}, {right_surface}; {shape}"),
                 vec![curve_line("blended-edge", edge, t0, t1)],
             )
         });
