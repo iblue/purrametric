@@ -3860,8 +3860,8 @@ fn a_chamfer_across_the_whole_end_of_a_tube_has_a_hole_of_four_sides() {
 
 #[test]
 fn a_chord_ends_at_a_crease_where_a_ball_would_not() {
-    // Two chamfers of 10 down and 4 across at a corner of a block leave a ridge 29.5 degrees off its vertical edge, and a
-    // crease of 21.8 degrees across it on each side. A chord along the vertical edge ends at their planes, where the
+    // Two chamfers of 10 down and 4 across at a corner of a block leave a ridge 29.5 degrees off its vertical edge, and
+    // a crease of 21.8 degrees across it on each side. A chord along the vertical edge ends at their planes, where the
     // ball of a round would reach over the crease. The solid is convex: its volume by its height over the plan.
     let mut world = World::new();
     let body = block(&mut world, 1, Vec3::new(0.0, 0.0, 0.0), Vec3::new(20.0, 20.0, 12.0));
@@ -5381,4 +5381,28 @@ fn a_ball_standing_on_two_rounds_is_cut_by_the_plane_they_end_on() {
     let in_rise = core_a * core_b * rise + 2.0 * (core_a + core_b) * rho_integral + PI * rho_squared_integral;
     let above = (core_a * core_b + 2.0 * (core_a + core_b) * r + PI * r * r) * (height - rise);
     assert_valid_with_volume(&mut world, body, in_rise + above);
+}
+
+/// An L-shaped prism whose foot is twice the radius wide: the rim of the long side runs the whole length, that of the
+/// short side ends at the wall of the upright. Their contact curves lie on each other only up to that wall, the rest of
+/// the long one bounds the top of the upright. Each rim takes its spandrel over its own length.
+#[test]
+fn rounds_of_rims_that_lie_on_each_other_along_a_part_share_that_part() {
+    let (r, height) = (5.0, 12.0);
+    let outline = [
+        (0.0, 0.0),
+        (30.0, 0.0),
+        (30.0, 2.0 * r),
+        (10.0, 2.0 * r),
+        (10.0, 20.0),
+        (0.0, 20.0),
+    ];
+    let mut world = World::new();
+    let body = prism_at(&mut world, 1, &outline, 0.0, height);
+    name_all(&mut world);
+    let long = edge_through(&world, body, Vec3::new(20.0, 0.0, height));
+    let short = edge_through(&world, body, Vec3::new(20.0, 2.0 * r, height));
+    fillet(&mut world, body, &[(vec![long, short], r)]).expect("the rounds");
+    let area = 30.0 * 2.0 * r + 10.0 * (20.0 - 2.0 * r);
+    assert_valid_with_volume(&mut world, body, area * height - spandrel(r) * (30.0 + 20.0));
 }

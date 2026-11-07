@@ -2788,7 +2788,7 @@ fn trace_reaching(
         return Ok(Attempt::Done(Tracing::Overlap(traced[i].edge, traced[j].edge)));
     }
     mitre_extensions(world, &mut traced, &ends, &crossed);
-    let meets = builder.meets(&traced, &ends, &crossed, &stretch_ends);
+    let mut meets = builder.meets(&traced, &ends, &crossed, &stretch_ends);
     step_contacts(&traced, &builder.crossings);
     builder.beyond = beyond_mitres(&traced, &ends, &meets);
     builder.ends_of_extensions(&traced, &ends, &meets)?;
@@ -2814,93 +2814,101 @@ fn trace_reaching(
         builder.inner.clone(),
     );
     let (mut pieces, joints) = loop {
-        match builder.loops(&traced, &ends, &sections, &spheres, &meets) {
-            Err(failure @ (BlendError::NoCap(_) | BlendError::CannotExtend(..))) => {
-                let Some((i, k)) = builder.uncapped.take() else {
-                    return Err(failure);
-                };
-                let PieceEnd::Open(v) = ends[i][k] else {
-                    unreachable!("only an open end of a chain is left uncapped")
-                };
-                // Decision: where an edge at that end lies almost along the chain, the end fails with `NoCap`, also
-                // where the search for a cap ran out of the blend surface first: the sheet reached on in search of a
-                // cap that the tangent edge cannot give, and the edge belongs into the chain. Rejected: `CannotExtend`
-                // there, which names the blend surface where the cause is the next edge. Where the chain ends there
-                // because the edge that continues it failed its own check in phase A ([`Chain::refused`]), that failure
-                // names the reason.
-                if let Some(ring) = builder.closed_around((i, &traced[i]), ends[i], &meets) {
-                    traced[i] = ring;
-                    ends[i] = [PieceEnd::Around; 2];
+        let built = loop {
+            match builder.loops(&traced, &ends, &sections, &spheres, &meets) {
+                Err(failure @ (BlendError::NoCap(_) | BlendError::CannotExtend(..))) => {
+                    let Some((i, k)) = builder.uncapped.take() else {
+                        return Err(failure);
+                    };
+                    let PieceEnd::Open(v) = ends[i][k] else {
+                        unreachable!("only an open end of a chain is left uncapped")
+                    };
+                    // Decision: where an edge at that end lies almost along the chain, the end fails with `NoCap`, also
+                    // where the search for a cap ran out of the blend surface first: the sheet reached on in search of
+                    // a cap that the tangent edge cannot give, and the edge belongs into the chain. Rejected:
+                    // `CannotExtend` there, which names the blend surface where the cause is the next edge. Where the
+                    // chain ends there because the edge that continues it failed its own check in phase A
+                    // ([`Chain::refused`]), that failure names the reason.
+                    if let Some(ring) = builder.closed_around((i, &traced[i]), ends[i], &meets) {
+                        traced[i] = ring;
+                        ends[i] = [PieceEnd::Around; 2];
+                        (
+                            builder.corners.corners,
+                            builder.curves,
+                            builder.free_mitres,
+                            builder.inner,
+                        ) = before.clone();
+                        builder.crossings.retain(|&(p, _), _| p != i);
+                        continue;
+                    }
+                    let edge = traced[i].edge;
+                    let tangent = builder.tangent.iter().any(|&(e, end, _)| e == edge && end == k);
+                    let refused = chains[traced[i].chain].refused.get(&(edge, k == 1));
+                    let failure = match refused {
+                        Some(reason) => reason.clone(),
+                        None if tangent => BlendError::NoCap(v),
+                        None => failure,
+                    };
+                    let section = match builder.section_end((i, &traced[i]), k, v, &meets) {
+                        Ok(Some(section)) => section,
+                        // The end face cannot close the blend either. Where the contact curve stays on its support up
+                        // to the end of the sheet, the estimate of the reach fell short, once: the sheet reaches on to
+                        // where the contact curve has left its supports ([`support_span`]). Otherwise the failure of
+                        // the search for a cap stands. Decision: only after the end face: its plane is the nearer end,
+                        // and a sheet that reached farther first would cut what the end face keeps.
+                        Ok(None) | Err(BlendError::NoCap(_)) => {
+                            let span = support_span(world, &traced[i], v);
+                            let no_farther = refused.is_some()
+                                || tangent
+                                || builder.bounded.contains_key(&(edge, k))
+                                || farther.contains_key(&(edge, k))
+                                || compare_exact(
+                                    span,
+                                    builder.reaches[&(edge, k)],
+                                    "lengths beyond the end of the chain",
+                                ) != Ordering::Greater;
+                            if no_farther {
+                                return Err(failure);
+                            }
+                            return Ok(Attempt::Farther((edge, k), span, failure));
+                        }
+                        Err(other) => return Err(other),
+                    };
+                    end_at_section(world, &mut traced[i], &mut ends[i][k], k);
+                    sections.insert((i, k), section);
                     (
                         builder.corners.corners,
                         builder.curves,
                         builder.free_mitres,
                         builder.inner,
                     ) = before.clone();
-                    builder.crossings.retain(|&(p, _), _| p != i);
-                    continue;
                 }
-                let edge = traced[i].edge;
-                let tangent = builder.tangent.iter().any(|&(e, end, _)| e == edge && end == k);
-                let refused = chains[traced[i].chain].refused.get(&(edge, k == 1));
-                let failure = match refused {
-                    Some(reason) => reason.clone(),
-                    None if tangent => BlendError::NoCap(v),
-                    None => failure,
-                };
-                let section = match builder.section_end((i, &traced[i]), k, v, &meets) {
-                    Ok(Some(section)) => section,
-                    // The end face cannot close the blend either. Where the contact curve stays on its support up to
-                    // the end of the sheet, the estimate of the reach fell short, once: the sheet reaches on to where
-                    // the contact curve has left its supports ([`support_span`]). Otherwise the failure of the search
-                    // for a cap stands. Decision: only after the end face: its plane is the nearer end, and a sheet
-                    // that reached farther first would cut what the end face keeps.
-                    Ok(None) | Err(BlendError::NoCap(_)) => {
-                        let span = support_span(world, &traced[i], v);
-                        let no_farther = refused.is_some()
-                            || tangent
-                            || builder.bounded.contains_key(&(edge, k))
-                            || farther.contains_key(&(edge, k))
-                            || compare_exact(span, builder.reaches[&(edge, k)], "lengths beyond the end of the chain")
-                                != Ordering::Greater;
-                        if no_farther {
-                            return Err(failure);
-                        }
-                        return Ok(Attempt::Farther((edge, k), span, failure));
-                    }
-                    Err(other) => return Err(other),
-                };
-                end_at_section(world, &mut traced[i], &mut ends[i][k], k);
-                sections.insert((i, k), section);
-                (
-                    builder.corners.corners,
-                    builder.curves,
-                    builder.free_mitres,
-                    builder.inner,
-                ) = before.clone();
+                built => break built?,
             }
-            built => break built?,
+        };
+        // Two contact curves on each other share one curve of the sheet, or the strips overlap in a way the sheet does
+        // not resolve. Where they do so along a part of one of them, it ends on the rim of the other, which then gets
+        // a corner there, and the loops are built again.
+        let splits = rims_to_split(&builder, &traced, &overlapping, &built.0)?;
+        if splits.is_empty() {
+            break built;
+        }
+        (
+            builder.corners.corners,
+            builder.curves,
+            builder.free_mitres,
+            builder.inner,
+        ) = before.clone();
+        for split in splits {
+            let corner = builder.corners.add(split.position, split.tol, CornerOn::Nothing);
+            meets.entry((split.piece, split.side)).or_default().push(Meeting {
+                t: split.t,
+                corner,
+                partner: split.partner,
+                mitre: None,
+            });
         }
     };
-    // Two contact curves on each other share one curve of the sheet, or the strips overlap in a way the sheet does
-    // not resolve (along a part of the curves only).
-    for &(i, j, face) in &overlapping {
-        let on_face = |p: usize| -> BTreeSet<usize> {
-            pieces[p]
-                .loops
-                .iter()
-                .flatten()
-                .map(|u| u.curve)
-                .filter(|&c| matches!(builder.curves[c].kind, SheetCurveKind::Contact(f, _) if f == face))
-                .collect()
-        };
-        let (rims_i, rims_j) = (on_face(i), on_face(j));
-        if rims_i.is_disjoint(&rims_j)
-            && rims_lie_on_each_other(&builder.curves, [traced[i].edge, traced[j].edge], &rims_i, &rims_j)?
-        {
-            return Err(BlendError::Unsupported(BlendUnsupported::Strip(face)));
-        }
-    }
     for (c, corner) in spheres.iter_mut().enumerate() {
         let arcs: Vec<(usize, usize)> = (0..traced.len())
             .flat_map(|i| [(i, 0), (i, 1)])
@@ -2965,6 +2973,101 @@ fn trace_reaching(
         mitres: builder.free_mitres.into_iter().collect(),
         inner: builder.inner.into_iter().collect(),
     }))))
+}
+
+/// A place on the contact curve of a piece where the contact curve of another one that lies on it ends.
+struct RimSplit {
+    /// The piece whose contact curve goes on.
+    piece: usize,
+    /// The side of that contact curve.
+    side: usize,
+    /// The parameter on it.
+    t: f64,
+    /// The point.
+    position: Vec3,
+    /// The tolerance of the two curves.
+    tol: f64,
+    /// The piece whose contact curve ends there.
+    partner: usize,
+}
+
+/// The places that split rims lying on each other along a part only, of the pairs `overlapping`. A blend ends on the
+/// support at a cap or an end face, which the rim of the other blend passes: with a corner there, the stretch up to it
+/// is one curve that both share ([`Builder::shared_contact`]), and the rest bounds what stays of the support beside the
+/// shorter blend.
+///
+/// Decision: from the corners the first build of the loops found, which alone know where a cap ends a contact curve,
+/// and so a second build of the loops. Rejected: the ends of the stretches over the ranges as traced
+/// ([`Builder::crossed`]), which hold for a joint but lie at the ends of the extensions where both rims run on beyond
+/// their edges; a curve of the sheet split in place after its build, which all its uses and their curves on the
+/// surfaces would have to follow.
+///
+/// # Errors
+/// [`BlendError::Unsupported`] with [`BlendUnsupported::Strip`] where two rims lie on each other without a common curve
+/// and neither ends on the other; [`BlendError::IntersectionFailed`] if two rims cannot be intersected.
+///
+/// # Cost
+/// One intersection of curves per pair of rims of a pair that overlaps, and a projection per end of a rim of such a
+/// pair.
+fn rims_to_split(
+    builder: &Builder<'_>,
+    traced: &[TracedPiece],
+    overlapping: &[Overlap],
+    pieces: &[SheetPiece],
+) -> Result<Vec<RimSplit>, BlendError> {
+    let mut splits = Vec::new();
+    for &(i, j, face) in overlapping {
+        let on_face = |p: usize| -> BTreeSet<usize> {
+            pieces[p]
+                .loops
+                .iter()
+                .flatten()
+                .map(|u| u.curve)
+                .filter(|&c| matches!(builder.curves[c].kind, SheetCurveKind::Contact(f, _) if f == face))
+                .collect()
+        };
+        let (rims_i, rims_j) = (on_face(i), on_face(j));
+        if !rims_i.is_disjoint(&rims_j)
+            || !rims_lie_on_each_other(&builder.curves, [traced[i].edge, traced[j].edge], &rims_i, &rims_j)?
+        {
+            continue;
+        }
+        let before = splits.len();
+        for (p, rims_p, q, rims_q) in [(i, &rims_i, j, &rims_j), (j, &rims_j, i, &rims_i)] {
+            let side = usize::from(traced[p].supports[0] != face);
+            let contact = traced[p].contact(side);
+            for corner in rims_q
+                .iter()
+                .flat_map(|&c| [builder.curves[c].start, builder.curves[c].end])
+            {
+                let Some(corner) = corner else { continue };
+                let (position, tol) = (
+                    builder.corners.corners[corner].position,
+                    builder.corners.corners[corner].tol,
+                );
+                for &rim in rims_p {
+                    let curve = &builder.curves[rim];
+                    let (t, off) = contact.curve.project(position, curve.t0, curve.t1);
+                    if inside(curve.t0, curve.t1, t)
+                        && compare_with_tolerance(off, tol, curve.tol) != Comparison::Greater
+                    {
+                        splits.push(RimSplit {
+                            piece: p,
+                            side,
+                            t,
+                            position,
+                            tol: larger_tolerance(tol, curve.tol),
+                            partner: q,
+                        });
+                    }
+                }
+            }
+        }
+        if splits.len() == before {
+            return Err(BlendError::Unsupported(BlendUnsupported::Strip(face)));
+        }
+    }
+    Ok(splits)
 }
 
 /// Whether the rims `first` and `second` of two pieces, curves of the sheet on one support, lie on each other along a
