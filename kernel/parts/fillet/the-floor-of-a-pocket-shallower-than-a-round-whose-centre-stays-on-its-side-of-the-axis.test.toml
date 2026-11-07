@@ -1,0 +1,13 @@
+# Checked by hand: volume and area follow from the arc of the ball through the rim (r_c = 5 - sqrt(2·R·1 - 1)), the area as the floor disc of r_c, the torus band, the outer wall, the top and the bottom ring.
+description = "A disc of radius 11 and thickness 2 with a pocket of radius 5 and depth 1, the edge of its floor rounded with r = 3: the wall is shorter than the radius, the ball rolls along the rim of the pocket, its centre at r = 5 - sqrt(5), and the round runs from the floor up to the rim without the wall. The general case of the round of r = 10 in the same pocket, whose band on the continued wall folds past the axis. Volume by hand: 700.9923 mm3 (the disc, less the pocket, plus the round, integrated over the radius from the arc through the rim)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 4
+vertices = 0
+genus = 0
+volume = 700.9923124698485
+area = 906.6236159834489
+centroid = [-0.0000000000000011420525174517568, -0.00000000000000008000307679734463, 1.0477393627799818]

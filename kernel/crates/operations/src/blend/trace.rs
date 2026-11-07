@@ -1414,9 +1414,19 @@ pub(super) enum PieceEnd {
 /// material between their extensions that the trimmed torus removes, and jumps in volume as the radius passes that of
 /// the arc.
 ///
+/// A piece that folds without a joint at an end (its chain ends at a vertex of the edge, or the edge is a ring) has no
+/// blend beside it to take over beyond the apex. Its fold may still belong to the continuation of a support only: a
+/// concave round of the floor of a pocket whose wall is shorter than the radius, where the ball rolls along the rim of
+/// the wall and its centre stays on this side of the axis. Such a piece is returned instead of failed, and the change
+/// of supports rolls it along that cliff edge ([`change_supports`]); where it still folds after that, the ball does not
+/// fit around the arc ([`unfitted_fold`]).
+///
+/// Decision: the check of these pieces waits for the cliff edge, as the reference results have it (a round of r = 10
+/// in a pocket of r = 5 and depth 1, one of r = 9 in a step of r = 8.5 and height 2, both a spindle torus about the
+/// rim). Rejected: failing them here as before, which failed rounds that fit; and asking for the cliff edge here,
+/// which would duplicate the change of supports that finds it.
+///
 /// # Errors
-/// [`BlendError::TooBig`] where the piece has no joint at an end (its chain ends at a vertex of the edge, or the edge
-/// is a ring): no blend beside it can take over beyond the apex, and the ball does not fit around the arc;
 /// [`BlendUnsupported::Fold`] where the blends beside it are one blend, fold themselves, or touch another support on
 /// the side of the fold. That the contact curves of the blends beside it cross on the common support is checked where
 /// their segments are built.
@@ -1424,18 +1434,19 @@ pub(super) enum PieceEnd {
 /// # Cost
 /// O(pieces).
 fn trimmed_folds(
-    world: &World,
     edges: &[(usize, EdgeId)],
     blends: &[EdgeBlended],
     ends: &[[PieceEnd; 2]],
-) -> Result<(), BlendError> {
+) -> Result<Vec<EdgeId>, BlendError> {
+    let mut unjoined = Vec::new();
     for (i, blend) in blends.iter().enumerate() {
         let Some(apex) = blend.apex else {
             continue;
         };
         let edge = edges[i].1;
         let [PieceEnd::Joint(p, kp), PieceEnd::Joint(q, kq)] = ends[i] else {
-            return Err(BlendError::TooBig(edge, world.edge(edge).t0()));
+            unjoined.push(edge);
+            continue;
         };
         let unsupported = BlendError::Unsupported(BlendUnsupported::Fold(edge));
         if p == i || q == i || p == q || blends[p].apex.is_some() || blends[q].apex.is_some() {
@@ -1449,7 +1460,20 @@ fn trimmed_folds(
             }
         }
     }
-    Ok(())
+    Ok(unjoined)
+}
+
+/// The failure of a piece that folds without a joint at an end ([`trimmed_folds`]) and still folds once the change of
+/// supports has rolled it along the cliff edges it overflows: the ball does not fit around the arc. None where every
+/// such piece lost its fold.
+///
+/// # Cost
+/// O(pieces · unjoined).
+fn unfitted_fold(world: &World, traced: &[TracedPiece], unjoined: &[EdgeId]) -> Option<BlendError> {
+    traced
+        .iter()
+        .find(|piece| piece.apex.is_some() && unjoined.contains(&piece.edge))
+        .map(|piece| BlendError::TooBig(piece.edge, world.edge(piece.edge).t0()))
 }
 
 /// Where a piece meets a piece trimmed at its apex across a joint ([`trimmed_folds`]), seen from the first piece.
@@ -2764,7 +2788,7 @@ fn trace_reaching(
             })
         }));
     }
-    trimmed_folds(world, &edges, &blends, &ends)?;
+    let unjoined = trimmed_folds(&edges, &blends, &ends)?;
     // B5, the corners: per vertex where three or more chains end, a sphere where one fits. The ends there end at
     // the cross sections through its centre instead of reaching beyond the vertex.
     let mut spheres: Vec<SphereCorner> = Vec::new();
@@ -2876,6 +2900,9 @@ fn trace_reaching(
         options,
     )? {
         return Ok(Attempt::NoRoll(edge, failure));
+    }
+    if let Some(failure) = unfitted_fold(world, &traced, &unjoined) {
+        return Err(failure);
     }
     let (crossed, overlapping, stretch_ends, rim_mitres) = builder.crossed(&traced, &ends)?;
     builder.free_mitres.extend(rim_mitres);
