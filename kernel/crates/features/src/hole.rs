@@ -641,7 +641,10 @@ impl HoleFeature {
 ///   or runs along it (the point on the face a sketch lies on, the middle of a half hole on an edge). Measured on
 ///   library part 00025797: a countersink at points on a face with material behind it starts at the points.
 /// - **At the first entry ahead**, if the point lies in front of the material; an undecided crossing before it fails.
-/// - **At the point**, if the axis meets nothing ahead: what the hole reaches with its radius is cut all the same.
+/// - **At the first entry coming from behind**, if the axis meets nothing ahead but material behind the point: library
+///   part 00717673, whose points lie on a plane 25.4 mm in front of the tabs they drill, on the side the holes point
+///   away from.
+/// - **At the point**, if the axis meets nothing at all: what the hole reaches with its radius is cut all the same.
 ///   Measured on library parts 00918801 (26 of 28 holes cut, two points beside the body cut nothing, the feature
 ///   builds) and 00456652 (an axis beside a hexagon, the hole cut into it).
 ///
@@ -650,11 +653,11 @@ impl HoleFeature {
 /// where material lies right behind it (the point inside a body) or the axis runs in a face. Crossings within
 /// [`MAX_LOCAL_TOL`] of a place count as at it, the bound of the tolerances of the faces a point lies on.
 ///
-/// Decision: not the first entry coming from behind, which drilled into a wall behind the point (library part
-/// 00021256).
+/// Decision: the entry ahead before the entry coming from behind, which drilled into a wall behind the point (library
+/// part 00021256).
 ///
 /// # Errors
-/// [`ParameterError::HoleStartUndecided`] for an undecided crossing before the entry ahead; [`FeatureError::Operation`]
+/// [`ParameterError::HoleStartUndecided`] for an undecided crossing before the entry it starts at; [`FeatureError::Operation`]
 /// with [`OperationKind::LineCrossings`] if the crossings cannot be found for a point in front of the material.
 fn part_start(
     ctx: &Regeneration<'_>,
@@ -680,18 +683,20 @@ fn part_start(
     let crossings = crossings.map_err(|error| crossing_failure(world, error))?;
     let ahead = crossings
         .iter()
-        .find(|c| classify(c.t, MAX_LOCAL_TOL) == Comparison::Greater);
+        .find(|c| classify(c.t, MAX_LOCAL_TOL) == Comparison::Greater)
+        .or_else(|| crossings.first());
     let start = match ahead {
         None => return Ok((0.0, 0.0)),
         Some(crossing) => match crossing.passage {
             Passage::Enter => crossing.t,
             Passage::Undecided => return Err(undecided_start(world, instance, crossing.face)),
-            // The point lies outside every body of the scope, so the line enters before it leaves.
+            // The point lies outside every body of the scope, and the range begins in front of all of them: ahead of
+            // the point, as from the start of the range, the line enters before it leaves.
             Passage::Leave => Bug::raise(
                 BugKind::Inconsistent,
                 Module::Features,
                 vec![world.face(crossing.face).name().clone(), instance.sources[0].clone()],
-                format!("the axis {line:?} leaves a body ahead of a point outside of it"),
+                format!("the axis {line:?} leaves a body before it enters one, outside of the point"),
             ),
         },
     };
