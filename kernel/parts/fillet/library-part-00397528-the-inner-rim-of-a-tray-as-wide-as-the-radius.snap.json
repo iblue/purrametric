@@ -67,7 +67,7 @@
       "counters": {
         "CandidatePairs": 225,
         "Classifications": 874,
-        "CurveEvaluations": 5593,
+        "CurveEvaluations": 5597,
         "CurveSurfaceIntersections": 92,
         "FaceIntersections": 28,
         "LeafCopies": 11,
@@ -89,7 +89,7 @@
       "counters": {
         "CandidatePairs": 3,
         "Classifications": 9,
-        "CurveEvaluations": 1906,
+        "CurveEvaluations": 1914,
         "CurveSurfaceIntersections": 3,
         "FaceIntersections": 3,
         "LeafCopies": 3,
@@ -105,7 +105,7 @@
       "counters": {
         "CandidatePairs": 7,
         "Classifications": 7,
-        "CurveEvaluations": 2733,
+        "CurveEvaluations": 2741,
         "CurveSurfaceIntersections": 5,
         "FaceIntersections": 3,
         "LeafCopies": 4,

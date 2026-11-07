@@ -380,7 +380,7 @@
       "counters": {
         "CandidatePairs": 52,
         "Classifications": 343,
-        "CurveEvaluations": 16227,
+        "CurveEvaluations": 16229,
         "CurveSurfaceIntersections": 24,
         "FaceIntersections": 11,
         "LeafCopies": 13,

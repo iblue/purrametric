@@ -126,7 +126,7 @@
       "counters": {
         "CandidatePairs": 25,
         "Classifications": 171,
-        "CurveEvaluations": 6240,
+        "CurveEvaluations": 6244,
         "CurveSurfaceIntersections": 23,
         "FaceIntersections": 9,
         "LeafCopies": 14,
@@ -152,14 +152,14 @@
       "feature": "Extrude 4",
       "counters": {
         "CandidatePairs": 113,
-        "Classifications": 218,
-        "CurveEvaluations": 1529,
+        "Classifications": 220,
+        "CurveEvaluations": 1544,
         "CurveSurfaceIntersections": 52,
         "FaceIntersections": 26,
         "LeafCopies": 15,
-        "Projections": 728,
+        "Projections": 730,
         "RootSteps": 13,
-        "SurfaceEvaluations": 339,
+        "SurfaceEvaluations": 341,
         "SurfaceIntersections": 26
       }
     }
