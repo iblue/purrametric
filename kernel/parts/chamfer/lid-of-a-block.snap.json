@@ -1,0 +1,74 @@
+{
+  "test": "chamfer/lid-of-a-block",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "692c0703ba05a613",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 20,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 890.6666666666663,
+      "area": 623.0782104868019,
+      "centroid": [
+        10.0,
+        5.0,
+        2.2769461077844313
+      ],
+      "min": [
+        -6.661338147750939e-16,
+        -1.7763568394002505e-15,
+        0.0
+      ],
+      "max": [
+        20.0,
+        10.000000000000002,
+        5.000000000000002
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 304,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 135,
+        "CurveEvaluations": 2656,
+        "CurveSurfaceIntersections": 96,
+        "LeafCopies": 9,
+        "Projections": 320,
+        "SurfaceEvaluations": 1167,
+        "SurfaceIntersections": 16
+      }
+    }
+  ]
+}

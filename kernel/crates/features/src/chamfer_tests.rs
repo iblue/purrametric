@@ -7,6 +7,9 @@ use pm_analysis::prelude::*;
 use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, tan};
 
+use pm_oriented_geometry::prelude::*;
+
+use crate::chamfer::sides;
 use crate::prelude::*;
 use crate::tests::{block, face_reference};
 use crate::{
@@ -312,6 +315,67 @@ fn a_right_angled_edge_loses_the_triangle_of_its_offsets() {
             (volume(&block.part, at) - exact).abs() < 1e-6,
             "{measure:?}: {}",
             volume(&block.part, at)
+        );
+    }
+}
+
+#[test]
+#[ignore = "waits for the blend to swap the offsets by the direction of the chain and the convexity of each edge"]
+fn the_first_offset_belongs_to_the_left_support_and_flip_swaps_the_sides() {
+    // At a right-angled edge the contact on a support lies at the offset of the other: the offset from the left support
+    // shows on the right one. Left of the edge, seen along it from outside the material.
+    for (flip, on_left, on_right) in [(false, 2.0, 1.0), (true, 1.0, 2.0)] {
+        let mut block = block();
+        let edge = top_edge(&block.part);
+        let measure = ChamferMeasure::TwoOffsets {
+            first: 1.0,
+            second: 2.0,
+            flip,
+        };
+        let at = chamfer(
+            &mut block.part,
+            vec![ChamferSet {
+                targets: vec![edge.clone()],
+                measure,
+            }],
+        )
+        .expect("the chamfer regenerates");
+        let before = block.part.state_before(at).expect("computed").world();
+        let (id, _) = before
+            .edges()
+            .iter()
+            .find(|(_, e)| e.name() == Some(edge.name()))
+            .expect("the edge");
+        let e = before.edge(id);
+        let t = (e.t0() + e.t1()) / 2.0;
+        let [left, right] = sides(e, t).expect("a right-angled edge has sides");
+        let (origin, into_left, into_right) = (e.point(t), left.inward(t), right.inward(t));
+        let after = block.part.state_after(at).expect("computed").world();
+        let (band, _) = after
+            .faces()
+            .iter()
+            .find(|(_, f)| matches!(f.name().body(), NameBody::Created { role: Token::Blend, .. }))
+            .expect("the band");
+        let points: Vec<Vec3> = after
+            .face(band)
+            .lanes()
+            .flat_map(|l| l.edge().vertices().map(|v| v.point()).collect::<Vec<_>>())
+            .collect();
+        let reach = |direction: Vec3| {
+            points
+                .iter()
+                .map(|p| (*p - origin).dot(direction))
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        assert!(
+            (reach(into_left) - on_left).abs() < 1e-9,
+            "{flip}: {}",
+            reach(into_left)
+        );
+        assert!(
+            (reach(into_right) - on_right).abs() < 1e-9,
+            "{flip}: {}",
+            reach(into_right)
         );
     }
 }

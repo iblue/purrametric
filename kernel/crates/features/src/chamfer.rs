@@ -521,7 +521,7 @@ fn settled(known: &mut Vec<f64>, opening: f64, lever: f64, tolerance: f64) -> f6
 
 /// The lanes of an edge on its left and on its right at t, seen along the edge from outside the material; on a concave
 /// edge as on a convex one. Empty for an edge without two lanes, or with lanes that lie on no side of each other.
-fn sides(edge: EdgeRef<'_>, t: f64) -> Option<[LaneRef<'_>; 2]> {
+pub(crate) fn sides(edge: EdgeRef<'_>, t: f64) -> Option<[LaneRef<'_>; 2]> {
     let mut lanes = edge.lanes();
     let (a, b) = (lanes.next()?, lanes.next()?);
     let outside = (a.normal(t) + b.normal(t)).normalized()?;
