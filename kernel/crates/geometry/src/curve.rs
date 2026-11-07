@@ -112,6 +112,10 @@ impl CurveEval for Curve {
         each!(self, c => c.part_box(t0, t1))
     }
 
+    fn extent_along(&self, t0: f64, t1: f64, d: Vec3) -> (f64, f64) {
+        each!(self, c => c.extent_along(t0, t1, d))
+    }
+
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
         each!(self, c => c.length(t0, t1))
     }

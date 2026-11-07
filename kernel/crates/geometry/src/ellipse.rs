@@ -152,6 +152,19 @@ impl CurveEval for Ellipse {
         box3(conic_box(f.origin(), f.x() * self.major, f.y() * self.minor, t0, t1))
     }
 
+    /// Exact from the extremes of the arc along d: d · C(t) = d · c + a (d · x) cos t + b (d · y) sin t.
+    fn extent_along(&self, t0: f64, t1: f64, d: Vec3) -> (f64, f64) {
+        let f = &self.frame;
+        conic_box(
+            [f.origin().dot(d)],
+            [f.x().dot(d) * self.major],
+            [f.y().dot(d) * self.minor],
+            t0,
+            t1,
+        )[0]
+        .ends()
+    }
+
     /// Quarters of the period.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         angle_spans(t0, t1)

@@ -1,7 +1,7 @@
 //! Creating geometry where deciding the analytic type needs a tolerance: the extrusion and the revolution of a curve,
 //! the loft through the pieces of sections, and the curve of a plane curve in the parameter plane of its plane and
-//! back; and the curve in the parameter plane of a curve on an analytic or NURBS surface where it has no closed form,
-//! fitted (e.g. an ellipse on a cylinder, a wave in (u, v)).
+//! back; and the curve in the parameter plane of a curve on a surface with an inverse (analytic, NURBS, sweep or loft)
+//! where it has no closed form, fitted (e.g. an ellipse on a cylinder, a wave in (u, v)).
 //!
 //! Whoever builds a surface knows its parametrization and therefore the curves of its rims exactly; projecting later
 //! would be slower and only approximate.
@@ -12,16 +12,17 @@ use std::sync::Arc;
 use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
-    AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame,
-    Frame2, Line, Line2, LoftBlend, LoftSection, LoftSurface, NurbsCurve2, NurbsSurface, PCurve, PCurveEval,
-    ParameterAxis, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, SweepSurface, Torus,
-    Twist, periods_between, representative_from,
+    AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface,
+    FIT_ACCURACY, Frame, Frame2, Line, Line2, LoftBlend, LoftSection, LoftSurface, NurbsCurve2, NurbsSurface, PCurve,
+    PCurveEval, ParameterAxis, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, SweepSurface,
+    Torus, Twist, periods_between, representative_from,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
     compare_with_tolerance, equal_exact, larger_exact, part_bound, sin_cos, smaller_exact,
 };
 
+use crate::curve_distance::is_longer_than;
 use crate::{DistanceCheck, IntersectionError, PROJECTION_TARGET};
 use crate::{check, surface_distance};
 
@@ -1084,21 +1085,41 @@ fn nurbs_pole_limit(
     })?;
     let free = 1 - axis;
     // The feet as beyond the stretch: over the domain, a curve beside the patch has them on its continuation.
-    let foot = |x: Vec3| {
-        let start = surface_distance::project(surface, x, range).0;
-        let domain = surface.domain(Box2::unbounded()).bounds();
-        surface.foot(x, start, domain, PROJECTION_TARGET).unwrap_or(start)
-    };
+    let foot = |x: Vec3| foot_on_continuation(surface, x, surface_distance::project(surface, x, range).0);
     Some(foot(p).with_component(free, foot(curve.eval(far.1)).component(free)))
+}
+
+/// (u, v) of the foot of `p` on `surface` over its whole domain, sought by Newton ([`Surface::foot`] to
+/// [`PROJECTION_TARGET`]) from `start`, the nearest point of a range of the surface; `start` where Newton finds no
+/// foot.
+///
+/// Decision: the range only for the start. A NURBS or loft surface continues beyond the range its definition gives
+/// (the extension of a NURBS surface, the curves of the sections and the extended weights of a loft), and a curve
+/// that lies on the surface may reach onto that continuation: the rim of a face that holds the line of an end section
+/// of a loft runs along the whole line, of which the loft uses a part. The nearest point of the range lies on its
+/// border there, a jump the fit of the curve never closes. Rejected: the projection over a range widened by a fixed
+/// amount, which only moves the border.
+///
+/// # Preconditions
+/// `start` lies in the domain of the surface.
+///
+/// # Cost
+/// The domain of the surface and a Newton iteration.
+fn foot_on_continuation(surface: &Surface, p: Vec3, start: Vec2) -> Vec2 {
+    let domain = surface.domain(Box2::unbounded()).bounds();
+    surface.foot(p, start, domain, PROJECTION_TARGET).unwrap_or(start)
 }
 
 /// (u, v) on `surface` of the point of `curve` at t, unrolled nearest to `near`; at a pole the limit along the curve
 /// into the range [t0, t1]. An analytic surface inverts in closed form. A NURBS surface has none: the foot of the
 /// point is sought by Newton from `near` ([`Surface::foot`] to [`PROJECTION_TARGET`]), so that it follows the curve as
-/// the table of [`unrolled`] steps along it; without `near` (the start of the table), or where Newton finds no foot
-/// in the domain (the point lies beside a side that the surface does not continue), the nearest point over the range
-/// of the knots. A sweep surface alike, its nearest point over the whole domain from its cross sections
-/// ([`surface_distance::project_sweep`], which needs no finite range where the spine is a line); it has no pole.
+/// the table of [`unrolled`] steps along it; without `near` (the start of the table) from the nearest point over the
+/// range of the knots, which may lie on the continuation of the surface ([`foot_on_continuation`]), or that nearest
+/// point itself at a pole; where Newton from `near` finds no foot in the domain (the point lies beside a side that
+/// the surface does not continue), the nearest point over the range of the knots. A loft surface alike over the
+/// range its definition gives ([`defined_range`]). A sweep surface alike, its nearest point over the whole domain
+/// from its cross sections ([`surface_distance::project_sweep`], which needs no finite range where the spine is a
+/// line); it has no pole.
 ///
 /// Decision: Newton is bounded by the ends of the whole domain ([`pm_geometry::Domain::bounds`] over the whole
 /// plane), not by those in the window of a search about `near` ([`Surface::search_window`]), a fraction of a span. A
@@ -1108,29 +1129,36 @@ fn nurbs_pole_limit(
 /// domain of a NURBS surface is computed once per surface, without fits.
 ///
 /// # Preconditions
-/// The surface is analytic, a NURBS or a sweep surface.
+/// The surface has an inverse ([`has_inverse`]).
 fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: Option<Vec2>) -> Vec2 {
     let p = curve.eval(t);
     let reference = near.unwrap_or(Vec2::ZERO);
     let uv = match (surface, near) {
-        (Surface::Nurbs(n), None) => surface_distance::project(surface, p, n.knot_range()).0,
         // Newton has no direction along a pole to go by: no search for a foot starts there.
-        (Surface::Nurbs(n), Some(near)) if surface.is_pole(near, LINEAR_RESOLUTION) => {
-            surface_distance::project(surface, p, n.knot_range()).0
+        (Surface::Nurbs(_), Some(near)) if surface.is_pole(near, LINEAR_RESOLUTION) => {
+            surface_distance::project(surface, p, defined_range(surface)).0
         }
-        (Surface::Nurbs(n), Some(near)) => {
+        (Surface::Nurbs(_) | Surface::Loft(_), None) => {
+            let start = surface_distance::project(surface, p, defined_range(surface)).0;
+            if surface.is_pole(start, LINEAR_RESOLUTION) {
+                start
+            } else {
+                foot_on_continuation(surface, p, start)
+            }
+        }
+        (Surface::Nurbs(_) | Surface::Loft(_), Some(near)) => {
             match surface.foot(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {
                 Ok(uv) => uv,
                 // The foot lies beyond the domain (a point beside a side the surface does not continue): the nearest
-                // point of the domain, unrolled nearest to `near`. Beyond the range of the knots where the other
+                // point of the domain, unrolled nearest to `near`. Beyond the defined range where the other
                 // direction continues: a point beside the ruled side of a surface and near its end in the other
-                // direction would otherwise jump to the range of the knots, and the fit never close that jump.
+                // direction would otherwise jump to the defined range, and the fit never close that jump.
                 Err(_) => {
-                    let knots = n.knot_range();
-                    let (reach_u, reach_v) = (knots.max.x - knots.min.x, knots.max.y - knots.min.y);
+                    let defined = defined_range(surface);
+                    let (reach_u, reach_v) = (defined.max.x - defined.min.x, defined.max.y - defined.min.y);
                     let wider = Box2::new(
-                        Vec2::new(knots.min.x - reach_u, knots.min.y - reach_v),
-                        Vec2::new(knots.max.x + reach_u, knots.max.y + reach_v),
+                        Vec2::new(defined.min.x - reach_u, defined.min.y - reach_v),
+                        Vec2::new(defined.max.x + reach_u, defined.max.y + reach_v),
                     );
                     let held = surface.domain(wider).range;
                     surface.unrolled(surface_distance::project(surface, p, held).0, near)
@@ -1153,7 +1181,7 @@ fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: 
         }
         (_, _) => surface
             .uv_of(p, reference)
-            .expect("the curve in the parameter plane is fitted on an analytic, a NURBS or a sweep surface"),
+            .expect("the curve in the parameter plane is fitted on a surface with an inverse"),
     };
     // The parameters of the table and of the fit reach the end of the range exactly (`part_bound`, the breaks of the
     // spans), so the end is recognized exactly.
@@ -1245,10 +1273,21 @@ fn reference(table: &[(f64, Vec2)], t: f64) -> Vec2 {
     pa + (pb - pa) * ((t - a) / (b - a))
 }
 
-/// True if [`crate::GeometricAlgorithmsCurve::pcurve_on`] fits curves on `surface`: an analytic, a NURBS or a sweep
-/// surface, which has an inverse (a sweep surface from its cross sections, see
-/// [`surface_distance::project_sweep`]); an extrusion, a blend surface and a loft surface have none. The curves on a
-/// loft surface are known when it is built ([`Lofted`]).
+/// True if [`crate::GeometricAlgorithmsCurve::pcurve_on`] fits curves on `surface`: an analytic, a NURBS, a sweep or a
+/// loft surface, which has an inverse (a sweep surface from its cross sections, see
+/// [`surface_distance::project_sweep`]; a loft surface as a NURBS surface, by Newton from the nearest point over its
+/// defined range); an extrusion and a blend surface have none.
+///
+/// Decision: the loft surface has an inverse. Edges of other bodies lie in its faces wherever a loft is added onto a
+/// body or a body onto it: the edge of a block along which a rail of the loft runs, the rim of a cylinder that is a
+/// section of the loft, a section shared by two lofts. The boolean asks for the curves of such edges in the parameter
+/// plane of the face, which the curves known when the loft is built ([`Lofted`]) do not answer: they are the edges
+/// of the loft itself. Unlike an extrusion, whose sections lying in it have their curves in closed form, and a blend
+/// surface, whose every point is a solve, a loft surface evaluates in closed form over a bounded range, which its
+/// nearest point searches as that of a NURBS surface does. Rejected: exact curves only for the iso-lines of a loft (a
+/// section at its node, a rail at u = 0 or 1), the closed form that most such edges have; it leaves every other curve
+/// in a loft face unsupported (an edge of a body cut along a face of the loft), and it would be the special case of
+/// a general way that does not exist.
 pub(crate) fn has_inverse(surface: &Surface) -> bool {
     match surface {
         Surface::Plane(_)
@@ -1257,22 +1296,47 @@ pub(crate) fn has_inverse(surface: &Surface) -> bool {
         | Surface::Sphere(_)
         | Surface::Torus(_)
         | Surface::Nurbs(_)
-        | Surface::Sweep(_) => true,
-        Surface::Extrusion(_) | Surface::Blend(_) | Surface::Loft(_) => false,
+        | Surface::Sweep(_)
+        | Surface::Loft(_) => true,
+        Surface::Extrusion(_) | Surface::Blend(_) => false,
     }
 }
 
-/// The largest distance of the curve at the parameters `ts` (ascending, within [t0, t1]) from the whole analytic or
-/// NURBS `surface`, unbounded by any range of a face: each point against its foot as [`pcurve_on`] finds it, sought
-/// from the foot of the point before ([`inverse_at`]), the first from `start`. Stops at the first point farther than
-/// `limit`.
+/// The range the definition of a NURBS or a loft surface gives, which the search of the nearest point of a point in
+/// [`inverse_at`] covers where Newton has no foot to start from: the range of the knots of a NURBS surface, [0, 1] ×
+/// [v₀, vₙ] of a loft surface ([`pm_geometry::LoftSurface::defined_range`]).
+///
+/// # Preconditions
+/// The surface is a NURBS or a loft surface; every other surface with an inverse inverts without a range.
+fn defined_range(surface: &Surface) -> Box2 {
+    match surface {
+        Surface::Nurbs(n) => n.knot_range(),
+        Surface::Loft(l) => l.defined_range(),
+        Surface::Plane(_)
+        | Surface::Cylinder(_)
+        | Surface::Cone(_)
+        | Surface::Sphere(_)
+        | Surface::Torus(_)
+        | Surface::Sweep(_)
+        | Surface::Extrusion(_)
+        | Surface::Blend(_) => {
+            panic!("only a NURBS and a loft surface are inverted over the range of their definition, got {surface}")
+        }
+    }
+}
+
+/// The largest distance of the curve at the parameters `ts` (ascending, within [t0, t1]) from the whole `surface`
+/// (one with an inverse), unbounded by any range of a face: each point against its foot as [`pcurve_on`] finds it,
+/// sought from the foot of the point before ([`inverse_at`]), the first from `start`. Stops at the first point farther
+/// than `limit`.
 ///
 /// # Preconditions
 /// [`has_inverse`] holds for the surface; `ts` is not empty; `start` lies near the foot of the first point (e.g. its
 /// foot over the range of a face).
 ///
 /// # Cost
-/// One inverse per parameter up to the first beyond `limit` (on a NURBS surface a Newton solve); no allocation.
+/// One inverse per parameter up to the first beyond `limit` (on a NURBS, a sweep or a loft surface a Newton solve); no
+/// allocation.
 pub(crate) fn distance_along(
     curve: &Curve,
     surface: &Surface,
@@ -1409,7 +1473,7 @@ pub(crate) fn pcurve_on(
         let fitted = bounds.map_or(fitted, |b| b.held(fitted));
         surface.eval(fitted.x, fitted.y).dist(surface.eval(exact.x, exact.y))
     };
-    let breaks = curve.spans(t0, t1);
+    let breaks = fit_breaks(curve, t0, t1);
     let fitted = if closed {
         let (_, first) = table[0];
         let (_, last) = table[table.len() - 1];
@@ -1428,6 +1492,35 @@ pub(crate) fn pcurve_on(
         None => pcurve,
     };
     Ok((PCurve::Nurbs2(Arc::new(pcurve)), error))
+}
+
+/// The breaks of the fit of [`pcurve_on`] over [t0, t1]: the boundaries of the spans of the curve, without one that
+/// bounds a piece of the curve not longer in space than [`FIT_ACCURACY`] ([`is_longer_than`]) from the break before
+/// it or to the end; that piece joins the span beside it.
+///
+/// Decision: the boundaries measured in space, not only within the parameter resolution as the spans leave them out.
+/// The range of an edge reaches beyond the knots of its curve by the rounding of its vertices, e.g. from −3.8·10⁻¹⁰ on
+/// a line of 409 mm, a span of its own by the parameter resolution at 0; the feet of its points on a surface without
+/// an inverse in closed form are found to [`PROJECTION_TARGET`], 10⁻⁹ mm, so over that span the fit followed nothing
+/// but their scatter and found no regular spline: the side edge of a loft lying on a face of another failed to be
+/// fitted there. A piece within the accuracy of the fit holds nothing it could tell apart from the span beside it.
+///
+/// # Preconditions
+/// t0 < t1.
+///
+/// # Cost
+/// The spans of the curve and up to six evaluations per inner boundary; one allocation.
+fn fit_breaks(curve: &Curve, t0: f64, t1: f64) -> Vec<f64> {
+    let spans = curve.spans(t0, t1);
+    let mut breaks = vec![t0];
+    for &b in &spans[1..spans.len() - 1] {
+        let last = *breaks.last().expect("the breaks start with the start of the range");
+        if is_longer_than(curve, last, b, FIT_ACCURACY) && is_longer_than(curve, b, t1, FIT_ACCURACY) {
+            breaks.push(b);
+        }
+    }
+    breaks.push(t1);
+    breaks
 }
 
 /// The range in the parameter plane a curve on `surface` stays in: the domain of a NURBS surface, whose evaluation ends
@@ -1993,15 +2086,24 @@ mod tests {
     }
 
     #[test]
-    fn only_an_extrusion_has_no_inverse_to_fit_on() {
+    fn only_an_extrusion_and_a_blend_surface_have_no_inverse_to_fit_on() {
         let (nurbs, cylinder, ellipse) = quarter_cylinder();
         assert!(has_inverse(&nurbs) && has_inverse(&cylinder));
         assert!(has_inverse(&Surface::Plane(Plane::new(frame()))));
         let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(ellipse.clone(), Vec3::Z)));
         assert!(!has_inverse(&extrusion));
         let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
-        let sweep = SweepSurface::new(ellipse, spine, Vec3::Z, 0.0, Twist::Rate(0.1));
+        let sweep = SweepSurface::new(ellipse.clone(), spine, Vec3::Z, 0.0, Twist::Rate(0.1));
         assert!(has_inverse(&Surface::Sweep(Arc::new(sweep))));
+        let lofted = lofted(
+            &[
+                piece(ellipse, 0.0, 1.0),
+                piece(Curve::Line(Line::new(Vec3::new(0.0, 0.0, 3.0), Vec3::X)), 0.0, 2.0),
+            ],
+            &[0.0, 1.0],
+        );
+        assert!(matches!(lofted.surface, Surface::Loft(_)), "{}", lofted.surface);
+        assert!(has_inverse(&lofted.surface));
     }
 
     /// A side of a square twisted along the y axis by 0.1 per unit: the line x = 1, z from −1 to 1 at y = 0.
@@ -2607,5 +2709,97 @@ mod tests {
         assert!(matches!(l.rails[0].0, Curve::Nurbs(_)));
         assert!(matches!(l.sections[1], PCurve::Nurbs2(_)), "the cubic map is fitted");
         assert!(matches!(l.sections[0], PCurve::Line2(_)), "the affine map is exact");
+    }
+
+    #[test]
+    fn a_range_beyond_the_knots_by_a_rounding_is_no_span_of_the_fit() {
+        // The side edge of a loft between two segments, a line of degree 1 over 409.48, whose range reaches 3.8·10⁻¹⁰
+        // before its first knot and 1.2·10⁻⁹ beyond its last (the rounding of its vertices), lying on the side face of
+        // another loft along its rail u = 1, 10⁻⁷ off it. The pieces beyond the knots are spans by the parameter
+        // resolution but shorter in space than the scatter of the feet on the loft surface; as breaks of the fit they
+        // left it no regular spline. Without them it fits as over the knots alone, the line u = 1 in the plane.
+        let sections = [
+            piece(
+                Curve::Line(Line::new(Vec3::new(202.0, 160.0, -331.61973119623684), Vec3::X)),
+                0.0,
+                1.0,
+            ),
+            piece(
+                Curve::Line(Line::new(
+                    Vec3::new(354.64531252066155, 31.027444418166198, 48.38026880376316),
+                    Vec3::new(-0.9961946980917455, -0.08715574274765936, 0.0),
+                )),
+                1.0000000000000675,
+                0.0,
+            ),
+        ];
+        let l = lofted(&sections, &[0.0, 387.55261836234394]);
+        assert!(matches!(l.surface, Surface::Loft(_)), "{}", l.surface);
+        let end = 409.4768073754836;
+        let knots = KnotVector::new(1, vec![0.0, 0.0, end, end], false).expect("valid knots");
+        let points = vec![
+            Vec3::new(203.0, 160.00000013100006, -331.61973119623684),
+            Vec3::new(354.64531251844465, 31.027444443505395, 48.38026880376316),
+        ];
+        let rail = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+        ));
+        let (t0, t1) = (-3.766968187604558e-10, 409.4768073766381);
+        assert_eq!(rail.spans(t0, t1).len(), 4, "the overhangs are spans of their own");
+        assert_eq!(fit_breaks(&rail, t0, t1), vec![t0, t1]);
+        let (pcurve, error) = pcurve_on(&rail, &l.surface, t0, t1, false).expect("the fit converges");
+        assert!(error < FIT_ACCURACY, "{error}");
+        for k in 0..=8 {
+            let t = t0 + (t1 - t0) * f64::from(k) / 8.0;
+            assert!((pcurve.eval(t).x - 1.0).abs() < 1e-6, "at {t}: {:?}", pcurve.eval(t));
+        }
+        // Boundaries apart in space stay: the quarters of a circle.
+        let circle = circle_at(Vec3::ZERO, Vec3::Z, Vec3::X, 2.0);
+        assert_eq!(fit_breaks(&circle, 0.0, TAU), circle.spans(0.0, TAU));
+    }
+
+    #[test]
+    fn a_curve_along_the_line_of_an_end_section_beyond_its_piece_is_fitted_on_the_continuation_of_the_loft() {
+        // A twisted ruled loft between a line along x and a line along z, each used over [0, 1] of its parameter. A
+        // segment of the second line from -2 to 1 lies on the loft along its end v = 1, but from u = -2 on: the
+        // continuation of the loft beyond the piece, as the rim of a neighbouring face that holds the whole line.
+        let bottom = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let top = Curve::Line(Line::new(Vec3::new(0.0, 1.0, 0.0), Vec3::Z));
+        let l = lofted(&[piece(bottom, 0.0, 1.0), piece(top.clone(), 0.0, 1.0)], &[0.0, 1.0]);
+        let (fitted, _) = pcurve_on(&top, &l.surface, -2.0, 1.0, false).expect("the fit converges");
+        for k in 0..=12 {
+            let t = -2.0 + 3.0 * f64::from(k) / 12.0;
+            let uv = fitted.eval(t);
+            assert!((uv - Vec2::new(t, 1.0)).length() < 1e-6, "at {t}: {uv:?}");
+        }
+    }
+
+    #[test]
+    fn the_curves_a_loft_knows_are_those_its_inverse_fits() {
+        // The curves of the sections and of the rails that the loft knows when it is built, exact or fitted from the
+        // map, against the general way: the curves fitted from the inverse of the loft surface, as the boolean fits
+        // an edge of another body that runs along a section or a rail.
+        let circle = |z: f64, r: f64| circle_at(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X, r);
+        let sections = [
+            piece(circle(0.0, 1.0), 0.0, 1.5),
+            cubic_piece(circle(1.0, 1.4), 0.0, 1.5, (0.8, 1.1)),
+            piece(circle(2.5, 0.9), 0.0, 1.5),
+        ];
+        let l = lofted(&sections, &[0.0, 1.0, 2.6]);
+        let agree = |curve: &Curve, known: &PCurve, (t0, t1): (f64, f64)| {
+            let (fitted, _) = pcurve_on(curve, &l.surface, t0, t1, false).expect("the fit converges");
+            for k in 0..=16 {
+                let t = t0 + (t1 - t0) * f64::from(k) / 16.0;
+                let (a, b) = (fitted.eval(t), known.eval(t));
+                assert!((a - b).length() < 1e-6, "{curve} at {t}: {a:?} against {b:?}");
+            }
+        };
+        for (section, known) in sections.iter().zip(&l.sections) {
+            let image = section.map().image(0.0, 1.0);
+            agree(section.curve(), known, (image.lo(), image.hi()));
+        }
+        for (curve, s0, s1, known) in &l.rails {
+            agree(curve, known, (*s0, *s1));
+        }
     }
 }

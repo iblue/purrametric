@@ -1,0 +1,23 @@
+description = "A block of 20 × 20 × 20 from (−10, −10) on Top, and added to it a loft from the region between the line from (−10, 10) to (10, 10) and the arc through (0, 12) on Top to the same region with the arc through (0, 15) on a plane 20 above Top (Plane 1): the flat side of the loft lies in the face y = 10 of the block, and its rails run along the edges of that face."
+
+# Reproduces the boolean that failed as unsupported: the edges of the block along the rails and the arcs on its caps
+# lie on the loft, and their curves on it are fitted from the inverse of the loft surface, which it had none of.
+#
+# Checked by hand: the bottom arc lies on the circle of radius 26 about (0, -14), the top one on that of radius 12.5
+# about (0, 2.5); the loft joins them at equal fractions of their angles with straight rails, so every section at a
+# height z is bounded by the line y = 10 and the arc interpolated linearly in z. Its area is quadratic in z, and
+# Gauss quadrature over z gives the volume of the loft, 960.649173134667, and its moments exactly; the block adds
+# 8000 about (0, 0, 10). Area: the block 2400 less its face y = 10 (400), the caps of the loft 26.878796917039 and
+# 69.889877812752 (circular segments), and its curved side by quadrature of |S_u × S_v|. Volume 8960.649173134667,
+# area 2533.031481822195, centroid (0, 1.23385265, 10.15999987).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 8960.649173134669
+area = 2533.0314818221964
+centroid = [-0.0000000000000006181366027762079, 1.233852645049284, 10.159999869297666]

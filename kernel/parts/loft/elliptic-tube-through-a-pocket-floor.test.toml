@@ -1,0 +1,24 @@
+description = "A block of 120 × 90 × 60 on Top with a pocket of 100 × 70 and 30 deep in its top, and removed from it a loft along y from the ellipse of half axes 30 (along x) and 25 about (0, 30) on the face y = −45 to the ellipse of half axes 26 and 19 about the same centre, its major axis drawn the other way, on the face y = 45: the tube runs through both end walls and through the floor of the pocket at the height of its centre."
+
+# Reproduces the boolean that failed as coincident: the second section runs against its curve, and on the boundary of
+# two of its spans the loft took the span from the wrong side, so that the tube was split wrongly where it meets the
+# floor of the pocket.
+#
+# Checked by hand: the block 120 · 90 · 60 less the pocket 100 · 70 · 30. The tube joins the ellipses at equal
+# angles, so its section at y = -45 + 90 v is the ellipse of half axes 30 - 4 v and 25 - 6 v about (0, 30): it
+# removes the whole section within the end walls (v up to 1/9 and from 8/9) and the lower half under the pocket.
+# Volume and moments by Gauss quadrature over v (the lower half with its centroid 4 b / 3π below the centre).
+# Area: the bottom, the top rim, the sides x = ±60, the end faces less the ellipses, the floor less the strip of the
+# tube, the sides of the pocket (those at y = ±35 less the upper halves of the sections there), and the tube by
+# quadrature of |S_u × S_v|. Volume 331130.387092828, area 55910.857166272, centroid (0, 1.2537528, 22.4116970).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 32
+vertices = 20
+genus = 2
+volume = 331130.3871025004
+area = 55910.857165443405
+centroid = [-0.00000000000000011485338106471444, 1.2537528045717763, 22.411697043390195]

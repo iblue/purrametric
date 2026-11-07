@@ -664,3 +664,93 @@ fn the_slope_in_v_along_a_direction_holds_the_samples_and_shrinks_with_the_regio
         }
     }
 }
+
+#[test]
+fn the_defined_range_runs_over_the_pieces_and_from_the_first_node_to_the_last() {
+    for s in lofts() {
+        let range = s.defined_range();
+        assert_eq!(range, Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, top(&s))));
+        // The corners are the ends of the pieces of the first and the last section.
+        let last = s.sections().len() - 1;
+        for (u, j) in [(0.0, 0), (1.0, 0), (0.0, last), (1.0, last)] {
+            let v = s.blend().nodes()[j];
+            assert_eq!(s.eval(u, v), s.sections()[j].point(u));
+            assert!(range.contains(Vec2::new(u, v)));
+        }
+    }
+}
+
+/// A tube lofted between two whole ellipses about the y axis, the first read against its parameter from 2π to 0, the
+/// second with it from π to 3π: at u = 0.5 both are at a boundary of their quarters, the first at 3π, the second at 2π.
+fn tube_read_both_ways() -> LoftSurface {
+    let frame = |y: f64, x: Vec3, z: Vec3| Frame::from_axes(Vec3::new(0.0, y, 0.0), x, Vec3::new(0.0, 0.0, -1.0), z);
+    let first = Curve::Ellipse(Ellipse::new(frame(-40.0, -Vec3::X, -Vec3::Y), 30.0, 25.0));
+    let second = Curve::Ellipse(Ellipse::new(frame(50.0, Vec3::X, Vec3::Y), 26.0, 19.0));
+    LoftSurface::new(
+        vec![
+            LoftSection::new(
+                first,
+                SectionMap::Affine {
+                    t_start: TAU,
+                    t_end: 0.0,
+                },
+            ),
+            LoftSection::new(
+                second,
+                SectionMap::Affine {
+                    t_start: PI,
+                    t_end: 3.0 * PI,
+                },
+            ),
+        ],
+        LoftBlend::new(&[0.0, 90.0]),
+    )
+}
+
+#[test]
+fn on_a_boundary_the_span_is_the_one_that_begins_there_whichever_way_a_section_runs() {
+    // The spans of the surface over the whole turn are the quarters, bounded at 0, 0.25, 0.5, 0.75 and 1, whichever
+    // way a section runs. At a boundary and one rounding either side of it span_widths gives the quarter that holds u,
+    // on the boundary the one that begins there; the section read backwards gave the quarter that ends there, and the
+    // two sections met in no width.
+    let s = tube_read_both_ways();
+    let (us, _) = s.spans(Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 90.0)));
+    assert_eq!(us.len(), 5, "{us:?}");
+    for &boundary in &us[1..4] {
+        for u in [boundary.next_down(), boundary, boundary.next_up()] {
+            let width = s.span_widths(u, 45.0);
+            assert!((width.x - 0.25).abs() < 1e-12, "at {u}: {width:?}");
+            for section in s.sections() {
+                let (lo, hi) = section.span_at(u);
+                assert!(lo <= u && u < hi, "at {u}: [{lo}, {hi}]");
+            }
+        }
+        let (lo, _) = s.sections()[0].span_at(boundary);
+        assert!(
+            (lo - boundary).abs() < 1e-15,
+            "the span begins at the boundary {boundary}, not at {lo}"
+        );
+    }
+}
+
+#[test]
+fn the_extent_along_the_normal_of_a_tilted_ruled_piece_is_that_of_the_surface_not_of_its_box() {
+    // Two segments along x, the second 1 above and 1 aside: the loft is the plane strip between them with the normal
+    // (0, −1, 1) / √2, along which every point lies at 0. The box of the strip reaches ±1/√2 along it.
+    let map = SectionMap::Affine {
+        t_start: 0.0,
+        t_end: 2.0,
+    };
+    let piece = |origin: Vec3| LoftSection::new(Curve::Line(Line::new(origin, Vec3::X)), map);
+    let s = LoftSurface::new(
+        vec![piece(Vec3::ZERO), piece(Vec3::new(0.0, 1.0, 1.0))],
+        LoftBlend::new(&[0.0, 1.0]),
+    );
+    let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+    let n = Vec3::new(0.0, -1.0, 1.0).normalized().expect("not zero");
+    let (lo, hi) = s.extent_along(region, n);
+    assert!(lo.abs() < 1e-15 && hi.abs() < 1e-15, "[{lo}, {hi}]");
+    let (box_lo, box_hi) = s.bounding_box(region).extent_along(n);
+    assert!(box_hi - box_lo > 1.4, "[{box_lo}, {box_hi}]");
+    check_surface_bounds(&s, region);
+}

@@ -600,6 +600,41 @@ pub trait CurveEval {
         self.bounding_box(t0, t1)
     }
 
+    /// A range [lo, hi] that surely contains d · C(t) for every t in [t0, t1]: conservative and deterministic. Tighter
+    /// than the bounding box along a direction that is not an axis, where a type has a closed form (a line, a conic)
+    /// or a hull (the control points of a NURBS curve); otherwise that of the bounding box. For the extents of the
+    /// surfaces built from curves (an extrusion, a loft), along the separating directions of the subdivision of an
+    /// intersection.
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range.
+    /// - `t1`: its end.
+    /// - `d`: the direction to measure along; its length scales the range.
+    ///
+    /// # Returns
+    /// The range (lo, hi) of d · C over [t0, t1]; unbounded where the curve reaches to infinity along d.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, neither is NaN.
+    ///
+    /// # Cost
+    /// As [`CurveEval::bounding_box`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, CurveEval, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The unit circle about z measured along the diagonal (1, 1, 0) / √2 reaches ±1, where its box reaches ±√2.
+    /// let circle = Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 1.0);
+    /// let d = Vec3::new(1.0, 1.0, 0.0).normalized().expect("not zero");
+    /// let (lo, hi) = circle.extent_along(0.0, std::f64::consts::TAU, d);
+    /// assert!((lo + 1.0).abs() < 1e-15 && (hi - 1.0).abs() < 1e-15);
+    /// ```
+    fn extent_along(&self, t0: f64, t1: f64, d: Vec3) -> (f64, f64) {
+        self.bounding_box(t0, t1).extent_along(d)
+    }
+
     /// The boundaries of the spans in [t0, t1], ascending, with t0 and t1.
     ///
     /// # Preconditions

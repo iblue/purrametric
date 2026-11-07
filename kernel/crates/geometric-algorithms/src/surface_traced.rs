@@ -638,6 +638,42 @@ enum Stop {
     Singular(f64, Vec3),
 }
 
+/// The part of the step (lo, hi) of a walk in `direction` before `end`, where the curve ends: the step up to `end` if
+/// `end` lies within it, the whole step if beyond it, empty if `end` lies at its start or before it.
+///
+/// # Preconditions
+/// lo ≤ hi, both and `end` parameters of one guide.
+fn step_before_end(direction: Direction, (lo, hi): (f64, f64), end: f64) -> Option<(f64, f64)> {
+    match direction {
+        Direction::Ahead => {
+            let after = compare_exact(
+                end,
+                lo,
+                "the end of the pieces against the start of the step, of one guide",
+            );
+            (after == Ordering::Greater).then(|| {
+                (
+                    lo,
+                    smaller_exact(hi, end, "the end of the step and of the pieces, of one guide"),
+                )
+            })
+        }
+        Direction::Behind => {
+            let before = compare_exact(
+                end,
+                hi,
+                "the end of the pieces against the start of the step, of one guide",
+            );
+            (before == Ordering::Less).then(|| {
+                (
+                    larger_exact(lo, end, "the end of the step and of the pieces, of one guide"),
+                    hi,
+                )
+            })
+        }
+    }
+}
+
 impl Stop {
     /// The end of an open branch: t, the reason of the surface where its range ends, and the point where it runs
     /// into a singular point; empty where the branch comes back to its seed.
@@ -3246,20 +3282,32 @@ impl<'s> Search<'s> {
                     continue;
                 }
                 if let Some((q, side, index)) = self.exit(&w[0], &w[1])? {
-                    if let Some(cut) = self.cut(curve, direction, k) {
-                        return Ok(cut);
-                    }
                     let ascending = compare_exact(
                         w[0].t,
                         w[1].t,
                         "parameters of neighbouring nodes of the guide, ordered by the walk",
                     ) != Ordering::Greater;
                     let (lo, hi) = if ascending { (w[0].t, w[1].t) } else { (w[1].t, w[0].t) };
-                    let t = self
-                        .exit_at_hint(&whole, &q, side, index, (lo, hi))
-                        .unwrap_or_else(|| project(&whole, q.position, lo, hi).0);
                     let i = if side == Side::A { 0 } else { 1 };
-                    return Ok(Stop::Boundary(t, self.limits[i][index]));
+                    let boundary = |t: f64| Stop::Boundary(t, self.limits[i][index]);
+                    let Some((end, at)) = self.cut(curve, direction, k) else {
+                        let t = self
+                            .exit_at_hint(&whole, &q, side, index, (lo, hi))
+                            .unwrap_or_else(|| project(&whole, q.position, lo, hi).0);
+                        return Ok(boundary(t));
+                    };
+                    // The curve ends before the end of the chunk: the exit counts where the step holds it before
+                    // that end, within the tolerance of the pieces up to there.
+                    let exit = step_before_end(direction, (lo, hi), end).and_then(|(lo, hi)| {
+                        self.exit_at_hint(&whole, &q, side, index, (lo, hi)).or_else(|| {
+                            let (t, distance) = project(&whole, q.position, lo, hi);
+                            match classify(distance, self.tol) {
+                                Comparison::Less | Comparison::Within => Some(t),
+                                Comparison::Greater => None,
+                            }
+                        })
+                    });
+                    return Ok(exit.map_or(Stop::Singular(end, at), boundary));
                 }
             }
             let last = chunk.nodes()[chunk.nodes().len() - 1];
@@ -3271,8 +3319,8 @@ impl<'s> Search<'s> {
             match chunk.limit() {
                 None => {}
                 Some(limit) => {
-                    if let Some(cut) = self.cut(curve, direction, k) {
-                        return Ok(cut);
+                    if let Some((end, at)) = self.cut(curve, direction, k) {
+                        return Ok(Stop::Singular(end, at));
                     }
                     return Ok(match limit {
                         DomainLimit::Singular => Stop::Singular(last.t, last.position),
@@ -3284,13 +3332,24 @@ impl<'s> Search<'s> {
         unreachable!("the loop over the chunks returns")
     }
 
-    /// Where `curve` ends in `direction` before the end of chunk `k` of its guide: at the first node of the first
-    /// chunk up to `k` whose pieces cannot be built, where its domain ends ([`CurveEval::domain`]), as a singular end
-    /// of the walk. Empty where the curve reaches the end of chunk `k`.
+    /// Where `curve` ends in `direction` before the end of chunk `k` of its guide, t and the point, a singular end of
+    /// the walk: where its domain ends ([`CurveEval::domain`]), at the first node of a chunk up to `k` none of whose
+    /// pieces can be built, or within such a chunk at the end of the pieces before the first exact point that cannot
+    /// be found. The point is the guide node at the first node of a chunk, else the curve at the end of its pieces.
+    /// Empty where the curve reaches the end of chunk `k`.
+    ///
+    /// Decision: an end within a chunk ends the walk as one at the start of a chunk, unless the walk leaves the ranges
+    /// before it. The pieces of a chunk end where the corrector gives out between two of its nodes, which may lie
+    /// anywhere in the chunk: where a plane held the straight line in which it met a ruled loft, the guide took one
+    /// step of the model extent along it, and the pieces ended 0.03 after the seed. The walk, which looked only for an
+    /// end at the first node of a chunk, read the step beyond the pieces and evaluated the curve where it has no
+    /// parameter. The point at the end of the pieces is that of the curve there; at the first node of a chunk it is
+    /// the node of the guide, since a chunk without pieces may begin at the seed, where the curve has no piece to
+    /// evaluate.
     ///
     /// # Cost
-    /// The pieces of the chunks up to `k`, built if they are not yet.
-    fn cut(&self, curve: &Arc<IntersectionCurve>, direction: Direction, k: usize) -> Option<Stop> {
+    /// The pieces of the chunks up to `k`, built if they are not yet; on an end within a chunk one evaluation.
+    fn cut(&self, curve: &Arc<IntersectionCurve>, direction: Direction, k: usize) -> Option<(f64, Vec3)> {
         let chunk = |j: usize| {
             curve
                 .guide_chunk(direction, j)
@@ -3300,7 +3359,8 @@ impl<'s> Search<'s> {
             let c = chunk(k);
             c.nodes()[c.nodes().len() - 1].t
         };
-        let domain = Curve::Intersection(Arc::clone(curve)).domain(
+        let whole = Curve::Intersection(Arc::clone(curve));
+        let domain = whole.domain(
             smaller_exact(end, 0.0, "the end of a chunk and the seed at 0, in either order"),
             larger_exact(end, 0.0, "the end of a chunk and the seed at 0, in either order"),
         );
@@ -3312,15 +3372,14 @@ impl<'s> Search<'s> {
             Direction::Behind => (reach.lo(), domain.start),
         };
         limit?;
-        (0..=k).map(chunk).find_map(|c| {
-            let first = c.nodes()[0];
-            let at_end = compare_exact(
+        let first = (0..=k).map(chunk).map(|c| c.nodes()[0]).find(|first| {
+            compare_exact(
                 first.t,
                 t,
                 "the first node of a chunk and the end of the domain, which the domain takes from that node",
-            ) == Ordering::Equal;
-            at_end.then_some(Stop::Singular(t, first.position))
-        })
+            ) == Ordering::Equal
+        });
+        Some((t, first.map_or_else(|| whole.eval(t), |f| f.position)))
     }
 
     /// Where the branch leaves the parameter ranges between two nodes of its guide, if it does: the first bound the
@@ -5200,6 +5259,25 @@ mod tests {
     use super::*;
     use crate::surface_test_support::{TOL, frame, on_both, region};
     use crate::{BranchEnds, GeometricAlgorithmsSurface, SurfaceIntersection};
+
+    #[test]
+    fn the_step_before_the_end_of_a_curve_is_cut_at_that_end_and_empty_where_the_curve_ends_before_it() {
+        // Ahead the curve ends at its largest parameter, behind at its smallest.
+        assert_eq!(step_before_end(Direction::Ahead, (0.0, 5e5), 0.03), Some((0.0, 0.03)));
+        assert_eq!(step_before_end(Direction::Ahead, (2.0, 3.0), 10.0), Some((2.0, 3.0)));
+        assert_eq!(step_before_end(Direction::Ahead, (2.0, 3.0), 2.0), None);
+        assert_eq!(step_before_end(Direction::Ahead, (2.0, 3.0), 1.0), None);
+        assert_eq!(
+            step_before_end(Direction::Behind, (-5e5, 0.0), -0.03),
+            Some((-0.03, 0.0))
+        );
+        assert_eq!(
+            step_before_end(Direction::Behind, (-3.0, -2.0), -10.0),
+            Some((-3.0, -2.0))
+        );
+        assert_eq!(step_before_end(Direction::Behind, (-3.0, -2.0), -2.0), None);
+        assert_eq!(step_before_end(Direction::Behind, (-3.0, -2.0), -1.0), None);
+    }
 
     /// [`traced`] by the general way of the search for start points also where a side has a signed distance: the
     /// general case against which the implicit way is tested.

@@ -715,6 +715,39 @@ impl LoftSection {
         self.curve.bounding_box(t.lo(), t.hi())
     }
 
+    /// A range that surely contains d · Pⱼ(u) over [u0, u1]: the extent of the curve along d over the image of the
+    /// range under the map ([`CurveEval::extent_along`]).
+    ///
+    /// # Parameters
+    /// - `u0`: the start of the range of u.
+    /// - `u1`: its end.
+    /// - `d`: the direction to measure along.
+    ///
+    /// # Returns
+    /// The range of d · Pⱼ.
+    ///
+    /// # Preconditions
+    /// u0 ≤ u1; [u0, u1] lies in the domain of the section.
+    ///
+    /// # Cost
+    /// Two evaluations of the map and the extent of the curve.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, LoftSection, SectionMap};
+    /// use pm_numerics::{Range, Vec3};
+    ///
+    /// // The line along x over 4 units, measured along (1, 1, 0): over the second quarter of u from 1 to 2.
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let section = LoftSection::new(line, SectionMap::Affine { t_start: 0.0, t_end: 4.0 });
+    /// assert_eq!(section.extent_along(0.25, 0.5, Vec3::new(1.0, 1.0, 0.0)), Range::new(1.0, 2.0));
+    /// ```
+    pub fn extent_along(&self, u0: f64, u1: f64, d: Vec3) -> Range {
+        let t = self.map.image(u0, u1);
+        let (lo, hi) = self.curve.extent_along(t.lo(), t.hi(), d);
+        Range::new(lo, hi)
+    }
+
     /// The ranges of the coordinates of P′ = C′(φ) · φ′ over [u0, u1]: the derivative box of the curve over the image
     /// ([`CurveEval::derivative_box`]) times the range of φ′, by interval arithmetic.
     ///
@@ -909,11 +942,54 @@ impl LoftSection {
     }
 
     /// The span of the section that holds `u`: that of the curve at φ(u) mapped back, cut by the pieces of a cubic
-    /// map; on a boundary the one that begins there.
+    /// map; on a boundary the one that begins there. The side of a boundary is decided in u: where the span mapped back
+    /// does not hold u (under a map that runs against its curve the span of the curve that begins at φ(u) is the span
+    /// of the section that ends at u; and φ(u) of a u beside a boundary may round onto it), the neighbouring span of
+    /// the curve on the side of u is taken ([`LoftSection::curve_span_ending_at`] before a boundary).
+    ///
+    /// Decision: the side of a boundary in u, not in t. The surface intersects the spans of all sections
+    /// ([`SurfaceEval::span_widths`]), and on a boundary where one section ran against its curve and another with it,
+    /// the span that ended at u met the one that began there in no width: a plane through the middle line of a tube
+    /// lofted between two ellipses, one read backwards, met it along a rail on such a boundary, and tracing that rail
+    /// stopped half way with a step width of zero.
     fn span_at(&self, u: f64) -> (f64, f64) {
+        let increasing = self.map.is_increasing();
         let (a, b) = self.curve.span_at(self.map.eval(u));
-        let (a, b) = (self.map.inverse(self.held(a)), self.map.inverse(self.held(b)));
-        let (mut lo, mut hi) = if self.map.is_increasing() { (a, b) } else { (b, a) };
+        let ordered = |a: f64, b: f64| {
+            let (x, y) = (self.map.inverse(self.held(a)), self.map.inverse(self.held(b)));
+            if increasing { (x, y) } else { (y, x) }
+        };
+        let (lo, hi) = ordered(a, b);
+        let (a, b) = if compare_exact(
+            u,
+            hi,
+            "a parameter against the ends of the span of the curve mapped back, which decide on which side of a \
+                 boundary it lies",
+        ) != Ordering::Less
+        {
+            // At or beyond the end in u: the span after it, which begins there.
+            if increasing {
+                self.curve.span_at(b)
+            } else {
+                self.curve_span_ending_at(a)
+            }
+        } else if compare_exact(
+            u,
+            lo,
+            "a parameter against the ends of the span of the curve mapped back, which decide on which side of a \
+                 boundary it lies",
+        ) == Ordering::Less
+        {
+            // Before the start in u by the rounding of the map: the span before it.
+            if increasing {
+                self.curve_span_ending_at(a)
+            } else {
+                self.curve.span_at(b)
+            }
+        } else {
+            (a, b)
+        };
+        let (mut lo, mut hi) = ordered(a, b);
         for x in self.map.breaks().into_iter().flatten() {
             if compare_exact(
                 x,
@@ -935,6 +1011,19 @@ impl LoftSection {
             }
         }
         (lo, hi)
+    }
+
+    /// The span of the curve that ends at its span boundary `a`: its start is the last boundary of the curve before
+    /// `a`, sought over [a − W, a] with W the length of the piece in the parameter of the curve; where none lies
+    /// inside, the span that holds a − W reaches from it to `a`.
+    fn curve_span_ending_at(&self, a: f64) -> (f64, f64) {
+        let reach = (self.map.t_end() - self.map.t_start()).abs();
+        let before = self.curve.spans(a - reach, a);
+        let start = match before.len() {
+            0..=2 => self.curve.span_at(a - reach).0,
+            n => before[n - 2],
+        };
+        (start, a)
     }
 
     /// The same section under the rigid motion `t`: the curve transformed, the map kept.
@@ -1219,6 +1308,33 @@ impl LoftSurface {
         &self.blend
     }
 
+    /// The range the definition of the surface gives, without its continuation: [0, 1] along the pieces times
+    /// [v₀, vₙ] from the first section to the last. A side face of a loft spans it.
+    ///
+    /// Addition: the nearest point of the surface needs a finite range to search ([`SurfaceEval::domain`] is unbounded
+    /// in v), as that of a NURBS surface searches the range of its knots.
+    ///
+    /// # Returns
+    /// The box [0, 1] × [v₀, vₙ].
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, LoftBlend, LoftSection, LoftSurface, SectionMap};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let map = SectionMap::Affine { t_start: 0.0, t_end: 1.0 };
+    /// let piece = |z: f64| LoftSection::new(Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::X)), map);
+    /// let s = LoftSurface::new(vec![piece(0.0), piece(1.0), piece(3.0)], LoftBlend::new(&[0.0, 1.0, 2.5]));
+    /// assert_eq!(s.defined_range(), Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 2.5)));
+    /// ```
+    pub fn defined_range(&self) -> Box2 {
+        let nodes = self.blend.nodes();
+        Box2::new(Vec2::new(0.0, nodes[0]), Vec2::new(1.0, nodes[nodes.len() - 1]))
+    }
+
     /// A range that surely contains d · S_v(u, v) for every (u, v) of `region`, by interval arithmetic from the ranges
     /// of the coordinates of S_v (see [`SurfaceEval::normal_cone`] of this type, which bounds S_v the same way): e.g.
     /// on which side of the plane of a section the surface leaves it, over a piece of the section (a region of no
@@ -1428,6 +1544,32 @@ impl SurfaceEval for LoftSurface {
             );
         }
         box3(sum)
+    }
+
+    /// d · c + Σⱼ range(Lⱼ over [v0, v1]) · (range(d · Pⱼ over [u0, u1]) − d · c), with d · c the middle of the extent
+    /// of section 0 along d, as [`SurfaceEval::bounding_box`] of this type sums its boxes about a reference: the extent
+    /// of each piece along d ([`LoftSection::extent_along`]) in place of its box. Conservative up to the rounding of
+    /// the sum of the weights.
+    ///
+    /// Addition: a loft side by side with another surface parts from it along its normal long before their boxes do,
+    /// which the extent of the box does not show along a direction that is no axis: an oblique cylinder and a loft
+    /// between two circles that nearly follows it, 0.1 to 1.3 apart, laid out more pairs of pieces than the search
+    /// for start points of their intersection allows.
+    fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
+        let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+        let first = self.sections[0].extent_along(u0, u1, d);
+        let reference = if first.lo().is_finite() && first.hi().is_finite() {
+            (first.lo() + first.hi()) / 2.0
+        } else {
+            0.0
+        };
+        let mut sum = Range::point(reference);
+        for (section, weight) in self.sections.iter().zip(self.blend.weights()) {
+            let extent = section.extent_along(u0, u1, d);
+            let about = Range::new(extent.lo() - reference, extent.hi() - reference);
+            sum = sum.plus(weight.value_range(v0, v1).times(about));
+        }
+        sum.ends()
     }
 
     /// The cone about the box of S_u × S_v, from the ranges of S_u and S_v (summed about references as the box) by the

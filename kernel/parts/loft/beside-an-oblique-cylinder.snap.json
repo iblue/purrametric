@@ -1,0 +1,106 @@
+{
+  "test": "loft/beside-an-oblique-cylinder",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "b9c1df9a131a007c",
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 5,
+      "vertices": 2,
+      "genus": 0,
+      "volume": 3561.2265224491653,
+      "area": 1466.018836402054,
+      "centroid": [
+        -7.897364093144326e-16,
+        7.097310174162212,
+        11.877628202936396
+      ],
+      "min": [
+        -14.010695599009537,
+        -14.010695599009537,
+        0.0
+      ],
+      "max": [
+        14.010695599009537,
+        21.57836810232049,
+        25.400000000000002
+      ],
+      "faceNames": [
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1)",
+        "Loft 2 · Side(Sketch 3 / Circle 1, Sketch 4 / Circle 1)",
+        "Loft 2 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Circle 1 Left)›)",
+        "Merged(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Loft 2 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 220,
+        "QuadratureIntervals": 24,
+        "SurfaceEvaluations": 134
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Loft 2",
+      "counters": {
+        "CandidatePairs": 11,
+        "Classifications": 160,
+        "CurveEvaluations": 942024,
+        "CurveSurfaceIntersections": 195,
+        "FaceIntersections": 4,
+        "Fits": 1,
+        "LeafCopies": 6,
+        "MarchingSteps": 744,
+        "NewtonSolves": 34245,
+        "NewtonSteps": 59599,
+        "NotConverged": 7689,
+        "Projections": 6641,
+        "QuadratureIntervals": 89,
+        "RootSteps": 3325,
+        "SubdivisionPairs": 3816,
+        "SurfaceEvaluations": 712969,
+        "SurfaceIntersections": 4
+      }
+    }
+  ]
+}

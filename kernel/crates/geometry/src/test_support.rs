@@ -216,12 +216,31 @@ pub(crate) fn check_curve_derivatives(c: &impl CurveEval, t: f64) {
     }
 }
 
-/// Every sampled point lies in the box and every sampled tangent in the tangent cone.
+/// Every sampled point lies in the box and in the extent along each of [`EXTENT_DIRECTIONS`], which is no wider than
+/// that of the box, and every sampled tangent in the tangent cone.
 pub(crate) fn check_curve_bounds(c: &impl CurveEval, t0: f64, t1: f64) {
     let b = c.bounding_box(t0, t1).expanded(SLACK);
     let cone = c.tangent_cone(t0, t1);
+    let extents = EXTENT_DIRECTIONS.map(|d| {
+        let d = d.normalized().expect("not zero");
+        let (lo, hi) = c.extent_along(t0, t1, d);
+        let (box_lo, box_hi) = c.bounding_box(t0, t1).extent_along(d);
+        assert!(
+            lo >= box_lo - SLACK && hi <= box_hi + SLACK,
+            "the extent along {d:?}, [{lo}, {hi}], is wider than that of the box, [{box_lo}, {box_hi}]"
+        );
+        (d, lo - SLACK, hi + SLACK)
+    });
     for t in samples(t0, t1) {
-        assert!(b.contains(c.eval(t)), "the point at {t} lies outside {b:?}");
+        let p = c.eval(t);
+        assert!(b.contains(p), "the point at {t} lies outside {b:?}");
+        for &(d, lo, hi) in &extents {
+            let x = p.dot(d);
+            assert!(
+                lo <= x && x <= hi,
+                "the point at {t} lies outside the extent along {d:?}"
+            );
+        }
         let tangent = c.derivative(t).normalized().expect("regular");
         check_in_cone(&cone, tangent);
     }

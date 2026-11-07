@@ -1,0 +1,119 @@
+{
+  "test": "loft/elliptic-tube-through-a-pocket-floor",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "0f3a2ab114bb35c3",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 13,
+      "edges": 32,
+      "vertices": 20,
+      "genus": 2,
+      "volume": 331130.3871025004,
+      "area": 55910.857165443405,
+      "centroid": [
+        -1.1485338106471444e-16,
+        1.2537528045717763,
+        22.411697043390195
+      ],
+      "min": [
+        -60.0,
+        -55.0,
+        -14.0
+      ],
+      "max": [
+        60.0,
+        55.0,
+        74.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Left)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Left)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Left)›) ‹Loft 1: Twin, Around(Extrude 2 · Side(Sketch 2 / Line 4))›",
+        "Extrude 2 · Side(Sketch 2 / Line 1)",
+        "Extrude 2 · Side(Sketch 2 / Line 2)",
+        "Extrude 2 · Side(Sketch 2 / Line 3)",
+        "Extrude 2 · Side(Sketch 2 / Line 4)",
+        "Loft 1 · Side(Sketch 3 / Ellipse 1, Sketch 4 / Ellipse 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 304,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 17,
+        "Classifications": 146,
+        "CurveEvaluations": 990,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 4,
+        "LeafCopies": 3,
+        "Projections": 223,
+        "SurfaceEvaluations": 787,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CandidatePairs": 37,
+        "Classifications": 288,
+        "CurveEvaluations": 199059,
+        "CurveSurfaceIntersections": 32,
+        "FaceIntersections": 9,
+        "Fits": 5,
+        "LeafCopies": 14,
+        "MarchingSteps": 287,
+        "NewtonSolves": 9402,
+        "NewtonSteps": 12955,
+        "NotConverged": 590,
+        "Projections": 9398,
+        "QuadratureIntervals": 140,
+        "RootSteps": 7934,
+        "SubdivisionPairs": 195,
+        "SurfaceEvaluations": 83300,
+        "SurfaceIntersections": 9
+      }
+    }
+  ]
+}
