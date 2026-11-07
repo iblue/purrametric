@@ -717,3 +717,41 @@ fn on_a_boundary_the_span_is_the_one_that_begins_there_whichever_way_a_section_r
         );
     }
 }
+for &boundary in &us[1..4] {
+        for u in [boundary.next_down(), boundary, boundary.next_up()] {
+            let width = s.span_widths(u, 45.0);
+            assert!((width.x - 0.25).abs() < 1e-12, "at {u}: {width:?}");
+            for section in s.sections() {
+                let (lo, hi) = section.span_at(u);
+                assert!(lo <= u && u < hi, "at {u}: [{lo}, {hi}]");
+            }
+        }
+        let (lo, _) = s.sections()[0].span_at(boundary);
+        assert!(
+            (lo - boundary).abs() < 1e-15,
+            "the span begins at the boundary {boundary}, not at {lo}"
+        );
+    }
+}
+
+#[test]
+fn the_extent_along_the_normal_of_a_tilted_ruled_piece_is_that_of_the_surface_not_of_its_box() {
+    // Two segments along x, the second 1 above and 1 aside: the loft is the plane strip between them with the normal
+    // (0, −1, 1) / √2, along which every point lies at 0. The box of the strip reaches ±1/√2 along it.
+    let map = SectionMap::Affine {
+        t_start: 0.0,
+        t_end: 2.0,
+    };
+    let piece = |origin: Vec3| LoftSection::new(Curve::Line(Line::new(origin, Vec3::X)), map);
+    let s = LoftSurface::new(
+        vec![piece(Vec3::ZERO), piece(Vec3::new(0.0, 1.0, 1.0))],
+        LoftBlend::new(&[0.0, 1.0]),
+    );
+    let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+    let n = Vec3::new(0.0, -1.0, 1.0).normalized().expect("not zero");
+    let (lo, hi) = s.extent_along(region, n);
+    assert!(lo.abs() < 1e-15 && hi.abs() < 1e-15, "[{lo}, {hi}]");
+    let (box_lo, box_hi) = s.bounding_box(region).extent_along(n);
+    assert!(box_hi - box_lo > 1.4, "[{box_lo}, {box_hi}]");
+    check_surface_bounds(&s, region);
+}

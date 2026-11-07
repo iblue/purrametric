@@ -715,6 +715,39 @@ impl LoftSection {
         self.curve.bounding_box(t.lo(), t.hi())
     }
 
+    /// A range that surely contains d · Pⱼ(u) over [u0, u1]: the extent of the curve along d over the image of the
+    /// range under the map ([`CurveEval::extent_along`]).
+    ///
+    /// # Parameters
+    /// - `u0`: the start of the range of u.
+    /// - `u1`: its end.
+    /// - `d`: the direction to measure along.
+    ///
+    /// # Returns
+    /// The range of d · Pⱼ.
+    ///
+    /// # Preconditions
+    /// u0 ≤ u1; [u0, u1] lies in the domain of the section.
+    ///
+    /// # Cost
+    /// Two evaluations of the map and the extent of the curve.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, LoftSection, SectionMap};
+    /// use pm_numerics::{Range, Vec3};
+    ///
+    /// // The line along x over 4 units, measured along (1, 1, 0): over the second quarter of u from 1 to 2.
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let section = LoftSection::new(line, SectionMap::Affine { t_start: 0.0, t_end: 4.0 });
+    /// assert_eq!(section.extent_along(0.25, 0.5, Vec3::new(1.0, 1.0, 0.0)), Range::new(1.0, 2.0));
+    /// ```
+    pub fn extent_along(&self, u0: f64, u1: f64, d: Vec3) -> Range {
+        let t = self.map.image(u0, u1);
+        let (lo, hi) = self.curve.extent_along(t.lo(), t.hi(), d);
+        Range::new(lo, hi)
+    }
+
     /// The ranges of the coordinates of P′ = C′(φ) · φ′ over [u0, u1]: the derivative box of the curve over the image
     /// ([`CurveEval::derivative_box`]) times the range of φ′, by interval arithmetic.
     ///
@@ -1484,6 +1517,32 @@ impl SurfaceEval for LoftSurface {
             );
         }
         box3(sum)
+    }
+
+    /// d · c + Σⱼ range(Lⱼ over [v0, v1]) · (range(d · Pⱼ over [u0, u1]) − d · c), with d · c the middle of the extent
+    /// of section 0 along d, as [`SurfaceEval::bounding_box`] of this type sums its boxes about a reference: the extent
+    /// of each piece along d ([`LoftSection::extent_along`]) in place of its box. Conservative up to the rounding of
+    /// the sum of the weights.
+    ///
+    /// Addition: a loft side by side with another surface parts from it along its normal long before their boxes do,
+    /// which the extent of the box does not show along a direction that is no axis: an oblique cylinder and a loft
+    /// between two circles that nearly follows it, 0.1 to 1.3 apart, laid out more pairs of pieces than the search
+    /// for start points of their intersection allows.
+    fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
+        let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+        let first = self.sections[0].extent_along(u0, u1, d);
+        let reference = if first.lo().is_finite() && first.hi().is_finite() {
+            (first.lo() + first.hi()) / 2.0
+        } else {
+            0.0
+        };
+        let mut sum = Range::point(reference);
+        for (section, weight) in self.sections.iter().zip(self.blend.weights()) {
+            let extent = section.extent_along(u0, u1, d);
+            let about = Range::new(extent.lo() - reference, extent.hi() - reference);
+            sum = sum.plus(weight.value_range(v0, v1).times(about));
+        }
+        sum.ends()
     }
 
     /// The cone about the box of S_u × S_v, from the ranges of S_u and S_v (summed about references as the box) by the

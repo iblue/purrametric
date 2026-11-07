@@ -122,6 +122,19 @@ impl CurveEval for Circle {
         box3(conic_box(f.origin(), f.x() * self.radius, f.y() * self.radius, t0, t1))
     }
 
+    /// Exact from the extremes of the arc along d: d · C(t) = d · c + ρ (d · x) cos t + ρ (d · y) sin t.
+    fn extent_along(&self, t0: f64, t1: f64, d: Vec3) -> (f64, f64) {
+        let f = &self.frame;
+        conic_box(
+            [f.origin().dot(d)],
+            [f.x().dot(d) * self.radius],
+            [f.y().dot(d) * self.radius],
+            t0,
+            t1,
+        )[0]
+        .ends()
+    }
+
     /// Quarters of the period.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         angle_spans(t0, t1)

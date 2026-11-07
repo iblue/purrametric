@@ -95,6 +95,11 @@ impl CurveEval for Line {
         box3(segment(self.origin, self.direction, t0, t1))
     }
 
+    /// The range of the two ends along d, exact; also for an unbounded range.
+    fn extent_along(&self, t0: f64, t1: f64, d: Vec3) -> (f64, f64) {
+        segment([self.origin.dot(d)], [self.direction.dot(d)], t0, t1)[0].ends()
+    }
+
     /// One span.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         single_span(t0, t1)
@@ -147,6 +152,12 @@ mod tests {
         let b = l.bounding_box(f64::NEG_INFINITY, f64::INFINITY);
         assert_eq!(b.min, Vec3::new(f64::NEG_INFINITY, 1.0, 2.0));
         assert_eq!(b.max, Vec3::new(f64::INFINITY, 1.0, 2.0));
+        // Across the line its extent is a point, along it unbounded.
+        assert_eq!(l.extent_along(f64::NEG_INFINITY, f64::INFINITY, Vec3::Y), (1.0, 1.0));
+        assert_eq!(
+            l.extent_along(f64::NEG_INFINITY, f64::INFINITY, Vec3::X),
+            (f64::NEG_INFINITY, f64::INFINITY)
+        );
     }
 
     #[test]

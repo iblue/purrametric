@@ -116,6 +116,19 @@ impl SurfaceEval for ExtrusionSurface {
         box3(plus3(ranges, sweep3(self.direction, region.min.y, region.max.y)))
     }
 
+    /// The extent of the profile over [u0, u1] along d ([`CurveEval::extent_along`]) plus that of the segment from
+    /// v0·w to v1·w: d · S = d · P(u) + v (d · w), exact where that of the profile is.
+    ///
+    /// Addition: an extrusion side by side with another surface parts from it along its normal long before their
+    /// boxes do, which the extent of the box does not show along a direction that is no axis (an oblique extrusion
+    /// beside a loft that nearly follows it).
+    fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
+        let (lo, hi) = self.profile.extent_along(region.min.x, region.max.x, d);
+        Range::new(lo, hi)
+            .plus(Range::spanning(region.min.y, region.max.y).scaled(self.direction.dot(d)))
+            .ends()
+    }
+
     /// The normal is P′ × d: it depends only on the part of P′ perpendicular to d, turned by 90° about d. So the
     /// tangent cone of the profile projected along d, its axis × d, with the same half angle.
     fn normal_cone(&self, region: Box2) -> NormalCone {
@@ -234,6 +247,28 @@ mod tests {
         for (u0, u1) in [(0.2, 1.3), (-1.0, 0.5), (0.0, TAU)] {
             check_surface_bounds(&extrusion(), Box2::new(Vec2::new(u0, -1.0), Vec2::new(u1, 2.0)));
         }
+    }
+
+    #[test]
+    fn the_extent_along_the_normal_of_an_oblique_extrusion_is_that_of_its_profile() {
+        // A quarter of the circle of radius 2 about z in z = 0, extruded along (0, 1, 1) / √2: along the normal at its
+        // middle the profile bulges by its sagitta 2 · (1 − cos(π/4)) only, while the box of the piece reaches along
+        // that normal over the chord and the oblique sweep.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let direction = Vec3::new(0.0, 1.0, 1.0).normalized().expect("not zero");
+        let s = ExtrusionSurface::new(Curve::Circle(crate::Circle::new(frame, 2.0)), direction);
+        let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(std::f64::consts::FRAC_PI_2, 3.0));
+        let middle = region.center();
+        let n = s.normal(middle.x, middle.y);
+        let (lo, hi) = s.extent_along(region, n);
+        let (box_lo, box_hi) = s.bounding_box(region).extent_along(n);
+        let sagitta = 2.0 * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
+        assert!(hi - lo < 1.5 * sagitta, "[{lo}, {hi}] against the sagitta {sagitta}");
+        assert!(
+            box_hi - box_lo > 2.0 * (hi - lo),
+            "[{box_lo}, {box_hi}] against [{lo}, {hi}]"
+        );
+        check_surface_bounds(&s, region);
     }
 
     #[test]

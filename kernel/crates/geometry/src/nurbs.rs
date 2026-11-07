@@ -1070,6 +1070,34 @@ impl CurveEval for NurbsCurve {
         }
     }
 
+    /// The hulls of the pieces along d, grown like the bounding box by the linear resolution times |d|; unbounded
+    /// where a ray reaches to infinity.
+    fn extent_along(&self, t0: f64, t1: f64, d: Vec3) -> (f64, f64) {
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        let reach = self.pieces(t0, t1, |s, shift| {
+            for p in s.hull() {
+                let x = (p + shift).dot(d);
+                lo = smaller_exact(
+                    lo,
+                    x,
+                    "extents of the hulls, the outermost of which bound them; a tie changes nothing",
+                );
+                hi = larger_exact(
+                    hi,
+                    x,
+                    "extents of the hulls, the outermost of which bound them; a tie changes nothing",
+                );
+            }
+        });
+        match reach {
+            Reach::Bounded => {
+                let grow = LINEAR_RESOLUTION * d.length();
+                (lo - grow, hi + grow)
+            }
+            Reach::Unbounded => (f64::NEG_INFINITY, f64::INFINITY),
+        }
+    }
+
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         Nurbs::spans(self, t0, t1)
     }
