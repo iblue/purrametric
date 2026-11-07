@@ -209,7 +209,7 @@ key = "ssi.singular"
 title = "Singular points done"
 text = "Every candidate is resolved, or the search fails."
 file = "geometric-algorithms/src/surface_traced.rs"
-anchor = "let points = self.singular_points(candidates, &mut branches, &mut touches, hints, zones)?;"
+anchor = "let points = self.singular_points(candidates, &mut branches, &mut touches, hints, zones, rims_searched)?;"
 before = 0
 after = 5
 
@@ -323,16 +323,16 @@ key = "blend.B1"
 title = "B1 · Blend surface"
 text = "Per edge the blend surface: the ball of the radius rolls along the edge and touches both supports. Where the edge and its supports keep their shape, it folds to a cylinder, torus or sphere; otherwise it is the procedural surface. The drawn arcs are cross curves at five places of the edge."
 file = "operations/src/blend/trace.rs"
-anchor = "let blended = Surface::blend_opening("
-before = 6
-after = 13
+anchor = "    Surface::blend_opening("
+before = 10
+after = 9
 
 [[step]]
 key = "blend.B2"
 title = "B2 · Contact curves"
 text = "The contact curves over the range of the piece, cut against the loops of their supports. Every crossing later becomes a corner of the sheet."
 file = "operations/src/blend/trace.rs"
-anchor = "let (crossed, overlapping) = builder.crossed(&traced, &ends)?;"
+anchor = "let (crossed, overlapping, stretch_ends, rim_mitres) = builder.crossed(&traced, &ends)?;"
 before = 8
 after = 5
 
@@ -350,7 +350,7 @@ key = "blend.sheet"
 title = "B · Sheet"
 text = "Pieces with their loops. The curves of their rims are split at every crossing: Contact inside the support, OnEdge along an edge, Off outside, Free where the sheet ends. The body is still untouched."
 file = "operations/src/blend/trace.rs"
-anchor = "Ok(Tracing::Traced(Box::new(Traced {"
+anchor = "Ok(Attempt::Done(Tracing::Traced(Box::new(Traced {"
 before = 0
 after = 7
 
@@ -441,6 +441,6 @@ key = "sample"
 title = "sample"
 text = ""
 file = "geometric-algorithms/src/sample.rs"
-anchor = "fn sample<C: Sampled>(c: &C, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {"
+anchor = "fn sample<C: Sampled>(c: &C, t0: f64, t1: f64, chord: f64, angle: Option<f64>, runs: bool) -> Vec<f64> {"
 before = 0
 after = 34
