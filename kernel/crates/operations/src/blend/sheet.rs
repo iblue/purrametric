@@ -306,12 +306,7 @@ pub(super) fn band_region(blended: &Blended, on_blend: [&PCurve; 2], (u0, u1): (
     let (v0, v1) = Range::hull(across).expect("a box has corners").ends();
     let margin = BAND_MARGIN * (v1 - v0);
     let (v0, v1) = (v0 - margin, v1 + margin);
-    Box2::from_points([
-        blended.on_surface(u0, v0),
-        blended.on_surface(u0, v1),
-        blended.on_surface(u1, v0),
-        blended.on_surface(u1, v1),
-    ])
+    blended.surface_region((u0, u1), (v0, v1))
 }
 
 /// The uses in the opposite direction of travel: reversed in order and direction.

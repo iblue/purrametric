@@ -46,7 +46,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_face_algorithms::prelude::*;
@@ -272,15 +272,12 @@ pub(super) fn blend_of_edge(world: &World, edge: EdgeId, chain: &Chain) -> Resul
     let e = world.edge(edge);
     let [left, right] = support_lanes(e, chain.convex);
     let run_outs = chain.run_outs[&edge];
-    let blended = edge_blend(world, edge, &chain.section, chain.convex, run_outs).map_err(
-        |BlendSurfaceError::NoSection(t)| {
-            if run_outs == [false, false] {
-                BlendError::TooBig(edge, t)
-            } else {
-                BlendError::Unsupported(BlendUnsupported::RunOut(edge))
-            }
-        },
-    )?;
+    let blended = edge_blend(world, edge, &chain.section, chain.convex, run_outs).map_err(|why| match why {
+        BlendSurfaceError::NoSection(_) if run_outs != [false, false] => {
+            BlendError::Unsupported(BlendUnsupported::RunOut(edge))
+        }
+        _ => surface_failure(edge, why),
+    })?;
     let apex = match blended.band_folds(e.t0(), e.t1()) {
         None => None,
         Some(t) => Some(blended.apex().ok_or(BlendError::TooBig(edge, t))?),
@@ -292,6 +289,22 @@ pub(super) fn blend_of_edge(world: &World, edge: EdgeId, chain: &Chain) -> Resul
         apex,
         run_outs,
     })
+}
+
+/// What a failure of the surface of the blend along `edge` means for the operation.
+fn surface_failure(edge: EdgeId, why: BlendSurfaceError) -> BlendError {
+    match why {
+        BlendSurfaceError::NoSection(t) => BlendError::TooBig(edge, t),
+        BlendSurfaceError::TooNarrow(_) => BlendError::TooSmall(edge),
+        BlendSurfaceError::Unsupported => BlendError::Unsupported(BlendUnsupported::Surface(edge)),
+    }
+}
+
+/// The box of the places (u, v) of `blended` over the range of u and the whole range of its cross section, which a
+/// question about its domain asks of the surface.
+fn section_box(blended: &Blended, range: (f64, f64)) -> Box2 {
+    let (v0, v1) = blended.section_range();
+    Box2::new(Vec2::new(range.0, v0), Vec2::new(range.1, v1))
 }
 
 /// The surface of the blend of `edge` with the cross section `section` ([`blend_of_edge`]), whose supports become
@@ -600,10 +613,7 @@ impl TracedPiece {
     /// # Cost
     /// The domain of the blend surface over the range and the fits of the contact curves.
     pub fn refit(&mut self, range: (f64, f64)) -> Result<(), BlendError> {
-        let domain = self
-            .blended
-            .surface
-            .domain(Box2::new(Vec2::new(range.0, -PI), Vec2::new(range.1, PI)));
+        let domain = self.blended.surface.domain(section_box(&self.blended, range));
         for side in [SurfaceSide::UMin, SurfaceSide::UMax] {
             if let Some(limit) = domain.limit(side) {
                 return Err(BlendError::CannotExtend(ExtendTarget::Edge(self.edge), limit));
@@ -821,7 +831,7 @@ fn end_widths(world: &World, edge: EdgeId, blend: &EdgeBlended) -> Result<[f64; 
             let c = blend
                 .blended
                 .contact_at(side, t)
-                .map_err(|BlendSurfaceError::NoSection(t)| BlendError::TooBig(edge, t))?;
+                .map_err(|why| surface_failure(edge, why))?;
             w = larger_exact(
                 w,
                 c.dist(p),
@@ -1190,7 +1200,7 @@ fn cap_reach<'w>(
         let at = blend
             .blended
             .contact_at([SupportSide::Left, SupportSide::Right][side], t)
-            .map_err(|BlendSurfaceError::NoSection(t)| BlendError::TooBig(edge, t))?;
+            .map_err(|why| surface_failure(edge, why))?;
         let lateral = at - e.curve().eval(t);
         let across = lateral - d * lateral.dot(d);
         let w = across.length();
@@ -3148,8 +3158,7 @@ fn walk_beyond(
         // A ball that comes back over the edge stands on its support at the crossing there, and past it has no cross
         // section to rest on: the piece reaches exactly there, and the walk goes on from the support.
         if let Some((back, on_support)) = at.comes_back {
-            let blended =
-                blend(toward(back)).map_err(|BlendSurfaceError::NoSection(t)| BlendError::TooBig(piece.edge, t))?;
+            let blended = blend(toward(back)).map_err(|why| surface_failure(piece.edge, why))?;
             let rolled = rolled_piece(piece, blended, toward(back), supports, rolls_on)?;
             kept_seed = support_place(world, &rolled, 1 - at.side, back);
             out.push(rolled);
@@ -3186,22 +3195,19 @@ fn walk_beyond(
             Ok(blended) => {
                 // Beyond the end of the chain the blend may end before the range: the sheet reaches as far as it
                 // does, and the segments decide whether the faces at the vertex cap it before.
-                let domain = blended.surface.domain(Box2::new(
-                    Vec2::new(
+                let domain = blended.surface.domain(section_box(
+                    &blended,
+                    (
                         smaller_exact(
                             range_end,
                             at.t,
                             "the ends of a range of u in either order, ordered for its box; a tie changes nothing",
                         ),
-                        -PI,
-                    ),
-                    Vec2::new(
                         larger_exact(
                             range_end,
                             at.t,
                             "the ends of a range of u in either order, ordered for its box; a tie changes nothing",
                         ),
-                        PI,
                     ),
                 ));
                 let side = if upper { SurfaceSide::UMax } else { SurfaceSide::UMin };
@@ -3236,6 +3242,7 @@ fn walk_beyond(
                 return Err(last.expect("the halvings tried at least one end"));
             }
             Err(BlendSurfaceError::NoSection(t)) => t,
+            Err(why) => return Err(surface_failure(piece.edge, why)),
         };
         // Without a cross section on the edge the ball does not fit; beyond the end of the chain the blend does not
         // reach as far as its extension asks, as where the blend of a whole piece ends early.
@@ -3333,9 +3340,7 @@ fn rolled_part(
     supports: [FaceId; 2],
     rolls_on: [Option<EdgeId>; 2],
 ) -> Result<TracedPiece, BlendError> {
-    let domain = blended
-        .surface
-        .domain(Box2::new(Vec2::new(range.0, -PI), Vec2::new(range.1, PI)));
+    let domain = blended.surface.domain(section_box(&blended, range));
     for side in [SurfaceSide::UMin, SurfaceSide::UMax] {
         if let Some(limit) = domain.limit(side) {
             return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
@@ -4833,10 +4838,7 @@ impl<'w> Builder<'w> {
                 }
             }
         }
-        let domain = blend
-            .blended
-            .surface
-            .domain(Box2::new(Vec2::new(range.0, -PI), Vec2::new(range.1, PI)));
+        let domain = blend.blended.surface.domain(section_box(&blend.blended, range));
         // Where the range of the surface ends before the reach, the sheet reaches as far as it does: whether the
         // contact curves are ended before is decided with the segments, and only then is the end a failure.
         for (k, side) in [SurfaceSide::UMin, SurfaceSide::UMax].into_iter().enumerate() {
@@ -9227,9 +9229,10 @@ mod tests {
     use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 
     use super::{
-        Builder, Change, Containment, CornerOn, Corners, PieceEnd, PiecePlace, PieceRim, SheetCurveKind, Traced,
-        TracedPiece, Tracing, blend_of_edge, cap_reach, caps_beyond_end, change_place, cliff_support, end_widths,
-        first_change, in_a_point, is_own_end, left_along_edge, on_edge_within, support_change, trace,
+        BlendError, BlendSurfaceError, BlendUnsupported, Builder, Change, Containment, CornerOn, Corners, PieceEnd,
+        PiecePlace, PieceRim, SheetCurveKind, Traced, TracedPiece, Tracing, blend_of_edge, cap_reach, caps_beyond_end,
+        change_place, cliff_support, end_widths, first_change, in_a_point, is_own_end, left_along_edge, on_edge_within,
+        support_change, surface_failure, trace,
     };
     use crate::blend::BlendOptions;
     use crate::blend::definition::chains;
@@ -9246,6 +9249,25 @@ mod tests {
     /// The tolerance of the points located: ten times the linear resolution, so that the tolerance of the point and
     /// that of the curve of the rim (the linear resolution, the curves of a folded blend are exact) differ.
     const TOL: f64 = 10.0 * LINEAR_RESOLUTION;
+
+    #[test]
+    fn a_failure_of_the_surface_names_the_edge_in_the_error_of_the_operation() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        let edge = world.body(body).edges().next().expect("a block has edges").id();
+        assert_eq!(
+            surface_failure(edge, BlendSurfaceError::NoSection(0.5)),
+            BlendError::TooBig(edge, 0.5)
+        );
+        assert_eq!(
+            surface_failure(edge, BlendSurfaceError::TooNarrow(0.5)),
+            BlendError::TooSmall(edge)
+        );
+        assert_eq!(
+            surface_failure(edge, BlendSurfaceError::Unsupported),
+            BlendError::Unsupported(BlendUnsupported::Surface(edge))
+        );
+    }
 
     #[test]
     fn a_cliff_on_a_surface_curve_is_refused_before_querying_its_unbounded_domain() {
