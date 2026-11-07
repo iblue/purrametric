@@ -14,8 +14,8 @@ use pm_geometry::{
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Quadrature, Vec2, Vec3, acos, asin, atan2, cbrt, cos,
-    larger_exact, sin, sin_cos, sqrt, tan,
+    Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Quadrature, Vec2, Vec3, acos, asin, atan2, cbrt,
+    classify, compare_with_tolerance, cos, larger_exact, sin, sin_cos, sqrt, tan,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, Facing, World};
@@ -385,8 +385,8 @@ fn the_rim_of_a_rod_rounded_with_its_radius_becomes_a_hemisphere() {
     assert_valid_with_volume(&mut world, body, PI * 25.0 * 5.0 + 2.0 / 3.0 * PI * 125.0);
 }
 
-/// A lens: the balls of radius 10 about (0, ±4, 0) in common (their outline on x ≥ 0 revolved about y). Returns the body
-/// and its rim, the circle of radius √84 in the plane y = 0.
+/// A lens: the balls of radius 10 about (0, ±4, 0) in common (their outline on x ≥ 0 revolved about y). Returns the
+/// body and its rim, the circle of radius √84 in the plane y = 0.
 fn lens(world: &mut World) -> (BodyId, EdgeId) {
     let (ball, offset) = (10.0, 4.0);
     let half = sqrt(ball * ball - offset * offset);
@@ -460,8 +460,8 @@ fn a_round_of_the_rim_of_a_lens_just_below_its_inscribed_ball_keeps_both_faces()
     assert_eq!(world.body(body).faces().count(), 3);
 }
 
-/// A plate 1 thick, 30 long and 10 high on a floor; its end face on x = 30, 1 wide, keeps its plane or, with `nurbs`, is
-/// a NURBS patch on that plane with the parameters of the plane over the face. Returns the body and the foot of the
+/// A plate 1 thick, 30 long and 10 high on a floor; its end face on x = 30, 1 wide, keeps its plane or, with `nurbs`,
+/// is a NURBS patch on that plane with the parameters of the plane over the face. Returns the body and the foot of the
 /// long side y = 1 of the plate.
 fn plate_on_a_floor(world: &mut World, nurbs: bool) -> (BodyId, EdgeId) {
     use pm_geometry::{KnotVector, NurbsSurface};
@@ -504,8 +504,8 @@ fn plate_on_a_floor(world: &mut World, nurbs: bool) -> (BodyId, EdgeId) {
 
 #[test]
 fn a_nurbs_face_narrower_than_the_round_at_its_foot_grows_up_to_the_round_like_a_plane() {
-    // The end face of the plate, 1 wide, grows sideways along the round of the foot by the radius. The patch on the plane
-    // of the end face gives the same result as the plane; for r > 1 it has to grow by more than its own width.
+    // The end face of the plate, 1 wide, grows sideways along the round of the foot by the radius. The patch on the
+    // plane of the end face gives the same result as the plane; for r > 1 it has to grow by more than its own width.
     for r in [0.5, 2.0, 5.0] {
         let [on_plane, on_patch] = [false, true].map(|nurbs| {
             let mut world = World::new();
@@ -547,8 +547,8 @@ fn cube_with_a_cavity(world: &mut World, low: Vec3, high: Vec3) -> (BodyId, Edge
 
 #[test]
 fn a_cavity_whole_in_the_spandrel_of_a_round_goes_with_it() {
-    // A round of r = 10 about (y, z) = (10, 10): the far corner of the cavity at (1.5, 18.5) lies 12.0 from that centre,
-    // so all of the cavity lies in the material the round takes away, and the body is the rounded cube alone.
+    // A round of r = 10 about (y, z) = (10, 10): the far corner of the cavity at (1.5, 18.5) lies 12.0 from that
+    // centre, so all of the cavity lies in the material the round takes away, and the body is the rounded cube alone.
     let mut world = World::new();
     let (body, edge) = cube_with_a_cavity(&mut world, Vec3::new(5.0, 0.5, 18.5), Vec3::new(7.0, 1.5, 19.5));
     assert_eq!(world.body(body).shells().count(), 2);
@@ -1221,9 +1221,9 @@ const ROLLED_MASS_TARGET: f64 = 1e-3;
 /// The slant of the cut of the slanted rounded block: its top is the plane z = h − a·x − b·y.
 const SLANT: (f64, f64, f64) = (9.25, 0.1, 0.05);
 
-/// The rounded block cut by the plane of [`SLANT`], which lies between z = 6.75 and 9.25 over it: its top is that plane,
-/// its rim the lines and the elliptic arcs where the plane cuts the sides, joined tangentially at the vertical smooth
-/// edges between the sides and the arcs of the corners.
+/// The rounded block cut by the plane of [`SLANT`], which lies between z = 6.75 and 9.25 over it: its top is that
+/// plane, its rim the lines and the elliptic arcs where the plane cuts the sides, joined tangentially at the vertical
+/// smooth edges between the sides and the arcs of the corners.
 fn slanted_rounded_block(world: &mut World) -> BodyId {
     let body = rounded_block(world);
     let (h, a, b) = SLANT;
@@ -1791,10 +1791,11 @@ fn d_area_moved(d: f64) -> f64 {
 #[test]
 fn rounds_of_the_foot_of_a_d_shaped_boss_meet_in_mitres_on_the_floor() {
     // The four edges of the foot with r = 5, concave: at every corner of the D the contact curves on the floor cross,
-    // and the mitre of both blends begins there. At the corners of the arc the blends meet at a kink of 30°, where their
-    // surfaces touch at that crossing almost tangentially; the contact curve of the arc, a circle of radius 10, turns
-    // on its extension and comes back to the line y = ±(s + 5) at 111°. At the height z = 5 − 5 · cos t the blends
-    // add the outline of the D moved by d = 5 − 5 · sin t with sharp corners (the mitres) less the D, dz = 5 · sin t dt.
+    // and the mitre of both blends begins there. At the corners of the arc the blends meet at a kink of 30°, where
+    // their surfaces touch at that crossing almost tangentially; the contact curve of the arc, a circle of radius 10,
+    // turns on its extension and comes back to the line y = ±(s + 5) at 111°. At the height z = 5 − 5 · cos t the
+    // blends add the outline of the D moved by d = 5 − 5 · sin t with sharp corners (the mitres) less the D, dz = 5 ·
+    // sin t dt.
     let r = 5.0;
     let mut world = World::new();
     let (body, foot) = d_boss(&mut world);
@@ -2113,7 +2114,8 @@ fn two_balls_in_a_wedge(world: &mut World) -> (BodyId, EdgeId) {
         Vec3::new(-36.896643791741496, -59.78763773831939, -14.815117590302737),
     ]
     .map(turn);
-    // The wedge: a triangle about the edge, apex on it and sides in both planes, extruded along it far beyond the balls.
+    // The wedge: a triangle about the edge, apex on it and sides in both planes, extruded along it far beyond the
+    // balls.
     let along = (b - a).normalized().expect("A and B apart");
     let side = |p: Vec3| {
         let q = p - a;
@@ -2426,10 +2428,10 @@ fn an_elliptic_edge_needs_the_procedural_blend_surface() {
 
 #[test]
 fn a_ring_whose_contact_curve_leaves_its_support_notches_the_edge_it_crosses() {
-    // A hole tilted by atan(1/2) whose rim comes within 0.3 of the back edge of the top face: the contact curve of r = 1
-    // on the top face crosses that edge twice, a notch, and the back wall is cut by the band. The ring beside the edge
-    // loses less than the same ring in the middle of the top face, since the stretch beyond the edge has nothing to
-    // round on the top face, and most of what that one loses.
+    // A hole tilted by atan(1/2) whose rim comes within 0.3 of the back edge of the top face: the contact curve of r =
+    // 1 on the top face crosses that edge twice, a notch, and the back wall is cut by the band. The ring beside the
+    // edge loses less than the same ring in the middle of the top face, since the stretch beyond the edge has nothing
+    // to round on the top face, and most of what that one loses.
     let removed = |y: f64| {
         let mut world = World::new();
         let (body, rim) = tilted_hole(&mut world, Vec3::new(0.0, 0.5, 1.0), y);
@@ -4957,8 +4959,8 @@ fn rounds_of_two_edges_opposite_each_other_at_a_vertex_of_four_meet_at_their_com
     );
 }
 
-/// A plate with a boss of radius 20 on it, the top rim of the boss rounded with r = 3, and a rib from the wall of the boss
-/// outwards, 6 wide and lower than where that round begins. Returns the body with the edges of the rib against the
+/// A plate with a boss of radius 20 on it, the top rim of the boss rounded with r = 3, and a rib from the wall of the
+/// boss outwards, 6 wide and lower than where that round begins. Returns the body with the edges of the rib against the
 /// boss and the rest of the foot of the boss.
 fn boss_with_a_rib(world: &mut World) -> (BodyId, [EdgeId; 3]) {
     let body = block(world, 1, Vec3::new(-40.0, -40.0, 0.0), Vec3::new(70.0, 40.0, 10.0));
@@ -4978,10 +4980,10 @@ fn boss_with_a_rib(world: &mut World) -> (BodyId, [EdgeId; 3]) {
 
 #[test]
 fn rounds_of_a_rib_against_a_boss_end_at_the_top_of_the_rib_below_the_round_of_the_boss() {
-    // The contact curve of each edge of the rib on the boss meets that of the foot far below the top of the rib, and the
-    // contact curve of the foot leaves the boss across the edge of the rib and comes back beyond it, where it meets the
-    // contact curve of the other edge. The top of the rib caps the edges of the rib before they reach the round of the
-    // top of the boss. The rounds add material: less than the box around each of them holds.
+    // The contact curve of each edge of the rib on the boss meets that of the foot far below the top of the rib, and
+    // the contact curve of the foot leaves the boss across the edge of the rib and comes back beyond it, where it meets
+    // the contact curve of the other edge. The top of the rib caps the edges of the rib before they reach the round of
+    // the top of the boss. The rounds add material: less than the box around each of them holds.
     let mut world = World::new();
     let (body, [a, b, foot]) = boss_with_a_rib(&mut world);
     let before = world
@@ -5029,4 +5031,199 @@ fn rounds_of_both_rims_of_an_annulus_as_wide_as_twice_the_radius_share_a_contact
     let width = outer - inner;
     let section = width * height - (4.0 - PI) * r * r;
     assert_valid_with_volume(&mut world, body, 2.0 * PI * (inner + outer) / 2.0 * section);
+}
+
+/// A block of 40 by 30 by 20 with its top edge along x at y = 30 rounded with r, then the vertical edge at (40, 30),
+/// which runs tangentially on over the end of that round on the face x = 40.
+fn second_round_over_the_end_of_an_older_one(r: f64) -> (World, BodyId, Result<BlendResult, BlendError>) {
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 30.0, 20.0));
+    name_all(&mut world);
+    let top = edge_between(&world, body, Vec3::new(0.0, 30.0, 20.0), Vec3::new(40.0, 30.0, 20.0));
+    fillet(&mut world, body, &[(vec![top], r)]).expect("the older round");
+    name_all(&mut world);
+    let vertical = edge_between(
+        &world,
+        body,
+        Vec3::new(40.0, 30.0, 0.0),
+        Vec3::new(40.0, 30.0, 20.0 - r),
+    );
+    let result = fillet(&mut world, body, &[(vec![vertical], r)]);
+    (world, body, result)
+}
+
+/// The vertical edge continues tangentially over the arc of the older round into the top edge at x = 40, so the chain
+/// rounds that edge too. The result is the corner of a block with three rounded edges meeting in an octant of a ball:
+/// each edge takes the spandrel over its length outside the corner cube (35, 15 and 25), the cube of side r loses all
+/// but the octant, r^3 * (1 - pi / 6).
+#[test]
+fn a_round_over_the_end_of_an_older_round_of_its_radius_ends_in_a_sphere() {
+    let r = 5.0;
+    let (mut world, body, result) = second_round_over_the_end_of_an_older_one(r);
+    result.expect("the second round");
+    let removed = (35.0 + 15.0 + 25.0) * spandrel(r) + r * r * r * (1.0 - std::f64::consts::PI / 6.0);
+    assert_valid_with_volume(&mut world, body, 40.0 * 30.0 * 20.0 - removed);
+}
+
+/// The outline of a prism with a corner of an interior angle other than a right one at (46, 30): the wall along x ends
+/// at the wall x = 0 and the slanted wall at the wall from (40, 0) to (0, 8), both across them, so that their rounds
+/// run out in whole cross sections.
+const SLANTED_OUTLINE: [(f64, f64); 4] = [(0.0, 8.0), (40.0, 0.0), (46.0, 30.0), (0.0, 30.0)];
+
+/// The area of [`SLANTED_OUTLINE`], by the shoelace formula.
+fn slanted_outline_area() -> f64 {
+    let c = SLANTED_OUTLINE;
+    (0..c.len())
+        .map(|i| c[i].0 * c[(i + 1) % c.len()].1 - c[(i + 1) % c.len()].0 * c[i].1)
+        .sum::<f64>()
+        / 2.0
+}
+
+/// What the rounds of `r` of a top rim corner of [`SLANTED_OUTLINE`] take away, for the two top edges at the corner
+/// and, `side` long, the vertical edge below it. The vertical edge has the interior angle α, both top edges a right
+/// one. The centre of the ball lies d = r / tan(α/2) along each top edge from the corner and r below the top. Per edge
+/// the removed cross section over its length beyond the section through the centre; in the corner the solid over the
+/// kite of area r · d in the top, r high, less what the ball keeps of it: the sector over the spherical triangle of the
+/// outward normals, of solid angle π − α.
+fn removed_at_slanted_corner(r: f64, side: f64) -> f64 {
+    let (corner, to_x, to_slant) = (
+        Vec3::new(46.0, 30.0, 0.0),
+        Vec3::new(0.0, 30.0, 0.0),
+        Vec3::new(40.0, 0.0, 0.0),
+    );
+    let (along_x, along_slant) = (to_x - corner, to_slant - corner);
+    let opening = acos(along_x.dot(along_slant) / (along_x.length() * along_slant.length()));
+    let d = r / tan(opening / 2.0);
+    let at_side = r * r * (1.0 / tan(opening / 2.0) - (PI - opening) / 2.0);
+    let kite = r * r * d - (PI - opening) * r * r * r / 3.0;
+    spandrel(r) * (along_x.length() + along_slant.length() - 2.0 * d) + at_side * (side - r) + kite
+}
+
+/// The edge of `body` through `p`.
+fn edge_through(world: &World, body: BodyId, p: Vec3) -> EdgeId {
+    world
+        .body(body)
+        .edges()
+        .find(|e| classify(e.curve().project(p, e.t0(), e.t1()).1, LINEAR_RESOLUTION) == Comparison::Within)
+        .unwrap_or_else(|| panic!("an edge through {p:?}"))
+        .id()
+}
+
+/// The prism of [`SLANTED_OUTLINE`] with the rounds of `r` through the points of `steps` in their order, each step one
+/// blend, its result and the number of spheres at the end.
+fn slanted_corner_in_steps(height: f64, r: f64, steps: &[&[Vec3]]) -> (World, BodyId, usize) {
+    let mut world = World::new();
+    let body = prism_at(&mut world, 1, &SLANTED_OUTLINE, 0.0, height);
+    name_all(&mut world);
+    for step in steps {
+        let edges: Vec<EdgeId> = step.iter().map(|&p| edge_through(&world, body, p)).collect();
+        fillet(&mut world, body, &[(edges, r)]).unwrap_or_else(|e| panic!("the round through {step:?}: {e:?}"));
+        name_all(&mut world);
+    }
+    let spheres = world
+        .body(body)
+        .faces()
+        .filter(|f| matches!(f.surface(), Surface::Sphere(_)))
+        .count();
+    (world, body, spheres)
+}
+
+/// The three rounds of a slanted corner in every order. Where the last chain runs on over older rounds, its ball stands
+/// still on them over the edges there; the result is the sphere of all three in one blend, the general case.
+#[test]
+fn rounds_of_a_slanted_corner_give_one_shape_whichever_went_first() {
+    let (r, height) = (5.0, 20.0);
+    let (x, slant, side) = (
+        Vec3::new(10.0, 30.0, height),
+        Vec3::new(43.0, 15.0, height),
+        Vec3::new(46.0, 30.0, 5.0),
+    );
+    let orders: [&[&[Vec3]]; 7] = [
+        &[&[x, slant, side]],
+        &[&[x], &[side]],
+        &[&[slant], &[side]],
+        &[&[x], &[slant]],
+        &[&[side], &[x]],
+        &[&[x, slant], &[side]],
+        &[&[x, side], &[slant]],
+    ];
+    let value = slanted_outline_area() * height - removed_at_slanted_corner(r, height);
+    for (n, steps) in orders.iter().enumerate() {
+        let (mut world, body, spheres) = slanted_corner_in_steps(height, r, steps);
+        assert_eq!(
+            spheres, 1,
+            "order {n}: one sphere about the ball that touches all three faces"
+        );
+        assert_valid_with_volume(&mut world, body, value);
+    }
+}
+
+/// A plate as thick as twice the radius, its wall along x rounded fully, and then the end at the slanted wall: the ball
+/// on that wall stands still on the full round. The wall goes whole, and the end is a lune between the cross curves of
+/// the two rims and the half circle on the full round. Top and bottom are mirror images, with no vertical edge left.
+#[test]
+fn a_full_round_along_a_slanted_end_ends_in_a_lune_on_the_older_full_round() {
+    let r = 3.0;
+    let height = 2.0 * r;
+    let x = |z: f64| Vec3::new(10.0, 30.0, z);
+    let rim = |z: f64| Vec3::new(43.0, 15.0, z);
+    let (mut world, body, spheres) =
+        slanted_corner_in_steps(height, r, &[&[x(0.0), x(height)], &[rim(height), rim(0.0)]]);
+    assert_eq!(spheres, 1, "one lune about the ball between both rims");
+    let value = slanted_outline_area() * height - 2.0 * removed_at_slanted_corner(r, r);
+    assert_valid_with_volume(&mut world, body, value);
+}
+
+/// A block whose bottom rim has a chamfer of 1, the rounds of 5 of its upper edge, whose ball touches the wall and the
+/// plane of the chamfer below its lower edge, so that the round reaches the bottom and takes the chamfer away, then the
+/// vertical edges. The ball of a vertical edge stands still at the height of the contact curves on the walls, 1 above
+/// the chamfer's edge by r · tan(π/8), on the axes of both rounds beside it, and the bottom cuts its sphere. Slices of
+/// constant height integrate the result: at the depth t below that height the outline is the core of (a − 2r) by (b −
+/// 2r) offset by ρ = √(r² − t²), the same on walls and corners.
+#[test]
+fn a_ball_standing_on_two_rounds_is_cut_by_the_plane_they_end_on() {
+    let (a, b, height, r, inset) = (30.0, 26.0, 50.0, 5.0, 1.0);
+    let rise = inset + r * tan(PI / 8.0);
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(a, b, height));
+    name_all(&mut world);
+    let bottom: Vec<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| compare_with_tolerance(e.space_box().max.z, 0.0, LINEAR_RESOLUTION) == Comparison::Within)
+        .map(|e| e.id())
+        .collect();
+    chamfer(&mut world, body, bottom, inset, inset).expect("the chamfer");
+    name_all(&mut world);
+    let walls: Vec<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| {
+            let b = e.space_box();
+            compare_with_tolerance(b.min.z, inset, LINEAR_RESOLUTION) == Comparison::Within
+                && compare_with_tolerance(b.max.z, inset, LINEAR_RESOLUTION) == Comparison::Within
+        })
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(walls.len(), 4, "the upper edge of the chamfer on each wall");
+    fillet(&mut world, body, &[(walls, r)]).expect("the rounds over the chamfer");
+    name_all(&mut world);
+    let verticals: Vec<EdgeId> = [(0.0, 0.0), (a, 0.0), (a, b), (0.0, b)]
+        .into_iter()
+        .map(|(x, y)| edge_through(&world, body, Vec3::new(x, y, height / 2.0)))
+        .collect();
+    fillet(&mut world, body, &[(verticals, r)]).expect("the vertical edges");
+    let spheres = world
+        .body(body)
+        .faces()
+        .filter(|f| matches!(f.surface(), Surface::Sphere(_)))
+        .count();
+    assert_eq!(spheres, 4, "one per corner");
+    let (core_a, core_b) = (a - 2.0 * r, b - 2.0 * r);
+    let t = rise;
+    let rho_integral = t / 2.0 * sqrt(r * r - t * t) + r * r / 2.0 * asin(t / r);
+    let rho_squared_integral = r * r * t - t * t * t / 3.0;
+    let in_rise = core_a * core_b * rise + 2.0 * (core_a + core_b) * rho_integral + PI * rho_squared_integral;
+    let above = (core_a * core_b + 2.0 * (core_a + core_b) * r + PI * r * r) * (height - rise);
+    assert_valid_with_volume(&mut world, body, in_rise + above);
 }
