@@ -212,13 +212,15 @@ export function wireValue(unit: ExpressionUnit, entered: number): number {
 }
 
 /**
- * Which values a field accepts: `positive` only values greater than 0 (a length, a radius, the angle of a turn), `any`
- * every finite value, 0 and negative ones too (e.g. the twist of a sweep, which turns either way and through any
- * number of turns), `acute` an angle above 0 and below a right angle (the angle of a chamfer), `belowHalfTurn` an angle
- * above 0 and below a half turn (the full angle of a cone, e.g. of a countersink or a drill point). Whether a value of
- * the range is valid for the model is the kernel's decision.
+ * Which values a field accepts: `positive` only values greater than 0 (a length, a radius, the angle of a turn),
+ * `nonNegative` 0 and greater values (the distance of a construction plane from its base and its angle about its line,
+ * where 0 gives the plane it is measured from and a button turns it to the other side), `any` every finite value, 0
+ * and negative ones too (e.g. the twist of a sweep, which turns either way and through any number of turns), `acute`
+ * an angle above 0 and below a right angle (the angle of a chamfer), `belowHalfTurn` an angle above 0 and below a half
+ * turn (the full angle of a cone, e.g. of a countersink or a drill point). Whether a value of the range is valid for the
+ * model is the kernel's decision.
  */
-export type ValueRange = 'positive' | 'any' | 'acute' | 'belowHalfTurn';
+export type ValueRange = 'positive' | 'nonNegative' | 'any' | 'acute' | 'belowHalfTurn';
 
 /** A right angle on the wire: the end of the `acute` range, by the definition of an acute angle. */
 export const RIGHT_ANGLE = Math.PI / 2;
@@ -241,6 +243,8 @@ export function enteredWireValue(text: string, unit: ExpressionUnit, range: Valu
   switch (range) {
     case 'positive':
       return entered > 0 ? wireValue(unit, entered) : null;
+    case 'nonNegative':
+      return entered >= 0 ? wireValue(unit, entered) : null;
     case 'any':
       return wireValue(unit, entered);
     case 'acute': {

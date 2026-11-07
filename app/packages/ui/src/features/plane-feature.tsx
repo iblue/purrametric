@@ -54,11 +54,15 @@ export type MiddleKind = Middle['type'];
 
 /**
  * The distance of a new plane from its base in millimetres: apart from the base far enough to be told from it on a part
- * of usual size. The page takes only distances above 0, as every length field does; 0 would be the base itself.
+ * of usual size. The page also takes 0, the plane of the base itself, as the kernel does (e.g. a plane on a face to
+ * sketch on or to measure from); a negative distance is the reverse button.
  */
 export const DEFAULT_PLANE_DISTANCE = 10;
 
-/** The angle of a new plane about its line in radians: a right angle, the most usual angle above 0 of such a plane. */
+/**
+ * The angle of a new plane about its line in radians: a right angle, the most usual angle of such a plane. The page also
+ * takes 0, the plane the angle is measured from, as the kernel does; a negative angle is the reverse button.
+ */
 export const DEFAULT_PLANE_ANGLE = Math.PI / 2;
 
 const KIND_OPTIONS: readonly ChoiceOption<PlaneKind>[] = [
@@ -553,7 +557,7 @@ export function withMiddleKind(kind: MiddleKind): Middle {
 /** The distance of a plane from its base, or the angle of a plane about its line: the numbers the 3D view shows as marks. */
 export const PLANE_MEASURES: FeatureMeasures<PlaneSpec> = {
   unit: (parameter) => (parameter.type === 'angle' ? 'angle' : 'length'),
-  range: () => 'positive',
+  range: () => 'nonNegative',
   value({ definition }, parameter) {
     if (parameter.type === 'distance' && definition.type === 'offset') {
       return definition.distance;
@@ -623,6 +627,7 @@ function PlanePage({ spec, change }: FeaturePageProps<'plane'>) {
         <MeasureField
           label="plane.distance"
           unit="length"
+          range="nonNegative"
           value={definition.distance}
           change={(distance) => change(withDefinition(spec, { ...definition, distance }))}
           leading={
@@ -638,6 +643,7 @@ function PlanePage({ spec, change }: FeaturePageProps<'plane'>) {
         <MeasureField
           label="plane.angle"
           unit="angle"
+          range="nonNegative"
           value={definition.angle}
           change={(angle) => change(withDefinition(spec, { ...definition, angle }))}
           leading={

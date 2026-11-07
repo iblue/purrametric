@@ -27,6 +27,25 @@ describe('deletionOps', () => {
       { type: 'removeEntity', entity: { type: 'name', name: 6 } },
     ]);
   });
+
+  it('deletes a projected vertex, a point without an entity, with its derivation', () => {
+    const projected: Revived<SketchView> = {
+      ...TEST_SKETCH,
+      points: [...TEST_SKETCH.points, { name: 400, position: [5, 5, 0], defined: true, derivation: 301 }],
+    };
+    expect(deletionOps([400, 1], lookupSketch(projected, TEST_OUTSIDE))).toEqual([
+      { type: 'removeDerivation', derivation: { type: 'name', name: 301 } },
+    ]);
+  });
+
+  it('deletes the derivation of a point of an entity taken from the model once with the entity', () => {
+    const points = TEST_SKETCH.points.map((point) =>
+      Object.assign({}, point, { derivation: point.name === 1 || point.name === 2 ? 300 : null }),
+    );
+    expect(deletionOps([1, LINE_1, 2], lookupSketch({ ...DERIVED, points }, TEST_OUTSIDE))).toEqual([
+      { type: 'removeDerivation', derivation: { type: 'name', name: 300 } },
+    ]);
+  });
 });
 
 describe('derivationOps', () => {

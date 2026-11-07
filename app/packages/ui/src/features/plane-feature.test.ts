@@ -226,4 +226,11 @@ describe('PLANE_MEASURES', () => {
     expect(PLANE_MEASURES.withValue(spec, { type: 'angle' }, 2).definition).toMatchObject({ angle: 2 });
     expect(PLANE_MEASURES.withValue(spec, { type: 'distance' }, 2)).toBe(spec);
   });
+
+  it('takes 0 for the distance and the angle, the plane they are measured from', () => {
+    const offset = specOf({ type: 'offset', base: { type: 'base', plane: 'Top' }, distance: 10, reverse: false });
+    expect(PLANE_MEASURES.range({ type: 'distance' })).toBe('nonNegative');
+    expect(PLANE_MEASURES.range({ type: 'angle' })).toBe('nonNegative');
+    expect(PLANE_MEASURES.withValue(offset, { type: 'distance' }, 0).definition).toMatchObject({ distance: 0 });
+  });
 });

@@ -6,9 +6,10 @@ import { named, type Op } from '@purrametric/store';
 import type { SketchLookup } from './sketch-model';
 
 /**
- * The operations that delete the entities and constraints of the open sketch among the selection. An entity taken from
- * the model goes with its derivation (once for several of its entities), as it follows what it is taken from; points
- * and objects of the model are not deleted.
+ * The operations that delete the entities and constraints of the open sketch among the selection. An entity or a point
+ * taken from the model goes with its derivation (once for several of its objects), as it follows what it is taken from:
+ * a projected vertex has no entity, only its point, and is deleted by it, also when what it was taken from is lost.
+ * The other points (they go with their entities) and objects of the model are not deleted.
  *
  * # Cost
  * O(selection).
@@ -17,12 +18,13 @@ export function deletionOps(selection: readonly NameId[], lookup: SketchLookup):
   const derivations = new Set<NameId>();
   return selection.flatMap((name): Op[] => {
     const entity = lookup.entity(name);
-    if (entity !== null && entity.derivation !== null) {
-      if (derivations.has(entity.derivation)) {
+    const derivation = entity !== null ? entity.derivation : (lookup.point(name)?.derivation ?? null);
+    if (derivation !== null) {
+      if (derivations.has(derivation)) {
         return [];
       }
-      derivations.add(entity.derivation);
-      return [{ type: 'removeDerivation', derivation: named(entity.derivation) }];
+      derivations.add(derivation);
+      return [{ type: 'removeDerivation', derivation: named(derivation) }];
     }
     if (entity) {
       return [{ type: 'removeEntity', entity: named(name) }];

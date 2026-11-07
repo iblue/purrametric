@@ -78,6 +78,32 @@ describe('snapped and bounded', () => {
   });
 });
 
+describe('the range that is not negative', () => {
+  it('bounds a value at 0 below and an angle at a full turn above', () => {
+    expect(bounded('length', -3, 'nonNegative')).toBe(0);
+    expect(bounded('length', 0, 'nonNegative')).toBe(0);
+    expect(bounded('length', 1e6, 'nonNegative')).toBe(1e6);
+    expect(bounded('angle', -0.5, 'nonNegative')).toBe(0);
+    expect(bounded('angle', 10, 'nonNegative')).toBe(FULL_TURN);
+  });
+
+  it('steps down to 0 and stays there, and snaps a drag to 0 as to any step', () => {
+    expect(stepped('length', 1, -1, 'nonNegative')).toBe(0);
+    expect(stepped('length', 0, -1, 'nonNegative')).toBe(0);
+    expect(stepped('length', 0.4, -1, 'nonNegative')).toBe(0);
+    expect(stepped('angle', 0, 1, 'nonNegative') / RADIANS_PER_DEGREE).toBeCloseTo(1);
+    expect(snapped('length', 0.4, 'nonNegative')).toBe(0);
+    expect(snapped('length', -2, 'nonNegative')).toBe(0);
+  });
+
+  it('steps above 0 as the positive range does', () => {
+    expect(stepped('length', 10.3, -2, 'nonNegative')).toBe(stepped('length', 10.3, -2, 'positive'));
+    expect(snapped('angle', 45.4 * RADIANS_PER_DEGREE, 'nonNegative')).toBe(
+      snapped('angle', 45.4 * RADIANS_PER_DEGREE, 'positive'),
+    );
+  });
+});
+
 describe('stepped in the range of any sign', () => {
   it('steps through 0 and past a full turn as within the positive range', () => {
     expect(stepped('angle', 0, -1, 'any') / RADIANS_PER_DEGREE).toBeCloseTo(-1);
