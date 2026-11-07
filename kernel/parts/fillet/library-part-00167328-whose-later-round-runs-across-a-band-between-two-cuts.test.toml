@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Library part 00167328: a later round crosses the band of an earlier round, where two cuts join the anchors of its gap, one across the band beyond the contact curves and one around the back of the cylinder of the band. The one across bounds the band. The volume agrees with the reference; its shape does not yet: where the reference turns the later round around the end of the earlier one in a torus, the cylinder of the later round runs on (0.78 mm off)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 54
+edges = 110
+vertices = 54
+genus = 4
+volume = 172079.6292124759
+area = 79901.16756120494
+centroid = [-0.36491112086941174, 26.993839028847106, -1.1229613455297525]
