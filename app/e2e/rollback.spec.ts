@@ -2,34 +2,15 @@
 // the committed position, including removing every face and rolling forward to the final hole again.
 import { readFile } from 'node:fs/promises';
 
-import type { Locator, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
-import { appUrl, expect, snapshot, test } from './fixtures';
+import { appUrl, expect, moveToFeature, snapshot, startDrag, test } from './fixtures';
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
 
 /** The faces of the rectangular block before the hole is cut. */
 const BOX_FACES = 6;
-
-/** Moves the captured pointer to the upper or lower quarter of a feature row. */
-async function moveToFeature(page: Page, index: number, after = false): Promise<void> {
-  const bounds = await page.locator(`[data-feature-index="${index}"] .tree-row`).boundingBox();
-  if (!bounds) {
-    throw new Error('the feature row is visible');
-  }
-  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height * (after ? 0.75 : 0.25));
-}
-
-/** Starts a drag on the rollback bar as a user would, retaining the button until the caller releases it. */
-async function startDrag(page: Page, bar: Locator): Promise<void> {
-  const bounds = await bar.boundingBox();
-  if (!bounds) {
-    throw new Error('the rollback bar is visible');
-  }
-  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-  await page.mouse.down();
-}
 
 /** The rollback position the kernel has applied. */
 async function rollback(page: Page): Promise<number | null> {

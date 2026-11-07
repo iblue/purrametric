@@ -1,6 +1,6 @@
 // The fixtures of the end-to-end tests: which kernel the page talks to, and reading what the store holds (the part as
 // the kernel reported it, the main view's bodies and faces) through the app the development build exposes.
-import { type Page, test as base } from '@playwright/test';
+import { type Locator, type Page, test as base } from '@playwright/test';
 
 import type { DevelopmentHandle } from '../apps/web/src/debug-handle';
 
@@ -25,6 +25,25 @@ export function appUrl(kernel: KernelOption['kernel']): string {
 export async function choosePreviewMode(page: Page, label: 'None' | 'Ghost' | 'Full'): Promise<void> {
   await page.getByRole('combobox', { name: 'Preview', exact: true }).click();
   await page.getByRole('option', { name: label, exact: true }).click();
+}
+
+/** Moves the captured pointer to the upper or lower quarter of a feature row. */
+export async function moveToFeature(page: Page, index: number, after = false): Promise<void> {
+  const bounds = await page.locator(`[data-feature-index="${index}"] .tree-row`).boundingBox();
+  if (!bounds) {
+    throw new Error('the feature row is visible');
+  }
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height * (after ? 0.75 : 0.25));
+}
+
+/** Starts a drag on the rollback bar as a user would, retaining the button until the caller releases it. */
+export async function startDrag(page: Page, bar: Locator): Promise<void> {
+  const bounds = await bar.boundingBox();
+  if (!bounds) {
+    throw new Error('the rollback bar is visible');
+  }
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await page.mouse.down();
 }
 
 /** What a test reads of the store: plain data, so that it crosses from the page to the test. */
