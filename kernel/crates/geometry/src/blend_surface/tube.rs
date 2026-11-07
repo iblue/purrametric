@@ -112,7 +112,9 @@ impl BlendSurface {
     /// the radius of the tube about the curve of the centres of the circles ([`BlendSurface::tube_distance`]). Empty
     /// for a radius that varies, whose balls have their centres off the centres of the circles.
     pub fn tube_radius(&self) -> Option<f64> {
-        let BlendSection::Circular(law) = self.section.as_ref();
+        let BlendSection::Circular(law) = self.section.as_ref() else {
+            return None;
+        };
         law.is_constant().then(|| law.at(0.0))
     }
 

@@ -1671,11 +1671,10 @@ fn failed(edge: EdgeId, partner: SewPartner, why: IntersectionError) -> BlendErr
     BlendError::IntersectionFailed(BlendCell::Blend(edge), partner, why)
 }
 
-/// The range of a piece in the parameters of its blend surface: its range of u and a whole turn about the shoulder.
+/// The range of a piece in the parameters of its blend surface: its range of u and the whole range of its cross
+/// section.
 fn piece_region(piece: &super::trace::TracedPiece) -> Box2 {
-    let (a, b) = piece.range;
-    let b2 = |u: f64, v: f64| piece.blended.on_surface(u, v);
-    Box2::from_points([b2(a, -PI), b2(a, PI), b2(b, -PI), b2(b, PI)])
+    piece.blended.surface_region(piece.range, piece.blended.section_range())
 }
 
 /// The piece of the (split) edge `edge` between the vertices `start` and `end`, in either direction; of the two pieces

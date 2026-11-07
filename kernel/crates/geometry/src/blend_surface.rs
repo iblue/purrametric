@@ -613,6 +613,12 @@ pub enum BlendSurfaceError {
     /// radius changes faster than the centre moves, or the radius does not fit between the supports. The operation
     /// turns it into its error `TooBig`.
     NoSection(f64),
+    /// At t the contact points of a chord lie closer than the minimum size, or on each other: no band to build. The
+    /// operation turns it into its error `TooSmall`.
+    TooNarrow(f64),
+    /// The procedural surface has no chord yet: a chamfer that does not fold. The operation reports the edge as not
+    /// supported.
+    Unsupported,
 }
 
 /// A solution of the system of the cross section at u, with its derivatives by u.
@@ -779,12 +785,13 @@ impl BlendSurface {
     /// building the chunk of the fit over it.
     ///
     /// # Preconditions
-    /// Both supports are surfaces; the section is circular; t0 < t1; the left support lies at negative place on the
+    /// Both supports are surfaces; t0 < t1; the left support lies at negative place on the
     /// cross section at the start (see [`SupportSide`]); a start at a cross section lies at t0 or t1; a start between
     /// run-outs strictly between them.
     ///
     /// # Errors
-    /// [`BlendSurfaceError::NoSection`] at the first t where there is no cross section.
+    /// [`BlendSurfaceError::NoSection`] at the first t where there is no cross section;
+    /// [`BlendSurfaceError::Unsupported`] for a section that is not circular, which only folds so far.
     ///
     /// # Cost
     /// The fit over [t0, t1] ([`BlendSurface::fit_over`]): a few Newton solves of the system of four unknowns per node
@@ -823,6 +830,7 @@ impl BlendSurface {
         let length = match section.as_ref() {
             BlendSection::Circular(law) if law.is_constant() => 0.0,
             BlendSection::Circular(_) => edge.length(t0, t1).map_err(|_| BlendSurfaceError::NoSection(t0))?,
+            BlendSection::Chamfer(..) => return Err(BlendSurfaceError::Unsupported),
         };
         let mut surface = BlendSurface {
             left,
@@ -1141,7 +1149,9 @@ impl BlendSurface {
     /// edge, all three from [`Curve::arc_length_from`]; every course is piecewise linear in f ([`Law`]), so law″ = 0
     /// within a piece.
     fn radius(&self, u: f64) -> Result<[f64; 3], SolveError> {
-        let BlendSection::Circular(law) = self.section.as_ref();
+        let BlendSection::Circular(law) = self.section.as_ref() else {
+            unreachable!("a blend surface has a circular cross section: BlendSurface::new refuses every other")
+        };
         if let Law::Constant(r) = law {
             return Ok([*r, 0.0, 0.0]);
         }
