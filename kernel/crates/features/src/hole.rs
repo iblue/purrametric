@@ -22,7 +22,7 @@ use pm_face_algorithms::{FaceIndex, Passage};
 use pm_geometry::{Curve, Frame, Line, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec2, Vec3, classify, compare_exact,
+    ANGULAR_RESOLUTION, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec2, Vec3, classify, compare_exact,
     compare_with_tolerance, tan,
 };
 use pm_operations::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
@@ -277,8 +277,8 @@ impl HoleFeature {
     /// [`ParameterError::NothingRemoved`] if no tool shares volume with a body of the scope.
     ///
     /// # Cost
-    /// Per instance a half-section of at most six segments and a tool of at most five faces; starting at the part an
-    /// index per body of the scope once and per instance and body the crossings of a line; O(points²) to find the
+    /// Per instance a half-section of at most six segments and a tool of at most five faces; the box of the scope and,
+    /// starting at the part, an index per body of the scope once, and per instance and body the crossings of a line; O(points²) to find the
     /// points that coincide; per body of the scope one boolean with all tools, which processes the tools whose boxes
     /// lie apart in one step.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
@@ -286,9 +286,10 @@ impl HoleFeature {
         let targets = resolve_scope(ctx, &self.scope, self.locations.len())?;
         let instances = self.instances(ctx)?;
         let indices = self.indices(ctx, &targets);
+        let reach_box = bodies_box(ctx.input(), &targets);
         let mut tools = Vec::with_capacity(instances.len());
         for instance in &instances {
-            let reach = self.reach(ctx, &targets, &indices, instance)?;
+            let reach = self.reach(ctx, &targets, &reach_box, &indices, instance)?;
             let loops = [self.half_section(ctx, instance, reach)?];
             let feature = ctx.feature().clone();
             let sources = instance.sources.clone();
@@ -393,7 +394,8 @@ impl HoleFeature {
         let instances = self.instances(ctx)?;
         let instance = &instances[0];
         let indices = self.indices(ctx, &targets);
-        let reach = self.reach(ctx, &targets, &indices, instance)?;
+        let reach_box = bodies_box(ctx.input(), &targets);
+        let reach = self.reach(ctx, &targets, &reach_box, &indices, instance)?;
         let start = instance.point + instance.direction * reach.start;
         let along = |parameter| ParameterLocation {
             parameter,
@@ -508,7 +510,7 @@ impl HoleFeature {
         }
     }
 
-    /// Steps 4 and 5 of [`HoleFeature::regenerate`] for `instance`.
+    /// Steps 4 and 5 of [`HoleFeature::regenerate`] for `instance`, `reach_box` the box of the bodies of the scope.
     ///
     /// # Errors
     /// [`ParameterError::HoleMissesScope`] where the axis enters no body of the scope, or a hole from the sketch
@@ -518,11 +520,12 @@ impl HoleFeature {
         &self,
         ctx: &Regeneration<'_>,
         targets: &[BodyId],
+        reach_box: &Box3,
         indices: &[FaceIndex],
         instance: &Instance,
     ) -> Result<Reach, FeatureError> {
         let offset = instance.point.dot(instance.direction);
-        let (lo, hi) = bodies_box(ctx.input(), targets).extent_along(instance.direction);
+        let (lo, hi) = reach_box.extent_along(instance.direction);
         let (near, far) = (lo - offset, hi - offset);
         let misses = || {
             FeatureError::Parameter(ParameterError::HoleMissesScope {
