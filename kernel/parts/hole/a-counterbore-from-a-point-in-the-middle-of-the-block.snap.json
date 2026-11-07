@@ -1,0 +1,78 @@
+{
+  "test": "hole/a-counterbore-from-a-point-in-the-middle-of-the-block",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "1ece8eb2aa2e1ef4",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 2,
+      "faces": 11,
+      "edges": 16,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 7881.868906319911,
+      "area": 2965.4567950128085,
+      "centroid": [
+        2.021586639833506e-18,
+        -2.7546894872456566e-18,
+        0.018848379894199383
+      ],
+      "min": [
+        -20.0,
+        -10.0,
+        -5.0
+      ],
+      "max": [
+        20.0,
+        10.0,
+        5.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Hole 1 · Bore(Sketch 2 / SketchPoint 1)",
+        "Hole 1 · Counterbore(Sketch 2 / SketchPoint 1)",
+        "Hole 1 · Shoulder(Sketch 2 / SketchPoint 1)",
+        "Hole 1 · Start(Sketch 2 / SketchPoint 1)",
+        "Hole 1 · Tip(Sketch 2 / SketchPoint 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 304,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Hole 1",
+      "counters": {
+        "Classifications": 16,
+        "CurveEvaluations": 645,
+        "CurveSurfaceIntersections": 7,
+        "LeafCopies": 2,
+        "Projections": 11,
+        "SurfaceEvaluations": 547
+      }
+    }
+  ]
+}

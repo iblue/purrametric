@@ -1,0 +1,15 @@
+# Checked by hand: the point lies in the material, so the hole starts at it, z = 0, and is a cavity of the block (two
+# shells): the counterbore π · 4² · 2, the bore π · 2² · 1 below it and the drill point of height 2 / tan 59°,
+# 8000 less them is 7881.87.
+description = "A block of 40 × 20 × 10 extruded symmetrically about Top, a blind counterbored hole (Ø 4, counterbore Ø 8 × 2, 3 deep) starting at the part from a point on Top in the middle of the block: it starts at the point."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 2
+faces = 11
+edges = 16
+vertices = 8
+genus = 0
+volume = 7881.868906319911
+area = 2965.4567950128085
+centroid = [0.000000000000000002021586639833506, -0.0000000000000000027546894872456566, 0.018848379894199383]

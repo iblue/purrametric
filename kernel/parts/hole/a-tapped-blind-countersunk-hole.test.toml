@@ -1,0 +1,14 @@
+# Checked by hand: the block 8000 less the countersink, a frustum from r = 4 to 1.65 that is 2.35 deep (90°), the bore
+# of r = 1.65 from there to 8 and the drill point of height 1.65 / tan 59°: 7886.53.
+description = "A block of 40 × 20 × 10 on Top with one blind M4 tapped hole from a point on its top: core Ø 3.3, 8 deep to the shoulder with a drill point of 118°, a countersink of Ø 8 at 90°, a cosmetic thread 6 deep."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 15
+vertices = 8
+genus = 0
+volume = 7886.5325942723075
+area = 2877.278089892957
+centroid = [0.0000000000000000016781087897286573, 0.0000000000000000013247253510978157, 4.969578504265349]
