@@ -3744,7 +3744,8 @@ fn a_concave_round_wider_than_its_narrow_support_rolls_on_a_round_beyond_it() {
     let (body, foot) = narrow_flange(&mut world);
     fillet_with(&mut world, body, &[(vec![foot], 9.0)], keeping(false)).expect("the concave round");
     name_all(&mut world);
-    assert!(world.deep_check(None).is_empty());
+    name_all(&mut world);
+    assert_eq!(world.deep_check(None), vec![]);
     // Its axis lies 2 + 9 from the axis of the convex round, which it touches from outside, and the flat is gone.
     let centre = Vec3::new(12.15, 21.684, 0.0);
     let rolled = world.body(body).faces().any(|f| {
@@ -3776,7 +3777,8 @@ fn keeping_the_edge_before_a_round_leaves_the_ball_off_that_round() {
     fillet_with(&mut rolled, body, &[(vec![foot], 9.0)], keeping(false)).expect("the ball on the round");
     fillet_with(&mut world, body, &[(vec![foot], 9.0)], keeping(true)).expect("the kept rim");
     name_all(&mut world);
-    assert!(world.deep_check(None).is_empty());
+    name_all(&mut world);
+    assert_eq!(world.deep_check(None), vec![]);
     // The kept rim stops the concave round at the edge of the round beyond it, which holds less material.
     let target = 14.15 * 24.0 * 10.0 * VOLUME_TARGET;
     let volume = |w: &World| w.body(body).mass_properties(target).expect("converges").volume;
@@ -3852,6 +3854,49 @@ fn a_chamfer_across_the_whole_end_of_a_tube_has_a_hole_of_four_sides() {
     let result = chamfer(&mut world, body, vec![edge], 3.0, 10.0).expect("the chamfer succeeds");
     assert_eq!(result.faces.len(), 1);
     assert_valid_with_volume(&mut world, body, 64.0 * 10.0 - 64.0 * 3.0 / 2.0);
+}
+
+#[test]
+fn a_chord_ends_at_a_crease_where_a_ball_would_not() {
+    // Two chamfers of 10 down and 4 across at a corner of a block leave a ridge 29.5 degrees off its vertical edge, and a
+    // crease of 21.8 degrees across it on each side. A chord along the vertical edge ends at their planes, where the
+    // ball of a round would reach over the crease. The solid is convex: its volume by its height over the plan.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::new(0.0, 0.0, 0.0), Vec3::new(20.0, 20.0, 12.0));
+    name_all(&mut world);
+    let across_y = edge_between(&world, body, Vec3::new(0.0, 0.0, 12.0), Vec3::new(20.0, 0.0, 12.0));
+    chamfer(&mut world, body, vec![across_y], 10.0, 4.0).expect("the chamfer along x");
+    name_all(&mut world);
+    let across_x = edge_between(&world, body, Vec3::new(0.0, 4.0, 12.0), Vec3::new(0.0, 20.0, 12.0));
+    let first = |world: &World| {
+        world
+            .body(body)
+            .mass_properties(LINEAR_RESOLUTION)
+            .expect("converges")
+            .volume
+    };
+    let before = first(&world);
+    chamfer(&mut world, body, vec![across_x], 10.0, 4.0).expect("the chamfer along y");
+    name_all(&mut world);
+    let corner = edge_between(&world, body, Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 2.0));
+    chamfer(&mut world, body, vec![corner], 1.0, 1.0).expect("the chord along the corner");
+    const STEPS: u32 = 400;
+    let cell = 20.0 / f64::from(STEPS);
+    let mut expected = 0.0;
+    for i in 0..STEPS {
+        for j in 0..STEPS {
+            let (x, y) = ((f64::from(i) + 0.5) * cell, (f64::from(j) + 0.5) * cell);
+            if x + y >= 1.0 {
+                let slope = |d: f64| 2.0 + 2.5 * d;
+                expected += slope(x).min(slope(y)).min(12.0) * cell * cell;
+            }
+        }
+    }
+    let volume = first(&world);
+    assert!(before > volume, "{before} and {volume}");
+    assert!((volume - expected).abs() < 0.2, "{volume} against {expected}");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(None), vec![]);
 }
 
 #[test]
