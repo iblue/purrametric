@@ -169,7 +169,7 @@
       "feature": "Fillet 20",
       "counters": {
         "Classifications": 62,
-        "CurveEvaluations": 44374,
+        "CurveEvaluations": 44384,
         "Fits": 31,
         "NewtonSolves": 2360,
         "NewtonSteps": 3362,

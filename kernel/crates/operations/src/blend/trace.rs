@@ -7732,6 +7732,16 @@ impl<'w> Builder<'w> {
     /// Without the continuation the wall found no anchor there, and the path of its gap ran around its whole loop
     /// (`Unclosed`).
     ///
+    /// Addition: behind an edge `crossed` of the same convexity, whose face behind shrinks to its cut, the edges of that
+    /// face at a vertex in the strip are continued only where they run along a face at an end of the blended edge that
+    /// meets a support there in a corner of the opposite convexity: the wall the blended edge ends at, which grows into
+    /// the notch, bounded by the continuation of its edge with the face behind. A chamfer of 5 on the top front edge of
+    /// a plate of 3, ending at the side of a block that stands on the plate and reaches beyond its front, notches the
+    /// front and the bottom, and the side of the block grows down to the bottom along the continuation of its edge with
+    /// the bottom (library parts 00270369 and 00847634). Rejected: every such edge, which continued the edges of a face
+    /// at a convex end of a round (00548673, 00979439 and four more, then built wrong); the walk along the loop below,
+    /// which follows a rim that steps down beside a face behind that grows.
+    ///
     /// From the vertices of `crossed` in the strip the walk goes on along the loop of the support, to the first vertex
     /// outside the strip or on the blended edge: the rim of the support may step down beside the edge crossed, and the
     /// edge between the faces of that step grows up to the blend as well. Decision: a walk along the loop, not every
@@ -7779,7 +7789,37 @@ impl<'w> Builder<'w> {
             })
             .map(|(v, x)| (v.id(), x.id()))
             .collect();
-        if candidates.is_empty() || !of_opposite_convexity(piece.convex, crossed) {
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        // Behind an edge of the same convexity the face behind shrinks to its cut, and only an edge along a face at an
+        // end of the blended edge that meets a support there in a corner of the opposite convexity grows: the wall the
+        // edge ends at.
+        let opposite = of_opposite_convexity(piece.convex, crossed);
+        let ends: Vec<VertexId> = self.world.edge(piece.edge).vertices().map(|v| v.id()).collect();
+        let grows_at_an_end = |f: FaceId| {
+            !piece.supports.contains(&f)
+                && ends.iter().any(|&v| {
+                    self.world.vertex(v).edges().any(|y| {
+                        y.id() != piece.edge
+                            && y.lane_in(f).is_some()
+                            && piece.supports.iter().any(|&s| y.lane_in(s).is_some())
+                            && of_opposite_convexity(piece.convex, y)
+                    })
+                })
+        };
+        let candidates: Vec<(VertexId, EdgeId)> = candidates
+            .into_iter()
+            .filter(|&(_, x)| {
+                opposite
+                    || self
+                        .world
+                        .edge(x)
+                        .faces()
+                        .any(|f| f.id() != behind && grows_at_an_end(f.id()))
+            })
+            .collect();
+        if candidates.is_empty() {
             return Ok(());
         }
         let mut in_the_strip: BTreeMap<VertexId, bool> = BTreeMap::new();
@@ -7795,6 +7835,9 @@ impl<'w> Builder<'w> {
                 let corner = self.add_extension(c);
                 self.inner.insert((index, corner));
             }
+        }
+        if !opposite {
+            return Ok(());
         }
         // On along the loop of the support: the strip holds the vertices of a step in the rim of the support as well
         // (a wall one level lower beside the edge crossed), and the edge between the faces of that step grows up to the

@@ -601,3 +601,82 @@ fn a_rib_exactly_twice_as_wide_as_the_chamfer_comes_to_a_ridge() {
         "no lid is left: two chords, two sides, two ends and the bottom"
     );
 }
+
+/// A plate of 40 · 30 · 3 with a block of 10 · 30 · 10 standing on it from x = 15 to 25 and reaching 10 beyond its
+/// front at y = 0; the part and the edge along the top of the front of the plate left of the block, which ends at the
+/// side of the block.
+fn plate_with_a_block() -> (Part, Reference) {
+    use pm_geometry::CurveEval;
+
+    use crate::tests::{extrude, extrude_into, rectangle, region_reference, sketch_feature, sketch_on};
+    use crate::{EndCondition, ExtrudeExtent, PlaneChoice, ToolOperation};
+
+    let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
+    let (feature, _, _) = sketch_feature(&mut part, &rectangle(0.0, 0.0, 40.0, 30.0));
+    part.insert(feature);
+    part.regenerate(0).expect("the sketch regenerates");
+    let region = region_reference(&part, 0, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    part.insert(extrude(name, vec![region], 3.0));
+    part.regenerate(1).expect("the plate regenerates");
+    let sketch = sketch_on(
+        &mut part,
+        PlaneChoice::Base(crate::BasePlane::Top),
+        &rectangle(15.0, -10.0, 10.0, 30.0),
+    );
+    let scope = vec![crate::tests::body_reference(&part, 1)];
+    extrude_into(
+        &mut part,
+        sketch,
+        &[0],
+        ExtrudeExtent::OneSide(EndCondition::Blind(10.0)),
+        false,
+        ToolOperation::Add(scope),
+    )
+    .expect("the block stands on the plate");
+    let state = part.current();
+    let edge = state
+        .world()
+        .body(state.bodies()[0])
+        .edges()
+        .find(|e| {
+            let (a, b) = (e.curve().eval(e.t0()), e.curve().eval(e.t1()));
+            [a, b].iter().all(|p| p.y.abs() < EPS && (p.z - 3.0).abs() < EPS) && a.x.min(b.x) < 1.0
+        })
+        .map(|e| Reference::new(state, e.name().expect("named").clone()).expect("the edge exists"))
+        .expect("the top edge of the front left of the block");
+    (part, edge)
+}
+
+#[test]
+fn a_chamfer_wider_than_its_plate_is_thick_lets_the_wall_it_ends_at_grow_down_to_the_bottom() {
+    // The cross section of the plate loses the trapezoid between the front, the top up to 5 behind the front, the
+    // chord down to 2 behind the front on the bottom, and the bottom: (2 + 5) / 2 · 3 = 10.5, over the 15 of the edge.
+    // The plate holds 40 · 30 · 3 = 3600 and the block 10 · 30 · 10 = 3000 less the 10 · 20 · 3 = 600 inside the plate.
+    let (mut part, edge) = plate_with_a_block();
+    let at = chamfer(
+        &mut part,
+        vec![ChamferSet {
+            targets: vec![edge],
+            measure: equal(5.0),
+        }],
+    )
+    .expect("the side of the block grows down into the notch");
+    assert!((volume(&part, at) - (3600.0 + 2400.0 - 10.5 * 15.0)).abs() < 1e-6);
+}
+
+#[test]
+fn a_chamfer_narrower_than_its_plate_is_thick_ends_at_the_wall_as_the_wider_one() {
+    // The special case of the test above without the notch: the chord of 2 runs from the top down the front, a
+    // triangle of 2 · 2 / 2 over the 15 of the edge, against the same rule of the wall that grows.
+    let (mut part, edge) = plate_with_a_block();
+    let at = chamfer(
+        &mut part,
+        vec![ChamferSet {
+            targets: vec![edge],
+            measure: equal(2.0),
+        }],
+    )
+    .expect("the side of the block grows into the triangle");
+    assert!((volume(&part, at) - (3600.0 + 2400.0 - 2.0 * 15.0)).abs() < 1e-6);
+}
