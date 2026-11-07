@@ -5630,3 +5630,30 @@ fn rounds_meeting_at_the_inner_corner_of_an_end_face_mitre_instead_of_ending_at_
     let removed = spandrel(r) * (short + beyond) + spandrel(r) * (long + beyond);
     assert_valid_with_volume(&mut world, body, area * depth - removed);
 }
+
+#[test]
+fn a_wide_chamfer_at_a_corner_runs_through_the_narrow_chamfer_around_the_plate() {
+    // A plate 40 × 30 × 6, the four edges of its top chamfered by w = 0.5, then the vertical edge at (40, 30) by
+    // c = 5. The wide chamfer ends at the corner of the narrow ones and runs on through both up to the top, which it
+    // cuts: over its triangle (legs c) the plate is 6 high less what the narrow chamfers took, w − min(x, y) where the
+    // smaller distance from the sides lies below w, which integrates to w²c − 2w³/3. The narrow chamfers took
+    // (w²/2) · 140 less 4 · w³/3 where they meet at the corners.
+    let (w, c, height) = (0.5, 5.0, 6.0);
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 30.0, height));
+    name_all(&mut world);
+    let top: Vec<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| compare_with_tolerance(e.space_box().min.z, height, LINEAR_RESOLUTION) == Comparison::Within)
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(top.len(), 4, "the rim of the top");
+    chamfer(&mut world, body, top, w, w).expect("the narrow chamfers");
+    name_all(&mut world);
+    let corner = edge_through(&world, body, Vec3::new(40.0, 30.0, height / 2.0));
+    chamfer(&mut world, body, vec![corner], c, c).expect("the wide chamfer");
+    let narrow = w * w / 2.0 * 140.0 - 4.0 * w * w * w / 3.0;
+    let wide = height * c * c / 2.0 - (w * w * c - 2.0 * w * w * w / 3.0);
+    assert_valid_with_volume(&mut world, body, 40.0 * 30.0 * height - narrow - wide);
+}

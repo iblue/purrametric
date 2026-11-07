@@ -204,7 +204,7 @@
       "feature": "Chamfer 2",
       "counters": {
         "Classifications": 81,
-        "CurveEvaluations": 51597,
+        "CurveEvaluations": 51603,
         "CurveSurfaceIntersections": 345,
         "Fits": 13,
         "LeafCopies": 32,
