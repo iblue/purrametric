@@ -4898,3 +4898,35 @@ fn three_chamfers_of_a_concave_corner_end_in_a_flat_triangle_too() {
     let added = 3.0 * w * w / 2.0 * (4.0 - w) + w * w * w * 5.0 / 6.0;
     assert_valid_with_volume(&mut world, body, 1000.0 - 4.0 * 4.0 * 4.0 + added);
 }
+
+#[test]
+fn a_chamfer_wider_than_the_mitre_of_two_chamfers_cuts_across_it() {
+    // The top rim of the cube by 0.1, then the vertical edge at the origin by 2 up to the mitre of the first chamfers,
+    // whose planes go on beyond their common edge and cross on the band of the second without a vertex. The prism
+    // a + b ≤ 2 takes 2 · 10 less what the first chamfers have taken of it over the triangle: over the square of 0.1
+    // max(0.1 − a, 0.1 − b) gives 2/3 · 0.1³, over each strip beside it ∫(0.1 − a)(1.9 − a) da = 1.9 · 0.1²/2 − 0.1³/6.
+    for round in [false, true] {
+        let mut world = World::new();
+        let body = cube(&mut world);
+        let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        let rim: Vec<EdgeId> = (0..4)
+            .map(|k| {
+                let ((x0, y0), (x1, y1)) = (corners[k], corners[(k + 1) % 4]);
+                edge_between(&world, body, Vec3::new(x0, y0, 10.0), Vec3::new(x1, y1, 10.0))
+            })
+            .collect();
+        chamfer(&mut world, body, rim, 0.1, 0.1).expect("the rim");
+        name_all(&mut world);
+        let before = world.body(body).mass_properties(VOLUME_TARGET * 1000.0).expect("converges").volume;
+        let side = edge_between(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 9.9));
+        if round {
+            fillet(&mut world, body, &[(vec![side], 2.0)]).expect("the round across the mitre");
+            name_all(&mut world);
+            assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+        } else {
+            chamfer(&mut world, body, vec![side], 2.0, 2.0).expect("the chamfer across the mitre");
+            let overlap = 2.0 / 3.0 * 0.1f64.powi(3) + 2.0 * (1.9 * 0.1f64.powi(2) / 2.0 - 0.1f64.powi(3) / 6.0);
+            assert_valid_with_volume(&mut world, body, before - 20.0 + overlap);
+        }
+    }
+}

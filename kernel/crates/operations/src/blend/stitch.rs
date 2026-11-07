@@ -56,7 +56,7 @@ use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
     Range, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, consecutive_stops, floored_tolerance,
-    larger_tolerance, largest_tolerance, orient, part_bound, second_order_reach, smaller_exact,
+    larger_tolerance, largest_tolerance, orient, part_bound, same_parameter, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
@@ -1126,11 +1126,14 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             })
             .map(|(_, c)| c)
             .collect();
-        // Decision: a piece with such a mitre splits first at the cuts on its faces. The surface of a face goes on
+        // Decision: a piece with such a mitre, or with two cuts crossing off their faces ([`off_face_cuts_cross`]),
+        // splits first at the cuts on its faces. The surface of a face goes on
         // beyond the face, and a cut there crosses the mitre without a common vertex: as a chord it would split the
         // piece across the place the mitre bounds. Rejected: asking this of every piece, a classification per cut
         // of every blend for the rare case, or leaving such cuts out, which a face that grows needs.
-        let (on_faces, off_faces): (Vec<&SewCut>, Vec<&SewCut>) = if on_piece.iter().any(|c| is_mitre_beyond(c)) {
+        let (on_faces, off_faces): (Vec<&SewCut>, Vec<&SewCut>) = if on_piece.iter().any(|c| is_mitre_beyond(c))
+            || off_face_cuts_cross(world, &on_piece, &support_pieces)
+        {
             on_piece
                 .into_iter()
                 .partition(|c| !off_its_face(world, c, &support_pieces))
@@ -3231,6 +3234,41 @@ fn off_its_face(world: &World, cut: &SewCut, support_pieces: &BTreeMap<FaceId, V
         .iter()
         .filter(|&&g| world.faces().try_get(g).is_some())
         .all(|&g| world.face(g).classify(middle) == Containment::Outside)
+}
+
+/// Whether two cuts of a piece with different faces cross inside both, each on the continuation of the surface of its
+/// face: two chamfers that meet in a mitre, cut by a wider blend across their common edge, both go on beyond the edge
+/// they share where nothing makes a vertex of the crossing, and as chords they would split the region across each other.
+/// Neither bounds a region that stays there.
+///
+/// # Cost
+/// A classification per cut with a face, where there are two such; an intersection per pair off their faces.
+fn off_face_cuts_cross(
+    world: &World,
+    cuts: &[&SewCut],
+    support_pieces: &BTreeMap<FaceId, Vec<FaceId>>,
+) -> bool {
+    let with_face = cuts.iter().filter(|c| matches!(c.other, SewOther::Face(_)));
+    if with_face.clone().count() < 2 {
+        return false;
+    }
+    let off: Vec<&&SewCut> = with_face.filter(|c| off_its_face(world, c, support_pieces)).collect();
+    off.iter().enumerate().any(|(k, a)| {
+        off[k + 1..].iter().any(|b| {
+            a.other != b.other
+                && a.piece == b.piece
+                && a.on_piece
+                    .intersect_pcurve(&b.on_piece, a.t0, a.t1, b.t0, b.t1, LINEAR_RESOLUTION)
+                    .is_ok_and(|hits| {
+                        hits.points.iter().any(|h| {
+                            !same_parameter(h.t, a.t0)
+                                && !same_parameter(h.t, a.t1)
+                                && !same_parameter(h.s, b.t0)
+                                && !same_parameter(h.s, b.t1)
+                        })
+                    })
+        })
+    })
 }
 
 /// Whether the world would take `tol` as a bug on a vertex or an edge: beyond the largest local tolerance.
