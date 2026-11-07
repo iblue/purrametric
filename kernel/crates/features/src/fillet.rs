@@ -545,7 +545,7 @@ fn blend_failure(world: &World, error: BlendError) -> FeatureError {
         BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => {
             (vec![world.vertex_name(*v)], None)
         }
-        BlendError::TooBig(e, t) => (
+        BlendError::TooBig(e, t) | BlendError::CannotRunOut(e, t) => (
             vec![world.edge_name(*e)],
             world.edges().try_get(*e).map(|_| world.edge(*e).curve().eval(*t)),
         ),

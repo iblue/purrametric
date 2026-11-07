@@ -731,7 +731,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.LaminarEdge': '{o0} ist eine offene Kante und lässt sich nicht verrunden.',
   'error.Operation.Blend.SlitEdge': '{o0} liegt zweimal in derselben Fläche und lässt sich nicht verrunden.',
   'error.Operation.Blend.SmoothEdge': '{o0} ist glatt; es gibt nichts zu verrunden.',
-  'error.Operation.Blend.CannotRunOut': 'Die Verrundung kann entlang {o0} nicht auslaufen.',
+  'error.Operation.Blend.CannotRunOut':
+    'Die Fase kann entlang {o0} nicht auslaufen: Die Flächen werden dort tangential.',
   'error.Operation.Blend.TooSmall': 'Die Verrundung entlang {o0} wird kleiner als die Mindestgröße.',
   'error.Operation.Blend.ChainConflict': 'Zwei Ketten treffen bei {o0} mit verschiedenen Querschnitten aufeinander.',
   'error.Operation.Blend.Consumed':

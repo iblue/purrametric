@@ -701,7 +701,7 @@ export const en = {
   'error.Operation.Blend.LaminarEdge': '{o0} is an open edge and cannot be rounded.',
   'error.Operation.Blend.SlitEdge': '{o0} lies twice in the same face and cannot be rounded.',
   'error.Operation.Blend.SmoothEdge': '{o0} is smooth; there is nothing to round.',
-  'error.Operation.Blend.CannotRunOut': 'The round cannot run out along {o0}.',
+  'error.Operation.Blend.CannotRunOut': 'The chamfer cannot run out along {o0}: the faces become tangent there.',
   'error.Operation.Blend.TooSmall': 'The round along {o0} becomes smaller than the minimum size.',
   'error.Operation.Blend.ChainConflict': 'Two chains meet at {o0} with different cross sections.',
   'error.Operation.Blend.Consumed':

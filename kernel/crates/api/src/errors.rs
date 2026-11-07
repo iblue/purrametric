@@ -371,6 +371,9 @@ impl Coded for BlendError {
             BlendError::Consumed(_) => {
                 data.segment("Consumed");
             }
+            BlendError::CannotRunOut(..) => {
+                data.segment("CannotRunOut");
+            }
             BlendError::TooBig(..) => {
                 data.segment("TooBig");
             }

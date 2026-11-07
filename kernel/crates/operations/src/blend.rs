@@ -124,7 +124,11 @@ pub struct BlendChainSpec {
     /// Edges of the body, open or closed as a chain, or each on its own: chains that continue each other tangentially
     /// are united.
     pub edges: Vec<EdgeId>,
-    /// The cross section along the whole chain.
+    /// The cross section along the whole chain. The sides of a chamfer are those of the direction of the chain, seen
+    /// from outside the material, on a convex and on a concave edge alike: its `left` is the distance of its centre
+    /// from the support on the left, and so at a right angle the distance of the contact point on the right support
+    /// from the edge. The chain takes its direction from the edge of it given first in `edges`, along the parameter of
+    /// that edge ([`definition::Chain::section_along`]).
     pub section: Arc<BlendSection>,
     /// Edges that phase A rejects as laminar, slit or smooth are passed over silently instead of failing, e.g. the
     /// edges of a chosen face that are not chosen themselves.
@@ -337,6 +341,9 @@ pub enum BlendError {
     SmoothEdge(EdgeId),
     /// The radius lies below the minimum size of the edge.
     TooSmall(EdgeId),
+    /// The supports of a cross section without a ball become tangent along the edge at t: its straight line would lie
+    /// on them there.
+    CannotRunOut(EdgeId, f64),
     /// Two chains continue each other tangentially at the vertex with different cross sections.
     ChainConflict(VertexId),
     /// The second round: the edge is gone completely in the first, its blend asks for an edge that no longer exists.
@@ -452,7 +459,7 @@ fn step_failed(world: &World, e: &BlendError) {
             | BlendError::Consumed(x)
             | BlendError::ConsumesBody(x)
             | BlendError::SplitsBody(x) => edges.push(*x),
-            BlendError::TooBig(x, t) => {
+            BlendError::TooBig(x, t) | BlendError::CannotRunOut(x, t) => {
                 edges.push(*x);
                 if world.edges().try_get(*x).is_some() {
                     points.push(world.edge(*x).curve().eval(*t));
@@ -1194,6 +1201,7 @@ impl Lineage {
             BlendError::ConsumesBody(x) => BlendError::ConsumesBody(e(x)),
             BlendError::SplitsBody(x) => BlendError::SplitsBody(e(x)),
             BlendError::TooBig(x, t) => BlendError::TooBig(e(x), t),
+            BlendError::CannotRunOut(x, t) => BlendError::CannotRunOut(e(x), t),
             BlendError::NoCap(x) => BlendError::NoCap(v(x)),
             BlendError::CornerFailed(x) => BlendError::CornerFailed(v(x)),
             BlendError::Overflow(x, y) => BlendError::Overflow(e(x), e(y)),
