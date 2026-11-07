@@ -91,7 +91,7 @@ pub use matrix3::Mat3;
 pub use parts::{part_at, part_bound, part_bounds};
 pub use predicates::{in_circle, orient};
 pub use quadrature::{Integrand, QUADRATURE_MAX_INTERVALS, Quadrature};
-pub use range::{Meeting, Placement, Range, consecutive_stops, product_of_bounds};
+pub use range::{Meeting, Placement, Range, consecutive_stops, cross_of_ranges, product_of_bounds};
 pub use roots::{Polynomial, ROOT_MAX_STEPS, Roots};
 pub use sets::DisjointSets;
 pub use solve::{

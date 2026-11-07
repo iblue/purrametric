@@ -35,7 +35,7 @@ use crate::bernstein::{Segment, coefficient_cone, cone_of};
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, PCurveDerivatives};
 use crate::domain::{CurveDomain, DomainLimit};
-use crate::eval::{CurveEval, PCurveEval};
+use crate::eval::{CurveEval, PCurveEval, derivative_box_from};
 use crate::knots::{KnotVector, NurbsError};
 use crate::normal_cone::NormalCone;
 use crate::nurbs_axis::{Axis, End, Kind, Place};
@@ -137,6 +137,19 @@ impl<P: InnerProductSpace> Extension<P> {
         }
     }
 
+    /// The extension with the data B, D, E at an end whose last knot interval has the width `width`, regular for every
+    /// s: that of a function of one variable ([`Nurbs::function`]), whose graph (t, f(t)) has the derivative (1, f′)
+    /// and never folds, whatever f′ does.
+    pub(crate) fn unfolding(base: P, outward: P, bend: P, width: f64) -> Extension<P> {
+        Extension {
+            base,
+            outward,
+            bend,
+            length: EXTENSION_TRANSITION_SPANS * width,
+            reach: f64::INFINITY,
+        }
+    }
+
     /// The point and its derivatives with respect to s, up to the third, at s ≥ 0.
     pub(crate) fn at(&self, s: f64) -> [P; MAX_DERIVATIVE_ORDER + 1] {
         let f = fade(s, self.length);
@@ -176,9 +189,10 @@ impl<P: InnerProductSpace> Extension<P> {
 /// parameter plane.
 ///
 /// Invariants: those of [`KnotVector`]; as many control points as the knots count; no weights or one positive weight
-/// per control point; regular (the derivative vanishes nowhere in the range of the knots); a winding only in a
-/// periodic direction; open curves carry the extension at both ends. Established by [`Nurbs::new`] and
-/// [`Nurbs::wound`], kept by the rigid motions and shifts, which map every control point affinely.
+/// per control point; regular (the derivative vanishes nowhere in the range of the knots), except a function of one
+/// variable built by [`Nurbs::function`], whose graph is regular whatever its derivative does; a winding only in a
+/// periodic direction; open curves carry the extension at both ends. Established by [`Nurbs::new`], [`Nurbs::wound`]
+/// and [`Nurbs::function`], kept by the rigid motions and shifts, which map every control point affinely.
 ///
 /// # Cost
 /// The shared knots, 8 bytes per weight and the control points on the heap, plus two extensions; about 0.7 KB for a
@@ -369,6 +383,12 @@ impl<P: InnerProductSpace> Nurbs<P> {
 
     /// The extensions at both ends of an open curve, from its derivatives there.
     fn extensions(&self) -> [Option<Extension<P>>; 2] {
+        self.extensions_by(Extension::new)
+    }
+
+    /// The extensions at both ends of an open curve, from its derivatives there, each built by `extension` from the
+    /// data B, D, E and the width of the knot interval at its end.
+    fn extensions_by(&self, extension: impl Fn(P, P, P, f64) -> Extension<P>) -> [Option<Extension<P>>; 2] {
         if self.knots.is_periodic() {
             return [None, None];
         }
@@ -377,8 +397,8 @@ impl<P: InnerProductSpace> Nurbs<P> {
         let start = self.inside(lo, 2);
         let end = self.inside(hi, 2);
         [
-            Some(Extension::new(start[0], start[1] * -1.0, start[2], first)),
-            Some(Extension::new(end[0], end[1], end[2], last)),
+            Some(extension(start[0], start[1] * -1.0, start[2], first)),
+            Some(extension(end[0], end[1], end[2], last)),
         ]
     }
 
@@ -715,6 +735,146 @@ fn prove_regular<P: InnerProductSpace>(segment: &Segment<P>, depth: usize) -> Re
     prove_regular(&segment.subdivided(middle, segment.t1), depth + 1)
 }
 
+impl Nurbs<f64> {
+    /// The B-spline function f(t) = Σ N_i(t) · c_i of one variable, not rational, continued beyond its range of knots
+    /// by the rule of the extension (see the module): e.g. a cardinal function of an interpolation, which rises and
+    /// falls.
+    ///
+    /// Decision: a constructor of its own, not [`Nurbs::new`] with scalar points. A curve on the line of the reals must
+    /// be regular, its derivative vanishing nowhere, so it can only be monotone; a function need not be: its graph (t,
+    /// f(t)) is regular whatever f′ does. So nothing is proven, and the extension is regular for every s
+    /// ([`Nurbs::domain`] is unlimited). Rejected: the graph as a curve in the plane, whose first coordinate would
+    /// carry t along at the cost of a second set of points; a type of its own, which would repeat the evaluation, the
+    /// pieces and the extension of [`Nurbs`].
+    ///
+    /// # Parameters
+    /// - `knots`: the knots, open or periodic; shared.
+    /// - `coefficients`: one coefficient per basis function, as many as the knots count.
+    ///
+    /// # Returns
+    /// The function.
+    ///
+    /// # Errors
+    /// [`NurbsError::PointCount`] if the number of coefficients does not fit the knots.
+    ///
+    /// # Cost
+    /// O(degree²) for the extensions; the coefficients are moved in.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{KnotVector, Nurbs};
+    ///
+    /// // The hat of a quadratic over [0, 2]: it rises and falls, which no regular curve on the line may.
+    /// let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 2.0, 2.0, 2.0], false).expect("valid knots");
+    /// let hat = Nurbs::function(Arc::new(knots), vec![0.0, 1.0, 0.0]).expect("three coefficients");
+    /// assert_eq!(hat.eval(1.0), 0.5);
+    /// assert_eq!(hat.derivatives_at(1.0, 1)[1], 0.0);
+    /// ```
+    pub fn function(knots: Arc<KnotVector>, coefficients: Vec<f64>) -> Result<Nurbs<f64>, NurbsError> {
+        if coefficients.len() != knots.count() {
+            return Err(NurbsError::PointCount(knots.count(), coefficients.len()));
+        }
+        let mut function = Nurbs {
+            knots,
+            points: coefficients,
+            weights: Vec::new(),
+            winding: 0.0,
+            ends: [None, None],
+        };
+        function.ends = function.extensions_by(Extension::unfolding);
+        Ok(function)
+    }
+
+    /// The range of the values of the function over [t0, t1]: the hull of the coefficients of its pieces in Bernstein
+    /// form, which holds the function over each piece; the whole line where a ray reaches to infinity.
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range of the parameter.
+    /// - `t1`: its end, also ±∞.
+    ///
+    /// # Returns
+    /// A range that holds f(t) for every t in [t0, t1], up to the rounding of the extraction and the subdivision;
+    /// exact at the ends of the pieces.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1; a periodic range is finite.
+    ///
+    /// # Cost
+    /// As [`Nurbs::pieces`], O(degree) per piece, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{KnotVector, Nurbs};
+    /// use pm_numerics::Range;
+    ///
+    /// // A line with the slope 2 through 1 at t = 0 ranges over [1, 3] on [0, 1].
+    /// let knots = KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots");
+    /// let f = Nurbs::function(Arc::new(knots), vec![1.0, 3.0]).expect("two coefficients");
+    /// assert_eq!(f.value_range(0.0, 1.0), Range::new(1.0, 3.0));
+    /// ```
+    pub fn value_range(&self, t0: f64, t1: f64) -> Range {
+        let mut range: Option<Range> = None;
+        let reach = self.pieces(t0, t1, |s, _| {
+            let piece = Range::hull(s.hull()).expect("a piece has a coefficient at least");
+            range = Some(range.map_or(piece, |r| r.union(piece)));
+        });
+        match reach {
+            Reach::Bounded => range.expect("a range has a piece at least"),
+            Reach::Unbounded => Range::ALL,
+        }
+    }
+
+    /// The range of the derivative f′ over [t0, t1]: the hull of the coefficients of the hodographs of its pieces
+    /// ([`Segment::hodograph`]); a ray has a constant derivative, which its piece of length 1 carries. A range within
+    /// the parameter resolution is one point: the derivative there, as for [`Nurbs::speed_bound`].
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range of the parameter.
+    /// - `t1`: its end, also ±∞.
+    ///
+    /// # Returns
+    /// A range that holds f′(t) for every t in [t0, t1], up to rounding.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1; a periodic range is finite.
+    ///
+    /// # Cost
+    /// As [`Nurbs::pieces`], O(degree) per piece, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{KnotVector, Nurbs};
+    /// use pm_numerics::Range;
+    ///
+    /// // The hat of a quadratic over [0, 2] climbs with the slope 1 at 0 and falls with −1 at 2.
+    /// let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 2.0, 2.0, 2.0], false).expect("valid knots");
+    /// let hat = Nurbs::function(Arc::new(knots), vec![0.0, 1.0, 0.0]).expect("three coefficients");
+    /// assert_eq!(hat.slope_range(0.0, 2.0), Range::new(-1.0, 1.0));
+    /// ```
+    pub fn slope_range(&self, t0: f64, t1: f64) -> Range {
+        if t0.is_finite() && same_parameter(t0, t1) {
+            return Range::point(self.derivatives_at((t0 + t1) / 2.0, 1)[1]);
+        }
+        let mut range: Option<Range> = None;
+        self.pieces(t0, t1, |s, _| {
+            let wide = compare_exact(s.t0, s.t1, "the ends of a piece as cut from the range") == Ordering::Less;
+            let piece = if wide {
+                Range::hull(s.hodograph().hull()).expect("a piece has a coefficient at least")
+            } else {
+                Range::point(self.derivatives_at(s.t0, 1)[1])
+            };
+            range = Some(range.map_or(piece, |r| r.union(piece)));
+        });
+        range.expect("a range has a piece at least")
+    }
+}
+
 impl NurbsCurve2 {
     /// The curve with its control points held in `bounds`: in them as a whole, because a curve lies in the hull of its
     /// control points, and the same where they lie in them. A fit that overshoots a side the surface does not continue
@@ -864,6 +1024,30 @@ impl CurveEval for NurbsCurve {
     /// The largest bound of the hodographs of its pieces ([`Nurbs::speed_bound`]).
     fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
         Some(Nurbs::speed_bound(self, t0, t1, Vec3::length))
+    }
+
+    /// Not rational: the hulls of the hodographs of the pieces ([`Segment::hodograph`]), united in their order; a ray
+    /// to infinity has a constant derivative, which its piece of length 1 carries. A range within the parameter
+    /// resolution is one point: the derivative there, as for the derivative bound. Rational: the default from the
+    /// tangent cone and the derivative bound, a hodograph of a rational piece having no Bernstein form of its degree.
+    fn derivative_box(&self, t0: f64, t1: f64) -> Box3 {
+        if self.is_rational() {
+            return derivative_box_from(self.tangent_cone(t0, t1), self.derivative_bound(t0, t1));
+        }
+        if t0.is_finite() && same_parameter(t0, t1) {
+            return Box3::from_point(self.derivatives_at((t0 + t1) / 2.0, 1)[1]);
+        }
+        let mut b = Box3::empty();
+        self.pieces(t0, t1, |s, _| {
+            let wide = compare_exact(s.t0, s.t1, "the ends of a piece as cut from the range") == Ordering::Less;
+            let piece = if wide {
+                Box3::from_points(s.hodograph().hull())
+            } else {
+                Box3::from_point(self.derivatives_at(s.t0, 1)[1])
+            };
+            b = b.union(&piece);
+        });
+        b
     }
 
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
@@ -1086,8 +1270,8 @@ mod tests {
     }
 
     use crate::test_support::{
-        check_curve_bounds, check_curve_derivative_bound, check_curve_derivatives, check_curve_transform,
-        check_pcurve_derivative_bound, motion,
+        check_curve_bounds, check_curve_derivative_bound, check_curve_derivative_box, check_curve_derivatives,
+        check_curve_transform, check_pcurve_derivative_bound, motion,
     };
 
     /// A cubic with the inner knots 1, 2.5 and 3 over [0, 4].
@@ -1167,6 +1351,65 @@ mod tests {
         }
         let mid = Nurbs::eval(&q, 0.5);
         assert!((mid - Vec3::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0)).length() < 1e-15);
+    }
+
+    /// The cubic function over the knots of [`curve`] with alternating coefficients: it rises and falls.
+    fn wavy() -> Nurbs<f64> {
+        Nurbs::function(knots(), vec![0.0, 1.0, -0.5, 2.0, 0.0, 1.5, -1.0]).expect("seven coefficients")
+    }
+
+    #[test]
+    fn a_function_rises_and_falls_and_continues_without_a_fold() {
+        let f = wavy();
+        // Its derivative changes sign, which no regular curve on the line may.
+        let slopes: Vec<f64> = (0..=40).map(|k| f.derivatives_at(f64::from(k) / 10.0, 1)[1]).collect();
+        assert!(slopes.iter().any(|&d| d > 0.0) && slopes.iter().any(|&d| d < 0.0));
+        assert!(matches!(
+            Nurbs::new(knots(), f.points().to_vec(), Vec::new()),
+            Err(NurbsError::Singular(_))
+        ));
+        assert_eq!(f.domain(-1e9, 1e9), CurveDomain::unlimited(-1e9, 1e9));
+        // The extension is the rule of the curves: the same as that of the graph (t, f(t)) as a curve in the plane.
+        let graph = NurbsCurve2::new(
+            knots(),
+            // The Greville abscissae of the knots: the graph runs along t.
+            vec![0.0, 1.0 / 3.0, 3.5 / 3.0, 6.5 / 3.0, 9.5 / 3.0, 11.0 / 3.0, 4.0]
+                .into_iter()
+                .zip(f.points().iter())
+                .map(|(t, &c)| Vec2::new(t, c))
+                .collect(),
+            Vec::new(),
+        )
+        .expect("a graph is regular");
+        for t in [-2.0, -0.5, 0.0, 1.7, 4.0, 4.6, 7.0] {
+            let (a, b) = (f.derivatives_at(t, 3), graph.derivatives_at(t, 3));
+            assert!((b[0].x - t).abs() < 1e-12, "the graph runs along t");
+            for (k, (x, y)) in a.iter().zip(b).enumerate() {
+                assert!((x - y.y).abs() < 1e-12, "order {k} at {t}");
+            }
+        }
+        assert_eq!(
+            Nurbs::function(knots(), vec![1.0; 3]).map(|_| ()),
+            Err(NurbsError::PointCount(7, 3))
+        );
+    }
+
+    #[test]
+    fn the_ranges_of_a_function_hold_its_values_and_slopes() {
+        let f = wavy();
+        for (t0, t1) in [(0.0, 4.0), (0.3, 1.7), (2.6, 2.9), (-1.0, 0.5), (3.5, 9.0)] {
+            let (values, slopes) = (f.value_range(t0, t1), f.slope_range(t0, t1));
+            for k in 0..=50 {
+                let t = t0 + (t1 - t0) * k as f64 / 50.0;
+                let d = f.derivatives_at(t, 1);
+                assert!(values.lo() - 1e-12 <= d[0] && d[0] <= values.hi() + 1e-12, "{t}");
+                assert!(slopes.lo() - 1e-12 <= d[1] && d[1] <= slopes.hi() + 1e-12, "{t}");
+            }
+        }
+        assert_eq!(f.value_range(5.0, f64::INFINITY), Range::ALL);
+        let ray = f.slope_range(6.0, f64::INFINITY);
+        assert!((ray.lo() - f.derivatives_at(7.0, 1)[1]).abs() < 1e-12 && ray.hi() - ray.lo() < 1e-12);
+        assert_eq!(f.slope_range(1.7, 1.7), Range::point(f.derivatives_at(1.7, 1)[1]));
     }
 
     #[test]
@@ -1472,6 +1715,25 @@ mod tests {
         let loop_ = closed();
         check_curve_derivative_bound(&loop_, 0.0, 5.0, PIECE_QUALITY);
         assert_eq!(loop_.derivative_bound(-7.0, 13.0), loop_.derivative_bound(0.0, 5.0));
+    }
+
+    #[test]
+    fn the_derivative_box_holds_the_derivatives_over_knots_extension_and_periods() {
+        let c = curve();
+        for (t0, t1) in [(0.0, 4.0), (0.3, 1.7), (2.6, 2.9), (-1.0, 0.5), (3.5, 9.0), (1.7, 1.7)] {
+            check_curve_derivative_box(&c, t0, t1);
+        }
+        check_curve_derivative_box(&closed(), -2.0, 7.0);
+        // A ray to infinity has the constant derivative of its piece.
+        let ray = c.derivative_box(6.0, f64::INFINITY);
+        assert!(
+            ray.diagonal() < 1e-9 && ray.center().dist(c.derivative(7.0)) < 1e-9,
+            "{ray:?}"
+        );
+        // Over a point the derivative there.
+        assert_eq!(c.derivative_box(1.7, 1.7), Box3::from_point(c.derivative(1.7)));
+        // A rational arc takes the default from its cone and bound, which holds its derivatives too.
+        check_curve_derivative_box(&quarter(), 0.0, 1.0);
     }
 
     #[test]

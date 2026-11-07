@@ -406,6 +406,38 @@ impl Range {
     }
 }
 
+/// The coordinate ranges of the cross product a × b of two vectors whose coordinates range over `a` and `b`, by
+/// interval arithmetic per coordinate: a_y · b_z − a_z · b_y and its kin ([`Range::times`], [`Range::plus`]). E.g. the
+/// normals S_u × S_v of a surface over a region from the boxes of its first derivatives there.
+///
+/// # Parameters
+/// - `a`: the ranges of the coordinates x, y, z of the first factor.
+/// - `b`: the ranges of the coordinates of the second factor.
+///
+/// # Returns
+/// The ranges of the coordinates of the product: they hold a × b for every pair of vectors of the two boxes, up to the
+/// rounding of the products; wider than that set, because each coordinate is bounded on its own.
+///
+/// # Preconditions
+/// No end of a range is NaN.
+///
+/// # Cost
+/// O(1): six interval products.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{Range, cross_of_ranges};
+///
+/// // x × y = z exactly; a box of the second factor about y gives a box of products about z.
+/// let x = [Range::point(1.0), Range::point(0.0), Range::point(0.0)];
+/// let y = [Range::point(0.0), Range::new(0.5, 1.0), Range::point(0.0)];
+/// assert_eq!(cross_of_ranges(x, y), [Range::point(0.0), Range::point(0.0), Range::new(0.5, 1.0)]);
+/// ```
+pub fn cross_of_ranges(a: [Range; 3], b: [Range; 3]) -> [Range; 3] {
+    let coordinate = |i: usize, j: usize| a[i].times(b[j]).plus(a[j].times(b[i]).scaled(-1.0));
+    [coordinate(1, 2), coordinate(2, 0), coordinate(0, 1)]
+}
+
 /// Aborts on a range [lo, hi] with lo > hi. Out of line, in a cold function, like the violated preconditions of the
 /// comparisons: [`Range::new`] is inlined into every caller, and an `assert!` with its message in place would keep the
 /// ends on the stack on the path of the check.
@@ -437,6 +469,33 @@ mod tests {
         assert_eq!(
             Range::new(1.0, 2.0).times(Range::new(0.0, f64::INFINITY)),
             Range::new(0.0, f64::INFINITY)
+        );
+    }
+
+    #[test]
+    fn the_cross_product_of_ranges_holds_every_cross_product_of_their_vectors() {
+        let a = [Range::new(-0.5, 1.0), Range::new(2.0, 2.5), Range::new(-1.0, -0.25)];
+        let b = [Range::new(0.25, 0.75), Range::new(-2.0, 1.0), Range::new(3.0, 3.5)];
+        let c = cross_of_ranges(a, b);
+        let at = |r: Range, k: usize| r.lo() + (r.hi() - r.lo()) * k as f64 / 3.0;
+        for i in 0..64 {
+            let (k, l) = (i % 4, i / 16);
+            let x = [at(a[0], k), at(a[1], (i / 4) % 4), at(a[2], l)];
+            let y = [at(b[0], l), at(b[1], k), at(b[2], (i / 4) % 4)];
+            let p = [
+                x[1] * y[2] - x[2] * y[1],
+                x[2] * y[0] - x[0] * y[2],
+                x[0] * y[1] - x[1] * y[0],
+            ];
+            for (r, v) in c.iter().zip(p) {
+                assert!(r.lo() - 1e-12 <= v && v <= r.hi() + 1e-12, "{v} outside {r:?}");
+            }
+        }
+        // Points give the cross product itself.
+        let points = |v: [f64; 3]| v.map(Range::point);
+        assert_eq!(
+            cross_of_ranges(points([1.0, 2.0, 3.0]), points([-1.0, 0.5, 2.0])),
+            points([2.5, -5.0, 2.5])
         );
     }
 

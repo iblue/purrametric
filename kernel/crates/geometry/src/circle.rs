@@ -104,6 +104,13 @@ impl CurveEval for Circle {
         Some(conic_speed(self.radius, self.radius, t0, t1))
     }
 
+    /// C′ = ρ · (−sin t · x + cos t · y), the arc cos t · ρy + sin t · (−ρx) about the origin: exact ranges per
+    /// coordinate, the box of the circle itself a quarter period on, moved to the origin.
+    fn derivative_box(&self, t0: f64, t1: f64) -> Box3 {
+        let f = &self.frame;
+        box3(conic_box(Vec3::ZERO, f.y() * self.radius, f.x() * -self.radius, t0, t1))
+    }
+
     /// Periodic.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)
@@ -164,6 +171,20 @@ mod tests {
         }
         let cone = circle().tangent_cone(0.0, 1.0);
         assert!((cone.half_angle() - 0.5).abs() < 1e-10);
+    }
+
+    #[test]
+    fn the_derivative_box_holds_the_derivatives_and_is_exact_at_the_extremes() {
+        for (t0, t1) in [(0.1, 0.4), (-1.0, 2.0), (2.5, 2.5 + PI - 1e-3), (0.0, 7.0)] {
+            check_curve_derivative_box(&circle(), t0, t1);
+        }
+        // Over a whole turn the derivative reaches the radius times the length of each coordinate of x and y.
+        let b = circle().derivative_box(0.0, 7.0);
+        let f = circle().frame;
+        for k in 0..3 {
+            let reach = 2.0 * Vec3::new(f.x().component(k), f.y().component(k), 0.0).length();
+            assert!((b.max.component(k) - reach).abs() < 1e-12 && (b.min.component(k) + reach).abs() < 1e-12);
+        }
     }
 
     #[test]

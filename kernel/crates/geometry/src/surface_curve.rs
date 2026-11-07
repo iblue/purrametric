@@ -684,7 +684,8 @@ mod tests {
 
     use super::*;
     use crate::test_support::{
-        check_curve_bounds, check_curve_derivative_bound, check_curve_derivatives, check_curve_transform, motion,
+        check_curve_bounds, check_curve_derivative_bound, check_curve_derivative_box, check_curve_derivatives,
+        check_curve_transform, motion,
     };
     use crate::{Circle2, Cylinder, Frame, Frame2, KnotVector, Line2, NurbsCurve2, Plane, Sphere};
 
@@ -940,6 +941,21 @@ mod tests {
         let h = helix();
         let bound = check_curve_derivative_bound(&h, -1.0, 4.0, std::f64::consts::SQRT_2);
         assert!((bound - 2.0).abs() < 1e-15, "{bound}");
+    }
+
+    #[test]
+    fn the_derivative_box_from_the_tangent_cone_and_the_bound_holds_the_derivatives() {
+        // The default of a type without a closed form: the directions of its tangent cone times the speeds up to its
+        // bound, which holds the origin.
+        let h = helix();
+        for (t0, t1) in [(-1.0, 4.0), (0.2, 0.9), (2.0, 2.0)] {
+            check_curve_derivative_box(&h, t0, t1);
+            assert!(h.derivative_box(t0, t1).contains(Vec3::ZERO));
+        }
+        let w = winding();
+        for (t0, t1) in ranges() {
+            check_curve_derivative_box(&w, t0, t1);
+        }
     }
 
     #[test]

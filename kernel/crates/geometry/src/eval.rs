@@ -11,6 +11,7 @@ use pm_numerics::{
     Transform, Vec2, Vec3, classify, compare_exact, larger_exact, parameter_step, part_bounds, smaller_exact,
 };
 
+use crate::analytic_box::box3;
 use crate::chart::Chart;
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, PCurveDerivatives, SurfaceDerivatives};
@@ -57,6 +58,28 @@ pub(crate) fn scale_grid(bounds: &[f64]) -> Vec<f64> {
         .collect();
     at.push(bounds[bounds.len() - 1]);
     at
+}
+
+/// The box of the vectors whose directions lie in `cone` and whose lengths are at most `bound`: per coordinate the
+/// range of the unit directions of the cone ([`NormalCone::coordinate_ranges`]) times [0, bound]. The box of the
+/// derivatives of a curve that knows only its tangent cone and its derivative bound ([`CurveEval::derivative_box`]); it
+/// holds the origin.
+///
+/// # Parameters
+/// - `cone`: the cone of the directions.
+/// - `bound`: the largest length; empty where there is none, which gives the whole space.
+///
+/// # Returns
+/// The box, unbounded where `bound` is ∞ or empty.
+///
+/// # Preconditions
+/// `bound`, if given, is not negative and not NaN.
+///
+/// # Cost
+/// That of [`NormalCone::coordinate_ranges`].
+pub(crate) fn derivative_box_from(cone: NormalCone, bound: Option<f64>) -> Box3 {
+    let speeds = Range::new(0.0, bound.unwrap_or(f64::INFINITY));
+    box3(cone.coordinate_ranges().map(|unit| unit.times(speeds)))
 }
 
 /// A surface (u, v) → (x, y, z).
@@ -507,6 +530,46 @@ pub trait CurveEval {
     /// # Cost
     /// O(1) for the analytic types; for the others one pass over the pieces of the range, as for the bounding box.
     fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64>;
+
+    /// A box that surely contains the derivative C′(t) for every t in [t0, t1]: conservative and deterministic. For
+    /// boxes and cones of composite surfaces whose derivatives are sums of those of curves, e.g. the normal cone of a
+    /// loft, which bounds S_u by interval arithmetic. In closed form where the type has one (the fixed vector of a
+    /// line, the derivative of a conic, itself a conic arc about the origin), from the hodographs of the pieces of a
+    /// NURBS curve that is not rational; otherwise, the default, the box of the directions of the tangent cone times
+    /// the speeds up to the derivative bound ([`derivative_box_from`]), which holds the origin.
+    ///
+    /// Decision: a box, not a direction and a bound of the speed: a cone of directions times [0, bound] holds the zero
+    /// vector, so a sum of such derivatives never excludes zero, and the cone of a cross product with it says nothing.
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range.
+    /// - `t1`: the end of the range.
+    ///
+    /// # Returns
+    /// The box of the derivatives, in model units per unit of the parameter; the whole space where the type has no
+    /// bound it can prove.
+    ///
+    /// # Preconditions
+    /// [t0, t1] lies in the domain.
+    ///
+    /// # Cost
+    /// O(1) for the analytic types; one pass over the pieces of the range for a NURBS curve; the tangent cone and the
+    /// derivative bound by default.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, CurveEval, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // On a quarter of the unit circle from x to y the derivative turns from y to −x.
+    /// let circle = Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 1.0);
+    /// let b = circle.derivative_box(0.0, std::f64::consts::FRAC_PI_2);
+    /// assert!((b.min.x + 1.0).abs() < 1e-15 && b.max.x.abs() < 1e-15);
+    /// assert!(b.min.y.abs() < 1e-15 && (b.max.y - 1.0).abs() < 1e-15);
+    /// ```
+    fn derivative_box(&self, t0: f64, t1: f64) -> Box3 {
+        derivative_box_from(self.tangent_cone(t0, t1), self.derivative_bound(t0, t1))
+    }
 
     /// The part of [t0, t1] in which the curve is defined and regular, with the reason at each end where it ends;
     /// empty, with that reason, where nothing of the request lies there. The request need not lie in the domain.

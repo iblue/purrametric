@@ -24,8 +24,8 @@ use std::sync::Arc;
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
     BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Mat3, Range, Transform, Vec2, Vec3, atan2, compare_exact,
-    compare_with_tolerance, cos, equal_exact, is_sliver, larger_exact, largest_exact, sin_cos, smaller_exact, sqrt,
-    total_order_key,
+    compare_with_tolerance, cross_of_ranges, equal_exact, is_sliver, larger_exact, largest_exact, sin_cos,
+    smaller_exact, sqrt, total_order_key,
 };
 
 use crate::circle::Circle;
@@ -325,26 +325,6 @@ impl SweepSurface {
             }
         }
         out.expect("a box has corners")
-    }
-
-    /// The ranges of the coordinates of the unit directions of `cone` along the axes of the frame: the angle to axis k
-    /// lies within the half angle of the angle γ_k of the axis of the cone to it, and the cosine falls over [0, π].
-    fn unit_ranges(cone: &NormalCone) -> [Range; 3] {
-        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
-        std::array::from_fn(|k| {
-            let gamma = cone.axis().angle(axes[k]);
-            let lo = larger_exact(
-                gamma - cone.half_angle(),
-                0.0,
-                "an angle cut to [0, π]; a tie changes nothing",
-            );
-            let hi = larger_exact(
-                PI - (gamma + cone.half_angle()),
-                0.0,
-                "an angle cut to [0, π]; a tie changes nothing",
-            );
-            Range::new(-cos(hi), cos(lo))
-        })
     }
 
     /// The local derivative by v over the speed of the spine, g = S_v / σ in the coordinates of (N, B, T): (κ·z −
@@ -1132,7 +1112,7 @@ impl SurfaceEval for SweepSurface {
             return NormalCone::all();
         }
         let theta = self.motion.twist_range(v0, v1);
-        let [tx, ty, tz] = SweepSurface::unit_ranges(&tangents);
+        let [tx, ty, tz] = tangents.coordinate_ranges();
         let (hx, hy) = SweepSurface::turned(tx, ty, theta);
         let q = self.local.bounding_box(u0, u1);
         let (x, y, z) = (
@@ -1142,9 +1122,7 @@ impl SurfaceEval for SweepSurface {
         );
         let (big_x, big_y) = SweepSurface::turned(x, y, theta);
         let g = SweepSurface::velocity_ranges(big_x, big_y, z, kappa, self.motion.rate());
-        let h = [hx, hy, tz];
-        let cross = |i: usize, j: usize| h[i].times(g[j]).plus(h[j].times(g[i]).scaled(-1.0));
-        let n = [cross(1, 2), cross(2, 0), cross(0, 1)];
+        let n = cross_of_ranges([hx, hy, tz], g);
         let normals = Box3::new(
             Vec3::new(n[0].lo(), n[1].lo(), n[2].lo()),
             Vec3::new(n[0].hi(), n[1].hi(), n[2].hi()),
