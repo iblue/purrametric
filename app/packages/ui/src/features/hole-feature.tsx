@@ -1,8 +1,9 @@
 // The hole feature: holes at points of sketches, each along the normal of its sketch, cut into the bodies of a scope.
 // A hole has a bore of a diameter and a head that widens it at its start (none, a counterbore or a countersink), starts
 // where its axis enters the part or in the plane of its sketch, ends at a depth (with the drill point beyond) or goes
-// through all, and may carry a cosmetic thread, which is data and no geometry. The page shows the faces the kernel puts
-// the thread on in the preview.
+// through all, and may carry a cosmetic thread, which is data and no geometry. The page fills the measures of the
+// standard holes of metric screws from presets (see `hole-standards`) and shows the faces the kernel puts the thread on
+// in the preview.
 import type { HoleEnd, HoleHead, NameId, Revived, Thread, ThreadExtent } from '@purrametric/protocol';
 import { type AppState, bodyNames, shownAnswer } from '@purrametric/store';
 import { useMemo } from 'react';
@@ -31,6 +32,18 @@ import {
   type SelectionField,
   type SpecOf,
 } from './feature-module';
+import {
+  DEFAULT_FIT,
+  DEFAULT_SIZE,
+  FIT_OPTIONS,
+  hasFit,
+  type HolePreset,
+  PRESET_OPTIONS,
+  presetMeasures,
+  presetOf,
+  sizeOptions,
+  type StandardHole,
+} from './hole-standards';
 
 type HoleSpec = SpecOf<'hole'>;
 type Head = Revived<HoleHead>;
@@ -366,13 +379,84 @@ export function previewedThreadFaces(state: Pick<AppState, 'mode' | 'views'>): r
 /** Properties of a section of the page. */
 type SectionProps = Pick<FeaturePageProps<'hole'>, 'spec' | 'change' | 'failure'>;
 
-/** The section of the shape: the head with its measures and the diameter of the bore. */
+/**
+ * The standard hole the measures of `spec` are, if any ([`presetOf`]).
+ *
+ * # Cost
+ * That of [`presetOf`].
+ */
+export function standardOf(spec: HoleSpec): StandardHole | null {
+  return presetOf({ diameter: spec.shape.diameter, head: spec.shape.head, thread: spec.thread });
+}
+
+/**
+ * The hole made the standard hole `standard`: its bore, its head and its thread as the preset gives them
+ * ([`presetMeasures`]); everything else as it was.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withStandard(spec: HoleSpec, standard: StandardHole): HoleSpec {
+  const measures = presetMeasures(standard, spec.thread);
+  return {
+    ...spec,
+    shape: { ...spec.shape, diameter: measures.diameter, head: measures.head },
+    thread: measures.thread,
+  };
+}
+
+/**
+ * The presets the page offers for a hole: the standard ones, and the custom one only while the hole is custom, since
+ * it is no choice but what a hole is whose measures no preset gives: a measure changed by hand makes it.
+ */
+function presetOptions(standard: StandardHole | null) {
+  return standard === null ? PRESET_OPTIONS : PRESET_OPTIONS.filter((option) => option.value !== 'custom');
+}
+
+/** The fields of the presets: which standard hole, of which size and, for a screw that passes, of which series. */
+function PresetFields({ spec, change }: Pick<SectionProps, 'spec' | 'change'>) {
+  const standard = standardOf(spec);
+  const choose = (preset: HolePreset) => {
+    if (preset !== 'custom') {
+      change(withStandard(spec, { preset, size: standard?.size ?? DEFAULT_SIZE, fit: standard?.fit ?? DEFAULT_FIT }));
+    }
+  };
+  return (
+    <>
+      <ChoiceField
+        label="hole.preset"
+        value={standard?.preset ?? 'custom'}
+        options={presetOptions(standard)}
+        change={choose}
+      />
+      {standard !== null && (
+        <ChoiceField
+          label="hole.size"
+          value={standard.size}
+          options={sizeOptions(standard.preset)}
+          change={(size) => change(withStandard(spec, { ...standard, size }))}
+        />
+      )}
+      {standard !== null && hasFit(standard.preset) && (
+        <ChoiceField
+          label="hole.fit"
+          value={standard.fit}
+          options={FIT_OPTIONS}
+          change={(fit) => change(withStandard(spec, { ...standard, fit }))}
+        />
+      )}
+    </>
+  );
+}
+
+/** The section of the shape: the preset, the head with its measures and the diameter of the bore. */
 function ShapeSection({ spec, change, failure }: SectionProps) {
   const { shape } = spec;
   const { head } = shape;
   const withHead = (next: Head) => change({ ...spec, shape: { ...shape, head: next } });
   return (
     <Section title="hole.shapeSection" icon="hole">
+      <PresetFields spec={spec} change={change} />
       <ChoiceField
         label="hole.head"
         value={head.type}

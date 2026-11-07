@@ -216,11 +216,20 @@ export interface ChoiceOption<T extends string> {
   readonly label: MessageKey;
 }
 
+/**
+ * An option of a choice named by a code of a standard, shown as it is: e.g. the size M6 of a metric thread, which
+ * every language writes alike.
+ */
+export interface CodeOption<T extends string> {
+  readonly value: T;
+  readonly code: string;
+}
+
 /** Properties of a choice. */
 export interface ChoiceFieldProps<T extends string> {
   readonly label: MessageKey;
   readonly value: T;
-  readonly options: readonly ChoiceOption<T>[];
+  readonly options: readonly (ChoiceOption<T> | CodeOption<T>)[];
   readonly change: (value: T) => void;
   /** A control in front of the list that belongs to the choice, e.g. the button that reverses a direction. */
   readonly leading?: ReactNode;
@@ -261,7 +270,7 @@ export function ChoiceField<T extends string>({
         >
           {options.map((option) => (
             <option key={option.value} value={option.value}>
-              {t(option.label)}
+              {'code' in option ? option.code : t(option.label)}
             </option>
           ))}
         </select>

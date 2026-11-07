@@ -467,6 +467,49 @@ describe('Shell', () => {
     expect(screen.getByRole('listbox', { name: t('hole.threadFaces') }).textContent).toBe(t('hole.threadFacesEmpty'));
   });
 
+  it('fills the measures of a hole from the presets of the standard holes of metric screws', async () => {
+    const { app } = renderShell();
+    await row(feature('Extrude', 1));
+    fireEvent.click(screen.getByRole('button', { name: t('token.Hole') }));
+    expect(await screen.findByText(t('hole.locationsHint'))).toBeDefined();
+    const draft = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' && mode.draft.spec.type === 'hole' ? mode.draft.spec : null;
+    };
+    const choice = (key: MessageKey) => screen.queryByRole('combobox', { name: t(key) });
+    const chosen = (key: MessageKey) => {
+      const select = choice(key);
+      return select instanceof HTMLSelectElement ? select.value : null;
+    };
+    const choose = (key: MessageKey, value: string) => {
+      const select = choice(key);
+      if (select === null) throw new Error(`the choice ${key}`);
+      fireEvent.change(select, { target: { value } });
+    };
+    // A new hole is a custom one, without a size.
+    expect(chosen('hole.preset')).toBe('custom');
+    expect(choice('hole.size')).toBeNull();
+    choose('hole.preset', 'tapped');
+    expect(draft()?.shape.diameter).toBe(5);
+    expect(draft()?.thread?.designation?.size).toBe('M6');
+    expect(choice('hole.fit')).toBeNull();
+    choose('hole.size', 'M8');
+    expect(draft()?.shape.diameter).toBe(6.8);
+    expect(draft()?.thread).toMatchObject({ majorDiameter: 8, pitch: 1.25 });
+    // The custom one is no choice of a standard hole.
+    expect(screen.queryByRole('option', { name: t('hole.preset.custom') })).toBeNull();
+    choose('hole.preset', 'counterbore');
+    expect(draft()?.thread).toBeNull();
+    expect(draft()?.shape).toMatchObject({ diameter: 9, head: { type: 'counterbore', diameter: 15, depth: 8.6 } });
+    choose('hole.fit', 'fine');
+    expect(draft()?.shape.diameter).toBe(8.4);
+    // A measure typed by hand makes it a custom hole again.
+    const diameter = screen.getByRole('textbox', { name: t('hole.diameter') });
+    fireEvent.change(diameter, { target: { value: '8.5' } });
+    fireEvent.blur(diameter);
+    expect(chosen('hole.preset')).toBe('custom');
+  });
+
   it('opens the page of a new sweep, which waits for regions and the path', async () => {
     renderShell();
     await row(feature('Extrude', 1));
