@@ -2624,11 +2624,11 @@ impl Corners<'_> {
 
 /// What phase B found for the chains of a round.
 pub(super) enum Tracing {
-    /// The sheet, ready to be sewn; boxed, the other variant is two IDs.
+    /// The sheet, ready to be sewn; boxed, the other variant is one ID.
     Traced(Box<Traced>),
-    /// The strips of the blends along the two edges, of different convexity, overlap (B6): the chains need two rounds,
+    /// The strip of the blend along the edge overlaps one of different convexity (B6): the chains need two rounds,
     /// and nothing of the sheet is kept.
-    Overlap(EdgeId, EdgeId),
+    Overlap(EdgeId),
 }
 
 /// The phase B of the chains in general, see the module; stops where strips of different convexity overlap.
@@ -2906,8 +2906,8 @@ fn trace_reaching(
     }
     let (crossed, overlapping, stretch_ends, rim_mitres) = builder.crossed(&traced, &ends)?;
     builder.free_mitres.extend(rim_mitres);
-    if let Some((i, j)) = mixed_overlap(&traced, &crossed, &overlapping) {
-        return Ok(Attempt::Done(Tracing::Overlap(traced[i].edge, traced[j].edge)));
+    if let Some((i, _)) = mixed_overlap(&traced, &crossed, &overlapping) {
+        return Ok(Attempt::Done(Tracing::Overlap(traced[i].edge)));
     }
     mitre_extensions(world, &mut traced, &ends, &crossed);
     let mut meets = builder.meets(&traced, &ends, &crossed, &stretch_ends);
@@ -9148,7 +9148,7 @@ impl<'w> Builder<'w> {
     ///
     /// # Errors
     /// Those of [`Builder::segments`] and [`Builder::contact_use`]; [`BlendError::TooBig`] where neither contact curve
-    /// lies on its support anywhere beside the edge.
+    /// of a section tangent to its supports lies on its support anywhere beside the edge.
     fn loop_of(
         &mut self,
         others: &[TracedPiece],
@@ -9195,11 +9195,16 @@ impl<'w> Builder<'w> {
         // TooBig also where one side alone lies off its support everywhere, which would refuse the notch of a narrow
         // face; Overflow, which says that the options allow no resolution, while they allow the notch on each side
         // and the radius is what does not fit; an error of its own, while TooBig already says that the ball does not
-        // fit between the faces.
+        // fit between the faces. Only for a section tangent to its supports ([`Blended::contacts_tangential`]): a
+        // chamfer touches nothing by construction, and its plane wider than both faces of the edge cuts through to the
+        // faces behind them (a post 3 × 3 chamfered by 5 keeps a triangle of legs 1), which the sewing resolves like
+        // the overflow of each side alone. Rejected: TooBig for a chamfer as well, which refuses a cut that is well
+        // defined.
         let (t0, t1) = piece.edge_range(self.world);
         // A piece beside the edge not longer than the parameter resolution is a sliver, with no strip of its own.
         let beside = Range::new(piece.range.0, piece.range.1).overlap(Range::new(t0, t1));
         if let Some(beside) = beside
+            && piece.blended.contacts_tangential()
             && !segments.iter().any(|s| touches_within(s, beside))
         {
             // Where a contact curve lies along an edge that is rounded itself, the ball does fit (a lid as wide as the

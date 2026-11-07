@@ -5600,3 +5600,96 @@ fn a_top_that_ends_along_the_support_before_the_contact_curve_is_no_wall_that_gr
     let expected = area * height + 10.6 * 8.0 * pad + spandrel(r) * height;
     assert_valid_with_volume(&mut world, body, expected);
 }
+
+#[test]
+fn rounds_meeting_at_the_inner_corner_of_an_end_face_mitre_instead_of_ending_at_its_wall() {
+    // An L-shaped bar, its end face z = 0 an L with the inner corner at (2, 2). The rims (5, 2)–(2, 2) and
+    // (2, 2)–(2, 5) are rounded together. The second ends at the inner corner, where the face y = 2 lies in its cross
+    // section and the top goes on: alone it would end there with that face growing over it. With the other round at
+    // the same vertex both run on to the diagonal plane through the corner and meet there. Each round takes its
+    // spandrel over its rim and, beyond, up to the diagonal: over a depth d below its face the length d more, d at its
+    // centroid r − r/(6·(1 − π/4)).
+    let r = 1.0;
+    let (depth, short, long) = (40.0, 3.0, 3.0);
+    let outline = [
+        (0.0, 0.0),
+        (2.0 + short, 0.0),
+        (2.0 + short, 2.0),
+        (2.0, 2.0),
+        (2.0, 2.0 + long),
+        (0.0, 2.0 + long),
+    ];
+    let mut world = World::new();
+    let body = prism_at(&mut world, 1, &outline, -depth, depth);
+    name_all(&mut world);
+    let short_rim = edge_through(&world, body, Vec3::new(3.0, 2.0, 0.0));
+    let along = edge_through(&world, body, Vec3::new(2.0, 3.0, 0.0));
+    fillet(&mut world, body, &[(vec![short_rim, along], r)]).expect("the rounds");
+    let area = (2.0 + short) * 2.0 + 2.0 * long;
+    let beyond = r - spandrel_centroid(r);
+    let removed = spandrel(r) * (short + beyond) + spandrel(r) * (long + beyond);
+    assert_valid_with_volume(&mut world, body, area * depth - removed);
+}
+
+#[test]
+fn a_wide_chamfer_at_a_corner_runs_through_the_narrow_chamfer_around_the_plate() {
+    // A plate 40 × 30 × 6, the four edges of its top chamfered by w = 0.5, then the vertical edge at (40, 30) by
+    // c = 5. The wide chamfer ends at the corner of the narrow ones and runs on through both up to the top, which it
+    // cuts: over its triangle (legs c) the plate is 6 high less what the narrow chamfers took, w − min(x, y) where the
+    // smaller distance from the sides lies below w, which integrates to w²c − 2w³/3. The narrow chamfers took
+    // (w²/2) · 140 less 4 · w³/3 where they meet at the corners.
+    let (w, c, height) = (0.5, 5.0, 6.0);
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 30.0, height));
+    name_all(&mut world);
+    let top: Vec<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| compare_with_tolerance(e.space_box().min.z, height, LINEAR_RESOLUTION) == Comparison::Within)
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(top.len(), 4, "the rim of the top");
+    chamfer(&mut world, body, top, w, w).expect("the narrow chamfers");
+    name_all(&mut world);
+    let corner = edge_through(&world, body, Vec3::new(40.0, 30.0, height / 2.0));
+    chamfer(&mut world, body, vec![corner], c, c).expect("the wide chamfer");
+    let narrow = w * w / 2.0 * 140.0 - 4.0 * w * w * w / 3.0;
+    let wide = height * c * c / 2.0 - (w * w * c - 2.0 * w * w * w / 3.0);
+    assert_valid_with_volume(&mut world, body, 40.0 * 30.0 * height - narrow - wide);
+}
+
+#[test]
+fn a_chamfer_wider_than_both_faces_of_a_post_cuts_through_it_to_the_faces_behind() {
+    // A post 3 × 3 × 20, its vertical edge at (3, 3) chamfered by w = 5 on both faces: the plane x + y = 1 runs
+    // beyond both faces of the edge and cuts the faces behind them, which keep the triangle (0, 0), (1, 0), (0, 1).
+    let (side, w, height) = (3.0, 5.0, 20.0);
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(side, side, height));
+    name_all(&mut world);
+    let edge = edge_through(&world, body, Vec3::new(side, side, height / 2.0));
+    chamfer(&mut world, body, vec![edge], w, w).expect("the chamfer through the post");
+    let leg = 2.0 * side - w;
+    assert_valid_with_volume(&mut world, body, leg * leg / 2.0 * height);
+}
+
+#[test]
+fn a_chamfer_wider_than_both_faces_of_a_post_on_a_plate_cuts_through_it_down_to_the_plate() {
+    // The post 3 × 3 × 20 of the free post standing on a plate 20 × 20 × 5: the plane x + y = 21 cuts the post down to
+    // the triangle (10, 10), (11, 10), (10, 11) and ends on the top of the plate, which grows over the rest of the
+    // foot.
+    let (side, w, height) = (3.0, 5.0, 20.0);
+    let mut world = World::new();
+    let plate = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 5.0));
+    let post = block(
+        &mut world,
+        2,
+        Vec3::new(10.0, 10.0, 5.0),
+        Vec3::new(10.0 + side, 10.0 + side, 5.0 + height),
+    );
+    let body = world.boolean(plate, &[post], BoolOp::Unite).expect("the union").bodies[0];
+    name_all(&mut world);
+    let edge = edge_through(&world, body, Vec3::new(10.0 + side, 10.0 + side, 5.0 + height / 2.0));
+    chamfer(&mut world, body, vec![edge], w, w).expect("the chamfer through the post");
+    let leg = 2.0 * side - w;
+    assert_valid_with_volume(&mut world, body, 20.0 * 20.0 * 5.0 + leg * leg / 2.0 * height);
+}

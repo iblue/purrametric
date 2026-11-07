@@ -56,7 +56,8 @@ use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
     Range, Vec2, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance, consecutive_stops,
-    floored_tolerance, larger_tolerance, largest_tolerance, orient, part_bound, second_order_reach, smaller_exact,
+    exceeds_local_tolerance, floored_tolerance, larger_tolerance, largest_tolerance, orient, part_bound,
+    second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
@@ -1096,6 +1097,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     let mut beyond_faces: Vec<bool> = Vec::with_capacity(cuts.len());
     for cut in &cuts {
         beyond_faces.push(lies_beyond_its_face(world, traced, cut, &crossing, &support_pieces)?);
+    }
+    for k in handed_over(world, &cuts, &crossing, &support_pieces, &beyond_faces) {
+        beyond_faces[k] = true;
     }
     let beyond_contacts: Vec<bool> = cuts
         .iter()
@@ -3239,6 +3243,84 @@ fn lies_beyond_its_face(
     Ok(true)
 }
 
+/// The cuts of crossing faces that leave a common end with the cut of a face that does not grow, which bounds the
+/// sheet there, to the outside of that face, out of the material, and lie off the face they cut, on the continuation of
+/// its surface: there the sheet leaves the first face across its boundary for the other one, and the continuation of
+/// the first face runs through the air beyond the other. Two narrow faces of an earlier blend that meet at a corner,
+/// crossed by a wide blend that runs on through both up to the face beyond them: the cut of each on the plane of the
+/// other runs off into the air over the face beyond, and as a crossing face neither would be held back by
+/// [`lies_beyond_its_face`]; the piece of the sheet up to those continuations kept a rim off its supports and went.
+///
+/// Decision: the hand-over at a common end with the side of the other face decides, whatever the width of the faces,
+/// and only towards a face that does not grow. The side is the one the cut leaves the end to, against the normal of
+/// the other face there: first order at the point both cuts know. Rejected: a bound on the width of a face, below which
+/// it would not grow, which a slightly wider face of the same arrangement breaks; a hand-over between two crossing
+/// faces, both of which grow up to the sheet along their cuts (C5): at a round running out into the corner of two such
+/// faces their continuations beyond each other are the paths of the rerouting, and taking them away lost the round;
+/// the side of the middle of the cut against the surface of the other face, a projection per pair of cuts, which
+/// raised the projections of a hip roof by 14 %.
+///
+/// # Cost
+/// A pass over the ends of the cuts; for a cut of a crossing face that shares an end with the cut of a face that does
+/// not grow two derivatives and a normal per such pair, and one classification for a cut that leaves to the outside.
+fn handed_over(
+    world: &World,
+    cuts: &[SewCut],
+    crossing: &[FaceId],
+    support_pieces: &BTreeMap<FaceId, Vec<FaceId>>,
+    beyond_faces: &[bool],
+) -> Vec<usize> {
+    // The cuts with faces at each point, with the parameter of the cut there.
+    let mut at_end: BTreeMap<usize, Vec<(usize, f64)>> = BTreeMap::new();
+    for (k, cut) in cuts.iter().enumerate() {
+        if let (SewOther::Face(_), Some([start, end])) = (cut.other, cut.ends) {
+            at_end.entry(start).or_default().push((k, cut.t0));
+            at_end.entry(end).or_default().push((k, cut.t1));
+        }
+    }
+    let face_of = |k: usize| match cuts[k].other {
+        SewOther::Face(f) => f,
+        SewOther::Piece(_) => unreachable!("only cuts with faces are listed at the ends"),
+    };
+    let mut handed = Vec::new();
+    for (k, cut) in cuts.iter().enumerate() {
+        let (SewOther::Face(f), Some(ends)) = (cut.other, cut.ends) else {
+            continue;
+        };
+        if !crossing.contains(&f) {
+            continue;
+        }
+        // The cut leaves each end into its parameter range: at its start forwards, at its end backwards.
+        let leaves_out = [(ends[0], cut.t0, 1.0), (ends[1], cut.t1, -1.0)]
+            .into_iter()
+            .any(|(p, t, inwards)| {
+                let mut bounding = at_end.get(&p).into_iter().flatten().filter(|&&(j, _)| {
+                    let g = face_of(j);
+                    g != f && !crossing.contains(&g) && !beyond_faces[j]
+                });
+                let Some(&first) = bounding.next() else {
+                    return false;
+                };
+                let Some(into) = (cut.curve.derivative(t) * inwards).normalized() else {
+                    return false;
+                };
+                let lever = cut.curve.eval(cut.t0).dist(cut.curve.eval(cut.t1));
+                std::iter::once(&first).chain(bounding).any(|&(j, s)| {
+                    let out = world.face(face_of(j)).normal(cuts[j].on_other.eval(s));
+                    let tol = floored_tolerance(cut.deviation) + floored_tolerance(cuts[j].deviation);
+                    match into.side_within(out, lever, tol) {
+                        Comparison::Greater => true,
+                        Comparison::Less | Comparison::Within => false,
+                    }
+                })
+            });
+        if leaves_out && off_its_face(world, cut, support_pieces) {
+            handed.push(k);
+        }
+    }
+    handed
+}
+
 /// Whether the middle of `cut` lies outside the face it cuts, on the continuation of its surface: outside every piece
 /// of the face, which its imprint splits. False for a cut between two pieces.
 ///
@@ -3255,15 +3337,6 @@ fn off_its_face(world: &World, cut: &SewCut, support_pieces: &BTreeMap<FaceId, V
         .iter()
         .filter(|&&g| world.faces().try_get(g).is_some())
         .all(|&g| world.face(g).classify(middle) == Containment::Outside)
-}
-
-/// Whether the world would take `tol` as a bug on a vertex or an edge: beyond the largest local tolerance.
-fn exceeds_local_tolerance(tol: f64) -> bool {
-    compare_exact(
-        tol,
-        MAX_LOCAL_TOL,
-        "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
-    ) == Ordering::Greater
 }
 
 /// The edge of a cut between the vertices of its ends (a ring edge for a closed cut), once. Its tolerance is the
@@ -3492,6 +3565,12 @@ fn reroute(
             // Behind an edge of the opposite convexity the face grows into the wedge up to the cuts, the wall at the
             // foot of a boss rounded all around; else it shrinks to them.
             let rim = world.lane(from).edge();
+            // The face beyond the rim went with an earlier rerouting: the rim has no convexity left to tell whether
+            // this face grows or shrinks. Decision: the sewing fails. Rejected: a side by the convexity before the
+            // sewing, which a rim of a face that is gone no longer bounds.
+            if rim.lanes().count() < 2 {
+                return Err(BlendError::Unclosed(c));
+            }
             let grows = |k: usize| of_opposite_convexity(traced.pieces[cuts[k].piece].convex, rim);
             let beyond_face = |k: usize| {
                 k < n

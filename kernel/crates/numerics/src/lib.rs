@@ -63,8 +63,9 @@ mod vector;
 pub use accuracy::{
     ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_EXTENT, MODEL_SPACING,
     PARAMETER_RESOLUTION, SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, ball_half_angle, compare_parameters,
-    floored_tolerance, is_sliver, is_tangent_within, larger_tolerance, largest_tolerance, parameter_resolution_at,
-    parameter_step, same_parameter, second_order_angle, second_order_reach, total_order_key, touch_zone,
+    exceeds_local_tolerance, floored_tolerance, is_sliver, is_tangent_within, larger_tolerance, largest_tolerance,
+    parameter_resolution_at, parameter_step, same_parameter, second_order_angle, second_order_reach, total_order_key,
+    touch_zone,
 };
 pub use bernstein::{
     BERNSTEIN_CAPACITY, InnerProductSpace, VectorSpace, bernstein_product, bernstein_split_left, bernstein_split_right,

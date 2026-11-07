@@ -1158,8 +1158,8 @@ fn frame_of(plane: &Plane, frame: &Frame2) -> Frame {
     Frame::from_axes(plane.eval(frame.origin().x, frame.origin().y), x, y, x.cross(y))
 }
 
-/// See [`crate::GeometricAlgorithmsPCurve::on`]. A side of an intersection curve and a sinusoid have no analytic
-/// image: they become curves on the plane.
+/// See [`crate::GeometricAlgorithmsPCurve::on`]. A side of an intersection curve, a sinusoid and a line whose direction
+/// is no unit vector have no analytic image with their parameter: they become curves on the plane.
 ///
 /// Deviation: a curve on a surface is never on a plane where the image folds to an analytic curve, as the curves of
 /// the types that fold do; a side of an intersection curve and a sinusoid do not fold, so their curves on the plane
@@ -1168,10 +1168,14 @@ pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
     match pcurve {
         PCurve::Line2(line) => {
             let origin = line.origin();
-            Curve::Line(Line::new(
-                plane.eval(origin.x, origin.y),
-                plane.frame().in_plane(line.direction()),
-            ))
+            let direction = plane.frame().in_plane(line.direction());
+            // A line in a parameter plane runs at any speed, a circle on a cylinder as a line of the angle per length;
+            // the line in space is parametrised by length, so only a unit direction keeps the parameter.
+            if direction.is_unit() {
+                Curve::Line(Line::new(plane.eval(origin.x, origin.y), direction))
+            } else {
+                Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Plane(*plane), pcurve.clone())))
+            }
         }
         PCurve::Circle2(circle) => Curve::Circle(Circle::new(frame_of(plane, circle.frame()), circle.radius())),
         PCurve::Ellipse2(ellipse) => Curve::Ellipse(Ellipse::new(
@@ -1199,6 +1203,22 @@ mod tests {
 
     use super::*;
     use crate::GeometricAlgorithmsCurve;
+
+    #[test]
+    fn a_line_of_a_parameter_plane_at_any_speed_keeps_its_parameter_on_a_plane() {
+        // A circle of radius 50 on a cylinder is a line of the angle per length in the parameter plane.
+        let speed = 0.02;
+        let plane = Plane::new(Frame::from_axes(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z));
+        let line = PCurve::Line2(Line2::new(Vec2::new(1.0, 2.0), Vec2::new(0.0, speed)));
+        let curve = on(&line, &plane);
+        let t = 25.0;
+        assert!(curve.eval(t).dist(Vec3::new(1.0, 2.0 + speed * t, 0.0)) < 1e-12);
+        let unit = PCurve::Line2(Line2::new(Vec2::new(1.0, 2.0), Vec2::new(0.0, 1.0)));
+        assert!(
+            matches!(on(&unit, &plane), Curve::Line(_)),
+            "a unit direction stays a line"
+        );
+    }
 
     fn frame() -> Frame {
         Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel")

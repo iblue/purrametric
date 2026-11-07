@@ -1,0 +1,5 @@
+description = "The ends of the curves at a point of three cylinders lie beyond the tolerance of the group: the boolean grows it to what they deviate."
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.Unclosed"

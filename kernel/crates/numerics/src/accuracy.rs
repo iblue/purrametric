@@ -101,6 +101,23 @@ pub fn larger_tolerance(a: f64, b: f64) -> f64 {
     )
 }
 
+/// True if the tolerance `tol` lies above [`MAX_LOCAL_TOL`], the bound of a stored tolerance: a vertex or an edge would
+/// take it as a bug. A tolerance at the bound is kept.
+///
+/// # Preconditions
+/// `tol` is not NaN.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn exceeds_local_tolerance(tol: f64) -> bool {
+    compare_exact(
+        tol,
+        MAX_LOCAL_TOL,
+        "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
+    ) == Ordering::Greater
+}
+
 /// `tol`, at least [`LINEAR_RESOLUTION`], the lower bound of every tolerance: an empty tolerance means this value. Only
 /// for tolerances; a measured deviation reported as such keeps its value.
 ///
@@ -320,6 +337,13 @@ pub fn touch_zone(gap: f64, curvature_difference: f64, tol: f64) -> Comparison {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tolerance_at_the_bound_is_kept_and_one_above_exceeds_it() {
+        assert!(!exceeds_local_tolerance(MAX_LOCAL_TOL));
+        assert!(!exceeds_local_tolerance(LINEAR_RESOLUTION));
+        assert!(exceeds_local_tolerance(MAX_LOCAL_TOL * (1.0 + f64::EPSILON)));
+    }
 
     #[test]
     fn the_angle_of_a_touch_is_the_curvature_over_the_width_of_its_zone() {
