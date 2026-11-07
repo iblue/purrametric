@@ -4906,7 +4906,7 @@ fn ball_sector(piece: &super::trace::TracedPiece, x: Vec3) -> Option<BallSector>
     (between(d, r, r.length()) && between(l, d, l.length())).then(|| BallSector {
         centre,
         contacts: [left, right],
-        beyond: piece.blended.beyond_section(x, u),
+        beyond: piece.blended.beyond_section(x, u, centre, left),
     })
 }
 

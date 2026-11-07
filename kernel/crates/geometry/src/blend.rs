@@ -1982,18 +1982,22 @@ impl Blended {
     /// # Parameters
     /// - `x`: the point, anywhere in space.
     /// - `u`: the parameter of the cross section, usually [`Blended::section_through`] `x`.
+    /// - `centre`: [`Blended::centre_at`] at u, which the caller of a sector of the cross section holds anyway.
+    /// - `left`: the contact point on the left at u ([`Blended::contact_at`]), likewise.
     ///
     /// # Returns
     /// The signed distance, in model units.
     ///
     /// # Cost
-    /// Folded O(1): one motion. A blend surface: the exact cross section at u.
+    /// O(1): no evaluation of a surface; a chord one motion.
     ///
     /// # Examples
     /// ```
     /// use std::sync::Arc;
     ///
-    /// use pm_geometry::{BlendSection, BlendStart, BlendSupport, Curve, Frame, Law, Line, NormalSide, Plane, Surface};
+    /// use pm_geometry::{
+    ///     BlendSection, BlendStart, BlendSupport, Curve, Frame, Law, Line, NormalSide, Plane, SupportSide, Surface,
+    /// };
     /// use pm_numerics::{Vec2, Vec3};
     ///
     /// let plane = |normal| Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, normal, Vec3::X).expect("a frame")));
@@ -2014,18 +2018,13 @@ impl Blended {
     /// };
     /// let chord = fold(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)));
     /// // The edge itself lies beyond the chord, on the corner the chamfer takes off.
-    /// assert!(chord.beyond_section(Vec3::new(2.0, 0.0, 0.0), 2.0) > 0.0);
-    /// assert!(chord.beyond_section(chord.centre_at(2.0), 2.0) < 0.0);
+    /// let (centre, left) = (chord.centre_at(2.0), chord.contact_at(SupportSide::Left, 2.0).expect("a plane"));
+    /// assert!(chord.beyond_section(Vec3::new(2.0, 0.0, 0.0), 2.0, centre, left) > 0.0);
+    /// assert!(chord.beyond_section(centre, 2.0, centre, left) < 0.0);
     /// ```
-    pub fn beyond_section(&self, x: Vec3, u: f64) -> f64 {
+    pub fn beyond_section(&self, x: Vec3, u: f64, centre: Vec3, left: Vec3) -> f64 {
         match self.shape {
-            CrossShape::Arc { radius } => {
-                let centre = self.centre_at(u);
-                let radius = self
-                    .contact_at(SupportSide::Left, u)
-                    .map_or(radius, |c| (c - centre).length());
-                (x - centre).length() - radius
-            }
+            CrossShape::Arc { .. } => (x - centre).length() - (left - centre).length(),
             CrossShape::Chord { middle, .. } => {
                 let motion = self.folded().motion(u - self.t_ref);
                 (x - motion.apply_point(middle)).dot(motion.apply_vector(self.shoulder))
@@ -2831,6 +2830,14 @@ mod tests {
     use pm_numerics::{cos, sin, sqrt};
 
     use super::*;
+
+    /// [`Blended::beyond_section`] with the centre and the contact point of its cross section.
+    fn beyond(blended: &Blended, x: Vec3, u: f64) -> f64 {
+        let left = blended
+            .contact_at(SupportSide::Left, u)
+            .expect("a contact point on the left");
+        blended.beyond_section(x, u, blended.centre_at(u), left)
+    }
     use crate::cone::Cone;
     use crate::eval::PCurveEval;
     use crate::fit::FIT_ACCURACY;
@@ -3994,10 +4001,7 @@ mod tests {
                 );
                 let c = b.cross(u).eval(v);
                 assert!(b.surface.eval(c.x, c.y).dist(p) < tol, "the cross curve on the blend");
-                assert!(
-                    b.beyond_section(p, u).abs() < tol,
-                    "the contact point lies on the chord"
-                );
+                assert!(beyond(b, p, u).abs() < tol, "the contact point lies on the chord");
             }
             let curve = b.cross_curve(u);
             assert!(matches!(curve, Curve::Line(_)), "a chord is a line, got {curve:?}");
@@ -4030,10 +4034,10 @@ mod tests {
             );
             assert!(n.dot(middle - m) > 0.0, "the normal leaves the centre");
             assert!(
-                (b.beyond_section(middle + n, u) - 1.0).abs() < tol,
+                (beyond(b, middle + n, u) - 1.0).abs() < tol,
                 "beyond the chord, positive"
             );
-            assert!(b.beyond_section(m, u) < 0.0, "the centre lies on its own side");
+            assert!(beyond(b, m, u) < 0.0, "the centre lies on its own side");
             let section = b.section_through(middle + n, u).expect("folded in closed form");
             assert!(
                 (section - u).abs() < tol,
@@ -4212,7 +4216,7 @@ mod tests {
         assert!(round.contacts_tangential() && round.edges_smooth());
         assert!(round.cross_circle(1.0).is_some());
         // The edge lies r(√2 − 1) beyond the ball.
-        let beyond_ball = round.beyond_section(Vec3::new(2.0, 0.0, 0.0), 2.0);
+        let beyond_ball = beyond(&round, Vec3::new(2.0, 0.0, 0.0), 2.0);
         assert!((beyond_ball - R * (sqrt(2.0) - 1.0)).abs() < 1e-13, "{beyond_ball}");
         let b = fold_convex(&left, &right, &edge, [R, R]).expect("folds");
         let width = R * sqrt(2.0);
@@ -4220,7 +4224,7 @@ mod tests {
         assert!((lo + width * (0.5 + CHORD_RANGE_MARGIN)).abs() < 1e-13);
         assert!((hi - width * (0.5 + CHORD_RANGE_MARGIN)).abs() < 1e-13);
         // The edge lies r/√2 beyond the chord: the corner a chamfer takes off, half the diagonal of the square.
-        let beyond_chord = b.beyond_section(Vec3::new(2.0, 0.0, 0.0), 2.0);
+        let beyond_chord = beyond(&b, Vec3::new(2.0, 0.0, 0.0), 2.0);
         assert!((beyond_chord - R / sqrt(2.0)).abs() < 1e-13, "{beyond_chord}");
         let region = b.surface_region((1.0, 2.0), (lo, hi));
         assert!(
@@ -4347,7 +4351,7 @@ mod tests {
                 < 1e-14
         );
         // The edge lies beyond the chord, seen from the centre: the throat it fills.
-        assert!(b.beyond_section(Vec3::new(0.0, 1.0, 0.0), 1.0) > 0.0);
+        assert!(beyond(&b, Vec3::new(0.0, 1.0, 0.0), 1.0) > 0.0);
         check_chord(&b, [&wall, &floor], [R, 3.0], &[0.0, 1.0, 4.0], CHORD_EXACT);
     }
 
