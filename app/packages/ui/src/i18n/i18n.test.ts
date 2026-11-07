@@ -56,7 +56,6 @@ describe('the codes of a chamfer', () => {
       'Parameter.NothingToBlend',
       'Parameter.ChamferAngleOutOfRange',
       'Parameter.ChamferAngleMissesSupport',
-      'Parameter.ChamferLengthsLeaveWedge',
       'Parameter.ChamferOpeningVaries',
       'Operation.Blend.TooBig',
       'Operation.Blend.CannotRunOut',

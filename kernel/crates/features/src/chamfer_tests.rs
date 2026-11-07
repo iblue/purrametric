@@ -242,20 +242,24 @@ fn equal_lengths_are_the_equal_offsets_whose_contacts_lie_there() {
 }
 
 #[test]
-fn lengths_whose_centre_leaves_the_wedge_have_no_offsets() {
+fn lengths_whose_centre_leaves_the_wedge_have_an_offset_below_zero() {
     let of = |first, second| ChamferMeasure::TwoOffsets {
         first,
         second,
         flip: false,
     };
-    // At a wedge of 60 degrees the left offset is first − second / 2 over sin 60: positive only for second < 2 · first.
+    // At a wedge of 60 degrees the left offset is (first − second / 2) / sin 60, below 0 from second > 2 · first on.
     let opening = 2.0 * FRAC_PI_3;
-    assert_eq!(of(1.0, 5.0).offsets(opening), None);
-    assert_eq!(of(1.0, 2.0).offsets(opening), None, "on the limit");
-    assert!(of(1.0, 1.9).offsets(opening).is_some());
-    assert_eq!(of(5.0, 1.0).offsets(opening), None, "the other side");
-    // A wedge wider than a right angle holds every pair of lengths.
-    assert!(of(1.0, 50.0).offsets(1.0).is_some());
+    let [left, right] = of(1.0, 5.0).offsets(opening).expect("two lengths fit every opening");
+    assert!((left - (1.0 - 2.5) / sin(FRAC_PI_3)).abs() < EPS);
+    assert!((right - (5.0 - 0.5) / sin(FRAC_PI_3)).abs() < EPS);
+    let [left, right] = of(5.0, 1.0).offsets(opening).expect("two lengths fit every opening");
+    assert!(left > 0.0 && right < 0.0, "the other side");
+    let [left, right] = of(1.0, 50.0).offsets(1.0).expect("two lengths fit every opening");
+    assert!(
+        left > 0.0 && right > 0.0,
+        "a wedge wider than a right angle keeps every centre"
+    );
 }
 
 #[test]
@@ -280,15 +284,16 @@ fn only_a_measure_with_two_different_sides_has_a_side() {
 }
 
 #[test]
-fn an_angle_that_cannot_run_between_the_supports_has_no_offsets() {
+fn an_angle_at_or_above_the_opening_has_no_offsets() {
     let of = |angle| ChamferMeasure::OffsetAngle {
         width: 1.0,
         angle,
         flip: false,
     };
-    // Above the opening the chord misses the left support, below a − π/2 the centre leaves the wedge.
+    // At and above the opening the chord misses the left support; below a − π/2 the centre only leaves the wedge.
     assert_eq!(of(0.6).offsets(0.5), None);
-    assert_eq!(of(0.2).offsets(2.0), None);
+    let [_, right] = of(0.2).offsets(2.0).expect("reaches the left support");
+    assert!(right < 0.0, "the centre beyond the right support");
     assert_eq!(of(0.5).offsets(0.5), None, "on the limit");
     assert!(of(0.45).offsets(0.5).is_some());
 }
