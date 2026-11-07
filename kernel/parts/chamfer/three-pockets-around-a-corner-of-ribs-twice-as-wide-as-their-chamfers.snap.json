@@ -1,0 +1,108 @@
+{
+  "test": "chamfer/three-pockets-around-a-corner-of-ribs-twice-as-wide-as-their-chamfers",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 4,
+    "name": "Chamfer 1",
+    "error": "Operation.Blend.NotManifold"
+  },
+  "hash": "723f87fd810d3117",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 18,
+      "edges": 48,
+      "vertices": 32,
+      "genus": 3,
+      "volume": 18953.999999999985,
+      "area": 13932.000000000002,
+      "centroid": [
+        -33.5,
+        33.5,
+        1.5
+      ],
+      "min": [
+        -75.0,
+        -6.0,
+        0.0
+      ],
+      "max": [
+        6.0,
+        75.0,
+        3.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Line 4 Right)›)",
+        "Extrude 1 · Side(Sketch 2 / Line 1)",
+        "Extrude 1 · Side(Sketch 2 / Line 2)",
+        "Extrude 1 · Side(Sketch 2 / Line 3)",
+        "Extrude 1 · Side(Sketch 2 / Line 4)",
+        "Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Line 4 Right)›)",
+        "Extrude 2 · Side(Sketch 1 / Line 1)",
+        "Extrude 2 · Side(Sketch 1 / Line 2)",
+        "Extrude 2 · Side(Sketch 1 / Line 25)",
+        "Extrude 2 · Side(Sketch 1 / Line 26)",
+        "Extrude 2 · Side(Sketch 1 / Line 27)",
+        "Extrude 2 · Side(Sketch 1 / Line 28)",
+        "Extrude 2 · Side(Sketch 1 / Line 3)",
+        "Extrude 2 · Side(Sketch 1 / Line 4)",
+        "Extrude 2 · Side(Sketch 1 / Line 5)",
+        "Extrude 2 · Side(Sketch 1 / Line 6)",
+        "Extrude 2 · Side(Sketch 1 / Line 7)",
+        "Extrude 2 · Side(Sketch 1 / Line 8)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 1296
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 304,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 48,
+        "Classifications": 121,
+        "CurveEvaluations": 3382,
+        "CurveSurfaceIntersections": 24,
+        "FaceIntersections": 24,
+        "LeafCopies": 4,
+        "Projections": 374,
+        "SurfaceEvaluations": 1249,
+        "SurfaceIntersections": 24
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 841,
+        "CurveEvaluations": 22524,
+        "CurveSurfaceIntersections": 1658,
+        "LeafCopies": 64,
+        "NewtonSolves": 100,
+        "NewtonSteps": 8,
+        "Projections": 4228,
+        "RootSteps": 24,
+        "SurfaceEvaluations": 8648,
+        "SurfaceIntersections": 226
+      }
+    }
+  ]
+}
