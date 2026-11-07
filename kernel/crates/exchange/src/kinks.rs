@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    Curve, CurveEval, KnotVector, NurbsCurve, NurbsError, NurbsSurface, Surface, SurfaceEval, insert_knot,
+    Curve, CurveEval, KnotVector, Line, NurbsCurve, NurbsError, NurbsSurface, Surface, SurfaceEval, insert_knot,
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, part_bound, smaller_exact,
@@ -45,6 +45,10 @@ pub(crate) struct KinkedSurface {
     /// The kinks between them: where the surface is closed `kinks[j]` is the lower one of strip j, the last strip
     /// ending on `kinks[0]`; otherwise `kinks[j]` lies between the strips j and j + 1.
     kinks: Vec<Curve>,
+    /// The curves of the edges along the kinks: a line where the surface is ruled, as the kernel holds a straight
+    /// edge. Rising in the same direction as `kinks`, whose parameter is that of the surface and which [`Self::side`]
+    /// needs for it.
+    kink_edges: Vec<Curve>,
     /// Whether the surface is closed along v.
     closed: bool,
     /// How far an edge may pass beside each kink and still cross it: the narrower extent of the strips beside it. A
@@ -243,6 +247,7 @@ impl SplineNet<'_> {
         let u_range = u_knots.range();
         let mut strips = Vec::with_capacity(breaks.len() - 1);
         let mut kink_curves = Vec::with_capacity(kinks.len());
+        let mut kink_edges = Vec::with_capacity(kinks.len());
         for pair in breaks.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             let last_a = knots
@@ -271,6 +276,7 @@ impl SplineNet<'_> {
             if !same_knot(a, domain_start) || closed {
                 let lower: Vec<(Vec3, f64)> = lines.iter().map(|line| line[last_a - p]).collect();
                 kink_curves.push(row_curve(number, &u_knots, &lower, rational)?);
+                kink_edges.push(edge_curve(&kink_curves[kink_curves.len() - 1], &lower, rational));
             }
             let surface = NurbsSurface::new(u_knots.clone(), Arc::new(v_knots), points, weights)
                 .map_err(|e| StepError::Nurbs(number, e))?;
@@ -314,6 +320,7 @@ impl SplineNet<'_> {
         Ok(KinkedSurface {
             strips,
             kinks: kink_curves,
+            kink_edges,
             closed,
             reach,
         })
@@ -330,7 +337,7 @@ fn multiplicity(knots: &[f64], value: f64) -> usize {
     knots.iter().filter(|&&k| same_knot(k, value)).count()
 }
 
-/// The curve of a row of homogeneous control points with the knots across, a line for a ruled surface.
+/// The curve of a row of homogeneous control points with the knots across, with the parameter of the surface.
 fn row_curve(number: u64, knots: &Arc<KnotVector>, row: &[(Vec3, f64)], rational: bool) -> Result<Curve, StepError> {
     let points = row.iter().map(|&(q, w)| q * (1.0 / w)).collect();
     let weights = if rational {
@@ -340,6 +347,17 @@ fn row_curve(number: u64, knots: &Arc<KnotVector>, row: &[(Vec3, f64)], rational
     };
     let curve = NurbsCurve::new(knots.clone(), points, weights).map_err(|e: NurbsError| StepError::Nurbs(number, e))?;
     Ok(Curve::Nurbs(Arc::new(curve)))
+}
+
+/// The curve of an edge along a kink with the curve `kink` of a row: the line through a row of two points of equal
+/// weight, the curve itself otherwise.
+fn edge_curve(kink: &Curve, row: &[(Vec3, f64)], rational: bool) -> Curve {
+    if let ([(p, _), (q, _)], false) = (row, rational)
+        && let Some(direction) = (*q - *p).normalized()
+    {
+        return Curve::Line(Line::new(*p, direction));
+    }
+    kink.clone()
 }
 
 impl Strip {
@@ -734,7 +752,7 @@ fn along_the_kink(
             let (low, high) = if rising { (end, vertex) } else { (vertex, end) };
             let edge = *along.entry((kink, low, high)).or_insert_with(|| {
                 spec.edges.push(BoundaryEdge {
-                    curve: surface.kinks[kink].clone(),
+                    curve: surface.kink_edges[kink].clone(),
                     start: low,
                     end: high,
                 });

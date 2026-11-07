@@ -1056,7 +1056,9 @@ pub(crate) fn pcurve_on(
     };
     let (pcurve, error) = fitted.map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))?;
     let pcurve = match bounds {
-        Some(b) => pcurve.held_in(b),
+        Some(b) => pcurve
+            .held_in(b)
+            .map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))?,
         None => pcurve,
     };
     Ok((PCurve::Nurbs2(Arc::new(pcurve)), error))
