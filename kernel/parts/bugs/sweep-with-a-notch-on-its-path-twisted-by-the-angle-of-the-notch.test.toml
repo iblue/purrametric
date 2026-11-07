@@ -1,0 +1,6 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A profile whose notch of 90 degrees has its tip on the circular path, twisted by exactly 90 degrees: one side of the notch of one end lies on a side of the notch of the other, and the empty space on both sides meets along that edge, a wall of no thickness along a line. No manifold body holds this shape, so the union must refuse it."
+
+[fails]
+feature = "Sweep 1"
+error = "Operation.Boolean.NotManifold"

@@ -6,6 +6,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+# The command line of the tests: `cargo run -p pm-testing`, also by the development server of the UI. The tools beside
+# it in `src/bin` are asked for by name.
+default-run = "pm-testing"
 
 [dependencies]
 pm-analysis = { path = "../analysis" }
