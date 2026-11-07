@@ -1608,7 +1608,7 @@ fn sphere_corner(
                 let near = world.lane(blends[i].lanes[side]).pcurve().eval(end_of((i, k)));
                 let support = BlendSupport::Surface(face.surface().clone(), centre_side(face.facing(), convex));
                 let surface = face.surface();
-                let bounds = surface.domain_around(surface.search_window(near)).bounds();
+                let bounds = surface.search_bounds(near);
                 (support, near, bounds)
             });
         }

@@ -1206,7 +1206,7 @@ impl BlendSurface {
     }
 
     /// The bounds of the unknowns for a Newton from x: where each support by a surface ends near its contact point
-    /// ([`Surface::search_window`], [`crate::Domain::bounds`]), unbounded elsewhere; s on a support by a curve within
+    /// ([`Surface::search_bounds`]), unbounded elsewhere; s on a support by a curve within
     /// the reach of the curve ([`CurveSupport::reach`]), the angle about it unbounded.
     ///
     /// A cross section is solved from a neighbouring one, so its contact points lie near the start, and an end of a
@@ -1215,9 +1215,7 @@ impl BlendSurface {
     /// model.
     fn bounds(&self, x: &[f64; 4]) -> ([f64; 4], [f64; 4]) {
         let near = |side: usize| match self.support_at(side) {
-            BlendSupport::Surface(s, _) => s
-                .domain_around(s.search_window(Vec2::new(x[2 * side], x[2 * side + 1])))
-                .bounds(),
+            BlendSupport::Surface(s, _) => s.search_bounds(Vec2::new(x[2 * side], x[2 * side + 1])),
             BlendSupport::Curve(c) => Box2::new(
                 Vec2::new(c.reach().lo(), f64::NEG_INFINITY),
                 Vec2::new(c.reach().hi(), f64::INFINITY),

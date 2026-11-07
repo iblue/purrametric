@@ -239,6 +239,40 @@ fn a_range_is_cut_at_a_pole_and_nowhere_else() {
 }
 
 #[test]
+fn a_search_is_bound_at_a_pole_beyond_its_window_and_at_no_other_side() {
+    // A cap refined in v, so that the window is short of its pole at v = 0.
+    let interior = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
+    let mut points = Vec::new();
+    for i in 0..4 {
+        points.push(Vec3::new(0.0, 0.0, 2.0));
+        for j in 1..interior.len() + 4 {
+            let (r, (sin, cos)) = (j as f64, sin_cos(i as f64 * 0.4 - 0.6));
+            points.push(Vec3::new(r * cos, r * sin, 2.0 - 0.5 * r));
+        }
+    }
+    let s = NurbsSurface::new(clamped(3, &[]), clamped(3, &interior), points, Vec::new()).expect("a cap with a pole");
+    let s = Surface::Nurbs(Arc::new(s));
+    let start = Vec2::new(0.5, 0.5);
+    assert!(
+        s.search_window(start).min.y > 0.0,
+        "the pole at v = 0 lies beyond the window"
+    );
+    assert_eq!(
+        s.domain_around(s.search_window(start)).bounds().min.y,
+        f64::NEG_INFINITY
+    );
+    let bounds = s.search_bounds(start);
+    assert_eq!(bounds.min.y, 0.0, "the pole binds wherever it lies");
+    assert_eq!(bounds.min.x, f64::NEG_INFINITY, "the side at u = 0 is continued");
+    assert_eq!(bounds.max, Vec2::new(f64::INFINITY, f64::INFINITY));
+    assert_eq!(
+        s.eval(0.5, bounds.min.y),
+        Vec3::new(0.0, 0.0, 2.0),
+        "the surface ends at its pole"
+    );
+}
+
+#[test]
 fn a_parameter_a_rounding_beyond_a_pole_is_the_pole() {
     let s = cap();
     assert_eq!(s.eval(0.5, -1e-13), s.eval(0.5, 0.0));
