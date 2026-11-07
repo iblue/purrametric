@@ -2841,12 +2841,19 @@ impl BlendSurface {
     /// corrector of an intersection on the band no longer converged; the check fails only the fold, a band that moves
     /// forward everywhere passes.
     ///
-    /// Decision: a surface that runs out is checked at its contact points only. Its band closes at a run-out, so that
-    /// no blend beside it takes over and nothing cuts it between its contact curves, and it goes through a fold of its
-    /// shoulder as the rolled surface: the round of r = 20 of two tubes of 7.25 mm that meet in a T has a path of the
-    /// centre of radius 19.27 at the middle of each edge, and the cross curve of the reference there passes through the
-    /// shoulder of the full circle (13.108 from the axes) without a crease. Rejected: trimming the shoulder at the
-    /// crease, a cut of the sheet with itself between its rims, which that reference does not have.
+    /// Decision: a surface that runs out at both ends is checked at its contact points only. Its band closes at both
+    /// run-outs, so that no blend beside it takes over and nothing cuts it between its contact curves, and it goes
+    /// through a fold of its shoulder as the rolled surface: the round of r = 20 of two tubes of 7.25 mm that meet in a
+    /// T has a path of the centre of radius 19.27 at the middle of each edge, and the cross curve of the reference there
+    /// passes through the shoulder of the full circle (13.108 from the axes) without a crease. Rejected: trimming the
+    /// shoulder at the crease, a cut of the sheet with itself between its rims, which that reference does not have.
+    ///
+    /// Addition: a surface that runs out at one end only is checked across its band as any other. At its other end the
+    /// chain goes on into a blend beside it, which cuts the band between its contact curves, and a fold of the shoulder
+    /// there stays in the face: a round of r = 1.5 that runs on from a round of r = 1 into its run-out along an arc
+    /// whose centre path bends more tightly than the radius at the joint (1 − r · κ · cos θ = −0.2 at the shoulder)
+    /// folded its face there, an invalid body, where checked at its contact points only. Rejected: exempting every
+    /// surface that runs out, which built that body.
     ///
     /// # Cost
     /// Per knot an exact cross section and the first derivatives of the fit.
@@ -2871,7 +2878,7 @@ impl BlendSurface {
                     (rate.centre + rate.x).dot(a),
                     "the motion at both contact points, the smaller of which decides; a tie changes nothing",
                 )
-            } else if matches!(self.start, BlendStart::RunOuts(_)) {
+            } else if matches!(self.start, BlendStart::RunOuts(r) if r.ends.iter().all(Option::is_some)) {
                 smaller_exact(
                     wave.range(vl, vl).lo(),
                     wave.range(vr, vr).lo(),
@@ -4363,6 +4370,49 @@ mod tests {
         let (lo, hi) = (t1, domain.range.max.x);
         let box_of_end = b.bounding_box(Box2::new(Vec2::new(lo, -PI), Vec2::new(hi, PI)));
         assert!(box_of_end.diagonal() < 4.0 * (tube + r), "{}", box_of_end.diagonal());
+    }
+
+    #[test]
+    fn a_band_that_runs_out_at_one_end_only_folds_at_its_shoulder_where_one_closed_at_both_ends_does_not() {
+        // The round of r = 20 of two tubes of 7.25 in a T: at the middle of the edge the path of the centre has a
+        // radius of 19.27, below the radius, so that the shoulder runs backwards there while the contact curves run
+        // forward.
+        let (tube, r) = (7.25, 20.0);
+        let both = tubes_in_a_t(tube, r);
+        let (t0, t1) = both.range();
+        assert_eq!(
+            both.band_folds(t0, t1),
+            None,
+            "closed at both run-outs: the contact points only"
+        );
+        let frame = |z: Vec3| Frame::new(Vec3::ZERO, z, z.any_perpendicular()).expect("an axis");
+        let along_x = Surface::Cylinder(Cylinder::new(frame(Vec3::new(1.0, 0.0, 0.0)), tube));
+        let along_y = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 1.0, 0.0)), tube));
+        let plane = Frame::new(Vec3::ZERO, Vec3::new(-1.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 0.0)).expect("a frame");
+        let edge = Curve::Ellipse(crate::Ellipse::new(plane, tube * sqrt(2.0), tube));
+        let half = 0.0;
+        let (start, first) = (
+            seeds(&along_y, &along_x, &edge, t0 / 2.0),
+            seeds(&along_y, &along_x, &edge, t0),
+        );
+        let one = BlendSurface::new(
+            BlendSupport::Surface(along_y, NormalSide::Positive),
+            BlendSupport::Surface(along_x, NormalSide::Positive),
+            circular(Law::Constant(r)),
+            edge,
+            t0,
+            half,
+            BlendStart::RunOuts(BlendRunOuts {
+                start: (t0 / 2.0, start),
+                ends: [Some(first), None],
+            }),
+        )
+        .expect("a ball fits along the half of the edge");
+        // The same band, checked as a surface without run-outs: it folds at the end in the middle of the edge.
+        let at = one
+            .band_folds(t0, half)
+            .expect("the shoulder runs backwards at the middle of the edge");
+        assert!(at > t0 / 2.0, "the fold lies near the middle of the edge: {at}");
     }
 
     #[test]
