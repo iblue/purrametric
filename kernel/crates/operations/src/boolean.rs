@@ -58,7 +58,7 @@ use pm_naming::Name;
 use pm_numerics::{Box3, BoxTree, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, compare_exact};
 use pm_oriented_geometry::faces_space_box;
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, EdgeId, FaceId, VertexId, World};
+use pm_topology::{BodyId, BodyKind, CheckError, CheckScope, Closedness, EdgeId, FaceId, VertexId, World};
 use pm_trace::Module;
 
 /// The operation of a boolean.
@@ -132,8 +132,8 @@ pub enum BooleanError {
     /// cannot run. A topology without seams needs a ring edge on a curve that runs on; the creator of the edge broke
     /// that. Addition to the documentation, which assumes it.
     SeamedRing(EdgeId),
-    /// The cuts do not decide the piece of this face: they end inside it without closing a ring, or a region of it lies
-    /// inside the other operand at one seam and outside at another. Addition to the documentation: what the
+    /// The cuts do not decide the piece of this face: they end inside it without closing a ring, a region of it lies
+    /// inside the other operand at one seam and outside at another, or the result leaves the shell open there. Addition to the documentation: what the
     /// intersections give for operands that touch within their tolerances need not be consistent.
     Unresolved(FaceId),
 }
@@ -303,6 +303,13 @@ pub(crate) fn boolean(
     }
     bodies.append(&mut progress.set_aside);
     let errors = world.check_topology(CheckScope::Operation);
+    // A shell left open: the pieces on both sides of a cut were decided differently from what they share, a seam the
+    // classification of the regions read the other way than its neighbours. The cuts did not decide the piece.
+    if let Some(CheckError::OpenShell { faces, .. }) = errors.iter().find(|e| matches!(e, CheckError::OpenShell { .. }))
+        && let Some(&face) = faces.first()
+    {
+        return Err(BooleanError::Unresolved(face));
+    }
     if !errors.is_empty() {
         Bug::raise(
             BugKind::Check,

@@ -207,8 +207,8 @@ fn coincident_pieces(world: &World, table: &Table, stamped: &Stamped) -> BTreeMa
 /// The class of a region from its pieces lying on the other operand or from its seams; empty if neither decides.
 ///
 /// # Errors
-/// Two seams that contradict each other: an undecided region against a solid, a sheet that does not divide the
-/// target against a sheet.
+/// Two seams or two pieces lying on the other operand that contradict each other: an undecided region against a solid,
+/// a sheet that does not divide the target against a sheet.
 fn region_class(
     world: &World,
     region: &[FaceId],
@@ -218,10 +218,9 @@ fn region_class(
     let on_faces: Vec<Orientation> = region.iter().filter_map(|f| on.get(f).copied()).collect();
     if let Some(&orientation) = on_faces.first() {
         if on_faces.len() != region.len() || on_faces.iter().any(|&o| o != orientation) {
-            inconsistent(
-                face_names(world, region.iter().copied()),
-                "a region mixes pieces lying on the other operand with others".to_string(),
-            );
+            // Pieces on the other operand and others in one region, or on it with both orientations: the cuts that
+            // should part them are missing.
+            return Err(());
         }
         return Ok(Some(Class::On(orientation)));
     }

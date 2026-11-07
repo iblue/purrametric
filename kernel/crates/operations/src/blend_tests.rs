@@ -5553,3 +5553,33 @@ fn a_top_that_ends_along_the_support_before_the_contact_curve_is_no_wall_that_gr
     let expected = area * height + 10.6 * 8.0 * pad + spandrel(r) * height;
     assert_valid_with_volume(&mut world, body, expected);
 }
+
+#[test]
+fn rounds_meeting_at_the_inner_corner_of_an_end_face_mitre_instead_of_ending_at_its_wall() {
+    // An L-shaped bar, its end face z = 0 an L with the inner corner at (2, 2). The rims (5, 2)–(2, 2) and
+    // (2, 2)–(2, 5) are rounded together. The second ends at the inner corner, where the face y = 2 lies in its cross
+    // section and the top goes on: alone it would end there with that face growing over it. With the other round at
+    // the same vertex both run on to the diagonal plane through the corner and meet there. Each round takes its
+    // spandrel over its rim and, beyond, up to the diagonal: over a depth d below its face the length d more, d at its
+    // centroid r − r/(6·(1 − π/4)).
+    let r = 1.0;
+    let (depth, short, long) = (40.0, 3.0, 3.0);
+    let outline = [
+        (0.0, 0.0),
+        (2.0 + short, 0.0),
+        (2.0 + short, 2.0),
+        (2.0, 2.0),
+        (2.0, 2.0 + long),
+        (0.0, 2.0 + long),
+    ];
+    let mut world = World::new();
+    let body = prism_at(&mut world, 1, &outline, -depth, depth);
+    name_all(&mut world);
+    let short_rim = edge_through(&world, body, Vec3::new(3.0, 2.0, 0.0));
+    let along = edge_through(&world, body, Vec3::new(2.0, 3.0, 0.0));
+    fillet(&mut world, body, &[(vec![short_rim, along], r)]).expect("the rounds");
+    let area = (2.0 + short) * 2.0 + 2.0 * long;
+    let beyond = r - spandrel_centroid(r);
+    let removed = spandrel(r) * (short + beyond) + spandrel(r) * (long + beyond);
+    assert_valid_with_volume(&mut world, body, area * depth - removed);
+}
