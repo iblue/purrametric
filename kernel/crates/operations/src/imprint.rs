@@ -399,10 +399,15 @@ fn align_inserted(world: &mut World, edges: &[EdgeId], pieces: &[FaceId]) {
     }
 }
 
-/// The point in the parameter plane in the middle of the first lane of a chain, where the chain is tested.
-fn chain_probe(world: &World, chain: &Chain) -> Vec2 {
+/// Where along the range of the first lane of a chain the chain is tested, in the order of trial: its middle, then the
+/// two golden sections. A neighbour touches a chain at a symmetric place of it (holes in a square grid touch at the
+/// middle of the half rims between their other contacts), and the golden sections share no simple ratio with these.
+const CHAIN_PROBE_FRACTIONS: [f64; 3] = [0.5, 0.381_966_011_250_105_1, 0.618_033_988_749_894_9];
+
+/// The points in the parameter plane where a chain is tested, along its first lane ([`CHAIN_PROBE_FRACTIONS`]).
+fn chain_probes(world: &World, chain: &Chain) -> [Vec2; CHAIN_PROBE_FRACTIONS.len()] {
     let (a, b) = chain.lanes[0].range(world);
-    chain.lanes[0].pcurve.eval((a + b) / 2.0)
+    CHAIN_PROBE_FRACTIONS.map(|fraction| chain.lanes[0].pcurve.eval(a + (b - a) * fraction))
 }
 
 /// The chains of the edges in `face`: a vertex is a node if it lies on a loop of the face or if not exactly two of the
@@ -1169,7 +1174,7 @@ pub(crate) fn try_imprint_face(world: &mut World, face: FaceId, edges: &[Imprint
                 piece,
                 new,
                 pending.iter().filter(|&&c| piece_of[c] == piece),
-                |c| chain_probe(world, &chains[c]),
+                |c| chain_probes(world, &chains[c]),
             )?;
             for c in moved {
                 piece_of[c] = new;
@@ -1183,9 +1188,14 @@ pub(crate) fn try_imprint_face(world: &mut World, face: FaceId, edges: &[Imprint
 }
 
 /// The chains of `pending` (all in `piece` before it was split) that lie in the piece `new` split off it, by the
-/// probe of each: those inside `new`. The two pieces share the inserted chain and part the old piece, and no probe
-/// lies on that chain, so a probe is inside `new` exactly when it is outside what is left of `piece`. Classified is
-/// against the piece with fewer lanes, and a probe outside the box of that piece where the box bounds it
+/// probes of each: those inside `new`. The two pieces share the inserted chain and part the old piece, so a probe off
+/// that chain is inside `new` exactly when it is outside what is left of `piece`. A chain can touch the inserted chain
+/// at a probe, which tells nothing about its side: the next probe of the chain decides. Library part 00398403 has a
+/// grid of holes whose chamfers reach each other exactly, each half rim touching the next at its middle; taken as
+/// lying on that side, a half rim stayed in the ring of its neighbour. A chain on the inserted chain at all its probes
+/// stays where it is. Rejected: a probe off the middle alone, which only moves the place where a grid can fail.
+///
+/// Classified is against the piece with fewer lanes, and a probe outside the box of that piece where the box bounds it
 /// ([`bounding_reach`]) is outside it without classifying: a hole cut into a plate with thousands of pending holes
 /// splits off either the disc or the plate, and only the probes near the disc are classified, against the disc.
 /// Rejected: classifying against `new` always, which cost a classification against the whole plate per pending hole
@@ -1203,7 +1213,7 @@ fn moved_chains<'a>(
     piece: FaceId,
     new: FaceId,
     pending: impl Iterator<Item = &'a usize>,
-    probe: impl Fn(usize) -> Vec2,
+    probes: impl Fn(usize) -> [Vec2; CHAIN_PROBE_FRACTIONS.len()],
 ) -> Result<Vec<usize>, NoRing> {
     let lanes = |f: FaceId| world.face(f).lanes().count();
     let against_new = lanes(new) <= lanes(piece);
@@ -1212,7 +1222,6 @@ fn moved_chains<'a>(
     let mut reach: Option<Option<Box2>> = None;
     let mut moved = Vec::new();
     for &c in pending {
-        let p = probe(c);
         let near = match reach {
             Some(near) => near,
             None => {
@@ -1230,11 +1239,17 @@ fn moved_chains<'a>(
                 near
             }
         };
-        let class = if near.is_none_or(|b| b.contains(p)) {
-            classify(p)?
-        } else {
-            Containment::Outside
-        };
+        let mut class = Containment::Outside;
+        for p in probes(c) {
+            class = if near.is_none_or(|b| b.contains(p)) {
+                classify(p)?
+            } else {
+                Containment::Outside
+            };
+            if !matches!(class, Containment::Boundary(..)) {
+                break;
+            }
+        }
         let moves = if against_new {
             class == Containment::Inside
         } else {
@@ -1589,6 +1604,63 @@ mod tests {
         for e in [ring, first, second] {
             assert_eq!(world.edge(e).lanes().count(), 2);
         }
+    }
+
+    #[test]
+    fn a_probe_on_the_inserted_chain_leaves_the_side_of_a_chain_to_its_next_probe() {
+        let mut world = World::new();
+        let body = plate(&mut world);
+        let face = top(&world, body);
+        let Surface::Plane(plane) = world.face(face).surface().clone() else {
+            panic!("a planar top");
+        };
+        const RADIUS: f64 = 0.5;
+        let centre = Vec3::new(1.0, 1.0, 3.0);
+        let frame = Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(frame, RADIUS));
+        let ring = world.add_edge(circle.clone(), 0.0, TAU, None, None, None, None);
+        let pieces = world.imprint_face(
+            face,
+            &[ImprintEdge {
+                edge: ring,
+                pcurve: circle.on_plane(&plane),
+            }],
+        );
+        let [outer, disc] = pieces[..] else {
+            panic!("the disc and the rest of the face");
+        };
+        let surface = Surface::Plane(plane);
+        let uv = |p: Vec3| surface.uv_of(p, Vec2::ZERO).expect("a point of the plane");
+        let on_ring = uv(centre + Vec3::X * RADIUS);
+        let beyond = uv(centre + Vec3::X * (RADIUS * 2.0));
+        let within = uv(centre);
+        let moved = |piece: FaceId, new: FaceId, probes: [Vec2; 3]| {
+            moved_chains(&world, piece, new, [0].iter(), |_| probes).expect("the pieces have area")
+        };
+        // Whichever piece is the new one, and so whichever the probes are classified against.
+        assert_eq!(
+            moved(disc, outer, [on_ring, beyond, beyond]),
+            vec![0],
+            "beyond the ring"
+        );
+        assert_eq!(
+            moved(outer, disc, [on_ring, beyond, beyond]),
+            Vec::<usize>::new(),
+            "stays beyond"
+        );
+        assert_eq!(
+            moved(outer, disc, [on_ring, within, within]),
+            vec![0],
+            "within the ring"
+        );
+        assert_eq!(
+            moved(disc, outer, [on_ring, within, within]),
+            Vec::<usize>::new(),
+            "stays within"
+        );
+        // All its probes on the chain tell nothing.
+        assert_eq!(moved(disc, outer, [on_ring; 3]), Vec::<usize>::new(), "stays");
+        assert_eq!(moved(outer, disc, [on_ring; 3]), Vec::<usize>::new(), "stays");
     }
 
     #[test]

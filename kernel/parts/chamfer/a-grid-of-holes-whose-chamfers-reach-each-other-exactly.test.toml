@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A plate with three rows of three holes of radius 7.5 at a pitch of 25, chamfered by 5 on the face they open in: the rims of radius 12.5 touch their neighbours exactly and part the face at those points. Volume by hand: 3122622.44 mm3 (the plate, less nine holes, the nine frustums around their rims, and the chamfer around the plate)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 28
+edges = 50
+vertices = 18
+genus = 9
+volume = 3122622.439686664
+area = 192688.19421925407
+centroid = [-1.9618464264654463, -74.67547626534608, -1.9618464264654463]
