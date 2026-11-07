@@ -25,6 +25,10 @@
 //!   each from some of the entities and both together from all (an entity lying on another gives a face from both).
 //!   `COPY`, `MERGE`, `SPLIT` of a boolean:
 //!   the edges it derives from; `INTERSECT`: the edges between the faces it derives from.
+//! - The `SWEPT_BODY` of an extrude or a revolve from entities: every body with a face that feature created from one of
+//!   them.
+//! - The points of a hole: points of sketches (`sQuery(…, VERTEX, …)`), a point entity by its own id or the start, end
+//!   or centre of an entity.
 //! - The axis of a revolve: a line of a sketch (`sQuery`), or an edge query naming one edge.
 //! - `cPlane`: a construction plane of the kernel, from a face, a base plane or another construction plane
 //!   (`qCreatedBy(id + "F0.planeOp")`, also as the plane of a sketch), the points `sQuery(…, VERTEX, "E0.end")` of a
@@ -81,6 +85,10 @@ use pm_topology::{BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef,
 
 use crate::featurescript::{Call, Expr, read_program};
 use crate::sketch_sources::{CircleDirections, SketchSources};
+
+mod hole;
+
+use hole::hole_instance;
 
 /// The most orders of the intersections named by their order in the queries of one extrude that the translation
 /// tries (see `Builder::regions`): 4! for four intersections of one pair, or two pairs of two and one of three. The
@@ -298,6 +306,7 @@ impl FeatureScriptTranslator {
             sketches: BTreeMap::new(),
             own_regions: BTreeMap::new(),
             face_edges: BTreeMap::new(),
+            hole_points: BTreeMap::new(),
             open: None,
             started,
         };
@@ -362,6 +371,9 @@ struct Builder<'a> {
     own_regions: BTreeMap<String, Vec<Region>>,
     /// Per id of such a sketch the edges of its face (see [`Builder::runs_against_face`]).
     face_edges: BTreeMap<String, FaceEdges>,
+    /// Per id of a hole of the program the names of its points in the order of its locations, by which queries into
+    /// the hole name its instances (see [`Builder::hole_face`]).
+    hole_points: BTreeMap<String, Vec<Name>>,
     open: Option<OpenSketch>,
     /// Told the index of every feature before its work, see [`FeatureScriptTranslator::translate`].
     started: &'a mut dyn FnMut(usize),
@@ -382,6 +394,7 @@ impl Builder<'_> {
             "revolve" => self.revolve(&call.args),
             "fillet" => self.fillet(&call.args),
             "chamfer" => self.chamfer(&call.args),
+            "hole" => self.hole(&call.args),
             "cPlane" => self.construction_plane(&call.args),
             "makeQuery" | "sQuery" | "makeId" => Ok(Ok(())),
             _ if f.starts_with('q') => Ok(Ok(())),
@@ -1190,8 +1203,8 @@ impl Builder<'_> {
         reference(self.state(), name).map(Some)
     }
 
-    /// The name of the point of a sketch `sQuery(id + "F0.wireOp", VERTEX, "E0.end")` names: the `start`, `end` or `center`
-    /// of an entity, or a point entity by its own id.
+    /// The name of the point of a sketch `sQuery(id + "F0.wireOp", VERTEX, "E0.end")` names: a point entity by its own
+    /// id, or the `start`, `end` or `center` of an entity ([`point_entity`]).
     ///
     /// # Errors
     /// [`TranslationError::Query`] if the sketch has no such point.
@@ -1199,11 +1212,7 @@ impl Builder<'_> {
         let missing = || query_error("a point a sketch has", query);
         let (sketch, id) = sketch_entity(query).ok_or_else(missing)?;
         let entities = self.sketches.get(sketch).ok_or_else(missing)?;
-        let (entity, part) = match id.rsplit_once('.') {
-            Some((entity, part @ ("start" | "end" | "center"))) => (entity, Some(part)),
-            _ => (id, None),
-        };
-        let name = entities.get(entity).ok_or_else(missing)?;
+        let (name, part) = point_entity(entities, id).ok_or_else(missing)?;
         let solved = &self.sketch_entry(sketch)?.sketch;
         let Ok(SketchObject::Entity(entity)) = solved.object(name) else {
             return Err(missing());
@@ -1866,8 +1875,9 @@ impl Builder<'_> {
             && normal_of(on_wall).is_perpendicular_within(normal_of(other), size, LINEAR_RESOLUTION)
     }
 
-    /// True if `query` mentions a feature the program has not made by this statement or an entity no sketch has. Onshape
-    /// evaluates such a query to nothing, as any object the program does not have.
+    /// True if `query` mentions a feature the program has not made by this statement, or an entity or a point
+    /// ([`point_entity`]) no sketch has. Onshape evaluates such a query to nothing, as any object the program does not
+    /// have.
     ///
     /// Measured on the library: the programs of 00281402, 00426483, 00673209, 00766700 and 00866956 name features by raw
     /// ids that no statement of theirs creates (e.g. `F76PTgu7nN6sp4q_1`), and 00139955 names a fillet of a later
@@ -1886,12 +1896,18 @@ impl Builder<'_> {
             {
                 absent = true;
             }
-            if let Expr::Call(f, _) = e
+            if let Expr::Call(f, args) = e
                 && f == "sQuery"
                 && sketch_entity(e).is_some_and(|(sketch, entity)| {
-                    self.sketches
-                        .get(sketch)
-                        .is_none_or(|entities| entities.get(entity).is_none())
+                    // The lines of the profile of a hole are no entities of a sketch of the program.
+                    !self.hole_points.contains_key(sketch)
+                        && self.sketches.get(sketch).is_none_or(|entities| {
+                            if matches!(args.get(1), Some(Expr::Name(k)) if k == "VERTEX") {
+                                point_entity(entities, entity).is_none()
+                            } else {
+                                entities.get(entity).is_none()
+                            }
+                        })
                 })
             {
                 absent = true;
@@ -1989,6 +2005,14 @@ impl Builder<'_> {
         }
         if is_blend(op) && kind == Some("BLEND_EDGE") {
             return self.blend_edge(id, data, query);
+        }
+        // Decision: an edge of the profile of a hole is unsupported. The swept edge of `core_line_2` and `core_line_3`
+        // is the rim of the bore at the start of the hole ([`Builder::hole_face`]); in the kernel that is the edge
+        // between the face `Bore` and the face the hole starts on, which no name of the kernel tells from the rim where
+        // a hole through all leaves the part. Rejected: the rim nearest to the point along the axis, which would repeat
+        // where the kernel puts the axis and the start of a hole.
+        if hole_instance(op).is_some() {
+            return Err(unsupported(&format!("edge query of a hole {}", describe(query))));
         }
         if !is_sweep(op) || !matches!(kind, Some("CAP_EDGE" | "SWEPT_EDGE")) {
             return Err(TranslationError::Unsupported(format!("edge query {}", describe(query))));
@@ -3269,7 +3293,7 @@ impl Builder<'_> {
     ///
     /// Onshape names the faces of both alike: the swept face of an entity, the cap at the sketch where the sweep
     /// starts (`isStart`) and the cap where it ends. So does the kernel, whose revolve starts at the sketch for one
-    /// direction and at the far end of the second for two.
+    /// direction and at the far end of the second for two. A face query into a hole is [`Builder::hole_face`].
     fn swept_face(&self, query: &Expr) -> Result<FaceCriterion, TranslationError> {
         let Expr::Call(_, args) = query else {
             return Err(query_error("a face query", query));
@@ -3278,6 +3302,9 @@ impl Builder<'_> {
             .first()
             .and_then(Expr::feature_id)
             .ok_or_else(|| query_error("the feature of a face query", query))?;
+        if let Some(instance) = hole_instance(op) {
+            return self.hole_face(id, instance, query);
+        }
         let blend = is_blend(op) && kind_of(args) == Some("BLEND_FACE");
         if !is_sweep(op) && !blend {
             return Err(TranslationError::Unsupported(format!("face query {}", describe(query))));
@@ -3308,6 +3335,60 @@ impl Builder<'_> {
             roles,
             entities,
         })
+    }
+
+    /// The names of the bodies a body query names: the `SWEPT_BODY` of an extrude or a revolve from entities, every
+    /// body of the state with a face that feature created from one of the entities (a face `Side` from it, or a cap
+    /// whose regions it bounds).
+    ///
+    /// Decision: every body with such a face, not the one with the most of the entities. Onshape resolves a query to
+    /// all that derives from what it named, so the pieces of a body a later feature split are all named; the bodies
+    /// one extrude made of regions apart have no entity in common. A body an `Add` joined to an older body is that
+    /// older body, which carries the faces of the tool.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a query of another operation or kind; [`TranslationError::Query`] if no
+    /// body has such a face or the query is malformed.
+    ///
+    /// # Cost
+    /// Per body of the state a pass over its faces per entity of the query.
+    fn queried_bodies(&self, query: &Expr) -> Result<Vec<Name>, TranslationError> {
+        let Expr::Call(f, args) = query else {
+            return Err(query_error("a body query", query));
+        };
+        let refused = || TranslationError::Unsupported(format!("body query {}", describe(query)));
+        if f != "makeQuery" || kind_of(args) != Some("SWEPT_BODY") {
+            return Err(refused());
+        }
+        let (id, op) = args
+            .first()
+            .and_then(Expr::feature_id)
+            .ok_or_else(|| query_error("the feature of a body query", query))?;
+        if !is_sweep(op) {
+            return Err(refused());
+        }
+        let creators = self.creators(id)?;
+        let criteria: Vec<FaceCriterion> = self
+            .disambiguation_entities(args.get(3), query)?
+            .into_iter()
+            .map(|entity| FaceCriterion {
+                creators: creators.clone(),
+                roles: &[Token::Side, Token::Start, Token::End],
+                entities: vec![entity],
+            })
+            .collect();
+        let state = self.state();
+        let names: Vec<Name> = state
+            .bodies()
+            .iter()
+            .map(|&b| state.world().body(b))
+            .filter(|body| body.faces().any(|face| criteria.iter().any(|c| c.matches(face.name()))))
+            .map(|body| body.name().clone())
+            .collect();
+        if names.is_empty() {
+            return Err(query_error("a body named so", query));
+        }
+        Ok(names)
     }
 
     /// The features of the kernel that the feature `id` of the program became: its own and the further ones its
@@ -3571,8 +3652,8 @@ impl ImprintEdge {
 }
 
 /// What a face query of an extrude or a revolve names, structurally: a face the feature `creator` created in one of
-/// `roles`, whose sources (for `Side`), whose regions' bounds (for `Start` and `End`) or the walls of the edge it comes
-/// from (for `Blend`) contain all `entities`.
+/// `roles`, whose sources (for `Side`), whose regions' bounds (for `Start` and `End`), the walls of the edge it comes
+/// from (for `Blend`) or the points of its instance (for the `Bore` of a hole) contain all `entities`.
 #[derive(Clone)]
 struct FaceCriterion {
     /// The features that may have created the face ([`Builder::creators`]).
@@ -3752,6 +3833,9 @@ impl FaceCriterion {
             }
             if *role == Token::Side {
                 bounded.extend(sources.iter().flat_map(entity_origins));
+            } else if *role == Token::Bore {
+                // The face of a hole has the points of its instance as its sources.
+                bounded.extend(sources.iter().cloned());
             } else if *role == Token::Blend {
                 bounded.extend(sources.iter().flat_map(edge_walls));
             } else {
@@ -4190,6 +4274,19 @@ fn plane_definition(
     })
 }
 
+/// The entity of the point `id` of a vertex query of a sketch with the entities `entities` (by their ids in the
+/// program), and the part of it: a point entity by its own id, which may end like a part (`E61.center`), else the
+/// `start`, `end` or `center` of the entity before the last dot. None if the sketch has no such entity.
+fn point_entity<'e>(entities: &'e BTreeMap<String, Name>, id: &'e str) -> Option<(&'e Name, Option<&'e str>)> {
+    if let Some(name) = entities.get(id) {
+        return Some((name, None));
+    }
+    match id.rsplit_once('.') {
+        Some((entity, part @ ("start" | "end" | "center"))) => entities.get(entity).map(|name| (name, Some(part))),
+        _ => None,
+    }
+}
+
 /// The sketch and the entity of `sQuery(id + "F0.wireOp", EDGE, "E1")`.
 fn sketch_entity(query: &Expr) -> Option<(&str, &str)> {
     let Expr::Call(f, args) = query else {
@@ -4508,13 +4605,13 @@ mod tests {
     }
 
     /// The program of a feature function with these statements.
-    fn program(statements: &str) -> String {
+    pub(super) fn program(statements: &str) -> String {
         format!("precondition{{}}\n{{\n{statements}\n}}")
     }
 
     /// The statements of a sketch `F0` on Top: the rectangle 20 × 10 from the origin of the lines `E0` (along x) to
     /// `E3`, and `more`.
-    fn rectangle(more: &str) -> String {
+    pub(super) fn rectangle(more: &str) -> String {
         format!(
             "var sketch = newSketch(context, id + \"F0\", \
              {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
@@ -4528,7 +4625,7 @@ mod tests {
     }
 
     /// An extrude `id` of the regions `entities` by `depth` mm.
-    fn extrude(id: &str, entities: &str, depth: f64) -> String {
+    pub(super) fn extrude(id: &str, entities: &str, depth: f64) -> String {
         format!("extrude(context, id + \"{id}\", {{\"entities\" : {entities}, \"depth\" : {depth:?} * mm}});")
     }
 
@@ -4567,12 +4664,12 @@ mod tests {
         format!("qUnion([{}])", queries.join(", "))
     }
 
-    fn translate(statements: &str) -> Result<Translation, TranslationError> {
+    pub(super) fn translate(statements: &str) -> Result<Translation, TranslationError> {
         FeatureScriptTranslator.translate(&program(statements), Arc::new(NoBugs), &mut |_| {})
     }
 
     /// The volumes of the bodies of the last state of a translation, sorted.
-    fn volumes(translation: &Translation) -> Vec<f64> {
+    pub(super) fn volumes(translation: &Translation) -> Vec<f64> {
         let state = translation.part.current();
         let mut volumes: Vec<f64> = state
             .bodies()
@@ -4583,7 +4680,7 @@ mod tests {
         volumes
     }
 
-    fn assert_volumes(translation: &Translation, expected: &[f64]) {
+    pub(super) fn assert_volumes(translation: &Translation, expected: &[f64]) {
         let got = volumes(translation);
         assert_eq!(got.len(), expected.len(), "{got:?}");
         for (g, e) in got.iter().zip(expected) {
@@ -4591,7 +4688,7 @@ mod tests {
         }
     }
 
-    const ALL_REGIONS: &str = "qUnion([qSketchRegion(id + \"F0\", false)])";
+    pub(super) const ALL_REGIONS: &str = "qUnion([qSketchRegion(id + \"F0\", false)])";
 
     /// The frame of the construction plane the program makes after [`rectangle`] and an extrude of its regions: a line
     /// `E0` from (0, 0) to (20, 0), `E1` on to (20, 10), and so on, with `F2` the plane of the parameters `plane`.
@@ -5588,7 +5685,7 @@ mod tests {
 
     /// The solid `base` (from the sketch `F0` by the extrude `F1`) and a sketch `F2` on the cap of `F1` from the
     /// entity `E0`, its start with `start`, with the statements `entities`.
-    fn on_cap(base: &str, start: bool, entities: &str) -> String {
+    pub(super) fn on_cap(base: &str, start: bool, entities: &str) -> String {
         format!(
             "{base}\nvar sketch = newSketch(context, id + \"F2\", {{\"sketchPlane\" : qUnion([makeQuery(id + \
              \"F1.opExtrude\", \"CAP_FACE\", FACE, {{\"disambiguationData\" : [OSD([sQuery(id + \"F0.wireOp\", EDGE, \
@@ -5938,7 +6035,7 @@ mod tests {
     }
 
     /// The query of an edge or face `kind` of the extrude `F1` from the entities `entities` of the sketch `F0`.
-    fn extrude_query(kind: &str, entity: &str, entities: &[&str], start: &str) -> String {
+    pub(super) fn extrude_query(kind: &str, entity: &str, entities: &[&str], start: &str) -> String {
         let set: Vec<String> = entities
             .iter()
             .map(|e| format!("sQuery(id + \"F0.wireOp\", EDGE, \"{e}\")"))
