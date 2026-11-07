@@ -124,8 +124,8 @@ pub use fit::{
 pub use frame::{AxialSpread, Frame, Frame2};
 pub use intersection_curve::{
     CORRECTOR_TARGET, Condition, Direction, GUIDE_CHUNK_STEPS, GUIDE_PIECE_POINTS, GuideChunk, GuideNode, GuidePoint,
-    IntersectionCurve, IntersectionPCurve, MARCH_ANGLE_MARGIN, MARCH_MAX_ANGLE, MARCH_MIN_STEP, MARCH_STEPS_PER_SPAN,
-    MARCH_TARGET_ANGLE, Side, SurfacePair, TouchZone,
+    IntersectionCurve, IntersectionPCurve, MARCH_ANGLE_MARGIN, MARCH_JUMP_SPANS, MARCH_MAX_ANGLE, MARCH_MIN_STEP,
+    MARCH_STEPS_PER_SPAN, MARCH_TARGET_ANGLE, Side, SurfacePair, TouchZone,
 };
 pub use knots::{BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE};
 pub use line::Line;

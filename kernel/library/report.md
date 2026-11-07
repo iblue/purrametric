@@ -5,8 +5,8 @@
 | Outcome | Parts |
 |---|---|
 | Built | 100 |
-| Correct | 4901 |
-| FeatureFailed | 65 |
+| Correct | 4902 |
+| FeatureFailed | 64 |
 | ReferenceFailed | 148 |
 | TranslationFailed | 50 |
 | Unsupported | 4736 |
@@ -61,7 +61,7 @@ Correct among the supported parts: 93.1 %.
 | Parts | Reason | Example |
 |---|---|---|
 | 14 | Fillet Operation.Blend.Unclosed | 00039647 |
-| 9 | Fillet Operation.Blend.NoCap | 00126663 |
+| 8 | Fillet Operation.Blend.NoCap | 00126663 |
 | 8 | Fillet Operation.Blend.TooBig | 00014088 |
 | 5 | Fillet Operation.Blend.IntersectionFailed | 00730930 |
 | 4 | Fillet Operation.Blend.CannotExtend | 00541491 |
@@ -113,18 +113,18 @@ Correct among the supported parts: 93.1 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00906876 | 15636 | Built |
-| 00380763 | 12969 | ReferenceFailed |
-| 00126663 | 9173 | FeatureFailed |
-| 00546993 | 8626 | Correct |
-| 00124464 | 6377 | Correct |
-| 00229646 | 5833 | Unsupported |
-| 00751904 | 4665 | Unsupported |
-| 00620643 | 4194 | Built |
-| 00646310 | 2767 | ReferenceFailed |
-| 00898553 | 2668 | Correct |
-| 00945693 | 2622 | ReferenceFailed |
-| 00067828 | 2603 | ReferenceFailed |
-| 00309251 | 2336 | ReferenceFailed |
-| 00730930 | 2270 | FeatureFailed |
-| 00297916 | 2083 | Unsupported |
+| 00906876 | 25063 | Built |
+| 00380763 | 11100 | ReferenceFailed |
+| 00126663 | 8359 | FeatureFailed |
+| 00546993 | 8255 | Correct |
+| 00124464 | 5456 | Correct |
+| 00229646 | 4643 | Unsupported |
+| 00751904 | 4543 | Unsupported |
+| 00620643 | 4130 | Built |
+| 00945693 | 3502 | ReferenceFailed |
+| 00646310 | 2695 | ReferenceFailed |
+| 00067828 | 2585 | ReferenceFailed |
+| 00297916 | 2212 | Unsupported |
+| 00309251 | 2193 | ReferenceFailed |
+| 00898553 | 2081 | Correct |
+| 00175349 | 1970 | Unsupported |
