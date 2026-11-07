@@ -180,6 +180,7 @@ pub(crate) fn import_solids(
 ) -> Result<Vec<BodyId>, ImportError> {
     Trace::span(Span::Import, Module::Operations, || {
         check_faces(spec)?;
+        let bound = world.tolerance_bound();
         let faces: Vec<&BoundaryFace> = spec.solids.iter().flat_map(|s| &s.shells).flatten().collect();
         let surfaces: Vec<Surface> = faces.iter().map(|face| surface_for_lanes(spec, face)).collect();
         let mut lanes: Vec<Vec<(usize, &Surface)>> = vec![Vec::new(); spec.edges.len()];
@@ -191,7 +192,7 @@ pub(crate) fn import_solids(
         let geometry: Vec<EdgeGeometry> = lanes
             .iter()
             .enumerate()
-            .map(|(i, lanes)| edge_geometry(spec, i, lanes))
+            .map(|(i, lanes)| edge_geometry(spec, i, lanes, bound))
             .collect::<Result<_, _>>()?;
         let vertices: Vec<VertexId> = spec
             .vertices
@@ -259,11 +260,11 @@ pub(crate) fn import_solids(
             bodies.push(body);
         }
         for (i, &e) in edges.iter().enumerate() {
-            let tol = checked_tolerance(world.edge(e).deviation(), ImportCell::Edge(i))?;
+            let tol = checked_tolerance(world.edge(e).deviation(), ImportCell::Edge(i), bound)?;
             world.edge_mut(e).set_tol(tol);
         }
         for (i, &v) in vertices.iter().enumerate() {
-            let tol = checked_tolerance(world.vertex(v).deviation(), ImportCell::Vertex(i))?;
+            let tol = checked_tolerance(world.vertex(v).deviation(), ImportCell::Vertex(i), bound)?;
             world.vertex_mut(v).set_tol(tol);
         }
         Ok(bodies)
@@ -321,12 +322,12 @@ fn surface_for_lanes(spec: &BoundarySpec, face: &BoundaryFace) -> Surface {
 /// empty where it does not exceed the linear resolution.
 ///
 /// # Errors
-/// [`ImportError::OutOfTolerance`] if the deviation exceeds the largest local tolerance, which an edge or a vertex may
-/// then not get.
-fn checked_tolerance(deviation: f64, cell: ImportCell) -> Result<f64, ImportError> {
+/// [`ImportError::OutOfTolerance`] if the deviation exceeds `bound`, the bound of the world, which an edge or a vertex
+/// may then not get.
+fn checked_tolerance(deviation: f64, cell: ImportCell, bound: f64) -> Result<f64, ImportError> {
     if compare_exact(
         deviation,
-        MAX_LOCAL_TOL,
+        bound,
         "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
     ) == Ordering::Greater
     {
@@ -350,28 +351,39 @@ fn checked_tolerance(deviation: f64, cell: ImportCell) -> Result<f64, ImportErro
 /// side only: it removes the distance from one surface, but the curves of two cylinders in the library lie beside
 /// both, and their feet on either still lay 1.2 · 10⁻³ to 5.9 · 10⁻³ mm from the other.
 ///
+/// A world with a coarser bound of its tolerances ([`pm_topology::World::with_tolerance_bound`], `bound`) takes the curve
+/// of the file up to that bound where the intersection does not replace it: faces that meet tangentially (2 · 10⁻³ mm
+/// apart at 2 · 10⁻³ of a radian in library parts 00018485, 00175349, 00560167) have no intersection to follow.
+///
 /// # Errors
-/// As for [`given`] where the intersection does not replace the curve: [`ImportError::OutOfTolerance`] with the
-/// deviation of the curve from its faces.
-fn edge_geometry(spec: &BoundarySpec, i: usize, lanes: &[(usize, &Surface)]) -> Result<EdgeGeometry, ImportError> {
+/// As for [`given`] where neither replaces the curve: [`ImportError::OutOfTolerance`] with the deviation of the curve
+/// from its faces.
+fn edge_geometry(
+    spec: &BoundarySpec,
+    i: usize,
+    lanes: &[(usize, &Surface)],
+    bound: f64,
+) -> Result<EdgeGeometry, ImportError> {
     let (range, offset) = edge_range(spec, i)?;
-    let failure = match given(spec, i, lanes, range, offset) {
-        Ok((geometry, deviation))
-            if compare_exact(
-                deviation,
-                MAX_LOCAL_TOL,
-                "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
-            ) != Ordering::Greater =>
-        {
-            return Ok(geometry);
-        }
-        Ok((_, deviation)) => ImportError::OutOfTolerance {
-            cell: ImportCell::Edge(i),
+    let beyond = |deviation: f64, bound: f64| {
+        compare_exact(
             deviation,
-        },
-        Err(error) => error,
+            bound,
+            "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
+        ) == Ordering::Greater
     };
-    intersected(spec, i, lanes, range).ok_or(failure)
+    let (coarse, failure) = match given(spec, i, lanes, range, offset, bound) {
+        Ok((geometry, deviation)) if !beyond(deviation, MAX_LOCAL_TOL) => return Ok(geometry),
+        Ok((geometry, deviation)) => (
+            (!beyond(deviation, bound)).then_some(geometry),
+            ImportError::OutOfTolerance {
+                cell: ImportCell::Edge(i),
+                deviation,
+            },
+        ),
+        Err(error) => (None, error),
+    };
+    intersected(spec, i, lanes, range).or(coarse).ok_or(failure)
 }
 
 /// The geometry of edge `i` as the file gives it: its curve over the range of its vertices, the curve of every lane
@@ -388,10 +400,11 @@ fn given(
     lanes: &[(usize, &Surface)],
     (t0, t1): (f64, f64),
     offset: f64,
+    bound: f64,
 ) -> Result<(EdgeGeometry, f64), ImportError> {
     if compare_exact(
         offset,
-        MAX_LOCAL_TOL,
+        bound,
         "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
     ) == Ordering::Greater
     {
@@ -600,7 +613,7 @@ fn check_faces(spec: &BoundarySpec) -> Result<(), ImportError> {
             let whole = face.surface.principal_region(Box2::unbounded());
             for &point in &face.points {
                 let (_, deviation) = face.surface.project(point, whole);
-                checked_tolerance(deviation, ImportCell::Face(i))?;
+                checked_tolerance(deviation, ImportCell::Face(i), MAX_LOCAL_TOL)?;
             }
         }
     }
@@ -1169,6 +1182,30 @@ mod tests {
         };
         assert!(matches!(cell, ImportCell::Edge(_)), "{cell:?}");
         assert!((deviation - 10.0 * MAX_LOCAL_TOL).abs() < 1e-9, "{deviation}");
+    }
+
+    #[test]
+    fn a_world_with_a_coarser_bound_takes_an_edge_off_its_face_up_to_that_bound() {
+        let lifted_by = |height: f64| {
+            let mut spec = block(Vec3::new(1.0, 1.0, 1.0));
+            let Surface::Plane(top) = &spec.solids[0].shells[0][1].surface else {
+                unreachable!("a box has planes")
+            };
+            let f = top.frame();
+            let lifted = Frame::new(f.origin() + Vec3::new(0.0, 0.0, height), f.z(), f.x());
+            spec.solids[0].shells[0][1].surface = Surface::Plane(Plane::new(lifted.expect("not parallel")));
+            spec
+        };
+        let bound = 10.0 * MAX_LOCAL_TOL;
+        let mut world = World::with_tolerance_bound(bound);
+        let bodies = world
+            .import_solids(&lifted_by(5.0 * MAX_LOCAL_TOL), named)
+            .expect("imports");
+        assert_eq!(world.deep_check(None), vec![]);
+        let largest = world.body(bodies[0]).edges().map(|e| e.tolerance()).fold(0.0, f64::max);
+        assert!((largest - 5.0 * MAX_LOCAL_TOL).abs() < 1e-9, "{largest}");
+        let beyond = World::with_tolerance_bound(bound).import_solids(&lifted_by(2.0 * bound), named);
+        assert!(matches!(beyond, Err(ImportError::OutOfTolerance { .. })), "{beyond:?}");
     }
 
     #[test]

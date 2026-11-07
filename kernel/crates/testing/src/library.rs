@@ -30,7 +30,7 @@ use pm_analysis::prelude::*;
 use pm_exchange::{ImportCell, read_step};
 use pm_features::FeatureFailure;
 use pm_naming::{Evidence, Key, Link, LinkKind, NO_RANK, Name, Token};
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec3, classify, compare_exact};
 use pm_protocol::testing::{BodySnapshot, TestFailure};
 use pm_topology::{BodyId, BodyRef, World};
 use serde::{Deserialize, Serialize};
@@ -589,7 +589,19 @@ fn failed(failure: &FeatureFailure) -> LibraryOutcome {
     }
 }
 
+/// The bound of the local tolerances of a reference: the minimum size of features at the largest local tolerance,
+/// `MIN_FEATURE_FACTOR` · `MAX_LOCAL_TOL` = 10⁻² mm, which the import also lets a curve of a file lie off an intersection
+/// and the audit lets the shapes differ. A reference is only measured, and a file that we do not read is no defect of
+/// the data as long as its geometry is right.
+///
+/// Decision: measured on the seven library parts whose references failed the bound of the model: 1.04 · 10⁻³ to
+/// 5.8 · 10⁻³ mm, all below this. Rejected: leaving them failed, which counted them as faults of the data though their
+/// solids are valid in the kernel that wrote them; the same bound for models built here, which have to keep to the model.
+const REFERENCE_TOLERANCE_BOUND: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
+
 /// The world of the STEP file with its solids, and the solids measured.
+///
+/// Decision: a file is read with its tolerances up to [`REFERENCE_TOLERANCE_BOUND`], see there.
 ///
 /// Decision: a solid whose mean thickness 2·V / A lies within the linear resolution of 0 is no solid any kernel
 /// models, but the remains of a broken export: somewhere it is thinner than two points that are one. Library part
@@ -601,7 +613,7 @@ fn failed(failure: &FeatureFailure) -> LibraryOutcome {
 /// A text for the developer if the file cannot be read, a solid fails the full check, cannot be measured or is a
 /// sliver.
 fn read_reference(reference: &[u8]) -> Result<(World, Vec<BodyId>, Vec<Measured>), String> {
-    let mut world = World::new();
+    let mut world = World::with_tolerance_bound(REFERENCE_TOLERANCE_BOUND);
     let bodies = read_step(reference, &mut world, reference_name).map_err(|e| format!("{e:?}"))?;
     if let Some(error) = world.deep_check(None).first() {
         return Err(format!("invalid: {error:?}"));
