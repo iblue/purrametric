@@ -685,6 +685,8 @@ export const en = {
     'The angle between the faces changes along {o0}, so one angle gives no even chamfer. Use two offsets or equal offsets.',
   'error.Parameter.ChamferAngleMissesSupport':
     'At the opening of {o0} a chord at this angle does not run between the faces. Choose another angle.',
+  'error.Parameter.ChamferLengthsLeaveWedge':
+    'At the opening of {o0} no chamfer of these two lengths runs between the faces. Choose other lengths.',
   'error.Parameter.ChamferAngleOutOfRange': 'The angle of the chamfer must lie between 0° and 90°.',
   'error.Reference.WrongKind': 'A reference names the wrong kind of object.',
   'error.Reference.Lost': 'A reference is lost: its object no longer exists. Choose it again.',

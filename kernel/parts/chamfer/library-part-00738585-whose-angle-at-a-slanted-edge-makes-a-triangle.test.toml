@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A chamfer with a width and an angle at an edge that is not right-angled: the width lies along the right support, the chord makes the angle with it, and the triangle gives the contact on the left."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 5
+vertices = 0
+genus = 0
+volume = 50207.04135062457
+area = 11434.381966650091
+centroid = [0.00000000000000002104285157088442, -0.00000000000000031317917185404055, 88.9940642998619]

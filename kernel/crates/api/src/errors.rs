@@ -185,6 +185,11 @@ impl Coded for ParameterError {
                     .objects([edge])
                     .number(*opening);
             }
+            ParameterError::ChamferLengthsLeaveWedge { edge, opening } => {
+                data.segment("ChamferLengthsLeaveWedge")
+                    .objects([edge])
+                    .number(*opening);
+            }
             ParameterError::ChamferOpeningVaries { edge } => {
                 data.segment("ChamferOpeningVaries").objects([edge]);
             }

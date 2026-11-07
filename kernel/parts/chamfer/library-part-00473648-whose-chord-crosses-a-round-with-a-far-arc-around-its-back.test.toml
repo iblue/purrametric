@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A chamfer across the ends of a round cuts the cylinder of the round along a closed section: its near arc bounds the face, the far arc runs around the back and must not be taken."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 25
+edges = 58
+vertices = 32
+genus = 4
+volume = 114995.73518043233
+area = 22772.68327766175
+centroid = [0.17668157547043073, -0.10705311355856724, 10.31376819928781]
