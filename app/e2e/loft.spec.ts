@@ -58,6 +58,12 @@ async function pointAtRegion(page: Page, region: number): Promise<{ readonly x: 
   return found;
 }
 
+/** Picks the region `region` in the view by clicking where the pointer hovers it. */
+async function clickRegion(page: Page, region: number): Promise<void> {
+  const at = await pointAtRegion(page, region);
+  await page.mouse.click(at.x, at.y);
+}
+
 test('a loft between two sketches is opened, built again from picked regions, undone and saved', async ({
   page,
   kernel,
@@ -95,10 +101,8 @@ test('a loft between two sketches is opened, built again from picked regions, un
   expect(await draftLoft(page)).toEqual({ regions: [], start: null });
   const [bottom, top] = regions;
   if (bottom === undefined || top === undefined) throw new Error('two regions');
-  for (const region of [bottom, top]) {
-    const at = await pointAtRegion(page, region);
-    await page.mouse.click(at.x, at.y);
-  }
+  await clickRegion(page, bottom);
+  await clickRegion(page, top);
   expect(await draftLoft(page)).toEqual({ regions: [bottom, top], start: null });
   await previewShown(page);
   await page.locator('.pm-ok').click();
