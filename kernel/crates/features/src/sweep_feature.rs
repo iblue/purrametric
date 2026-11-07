@@ -164,7 +164,14 @@ impl SweepFeature {
     ///    failing, because the shape exists and the user asks for it; ignoring the twist, which builds another shape
     ///    than the one asked for; and cutting at the start of a circle, an arbitrary point the user cannot see, where
     ///    the step would lie away from the profile. No warning: unlike a path that runs through itself nothing about
-    ///    the shape is unexpected.
+    ///    the shape is unexpected. Where the path runs through the tip of a notch of the profile, the tip stays there
+    ///    and the two ends turn their notches against each other about it: from a twist of the angle of the notch up to
+    ///    a full turn less that angle they no longer overlap, the material closes around the path in the plane of the
+    ///    profile, and the empty space on both sides meets only in the tip (at those two twists along an edge). This
+    ///    is a wall of no thickness, which no manifold body holds: the union fails with
+    ///    [`pm_operations::BooleanError::NotManifold`], as for two cubes that touch at a corner and hang together
+    ///    elsewhere. Rejected: a body pinched at the tip, which breaks the invariant of the topology that a vertex has
+    ///    one fan of faces; moving the tip by a small distance, which builds another shape than the one asked for.
     /// 9. **Result** by the operation ([`ToolOperation::apply`]).
     ///
     /// # Errors
