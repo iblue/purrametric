@@ -1,0 +1,14 @@
+# Checked by hand: the volume by the derivation in the description, to 10⁻⁶ of it. Faces, edges and vertices by
+# counting; area and centroid follow from the same faces.
+description = "One edge of the top rim of a block of 20 × 10 × 5 with rounded corners r = 3, by 1 around it: planes over the 36 of its lines and four quarters of a cone."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 40
+vertices = 24
+genus = 0
+volume = 934.994089001968
+area = 625.3650311190457
+centroid = [10.0, 5.0, 2.4389684293950427]

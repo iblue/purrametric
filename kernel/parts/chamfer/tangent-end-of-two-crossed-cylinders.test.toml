@@ -1,0 +1,17 @@
+# Checked by hand: the error, and the body before the feature stays as it was.
+description = "The edge between two equal crossed cylinders by 1: its walls are tangent at its end at the top, and a chamfer has no ball to run out with: CannotRunOut."
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.CannotRunOut"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 8
+vertices = 2
+genus = 0
+volume = 3103.244517641085
+area = 1422.123739082079
+centroid = [-0.000000000000000021178644643551123, 0.000000000000000008583768851742312, 0.0000000000000002363879023345858]

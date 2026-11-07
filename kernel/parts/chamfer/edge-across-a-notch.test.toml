@@ -1,0 +1,14 @@
+# Checked by hand: the volume by the derivation in the description, to 10⁻⁶ of it. Faces, edges and vertices by
+# counting; area and centroid follow from the same faces.
+description = "The two pieces of a top edge of a cube that a notch 2 wide and 2 deep cuts apart, by 1: each loses the triangle 1/2 over its 4."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 30
+vertices = 20
+genus = 0
+volume = 955.9999999999997
+area = 625.313708498985
+centroid = [5.0, 5.186889818688982, 4.980474198047419]

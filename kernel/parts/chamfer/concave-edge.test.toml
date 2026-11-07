@@ -1,0 +1,14 @@
+# Checked by hand: the volume by the derivation in the description, to 10⁻⁶ of it. Faces, edges and vertices by
+# counting; area and centroid follow from the same faces.
+description = "The concave edge of an L of area 64 and height 10 by 1: the chamfer fills the triangle 1/2 over 10."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 644.9999999999998
+area = 523.1421356237313
+centroid = [3.878552971576227, 3.878552971576227, 5.0]

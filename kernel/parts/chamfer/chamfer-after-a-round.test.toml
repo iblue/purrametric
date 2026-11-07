@@ -1,0 +1,14 @@
+# Checked by hand: the volume by the derivation in the description, to 10⁻⁶ of it. Faces, edges and vertices by
+# counting; area and centroid follow from the same faces.
+description = "The round of a top edge by 1, then the other top edge at its end by 1, along the arc of the round and down the vertical edge: a prism over 9 + 9 and, at the arc, a quarter of the triangle turned about its axis, a cone to the apex on the axis, π/6."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 21
+vertices = 13
+genus = 0
+volume = 988.3303828583762
+area = 582.4891299618068
+centroid = [5.044946148684278, 5.031715239940826, 4.968284760059174]

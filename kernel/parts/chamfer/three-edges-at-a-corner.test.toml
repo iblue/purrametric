@@ -1,0 +1,14 @@
+# Checked by hand: the volume by the derivation in the description, to 10⁻⁶ of it. Faces, edges and vertices by
+# counting; area and centroid follow from the same faces.
+description = "Three edges at a corner of a cube by 1, a flat triangle a + b + c = 2w: of the box of side w at the corner the tetrahedron above the triangle stays, w³/6, and beyond it each edge loses its prism over 10 − w."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 21
+vertices = 13
+genus = 0
+volume = 985.6666666666665
+area = 580.5497915878581
+centroid = [5.04417483936422, 5.04417483936422, 4.95582516063578]

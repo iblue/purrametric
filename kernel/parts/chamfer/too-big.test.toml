@@ -1,0 +1,17 @@
+# Checked by hand: the error, and the body before the feature stays as it was.
+description = "The rim of a rod of R = 5 by 6: a contact point lies beyond the axis, TooBig."
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.TooBig"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 785.3981633974486
+area = 471.2388980384684
+centroid = [-0.000000000000000024848083448933725, -0.00000000000000012424041724466862, 5.0]

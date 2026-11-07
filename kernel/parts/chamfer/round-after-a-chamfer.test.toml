@@ -1,0 +1,14 @@
+# Checked by hand: the volume by the derivation in the description, to 10⁻⁶ of it. Faces, edges and vertices by
+# counting; area and centroid follow from the same faces.
+description = "The top contact edge of a chamfer of 2, then rounded by 1: the dihedral there opens 135°, and the round takes (tan(22.5°) − π/8) · 1² over 10."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 979.7848551932561
+area = 583.8109526726263
+centroid = [5.0, 5.089108071988253, 4.9104604995665735]
