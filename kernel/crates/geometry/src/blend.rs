@@ -3,8 +3,7 @@
 //! otherwise the procedural [`BlendSurface`], with its contact curves and cross curves.
 //!
 //! Deviation: the cross sections `Conic` and `Curvature` and the smooth course join with the blends that need them, and
-//! a chamfer that does not fold fails with [`BlendSurfaceError::Unsupported`] until the procedural surface knows
-//! chords.
+//! a chamfer with offsets that vary fails with [`BlendSurfaceError::Unsupported`].
 
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
@@ -18,7 +17,7 @@ use pm_numerics::{
 };
 use pm_trace::{Module, Trace, TraceValue};
 
-use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError};
+use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError, CHORD_PLACE_REACH};
 use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, curve_line, line, points, stations};
 use crate::circle::Circle;
 use crate::circle2::Circle2;
@@ -59,7 +58,7 @@ const CHORD_RANGE_MARGIN: f64 = 1.0;
 /// of an exact curve. Its contact curves lie closer than that and are not two edges of a face; below it the blend fails
 /// with [`BlendSurfaceError::TooNarrow`]. Rejected: the parameter resolution ([`pm_numerics::is_sliver`]), which judges
 /// a range of a parameter and passes bands thinner than any edge can resolve by six orders of magnitude.
-const MIN_CHORD_WIDTH: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+pub(crate) const MIN_CHORD_WIDTH: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
 
 /// A support point of a course: a value at a fraction of the arc length of the edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1039,7 +1038,8 @@ impl Surface {
     /// than the minimum size, where its swallowtail is a detail below it; for a chamfer also where its centre is not
     /// decided (supports nearly parallel) or a contact point lies beyond the axis. Otherwise it is the first t without
     /// a cross section. [`BlendSurfaceError::TooNarrow`] for a chamfer whose contact points lie closer than the minimum
-    /// size. [`BlendSurfaceError::Unsupported`] for a chamfer that does not fold.
+    /// size. [`BlendSurfaceError::Unsupported`] for a chamfer whose offsets vary,
+    /// or that lies on a curve or runs out.
     ///
     /// # Cost
     /// Folded O(1): the cross sections of the supports, the meeting of two lines or circles, a few evaluations; one
@@ -1792,7 +1792,23 @@ impl Blended {
             s.clone()
         });
         let radius = (c.contacts[0].position - c.ball).length();
-        let shoulder = c.x.normalized().expect("the circle of a cross section has a radius");
+        let shape = if surface.is_chord() {
+            let offsets = [SupportSide::Left, SupportSide::Right]
+                .map(|side| (c.contacts[side.index()].position - c.ball).length());
+            CrossShape::Chord {
+                offsets,
+                middle: c.centre,
+                along: c.x,
+                range: (-CHORD_PLACE_REACH, CHORD_PLACE_REACH),
+            }
+        } else {
+            CrossShape::Arc { radius }
+        };
+        let shoulder = if surface.is_chord() {
+            c.y
+        } else {
+            c.x.normalized().expect("the circle of a cross section has a radius")
+        };
         Ok(Blended {
             surface: Surface::Blend(Arc::new(surface)),
             normal_reversed: false,
@@ -1802,7 +1818,7 @@ impl Blended {
             supports,
             centre: c.ball,
             shoulder,
-            shape: CrossShape::Arc { radius },
+            shape,
             map: PlaceMap::Same,
             beta: 0.0,
         })
@@ -2025,10 +2041,16 @@ impl Blended {
     pub fn beyond_section(&self, x: Vec3, u: f64, centre: Vec3, left: Vec3) -> f64 {
         match self.shape {
             CrossShape::Arc { .. } => (x - centre).length() - (left - centre).length(),
-            CrossShape::Chord { middle, .. } => {
-                let motion = self.folded().motion(u - self.t_ref);
-                (x - motion.apply_point(middle)).dot(motion.apply_vector(self.shoulder))
-            }
+            CrossShape::Chord { middle, .. } => match self.procedural() {
+                Some(b) => {
+                    let line = b.circle(u);
+                    (x - line.centre).dot(line.y)
+                }
+                None => {
+                    let motion = self.folded().motion(u - self.t_ref);
+                    (x - motion.apply_point(middle)).dot(motion.apply_vector(self.shoulder))
+                }
+            },
         }
     }
 
@@ -2362,11 +2384,13 @@ impl Blended {
     /// # Cost
     /// A blend surface: an exact cross section and the first derivatives of its fit per knot. Folded: O(1).
     pub fn band_folds(&self, u0: f64, u1: f64) -> Option<f64> {
+        if let Surface::Blend(b) = &self.surface {
+            return b.band_folds(u0, u1);
+        }
         if let CrossShape::Chord { .. } = self.shape {
             return None;
         }
         let (major, minor) = match (&self.surface, self.symmetry) {
-            (Surface::Blend(b), _) => return b.band_folds(u0, u1),
             (_, Some(Symmetry::Translation(_)) | None) => return None,
             (Surface::Torus(t), Some(Symmetry::Rotation(_))) => (t.major(), t.minor()),
             (Surface::Sphere(s), Some(Symmetry::Rotation(_))) => (0.0, s.radius()),
@@ -4823,7 +4847,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chamfer_that_does_not_fold_is_refused_visibly() {
+    fn a_chamfer_that_does_not_fold_is_procedural_and_with_a_varying_course_refused_visibly() {
         let (left, right, line) = opened_planes(FRAC_PI_2);
         let refused = Err(BlendSurfaceError::Unsupported);
         // The caller does not say the edge lies on the supports.
@@ -4836,8 +4860,10 @@ mod tests {
             5.0,
             false,
             SEEDS,
-        );
-        assert_eq!(not_on, refused);
+        )
+        .expect("a chord between two planes");
+        assert!(matches!(&not_on.surface, Surface::Blend(b) if b.is_chord()));
+        assert_eq!(not_on.radius(), None);
         // A course that varies.
         let growing = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 }]);
         let varying = Surface::blend(
@@ -4855,7 +4881,10 @@ mod tests {
         let direct = BlendSurface::new(
             support(&left, NormalSide::Negative),
             support(&right, NormalSide::Negative),
-            chamfer(1.0, 1.0),
+            Arc::new(BlendSection::Chamfer(
+                Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 }]),
+                Law::Constant(1.0),
+            )),
             line,
             0.0,
             5.0,

@@ -35,7 +35,19 @@
 //! between the contact curves closes in a point. The surface has no cross section beyond that end
 //! ([`DomainLimit::NoSection`]).
 //!
-//! Deviation: the cross sections `Chamfer` and `Conic` join with the operations that need them.
+//! **Chord.** A chamfer has the same system with one offset per side: the centre C lies at `left` from the left and at
+//! `right` from the right support. Its cross section is the straight line through both contact points L and R, which
+//! are the feet of C: S(u, v) = M(u) + v · X(u) with M = (L + R) / 2 and X = (R − L) / 2, so that the contact points
+//! lie at v = −1 and v = 1 at every u. The fit carries the same 13 coordinates, its Y the unit normal of the chord in
+//! the plane of the cross section, away from C, which the evaluation does not read; everything else about the fit holds
+//! as for a circle. In v the line is exact, and it ends at [`CHORD_PLACE_REACH`].
+//!
+//! Decision: the half chord as X and the fixed places ±1, not a unit X with v = ±ℓ(u) / 2 as the chord that folds has.
+//! Its contact curves are then straight in the parameter plane, and a fit of X alone also fits the width, which a unit
+//! X would leave to a fit of ℓ. Rejected: a NURBS of degree (5, 1) instead of this surface, which would have to fix its
+//! reach beyond the edge before anyone asks, where the chunks of the fit grow on demand.
+//!
+//! Deviation: the cross section `Conic` joins with the operation that needs it.
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -56,7 +68,7 @@ use pm_numerics::{
 use pm_trace::{Counter, Module, Trace, TraceValue};
 
 use crate::bernstein::{Patch, Segment, cross_product_cone};
-use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law, SupportSide};
+use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law, MIN_CHORD_WIDTH, SupportSide};
 use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, line, points, stations};
 use crate::circle::Circle;
 use crate::curve::Curve;
@@ -80,6 +92,8 @@ use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
 
+#[cfg(test)]
+mod chord_tests;
 mod nearest;
 mod tube;
 
@@ -166,10 +180,18 @@ const CONDITIONED_CORRECTOR_TARGET: f64 = CORRECTOR_TARGET / 1000.0;
 /// [`crate::FIT_ACCURACY`] and the linear resolution.
 pub const CARRIED_CONTACT_ACCURACY: f64 = 2.0 * crate::FIT_ACCURACY;
 
-/// The cross section of a blend at u: the circle and the contact points on it.
+/// How far a chord reaches beyond its centre in the place v: four half chords, so one and a half widths of the band
+/// beyond each contact point. What cuts a band crosses its contact curves near them, and an intersection with a support
+/// needs a little of the surface beyond; a chord has no other end, and every bound of a span needs one. Depends on
+/// nothing else: the unit of v is the half width of the band.
+pub const CHORD_PLACE_REACH: f64 = 4.0;
+
+/// The cross section of a blend at u: the circle and the contact points on it, or the chord through them.
 ///
-/// Invariant: `x` and `y` are perpendicular, of the same length ρ ≤ r; the contact points lie on the circle, the left
-/// one at negative, the right one at positive place v. Established by [`BlendSurface::section`].
+/// Invariant: on a circle `x` and `y` are perpendicular, of the same length ρ ≤ r; the contact points lie on it, the
+/// left one at negative, the right one at positive place v. On a chord `x` is half of the vector from the left to the
+/// right contact point, which lie at v = −1 and v = 1, `centre` the middle between them and `y` the unit normal of the
+/// chord away from `ball`. Established by [`BlendSurface::section`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CrossSection {
     /// The centre of the ball, at distance r from both supports.
@@ -187,18 +209,21 @@ pub struct CrossSection {
 }
 
 /// The fitted cross section of a blend surface at one u in the world, the line u = const of the surface: S(u, v) =
-/// centre + cos v · x + sin v · y.
+/// centre + cos v · x + sin v · y, or centre + v · x on a chord.
 ///
-/// Invariant: `x` and `y` are perpendicular and of the same length within the accuracy of the fit, as the exact cross
-/// section has them ([`CrossSection`]). Established by [`BlendSurface::circle`].
+/// Invariant: on a circle `x` and `y` are perpendicular and of the same length within the accuracy of the fit, as the
+/// exact cross section has them ([`CrossSection`]); on a chord `x` is no zero vector. Established by
+/// [`BlendSurface::circle`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SectionCircle {
     /// The centre M of the circle.
     pub centre: Vec3,
     /// The radius vector X at v = 0.
     pub x: Vec3,
-    /// The radius vector Y at v = π/2.
+    /// The radius vector Y at v = π/2; on a chord its unit normal, which is no part of the line.
     pub y: Vec3,
+    /// The cross section is the chord through the contact points, not a circle.
+    pub chord: bool,
 }
 
 impl SectionPoint {
@@ -234,11 +259,14 @@ impl SectionPoint {
 }
 
 impl SectionCircle {
-    /// The point at the place v: centre + cos v · x + sin v · y.
+    /// The point at the place v: centre + cos v · x + sin v · y, on a chord centre + v · x.
     ///
     /// # Cost
     /// O(1): a sine and a cosine.
     pub fn at(&self, v: f64) -> Vec3 {
+        if self.chord {
+            return self.centre + self.x * v;
+        }
         let (s, c) = sin_cos(v);
         self.centre + self.x * c + self.y * s
     }
@@ -247,7 +275,8 @@ impl SectionCircle {
     /// from p falls monotonically towards it along the circle in both directions (|p − S(v)|² = |p − M|² + ρ² −
     /// 2·ρ·d·cos(v − v*), with d the distance of p from the axis in the plane of the circle), so it is also the
     /// nearest place of every arc that holds it, and the end of an arc nearer in angle is its nearest point otherwise.
-    /// 0 for a point on the axis, from which every place lies equally far.
+    /// 0 for a point on the axis, from which every place lies equally far. On a chord (p − M) · X / |X|², whose
+    /// distance falls monotonically towards it as well.
     ///
     /// Exact for a circle; on the fit, whose `x` and `y` are perpendicular and equally long only within its accuracy,
     /// the nearest point lies off by the relative error of the fit times the radius at most.
@@ -256,6 +285,9 @@ impl SectionCircle {
     /// O(1): an arc tangent.
     pub fn nearest_place(&self, p: Vec3) -> f64 {
         let d = p - self.centre;
+        if self.chord {
+            return d.dot(self.x) / self.x.dot(self.x);
+        }
         atan2(d.dot(self.y), d.dot(self.x))
     }
 
@@ -271,15 +303,17 @@ impl SectionCircle {
     /// O(1): an arc tangent.
     pub fn nearest_in(&self, p: Vec3, v0: f64, v1: f64) -> (f64, bool) {
         let nearest = self.nearest_place(p);
-        match representative_in(nearest, v0, v1, Some(TAU)) {
+        let period = (!self.chord).then_some(TAU);
+        match representative_in(nearest, v0, v1, period) {
             Some(v) => (v, true),
-            None => (clamp_periodic(nearest, v0, v1, Some(TAU)), false),
+            None => (clamp_periodic(nearest, v0, v1, period), false),
         }
     }
 
     /// The circle through the fitted cross section, with the place v as its parameter: centre M, the frame of the
     /// axis X × Y with x along X (so y along the part of Y perpendicular to X), the radius ρ the mean of |X| and |Y|.
-    /// Empty where the cross section contracts to a point within the linear resolution, or X and Y are parallel.
+    /// Empty where the cross section contracts to a point within the linear resolution, or X and Y are parallel, and
+    /// for a chord.
     ///
     /// The fit has X and Y perpendicular and of the same length only within its accuracy (see the invariant), so the
     /// circle deviates from [`SectionCircle::at`] by |cos v·(X − ρ·x) + sin v·(Y − ρ·y)| ≤ |X − ρ·x| + |Y − ρ·y|: half
@@ -295,6 +329,9 @@ impl SectionCircle {
     /// # Cost
     /// Two lengths, a cross product and a frame.
     pub fn to_circle(&self) -> Option<Circle> {
+        if self.chord {
+            return None;
+        }
         let radius = (self.x.length() + self.y.length()) / 2.0;
         let axis = self.x.cross(self.y);
         // A radius within the linear resolution is a point; a radius is not negative.
@@ -543,6 +580,10 @@ pub struct BlendSurface {
     run_outs: [Option<RunOutSection>; 2],
     fits: Arc<BlendFits>,
     placement: Transform,
+    /// Per side the distance of the centre from that support as a fraction of the larger one: 1 on both for a circle,
+    /// the offsets over their larger one for a chord, whose `radius` is the larger one. Derived from `section` by
+    /// [`BlendSurface::new`].
+    offset_scale: [f64; 2],
 }
 
 /// The limit of the cross section at a run-out, where the system of the cross section is singular.
@@ -791,7 +832,8 @@ impl BlendSurface {
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] at the first t where there is no cross section;
-    /// [`BlendSurfaceError::Unsupported`] for a section that is not circular, which only folds so far.
+    /// [`BlendSurfaceError::Unsupported`] for a chamfer whose offsets vary, or that lies on a curve or runs out: its
+    /// cross section has no meaning where a support is a line in it, and a chord without a width has no cross section.
     ///
     /// # Cost
     /// The fit over [t0, t1] ([`BlendSurface::fit_over`]): a few Newton solves of the system of four unknowns per node
@@ -830,7 +872,26 @@ impl BlendSurface {
         let length = match section.as_ref() {
             BlendSection::Circular(law) if law.is_constant() => 0.0,
             BlendSection::Circular(_) => edge.length(t0, t1).map_err(|_| BlendSurfaceError::NoSection(t0))?,
-            BlendSection::Chamfer(..) => return Err(BlendSurfaceError::Unsupported),
+            BlendSection::Chamfer(..) => 0.0,
+        };
+        let offset_scale = match section.as_ref() {
+            BlendSection::Circular(_) => [1.0, 1.0],
+            BlendSection::Chamfer(..) => {
+                let on_curve = matches!(left, BlendSupport::Curve(_)) || matches!(right, BlendSupport::Curve(_));
+                let (Some([l, r]), false, false) = (
+                    section.constant_offsets(),
+                    on_curve,
+                    matches!(start, BlendStart::RunOuts(_)),
+                ) else {
+                    return Err(BlendSurfaceError::Unsupported);
+                };
+                let larger = larger_exact(
+                    l,
+                    r,
+                    "stored sizes of the cross section, the larger of which is its lever; a tie changes nothing",
+                );
+                [l / larger, r / larger]
+            }
         };
         let mut surface = BlendSurface {
             left,
@@ -844,6 +905,7 @@ impl BlendSurface {
             run_outs: [None, None],
             fits: Arc::new(BlendFits::default()),
             placement: Transform::IDENTITY,
+            offset_scale,
         };
         if let BlendStart::RunOuts(r) = start {
             for (k, end) in r.ends.iter().enumerate() {
@@ -1137,10 +1199,26 @@ impl BlendSurface {
 
     /// σ of a support: 1 if the centre lies on the side of its normal, −1 otherwise.
     fn sigma(&self, side: usize) -> f64 {
-        match self.support_at(side) {
+        let sign = match self.support_at(side) {
             BlendSupport::Surface(_, c) => c.sign(),
             // The normal about a curve points at the centre.
             BlendSupport::Curve(_) => 1.0,
+        };
+        sign * self.offset_scale[side]
+    }
+
+    /// Whether the cross section is a chord ([`BlendSection::Chamfer`]) and not a circle.
+    pub fn is_chord(&self) -> bool {
+        matches!(self.section.as_ref(), BlendSection::Chamfer(..))
+    }
+
+    /// The cross section of the fitted point `p` as a line of the surface, in the space `p` is in.
+    fn section_line(&self, p: &SectionPoint) -> SectionCircle {
+        SectionCircle {
+            centre: p.centre,
+            x: p.x,
+            y: p.y,
+            chord: self.is_chord(),
         }
     }
 
@@ -1149,8 +1227,17 @@ impl BlendSurface {
     /// edge, all three from [`Curve::arc_length_from`]; every course is piecewise linear in f ([`Law`]), so law″ = 0
     /// within a piece.
     fn radius(&self, u: f64) -> Result<[f64; 3], SolveError> {
-        let BlendSection::Circular(law) = self.section.as_ref() else {
-            unreachable!("a blend surface has a circular cross section: BlendSurface::new refuses every other")
+        let law = match self.section.as_ref() {
+            BlendSection::Circular(law) => law,
+            // The offsets are constant ([`BlendSurface::new`]); the larger one with [`BlendSurface::sigma`] gives both.
+            BlendSection::Chamfer(left, right) => {
+                let size = larger_exact(
+                    left.at(0.0),
+                    right.at(0.0),
+                    "stored sizes of the cross section, the larger of which is its lever; a tie changes nothing",
+                );
+                return Ok([size, 0.0, 0.0]);
+            }
         };
         if let Law::Constant(r) = law {
             return Ok([*r, 0.0, 0.0]);
@@ -1483,7 +1570,11 @@ impl BlendSurface {
             points("contact.point", s.contacts.to_vec()),
         ];
         if let Ok(section) = self.cross_section(s) {
-            values.push(arc_line("ball", section.centre, section.x, section.y, 0.0, TAU));
+            values.push(if self.is_chord() {
+                line("ball", vec![s.contacts[0], s.contacts[1]])
+            } else {
+                arc_line("ball", section.centre, section.x, section.y, 0.0, TAU)
+            });
         }
         values
     }
@@ -1502,16 +1593,16 @@ impl BlendSurface {
             line("contact", along().map(|p| carried(&p, 1)).collect()),
         ];
         for p in stations(self.t0, self.t1, DRAWN_STATIONS).map(|u| spline.eval(u)) {
-            let circle = SectionCircle {
-                centre: p.centre,
-                x: p.x,
-                y: p.y,
-            };
+            let circle = self.section_line(&p);
             let (v0, v1) = (
                 circle.nearest_place(carried(&p, 0)),
                 circle.nearest_place(carried(&p, 1)),
             );
-            values.push(arc_line("ball", p.centre, p.x, p.y, v0, v1));
+            values.push(if circle.chord {
+                line("ball", vec![circle.at(v0), circle.at(v1)])
+            } else {
+                arc_line("ball", p.centre, p.x, p.y, v0, v1)
+            });
         }
         values
     }
@@ -1580,6 +1671,9 @@ impl BlendSurface {
         if let Some(limit) = self.run_out_at(s.u) {
             return Ok(limit.rate);
         }
+        if self.is_chord() {
+            return self.chord_rate(s);
+        }
         let (_, ball_accel) = self.accelerations(s)?;
         let (r, r1, r2) = (s.radius, s.radius_rate, s.radius_accel);
         let speed = s.ball_rate.length();
@@ -1608,6 +1702,81 @@ impl BlendSurface {
             y: across * rho_rate + across_rate * rho,
             left: Vec2::new(s.rate[0], s.rate[1]),
             right: Vec2::new(s.rate[2], s.rate[3]),
+        })
+    }
+
+    /// The derivative by u of the point of the fit of a chord, in closed form from the first order of the solution:
+    /// with d = R − L and x = d / |d|, M′ = (L′ + R′) / 2, X′ = d′ / 2, x′ = (d′ − x (x·d′)) / |d|; for the normal
+    /// y = w / |w| with w = (M − B) − x (x·(M − B)), w′ = (M − B)′ − x′ (x·(M − B)) − x (x′·(M − B) + x·(M − B)′) and
+    /// y′ = (w′ − y (y·w′)) / |w|. The parameters move by the rates of the solution.
+    ///
+    /// # Preconditions
+    /// The solution has a cross section ([`Self::cross_section`]).
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] where the contact points or the centre and the chord coincide, which the precondition
+    /// leaves only to rounding.
+    ///
+    /// # Cost
+    /// O(1): the first order of the solution is at hand, without the second order a circle needs.
+    fn chord_rate(&self, s: &Solution) -> Result<SectionPoint, SolveError> {
+        let d = s.contacts[1] - s.contacts[0];
+        let d_rate = s.contact_rates[1] - s.contact_rates[0];
+        let width = d.length();
+        let x = d.normalized().ok_or(SolveError::Singular)?;
+        let x_rate = (d_rate - x * x.dot(d_rate)) * (1.0 / width);
+        let middle_rate = (s.contact_rates[0] + s.contact_rates[1]) * 0.5;
+        let to = (s.contacts[0] + s.contacts[1]) * 0.5 - s.ball;
+        let to_rate = middle_rate - s.ball_rate;
+        let along = x.dot(to);
+        let w = to - x * along;
+        let w_rate = to_rate - x_rate * along - x * (x_rate.dot(to) + x.dot(to_rate));
+        let y = w.normalized().ok_or(SolveError::Singular)?;
+        Ok(SectionPoint {
+            centre: middle_rate,
+            x: d_rate * 0.5,
+            y: (w_rate - y * y.dot(w_rate)) * (1.0 / w.length()),
+            left: Vec2::new(s.rate[0], s.rate[1]),
+            right: Vec2::new(s.rate[2], s.rate[3]),
+        })
+    }
+
+    /// The cross section of a solution on a chord, whose contact points lie on the sides of the shoulder
+    /// ([`Self::cross_section`]): the line through them, see the module.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] where the contact points lie closer than [`MIN_CHORD_WIDTH`], or the centre lies on
+    /// the line through them: the supports have become tangent, and the chord has no side away from the centre.
+    ///
+    /// # Cost
+    /// O(1).
+    fn chord_section(&self, s: &Solution) -> Result<CrossSection, SolveError> {
+        let d = s.contacts[1] - s.contacts[0];
+        match classify(d.length(), MIN_CHORD_WIDTH) {
+            Comparison::Greater => {}
+            Comparison::Less | Comparison::Within => return Err(SolveError::NotConverged),
+        }
+        let centre = (s.contacts[0] + s.contacts[1]) * 0.5;
+        let along = d.normalized().ok_or(SolveError::NotConverged)?;
+        let to = centre - s.ball;
+        let w = to - along * along.dot(to);
+        match classify(w.length(), LINEAR_RESOLUTION) {
+            Comparison::Greater => {}
+            Comparison::Less | Comparison::Within => return Err(SolveError::NotConverged),
+        }
+        let y = w.normalized().ok_or(SolveError::NotConverged)?;
+        let contact = |side: usize, v: f64| ContactPoint {
+            position: s.contacts[side],
+            uv: Vec2::new(s.x[2 * side], s.x[2 * side + 1]),
+            v,
+        };
+        Ok(CrossSection {
+            ball: s.ball,
+            centre,
+            x: d * 0.5,
+            y,
+            contacts: [contact(0, -1.0), contact(1, 1.0)],
+            contact_rates: s.contact_rates,
         })
     }
 
@@ -1679,6 +1848,9 @@ impl BlendSurface {
                 return Err(SolveError::NotConverged);
             }
         }
+        if self.is_chord() {
+            return self.chord_section(s);
+        }
         // At the run-out itself both contact points lie at the shoulder by definition, with what rounding leaves of it.
         let (vl, vr) = if self.run_out_at(s.u).is_some() {
             (0.0, 0.0)
@@ -1743,6 +1915,11 @@ impl BlendSurface {
     /// # Cost
     /// An exact cross section at hand; on a surface that runs out three points of the circle.
     fn section_deviation(&self, f: SectionPoint, s: &Solution) -> Result<f64, SolveError> {
+        // Over the band of a chord, v in [−1, 1], |ΔM + v · ΔX| ≤ |ΔM| + |ΔX|; its Y is no part of the surface.
+        if self.is_chord() {
+            let e = self.fit_point(s)?;
+            return Ok((f.centre - e.centre).length() + (f.x - e.x).length());
+        }
         if !matches!(self.start, BlendStart::RunOuts(_)) {
             return Ok(BlendSurface::deviation(f, self.fit_point(s)?));
         }
@@ -2056,11 +2233,7 @@ impl BlendSurface {
     fn carried_contact(&self, p: &SectionPoint, side: usize) -> (ContactPoint, Vec3) {
         let uv = if side == 0 { p.left } else { p.right };
         let position = self.support_position(side, uv);
-        let circle = SectionCircle {
-            centre: p.centre,
-            x: p.x,
-            y: p.y,
-        };
+        let circle = self.section_line(p);
         let v = circle.nearest_place(position);
         (ContactPoint { position, uv, v }, circle.at(v))
     }
@@ -2616,6 +2789,7 @@ impl BlendSurface {
             centre: self.placement.apply_point(c.centre),
             x: self.placement.apply_vector(c.x),
             y: self.placement.apply_vector(c.y),
+            chord: c.chord,
         }
     }
 
@@ -2625,12 +2799,7 @@ impl BlendSurface {
     /// # Cost
     /// One evaluation of the fit, its chunk built on first use.
     fn local_circle(&self, u: f64) -> SectionCircle {
-        let p = self.fitted(u, 0)[0];
-        SectionCircle {
-            centre: p.centre,
-            x: p.x,
-            y: p.y,
-        }
+        self.section_line(&self.fitted(u, 0)[0])
     }
 
     /// The exact cross section at u, in the space of the definition: Newton from the fitted contact points. None where
@@ -2688,14 +2857,23 @@ impl BlendSurface {
             let Ok(c) = self.section_at(u) else {
                 return false;
             };
-            // x = ρ·e and y = ρ·(e × a), so x × y = −ρ²·a.
-            let Some(a) = (-c.x.cross(c.y)).normalized() else {
+            // On a circle x = ρ·e and y = ρ·(e × a), so x × y = −ρ²·a; on a chord x along e × a and y = e, so x × y
+            // along a.
+            let axis = c.x.cross(c.y);
+            let Some(a) = (if self.is_chord() { axis } else { -axis }).normalized() else {
                 return false;
             };
             let rate = self.fitted(u, 1)[1];
             let wave = Wave::new(rate.centre.dot(a), rate.x.dot(a), rate.y.dot(a));
             let (vl, vr) = (c.contacts[0].v, c.contacts[1].v);
-            let forward = if matches!(self.start, BlendStart::RunOuts(_)) {
+            let forward = if self.is_chord() {
+                // Linear in v, so least at a contact point: a chord folds only where a contact curve runs backwards.
+                smaller_exact(
+                    (rate.centre - rate.x).dot(a),
+                    (rate.centre + rate.x).dot(a),
+                    "the motion at both contact points, the smaller of which decides; a tie changes nothing",
+                )
+            } else if matches!(self.start, BlendStart::RunOuts(_)) {
                 smaller_exact(
                     wave.range(vl, vl).lo(),
                     wave.range(vr, vr).lo(),
@@ -2721,6 +2899,9 @@ impl BlendSurface {
     /// [`BlendSurfaceError::NoSection`] if there is no cross section at u.
     pub fn exact(&self, u: f64, v: f64) -> Result<Vec3, BlendSurfaceError> {
         let c = self.section_at(u)?;
+        if self.is_chord() {
+            return Ok(self.placement.apply_point(c.centre + c.x * v));
+        }
         Ok(self.placement.apply_point(c.centre + c.x * cos(v) + c.y * sin(v)))
     }
 
@@ -3113,7 +3294,7 @@ impl BlendSurface {
     /// takes [`BlendSurface::control_points`] without a patch.
     fn patches(&self, region: Box2, mut visit: impl FnMut(&Patch, &[SectionPoint])) {
         let (us, _) = self.spans(region);
-        let arcs = quarter_arcs_within_a_turn(region);
+        let arcs = self.arcs_within_a_turn(region);
         for w in us.windows(2) {
             let Some(hull) = self.span_hull(w[0], w[1]) else {
                 continue;
@@ -3135,7 +3316,7 @@ impl BlendSurface {
     /// 18 points per span and quarter, one allocation per question for the quarters.
     fn control_points(&self, region: Box2, mut visit: impl FnMut(Vec3)) {
         let (us, _) = self.spans(region);
-        let arcs = quarter_arcs_within_a_turn(region);
+        let arcs = self.arcs_within_a_turn(region);
         for w in us.windows(2) {
             if let Some(hull) = self.span_hull(w[0], w[1]) {
                 let sections = hull.map(|p| self.placed(&p));
@@ -3144,6 +3325,18 @@ impl BlendSurface {
                 }
             }
         }
+    }
+
+    /// The pieces of the cross section over the range of v of `region`: of a circle its quarters within a turn, of a
+    /// chord the line over the whole range.
+    ///
+    /// # Cost
+    /// O(quarters), one allocation per list.
+    fn arcs_within_a_turn(&self, region: Box2) -> Vec<QuarterArc> {
+        if self.is_chord() {
+            return vec![QuarterArc::chord(region.min.y, region.max.y)];
+        }
+        quarter_arcs_within_a_turn(region)
     }
 
     /// The centre and the axes of `p` with the placement.
@@ -3253,7 +3446,7 @@ impl BlendSurface {
         for (row, point) in across.iter_mut().zip(&net.points) {
             let (x, y) = (vector(point.x), vector(point.y));
             for (k, slot) in row.iter_mut().enumerate() {
-                *slot = y * arc.cosines[k] - x * arc.sines[k];
+                *slot = arc.across((x, y), k);
             }
         }
         let reach = sqrt(largest_exact(
@@ -3348,6 +3541,8 @@ struct QuarterArc {
     cosines: [f64; ARC_POINTS],
     sines: [f64; ARC_POINTS],
     weights: [f64; ARC_POINTS],
+    /// The piece is a line, not an arc: `cosines` holds the coefficients of v over it, `sines` nothing.
+    straight: bool,
 }
 
 impl QuarterArc {
@@ -3367,6 +3562,40 @@ impl QuarterArc {
             cosines: [cos(start), cos(middle), cos(end)],
             sines: [sin(start), sin(middle), sin(end)],
             weights: [1.0, cos(half), 1.0],
+            straight: false,
+        }
+    }
+
+    /// The line of a chord over [start, end] in the form of an arc: S = centre + v · x has the degree 1 in the
+    /// parameter t of the piece, raised to [`ARC_DEGREE`] so that every question to a piece holds for both: v over it
+    /// has the coefficients start, its middle and end, the weights are 1 and y has no share.
+    ///
+    /// # Preconditions
+    /// start ≤ end.
+    ///
+    /// # Cost
+    /// O(1).
+    fn chord(start: f64, end: f64) -> QuarterArc {
+        QuarterArc {
+            start,
+            end,
+            cosines: [start, (start + end) / 2.0, end],
+            sines: [0.0; ARC_POINTS],
+            weights: [1.0; ARC_POINTS],
+            straight: true,
+        }
+    }
+
+    /// Coefficient k in t of W(t) · S_v over the piece, of the axes (x, y) of a cross section: C · y − S · x on an arc
+    /// and x on a line.
+    ///
+    /// # Preconditions
+    /// k < [`ARC_POINTS`].
+    fn across(&self, (x, y): (Vec3, Vec3), k: usize) -> Vec3 {
+        if self.straight {
+            x
+        } else {
+            y * self.cosines[k] - x * self.sines[k]
         }
     }
 
@@ -3463,14 +3692,23 @@ fn section_derivatives(
     fitted: &[SectionPoint; 4],
     v: f64,
     order: usize,
+    chord: bool,
     point: impl Fn(Vec3) -> Vec3,
     vector: impl Fn(Vec3) -> Vec3,
 ) -> SurfaceDerivatives {
     let mut d = SurfaceDerivatives::new(order);
     for (i, pi) in fitted.iter().enumerate().take(order + 1) {
         for j in 0..=order - i {
-            let (c, s) = cos_sin_derivative(v, j);
-            let mut value = pi.x * c + pi.y * s;
+            let mut value = if chord {
+                match j {
+                    0 => pi.x * v,
+                    1 => pi.x,
+                    _ => Vec3::ZERO,
+                }
+            } else {
+                let (c, s) = cos_sin_derivative(v, j);
+                pi.x * c + pi.y * s
+            };
             if j == 0 {
                 value = value + pi.centre;
             }
@@ -3495,6 +3733,9 @@ impl SurfaceEval for BlendSurface {
     /// M(u) + cos v · X(u) + sin v · Y(u) from the fit, with the placement.
     fn eval(&self, u: f64, v: f64) -> Vec3 {
         let p = self.fitted(u, 0)[0];
+        if self.is_chord() {
+            return self.placement.apply_point(p.centre + p.x * v);
+        }
         self.placement.apply_point(p.centre + p.x * cos(v) + p.y * sin(v))
     }
 
@@ -3505,6 +3746,7 @@ impl SurfaceEval for BlendSurface {
             &self.fitted(u, order),
             v,
             order,
+            self.is_chord(),
             |p| self.placement.apply_point(p),
             |d| self.placement.apply_vector(d),
         )
@@ -3531,10 +3773,17 @@ impl SurfaceEval for BlendSurface {
     /// One evaluation of the first derivatives of the fit, a sine and a cosine.
     fn area_density(&self, u: f64, v: f64) -> f64 {
         let [p, rate, ..] = self.fitted(u, 1);
-        let (s, c) = sin_cos(v);
-        let radius = p.x * c + p.y * s;
-        let along_u = rate.centre + rate.x * c + rate.y * s;
-        let along_v = p.y * c - p.x * s;
+        let (radius, along_u, along_v) = if self.is_chord() {
+            // The normal of the chord away from its centre takes the place of the radius.
+            (p.y, rate.centre + rate.x * v, p.x)
+        } else {
+            let (s, c) = sin_cos(v);
+            (
+                p.x * c + p.y * s,
+                rate.centre + rate.x * c + rate.y * s,
+                p.y * c - p.x * s,
+            )
+        };
         let area = along_u.cross(along_v);
         match compare_exact(
             area.dot(radius),
@@ -3548,13 +3797,37 @@ impl SurfaceEval for BlendSurface {
 
     /// (the period of the edge if it is closed, 2π).
     fn periods(&self) -> (Option<f64>, Option<f64>) {
-        (self.is_closed().then_some(self.t1 - self.t0), Some(TAU))
+        (
+            self.is_closed().then_some(self.t1 - self.t0),
+            (!self.is_chord()).then_some(TAU),
+        )
     }
 
-    /// In u the chunks of the fit as far as they reach, with the limit of the last one; in v unbounded. A closed
-    /// edge is unbounded in u.
+    /// In u the chunks of the fit as far as they reach, with the limit of the last one; in v unbounded on a circle and
+    /// up to [`CHORD_PLACE_REACH`] on a chord. A closed edge is unbounded in u.
     fn domain(&self, within: Box2) -> Domain {
         let mut domain = Domain::unlimited(within);
+        if self.is_chord() {
+            // A window up to the reach asks nothing beyond it, a tie changing nothing.
+            if compare_exact(
+                within.max.y,
+                CHORD_PLACE_REACH,
+                "a place against the fixed end of a chord",
+            ) == Ordering::Greater
+            {
+                domain.range.max.y = CHORD_PLACE_REACH;
+                domain.limits[SurfaceSide::VMax.index()] = Some(DomainLimit::NoSection);
+            }
+            if compare_exact(
+                within.min.y,
+                -CHORD_PLACE_REACH,
+                "a place against the fixed end of a chord",
+            ) == Ordering::Less
+            {
+                domain.range.min.y = -CHORD_PLACE_REACH;
+                domain.limits[SurfaceSide::VMin.index()] = Some(DomainLimit::NoSection);
+            }
+        }
         if self.is_closed() {
             return domain;
         }
@@ -3624,7 +3897,11 @@ impl SurfaceEval for BlendSurface {
     /// the fit in u found once for all its quarters of the turn in v; the empty box for an area outside the fit.
     fn span_boxes(&self, region: Box2) -> Vec<Box3> {
         let (us, vs) = self.spans(region);
-        let arcs = quarter_arcs(&vs);
+        let arcs = if self.is_chord() {
+            vec![QuarterArc::chord(region.min.y, region.max.y)]
+        } else {
+            quarter_arcs(&vs)
+        };
         let mut out = Vec::with_capacity(us.len() * arcs.len());
         for w in us.windows(2) {
             let sections = self.span_hull(w[0], w[1]).map(|hull| hull.map(|p| self.placed(&p)));
@@ -3646,7 +3923,7 @@ impl SurfaceEval for BlendSurface {
     /// 270 cross products per span and quarter, no allocation per span.
     fn normal_cone(&self, region: Box2) -> NormalCone {
         let (us, _) = self.spans(region);
-        let arcs = quarter_arcs_within_a_turn(region);
+        let arcs = self.arcs_within_a_turn(region);
         let mut cone: Option<NormalCone> = None;
         for w in us.windows(2) {
             let Some(net) = self.span_net(w[0], w[1]) else {
@@ -3688,7 +3965,13 @@ impl SurfaceEval for BlendSurface {
                 ),
             );
             circle = largest_exact(
-                hull.iter().map(|q| q.largest_radius()),
+                hull.iter().map(|q| {
+                    if self.is_chord() {
+                        q.x.length()
+                    } else {
+                        q.largest_radius()
+                    }
+                }),
                 circle,
                 "bounds of the patches, the largest of which bounds all; a tie changes nothing",
             );
@@ -3735,7 +4018,12 @@ impl SurfaceEval for BlendSurface {
                 ) == Ordering::Equal
                 || !(is_sliver(u0, k) || is_sliver(k, u1))
         });
-        (us, angle_spans(region.min.y, region.max.y))
+        let vs = if self.is_chord() {
+            vec![region.min.y, region.max.y]
+        } else {
+            angle_spans(region.min.y, region.max.y)
+        };
+        (us, vs)
     }
 
     /// The knot span of the fit at u; a quarter period in v.
@@ -3747,12 +4035,20 @@ impl SurfaceEval for BlendSurface {
             chunk.hi,
             "a parameter clamped into the range of a chunk, whose ends are the ends of the fit",
         ));
-        Vec2::new(b - a, ANGLE_SPAN)
+        Vec2::new(
+            b - a,
+            if self.is_chord() {
+                2.0 * CHORD_PLACE_REACH
+            } else {
+                ANGLE_SPAN
+            },
+        )
     }
 
     /// Along v (the line u = `at`, the cross section) the circle of the fitted cross section
     /// ([`SectionCircle::to_circle`]), within the accuracy of the fit, so that intersections and projections take the
-    /// closed forms of a circle; empty where it contracts to a point. Along u (the line v = `at`) the curve of the
+    /// closed forms of a circle; empty where it contracts to a point, and on a chord, whose straight line has another
+    /// parameter than the place v. Along u (the line v = `at`) the curve of the
     /// surface along the line of its parameter plane, exactly on the surface.
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         match axis {
@@ -5540,12 +5836,14 @@ mod tests {
             centre: Vec3::new(1.0, 2.0, 3.0),
             x: Vec3::X * 2.0,
             y: Vec3::X * -2.0,
+            chord: false,
         };
         assert_eq!(flat.to_circle(), None, "X and Y parallel");
         let point = SectionCircle {
             centre: Vec3::ZERO,
             x: Vec3::X * 1e-6,
             y: Vec3::Y * 1e-6,
+            chord: false,
         };
         assert_eq!(point.to_circle(), None, "a point within the linear resolution");
         // X and Y a hair off a circle: the mean radius, the frame along X.
@@ -5553,6 +5851,7 @@ mod tests {
             centre: Vec3::ZERO,
             x: Vec3::new(2.0, 0.0, 0.0),
             y: Vec3::new(1e-7, 2.0 + 2e-7, 0.0),
+            chord: false,
         };
         let circle = near.to_circle().expect("a circle");
         assert!((circle.radius() - (2.0 + 1e-7)).abs() < 1e-14);
