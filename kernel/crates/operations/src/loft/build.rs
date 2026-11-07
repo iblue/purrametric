@@ -30,6 +30,7 @@ use pm_naming::Name;
 use pm_numerics::{Box2, Comparison, Vec2, Vec3, classify, compare_exact, largest_tolerance, smaller_exact};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, LaneSpec, ShellId, VertexId, World};
+use pm_trace::{Module, Span, Trace};
 
 use super::{LoftCell, LoftError, MatchedLoop, MatchedPiece, Matching, Section, index, match_sections};
 use crate::SweepEnd;
@@ -284,58 +285,60 @@ pub(crate) fn loft(
     body: Name,
     mut name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
 ) -> Result<BodyId, LoftError> {
-    let matching = match_sections(world, bodies, start)?;
-    let sections = &matching.sections;
-    let n = sections.len();
-    let nodes = nodes(sections);
-    let height = nodes[n - 1];
-    let whole = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, height));
-    let smooth: Vec<Vec<bool>> = matching
-        .loops
-        .iter()
-        .map(|chain| smooth_rails(world, sections, chain))
-        .collect();
-    let (mut up, mut end_up) = (None, None);
-    let mut sides = Vec::new();
-    for (c, chain) in matching.loops.iter().enumerate() {
-        for i in 0..chain.pieces.len() {
-            let piece = index(sides.len());
-            let edges: Vec<EdgeId> = chain.pieces[i].iter().map(|p| p.edge).collect();
-            let pieces: Vec<LoftSection> = (0..n)
-                .map(|k| {
-                    let curve = world.edge(edges[k]).curve().clone();
-                    LoftSection::new(curve, map_of(world, chain, &smooth[c], i, k))
-                })
-                .collect();
-            let general = LoftSurface::new(pieces.clone(), LoftBlend::new(&nodes));
-            if !is_regular(&general, whole, 0) {
-                return Err(LoftError::Folds(piece));
+    Trace::span(Span::Loft, Module::Operations, || {
+        let matching = match_sections(world, bodies, start)?;
+        let sections = &matching.sections;
+        let n = sections.len();
+        let nodes = nodes(sections);
+        let height = nodes[n - 1];
+        let whole = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, height));
+        let smooth: Vec<Vec<bool>> = matching
+            .loops
+            .iter()
+            .map(|chain| smooth_rails(world, sections, chain))
+            .collect();
+        let (mut up, mut end_up) = (None, None);
+        let mut sides = Vec::new();
+        for (c, chain) in matching.loops.iter().enumerate() {
+            for i in 0..chain.pieces.len() {
+                let piece = index(sides.len());
+                let edges: Vec<EdgeId> = chain.pieces[i].iter().map(|p| p.edge).collect();
+                let pieces: Vec<LoftSection> = (0..n)
+                    .map(|k| {
+                        let curve = world.edge(edges[k]).curve().clone();
+                        LoftSection::new(curve, map_of(world, chain, &smooth[c], i, k))
+                    })
+                    .collect();
+                let general = LoftSurface::new(pieces.clone(), LoftBlend::new(&nodes));
+                if !is_regular(&general, whole, 0) {
+                    return Err(LoftError::Folds(piece));
+                }
+                let (first, last) = (&sections[0], &sections[n - 1]);
+                same_side(
+                    &mut up,
+                    leaves_to(&general, nodes[0], first.profile.normal, height, first.tol),
+                    SweepEnd::Start,
+                )?;
+                same_side(
+                    &mut end_up,
+                    leaves_to(&general, height, last.profile.normal, height, last.tol),
+                    SweepEnd::End,
+                )?;
+                let tol = largest_tolerance(edges.iter().map(|&e| world.edge(e).tolerance()));
+                let lofted =
+                    pm_geometric_algorithms::loft(&pieces, &nodes, tol).map_err(|_| LoftError::NotConverged(piece))?;
+                sides.push(Side {
+                    chain: c,
+                    piece: i,
+                    edges,
+                    lofted: Swept::Lofted(Box::new(lofted)),
+                });
             }
-            let (first, last) = (&sections[0], &sections[n - 1]);
-            same_side(
-                &mut up,
-                leaves_to(&general, nodes[0], first.profile.normal, height, first.tol),
-                SweepEnd::Start,
-            )?;
-            same_side(
-                &mut end_up,
-                leaves_to(&general, height, last.profile.normal, height, last.tol),
-                SweepEnd::End,
-            )?;
-            let tol = largest_tolerance(edges.iter().map(|&e| world.edge(e).tolerance()));
-            let lofted =
-                pm_geometric_algorithms::loft(&pieces, &nodes, tol).map_err(|_| LoftError::NotConverged(piece))?;
-            sides.push(Side {
-                chain: c,
-                piece: i,
-                edges,
-                lofted: Swept::Lofted(Box::new(lofted)),
-            });
         }
-    }
-    let up = up.expect("a loft has a piece");
-    let end_up = end_up.expect("a loft has a piece");
-    build(world, &matching, &smooth, &sides, (up, end_up), body, &mut name)
+        let up = up.expect("a loft has a piece");
+        let end_up = end_up.expect("a loft has a piece");
+        build(world, &matching, &smooth, &sides, (up, end_up), body, &mut name)
+    })
 }
 
 /// The vertices and edges of the copies of the first and the last section, by the object of the section and its end.
