@@ -67,6 +67,13 @@ describe('positiveWireValue', () => {
 });
 
 describe('enteredWireValue', () => {
+  it('takes an acute angle only strictly between its ends', () => {
+    expect(enteredWireValue('45', 'angle', 'acute')).toBeCloseTo(Math.PI / 4);
+    expect(enteredWireValue('0', 'angle', 'acute')).toBeNull();
+    expect(enteredWireValue('90', 'angle', 'acute')).toBeNull();
+    expect(enteredWireValue('-1', 'angle', 'acute')).toBeNull();
+  });
+
   it('takes zero and negative values in the range of any sign, not in the positive one', () => {
     expect(enteredWireValue('-90', 'angle', 'any')).toBeCloseTo(-Math.PI / 2);
     expect(enteredWireValue('0', 'angle', 'any')).toBe(0);

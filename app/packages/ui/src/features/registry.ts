@@ -8,6 +8,7 @@ import type { StoreApi } from 'zustand/vanilla';
 import { type Command, SEPARATOR } from '../commands/command';
 import type { UiState } from '../ui-store';
 import { BOOLEAN_FEATURE } from './boolean-feature';
+import { CHAMFER_FEATURE } from './chamfer-feature';
 import { EXTRUDE_FEATURE } from './extrude-feature';
 import {
   type FeatureKind,
@@ -31,6 +32,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   sweep: SWEEP_FEATURE,
   boolean: BOOLEAN_FEATURE,
   fillet: FILLET_FEATURE,
+  chamfer: CHAMFER_FEATURE,
   plane: PLANE_FEATURE,
 };
 
@@ -57,6 +59,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.boolean, spec);
     case 'fillet':
       return apply(FEATURES.fillet, spec);
+    case 'chamfer':
+      return apply(FEATURES.chamfer, spec);
     case 'plane':
       return apply(FEATURES.plane, spec);
   }
@@ -95,6 +99,7 @@ const MODULES: readonly AnyFeatureModule[] = [
   FEATURES.sweep,
   FEATURES.boolean,
   FEATURES.fillet,
+  FEATURES.chamfer,
 ];
 
 /** The commands of every feature. */

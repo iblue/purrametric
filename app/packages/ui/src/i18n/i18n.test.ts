@@ -48,6 +48,32 @@ describe('the dictionaries', () => {
   });
 });
 
+describe('the codes of a chamfer', () => {
+  it('have a text in both languages', () => {
+    const codes = [
+      'Parameter.LengthNotPositive',
+      'Parameter.EdgeInTwoSets',
+      'Parameter.NothingToBlend',
+      'Parameter.ChamferAngleOutOfRange',
+      'Parameter.ChamferAngleMissesSupport',
+      'Parameter.ChamferOpeningVaries',
+      'Operation.Blend.TooBig',
+      'Operation.Blend.CannotRunOut',
+      'Operation.Blend.Overflow',
+      'Operation.Blend.Unsupported.Strip',
+      'Operation.Blend.Unsupported.Vertex',
+      'Operation.Blend.Unsupported.Surface',
+    ];
+    for (const locale of LOCALES) {
+      for (const code of codes) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
+      }
+      expect(Object.hasOwn(DICTIONARIES[locale], 'token.Chamfer')).toBe(true);
+      expect(Object.hasOwn(DICTIONARIES[locale], 'tip.chamfer')).toBe(true);
+    }
+  });
+});
+
 describe('translate', () => {
   it('replaces parameters and formats numbers for the language', () => {
     expect(translate('en', 'tree.bodies', { count: 3 })).toBe(DICTIONARIES.en['tree.bodies'].replace('{count}', '3'));

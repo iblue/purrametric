@@ -214,9 +214,13 @@ export function wireValue(unit: ExpressionUnit, entered: number): number {
 /**
  * Which values a field accepts: `positive` only values greater than 0 (a length, a radius, the angle of a turn), `any`
  * every finite value, 0 and negative ones too (e.g. the twist of a sweep, which turns either way and through any
- * number of turns). Whether a value of the range is valid for the model is the kernel's decision.
+ * number of turns), `acute` an angle above 0 and below a right angle (the angle of a chamfer). Whether a value of the
+ * range is valid for the model is the kernel's decision.
  */
-export type ValueRange = 'positive' | 'any';
+export type ValueRange = 'positive' | 'any' | 'acute';
+
+/** A right angle on the wire: the end of the `acute` range, by the definition of an acute angle. */
+export const RIGHT_ANGLE = Math.PI / 2;
 
 /**
  * The value on the wire of what the user typed, or none if the text is no expression (see `evaluateExpression`) or its
@@ -235,6 +239,10 @@ export function enteredWireValue(text: string, unit: ExpressionUnit, range: Valu
       return entered > 0 ? wireValue(unit, entered) : null;
     case 'any':
       return wireValue(unit, entered);
+    case 'acute': {
+      const value = wireValue(unit, entered);
+      return value > 0 && value < RIGHT_ANGLE ? value : null;
+    }
   }
 }
 
