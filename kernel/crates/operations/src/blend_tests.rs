@@ -5657,3 +5657,39 @@ fn a_wide_chamfer_at_a_corner_runs_through_the_narrow_chamfer_around_the_plate()
     let wide = height * c * c / 2.0 - (w * w * c - 2.0 * w * w * w / 3.0);
     assert_valid_with_volume(&mut world, body, 40.0 * 30.0 * height - narrow - wide);
 }
+
+#[test]
+fn a_chamfer_wider_than_both_faces_of_a_post_cuts_through_it_to_the_faces_behind() {
+    // A post 3 × 3 × 20, its vertical edge at (3, 3) chamfered by w = 5 on both faces: the plane x + y = 1 runs
+    // beyond both faces of the edge and cuts the faces behind them, which keep the triangle (0, 0), (1, 0), (0, 1).
+    let (side, w, height) = (3.0, 5.0, 20.0);
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(side, side, height));
+    name_all(&mut world);
+    let edge = edge_through(&world, body, Vec3::new(side, side, height / 2.0));
+    chamfer(&mut world, body, vec![edge], w, w).expect("the chamfer through the post");
+    let leg = 2.0 * side - w;
+    assert_valid_with_volume(&mut world, body, leg * leg / 2.0 * height);
+}
+
+#[test]
+fn a_chamfer_wider_than_both_faces_of_a_post_on_a_plate_cuts_through_it_down_to_the_plate() {
+    // The post 3 × 3 × 20 of the free post standing on a plate 20 × 20 × 5: the plane x + y = 21 cuts the post down to
+    // the triangle (10, 10), (11, 10), (10, 11) and ends on the top of the plate, which grows over the rest of the
+    // foot.
+    let (side, w, height) = (3.0, 5.0, 20.0);
+    let mut world = World::new();
+    let plate = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 5.0));
+    let post = block(
+        &mut world,
+        2,
+        Vec3::new(10.0, 10.0, 5.0),
+        Vec3::new(10.0 + side, 10.0 + side, 5.0 + height),
+    );
+    let body = world.boolean(plate, &[post], BoolOp::Unite).expect("the union").bodies[0];
+    name_all(&mut world);
+    let edge = edge_through(&world, body, Vec3::new(10.0 + side, 10.0 + side, 5.0 + height / 2.0));
+    chamfer(&mut world, body, vec![edge], w, w).expect("the chamfer through the post");
+    let leg = 2.0 * side - w;
+    assert_valid_with_volume(&mut world, body, 20.0 * 20.0 * 5.0 + leg * leg / 2.0 * height);
+}
