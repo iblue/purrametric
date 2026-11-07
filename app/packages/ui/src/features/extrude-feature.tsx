@@ -50,7 +50,7 @@ export type EndKind = 'blind' | 'upToVertex' | 'throughAll';
 const EXTENT_OPTIONS: readonly ChoiceOption<ExtentKind>[] = [
   { value: 'blind', label: 'extent.blind' },
   { value: 'upToVertex', label: 'extrude.extent.upToVertex' },
-  { value: 'throughAll', label: 'extrude.extent.throughAll' },
+  { value: 'throughAll', label: 'extent.throughAll' },
   { value: 'symmetric', label: 'extent.symmetric' },
   { value: 'twoSides', label: 'extent.twoSides' },
 ];
@@ -58,7 +58,7 @@ const EXTENT_OPTIONS: readonly ChoiceOption<ExtentKind>[] = [
 const END_OPTIONS: readonly ChoiceOption<EndKind>[] = [
   { value: 'blind', label: 'extent.blind' },
   { value: 'upToVertex', label: 'extrude.extent.upToVertex' },
-  { value: 'throughAll', label: 'extrude.extent.throughAll' },
+  { value: 'throughAll', label: 'extent.throughAll' },
 ];
 
 /** An end through all: the kernel derives its length from the bodies the extrusion acts on. */
@@ -173,6 +173,10 @@ function parameterSlot(extent: Extent, parameter: Revived<FeatureParameter>): En
     case 'distance':
     case 'angle':
     case 'twist':
+    case 'holeDiameter':
+    case 'holeDepth':
+    case 'headDiameter':
+    case 'headDepth':
       return null;
   }
 }

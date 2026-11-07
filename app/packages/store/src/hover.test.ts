@@ -79,6 +79,7 @@ const VIEW = composeView(EMPTY_VIEW, {
     mesh(OTHER_SIDE, BODY_2, [SHARED_EDGE], []),
   ],
   removedFaces: [],
+  threads: [],
   sketches: [
     {
       feature: SKETCH,

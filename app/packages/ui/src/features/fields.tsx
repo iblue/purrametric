@@ -1,6 +1,8 @@
 // The reusable fields the pages of the feature settings are built from: sections, lengths and angles with their unit
-// in the field (stepped by the wheel), toggle buttons, check boxes, choices as a list, as icons or as a list with icons, and selection boxes
-// that take objects picked in the 3D view.
+// in the field (stepped by the wheel), toggle buttons, check boxes, choices as a list, as icons or as a list with icons,
+// values shown as they are, selection boxes that take objects picked in the 3D view, and lists of objects the page only
+// shows.
+import type { NameId } from '@purrametric/protocol';
 import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useId, useState } from 'react';
 
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
@@ -187,6 +189,24 @@ export function CheckField({ label, checked, change }: CheckFieldProps) {
       <input type="checkbox" checked={checked} onChange={(event) => change(event.target.checked)} />
       {t(label)}
     </label>
+  );
+}
+
+/** Properties of a value shown as it is. */
+export interface ValueRowProps {
+  readonly label: MessageKey;
+  /** The value, e.g. a code the kernel sends to be shown as it is (the size of a standard thread). */
+  readonly value: string;
+}
+
+/** A value with its label that the page shows and the user does not type. */
+export function ValueRow({ label, value }: ValueRowProps) {
+  const t = useTranslate();
+  return (
+    <div className="pm-row">
+      <span className="pm-label">{t(label)}</span>
+      <span className="pm-field">{value}</span>
+    </div>
   );
 }
 
@@ -438,16 +458,9 @@ function useItemText(): (item: PickedItem) => string {
   };
 }
 
-/**
- * The objects of a selection field. Clicking the box makes it the active field, which receives the picks of the 3D
- * view; hovering an item emphasizes its object.
- */
-export function SelectionBox<S>({ field, spec, change }: SelectionBoxProps<S>) {
-  const t = useTranslate();
+/** Ends the hover of an item of a list when the list leaves the page, which takes the item from under the pointer. */
+function useHoverEndsWithList() {
   const { ui, app } = useUiContext();
-  const active = useUi((state) => state.activeField === field.id);
-  const hover = useAppState((state) => state.hover);
-  const hoverPlane = useUi((state) => state.hoverPlane);
   useEffect(
     () => () => {
       app.actions.setHover(null);
@@ -455,7 +468,72 @@ export function SelectionBox<S>({ field, spec, change }: SelectionBoxProps<S>) {
     },
     [app, ui],
   );
+}
+
+/** Properties of an item of a list of objects. */
+interface ListItemProps {
+  readonly item: PickedItem;
+  /**
+   * Whether hovering the item emphasizes its object in the input of the page (the objects a field takes from it) rather
+   * than in the view that is shown.
+   */
+  readonly inInput: boolean;
+  /** Removes the item from its list; none for a list the page only shows. */
+  readonly remove: (() => void) | null;
+}
+
+/** An item of a list of objects: its text, and hovering it emphasizes its object. */
+function ListItem({ item, inInput, remove }: ListItemProps) {
+  const t = useTranslate();
+  const { ui, app } = useUiContext();
+  const hover = useAppState((state) => state.hover);
+  const hoverPlane = useUi((state) => state.hoverPlane);
   const text = useItemText();
+  const name = itemName(item);
+  const hovered = (name !== null && name === hover) || (item.kind === 'basePlane' && item.plane === hoverPlane);
+  return (
+    <div
+      className={`pm-selitem${hovered ? ' hover' : ''}`}
+      role="option"
+      aria-selected="true"
+      onPointerEnter={() => {
+        app.actions.setHover(name, inInput);
+        ui.setState({ hoverPlane: item.kind === 'basePlane' ? item.plane : null });
+      }}
+      onPointerLeave={() => {
+        app.actions.setHover(null);
+        ui.setState({ hoverPlane: null });
+      }}
+    >
+      <span>{text(item)}</span>
+      {remove !== null && (
+        <button
+          className="pm-x"
+          title={t('pm.removeItem')}
+          aria-label={t('pm.removeItem')}
+          onClick={(event) => {
+            event.stopPropagation();
+            app.actions.setHover(null);
+            ui.setState({ hoverPlane: null });
+            remove();
+          }}
+        >
+          {t('pm.removeSymbol')}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The objects of a selection field. Clicking the box makes it the active field, which receives the picks of the 3D
+ * view; hovering an item emphasizes its object.
+ */
+export function SelectionBox<S>({ field, spec, change }: SelectionBoxProps<S>) {
+  const t = useTranslate();
+  const { ui } = useUiContext();
+  const active = useUi((state) => state.activeField === field.id);
+  useHoverEndsWithList();
   const items = field.items(spec);
   return (
     <div className="pm-selwrap">
@@ -467,40 +545,38 @@ export function SelectionBox<S>({ field, spec, change }: SelectionBoxProps<S>) {
         onClick={() => ui.setState({ activeField: field.id })}
       >
         {items.length === 0 && <div className="pm-selhint">{t(field.hint)}</div>}
-        {items.map((item) => {
-          const name = itemName(item);
-          return (
-            <div
-              key={itemKey(item)}
-              className={`pm-selitem${(name !== null && name === hover) || (item.kind === 'basePlane' && item.plane === hoverPlane) ? ' hover' : ''}`}
-              role="option"
-              aria-selected="true"
-              onPointerEnter={() => {
-                app.actions.setHover(name, true);
-                ui.setState({ hoverPlane: item.kind === 'basePlane' ? item.plane : null });
-              }}
-              onPointerLeave={() => {
-                app.actions.setHover(null);
-                ui.setState({ hoverPlane: null });
-              }}
-            >
-              <span>{text(item)}</span>
-              <button
-                className="pm-x"
-                title={t('pm.removeItem')}
-                aria-label={t('pm.removeItem')}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  app.actions.setHover(null);
-                  ui.setState({ hoverPlane: null });
-                  change(field.remove(spec, item));
-                }}
-              >
-                {t('pm.removeSymbol')}
-              </button>
-            </div>
-          );
-        })}
+        {items.map((item) => (
+          <ListItem key={itemKey(item)} item={item} inInput remove={() => change(field.remove(spec, item))} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Properties of a list of objects the page only shows. */
+export interface ObjectListProps {
+  readonly label: MessageKey;
+  /** The objects, of the view that is shown. */
+  readonly names: readonly NameId[];
+  /** What the list says while it is empty. */
+  readonly empty: MessageKey;
+}
+
+/**
+ * Objects of the model the page shows without taking picks, e.g. the faces a thread of the feature lies on in its
+ * result; hovering an item emphasizes its object in the view that is shown.
+ */
+export function ObjectList({ label, names, empty }: ObjectListProps) {
+  const t = useTranslate();
+  useHoverEndsWithList();
+  return (
+    <div className="pm-selwrap">
+      <div className="pm-label">{t(label)}</div>
+      <div className="pm-selbox" role="listbox" aria-label={t(label)}>
+        {names.length === 0 && <div className="pm-selhint">{t(empty)}</div>}
+        {names.map((name) => (
+          <ListItem key={name} item={{ kind: 'name', name }} inInput={false} remove={null} />
+        ))}
       </div>
     </div>
   );

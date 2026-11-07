@@ -352,6 +352,7 @@ function stateWithFaces(selection: readonly number[]): AppState {
     bodies: [{ name: 9, solid: true, faces: [1, 2] }],
     faces: [{ ...face(1, true), edges: [edge] }, face(2, false)],
     removedFaces: [],
+    threads: [],
     sketches: [
       {
         feature: 20,
@@ -601,6 +602,8 @@ describe('the registry of features', () => {
       'fillet',
       SEPARATOR,
       'chamfer',
+      SEPARATOR,
+      'hole',
     ]);
   });
 

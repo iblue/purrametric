@@ -81,6 +81,10 @@ function withAngle(extent: Extent, parameter: Revived<FeatureParameter>, angle: 
     case 'distance':
     case 'angle':
     case 'twist':
+    case 'holeDiameter':
+    case 'holeDepth':
+    case 'headDiameter':
+    case 'headDepth':
       return null;
   }
 }
@@ -103,6 +107,10 @@ export const REVOLVE_MEASURES: FeatureMeasures<RevolveSpec> = {
       case 'distance':
       case 'angle':
       case 'twist':
+      case 'holeDiameter':
+      case 'holeDepth':
+      case 'headDiameter':
+      case 'headDepth':
         return null;
     }
   },

@@ -211,6 +211,15 @@ const BODIES = {
     ` stroke-width="${OUTLINE}"/>` +
     `<path d="M3.34 7L8.36 9.9L12 16.2L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M17.02 4.9L8.36 9.9M20.66 11.2L12 16.2" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  hole:
+    `<path d="M12 3L20.66 8L12 13L3.34 8Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M3.34 8L12 13L12 22L3.34 17Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M20.66 8L12 13L12 22L20.66 17Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12 3L20.66 8L20.66 17L12 22L3.34 17L3.34 8Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.34 8L12 13L20.66 8M12 13L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 5.55A4.24 2.45 0 0 0 12 10.45Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12 5.55A4.24 2.45 0 0 1 12 10.45Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<ellipse cx="12" cy="8" rx="4.24" ry="2.45" stroke="${A}" stroke-width="${OUTLINE}"/>`,
   line:
     `<path d="M5 19L19 5" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="5" cy="19" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
