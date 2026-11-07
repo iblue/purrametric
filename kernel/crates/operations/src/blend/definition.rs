@@ -591,7 +591,8 @@ pub(super) type End = (EdgeId, bool);
 /// edge it continues into. An end with more than one candidate is an end of a chain.
 ///
 /// # Errors
-/// [`BlendError::ChainConflict`] for linked edges with different cross sections.
+/// [`BlendError::ChainConflict`] for linked edges with different cross sections; a chord swapped along an edge that runs
+/// against the other is the same cross section.
 fn links(world: &World, edges: &BTreeMap<EdgeId, Chosen>) -> Result<BTreeMap<End, End>, BlendError> {
     let mut vertices: BTreeSet<VertexId> = BTreeSet::new();
     for &e in edges.keys() {
@@ -620,7 +621,11 @@ fn links(world: &World, edges: &BTreeMap<EdgeId, Chosen>) -> Result<BTreeMap<End
                 .filter(|&b| b != a && continues(world, a.0, b.0, v, edges[&a.0].radius))
                 .collect();
             if let [b] = partners[..] {
-                if edges[&a.0].section != edges[&b.0].section {
+                // Two ends of the same kind: the edges run against each other through the vertex, and the side that is
+                // left of one is right of the other. Their sections then describe one chord swapped.
+                let (first, second) = (&edges[&a.0].section, &edges[&b.0].section);
+                let opposed = a.1 == b.1;
+                if first != second && !(opposed && *first == BlendSection::swapped(second)) {
                     return Err(BlendError::ChainConflict(v));
                 }
                 links.insert(a, b);
@@ -707,9 +712,11 @@ fn chain(
     let first = &edges[&list[0]];
     let reference = list.iter().filter_map(|e| edges[e].given.map(|rank| (rank, *e))).min();
     let turned = reference.is_some_and(|(_, e)| !along[&e]);
+    // The section is read in the direction of the reference, whose own it is; edges against it may name it swapped.
+    let section = reference.map_or_else(|| first.section.clone(), |(_, e)| edges[&e].section.clone());
     Chain {
         runs_along: along.into_iter().map(|(e, a)| (e, a != turned)).collect(),
-        section: first.section.clone(),
+        section,
         radius: first.radius,
         convex: first.opening.convex,
         run_outs: list.iter().map(|e| (*e, edges[e].opening.run_outs)).collect(),
