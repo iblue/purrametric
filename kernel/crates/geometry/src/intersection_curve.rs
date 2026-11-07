@@ -481,15 +481,14 @@ impl SurfacePair {
         self.implicit
     }
 
-    /// The bounds the surface of `side` puts on a Newton that starts at `uv` and converges near it: where the surface
-    /// ends within the window of the search ([`Surface::search_window`], [`Domain::bounds`]), unbounded elsewhere.
+    /// The bounds the surface of `side` puts on a Newton that starts at `uv` and converges near it
+    /// ([`Surface::search_bounds`]).
     ///
     /// The bounds of the whole domain differ from these only at an end beyond the window, which binds no Newton that
     /// stays within it: a corrector or a foot that went that far from its start would find no correction of it, which
     /// its caller rejects by the distance it moved.
     fn bounds_near(&self, side: Side, uv: Vec2) -> Box2 {
-        let s = self.surface(side);
-        s.domain_around(s.search_window(uv)).bounds()
+        self.surface(side).search_bounds(uv)
     }
 
     /// `uv` on the surface of `side`, with the parameter that does not determine the point taken from `guide` where
@@ -3246,6 +3245,15 @@ mod tests {
         let d = curve.domain(-1.0, 2.0);
         assert_eq!(d.end, Some(DomainLimit::Singular), "the line ends at the apex: {d:?}");
         d.range.expect("the seed lies in the request").hi()
+    }
+
+    #[test]
+    fn the_defined_reach_ends_with_the_branch() {
+        let curve = line_to_the_apex_of_a_cone();
+        let t1 = end_of_the_reach(&curve);
+        assert_eq!(curve.defined_reach(t1 - 1.0, 1000.0, false), Some((t1 - 1.0, t1)));
+        // The range it gives can be asked of the curve, which aborts beyond the reach.
+        assert!(!curve.spans(t1 - 1.0, t1).is_empty());
     }
 
     #[test]

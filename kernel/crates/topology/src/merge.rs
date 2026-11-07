@@ -51,7 +51,7 @@ impl World {
         }
         self.vertices.remove(remove);
         let v = self.vertices.get(keep);
-        let tol = local_tol(Some(tol), v.name.as_ref());
+        let tol = local_tol(Some(tol), v.name.as_ref(), self.tolerance_bound());
         self.vertices.get_mut(keep).tol = tol;
     }
 
@@ -87,7 +87,7 @@ impl World {
         if !pcurves.is_empty() && pcurves.len() != r.lane_count() {
             fail("a merge gives one curve in the parameter plane per moved lane, or none");
         }
-        let tol = local_tol(Some(tol), k.name.as_ref());
+        let tol = local_tol(Some(tol), k.name.as_ref(), self.tolerance_bound());
         let mut pcurves = pcurves.into_iter();
         for lane in r.lanes() {
             let l = self.lanes.get_mut(lane);
@@ -275,7 +275,7 @@ impl World {
             fail("a merge gives one curve in the parameter plane per lane of the kept edge, or none");
         }
         let names: Vec<Name> = k.name.iter().chain(&o.name).cloned().collect();
-        let tol = local_tol(Some(tol), k.name.as_ref());
+        let tol = local_tol(Some(tol), k.name.as_ref(), self.tolerance_bound());
         for lane in o.lanes() {
             let l = self.lanes.get(lane).r#loop;
             let i = self.position(l, lane);

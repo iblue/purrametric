@@ -311,7 +311,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'chamfer.measure': 'Maß',
   'chamfer.measure.equal': 'Gleiche Abstände',
   'chamfer.measure.twoOffsets': 'Zwei Abstände',
-  'chamfer.measure.offsetAngle': 'Abstand und Winkel',
+  'chamfer.measure.offsetAngle': 'Abstand, Winkel',
   'chamfer.width': 'Abstand',
   'chamfer.first': 'Abstand 1',
   'chamfer.second': 'Abstand 2',

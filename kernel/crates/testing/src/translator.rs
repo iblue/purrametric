@@ -77,7 +77,7 @@ use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, EllipseEntity, EntityGeometry, EntityId, LineEntity, PointEntity, Region,
     Sketch, SketchEdit, SketchObject, SketchRef, SketchSegment,
 };
-use pm_topology::{BodyRef, EdgeRef};
+use pm_topology::{BodyRef, Direction, EdgeId, EdgeRef, FaceId, LaneRef, World};
 
 use crate::featurescript::{Call, Expr, read_program};
 use crate::sketch_sources::{CircleDirections, SketchSources};
@@ -111,6 +111,109 @@ pub struct Translation {
     pub part: Part,
     /// The failure of the feature at which the translation stopped, or success.
     pub result: Result<(), FeatureFailure>,
+}
+
+/// A decided edge of a chamfer with a side: its first face, its other face and whether it needs `flip`.
+///
+/// Invariant: `first` and `second` are the two faces of `edge`. Established by [`ChamferSide::new`].
+struct ChamferSide {
+    edge: EdgeId,
+    first: FaceId,
+    second: FaceId,
+    flip: bool,
+}
+
+impl ChamferSide {
+    /// The two lanes of `edge`.
+    ///
+    /// # Preconditions
+    /// The edge lies between two faces: the edges a query names do.
+    fn lanes(world: &World, edge: EdgeId) -> [LaneRef<'_>; 2] {
+        let mut lanes = world.edge(edge).lanes();
+        match (lanes.next(), lanes.next()) {
+            (Some(a), Some(b)) => [a, b],
+            _ => panic!("a query names edges between two faces, {edge:?} is not one"),
+        }
+    }
+
+    /// The side of `edge` with `first` as its first face.
+    ///
+    /// # Preconditions
+    /// `first` is a face of the edge.
+    fn new(world: &World, edge: EdgeId, first: FaceId) -> ChamferSide {
+        let [a, b] = ChamferSide::lanes(world, edge);
+        let (on_first, other) = if a.face().id() == first { (a, b) } else { (b, a) };
+        ChamferSide {
+            edge,
+            first,
+            second: other.face().id(),
+            // A lane along its edge has its face on the left of the edge.
+            flip: on_first.direction() == Direction::Along,
+        }
+    }
+
+    /// The first face of `edge` from an edge of `decided` it shares a face with; see [`Builder::chamfer_flips`].
+    fn shared(world: &World, edge: EdgeId, decided: &[ChamferSide]) -> Option<FaceId> {
+        let [a, b] = ChamferSide::lanes(world, edge).map(|l| l.face().id());
+        decided.iter().find_map(|d| {
+            let touching = world
+                .edge(edge)
+                .vertices()
+                .any(|v| world.edge(d.edge).vertices().any(|w| w.id() == v.id()));
+            let carries = |face: FaceId| touching || !matches!(world.face(face).name().body(), NameBody::Merged { .. });
+            for (face, other) in [(a, b), (b, a)] {
+                if face == d.first && carries(face) {
+                    return Some(face);
+                }
+                if face == d.second && carries(face) {
+                    return Some(other);
+                }
+            }
+            None
+        })
+    }
+
+    /// The first face of an `edge` that shares none with a decided one, named by a query of `kind`.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a kind of query the rule has no data for.
+    fn first_of(world: &World, edge: EdgeId, kind: &str, opposite: bool) -> Result<FaceId, TranslationError> {
+        let left = match kind {
+            "CAP_EDGE" | "SPLIT" | "BLEND_EDGE" | "COPY" => !opposite,
+            "SWEPT_EDGE" | "INTERSECT" => opposite,
+            _ => return Err(TranslationError::Unsupported(format!("chamfer side of a {kind}"))),
+        };
+        let [a, b] = ChamferSide::lanes(world, edge);
+        Ok(if (a.direction() == Direction::Along) == left {
+            a.face().id()
+        } else {
+            b.face().id()
+        })
+    }
+}
+
+/// The rank of a face without a sketch entity in the order of [`sketch_entity_order`]: after every kind of entity.
+const NO_SKETCH_ENTITY: u8 = 3;
+
+/// The place of the sketch entity a side face was swept from, among those of a cap: lines before arcs before circles,
+/// each by its number. For a merged face that of its first part with such an entity. Empty for any other face.
+fn sketch_entity_order(face: &Name) -> Option<(u8, u32)> {
+    match face.body() {
+        NameBody::Created { sources, .. } => sources.iter().find_map(|source| match source.body() {
+            NameBody::Numbered { kind, number, .. } => {
+                let rank = match kind {
+                    Token::Line => 0,
+                    Token::Arc => 1,
+                    Token::Circle => 2,
+                    _ => return None,
+                };
+                Some((rank, *number))
+            }
+            _ => None,
+        }),
+        NameBody::Merged { parts } => parts.iter().find_map(sketch_entity_order),
+        _ => None,
+    }
 }
 
 /// The translator of FeatureScript programs into parts. Without state.
@@ -1336,13 +1439,14 @@ impl Builder<'_> {
     ///
     /// `width` alone or `ChamferType.EQUAL_OFFSETS` is [`ChamferMeasure::Equal`]. `ChamferType.TWO_OFFSETS` with
     /// `width1` = `width2`, and `ChamferType.OFFSET_ANGLE` at 45°, have equal offsets at a right-angled edge and no side,
-    /// and are equal measures too: `oppositeDirection` means nothing for them.
+    /// and are equal measures too: `oppositeDirection` means nothing for them. Any other measure has a side per edge
+    /// ([`Self::chamfer_flips`]): the edges that want the same `flip` make a set.
     ///
-    /// Decision: every other `TWO_OFFSETS` and `OFFSET_ANGLE` is unsupported with the reason `chamfer side`, until a rule
-    /// is found for which face of an edge comes first. Measured on the library at lines: 29 parts left of the direction
-    /// of our edge, 49 right of it, and 53 at the cap against 22 at the wall. Rejected: guessing a side, which builds a
-    /// wrong part where a missing one is honest; the reference as an oracle for the side, by which the comparison would
-    /// check nothing any more.
+    /// Measured on the library by where the reference has the contact curves: at right-angled edges `width1` and the
+    /// `width` of an angle are the distance of the contact curve from the edge on the first face, `width2` and
+    /// `width` · tan(`angle`) on the other (488 edges with an angle, 389 with two offsets). `width` at 45° is the distance
+    /// on either face at 185 of 203 edges; the others are cut by later features. Too few edges of the library are not
+    /// right-angled (11 among 1,189) to settle what the numbers mean there.
     fn chamfer(&mut self, args: &[Expr]) -> Step {
         let (id, _) = args
             .get(1)
@@ -1377,14 +1481,19 @@ impl Builder<'_> {
                 .and_then(Expr::number)
                 .ok_or_else(|| syntax(&format!("the {key} of a chamfer")))
         };
-        let width = match map.get("chamferType") {
-            None => length("width")?,
-            Some(Expr::Name(kind)) if kind.ends_with(".EQUAL_OFFSETS") => length("width")?,
+        let equal = |width: f64| ChamferMeasure::Equal { width };
+        let measure = match map.get("chamferType") {
+            None => equal(length("width")?),
+            Some(Expr::Name(kind)) if kind.ends_with(".EQUAL_OFFSETS") => equal(length("width")?),
             Some(Expr::Name(kind)) if kind.ends_with(".TWO_OFFSETS") => {
                 let (first, second) = (length("width1")?, length("width2")?);
                 match compare_with_tolerance(first, second, LINEAR_RESOLUTION) {
-                    Comparison::Within => first,
-                    Comparison::Less | Comparison::Greater => return Err(unsupported("chamfer side")),
+                    Comparison::Within => equal(first),
+                    Comparison::Less | Comparison::Greater => ChamferMeasure::TwoOffsets {
+                        first,
+                        second,
+                        flip: false,
+                    },
                 }
             }
             Some(Expr::Name(kind)) if kind.ends_with(".OFFSET_ANGLE") => {
@@ -1393,8 +1502,12 @@ impl Builder<'_> {
                     .and_then(Expr::angle)
                     .ok_or_else(|| syntax("the angle of a chamfer"))?;
                 match compare_with_tolerance(angle, FRAC_PI_4, ANGULAR_RESOLUTION) {
-                    Comparison::Within => length("width")?,
-                    Comparison::Less | Comparison::Greater => return Err(unsupported("chamfer side")),
+                    Comparison::Within => equal(length("width")?),
+                    Comparison::Less | Comparison::Greater => ChamferMeasure::OffsetAngle {
+                        width: length("width")?,
+                        angle,
+                        flip: false,
+                    },
                 }
             }
             Some(other) => {
@@ -1406,16 +1519,167 @@ impl Builder<'_> {
         };
         let propagate = map.get("tangentPropagation") == Some(&Expr::Bool(true));
         let targets = self.blend_targets(map, "chamfer")?;
+        let sets = if matches!(measure, ChamferMeasure::Equal { .. }) {
+            vec![ChamferSet { targets, measure }]
+        } else {
+            let opposite = map.get("oppositeDirection") == Some(&Expr::Bool(true));
+            self.chamfer_sets(map, measure, opposite)?
+        };
         let name = self.part.new_feature_name(Token::Chamfer);
         self.features.insert(id.to_string(), name.clone());
-        let set = ChamferSet {
-            targets,
-            measure: ChamferMeasure::Equal { width },
-        };
         let at = self
             .part
-            .insert(Feature::Chamfer(ChamferFeature::new(name, vec![set], propagate)));
+            .insert(Feature::Chamfer(ChamferFeature::new(name, sets, propagate)));
         Ok(self.part.regenerate(at))
+    }
+
+    /// The sets of a chamfer with a side: the edges `entities` name, by the `flip` of [`Self::chamfer_flips`].
+    ///
+    /// # Errors
+    /// As for [`Self::chamfer_flips`].
+    fn chamfer_sets(
+        &self,
+        map: &Expr,
+        measure: ChamferMeasure,
+        opposite: bool,
+    ) -> Result<Vec<ChamferSet>, TranslationError> {
+        let flips = self.chamfer_flips(map, opposite)?;
+        if flips.is_empty() {
+            // Only smooth edges named: the feature gets them all and says what it thinks of them, as without a side.
+            return Ok(vec![ChamferSet {
+                targets: self.blend_targets(map, "chamfer")?,
+                measure,
+            }]);
+        }
+        let state = self.state();
+        [false, true]
+            .into_iter()
+            .filter_map(|flip| {
+                let names: Vec<Name> = flips
+                    .iter()
+                    .filter(|(_, f)| *f == flip)
+                    .map(|(n, _)| n.clone())
+                    .collect();
+                (!names.is_empty()).then_some((names, flip))
+            })
+            .map(|(names, flip)| {
+                Ok(ChamferSet {
+                    targets: names
+                        .into_iter()
+                        .map(|n| reference(state, n))
+                        .collect::<Result<Vec<Reference>, TranslationError>>()?,
+                    measure: measure.with_flip(flip),
+                })
+            })
+            .collect()
+    }
+
+    /// Per sharp edge the `entities` of a chamfer name, whether it needs `flip`: the rule the programs of the library
+    /// follow for which face of an edge the first number of a chamfer is measured on. Edges in the order of their queries:
+    ///
+    /// 1. An edge that shares a face with an edge already decided keeps that face in its role: the first face stays
+    ///    the first. Except a merged face shared by edges that do not touch: the faces of two bosses joined on a wall.
+    /// 2. Otherwise the first face of the edge is the one left of its direction from outside for a cap edge or a split,
+    ///    the one right of it for a swept edge or an intersection: `oppositeDirection` swaps them.
+    ///
+    /// Our cap edges run along their sketch entities, so the rule is in effect that the other kernel measures from the
+    /// left of the entity along which it runs; its swept edges run against ours. The first face is on the right of the
+    /// edge where `flip` is false: the first offset belongs to the left support, and a contact curve lies at the offset
+    /// of the other support ([`ChamferMeasure`]).
+    ///
+    /// Decision: per edge, with the reference used only to find the rule. Measured by the contact curves the reference
+    /// has, at edges with a side: 162 of 166 edges of the 10,000 parts it was found on (83 of 85 features), and 393 of 412
+    /// edges of the parts out of a further 2,000 with a chamfer, which it had not seen (95.4 %; 181 of 192 features).
+    /// Built and audited: 57 of 62 parts of the first set have the shape of their reference, 110 of 126 of the second.
+    /// Rule 1 without the exception for merged faces: 389. The edge of a mirrored entity follows the same rule (4 of 4).
+    /// Rejected: the direction of our edge alone (29 parts left of it, 49 right of it), the entity's region side, the
+    /// sense of the extrude and the order of the numbers, none of which tell the features apart; a set per chain that
+    /// keeps a chain direction, which fails at two parallel edges of one cap.
+    ///
+    /// A cap face named as a whole starts from the edge next to its sketch entity that comes first by
+    /// [`sketch_entity_order`], as a cap edge; the other edges share the cap, so that the rule above keeps it in its role.
+    /// Measured the same way: 16 of 17 features with a labelled edge (272 of 274 edges) on the parts it was looked for on.
+    /// On 150 parts with such a chamfer it had not seen, 38 build through: 35 have the shape of their reference.
+    /// Rejected: the selected face as the first face, right at only 7 of those; the first entity in the order of the
+    /// sketch whatever its kind, right at 14 of 19. A side face named as a whole has too little data: 2 features, that
+    /// disagree. They stay unsupported.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] with `chamfer side of a face` for `entities` that name a face that is no cap or
+    /// a cap with no edge beside a sketch entity; with `chamfer side of a <kind>` where the rule has to decide by a kind
+    /// of query it has no data for.
+    fn chamfer_flips(&self, map: &Expr, opposite: bool) -> Result<Vec<(Name, bool)>, TranslationError> {
+        let Some(Expr::Call(_, union)) = map.get("entities") else {
+            return Err(syntax("the entities of a chamfer"));
+        };
+        let [Expr::List(queries)] = union.as_slice() else {
+            return Err(syntax("the entities of a chamfer"));
+        };
+        let state = self.state();
+        let world = state.world();
+        let mut pending: Vec<(Name, EdgeId, &str)> = Vec::new();
+        for query in queries {
+            let Expr::Call(_, args) = query else {
+                return Err(query_error("an edge or a face", query));
+            };
+            if args.get(2) != Some(&Expr::Name("EDGE".to_string())) {
+                if kind_of(args) != Some("CAP_FACE") {
+                    return Err(unsupported("chamfer side of a face"));
+                }
+                for name in self.target_names(query)? {
+                    let Some(Located::Face(face)) = state.locate(&name) else {
+                        return Err(query_error("an edge or a face", query));
+                    };
+                    let mut edges: Vec<(Name, EdgeId, (u8, u32))> = Vec::new();
+                    for lane in world.face(face).lanes() {
+                        let edge = lane.edge();
+                        let Some(other) = edge.lanes().find(|l| l.face().id() != face) else {
+                            continue;
+                        };
+                        let order = sketch_entity_order(other.face().name()).unwrap_or((NO_SKETCH_ENTITY, 0));
+                        if !edge.is_smooth() && pending.iter().all(|(_, known, _)| *known != edge.id()) {
+                            let name = edge.name().cloned().ok_or_else(|| syntax("a named edge"))?;
+                            edges.push((name, edge.id(), order));
+                        }
+                    }
+                    edges.sort_by_key(|&(_, _, order)| order);
+                    if edges.first().is_none_or(|&(_, _, (kind, _))| kind == NO_SKETCH_ENTITY) {
+                        return Err(unsupported("chamfer side of a face"));
+                    }
+                    pending.extend(edges.into_iter().map(|(name, edge, _)| (name, edge, "CAP_EDGE")));
+                }
+                continue;
+            }
+            let kind = kind_of(args).unwrap_or_default();
+            for name in self.edge_names(query)? {
+                if let Some(Located::Edge(edge)) = state.locate(&name)
+                    && !world.edge(edge).is_smooth()
+                    && pending.iter().all(|(_, known, _)| *known != edge)
+                {
+                    pending.push((name, edge, kind));
+                }
+            }
+        }
+        let mut decided: Vec<ChamferSide> = Vec::new();
+        let mut flips = Vec::with_capacity(pending.len());
+        while !pending.is_empty() {
+            let shared = pending
+                .iter()
+                .enumerate()
+                .find_map(|(i, (_, edge, _))| ChamferSide::shared(world, *edge, &decided).map(|first| (i, first)));
+            let (at, first) = match shared {
+                Some(found) => found,
+                None => {
+                    let (_, edge, kind) = pending[0];
+                    (0, ChamferSide::first_of(world, edge, kind, opposite)?)
+                }
+            };
+            let (name, edge, _) = pending.remove(at);
+            let side = ChamferSide::new(world, edge, first);
+            flips.push((name, side.flip));
+            decided.push(side);
+        }
+        Ok(flips)
     }
 
     /// The references to what the `entities` of a fillet or a chamfer name: the edges and faces of the queries of its
@@ -1451,16 +1715,9 @@ impl Builder<'_> {
         let mut names = Vec::new();
         let mut missing = None;
         for query in queries {
-            let hits = match query {
-                Expr::Call(_, q) if q.get(2) == Some(&Expr::Name("EDGE".to_string())) => self.edge_names(query)?,
-                Expr::Call(_, q) if q.get(2) == Some(&Expr::Name("FACE".to_string())) => {
-                    let pieces = self.faces_matching(&self.face_criteria(query)?);
-                    match query {
-                        Expr::Call(_, q) if kind_of(q) == Some("SPLIT") => self.pieces_beside(pieces, q.get(3)),
-                        _ => pieces,
-                    }
-                }
-                _ => return Err(query_error("an edge or a face", query)),
+            let hits = match self.target_names(query) {
+                Err(TranslationError::Query(_)) if self.names_what_is_absent(query) => Vec::new(),
+                other => other?,
             };
             if hits.is_empty() {
                 missing.get_or_insert_with(|| query_error("an edge or a face named so", query));
@@ -1484,6 +1741,59 @@ impl Builder<'_> {
             names = sharp;
         }
         names.into_iter().map(|n| reference(state, n)).collect()
+    }
+
+    /// The names of the edges or the faces a query among the targets of a blend names, in the current state.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for a query that is neither of an edge nor of a face or does not resolve; what resolving
+    /// it reports otherwise.
+    fn target_names(&self, query: &Expr) -> Result<Vec<Name>, TranslationError> {
+        match query {
+            Expr::Call(_, q) if q.get(2) == Some(&Expr::Name("EDGE".to_string())) => self.edge_names(query),
+            Expr::Call(_, q) if q.get(2) == Some(&Expr::Name("FACE".to_string())) => {
+                let pieces = self.faces_matching(&self.face_criteria(query)?);
+                Ok(match query {
+                    Expr::Call(_, q) if kind_of(q) == Some("SPLIT") => self.pieces_beside(pieces, q.get(3)),
+                    _ => pieces,
+                })
+            }
+            _ => Err(query_error("an edge or a face", query)),
+        }
+    }
+
+    /// True if `query` mentions a feature the program has not made by this statement or an entity no sketch has. Onshape
+    /// evaluates such a query to nothing, as any object the program does not have.
+    ///
+    /// Measured on the library: the programs of 00281402, 00426483, 00673209, 00766700 and 00866956 name features by raw
+    /// ids that no statement of theirs creates (e.g. `F76PTgu7nN6sp4q_1`), and 00139955 names a fillet of a later
+    /// statement.
+    ///
+    /// # Cost
+    /// One walk of the expression.
+    fn names_what_is_absent(&self, query: &Expr) -> bool {
+        let mut absent = false;
+        query.walk(&mut |e| {
+            if let Some((id, op)) = e.feature_id()
+                && !op.ends_with("wireOp")
+                && !op.ends_with("imprint")
+                && !self.features.contains_key(id)
+                && !self.sketches.contains_key(id)
+            {
+                absent = true;
+            }
+            if let Expr::Call(f, _) = e
+                && f == "sQuery"
+                && sketch_entity(e).is_some_and(|(sketch, entity)| {
+                    self.sketches
+                        .get(sketch)
+                        .is_none_or(|entities| entities.get(entity).is_none())
+                })
+            {
+                absent = true;
+            }
+        });
+        absent
     }
 
     /// The names of the edges in the current state an edge query names: the edges between two faces that meet one of
@@ -1541,6 +1851,12 @@ impl Builder<'_> {
         if op.ends_with("opBoolean") && matches!(kind, Some("COPY" | "MERGE" | "SPLIT")) {
             let mut pairs = Vec::new();
             for d in derived()? {
+                // What the program lacks takes no edge away from a merge, as it names nothing anywhere: library part
+                // 00281402 merges an edge of an older boolean with one of a feature deleted from its program, and its
+                // reference rounds the edge that is left.
+                if kind == Some("MERGE") && self.names_what_is_absent(d) {
+                    continue;
+                }
                 let criteria = self.edge_criteria(d)?;
                 // Decision: a merge names one edge from all the edges it derives from, and an edge it derives from that
                 // is gone leaves nothing to name. Library part 00059484 merges the rim of a wall with the start edge of
@@ -1570,7 +1886,7 @@ impl Builder<'_> {
         if is_blend(op) && kind == Some("BLEND_EDGE") {
             return self.blend_edge(id, data, query);
         }
-        if !is_sweep(op) {
+        if !is_sweep(op) || !matches!(kind, Some("CAP_EDGE" | "SWEPT_EDGE")) {
             return Err(TranslationError::Unsupported(format!("edge query {}", describe(query))));
         }
         let creators = self.creators(id)?;
@@ -5996,21 +6312,149 @@ mod tests {
         }
     }
 
+    /// The chamfer of `program`, the third feature: per set its measure and the names of its edges.
+    fn chamfer_sets_of(program: &str) -> Vec<(ChamferMeasure, usize)> {
+        let translation = translate(program).expect("translates");
+        let Feature::Chamfer(chamfer) = &translation.part.features()[2] else {
+            panic!("the third feature is the chamfer");
+        };
+        chamfer.sets().iter().map(|s| (s.measure, s.targets.len())).collect()
+    }
+
     #[test]
-    fn a_chamfer_with_a_side_is_unsupported_until_a_rule_is_known() {
+    fn a_cap_edge_measures_from_the_left_of_it_and_a_swept_edge_from_the_right() {
         let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
         let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
-        for more in [
-            ", \"chamferType\" : ChamferType.TWO_OFFSETS, \"width1\" : 1 * mm, \"width2\" : 2 * mm",
-            ", \"chamferType\" : ChamferType.OFFSET_ANGLE, \"width\" : 1 * mm, \"angle\" : 30 * degree",
-        ] {
+        let swept = extrude_query("SWEPT_EDGE", "EDGE", &["E0", "E1"], "");
+        let two = ", \"chamferType\" : ChamferType.TWO_OFFSETS, \"width1\" : 1 * mm, \"width2\" : 2 * mm";
+        let flip_of = |query: &str, more: &str| {
+            let sets = chamfer_sets_of(&format!("{base}\n{}", chamfer(&[query.to_string()], more)));
+            assert_eq!(sets.len(), 1, "one edge, one set");
+            let ChamferMeasure::TwoOffsets { first, second, flip } = sets[0].0 else {
+                panic!("two offsets");
+            };
+            assert_eq!((first, second), (1.0, 2.0));
+            flip
+        };
+        let opposite = format!("{two}, \"oppositeDirection\" : true");
+        // The first face left of a cap edge is its flip; the option swaps it, and so does a swept edge.
+        assert!(flip_of(&cap, two));
+        assert!(!flip_of(&cap, &opposite));
+        assert!(!flip_of(&swept, two));
+        assert!(flip_of(&swept, &opposite));
+        let angle = ", \"chamferType\" : ChamferType.OFFSET_ANGLE, \"width\" : 1 * mm, \"angle\" : 30 * degree";
+        let sets = chamfer_sets_of(&format!("{base}\n{}", chamfer(std::slice::from_ref(&cap), angle)));
+        assert!(
+            matches!(sets[0].0, ChamferMeasure::OffsetAngle { flip: true, .. }),
+            "{sets:?}"
+        );
+    }
+
+    #[test]
+    fn edges_of_one_cap_keep_it_as_their_first_face_whatever_their_direction() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let queries: Vec<String> = ["E0", "E1", "E2", "E3"]
+            .iter()
+            .map(|e| extrude_query("CAP_EDGE", "EDGE", &[e], ", \"isStart\" : false"))
+            .collect();
+        let two = ", \"chamferType\" : ChamferType.TWO_OFFSETS, \"width1\" : 1 * mm, \"width2\" : 0.5 * mm";
+        let program = format!("{base}\n{}", chamfer(&queries, two));
+        let translation = translate(&program).expect("translates");
+        translation.result.as_ref().expect("the chamfer builds");
+        // Every edge keeps the face of the first one as its first, although their directions differ. With 1 mm on the
+        // cap and 0.5 mm down the sides: a box of 20 × 10 × 4.5 mm below a frustum 0.5 mm high up to 18 × 8 mm, by the
+        // formula of the prismatoid. With the numbers on the other faces it would be 985.33 mm³.
+        let state = translation.part.current();
+        let volume = state
+            .world()
+            .body(state.bodies()[0])
+            .mass_properties(1e-6)
+            .expect("converges")
+            .volume;
+        let expected = 20.0 * 10.0 * 4.5 + 0.5 / 6.0 * (20.0 * 10.0 + 18.0 * 8.0 + 4.0 * 19.0 * 9.0);
+        assert!((volume - expected).abs() < 1e-3, "{volume} against {expected}");
+    }
+
+    #[test]
+    fn a_cap_named_as_a_whole_is_the_first_face_as_at_its_first_edge() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let cap = extrude_query("CAP_FACE", "FACE", &["E0"], ", \"isStart\" : false");
+        let volume_of = |more: &str| {
             let program = format!("{base}\n{}", chamfer(std::slice::from_ref(&cap), more));
-            assert_eq!(
-                translate(&program).err(),
-                Some(TranslationError::Unsupported("chamfer side".to_string())),
-                "{more}"
+            let translation = translate(&program).expect("translates");
+            translation.result.as_ref().expect("the chamfer builds");
+            let state = translation.part.current();
+            state
+                .world()
+                .body(state.bodies()[0])
+                .mass_properties(1e-6)
+                .expect("converges")
+                .volume
+        };
+        let two = ", \"chamferType\" : ChamferType.TWO_OFFSETS, \"width1\" : 1 * mm, \"width2\" : 0.5 * mm";
+        // 1 mm on the cap and 0.5 mm down the sides, as the formula of the prismatoid has it for all four edges of the
+        // cap named one by one; with the numbers swapped 0.5 mm on the cap and 1 mm down the sides.
+        let on_the_cap = 20.0 * 10.0 * 4.5 + 0.5 / 6.0 * (20.0 * 10.0 + 18.0 * 8.0 + 4.0 * 19.0 * 9.0);
+        let swapped = 20.0 * 10.0 * 4.0 + 1.0 / 6.0 * (20.0 * 10.0 + 19.0 * 9.0 + 4.0 * 19.5 * 9.5);
+        let plain = volume_of(two);
+        let opposite = volume_of(&format!("{two}, \"oppositeDirection\" : true"));
+        assert!((plain - on_the_cap).abs() < 1e-3, "{plain} against {on_the_cap}");
+        assert!((opposite - swapped).abs() < 1e-3, "{opposite} against {swapped}");
+    }
+
+    #[test]
+    fn a_chord_around_a_tangent_rim_is_the_same_whichever_way_its_entities_run() {
+        // A stadium of two lines 10 long at y = 0 and y = 10 and two half circles of radius 5, with 1 mm on the cap and
+        // 0.5 mm down the side, in the chain of its tangent edges: the prism below and the frustum up to the outline
+        // 1 mm further in, by the formula of the prismatoid. In the first program every entity runs around the rim the
+        // same way, in the second the arcs and the other line run against the first line, as sketches do.
+        let area = |r: f64| 10.0 * 2.0 * r + std::f64::consts::PI * r * r;
+        let expected = area(5.0) * 4.5 + 0.5 / 6.0 * (area(5.0) + area(4.0) + 4.0 * area(4.5));
+        let around = [
+            "skLineSegment(sketch, \"E0\", {\"start\": v(0, 0) * mm, \"end\": v(10, 0) * mm});",
+            "skArc(sketch, \"E1\", {\"start\": v(10, 0) * mm, \"mid\": v(15, 5) * mm, \"end\": v(10, 10) * mm});",
+            "skLineSegment(sketch, \"E2\", {\"start\": v(10, 10) * mm, \"end\": v(0, 10) * mm});",
+            "skArc(sketch, \"E3\", {\"start\": v(0, 10) * mm, \"mid\": v(-5, 5) * mm, \"end\": v(0, 0) * mm});",
+        ];
+        let against = [
+            around[0],
+            "skArc(sketch, \"E1\", {\"start\": v(10, 10) * mm, \"mid\": v(15, 5) * mm, \"end\": v(10, 0) * mm});",
+            "skLineSegment(sketch, \"E2\", {\"start\": v(0, 10) * mm, \"end\": v(10, 10) * mm});",
+            "skArc(sketch, \"E3\", {\"start\": v(0, 0) * mm, \"mid\": v(-5, 5) * mm, \"end\": v(0, 10) * mm});",
+        ];
+        let cap = extrude_query("CAP_FACE", "FACE", &["E0"], ", \"isStart\" : false");
+        let two = ", \"chamferType\" : ChamferType.TWO_OFFSETS, \"width1\" : 1 * mm, \"width2\" : 0.5 * mm";
+        for entities in [around, against] {
+            let program = format!(
+                "var sketch = newSketch(context, id + \"F0\", \
+                 {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n{}\nskSolve(sketch);\n{}\n{}",
+                entities.join("\n"),
+                extrude("F1", ALL_REGIONS, 5.0),
+                chamfer(std::slice::from_ref(&cap), two),
             );
+            let translation = translate(&program).expect("translates");
+            translation.result.as_ref().expect("the chamfer builds");
+            let state = translation.part.current();
+            let volume = state
+                .world()
+                .body(state.bodies()[0])
+                .mass_properties(1e-6)
+                .expect("converges")
+                .volume;
+            assert!((volume - expected).abs() < 1e-3, "{volume} against {expected}");
         }
+    }
+
+    #[test]
+    fn a_chamfer_with_a_side_that_names_a_side_face_is_unsupported() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let side = extrude_query("SWEPT_FACE", "FACE", &["E0"], "");
+        let two = ", \"chamferType\" : ChamferType.TWO_OFFSETS, \"width1\" : 1 * mm, \"width2\" : 2 * mm";
+        let program = format!("{base}\n{}", chamfer(&[side], two));
+        assert!(matches!(
+            translate(&program).map(|_| ()),
+            Err(TranslationError::Unsupported(reason)) if reason == "chamfer side of a face"
+        ));
     }
 
     #[test]
@@ -6222,6 +6666,104 @@ mod tests {
                 "{f}: the blend of another wall does not exist"
             );
         }
+    }
+
+    /// The block `F1` of the rectangle of `F0` with a square boss `F3` from the sketch `F2` on its end face, added.
+    fn block_with_a_boss() -> String {
+        let top = extrude_query("CAP_FACE", "FACE", &["E0", "E1", "E2", "E3"], ", \"isStart\" : false");
+        format!(
+            "{}\n{}\nvar sketch = newSketch(context, id + \"F2\", {{\"sketchPlane\" : qUnion([{top}])}});\n\
+             skLineSegment(sketch, \"E5\", {{\"start\": v(5, 2) * mm, \"end\": v(12, 2) * mm}});\n\
+             skLineSegment(sketch, \"E6\", {{\"start\": v(12, 2) * mm, \"end\": v(12, 7) * mm}});\n\
+             skLineSegment(sketch, \"E7\", {{\"start\": v(12, 7) * mm, \"end\": v(5, 7) * mm}});\n\
+             skLineSegment(sketch, \"E8\", {{\"start\": v(5, 7) * mm, \"end\": v(5, 2) * mm}});\n\
+             skSolve(sketch);\n\
+             extrude(context, id + \"F3\", {{\"entities\" : qUnion([qSketchRegion(id + \"F2\", true)]), \
+             \"depth\" : 3 * mm, \"operationType\" : NewBodyOperationType.ADD}});",
+            rectangle(""),
+            extrude("F1", ALL_REGIONS, 5.0)
+        )
+    }
+
+    /// The query of the cap edge of the boss of [`block_with_a_boss`] from the entity `entity`, at its start or its end.
+    fn boss_cap(entity: &str, start: bool) -> String {
+        format!(
+            "makeQuery(id + \"F3.opExtrude\", \"CAP_EDGE\", EDGE, {{\"disambiguationData\" : \
+             [OSD([sQuery(id + \"F2.wireOp\", EDGE, \"{entity}\")])], \"isStart\" : {start}}})"
+        )
+    }
+
+    /// A fillet `F4` of radius 0.5 on `queries`.
+    fn round_of_a_boss(queries: &[String]) -> String {
+        format!(
+            "fillet(context, id + \"F4\", {{\"entities\" : qUnion([{}]), \"radius\" : 0.5 * mm}});",
+            queries.join(", ")
+        )
+    }
+
+    #[test]
+    fn a_merge_leaves_out_an_edge_of_a_feature_the_program_lacks() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let top = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let lacked = top.replace("F1.opExtrude", "F76PT.opExtrude");
+        let merge = format!(
+            "makeQuery(id + \"F76PT.boolean.opBoolean\", \"MERGE\", EDGE, {{\"derivedFrom\" : [{top}, {lacked}]}})"
+        );
+        let translation = translate(&format!("{base}\n{}", fillet(&[merge], 1.0, ""))).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        let spandrel = 1.0 - std::f64::consts::PI / 4.0;
+        assert_volumes(&translation, &[1000.0 - spandrel * 20.0]);
+    }
+
+    #[test]
+    fn a_union_that_names_only_a_cap_the_boolean_took_fails() {
+        let program = format!("{}\n{}", block_with_a_boss(), round_of_a_boss(&[boss_cap("E5", true)]));
+        assert!(matches!(translate(&program).err(), Some(TranslationError::Query(_))));
+    }
+
+    #[test]
+    fn a_cap_the_boolean_took_stays_nothing_beside_a_query_that_names_something() {
+        // The other query names an edge: the union is what the program names, as before.
+        let queries = [boss_cap("E5", true), boss_cap("E6", false)];
+        let program = format!("{}\n{}", block_with_a_boss(), round_of_a_boss(&queries));
+        let translation = translate(&program).expect("translated");
+        let Feature::Fillet(round) = translation.part.features().last().expect("features") else {
+            panic!("the last feature is the round");
+        };
+        assert_eq!(round.sets()[0].targets.len(), 1);
+    }
+
+    #[test]
+    fn a_query_of_a_feature_or_an_entity_the_program_lacks_names_nothing() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let no_feature = cap.replace("F1.opExtrude", "F76PT.opExtrude");
+        let no_entity = extrude_query("SWEPT_FACE", "FACE", &["yO3e"], "");
+        for absent in [no_feature, no_entity] {
+            let both = format!("{base}\n{}", fillet(&[absent.clone(), cap.clone()], 1.0, ""));
+            let translation = translate(&both).expect("translated");
+            let Feature::Fillet(round) = &translation.part.features()[2] else {
+                panic!("the third feature is the fillet");
+            };
+            assert_eq!(round.sets()[0].targets.len(), 1, "{absent}");
+            assert!(
+                matches!(
+                    translate(&format!("{base}\n{}", fillet(std::slice::from_ref(&absent), 1.0, ""))).err(),
+                    Some(TranslationError::Query(_))
+                ),
+                "alone it names nothing: {absent}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_edge_query_of_a_kind_the_kernel_lacks_is_unsupported() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let tweak = "makeQuery(id + \"F1.opExtrude\", \"TWEAK_EDGE\", EDGE, {\"derivedFrom\" : []})".to_string();
+        assert!(matches!(
+            translate(&format!("{base}\n{}", fillet(&[tweak], 1.0, ""))).err(),
+            Some(TranslationError::Unsupported(reason)) if reason.contains("TWEAK_EDGE")
+        ));
     }
 
     #[test]

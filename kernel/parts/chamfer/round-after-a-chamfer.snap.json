@@ -59,25 +59,25 @@
     {
       "feature": "Chamfer 1",
       "counters": {
-        "Classifications": 20,
-        "CurveEvaluations": 671,
+        "Classifications": 18,
+        "CurveEvaluations": 665,
         "CurveSurfaceIntersections": 12,
         "LeafCopies": 8,
         "Projections": 44,
-        "SurfaceEvaluations": 443,
+        "SurfaceEvaluations": 441,
         "SurfaceIntersections": 2
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 22,
-        "CurveEvaluations": 834,
+        "Classifications": 20,
+        "CurveEvaluations": 828,
         "CurveSurfaceIntersections": 12,
         "LeafCopies": 11,
         "Projections": 54,
         "RootSteps": 8,
-        "SurfaceEvaluations": 579,
+        "SurfaceEvaluations": 577,
         "SurfaceIntersections": 2
       }
     }

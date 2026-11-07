@@ -176,6 +176,23 @@ impl ChamferMeasure {
         Some(if self.flip() { [second, first] } else { [first, second] })
     }
 
+    /// The same measure with `flip`; an equal measure has no side.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::ChamferMeasure;
+    ///
+    /// let measure = ChamferMeasure::TwoOffsets { first: 1.0, second: 2.0, flip: false };
+    /// assert_eq!(measure.with_flip(true), ChamferMeasure::TwoOffsets { first: 1.0, second: 2.0, flip: true });
+    /// ```
+    pub fn with_flip(self, flip: bool) -> ChamferMeasure {
+        match self {
+            ChamferMeasure::Equal { width } => ChamferMeasure::Equal { width },
+            ChamferMeasure::TwoOffsets { first, second, .. } => ChamferMeasure::TwoOffsets { first, second, flip },
+            ChamferMeasure::OffsetAngle { width, angle, .. } => ChamferMeasure::OffsetAngle { width, angle, flip },
+        }
+    }
+
     /// The offsets of [`ChamferMeasure::offsets`] without `flip`.
     fn unflipped_offsets(self, opening: f64) -> Option<[f64; 2]> {
         match self {

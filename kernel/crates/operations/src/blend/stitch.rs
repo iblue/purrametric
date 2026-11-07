@@ -56,7 +56,7 @@ use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
     Range, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, consecutive_stops, floored_tolerance,
-    larger_tolerance, largest_tolerance, orient, part_bound, second_order_reach, smaller_exact,
+    larger_tolerance, largest_tolerance, orient, part_bound, same_parameter, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
@@ -1108,10 +1108,15 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             cut.edge = Some(cut_edge(world, cut, &points)?);
         }
     }
-    let mitres_beyond = mitres_beyond_contacts(sheet, &cuts, &beyond_contacts, &edge_vertices);
+    let mitres_beyond = mitres_beyond_contacts(world, sheet, &cuts, &beyond_contacts, &edge_vertices, &support_pieces);
     let is_mitre_beyond = |c: &SewCut| match c.other {
         SewOther::Piece(j) => mitres_beyond.contains(&[c.piece.min(j), c.piece.max(j)]),
         SewOther::Face(_) => false,
+    };
+    let on_a_face = |edge: EdgeId| {
+        cuts.iter()
+            .find(|c| c.edge == Some(edge))
+            .is_some_and(|c| !off_its_face(world, c, &support_pieces))
     };
     let mut all_regions: Vec<Region> = Vec::new();
     for r in regions {
@@ -1137,7 +1142,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         } else {
             (on_piece, Vec::new())
         };
-        all_regions.extend(split_region(world, traced, r, &on_faces, &off_faces)?);
+        all_regions.extend(split_region(world, traced, r, &on_faces, &off_faces, &on_a_face)?);
     }
 
     // C5: crossing faces rerouted along their cuts.
@@ -3087,15 +3092,32 @@ fn strips(
 /// each ends at that mitre (library part 00537991). Rejected: every cut beyond the contacts between pieces with a
 /// common vertex, which takes in extensions that only pass each other beside the body.
 ///
+/// Addition: both ends of the cut may also be where the piece leaves a face of the body, a cut of it on that face ending
+/// there, without being corners of the sheet. Two edges opposite each other at a vertex of four, the sharp edge of a
+/// block and the mitre between two bands of a chamfer of its rim: the round of the block edge has no contact curve above
+/// the bands, the two rounds meet between the contact curves of the mitre on the bands, and each end of their cut is
+/// where the round of the block edge leaves one band.
+///
 /// # Cost
-/// O(cuts), with a comparison of the two or fewer ends of two edges per cut.
+/// O(cuts) with a comparison of the two or fewer ends of two edges per cut; per cut beyond the contacts between pieces
+/// with a common vertex a walk over the cuts with a classification each.
 fn mitres_beyond_contacts(
+    world: &World,
     sheet: &Sheet,
     cuts: &[SewCut],
     beyond_contacts: &[bool],
     edge_vertices: &[Vec<VertexId>],
+    support_pieces: &BTreeMap<FaceId, Vec<FaceId>>,
 ) -> BTreeSet<[usize; 2]> {
     let on_body = |e: usize| sheet.corners.get(e).is_some_and(|c| !matches!(c.on, CornerOn::Nothing));
+    let leaves_a_face = |e: usize, piece: usize| {
+        cuts.iter().any(|c| {
+            c.piece == piece
+                && matches!(c.other, SewOther::Face(_))
+                && c.ends.is_some_and(|ends| ends.contains(&e))
+                && !off_its_face(world, c, support_pieces)
+        })
+    };
     cuts.iter()
         .zip(beyond_contacts)
         .filter_map(|(c, &beyond)| {
@@ -3104,7 +3126,9 @@ fn mitres_beyond_contacts(
             };
             (beyond
                 && edge_vertices[c.piece].iter().any(|v| edge_vertices[j].contains(v))
-                && c.ends.is_some_and(|ends| ends.iter().any(|&e| on_body(e))))
+                && c.ends.is_some_and(|ends| {
+                    ends.iter().any(|&e| on_body(e)) || ends.iter().all(|&e| leaves_a_face(e, c.piece))
+                }))
             .then_some([c.piece.min(j), c.piece.max(j)])
         })
         .collect()
@@ -3434,7 +3458,7 @@ fn reroute(
             gap = Some((lanes[from].id(), lanes[to].id(), Gap::Anchored));
             break;
         }
-        let Some((from, to, kind)) = gap else {
+        let Some((mut from, mut to, kind)) = gap else {
             return Ok(true);
         };
         let start = world.lane(from).start_vertex().map(|v| v.id());
@@ -3598,6 +3622,18 @@ fn reroute(
                 return Err(BlendError::Unclosed(c));
             };
             let mut paths = paths_between(&mine, &|k, s| vertex_of(k, s), start, end);
+            if paths.is_empty() {
+                let (past_from, past_to) = tips_beside_gap(world, traced, sheet_edges, from, to);
+                let widened = past_from.iter().find_map(|&(lane, vertex)| {
+                    past_to.iter().find_map(|&(other, beyond)| {
+                        let found = paths_between(&mine, &|k, s| vertex_of(k, s), vertex, beyond);
+                        (!found.is_empty()).then_some((lane, other, found))
+                    })
+                });
+                if let Some((lane, other, found)) = widened {
+                    (from, to, paths) = (lane, other, found);
+                }
+            }
             if paths.len() > 1 && mitres_beyond {
                 let face = world.face(c);
                 let on_the_face = |path: &Vec<(usize, bool)>| {
@@ -3699,6 +3735,68 @@ fn reroute(
     }
     Err(BlendError::Unclosed(c))
 }
+
+/// Where a gap may start and end instead, for one without a path between its anchors: from its lanes `from` and `to`
+/// outwards over the lanes on contact curves in the wedge of a blend, each lane with the vertex at its far end, nearest
+/// first after the anchors of the gap themselves.
+///
+/// Decision: the tip of a contact curve in the wedge of another blend is no rim, so an anchor at its far end bounds no
+/// gap. The contact curve of one round leaves the face inside the wedge of another, whose cut ends on that contact
+/// curve; the face keeps only the side up to where they cross. Example: a block with the rim of one face chamfered, one
+/// mitre between two bands of the chamfer rounded together with the sharp edge opposite it at their common vertex. The
+/// contact curve of the mitre reaches the edge of the band inside the wedge of the other round, whose cut crosses the
+/// contact curve 0.3 mm before that at r = 5 on a block of 60 by 41 by 103. Asked only where no path
+/// exists, since a path between the anchors themselves says the tip bounds the face. Rejected: taking every vertex of a
+/// contact curve in a wedge out of the anchors when the sheet is grouped, which would also take those of the supports
+/// whose continuations carry the paths of the crossing faces. The wedge here is the one of the ball alone, without the
+/// limit of [`in_wedge_of_another`] at the contact curves of the other blend: the bands reach beyond the wall the
+/// other round touches, so the tip lies beyond its contact curves, where its ball still cuts.
+///
+/// # Cost
+/// Per lane walked the cross sections of the pieces through its middle; only where a gap has no path.
+fn tips_beside_gap(
+    world: &World,
+    traced: &Traced,
+    sheet_edges: &BTreeSet<EdgeId>,
+    from: LaneId,
+    to: LaneId,
+) -> (Vec<AnchorPast>, Vec<AnchorPast>) {
+    let in_a_wedge = |lane: pm_topology::LaneRef<'_>| {
+        let edge = lane.edge();
+        sheet_edges.contains(&edge.id()) && {
+            let middle = edge.curve().eval((edge.t0() + edge.t1()) / 2.0);
+            traced.pieces.iter().any(|piece| {
+                beside_ball(piece, middle).is_some_and(|off| match classify(off, LINEAR_RESOLUTION) {
+                    Comparison::Within => false,
+                    Comparison::Greater => piece.convex,
+                    Comparison::Less => !piece.convex,
+                })
+            })
+        }
+    };
+    let walk = |first: LaneId, step: fn(pm_topology::LaneRef<'_>) -> pm_topology::LaneRef<'_>, far: VertexOfLane| {
+        let mut out: Vec<AnchorPast> = far(world.lane(first)).map(|v| (first, v)).into_iter().collect();
+        let mut lane = world.lane(first);
+        for _ in 0..lane.r#loop().lanes().count() {
+            lane = step(lane);
+            if lane.id() == first || !in_a_wedge(lane) {
+                break;
+            }
+            out.extend(far(lane).map(|v| (lane.id(), v)));
+        }
+        out
+    };
+    (
+        walk(from, |l| l.previous(), |l| l.start_vertex().map(|v| v.id())),
+        walk(to, |l| l.next(), |l| l.end_vertex().map(|v| v.id())),
+    )
+}
+
+/// A lane a gap may start or end with, and the vertex at the far end of that lane.
+type AnchorPast = (LaneId, VertexId);
+
+/// The vertex at one end of a lane, if the lane has ends.
+type VertexOfLane = fn(pm_topology::LaneRef<'_>) -> Option<VertexId>;
 
 /// The edges the chosen regions hold whose lanes all lie in lost faces get a copy without lanes, which the regions hold
 /// instead: the lost faces take their edges with them. Such an edge lies between two regions: the rim of the end faces
@@ -4165,7 +4263,7 @@ fn broken_into(
 /// The regions of a piece after its split at the cuts on it: every chord (a path of cuts from one boundary vertex
 /// through vertices inside a region to another vertex of the same boundary loop) splits the region that holds it, so
 /// that cuts meeting inside the piece (the cuts of a mitre of different radii with an end face and with each other)
-/// split it one after the other; every closed cut inside it becomes a hole and a region of its own. A chord along
+/// split it one after the other; every closed cut or ring of cuts inside it becomes a hole and a region of its own. A chord along
 /// `cuts` goes before any that also takes `later`.
 ///
 /// # Errors
@@ -4176,6 +4274,7 @@ fn split_region(
     region: Region,
     cuts: &[&SewCut],
     later: &[&SewCut],
+    on_a_face: &impl Fn(EdgeId) -> bool,
 ) -> Result<Vec<Region>, BlendError> {
     let piece = region.piece;
     let surface = &traced.sheet.pieces[piece].surface;
@@ -4288,6 +4387,28 @@ fn split_region(
         }
         regions.extend(halves);
     }
+    for lanes in rings_of_open_cuts(world, &open, on_a_face) {
+        let e = world.edge(lanes[0].edge);
+        let probe = lanes[0].pcurve.eval((e.t0() + e.t1()) / 2.0);
+        if is_around(surface, loop_drift(world, &lanes)) {
+            continue;
+        }
+        let inside = |r: &Region| {
+            let loops = r.loop_specs();
+            PlannedFace::new(world, surface, facing, &loops).try_classify(probe) == Some(Containment::Inside)
+        };
+        let Some(holder) = regions.iter().position(inside) else {
+            continue;
+        };
+        let ring = around_its_inside(world, surface, facing, &regions[holder], lanes);
+        regions[holder]
+            .loops
+            .push(ring.iter().rev().map(PlannedLane::reversed).collect());
+        regions.push(Region {
+            piece,
+            loops: vec![ring],
+        });
+    }
     for ring in rings {
         // On a band between two rims around the surface. A closed cut around the surface of a piece of its width
         // alone, whose rim closes in the parameter plane, bounds a region inside it like any ring.
@@ -4314,6 +4435,118 @@ fn split_region(
         });
     }
     Ok(regions)
+}
+
+/// The closed path `lanes` on a piece, aligned on its surface and in the direction in which it bounds the region inside
+/// it: the rim of the region `holder` around it then lies outside it.
+///
+/// # Cost
+/// The alignment of the path and a classification of a point against it.
+fn around_its_inside(
+    world: &World,
+    surface: &Surface,
+    facing: Facing,
+    holder: &Region,
+    lanes: Vec<PlannedLane>,
+) -> Vec<PlannedLane> {
+    let ring = align(surface, &lanes, world, None, facing);
+    let rim = &holder.loops[0][0];
+    let edge = world.edge(rim.edge);
+    let on_rim = rim.pcurve.eval((edge.t0() + edge.t1()) / 2.0);
+    let alone = Region {
+        piece: holder.piece,
+        loops: vec![ring.clone()],
+    };
+    let specs = alone.loop_specs();
+    match PlannedFace::new(world, surface, facing, &specs).try_classify(on_rim) {
+        Some(Containment::Inside) => ring.iter().rev().map(PlannedLane::reversed).collect(),
+        _ => ring,
+    }
+}
+
+/// The rings among the open cuts that no chord took and that lie on their faces (`on_a_face`, asked of their edges):
+/// the closed paths through vertices at which exactly two of those cuts meet. They run inside a region without touching
+/// its boundary and bound a region of their own, like a closed cut: the band of a chamfer across a tube, cut by its
+/// inner walls one after the other, whose hole has four sides.
+///
+/// Decision: only the cuts on their faces. The plane of an inner wall goes on beyond the wall to the rim of the band, and
+/// those parts meet the ring at its corners; they bound nothing and go with the other edges no lane uses. Only where each
+/// vertex has two such cuts, so that the ring is unique; a vertex with more leaves its cuts as they were, and the choice
+/// of the regions reports the edges no region took. Rejected: joining the cuts to a chord over those parts, which ends
+/// on different regions.
+///
+/// # Cost
+/// A classification per open cut left with no free end, usually none; O(cuts³) comparisons of vertices at worst; a piece
+/// has a handful of cuts.
+fn rings_of_open_cuts(
+    world: &World,
+    open: &[PlannedLane],
+    on_a_face: &impl Fn(EdgeId) -> bool,
+) -> Vec<Vec<PlannedLane>> {
+    // Cuts with a free end close nothing: left out first, as a cut on a face is the costly question.
+    let mut closing: Vec<&PlannedLane> = open.iter().collect();
+    loop {
+        let shared = |v: Option<VertexId>, me: &PlannedLane| {
+            closing
+                .iter()
+                .any(|l| l.edge != me.edge && (l.start(world) == v || l.end(world) == v))
+        };
+        let kept: Vec<&PlannedLane> = closing
+            .iter()
+            .copied()
+            .filter(|l| shared(l.start(world), l) && shared(l.end(world), l))
+            .collect();
+        if kept.len() == closing.len() {
+            break;
+        }
+        closing = kept;
+    }
+    let open: Vec<&PlannedLane> = closing.into_iter().filter(|l| on_a_face(l.edge)).collect();
+    let meeting = |v: VertexId| {
+        open.iter()
+            .filter(|l| l.start(world) == Some(v) || l.end(world) == Some(v))
+            .count()
+    };
+    let mut used = vec![false; open.len()];
+    let mut rings = Vec::new();
+    for first in 0..open.len() {
+        if used[first] {
+            continue;
+        }
+        let mut path = vec![(first, (*open[first]).clone())];
+        let start = open[first].start(world);
+        let closed = loop {
+            let end = path[path.len() - 1].1.end(world);
+            if end == start {
+                break true;
+            }
+            let Some(at) = end.filter(|&v| meeting(v) == 2) else {
+                break false;
+            };
+            let next = open.iter().enumerate().find_map(|(k, l)| {
+                if path.iter().any(|(taken, _)| *taken == k) {
+                    None
+                } else if l.start(world) == Some(at) {
+                    Some((k, (*l).clone()))
+                } else if l.end(world) == Some(at) {
+                    Some((k, l.reversed()))
+                } else {
+                    None
+                }
+            });
+            let Some(next) = next else {
+                break false;
+            };
+            path.push(next);
+        };
+        if closed && start.is_some_and(|v| meeting(v) == 2) {
+            for (k, _) in &path {
+                used[*k] = true;
+            }
+            rings.push(path.into_iter().map(|(_, l)| l).collect());
+        }
+    }
+    rings
 }
 
 /// The closed cut `ring` on a piece, in the direction in which it bounds the region inside it, as the rim of the region

@@ -3744,7 +3744,8 @@ fn a_concave_round_wider_than_its_narrow_support_rolls_on_a_round_beyond_it() {
     let (body, foot) = narrow_flange(&mut world);
     fillet_with(&mut world, body, &[(vec![foot], 9.0)], keeping(false)).expect("the concave round");
     name_all(&mut world);
-    assert!(world.deep_check(None).is_empty());
+    name_all(&mut world);
+    assert_eq!(world.deep_check(None), vec![]);
     // Its axis lies 2 + 9 from the axis of the convex round, which it touches from outside, and the flat is gone.
     let centre = Vec3::new(12.15, 21.684, 0.0);
     let rolled = world.body(body).faces().any(|f| {
@@ -3776,7 +3777,8 @@ fn keeping_the_edge_before_a_round_leaves_the_ball_off_that_round() {
     fillet_with(&mut rolled, body, &[(vec![foot], 9.0)], keeping(false)).expect("the ball on the round");
     fillet_with(&mut world, body, &[(vec![foot], 9.0)], keeping(true)).expect("the kept rim");
     name_all(&mut world);
-    assert!(world.deep_check(None).is_empty());
+    name_all(&mut world);
+    assert_eq!(world.deep_check(None), vec![]);
     // The kept rim stops the concave round at the edge of the round beyond it, which holds less material.
     let target = 14.15 * 24.0 * 10.0 * VOLUME_TARGET;
     let volume = |w: &World| w.body(body).mass_properties(target).expect("converges").volume;
@@ -3836,6 +3838,65 @@ fn a_convex_edge_of_a_cube_loses_a_prism_of_the_triangle_of_its_offsets() {
         );
         assert_valid_with_volume(&mut world, body, 1000.0 - left * right / 2.0 * 10.0);
     }
+}
+
+#[test]
+fn a_chamfer_across_the_whole_end_of_a_tube_has_a_hole_of_four_sides() {
+    // A square tube 10 x 10 with walls 2 thick, and a plane from the far side of the top to 3 below its near side. It
+    // takes the prism of the wall section up to the mean height over that section, whose centroid lies under the middle
+    // of the plane.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0));
+    let tool = block(&mut world, 2, Vec3::new(2.0, 2.0, -5.0), Vec3::new(8.0, 8.0, 15.0));
+    world.boolean(body, &[tool], BoolOp::Subtract).expect("the tube");
+    name_all(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    let result = chamfer(&mut world, body, vec![edge], 3.0, 10.0).expect("the chamfer succeeds");
+    assert_eq!(result.faces.len(), 1);
+    assert_valid_with_volume(&mut world, body, 64.0 * 10.0 - 64.0 * 3.0 / 2.0);
+}
+
+#[test]
+fn a_chord_ends_at_a_crease_where_a_ball_would_not() {
+    // Two chamfers of 10 down and 4 across at a corner of a block leave a ridge 29.5 degrees off its vertical edge, and a
+    // crease of 21.8 degrees across it on each side. A chord along the vertical edge ends at their planes, where the
+    // ball of a round would reach over the crease. The solid is convex: its volume by its height over the plan.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::new(0.0, 0.0, 0.0), Vec3::new(20.0, 20.0, 12.0));
+    name_all(&mut world);
+    let across_y = edge_between(&world, body, Vec3::new(0.0, 0.0, 12.0), Vec3::new(20.0, 0.0, 12.0));
+    chamfer(&mut world, body, vec![across_y], 10.0, 4.0).expect("the chamfer along x");
+    name_all(&mut world);
+    let across_x = edge_between(&world, body, Vec3::new(0.0, 4.0, 12.0), Vec3::new(0.0, 20.0, 12.0));
+    let first = |world: &World| {
+        world
+            .body(body)
+            .mass_properties(LINEAR_RESOLUTION)
+            .expect("converges")
+            .volume
+    };
+    let before = first(&world);
+    chamfer(&mut world, body, vec![across_x], 10.0, 4.0).expect("the chamfer along y");
+    name_all(&mut world);
+    let corner = edge_between(&world, body, Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 2.0));
+    chamfer(&mut world, body, vec![corner], 1.0, 1.0).expect("the chord along the corner");
+    const STEPS: u32 = 400;
+    let cell = 20.0 / f64::from(STEPS);
+    let mut expected = 0.0;
+    for i in 0..STEPS {
+        for j in 0..STEPS {
+            let (x, y) = ((f64::from(i) + 0.5) * cell, (f64::from(j) + 0.5) * cell);
+            if x + y >= 1.0 {
+                let slope = |d: f64| 2.0 + 2.5 * d;
+                expected += slope(x).min(slope(y)).min(12.0) * cell * cell;
+            }
+        }
+    }
+    let volume = first(&world);
+    assert!(before > volume, "{before} and {volume}");
+    assert!((volume - expected).abs() < 0.2, "{volume} against {expected}");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(None), vec![]);
 }
 
 #[test]
@@ -4991,4 +5052,136 @@ fn a_chamfer_under_a_rounded_slab_picks_the_arc_of_its_section_on_the_sheet_of_t
     let root = sqrt(25.0 - t * t);
     let clipped = 25.0 * t - 5.0 * (t / 2.0 * root + 12.5 * asin(t / 5.0)) - t * t * t / 6.0;
     assert_valid_with_volume(&mut world, body, before + 112.5 * 66.0 - 2.0 * clipped);
+}
+
+/// A block of 60 by 40 by 100 with the rim of its top chamfered by 5, its edges at the corner (60, 40) rounded as the
+/// array says, each with r = 5: the sharp edge below the corner and the mitre between the two bands above it. Returns
+/// the volume the rounds take off.
+fn lost_to_rounds_at_a_vertex_of_four_edges(sharp_edge: bool, mitre: bool) -> f64 {
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(60.0, 40.0, 100.0));
+    name_all(&mut world);
+    let top = |x: f64, y: f64| Vec3::new(x, y, 100.0);
+    let rim = [
+        edge_between(&world, body, top(0.0, 0.0), top(60.0, 0.0)),
+        edge_between(&world, body, top(60.0, 0.0), top(60.0, 40.0)),
+        edge_between(&world, body, top(60.0, 40.0), top(0.0, 40.0)),
+        edge_between(&world, body, top(0.0, 40.0), top(0.0, 0.0)),
+    ];
+    chamfer(&mut world, body, rim.to_vec(), 5.0, 5.0).expect("the chamfer of the rim");
+    let before = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET * 1000.0)
+        .expect("converges")
+        .volume;
+    let vertex = Vec3::new(60.0, 40.0, 95.0);
+    let mut chains = Vec::new();
+    if sharp_edge {
+        let edge = edge_between(&world, body, Vec3::new(60.0, 40.0, 0.0), vertex);
+        chains.push((vec![edge], 5.0));
+    }
+    if mitre {
+        let edge = edge_between(&world, body, Vec3::new(55.0, 35.0, 100.0), vertex);
+        chains.push((vec![edge], 5.0));
+    }
+    fillet(&mut world, body, &chains).expect("the rounds");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    let after = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET * 1000.0)
+        .expect("converges")
+        .volume;
+    before - after
+}
+
+#[test]
+fn rounds_of_two_edges_opposite_each_other_at_a_vertex_of_four_meet_at_their_common_tip() {
+    // The two rounds take off what each takes off alone, less what both take: the tip of the corner between the bands,
+    // which lies within the ball of the sharp edge and beyond the contact curves of the mitre.
+    let sharp_edge = lost_to_rounds_at_a_vertex_of_four_edges(true, false);
+    let mitre = lost_to_rounds_at_a_vertex_of_four_edges(false, true);
+    let both = lost_to_rounds_at_a_vertex_of_four_edges(true, true);
+    assert!(
+        both < sharp_edge + mitre,
+        "the rounds overlap at the tip: {both} of {sharp_edge} and {mitre}"
+    );
+    assert!(
+        both > sharp_edge.max(mitre),
+        "each takes something off the other leaves: {both}"
+    );
+}
+
+/// A plate with a boss of radius 20 on it, the top rim of the boss rounded with r = 3, and a rib from the wall of the boss
+/// outwards, 6 wide and lower than where that round begins. Returns the body with the edges of the rib against the
+/// boss and the rest of the foot of the boss.
+fn boss_with_a_rib(world: &mut World) -> (BodyId, [EdgeId; 3]) {
+    let body = block(world, 1, Vec3::new(-40.0, -40.0, 0.0), Vec3::new(70.0, 40.0, 10.0));
+    let boss = column(world, 2, 0.0, 0.0, 20.0, 10.0, 40.0);
+    world.boolean(body, &[boss], BoolOp::Unite).expect("the boss");
+    name_all(world);
+    let rim = ring_at(world, body, 50.0);
+    fillet(world, body, &[(vec![rim], 3.0)]).expect("the round of the top of the boss");
+    let rib = block(world, 3, Vec3::new(10.0, -3.0, 10.0), Vec3::new(60.0, 3.0, 45.0));
+    world.boolean(body, &[rib], BoolOp::Unite).expect("the rib");
+    name_all(world);
+    let foot_x = sqrt(20.0 * 20.0 - 3.0 * 3.0);
+    let up = |y: f64| edge_between(world, body, Vec3::new(foot_x, y, 10.0), Vec3::new(foot_x, y, 45.0));
+    let foot = edge_between(world, body, Vec3::new(foot_x, -3.0, 10.0), Vec3::new(foot_x, 3.0, 10.0));
+    (body, [up(-3.0), up(3.0), foot])
+}
+
+#[test]
+fn rounds_of_a_rib_against_a_boss_end_at_the_top_of_the_rib_below_the_round_of_the_boss() {
+    // The contact curve of each edge of the rib on the boss meets that of the foot far below the top of the rib, and the
+    // contact curve of the foot leaves the boss across the edge of the rib and comes back beyond it, where it meets the
+    // contact curve of the other edge. The top of the rib caps the edges of the rib before they reach the round of the
+    // top of the boss. The rounds add material: less than the box around each of them holds.
+    let mut world = World::new();
+    let (body, [a, b, foot]) = boss_with_a_rib(&mut world);
+    let before = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET * 1000.0)
+        .expect("converges")
+        .volume;
+    let r = 5.0;
+    fillet(&mut world, body, &[(vec![a], r), (vec![b], r), (vec![foot], r)]).expect("the rounds");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    let after = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET * 1000.0)
+        .expect("converges")
+        .volume;
+    let along_the_foot = 2.0 * PI * 25.0 * spandrel(r);
+    let along_the_rib = 2.0 * 35.0 * spandrel(r);
+    assert!(after > before, "the rounds add material: {before} to {after}");
+    assert!(
+        after - before < along_the_foot + along_the_rib,
+        "{} added",
+        after - before
+    );
+}
+
+#[test]
+fn rounds_of_both_rims_of_an_annulus_as_wide_as_twice_the_radius_share_a_contact_circle() {
+    let (inner, outer, height, r) = (5.0, 9.0, 6.0, 2.0);
+    let mut world = World::new();
+    let body = column(&mut world, 1, 0.0, 0.0, outer, 0.0, height);
+    let bore = column(&mut world, 2, 0.0, 0.0, inner, -1.0, height + 2.0);
+    world.boolean(body, &[bore], BoolOp::Subtract).expect("the bore");
+    name_all(&mut world);
+    let rims: Vec<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| e.is_ring())
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(rims.len(), 4, "two rims of each circle");
+    let chains: Vec<(Vec<EdgeId>, f64)> = rims.into_iter().map(|e| (vec![e], r)).collect();
+    fillet(&mut world, body, &chains).expect("the full rounds of both end faces");
+    // Pappus for the section, a rectangle with four corners rounded, symmetric about the middle radius.
+    let width = outer - inner;
+    let section = width * height - (4.0 - PI) * r * r;
+    assert_valid_with_volume(&mut world, body, 2.0 * PI * (inner + outer) / 2.0 * section);
 }
