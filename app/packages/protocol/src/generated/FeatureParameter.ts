@@ -19,4 +19,4 @@ set: number, } | { "type": "chamferAngle",
 /**
  * The index of the set.
  */
-set: number, } | { "type": "distance" } | { "type": "angle" } | { "type": "twist" };
+set: number, } | { "type": "distance" } | { "type": "angle" } | { "type": "twist" } | { "type": "holeDiameter" } | { "type": "holeDepth" } | { "type": "headDiameter" } | { "type": "headDepth" };

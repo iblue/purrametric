@@ -6,18 +6,21 @@ use pm_features::{
     AngleFrom as KernelAngleFrom, BasePlane as KernelPlane, BooleanFeature, BooleanSpec, ChamferFeature,
     ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, EndCondition as KernelEnd,
     ExtrudeExtent as KernelExtent, ExtrudeFeature, Feature, FeatureFailure, FeatureParameter as KernelParameter,
-    FilletFeature, FilletSet, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part,
-    PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle,
-    PointChoice as KernelPoint, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature,
-    State, SweepFeature, ToolOperation as KernelOperation,
+    FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
+    HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, Overflow as KernelOverflow, ParameterGeometry,
+    ParameterLocation, Part, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
+    PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, ReferenceError, RevolveExtent as KernelRevolveExtent,
+    RevolveFeature, SketchFeature, State, SweepFeature, Thread as KernelThread,
+    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
 };
 use pm_naming::{Reference, Token};
 use pm_protocol::NameId;
 use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure, ChamferSet as WireChamferSet,
-    EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet as WireFilletSet, Overflow,
-    ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, RevolveExtent,
-    ToolOperation,
+    EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead,
+    HoleShape, HoleStart, Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle,
+    PointChoice, RevolveExtent, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -233,6 +236,87 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             definition: definition_view(f.definition(), names),
             flip: f.flip(),
         },
+        Feature::Hole(f) => FeatureSpec::Hole {
+            locations: f.locations().iter().map(|r| names.id(r.name())).collect(),
+            shape: wire_hole_shape(f.shape()),
+            start: match f.start() {
+                KernelHoleStart::Part => HoleStart::Part,
+                KernelHoleStart::Sketch => HoleStart::Sketch,
+            },
+            end: match f.end() {
+                KernelHoleEnd::Blind(depth) => HoleEnd::Blind { depth },
+                KernelHoleEnd::ThroughAll => HoleEnd::ThroughAll,
+            },
+            flip: f.flip(),
+            scope: f.scope().iter().map(|r| names.id(r.name())).collect(),
+            thread: f.thread().map(wire_thread),
+        },
+    }
+}
+
+/// The wire form of the shape of a hole.
+fn wire_hole_shape(shape: &KernelHoleShape) -> HoleShape {
+    HoleShape {
+        diameter: shape.diameter,
+        head: match shape.head {
+            KernelHoleHead::Plain => HoleHead::Plain,
+            KernelHoleHead::Counterbore { diameter, depth } => HoleHead::Counterbore { diameter, depth },
+            KernelHoleHead::Countersink { diameter, angle } => HoleHead::Countersink { diameter, angle },
+        },
+        tip_angle: shape.tip_angle,
+    }
+}
+
+/// The kernel's shape of a hole from the wire.
+fn kernel_hole_shape(shape: &HoleShape) -> KernelHoleShape {
+    KernelHoleShape {
+        diameter: shape.diameter,
+        head: match shape.head {
+            HoleHead::Plain => KernelHoleHead::Plain,
+            HoleHead::Counterbore { diameter, depth } => KernelHoleHead::Counterbore { diameter, depth },
+            HoleHead::Countersink { diameter, angle } => KernelHoleHead::Countersink { diameter, angle },
+        },
+        tip_angle: shape.tip_angle,
+    }
+}
+
+/// The wire form of a cosmetic thread.
+pub(crate) fn wire_thread(thread: &KernelThread) -> Thread {
+    Thread {
+        major_diameter: thread.major_diameter,
+        pitch: thread.pitch,
+        extent: match thread.extent {
+            KernelThreadExtent::Full => ThreadExtent::Full,
+            KernelThreadExtent::Depth(depth) => ThreadExtent::Depth { depth },
+        },
+        designation: thread.designation.as_ref().map(|d| ThreadDesignation {
+            standard: match d.standard {
+                KernelThreadStandard::Iso => ThreadStandard::Iso,
+                KernelThreadStandard::Ansi => ThreadStandard::Ansi,
+            },
+            size: d.size.clone(),
+            engagement: d.engagement,
+        }),
+    }
+}
+
+/// The kernel's cosmetic thread from the wire.
+fn kernel_thread(thread: &Thread) -> KernelThread {
+    KernelThread {
+        major_diameter: thread.major_diameter,
+        pitch: thread.pitch,
+        extent: match thread.extent {
+            ThreadExtent::Full => KernelThreadExtent::Full,
+            ThreadExtent::Depth { depth } => KernelThreadExtent::Depth(depth),
+        },
+        designation: thread.designation.as_ref().map(|d| KernelThreadDesignation {
+            standard: match d.standard {
+                ThreadStandard::Iso => KernelThreadStandard::Iso,
+                ThreadStandard::Ansi => KernelThreadStandard::Ansi,
+            },
+            size: d.size.clone(),
+            engagement: d.engagement,
+        }),
     }
 }
 
@@ -404,6 +488,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Fillet { .. } => Token::Fillet,
         FeatureSpec::Chamfer { .. } => Token::Chamfer,
         FeatureSpec::Plane { .. } => Token::Plane,
+        FeatureSpec::Hole { .. } => Token::Hole,
     }
 }
 
@@ -552,6 +637,37 @@ pub fn build_feature(
         FeatureSpec::Plane { definition, flip } => {
             let definition = kernel_definition(definition, input, names)?;
             Ok(Feature::Plane(PlaneFeature::new(name, definition, *flip)))
+        }
+        FeatureSpec::Hole {
+            locations,
+            shape,
+            start,
+            end,
+            flip,
+            scope,
+            thread,
+        } => {
+            let locations = references(locations, "a hole stands at at least one point", input, names)?;
+            let scope = scope
+                .iter()
+                .map(|&id| reference(id, input, names))
+                .collect::<Result<Vec<_>, Refusal>>()?;
+            Ok(Feature::Hole(HoleFeature::new(
+                name,
+                locations,
+                kernel_hole_shape(shape),
+                match start {
+                    HoleStart::Part => KernelHoleStart::Part,
+                    HoleStart::Sketch => KernelHoleStart::Sketch,
+                },
+                match *end {
+                    HoleEnd::Blind { depth } => KernelHoleEnd::Blind(depth),
+                    HoleEnd::ThroughAll => KernelHoleEnd::ThroughAll,
+                },
+                *flip,
+                scope,
+                thread.as_ref().map(kernel_thread),
+            )))
         }
     }
 }
@@ -784,6 +900,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         },
         Some(FeatureSpec::Fillet { sets, .. }) => found.extend(sets.iter().flat_map(|s| s.targets.iter().copied())),
         Some(FeatureSpec::Chamfer { sets, .. }) => found.extend(sets.iter().flat_map(|s| s.targets.iter().copied())),
+        Some(FeatureSpec::Hole { locations, scope, .. }) => found.extend(locations.iter().chain(scope)),
         None => {}
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -844,6 +961,10 @@ fn parameter_view(location: &ParameterLocation) -> ParameterView {
         KernelParameter::Distance => FeatureParameter::Distance,
         KernelParameter::Angle => FeatureParameter::Angle,
         KernelParameter::Twist => FeatureParameter::Twist,
+        KernelParameter::HoleDiameter => FeatureParameter::HoleDiameter,
+        KernelParameter::HoleDepth => FeatureParameter::HoleDepth,
+        KernelParameter::HeadDiameter => FeatureParameter::HeadDiameter,
+        KernelParameter::HeadDepth => FeatureParameter::HeadDepth,
     };
     let geometry = match location.geometry {
         ParameterGeometry::Linear { frame, rate } => ParameterGeometryView::Linear {

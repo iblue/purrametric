@@ -9,6 +9,7 @@ use crate::chamfer::ChamferFeature;
 use crate::error::FeatureError;
 use crate::extrude::ExtrudeFeature;
 use crate::fillet::FilletFeature;
+use crate::hole::HoleFeature;
 use crate::parameter::ParameterLocation;
 use crate::plane_feature::PlaneFeature;
 use crate::regeneration::Regeneration;
@@ -16,6 +17,7 @@ use crate::revolve::RevolveFeature;
 use crate::sketch_feature::SketchFeature;
 use crate::state::State;
 use crate::sweep_feature::SweepFeature;
+use crate::thread::ThreadedFaces;
 
 /// What every feature has apart from its parameters: its name and whether it is suppressed.
 ///
@@ -82,6 +84,8 @@ pub enum Feature {
     Fillet(FilletFeature),
     /// Edges cut along a straight chord.
     Chamfer(ChamferFeature),
+    /// Holes at points of sketches.
+    Hole(HoleFeature),
     /// A construction plane.
     Plane(PlaneFeature),
 }
@@ -97,6 +101,7 @@ impl Feature {
             Feature::Boolean(f) => f.header(),
             Feature::Fillet(f) => f.header(),
             Feature::Chamfer(f) => f.header(),
+            Feature::Hole(f) => f.header(),
             Feature::Plane(f) => f.header(),
         }
     }
@@ -116,6 +121,7 @@ impl Feature {
             Feature::Boolean(_) => Token::Boolean,
             Feature::Fillet(_) => Token::Fillet,
             Feature::Chamfer(_) => Token::Chamfer,
+            Feature::Hole(_) => Token::Hole,
             Feature::Plane(_) => Token::Plane,
         }
     }
@@ -135,6 +141,7 @@ impl Feature {
             Feature::Boolean(f) => f.header_mut(),
             Feature::Fillet(f) => f.header_mut(),
             Feature::Chamfer(f) => f.header_mut(),
+            Feature::Hole(f) => f.header_mut(),
             Feature::Plane(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
@@ -157,7 +164,8 @@ impl Feature {
             | Feature::Sweep(_)
             | Feature::Boolean(_)
             | Feature::Fillet(_)
-            | Feature::Chamfer(_) => false,
+            | Feature::Chamfer(_)
+            | Feature::Hole(_) => false,
         }
     }
 
@@ -202,6 +210,7 @@ impl Feature {
             Feature::Boolean(f) => f.references(),
             Feature::Fillet(f) => f.references(),
             Feature::Chamfer(f) => f.references(),
+            Feature::Hole(f) => f.references(),
             Feature::Plane(f) => f.references(),
         }
     }
@@ -220,6 +229,7 @@ impl Feature {
             Feature::Boolean(f) => f.set_reference(index, reference),
             Feature::Fillet(f) => f.set_reference(index, reference),
             Feature::Chamfer(f) => f.set_reference(index, reference),
+            Feature::Hole(f) => f.set_reference(index, reference),
             Feature::Plane(f) => f.set_reference(index, reference),
         }
     }
@@ -250,7 +260,27 @@ impl Feature {
             Feature::Boolean(f) => f.regenerate(ctx),
             Feature::Fillet(f) => f.regenerate(ctx),
             Feature::Chamfer(f) => f.regenerate(ctx),
+            Feature::Hole(f) => f.regenerate(ctx),
             Feature::Plane(f) => f.regenerate(ctx),
+        }
+    }
+
+    /// The cosmetic threads the feature puts on faces of `state`, a state after it (usually the result of the part):
+    /// those of a hole with a thread ([`HoleFeature::threads`]); none for the other kinds.
+    ///
+    /// # Cost
+    /// For a hole with a thread O(faces of the world × roots of their names); O(1) otherwise.
+    pub fn threads(&self, state: &State) -> Vec<ThreadedFaces> {
+        match self {
+            Feature::Hole(f) => f.threads(state),
+            Feature::Sketch(_)
+            | Feature::Extrude(_)
+            | Feature::Revolve(_)
+            | Feature::Sweep(_)
+            | Feature::Boolean(_)
+            | Feature::Fillet(_)
+            | Feature::Chamfer(_)
+            | Feature::Plane(_) => Vec::new(),
         }
     }
 
@@ -259,7 +289,7 @@ impl Feature {
     /// ([`ExtrudeFeature::parameter_locations`]), the angles of a revolution
     /// ([`RevolveFeature::parameter_locations`]), the radii of a fillet ([`FilletFeature::parameter_locations`]), the
     /// measures of a chamfer ([`ChamferFeature::parameter_locations`]), the distance of a construction plane ([`PlaneFeature::parameter_locations`]), the twist of a sweep
-    /// ([`SweepFeature::parameter_locations`]); none for the kinds without such a
+    /// ([`SweepFeature::parameter_locations`]), the measures of a hole ([`HoleFeature::parameter_locations`]); none for the kinds without such a
     /// number. The references resolve as in [`Feature::regenerate`], through a context of
     /// the feature on `input` whose state is never written; the feature's result does not count, so a feature that
     /// fails (e.g. a radius too large) still tells where its numbers lie.
@@ -277,6 +307,7 @@ impl Feature {
             Feature::Revolve(f) => f.parameter_locations(&mut ctx),
             Feature::Fillet(f) => f.parameter_locations(&mut ctx),
             Feature::Chamfer(f) => f.parameter_locations(&mut ctx),
+            Feature::Hole(f) => f.parameter_locations(&mut ctx),
             Feature::Plane(f) => f.parameter_locations(&mut ctx),
             Feature::Sweep(f) => f.parameter_locations(&mut ctx),
             Feature::Sketch(_) | Feature::Boolean(_) => Ok(Vec::new()),

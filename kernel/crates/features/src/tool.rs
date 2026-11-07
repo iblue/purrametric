@@ -484,7 +484,7 @@ fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) -> Result
 ///
 /// # Errors
 /// [`ParameterError::NothingRemoved`] if no tool shares volume with any body; the errors of the booleans.
-fn remove(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[BodyId]) -> Result<(), FeatureError> {
+pub(crate) fn remove(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[BodyId]) -> Result<(), FeatureError> {
     let mut overlap = false;
     for (i, &t) in targets.iter().enumerate() {
         let ts: Vec<BodyId> = if i + 1 == targets.len() {

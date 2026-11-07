@@ -3,11 +3,15 @@ import type { BooleanOperation } from "./BooleanOperation";
 import type { ChamferSet } from "./ChamferSet";
 import type { ExtrudeExtent } from "./ExtrudeExtent";
 import type { FilletSet } from "./FilletSet";
+import type { HoleEnd } from "./HoleEnd";
+import type { HoleShape } from "./HoleShape";
+import type { HoleStart } from "./HoleStart";
 import type { NameId } from "./NameId";
 import type { Overflow } from "./Overflow";
 import type { PlaneChoice } from "./PlaneChoice";
 import type { PlaneDefinition } from "./PlaneDefinition";
 import type { RevolveExtent } from "./RevolveExtent";
+import type { Thread } from "./Thread";
 import type { ToolOperation } from "./ToolOperation";
 
 /**
@@ -99,7 +103,35 @@ sets: Array<ChamferSet>,
 /**
  * Take along edges that continue a chosen edge tangentially.
  */
-propagate: boolean, } | { "type": "plane", 
+propagate: boolean, } | { "type": "hole", 
+/**
+ * Points of sketches; the axis of each hole runs against the normal of its sketch.
+ */
+locations: Array<NameId>, 
+/**
+ * The shape of every hole.
+ */
+shape: HoleShape, 
+/**
+ * Where the holes start.
+ */
+start: HoleStart, 
+/**
+ * Where the holes end.
+ */
+end: HoleEnd, 
+/**
+ * Along the normal of the sketch instead of against it.
+ */
+flip: boolean, 
+/**
+ * The bodies the holes are cut into.
+ */
+scope: Array<NameId>, 
+/**
+ * The cosmetic thread of every hole; none for holes without a thread.
+ */
+thread: Thread | null, } | { "type": "plane", 
 /**
  * How the plane is made.
  */

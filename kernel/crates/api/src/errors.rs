@@ -15,8 +15,9 @@
 //! convention is written once and every error follows it.
 
 use pm_errors::{BugKind, BugPayload};
+use pm_face_algorithms::LineCrossingError;
 use pm_features::{
-    BugReport, CheckError, CheckFailure, FeatureError, FeatureWarning, OperationError, OperationFailure,
+    BugReport, CheckError, CheckFailure, FeatureError, FeatureWarning, HoleMeasure, OperationError, OperationFailure,
     ParameterError, ReferenceError, ReorderError,
 };
 use pm_geometric_algorithms::IntersectionError;
@@ -216,7 +217,50 @@ impl Coded for ParameterError {
             ParameterError::NothingMerged(bodies) => {
                 data.segment("NothingMerged").objects(bodies);
             }
+            ParameterError::HoleMeasureNotPositive { measure, value } => {
+                data.segment("HoleMeasureNotPositive")
+                    .segment(hole_measure(*measure))
+                    .number(*value);
+            }
+            ParameterError::HoleAngleNotBelowHalfTurn { measure, angle } => {
+                data.segment("HoleAngleNotBelowHalfTurn")
+                    .segment(hole_measure(*measure))
+                    .number(*angle);
+            }
+            ParameterError::HeadNotWiderThanBore { head, bore } => {
+                data.segment("HeadNotWiderThanBore").number(*head).number(*bore);
+            }
+            ParameterError::HeadTooDeep { head, depth } => {
+                data.segment("HeadTooDeep").number(*head).number(*depth);
+            }
+            ParameterError::ThreadNotWiderThanBore { major, bore } => {
+                data.segment("ThreadNotWiderThanBore").number(*major).number(*bore);
+            }
+            ParameterError::ThreadTooDeep { thread, depth } => {
+                data.segment("ThreadTooDeep").number(*thread).number(*depth);
+            }
+            ParameterError::HoleMissesScope { point } => {
+                data.segment("HoleMissesScope").objects([point]);
+            }
+            ParameterError::HoleStartUndecided { point, face } => {
+                data.segment("HoleStartUndecided").objects([point, face]);
+            }
         }
+    }
+}
+
+/// The code of a measure of a hole, a segment of the code of its error.
+fn hole_measure(measure: HoleMeasure) -> &'static str {
+    match measure {
+        HoleMeasure::Diameter => "Diameter",
+        HoleMeasure::Depth => "Depth",
+        HoleMeasure::HeadDiameter => "HeadDiameter",
+        HoleMeasure::HeadDepth => "HeadDepth",
+        HoleMeasure::HeadAngle => "HeadAngle",
+        HoleMeasure::TipAngle => "TipAngle",
+        HoleMeasure::ThreadDiameter => "ThreadDiameter",
+        HoleMeasure::ThreadPitch => "ThreadPitch",
+        HoleMeasure::ThreadDepth => "ThreadDepth",
     }
 }
 
@@ -263,6 +307,13 @@ impl Coded for OperationFailure {
             OperationError::Blend(error) => {
                 data.segment("Blend");
                 error.describe(data);
+            }
+            OperationError::LineCrossings(error) => {
+                data.segment("LineCrossings");
+                data.segment(match error {
+                    LineCrossingError::InSurface(_) => "InSurface",
+                    LineCrossingError::IntersectionFailed(_) => "IntersectionFailed",
+                });
             }
         }
         data.objects(&self.objects);

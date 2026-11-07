@@ -225,6 +225,7 @@ dependencies = [
  "pm-analysis",
  "pm-arena",
  "pm-errors",
+ "pm-face-algorithms",
  "pm-features",
  "pm-geometric-algorithms",
  "pm-geometry",

@@ -10,6 +10,7 @@
 //! reproduction file of a bug carries text, for developers.
 
 use pm_errors::{BugId, BugKind, BugPayload};
+use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
 use pm_numerics::Vec3;
 use pm_operations::{BlendError, BooleanError, ProfileError, SweepError};
@@ -208,6 +209,92 @@ pub enum ParameterError {
         /// The edge.
         edge: Name,
     },
+    /// Hole: a measure not above 0 (or not a number).
+    ///
+    /// Deviation: its own variant instead of [`ParameterError::LengthNotPositive`] and
+    /// [`ParameterError::AngleNotPositive`], because a hole has up to nine measures and the error must say which.
+    HoleMeasureNotPositive {
+        /// Which measure.
+        measure: HoleMeasure,
+        /// Its value, in mm or rad.
+        value: f64,
+    },
+    /// Hole: the angle of a countersink or of the drill point not below a half turn, where the cone would open flat.
+    HoleAngleNotBelowHalfTurn {
+        /// Which angle.
+        measure: HoleMeasure,
+        /// Its value, in rad.
+        angle: f64,
+    },
+    /// Hole: the counterbore or the countersink is not wider than the bore, within the linear resolution.
+    HeadNotWiderThanBore {
+        /// The diameter of the counterbore or the countersink, in mm.
+        head: f64,
+        /// The diameter of the bore, in mm.
+        bore: f64,
+    },
+    /// Hole: the counterbore or the countersink reaches as deep as the hole or deeper, within the linear resolution, so
+    /// that no bore remains below it.
+    HeadTooDeep {
+        /// The depth of the counterbore or the countersink, in mm.
+        head: f64,
+        /// The depth of the hole to its shoulder, or for a hole through all its length through the bodies, in mm.
+        depth: f64,
+    },
+    /// Hole with a thread: the major diameter of the thread is not larger than the bore, within the linear resolution.
+    ThreadNotWiderThanBore {
+        /// The major diameter of the thread, in mm.
+        major: f64,
+        /// The diameter of the bore, in mm.
+        bore: f64,
+    },
+    /// Blind hole with a thread: the thread is deeper than the hole to its shoulder.
+    ThreadTooDeep {
+        /// The depth of the thread, in mm.
+        thread: f64,
+        /// The depth of the hole, in mm.
+        depth: f64,
+    },
+    /// Hole: the axis of the hole at this point enters no body of the scope, or for a hole from the sketch through all,
+    /// the bodies of the scope lie behind the plane of its sketch.
+    HoleMissesScope {
+        /// The point of the sketch.
+        point: Name,
+    },
+    /// Hole starting at the part: the axis at this point meets the boundary of a body before it enters one at a place
+    /// the tolerance leaves undecided (an edge, a surface it grazes), so that where the hole starts is not known.
+    ///
+    /// Deviation: a parameter error and not the failure of an operation, because the crossings of the line are found;
+    /// it is the place of the point that does not fit the model.
+    HoleStartUndecided {
+        /// The point of the sketch.
+        point: Name,
+        /// The face met there.
+        face: Name,
+    },
+}
+
+/// Which measure of a hole an error names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HoleMeasure {
+    /// The diameter of the bore.
+    Diameter,
+    /// The depth of a blind hole to its shoulder.
+    Depth,
+    /// The diameter of the counterbore or the countersink.
+    HeadDiameter,
+    /// The depth of the counterbore.
+    HeadDepth,
+    /// The full angle of the countersink.
+    HeadAngle,
+    /// The full angle of the drill point.
+    TipAngle,
+    /// The major diameter of the thread.
+    ThreadDiameter,
+    /// The pitch of the thread.
+    ThreadPitch,
+    /// The depth of the thread.
+    ThreadDepth,
 }
 
 /// An operation of a feature failed.
@@ -244,6 +331,8 @@ pub enum OperationKind {
     MergeFaces,
     /// A blend.
     Blend,
+    /// The crossings of a line with a solid, where a hole starts at the part.
+    LineCrossings,
 }
 
 /// The error of an operation, as the operation reports it.
@@ -260,6 +349,8 @@ pub enum OperationError {
     Boolean(Box<BooleanError>),
     /// A blend; boxed for the reason of the boolean.
     Blend(Box<BlendError>),
+    /// The crossings of a line with a solid.
+    LineCrossings(LineCrossingError),
 }
 
 /// The result of a feature does not keep the minimum size.

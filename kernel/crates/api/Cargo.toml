@@ -16,6 +16,7 @@ pm-geometric-algorithms = { path = "../geometric-algorithms" }
 pm-geometry = { path = "../geometry" }
 pm-naming = { path = "../naming" }
 pm-numerics = { path = "../numerics" }
+pm-face-algorithms = { path = "../face-algorithms" }
 pm-operations = { path = "../operations" }
 pm-protocol = { path = "../protocol" }
 pm-sketch = { path = "../sketch" }

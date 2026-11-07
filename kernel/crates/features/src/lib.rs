@@ -21,8 +21,8 @@
 //! algorithm.
 //!
 //! Present are the features Sketch, Extrude, Revolve and Sweep, with every result kind (a new body, or added to,
-//! removed from or intersected with the bodies of a scope), the boolean feature, the fillet, the chamfer and the
-//! construction plane.
+//! removed from or intersected with the bodies of a scope), the boolean feature, the fillet, the chamfer, the hole
+//! with its cosmetic thread and the construction plane.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod blend_targets;
@@ -33,6 +33,7 @@ mod error;
 mod extrude;
 mod feature;
 mod fillet;
+mod hole;
 mod index;
 mod namer;
 mod parameter;
@@ -45,17 +46,19 @@ mod revolve;
 mod sketch_feature;
 mod state;
 mod sweep_feature;
+mod thread;
 mod tool;
 
 pub use boolean_feature::{BooleanFeature, BooleanSpec};
 pub use chamfer::{ChamferFeature, ChamferMeasure, ChamferSet};
 pub use error::{
-    BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning,
+    BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning, HoleMeasure,
     OperationError, OperationFailure, OperationKind, ParameterError,
 };
 pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature};
 pub use feature::{Feature, FeatureHeader};
 pub use fillet::{FilletFeature, FilletSet, Overflow};
+pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};
 pub use index::{IndexEntry, NameIndex};
 pub use namer::Namer;
 pub use parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
@@ -68,6 +71,7 @@ pub use revolve::{RevolveExtent, RevolveFeature};
 pub use sketch_feature::SketchFeature;
 pub use state::{PlaneEntry, SketchEntry, State};
 pub use sweep_feature::SweepFeature;
+pub use thread::{Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ThreadedFaces};
 pub use tool::{THROUGH_ALL_MARGIN, ToolOperation};
 
 /// The extensions of the features, to import with `use pm_features::prelude::*`.

@@ -135,10 +135,24 @@ pub enum Token {
     Silhouette = 60,
     /// Feature: a construction plane.
     Plane = 61,
+    /// Feature: holes at points of sketches.
+    Hole = 62,
+    /// Role: the cylinder of a hole.
+    Bore = 63,
+    /// Role: the cylinder of the counterbore of a hole.
+    Counterbore = 64,
+    /// Role: the floor of the counterbore of a hole.
+    Shoulder = 65,
+    /// Role: the cone of the countersink of a hole.
+    Countersink = 66,
+    /// Role: the cylinder in front of the countersink of a hole, through which its tool comes from behind.
+    Entry = 67,
+    /// Role: the cone of the drill point at the bottom of a blind hole.
+    Tip = 68,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::Plane as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::Tip as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -204,6 +218,13 @@ impl Token {
         Token::Minor,
         Token::Silhouette,
         Token::Plane,
+        Token::Hole,
+        Token::Bore,
+        Token::Counterbore,
+        Token::Shoulder,
+        Token::Countersink,
+        Token::Entry,
+        Token::Tip,
     ];
 
     /// The stored value.
@@ -290,6 +311,13 @@ impl Token {
             Token::Minor => "Minor",
             Token::Silhouette => "Silhouette",
             Token::Plane => "Plane",
+            Token::Hole => "Hole",
+            Token::Bore => "Bore",
+            Token::Counterbore => "Counterbore",
+            Token::Shoulder => "Shoulder",
+            Token::Countersink => "Countersink",
+            Token::Entry => "Entry",
+            Token::Tip => "Tip",
         }
     }
 }
@@ -365,7 +393,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 61] = [
+    const STORED: [(Token, u16); 68] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -427,6 +455,13 @@ mod tests {
         (Token::Minor, 59),
         (Token::Silhouette, 60),
         (Token::Plane, 61),
+        (Token::Hole, 62),
+        (Token::Bore, 63),
+        (Token::Counterbore, 64),
+        (Token::Shoulder, 65),
+        (Token::Countersink, 66),
+        (Token::Entry, 67),
+        (Token::Tip, 68),
     ];
 
     #[test]

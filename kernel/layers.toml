@@ -15,7 +15,7 @@ testing = [
 server = ["api", "protocol"]
 wasm = ["api", "protocol"]
 api = [
-  "protocol", "features", "operations", "analysis", "topology", "sketch", "geometric-algorithms", "geometry",
+  "protocol", "features", "operations", "analysis", "face-algorithms", "topology", "sketch", "geometric-algorithms", "geometry",
   "numerics", "naming", "errors", "trace", "arena",
 ]
 protocol = []

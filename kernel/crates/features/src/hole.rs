@@ -1,0 +1,786 @@
+//! The hole feature: holes at points of sketches, per point (an instance) a tool turned about the axis from a
+//! half-section (bore, counterbore or countersink, drill point), all tools subtracted from the bodies of the scope in
+//! one boolean per body.
+//!
+//! Decision: a feature of its own and not a revolved cut the application builds. Only a feature of its own knows its
+//! instances, where a hole starts at the part, the roles of its faces and its thread.
+//!
+//! Decision: the half-section is no sketch. Its segments are no entities a user drew; a hidden sketch would give them
+//! names nobody knows. The faces get roles instead (`Bore`, `Counterbore`, `Shoulder`, `Countersink`, `Entry`, `Tip`,
+//! `Start`, `End`), each with the points of its instance as sources, so that instances differ by their points and not
+//! by a number.
+//!
+//! Decision: the axis is the normal of the sketch of the point, not the normal of a face: a point of a sketch on a
+//! plane of the origin has no face, the normal of its sketch always exists.
+
+use std::cmp::Ordering;
+use std::f64::consts::{PI, TAU};
+
+use pm_errors::{Bug, BugKind};
+use pm_face_algorithms::prelude::*;
+use pm_face_algorithms::{FaceIndex, Passage};
+use pm_geometry::{Curve, Frame, Line, Plane};
+use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec2, Vec3, classify, compare_exact,
+    compare_with_tolerance, tan,
+};
+use pm_operations::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
+use pm_topology::{BodyId, Direction, FaceId, World};
+use pm_trace::Module;
+
+use crate::error::{FeatureError, HoleMeasure, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::feature::FeatureHeader;
+use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
+use crate::reference::{Located, Need};
+use crate::regeneration::Regeneration;
+use crate::state::State;
+use crate::thread::{Thread, ThreadExtent, ThreadedFaces, positive};
+use crate::tool::{THROUGH_ALL_MARGIN, ToolMotion, bodies_box, remove, resolve_scope, swept_body};
+
+/// The full angle of the point of the usual twist drill (DIN 1412), in rad: 118°. The default of
+/// [`HoleShape::tip_angle`]; it depends on nothing in the kernel, only on the tool that drills the hole.
+pub const STANDARD_DRILL_POINT_ANGLE: f64 = 118.0 * PI / 180.0;
+
+/// The shape of a hole, the same at every instance.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HoleShape {
+    /// The diameter of the bore, in mm, above 0.
+    pub diameter: f64,
+    /// What widens the hole at its start.
+    pub head: HoleHead,
+    /// The full angle of the drill point at the bottom of a blind hole, in rad, in (0, π); usually
+    /// [`STANDARD_DRILL_POINT_ANGLE`].
+    pub tip_angle: f64,
+}
+
+/// What widens a hole at its start.
+///
+/// Decision: a type of its own and not options of [`HoleShape`], because a counterbore and a countersink have different
+/// measures. A counterdrill and a spotface join as variants when they are needed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HoleHead {
+    /// Nothing: the bore starts at the start.
+    Plain,
+    /// A wider cylinder at the start, with a flat shoulder down to the bore.
+    Counterbore {
+        /// Its diameter, in mm, larger than the bore.
+        diameter: f64,
+        /// Its depth from the start to the shoulder, in mm, less than a blind hole.
+        depth: f64,
+    },
+    /// A cone at the start, from its diameter down to the bore.
+    Countersink {
+        /// Its diameter at the start, in mm, larger than the bore.
+        diameter: f64,
+        /// Its full angle, in rad, in (0, π).
+        angle: f64,
+    },
+}
+
+/// Where the holes start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HoleStart {
+    /// Where the axis, coming from behind, first enters a body of the scope.
+    Part,
+    /// At the point, in the plane of its sketch; what lies behind the plane stays.
+    Sketch,
+}
+
+/// Where the holes end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HoleEnd {
+    /// At this depth from the start to the shoulder, in mm, above 0; the drill point lies beyond.
+    Blind(f64),
+    /// Through every body of the scope the axis reaches.
+    ThroughAll,
+}
+
+/// Holes at points of sketches.
+///
+/// Measures are finished numbers in mm and rad: expressions are evaluated by the application before it regenerates
+/// the feature.
+///
+/// Deviation from the extrusion: no [`crate::ToolOperation`], because a hole always removes material; the scope stands
+/// in the feature.
+///
+/// Invariant: at least one location. Established by [`HoleFeature::new`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct HoleFeature {
+    header: FeatureHeader,
+    locations: Vec<Reference>,
+    shape: HoleShape,
+    start: HoleStart,
+    end: HoleEnd,
+    flip: bool,
+    scope: Vec<Reference>,
+    thread: Option<Thread>,
+}
+
+/// One hole: where its axis lies and the points it stands at.
+#[derive(Clone, Debug)]
+struct Instance {
+    /// The names of its points, sorted; several if points of the locations coincide.
+    sources: Vec<Name>,
+    /// The point, in space.
+    point: Vec3,
+    /// The direction of the axis, a unit vector.
+    direction: Vec3,
+    /// A unit vector perpendicular to the axis, which spans the plane of the half-section with it: the x axis of the
+    /// sketch of the first point.
+    radial: Vec3,
+}
+
+/// Where along the axis of an instance its tool starts and how far the bodies of the scope reach, as parameters of
+/// the line from its point along its direction.
+#[derive(Clone, Copy, Debug)]
+struct Reach {
+    /// The start of the hole.
+    start: f64,
+    /// The near side of the box of the scope.
+    near: f64,
+    /// The far side of the box of the scope.
+    far: f64,
+}
+
+impl HoleFeature {
+    /// Holes named `name` (e.g. Hole 1), not suppressed: at every point `locations` resolve to (points of sketches,
+    /// each resolved with [`Need::Many`]), into the bodies `scope` resolves to. The axis of a hole runs against the
+    /// normal of the sketch of its point (into the material of a part the sketch lies on), along it with `flip`.
+    ///
+    /// # Preconditions
+    /// At least one location. Every measure is finite; this is checked when the feature regenerates, so that a
+    /// violation is a bug caught at the boundary of the feature.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        name: Name,
+        locations: Vec<Reference>,
+        shape: HoleShape,
+        start: HoleStart,
+        end: HoleEnd,
+        flip: bool,
+        scope: Vec<Reference>,
+        thread: Option<Thread>,
+    ) -> HoleFeature {
+        assert!(!locations.is_empty(), "a hole feature stands at at least one point");
+        HoleFeature {
+            header: FeatureHeader::new(name),
+            locations,
+            shape,
+            start,
+            end,
+            flip,
+            scope,
+            thread,
+        }
+    }
+
+    /// The name and whether the feature is suppressed.
+    pub fn header(&self) -> &FeatureHeader {
+        &self.header
+    }
+
+    /// The header, to suppress the feature or bring it back.
+    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
+        &mut self.header
+    }
+
+    /// The references to the points, each resolved with [`Need::Many`].
+    pub fn locations(&self) -> &[Reference] {
+        &self.locations
+    }
+
+    /// The shape of every hole.
+    pub fn shape(&self) -> &HoleShape {
+        &self.shape
+    }
+
+    /// Where the holes start.
+    pub fn start(&self) -> HoleStart {
+        self.start
+    }
+
+    /// Where the holes end.
+    pub fn end(&self) -> HoleEnd {
+        self.end
+    }
+
+    /// True if the holes run along the normal of their sketches instead of against it.
+    pub fn flip(&self) -> bool {
+        self.flip
+    }
+
+    /// The references to the bodies the holes are cut into.
+    pub fn scope(&self) -> &[Reference] {
+        &self.scope
+    }
+
+    /// The thread of every hole, if the holes are tapped.
+    pub fn thread(&self) -> Option<&Thread> {
+        self.thread.as_ref()
+    }
+
+    /// The references in this order: the locations, then the scope.
+    pub fn references(&self) -> Vec<&Reference> {
+        self.locations.iter().chain(&self.scope).collect()
+    }
+
+    /// Replaces reference number `index` in the order of [`HoleFeature::references`], when it is refreshed.
+    ///
+    /// # Preconditions
+    /// `index` is below the number of references.
+    pub fn set_reference(&mut self, index: usize, reference: Reference) {
+        let slot = self
+            .locations
+            .iter_mut()
+            .chain(&mut self.scope)
+            .nth(index)
+            .expect("the index of a reference is below their number");
+        *slot = reference;
+    }
+
+    /// Regenerates the holes:
+    ///
+    /// 1. **Parameters** ([`HoleFeature::check`]).
+    /// 2. **Scope:** every reference resolved with [`Need::Many`] to bodies, double hits removed, ordered by name,
+    ///    every body a solid.
+    /// 3. **Instances:** every location resolved with [`Need::Many`] to points of sketches, double names removed; per
+    ///    point the axis from the point against the z axis of the frame of its sketch (along it with `flip`). Points
+    ///    that coincide within the linear resolution with the same direction are one instance with all of them as
+    ///    sources, as a cap has all the regions of its profile. The instances are ordered by their names, since the
+    ///    result of the boolean depends on the order of the tools within the tolerance.
+    /// 4. **Reach:** per instance the range [near, far] of the box of the scope along its axis.
+    /// 5. **Start:** `Sketch` at the point. `Part` at the first entry into a body of the scope of the line over
+    ///    [near − m, far + m] ([`FaceAlgorithmsBodyRef::line_crossings`], m = [`THROUGH_ALL_MARGIN`]), with an index
+    ///    of the faces per body built once for all instances; an undecided crossing before that entry fails.
+    /// 6. **Half-section** per instance, in the plane through the axis spanned with the x axis of the sketch, a
+    ///    coordinates along the axis from the start and r from the axis, counterclockwise: along the axis from the
+    ///    back to the bottom; the drill point (`Tip`) of a blind hole up to the bore at its depth, or the cap behind
+    ///    the scope (`End`) of a hole through all at far + m; the bore (`Bore`) back to the head; a counterbore as its
+    ///    shoulder (`Shoulder`) and its cylinder (`Counterbore`), a countersink as its cone (`Countersink`) up to its
+    ///    diameter at the start and, from the part, the cylinder in front of it (`Entry`); the cap at the back
+    ///    (`Start`). Starting at the part, the back lies at near − m and the first face runs on from the start to it,
+    ///    so that the tool clears a slanted or curved face at the start and no face of the tool lies on the face of
+    ///    the body; from the sketch the back lies at the start and what lies behind the sketch stays. The extension
+    ///    is one segment with the first face: two segments on one surface would be merged into one face with both
+    ///    names.
+    /// 7. **Tools:** each half-section turned about the axis by a full turn ([`swept_body`]), its faces named by their
+    ///    roles with the points of the instance as sources; the segment on the axis gives no face.
+    /// 8. **Result:** per body of the scope one subtraction of all tools.
+    ///
+    /// # Errors
+    /// Those of [`HoleFeature::check`]; [`FeatureError::Reference`] for a location or a body of the scope;
+    /// [`ParameterError::EmptyScope`]; [`ParameterError::NotSolid`]; [`ParameterError::HoleMissesScope`];
+    /// [`ParameterError::HoleStartUndecided`]; [`ParameterError::HeadTooDeep`] for a head deeper than a hole through
+    /// all is long; [`FeatureError::Operation`] with [`OperationKind::LineCrossings`] where the axis runs in a surface
+    /// or cannot be intersected with one, or with the error of the revolution or a boolean;
+    /// [`ParameterError::NothingRemoved`] if no tool shares volume with a body of the scope.
+    ///
+    /// # Cost
+    /// Per instance a half-section of at most six segments and a tool of at most five faces; starting at the part an
+    /// index per body of the scope once and per instance and body the crossings of a line; O(points²) to find the
+    /// points that coincide; per body of the scope one boolean with all tools, which processes the tools whose boxes
+    /// lie apart in one step.
+    pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
+        self.check().map_err(FeatureError::Parameter)?;
+        let targets = resolve_scope(ctx, &self.scope, self.locations.len())?;
+        let instances = self.instances(ctx)?;
+        let indices = self.indices(ctx, &targets);
+        let mut tools = Vec::with_capacity(instances.len());
+        for instance in &instances {
+            let reach = self.reach(ctx, &targets, &indices, instance)?;
+            let loops = [self.half_section(ctx, instance, reach)?];
+            let feature = ctx.feature().clone();
+            let sources = instance.sources.clone();
+            let name = move |world: &World, cell| cell_name(&feature, &sources, world, cell);
+            let axis = Line::new(instance.point + instance.direction * reach.start, instance.direction);
+            let plane = section_plane(instance, &axis);
+            let start = ctx.created(Token::Start, instance.sources.clone());
+            tools.push(swept_body(
+                ctx,
+                &loops,
+                plane,
+                ToolMotion::Revolve(&axis, TAU),
+                start,
+                name,
+            )?);
+        }
+        remove(ctx, &targets, &tools)
+    }
+
+    /// Whether the measures fit together, whatever the model: every measure above 0; the angles of a countersink and
+    /// of the drill point below a half turn; a head wider than the bore and, in a blind hole, less deep than it
+    /// (within the linear resolution, so that a shoulder and a bore remain); a thread valid for itself
+    /// ([`Thread::check`]), wider than the bore and in a blind hole not deeper than it.
+    ///
+    /// # Errors
+    /// [`ParameterError::HoleMeasureNotPositive`], [`ParameterError::HoleAngleNotBelowHalfTurn`],
+    /// [`ParameterError::HeadNotWiderThanBore`], [`ParameterError::HeadTooDeep`],
+    /// [`ParameterError::ThreadNotWiderThanBore`], [`ParameterError::ThreadTooDeep`]; the first that applies.
+    pub fn check(&self) -> Result<(), ParameterError> {
+        let shape = &self.shape;
+        positive(HoleMeasure::Diameter, shape.diameter)?;
+        let depth = match self.end {
+            HoleEnd::Blind(depth) => {
+                positive(HoleMeasure::Depth, depth)?;
+                Some(depth)
+            }
+            HoleEnd::ThroughAll => None,
+        };
+        positive(HoleMeasure::TipAngle, shape.tip_angle)?;
+        below_half_turn(HoleMeasure::TipAngle, shape.tip_angle)?;
+        match shape.head {
+            HoleHead::Plain => {}
+            HoleHead::Counterbore { diameter, depth: head } => {
+                positive(HoleMeasure::HeadDiameter, diameter)?;
+                positive(HoleMeasure::HeadDepth, head)?;
+                wider_than_bore(diameter, shape.diameter)?;
+                if let Some(depth) = depth {
+                    shallower(head, depth)?;
+                }
+            }
+            HoleHead::Countersink { diameter, angle } => {
+                positive(HoleMeasure::HeadDiameter, diameter)?;
+                positive(HoleMeasure::HeadAngle, angle)?;
+                below_half_turn(HoleMeasure::HeadAngle, angle)?;
+                wider_than_bore(diameter, shape.diameter)?;
+                if let Some(depth) = depth {
+                    shallower(countersink_depth(diameter, shape.diameter, angle), depth)?;
+                }
+            }
+        }
+        if let Some(thread) = &self.thread {
+            thread.check()?;
+            match compare_with_tolerance(thread.major_diameter / 2.0, shape.diameter / 2.0, LINEAR_RESOLUTION) {
+                Comparison::Greater => {}
+                Comparison::Within | Comparison::Less => {
+                    return Err(ParameterError::ThreadNotWiderThanBore {
+                        major: thread.major_diameter,
+                        bore: shape.diameter,
+                    });
+                }
+            }
+            if let (ThreadExtent::Depth(thread), Some(depth)) = (thread.extent, depth) {
+                let deeper = compare_exact(
+                    thread,
+                    depth,
+                    "two depths as the user gave them, checked against the rule of the parameters: a thread as deep \
+                     as the hole runs to its shoulder",
+                ) == Ordering::Greater;
+                if deeper {
+                    return Err(ParameterError::ThreadTooDeep { thread, depth });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Where the measures lie in `ctx`'s input ([`crate::Feature::parameter_locations`]), at the first instance in the
+    /// order of the names of its points, from the start of step 5 of [`HoleFeature::regenerate`]: the depth of a
+    /// blind hole ([`FeatureParameter::HoleDepth`]) and of a counterbore ([`FeatureParameter::HeadDepth`]) along the
+    /// axis from the start; the diameters of the bore ([`FeatureParameter::HoleDiameter`]) and of a head
+    /// ([`FeatureParameter::HeadDiameter`]) from the axis at the start along the x axis of the sketch, at half the
+    /// rate, so that the point lies on the radius. The angles of a countersink and of the drill point have no mark:
+    /// the drill point is a measure of the tool, not of the design.
+    ///
+    /// # Errors
+    /// Those of resolving the scope and the locations; starting at the part, those of finding the start.
+    ///
+    /// # Cost
+    /// The resolution of the references and, starting at the part, the crossings of one line per body of the scope.
+    pub fn parameter_locations(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ParameterLocation>, FeatureError> {
+        let targets = resolve_scope(ctx, &self.scope, self.locations.len())?;
+        let instances = self.instances(ctx)?;
+        let instance = &instances[0];
+        let indices = self.indices(ctx, &targets);
+        let reach = self.reach(ctx, &targets, &indices, instance)?;
+        let start = instance.point + instance.direction * reach.start;
+        let along = |parameter| ParameterLocation {
+            parameter,
+            geometry: ParameterGeometry::linear(start, instance.direction, 1.0),
+        };
+        let across = |parameter| ParameterLocation {
+            parameter,
+            geometry: ParameterGeometry::linear(start, instance.radial, 0.5),
+        };
+        let mut locations = vec![across(FeatureParameter::HoleDiameter)];
+        if let HoleEnd::Blind(_) = self.end {
+            locations.push(along(FeatureParameter::HoleDepth));
+        }
+        match self.shape.head {
+            HoleHead::Plain => {}
+            HoleHead::Counterbore { .. } => {
+                locations.push(across(FeatureParameter::HeadDiameter));
+                locations.push(along(FeatureParameter::HeadDepth));
+            }
+            HoleHead::Countersink { .. } => locations.push(across(FeatureParameter::HeadDiameter)),
+        }
+        Ok(locations)
+    }
+
+    /// The threads of the feature in `state` ([`crate::Feature::threads`]): its thread on every face whose name, or one
+    /// of its parts if it was merged, stems from a bore of this feature (`Bore` of this feature as creator), so that
+    /// the pieces of a bore a later feature split and a bore merged with another face keep the thread. None without a
+    /// thread.
+    ///
+    /// Decision: found by the roots of the names, not by resolving a reference per instance: the instances are known
+    /// only while the feature regenerates, the roots in every later state.
+    ///
+    /// # Cost
+    /// O(faces of the world × roots of their names).
+    pub fn threads(&self, state: &State) -> Vec<ThreadedFaces> {
+        let Some(thread) = &self.thread else {
+            return Vec::new();
+        };
+        let feature = self.header.name();
+        let mut faces: Vec<FaceId> = state
+            .bodies()
+            .iter()
+            .flat_map(|&b| state.world().body(b).faces())
+            .filter(|f| f.name().roots().iter().any(|root| is_bore_of(root, feature)))
+            .map(|f| f.id())
+            .collect();
+        faces.sort_unstable();
+        faces.dedup();
+        if faces.is_empty() {
+            return Vec::new();
+        }
+        vec![ThreadedFaces {
+            thread: thread.clone(),
+            faces,
+        }]
+    }
+
+    /// The instances of step 3 of [`HoleFeature::regenerate`].
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for a location that does not resolve or names no point of a sketch.
+    fn instances(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<Instance>, FeatureError> {
+        let mut points: Vec<Instance> = Vec::new();
+        for index in 0..self.locations.len() {
+            for hit in ctx.resolve(index, EntityKind::SketchPoint, Need::Many)?.hits {
+                let Located::SketchPoint(sketch, _) = hit else {
+                    panic!("a reference to a point of a sketch resolves to points of sketches");
+                };
+                let name = ctx.input().name_of(hit);
+                if points.iter().any(|p| p.sources[0] == name) {
+                    continue;
+                }
+                let frame = *ctx.input().sketch_at(sketch).sketch.frame();
+                points.push(Instance {
+                    sources: vec![name],
+                    point: ctx
+                        .input()
+                        .point_of(hit)
+                        .expect("a point of a sketch has a place in space"),
+                    direction: if self.flip { frame.z() } else { -frame.z() },
+                    radial: frame.x(),
+                });
+            }
+        }
+        points.sort_by(|a, b| a.sources.cmp(&b.sources));
+        let mut instances: Vec<Instance> = Vec::with_capacity(points.len());
+        for point in points {
+            // Points of sketches have no tolerance of their own: the same place within the linear resolution, and
+            // unit directions within the angular resolution.
+            let same = instances.iter_mut().find(|i| {
+                i.point.coincides(point.point, LINEAR_RESOLUTION)
+                    && i.direction
+                        .is_same_direction_within(point.direction, 1.0, ANGULAR_RESOLUTION)
+            });
+            match same {
+                Some(instance) => instance.sources.extend(point.sources),
+                None => instances.push(point),
+            }
+        }
+        Ok(instances)
+    }
+
+    /// Per body of the scope the index of its faces, built once for all instances; empty for holes that start at the
+    /// sketch, which ask no crossings.
+    fn indices(&self, ctx: &Regeneration<'_>, targets: &[BodyId]) -> Vec<FaceIndex> {
+        match self.start {
+            HoleStart::Sketch => Vec::new(),
+            HoleStart::Part => targets
+                .iter()
+                .map(|&b| FaceIndex::new(ctx.input().world().body(b)))
+                .collect(),
+        }
+    }
+
+    /// Steps 4 and 5 of [`HoleFeature::regenerate`] for `instance`.
+    ///
+    /// # Errors
+    /// [`ParameterError::HoleMissesScope`] where the axis enters no body of the scope, or a hole from the sketch
+    /// through all finds the scope behind the sketch; [`ParameterError::HoleStartUndecided`]; the failure of the
+    /// crossings.
+    fn reach(
+        &self,
+        ctx: &Regeneration<'_>,
+        targets: &[BodyId],
+        indices: &[FaceIndex],
+        instance: &Instance,
+    ) -> Result<Reach, FeatureError> {
+        let offset = instance.point.dot(instance.direction);
+        let (lo, hi) = bodies_box(ctx.input(), targets).extent_along(instance.direction);
+        let (near, far) = (lo - offset, hi - offset);
+        let misses = || {
+            FeatureError::Parameter(ParameterError::HoleMissesScope {
+                point: instance.sources[0].clone(),
+            })
+        };
+        let start = match self.start {
+            HoleStart::Sketch => {
+                // The box of a body flush with the plane of the sketch sticks out of it by at most the tolerances of
+                // its vertices and edges, which `MAX_LOCAL_TOL` bounds: within it the scope lies behind the sketch.
+                if self.end == HoleEnd::ThroughAll && classify(far, MAX_LOCAL_TOL) != Comparison::Greater {
+                    return Err(misses());
+                }
+                0.0
+            }
+            HoleStart::Part => {
+                let line = Line::new(instance.point, instance.direction);
+                let range = Range::new(near - THROUGH_ALL_MARGIN, far + THROUGH_ALL_MARGIN);
+                entry(ctx, targets, indices, &line, range, instance)?.ok_or_else(misses)?
+            }
+        };
+        Ok(Reach { start, near, far })
+    }
+
+    /// The half-section of step 6 of [`HoleFeature::regenerate`] for `instance`, a loop of line segments in space,
+    /// each named by the face it turns into.
+    ///
+    /// # Errors
+    /// [`ParameterError::HeadTooDeep`] for a head as deep as a hole through all is long, or deeper.
+    fn half_section(
+        &self,
+        ctx: &Regeneration<'_>,
+        instance: &Instance,
+        reach: Reach,
+    ) -> Result<ProfileLoop, FeatureError> {
+        let role = |token| ctx.created(token, instance.sources.clone());
+        let r = self.shape.diameter / 2.0;
+        let back = match self.start {
+            HoleStart::Part => reach.near - THROUGH_ALL_MARGIN - reach.start,
+            HoleStart::Sketch => 0.0,
+        };
+        // The bottom of the bore: (a, r) of its end at the far side, and the corner on the axis below it.
+        let (bottom, bottom_role, depth) = match self.end {
+            HoleEnd::Blind(depth) => (depth + r / tan(self.shape.tip_angle / 2.0), Token::Tip, depth),
+            HoleEnd::ThroughAll => {
+                let end = reach.far + THROUGH_ALL_MARGIN - reach.start;
+                (end, Token::End, end)
+            }
+        };
+        // Counterclockwise in (a, r): along the axis, up the bottom, back along the bore and the head, down the back.
+        let mut corners: Vec<(Vec2, Token)> = vec![
+            (Vec2::new(back, 0.0), Token::Bore),
+            (Vec2::new(bottom, 0.0), bottom_role),
+        ];
+        corners.push((Vec2::new(depth, r), Token::Bore));
+        let first = match self.shape.head {
+            HoleHead::Plain => r,
+            HoleHead::Counterbore { diameter, depth: head } => {
+                self.reaches_beyond(head, depth)?;
+                corners.push((Vec2::new(head, r), Token::Shoulder));
+                corners.push((Vec2::new(head, diameter / 2.0), Token::Counterbore));
+                diameter / 2.0
+            }
+            HoleHead::Countersink { diameter, angle } => {
+                let head = countersink_depth(diameter, self.shape.diameter, angle);
+                self.reaches_beyond(head, depth)?;
+                corners.push((Vec2::new(head, r), Token::Countersink));
+                if let HoleStart::Part = self.start {
+                    corners.push((Vec2::new(0.0, diameter / 2.0), Token::Entry));
+                }
+                diameter / 2.0
+            }
+        };
+        corners.push((Vec2::new(back, first), Token::Start));
+        let origin = instance.point + instance.direction * reach.start;
+        let at = |c: Vec2| origin + instance.direction * c.x + instance.radial * c.y;
+        let segments = (0..corners.len())
+            .map(|i| {
+                let (from, to) = (at(corners[i].0), at(corners[(i + 1) % corners.len()].0));
+                let length = from.dist(to);
+                ProfileSegment {
+                    curve: Curve::Line(Line::new(from, (to - from) * (1.0 / length))),
+                    t0: 0.0,
+                    t1: length,
+                    direction: Direction::Along,
+                    name: role(corners[i].1),
+                }
+            })
+            .collect();
+        Ok(ProfileLoop {
+            segments,
+            corners: corners.iter().map(|&(c, _)| at(c)).collect(),
+        })
+    }
+
+    /// `Ok` if a head of depth `head` leaves a bore in a hole through all of length `length`; a blind hole was checked
+    /// by [`HoleFeature::check`].
+    fn reaches_beyond(&self, head: f64, length: f64) -> Result<(), FeatureError> {
+        match self.end {
+            HoleEnd::Blind(_) => Ok(()),
+            HoleEnd::ThroughAll => shallower(head, length).map_err(FeatureError::Parameter),
+        }
+    }
+}
+
+/// The start of a hole from the part: the parameter of the first entry of `line` over `range` into a body of the
+/// scope; none if it enters none.
+///
+/// # Errors
+/// [`ParameterError::HoleStartUndecided`] for an undecided crossing before that entry; [`FeatureError::Operation`]
+/// with [`OperationKind::LineCrossings`] if the crossings cannot be found.
+fn entry(
+    ctx: &Regeneration<'_>,
+    targets: &[BodyId],
+    indices: &[FaceIndex],
+    line: &Line,
+    range: Range,
+    instance: &Instance,
+) -> Result<Option<f64>, FeatureError> {
+    let world = ctx.input().world();
+    let earlier = |t: f64, than: Option<(f64, FaceId)>| match than {
+        None => true,
+        Some((u, _)) => {
+            compare_exact(
+                t,
+                u,
+                "parameters of crossings along one line, ordered exactly as the crossings are sorted",
+            ) == Ordering::Less
+        }
+    };
+    let mut first: Option<(f64, FaceId)> = None;
+    let mut undecided: Option<(f64, FaceId)> = None;
+    for (&target, index) in targets.iter().zip(indices) {
+        let crossings = world
+            .body(target)
+            .line_crossings(line, range, Some(index))
+            .map_err(|error| crossing_failure(world, error))?;
+        let Some(crossing) = crossings.first() else {
+            continue;
+        };
+        match crossing.passage {
+            Passage::Enter if earlier(crossing.t, first) => first = Some((crossing.t, crossing.face)),
+            Passage::Undecided if earlier(crossing.t, undecided) => undecided = Some((crossing.t, crossing.face)),
+            Passage::Enter | Passage::Undecided => {}
+            // The range begins in front of the box of every body of the scope, so the line comes from outside.
+            Passage::Leave => Bug::raise(
+                BugKind::Inconsistent,
+                Module::Features,
+                vec![world.body(target).name().clone(), instance.sources[0].clone()],
+                format!("the axis {line:?} leaves a body over {range:?} before it enters it"),
+            ),
+        }
+    }
+    match (first, undecided) {
+        (Some((t, _)), None) => Ok(Some(t)),
+        (Some((t, _)), Some((u, face))) => {
+            if earlier(t, Some((u, face))) {
+                Ok(Some(t))
+            } else {
+                Err(undecided_start(world, instance, face))
+            }
+        }
+        (None, Some((_, face))) => Err(undecided_start(world, instance, face)),
+        (None, None) => Ok(None),
+    }
+}
+
+/// [`ParameterError::HoleStartUndecided`] for `instance` at `face`.
+fn undecided_start(world: &World, instance: &Instance, face: FaceId) -> FeatureError {
+    FeatureError::Parameter(ParameterError::HoleStartUndecided {
+        point: instance.sources[0].clone(),
+        face: world.face(face).name().clone(),
+    })
+}
+
+/// The failure of the crossings of the axis of a hole with a body, with the face it names.
+fn crossing_failure(world: &World, error: pm_face_algorithms::LineCrossingError) -> FeatureError {
+    let face = match error {
+        pm_face_algorithms::LineCrossingError::InSurface(f)
+        | pm_face_algorithms::LineCrossingError::IntersectionFailed(f) => f,
+    };
+    FeatureError::Operation(OperationFailure {
+        operation: OperationKind::LineCrossings,
+        error: OperationError::LineCrossings(error),
+        objects: vec![world.face(face).name().clone()],
+        position: None,
+    })
+}
+
+/// The plane of the half-section of `instance`: through `axis`, spanned by it and the radial direction of the
+/// instance, with the axis as its x axis, so that (a, r) are its coordinates and the half-section runs
+/// counterclockwise about its normal.
+fn section_plane(instance: &Instance, axis: &Line) -> Plane {
+    let normal = instance.direction.cross(instance.radial);
+    Plane::new(
+        Frame::new(axis.origin(), normal, instance.direction)
+            .expect("the axis is perpendicular to the x axis of its sketch, so the normal is not parallel to it"),
+    )
+}
+
+/// The name of a cell of the tool of an instance with the points `sources`: a side face the name of the segment of
+/// its edge, which the half-section names by the role of its face; the caps a full turn has none of, named `Start` and
+/// `End` all the same; edges and vertices stay implicit.
+fn cell_name(feature: &Name, sources: &[Name], world: &World, cell: SweepCell) -> Option<Name> {
+    match cell {
+        SweepCell::Side(edge, _) => Some(
+            world
+                .edge(edge)
+                .name()
+                .expect("the edges of the half-section carry the names of their faces")
+                .clone(),
+        ),
+        SweepCell::Cap(_, SweepEnd::Start) => Some(Name::created(feature.clone(), Token::Start, sources.to_vec())),
+        SweepCell::Cap(_, SweepEnd::End) => Some(Name::created(feature.clone(), Token::End, sources.to_vec())),
+        SweepCell::Rail(..) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => None,
+    }
+}
+
+/// True if `root`, the root of a name or one of its variants, is the bore of the feature `feature`.
+fn is_bore_of(root: &Name, feature: &Name) -> bool {
+    matches!(
+        root.body(),
+        pm_naming::NameBody::Created { creator, role: Token::Bore, .. } if creator == feature
+    )
+}
+
+/// The depth of a countersink of diameter `head` and full angle `angle` down to a bore of diameter `bore`.
+fn countersink_depth(head: f64, bore: f64, angle: f64) -> f64 {
+    (head - bore) / 2.0 / tan(angle / 2.0)
+}
+
+/// `Ok` if `angle` of the measure lies below a half turn.
+fn below_half_turn(measure: HoleMeasure, angle: f64) -> Result<(), ParameterError> {
+    let below = compare_exact(
+        angle,
+        PI,
+        "an angle as the user gave it, checked against the rule of the parameter: at a half turn the cone is flat",
+    ) == Ordering::Less;
+    if below {
+        Ok(())
+    } else {
+        Err(ParameterError::HoleAngleNotBelowHalfTurn { measure, angle })
+    }
+}
+
+/// `Ok` if a head of diameter `head` is wider than the bore of diameter `bore` by more than the linear resolution in
+/// radius, so that its shoulder or its cone has a width.
+fn wider_than_bore(head: f64, bore: f64) -> Result<(), ParameterError> {
+    match compare_with_tolerance(head / 2.0, bore / 2.0, LINEAR_RESOLUTION) {
+        Comparison::Greater => Ok(()),
+        Comparison::Within | Comparison::Less => Err(ParameterError::HeadNotWiderThanBore { head, bore }),
+    }
+}
+
+/// `Ok` if a head of depth `head` ends before `depth` by more than the linear resolution, so that a bore remains.
+fn shallower(head: f64, depth: f64) -> Result<(), ParameterError> {
+    match compare_with_tolerance(head, depth, LINEAR_RESOLUTION) {
+        Comparison::Less => Ok(()),
+        Comparison::Within | Comparison::Greater => Err(ParameterError::HeadTooDeep { head, depth }),
+    }
+}

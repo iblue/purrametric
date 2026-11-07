@@ -31,9 +31,10 @@ use std::sync::Arc;
 use pm_arena::PersistentMap;
 use pm_features::{
     AngleFrom, BasePlane, BooleanFeature, BooleanSpec, BugFile, ChamferFeature, ChamferMeasure, ChamferSet,
-    EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature, FilletSet, Overflow, Part, PlaneChoice,
-    PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, RevolveExtent, RevolveFeature, SketchFeature,
-    SweepFeature, ToolOperation,
+    EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead,
+    HoleShape, HoleStart, Overflow, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
+    RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, Thread, ThreadDesignation, ThreadExtent,
+    ThreadStandard, ToolOperation,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -261,6 +262,125 @@ enum FeatureFile {
         definition: PlaneDefinitionFile,
         flip: bool,
     },
+    Hole {
+        name: NameIndex,
+        suppressed: bool,
+        locations: Vec<ReferenceFile>,
+        diameter: f64,
+        head: HoleHeadFile,
+        tip_angle: f64,
+        start: HoleStartFile,
+        end: HoleEndFile,
+        flip: bool,
+        scope: Vec<ReferenceFile>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadFile>,
+    },
+}
+
+/// What widens a hole at its start, the variants of the kernel's head.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum HoleHeadFile {
+    Plain,
+    Counterbore { diameter: f64, depth: f64 },
+    Countersink { diameter: f64, angle: f64 },
+}
+
+/// Where holes start.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum HoleStartFile {
+    Part,
+    Sketch,
+}
+
+/// Where holes end.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum HoleEndFile {
+    Blind { depth: f64 },
+    ThroughAll,
+}
+
+/// A cosmetic thread.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ThreadFile {
+    major_diameter: f64,
+    pitch: f64,
+    /// The depth from the start of the hole; absent for a thread over the whole bore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    depth: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    designation: Option<ThreadDesignationFile>,
+}
+
+/// Which standard thread a thread is.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ThreadDesignationFile {
+    standard: ThreadStandardFile,
+    size: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    engagement: Option<f64>,
+}
+
+/// The standards of thread tables.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum ThreadStandardFile {
+    Iso,
+    Ansi,
+}
+
+/// The file form of the thread of a hole.
+fn thread_file(thread: &Thread) -> ThreadFile {
+    ThreadFile {
+        major_diameter: thread.major_diameter,
+        pitch: thread.pitch,
+        depth: match thread.extent {
+            ThreadExtent::Full => None,
+            ThreadExtent::Depth(depth) => Some(depth),
+        },
+        designation: thread.designation.as_ref().map(|d| ThreadDesignationFile {
+            standard: match d.standard {
+                ThreadStandard::Iso => ThreadStandardFile::Iso,
+                ThreadStandard::Ansi => ThreadStandardFile::Ansi,
+            },
+            size: d.size.clone(),
+            engagement: d.engagement,
+        }),
+    }
+}
+
+/// The kernel's thread of the file form.
+fn thread_of(file: &ThreadFile) -> Thread {
+    Thread {
+        major_diameter: file.major_diameter,
+        pitch: file.pitch,
+        extent: match file.depth {
+            None => ThreadExtent::Full,
+            Some(depth) => ThreadExtent::Depth(depth),
+        },
+        designation: file.designation.as_ref().map(|d| ThreadDesignation {
+            standard: match d.standard {
+                ThreadStandardFile::Iso => ThreadStandard::Iso,
+                ThreadStandardFile::Ansi => ThreadStandard::Ansi,
+            },
+            size: d.size.clone(),
+            engagement: d.engagement,
+        }),
+    }
 }
 
 /// A set of a fillet: its edges or faces and its radius.
@@ -1095,6 +1215,29 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             hidden: f.is_hidden(),
             definition: definition_file(f.definition(), table),
             flip: f.flip(),
+        },
+        Feature::Hole(f) => FeatureFile::Hole {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            locations: f.locations().iter().map(|r| reference(r, table)).collect(),
+            diameter: f.shape().diameter,
+            head: match f.shape().head {
+                HoleHead::Plain => HoleHeadFile::Plain,
+                HoleHead::Counterbore { diameter, depth } => HoleHeadFile::Counterbore { diameter, depth },
+                HoleHead::Countersink { diameter, angle } => HoleHeadFile::Countersink { diameter, angle },
+            },
+            tip_angle: f.shape().tip_angle,
+            start: match f.start() {
+                HoleStart::Part => HoleStartFile::Part,
+                HoleStart::Sketch => HoleStartFile::Sketch,
+            },
+            end: match f.end() {
+                HoleEnd::Blind(depth) => HoleEndFile::Blind { depth },
+                HoleEnd::ThroughAll => HoleEndFile::ThroughAll,
+            },
+            flip: f.flip(),
+            scope: f.scope().iter().map(|r| reference(r, table)).collect(),
+            thread: f.thread().map(thread_file),
         },
     }
 }
@@ -1940,6 +2083,50 @@ impl NameReader<'_> {
                 feature.set_hidden(*hidden);
                 Feature::Plane(feature)
             }
+            FeatureFile::Hole {
+                name,
+                locations,
+                diameter,
+                head,
+                tip_angle,
+                start,
+                end,
+                flip,
+                scope,
+                thread,
+                ..
+            } => {
+                if locations.is_empty() {
+                    return Err(Refusal::BadRequest("a hole without locations".to_string()));
+                }
+                let references =
+                    |list: &[ReferenceFile]| list.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>();
+                let shape = HoleShape {
+                    diameter: *diameter,
+                    head: match *head {
+                        HoleHeadFile::Plain => HoleHead::Plain,
+                        HoleHeadFile::Counterbore { diameter, depth } => HoleHead::Counterbore { diameter, depth },
+                        HoleHeadFile::Countersink { diameter, angle } => HoleHead::Countersink { diameter, angle },
+                    },
+                    tip_angle: *tip_angle,
+                };
+                Feature::Hole(HoleFeature::new(
+                    self.at(*name)?,
+                    references(locations)?,
+                    shape,
+                    match start {
+                        HoleStartFile::Part => HoleStart::Part,
+                        HoleStartFile::Sketch => HoleStart::Sketch,
+                    },
+                    match *end {
+                        HoleEndFile::Blind { depth } => HoleEnd::Blind(depth),
+                        HoleEndFile::ThroughAll => HoleEnd::ThroughAll,
+                    },
+                    *flip,
+                    references(scope)?,
+                    thread.as_ref().map(thread_of),
+                ))
+            }
         };
         let (FeatureFile::Sketch { suppressed, .. }
         | FeatureFile::Extrude { suppressed, .. }
@@ -1948,7 +2135,8 @@ impl NameReader<'_> {
         | FeatureFile::Boolean { suppressed, .. }
         | FeatureFile::Fillet { suppressed, .. }
         | FeatureFile::Chamfer { suppressed, .. }
-        | FeatureFile::Plane { suppressed, .. }) = feature;
+        | FeatureFile::Plane { suppressed, .. }
+        | FeatureFile::Hole { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)
     }

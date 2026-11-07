@@ -80,6 +80,23 @@ pub enum FeatureSpec {
         /// Take along edges that continue a chosen edge tangentially.
         propagate: bool,
     },
+    /// Holes at points of sketches, cut into the bodies of the scope.
+    Hole {
+        /// Points of sketches; the axis of each hole runs against the normal of its sketch.
+        locations: Vec<NameId>,
+        /// The shape of every hole.
+        shape: HoleShape,
+        /// Where the holes start.
+        start: HoleStart,
+        /// Where the holes end.
+        end: HoleEnd,
+        /// Along the normal of the sketch instead of against it.
+        flip: bool,
+        /// The bodies the holes are cut into.
+        scope: Vec<NameId>,
+        /// The cosmetic thread of every hole; none for holes without a thread.
+        thread: Option<Thread>,
+    },
     /// A construction plane: a plane of its own with a name, on which sketches lie.
     Plane {
         /// How the plane is made.
@@ -442,6 +459,119 @@ pub enum Overflow {
     KeepSurface,
 }
 
+/// The shape of a hole.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HoleShape {
+    /// The diameter of the bore in millimetres, greater than 0.
+    pub diameter: f64,
+    /// What widens the hole at its start.
+    pub head: HoleHead,
+    /// The full angle of the drill point at the bottom of a blind hole in radians, in (0, π).
+    pub tip_angle: f64,
+}
+
+/// What widens a hole at its start.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum HoleHead {
+    /// Nothing.
+    Plain,
+    /// A wider cylinder with a flat shoulder.
+    Counterbore {
+        /// Its diameter in millimetres, larger than the bore.
+        diameter: f64,
+        /// Its depth to the shoulder in millimetres.
+        depth: f64,
+    },
+    /// A cone from its diameter down to the bore.
+    Countersink {
+        /// Its diameter at the start in millimetres, larger than the bore.
+        diameter: f64,
+        /// Its full angle in radians, in (0, π).
+        angle: f64,
+    },
+}
+
+/// Where holes start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum HoleStart {
+    /// Where the axis first enters a body of the scope.
+    Part,
+    /// At the point in the plane of its sketch.
+    Sketch,
+}
+
+/// Where holes end.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum HoleEnd {
+    /// At a depth from the start to the shoulder; the drill point lies beyond.
+    Blind {
+        /// The depth in millimetres, greater than 0.
+        depth: f64,
+    },
+    /// Through every body of the scope.
+    ThroughAll,
+}
+
+/// A cosmetic thread: data, not geometry.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Thread {
+    /// The major diameter in millimetres.
+    pub major_diameter: f64,
+    /// The pitch in millimetres.
+    pub pitch: f64,
+    /// How far it runs.
+    pub extent: ThreadExtent,
+    /// Which standard thread it is, if chosen from a table.
+    pub designation: Option<ThreadDesignation>,
+}
+
+/// How far a thread runs along its faces.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ThreadExtent {
+    /// Over the whole length of its faces.
+    Full,
+    /// This far from the start of the hole.
+    Depth {
+        /// The depth in millimetres.
+        depth: f64,
+    },
+}
+
+/// A standard thread: codes of the tables.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ThreadDesignation {
+    /// The standard.
+    pub standard: ThreadStandard,
+    /// The size as its standard writes it, e.g. `M4` or `#8`, shown as it is.
+    pub size: String,
+    /// The share of the depth of the thread a screw engages, e.g. 0.75.
+    pub engagement: Option<f64>,
+}
+
+/// The standards of thread tables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub enum ThreadStandard {
+    /// ISO metric.
+    Iso,
+    /// ANSI unified inch.
+    Ansi,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -510,6 +640,46 @@ mod tests {
             let back: FeatureSpec = serde_json::from_str(&json).expect("the spec reads back");
             assert_eq!(back, spec);
         }
+    }
+
+    #[test]
+    fn a_hole_carries_its_shape_start_end_and_thread_on_the_wire() {
+        let spec = FeatureSpec::Hole {
+            locations: vec![NameId(1)],
+            shape: HoleShape {
+                diameter: 3.3,
+                head: HoleHead::Counterbore {
+                    diameter: 6.0,
+                    depth: 2.0,
+                },
+                tip_angle: 2.0,
+            },
+            start: HoleStart::Part,
+            end: HoleEnd::Blind { depth: 8.0 },
+            flip: false,
+            scope: vec![NameId(2)],
+            thread: Some(Thread {
+                major_diameter: 4.0,
+                pitch: 0.7,
+                extent: ThreadExtent::Depth { depth: 6.0 },
+                designation: Some(ThreadDesignation {
+                    standard: ThreadStandard::Iso,
+                    size: "M4".to_string(),
+                    engagement: Some(0.75),
+                }),
+            }),
+        };
+        let json = serde_json::to_string(&spec).expect("serializes");
+        assert_eq!(
+            json,
+            concat!(
+                r#"{"type":"hole","locations":[1],"shape":{"diameter":3.3,"head":{"type":"counterbore","diameter":6.0,"#,
+                r#""depth":2.0},"tipAngle":2.0},"start":"part","end":{"type":"blind","depth":8.0},"flip":false,"#,
+                r#""scope":[2],"thread":{"majorDiameter":4.0,"pitch":0.7,"extent":{"type":"depth","depth":6.0},"#,
+                r#""designation":{"standard":"Iso","size":"M4","engagement":0.75}}}"#
+            )
+        );
+        assert_eq!(serde_json::from_str::<FeatureSpec>(&json).expect("parses"), spec);
     }
 
     #[test]
@@ -640,6 +810,14 @@ pub enum FeatureParameter {
     Angle,
     /// The whole angle of the twist of a sweep, in radians.
     Twist,
+    /// The diameter of the bore of a hole.
+    HoleDiameter,
+    /// The depth of a blind hole to its shoulder.
+    HoleDepth,
+    /// The diameter of the counterbore or the countersink of a hole.
+    HeadDiameter,
+    /// The depth of the counterbore of a hole.
+    HeadDepth,
 }
 
 /// The line or the circle along which a parameter's value is measured, each in a frame of its own, so that the UI

@@ -37,6 +37,14 @@ pub enum FeatureParameter {
     Angle,
     /// The whole angle of the twist of a sweep.
     Twist,
+    /// The diameter of the bore of a hole.
+    HoleDiameter,
+    /// The depth of a blind hole to its shoulder.
+    HoleDepth,
+    /// The diameter of the counterbore or the countersink of a hole.
+    HeadDiameter,
+    /// The depth of the counterbore of a hole.
+    HeadDepth,
 }
 
 /// The line or the circle along which a parameter's value is measured, each in a frame of its own, so that whoever
