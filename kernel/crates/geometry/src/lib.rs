@@ -71,6 +71,7 @@ mod intersection_curve_tests;
 mod knots;
 mod line;
 mod line2;
+mod loft_surface;
 mod normal_cone;
 mod nurbs;
 mod nurbs_axis;
@@ -132,6 +133,7 @@ pub use knots::{
 };
 pub use line::Line;
 pub use line2::Line2;
+pub use loft_surface::{LoftBlend, LoftSection, LoftSurface, SectionMap};
 pub use normal_cone::NormalCone;
 pub use nurbs::{EXTENSION_TRANSITION_SPANS, Nurbs, NurbsCurve, NurbsCurve2, REGULARITY_MAX_DEPTH};
 pub use nurbs_surface::{NurbsSurface, RegularRange};

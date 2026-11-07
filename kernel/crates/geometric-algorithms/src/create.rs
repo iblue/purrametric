@@ -662,6 +662,7 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
         | Surface::Nurbs(_)
         | Surface::Extrusion(_)
         | Surface::Sweep(_)
+        | Surface::Loft(_)
         | Surface::Blend(_) => {
             return None;
         }
@@ -882,7 +883,7 @@ fn reference(table: &[(f64, Vec2)], t: f64) -> Vec2 {
 
 /// True if [`crate::GeometricAlgorithmsCurve::pcurve_on`] fits curves on `surface`: an analytic, a NURBS or a sweep
 /// surface, which has an inverse (a sweep surface from its cross sections, see
-/// [`surface_distance::project_sweep`]); an extrusion and a blend surface have none.
+/// [`surface_distance::project_sweep`]); an extrusion, a blend surface and a loft surface have none.
 pub(crate) fn has_inverse(surface: &Surface) -> bool {
     match surface {
         Surface::Plane(_)
@@ -892,7 +893,7 @@ pub(crate) fn has_inverse(surface: &Surface) -> bool {
         | Surface::Torus(_)
         | Surface::Nurbs(_)
         | Surface::Sweep(_) => true,
-        Surface::Extrusion(_) | Surface::Blend(_) => false,
+        Surface::Extrusion(_) | Surface::Blend(_) | Surface::Loft(_) => false,
     }
 }
 
