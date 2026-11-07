@@ -1451,16 +1451,9 @@ impl Builder<'_> {
         let mut names = Vec::new();
         let mut missing = None;
         for query in queries {
-            let hits = match query {
-                Expr::Call(_, q) if q.get(2) == Some(&Expr::Name("EDGE".to_string())) => self.edge_names(query)?,
-                Expr::Call(_, q) if q.get(2) == Some(&Expr::Name("FACE".to_string())) => {
-                    let pieces = self.faces_matching(&self.face_criteria(query)?);
-                    match query {
-                        Expr::Call(_, q) if kind_of(q) == Some("SPLIT") => self.pieces_beside(pieces, q.get(3)),
-                        _ => pieces,
-                    }
-                }
-                _ => return Err(query_error("an edge or a face", query)),
+            let hits = match self.target_names(query) {
+                Err(TranslationError::Query(_)) if self.names_what_is_absent(query) => Vec::new(),
+                other => other?,
             };
             if hits.is_empty() {
                 missing.get_or_insert_with(|| query_error("an edge or a face named so", query));
@@ -1470,7 +1463,10 @@ impl Builder<'_> {
         if names.is_empty()
             && let Some(failure) = missing
         {
-            return Err(failure);
+            names = self.named_beside_gone_faces(queries);
+            if names.is_empty() {
+                return Err(failure);
+            }
         }
         names.sort();
         names.dedup();
@@ -1484,6 +1480,85 @@ impl Builder<'_> {
             names = sharp;
         }
         names.into_iter().map(|n| reference(state, n)).collect()
+    }
+
+    /// The names of the edges or the faces a query among the targets of a blend names, in the current state.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for a query that is neither of an edge nor of a face or does not resolve; what resolving
+    /// it reports otherwise.
+    fn target_names(&self, query: &Expr) -> Result<Vec<Name>, TranslationError> {
+        match query {
+            Expr::Call(_, q) if q.get(2) == Some(&Expr::Name("EDGE".to_string())) => self.edge_names(query),
+            Expr::Call(_, q) if q.get(2) == Some(&Expr::Name("FACE".to_string())) => {
+                let pieces = self.faces_matching(&self.face_criteria(query)?);
+                Ok(match query {
+                    Expr::Call(_, q) if kind_of(q) == Some("SPLIT") => self.pieces_beside(pieces, q.get(3)),
+                    _ => pieces,
+                })
+            }
+            _ => Err(query_error("an edge or a face", query)),
+        }
+    }
+
+    /// True if `query` mentions a feature the program has not made by this statement or an entity no sketch has. Onshape
+    /// evaluates such a query to nothing, as any object the program does not have.
+    ///
+    /// Measured on the library: the programs of 00281402, 00426483, 00673209, 00766700 and 00866956 name features by raw
+    /// ids that no statement of theirs creates (e.g. `F76PTgu7nN6sp4q_1`), and 00139955 names a fillet of a later
+    /// statement.
+    ///
+    /// # Cost
+    /// One walk of the expression.
+    fn names_what_is_absent(&self, query: &Expr) -> bool {
+        let mut absent = false;
+        query.walk(&mut |e| {
+            if let Some((id, op)) = e.feature_id()
+                && !op.ends_with("wireOp")
+                && !op.ends_with("imprint")
+                && !self.features.contains_key(id)
+                && !self.sketches.contains_key(id)
+            {
+                absent = true;
+            }
+            if let Expr::Call(f, _) = e
+                && f == "sQuery"
+                && sketch_entity(e).is_some_and(|(sketch, entity)| {
+                    self.sketches
+                        .get(sketch)
+                        .is_none_or(|entities| entities.get(entity).is_none())
+                })
+            {
+                absent = true;
+            }
+        });
+        absent
+    }
+
+    /// What `queries`, a union of a blend none of which names anything, name when read as beside the faces a boolean took
+    /// away; a query that fails so names nothing.
+    ///
+    /// Decision: only where the whole union names nothing. A cap the boolean took away names nothing beside other
+    /// queries, and an older wall counts for no swept edge there, as measured for those rules; alone, the program would
+    /// otherwise not translate at all, and it holds a blend. Measured on the library: of the 12 parts that failed so,
+    /// 00451798 builds right with this and 00279428 builds, 295 mm³ off of 242,855; the others stop at something else or
+    /// still name nothing, and no part that translated before changes (10,000 parts). Rejected: leaving the feature out,
+    /// which drops a blend the program has.
+    fn named_beside_gone_faces(&self, queries: &[Expr]) -> Vec<Name> {
+        let mut names = Vec::new();
+        for query in queries {
+            match query {
+                Expr::Call(_, q) if q.get(2) == Some(&Expr::Name("EDGE".to_string())) => {
+                    let found = self
+                        .edge_criteria_read(query, EdgeReading::BesideGoneFaces)
+                        .and_then(|criteria| self.edges_meeting(&criteria));
+                    names.extend(found.unwrap_or_default());
+                }
+                Expr::Call(..) => names.extend(self.face_names(query).unwrap_or_default()),
+                _ => {}
+            }
+        }
+        names
     }
 
     /// The names of the edges in the current state an edge query names: the edges between two faces that meet one of
@@ -1519,6 +1594,12 @@ impl Builder<'_> {
 
     /// The criteria of the faces on both sides of the edges an edge query names.
     fn edge_criteria(&self, query: &Expr) -> Result<Vec<EdgeCriterion>, TranslationError> {
+        self.edge_criteria_read(query, EdgeReading::Strict)
+    }
+
+    /// [`Self::edge_criteria`] with the reading `reading`: under [`EdgeReading::BesideGoneFaces`] a cap edge whose cap the
+    /// boolean took away is the edge of its wall beside an older face, and an entity of an older sketch counts as a wall.
+    fn edge_criteria_read(&self, query: &Expr, reading: EdgeReading) -> Result<Vec<EdgeCriterion>, TranslationError> {
         let Expr::Call(f, args) = query else {
             return Err(query_error("an edge query", query));
         };
@@ -1541,12 +1622,13 @@ impl Builder<'_> {
         if op.ends_with("opBoolean") && matches!(kind, Some("COPY" | "MERGE" | "SPLIT")) {
             let mut pairs = Vec::new();
             for d in derived()? {
-                let criteria = self.edge_criteria(d)?;
+                let criteria = self.edge_criteria_read(d, reading)?;
                 // Decision: a merge names one edge from all the edges it derives from, and an edge it derives from that
                 // is gone leaves nothing to name. Library part 00059484 merges the rim of a wall with the start edge of
                 // the pocket that took that rim's cap edge away, and the reference of its program has no such round.
                 // Rejected: the edges of any of them, which rounds that wall.
-                if kind == Some("MERGE") && self.edges_meeting(&criteria)?.is_empty() {
+                if reading == EdgeReading::Strict && kind == Some("MERGE") && self.edges_meeting(&criteria)?.is_empty()
+                {
                     return Ok(Vec::new());
                 }
                 pairs.extend(criteria);
@@ -1568,12 +1650,16 @@ impl Builder<'_> {
             )]);
         }
         if is_blend(op) && kind == Some("BLEND_EDGE") {
-            return self.blend_edge(id, data, query);
+            return self.blend_edge(id, data, query, reading);
         }
-        if !is_sweep(op) {
+        if !is_sweep(op) || !matches!(kind, Some("CAP_EDGE" | "SWEPT_EDGE")) {
             return Err(TranslationError::Unsupported(format!("edge query {}", describe(query))));
         }
-        let creators = self.creators(id)?;
+        let creators = match reading {
+            EdgeReading::Strict => self.creators(id)?,
+            EdgeReading::BesideGoneFaces if kind == Some("SWEPT_EDGE") => self.features.values().cloned().collect(),
+            EdgeReading::BesideGoneFaces => self.creators(id)?,
+        };
         let entities = self.named_entities(data, query)?;
         // An edge of an entity no sketch has names nothing, as any object the program does not have: the program of
         // library part 00039647 still names lines deleted from its sketch.
@@ -1603,6 +1689,18 @@ impl Builder<'_> {
                 // instead the edge of the wall on the plane of the cap: 17 parts stop building like their references
                 // from the program, among them 00187318, whose rounds only the original model has. Rejected for that
                 // reason.
+                if reading == EdgeReading::BesideGoneFaces {
+                    return Ok(named
+                        .into_iter()
+                        .map(|entities| EdgeCriterion::BesideOlder {
+                            wall: FaceCriterion {
+                                creators: creators.clone(),
+                                roles: &[Token::Side],
+                                entities,
+                            },
+                        })
+                        .collect());
+                }
                 Ok(named
                     .into_iter()
                     .map(|entities| {
@@ -1661,7 +1759,13 @@ impl Builder<'_> {
     ///
     /// # Errors
     /// [`TranslationError::Query`] for missing or malformed data; [`TranslationError::Unsupported`] for an `OD`.
-    fn blend_edge(&self, id: &str, data: Option<&Expr>, query: &Expr) -> Result<Vec<EdgeCriterion>, TranslationError> {
+    fn blend_edge(
+        &self,
+        id: &str,
+        data: Option<&Expr>,
+        query: &Expr,
+        reading: EdgeReading,
+    ) -> Result<Vec<EdgeCriterion>, TranslationError> {
         if let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData"))
             && items.iter().any(|item| matches!(item, Expr::Call(od, _) if od == "OD"))
         {
@@ -1678,7 +1782,7 @@ impl Builder<'_> {
         let first = from
             .first()
             .ok_or_else(|| query_error("what a blend edge names", query))?;
-        let edges = self.edge_criteria(first)?;
+        let edges = self.edge_criteria_read(first, reading)?;
         if let Some(face) = into.first() {
             let into = self.face_criteria(face)?;
             return Ok(edges
@@ -1693,7 +1797,7 @@ impl Builder<'_> {
         let [_, second] = from[..] else {
             return Err(query_error("the two edges of a blend edge", query));
         };
-        let seconds = self.edge_criteria(second)?;
+        let seconds = self.edge_criteria_read(second, reading)?;
         Ok(edges
             .iter()
             .flat_map(|a| {
@@ -3118,6 +3222,15 @@ struct FaceCriterion {
     entities: Vec<Name>,
 }
 
+/// How an edge query of a union that names nothing is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EdgeReading {
+    /// What the query says of the current state; the faces it names are all there.
+    Strict,
+    /// The reading of last resort: a face the boolean took away was replaced by the older face it lay on.
+    BesideGoneFaces,
+}
+
 /// What an edge query names, by the faces on both sides of its edges.
 #[derive(Clone)]
 enum EdgeCriterion {
@@ -3133,6 +3246,9 @@ enum EdgeCriterion {
     /// that end face. Measured on the library: that part and 00582579 change, no other. Rejected: the first of
     /// `creators` alone, which named that edge.
     Sides { creators: Vec<Name>, walls: Vec<Vec<Name>> },
+    /// One face meets `wall`, the other is no face of the creators of `wall`: where a wall of a tool ends on an older
+    /// face that took the place of its cap.
+    BesideOlder { wall: FaceCriterion },
     /// An edge of `edges` that touches a face of `faces`, at least at a vertex.
     Touching {
         edges: Box<EdgeCriterion>,
@@ -3168,6 +3284,7 @@ impl EdgeCriterion {
             }
             EdgeCriterion::Between(..)
             | EdgeCriterion::Sides { .. }
+            | EdgeCriterion::BesideOlder { .. }
             | EdgeCriterion::Blended { .. }
             | EdgeCriterion::BetweenBlends { .. } => true,
         }
@@ -3177,6 +3294,10 @@ impl EdgeCriterion {
     fn matches(&self, a: &Name, b: &Name) -> bool {
         match self {
             EdgeCriterion::Touching { edges, .. } => edges.matches(a, b),
+            EdgeCriterion::BesideOlder { wall } => wall.matches(a)
+                && face_parts(b).iter().all(
+                    |part| !matches!(part.body(), NameBody::Created { creator, .. } if wall.creators.contains(creator)),
+                ),
             EdgeCriterion::Blended { creators, edge, into } => {
                 into.iter().any(|c| c.matches(b)) && blended_from(a, creators, edge)
             }
@@ -6222,6 +6343,107 @@ mod tests {
                 "{f}: the blend of another wall does not exist"
             );
         }
+    }
+
+    /// The block `F1` of the rectangle of `F0` with a square boss `F3` from the sketch `F2` on its end face, added.
+    fn block_with_a_boss() -> String {
+        let top = extrude_query("CAP_FACE", "FACE", &["E0", "E1", "E2", "E3"], ", \"isStart\" : false");
+        format!(
+            "{}\n{}\nvar sketch = newSketch(context, id + \"F2\", {{\"sketchPlane\" : qUnion([{top}])}});\n\
+             skLineSegment(sketch, \"E5\", {{\"start\": v(5, 2) * mm, \"end\": v(12, 2) * mm}});\n\
+             skLineSegment(sketch, \"E6\", {{\"start\": v(12, 2) * mm, \"end\": v(12, 7) * mm}});\n\
+             skLineSegment(sketch, \"E7\", {{\"start\": v(12, 7) * mm, \"end\": v(5, 7) * mm}});\n\
+             skLineSegment(sketch, \"E8\", {{\"start\": v(5, 7) * mm, \"end\": v(5, 2) * mm}});\n\
+             skSolve(sketch);\n\
+             extrude(context, id + \"F3\", {{\"entities\" : qUnion([qSketchRegion(id + \"F2\", true)]), \
+             \"depth\" : 3 * mm, \"operationType\" : NewBodyOperationType.ADD}});",
+            rectangle(""),
+            extrude("F1", ALL_REGIONS, 5.0)
+        )
+    }
+
+    /// The query of the cap edge of the boss of [`block_with_a_boss`] from the entity `entity`, at its start or its end.
+    fn boss_cap(entity: &str, start: bool) -> String {
+        format!(
+            "makeQuery(id + \"F3.opExtrude\", \"CAP_EDGE\", EDGE, {{\"disambiguationData\" : \
+             [OSD([sQuery(id + \"F2.wireOp\", EDGE, \"{entity}\")])], \"isStart\" : {start}}})"
+        )
+    }
+
+    /// A fillet `F4` of radius 0.5 on `queries`.
+    fn round_of_a_boss(queries: &[String]) -> String {
+        format!(
+            "fillet(context, id + \"F4\", {{\"entities\" : qUnion([{}]), \"radius\" : 0.5 * mm}});",
+            queries.join(", ")
+        )
+    }
+
+    #[test]
+    fn a_union_that_names_only_a_cap_the_boolean_took_names_the_foot_of_its_wall() {
+        let program = format!("{}\n{}", block_with_a_boss(), round_of_a_boss(&[boss_cap("E5", true)]));
+        let translation = translate(&program).expect("translated");
+        let at = translation.part.features().len() - 1;
+        let Feature::Fillet(round) = &translation.part.features()[at] else {
+            panic!("the last feature is the round");
+        };
+        assert_eq!(round.sets()[0].targets.len(), 1);
+        let state = translation.part.state_before(at).expect("the state before the round");
+        let Some(Located::Edge(edge)) = state.locate(round.sets()[0].targets[0].name()) else {
+            panic!("an edge");
+        };
+        let faces: Vec<String> = state
+            .world()
+            .edge(edge)
+            .lanes()
+            .map(|l| l.face().name().to_text())
+            .collect();
+        assert!(faces.iter().any(|f| f.starts_with("Extrude 2 · Side")), "{faces:?}");
+        assert!(faces.iter().any(|f| f.starts_with("Extrude 1 · End")), "{faces:?}");
+    }
+
+    #[test]
+    fn a_cap_the_boolean_took_stays_nothing_beside_a_query_that_names_something() {
+        // The other query names an edge: the union is what the program names, as before.
+        let queries = [boss_cap("E5", true), boss_cap("E6", false)];
+        let program = format!("{}\n{}", block_with_a_boss(), round_of_a_boss(&queries));
+        let translation = translate(&program).expect("translated");
+        let Feature::Fillet(round) = translation.part.features().last().expect("features") else {
+            panic!("the last feature is the round");
+        };
+        assert_eq!(round.sets()[0].targets.len(), 1);
+    }
+
+    #[test]
+    fn a_query_of_a_feature_or_an_entity_the_program_lacks_names_nothing() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let no_feature = cap.replace("F1.opExtrude", "F76PT.opExtrude");
+        let no_entity = extrude_query("SWEPT_FACE", "FACE", &["yO3e"], "");
+        for absent in [no_feature, no_entity] {
+            let both = format!("{base}\n{}", fillet(&[absent.clone(), cap.clone()], 1.0, ""));
+            let translation = translate(&both).expect("translated");
+            let Feature::Fillet(round) = &translation.part.features()[2] else {
+                panic!("the third feature is the fillet");
+            };
+            assert_eq!(round.sets()[0].targets.len(), 1, "{absent}");
+            assert!(
+                matches!(
+                    translate(&format!("{base}\n{}", fillet(&[absent.clone()], 1.0, ""))).err(),
+                    Some(TranslationError::Query(_))
+                ),
+                "alone it names nothing: {absent}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_edge_query_of_a_kind_the_kernel_lacks_is_unsupported() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let tweak = "makeQuery(id + \"F1.opExtrude\", \"TWEAK_EDGE\", EDGE, {\"derivedFrom\" : []})".to_string();
+        assert!(matches!(
+            translate(&format!("{base}\n{}", fillet(&[tweak], 1.0, ""))).err(),
+            Some(TranslationError::Unsupported(reason)) if reason.contains("TWEAK_EDGE")
+        ));
     }
 
     #[test]
