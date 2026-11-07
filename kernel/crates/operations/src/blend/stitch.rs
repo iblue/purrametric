@@ -1113,11 +1113,11 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         SewOther::Piece(j) => mitres_beyond.contains(&[c.piece.min(j), c.piece.max(j)]),
         SewOther::Face(_) => false,
     };
-    let on_a_face: BTreeSet<EdgeId> = cuts
-        .iter()
-        .filter(|c| !off_its_face(world, c, &support_pieces))
-        .filter_map(|c| c.edge)
-        .collect();
+    let on_a_face = |edge: EdgeId| {
+        cuts.iter()
+            .find(|c| c.edge == Some(edge))
+            .is_some_and(|c| !off_its_face(world, c, &support_pieces))
+    };
     let mut all_regions: Vec<Region> = Vec::new();
     for r in regions {
         let on_piece: Vec<&SewCut> = cuts
@@ -4242,7 +4242,7 @@ fn split_region(
     region: Region,
     cuts: &[&SewCut],
     later: &[&SewCut],
-    on_a_face: &BTreeSet<EdgeId>,
+    on_a_face: &impl Fn(EdgeId) -> bool,
 ) -> Result<Vec<Region>, BlendError> {
     let piece = region.piece;
     let surface = &traced.sheet.pieces[piece].surface;
@@ -4432,7 +4432,7 @@ fn around_its_inside(
     }
 }
 
-/// The rings among the open cuts that no chord took and that lie on their faces (`on_a_face`, the edges of such cuts):
+/// The rings among the open cuts that no chord took and that lie on their faces (`on_a_face`, asked of their edges):
 /// the closed paths through vertices at which exactly two of those cuts meet. They run inside a region without touching
 /// its boundary and bound a region of their own, like a closed cut: the band of a chamfer across a tube, cut by its
 /// inner walls one after the other, whose hole has four sides.
@@ -4444,9 +4444,32 @@ fn around_its_inside(
 /// on different regions.
 ///
 /// # Cost
-/// O(cuts²) comparisons of vertices; a piece has a handful of cuts.
-fn rings_of_open_cuts(world: &World, open: &[PlannedLane], on_a_face: &BTreeSet<EdgeId>) -> Vec<Vec<PlannedLane>> {
-    let open: Vec<&PlannedLane> = open.iter().filter(|l| on_a_face.contains(&l.edge)).collect();
+/// A classification per open cut left with no free end, usually none; O(cuts³) comparisons of vertices at worst; a piece
+/// has a handful of cuts.
+fn rings_of_open_cuts(
+    world: &World,
+    open: &[PlannedLane],
+    on_a_face: &impl Fn(EdgeId) -> bool,
+) -> Vec<Vec<PlannedLane>> {
+    // Cuts with a free end close nothing: left out first, as a cut on a face is the costly question.
+    let mut closing: Vec<&PlannedLane> = open.iter().collect();
+    loop {
+        let shared = |v: Option<VertexId>, me: &PlannedLane| {
+            closing
+                .iter()
+                .any(|l| l.edge != me.edge && (l.start(world) == v || l.end(world) == v))
+        };
+        let kept: Vec<&PlannedLane> = closing
+            .iter()
+            .copied()
+            .filter(|l| shared(l.start(world), l) && shared(l.end(world), l))
+            .collect();
+        if kept.len() == closing.len() {
+            break;
+        }
+        closing = kept;
+    }
+    let open: Vec<&PlannedLane> = closing.into_iter().filter(|l| on_a_face(l.edge)).collect();
     let meeting = |v: VertexId| {
         open.iter()
             .filter(|l| l.start(world) == Some(v) || l.end(world) == Some(v))
