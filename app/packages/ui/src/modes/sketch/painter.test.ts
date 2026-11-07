@@ -46,11 +46,30 @@ describe('paintSketch', () => {
       preview: NO_PREVIEW,
       labels: LABELS,
       originShown: true,
-      snapPoints: [{ position: [3, 4, 0], kind: offered }],
+      snapPoints: [{ position: [3, 4, 0], seen: [3, 4, 0], kind: offered }],
       snap: null,
       grid: null,
     });
     expect(index.snapPoints).toEqual([{ offered, screen: { x: 3, y: 4 }, position: [3, 4, 0] }]);
+  });
+
+  it('indexes the middle of a curve off the plane where the curve has it, snapping to its image', () => {
+    const offered = { type: 'midpoint', curve: 1000 } as const;
+    // A view at an angle to the plane: the height above it shifts a point to the right.
+    const tilted: OverlayContext = { ...OVERLAY, project: (point) => ({ x: point[0] + point[2], y: point[1] }) };
+    const index = paintSketch(tilted, {
+      sketch: TEST_SKETCH,
+      frame: TEST_SKETCH.frame,
+      selection: new Set(),
+      hover: null,
+      preview: NO_PREVIEW,
+      labels: LABELS,
+      originShown: true,
+      snapPoints: [{ position: [3, 4, 0], seen: [3, 4, 7], kind: offered }],
+      snap: null,
+      grid: null,
+    });
+    expect(index.snapPoints).toEqual([{ offered, screen: { x: 10, y: 4 }, position: [3, 4, 0] }]);
   });
 
   it('draws every mark of a snap, and a grid, without failing', () => {

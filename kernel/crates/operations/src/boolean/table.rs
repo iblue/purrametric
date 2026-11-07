@@ -6,6 +6,7 @@
 //! same place comes from the pair of lower dimension. The ends of sections are the exception: they are always events,
 //! also at a vertex, and phase 4 joins them with the events of that vertex.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_face_algorithms::LaneIndex;
@@ -16,7 +17,7 @@ use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, Intersect
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval, representative_in};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify,
-    compare_parameters, larger_tolerance, largest_tolerance, same_parameter,
+    compare_exact, compare_parameters, first_order_reach, larger_tolerance, largest_tolerance, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
@@ -613,28 +614,37 @@ impl Table {
             }
         }
         for piece in x.pieces.iter().filter(|p| p.known.is_none()) {
+            let (mut t0, mut t1) = (piece.t0, piece.t1);
             let ends = match piece.ends {
                 BranchEnds::Closed => None,
                 BranchEnds::Open(s, e) => {
-                    let mut end_event = |k: usize| match event_of_point.get(&k) {
+                    let mut end_event = |k: usize, t: &mut f64, outwards: f64| match event_of_point.get(&k) {
                         Some(&ev) => ev,
                         None => {
                             let p = &x.points[k];
-                            let on = self.carriers_of_end(world, &on_pair, p, [a, b], piece.tolerance());
-                            let ev = self.event(world, p.position, piece.tolerance(), on);
+                            let ev = match self.event_in_zone_of_end(world, &through, &piece.curve, *t, outwards) {
+                                Some((ev, foot)) => {
+                                    *t = foot;
+                                    ev
+                                }
+                                None => {
+                                    let on = self.carriers_of_end(world, &on_pair, p, [a, b], piece.tolerance());
+                                    self.event(world, p.position, piece.tolerance(), on)
+                                }
+                            };
                             event_of_point.insert(k, ev);
                             ev
                         }
                     };
-                    Some((end_event(s), end_event(e)))
+                    Some((end_event(s, &mut t0, -1.0), end_event(e, &mut t1, 1.0)))
                 }
             };
             self.pieces.push(CutPiece {
                 faces: [a, b],
                 curve: piece.curve.clone(),
                 pcurves: [piece.pcurve_a.clone(), piece.pcurve_b.clone()],
-                t0: piece.t0,
-                t1: piece.t1,
+                t0,
+                t1,
                 ends,
                 contact: piece.contact,
                 deviation: piece.tolerance(),
@@ -642,6 +652,81 @@ impl Table {
             });
         }
         Ok(())
+    }
+
+    /// The event among `through` (the events of a pair of faces) that the end at `t` of a piece along `curve` is,
+    /// where no point of the hints lies within the tolerance of that end: an event on an edge whose curve crosses the
+    /// piece at a flat angle α, lying on the line of the piece beyond its end within the tolerances, no farther from
+    /// the end than the zone of that crossing, tol / sin α ([`first_order_reach`]). The piece leaves its face across
+    /// that edge, and within the zone the edge and the piece stay within the tolerance of each other: the crossing
+    /// lies anywhere in it, and the event the edges found is the place. The bottom of a block cut by the slanted side
+    /// of a prism at 1.2° to the edge of the block's wall, next to the apex edge of the prism lying on the wall: the
+    /// piece left the bottom 1.8·10⁻⁴ before the event of the two edges, where the cut of the wall ended. `outwards`
+    /// is the sign of the direction out of the piece at `t` along the curve. Empty if no event is such a place; the
+    /// nearest otherwise, with the parameter of its foot on the line of the piece, to which the end moves.
+    ///
+    /// Decision: the zone of the crossing of the piece with the edge, measured with their tangents, the first order
+    /// at the end. Rejected: the tolerance of the end grown to the zone, which the vertex would keep; any event on the
+    /// line of the piece, which joins an end with an event beyond a gap that is not within the tolerance.
+    ///
+    /// # Cost
+    /// A derivative of the piece and, per event on an edge of the pair, a derivative of that edge.
+    fn event_in_zone_of_end(
+        &self,
+        world: &World,
+        through: &[usize],
+        curve: &Curve,
+        t: f64,
+        outwards: f64,
+    ) -> Option<(usize, f64)> {
+        let end = curve.eval(t);
+        let derivative = curve.derivative(t);
+        let tangent = (derivative * outwards).normalized()?;
+        let mut best: Option<(usize, f64)> = None;
+        for &i in through {
+            let event = &self.events[i];
+            let gap = event.position - end;
+            let distance = gap.length();
+            let ahead = gap.dot(tangent);
+            let tol = event.tol + LINEAR_RESOLUTION;
+            // The event lies ahead of the end, on its line within the tolerances.
+            let beyond = match classify(ahead, tol) {
+                Comparison::Greater => true,
+                Comparison::Less | Comparison::Within => false,
+            };
+            let on_line = beyond
+                && match classify(gap.cross(tangent).length(), tol) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                };
+            if !on_line {
+                continue;
+            }
+            let within_zone = event.on.iter().any(|carrier| {
+                let Carrier::OnEdge(e, s) = *carrier else {
+                    return false;
+                };
+                let Some(along) = world.edge(e).curve().derivative(s).normalized() else {
+                    return false;
+                };
+                let reach = first_order_reach(along.cross(tangent).length(), tol);
+                classify(distance, reach) != Comparison::Greater
+            });
+            let nearer = best.is_none_or(|(_, d)| {
+                compare_exact(
+                    distance,
+                    d,
+                    "distances of events from one end, the nearest wins, the first on a tie",
+                ) == Ordering::Less
+            });
+            if within_zone && nearer {
+                best = Some((i, distance));
+            }
+        }
+        best.map(|(i, _)| {
+            let ahead = (self.events[i].position - end).dot(tangent);
+            (i, t + outwards * ahead / derivative.length())
+        })
     }
 
     /// The carriers of the point `p` where a piece of the faces `faces` ends without a point of the hints: the faces at

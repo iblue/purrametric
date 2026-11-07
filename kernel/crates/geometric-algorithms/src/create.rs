@@ -1166,17 +1166,16 @@ fn frame_of(plane: &Plane, frame: &Frame2) -> Frame {
 /// are exact where no analytic one is.
 pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
     match pcurve {
-        PCurve::Line2(line) => {
+        // A curve keeps the parameter of the curve in the plane, and a line runs at unit speed: a line in the plane
+        // that takes over the parameter of its edge at another speed stays a curve on the plane.
+        PCurve::Line2(line) if line.direction().is_unit() => {
             let origin = line.origin();
-            let direction = plane.frame().in_plane(line.direction());
-            // A line in a parameter plane runs at any speed, a circle on a cylinder as a line of the angle per length;
-            // the line in space is parametrised by length, so only a unit direction keeps the parameter.
-            if direction.is_unit() {
-                Curve::Line(Line::new(plane.eval(origin.x, origin.y), direction))
-            } else {
-                Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Plane(*plane), pcurve.clone())))
-            }
+            Curve::Line(Line::new(
+                plane.eval(origin.x, origin.y),
+                plane.frame().in_plane(line.direction()),
+            ))
         }
+        PCurve::Line2(_) => Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Plane(*plane), pcurve.clone()))),
         PCurve::Circle2(circle) => Curve::Circle(Circle::new(frame_of(plane, circle.frame()), circle.radius())),
         PCurve::Ellipse2(ellipse) => Curve::Ellipse(Ellipse::new(
             frame_of(plane, ellipse.frame()),
@@ -1204,20 +1203,73 @@ mod tests {
     use super::*;
     use crate::GeometricAlgorithmsCurve;
 
+    use pm_geometry::NurbsCurve;
+
+    /// A strip of a chamfer as a file writes it, ruled across in u and cubic along v between two double knots, with the
+    /// parameters of the file: the surface continues beyond its rims in u, and the foot of a point just beyond its end
+    /// in v lies outside its domain.
+    fn ruled_strip() -> Surface {
+        let points = vec![
+            Vec3::new(-25.4, 0.0, 3.5859394200598),
+            Vec3::new(-25.3990800231732, -1.6764629018185302, 3.5864136668062003),
+            Vec3::new(-25.234548787824302, -3.3554161520446, 3.6733072929964),
+            Vec3::new(-24.89920538925, -5.018921296847018, 3.843732520748655),
+            Vec3::new(-22.4147368421053, 0.0, 1.845463476619245),
+            Vec3::new(-22.413924990197497, -1.54445794782304, 1.84591775508126),
+            Vec3::new(-22.2687311178525, -3.09121015885728, 1.92915270259779),
+            Vec3::new(-21.972800644786147, -4.623730643551968, 2.0924021309633103),
+        ];
+        let u = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid"));
+        let (a, b) = STRIP_ENDS;
+        let v = Arc::new(KnotVector::new(3, vec![a, a, a, a, b, b, b, b], false).expect("valid"));
+        Surface::Nurbs(Arc::new(NurbsSurface::new(u, v, points, Vec::new()).expect("regular")))
+    }
+
+    /// The range along v of [`ruled_strip`], as the file gives it.
+    const STRIP_ENDS: (f64, f64) = (0.00289527333600462, 0.00753639646564897);
+
     #[test]
-    fn a_line_of_a_parameter_plane_at_any_speed_keeps_its_parameter_on_a_plane() {
-        // A circle of radius 50 on a cylinder is a line of the angle per length in the parameter plane.
-        let speed = 0.02;
-        let plane = Plane::new(Frame::from_axes(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z));
-        let line = PCurve::Line2(Line2::new(Vec2::new(1.0, 2.0), Vec2::new(0.0, speed)));
-        let curve = on(&line, &plane);
-        let t = 25.0;
-        assert!(curve.eval(t).dist(Vec3::new(1.0, 2.0 + speed * t, 0.0)) < 1e-12);
-        let unit = PCurve::Line2(Line2::new(Vec2::new(1.0, 2.0), Vec2::new(0.0, 1.0)));
+    fn a_curve_beside_a_ruled_side_and_beyond_an_end_that_does_not_continue_is_fitted() {
+        // The rim u = 0 moved by 10⁻⁴ away from the strip, run a little beyond the end v = 1. Its parameters there
+        // are the nearest point of the domain with the continued u, not the corner of the range of the knots, which
+        // would jump by the distance from the rim and leave the fit no way to close the jump.
+        let surface = ruled_strip();
+        let domain = surface.domain(Box2::unbounded()).bounds();
         assert!(
-            matches!(on(&unit, &plane), Curve::Line(_)),
-            "a unit direction stays a line"
+            domain.min.x < 0.0 && domain.max.y < 1.0 + 1e-9,
+            "u continues, v does not: {domain:?}"
         );
+        let Surface::Nurbs(strip) = &surface else {
+            unreachable!("a NURBS")
+        };
+        let away = |i: usize| {
+            strip.points()[i] + (strip.points()[i] - strip.points()[i + 4]).normalized().expect("apart") * 1e-4
+        };
+        let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("valid"));
+        let beside = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(knots, (0..4).map(away).collect(), Vec::new()).expect("regular"),
+        ));
+        let end = 1.0 + 1e-4;
+        let (pcurve, error) = pcurve_on(&beside, &surface, 0.0, end, false).expect("fitted");
+        assert!(error < 1e-6, "{error}");
+        assert!(pcurve.eval(0.5).x < 0.0, "beside the rim: {:?}", pcurve.eval(0.5));
+    }
+
+    #[test]
+    fn a_line_in_a_plane_at_another_speed_keeps_its_parameter_on_the_plane() {
+        // The speed of a line in the parameter plane is that of its edge: 0.359 per unit of t. A line in space runs at
+        // unit speed, so the image is the curve on the plane, the same points at the same parameters.
+        let plane = Plane::new(frame());
+        let slow = PCurve::Line2(Line2::new(Vec2::new(1.0, 2.0), Vec2::new(0.0, 0.359)));
+        let image = on(&slow, &plane);
+        assert!(matches!(image, Curve::Surface(_)));
+        for t in [0.0, 0.5, 3.0] {
+            let expected = plane.eval(1.0, 2.0 + 0.359 * t);
+            assert!(image.eval(t).coincides(expected, 1e-12), "at {t}");
+        }
+        // At unit speed it is the line itself.
+        let unit = PCurve::Line2(Line2::new(Vec2::new(1.0, 2.0), Vec2::Y));
+        assert!(matches!(on(&unit, &plane), Curve::Line(_)));
     }
 
     fn frame() -> Frame {

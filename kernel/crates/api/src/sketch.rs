@@ -591,6 +591,7 @@ pub fn snap_point_views(
         .into_iter()
         .map(|point| SnapPointView {
             position: point.position.into(),
+            seen: point.seen.into(),
             kind: match point.kind {
                 SnapKind::Intersection { curve_a, curve_b } => SnapKindView::Intersection {
                     curve_a: names.id(&curve_a),

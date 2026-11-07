@@ -32,7 +32,9 @@ use std::cmp::Ordering;
 use pm_geometry::{
     Curve, CurveEval, DomainLimit, Line, PCurve, PCurveEval, Plane, Surface, SurfaceEval, representative_from,
 };
-use pm_numerics::{Box2, Box3, Comparison, Range, Vec3, classify, compare_exact, compare_parameters, larger_exact};
+use pm_numerics::{
+    Box2, Box3, Comparison, Range, Vec3, classify, compare_exact, compare_parameters, first_order_reach, larger_exact,
+};
 
 use crate::curve_distance::{is_longer_than, project};
 use crate::surface_axial::{axial, common_axis, is_of_revolution, lying_about};
@@ -416,7 +418,7 @@ fn assemble(
         .collect();
     for raw in geometry.branches {
         let period = raw.curve.period().filter(|_| raw.closed);
-        for (t0, t1, closed) in uncovered(&raw, &hints.known, period, tol) {
+        for (t0, t1, closed) in uncovered((a, b), &raw, &hints.known, period, tol) {
             // The reasons and the shared points at the ends hold only where the piece ends where the branch does.
             // `uncovered` keeps the ends of the branch exactly where nothing covers them.
             let (at_start, at_end) = (
@@ -471,10 +473,16 @@ fn assemble(
 /// branch reached beyond that end, covered nothing, and the rest of the line lay on the edge as a second branch that
 /// both faces found on their boundary. Rejected: growing the ranges in (u, v) by the tolerance, which needs the
 /// tolerance as a parameter on every kind of surface, and moves where every branch that leaves a face ends.
-fn uncovered(raw: &Raw, known: &[IntersectionBranch], period: Option<f64>, tol: f64) -> Vec<(f64, f64, bool)> {
+fn uncovered(
+    (a, b): (&Surface, &Surface),
+    raw: &Raw,
+    known: &[IntersectionBranch],
+    period: Option<f64>,
+    tol: f64,
+) -> Vec<(f64, f64, bool)> {
     let mut covered: Vec<(f64, f64)> = Vec::new();
     for k in known {
-        let limit = tol + k.tolerance();
+        let limit = crossing_zone((a, b), k, tol + k.tolerance());
         let on_raw = |t: f64| project(&raw.curve, k.curve.eval(t), raw.t0, raw.t1);
         let Some(p) = period else {
             if let Some(range) = shared_range(raw, k, limit) {
@@ -576,6 +584,34 @@ fn uncovered(raw: &Raw, known: &[IntersectionBranch], period: Option<f64>, tol: 
     }
     pieces.retain(|&(t0, t1, _)| is_longer_than(&raw.curve, t0, t1, tol));
     pieces
+}
+
+/// How far from the known branch `k` of the surfaces `a` and `b` a branch lies on it, with the tolerance `tol` of
+/// both: for a transversal crossing the zone of its angle α at the middle of `k`, tol / sin α
+/// ([`first_order_reach`]), within which the surfaces stay within the tolerance of each other; for a tangential one
+/// the tolerance. The known branch is an edge of one face lying on the other surface within the tolerance, and where
+/// the surfaces cross at a small angle their line runs anywhere in that zone: the slanted side of a prism crossing a
+/// wall at 1.3° next to its apex edge, which lies 3.7·10⁻⁶ beyond the wall, crossed it 1.6·10⁻⁴ below the edge, and
+/// the strip of the wall between the two lines lay on the side within the tolerance, inside one seam and outside the
+/// other.
+///
+/// Decision: the zone of the crossing, so that the line of the surfaces and the edge on the surface are one curve
+/// where the tolerances cannot tell them apart. Rejected: the sum of the tolerances alone, which keeps both lines and
+/// the strip between them; snapping the edge onto the line, which moves an edge the model knows; the second order for
+/// a tangential crossing, whose zone the touches of the edges decide.
+///
+/// # Cost
+/// Two evaluations of curves in (u, v) and two normals for a transversal `k`.
+fn crossing_zone((a, b): (&Surface, &Surface), k: &IntersectionBranch, tol: f64) -> f64 {
+    match k.contact {
+        Contact::Tangential => tol,
+        Contact::Transversal => {
+            let middle = (k.t0 + k.t1) / 2.0;
+            let (ua, ub) = (k.pcurve_a.eval(middle), k.pcurve_b.eval(middle));
+            let sine = a.normal(ua.x, ua.y).cross(b.normal(ub.x, ub.y)).length();
+            first_order_reach(sine, tol)
+        }
+    }
 }
 
 /// The range of the open branch `raw` that the known branch `k` lies on within `limit`: between the feet of the ends

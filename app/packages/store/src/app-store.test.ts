@@ -63,7 +63,9 @@ class FakeKernel {
   /** Whether questions about the points to snap to are refused. */
   failSnapPoints = false;
   /** The points to snap to. */
-  readonly snapPoints: SnapPointView[] = [{ position: [1, 2, 0], kind: { type: 'tangent', curve: 3 } }];
+  readonly snapPoints: SnapPointView[] = [
+    { position: [1, 2, 0], seen: [1, 2, 0], kind: { type: 'tangent', curve: 3 } },
+  ];
   /** Whether `openPart` opens the content; if not, the kernel refuses it as no part file. */
   opensParts = true;
   /** The meshes every view sends: those of a new part, a refresh and a preview. */
