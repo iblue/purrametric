@@ -1407,7 +1407,8 @@ impl Builder<'_> {
     ///
     /// - `sheetProfilesArray`: per entry the regions its `sheetProfileEntities` names, one section, in the order of the
     ///   array; each entry names regions of one sketch, and no two entries the same sketch. An entry that names a
-    ///   point (a query of a `VERTEX`) is a section the kernel's loft does not take yet.
+    ///   point (a query of a `VERTEX`) or a face of a body (a query of a `FACE` that is no imprint of a sketch) is a
+    ///   section the kernel's loft does not take yet.
     /// - `operationType` and the scope of the operation as for an extrude ([`Builder::sweep`]); the loft is one
     ///   feature, so an intersection is one too.
     /// - The start of the matching, which the program does not carry, as Onshape chooses it ([`Builder::loft_start`]).
@@ -1457,16 +1458,21 @@ impl Builder<'_> {
             let entities = profile
                 .get("sheetProfileEntities")
                 .ok_or_else(|| syntax("the entities of a profile of a loft"))?;
-            if let Expr::Call(_, queries) = entities
-                && queries
+            let queries: Vec<&Expr> = match entities {
+                Expr::Call(_, args) => args
                     .iter()
                     .flat_map(|q| match q {
                         Expr::List(list) => list.iter().collect(),
                         one => vec![one],
                     })
-                    .any(is_point_query)
-            {
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if queries.iter().any(|q| is_point_query(q)) {
                 return Err(unsupported("loft point section"));
+            }
+            if queries.iter().any(|q| is_body_face_query(q)) {
+                return Err(unsupported("loft face section"));
             }
             let section = match <[Vec<Reference>; 1]>::try_from(self.regions(entities)?) {
                 Ok([section]) => section,
@@ -3686,6 +3692,17 @@ fn is_point_query(query: &Expr) -> bool {
         _ => None,
     };
     matches!(kind, Some(Expr::Name(n)) if n == "VERTEX" || n.ends_with(".VERTEX"))
+}
+
+/// True if the query `query` names faces of bodies: a `makeQuery` of the entity type `FACE` that is no imprint of a
+/// sketch, whose faces are its regions.
+fn is_body_face_query(query: &Expr) -> bool {
+    let Expr::Call(f, args) = query else {
+        return false;
+    };
+    f == "makeQuery"
+        && kind_of(args) != Some("IMPRINT")
+        && matches!(args.get(2), Some(Expr::Name(n)) if n == "FACE" || n.ends_with(".FACE"))
 }
 
 /// True for the operation of an id of the program that makes the faces of a blend: `opFillet` or `opChamfer`, whose
@@ -8033,6 +8050,24 @@ mod tests {
         ));
         match FeatureScriptTranslator.translate(&program, Arc::new(NoBugs), &mut |_| {}) {
             Err(TranslationError::Unsupported(why)) => assert_eq!(why, "loft point section"),
+            other => panic!("{:?}", other.map(|t| t.result.is_ok())),
+        }
+    }
+
+    #[test]
+    fn a_loft_to_a_face_of_a_body_is_unsupported() {
+        let cap = "makeQuery(id + \"F5.opExtrude\", \"CAP_FACE\", FACE, {\"disambiguationData\" : \
+                   [OSD([sQuery(id + \"F2.wireOp\", EDGE, \"E4\")])], \"isStart\" : false})";
+        let after = format!(
+            "{}\n\
+             loft(context, id + \"F6\", {{\"sheetProfilesArray\" : [\
+             {{ \"sheetProfileEntities\" : qUnion([qSketchRegion(id + \"F0\", false)]) }}, \
+             {{ \"sheetProfileEntities\" : qUnion([{cap}]) }}]}});",
+            extrude("F5", "qUnion([qSketchRegion(id + \"F2\", false)])", 5.0)
+        );
+        let program = loft_program(&loft_square(3.0, 0), &loft_square(1.0, 4), "", &after);
+        match translate(&program) {
+            Err(TranslationError::Unsupported(why)) => assert_eq!(why, "loft face section"),
             other => panic!("{:?}", other.map(|t| t.result.is_ok())),
         }
     }
