@@ -2054,6 +2054,60 @@ impl Blended {
         }
     }
 
+    /// By how much the place v on this cross section grows per place on the cross section of `other` where the two
+    /// share one: 1 on circles, whose place is an angle; on a chord the width between the contact places over that of
+    /// `other`, since a chord that folds measures its place as a length and a procedural one from −1 to 1.
+    ///
+    /// Addition: what a cross curve shared by two pieces of a chain needs to be a line of both surfaces.
+    ///
+    /// # Parameters
+    /// - `other`: the blend the shared curve was made from, whose place is the parameter of that curve.
+    ///
+    /// # Returns
+    /// The factor, positive.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{BlendSection, BlendStart, BlendSupport, Curve, Frame, Law, Line, NormalSide, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// let plane = |n: Vec3| Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, n, n.any_perpendicular()).expect("frame")));
+    /// let (front, top) = (plane(-Vec3::Y), plane(Vec3::Z));
+    /// let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let blend = |section: BlendSection, folds: bool| {
+    ///     Surface::blend(
+    ///         &BlendSupport::Surface(front.clone(), NormalSide::Negative),
+    ///         &BlendSupport::Surface(top.clone(), NormalSide::Negative),
+    ///         &Arc::new(section),
+    ///         &edge,
+    ///         0.0,
+    ///         5.0,
+    ///         folds,
+    ///         BlendStart::Edge([front.uv_of(Vec3::ZERO, Vec2::ZERO).expect("a plane"), top.uv_of(Vec3::ZERO, Vec2::ZERO).expect("a plane")]),
+    ///     )
+    ///     .expect("both fit between two perpendicular planes")
+    /// };
+    /// let chamfer = || BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0));
+    /// let (folded, procedural) = (blend(chamfer(), true), blend(chamfer(), false));
+    /// assert!((folded.place_scale_from(&procedural) - 2f64.sqrt() / 2.0).abs() < 1e-12);
+    /// let round = blend(BlendSection::Circular(Law::Constant(1.0)), true);
+    /// assert_eq!(round.place_scale_from(&round), 1.0);
+    /// ```
+    pub fn place_scale_from(&self, other: &Blended) -> f64 {
+        match (self.shape, other.shape) {
+            (CrossShape::Chord { .. }, CrossShape::Chord { .. }) => {
+                let (own, theirs) = (self.contact_places(), other.contact_places());
+                (own.1 - own.0) / (theirs.1 - theirs.0)
+            }
+            _ => 1.0,
+        }
+    }
+
     /// Whether the cross section touches its supports tangentially at the contact points: true for a circle; a chord
     /// crosses them at an angle, so the sheet cuts a support transversally along the contact curve.
     ///
