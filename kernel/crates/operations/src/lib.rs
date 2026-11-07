@@ -25,6 +25,7 @@ mod boolean;
 mod import;
 mod imprint;
 mod merge;
+mod product;
 mod profile;
 mod sheet;
 mod sweep;
