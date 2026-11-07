@@ -272,12 +272,13 @@ pub(super) fn blend_of_edge(world: &World, edge: EdgeId, chain: &Chain) -> Resul
     let e = world.edge(edge);
     let [left, right] = support_lanes(e, chain.convex);
     let run_outs = chain.run_outs[&edge];
-    let blended = edge_blend(world, edge, &chain.section, chain.convex, run_outs).map_err(|why| match why {
-        BlendSurfaceError::NoSection(_) if run_outs != [false, false] => {
-            BlendError::Unsupported(BlendUnsupported::RunOut(edge))
-        }
-        _ => surface_failure(edge, why),
-    })?;
+    let blended =
+        edge_blend(world, edge, &chain.section_along(edge), chain.convex, run_outs).map_err(|why| match why {
+            BlendSurfaceError::NoSection(_) if run_outs != [false, false] => {
+                BlendError::Unsupported(BlendUnsupported::RunOut(edge))
+            }
+            _ => surface_failure(edge, why),
+        })?;
     let apex = match blended.band_folds(e.t0(), e.t1()) {
         None => None,
         Some(t) => Some(blended.apex().ok_or(BlendError::TooBig(edge, t))?),
@@ -1568,6 +1569,10 @@ fn sphere_corner(
         };
     }
     let chain_of = |i: usize| &chains[edges[i].0];
+    // Sections without a ball have no sphere: their mitre goes first, and [`super::chamfer_corner`] cuts its apex off.
+    if !chain_of(here[0].0).section.rolls_a_ball() {
+        return Ok(None);
+    }
     let convex = chain_of(here[0].0).convex;
     if here.iter().any(|&(i, _)| chain_of(i).convex != convex) {
         return Ok(None);
@@ -2022,7 +2027,7 @@ const CORNER_MIN_CHAINS: usize = 3;
 /// Whether every sharp edge at `v` is one of `blended`: every other edge there is smooth, stored so or by its opening
 /// at `v`. A corner face needs that: its rim runs over the cross curves of the blends and would be broken by an edge
 /// left sharp.
-fn all_sharp_blended(world: &World, v: VertexId, blended: &[EdgeId]) -> bool {
+pub(super) fn all_sharp_blended(world: &World, v: VertexId, blended: &[EdgeId]) -> bool {
     world.vertex(v).edges().all(|x| {
         blended.contains(&x.id()) || x.is_smooth() || {
             let t = if x.start().map(|s| s.id()) == Some(v) {
@@ -3135,7 +3140,7 @@ fn walk_beyond(
             Surface::blend(
                 &support(0),
                 &support(1),
-                &chain.section,
+                &chain.section_along(piece.edge),
                 e.curve(),
                 lo,
                 hi,
@@ -3468,6 +3473,10 @@ fn cliff_from_start(
         return Ok(None);
     };
     let chain = &chains[piece.chain];
+    // A chamfer has no ball to roll along an edge: its contact curve overflows and notches.
+    if !chain.section.rolls_a_ball() {
+        return Ok(None);
+    }
     let mut off_its_support = None;
     for side in 0..2 {
         let (Some(contact), None) = (&piece.contacts[side], piece.rolls_on[side]) else {
@@ -3507,7 +3516,7 @@ fn cliff_from_start(
         let ends = chain.end_vertices(world);
         let at_chain_end = edge.vertices().any(|v| ends.contains(&v.id()));
         let rounded = chains.iter().any(|c| c.edges.contains(&crossed));
-        let entry = overflowed(options, piece.convex, edge, at_chain_end);
+        let entry = overflowed(options, chain, edge, at_chain_end);
         // A ball on two edges touches neither support: only where the table insists on the second edge, of the opposite
         // convexity, not where keeping it is a wish (a plate thinner than the convex round of its rim, whose reference
         // holds the notch).
@@ -3596,7 +3605,7 @@ fn cliff_from_start(
             Surface::blend(
                 &support_of(0),
                 &support_of(1),
-                &chain.section,
+                &chain.section_along(piece.edge),
                 e.curve(),
                 range.0,
                 range.1,
@@ -3758,9 +3767,11 @@ fn keeps_or_fails(options: &BlendOptions) -> bool {
 ///
 /// # Cost
 /// The convexity of the edge at its middle.
-fn overflowed(options: &BlendOptions, convex: bool, crossed: EdgeRef<'_>, at_chain_end: bool) -> Overflowed {
+fn overflowed(options: &BlendOptions, chain: &Chain, crossed: EdgeRef<'_>, at_chain_end: bool) -> Overflowed {
+    let convex = chain.convex;
     let named = options.cliff_edges.contains(&crossed.id());
-    if options.no_roll_edges.contains(&crossed.id()) {
+    // Nothing rolls along an edge without a ball, whatever the options or the name of the edge ask.
+    if options.no_roll_edges.contains(&crossed.id()) || !chain.section.rolls_a_ball() {
         return if options.overflow.notch {
             Overflowed::Notch
         } else {
@@ -3947,7 +3958,7 @@ fn cliff_at(
         || !on_blended_edge
         || at_chain_end
         || rounded
-        || !rolls_along(overflowed(options, piece.convex, edge, false))
+        || !rolls_along(overflowed(options, &chains[piece.chain], edge, false))
     {
         return None;
     }
@@ -6082,7 +6093,7 @@ impl<'w> Builder<'w> {
             if !along && crossing.kind != Transition::Touching {
                 self.overflow(piece, chain, crossed, at_chain_end)?;
                 self.grow_beyond((index, piece), side, crossed)?;
-                if rolls_along(overflowed(self.options, chain.convex, crossed, at_chain_end))
+                if rolls_along(overflowed(self.options, chain, crossed, at_chain_end))
                     && crosses_chain_square(self.world, piece, crossed, crossing.lanes[0].lane_t0, crossing.t0)
                 {
                     notched_at.push(crossing.t0);
@@ -8051,7 +8062,7 @@ impl<'w> Builder<'w> {
             let (t, _) = e.curve().project(crossed.curve().eval(at), e.t0(), e.t1());
             crosses_chain_square(self.world, piece, crossed, at, t)
         };
-        match overflowed(self.options, chain.convex, crossed, at_chain_end) {
+        match overflowed(self.options, chain, crossed, at_chain_end) {
             Overflowed::Notch => Ok(()),
             Overflowed::Kept | Overflowed::Cliff if keeps_or_fails(self.options) => {
                 Err(BlendError::Overflow(piece.edge, crossed.id()))

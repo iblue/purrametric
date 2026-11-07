@@ -45,8 +45,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
 use pm_errors::{Bug, BugKind};
-use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
+use pm_face_algorithms::{Containment, Convexity};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, SearchRegion,
@@ -1396,6 +1396,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     for (g, face) in grown {
         world.merge_faces(g, face, Vec::new());
     }
+    merge_regions_of_chords(world, traced, &mut faces);
     names.clear();
     let created: Vec<EdgeId> = curve_edges
         .iter()
@@ -1408,8 +1409,29 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             world.remove_edge(e);
         }
     }
+    // A closed cut on the band of a chord starts somewhere on its ellipse, also beyond the band: its point is a vertex
+    // that no edge kept.
+    for v in sheet_vertices {
+        if world.vertices().try_get(v).is_some() && world.vertex(v).edges().count() == 0 {
+            world.remove_bare_vertex(v);
+        }
+    }
     for (i, c) in sheet.curves.iter().enumerate() {
         let smooth = match c.kind {
+            // A section that crosses its supports leaves sharp edges there, and a cross curve is smooth only where the
+            // faces on both sides are tangent: inside a tangential chain, not at a corner or a kink.
+            SheetCurveKind::Contact(..) | SheetCurveKind::Off(..) if rim_of_a_chord(traced, i) => Some(false),
+            SheetCurveKind::Cross if rim_of_a_chord(traced, i) => {
+                for e in pieces_of(&split_pieces, curve_edges[i]) {
+                    if world.edges().try_get(e).is_some() {
+                        let edge = world.edge(e);
+                        let tangent = edge.lanes().count() == 2
+                            && matches!(edge.convexity((edge.t0() + edge.t1()) / 2.0), Convexity::Smooth);
+                        world.edge_mut(e).set_smooth(tangent);
+                    }
+                }
+                None
+            }
             SheetCurveKind::Contact(..) | SheetCurveKind::Off(..) | SheetCurveKind::Cross => Some(true),
             SheetCurveKind::OnEdge(edge) if traced.pieces.iter().any(|piece| piece.rolls_on.contains(&Some(edge))) => {
                 // A cliff edge constrains the contact point, not the tangent plane. Keeping a formerly smooth
@@ -1466,6 +1488,47 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         splits: split_pieces,
         supports: support_pieces,
     })
+}
+
+/// Merges the regions of a chord that stayed on both sides of a cut: a cut between two regions of one piece bounds no
+/// face. It is what a face grown from the search leaves on the continuation of its surface beyond its rim: a plane cuts
+/// a cylinder in a whole ellipse, whose part beyond the round it ends on runs across the band, and the round borders it
+/// nowhere. A circle touches its supports, and such a branch ends where it would cross the rim; a chord crosses them.
+/// The vertices the cut left on the rim of the band go with it.
+///
+/// Decision: after the choice of the regions, which has to keep both sides and then does. Rejected: dropping such a cut
+/// before the regions, which cannot tell it from a cut along which a crossing face grows up to the sheet.
+///
+/// # Cost
+/// O(faces² · edges) of one piece for a chord; O(faces) otherwise.
+fn merge_regions_of_chords(world: &mut World, traced: &Traced, faces: &mut Vec<(usize, FaceId)>) {
+    let mut at = 0;
+    while at < faces.len() {
+        let (piece, face) = faces[at];
+        at += 1;
+        if traced.pieces.get(piece).is_none_or(|p| p.blended.contacts_tangential()) {
+            continue;
+        }
+        let shared = world.face(face).lanes().find_map(|lane| {
+            let other = lane.partner()?.face().id();
+            (other != face && faces.contains(&(piece, other))).then_some(other)
+        });
+        let Some(other) = shared else {
+            continue;
+        };
+        let left = world.merge_faces(face, other, Vec::new());
+        faces.retain(|&f| f != (piece, other));
+        for v in left {
+            if world
+                .vertices()
+                .try_get(v)
+                .is_some_and(|vertex| !vertex.edges().is_empty())
+            {
+                crate::merge::merge_edges_at(world, v);
+            }
+        }
+        at = 0;
+    }
 }
 
 /// Merges the continuation `extension` of the edge `x` over [t0, t1] back into the piece of `x` (after the splits, `x`
@@ -1557,6 +1620,10 @@ pub(super) fn merge_extension(
 /// Per smooth edge between a support and `f` a test of the boxes of its spans; for one that comes within the reach a
 /// closest approach of the contact curve to its curve, and where it finds one a projection onto the blend.
 fn touches_beyond(world: &World, piece: &TracedPiece, f: FaceId, tol: f64) -> Result<Vec<Vec3>, IntersectionError> {
+    // A section that crosses its supports has no second order against them: it cuts the face beyond, or misses it.
+    if !piece.blended.contacts_tangential() {
+        return Ok(Vec::new());
+    }
     let reach = second_order_reach(1.0 / piece.radius, tol);
     let mut touches = Vec::new();
     for side in 0..2 {
@@ -1648,6 +1715,25 @@ fn extension_owner(traced: &Traced, curve: usize) -> usize {
         .position(|p| p.loops.iter().flatten().any(|u| u.curve == curve))
         .and_then(|p| traced.blend_of(p))
         .unwrap_or(0)
+}
+
+/// Whether the curve `c` of the sheet lies on the rim of a piece whose cross section crosses its supports
+/// ([`pm_geometry::Blended::contacts_tangential`]). A chain has one kind of section, and a curve lies on the pieces of
+/// one chain or on a corner of them.
+///
+/// # Cost
+/// O(uses of the sheet) for a round with such a piece; O(pieces) otherwise.
+fn rim_of_a_chord(traced: &Traced, c: usize) -> bool {
+    traced.pieces.iter().any(|p| !p.blended.contacts_tangential())
+        && traced
+            .sheet
+            .pieces
+            .iter()
+            .enumerate()
+            .take(traced.pieces.len())
+            .any(|(p, piece)| {
+                !traced.pieces[p].blended.contacts_tangential() && piece.loops.iter().flatten().any(|u| u.curve == c)
+            })
 }
 
 /// The contact curve that the continuation across a smooth edge `c` ([`SheetCurveKind::ExtensionAcross`]) ends: the
@@ -4188,6 +4274,7 @@ fn split_region(
             .iter()
             .position(|r| holds(world, surface, &r.loops[0], probe))
             .unwrap_or(0);
+        let ring = oriented_on_chord(world, traced, (piece, facing), &regions[holder], ring);
         regions[holder].loops.push(vec![ring.reversed()]);
         regions.push(Region {
             piece,
@@ -4195,6 +4282,43 @@ fn split_region(
         });
     }
     Ok(regions)
+}
+
+/// The closed cut `ring` on a piece, in the direction in which it bounds the region inside it, as the rim of the region
+/// `holder` around it shows. On a blend of a circle the direction of a closed cut is that of a traced intersection, the
+/// cross product of the normals, which is this one. A chord folds to a plane or a cone, whose cuts with an analytic
+/// surface come in closed form with a direction of their own: a hole through the band of a chamfer is an ellipse in the
+/// sense of its parameter.
+///
+/// Decision: only on a chord. Rejected: asking on every piece, a classification per ring that a circle does not need.
+///
+/// # Cost
+/// A classification of a point against the ring on a chord; O(pieces) otherwise.
+fn oriented_on_chord(
+    world: &World,
+    traced: &Traced,
+    (piece, facing): (usize, Facing),
+    holder: &Region,
+    ring: PlannedLane,
+) -> PlannedLane {
+    if traced.pieces.get(piece).is_none_or(|p| p.blended.contacts_tangential()) {
+        return ring;
+    }
+    let surface = &traced.sheet.pieces[piece].surface;
+    let Some(rim) = holder.loops[0].first() else {
+        return ring;
+    };
+    let edge = world.edge(rim.edge);
+    let on_rim = rim.pcurve.eval((edge.t0() + edge.t1()) / 2.0);
+    let alone = Region {
+        piece,
+        loops: vec![vec![ring.clone()]],
+    };
+    let specs = alone.loop_specs();
+    match PlannedFace::new(world, surface, facing, &specs).try_classify(on_rim) {
+        Some(Containment::Inside) => ring.reversed(),
+        _ => ring,
+    }
 }
 
 /// The net drift of a loop in the parameter plane: what its lanes add up to along their direction of travel, zero for
@@ -4782,19 +4906,19 @@ fn ball_sector(piece: &super::trace::TracedPiece, x: Vec3) -> Option<BallSector>
     (between(d, r, r.length()) && between(l, d, l.length())).then(|| BallSector {
         centre,
         contacts: [left, right],
-        beyond_ball: d.length() - l.length(),
+        beyond: piece.blended.beyond_section(x, u, centre, left),
     })
 }
 
-/// The place of a point in the cross section of a blend ([`ball_sector`]). The contacts lie at the radius from the
-/// centre.
+/// The place of a point in the cross section of a blend ([`ball_sector`]). The contacts lie at the distances of the
+/// section from the centre: the radius, or the offset of their side.
 struct BallSector {
     /// The centre of the ball.
     centre: Vec3,
     /// The contact points on both supports.
     contacts: [Vec3; 2],
-    /// The distance of the point from the centre less the radius.
-    beyond_ball: f64,
+    /// How far the point lies beyond the sheet in the cross section ([`pm_geometry::Blended::beyond_section`]).
+    beyond: f64,
 }
 
 /// Where `x` lies against the ball of `piece`, as far as its cross section through `x` sees it: the distance of `x`
@@ -4806,19 +4930,22 @@ struct BallSector {
 /// The cross section through the point and its centre and contact points.
 fn beside_ball(piece: &super::trace::TracedPiece, x: Vec3) -> Option<f64> {
     let sector = ball_sector(piece, x)?;
-    let radius = sector.contacts[0].dist(sector.centre);
     // (x − c) · (centre − c) is the distance of x from the tangent plane of the support at c, towards the centre, times
-    // the radius. On that plane within the resolution, x lies on the support, not between it and the ball.
+    // the distance of c from the centre. On that plane within the resolution, x lies on the support, not between it and
+    // the sheet. Also of a chamfer: the planes are those of the supports, not of the sheet.
     sector
         .contacts
         .iter()
-        .all(
-            |&c| match classify((x - c).dot(sector.centre - c), LINEAR_RESOLUTION * radius) {
+        .all(|&c| {
+            match classify(
+                (x - c).dot(sector.centre - c),
+                LINEAR_RESOLUTION * c.dist(sector.centre),
+            ) {
                 Comparison::Greater => true,
                 Comparison::Within | Comparison::Less => false,
-            },
-        )
-        .then_some(sector.beyond_ball)
+            }
+        })
+        .then_some(sector.beyond)
 }
 
 /// The intervals into which [`check_sheet`] divides each curve of the sheet, measuring at their ends: two, the ends and
@@ -4918,7 +5045,7 @@ fn check_lost(world: &World, traced: &Traced, lost: &BTreeSet<FaceId>, strips: &
         let x = face.point(face.inner_point());
         if !traced.pieces.iter().any(|piece| {
             // Within the resolution of the sphere of the ball, the point lies on the rim of the spandrel.
-            ball_sector(piece, x).is_some_and(|sector| match classify(sector.beyond_ball, LINEAR_RESOLUTION) {
+            ball_sector(piece, x).is_some_and(|sector| match classify(sector.beyond, LINEAR_RESOLUTION) {
                 Comparison::Within | Comparison::Greater => true,
                 Comparison::Less => false,
             })

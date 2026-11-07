@@ -136,6 +136,21 @@ impl World {
         self.remove_edge(edge);
     }
 
+    /// Removes a vertex without edges: a point an operation created and did not need.
+    ///
+    /// # Preconditions
+    /// The vertex has no edges, otherwise [`pm_errors::BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn remove_bare_vertex(&mut self, vertex: VertexId) {
+        let v = self.vertices.get(vertex);
+        if !v.edges.is_empty() {
+            local_invariant(&v.name, "only a vertex without edges is removed".to_string());
+        }
+        self.vertices.remove(vertex);
+    }
+
     /// Removes `edge` from the edges of `vertex` if it is listed (a closed edge is listed once, so the second call for
     /// its other end finds nothing), and removes the vertex if it has no edges left.
     fn unlink_edge(&mut self, vertex: VertexId, edge: EdgeId) {

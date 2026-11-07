@@ -93,6 +93,7 @@ fn blend_code(e: &BlendError) -> &'static str {
         BlendError::ChainConflict(_) => "Operation.Blend.ChainConflict",
         BlendError::Consumed(_) => "Operation.Blend.Consumed",
         BlendError::TooBig(..) => "Operation.Blend.TooBig",
+        BlendError::CannotRunOut(..) => "Operation.Blend.CannotRunOut",
         BlendError::NoCap(_) => "Operation.Blend.NoCap",
         BlendError::CornerFailed(_) => "Operation.Blend.CornerFailed",
         BlendError::Overflow(..) => "Operation.Blend.Overflow",

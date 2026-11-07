@@ -3078,3 +3078,11 @@ fn a_ring_whose_curve_on_a_face_does_not_repeat_has_a_seam() {
     let errors = world.check_topology(CheckScope::Operation);
     assert!(errors.contains(&CheckError::SeamedRing { edge: ring }), "{errors:?}");
 }
+
+#[test]
+fn a_vertex_without_edges_can_be_removed() {
+    let mut world = World::new();
+    let v = world.add_vertex(Vec3::ZERO, None, None);
+    world.remove_bare_vertex(v);
+    assert!(world.vertices().try_get(v).is_none());
+}

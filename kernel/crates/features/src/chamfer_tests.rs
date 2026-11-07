@@ -320,7 +320,6 @@ fn a_right_angled_edge_loses_the_triangle_of_its_offsets() {
 }
 
 #[test]
-#[ignore = "waits for the blend to swap the offsets by the direction of the chain and the convexity of each edge"]
 fn the_first_offset_belongs_to_the_left_support_and_flip_swaps_the_sides() {
     // At a right-angled edge the contact on a support lies at the offset of the other: the offset from the left support
     // shows on the right one. Left of the edge, seen along it from outside the material.
