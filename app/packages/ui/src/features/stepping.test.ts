@@ -43,6 +43,12 @@ describe('stepped', () => {
 });
 
 describe('snapped and bounded', () => {
+  it('keep an acute angle a step from both ends', () => {
+    expect(bounded('angle', 0, 'acute')).toBe(RADIANS_PER_DEGREE);
+    expect(bounded('angle', Math.PI, 'acute')).toBeCloseTo(Math.PI / 2 - RADIANS_PER_DEGREE);
+    expect(bounded('angle', 0.5, 'acute')).toBe(0.5);
+  });
+
   it('snap a dragged value to the nearest step within the bounds', () => {
     expect(snapped('length', 12.4, 'positive')).toBe(12);
     expect(snapped('length', 12.6, 'positive')).toBe(13);

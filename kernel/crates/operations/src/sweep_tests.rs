@@ -58,7 +58,7 @@ fn half_disc(r: f64) -> ProfileLoop {
 
 /// Names the faces after their cell: a side face after the edge of the profile and the segment of the path, the caps
 /// by their end; edges and vertices implicit.
-fn by_cell(world: &World, cell: SweepCell) -> Option<Name> {
+pub(crate) fn by_cell(world: &World, cell: SweepCell) -> Option<Name> {
     let feature = name(Token::Sweep, 1);
     match cell {
         SweepCell::Side(e, k) => {

@@ -983,6 +983,22 @@ fn tolerances_at_the_resolution_are_stored_empty() {
 }
 
 #[test]
+fn a_world_holds_its_own_bound_of_the_tolerances() {
+    assert_eq!(World::new().tolerance_bound(), MAX_LOCAL_TOL);
+    let bound = 10.0 * MAX_LOCAL_TOL;
+    let mut world = World::with_tolerance_bound(bound);
+    assert_eq!(world.tolerance_bound(), bound);
+    let v = world.add_vertex(Vec3::ZERO, Some(bound), None);
+    assert_eq!(world.vertex(v).tolerance(), bound);
+}
+
+#[test]
+#[should_panic(expected = "at least the bound of the model")]
+fn a_bound_of_the_tolerances_is_not_finer_than_that_of_the_model() {
+    let _ = World::with_tolerance_bound(MAX_LOCAL_TOL / 2.0);
+}
+
+#[test]
 fn a_tolerance_is_only_raised() {
     let mut world = World::new();
     let v = world.add_vertex(Vec3::ZERO, None, None);
@@ -3166,4 +3182,12 @@ fn a_ring_whose_curve_on_a_face_does_not_repeat_has_a_seam() {
     assert!(!world.edge(ring).repeats_over_range());
     let errors = world.check_topology(CheckScope::Operation);
     assert!(errors.contains(&CheckError::SeamedRing { edge: ring }), "{errors:?}");
+}
+
+#[test]
+fn a_vertex_without_edges_can_be_removed() {
+    let mut world = World::new();
+    let v = world.add_vertex(Vec3::ZERO, None, None);
+    world.remove_bare_vertex(v);
+    assert!(world.vertices().try_get(v).is_none());
 }

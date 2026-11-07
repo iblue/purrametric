@@ -206,13 +206,18 @@ fn from_moments(body: BodyRef<'_>, m: [f64; MOMENTS], centre: Vec3, size: f64) -
 
 /// See [`crate::AnalysisBodyRef::area`].
 pub(crate) fn area(body: BodyRef<'_>, target: f64) -> Result<f64, SolveError> {
+    Ok(face_areas(body, target)?.into_iter().map(|(_, area)| area).sum())
+}
+
+/// See [`crate::AnalysisBodyRef::face_areas`].
+pub(crate) fn face_areas(body: BodyRef<'_>, target: f64) -> Result<Vec<(FaceId, f64)>, SolveError> {
     check_area_target(target);
     Trace::span(Span::MassProperties, Module::Analysis, || {
         let size = extent(body).diagonal();
         let faces = faces_of(body);
         let share = target / faces.len() as f64;
         let parts = per_face(body, &faces, size, |face, region| face_area(face, region, share));
-        parts.into_iter().sum()
+        faces.iter().zip(parts).map(|(&face, area)| Ok((face, area?))).collect()
     })
 }
 

@@ -16,9 +16,9 @@
       "volume": 7919671.752260672,
       "area": 226735.17220951078,
       "centroid": [
-        1.909753431618611e-15,
-        -99.99999999999999,
-        4.435556357307741e-16
+        8.871112714615477e-16,
+        -100.0,
+        4.065926660865427e-16
       ],
       "min": [
         -100.0,
@@ -78,7 +78,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 149,
-        "CurveEvaluations": 8216,
+        "CurveEvaluations": 8255,
         "CurveSurfaceIntersections": 96,
         "Fits": 6,
         "LeafCopies": 10,
@@ -94,17 +94,17 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 76,
-        "CurveEvaluations": 22912,
+        "Classifications": 84,
+        "CurveEvaluations": 23026,
         "CurveSurfaceIntersections": 56,
         "Fits": 26,
         "LeafCopies": 33,
-        "NewtonSolves": 371,
+        "NewtonSolves": 377,
         "NewtonSteps": 200,
-        "Projections": 1918,
+        "Projections": 1942,
         "QuadratureIntervals": 1360,
         "RootSteps": 6901,
-        "SurfaceEvaluations": 19704,
+        "SurfaceEvaluations": 19712,
         "SurfaceIntersections": 18
       }
     }

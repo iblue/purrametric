@@ -7,4 +7,16 @@ export type FeatureParameter = { "type": "extent" } | { "type": "first" } | { "t
 /**
  * The index of the set.
  */
+set: number, } | { "type": "chamferFirst", 
+/**
+ * The index of the set.
+ */
+set: number, } | { "type": "chamferSecond", 
+/**
+ * The index of the set.
+ */
+set: number, } | { "type": "chamferAngle", 
+/**
+ * The index of the set.
+ */
 set: number, } | { "type": "distance" } | { "type": "angle" } | { "type": "twist" };

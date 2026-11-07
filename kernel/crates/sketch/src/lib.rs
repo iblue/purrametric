@@ -92,7 +92,7 @@ pub use profiles::SketchProfile;
 pub use regions::Region;
 pub use shape::Shape;
 pub use sketch::Sketch;
-pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, snap_points};
+pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, SourcePoints, snap_points};
 pub use solve::DragPull;
 
 use pm_numerics::{ANGULAR_RESOLUTION, Comparison, SKETCH_RESOLUTION, SKETCH_TARGET, classify};

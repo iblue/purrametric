@@ -1,0 +1,5 @@
+description = "The rim of a gap has one lane left, since an earlier rerouting took its other face: the arrangement fails without a bug, and another one builds this round."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.TooBig"

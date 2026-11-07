@@ -136,6 +136,18 @@ impl BoxTree {
         self.collect(|bx| bx.intersects_segment(a, b))
     }
 
+    /// The box with this index in the input, e.g. to stop a search over [`BoxTree::nearest_first`] once the next box
+    /// lies too far.
+    ///
+    /// # Preconditions
+    /// `index` is below the number of boxes.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn bounds_of(&self, index: usize) -> &Box3 {
+        &self.boxes[index]
+    }
+
     /// The indices of all boxes in the order of their distance from `p` ([`Box3::distance_to`]), on equal distances
     /// ascending, produced lazily: a best-first walk that opens a node only when no box waits that is nearer than
     /// it. A search that stops at the first box that answers (e.g. the face nearest to a point that decides whether
@@ -371,6 +383,15 @@ mod tests {
         let tree = BoxTree::new(random_boxes(BOX_TREE_LEAF));
         assert_eq!(tree.nodes.len(), 1);
         assert_eq!(tree.len(), BOX_TREE_LEAF);
+    }
+
+    #[test]
+    fn a_box_is_found_by_its_index_in_the_input() {
+        let boxes = random_boxes(40);
+        let tree = BoxTree::new(boxes.clone());
+        for (i, b) in boxes.iter().enumerate() {
+            assert_eq!(tree.bounds_of(i), b);
+        }
     }
 
     #[test]

@@ -51,7 +51,7 @@
       "edges": 4,
       "vertices": 0,
       "genus": 1,
-      "volume": 90.2790321189952,
+      "volume": 90.27903211899503,
       "area": 285.55484853444835,
       "centroid": [
         41.26248508691788,
@@ -102,7 +102,7 @@
       "counters": {
         "CandidatePairs": 25,
         "Classifications": 153,
-        "CurveEvaluations": 1865,
+        "CurveEvaluations": 1869,
         "CurveSurfaceIntersections": 12,
         "FaceIntersections": 8,
         "LeafCopies": 4,

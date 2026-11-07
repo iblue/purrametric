@@ -61,6 +61,9 @@ export const SWEEP_MEASURES: FeatureMeasures<SweepSpec> = {
       case 'first':
       case 'second':
       case 'radius':
+      case 'chamferFirst':
+      case 'chamferSecond':
+      case 'chamferAngle':
       case 'distance':
       case 'angle':
         return null;

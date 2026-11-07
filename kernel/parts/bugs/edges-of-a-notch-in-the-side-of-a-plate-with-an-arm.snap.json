@@ -13,12 +13,12 @@
       "edges": 240,
       "vertices": 132,
       "genus": 8,
-      "volume": 97106.1641027218,
+      "volume": 97106.1641027225,
       "area": 29436.057656044235,
       "centroid": [
-        29.15430779146587,
-        -1.6023815680814486,
-        5.946135944671972e-9
+        29.15430779146575,
+        -1.6023815680814377,
+        5.946123156340845e-9
       ],
       "min": [
         -0.7736297505649326,
@@ -159,7 +159,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 84,
-        "CurveEvaluations": 2372,
+        "CurveEvaluations": 2408,
         "CurveSurfaceIntersections": 48,
         "LeafCopies": 10,
         "Projections": 244,
@@ -214,7 +214,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 41,
-        "CurveEvaluations": 3627,
+        "CurveEvaluations": 3647,
         "CurveSurfaceIntersections": 34,
         "LeafCopies": 24,
         "MarchingSteps": 248,
@@ -232,7 +232,7 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 41,
-        "CurveEvaluations": 5599,
+        "CurveEvaluations": 5620,
         "CurveSurfaceIntersections": 24,
         "LeafCopies": 18,
         "NewtonSolves": 67,
@@ -304,7 +304,7 @@
       "feature": "Fillet 4",
       "counters": {
         "Classifications": 84,
-        "CurveEvaluations": 5404,
+        "CurveEvaluations": 5448,
         "CurveSurfaceIntersections": 96,
         "LeafCopies": 15,
         "Projections": 226,
@@ -399,13 +399,13 @@
       "feature": "Fillet 9",
       "counters": {
         "Classifications": 115,
-        "CurveEvaluations": 23100,
+        "CurveEvaluations": 23119,
         "CurveSurfaceIntersections": 92,
         "LeafCopies": 25,
         "MarchingSteps": 1014,
         "NewtonSolves": 3195,
         "NewtonSteps": 2764,
-        "Projections": 1859,
+        "Projections": 1867,
         "QuadratureIntervals": 1580,
         "RootSteps": 1656,
         "SubdivisionPairs": 144,

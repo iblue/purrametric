@@ -265,6 +265,7 @@ name = "pm-exchange"
 version = "0.1.0"
 dependencies = [
  "pm-analysis",
+ "pm-geometric-algorithms",
  "pm-geometry",
  "pm-naming",
  "pm-numerics",

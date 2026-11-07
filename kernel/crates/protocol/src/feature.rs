@@ -73,6 +73,13 @@ pub enum FeatureSpec {
         /// What happens where a round overflows a sharp edge of the opposite convexity.
         overflow: Overflow,
     },
+    /// Edges cut along a straight chord.
+    Chamfer {
+        /// The sets of edges with their measure; at least one.
+        sets: Vec<ChamferSet>,
+        /// Take along edges that continue a chosen edge tangentially.
+        propagate: bool,
+    },
     /// A construction plane: a plane of its own with a name, on which sketches lie.
     Plane {
         /// How the plane is made.
@@ -375,6 +382,47 @@ pub struct FilletSet {
     pub radius: f64,
 }
 
+/// Edges cut with one measure.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ChamferMeasure {
+    /// Both offsets are the same.
+    Equal {
+        /// The offset from both supports in millimetres, greater than 0.
+        width: f64,
+    },
+    /// Two offsets of their own.
+    TwoOffsets {
+        /// The offset from the left support in millimetres, greater than 0.
+        first: f64,
+        /// The offset from the right support in millimetres, greater than 0.
+        second: f64,
+        /// Swaps the sides.
+        flip: bool,
+    },
+    /// One offset and the angle of the chord against the other support.
+    OffsetAngle {
+        /// The offset from the left support in millimetres, greater than 0.
+        width: f64,
+        /// The angle between the chord and the right support in radians, in (0, π/2).
+        angle: f64,
+        /// Swaps the sides.
+        flip: bool,
+    },
+}
+
+/// A set of edges of a chamfer with its measure.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ChamferSet {
+    /// Edges, or faces whose edges are cut.
+    pub targets: Vec<NameId>,
+    /// How far the chamfer cuts.
+    pub measure: ChamferMeasure,
+}
+
 /// What a fillet does where a round overflows a sharp edge of its support, e.g. the round of the foot of a boss
 /// standing nearer to the rim of the block than the radius, whose contact curve on the top runs past that rim.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -424,6 +472,44 @@ mod tests {
         assert!(json.contains(r#""axis":null"#), "{json}");
         assert!(json.contains(r#""extent":{"type":"symmetric","angle":1.0}"#), "{json}");
         assert_eq!(serde_json::from_str::<FeatureSpec>(&json).expect("parses"), spec);
+    }
+
+    #[test]
+    fn a_chamfer_carries_its_measures_on_the_wire() {
+        for (measure, text) in [
+            (ChamferMeasure::Equal { width: 1.5 }, r#"{"type":"equal","width":1.5}"#),
+            (
+                ChamferMeasure::TwoOffsets {
+                    first: 1.0,
+                    second: 2.0,
+                    flip: true,
+                },
+                r#"{"type":"twoOffsets","first":1.0,"second":2.0,"flip":true}"#,
+            ),
+            (
+                ChamferMeasure::OffsetAngle {
+                    width: 1.0,
+                    angle: 0.5,
+                    flip: false,
+                },
+                r#"{"type":"offsetAngle","width":1.0,"angle":0.5,"flip":false}"#,
+            ),
+        ] {
+            let spec = FeatureSpec::Chamfer {
+                sets: vec![ChamferSet {
+                    targets: vec![NameId(2)],
+                    measure,
+                }],
+                propagate: true,
+            };
+            let json = serde_json::to_string(&spec).expect("a spec serializes");
+            assert_eq!(
+                json,
+                format!(r#"{{"type":"chamfer","sets":[{{"targets":[2],"measure":{text}}}],"propagate":true}}"#)
+            );
+            let back: FeatureSpec = serde_json::from_str(&json).expect("the spec reads back");
+            assert_eq!(back, spec);
+        }
     }
 
     #[test]
@@ -530,6 +616,21 @@ pub enum FeatureParameter {
     Second,
     /// The radius of a set of a fillet.
     Radius {
+        /// The index of the set.
+        set: u32,
+    },
+    /// The width or the first offset of a set of a chamfer.
+    ChamferFirst {
+        /// The index of the set.
+        set: u32,
+    },
+    /// The second offset of a set of a chamfer.
+    ChamferSecond {
+        /// The index of the set.
+        set: u32,
+    },
+    /// The angle of a set of a chamfer, in radians.
+    ChamferAngle {
         /// The index of the set.
         set: u32,
     },

@@ -202,6 +202,15 @@ const BODIES = {
     `<path d="M3.34 7L8.36 9.9L8.36 9.9C10.37 11.06 12 13.88 12 16.2L12 22" stroke="${INK}"` +
     ` stroke-width="${OUTLINE}"/>` +
     `<path d="M17.02 4.9L8.36 9.9M20.66 11.2L12 16.2" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  chamfer:
+    `<path d="M12 2L17.02 4.9L8.36 9.9L3.34 7Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M20.66 11.2L12 16.2L12 22L20.66 17Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M3.34 7L8.36 9.9L12 16.2L12 22L3.34 17Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M17.02 4.9L20.66 11.2L12 16.2L8.36 9.9Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M3.34 17L3.34 7L12 2L17.02 4.9L20.66 11.2L20.66 17L12 22L3.34 17" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.34 7L8.36 9.9L12 16.2L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M17.02 4.9L8.36 9.9M20.66 11.2L12 16.2" stroke="${A}" stroke-width="${OUTLINE}"/>`,
   line:
     `<path d="M5 19L19 5" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="5" cy="19" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +

@@ -483,6 +483,6 @@ impl Locator for State {
 }
 
 /// An index into the sketches, the planes or the regions of a sketch as `u32`; a state has far fewer.
-fn sketch_index(i: usize) -> u32 {
+pub(crate) fn sketch_index(i: usize) -> u32 {
     u32::try_from(i).expect("a state has fewer than u32::MAX sketches and planes, and a sketch fewer regions")
 }

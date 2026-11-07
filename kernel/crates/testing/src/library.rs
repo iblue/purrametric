@@ -30,9 +30,9 @@ use pm_analysis::prelude::*;
 use pm_exchange::{ImportCell, read_step};
 use pm_features::FeatureFailure;
 use pm_naming::{Evidence, Key, Link, LinkKind, NO_RANK, Name, Token};
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec3, classify, compare_exact};
 use pm_protocol::testing::{BodySnapshot, TestFailure};
-use pm_topology::{BodyRef, World};
+use pm_topology::{BodyId, BodyRef, World};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
@@ -40,7 +40,7 @@ use zip::ZipArchive;
 use crate::SketchSources;
 use crate::runner::{AREA_TOLERANCE, BugFiles, FailedFeature, SHAPE_DISTANCE, failure, figures, violation};
 use crate::test::Expectation;
-use crate::translator::{FeatureScriptTranslator, TranslationError};
+use crate::translator::{FeatureScriptTranslator, Translation, TranslationError};
 
 /// The time after which a feature counts as hanging (`Timeout`).
 pub const FEATURE_TIMEOUT_SECONDS: u64 = 120;
@@ -404,6 +404,8 @@ pub enum BuildStage {
     Feature(usize),
     /// The check of the part and its comparison with the reference, which is read and measured.
     Comparison,
+    /// A step of the audit of the shape: a direction of the distance, or the areas.
+    Audit,
 }
 
 /// Builds the part `id` from `program`, checks it and compares it with the STEP `reference`; the reproduction files
@@ -443,7 +445,7 @@ pub fn build(
 }
 
 /// Milliseconds per second. A unit conversion.
-const MILLIS_PER_SECOND: f64 = 1e3;
+pub(crate) const MILLIS_PER_SECOND: f64 = 1e3;
 
 /// The text of a panic, if it carries one: the message of an abort of the language, or of a bug raised outside the
 /// boundary of a feature (e.g. while the reference is read or a body measured) its kind, the first line of its detail
@@ -460,6 +462,20 @@ pub fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
+/// A part built and valid with its reference read: what the comparison and the audit look at.
+pub(crate) struct Compared {
+    /// The part.
+    pub(crate) translation: Translation,
+    /// The measured solids of the part, the bodies of its state in their order.
+    pub(crate) ours: Vec<Measured>,
+    /// The world of the reference.
+    pub(crate) reference: World,
+    /// The bodies of the reference, in the order of the file.
+    pub(crate) reference_bodies: Vec<BodyId>,
+    /// The measured solids of the reference, in the order of `reference_bodies`.
+    pub(crate) theirs: Vec<Measured>,
+}
+
 fn outcome(
     id: &str,
     program: &str,
@@ -468,18 +484,46 @@ fn outcome(
     bugs: &Path,
     started: &mut dyn FnMut(BuildStage),
 ) -> LibraryOutcome {
+    match compared(id, program, sketches, reference, bugs, started) {
+        Ok(compared) => compared.outcome(),
+        Err(outcome) => outcome,
+    }
+}
+
+impl Compared {
+    /// Whether the part has the figures of its reference.
+    pub(crate) fn outcome(&self) -> LibraryOutcome {
+        match difference(&self.ours, &self.theirs) {
+            Some(reason) => LibraryOutcome::Built { reason },
+            None => LibraryOutcome::Correct,
+        }
+    }
+}
+
+/// The part built from `program`, checked in full and measured, and its `reference` read and measured.
+///
+/// # Errors
+/// The outcome of a part that does not get that far.
+pub(crate) fn compared(
+    id: &str,
+    program: &str,
+    sketches: Option<&SketchSources>,
+    reference: &[u8],
+    bugs: &Path,
+    started: &mut dyn FnMut(BuildStage),
+) -> Result<Compared, LibraryOutcome> {
     let sink = Arc::new(BugFiles::new(bugs.to_path_buf(), id.to_string()));
     let translation = match FeatureScriptTranslator
         .translate_with_sketches(program, sketches, sink, &mut |f| started(BuildStage::Feature(f)))
     {
         Ok(translation) => translation,
-        Err(TranslationError::Unsupported(reason)) => return LibraryOutcome::Unsupported { reason },
+        Err(TranslationError::Unsupported(reason)) => return Err(LibraryOutcome::Unsupported { reason }),
         Err(TranslationError::Query(reason) | TranslationError::Syntax(reason)) => {
-            return LibraryOutcome::TranslationFailed { reason };
+            return Err(LibraryOutcome::TranslationFailed { reason });
         }
     };
     if let Err(failure) = &translation.result {
-        return failed(failure);
+        return Err(failed(failure));
     }
     started(BuildStage::Comparison);
     let state = translation.part.current();
@@ -487,35 +531,39 @@ fn outcome(
     for &b in state.bodies() {
         let body = state.world().body(b);
         if let Some(error) = state.world().deep_check(Some(b)).first() {
-            return LibraryOutcome::Invalid {
+            return Err(LibraryOutcome::Invalid {
                 reason: format!("{}: {error:?}", body.name().to_text()),
-            };
+            });
         }
         // A body that passes the full check can still abort its measuring, e.g. a shell facing inwards, whose volume
         // is negative: the part is invalid, not the run crashed.
         match catch_unwind(AssertUnwindSafe(|| measured(body))) {
             Ok(Ok(solid)) => ours.push(solid),
-            Ok(Err(f)) => return LibraryOutcome::Invalid { reason: f.reason },
+            Ok(Err(f)) => return Err(LibraryOutcome::Invalid { reason: f.reason }),
             Err(panic) => {
-                return LibraryOutcome::Invalid {
+                return Err(LibraryOutcome::Invalid {
                     reason: format!("{}: {}", body.name().to_text(), panic_text(panic.as_ref())),
-                };
+                });
             }
         }
     }
-    let theirs = match catch_unwind(AssertUnwindSafe(|| reference_figures(reference))) {
-        Ok(Ok(theirs)) => theirs,
-        Ok(Err(reason)) => return LibraryOutcome::ReferenceFailed { reason },
+    let read = match catch_unwind(AssertUnwindSafe(|| read_reference(reference))) {
+        Ok(Ok(read)) => read,
+        Ok(Err(reason)) => return Err(LibraryOutcome::ReferenceFailed { reason }),
         Err(panic) => {
-            return LibraryOutcome::ReferenceFailed {
+            return Err(LibraryOutcome::ReferenceFailed {
                 reason: format!("panic: {}", panic_text(panic.as_ref())),
-            };
+            });
         }
     };
-    match difference(&ours, &theirs) {
-        Some(reason) => LibraryOutcome::Built { reason },
-        None => LibraryOutcome::Correct,
-    }
+    let (reference, reference_bodies, theirs) = read;
+    Ok(Compared {
+        translation,
+        ours,
+        reference,
+        reference_bodies,
+        theirs,
+    })
 }
 
 /// The outcome of a feature that failed.
@@ -541,7 +589,19 @@ fn failed(failure: &FeatureFailure) -> LibraryOutcome {
     }
 }
 
-/// The measured solids of the STEP file.
+/// The bound of the local tolerances of a reference: the minimum size of features at the largest local tolerance,
+/// `MIN_FEATURE_FACTOR` · `MAX_LOCAL_TOL` = 10⁻² mm, which the import also lets a curve of a file lie off an intersection
+/// and the audit lets the shapes differ. A reference is only measured, and a file that we do not read is no defect of
+/// the data as long as its geometry is right.
+///
+/// Decision: measured on the seven library parts whose references failed the bound of the model: 1.04 · 10⁻³ to
+/// 5.8 · 10⁻³ mm, all below this. Rejected: leaving them failed, which counted them as faults of the data though their
+/// solids are valid in the kernel that wrote them; the same bound for models built here, which have to keep to the model.
+const REFERENCE_TOLERANCE_BOUND: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
+
+/// The world of the STEP file with its solids, and the solids measured.
+///
+/// Decision: a file is read with its tolerances up to [`REFERENCE_TOLERANCE_BOUND`], see there.
 ///
 /// Decision: a solid whose mean thickness 2·V / A lies within the linear resolution of 0 is no solid any kernel
 /// models, but the remains of a broken export: somewhere it is thinner than two points that are one. Library part
@@ -552,15 +612,15 @@ fn failed(failure: &FeatureFailure) -> LibraryOutcome {
 /// # Errors
 /// A text for the developer if the file cannot be read, a solid fails the full check, cannot be measured or is a
 /// sliver.
-fn reference_figures(reference: &[u8]) -> Result<Vec<Measured>, String> {
-    let mut world = World::new();
+fn read_reference(reference: &[u8]) -> Result<(World, Vec<BodyId>, Vec<Measured>), String> {
+    let mut world = World::with_tolerance_bound(REFERENCE_TOLERANCE_BOUND);
     let bodies = read_step(reference, &mut world, reference_name).map_err(|e| format!("{e:?}"))?;
     if let Some(error) = world.deep_check(None).first() {
         return Err(format!("invalid: {error:?}"));
     }
     let solids = bodies
-        .into_iter()
-        .map(|b| measured(world.body(b)).map_err(|f| f.reason))
+        .iter()
+        .map(|&b| measured(world.body(b)).map_err(|f| f.reason))
         .collect::<Result<Vec<Measured>, String>>()?;
     for s in &solids {
         let (volume, area) = (s.figures.volume, s.figures.area);
@@ -573,7 +633,7 @@ fn reference_figures(reference: &[u8]) -> Result<Vec<Measured>, String> {
             Comparison::Greater => {}
         }
     }
-    Ok(solids)
+    Ok((world, bodies, solids))
 }
 
 /// A body as the comparison measures it: the figures of the part tests and its area sensitivity, which sets the
@@ -581,11 +641,11 @@ fn reference_figures(reference: &[u8]) -> Result<Vec<Measured>, String> {
 ///
 /// Invariant: `sensitivity` ≥ 0. Established by [`measured`].
 #[derive(Clone, Debug, PartialEq)]
-struct Measured {
+pub(crate) struct Measured {
     /// Count, volume, area, centroid and box.
-    figures: BodySnapshot,
+    pub(crate) figures: BodySnapshot,
     /// How fast its area changes when its boundary moves, in mm ([`AnalysisBodyRef::area_sensitivity`]).
-    sensitivity: f64,
+    pub(crate) sensitivity: f64,
 }
 
 /// The accuracy of the area sensitivity of a body, relative to the diagonal of its box: a hundredth. It only scales a
@@ -599,7 +659,7 @@ const SENSITIVITY_ACCURACY: f64 = 1e-2;
 ///
 /// # Errors
 /// Those of [`figures`]; a failure if the sensitivity does not converge.
-fn measured(body: BodyRef<'_>) -> Result<Measured, TestFailure> {
+pub(crate) fn measured(body: BodyRef<'_>) -> Result<Measured, TestFailure> {
     let figures = figures(body)?;
     let size = Vec3::from(figures.max).dist(Vec3::from(figures.min));
     let sensitivity = body
@@ -610,7 +670,7 @@ fn measured(body: BodyRef<'_>) -> Result<Measured, TestFailure> {
 
 /// The name of an object of a reference file, which no feature reads: a twin of its kind under `Import 1`, keyed by
 /// its index in the file, so that every object has a name of its own, as the full check requires.
-fn reference_name(cell: ImportCell) -> Option<Name> {
+pub(crate) fn reference_name(cell: ImportCell) -> Option<Name> {
     let feature = Name::numbered(None, Token::Import, 1);
     let (role, index) = match cell {
         ImportCell::Body(i) => (Token::Body, i),
@@ -641,7 +701,10 @@ fn reference_name(cell: ImportCell) -> Option<Name> {
 /// either agree within the tolerances or not needs.
 fn difference(ours: &[Measured], theirs: &[Measured]) -> Option<String> {
     let solids: Vec<&Measured> = ours.iter().filter(|b| b.figures.solid).collect();
-    let theirs = unrepeated(theirs, solids.len());
+    let theirs: Vec<&Measured> = unrepeated(theirs, solids.len())
+        .into_iter()
+        .map(|i| &theirs[i])
+        .collect();
     if solids.len() != theirs.len() || solids.len() != ours.len() {
         return Some(format!(
             "{} bodies ({} solids) instead of {} solids",
@@ -691,7 +754,7 @@ fn difference(ours: &[Measured], theirs: &[Measured]) -> Option<String> {
 /// sensitivity, to first order ([`AnalysisBodyRef::area_sensitivity`]): the tolerance of the area for the distance
 /// the volume allows. Rejected: a larger relative tolerance of the area, which has no such bound (a thin
 /// plate changes its area mostly at its rims) and would be too loose for a body of large flat faces.
-fn figure_difference(body: &Measured, reference: &Measured) -> Option<String> {
+pub(crate) fn figure_difference(body: &Measured, reference: &Measured) -> Option<String> {
     let name = body.figures.name.clone();
     let volume = Expectation::Volume {
         body: name.clone(),
@@ -708,7 +771,7 @@ fn figure_difference(body: &Measured, reference: &Measured) -> Option<String> {
 
 /// Why `body` misses the area `area`, with the tolerance of [`figure_difference`]; none if it has it.
 fn area_difference(body: &Measured, area: f64) -> Option<String> {
-    let tolerance = AREA_TOLERANCE * area + SHAPE_DISTANCE * body.sensitivity;
+    let tolerance = area_tolerance(area, body.sensitivity);
     let deviation = (body.figures.area - area).abs();
     (compare_exact(
         deviation,
@@ -718,7 +781,13 @@ fn area_difference(body: &Measured, area: f64) -> Option<String> {
         .then(|| format!("area {} instead of {area} (tolerance {tolerance})", body.figures.area))
 }
 
-/// The solids of a reference with a repetition of all of them undone: if the reference has k times as many solids
+/// The tolerance of an area `area` of a shape with the area sensitivity `sensitivity`, against a shape known only
+/// within [`SHAPE_DISTANCE`] (see [`figure_difference`]).
+pub(crate) fn area_tolerance(area: f64, sensitivity: f64) -> f64 {
+    AREA_TOLERANCE * area + SHAPE_DISTANCE * sensitivity
+}
+
+/// The indices of the solids of a reference with a repetition of all of them undone: if the reference has k times as many solids
 /// as `ours` (k > 1), and every solid occurs a multiple of k times in the same place, each occurs a k-th as often;
 /// otherwise the solids as they are. Solids are the same if they have the same figures ([`figure_difference`]) and
 /// the same box.
@@ -733,8 +802,8 @@ fn area_difference(body: &Measured, area: f64) -> Option<String> {
 ///
 /// # Cost
 /// O(n²) comparisons of figures for n solids of the reference; references have at most a few hundred.
-fn unrepeated(theirs: &[Measured], ours: usize) -> Vec<&Measured> {
-    let all = || theirs.iter().collect();
+pub(crate) fn unrepeated(theirs: &[Measured], ours: usize) -> Vec<usize> {
+    let all = || (0..theirs.len()).collect();
     if ours == 0 || theirs.len() <= ours || !theirs.len().is_multiple_of(ours) {
         return all();
     }
@@ -744,11 +813,11 @@ fn unrepeated(theirs: &[Measured], ours: usize) -> Vec<&Measured> {
             && Vec3::from(a.figures.min).coincides(Vec3::from(b.figures.min), box_tolerance(&a.figures))
             && Vec3::from(a.figures.max).coincides(Vec3::from(b.figures.max), box_tolerance(&a.figures))
     };
-    let mut classes: Vec<(&Measured, usize)> = Vec::new();
-    for t in theirs {
-        match classes.iter_mut().find(|(first, _)| same(first, t)) {
+    let mut classes: Vec<(usize, usize)> = Vec::new();
+    for (i, t) in theirs.iter().enumerate() {
+        match classes.iter_mut().find(|(first, _)| same(&theirs[*first], t)) {
             Some((_, count)) => *count += 1,
-            None => classes.push((t, 1)),
+            None => classes.push((i, 1)),
         }
     }
     if classes.iter().any(|&(_, count)| count % k != 0) {
@@ -896,7 +965,7 @@ fn group(reason: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn body(name: &str, volume: f64, area: f64, centroid: [f64; 3]) -> Measured {
@@ -922,7 +991,7 @@ mod tests {
     }
 
     /// A program of a rectangle of 20 × 10 on Top extruded by `depth` mm, the extrude written with `options`.
-    fn block(depth: f64, options: &str) -> String {
+    pub(crate) fn block(depth: f64, options: &str) -> String {
         let line = |e: &str, (x0, y0): (f64, f64), (x1, y1): (f64, f64)| {
             format!(
                 "skLineSegment(sketch, \"{e}\", \
@@ -943,7 +1012,7 @@ mod tests {
     }
 
     /// A box of 20 × 10 × 5 mm from the origin as a STEP file, the shape [`block`] builds with a depth of 5.
-    const BOX: &[u8] = include_bytes!("../testdata/box-20x10x5.step");
+    pub(crate) const BOX: &[u8] = include_bytes!("../testdata/box-20x10x5.step");
 
     /// The box of [`BOX`] with its height of 5 mm reduced to 10⁻⁵ mm, the linear resolution: a sliver, as a broken
     /// export leaves it.
@@ -953,7 +1022,7 @@ mod tests {
     }
 
     /// A fresh empty directory below the temporary directory of the system, unique per test and process.
-    fn directory(test: &str) -> PathBuf {
+    pub(crate) fn directory(test: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("pm-library-{test}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("the temporary directory can be created");

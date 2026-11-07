@@ -287,6 +287,25 @@ impl Surface {
         }
         domain
     }
+
+    /// The bounds of a search that starts at `uv`, e.g. a Newton on the surface: where the surface ends within the
+    /// window of the search ([`Surface::search_window`], [`Domain::bounds`]) and at every pole of a NURBS surface
+    /// ([`Surface::held_at_poles`]); unbounded elsewhere.
+    ///
+    /// Decision: the poles bind wherever they lie. An end beyond the window binds no search that converges near its
+    /// start, and one that wanders off finds a point its caller rejects by the way it moved; but it evaluates the
+    /// surface on that way. A NURBS surface is continued beyond every side but a pole, so the first long step of a
+    /// Newton across a pole aborted (a corrector of the intersection that replaces an edge on import, from a file whose
+    /// patch was refined near the start, so that the window was a fraction of the distance to the pole). Knowing the
+    /// poles takes no fit, unlike the whole domain. Rejected: a wider window, which only moves the length of the step
+    /// that aborts; holding the evaluation of a NURBS surface at a pole, which would hand a Newton a constant point
+    /// beyond it and hide the same error from every other caller.
+    ///
+    /// # Cost
+    /// [`Surface::search_window`], the domain over it and O(1).
+    pub fn search_bounds(&self, uv: Vec2) -> Box2 {
+        self.held_at_poles(self.domain_around(self.search_window(uv)).bounds())
+    }
 }
 
 /// The part of a requested range [t0, t1] in which a curve is defined and regular: the counterpart of [`Domain`].

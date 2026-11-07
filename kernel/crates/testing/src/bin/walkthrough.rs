@@ -93,6 +93,7 @@ fn blend_code(e: &BlendError) -> &'static str {
         BlendError::ChainConflict(_) => "Operation.Blend.ChainConflict",
         BlendError::Consumed(_) => "Operation.Blend.Consumed",
         BlendError::TooBig(..) => "Operation.Blend.TooBig",
+        BlendError::CannotRunOut(..) => "Operation.Blend.CannotRunOut",
         BlendError::NoCap(_) => "Operation.Blend.NoCap",
         BlendError::CornerFailed(_) => "Operation.Blend.CornerFailed",
         BlendError::Overflow(..) => "Operation.Blend.Overflow",
@@ -119,7 +120,7 @@ fn blend_code(e: &BlendError) -> &'static str {
     }
 }
 
-const BLEND_CODES: [&str; 28] = [
+const BLEND_CODES: [&str; 29] = [
     "Operation.Blend.LaminarEdge",
     "Operation.Blend.SlitEdge",
     "Operation.Blend.SmoothEdge",
@@ -127,6 +128,7 @@ const BLEND_CODES: [&str; 28] = [
     "Operation.Blend.ChainConflict",
     "Operation.Blend.Consumed",
     "Operation.Blend.TooBig",
+    "Operation.Blend.CannotRunOut",
     "Operation.Blend.NoCap",
     "Operation.Blend.CornerFailed",
     "Operation.Blend.Overflow",
@@ -494,6 +496,7 @@ fn freeform_block() -> (World, [EdgeId; 4], [EdgeId; 4]) {
         surface,
         facing: Facing::Outward,
         loops: vec![lanes],
+        points: Vec::new(),
     };
     let faces = vec![
         face(surface, vec![(8, along), (9, along), (10, against), (11, against)]),
@@ -607,6 +610,7 @@ fn slit_block() -> Option<(World, EdgeId)> {
         surface,
         facing: Facing::Outward,
         loops: vec![lanes],
+        points: Vec::new(),
     };
     let faces = vec![
         face(
@@ -847,21 +851,28 @@ fn run_blend_model(parts: &Path, model: &str, r: f64) -> Option<Stopped> {
     })
 }
 
+/// `feature` with the size of its blend changed and its options kept: the radius of a fillet, the size of a chamfer
+/// ([`pm_features::ChamferFeature::with_size`]), the one number the stops of a case vary; empty for a feature that is
+/// no blend.
+fn sized(feature: &Feature, size: f64) -> Option<Feature> {
+    match feature {
+        Feature::Fillet(f) => Some(Feature::Fillet(f.with_radius(size))),
+        Feature::Chamfer(f) => Some(Feature::Chamfer(f.with_size(size))),
+        _ => None,
+    }
+}
+
 fn run_part(parts: &Path, part: &str, radius: Option<f64>) -> Stopped {
     let run = |level: TraceLevel| {
         let content = fs::read_to_string(parts.join(format!("{part}.part.json"))).expect("the part file");
         let mut opened = read_part(&content).expect("a valid part file");
-        if let Some(radius) = radius {
+        if let Some(size) = radius {
             let at = opened
                 .features
                 .iter()
-                .rposition(|f| matches!(f, Feature::Fillet(_)))
-                .expect("a fillet");
-            let old = opened.features[at].clone();
-            let Feature::Fillet(f) = &old else { unreachable!() };
-            // Only the radius changes: the options of the fillet stay.
-            let changed = Feature::Fillet(f.with_radius(radius));
-            opened.features[at] = changed;
+                .rposition(|f| matches!(f, Feature::Fillet(_) | Feature::Chamfer(_)))
+                .expect("a fillet or a chamfer");
+            opened.features[at] = sized(&opened.features[at], size).expect("a fillet or a chamfer");
             opened.rollback = at + 1;
         }
         let mut p = Part::restore(bug_sink(part), opened.features, opened.rollback, opened.counters);

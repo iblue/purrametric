@@ -1,0 +1,89 @@
+{
+  "test": "fillet/the-floor-of-a-pocket-shallower-than-a-round-whose-centre-stays-on-its-side-of-the-axis",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "e1fb0604929e77aa",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 4,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 700.9923124698485,
+      "area": 906.6236159834489,
+      "centroid": [
+        -1.1420525174517568e-15,
+        -8.000307679734463e-17,
+        1.0477393627799818
+      ],
+      "min": [
+        -11.0,
+        -11.0,
+        -1.628674972664612e-11
+      ],
+      "max": [
+        11.0,
+        11.0,
+        2.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 3 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 2 Left, Sketch 1 / Circle 3 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 2)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 3 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 2 Left, Sketch 1 / Circle 3 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 4 Left)›)",
+        "Extrude 4 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 3 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 4 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 4 · Side(Sketch 1 / Circle 3), Extrude 4 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Right, Sketch 1 / Circle 3 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 4 Left)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 76,
+        "Projections": 12
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 217,
+        "Projections": 12,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Extrude 4",
+      "counters": {
+        "CandidatePairs": 11,
+        "Classifications": 136,
+        "CurveEvaluations": 1513,
+        "CurveSurfaceIntersections": 5,
+        "FaceIntersections": 4,
+        "LeafCopies": 4,
+        "Projections": 528,
+        "SurfaceEvaluations": 596,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 8,
+        "CurveEvaluations": 924,
+        "CurveSurfaceIntersections": 1,
+        "Fits": 1,
+        "LeafCopies": 4,
+        "NewtonSolves": 22,
+        "NewtonSteps": 12,
+        "Projections": 71,
+        "RootSteps": 6,
+        "SurfaceEvaluations": 800,
+        "SurfaceIntersections": 3
+      }
+    }
+  ]
+}

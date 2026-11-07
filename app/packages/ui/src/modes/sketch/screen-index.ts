@@ -25,7 +25,10 @@ export interface ScreenMidpoint {
   readonly position: SketchPosition;
 }
 
-/** A point the kernel offers to snap to, on the screen. */
+/**
+ * A point the kernel offers to snap to: `screen` where the pointer finds it (where the curve it belongs to has it, for
+ * a curve off the plane above or below its image), `position` where it snaps to in the plane.
+ */
 export interface ScreenSnapPoint {
   readonly offered: Revived<SnapKindView>;
   readonly screen: ScreenPoint;

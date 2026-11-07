@@ -9,7 +9,9 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Vec2, compare_exact, larger_exact, parameter_resolution_at, same_parameter};
+use pm_numerics::{
+    Comparison, Vec2, Vec3, classify, compare_exact, larger_exact, parameter_resolution_at, same_parameter,
+};
 
 use crate::derivatives::MAX_DERIVATIVE_ORDER;
 use crate::periodic::representative_from;
@@ -62,6 +64,150 @@ pub enum NurbsError {
     Weight(usize),
     /// Regularity cannot be proven, at (u, v); for curves at (t, 0).
     Singular(Vec2),
+}
+
+/// Inserts the knot `u` once into B-spline data that a [`KnotVector`] does not hold yet, in every line of homogeneous
+/// control points (w · P, w), without moving the spline: e.g. to bring a knot of a file to the full multiplicity at
+/// which a spline falls apart into two pieces. Algorithm: Boehm's insertion.
+///
+/// # Parameters
+/// - `degree`: the degree of the spline.
+/// - `knots`: the knots, which gain `u`.
+/// - `lines`: the lines of points, each of which gains one.
+/// - `u`: the value to insert.
+///
+/// # Preconditions
+/// `knots` has `n + degree + 1` values for lines of n points each and does not fall; the last knot not above `u` has
+/// the index k with `degree` ≤ k < n; `u` has at most `degree` − 1 equal knots.
+///
+/// # Cost
+/// O(n) per line, for the shift; one allocation per line.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::insert_knot;
+/// use pm_numerics::Vec3;
+///
+/// let mut knots = vec![0.0, 0.0, 1.0, 1.0];
+/// let mut lines = vec![vec![(Vec3::ZERO, 1.0), (Vec3::X * 2.0, 1.0)]];
+/// insert_knot(1, &mut knots, &mut lines, 0.5);
+/// assert_eq!(knots, [0.0, 0.0, 0.5, 1.0, 1.0]);
+/// assert_eq!(lines[0][1].0, Vec3::X);
+/// ```
+pub fn insert_knot(degree: usize, knots: &mut Vec<f64>, lines: &mut [Vec<(Vec3, f64)>], u: f64) {
+    let k = knots
+        .iter()
+        .rposition(|&x| {
+            compare_exact(
+                x,
+                u,
+                "knots of one vector against one of their values: equal is one knot",
+            ) != Ordering::Greater
+        })
+        .expect("the knot to insert lies inside the knots");
+    assert!(
+        k >= degree,
+        "the knot to insert has {degree} knots before it, got the index {k}"
+    );
+    let weights: Vec<f64> = (k + 1 - degree..=k)
+        .map(|i| (u - knots[i]) / (knots[i + degree] - knots[i]))
+        .collect();
+    for line in lines.iter_mut() {
+        assert!(
+            k < line.len(),
+            "the knot to insert has a control point beyond it, got the index {k}"
+        );
+        let mut new = Vec::with_capacity(line.len() + 1);
+        new.extend_from_slice(&line[..=k - degree]);
+        for (offset, &a) in weights.iter().enumerate() {
+            let i = k + 1 - degree + offset;
+            new.push((
+                line[i].0 * a + line[i - 1].0 * (1.0 - a),
+                line[i].1 * a + line[i - 1].1 * (1.0 - a),
+            ));
+        }
+        new.extend_from_slice(&line[k..]);
+        *line = new;
+    }
+    knots.insert(k + 1, u);
+}
+
+/// Removes the knot at index `last` of `knots` once from B-spline data that a [`KnotVector`] does not hold yet, if every
+/// line of homogeneous control points (w · P, w) stays within `tol` of itself: e.g. for a file whose spline carries a knot
+/// of too high a multiplicity although it is smooth there, a smooth spline with the knot inserted. `last` is the last
+/// index of the knot among its `multiplicity` equal ones. The lines keep their other points; on failure nothing changes.
+/// Algorithm: A5.8 of Piegl and Tiller, *The NURBS Book*, for one removal.
+///
+/// # Preconditions
+/// `knots` has `n + degree + 1` values for lines of n points each, does not fall, and `multiplicity` ≥ 1 equal knots end
+/// at `last`; at least `degree` + 1 knots lie before them and one control point beyond: `last` ≥ `degree` + 1 and
+/// `last` − `multiplicity` + 1 < n; `tol` > 0.
+///
+/// # Errors
+/// None; false if the removal would move a line by more than `tol`.
+///
+/// # Cost
+/// O(degree) per line for the check, O(n) to close the gap; one allocation per line and call.
+pub fn remove_knot(
+    degree: usize,
+    knots: &mut Vec<f64>,
+    lines: &mut [Vec<(Vec3, f64)>],
+    last: usize,
+    multiplicity: usize,
+    tol: f64,
+) -> bool {
+    assert!(
+        last > degree && last + 1 - multiplicity < knots.len() - degree - 1,
+        "a knot to remove has {degree} + 1 knots before it and a control point beyond, got index {last}"
+    );
+    let u = knots[last];
+    let order = degree + 1;
+    let (first, final_index) = (last - degree, last - multiplicity);
+    let off = first - 1;
+    let alpha = |i: usize| (u - knots[i]) / (knots[i + order] - knots[i]);
+    let mut replaced: Vec<Vec<(Vec3, f64)>> = Vec::with_capacity(lines.len());
+    for line in lines.iter() {
+        let mut temp = vec![(Vec3::ZERO, 0.0); final_index + 2 - off];
+        temp[0] = line[off];
+        temp[final_index + 1 - off] = line[final_index + 1];
+        let combine = |a: f64, x: (Vec3, f64), b: f64, y: (Vec3, f64)| (x.0 * a + y.0 * b, x.1 * a + y.1 * b);
+        let (mut i, mut j) = (first, final_index);
+        let (mut ii, mut jj) = (1, final_index - off);
+        while i < j {
+            let (ai, aj) = (alpha(i), alpha(j));
+            temp[ii] = combine(1.0 / ai, line[i], -(1.0 - ai) / ai, temp[ii - 1]);
+            temp[jj] = combine(1.0 / (1.0 - aj), line[j], -aj / (1.0 - aj), temp[jj + 1]);
+            i += 1;
+            j -= 1;
+            ii += 1;
+            jj -= 1;
+        }
+        let (a, b) = if i > j {
+            (temp[ii - 1], temp[jj + 1])
+        } else {
+            let ai = alpha(i);
+            (line[i], combine(ai, temp[ii + 1], 1.0 - ai, temp[ii - 1]))
+        };
+        let weights = classify(a.1 - b.1, tol);
+        if !a.0.coincides(b.0, tol) || weights != Comparison::Within {
+            return false;
+        }
+        replaced.push(temp);
+    }
+    // The point at the middle of the changed points goes; the changed ones on either side take their new values.
+    let gone = (2 * last - multiplicity - degree) / 2;
+    for (line, temp) in lines.iter_mut().zip(&replaced) {
+        let (mut i, mut j) = (first, final_index);
+        while i < j {
+            line[i] = temp[i - off];
+            line[j] = temp[j - off];
+            i += 1;
+            j -= 1;
+        }
+        line.remove(gone);
+    }
+    knots.remove(last);
+    true
 }
 
 /// The knots of one direction of a NURBS with its degree.
@@ -822,6 +968,51 @@ mod tests {
             Err(NurbsError::Multiplicity(0.0, 1)),
             "a periodic quadratic is not C2 at its knots"
         );
+    }
+
+    /// Boehm's insertion of `u` into a B-spline of `degree`, once, on one line of points.
+    fn inserted(degree: usize, knots: &[f64], line: &[(Vec3, f64)], u: f64) -> (Vec<f64>, Vec<(Vec3, f64)>) {
+        let mut new = knots.to_vec();
+        let mut lines = vec![line.to_vec()];
+        insert_knot(degree, &mut new, &mut lines, u);
+        (new, lines.remove(0))
+    }
+
+    #[test]
+    fn a_knot_inserted_comes_out_again_and_a_real_kink_stays() {
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0, 4.0, 4.0];
+        let point = |x: f64, y: f64, w: f64| (Vec3::new(x * w, y * w, 0.0), w);
+        let line = vec![
+            point(0.0, 0.0, 1.0),
+            point(1.0, 2.0, 0.5),
+            point(2.0, -1.0, 1.0),
+            point(3.0, 3.0, 0.75),
+            point(4.0, 0.0, 1.0),
+            point(5.0, 1.0, 1.0),
+            point(6.0, 0.0, 1.0),
+        ];
+        // Twice at the knot 2, which then has the multiplicity 3 of a cubic.
+        let (once, line_once) = inserted(3, &knots, &line, 2.0);
+        let (mut twice, line_twice) = inserted(3, &once, &line_once, 2.0);
+        let mut lines = vec![line_twice];
+        assert!(remove_knot(3, &mut twice, &mut lines, 7, 3, 1e-9));
+        assert!(remove_knot(3, &mut twice, &mut lines, 6, 2, 1e-9));
+        assert_eq!(twice, knots);
+        for (a, b) in lines[0].iter().zip(&line) {
+            assert!(
+                a.0.dist(b.0) < 1e-12 && (a.1 - b.1).abs() < 1e-12,
+                "{a:?} against {b:?}"
+            );
+        }
+        // A point moved near the knot: a kink no removal may smooth away, and nothing changes.
+        let (mut twice, mut moved) = inserted(3, &once, &line_once, 2.0);
+        moved[5].0 = moved[5].0 + Vec3::new(0.0, 0.5, 0.0);
+        let before = moved.clone();
+        let mut lines = vec![moved];
+        let knots_before = twice.clone();
+        assert!(!remove_knot(3, &mut twice, &mut lines, 7, 3, 1e-9));
+        assert_eq!(lines[0], before);
+        assert_eq!(twice, knots_before);
     }
 
     #[test]

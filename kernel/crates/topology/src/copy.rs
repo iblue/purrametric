@@ -116,6 +116,7 @@ impl World {
         });
         rewrite(&mut vertices, |v| v.edges.map_in_place(|e| to(&edge_map, e)));
         World {
+            tolerance_bound: self.tolerance_bound,
             bodies,
             shells,
             faces,

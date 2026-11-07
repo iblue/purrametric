@@ -13,12 +13,12 @@
       "edges": 4,
       "vertices": 3,
       "genus": 0,
-      "volume": 88074.61359406455,
+      "volume": 88074.61359826957,
       "area": 10523.960663991424,
       "centroid": [
-        25.400000003418498,
-        6.136209058788232e-15,
-        14.6646968363329
+        25.4000000004864,
+        5.641749364837112e-15,
+        14.664696836682975
       ],
       "min": [
         -25.354590376021754,
@@ -89,7 +89,7 @@
       "counters": {
         "CandidatePairs": 3,
         "Classifications": 10,
-        "CurveEvaluations": 8979,
+        "CurveEvaluations": 8985,
         "CurveSurfaceIntersections": 2,
         "FaceIntersections": 2,
         "Fits": 3,

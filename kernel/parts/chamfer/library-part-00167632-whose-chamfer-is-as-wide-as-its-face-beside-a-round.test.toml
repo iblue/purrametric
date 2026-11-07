@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A chamfer exactly as wide as its face: the contact curve lies along the far edge, and its crossing at the tangent edge of a round lies beside the vertex there, within the tolerance of the edge."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 28
+vertices = 17
+genus = 0
+volume = 7771.413647736563
+area = 3941.3980038991313
+centroid = [16.930918551492567, 0.5864442960143781, 3.1750000000000003]

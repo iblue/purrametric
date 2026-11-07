@@ -1,0 +1,1 @@
+description = "Library part 00734643: a step whose floor lies in the cross section at the end of a round of its wall, while the rim of the floor with the end face is rounded by the same fillet, shorter than the radius. The floor does not grow over the end of the round: the rounds meet at the corner. Without that condition the sewing fails with Unclosed."

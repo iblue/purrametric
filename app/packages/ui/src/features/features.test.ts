@@ -19,7 +19,8 @@ import {
   newExtrude,
   withExtentKind,
 } from './extrude-feature';
-import { nameListField, type PickedObject } from './feature-module';
+import { nameListField, type PickedObject, type SpecOf } from './feature-module';
+import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
 import { DEFAULT_FILLET_RADIUS, newFillet, overflowAtFault, overflowOptions } from './fillet-feature';
 import { FEATURE_TOOLBAR, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES } from './registry';
 import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolveExtentKind } from './revolve-feature';
@@ -490,6 +491,82 @@ describe('newSweep', () => {
   });
 });
 
+/** A chamfer of one set. */
+const chamferOf = (targets: readonly number[], measure: SpecOf<'chamfer'>['sets'][number]['measure']) =>
+  ({ type: 'chamfer', sets: [{ targets, measure }], propagate: true }) as const;
+
+describe('a chamfer', () => {
+  const measures = {
+    equal: { type: 'equal', width: 2 },
+    twoOffsets: { type: 'twoOffsets', first: 2, second: 3, flip: true },
+    offsetAngle: { type: 'offsetAngle', width: 2, angle: 0.5, flip: true },
+  } as const;
+
+  it('starts on what the fillet starts on, with equal offsets', () => {
+    expect(newChamfer(stateWithFaces([5, 1, 6, 9]))).toEqual({
+      type: 'chamfer',
+      sets: [
+        { targets: newFillet(stateWithFaces([5, 1, 6, 9])).sets[0]?.targets, measure: { type: 'equal', width: 1 } },
+      ],
+      propagate: true,
+    });
+    expect(newChamfer(stateWithFaces([1, 6]), { kind: 'edge', name: 5 }).sets[0]?.targets).toEqual([5]);
+    expect(DEFAULT_CHAMFER_WIDTH).toBe(1);
+  });
+
+  it('keeps the first length and the side when its measure changes kind', () => {
+    expect(measureOfKind(measures.equal, 'twoOffsets')).toEqual({
+      type: 'twoOffsets',
+      first: 2,
+      second: 2,
+      flip: false,
+    });
+    expect(measureOfKind(measures.equal, 'offsetAngle')).toEqual({
+      type: 'offsetAngle',
+      width: 2,
+      angle: DEFAULT_CHAMFER_ANGLE,
+      flip: false,
+    });
+    expect(measureOfKind(measures.twoOffsets, 'equal')).toEqual({ type: 'equal', width: 2 });
+    expect(measureOfKind(measures.twoOffsets, 'offsetAngle')).toMatchObject({ width: 2, flip: true });
+    expect(measureOfKind(measures.offsetAngle, 'twoOffsets')).toEqual({
+      type: 'twoOffsets',
+      first: 2,
+      second: 2,
+      flip: true,
+    });
+    expect(measureOfKind(measures.offsetAngle, 'equal')).toEqual({ type: 'equal', width: 2 });
+    expect(measureOfKind(measures.twoOffsets, 'twoOffsets')).toMatchObject({ first: 2, flip: true });
+  });
+
+  it('is complete with targets in every set and valid numbers', () => {
+    const zero = { type: 'offsetAngle', width: 1, angle: 0, flip: false } as const;
+    const rightAngle = { type: 'offsetAngle', width: 1, angle: Math.PI / 2, flip: false } as const;
+    expect(FEATURES.chamfer.complete(chamferOf([1], measures.equal))).toBe(true);
+    expect(FEATURES.chamfer.complete(chamferOf([1], measures.twoOffsets))).toBe(true);
+    expect(FEATURES.chamfer.complete(chamferOf([1], measures.offsetAngle))).toBe(true);
+    expect(FEATURES.chamfer.complete(chamferOf([], measures.equal))).toBe(false);
+    expect(FEATURES.chamfer.complete(chamferOf([1], zero))).toBe(false);
+    expect(FEATURES.chamfer.complete(chamferOf([1], rightAngle))).toBe(false);
+    expect(FEATURES.chamfer.complete({ type: 'chamfer', sets: [], propagate: true })).toBe(false);
+    expect(FEATURES.chamfer.previewModes).toBe(true);
+  });
+
+  it('has one selection field per set, like a fillet', () => {
+    const chamfer = {
+      type: 'chamfer',
+      sets: [
+        { targets: [1], measure: measures.equal },
+        { targets: [], measure: measures.twoOffsets },
+      ],
+      propagate: true,
+    } as const;
+    expect(FEATURES.chamfer.fields(chamfer).map((field) => field.id)).toEqual(['set:0', 'set:1']);
+    expect(SPEC_NAMES.names(chamfer)).toEqual([1]);
+    expect(SPEC_NAMES.renamed(chamfer, (name) => name + 100)).toMatchObject({ sets: [{ targets: [101] }, {}] });
+  });
+});
+
 describe('newFillet', () => {
   it('rounds the selected faces and edges with the default radius, nothing else of the selection', () => {
     expect(newFillet(stateWithFaces([5, 1, 6, 9]))).toEqual({
@@ -522,17 +599,19 @@ describe('the registry of features', () => {
       'boolean',
       SEPARATOR,
       'fillet',
+      SEPARATOR,
+      'chamfer',
     ]);
   });
 
-  it('offers a sketch and a plane on a plane or a planar face, a fillet on an edge, nothing on a curved face', () => {
+  it('offers a sketch and a plane on a plane or a planar face, a blend on an edge, nothing on a curved face', () => {
     const state = stateWithFaces([]);
     expect(placementCommands(state, { kind: 'basePlane', plane: 'Top' })).toEqual(['sketch', 'plane']);
     expect(placementCommands(state, { kind: 'face', name: 1 })).toEqual(['sketch', 'plane']);
     expect(placementCommands(state, { kind: 'plane', name: PLANE })).toEqual(['sketch', 'plane']);
     expect(placementCommands(state, { kind: 'plane', name: 31 })).toEqual([]);
     expect(placementCommands(state, { kind: 'face', name: 2 })).toEqual([]);
-    expect(placementCommands(state, { kind: 'edge', name: 5 })).toEqual(['fillet']);
+    expect(placementCommands(state, { kind: 'edge', name: 5 })).toEqual(['fillet', 'chamfer']);
     expect(placementCommands(state, { kind: 'vertex', name: 3 })).toEqual([]);
   });
 

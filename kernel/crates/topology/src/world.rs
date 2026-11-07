@@ -41,6 +41,8 @@ pub struct World {
     pub(crate) lanes: Arena<LaneId, Lane>,
     pub(crate) edges: Arena<EdgeId, Edge>,
     pub(crate) vertices: Arena<VertexId, Vertex>,
+    /// The upper bound of the local tolerances; empty: [`MAX_LOCAL_TOL`]. See [`World::with_tolerance_bound`].
+    pub(crate) tolerance_bound: Option<f64>,
 }
 
 /// Raises [`BugKind::LocalInvariant`] from the topology, naming the objects concerned (an edge or a vertex may have
@@ -59,18 +61,18 @@ pub(crate) fn local_invariant<'a>(objects: impl IntoIterator<Item = &'a Name>, d
 /// The stored form of a local tolerance: empty at or below the linear resolution, which an empty tolerance means.
 ///
 /// # Preconditions
-/// `tol` is at most [`MAX_LOCAL_TOL`] (operations check beforehand and fail); otherwise a bug.
+/// `tol` is at most `bound`, the bound of the world (operations check beforehand and fail); otherwise a bug.
 #[track_caller]
-pub(crate) fn local_tol(tol: Option<f64>, name: Option<&Name>) -> Option<f64> {
+pub(crate) fn local_tol(tol: Option<f64>, name: Option<&Name>, bound: f64) -> Option<f64> {
     let tol = tol?;
     if tol.is_nan()
         || compare_exact(
             tol,
-            MAX_LOCAL_TOL,
+            bound,
             "a tolerance as given against the bound of the model: the bound is the contract, a tolerance at it is kept",
         ) == Ordering::Greater
     {
-        local_invariant(name, format!("a local tolerance is at most {MAX_LOCAL_TOL}, got {tol}"));
+        local_invariant(name, format!("a local tolerance is at most {bound}, got {tol}"));
     }
     let finer = compare_exact(
         tol,
@@ -84,6 +86,40 @@ impl World {
     /// An empty world without objects; founds a new family of IDs.
     pub fn new() -> World {
         World::default()
+    }
+
+    /// An empty world for the solids of a file that are only measured, not modelled on, whose local tolerances may
+    /// reach `bound` instead of [`MAX_LOCAL_TOL`].
+    ///
+    /// Decision: a property of the world, set when it is made. A file can hold an edge whose curve lies 6 · 10⁻³ mm off
+    /// its faces, tangent to each other, whose surfaces themselves lie 2 · 10⁻³ mm apart there, which no edge within
+    /// [`MAX_LOCAL_TOL`] describes: the exporter's kernel keeps a coarser model. To compare a shape with such a file
+    /// it has to be read. The operations hold that their results keep to the bound of the model, and a world of theirs
+    /// never has this one. Rejected: a larger [`MAX_LOCAL_TOL`], which softens the model; storing the tolerance capped at
+    /// the bound, which leaves an edge that lies off its own tolerance; a separate representation of a file, a second
+    /// way to measure the same solids.
+    ///
+    /// # Preconditions
+    /// `bound` is at least [`MAX_LOCAL_TOL`].
+    pub fn with_tolerance_bound(bound: f64) -> World {
+        assert!(
+            compare_exact(
+                bound,
+                MAX_LOCAL_TOL,
+                "a bound as given, whose order against the bound of the model is the precondition"
+            ) != Ordering::Less,
+            "the local tolerances of a world reach at least the bound of the model, got {bound}"
+        );
+        World {
+            tolerance_bound: Some(bound),
+            ..World::default()
+        }
+    }
+
+    /// The upper bound of the local tolerances of this world: [`MAX_LOCAL_TOL`] unless it was made with another
+    /// ([`World::with_tolerance_bound`]).
+    pub fn tolerance_bound(&self) -> f64 {
+        self.tolerance_bound.unwrap_or(MAX_LOCAL_TOL)
     }
 
     /// All bodies.
@@ -394,7 +430,7 @@ impl World {
     /// # Preconditions
     /// `tol` is at most `MAX_LOCAL_TOL`.
     pub fn add_vertex(&mut self, point: Vec3, tol: Option<f64>, name: Option<Name>) -> VertexId {
-        let tol = local_tol(tol, name.as_ref());
+        let tol = local_tol(tol, name.as_ref(), self.tolerance_bound());
         self.vertices.insert(Vertex {
             edges: SmallList::new(),
             point,
@@ -437,7 +473,7 @@ impl World {
         if start.is_some() != end.is_some() {
             local_invariant(&name, "an edge has two vertices or none".to_string());
         }
-        let tol = local_tol(tol, name.as_ref());
+        let tol = local_tol(tol, name.as_ref(), self.tolerance_bound());
         let edge = self.edges.insert(Edge {
             lanes: [None, None],
             start,

@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
-    AngleFrom, BasePlane, BooleanOperation, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet,
-    Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
-    RevolveExtent, ToolOperation,
+    AngleFrom, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet, EndCondition, ExtrudeExtent, FeatureParameter,
+    FeatureSpec, FilletSet, Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle,
+    PointChoice, RevolveExtent, ToolOperation,
 };
 use pm_protocol::model::{MeshQualityView, ModelView, ViewKind};
 use pm_protocol::name::NameBody;
@@ -979,6 +979,104 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
         quality: None,
     }));
     assert!(none.is_empty(), "an edit that changes no parameters has no locations");
+}
+
+#[test]
+fn a_chamfer_refuses_empty_sets_and_tells_where_its_numbers_lie_and_every_measure_survives_the_file() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let lid = views[0]
+        .faces
+        .iter()
+        .map(|f| f.face)
+        .find(|&f| ui.text(f).contains("· End("))
+        .expect("the lid");
+    assert!(matches!(
+        ui.refused(RequestBody::Edit {
+            edit: FeatureEdit::Insert {
+                spec: FeatureSpec::Chamfer {
+                    sets: Vec::new(),
+                    propagate: true,
+                },
+            },
+            quality: None,
+        }),
+        RequestError::BadRequest { detail } if detail == "a chamfer has at least one set"
+    ));
+    let chamfer = |measure: ChamferMeasure| FeatureSpec::Chamfer {
+        sets: vec![ChamferSet {
+            targets: vec![lid],
+            measure,
+        }],
+        propagate: true,
+    };
+    let bad = ChamferMeasure::OffsetAngle {
+        width: 1.0,
+        angle: 0.0,
+        flip: false,
+    };
+    let (failed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: chamfer(bad) },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[2].status else {
+        panic!("an angle of 0 fails")
+    };
+    assert_eq!(error.code, "Parameter.ChamferAngleOutOfRange");
+    assert_eq!(error.numbers, vec![0.0]);
+    let name = failed.features[2].name;
+    let (_, _, parameters) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: name,
+            spec: chamfer(ChamferMeasure::TwoOffsets {
+                first: 1.0,
+                second: 2.0,
+                flip: true,
+            }),
+        },
+        quality: None,
+    }));
+    assert_eq!(
+        parameters.iter().map(|p| p.parameter).collect::<Vec<_>>(),
+        [
+            FeatureParameter::ChamferFirst { set: 0 },
+            FeatureParameter::ChamferSecond { set: 0 }
+        ]
+    );
+    part(ui.send(RequestBody::EndPreview));
+    for measure in [
+        ChamferMeasure::Equal { width: 1.5 },
+        ChamferMeasure::TwoOffsets {
+            first: 1.0,
+            second: 2.0,
+            flip: true,
+        },
+        ChamferMeasure::OffsetAngle {
+            width: 1.0,
+            angle: 0.5,
+            flip: true,
+        },
+    ] {
+        let (edited, _) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Replace {
+                feature: name,
+                spec: chamfer(measure),
+            },
+            quality: None,
+        }));
+        assert_eq!(edited.features[2].spec, chamfer(measure));
+        let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+            panic!("a file")
+        };
+        let mut fresh = Ui::new();
+        let (opened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
+        let FeatureSpec::Chamfer { sets, propagate } = &opened.features[2].spec else {
+            panic!("a chamfer: {:?}", opened.features[2].spec)
+        };
+        assert!(*propagate);
+        assert_eq!(sets[0].measure, measure);
+        assert_eq!(sets[0].targets.len(), 1);
+    }
 }
 
 #[test]
@@ -3508,6 +3606,135 @@ fn the_edges_of_the_model_offer_their_middles_to_a_sketch() {
         point.position,
         middle.position
     );
+}
+
+/// A session with the 20 × 10 rectangle on Top, not extruded, and a sketch on Front open; returns the rectangle.
+fn sketch_beside_a_rectangle(ui: &mut Ui) -> SketchView {
+    let (_, rectangle) = rectangle_on_top(ui);
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base {
+                    plane: BasePlane::Front,
+                },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: inserted.features[1].name,
+        quality: None,
+    }));
+    rectangle
+}
+
+#[test]
+fn the_lines_of_an_earlier_sketch_offer_their_middles_to_a_sketch_in_another_plane() {
+    let mut ui = Ui::new();
+    let rectangle = sketch_beside_a_rectangle(&mut ui);
+    let points = snap_points_of(&mut ui, None);
+    let middles: Vec<NameId> = points
+        .iter()
+        .filter_map(|p| match p.kind {
+            SnapKindView::Midpoint { curve } => Some(curve),
+            _ => None,
+        })
+        .collect();
+    // Seen from the front, the bottom and the top line of the rectangle lie on one another; its sides stand along
+    // the normal and offer nothing.
+    let along_x: Vec<NameId> = rectangle
+        .entities
+        .iter()
+        .filter(|e| {
+            let EntitySpec::Line { start, end } = e.geometry else {
+                return false;
+            };
+            let y = |name: NameId| {
+                rectangle
+                    .points
+                    .iter()
+                    .find(|p| p.name == name)
+                    .expect("the point")
+                    .position[1]
+            };
+            y(start) == y(end)
+        })
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(middles, along_x);
+    let middle = points
+        .iter()
+        .find(|p| matches!(p.kind, SnapKindView::Midpoint { .. }))
+        .expect("a middle");
+    assert!((middle.position[0] - 10.0).abs() < 1e-9, "{:?}", middle.position);
+    // The bottom line lies in the plane of the sketch, the top line 10 before or behind it: the pointer finds each
+    // middle where the line has it, and the point snapped to is its image in the plane.
+    let mut heights: Vec<f64> = points
+        .iter()
+        .filter(|p| matches!(p.kind, SnapKindView::Midpoint { .. }))
+        .map(|p| {
+            assert_eq!(p.position[2], 0.0);
+            assert_eq!(&p.seen[..2], &p.position[..2]);
+            p.seen[2].abs()
+        })
+        .collect();
+    heights.sort_by(f64::total_cmp);
+    assert!(
+        heights[0].abs() < 1e-9 && (heights[1] - 10.0).abs() < 1e-9,
+        "{heights:?}"
+    );
+    // A point on the middle of the line takes it into the sketch and stays where the kernel offered it.
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: middle.position,
+            },
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::Midpoint {
+                    point: created(0),
+                    line: SketchRef::Name { name: middles[0] },
+                },
+            },
+        ],
+    }));
+    assert_eq!(drawn.derivations.len(), 1);
+    assert!(drawn.points.iter().any(|p| p.derivation.is_none()
+        && (p.position[0] - middle.position[0]).abs() < 1e-9
+        && (p.position[1] - middle.position[1]).abs() < 1e-9));
+}
+
+#[test]
+fn a_line_starts_on_a_point_of_an_earlier_sketch_in_another_plane() {
+    let mut ui = Ui::new();
+    let rectangle = sketch_beside_a_rectangle(&mut ui);
+    let corner = rectangle
+        .points
+        .iter()
+        .find(|p| p.name != rectangle.origin && p.position[0] > 1.0)
+        .expect("a corner off the origin");
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [5.0, 5.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: SketchRef::Name { name: corner.name },
+                    end: created(0),
+                },
+                construction: false,
+            },
+        ],
+    }));
+    assert_eq!(drawn.derivations.len(), 1);
+    assert_eq!(drawn.derivations[0].sources, vec![corner.name]);
+    let EntitySpec::Line { start, .. } = drawn.entities.last().expect("the line").geometry else {
+        panic!("a line")
+    };
+    let start = drawn.points.iter().find(|p| p.name == start).expect("the start");
+    assert!(start.derivation.is_some(), "the line starts at the projected corner");
+    assert!((start.position[0] - corner.position[0]).abs() < 1e-9);
 }
 
 #[test]

@@ -92,6 +92,86 @@ model = "freeform-cap"
 stops = [[1.0, "Built"], [2.0, "Built"]]
 
 [[case]]
+id = "chamfer-edge-of-a-block"
+title = "Chamfer: one edge of a block"
+group = "ladder"
+why = "The same operation with a straight cross section: the chord between the feet of a ball of the width folds to a plane, capped by the end faces."
+part = "chamfer/edge-of-a-cube"
+stops = [[0.5, "Built"], [1.0, "Built"], [2.0, "Built"], [4.0, "Built"]]
+
+[[case]]
+id = "chamfer-two-offsets"
+title = "Chamfer with two offsets"
+group = "ladder"
+why = "Each side keeps its own offset: the centre lies at the left offset from the left support and at the right from the right, and the chord still folds to a plane."
+part = "chamfer/edge-of-a-cube-with-two-offsets"
+stops = [[0.5, "Built"], [1.0, "Built"], [2.0, "Built"]]
+
+[[case]]
+id = "chamfer-oblique-edge"
+title = "Chamfer at an oblique edge"
+group = "ladder"
+why = "At an edge of 120° the feet of the centre lie w / tan 60° from the edge: the width is the radius of the ball, not a length along the faces."
+part = "chamfer/oblique-edge"
+stops = [[0.5, "Built"], [1.0, "Built"], [2.0, "Built"]]
+
+[[case]]
+id = "chamfer-rim-of-a-hole"
+title = "Chamfer of the rim of a hole"
+group = "ladder"
+why = "A ring edge about an axis: the chord turned about it is a cone, which closes on itself without caps."
+part = "chamfer/rim-of-a-hole"
+stops = [[0.5, "Built"], [1.0, "Built"], [2.0, "Built"]]
+
+[[case]]
+id = "chamfer-rim-to-an-apex"
+title = "Chamfer of the rim of a rod up to its axis"
+group = "ladder"
+why = "A width equal to the radius of the rod puts a contact point on the axis: the cone ends in its apex, and the end face of the rod is gone."
+part = "chamfer/rim-of-a-rod-to-its-apex"
+stops = [[1.0, "Built"], [1.5, "Built"], [2.0, "Built"]]
+
+[[case]]
+id = "chamfer-concave-edge"
+title = "Chamfer of a concave edge"
+group = "ladder"
+why = "The centre lies in the air: the chord fills the corner instead of cutting it off, by the same construction."
+part = "chamfer/concave-edge"
+stops = [[0.5, "Built"], [1.0, "Built"], [2.0, "Built"]]
+
+[[case]]
+id = "chamfer-mitre"
+title = "Chamfers meeting in mitres"
+group = "ladder"
+why = "The lid of a block chosen as a face: four planes cut each other along lines at the corners."
+part = "chamfer/lid-of-a-block"
+stops = [[1.0, "Built"], [2.0, "Built"], [4.0, "Built"]]
+
+[[case]]
+id = "chamfer-corner"
+title = "Corner of three chamfers"
+group = "ladder"
+why = "Three chamfers at a vertex: after their mitres a plane through the three far ends of the edges at the corner cuts off the tip, a flat triangle."
+part = "chamfer/three-edges-at-a-corner"
+stops = [[0.5, "Built"], [1.0, "Built"], [2.0, "Built"]]
+
+[[case]]
+id = "chamfer-tangent-chain"
+title = "Chamfer along tangent lines and arcs"
+group = "ladder"
+why = "Propagation over lines and arcs: planes and quarters of a cone joined at the generators they share."
+part = "chamfer/chain-of-lines-and-arcs"
+stops = [[0.5, "Built"], [1.0, "Built"], [2.0, "Built"]]
+
+[[case]]
+id = "chamfer-mixed-convexity"
+title = "Chamfers of both convexities at a vertex"
+group = "ladder"
+why = "A concave edge and two convex ones meet: two rounds, the concave chamfer first, the convex ones then on its result."
+part = "chamfer/mixed-convexity-at-a-vertex"
+stops = [[0.5, "Built"], [1.0, "Built"]]
+
+[[case]]
 id = "too-small"
 title = "Radius below the minimum size"
 group = "error"
@@ -253,11 +333,19 @@ stops = [[3.5, "Built"], [5.0, "Built"]]
 
 [[case]]
 id = "unsupported-strip"
-title = "Contact curves share a stretch"
+title = "Contact curve beside an edge"
 group = "error"
-why = "Two contact curves lie on each other along a part of their length only, a partial full round: it would need a corner on the longer curve where the shorter one ends, which the sewing does not build."
+why = "A contact curve along an edge of its support goes on past the end of that edge: what lies between them has no width, a sliver the sewing does not join."
+part = "fillet/library-part-00819898-whose-contact-curve-runs-along-an-edge-of-its-support-and-beyond-it"
+stops = [[0.635, "Operation.Blend.Unsupported.Strip"]]
+
+[[case]]
+id = "contact-curves-share-a-stretch"
+title = "Contact curves share a stretch"
+group = "ladder"
+why = "Two contact curves lie on each other along a part of their length only, a partial full round: the longer curve gets a corner where the shorter one ends, and the stretch up to there is one curve that both blends share."
 part = "fillet/library-part-00610229-whose-contact-curves-lie-on-each-other-along-a-part-only"
-stops = [[2.5, "Operation.Blend.Unsupported.Strip"]]
+stops = [[2.5, "Built"]]
 
 [[case]]
 id = "crease-across-a-chain"
@@ -266,6 +354,14 @@ group = "error"
 why = "A twisted sweep at the jump of the curvature of its path: the edge goes on, its faces end in a slight crease, and the balls of both sides leave a gap at a ridge."
 part = "bugs/round-across-the-crease-of-a-sweep-twisted-by-half-a-turn"
 stops = [[3.0, "Operation.Blend.Unsupported.Crease"]]
+
+[[case]]
+id = "chamfer-cannot-run-out"
+title = "Chamfer at an edge whose faces become tangent"
+group = "error"
+why = "A ball runs out where its supports become tangent, a chord there has no depth: the chamfer of the edge between two crossed cylinders fails."
+part = "chamfer/tangent-end-of-two-crossed-cylinders"
+stops = [[1.0, "Operation.Blend.CannotRunOut"]]
 
 [[uncovered]]
 error = "Operation.Blend.ConsumesBody"

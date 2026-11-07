@@ -191,6 +191,7 @@ impl<'a> Regeneration<'a> {
                 BooleanError::BelowMinimumSize(a, b) => (vec![world.vertex_name(*a), world.vertex_name(*b)], None),
                 BooleanError::NotManifold(edges) => (edges.iter().map(|&e| world.edge_name(e)).collect(), None),
                 BooleanError::SeamedRing(e) => (vec![world.edge_name(*e)], None),
+                BooleanError::Unresolved(f) => (vec![world.face_name(*f)], None),
                 BooleanError::Touching(a, b) => (vec![world.face_name(*a), world.face_name(*b)], None),
                 BooleanError::IntersectionFailed(pair, why) => {
                     let objects = match *pair {

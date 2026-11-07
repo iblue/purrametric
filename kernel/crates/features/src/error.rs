@@ -181,15 +181,33 @@ pub enum ParameterError {
         /// Where the search failed.
         near: Vec3,
     },
-    /// Fillet: an edge lies in two sets with different radii, chosen or through a face.
+    /// Fillet, chamfer: an edge lies in two sets with different measures, chosen or through a face.
     EdgeInTwoSets {
         /// The edge.
         edge: Name,
         /// The indices of the two sets.
         sets: Vec<usize>,
     },
-    /// Fillet: no edge was rounded, because all came from faces and are smooth or open.
+    /// Fillet, chamfer: no edge was blended, because all came from faces and are smooth or open.
     NothingToBlend,
+    /// Chamfer: an angle outside (0, π/2), both ends excluded.
+    ChamferAngleOutOfRange {
+        /// The angle, in rad.
+        angle: f64,
+    },
+    /// Chamfer with an angle: at the opening of this edge the chord does not run between the supports.
+    ChamferAngleMissesSupport {
+        /// The edge.
+        edge: Name,
+        /// The angle between the normals of its faces, in rad.
+        opening: f64,
+    },
+    /// Chamfer with an angle: the opening changes along this edge, so one angle gives no chord of one shape. Rejected: a
+    /// mean of the opening, which silently builds another angle than the one asked for.
+    ChamferOpeningVaries {
+        /// The edge.
+        edge: Name,
+    },
 }
 
 /// An operation of a feature failed.

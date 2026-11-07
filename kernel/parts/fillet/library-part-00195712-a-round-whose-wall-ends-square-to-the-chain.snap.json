@@ -13,12 +13,12 @@
       "edges": 48,
       "vertices": 28,
       "genus": 3,
-      "volume": 219415.90140936183,
+      "volume": 219415.90140933954,
       "area": 73557.86373639156,
       "centroid": [
-        -25.585459469545036,
-        13.076669413117687,
-        -15.652741968173004
+        -25.58545946955439,
+        13.076669413116468,
+        -15.652741968172023
       ],
       "min": [
         -211.201,
@@ -101,7 +101,7 @@
       "counters": {
         "CandidatePairs": 140,
         "Classifications": 620,
-        "CurveEvaluations": 5950,
+        "CurveEvaluations": 5952,
         "CurveSurfaceIntersections": 64,
         "FaceIntersections": 23,
         "LeafCopies": 20,
@@ -118,7 +118,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 25,
-        "CurveEvaluations": 6565,
+        "CurveEvaluations": 6570,
         "CurveSurfaceIntersections": 39,
         "LeafCopies": 20,
         "MarchingSteps": 392,
@@ -144,7 +144,7 @@
       "counters": {
         "CandidatePairs": 77,
         "Classifications": 177,
-        "CurveEvaluations": 3479,
+        "CurveEvaluations": 3486,
         "CurveSurfaceIntersections": 40,
         "FaceIntersections": 16,
         "LeafCopies": 26,
@@ -155,7 +155,7 @@
         "QuadratureIntervals": 37,
         "RootSteps": 255,
         "SubdivisionPairs": 31,
-        "SurfaceEvaluations": 7219,
+        "SurfaceEvaluations": 7231,
         "SurfaceIntersections": 16
       }
     },
@@ -171,7 +171,7 @@
       "counters": {
         "CandidatePairs": 69,
         "Classifications": 343,
-        "CurveEvaluations": 4958,
+        "CurveEvaluations": 4961,
         "CurveSurfaceIntersections": 32,
         "FaceIntersections": 18,
         "LeafCopies": 21,
@@ -196,7 +196,7 @@
       "counters": {
         "CandidatePairs": 111,
         "Classifications": 463,
-        "CurveEvaluations": 10841,
+        "CurveEvaluations": 10847,
         "CurveSurfaceIntersections": 49,
         "FaceIntersections": 18,
         "LeafCopies": 21,
@@ -207,7 +207,7 @@
         "QuadratureIntervals": 52,
         "RootSteps": 781,
         "SubdivisionPairs": 33,
-        "SurfaceEvaluations": 8310,
+        "SurfaceEvaluations": 8322,
         "SurfaceIntersections": 18
       }
     }

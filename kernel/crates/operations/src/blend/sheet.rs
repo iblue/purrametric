@@ -10,7 +10,7 @@
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{IntersectionError, LoopPiece};
 use pm_geometry::{Blended, Curve, NormalSide, PCurve, PCurveEval, Surface};
-use pm_numerics::{Box2, Comparison, Range, Vec2, Vec3, compare_exact, compare_parameters, largest_tolerance};
+use pm_numerics::{Box2, Comparison, Vec3, compare_exact, compare_parameters, largest_tolerance};
 use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, VertexId, World};
 
 use super::BlendCell;
@@ -295,23 +295,10 @@ pub(super) fn band_region(blended: &Blended, on_blend: [&PCurve; 2], (u0, u1): (
     let rims = on_blend[0]
         .bounding_box(u0, u1)
         .union(&on_blend[1].bounding_box(u0, u1));
-    let middle = (u0 + u1) / 2.0;
-    let across = [
-        rims.min,
-        rims.max,
-        Vec2::new(rims.min.x, rims.max.y),
-        Vec2::new(rims.max.x, rims.min.y),
-    ]
-    .map(|s| blended.place_of(s, middle).y);
-    let (v0, v1) = Range::hull(across).expect("a box has corners").ends();
+    let (v0, v1) = blended.places_across(rims, (u0 + u1) / 2.0);
     let margin = BAND_MARGIN * (v1 - v0);
     let (v0, v1) = (v0 - margin, v1 + margin);
-    Box2::from_points([
-        blended.on_surface(u0, v0),
-        blended.on_surface(u0, v1),
-        blended.on_surface(u1, v0),
-        blended.on_surface(u1, v1),
-    ])
+    blended.surface_region((u0, u1), (v0, v1))
 }
 
 /// The uses in the opposite direction of travel: reversed in order and direction.

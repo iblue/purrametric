@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Library part 00270369: a chamfer of 5 on the top front edge of a plate of 3 ends at the side of a block standing on the plate, and the side of the block grows down to the bottom along the continuation of its edge with the bottom. It builds as its reference."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 24
+edges = 60
+vertices = 38
+genus = 0
+volume = 33083.63363082608
+area = 17926.6078937073
+centroid = [-0.0000000000000009115038117737526, 7.923159434878048, 2.88705798157312]

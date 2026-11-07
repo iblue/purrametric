@@ -1,0 +1,121 @@
+{
+  "test": "chamfer/library-part-00167632-whose-chamfer-is-as-wide-as-its-face-beside-a-round",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "2b3dad1bd8cf7dea",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 13,
+      "edges": 28,
+      "vertices": 17,
+      "genus": 0,
+      "volume": 7771.413647736563,
+      "area": 3941.3980038991313,
+      "centroid": [
+        16.930918551492567,
+        0.5864442960143781,
+        3.1750000000000003
+      ],
+      "min": [
+        -15.875,
+        -19.050000076740982,
+        -1.7053551681911472e-8
+      ],
+      "max": [
+        76.2,
+        15.875,
+        6.350000017053551
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 5)))",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Side(Sketch 1 / Line 5)))",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 5), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Circle 1 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 5), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Circle 1 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Circle 1 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Circle 1 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Circle 1)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Circle 1)))",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3)))",
+        "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 70,
+        "Projections": 5
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 574,
+        "Projections": 5,
+        "SurfaceEvaluations": 492
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 39,
+        "CurveEvaluations": 1648,
+        "CurveSurfaceIntersections": 30,
+        "LeafCopies": 16,
+        "Projections": 164,
+        "RootSteps": 16,
+        "SurfaceEvaluations": 995,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "Classifications": 24,
+        "CurveEvaluations": 1283,
+        "CurveSurfaceIntersections": 35,
+        "LeafCopies": 13,
+        "Projections": 82,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 1011,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "Classifications": 20,
+        "CurveEvaluations": 1335,
+        "CurveSurfaceIntersections": 38,
+        "LeafCopies": 11,
+        "Projections": 60,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 1129,
+        "SurfaceIntersections": 6
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 150,
+        "CurveEvaluations": 8957,
+        "CurveSurfaceIntersections": 263,
+        "LeafCopies": 23,
+        "NewtonSolves": 158,
+        "NewtonSteps": 110,
+        "Projections": 1776,
+        "RootSteps": 378,
+        "SurfaceEvaluations": 2248,
+        "SurfaceIntersections": 36
+      }
+    }
+  ]
+}

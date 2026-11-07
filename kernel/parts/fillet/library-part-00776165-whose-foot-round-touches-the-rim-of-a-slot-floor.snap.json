@@ -67,7 +67,7 @@
       "counters": {
         "CandidatePairs": 60,
         "Classifications": 205,
-        "CurveEvaluations": 1889,
+        "CurveEvaluations": 1891,
         "CurveSurfaceIntersections": 25,
         "FaceIntersections": 10,
         "LeafCopies": 6,
@@ -81,7 +81,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 39,
-        "CurveEvaluations": 5958,
+        "CurveEvaluations": 5978,
         "CurveSurfaceIntersections": 41,
         "LeafCopies": 18,
         "MarchingSteps": 128,

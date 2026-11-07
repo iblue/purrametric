@@ -116,6 +116,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Bereiche einer Skizze entlang eines Pfads aus Linien, Bögen und Ellipsen zu einem Körper austragen, auf Wunsch ' +
     'um den Pfad verdreht.',
   'tip.fillet': 'Kanten mit einem Radius verrunden.',
+  'tip.chamfer':
+    'Kanten entlang einer geraden Sehne abschrägen: gleiche Abstände, zwei Abstände oder Abstand und Winkel.',
   'tip.xray': 'In den Kernel schauen: Name, Geometrie und Netz einer Fläche, Kante oder eines Punkts.',
   'tip.boolean': 'Körper vereinigen, voneinander abziehen oder schneiden.',
   'tip.finishSketch': 'Die Skizze schließen; das Bauteil wird mit ihr neu aufgebaut.',
@@ -303,6 +305,22 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'fillet.overflow.keepEdge': 'Kante behalten',
   'fillet.overflow.keepEdgeOrFallback': 'Kante behalten, sonst überlaufen',
   'fillet.overflow.keepSurface': 'Fläche behalten',
+  'chamfer.set': 'Kanten',
+  'chamfer.targets': 'Kanten und Flächen',
+  'chamfer.targetsHint': 'Kanten wählen, oder Flächen, deren Kanten gefast werden.',
+  'chamfer.measure': 'Maß',
+  'chamfer.measure.equal': 'Gleiche Abstände',
+  'chamfer.measure.twoOffsets': 'Zwei Abstände',
+  'chamfer.measure.offsetAngle': 'Abstand, Winkel',
+  'chamfer.width': 'Abstand',
+  'chamfer.first': 'Abstand 1',
+  'chamfer.second': 'Abstand 2',
+  'chamfer.angle': 'Winkel',
+  'chamfer.flip': 'Seite tauschen',
+  'chamfer.removeSet': 'Satz entfernen',
+  'chamfer.options': 'Optionen',
+  'chamfer.addSet': 'Satz mit anderem Maß hinzufügen',
+  'chamfer.propagate': 'Tangentiale Kanten mitnehmen',
   'plane.offsetSection': 'Versatz',
   'plane.base': 'Parallel zu',
   'plane.distance': 'Abstand',
@@ -633,7 +651,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'role.Side': 'Seitenfläche',
   'role.Start': 'Anfangsfläche',
   'role.End': 'Endfläche',
-  'role.Blend': 'Verrundungsfläche',
+  'role.Blend': 'Blend-Fläche',
   'role.Inner': 'Innenfläche',
   'role.Front': 'Vorderfläche',
   'role.Back': 'Rückfläche',
@@ -688,10 +706,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.TooFewBodies': 'Zu wenige Körper ({n0}).',
   'error.Parameter.BodyInBothRoles': '{o0} ist zugleich Ziel und Werkzeug.',
   'error.Parameter.NothingMerged': 'Kein Körper berührt einen anderen; nichts wurde vereinigt.',
-  'error.Parameter.EdgeInTwoSets': '{o0} gehört zu zwei Sätzen mit verschiedenen Radien.',
+  'error.Parameter.EdgeInTwoSets': '{o0} gehört zu zwei Sätzen mit verschiedenen Maßen.',
   'error.Parameter.NothingToBlend':
-    'Keine Kante zu verrunden: Die gewählten Flächen haben nur glatte oder offene Kanten.',
+    'Keine Kante zum Verrunden oder Fasen: Die gewählten Flächen haben nur glatte oder offene Kanten.',
   'error.Reference.Ambiguous': 'Das gewählte Objekt lässt sich nicht verlässlich wiederfinden. Ein anderes wählen.',
+  'error.Parameter.ChamferOpeningVaries':
+    'Der Winkel zwischen den Flächen ändert sich entlang {o0}, ein Winkel ergibt dort keine gleichmäßige Fase. Zwei Abstände oder gleiche Abstände wählen.',
+  'error.Parameter.ChamferAngleMissesSupport':
+    'Bei der Öffnung von {o0} verläuft eine Sehne dieses Winkels nicht zwischen den Flächen. Einen anderen Winkel wählen.',
+  'error.Parameter.ChamferAngleOutOfRange': 'Der Winkel der Fase muss zwischen 0° und 90° liegen.',
   'error.Reference.WrongKind': 'Eine Referenz nennt ein Objekt der falschen Art.',
   'error.Reference.Lost': 'Eine Referenz ist verloren: Ihr Objekt gibt es nicht mehr. Es neu wählen.',
   'error.Reference.NotInInput':
@@ -728,51 +751,51 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Sweep.Reverses':
     'Der Pfad führt das Profil auf die andere Seite seiner Ebene zurück; der Körper würde sich selbst überlagern.',
   'error.Operation.Offset.TooCurved': 'Der Versatz ist zu groß für die Krümmung der Fläche.',
-  'error.Operation.Blend.LaminarEdge': '{o0} ist eine offene Kante und lässt sich nicht verrunden.',
-  'error.Operation.Blend.SlitEdge': '{o0} liegt zweimal in derselben Fläche und lässt sich nicht verrunden.',
-  'error.Operation.Blend.SmoothEdge': '{o0} ist glatt; es gibt nichts zu verrunden.',
-  'error.Operation.Blend.CannotRunOut': 'Die Verrundung kann entlang {o0} nicht auslaufen.',
-  'error.Operation.Blend.TooSmall': 'Die Verrundung entlang {o0} wird kleiner als die Mindestgröße.',
+  'error.Operation.Blend.LaminarEdge': '{o0} ist eine offene Kante und lässt sich nicht verrunden oder fasen.',
+  'error.Operation.Blend.SlitEdge': '{o0} liegt zweimal in derselben Fläche und lässt sich nicht verrunden oder fasen.',
+  'error.Operation.Blend.SmoothEdge': '{o0} ist glatt; es gibt nichts zu verrunden oder zu fasen.',
+  'error.Operation.Blend.CannotRunOut':
+    'Die Fase kann entlang {o0} nicht auslaufen: Die Flächen werden dort tangential, und sie hätte keine Tiefe.',
+  'error.Operation.Blend.TooSmall': 'Die Verrundung oder Fase entlang {o0} wird kleiner als die Mindestgröße.',
   'error.Operation.Blend.ChainConflict': 'Zwei Ketten treffen bei {o0} mit verschiedenen Querschnitten aufeinander.',
   'error.Operation.Blend.Consumed':
-    '{o0} verschwindet unter einer Verrundung der anderen Konvexität desselben Features vollständig; es bleibt nichts zu verrunden.',
-  'error.Operation.Blend.TooBig': 'Der Radius ist entlang {o0} zu groß.',
+    '{o0} verschwindet unter einer Verrundung oder Fase der anderen Konvexität desselben Features vollständig; es bleibt nichts zu bearbeiten.',
+  'error.Operation.Blend.TooBig': 'Der Radius oder Abstand ist entlang {o0} zu groß.',
   'error.Operation.Blend.Overflow':
-    'Die Verrundung entlang {o0} läuft über die Kante {o1}, die sich nicht erhalten lässt. Einen anderen Überlauf oder einen anderen Radius wählen.',
-  'error.Operation.Blend.CannotExtend':
-    'Eine Fläche müsste über ihr Ende hinaus wachsen. Einen kleineren Radius wählen.',
-  'error.Operation.Blend.NoCap': 'Die Verrundung lässt sich bei {o0} nicht abschließen.',
+    'Die Verrundung oder Fase entlang {o0} läuft über die Kante {o1}, die sich nicht erhalten lässt. Einen anderen Überlauf oder ein kleineres Maß wählen.',
+  'error.Operation.Blend.CannotExtend': 'Eine Fläche müsste über ihr Ende hinaus wachsen. Ein kleineres Maß wählen.',
+  'error.Operation.Blend.NoCap': 'Die Verrundung oder Fase lässt sich bei {o0} nicht abschließen.',
   'error.Operation.Blend.CornerFailed': 'Die Ecke bei {o0} ließ sich nicht bauen.',
-  'error.Operation.Blend.IntersectionFailed': 'Ein Schnitt der Verrundung ist gescheitert.',
-  'error.Operation.Blend.ToleranceExceeded': 'Die Verrundung bräuchte eine Toleranz über der Obergrenze.',
+  'error.Operation.Blend.IntersectionFailed': 'Ein Schnitt der Verrundung oder Fase ist gescheitert.',
+  'error.Operation.Blend.ToleranceExceeded': 'Die Verrundung oder Fase bräuchte eine Toleranz über der Obergrenze.',
   'error.Operation.Blend.BelowMinimumSize': '{o0} und {o1} kommen sich näher als die Mindestgröße.',
   'error.Operation.Blend.Unclosed': 'Die Fläche {o0} ließ sich nicht neu beranden.',
-  'error.Operation.Blend.Breakthrough': 'Die Verrundung bricht in die Fläche {o0} ein.',
+  'error.Operation.Blend.Breakthrough': 'Die Verrundung oder Fase bricht in die Fläche {o0} ein.',
   'error.Operation.Blend.ConsumesBody':
-    'Die Verrundung entlang {o0} würde den ganzen Körper entfernen. Einen kleineren Radius wählen.',
+    'Die Verrundung oder Fase entlang {o0} würde den ganzen Körper entfernen. Ein kleineres Maß wählen.',
   'error.Operation.Blend.SplitsBody':
-    'Die Verrundung entlang {o0} würde den Körper in getrennte Stücke teilen. Einen kleineren Radius wählen.',
-  'error.Operation.Blend.NotManifold': 'Die Verrundung hinterließe Kanten mit einer oder drei Flächen.',
-  'error.Operation.Blend.Touching': 'Die Verrundung berührt {o0} ohne gemeinsame Kante.',
-  'error.Operation.Blend.Unnamed': 'Interner Fehler: Eine Fläche der Verrundung hat keinen Namen.',
+    'Die Verrundung oder Fase entlang {o0} würde den Körper in getrennte Stücke teilen. Ein kleineres Maß wählen.',
+  'error.Operation.Blend.NotManifold': 'Die Verrundung oder Fase hinterließe Kanten mit einer oder drei Flächen.',
+  'error.Operation.Blend.Touching': 'Die Verrundung oder Fase berührt {o0} ohne gemeinsame Kante.',
+  'error.Operation.Blend.Unnamed': 'Interner Fehler: Eine Fläche der Verrundung oder Fase hat keinen Namen.',
   'error.Operation.Blend.Unsupported.RunOut':
-    'Die Flächen an {o0} werden irgendwo tangential; eine solche Verrundung lässt sich noch nicht bauen.',
+    'Die Flächen entlang {o0} werden irgendwo tangential; so eine Verrundung oder Fase lässt sich noch nicht bauen.',
   'error.Operation.Blend.Unsupported.Surface':
-    'Die Verrundung entlang {o0} lässt sich noch nicht bauen: Verrundet werden nur gerade und kreisförmige Kanten zwischen Flächen, die entlang der Kante ihre Form behalten.',
+    'Die Verrundung oder Fase entlang {o0} lässt sich noch nicht bauen: Nur gerade und kreisförmige Kanten zwischen Flächen, die entlang der Kante ihre Form behalten, werden bearbeitet.',
   'error.Operation.Blend.Unsupported.Overflow':
-    'Die Verrundung entlang {o0} würde als Klippenkante an der Kante {o1} entlangrollen; das lässt sich noch nicht bauen. Einen kleineren Radius wählen.',
+    'Die Verrundung oder Fase entlang {o0} würde als Klippenkante an {o1} entlangrollen; das lässt sich noch nicht bauen. Ein kleineres Maß wählen.',
   'error.Operation.Blend.Unsupported.Vertex':
-    'Die Verrundungen lassen sich bei {o0} noch nicht verbinden: Eine Ecke, an der alle Kanten verrundet werden, entsteht nur als Kugel bei gleichen Radien.',
+    'Die Blends lassen sich bei {o0} noch nicht verbinden: Eine Ecke, an der alle Kanten bearbeitet werden, entsteht nur als Kugel gleicher Radien oder als ebene Ecke von Fasen.',
   'error.Operation.Blend.Unsupported.Support':
-    'Die Verrundung entlang {o0} würde über die glatte Kante {o1} auf die nächste Fläche wechseln; das lässt sich noch nicht bauen.',
+    'Die Verrundung oder Fase entlang {o0} ginge über die glatte Kante {o1} von einer Fläche auf die nächste; das lässt sich noch nicht bauen.',
   'error.Operation.Blend.Unsupported.Ring':
-    'Die Verrundung der geschlossenen Kante {o0} wird unterwegs von etwas geschnitten; das lässt sich noch nicht bauen.',
+    'Die Verrundung oder Fase der geschlossenen Kante {o0} wird unterwegs von etwas geschnitten; das lässt sich noch nicht bauen.',
   'error.Operation.Blend.Unsupported.Strip':
-    'Auf {o0} liegt etwas, das die Verrundung entfernen würde, etwa eine Bohrung oder eine andere Kante; das lässt sich noch nicht bauen.',
+    'Auf {o0} liegt etwas, das die Verrundung oder Fase entfernen würde, etwa ein Loch oder eine andere Kante; das lässt sich noch nicht bauen.',
   'error.Operation.Blend.Unsupported.Fold':
-    'Die Verrundung entlang {o0} ist größer als die Krümmung des Bogens, dem sie folgt, und die Verrundungen daneben können dort nicht übernehmen; das lässt sich noch nicht bauen. Einen kleineren Radius wählen.',
+    'Die Verrundung oder Fase entlang {o0} ist größer als die Krümmung des Bogens, dem sie folgt, und die Blends daneben können dort nicht übernehmen; das lässt sich noch nicht bauen. Ein kleineres Maß wählen.',
   'error.Operation.Blend.Unsupported.Crease':
-    'Die Verrundung kann den Knick quer zur Kette bei {o0} nicht überqueren, wo ein verdrehter Sweep einen Krümmungssprung seines Pfads passiert.',
+    'Die Verrundung oder Fase kann den Knick quer zur Kette bei {o0} nicht überqueren, wo ein verdrehter Sweep über einen Sprung der Krümmung seines Pfads läuft.',
   'error.Operation.Boolean.OpenOperand': '{o0} ist nicht geschlossen.',
   'error.Operation.Boolean.ToleranceExceeded': 'Die Verknüpfung bräuchte eine Toleranz über der Obergrenze.',
   'error.Operation.Boolean.BelowMinimumSize': '{o0} und {o1} kommen sich näher als die Mindestgröße.',
@@ -781,6 +804,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'einem Punkt.',
   'error.Operation.Boolean.SheetOperands': '{o0} ist ein Sheet, das diese Verknüpfung nicht verarbeiten kann.',
   'error.Operation.Boolean.NotDividing': 'Das Sheet {o0} teilt den Körper nicht: Sein Rand liegt in ihm.',
+  'error.Operation.Boolean.Unresolved':
+    'Die Schnitte entscheiden nicht, was von {o0} bleibt: Die Körper berühren sich zu knapp.',
   'error.Operation.Boolean.SeamedRing':
     'Die geschlossene Edge {o0} hat eine Naht in ihrer Curve, über die hinweg sie nicht geschnitten werden kann.',
   'error.Operation.Boolean.Touching': '{o0} und {o1} berühren sich ohne gemeinsame Kante.',

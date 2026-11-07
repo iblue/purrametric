@@ -18,11 +18,15 @@ impl BlendSurface {
     /// come from S_u at v = 0, π/2 and π (M′ ± X′ and M′ + Y′). The tolerance of the zeros is the angular resolution,
     /// as in [`BlendSurface::band_folds`]: u runs along the spine as a length, so S_u · a is a ratio of lengths, the
     /// sine of an angle. [`WaveZeros::None`] where the circle moves along its axis everywhere, or where it contracts
-    /// to a point (no axis).
+    /// to a point (no axis). None on a chord too, whose band folds only with a contact curve
+    /// ([`BlendSurface::band_folds`]).
     ///
     /// # Cost
     /// Three evaluations of the fit with the first derivatives and one of the circle.
     pub fn fold_places(&self, u: f64) -> WaveZeros {
+        if self.is_chord() {
+            return WaveZeros::None;
+        }
         let circle = self.circle(u);
         let Some(axis) = circle.x.cross(circle.y).normalized() else {
             return WaveZeros::None;

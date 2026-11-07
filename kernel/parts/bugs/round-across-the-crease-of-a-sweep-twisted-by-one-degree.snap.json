@@ -1,0 +1,81 @@
+{
+  "test": "bugs/round-across-the-crease-of-a-sweep-twisted-by-one-degree",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 3,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.Unsupported.Crease"
+  },
+  "hash": "dcb3bf54ddbfaa44",
+  "bodies": [
+    {
+      "name": "Sweep 2 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 20,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 154772.9246367044,
+      "area": 20953.558197311595,
+      "centroid": [
+        3.593532001797297,
+        -0.02811642507798576,
+        54.18021837014683
+      ],
+      "min": [
+        -29.778826079726727,
+        -12.536511559737265,
+        -2.965948740541278e-10
+      ],
+      "max": [
+        59.12152520662112,
+        12.536511559678742,
+        123.87560610720847
+      ],
+      "faceNames": [
+        "Sweep 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
+        "Sweep 2 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 1)",
+        "Sweep 2 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)",
+        "Sweep 2 · Side(Sketch 1 / Line 2, Sketch 2 / Arc 1)",
+        "Sweep 2 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1)",
+        "Sweep 2 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 1)",
+        "Sweep 2 · Side(Sketch 1 / Line 3, Sketch 2 / Line 1)",
+        "Sweep 2 · Side(Sketch 1 / Line 4, Sketch 2 / Arc 1)",
+        "Sweep 2 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1)",
+        "Sweep 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 3
+      }
+    },
+    {
+      "feature": "Sweep 2",
+      "counters": {
+        "CurveEvaluations": 1277,
+        "Projections": 2,
+        "QuadratureIntervals": 8,
+        "SurfaceEvaluations": 736
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "CurveEvaluations": 479,
+        "SurfaceEvaluations": 38
+      }
+    }
+  ]
+}

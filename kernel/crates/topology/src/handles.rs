@@ -1263,8 +1263,9 @@ impl<'w> EdgeMut<'w> {
     /// `tol` ≤ `MAX_LOCAL_TOL`; operations check beforehand and fail. Otherwise
     /// [`pm_errors::BugKind::LocalInvariant`].
     pub fn set_tol(&mut self, tol: f64) {
+        let bound = self.world.tolerance_bound();
         let e = self.world.edges.get_mut(self.id);
-        e.tol = local_tol(Some(tol), e.name.as_ref());
+        e.tol = local_tol(Some(tol), e.name.as_ref(), bound);
     }
 
     /// Records that the two faces join tangentially along the edge.
@@ -1304,8 +1305,9 @@ impl<'w> VertexMut<'w> {
     /// `tol` ≤ `MAX_LOCAL_TOL`; operations check beforehand and fail. Otherwise
     /// [`pm_errors::BugKind::LocalInvariant`].
     pub fn set_tol(&mut self, tol: f64) {
+        let bound = self.world.tolerance_bound();
         let v = self.world.vertices.get_mut(self.id);
-        v.tol = local_tol(Some(tol), v.name.as_ref());
+        v.tol = local_tol(Some(tol), v.name.as_ref(), bound);
     }
 
     /// Raises the local tolerance to `tol` if that is coarser than the tolerance that applies; otherwise nothing is

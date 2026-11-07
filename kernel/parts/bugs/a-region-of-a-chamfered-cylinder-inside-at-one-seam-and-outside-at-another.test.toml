@@ -1,0 +1,5 @@
+description = "A region whose seams contradict each other: the boolean fails instead of raising a bug."
+
+[fails]
+feature = "Extrude 2"
+error = "Operation.Boolean.Unresolved"

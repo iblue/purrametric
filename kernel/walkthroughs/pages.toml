@@ -57,6 +57,13 @@ sample = true
 function = "Surface::blend"
 tier = "Function"
 kind = "blend"
-only = ["edge-of-a-block", "rim-of-a-cylinder", "curved-supports"]
+only = [
+  "edge-of-a-block",
+  "rim-of-a-cylinder",
+  "curved-supports",
+  "chamfer-edge-of-a-block",
+  "chamfer-rim-of-a-hole",
+  "chamfer-rim-to-an-apex",
+]
 steps = ["fold.", "procedural.", "blend.B1"]
 start = ["edge-of-a-block", 1, "fold.symmetry"]

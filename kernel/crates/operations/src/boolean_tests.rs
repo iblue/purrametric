@@ -1759,3 +1759,27 @@ fn a_tube_on_a_face_touching_its_edge_meets_it_at_a_vertex() {
         assert_eq!(lines, 2, "the end edge is split at the touch, shifted by {shift}");
     }
 }
+
+#[test]
+fn a_prism_whose_slanted_side_meets_a_wall_next_to_its_apex_edge_on_the_wall_unites_with_it() {
+    // A block 20 × 25 × 40 and a triangular prism (19.5, 0), (45, 0), (20 + δ, 24) from z = −1 to 41. Its slanted side
+    // crosses the wall x = 20 of the block at 1.3°, at y* = 24 · 0.5 / (0.5 + δ), δ / tan α below its apex edge, which
+    // lies δ beyond the wall. Within the tolerance of the wall (δ = 3.7·10⁻⁶) the line of the two planes lies inside the
+    // zone of the angle around the apex edge: it is that edge. The volume is that of the general case, whatever δ:
+    // the block, the prism, less the triangle 0.5 × y* of the prism behind the wall over the 40 of the block.
+    for delta in [0.0, 3.7e-6, 1e-3] {
+        let mut world = World::new();
+        let block = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 25.0, 40.0));
+        let prism = prism_at(
+            &mut world,
+            2,
+            &[(19.5, 0.0), (45.0, 0.0), (20.0 + delta, 24.0)],
+            -1.0,
+            42.0,
+        );
+        name_all(&mut world);
+        let behind = 24.0 * 0.5 / (0.5 + delta);
+        let volume = 20.0 * 25.0 * 40.0 + 25.5 * 24.0 / 2.0 * 42.0 - 0.5 * behind / 2.0 * 40.0;
+        run(&mut world, block, &[prism], BoolOp::Unite, &[volume]);
+    }
+}

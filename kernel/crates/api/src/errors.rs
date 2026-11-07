@@ -177,6 +177,17 @@ impl Coded for ParameterError {
             ParameterError::NothingToBlend => {
                 data.segment("NothingToBlend");
             }
+            ParameterError::ChamferAngleOutOfRange { angle } => {
+                data.segment("ChamferAngleOutOfRange").number(*angle);
+            }
+            ParameterError::ChamferAngleMissesSupport { edge, opening } => {
+                data.segment("ChamferAngleMissesSupport")
+                    .objects([edge])
+                    .number(*opening);
+            }
+            ParameterError::ChamferOpeningVaries { edge } => {
+                data.segment("ChamferOpeningVaries").objects([edge]);
+            }
             ParameterError::PierceFailed { edge, near } => {
                 data.segment("PierceFailed").objects([edge]);
                 data.position = Some(*near);
@@ -336,6 +347,9 @@ impl Coded for BooleanError {
             BooleanError::SeamedRing(_) => {
                 data.segment("SeamedRing");
             }
+            BooleanError::Unresolved(_) => {
+                data.segment("Unresolved");
+            }
             BooleanError::IntersectionFailed(_, why) => {
                 data.segment("IntersectionFailed");
                 data.segment(match why {
@@ -370,6 +384,9 @@ impl Coded for BlendError {
             }
             BlendError::Consumed(_) => {
                 data.segment("Consumed");
+            }
+            BlendError::CannotRunOut(..) => {
+                data.segment("CannotRunOut");
             }
             BlendError::TooBig(..) => {
                 data.segment("TooBig");

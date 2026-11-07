@@ -101,6 +101,23 @@ pub fn larger_tolerance(a: f64, b: f64) -> f64 {
     )
 }
 
+/// True if the tolerance `tol` lies above [`MAX_LOCAL_TOL`], the bound of a stored tolerance: a vertex or an edge would
+/// take it as a bug. A tolerance at the bound is kept.
+///
+/// # Preconditions
+/// `tol` is not NaN.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn exceeds_local_tolerance(tol: f64) -> bool {
+    compare_exact(
+        tol,
+        MAX_LOCAL_TOL,
+        "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
+    ) == Ordering::Greater
+}
+
 /// `tol`, at least [`LINEAR_RESOLUTION`], the lower bound of every tolerance: an empty tolerance means this value. Only
 /// for tolerances; a measured deviation reported as such keeps its value.
 ///
@@ -259,6 +276,26 @@ pub fn is_tangent_within(angle: f64, curvature_difference: f64, tol: f64) -> boo
     classify(angle, open.max(ANGULAR_RESOLUTION)) == Comparison::Within
 }
 
+/// How far from a curve along which two surfaces cross at an angle α, whose sine is `sine`, they stay within the
+/// tolerance `tol` of each other by their first order: across the curve they part by d · sin α at the distance d, which
+/// reaches the tolerance at d = tol / sin α. The half width of the zone of the crossing; infinite where the surfaces
+/// do not part (sin α = 0), and never below `tol`. A curve within that distance of the crossing, along it, is the
+/// crossing to what the surfaces are tolerated.
+///
+/// # Preconditions
+/// `tol` ≥ 0, `sine` not NaN.
+///
+/// # Cost
+/// O(1).
+pub fn first_order_reach(sine: f64, tol: f64) -> f64 {
+    assert!(tol >= 0.0, "a tolerance is not negative, got {tol}");
+    assert!(!sine.is_nan(), "a sine is a number");
+    if sine == 0.0 {
+        return f64::INFINITY;
+    }
+    tol / sine.abs().min(1.0)
+}
+
 /// How far from a point where two curves or surfaces touch they stay within the tolerance `tol` of each other by
 /// their second order along a direction in which their curvatures differ by `curvature_difference` (for surfaces an
 /// eigenvalue of the difference of their second fundamental forms): the distance d = √(2 · tol / |Δκ|) at which
@@ -320,6 +357,27 @@ pub fn touch_zone(gap: f64, curvature_difference: f64, tol: f64) -> Comparison {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tolerance_at_the_bound_is_kept_and_one_above_exceeds_it() {
+        assert!(!exceeds_local_tolerance(MAX_LOCAL_TOL));
+        assert!(!exceeds_local_tolerance(LINEAR_RESOLUTION));
+        assert!(exceeds_local_tolerance(MAX_LOCAL_TOL * (1.0 + f64::EPSILON)));
+    }
+
+    #[test]
+    fn the_zone_of_a_crossing_is_the_tolerance_over_the_sine_of_its_angle() {
+        // At 30° the surfaces part by half the distance: the zone reaches twice the tolerance.
+        assert!((first_order_reach(0.5, 1e-5) - 2e-5).abs() < 1e-20);
+        assert!(
+            (first_order_reach(-0.5, 1e-5) - 2e-5).abs() < 1e-20,
+            "the side of the angle does not matter"
+        );
+        // Perpendicular, the zone is the tolerance itself, and a rounded sine above 1 does not shrink it.
+        assert_eq!(first_order_reach(1.0, 1e-5), 1e-5);
+        assert_eq!(first_order_reach(1.0 + f64::EPSILON, 1e-5), 1e-5);
+        assert_eq!(first_order_reach(0.0, 1e-5), f64::INFINITY);
+    }
 
     #[test]
     fn the_angle_of_a_touch_is_the_curvature_over_the_width_of_its_zone() {

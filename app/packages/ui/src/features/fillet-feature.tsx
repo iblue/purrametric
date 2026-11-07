@@ -1,17 +1,15 @@
 // The fillet feature: sets of edges (or faces, whose edges are rounded) with one radius each, whether edges that
 // continue a chosen edge tangentially are taken along, and what a round does where it overflows a sharp edge.
 import type { FilletSet, Overflow, Revived } from '@purrametric/protocol';
-import { inputView, type AppState, viewObjects } from '@purrametric/store';
+import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
-import { useTranslate, useUiContext } from '../context';
-import { Icon } from '../icons';
+import { AddSetButton, newTargets, RemoveSetButton, setField as blendSetField, withSet } from './blend-sets';
 import { CheckField, ChoiceField, type ChoiceOption, MeasureField, Section, SelectionBox } from './fields';
 import {
   type FeatureMeasures,
   type FeatureModule,
   type FeaturePageProps,
-  nameListField,
   openPage,
   type PickedObject,
   type SelectionField,
@@ -47,16 +45,6 @@ const OVERFLOW_OPTIONS: readonly ChoiceOption<Overflow>[] = [
   { value: 'keepSurface', label: 'fillet.overflow.keepSurface' },
 ];
 
-/** The id of the selection field of a set. */
-function setFieldId(index: number): string {
-  return `set:${index}`;
-}
-
-/** The parameters with one set changed. */
-function withSet(spec: FilletSpec, index: number, set: RoundSet): FilletSpec {
-  return { ...spec, sets: spec.sets.map((existing, i) => (i === index ? set : existing)) };
-}
-
 /** The radii of a fillet, one per set. */
 export const FILLET_MEASURES: FeatureMeasures<FilletSpec> = {
   unit: () => 'length',
@@ -64,20 +52,15 @@ export const FILLET_MEASURES: FeatureMeasures<FilletSpec> = {
   value: (spec, parameter) => (parameter.type === 'radius' ? (spec.sets[parameter.set]?.radius ?? null) : null),
   withValue(spec, parameter, radius) {
     const set = parameter.type === 'radius' ? spec.sets[parameter.set] : undefined;
-    return parameter.type === 'radius' && set ? withSet(spec, parameter.set, { ...set, radius }) : spec;
+    return parameter.type === 'radius' && set
+      ? withSet<RoundSet, FilletSpec>(spec, parameter.set, { ...set, radius })
+      : spec;
   },
 };
 
 /** The selection field of the set at an index. */
 function setField(index: number): SelectionField<'fillet'> {
-  return nameListField(
-    { id: setFieldId(index), label: 'fillet.targets', hint: 'fillet.targetsHint', kinds: ['edge', 'face'] },
-    (spec) => spec.sets[index]?.targets ?? [],
-    (spec, targets) => {
-      const set = spec.sets[index];
-      return set ? withSet(spec, index, { ...set, targets }) : spec;
-    },
-  );
+  return blendSetField<RoundSet, FilletSpec>(index, { label: 'fillet.targets', hint: 'fillet.targetsHint' });
 }
 
 /** Whether every set has targets and a positive radius. */
@@ -93,25 +76,15 @@ function complete(spec: FilletSpec): boolean {
  * None.
  */
 export function newFillet(state: AppState, on: PickedObject | null = null): FilletSpec {
-  const objects = viewObjects(inputView(state));
-  const targets =
-    on?.kind === 'edge'
-      ? [on.name]
-      : state.selection.filter((name) => {
-          const kind = objects.get(name)?.kind;
-          return kind === 'face' || kind === 'edge';
-        });
   return {
     type: 'fillet',
-    sets: [{ targets, radius: DEFAULT_FILLET_RADIUS }],
+    sets: [{ targets: newTargets(state, on), radius: DEFAULT_FILLET_RADIUS }],
     propagate: true,
     overflow: DEFAULT_FILLET_OVERFLOW,
   };
 }
 
 function FilletPage({ spec, change, failure }: FeaturePageProps<'fillet'>) {
-  const t = useTranslate();
-  const { ui } = useUiContext();
   return (
     <>
       {spec.sets.map((set, index) => (
@@ -123,36 +96,22 @@ function FilletPage({ spec, change, failure }: FeaturePageProps<'fillet'>) {
             label="fillet.radius"
             unit="length"
             value={set.radius}
-            change={(radius) => change(withSet(spec, index, { ...set, radius }))}
+            change={(radius) => change(withSet<RoundSet, FilletSpec>(spec, index, { ...set, radius }))}
           />
           {spec.sets.length > 1 && (
-            <div className="pm-buttons">
-              <button
-                className="pm-btn"
-                onClick={() => {
-                  ui.setState({ activeField: setFieldId(0) });
-                  change({ ...spec, sets: spec.sets.filter((_, i) => i !== index) });
-                }}
-              >
-                <Icon name="trash" />
-                {t('fillet.removeSet')}
-              </button>
-            </div>
+            <RemoveSetButton
+              label="fillet.removeSet"
+              remove={() => change({ ...spec, sets: spec.sets.filter((_, i) => i !== index) })}
+            />
           )}
         </Section>
       ))}
       <Section title="fillet.options" icon="fillet">
-        <div className="pm-buttons">
-          <button
-            className="pm-btn"
-            onClick={() => {
-              ui.setState({ activeField: setFieldId(spec.sets.length) });
-              change({ ...spec, sets: [...spec.sets, { targets: [], radius: DEFAULT_FILLET_RADIUS }] });
-            }}
-          >
-            {t('fillet.addSet')}
-          </button>
-        </div>
+        <AddSetButton
+          label="fillet.addSet"
+          index={spec.sets.length}
+          add={() => change({ ...spec, sets: [...spec.sets, { targets: [], radius: DEFAULT_FILLET_RADIUS }] })}
+        />
         <CheckField
           label="fillet.propagate"
           checked={spec.propagate}

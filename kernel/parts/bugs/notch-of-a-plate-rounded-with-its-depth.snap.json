@@ -18,7 +18,7 @@
       "centroid": [
         0.7209162045088658,
         1.5183140858378,
-        12.69699908780106
+        12.696999087801059
       ],
       "min": [
         -349.25,
@@ -218,7 +218,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 33,
-        "CurveEvaluations": 4364,
+        "CurveEvaluations": 4386,
         "CurveSurfaceIntersections": 38,
         "LeafCopies": 13,
         "Projections": 610,

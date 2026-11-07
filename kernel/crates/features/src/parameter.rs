@@ -1,5 +1,5 @@
 //! Where the lengths and angles of a feature's parameters lie in space: for each of them (the length of an extrusion,
-//! the angle of a revolution, the radius of a set of a fillet, the distance of a construction plane) the line or the
+//! the angle of a revolution, the radius of a set of a fillet, the measures of a chamfer, the distance of a construction plane) the line or the
 //! circle along which its value is measured, in the state before the feature. An application draws a mark there and
 //! lets the user drag it to change the value. The feature decides where, because only it knows from which objects it
 //! builds; the application only evaluates the line or the circle at the value it shows.
@@ -25,6 +25,12 @@ pub enum FeatureParameter {
     Second,
     /// The radius of the set of a fillet with this index.
     Radius(usize),
+    /// The width or the first offset of the set of a chamfer with this index.
+    ChamferFirst(usize),
+    /// The second offset of the set of a chamfer with this index.
+    ChamferSecond(usize),
+    /// The angle of the set of a chamfer with this index.
+    ChamferAngle(usize),
     /// The distance of a construction plane from the plane it is offset from.
     Distance,
     /// The angle of a construction plane about its line.

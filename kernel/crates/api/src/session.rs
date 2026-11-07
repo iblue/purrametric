@@ -160,10 +160,11 @@ struct OpenSketch {
     previewed: Option<Sketch>,
     /// The state before the sketch: what its derivations take geometry from.
     input: State,
-    /// The edges of `input` in the plane of the sketch, which the pointer snaps to, once they were asked for. Neither
-    /// the input nor the frame changes while a sketch is open, and projecting every edge is the costly part of the
-    /// question that is asked again at every click.
-    snap_curves: Option<Arc<Vec<SnapCurve>>>,
+    /// The edges and the curves of the shown sketches of `input` in the plane of the sketch, which the pointer snaps
+    /// to, once they were asked for, with the hidden features they leave out. Neither the input nor the frame changes
+    /// while a sketch is open, and projecting every curve is the costly part of the question that is asked again at
+    /// every click; hiding or showing a sketch meanwhile makes them anew.
+    snap_curves: Option<(Vec<Name>, Arc<Vec<SnapCurve>>)>,
 }
 
 impl OpenSketch {
@@ -519,10 +520,15 @@ impl SessionState {
             RequestBody::SnapPoints { anchor } => {
                 let open = self.sketch.as_mut().ok_or(Refusal::WrongState("SketchOpen"))?;
                 let sketch = open.history.current();
-                let outside = open
-                    .snap_curves
-                    .get_or_insert_with(|| Arc::new(open.input.snap_curves(sketch.frame())))
-                    .clone();
+                let hidden = self.history.current().part.hidden();
+                let outside = match &open.snap_curves {
+                    Some((made_with, curves)) if made_with.iter().eq(hidden.iter().copied()) => curves.clone(),
+                    _ => {
+                        let curves = Arc::new(open.input.snap_curves(sketch.frame(), &hidden));
+                        open.snap_curves = Some((hidden.into_iter().cloned().collect(), curves.clone()));
+                        curves
+                    }
+                };
                 let points = snap_point_views(sketch, &outside, *anchor, &mut self.names)?;
                 Ok(ReplyBody::SnapPoints { points })
             }

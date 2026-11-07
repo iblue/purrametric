@@ -260,6 +260,9 @@ pub enum SnapKindView {
 pub struct SnapPointView {
     /// Where, in the sketch's coordinates.
     pub position: [f64; 3],
+    /// Where the pointer finds it, in the sketch's coordinates: `position`, but for the middle and the centre of a
+    /// curve outside the plane of the sketch where that curve has them, off the plane.
+    pub seen: [f64; 3],
     /// What it is.
     pub kind: SnapKindView,
 }

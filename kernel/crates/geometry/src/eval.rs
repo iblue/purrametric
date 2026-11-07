@@ -463,6 +463,22 @@ pub trait CurveEval {
         }
     }
 
+    /// The range of the parameter from `t` over the arc length `length` ([`CurveEval::parameter_reach`]) towards smaller
+    /// parameters if `backwards`, as far as the curve is defined there: a curve traced along an intersection ends where
+    /// its branch ends, which may lie nearer than `length`, and it must not be asked beyond. None if nothing of that
+    /// range lies in the domain.
+    ///
+    /// # Preconditions
+    /// `length` ≥ 0.
+    ///
+    /// # Cost
+    /// One evaluation of the first derivative and [`CurveEval::domain`] over the range.
+    fn defined_reach(&self, t: f64, length: f64, backwards: bool) -> Option<(f64, f64)> {
+        let reach = self.parameter_reach(t, length);
+        let (t0, t1) = if backwards { (t - reach, t) } else { (t, t + reach) };
+        self.domain(t0, t1).range.map(|defined| (defined.lo(), defined.hi()))
+    }
+
     /// The period of a closed curve, otherwise empty.
     fn period(&self) -> Option<f64>;
 
@@ -826,6 +842,13 @@ mod tests {
         );
         assert_eq!(Curve::Circle(Circle::new(frame(), 2.0)).parameter_reach(1.0, 1.0), 0.5);
         assert_eq!(Curve::Circle(Circle::new(frame(), 2.0)).parameter_reach(1.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn the_defined_reach_of_an_unlimited_curve_is_the_reach_on_the_asked_side() {
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        assert_eq!(line.defined_reach(1.0, 3.0, false), Some((1.0, 4.0)));
+        assert_eq!(line.defined_reach(1.0, 3.0, true), Some((-2.0, 1.0)));
     }
 
     #[test]
