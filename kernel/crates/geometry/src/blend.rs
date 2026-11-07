@@ -2294,7 +2294,8 @@ impl Blended {
     /// let region = chord.surface_region((1.0, 2.0), (-0.5, 0.5));
     /// assert_eq!((region.min, region.max), (Vec2::new(1.0, -0.5), Vec2::new(2.0, 0.5)));
     /// ```
-    pub fn surface_region(&self, (u0, u1): (f64, f64), (v0, v1): (f64, f64)) -> Box2 {
+    pub fn surface_region(&self, us: (f64, f64), vs: (f64, f64)) -> Box2 {
+        let ((u0, u1), (v0, v1)) = (us, vs);
         let corners = Box2::from_points([
             self.on_surface(u0, v0),
             self.on_surface(u0, v1),

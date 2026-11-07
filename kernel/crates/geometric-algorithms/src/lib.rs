@@ -129,7 +129,8 @@ pub trait GeometricAlgorithmsCurve {
     /// normal plane with its centre on the spine within `tol`, otherwise a sweep surface. See [`SweptAlong`].
     ///
     /// # Parameters
-    /// - `t0`, `t1`: the range of the curve, in whose middle the orientation is read.
+    /// - `t0`: the start of the range of the curve, in whose middle the orientation is read.
+    /// - `t1`: the end of that range.
     /// - `spine`: the plane curve along which the curve moves.
     /// - `binormal`: the unit normal of the plane of the spine.
     /// - `span`: (at, to), the parameters of the spine where the piece starts (the curve lies there) and where it ends;
