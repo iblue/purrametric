@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use pm_numerics::Vec3;
 use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
@@ -12,7 +13,7 @@ use pm_protocol::feature::{
     FeatureSpec, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, Overflow, ParameterGeometryView, ParameterView,
     PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, RevolveExtent, Thread, ThreadExtent, ToolOperation,
 };
-use pm_protocol::model::{MeshQualityView, ModelView, ViewKind};
+use pm_protocol::model::{MeshQualityView, ModelView, ThreadView, ViewKind};
 use pm_protocol::name::NameBody;
 use pm_protocol::part::{FeatureEdit, FeatureStatus, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
 use pm_protocol::sketch::{
@@ -4000,12 +4001,16 @@ fn the_views_tell_the_threads_of_the_state_they_show_on_the_faces_of_its_bores()
     assert!(views[0].threads.is_empty(), "a block has no thread");
     let body = views[0].bodies[0].name;
     let point = point_on_top(&mut ui, [10.0, 5.0, 0.0]);
-    let (holed, views) = part(ui.send(RequestBody::Edit {
+    let (reply, header, envelope) = ui.send_raw(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: hole(point, body, true),
         },
         quality: None,
-    }));
+    });
+    let ReplyResult::Ok { body: reply } = reply.result else {
+        panic!("refused")
+    };
+    let (holed, views) = part(reply);
     let feature = holed.features.last().expect("the hole");
     assert_eq!(feature.status, FeatureStatus::Ok);
     let main = view_of(&views, ViewKind::Main);
@@ -4025,6 +4030,52 @@ fn the_views_tell_the_threads_of_the_state_they_show_on_the_faces_of_its_bores()
     }
     let hole_name = feature.name;
 
+    // Its outlines: a circle of the major diameter where the thread begins and one where it ends, here at the top and
+    // the bottom of the block, 8 apart.
+    let at = views
+        .iter()
+        .position(|v| v.kind == ViewKind::Main)
+        .expect("the main view");
+    let outlines = header["result"]["body"]["views"][at]["threads"][0]["outlines"]
+        .as_array()
+        .expect("the outlines");
+    let buffers = pm_protocol::split_envelope(&envelope).expect("an envelope").buffers;
+    let centres: Vec<Vec3> = outlines
+        .iter()
+        .map(|outline| {
+            let offset = usize::try_from(outline["offset"].as_u64().expect("an offset")).expect("small");
+            let len = usize::try_from(outline["len"].as_u64().expect("a length")).expect("small");
+            let bytes = &buffers[offset..offset + size_of::<f32>() * len];
+            let values: Vec<f64> = bytes
+                .as_chunks::<{ size_of::<f32>() }>()
+                .0
+                .iter()
+                .map(|&b| f64::from(f32::from_le_bytes(b)))
+                .collect();
+            let points: Vec<Vec3> = values
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|&[x, y, z]| Vec3::new(x, y, z))
+                .collect();
+            assert!(points.len() > 8, "a circle, sampled");
+            assert!(points[0].dist(points[points.len() - 1]) < 1e-5, "closed");
+            // The centre of the samples once each: the last closes the circle on the first.
+            let once = &points[..points.len() - 1];
+            let centre = once.iter().fold(Vec3::ZERO, |sum, &p| sum + p) * (1.0 / once.len() as f64);
+            for p in &points {
+                assert!(
+                    (p.dist(centre) - 3.0).abs() < 0.02,
+                    "on the major diameter: {}",
+                    p.dist(centre)
+                );
+            }
+            centre
+        })
+        .collect();
+    assert_eq!(centres.len(), 2);
+    assert!((centres[0].dist(centres[1]) - 8.0).abs() < 1e-3, "{centres:?}");
+
     // The preview of the hole without its thread shows none, and its input, the base view, none either.
     let (_, views, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Replace {
@@ -4043,7 +4094,11 @@ fn the_views_tell_the_threads_of_the_state_they_show_on_the_faces_of_its_bores()
         },
         quality: None,
     }));
-    assert_eq!(view_of(&views, ViewKind::Preview).threads, main.threads);
+    let threads = |view: &ModelView| -> Vec<(NameId, Thread, Vec<NameId>, usize)> {
+        let of = |t: &ThreadView| (t.feature, t.thread.clone(), t.faces.clone(), t.outlines.len());
+        view.threads.iter().map(of).collect()
+    };
+    assert_eq!(threads(view_of(&views, ViewKind::Preview)), threads(main));
     part(ui.send(RequestBody::EndPreview));
 
     // Behind the rollback marker or suppressed, the hole puts no thread on the part; back, it does again.
@@ -4056,7 +4111,7 @@ fn the_views_tell_the_threads_of_the_state_they_show_on_the_faces_of_its_bores()
         edit: FeatureEdit::SetRollback { position: 4 },
         quality: None,
     }));
-    assert_eq!(views[0].threads, main.threads);
+    assert_eq!(threads(&views[0]), threads(main));
     let (_, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Suppress {
             feature: hole_name,

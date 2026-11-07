@@ -10,11 +10,13 @@
 //! of every face at each switch.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_analysis::{FaceMesh as KernelMesh, MeshQuality, Tessellation};
-use pm_features::{Feature, Part, State};
-use pm_geometry::Surface;
+use pm_features::State;
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{Curve, Surface};
 use pm_naming::Name;
 use pm_protocol::model::{
     BodyView, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView, PlaneDisplay, ThreadView, ViewKind,
@@ -77,8 +79,7 @@ impl ViewCache {
 
     /// The change that brings the UI's view of this kind to `state` at `quality`, and the state taken as sent. The
     /// first change resets the view. The sketches and construction planes of the features named in `hidden` are left
-    /// out. The threads are those `features`, the features whose results `state` holds, put on its faces
-    /// ([`thread_views`]).
+    /// out. The threads are those of `state` ([`thread_views`]).
     ///
     /// The state is tessellated incrementally from the state sent last at the same quality, if the view keeps that
     /// quality and the state is of the same family; else anew. The quality becomes the one used last; a quality not
@@ -86,8 +87,7 @@ impl ViewCache {
     /// holds the meshes of the other quality.
     ///
     /// # Preconditions
-    /// `state` is the state after a feature: every edge and vertex has a name. `features` are the features whose
-    /// results it holds (e.g. [`applied_features`] of the part whose state it is).
+    /// `state` is the state after a feature: every edge and vertex has a name.
     ///
     /// # Cost
     /// The tessellation of the faces whose meshes can have changed (all of them in a new family or at a quality the
@@ -97,7 +97,6 @@ impl ViewCache {
     pub fn update(
         &mut self,
         state: &State,
-        features: &[Feature],
         hidden: &[&Name],
         quality: MeshQuality,
         names: &mut NameTable,
@@ -156,7 +155,7 @@ impl ViewCache {
                 frame: frame_view(&p.frame),
             })
             .collect();
-        let threads = thread_views(state, features, names);
+        let threads = thread_views(state, quality, names, writer);
         let reset = self.held.is_none();
         // The level used moves to the front; a new one takes the place of the last.
         let used = kept.unwrap_or(MESH_LEVELS_PER_VIEW - 1);
@@ -191,35 +190,42 @@ impl ViewCache {
     }
 }
 
-/// The features whose results [`Part::current`] holds, the state the user sees: those before the first feature before
-/// the rollback marker that is not computed (e.g. one that failed), or before the marker.
+/// The cosmetic threads of `state` ([`State::threads`]) on its faces ([`pm_features::ThreadEntry::faces`]), with the feature that
+/// made each, in the order of the features, and their outlines ([`pm_features::ThreadEntry::outlines`]) as polylines at `quality`.
+/// A thread whose faces are all gone is left out.
+///
+/// Decision: the faces are found on every view, not kept with the entry: they follow from their names, which every
+/// state has, so that a later feature that splits or merges them is followed without a rule of its own.
 ///
 /// # Cost
-/// O(features before the marker) to find the first uncomputed one.
-pub fn applied_features(part: &Part) -> &[Feature] {
-    &part.features()[..part.first_uncomputed().unwrap_or(part.rollback())]
-}
-
-/// The cosmetic threads `features`, the features whose results `state` holds, put on its faces
-/// ([`Feature::threads`]), with the feature that made each, in the order of the features; the suppressed ones put
-/// none.
-///
-/// Decision: asked of the features on every view, not kept with the state: the faces of a thread follow from their
-/// names, which every state has, and a feature without a thread answers at once.
-///
-/// # Cost
-/// O(features), and per feature with a thread O(faces of the state × roots of their names).
-pub fn thread_views(state: &State, features: &[Feature], names: &mut NameTable) -> Vec<ThreadView> {
+/// Per thread O(faces of the state × roots of their names) per hole, and the sampling of two circles per hole.
+pub fn thread_views(
+    state: &State,
+    quality: MeshQuality,
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> Vec<ThreadView> {
     let world = state.world();
     let mut threads = Vec::new();
-    for feature in features.iter().filter(|f| !f.is_suppressed()) {
-        for threaded in feature.threads(state) {
-            threads.push(ThreadView {
-                feature: names.id(feature.name()),
-                thread: wire_thread(&threaded.thread),
-                faces: threaded.faces.iter().map(|&f| names.id(world.face(f).name())).collect(),
-            });
+    for entry in state.threads() {
+        let faces = entry.faces(state);
+        if faces.is_empty() {
+            continue;
         }
+        let outlines = entry
+            .outlines(state)
+            .into_iter()
+            .map(|circle| {
+                let points = Curve::Circle(circle).polyline(0.0, TAU, quality.chord(), Some(quality.angle()));
+                writer.push_f32(&flat(&points, None))
+            })
+            .collect();
+        threads.push(ThreadView {
+            feature: names.id(&entry.feature),
+            thread: wire_thread(&entry.thread),
+            faces: faces.iter().map(|&f| names.id(world.face(f).name())).collect(),
+            outlines,
+        });
     }
     threads
 }

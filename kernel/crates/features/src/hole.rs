@@ -35,8 +35,7 @@ use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
-use crate::state::State;
-use crate::thread::{Thread, ThreadExtent, ThreadedFaces, positive};
+use crate::thread::{Thread, ThreadEntry, ThreadExtent, ThreadPlacement, positive};
 use crate::tool::{THROUGH_ALL_MARGIN, ToolMotion, bodies_box, remove, resolve_scope, swept_body};
 
 /// The full angle of the point of the usual twist drill (DIN 1412), in rad: 118°. The default of
@@ -272,6 +271,8 @@ impl HoleFeature {
     /// 7. **Tools:** each half-section turned about the axis by a full turn ([`swept_body`]), its faces named by their
     ///    roles with the points of the instance as sources; the segment on the axis gives no face.
     /// 8. **Result:** per body of the scope one subtraction of all tools.
+    /// 9. **Thread:** with a thread, its entry in the state ([`ThreadEntry`]): the faces in the role `Bore`, and per
+    ///    instance that makes a tool its points, its axis from the start and the x axis of its sketch.
     ///
     /// # Errors
     /// Those of [`HoleFeature::check`]; [`FeatureError::Reference`] for a location or a body of the scope;
@@ -293,6 +294,7 @@ impl HoleFeature {
         let indices = self.indices(ctx, &targets);
         let reach_box = bodies_box(ctx.input(), &targets);
         let mut tools = Vec::with_capacity(instances.len());
+        let mut placements = Vec::new();
         for instance in &instances {
             let Some(reach) = self.reach(ctx, &targets, &reach_box, &indices, instance)? else {
                 continue;
@@ -303,6 +305,11 @@ impl HoleFeature {
             let name = move |world: &World, cell| cell_name(&feature, &sources, world, cell);
             let axis = Line::new(instance.point + instance.direction * reach.start, instance.direction);
             let plane = section_plane(instance, &axis);
+            placements.push(ThreadPlacement {
+                sources: instance.sources.clone(),
+                axis,
+                radial: instance.radial,
+            });
             let start = ctx.created(Token::Start, instance.sources.clone());
             tools.push(swept_body(
                 ctx,
@@ -313,7 +320,16 @@ impl HoleFeature {
                 name,
             )?);
         }
-        remove(ctx, &targets, &tools)
+        remove(ctx, &targets, &tools)?;
+        if let Some(thread) = &self.thread {
+            ctx.state_mut().push_thread(ThreadEntry {
+                feature: self.header.name().clone(),
+                role: Token::Bore,
+                thread: thread.clone(),
+                placements,
+            });
+        }
+        Ok(())
     }
 
     /// Whether the measures fit together, whatever the model: every measure above 0; the angles of a countersink and
@@ -433,39 +449,6 @@ impl HoleFeature {
             HoleHead::Countersink { .. } => locations.push(across(FeatureParameter::HeadDiameter)),
         }
         Ok(locations)
-    }
-
-    /// The threads of the feature in `state` ([`crate::Feature::threads`]): its thread on every face whose name, or one
-    /// of its parts if it was merged, stems from a bore of this feature (`Bore` of this feature as creator), so that
-    /// the pieces of a bore a later feature split and a bore merged with another face keep the thread. None without a
-    /// thread.
-    ///
-    /// Decision: found by the roots of the names, not by resolving a reference per instance: the instances are known
-    /// only while the feature regenerates, the roots in every later state.
-    ///
-    /// # Cost
-    /// O(faces of the world × roots of their names).
-    pub fn threads(&self, state: &State) -> Vec<ThreadedFaces> {
-        let Some(thread) = &self.thread else {
-            return Vec::new();
-        };
-        let feature = self.header.name();
-        let mut faces: Vec<FaceId> = state
-            .bodies()
-            .iter()
-            .flat_map(|&b| state.world().body(b).faces())
-            .filter(|f| f.name().roots().iter().any(|root| is_bore_of(root, feature)))
-            .map(|f| f.id())
-            .collect();
-        faces.sort_unstable();
-        faces.dedup();
-        if faces.is_empty() {
-            return Vec::new();
-        }
-        vec![ThreadedFaces {
-            thread: thread.clone(),
-            faces,
-        }]
     }
 
     /// The instances of step 3 of [`HoleFeature::regenerate`].
@@ -815,14 +798,6 @@ fn cell_name(feature: &Name, sources: &[Name], world: &World, cell: SweepCell) -
         SweepCell::Cap(_, SweepEnd::End) => Some(Name::created(feature.clone(), Token::End, sources.to_vec())),
         SweepCell::Rail(..) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => None,
     }
-}
-
-/// True if `root`, the root of a name or one of its variants, is the bore of the feature `feature`.
-fn is_bore_of(root: &Name, feature: &Name) -> bool {
-    matches!(
-        root.body(),
-        pm_naming::NameBody::Created { creator, role: Token::Bore, .. } if creator == feature
-    )
 }
 
 /// The depth of a countersink of diameter `head` and full angle `angle` down to a bore of diameter `bore`.

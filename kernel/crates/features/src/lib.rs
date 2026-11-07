@@ -73,7 +73,7 @@ pub use revolve::{RevolveExtent, RevolveFeature};
 pub use sketch_feature::SketchFeature;
 pub use state::{PlaneEntry, SketchEntry, State};
 pub use sweep_feature::SweepFeature;
-pub use thread::{Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ThreadedFaces};
+pub use thread::{Thread, ThreadDesignation, ThreadEntry, ThreadExtent, ThreadPlacement, ThreadStandard};
 pub use tool::{THROUGH_ALL_MARGIN, ToolOperation};
 
 /// The extensions of the features, to import with `use pm_features::prelude::*`.

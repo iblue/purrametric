@@ -70,7 +70,7 @@ pub struct ModelView {
 }
 
 /// A cosmetic thread on faces of the state: data for drawings, export and manufacturing, not geometry; the meshes of
-/// its faces show no thread.
+/// its faces show no thread, its outlines show where it lies.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -81,6 +81,9 @@ pub struct ThreadView {
     pub thread: Thread,
     /// The faces that carry it, never empty: all of them, also the pieces of a face a later feature split.
     pub faces: Vec<NameId>,
+    /// Its outlines as a drawing shows a cosmetic thread: per hole a circle of the major diameter where the thread
+    /// begins and one where it ends, each a closed polyline at the quality of the view, `x, y, z` per point.
+    pub outlines: Vec<F32Buffer>,
 }
 
 /// A body of the state.
@@ -234,7 +237,7 @@ mod tests {
     use crate::feature::ThreadExtent;
 
     #[test]
-    fn a_thread_carries_its_feature_its_numbers_and_its_faces_on_the_wire() {
+    fn a_thread_carries_its_feature_its_numbers_its_faces_and_its_outlines_on_the_wire() {
         let thread = ThreadView {
             feature: NameId(4),
             thread: Thread {
@@ -244,13 +247,14 @@ mod tests {
                 designation: None,
             },
             faces: vec![NameId(7), NameId(9)],
+            outlines: Vec::new(),
         };
         let json = serde_json::to_string(&thread).expect("serializes");
         assert_eq!(
             json,
             concat!(
                 r#"{"feature":4,"thread":{"majorDiameter":6.0,"pitch":1.0,"extent":{"type":"full"},"#,
-                r#""designation":null},"faces":[7,9]}"#
+                r#""designation":null},"faces":[7,9],"outlines":[]}"#
             )
         );
         assert_eq!(serde_json::from_str::<ThreadView>(&json).expect("parses"), thread);

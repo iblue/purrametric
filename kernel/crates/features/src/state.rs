@@ -13,6 +13,7 @@ use pm_topology::{BodyId, World};
 use crate::error::{FeatureError, FeatureWarning};
 use crate::index::NameIndex;
 use crate::reference::Located;
+use crate::thread::ThreadEntry;
 
 /// A curve in space with the range of its parameter that is meant, from its start to its end.
 pub(crate) type RangedCurve = (Curve, f64, f64);
@@ -58,7 +59,7 @@ pub struct PlaneEntry {
 }
 
 /// The state after a feature: all bodies in one world (one family of IDs), their order as the user sees it, the
-/// index of the names, the sketches solved so far and the construction planes.
+/// index of the names, the sketches solved so far, the construction planes and the cosmetic threads.
 ///
 /// A body is a body as the user sees it and always one connected piece. Bodies may touch and overlap; the invariants
 /// of the topology hold within a body. Solids and sheets stand in the same list. Bodies that arise from a body take
@@ -67,12 +68,13 @@ pub struct PlaneEntry {
 ///
 /// Invariants: `bodies` holds every body of `world` exactly once; `index` holds exactly the faces, edges and vertices
 /// of `world` under the roots of their names; no two faces, edges, vertices or bodies carry the same name; every
-/// sketch name occurs once in `sketches` and every plane name once in `planes`, each in the order of their features.
+/// sketch name occurs once in `sketches`, every plane name once in `planes` and every feature at most once in
+/// `threads`, each in the order of their features.
 /// Established by [`State::empty`] and by the naming at the end of every feature.
 ///
 /// # Cost
-/// The world (seven arenas, clone O(1)), 4 bytes per body, the index (clone O(1)) and a pointer per sketch and per
-/// plane. Cloning is O(bodies + sketches + planes) pointers and IDs.
+/// The world (seven arenas, clone O(1)), 4 bytes per body, the index (clone O(1)) and a pointer per sketch, per
+/// plane and per thread. Cloning is O(bodies + sketches + planes + threads) pointers and IDs.
 #[derive(Clone, Debug)]
 pub struct State {
     world: World,
@@ -80,6 +82,7 @@ pub struct State {
     index: NameIndex,
     sketches: Vec<Arc<SketchEntry>>,
     planes: Vec<Arc<PlaneEntry>>,
+    threads: Vec<Arc<ThreadEntry>>,
     /// What the feature that made this state said about it; nothing of the features before it.
     warnings: Vec<FeatureWarning>,
 }
@@ -94,6 +97,7 @@ impl State {
             index: NameIndex::new(),
             sketches: Vec::new(),
             planes: Vec::new(),
+            threads: Vec::new(),
             warnings: Vec::new(),
         }
     }
@@ -209,6 +213,24 @@ impl State {
             entry.name.to_text()
         );
         self.planes.push(Arc::new(entry));
+    }
+
+    /// The cosmetic threads so far, in the order of the features that made them.
+    pub fn threads(&self) -> impl Iterator<Item = &ThreadEntry> + '_ {
+        self.threads.iter().map(|t| &**t)
+    }
+
+    /// Appends a cosmetic thread.
+    ///
+    /// # Preconditions
+    /// No thread of the state comes from its feature: a feature makes at most one thread.
+    pub(crate) fn push_thread(&mut self, entry: ThreadEntry) {
+        assert!(
+            self.threads.iter().all(|t| t.feature != entry.feature),
+            "the feature {} makes one thread per state",
+            entry.feature.to_text()
+        );
+        self.threads.push(Arc::new(entry));
     }
 
     /// Every object of the kind `kind` that shares a root with `name`: faces, edges and vertices through the index,

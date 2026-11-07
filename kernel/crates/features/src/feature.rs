@@ -18,7 +18,6 @@ use crate::revolve::RevolveFeature;
 use crate::sketch_feature::SketchFeature;
 use crate::state::State;
 use crate::sweep_feature::SweepFeature;
-use crate::thread::ThreadedFaces;
 
 /// What every feature has apart from its parameters: its name and whether it is suppressed.
 ///
@@ -272,26 +271,6 @@ impl Feature {
             Feature::Chamfer(f) => f.regenerate(ctx),
             Feature::Hole(f) => f.regenerate(ctx),
             Feature::Plane(f) => f.regenerate(ctx),
-        }
-    }
-
-    /// The cosmetic threads the feature puts on faces of `state`, a state after it (usually the result of the part):
-    /// those of a hole with a thread ([`HoleFeature::threads`]); none for the other kinds.
-    ///
-    /// # Cost
-    /// For a hole with a thread O(faces of the world × roots of their names); O(1) otherwise.
-    pub fn threads(&self, state: &State) -> Vec<ThreadedFaces> {
-        match self {
-            Feature::Hole(f) => f.threads(state),
-            Feature::Sketch(_)
-            | Feature::Extrude(_)
-            | Feature::Revolve(_)
-            | Feature::Sweep(_)
-            | Feature::Loft(_)
-            | Feature::Boolean(_)
-            | Feature::Fillet(_)
-            | Feature::Chamfer(_)
-            | Feature::Plane(_) => Vec::new(),
         }
     }
 
