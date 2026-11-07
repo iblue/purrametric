@@ -14,8 +14,8 @@ use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{PCurve, PCurveEval, Surface, SurfaceEval, representative_from};
 use pm_numerics::{
-    Box2, DisjointSets, MAX_LOCAL_TOL, Placement, Range, Vec2, Vec3, clamp_exact, compare_exact, is_tangent_within,
-    larger_exact, largest_tolerance, smaller_exact,
+    Box2, DisjointSets, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range, Vec2, Vec3, clamp_exact, compare_exact,
+    is_tangent_within, larger_exact, largest_tolerance, smaller_exact,
 };
 use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
@@ -524,7 +524,17 @@ fn loops_at(world: &World, piece: FaceId, v: VertexId) -> BTreeSet<LoopId> {
         .collect()
 }
 
-/// The insertion a chain needs in `piece`, empty if it cannot be inserted yet (it ends inside the piece).
+/// The insertion a chain needs in `piece`, empty if it cannot be inserted yet (it ends inside the piece). The loop at an
+/// end is the loop of the lane the chain attaches to there ([`attachment`]); a vertex on one loop only spares the
+/// departure.
+///
+/// Decision: the loop of the attachment, not the first loop at the vertex. A vertex may lie on two loops of the piece,
+/// where they touch or where both run along one edge (the side face of a twisted sweep on both rims of one side edge),
+/// and a chain across that face from one rim to the other joins the loops: taken as a split, it was inserted between
+/// lanes of two loops.
+///
+/// # Cost
+/// O(edges at both ends); where an end lies on several loops, its departure and its attachment.
 fn insertion(world: &World, piece: FaceId, chain: &Chain) -> Option<Insertion> {
     let first = &chain.lanes[0];
     let last = &chain.lanes[chain.lanes.len() - 1];
@@ -535,9 +545,23 @@ fn insertion(world: &World, piece: FaceId, chain: &Chain) -> Option<Insertion> {
     if chain.closed && ls.is_empty() {
         return Some(Insertion::Ring);
     }
-    let (Some(&a), Some(&b)) = (ls.first(), lt.first()) else {
+    if ls.is_empty() || lt.is_empty() {
         return None;
+    }
+    let face = world.face(piece);
+    let loop_at = |v: VertexId, loops: &BTreeSet<LoopId>, lane: &LaneSpec, reversed: bool| match loops.first() {
+        Some(&only) if loops.len() == 1 => only,
+        _ => world
+            .lane(attachment(
+                world,
+                piece,
+                v,
+                Departure::of_spec(face, world, lane, reversed),
+            ))
+            .r#loop()
+            .id(),
     };
+    let (a, b) = (loop_at(s, &ls, first, false), loop_at(t, &lt, last, true));
     Some(if a == b { Insertion::Split } else { Insertion::Join })
 }
 
@@ -564,6 +588,9 @@ fn insertion(world: &World, piece: FaceId, chain: &Chain) -> Option<Insertion> {
 /// distance, which no length of the model fixes.
 #[derive(Clone, Copy, Debug)]
 struct Departure {
+    /// Where the curve leaves the vertex in the parameter plane: on a face whose two loops run along one edge (the side
+    /// face of a twisted sweep on both rims of one side edge) a vertex of that edge lies at two places of the face.
+    at: Vec2,
     tangent: Vec2,
     curvature: f64,
     across: f64,
@@ -591,6 +618,7 @@ impl Departure {
         // The length in space of a unit step across the tangent in the parameter plane, before mirroring.
         let step = (d.at(1, 0) * -unit.y + d.at(0, 1) * unit.x).length();
         Departure {
+            at: uv,
             tangent: if face.is_uv_mirrored() {
                 Vec2::new(-unit.x, unit.y)
             } else {
@@ -775,13 +803,20 @@ impl Departure {
 }
 
 /// The lane of `piece` that begins at `v` where a chain leaving `v` as `leaving` (in the parameter plane, the face on
-/// its left) attaches: the only one, or the one between whose beginning lane and the reversed ending lane before it
-/// the chain lies, counterclockwise from the beginning lane, on the side of the face.
+/// its left) attaches: among the lanes that begin there at the place the chain leaves from, the only one, or the one
+/// between whose beginning lane and the reversed ending lane before it the chain lies, counterclockwise from the
+/// beginning lane, on the side of the face.
+///
+/// Decision: the place first, within the minimum size of the tolerance of `v` ([`SurfaceEval::is_same_place`]). Where
+/// two loops of the face run along one edge, a vertex of it lies at two places, from each of which the face lies on
+/// one side; the angles alone compare a departure at one place with the corners at the other.
 fn attachment(world: &World, piece: FaceId, v: VertexId, leaving: Departure) -> LaneId {
-    let candidates: Vec<LaneId> = world
-        .face(piece)
+    let face = world.face(piece);
+    let reach = MIN_FEATURE_FACTOR * world.vertex(v).tolerance();
+    let candidates: Vec<LaneId> = face
         .lanes()
         .filter(|l| l.start_vertex().map(|x| x.id()) == Some(v))
+        .filter(|l| face.surface().is_same_place(l.start_uv(), leaving.at, reach))
         .map(|l| l.id())
         .collect();
     if let [only] = candidates[..] {

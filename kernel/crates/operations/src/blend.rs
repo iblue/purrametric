@@ -305,8 +305,8 @@ pub enum BlendUnsupported {
     /// where the contact curve of another blend meets it.
     Ring(EdgeId),
     /// A configuration at the vertex the sewing does not resolve: more than three edges, chains of different radius,
-    /// a change of support at an end, a corner of different radii, or a corner of the second round at a vertex that
-    /// stands for no vertex of the call.
+    /// a change of support at an end, a corner of different radii, a corner of the second round at a vertex that
+    /// stands for no vertex of the call, or a support that meets itself there, at two places of one face.
     Vertex(VertexId),
     /// Something lies in the strip the blend removes from the face: a hole, a boss, an edge of another feature, or
     /// the strip of another blend, which meets or overlaps this one and would consume the face.
@@ -331,7 +331,7 @@ pub enum BlendUnsupported {
 pub enum BlendError {
     /// The edge has one lane: it lies on the rim of a sheet.
     LaminarEdge(EdgeId),
-    /// Both lanes of the edge lie in the same face.
+    /// Both lanes of the edge lie in the same loop: a slit ([`pm_topology::EdgeRef::is_slit`]), which bounds nothing.
     SlitEdge(EdgeId),
     /// The faces are tangent along the whole edge; there is nothing to round.
     SmoothEdge(EdgeId),
@@ -918,6 +918,13 @@ fn single_convexity(tracing: Tracing) -> Traced {
 /// and a test of the boxes in space instead of the parameter ranges, which the piece passes, since its box meets that
 /// of the sheet.
 ///
+/// Decision: not a face that meets a support across an edge at two places of their surface
+/// ([`pm_topology::EdgeRef::lies_at_two_places`]): the surface meets itself there, as the side face of a twisted sweep
+/// that has both rims on one side edge does, and the face lies on the other sheet of it, at the angle of the profile.
+/// The sheet cuts it as it cuts any face: a round of an edge of a cut across such a ring ends at the side edge, and
+/// the piece beyond it, taken for its support, capped nothing, so that the sheet did not close (`Unclosed`). Rejected:
+/// the identity of the faces alone for a surface that meets itself, which drops the pieces of a support cut in two.
+///
 /// Decision: a face also lies on the surface of a support where both are pieces of one tube of an earlier blend,
 /// joined across smooth edges: a support whose surface is a blend surface of constant radius, and the faces reached
 /// from it across smooth edges whose blend surfaces roll the same ball between the same supports
@@ -939,14 +946,17 @@ fn single_convexity(tracing: Tracing) -> Traced {
 /// `face` and every face of `supports` are faces of `world`.
 ///
 /// # Cost
-/// Per support a comparison of the surfaces: O(1) for an analytic surface, O(data) for a fitted one of the same kind.
+/// Per support a comparison of the surfaces: O(1) for an analytic surface, O(data) for a fitted one of the same kind;
+/// on the same surface a pass over the lanes of the support.
 /// For a face on a blend surface of constant radius, per face of its tube joined to it per smooth edge one
 /// comparison of the definitions of two blend surfaces; a face of any other surface, or with no such neighbour, ends
 /// there.
 pub(super) fn is_on_a_support(world: &World, supports: &[FaceId], face: FaceId) -> bool {
     let on_support = |f: FaceId| {
         let surface = world.face(f).surface();
-        supports.iter().any(|&s| s == f || world.face(s).surface() == surface)
+        supports
+            .iter()
+            .any(|&s| s == f || (world.face(s).surface() == surface && !meet_where_it_meets_itself(world, s, f)))
     };
     if on_support(face) {
         return true;
@@ -973,6 +983,18 @@ pub(super) fn is_on_a_support(world: &World, supports: &[FaceId], face: FaceId) 
         }
     }
     false
+}
+
+/// True if the faces `a` and `b` share an edge that lies at two places of their surface
+/// ([`pm_topology::EdgeRef::lies_at_two_places`]): they meet where the surface meets itself.
+///
+/// # Cost
+/// A pass over the lanes of `a`; per lane with a partner in `b` the places of its edge.
+fn meet_where_it_meets_itself(world: &World, a: FaceId, b: FaceId) -> bool {
+    world
+        .face(a)
+        .lanes()
+        .any(|l| l.partner().is_some_and(|p| p.face().id() == b) && l.edge().lies_at_two_places())
 }
 
 /// The second round on the result of the first: its chains built anew from the surviving pieces of their edges and

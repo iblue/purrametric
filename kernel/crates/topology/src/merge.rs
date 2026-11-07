@@ -130,6 +130,10 @@ impl World {
     ///   two edges between two halves of an annulus, which leaves the outer and the inner circle as two loops (the
     ///   merge creates a hole), or the rest of a chain of shared edges, which goes edge by edge from its tip.
     ///
+    /// An edge whose lanes lie at two places of the surface ([`crate::EdgeRef::lies_at_two_places`]) is not shared: the
+    /// faces meet there at an angle where the surface meets itself (two pieces of the side face of a twisted sweep
+    /// that has both rims on one side edge), and it stays, with both lanes in `keep`.
+    ///
     /// `keep` keeps its ID, surface, facing and blend, and gets [`Name::merged_or_single`] of both names: the name of
     /// either part, or the name itself where both are pieces of one face. The edges and vertices that remain keep
     /// their names.
@@ -140,8 +144,8 @@ impl World {
     /// [`World::remove_slit`] is balanced.
     ///
     /// # Preconditions
-    /// `keep` ≠ `remove`, both in the same shell; at least one edge has one lane in each, and every such edge has
-    /// its lanes running against each other (one `Along`, one `Against`); `pcurves` is empty or has one curve per
+    /// `keep` ≠ `remove`, both in the same shell; at least one edge has one lane in each at one place, and every such
+    /// edge has its lanes running against each other (one `Along`, one `Against`); `pcurves` is empty or has one curve per
     /// lane of `remove`, in the order of its loops and their lanes, each in the parameter plane of the surface of
     /// `keep`; empty only if both faces have the same surface and facing. A violation is
     /// [`pm_errors::BugKind::LocalInvariant`]. That `remove` lies on the surface of `keep` with its normal pointing
@@ -173,6 +177,9 @@ impl World {
             let Some(p) = self.lane(q).partner().filter(|p| p.face().id() == keep) else {
                 continue;
             };
+            if p.edge().lies_at_two_places() {
+                continue;
+            }
             if p.direction() == self.lanes.get(q).direction {
                 fail("the lanes of an edge between merged faces run against each other");
             }

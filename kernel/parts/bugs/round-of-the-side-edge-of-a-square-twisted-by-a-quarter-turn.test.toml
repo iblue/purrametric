@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A round of radius 40 along the side edge of a square of side 107.8 swept once around a circle of radius 182.9 with a quarter turn of twist: one side face with both rims on one side edge, which runs through all four corners, so that the round rounds all four. The reference was made at half a turn and names the side edge through two opposite corners; at a quarter turn it finds the one side edge. Before, the ring was the union of two halves, and the round failed at their joints. Checked against the tube of 13 361 239 less four corners of (1 − π/4) · r² carried around the circle, 11 782 696, and the area less four corners of (2 − π/2) · r, 417 226: both within 0.2 %, the round being cut normal to the side edge, which leans against the path."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 2
+edges = 2
+vertices = 0
+genus = 1
+volume = 11780791.440254115
+area = 416738.61421722255
+centroid = [-0.00000000012731864143155658, -182.92036846305442, -0.000000000045169282573422846]

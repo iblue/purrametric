@@ -53,7 +53,11 @@ fn radius(r: f64) -> Arc<BlendSection> {
 
 /// Blends the chains of `r` on `body` with the default options, naming every face after its edge or vertex as the
 /// feature does.
-fn fillet(world: &mut World, body: BodyId, chains: &[(Vec<EdgeId>, f64)]) -> Result<BlendResult, BlendError> {
+pub(crate) fn fillet(
+    world: &mut World,
+    body: BodyId,
+    chains: &[(Vec<EdgeId>, f64)],
+) -> Result<BlendResult, BlendError> {
     fillet_with(world, body, chains, BlendOptions::default())
 }
 

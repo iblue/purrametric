@@ -1545,9 +1545,13 @@ impl<'s> Search<'s> {
         while next < queue.len() {
             let (start, deferrable) = queue[next];
             next += 1;
-            let on_known =
-                |p: Vec3, branches: &[Raw]| branches.iter().zip(&known).any(|(r, k)| k.holds(r, p, self.tol));
-            if on_known(start.position, &branches) {
+            let on_known = |p: &GuidePoint, branches: &[Raw]| {
+                branches
+                    .iter()
+                    .zip(&known)
+                    .any(|(r, k)| k.holds(r, p.position, self.tol, |t| self.at_places_of(p, r, t)))
+            };
+            if on_known(&start, &branches) {
                 self.step_skipped("lies on a branch already traced", &start);
                 continue;
             }
@@ -1573,7 +1577,7 @@ impl<'s> Search<'s> {
             // can lie farther than the tolerance from the branch its seed lies on. Beside a curve along which the
             // surfaces touch the band is as wide, and the direction n_a × n_b runs along that curve, where the
             // surfaces stay together: no branch starts there.
-            if on_known(seed.position, &branches)
+            if on_known(&seed, &branches)
                 || !self.within_ranges(&seed)
                 || self.on_touch(seed.position, self.reaches(&seed).1, &touches, hints)
             {
@@ -2878,7 +2882,11 @@ impl<'s> Search<'s> {
     /// `curve` is the image of `own` on the surface of `side` over the section, and the surfaces touch along it.
     fn add_touch(&self, side: Side, curve: &Curve, own: &PCurve, s: &CurveSurfaceSection, touches: &mut Vec<Raw>) {
         let t = (s.t0 + s.t1) / 2.0;
-        let held = |r: &Raw| [s.t0, t, s.t1].iter().all(|&x| on_raw(r, curve.eval(x), self.tol));
+        let held = |r: &Raw| {
+            [s.t0, t, s.t1]
+                .iter()
+                .all(|&x| foot_on_raw(r, curve.eval(x), self.tol).is_some())
+        };
         if touches.iter().any(held) {
             return;
         }
@@ -2910,15 +2918,22 @@ impl<'s> Search<'s> {
     }
 
     /// The start points without those on a known branch or on a touch along a rim, the later of two within the
-    /// tolerance, sorted by (u_a, v_a, u_b, v_b).
+    /// tolerance at the same places ([`Search::at_places`]), sorted by (u_a, v_a, u_b, v_b).
     fn cleaned(&self, starts: Vec<GuidePoint>, touches: &[Raw], hints: &Hints) -> Vec<GuidePoint> {
         let mut kept: Vec<GuidePoint> = Vec::new();
         for s in starts {
-            // Within the tolerance of a branch and its deviation, the sum of the tolerances of both.
+            // Within the tolerance of a branch and its deviation, the sum of the tolerances of both, at its places.
             let known = hints.known.iter().any(|k| {
-                classify(project(&k.curve, s.position, k.t0, k.t1).1, self.tol + k.tolerance()) == Comparison::Within
-            }) || touches.iter().any(|r| on_raw(r, s.position, self.tol));
-            if !known && kept.iter().all(|k| !k.position.coincides(s.position, self.tol)) {
+                let (t, distance) = project(&k.curve, s.position, k.t0, k.t1);
+                classify(distance, self.tol + k.tolerance()) == Comparison::Within
+                    && self.at_places(&s, k.pcurve_a.eval(t), k.pcurve_b.eval(t))
+            }) || touches
+                .iter()
+                .any(|r| foot_on_raw(r, s.position, self.tol).is_some_and(|t| self.at_places_of(&s, r, t)));
+            let merged = kept
+                .iter()
+                .any(|k| k.position.coincides(s.position, self.tol) && self.at_places(&s, k.uv_a, k.uv_b));
+            if !known && !merged {
                 kept.push(s);
             }
         }
@@ -2939,6 +2954,30 @@ impl<'s> Search<'s> {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         kept
+    }
+
+    /// True if the point `p` lies at the places `uv_a` and `uv_b` of the two surfaces, which reach its point within the
+    /// tolerance: the same place on each within the minimum size ([`SurfaceEval::is_same_place`]). A surface may meet
+    /// itself along its rims, as the side of a profile that the twist of a closed path turns onto the side of its
+    /// neighbour does: a point of such a rim lies at two places, and a branch or a start at one of them is none at
+    /// the other. A start there that counted as on the branch ending at the other place started nothing, and of the
+    /// four sides of a square twisted by a quarter turn a plane across the ring found two.
+    ///
+    /// Decision: within the minimum size, not within the tolerance. Two places of one point are no closer along the
+    /// surface than the width of the face between them, and a face narrower than the minimum size is a sliver; the
+    /// tolerance itself would part a point beside a pole from its foot on the pole by the length of a small circle,
+    /// up to twice their distance.
+    ///
+    /// # Cost
+    /// Four evaluations of the surfaces.
+    fn at_places(&self, p: &GuidePoint, uv_a: Vec2, uv_b: Vec2) -> bool {
+        let reach = MIN_FEATURE_FACTOR * self.tol;
+        self.a.is_same_place(p.uv_a, uv_a, reach) && self.b.is_same_place(p.uv_b, uv_b, reach)
+    }
+
+    /// [`Search::at_places`] at the places of the branch `r` at its parameter `t`.
+    fn at_places_of(&self, p: &GuidePoint, r: &Raw, t: f64) -> bool {
+        self.at_places(p, r.pcurve_a.eval(t), r.pcurve_b.eval(t))
     }
 
     /// True if `p` lies within the tolerance of both surfaces over their parameter ranges. A seed beyond them (pulled
@@ -4660,14 +4699,15 @@ fn excursions(points: [f64; GUIDE_PIECE_POINTS], bound: f64, below: bool) -> Vec
         .collect()
 }
 
-/// True if `p` lies on the branch `r` within the tolerance `tol` and the deviation of the branch, the sum of the
-/// tolerances of both: by its projection onto the branch over its range ([`classify`] of the distance is `Within`; a
-/// distance is not negative).
+/// The parameter of the foot of `p` on the branch `r` if `p` lies on it within the tolerance `tol` and the deviation
+/// of the branch, the sum of the tolerances of both: by its projection onto the branch over its range ([`classify`] of
+/// the distance is `Within`; a distance is not negative).
 ///
 /// # Cost
 /// One projection onto the curve of the branch.
-fn on_raw(r: &Raw, p: Vec3, tol: f64) -> bool {
-    classify(project(&r.curve, p, r.t0, r.t1).1, tol + r.deviation) == Comparison::Within
+fn foot_on_raw(r: &Raw, p: Vec3, tol: f64) -> Option<f64> {
+    let (t, distance) = project(&r.curve, p, r.t0, r.t1);
+    (classify(distance, tol + r.deviation) == Comparison::Within).then_some(t)
 }
 
 /// Adds a candidate to the queue, or its ends to one within the tolerance.
@@ -5073,14 +5113,17 @@ impl Known {
         (chord.t.1 - chord.t.0) / 2.0 + limit
     }
 
-    /// True if `p` lies within `tol` and the deviation of the pieces of the branch `raw`, which this was prepared for.
+    /// True if `p` lies within `tol` and the deviation of the pieces of the branch `raw`, which this was prepared for,
+    /// at a foot whose parameter on the branch `at` accepts (the places of the start there, see
+    /// [`Search::at_places`]).
     ///
     /// # Cost
-    /// A query of the tree and a projection onto the branch along each run of chords near `p`, usually one.
-    fn holds(&self, raw: &Raw, p: Vec3, tol: f64) -> bool {
+    /// A query of the tree and a projection onto the branch along each run of chords near `p`, usually one; `at` per
+    /// foot within reach.
+    fn holds(&self, raw: &Raw, p: Vec3, tol: f64, at: impl Fn(f64) -> bool) -> bool {
         let limit = tol + raw.deviation;
         match self {
-            Known::Whole => on_raw(raw, p, tol),
+            Known::Whole => foot_on_raw(raw, p, tol).is_some_and(at),
             Known::Chords { chords, tree } => {
                 // The chords within reach, in runs of neighbours: one projection per run, onto the branch along all
                 // of it, from the foot on its nearest chord.
@@ -5119,7 +5162,8 @@ impl Known {
                     );
                     let (lo, hi) = (chords[run[0].0].t.0, chords[run[run.len() - 1].0].t.1);
                     // A distance, not negative: within the tolerance and the deviation it lies on the branch.
-                    classify(project_from(&raw.curve, p, lo, hi, start).1, limit) == Comparison::Within
+                    let (t, distance) = project_from(&raw.curve, p, lo, hi, start);
+                    classify(distance, limit) == Comparison::Within && at(t)
                 })
             }
         }
@@ -6914,8 +6958,10 @@ mod tests {
             chords: vec![Chord { a, b, t: (lo, hi) }],
             tree: BoxTree::new(vec![Box3::from_points([a, b]).expanded(TOL)]),
         };
-        assert!(known.holds(&raw, b, TOL));
-        assert!(!known.holds(&raw, b + Vec3::Y, TOL), "a point off the branch");
+        assert!(known.holds(&raw, b, TOL, |_| true));
+        assert!(!known.holds(&raw, b + Vec3::Y, TOL, |_| true), "a point off the branch");
+        // At a foot that is not the place of the point, as at a rim along which a surface meets itself.
+        assert!(!known.holds(&raw, b, TOL, |_| false), "a point at another place");
     }
 
     #[test]

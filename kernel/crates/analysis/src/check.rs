@@ -152,7 +152,9 @@ pub(crate) fn deep_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
 /// An edge of a loop of `face` that lies on an edge of another loop of it, with that edge; none if no such pair
 /// exists. Two edges of different loops are compared when their boxes, grown by the tolerances, meet: the first one
 /// in a sweep along x whose curve lies wholly on the other within the sum of their tolerances. Edges that only touch
-/// at a point, as the loops at a vertex of the surface may, or cross, are not on each other.
+/// at a point, as the loops at a vertex of the surface may, or cross, are not on each other. One edge with a lane in
+/// each of two loops is not two edges on each other: the face lies on both of its sides, at two places, as on a side
+/// edge of a twisted sweep that both rims of its side face run along.
 ///
 /// # Cost
 /// Nothing on a face of one loop. Otherwise O(lanes · log lanes) for the sweep, plus the projection of the first
@@ -178,7 +180,7 @@ fn coinciding_loops(face: FaceRef<'_>) -> Option<[EdgeId; 2]> {
             ) != Ordering::Greater
         });
         for (other, l, on) in others {
-            if k != l && bounds.intersects(other) && lies_on(*edge, *on) {
+            if k != l && edge.id() != on.id() && bounds.intersects(other) && lies_on(*edge, *on) {
                 return Some([edge.id(), on.id()]);
             }
         }

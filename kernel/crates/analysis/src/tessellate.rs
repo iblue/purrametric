@@ -1062,7 +1062,7 @@ impl<'w> PlaneRegion<'w> {
             .zip(&windings)
             .map(|(l, w)| chain(&lanes, l, strip.map_or(0, |d| if d == 0 { w.0 } else { w.1 })))
             .collect();
-        one_point_per_vertex(&mut chains, &lanes, periods);
+        one_point_per_vertex(&mut chains, &lanes, surface);
         if let Some((d, a, p)) = seam {
             let winding_chains = chains.iter_mut().filter(|c| c.winding != 0);
             for (c, &sample) in winding_chains.zip(&on_seam) {
@@ -1968,7 +1968,8 @@ fn chain(lanes: &[LanePoints<'_>], indices: &[usize], winding: i32) -> Chain {
 }
 
 /// Gives every lane that begins at a vertex in its chain the same point there: the start of the first such lane of the
-/// face, moved by periods next to the start of the lane. A chain takes the point of a vertex from the lane that
+/// face at the same place ([`SurfaceEval::is_same_place`], within the minimum size of the tolerance of the vertex),
+/// moved by periods next to the start of the lane. A chain takes the point of a vertex from the lane that
 /// begins there (in the direction of the chain, which on a face mirrored in the parameter plane runs the loop
 /// backwards), and the curves of two lanes meet at their vertex only up to rounding; where a vertex begins one lane
 /// of the face, that is the only point the polygons have there. A vertex at which two lanes begin (the root of a slit,
@@ -1980,11 +1981,16 @@ fn chain(lanes: &[LanePoints<'_>], indices: &[usize], winding: i32) -> Chain {
 /// leaves the vertex on the tangent edge of the fillet along the edge of the cut through the face beside it), the
 /// last side would otherwise cross the first one.
 ///
+/// A vertex on an edge along which a face meets itself (the side face of a twisted sweep on both rims of one side
+/// edge) lies at two places of the face, each a corner of its own: moved onto the first, the polygon jumped across
+/// the face from the other one.
+///
 /// # Cost
-/// O(lanes · log vertices); one map of the vertices.
-fn one_point_per_vertex(chains: &mut [Chain], lanes: &[LanePoints<'_>], periods: (Option<f64>, Option<f64>)) {
+/// O(lanes · log vertices); one map of the vertices; two evaluations of the surface per further lane at a vertex.
+fn one_point_per_vertex(chains: &mut [Chain], lanes: &[LanePoints<'_>], surface: &Surface) {
+    let periods = surface.periods();
     let shift = |from: f64, to: f64, p: Option<f64>| p.map_or(0.0, |p| periods_between(from, to, p) * p);
-    let mut first: BTreeMap<VertexId, Vec2> = BTreeMap::new();
+    let mut first: BTreeMap<VertexId, Vec<Vec2>> = BTreeMap::new();
     for chain in chains.iter_mut() {
         for (i, params) in &chain.places {
             // The chain runs the lane from its first sample, the start of its edge if they ascend.
@@ -2001,7 +2007,15 @@ fn one_point_per_vertex(chains: &mut [Chain], lanes: &[LanePoints<'_>], periods:
             };
             let point = &mut chain.points[params[0][0]];
             let here = point.uv;
-            let uv = *first.entry(vertex.id()).or_insert(here);
+            let reach = MIN_FEATURE_FACTOR * vertex.tolerance();
+            let places = first.entry(vertex.id()).or_default();
+            let uv = match places.iter().find(|&&place| surface.is_same_place(place, here, reach)) {
+                Some(&place) => place,
+                None => {
+                    places.push(here);
+                    here
+                }
+            };
             point.uv = uv + Vec2::new(shift(uv.x, here.x, periods.0), shift(uv.y, here.y, periods.1));
         }
         let (start, last) = (chain.points[0].uv, chain.points.len() - 1);

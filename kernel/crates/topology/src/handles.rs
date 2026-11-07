@@ -16,8 +16,8 @@ use std::collections::BTreeSet;
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Box3, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, larger_tolerance, largest_tolerance,
-    same_parameter,
+    Box2, Box3, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, compare_exact, larger_tolerance,
+    largest_tolerance, same_parameter,
 };
 
 use crate::check::euler_terms;
@@ -955,18 +955,53 @@ impl<'w> EdgeRef<'w> {
             && self.lanes().all(|l| l.pcurve().repeats_over(length))
     }
 
-    /// True for a slit: an edge whose two lanes lie in the same loop, which runs along one side of the edge and back
-    /// along the other, as imprinting leaves a chain that ends inside a face ([`World::insert_slit`]) or that joins
-    /// two loops ([`World::join_loops`]). The face lies on both sides, so the edge bounds nothing; an operation
-    /// removes it with [`World::remove_slit`] before it returns.
+    /// True for a slit: an edge whose two lanes lie in the same loop at the same place of the face, which runs along
+    /// one side of the edge and back along the other, as imprinting leaves a chain that ends inside a face
+    /// ([`World::insert_slit`]) or that joins two loops ([`World::join_loops`]). The face lies on both sides, so the
+    /// edge bounds nothing; an operation removes it with [`World::remove_slit`] before it returns.
     ///
     /// Not a slit is an edge whose two lanes lie in two different loops of the same face: a winding ring that does
     /// not separate a face on a surface periodic in both directions ([`World::cut_ring`]), e.g. a meridian of a
     /// torus. Its face meets it from two different copies of the parameter plane, and it bounds two boundaries of
-    /// the face, like the seam that kernels with seam edges keep. Combinatorial: the loops of the lanes are compared.
+    /// the face, like the seam that kernels with seam edges keep. Nor is an edge whose two lanes lie in one loop at
+    /// two places ([`EdgeRef::lies_at_two_places`]): a cut that takes a corner out of a ring whose side face has both
+    /// rims on one side edge joins the two loops of that face into one that runs along a piece of the edge on both
+    /// rims. The face lies on one side of it at each place, and it bounds the face twice.
+    ///
+    /// Decision: combinatorial first, by the loops of the lanes, then by their places. Rejected: the loops alone,
+    /// which took the piece of the side edge after such a cut for a slit.
+    ///
+    /// # Cost
+    /// O(1); where both lanes lie in one loop, those of [`EdgeRef::lies_at_two_places`].
     pub fn is_slit(self) -> bool {
-        let mut loops = self.data().lanes().map(|l| self.world.lanes.get(l).r#loop);
-        matches!((loops.next(), loops.next()), (Some(a), Some(b)) if a == b)
+        let mut lanes = self.lanes();
+        let (Some(a), Some(b)) = (lanes.next(), lanes.next()) else {
+            return false;
+        };
+        a.r#loop().id() == b.r#loop().id() && !self.lies_at_two_places()
+    }
+
+    /// True if the two lanes lie in faces on the same surface at two places of it: the surface meets itself along the
+    /// edge, as the side of a profile that the twist of a closed path turns onto the side of its neighbour does, whose
+    /// face has both rims on one side edge. Its faces do not continue each other across the edge, they meet at the
+    /// angle of the profile. Decided by the places of the lanes in the middle of the edge, within the minimum size of
+    /// its tolerance ([`SurfaceEval::is_same_place`]), as the intersection tells places apart. False for an edge with
+    /// one lane and for faces on different surfaces, whose parameter planes are not one.
+    ///
+    /// # Cost
+    /// For two faces a comparison of their surfaces; on one surface four evaluations of the curves and the surface.
+    pub fn lies_at_two_places(self) -> bool {
+        let mut lanes = self.lanes();
+        let (Some(a), Some(b)) = (lanes.next(), lanes.next()) else {
+            return false;
+        };
+        let surface = a.face().surface();
+        if a.face().id() != b.face().id() && surface != b.face().surface() {
+            return false;
+        }
+        let t = (self.t0() + self.t1()) / 2.0;
+        let reach = MIN_FEATURE_FACTOR * self.tolerance();
+        !surface.is_same_place(a.pcurve().eval(t), b.pcurve().eval(t), reach)
     }
 
     /// The name; empty only inside the feature that creates the edge.

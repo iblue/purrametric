@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{
-    Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Frame, Frame2, Line, Line2, PCurve, PCurveEval, Plane, Sphere,
-    Surface, SurfaceCurve, SurfaceEval, Torus,
+    Circle, Circle2, Cone, Curve, CurveEval, Cylinder, ExtrusionSurface, Frame, Frame2, KnotVector, Line, Line2,
+    NurbsCurve, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
@@ -1975,6 +1975,95 @@ fn only_an_edge_with_both_lanes_in_one_loop_is_a_slit() {
         !band.edge(meridian).is_slit(),
         "a ring with its lanes in the two loops of a band"
     );
+    let mut wall = World::new();
+    let seam = wall_around_a_closed_spline(&mut wall);
+    assert!(
+        !wall.edge(seam).is_slit(),
+        "an edge with its lanes in one loop at two places of a face that meets itself along it"
+    );
+}
+
+#[test]
+fn an_edge_lies_at_two_places_only_where_one_surface_meets_itself_along_it() {
+    let mut wall = World::new();
+    let seam = wall_around_a_closed_spline(&mut wall);
+    assert!(
+        wall.edge(seam).lies_at_two_places(),
+        "the line where the closed spline meets itself"
+    );
+    let rims: Vec<EdgeId> = wall.edges().iter().map(|(e, _)| e).filter(|&e| e != seam).collect();
+    assert!(
+        rims.iter().all(|&e| !wall.edge(e).lies_at_two_places()),
+        "an edge with one lane"
+    );
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let side = world.body(body).edges().next().expect("edges").id();
+    assert!(!world.edge(side).lies_at_two_places(), "an edge between two planes");
+    let inside = world.add_vertex(Vec3::new(0.5, 0.5, 1.0), None, None);
+    let (top, edge) = chain_into_top(&mut world, body, inside);
+    let at_start = lane_from(&world, top, corner(4));
+    world.insert_slit(
+        top,
+        at_start,
+        vec![LaneSpec {
+            edge,
+            direction: Direction::Along,
+            pcurve: pcurve(),
+        }],
+    );
+    assert!(
+        !world.edge(edge).lies_at_two_places(),
+        "a slit, at one place on both sides"
+    );
+}
+
+/// A sheet of one face on the extrusion by 1 along z of a closed cubic spline about the unit square that is not
+/// periodic: its one loop runs along the spline at z = 0 (u from 0 to 2), up the line where the spline closes at
+/// u = 2, back along the spline at z = 1 and down the same line at u = 0. Returns the line, whose two lanes lie in
+/// one loop at two places of the face.
+fn wall_around_a_closed_spline(world: &mut World) -> EdgeId {
+    let corners = [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y, Vec3::ZERO];
+    let spline = |lift: f64| {
+        let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0], false).expect("two spans");
+        let points = corners.iter().map(|&p| p + Vec3::Z * lift).collect();
+        Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+        ))
+    };
+    let body = world.add_body(BodyKind::Sheet, name(1));
+    let shell = world.add_shell(body);
+    let (low, high) = (
+        world.add_vertex(Vec3::ZERO, None, None),
+        world.add_vertex(Vec3::Z, None, None),
+    );
+    let bottom = world.add_edge(spline(0.0), 0.0, 2.0, Some(low), Some(low), None, None);
+    let top = world.add_edge(spline(1.0), 0.0, 2.0, Some(high), Some(high), None, None);
+    let up = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+    let seam = world.add_edge(up, 0.0, 1.0, Some(low), Some(high), None, None);
+    let line = |origin: Vec2, direction: Vec2| PCurve::Line2(Line2::new(origin, direction));
+    let lane = |edge, direction, pcurve| LaneSpec {
+        edge,
+        direction,
+        pcurve,
+    };
+    let surface = ExtrusionSurface::new(spline(0.0), Vec3::Z);
+    world.add_face(
+        shell,
+        Surface::Extrusion(Arc::new(surface)),
+        Facing::Outward,
+        name(2),
+        None,
+        vec![LoopSpec {
+            lanes: vec![
+                lane(bottom, Direction::Along, line(Vec2::ZERO, Vec2::X)),
+                lane(seam, Direction::Along, line(Vec2::new(2.0, 0.0), Vec2::Y)),
+                lane(top, Direction::Against, line(Vec2::Y, Vec2::X)),
+                lane(seam, Direction::Against, line(Vec2::ZERO, Vec2::Y)),
+            ],
+        }],
+    );
+    seam
 }
 
 #[test]

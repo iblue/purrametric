@@ -21,10 +21,9 @@ pub(crate) fn convexity(edge: EdgeRef<'_>, t: f64) -> Convexity {
             edge.data().lane_count()
         );
     };
-    assert!(
-        a.face().id() != b.face().id(),
-        "the opening of an edge needs two different faces, not a slit"
-    );
+    // Two lanes in two loops of one face (a side edge on both rims of the side face of a twisted sweep) open like
+    // two faces: each lane has its place (u, v) on the face.
+    assert!(!edge.is_slit(), "the opening of an edge needs two loops, not a slit");
     let na = a.face().normal(a.pcurve().eval(t));
     let nb = b.face().normal(b.pcurve().eval(t));
     let angle = na.angle(nb);

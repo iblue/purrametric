@@ -160,9 +160,9 @@ impl SweepFeature {
     ///    ([`SweepPath::halves`]) of the path cut open where the profile lies ([`SweepPath::opened`]), each built as in
     ///    steps 6 and 7: it starts in the profile as drawn and ends in the
     ///    profile turned by the twist, in one plane. The two ends share what they overlap and step by what they do not.
-    ///    A profile that the twist maps onto itself around one closed segment (a rectangle by half a turn) closes by
-    ///    itself in the sweep. Only a path of several segments gets here with one, or a profile whose side face would
-    ///    have both rims on one side edge (a square by a quarter turn), without a step and caps. Rejected:
+    ///    A profile that the twist maps onto itself around one closed segment (a rectangle by half a turn, a square by
+    ///    a quarter turn) closes by itself in the sweep. Only a path of several segments gets here with one, without a
+    ///    step and caps. Rejected:
     ///    failing, because the shape exists and the user asks for it; ignoring the twist, which builds another shape
     ///    than the one asked for; and cutting at the start of a circle, an arbitrary point the user cannot see, where
     ///    the step would lie away from the profile. No warning: unlike a path that runs through itself nothing about

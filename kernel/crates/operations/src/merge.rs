@@ -218,12 +218,16 @@ fn groups(world: &World, edges: &[EdgeId]) -> Vec<Vec<FaceId>> {
     sets.groups_of(&faces)
 }
 
-/// True if an edge has one lane in each face.
+/// True if an edge has one lane in each face at one place: there the faces continue each other. Two pieces of a face
+/// that meets itself along an edge (the side face of a twisted sweep on both rims of one side edge, cut across the
+/// ring) lie on one surface and share pieces of that edge at two places of it
+/// ([`pm_topology::EdgeRef::lies_at_two_places`]), where they meet at the angle of the profile: merged across it, the
+/// boolean of a cut across such a ring joined their loops where nothing joins them.
 fn adjacent(world: &World, a: FaceId, b: FaceId) -> bool {
     world
         .face(b)
         .lanes()
-        .any(|l| l.partner().is_some_and(|p| p.face().id() == a))
+        .any(|l| l.partner().is_some_and(|p| p.face().id() == a) && !l.edge().lies_at_two_places())
 }
 
 /// The curves in the parameter plane of `keep` for the lanes of `remove`, in the order of its loops and their lanes,

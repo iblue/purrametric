@@ -1327,7 +1327,8 @@ pub(crate) fn sweep(
 ///   then exactly so, the rate 2π · k / L over the length L of the path, so that the profile meets itself at the start.
 /// - **A closed path of one segment** whose profile the twist maps onto itself runs n > 1 times around, where n times
 ///   the angle is k whole turns ([`profile_orbits`]): the side face of an edge goes on as the side faces of the edges
-///   it is turned onto, a rectangle by half a turn a band of Möbius with two side faces and two side edges.
+///   it is turned onto, a rectangle by half a turn a band of Möbius with two side faces and two side edges, a square by
+///   a quarter turn one side face on both rims of one side edge.
 ///
 /// Decision: a closed path of one segment is swept whole, as a full turn is, with side faces between ring edges and no
 /// copy of the profile. Rejected: its two halves with two joints, whose copies of the edges lean against the cross
@@ -1438,15 +1439,20 @@ impl Orbits {
 /// The orbits of the edges and vertices of the profile `p` under the rigid motion `turn`, n = `runs` of whose steps are
 /// the identity, with the change `step` of the parameter of the path over one of them; empty where it does not map the
 /// profile onto itself within the tolerance `tol`, or an object onto itself before n steps, whose side face would run
-/// over itself (a circle about the path, an edge across it), or where both rims of a side face would be one side edge
-/// (a square by a quarter turn).
+/// over itself (a circle about the path, an edge across it).
 ///
-/// Decision: no face with both rims on one side edge. A point of that edge then lies at two places (u, v) of one face,
-/// while the intersection of two surfaces and the assembling of a boolean tell the points of a face apart by their
-/// position in space: the search took the start of the second curve through such a point for the end of the first,
-/// half of the cuts across the ring were missing, and no block could cut it. The ring is built as the union of its two
-/// halves then, as for a profile the twist does not map onto itself. Rejected: comparing the starts of the search in
-/// the parameter planes as well, which changes what a point of a face is for every operation, for a rare profile.
+/// Both ends of an edge may lie in one orbit (a square by a quarter turn, a regular triangle by a third): the side
+/// face of the edge then has both rims on one side edge, a step of the path apart, and that edge has two lanes in two
+/// loops of the same face without being a slit ([`pm_topology::EdgeRef::is_slit`]). A point of it lies at two places
+/// (u, v) of the face: the operations take the place of a point on it from the lane, and the intersection of two
+/// surfaces tells points apart by their places as well as by their positions
+/// ([`pm_geometry::SurfaceEval::is_same_place`]).
+///
+/// Decision: such a face is built as any other side face. Rejected: the ring as the union of its two halves, as for a
+/// profile the twist does not map onto itself, whose joints a round along a side edge crosses away from its vertices,
+/// where it failed (and a reference to a side edge made at another twist found the smooth edges of the joints between
+/// the same sides); splitting the side face along a smooth edge in the middle of the edge of the profile, so that each
+/// rim lies on an edge of its own, an edge that bounds nothing and a face that is two.
 ///
 /// # Cost
 /// O(edges²) comparisons of end points and middles.
@@ -1507,14 +1513,7 @@ fn profile_orbits(world: &World, p: &Profile, (turn, step): (&Transform, f64), r
             return None;
         }
     }
-    let closes_onto_itself = p.edges.iter().any(|&e| {
-        let edge = world.edge(e);
-        match (edge.start(), edge.end()) {
-            (Some(a), Some(b)) => orbits.of_vertex(a.id()).0 == orbits.of_vertex(b.id()).0,
-            _ => false,
-        }
-    });
-    (!closes_onto_itself).then_some(orbits)
+    Some(orbits)
 }
 
 /// The names of the side edges that run through several vertices of the profile, by the first vertex of the orbit: each

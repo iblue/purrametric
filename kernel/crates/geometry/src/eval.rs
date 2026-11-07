@@ -122,6 +122,28 @@ pub trait SurfaceEval {
         Vec2::new(along(uv.x, near.x, pu), along(uv.y, near.y, pv))
     }
 
+    /// True if the parameters `a` and `b`, whose points coincide, are one place of the surface and not two: the point
+    /// halfway between them in the parameter plane (`b` unrolled next to `a`, [`SurfaceEval::unrolled`]) lies within
+    /// `reach` of the point at `a`. A surface may reach one point from two places that are no period apart, e.g. the
+    /// side of a profile twisted around a closed path onto the side of its neighbour, which meets itself along its
+    /// rims, or a closed spline that is not periodic. Between two such places it leaves the point by the width of
+    /// what lies between them; at a pole, where one point has many parameters, it stays there, and next to a point the
+    /// halfway point lies within half the distance.
+    ///
+    /// Decision: halfway in the parameter plane, not the first derivatives at `a` times the step. At a pole and
+    /// beside it a step in u is a step along a small circle, whose length the derivatives at `a` overrate by up to π
+    /// over its chord; the halfway point stays within the chord.
+    ///
+    /// # Preconditions
+    /// `a` and `b` are finite and lie in the domain.
+    ///
+    /// # Cost
+    /// Two evaluations.
+    fn is_same_place(&self, a: Vec2, b: Vec2, reach: f64) -> bool {
+        let half = (a + self.unrolled(b, a)) * 0.5;
+        self.eval(half.x, half.y).coincides(self.eval(a.x, a.y), reach)
+    }
+
     /// The part of `within` in which the surface is defined and regular, with the reason at each side where it ends.
     /// For the whole range: `within` unbounded. An empty `within` has an empty range and no limits: nothing was asked,
     /// so no side ends for a reason of the surface.
@@ -788,8 +810,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        Circle, Circle2, Cone, Curve, Cylinder, Frame, Frame2, Line, Line2, PCurve, Plane, Sphere, Surface,
-        SurfaceCurve, Torus, unroll,
+        Circle, Circle2, Cone, Curve, Cylinder, ExtrusionSurface, Frame, Frame2, KnotVector, Line, Line2, NurbsCurve,
+        PCurve, Plane, Sphere, Surface, SurfaceCurve, Torus, unroll,
     };
 
     fn frame() -> Frame {
@@ -829,6 +851,28 @@ mod tests {
             Curve::Circle(Circle::new(frame(), 2.0)).parameter_reach(1.0, 100.0),
             TAU / 2.0
         );
+    }
+
+    #[test]
+    fn the_places_of_one_point_are_one_place_at_a_pole_and_across_a_period_but_two_across_a_closed_spline() {
+        let reach = 1e-5;
+        // At the pole of a sphere every longitude is the same point and one place.
+        let sphere = Surface::Sphere(Sphere::new(frame(), 2.0));
+        assert!(sphere.is_same_place(Vec2::new(0.3, FRAC_PI_2), Vec2::new(2.9, FRAC_PI_2), reach));
+        // Across the seam of a cylinder, a period apart, and next to a point within the reach.
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(), 3.0));
+        assert!(cylinder.is_same_place(Vec2::new(1e-7, 0.5), Vec2::new(TAU - 1e-7, 0.5), reach));
+        assert!(cylinder.is_same_place(Vec2::new(1.0, 0.5), Vec2::new(1.0 + 1e-6, 0.5), reach));
+        // A cubic spline about the unit square that ends where it starts and is not periodic, extruded: u = 0 and u = 2
+        // are the same point, but two places, between which lies the whole wall around.
+        let corners = [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y, Vec3::ZERO];
+        let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0], false).expect("two spans");
+        let loop_ = NurbsCurve::new(Arc::new(knots), corners.to_vec(), Vec::new()).expect("regular");
+        let wall = Surface::Extrusion(Arc::new(ExtrusionSurface::new(Curve::Nurbs(Arc::new(loop_)), Vec3::Z)));
+        let (start, end) = (Vec2::new(0.0, 0.5), Vec2::new(2.0, 0.5));
+        assert!(wall.eval(start.x, start.y).coincides(wall.eval(end.x, end.y), reach));
+        assert!(!wall.is_same_place(start, end, reach));
+        assert!(wall.is_same_place(end, Vec2::new(2.0, 0.5 + 1e-6), reach));
     }
 
     #[test]

@@ -918,9 +918,9 @@ fn a_twist_that_does_not_close_steps_at_the_profile_as_drawn() {
 
 #[test]
 fn a_twist_that_maps_the_profile_onto_itself_leaves_no_step() {
-    // Half a turn takes each side of the square to the opposite one: one side face per pair. A quarter turn would make
-    // one side face with both rims on one side edge, so that the ring is the union of two halves of four side faces.
-    for (twist, faces) in [(FRAC_PI_2, 8), (PI, 2), (-FRAC_PI_2, 8), (TAU + PI, 2)] {
+    // Half a turn takes each side of the square to the opposite one: one side face per pair. A quarter turn takes each
+    // side to the next: one side face with both rims on one side edge.
+    for (twist, faces) in [(FRAC_PI_2, 1), (PI, 2), (-FRAC_PI_2, 1), (TAU + PI, 2)] {
         let mut part = swept_twisted(&circle_through_square(10.0), &[1], twist);
         part.regenerate(0).expect("the twisted ring regenerates");
         assert_close(volume(&part), 4.0 * TAU * 10.0);
@@ -956,6 +956,27 @@ fn a_reference_to_an_edge_of_an_untwisted_ring_finds_its_side_edge_when_half_a_t
                 pm_geometry::CurveEval::eval(a.curve(), a.t0()).dist(pm_geometry::CurveEval::eval(b.curve(), b.t0()));
             assert_eq!(hit(a) == hit(b), apart > 2.5, "{apart}");
         }
+    }
+}
+
+#[test]
+fn a_reference_to_an_edge_of_an_untwisted_ring_finds_the_one_side_edge_when_a_quarter_turn_merges_all_corners() {
+    let ring = |twist| {
+        let mut part = swept_twisted(&circle_through_square(10.0), &[1], twist);
+        part.regenerate(0).expect("the ring regenerates");
+        part
+    };
+    let (plain, twisted) = (ring(0.0), ring(FRAC_PI_2));
+    let plain_state = plain.state_after(plain.features().len() - 1).expect("computed");
+    let state = twisted.state_after(twisted.features().len() - 1).expect("computed");
+    let side_edges: Vec<_> = state.world().body(state.bodies()[0]).edges().map(|e| e.id()).collect();
+    assert_eq!(side_edges.len(), 1, "one side edge through all four corners");
+    for edge in plain_state.world().body(plain_state.bodies()[0]).edges() {
+        let reference = Reference::restore(EntityKind::Edge, edge.name().expect("named").clone());
+        let resolved = reference
+            .resolve(state, crate::Need::One)
+            .expect("the reference finds the side edge");
+        assert_eq!(resolved.hits, vec![crate::Located::Edge(side_edges[0])]);
     }
 }
 

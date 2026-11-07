@@ -5,15 +5,19 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_analysis::prelude::*;
+use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Surface};
+use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, PCurveEval, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::{Transform, Vec3};
-use pm_topology::{BodyId, CheckScope, Closedness, Direction, World};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BodyId, CheckScope, Closedness, Direction, EdgeId, World};
 
 use crate::prelude::*;
 use crate::tests::{assert_mesh_encloses, circle, entity, name, name_edges_and_vertices, segment, sheet};
-use crate::{PathSegment, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath};
+use crate::{
+    BlendError, BlendUnsupported, PathSegment, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath,
+};
 
 /// The axis of the revolutions: the y axis, in the ground plane of the profiles.
 fn y_axis() -> Line {
@@ -867,11 +871,12 @@ fn the_halves_of_an_open_path_join_at_the_middle_of_its_middle_segment() {
     assert_eq!(a.path.segments[0].t1, b.path.segments[0].t0);
 }
 
-/// What a sweep asks names for: the sides of the edges of the profile, its side edges, and its copies of the profile.
-fn named_cells(path: &SweepPath) -> (usize, usize, usize) {
+/// What a sweep of `profile` asks names for: the sides of the edges of the profile, its side edges, and its copies of
+/// the profile.
+fn named_cells(profile: ProfileLoop, path: &SweepPath) -> (usize, usize, usize) {
     let (mut sides, mut rails, mut copies) = (0, 0, 0);
     let mut world = World::new();
-    let profile = sheet(&mut world, &[rectangle_about_the_origin()]);
+    let profile = sheet(&mut world, &[profile]);
     world
         .sweep(profile, path, name(Token::Body, 2), |world, cell| {
             match cell {
@@ -905,7 +910,10 @@ fn rectangle_about_the_origin() -> ProfileLoop {
 #[test]
 fn a_closed_segment_twisted_by_whole_turns_has_one_side_face_and_side_edge_per_edge_and_vertex_and_no_copy() {
     let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
-    assert_eq!(named_cells(&with_twist(&ring, 1.0 / 3.0)), (4, 4, 0));
+    assert_eq!(
+        named_cells(rectangle_about_the_origin(), &with_twist(&ring, 1.0 / 3.0)),
+        (4, 4, 0)
+    );
 }
 
 #[test]
@@ -914,7 +922,7 @@ fn a_closed_segment_twisted_by_half_a_turn_makes_a_band_of_moebius_if_the_profil
     let length = path_length(&ring);
     let half = with_twist(&ring, PI / length);
     assert_eq!(
-        named_cells(&half),
+        named_cells(rectangle_about_the_origin(), &half),
         (4, 2, 0),
         "half a turn swaps opposite sides and corners"
     );
@@ -931,29 +939,132 @@ fn a_closed_segment_twisted_by_half_a_turn_makes_a_band_of_moebius_if_the_profil
     }
 }
 
+/// The regular polygon of `n` corners on the circle of radius `r` about the origin in the ground plane, the first on
+/// the x axis.
+fn regular(n: u32, r: f64) -> ProfileLoop {
+    let corners: Vec<Vec3> = (0..n)
+        .map(|i| {
+            let (sin, cos) = pm_numerics::sin_cos(TAU * f64::from(i) / f64::from(n));
+            Vec3::new(r * cos, r * sin, 0.0)
+        })
+        .collect();
+    polygon(&corners)
+}
+
 #[test]
-fn a_block_cuts_a_band_of_moebius_on_both_of_its_runs() {
+fn a_closed_segment_twisted_so_that_an_edge_goes_onto_its_neighbour_has_one_side_face_on_both_rims_of_one_side_edge() {
     let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
     let length = path_length(&ring);
-    let tube = 2.0 * length;
-    // Across the band at a quarter of the ring, a notch into one corner there, and a slice along it near the start.
-    let cuts = [
-        (Vec3::new(2.8, -3.0, -5.0), Vec3::new(3.2, 3.0, -1.0), 0.75, 0.85),
-        (Vec3::new(2.8, 0.2, -5.0), Vec3::new(3.2, 3.0, -1.0), 0.25, 0.35),
-        (Vec3::new(-0.2, -3.0, -0.3), Vec3::new(0.2, 3.0, 0.3), 0.2, 0.3),
+    assert_eq!(
+        named_cells(square(), &with_twist(&ring, FRAC_PI_2 / length)),
+        (4, 1, 0),
+        "a quarter turn takes each side and corner onto the next: one side edge runs through all four corners"
+    );
+    // The area of a regular polygon of n corners on the circle of radius r is n / 2 · r² · sin(2π / n).
+    let area = |n: u32, r: f64| f64::from(n) / 2.0 * r * r * pm_numerics::sin_cos(TAU / f64::from(n)).0;
+    let cases = [
+        (square(), FRAC_PI_2, 1.0),
+        (square(), 3.0 * FRAC_PI_2, 1.0),
+        (square(), -FRAC_PI_2, 1.0),
+        (regular(3, 0.6), TAU / 3.0, area(3, 0.6)),
+        (regular(6, 0.6), TAU / 6.0, area(6, 0.6)),
     ];
-    for (min, max, least, most) in cuts {
+    for (profile, angle, area) in cases {
         let mut world = World::new();
-        let profile = sheet(&mut world, &[rectangle_about_the_origin()]);
+        let sheet = sheet(&mut world, &[profile]);
         let solid = world
-            .sweep(profile, &with_twist(&ring, PI / length), name(Token::Body, 2), by_cell)
-            .expect("a band");
+            .sweep(sheet, &with_twist(&ring, angle / length), name(Token::Body, 2), by_cell)
+            .expect("a twisted ring");
+        let edges: Vec<_> = world.body(solid).edges().map(|e| e.id()).collect();
+        let [edge] = edges[..] else {
+            panic!("one side edge by {angle}, got {edges:?}")
+        };
+        let e = world.edge(edge);
+        let faces: Vec<_> = e.lanes().map(|l| l.face().id()).collect();
+        assert_eq!(faces.len(), 2);
+        assert_eq!(faces[0], faces[1], "both rims of the one side face by {angle}");
+        assert!(!e.is_slit(), "its lanes lie in two loops");
+        let (volume, faces) = checked(&mut world, sheet, solid);
+        assert_volume(volume, area * length);
+        assert_eq!(faces, 1);
+    }
+}
+
+#[test]
+fn the_side_face_of_a_square_twisted_by_a_quarter_turn_meets_a_plane_across_the_ring_on_each_of_its_runs() {
+    let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
+    let mut world = World::new();
+    let sheet = sheet(&mut world, &[square()]);
+    let solid = world
+        .sweep(
+            sheet,
+            &with_twist(&ring, FRAC_PI_2 / path_length(&ring)),
+            name(Token::Body, 2),
+            by_cell,
+        )
+        .expect("a twisted ring");
+    let side = world.body(solid).faces().next().expect("one side face").id();
+    let rail = world.body(solid).edges().next().expect("one side edge").id();
+    // The face x = 2.8 of a block across the ring at three quarters, where every corner of the square passes through
+    // it once: the four sides of the square there are four runs of the side face, each from one rim to the other.
+    let block = crate::boolean_tests::block(&mut world, 9, Vec3::new(2.8, -3.0, -5.0), Vec3::new(3.2, 3.0, -1.0));
+    let plane = world
+        .body(block)
+        .faces()
+        .find(|&f| {
+            let b = f.space_box();
+            (b.min.x - 2.8).abs() < 1e-12 && (b.max.x - 2.8).abs() < 1e-12
+        })
+        .expect("the face x = 2.8")
+        .id();
+    let corners: Vec<Vec3> = world
+        .edge(rail)
+        .intersect_face(world.face(plane))
+        .expect("converges")
+        .points
+        .iter()
+        .map(|p| p.position)
+        .collect();
+    assert_eq!(corners.len(), 4);
+    for through in [Vec::new(), corners] {
+        let x = world
+            .face(side)
+            .intersect(world.face(plane), &through, &[])
+            .expect("converges");
+        assert_eq!(
+            x.pieces.len(),
+            4,
+            "with {} points through: {:?}",
+            through.len(),
+            x.pieces
+        );
+        for piece in &x.pieces {
+            let (a, b) = (piece.pcurve_a.eval(piece.t0), piece.pcurve_a.eval(piece.t1));
+            assert!((a.x - b.x).abs() > 0.99, "from one rim to the other: {a:?} to {b:?}");
+        }
+    }
+}
+
+/// Cuts the sweep of `profile` around the ring of radius 3 with the twist `rate` by each block of `cuts` (its corners
+/// and the bounds of the volume it takes away) and checks the result: one body, a valid topology without slits, the
+/// volume lost between the bounds, and a mesh that encloses that volume.
+fn cut_by_blocks(profile: fn() -> ProfileLoop, rate: f64, cuts: &[(Vec3, Vec3, f64, f64)]) {
+    let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
+    for &(min, max, least, most) in cuts {
+        let mut world = World::new();
+        let sheet = sheet(&mut world, &[profile()]);
+        let solid = world
+            .sweep(sheet, &with_twist(&ring, rate), name(Token::Body, 2), by_cell)
+            .expect("a twisted ring");
+        let tube = world.body(solid).mass_properties(1e-6).expect("converges").volume;
         let block = crate::boolean_tests::block(&mut world, 9, min, max);
         let result = world
             .boolean(solid, &[block], crate::BoolOp::Subtract)
             .expect("the boolean");
         assert_eq!(result.bodies.len(), 1);
         assert!(world.check_topology(CheckScope::Operation).is_empty());
+        name_edges_and_vertices(&mut world);
+        assert_eq!(world.deep_check(Some(result.bodies[0])), vec![]);
         let volume = world
             .body(result.bodies[0])
             .mass_properties(1e-6)
@@ -961,21 +1072,48 @@ fn a_block_cuts_a_band_of_moebius_on_both_of_its_runs() {
             .volume;
         let lost = tube - volume;
         assert!(lost > least && lost < most, "{min:?}: {lost}");
+        assert!(
+            world.body(result.bodies[0]).edges().all(|e| !e.is_slit()),
+            "{min:?}: no slit is left"
+        );
+        assert_mesh_encloses(&world, result.bodies[0], volume);
     }
 }
 
 #[test]
-fn a_closed_segment_twisted_so_that_the_profile_does_not_go_onto_itself_or_closes_onto_one_side_edge_does_not_close() {
+fn a_block_cuts_a_band_of_moebius_on_both_of_its_runs() {
+    let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
+    // Across the band at a quarter of the ring, a notch into one corner there, and a slice along it near the start.
+    let cuts = [
+        (Vec3::new(2.8, -3.0, -5.0), Vec3::new(3.2, 3.0, -1.0), 0.75, 0.85),
+        (Vec3::new(2.8, 0.2, -5.0), Vec3::new(3.2, 3.0, -1.0), 0.25, 0.35),
+        (Vec3::new(-0.2, -3.0, -0.3), Vec3::new(0.2, 3.0, 0.3), 0.2, 0.3),
+    ];
+    cut_by_blocks(rectangle_about_the_origin, PI / path_length(&ring), &cuts);
+}
+
+#[test]
+fn a_block_cuts_a_square_twisted_by_a_quarter_turn_on_each_run_of_its_one_side_face() {
+    let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
+    // Across the ring at three quarters, where the square stands turned by 67.5° and the block takes 0.4 of its length
+    // with the whole square of area 1; across the start of the path; a notch y ≥ 0.2 there, 0.284 of the turned square
+    // over the same length; a slice of 0.4 by 0.6 along the ring at its start through the whole square.
+    let cuts = [
+        (Vec3::new(2.8, -3.0, -5.0), Vec3::new(3.2, 3.0, -1.0), 0.35, 0.45),
+        (Vec3::new(-3.0, -3.0, -0.2), Vec3::new(3.0, 3.0, 0.2), 0.35, 0.45),
+        (Vec3::new(2.8, 0.2, -5.0), Vec3::new(3.2, 3.0, -1.0), 0.09, 0.14),
+        (Vec3::new(-0.2, -3.0, -0.3), Vec3::new(0.2, 3.0, 0.3), 0.2, 0.3),
+    ];
+    cut_by_blocks(square, FRAC_PI_2 / path_length(&ring), &cuts);
+}
+
+#[test]
+fn a_closed_segment_twisted_so_that_the_profile_does_not_go_onto_itself_does_not_close() {
     let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
     let length = path_length(&ring);
     let quarter = with_twist(&ring, FRAC_PI_2 / length);
     assert_eq!(
         sweep_checked(&[rectangle_about_the_origin()], &quarter).err(),
-        Some(SweepError::TwistDoesNotClose)
-    );
-    // A square goes onto itself by a quarter turn, but its one side face would have both rims on one side edge.
-    assert_eq!(
-        sweep_checked(&[square()], &quarter).err(),
         Some(SweepError::TwistDoesNotClose)
     );
     let off_centre = polygon(&[
@@ -998,4 +1136,121 @@ fn a_failure_on_a_closed_segment_names_it() {
         sweep_checked(&[square()], &with_twist(&ring, TAU / length)).err(),
         Some(SweepError::Folds(0))
     );
+}
+
+/// The square swept around the ring of radius 3 with a quarter turn, less the block from `min` to `max`, its edges named
+/// as a feature names them, with the body and the convex edges between a side face and a face of the block.
+fn square_ring_cut_by(world: &mut World, min: Vec3, max: Vec3) -> (BodyId, Vec<EdgeId>) {
+    let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
+    let sheet = sheet(world, &[square()]);
+    let solid = world
+        .sweep(
+            sheet,
+            &with_twist(&ring, FRAC_PI_2 / path_length(&ring)),
+            name(Token::Body, 2),
+            by_cell,
+        )
+        .expect("a twisted ring");
+    world.remove_body(sheet);
+    let block = crate::boolean_tests::block(world, 9, min, max);
+    let result = world
+        .boolean(solid, &[block], crate::BoolOp::Subtract)
+        .expect("the boolean");
+    let body = result.bodies[0];
+    name_edges_and_vertices(world);
+    let cut = world
+        .body(body)
+        .edges()
+        .filter(|e| e.lanes().any(|l| matches!(l.face().surface(), Surface::Plane(_))))
+        .filter(|e| e.lanes().any(|l| matches!(l.face().surface(), Surface::Sweep(_))))
+        .filter(|e| matches!(e.convexity((e.t0() + e.t1()) / 2.0), Convexity::Convex(_)))
+        .map(|e| e.id())
+        .collect();
+    (body, cut)
+}
+
+#[test]
+fn a_round_of_an_edge_of_a_cut_across_the_square_ring_ends_at_its_side_edge_on_the_next_run() {
+    // Across the ring at three quarters: each run of the side face is cut once on each face of the block, and each
+    // edge of the cut ends at the side edge, beyond which the next run of the same surface caps the round.
+    let (min, max) = (Vec3::new(2.8, -3.0, -5.0), Vec3::new(3.2, 3.0, -1.0));
+    let mut world = World::new();
+    let (_, cut) = square_ring_cut_by(&mut world, min, max);
+    assert_eq!(cut.len(), 8, "four sides of the square on each face of the block");
+    for edge in cut {
+        let mut world = World::new();
+        let (body, _) = square_ring_cut_by(&mut world, min, max);
+        let before = world.body(body).mass_properties(1e-6).expect("converges").volume;
+        crate::blend_tests::fillet(&mut world, body, &[(vec![edge], 0.05)]).expect("the round");
+        assert!(world.check_topology(CheckScope::Operation).is_empty());
+        name_edges_and_vertices(&mut world);
+        assert_eq!(world.deep_check(Some(body)), vec![]);
+        // About (1 − π/4) · r² along the side of 1 of a corner of about a right angle, 0.000537.
+        let lost = before - world.body(body).mass_properties(1e-6).expect("converges").volume;
+        assert!(lost > 0.0003 && lost < 0.0009, "{edge:?}: {lost}");
+    }
+}
+
+#[test]
+fn a_round_of_an_edge_of_a_notch_into_the_square_ring_that_ends_where_its_side_face_meets_itself_is_unsupported() {
+    // The notch y ≥ 0.2 at three quarters cuts one run of the side face across and the runs beside it in part: the
+    // side face stays one face, and the pieces of the side edge at the notch have both lanes in it. The edges of the
+    // faces x = 2.8 and x = 3.2 of the block end at such pieces, where the side face is the support of the round at
+    // one place and its cap at the other.
+    let (min, max) = (Vec3::new(2.8, 0.2, -5.0), Vec3::new(3.2, 3.0, -1.0));
+    let mut world = World::new();
+    let (body, cut) = square_ring_cut_by(&mut world, min, max);
+    let across: Vec<EdgeId> = cut
+        .into_iter()
+        .filter(|&e| {
+            world.edge(e).lanes().any(|l| {
+                let b = l.face().space_box();
+                (b.max.x - b.min.x).abs() < 1e-9
+            })
+        })
+        .collect();
+    assert_eq!(
+        across.len(),
+        6,
+        "the run cut across on both faces of the block, the runs beside it in part"
+    );
+    for edge in across {
+        let mut copy = world.clone();
+        let result = crate::blend_tests::fillet(&mut copy, body, &[(vec![edge], 0.05)]);
+        assert!(
+            matches!(result, Err(BlendError::Unsupported(BlendUnsupported::Vertex(_)))),
+            "{edge:?}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn the_pieces_of_the_side_face_of_the_square_ring_cut_across_meet_at_its_side_edge_and_are_not_merged() {
+    // A block across the start of the path leaves four runs of the side face: pieces on one surface, each meeting the
+    // next at a piece of the side edge, at two places of it.
+    let mut world = World::new();
+    let (body, _) = square_ring_cut_by(&mut world, Vec3::new(-0.2, -3.0, -3.0), Vec3::new(0.2, 3.0, 3.0));
+    let edges: Vec<EdgeId> = world.edges().iter().map(|(e, _)| e).collect();
+    let rails: Vec<EdgeId> = edges
+        .iter()
+        .copied()
+        .filter(|&e| world.edge(e).lies_at_two_places())
+        .collect();
+    assert_eq!(rails.len(), 4, "one piece of the side edge between each two runs");
+    let faces = |world: &World| {
+        world
+            .bodies()
+            .iter()
+            .map(|(b, _)| world.body(b).faces().count())
+            .sum::<usize>()
+    };
+    let before = faces(&world);
+    world.merge_faces_along(&edges);
+    assert_eq!(
+        faces(&world),
+        before,
+        "the pieces meet at an angle where their surface meets itself"
+    );
+    assert!(rails.iter().all(|&e| world.edges().try_get(e).is_some()));
+    assert_eq!(world.deep_check(Some(body)), vec![]);
 }

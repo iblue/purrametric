@@ -1,0 +1,24 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The ring of the round of the side edge of a square twisted by a quarter turn, cut across by a slab 30 thick through the start of the path and the point opposite it, before the round. Each half keeps four runs of the one side face, whose pieces lie on one surface and meet at the pieces of the side edge at two places of it: merging them as faces side by side on one surface, the boolean joined their loops where nothing joins them and aborted with a bug. The round finds the four pieces of the side edge in each half and rounds all four corners. Checked against each half of the tube of 13 361 239 less the slab, 6 331 870, less four corners of (1 − π/4) · r² along the path of the half, 5 583 770: within 0.2 % of the material taken away."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 5582519.081225073
+area = 218052.32434948697
+centroid = [125.47108157970412, -182.92036799299768, -0.00001279952999157577]
+
+[[bodies]]
+name = "Sweep 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›) ‹Extrude 1: Twin, Rank 1›, Extrude 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›) ‹Extrude 1: Twin, Rank 2›, Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)) ‹Extrude 1: Piece, Around(Extrude 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)), Rank 1›, Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)) ‹Extrude 1: Piece, Around(Extrude 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)), Rank 2›, Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)) ‹Extrude 1: Piece, Around(Extrude 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)), Rank 3›, Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)) ‹Extrude 1: Piece, Around(Extrude 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)), Rank 4›)›"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 5582519.081923966
+area = 218052.3243498524
+centroid = [-125.47108156233244, -182.92036798944844, 0.000012792500156746933]

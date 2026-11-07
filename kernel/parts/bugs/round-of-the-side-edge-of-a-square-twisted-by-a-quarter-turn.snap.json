@@ -1,0 +1,77 @@
+{
+  "test": "bugs/round-of-the-side-edge-of-a-square-twisted-by-a-quarter-turn",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "66497a21f690200c",
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 2,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 11780791.440254115,
+      "area": 416738.61421722255,
+      "centroid": [
+        -1.2731864143155658e-10,
+        -182.92036846305442,
+        -4.5169282573422846e-11
+      ],
+      "min": [
+        -247.40842091176586,
+        -430.32878815093886,
+        -64.48805367259284
+      ],
+      "max": [
+        247.40842091176586,
+        64.48805367259284,
+        64.48805367259284
+      ],
+      "faceNames": [
+        "Fillet 3 · Blend(Merged(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1))))",
+        "Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 893,
+        "Projections": 2,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 788
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "Classifications": 5,
+        "CurveEvaluations": 169132,
+        "Fits": 3,
+        "LeafCopies": 4,
+        "NewtonSolves": 2658,
+        "NewtonSteps": 5420,
+        "Projections": 1063,
+        "QuadratureIntervals": 2182,
+        "SurfaceEvaluations": 161811
+      }
+    }
+  ]
+}
