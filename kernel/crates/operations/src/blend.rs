@@ -78,6 +78,7 @@
 //!   pieces or on vertices that stand for them; an edge or face the first round created is named as it is, and the
 //!   feature finds no name for it.
 
+mod chamfer_corner;
 mod definition;
 mod reblend;
 mod sheet;
@@ -847,11 +848,15 @@ fn run_rounds(
         .iter()
         .map(|p| name(input, p.cell).unwrap_or_else(|| crate::unnamed(p.cell)))
         .collect();
+    let chamfer_corners = chamfer_corner::chamfer_corners(world, &rounds[0], options)?;
     let first = phase_c(world, &traced, names).inspect_err(|_| {
         *on_common_surface = chain_on_a_common_surface(&traced);
     })?;
-    check(world, body);
     let mut faces = first.faces;
+    chamfer_corner::cut_corners(world, body, &chamfer_corners, &mut faces, &mut |_: &World, cell| {
+        name(input, cell).unwrap_or_else(|| crate::unnamed(cell))
+    })?;
+    check(world, body);
     let mut splits = first.splits;
     for round in &rounds[1..] {
         let lineage = Lineage::new(input, world, &splits);
@@ -1057,7 +1062,20 @@ fn second_round(
         };
         names.push(name(&lineage.input, cell).unwrap_or_else(|| crate::unnamed(cell)));
     }
-    let sewn = phase_c(world, &traced, names).map_err(|error| lineage.error(error, &chains))?;
+    let chamfer_corners = chamfer_corner::chamfer_corners(world, &chains, options)?;
+    let mut sewn = phase_c(world, &traced, names).map_err(|error| lineage.error(error, &chains))?;
+    chamfer_corner::cut_corners(
+        world,
+        body,
+        &chamfer_corners,
+        &mut sewn.faces,
+        &mut |_: &World, cell| {
+            lineage
+                .cell(cell, &chains)
+                .and_then(|old| name(&lineage.input, old))
+                .unwrap_or_else(|| crate::unnamed(cell))
+        },
+    )?;
     check(world, body);
     Ok(sewn)
 }
