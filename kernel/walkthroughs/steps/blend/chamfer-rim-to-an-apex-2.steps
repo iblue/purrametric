@@ -1,0 +1,17 @@
+blend.A | chain of 1 edges, convex, cross section None
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 0.0, y: 0.0, z: 10.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: cylinder r=2, plane; offsets 2, 2
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 0.0, y: -2.0 })
+fold.surface | cone r=1 half angle=0.7853981633974483
+fold.facing | normal Vec3 { x: 0.7071067811865476, y: 0.0, z: 0.7071067811865475 }, away from the centre Vec3 { x: 0.7071067811865475, y: 0.0, z: 0.7071067811865475 }: reversed false
+blend.B1 | cone r=1 half angle=0.7853981633974483: normal_reversed false, radius 2, width 2.0000
+blend.B4 | edge over [0.000, 6.283], piece over [0.000, 6.283]
+blend.B2 | piece 0 side 0 on FaceId(3): []
+blend.B6 | 1 pieces, 1 curves, 0 corners, supports [FaceId(2), FaceId(3)]
+blend.C1 | 0 corners became vertices, 0 edges of the body split at them, 1 curves became edges
+blend.C2 | 0 cuts: ; 0 points
+blend.C3 | 0 points in 0 groups
+blend.C4 | 2 strips: [FaceId(2), FaceId(8)]
+blend.C5 | rerouted {}, lost {FaceId(2), FaceId(8)}
+blend.C6 | 1 regions, 1 kept
+blend.C7 | 1 new faces
+blend.D | check_topology: 0 errors

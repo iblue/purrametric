@@ -276,7 +276,7 @@ after = 5
 [[step]]
 key = "fold.surface"
 title = "Surface"
-text = "The cross section swept along the symmetry: a cylinder about the path of M for a translation, a torus about the axis for a rotation, a sphere where M lies on the axis. Its frame is chosen so that u is the parameter of the edge and the contact curves are lines of constant parameter."
+text = "The cross section swept along the symmetry. A circle gives a cylinder about the path of M for a translation, a torus about the axis for a rotation, a sphere where M lies on the axis. The chord of a chamfer gives a plane for a translation, and for a rotation a cone, or a cylinder or a plane where the chord runs along or across the axis. Its frame is chosen so that u is the parameter of the edge and the contact curves are lines of constant parameter."
 file = "geometry/src/blend.rs"
 anchor = 'Trace::step(Module::Geometry, "fold.surface", || {'
 before = 14
@@ -285,7 +285,7 @@ after = 2
 [[step]]
 key = "fold.facing"
 title = "Facing of the normal"
-text = "The normal of a blend points away from the centre of the cross section. The analytic surface has a normal of its own; comparing the two at the shoulder point gives normal_reversed."
+text = "The normal of a blend points away from the centre of the cross section, for a chord along its normal away from the centre. The analytic surface has a normal of its own; comparing the two at the shoulder point gives normal_reversed."
 file = "geometry/src/blend.rs"
 anchor = 'Trace::step(Module::Geometry, "fold.facing", || {'
 before = 6
