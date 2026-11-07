@@ -15,9 +15,9 @@ use crate::test_support::{
 };
 use crate::{
     AnalyticSurface, CORRECTOR_TARGET, Circle, Condition, Cone, Curve, CurveDomain, CurveEval, Cylinder, Direction,
-    DomainLimit, ExtrusionSurface, FIT_ACCURACY, Frame, GuidePoint, IntersectionCurve, KnotVector, MARCH_MAX_ANGLE,
-    MARCH_TARGET_ANGLE, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, Side, Sphere, Surface, SurfaceEval,
-    SurfacePair, Torus, TouchZone,
+    DomainLimit, ExtrusionSurface, FIT_ACCURACY, Frame, GuidePoint, IntersectionCurve, KnotVector, Line,
+    MARCH_MAX_ANGLE, MARCH_TARGET_ANGLE, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, Side, Sphere, Surface,
+    SurfaceEval, SurfacePair, SweepSurface, Torus, TouchZone, Twist,
 };
 
 /// The cup and the tool of a part that did not build: a cylinder of radius 50 about the z axis and one of radius 36
@@ -458,6 +458,78 @@ fn an_unbounded_branch_ends_at_the_model_extent() {
     );
     assert_on_both(&line, 100.0);
     assert_on_both(&line, -1000.0);
+}
+
+#[test]
+fn a_branch_past_the_axis_of_a_twisted_sweep_stays_on_its_sheet() {
+    // A straight edge of a profile in the plane x = 0, swept around a circle in the plane z = 0 and twisted slowly:
+    // that plane holds the start of the side as a line, a branch with the plane. Past the axis of the circle, where
+    // the side touches the plane, a long step found another line of the side in the plane, half turns away. Whether a
+    // step finds one depends on the rounding of the tangent there: the values are those of the part that showed it,
+    // a profile twisted by 34° over the whole circle.
+    let radius = 220.39436630612477;
+    let frame = Frame::new(Vec3::new(0.0, -radius, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let profile = Curve::Line(Line::new(
+        Vec3::new(0.0, 6.1088168075538345, 45.18194871385673),
+        Vec3::new(0.0, 0.7688270449796449, -0.639456781110238),
+    ));
+    let at = FRAC_PI_2;
+    let twist = Twist::Rate(0.00042852476688656554);
+    let spine = Curve::Circle(Circle::new(frame, radius));
+    let side = Surface::Sweep(Arc::new(SweepSurface::new(profile, spine, Vec3::Z, at, twist)));
+    let turned = Frame::new(
+        Vec3::new(5.3981051049380996e-14, 0.0, 0.0),
+        Vec3::new(1.0, -2.553977893067171e-16, -3.424068996706825e-17),
+        Vec3::new(1.9258721244323813e-16, 0.8290375725550416, -0.5591929034707469),
+    )
+    .expect("not parallel");
+    let pair = SurfacePair::new(side.clone(), Surface::Plane(Plane::new(turned)), Some(Side::B));
+    let near = side.eval(0.0, at);
+    let on_cap = pair
+        .surface(Side::B)
+        .implicit()
+        .expect("analytic")
+        .uv_of(near, Vec2::ZERO);
+    let tangent = side
+        .derivatives(0.0, at, 1)
+        .at(1, 0)
+        .normalized()
+        .expect("a line has a direction");
+    let start = pair
+        .correct(near, tangent, Vec2::new(0.0, at), on_cap)
+        .expect("the point lies on both surfaces");
+    let line = IntersectionCurve::new(pair, start, false);
+    for direction in [Direction::Ahead, Direction::Behind] {
+        let mut k = 0;
+        while let Some(chunk) = line.guide_chunk(direction, k) {
+            for node in chunk.nodes() {
+                assert!(
+                    (node.uv_a.y - at).abs() < 1e-6,
+                    "the branch left its line at {:?}: v = {}",
+                    node.position,
+                    node.uv_a.y
+                );
+            }
+            if chunk.limit().is_some() {
+                break;
+            }
+            k += 1;
+        }
+    }
+    // The line runs on away from the axis to the edge of the model, and ends at the axis, where the surfaces touch.
+    let d = line.domain(f64::NEG_INFINITY, f64::INFINITY);
+    assert_eq!(
+        (d.start, d.end),
+        (Some(DomainLimit::Singular), Some(DomainLimit::ModelExtent))
+    );
+    let reach = d.range.expect("the seed lies on the branch");
+    assert!(
+        (reach.lo() + 294.6).abs() < 0.1,
+        "the axis lies 294.6 along the line, got {}",
+        reach.lo()
+    );
+    assert_on_both(&line, -100.0);
+    assert_on_both(&line, 1000.0);
 }
 
 #[test]

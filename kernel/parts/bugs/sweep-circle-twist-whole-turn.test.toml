@@ -1,12 +1,12 @@
 # Proposed from the result of the kernel: check every value against what the part should be.
-description = "A rectangle swept around a circle with one whole turn of twist: the two halves of the circle are named after its one entity."
+description = "A rectangle swept around a circle with one whole turn of twist: a closed ring without joints, whose side faces and side edges are named after the one entity of the circle."
 
 [[bodies]]
 name = "Sweep 1 · Body()"
 shells = 1
-faces = 8
-edges = 16
-vertices = 8
+faces = 4
+edges = 4
+vertices = 0
 genus = 1
 volume = 364886.78555233876
 area = 63808.04473595909

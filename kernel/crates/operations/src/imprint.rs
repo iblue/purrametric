@@ -802,6 +802,9 @@ fn attachment(world: &World, piece: FaceId, v: VertexId, leaving: Departure) -> 
 }
 
 /// The planned lanes of a loop of the world from `from` to before `to`, the whole loop if they are equal.
+///
+/// # Preconditions
+/// `from` and `to` lie in the same loop.
 fn arc(world: &World, from: LaneId, to: LaneId) -> Vec<LaneSpec> {
     let mut lanes = Vec::new();
     let mut lane = world.lane(from);
@@ -811,6 +814,10 @@ fn arc(world: &World, from: LaneId, to: LaneId) -> Vec<LaneSpec> {
         if lane.id() == to {
             break;
         }
+        assert!(
+            lane.id() != from,
+            "the two ends of an arc of a loop lie in the same loop"
+        );
     }
     lanes
 }

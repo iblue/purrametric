@@ -3788,6 +3788,91 @@ fn keeping_the_edge_before_a_round_leaves_the_ball_off_that_round() {
     assert!(kept < on_round - 1.0, "{kept} against {on_round}");
 }
 
+/// A rectangle of 78 by 36 swept once around a circle of radius 150 with `turns` turns of twist.
+fn twisted_ring(world: &mut World, turns: f64) -> BodyId {
+    let corners = vec![
+        Vec3::new(-39.0, -18.0, 0.0),
+        Vec3::new(39.0, -18.0, 0.0),
+        Vec3::new(39.0, 18.0, 0.0),
+        Vec3::new(-39.0, 18.0, 0.0),
+    ];
+    let segments = (0..4)
+        .map(|i| segment(corners[i], corners[(i + 1) % 4], i as u32 + 1))
+        .collect();
+    let profile = crate::ProfileLoop { segments, corners };
+    let frame = pm_geometry::Frame::new(Vec3::new(150.0, 0.0, 0.0), Vec3::Y, -Vec3::X).expect("not parallel");
+    let path = crate::SweepPath {
+        segments: vec![crate::PathSegment {
+            curve: pm_geometry::Curve::Circle(pm_geometry::Circle::new(frame, 150.0)),
+            t0: 0.0,
+            t1: 2.0 * PI,
+            direction: Direction::Along,
+        }],
+        closed: true,
+        normal: Vec3::Y,
+        twist: turns * 2.0 * PI / (2.0 * PI * 150.0),
+    };
+    let profile = sheet(world, std::slice::from_ref(&profile));
+    let name = crate::tests::name(Token::Body, 2);
+    world
+        .sweep(profile, &path, name, |_: &World, _| {
+            Some(crate::tests::name(Token::Body, 3))
+        })
+        .expect("a ring")
+}
+
+/// What a round of `radius` takes away from the convex `rail` in the limit of small radii: at each point of the rail
+/// the corner between its faces, across the rail, whose area follows from the angle α between the two normals, times
+/// the length of the piece of rail. r² (tan(α/2) − α/2) is r² (1 − π/4) for a square corner. The twist turns the
+/// normals of the faces over the width of the round as well, so the difference is of first order in the radius.
+fn corner_along(world: &World, rail: EdgeId, radius: f64) -> f64 {
+    const PIECES: usize = 720;
+    let edge = world.edge(rail);
+    let (t0, t1) = (edge.t0(), edge.t1());
+    let pieces = (0..PIECES).map(|i| {
+        let t = t0 + (t1 - t0) * (i as f64 + 0.5) / PIECES as f64;
+        let mut normals = edge.lanes().map(|lane| OrientedLaneRef::normal(lane, t));
+        let (a, b) = (normals.next().expect("one lane"), normals.next().expect("two lanes"));
+        let opening = a.angle(b);
+        let across = radius * radius * (pm_numerics::tan(opening / 2.0) - opening / 2.0);
+        across
+            * edge
+                .curve()
+                .eval(t)
+                .dist(edge.curve().eval(t + (t1 - t0) / PIECES as f64))
+    });
+    pieces.sum()
+}
+
+#[test]
+fn a_side_edge_of_a_ring_twisted_by_whole_or_half_turns_is_rounded_as_a_ring_edge() {
+    let tube = 78.0 * 36.0 * 2.0 * PI * 150.0;
+    // The profile goes onto itself after one pass for whole turns and after two for odd half turns.
+    for (turns, faces) in [(1.0, 4), (0.5, 2), (1.5, 2), (-0.5, 2)] {
+        // The error against the corner along the rail, relative, for a radius: of first order in the radius.
+        let error = |radius: f64| {
+            let mut world = World::new();
+            let solid = twisted_ring(&mut world, turns);
+            assert_eq!(world.body(solid).faces().count(), faces, "turns {turns}");
+            assert!(world.body(solid).edges().all(|e| e.is_ring()));
+            let rail = world.body(solid).edges().next().expect("a side edge").id();
+            let corner = corner_along(&world, rail, radius);
+            fillet(&mut world, solid, &[(vec![rail], radius)]).expect("the round of a side edge");
+            assert_eq!(world.body(solid).faces().count(), faces + 1, "turns {turns}");
+            assert!(world.check_topology(pm_topology::CheckScope::Operation).is_empty());
+            let taken = tube - world.body(solid).mass_properties(1e-6).expect("converges").volume;
+            (taken - corner).abs() / corner
+        };
+        // A fifth of the radius, about a fifth of the error, up to the terms of second order.
+        let (large, small) = (error(5.0), error(1.0));
+        assert!(small < 0.02, "turns {turns}: an error of {small} at a radius of 1");
+        assert!(
+            large > 4.0 * small && large < 6.0 * small,
+            "turns {turns}: {large} against {small}"
+        );
+    }
+}
+
 // ---- The chamfer ----
 
 /// Chamfers the edges with the offsets `left` and `right` on `body`, as one chain spec, with the default options.

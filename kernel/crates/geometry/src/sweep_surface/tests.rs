@@ -1,4 +1,4 @@
-use std::f64::consts::FRAC_PI_4;
+use std::f64::consts::{FRAC_PI_4, PI};
 
 use super::*;
 use crate::ellipse::Ellipse;
@@ -267,7 +267,7 @@ fn whole_turns_close_over_a_period_and_a_rate_does_not() {
         spine.clone(),
         Vec3::Z,
         at,
-        Twist::Turns(2),
+        Twist::Turns { turns: 2, runs: 1 },
     );
     assert_eq!(turns.periods(), (Some(TAU), Some(TAU)));
     for (u, v) in [(0.3, 0.2), (2.0, 4.0), (5.0, -1.0)] {
@@ -447,7 +447,58 @@ fn the_description_names_profile_spine_and_twist() {
         spine,
         Vec3::Z,
         0.0,
-        Twist::Turns(3),
+        Twist::Turns { turns: 3, runs: 1 },
     );
     assert_eq!(s.to_string(), "sweep of circle r=0.5 along circle r=3, 3 turns");
+}
+
+#[test]
+fn half_a_turn_over_a_period_closes_over_two_periods_and_turns_the_section_over_one() {
+    let spine = ellipse_spine();
+    let at = 1.2;
+    let half = SweepSurface::new(
+        ring_about(&spine, Vec3::Z, at, 0.3),
+        spine.clone(),
+        Vec3::Z,
+        at,
+        Twist::Turns { turns: 1, runs: 2 },
+    );
+    assert_eq!(half.periods(), (Some(TAU), Some(2.0 * TAU)));
+    for (u, v) in [(0.3, 0.2), (2.0, 4.0), (5.0, -1.0)] {
+        assert!(half.eval(u, v).dist(half.eval(u, v + 2.0 * TAU)) < 1e-10);
+        // The ring about the spine is mapped onto itself by half a turn, its point u onto u + π.
+        assert!(half.eval(u, v + TAU).dist(half.eval(u + PI, v)) < 1e-9);
+    }
+    let length = spine.length(0.0, TAU).expect("converges");
+    assert!((half.motion().rate() - PI / length).abs() < 1e-12);
+}
+
+#[test]
+fn a_point_of_the_spine_has_a_parameter_on_every_run() {
+    let spine = ellipse_spine();
+    let surface = |twist| {
+        SweepSurface::new(
+            ring_about(&spine, Vec3::Z, 1.2, 0.3),
+            spine.clone(),
+            Vec3::Z,
+            1.2,
+            twist,
+        )
+    };
+    let all = |s: &SweepSurface, v, lo, hi| s.parameters_at_spine_point(v, Range::new(lo, hi)).collect::<Vec<f64>>();
+    let three = surface(Twist::Turns { turns: 1, runs: 3 });
+    assert_eq!(all(&three, 4.0, 0.0, 3.0 * TAU), vec![4.0, 4.0 + TAU, 4.0 + 2.0 * TAU]);
+    assert_eq!(
+        all(&three, 4.0 + TAU, 0.0, 3.0 * TAU),
+        vec![4.0, 4.0 + TAU, 4.0 + 2.0 * TAU]
+    );
+    assert_eq!(all(&three, 4.0, 0.0, TAU), vec![4.0], "only those in the range");
+    assert_eq!(
+        all(&surface(Twist::Turns { turns: 2, runs: 1 }), 4.0, 0.0, TAU),
+        vec![4.0]
+    );
+    assert_eq!(all(&surface(Twist::Rate(0.3)), 4.0, 0.0, 3.0 * TAU), vec![4.0]);
+    for at in all(&three, 4.0, 0.0, 3.0 * TAU) {
+        assert!(spine.eval(at).dist(spine.eval(4.0)) < 1e-12);
+    }
 }
