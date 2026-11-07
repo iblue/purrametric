@@ -1,0 +1,14 @@
+# Checked by hand: only the volume, by the derivation in the description, to 10⁻⁶ of it. Counts, area and centroid
+# are the result of the kernel, read but not derived.
+description = "The rim of a rod of R = 5, H = 10 by 1, a cone: Pappus for the triangle w²/2 at the radius R − w/3."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 770.7373976806955
+area = 451.53458406368793
+centroid = [-0.00000000000000022076517755134964, -0.00000000000000023738191134553724, 4.911345108695651]

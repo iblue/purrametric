@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, Frame, Line, PCurve, Plane, Surface};
+use pm_geometry::{Curve, Frame, Line, PCurve, PCurveEval, Plane, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, floored_tolerance, larger_tolerance};
 use pm_topology::{BlendKind, BodyId, Direction, EdgeId, FaceId, Facing, LaneId, LaneSpec, LoopSpec, VertexId, World};
@@ -215,6 +215,9 @@ fn cut_apex(world: &mut World, apex: VertexId, bands: &[Band], convex: bool, nam
         let curve = Curve::Line(Line::new(start.point(), direction));
         let surface = world.face(band.face).surface().clone();
         let (on_band, deviation) = straight_on(&surface, &curve, length)?;
+        // On the sheet of the lane it follows in its loop: a cone has its seam somewhere.
+        let begin = on_band.eval(0.0);
+        let on_band = on_band.shifted(surface.unrolled(begin, world.lane(band.from).start_uv()) - begin);
         let on_corner = curve.in_plane(&plane)?;
         let tol = floored_tolerance(larger_tolerance(
             deviation,

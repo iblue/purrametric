@@ -10,9 +10,11 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Box2, Box3, BoxTree, Range, Roots, Vec2, Vec3, compare_exact, larger_exact, smaller_exact};
+use pm_numerics::{
+    Box2, Box3, BoxTree, Range, Roots, Vec2, Vec3, clamp_exact, compare_exact, larger_exact, smaller_exact,
+};
 
-use super::{BlendSurface, SectionCircle, SectionFit, SectionPoint, section_derivatives};
+use super::{BlendSurface, CHORD_PLACE_REACH, SectionCircle, SectionFit, SectionPoint, section_derivatives};
 use crate::eval::SurfaceEval;
 use crate::surface::foot;
 use crate::wave::Wave;
@@ -75,16 +77,22 @@ impl SpanIndex {
     /// # Cost
     /// Per span a cut of its piece to it, a box and a slab of six circles, a bound of the speed and an evaluation of the
     /// fit; the tree O(n log n).
-    pub(super) fn new(fit: &SectionFit) -> SpanIndex {
+    pub(super) fn new(fit: &SectionFit, chord: bool) -> SpanIndex {
         let (lo, hi) = fit.spline.range();
         let ends = fit.spline.spans(lo, hi);
         let mut spans = Vec::with_capacity(ends.len() - 1);
         let mut boxes = Vec::with_capacity(ends.len() - 1);
         for w in ends.windows(2) {
             let segment = fit.spline.segment_over(w[0], w[1]);
-            boxes.push(segment.hull().fold(Box3::empty(), |b, p| b.union(&p.circle_box())));
+            boxes.push(segment.hull().fold(Box3::empty(), |b, p| {
+                b.union(&if chord {
+                    Box3::from_points([p.centre - p.x * CHORD_PLACE_REACH, p.centre + p.x * CHORD_PLACE_REACH])
+                } else {
+                    p.circle_box()
+                })
+            }));
             let middle = fit.spline.eval((w[0] + w[1]) / 2.0);
-            let (axis, along) = match middle.x.cross(middle.y).normalized() {
+            let (axis, along) = match middle.x.cross(middle.y).normalized().filter(|_| !chord) {
                 Some(axis) => {
                     let along = segment.hull().map(|p| {
                         let wave = Wave::new(p.centre.dot(axis), p.x.dot(axis), p.y.dot(axis));
@@ -100,11 +108,19 @@ impl SpanIndex {
             spans.push(SpanBound {
                 lo: w[0],
                 hi: w[1],
-                speed: segment.derivative_bound(|d: SectionPoint| d.centre.length() + d.largest_radius()),
+                speed: segment.derivative_bound(|d: SectionPoint| {
+                    d.centre.length()
+                        + if chord {
+                            CHORD_PLACE_REACH * d.x.length()
+                        } else {
+                            d.largest_radius()
+                        }
+                }),
                 middle: SectionCircle {
                     centre: middle.centre,
                     x: middle.x,
                     y: middle.y,
+                    chord,
                 },
                 axis,
                 along,
@@ -240,6 +256,23 @@ impl BlendSurface {
             compare_exact(accuracy, 0.0, "an accuracy as given, checked as the precondition") == Ordering::Greater,
             "the accuracy of the nearest point is positive, got {accuracy}"
         );
+        // A chord ends at its reach: the bounds of its spans hold up to there.
+        let region = if self.is_chord() {
+            let held = |v: f64| {
+                clamp_exact(
+                    v,
+                    -CHORD_PLACE_REACH,
+                    CHORD_PLACE_REACH,
+                    "a place held to the fixed ends of a chord, whose ends are the bounds",
+                )
+            };
+            Box2::new(
+                Vec2::new(region.min.x, held(region.min.y)),
+                Vec2::new(region.max.x, held(region.max.y)),
+            )
+        } else {
+            region
+        };
         let mut search = Search {
             blend: self,
             p,
@@ -297,7 +330,7 @@ impl Search<'_> {
         let chunks = blend.chunks_over(u0, u1);
         let indices: Vec<&SpanIndex> = chunks
             .iter()
-            .map(|(fit, _)| fit.spans.get_or_build(|| SpanIndex::new(fit)))
+            .map(|(fit, _)| fit.spans.get_or_build(|| SpanIndex::new(fit, blend.is_chord())))
             .collect();
         let q = search.q;
         let mut walks: Vec<_> = indices
@@ -426,13 +459,9 @@ impl Search<'_> {
                 speed: fitted[1].centre.length(),
             };
         }
-        let circle = SectionCircle {
-            centre: fitted[0].centre,
-            x: fitted[0].x,
-            y: fitted[0].y,
-        };
+        let circle = self.blend.section_line(&fitted[0]);
         let (v, free) = circle.nearest_in(self.q, self.region.min.y, self.region.max.y);
-        let d = section_derivatives(&fitted, v, 1, |p| p, |d| d);
+        let d = section_derivatives(&fitted, v, 1, circle.chord, |p| p, |d| d);
         let offset = d.at(0, 0) - self.q;
         Station {
             u,
@@ -454,13 +483,10 @@ impl Search<'_> {
             let rate = fitted[1].centre;
             return (offset.dot(rate), rate.dot(rate) + offset.dot(fitted[2].centre));
         }
-        let circle = SectionCircle {
-            centre: fitted[0].centre,
-            x: fitted[0].x,
-            y: fitted[0].y,
-        };
+        let circle = self.blend.section_line(&fitted[0]);
         let (v, free) = circle.nearest_in(self.q, self.region.min.y, self.region.max.y);
-        let ([slope, _], h) = section_derivatives(&fitted, v, 2, |p| p, |d| d).squared_distance_derivatives(self.q);
+        let ([slope, _], h) =
+            section_derivatives(&fitted, v, 2, circle.chord, |p| p, |d| d).squared_distance_derivatives(self.q);
         let curvature = if free {
             h[0][0] - h[0][1] * h[0][1] / h[1][1]
         } else {
@@ -781,14 +807,14 @@ mod tests {
         // against points of the surface and its speed over the span.
         for s in [rim_round(), growing()] {
             let fit = s.core_fit();
-            let index = SpanIndex::new(fit);
+            let index = SpanIndex::new(fit, false);
             for (k, span) in index.spans.iter().enumerate() {
                 for i in 0..=8 {
                     let u = span.lo + (span.hi - span.lo) * i as f64 / 8.0;
                     let fitted = fit.spline.derivatives_at(u, 1);
                     for j in 0..32 {
                         let v = TAU * j as f64 / 32.0;
-                        let d = section_derivatives(&fitted, v, 1, |p| p, |d| d);
+                        let d = section_derivatives(&fitted, v, 1, false, |p| p, |d| d);
                         let p = d.at(0, 0);
                         assert!(
                             index.boxes[k].expanded(1e-12).contains(p),
@@ -814,7 +840,7 @@ mod tests {
     fn the_spans_of_a_chunk_cover_it_in_order() {
         let s = rim_round();
         let fit = s.core_fit();
-        let index = SpanIndex::new(fit);
+        let index = SpanIndex::new(fit, false);
         let (lo, hi) = fit.spline.range();
         assert!(index.spans.len() > 2, "a curved edge has several spans");
         assert_eq!(index.spans[0].lo, lo);

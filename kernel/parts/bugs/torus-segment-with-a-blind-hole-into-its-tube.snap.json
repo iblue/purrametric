@@ -13,12 +13,12 @@
       "edges": 4,
       "vertices": 0,
       "genus": 0,
-      "volume": 23596.49666495971,
+      "volume": 23596.496664959726,
       "area": 5897.555565684392,
       "centroid": [
         32.00309500897476,
-        0.21809317852587654,
-        17.996904991023285
+        0.21809317852588186,
+        17.996904991023293
       ],
       "min": [
         0.0,
@@ -53,7 +53,7 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 144,
+        "CurveEvaluations": 145,
         "SurfaceEvaluations": 132
       }
     },

@@ -1,0 +1,64 @@
+{
+  "test": "chamfer/too-big",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "Chamfer 1",
+    "error": "Operation.Blend.TooBig"
+  },
+  "hash": "210c74ee0882d6a6",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 785.3981633974486,
+      "area": 471.2388980384684,
+      "centroid": [
+        -2.4848083448933725e-17,
+        -1.2424041724466862e-16,
+        5.0
+      ],
+      "min": [
+        -5.0,
+        -5.0,
+        0.0
+      ],
+      "max": [
+        5.0,
+        5.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 145,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "CurveEvaluations": 22
+      }
+    }
+  ]
+}

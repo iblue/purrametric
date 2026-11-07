@@ -1,0 +1,14 @@
+# Checked by hand: only the volume, by the derivation in the description, to 10⁻⁶ of it. Counts, area and centroid
+# are the result of the kernel, read but not derived.
+description = "The top rims of a ring of 10 and 5, height 4, by 1: two cones, each the triangle w²/2 at its radius by Pappus."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 6
+vertices = 0
+genus = 1
+volume = 895.3539062730912
+area = 793.020945398608
+centroid = [-0.00000000000000038173195146890874, 0.00000000000000019779510356639824, 1.912280701754386]

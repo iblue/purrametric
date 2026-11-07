@@ -1,0 +1,14 @@
+# Checked by hand: only the volume, by the derivation in the description, to 10⁻⁶ of it. Counts, area and centroid
+# are the result of the kernel, read but not derived.
+description = "The concave edge of an L and the two convex top edges at its vertex by 1, in two rounds: the concave one first adds 5, then each top edge loses its wedge up to the plane of the face the first left, x + y = 9, which runs on to cap it: at the depth t = y − 3 it has the height t and the length 4 + t, ∫₀¹ t·(4 + t) dt = 7/3."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 0
+volume = 640.3333333333333
+area = 517.2842712474621
+centroid = [3.8654997397188957, 3.8654997397188953, 4.966033315981258]

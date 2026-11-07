@@ -214,9 +214,9 @@ pub(super) fn chains(
         }
     }
     let refused = grow(world, &mut edges, propagate);
-    for &edge in edges.keys() {
+    for (&edge, chosen) in &edges {
         for v in world.edge(edge).vertices() {
-            if ends_in_a_crease(world, edge, v.id()) {
+            if chosen.section.rolls_a_ball() && ends_in_a_crease(world, edge, v.id()) {
                 return Err(BlendError::Unsupported(BlendUnsupported::Crease(v.id())));
             }
         }
@@ -445,6 +445,9 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
 /// True if `e` goes on at `v` almost along itself in an edge with none of its faces, and the only other edges at `v` run
 /// across it between their faces in slight creases, at least one of them not smooth ([`BlendUnsupported::Crease`]).
 ///
+/// Only for a section that rolls a ball: a chord has no ball that reaches over the crease, and its plane ends on the
+/// faces of the crease like on any others (library part 00103513: a corner edge below two chamfers of 10 by 4 mm).
+///
 /// Decision: decided before the search for the sheet, which would fail in any case and spend up to a second per pair
 /// of faces on it: the blends cross each other and the faces beyond at a shallow angle, where the subdivision for the
 /// start points gives up. Rejected: taking the end as a cap, which leaves the gap at a ridge open; and ending at the
@@ -591,7 +594,8 @@ pub(super) type End = (EdgeId, bool);
 /// edge it continues into. An end with more than one candidate is an end of a chain.
 ///
 /// # Errors
-/// [`BlendError::ChainConflict`] for linked edges with different cross sections.
+/// [`BlendError::ChainConflict`] for linked edges with different cross sections; a chord swapped along an edge that runs
+/// against the other is the same cross section.
 fn links(world: &World, edges: &BTreeMap<EdgeId, Chosen>) -> Result<BTreeMap<End, End>, BlendError> {
     let mut vertices: BTreeSet<VertexId> = BTreeSet::new();
     for &e in edges.keys() {
@@ -620,7 +624,11 @@ fn links(world: &World, edges: &BTreeMap<EdgeId, Chosen>) -> Result<BTreeMap<End
                 .filter(|&b| b != a && continues(world, a.0, b.0, v, edges[&a.0].radius))
                 .collect();
             if let [b] = partners[..] {
-                if edges[&a.0].section != edges[&b.0].section {
+                // Two ends of the same kind: the edges run against each other through the vertex, and the side that is
+                // left of one is right of the other. Their sections then describe one chord swapped.
+                let (first, second) = (&edges[&a.0].section, &edges[&b.0].section);
+                let opposed = a.1 == b.1;
+                if first != second && !(opposed && *first == BlendSection::swapped(second)) {
                     return Err(BlendError::ChainConflict(v));
                 }
                 links.insert(a, b);
@@ -707,9 +715,11 @@ fn chain(
     let first = &edges[&list[0]];
     let reference = list.iter().filter_map(|e| edges[e].given.map(|rank| (rank, *e))).min();
     let turned = reference.is_some_and(|(_, e)| !along[&e]);
+    // The section is read in the direction of the reference, whose own it is; edges against it may name it swapped.
+    let section = reference.map_or_else(|| first.section.clone(), |(_, e)| edges[&e].section.clone());
     Chain {
         runs_along: along.into_iter().map(|(e, a)| (e, a != turned)).collect(),
-        section: first.section.clone(),
+        section,
         radius: first.radius,
         convex: first.opening.convex,
         run_outs: list.iter().map(|e| (*e, edges[e].opening.run_outs)).collect(),

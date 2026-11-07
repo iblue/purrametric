@@ -3746,7 +3746,8 @@ fn a_concave_round_wider_than_its_narrow_support_rolls_on_a_round_beyond_it() {
     let (body, foot) = narrow_flange(&mut world);
     fillet_with(&mut world, body, &[(vec![foot], 9.0)], keeping(false)).expect("the concave round");
     name_all(&mut world);
-    assert!(world.deep_check(None).is_empty());
+    name_all(&mut world);
+    assert_eq!(world.deep_check(None), vec![]);
     // Its axis lies 2 + 9 from the axis of the convex round, which it touches from outside, and the flat is gone.
     let centre = Vec3::new(12.15, 21.684, 0.0);
     let rolled = world.body(body).faces().any(|f| {
@@ -3778,7 +3779,8 @@ fn keeping_the_edge_before_a_round_leaves_the_ball_off_that_round() {
     fillet_with(&mut rolled, body, &[(vec![foot], 9.0)], keeping(false)).expect("the ball on the round");
     fillet_with(&mut world, body, &[(vec![foot], 9.0)], keeping(true)).expect("the kept rim");
     name_all(&mut world);
-    assert!(world.deep_check(None).is_empty());
+    name_all(&mut world);
+    assert_eq!(world.deep_check(None), vec![]);
     // The kept rim stops the concave round at the edge of the round beyond it, which holds less material.
     let target = 14.15 * 24.0 * 10.0 * VOLUME_TARGET;
     let volume = |w: &World| w.body(body).mass_properties(target).expect("converges").volume;
@@ -3838,6 +3840,65 @@ fn a_convex_edge_of_a_cube_loses_a_prism_of_the_triangle_of_its_offsets() {
         );
         assert_valid_with_volume(&mut world, body, 1000.0 - left * right / 2.0 * 10.0);
     }
+}
+
+#[test]
+fn a_chamfer_across_the_whole_end_of_a_tube_has_a_hole_of_four_sides() {
+    // A square tube 10 x 10 with walls 2 thick, and a plane from the far side of the top to 3 below its near side. It
+    // takes the prism of the wall section up to the mean height over that section, whose centroid lies under the middle
+    // of the plane.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0));
+    let tool = block(&mut world, 2, Vec3::new(2.0, 2.0, -5.0), Vec3::new(8.0, 8.0, 15.0));
+    world.boolean(body, &[tool], BoolOp::Subtract).expect("the tube");
+    name_all(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    let result = chamfer(&mut world, body, vec![edge], 3.0, 10.0).expect("the chamfer succeeds");
+    assert_eq!(result.faces.len(), 1);
+    assert_valid_with_volume(&mut world, body, 64.0 * 10.0 - 64.0 * 3.0 / 2.0);
+}
+
+#[test]
+fn a_chord_ends_at_a_crease_where_a_ball_would_not() {
+    // Two chamfers of 10 down and 4 across at a corner of a block leave a ridge 29.5 degrees off its vertical edge, and a
+    // crease of 21.8 degrees across it on each side. A chord along the vertical edge ends at their planes, where the
+    // ball of a round would reach over the crease. The solid is convex: its volume by its height over the plan.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::new(0.0, 0.0, 0.0), Vec3::new(20.0, 20.0, 12.0));
+    name_all(&mut world);
+    let across_y = edge_between(&world, body, Vec3::new(0.0, 0.0, 12.0), Vec3::new(20.0, 0.0, 12.0));
+    chamfer(&mut world, body, vec![across_y], 10.0, 4.0).expect("the chamfer along x");
+    name_all(&mut world);
+    let across_x = edge_between(&world, body, Vec3::new(0.0, 4.0, 12.0), Vec3::new(0.0, 20.0, 12.0));
+    let first = |world: &World| {
+        world
+            .body(body)
+            .mass_properties(LINEAR_RESOLUTION)
+            .expect("converges")
+            .volume
+    };
+    let before = first(&world);
+    chamfer(&mut world, body, vec![across_x], 10.0, 4.0).expect("the chamfer along y");
+    name_all(&mut world);
+    let corner = edge_between(&world, body, Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 2.0));
+    chamfer(&mut world, body, vec![corner], 1.0, 1.0).expect("the chord along the corner");
+    const STEPS: u32 = 400;
+    let cell = 20.0 / f64::from(STEPS);
+    let mut expected = 0.0;
+    for i in 0..STEPS {
+        for j in 0..STEPS {
+            let (x, y) = ((f64::from(i) + 0.5) * cell, (f64::from(j) + 0.5) * cell);
+            if x + y >= 1.0 {
+                let slope = |d: f64| 2.0 + 2.5 * d;
+                expected += slope(x).min(slope(y)).min(12.0) * cell * cell;
+            }
+        }
+    }
+    let volume = first(&world);
+    assert!(before > volume, "{before} and {volume}");
+    assert!((volume - expected).abs() < 0.2, "{volume} against {expected}");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(None), vec![]);
 }
 
 #[test]
@@ -4899,6 +4960,100 @@ fn three_chamfers_of_a_concave_corner_end_in_a_flat_triangle_too() {
     assert_eq!(result.faces.len(), 4, "three chamfers and the corner");
     let added = 3.0 * w * w / 2.0 * (4.0 - w) + w * w * w * 5.0 / 6.0;
     assert_valid_with_volume(&mut world, body, 1000.0 - 4.0 * 4.0 * 4.0 + added);
+}
+
+#[test]
+fn three_chamfers_at_a_corner_on_a_cone_stay_on_the_sheet_of_its_loop() {
+    // A rod of R = 5 with a flat at x = -3, its arc across the seam of its circle. Its top rim and the two vertical
+    // edges of the flat meet in corners of a cone and two planes, whose cut runs along a generator of the cone.
+    let (radius, flat, height) = (5.0_f64, -3.0_f64, 10.0_f64);
+    let half = atan2(4.0, flat);
+    let (a, b) = (Vec3::new(flat, 4.0, 0.0), Vec3::new(flat, -4.0, 0.0));
+    let loops = [ProfileLoop {
+        segments: vec![
+            ProfileSegment {
+                curve: Curve::Circle(Circle::new(
+                    Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+                    radius,
+                )),
+                t0: -half,
+                t1: half,
+                direction: Direction::Along,
+                name: Name::numbered(None, Token::Circle, 1),
+            },
+            segment(a, b, 2),
+        ],
+        corners: vec![b, a],
+    }];
+    let mut world = World::new();
+    let body = extruded(&mut world, 1, 0.0, &loops, height);
+    name_all(&mut world);
+    let top = |p: Vec3| Vec3::new(p.x, p.y, height);
+    // The arc and the line of the top rim have the same ends.
+    let mut edges: Vec<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| {
+            (e.curve().eval(e.t0()).z - height).abs() < 1e-9 && (e.curve().eval(e.t1()).z - height).abs() < 1e-9
+        })
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(edges.len(), 2, "the arc and the line of the top rim");
+    edges.push(edge_between(&world, body, a, top(a)));
+    edges.push(edge_between(&world, body, b, top(b)));
+    let full = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET * 1000.0)
+        .expect("converges")
+        .volume;
+    let result = chamfer(&mut world, body, edges, 1.0, 1.0).expect("the corners");
+    assert_eq!(result.faces.len(), 6, "four bands and two triangles");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    let left = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET * 1000.0)
+        .expect("converges")
+        .volume;
+    assert!(left < full);
+}
+
+#[test]
+fn a_chamfer_under_a_rounded_slab_picks_the_arc_of_its_section_on_the_sheet_of_the_slab() {
+    // A block below a slab of x in [−33, 33] up to z = 25, its corners rounded by r = 5 about the axes at x = ±28,
+    // z = 20. The concave edge at y = 0, z = 10 by 15 fills the triangle of the legs 15 in a section up to the top of
+    // the slab; over t = |x| − 28 up to 5 the round takes the height 5 − √(25 − t²) off its tip, and the walls of the
+    // rounds grow down to the plane. There the plane cuts each cylinder in an ellipse, and only the arc of it on the
+    // sheet of the wall closes the loop of the wall.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::new(-33.0, -20.0, 0.0), Vec3::new(33.0, 0.0, 10.0));
+    let slab = block(&mut world, 2, Vec3::new(-33.0, 0.0, 0.0), Vec3::new(33.0, 2.0, 25.0));
+    world
+        .boolean(body, &[slab], BoolOp::Unite)
+        .expect("the pillar and the slab");
+    name_all(&mut world);
+    let corners = vec![
+        edge_between(&world, body, Vec3::new(-33.0, 0.0, 25.0), Vec3::new(-33.0, 2.0, 25.0)),
+        edge_between(&world, body, Vec3::new(33.0, 0.0, 25.0), Vec3::new(33.0, 2.0, 25.0)),
+    ];
+    fillet(&mut world, body, &[(corners, 5.0)]).expect("the rounds");
+    name_all(&mut world);
+    let before = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET)
+        .expect("converges")
+        .volume;
+    let edge = edge_between(&world, body, Vec3::new(-33.0, 0.0, 10.0), Vec3::new(33.0, 0.0, 10.0));
+    let alone = BlendOptions {
+        propagate: false,
+        ..BlendOptions::default()
+    };
+    let section = Arc::new(BlendSection::Chamfer(Law::Constant(15.0), Law::Constant(15.0)));
+    blend_sections(&mut world, body, &[(vec![edge], section)], alone).expect("the chamfer");
+    let t: f64 = 5.0;
+    let root = sqrt(25.0 - t * t);
+    let clipped = 25.0 * t - 5.0 * (t / 2.0 * root + 12.5 * asin(t / 5.0)) - t * t * t / 6.0;
+    assert_valid_with_volume(&mut world, body, before + 112.5 * 66.0 - 2.0 * clipped);
 }
 
 /// A block of 60 by 40 by 100 with the rim of its top chamfered by 5, its edges at the corner (60, 40) rounded as the

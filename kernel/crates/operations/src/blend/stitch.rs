@@ -56,7 +56,7 @@ use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
     Range, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, consecutive_stops, floored_tolerance,
-    larger_tolerance, largest_tolerance, orient, part_bound, second_order_reach, smaller_exact,
+    larger_tolerance, largest_tolerance, orient, part_bound, same_parameter, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
@@ -1113,6 +1113,11 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         SewOther::Piece(j) => mitres_beyond.contains(&[c.piece.min(j), c.piece.max(j)]),
         SewOther::Face(_) => false,
     };
+    let on_a_face = |edge: EdgeId| {
+        cuts.iter()
+            .find(|c| c.edge == Some(edge))
+            .is_some_and(|c| !off_its_face(world, c, &support_pieces))
+    };
     let mut all_regions: Vec<Region> = Vec::new();
     for r in regions {
         let on_piece: Vec<&SewCut> = cuts
@@ -1137,7 +1142,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         } else {
             (on_piece, Vec::new())
         };
-        all_regions.extend(split_region(world, traced, r, &on_faces, &off_faces)?);
+        all_regions.extend(split_region(world, traced, r, &on_faces, &off_faces, &on_a_face)?);
     }
 
     // C5: crossing faces rerouted along their cuts.
@@ -3483,6 +3488,25 @@ fn reroute(
                 Some(j) => ext[j].1 == [None, None],
             })
         };
+        let planned = |path: &[(usize, bool)]| -> Vec<PlannedLane> {
+            path.iter()
+                .map(|&(k, forward)| {
+                    let (edge, pcurve) = match k.checked_sub(n) {
+                        Some(j) => (ext[j].0.edge, ext[j].0.pcurve.clone()),
+                        None => (
+                            cuts[k].edge.expect("every cut is an edge before C5"),
+                            cuts[k].on_other.clone(),
+                        ),
+                    };
+                    let direction = if forward { Direction::Along } else { Direction::Against };
+                    PlannedLane {
+                        edge,
+                        direction,
+                        pcurve,
+                    }
+                })
+                .collect()
+        };
         let path = if kind == Gap::Strip {
             // Behind an edge of the opposite convexity the face grows into the wedge up to the cuts, the wall at the
             // foot of a boss rounded all around; else it shrinks to them.
@@ -3623,6 +3647,37 @@ fn reroute(
                     paths.retain(on_the_face);
                 }
             }
+            // A chain that adds material lets the walls beyond it grow down to its sheet (a slab that overhangs a
+            // concave chamfer). The closed curve of a plane through such a wall, a cylinder, has two arcs between the
+            // same anchors, and the path replaces the lanes from `from` to `to`: it has to make the same move on the
+            // periodic surface as they do. The arc around the far side ends a whole period off, and the loop would not
+            // close. The lanes may run over the closing of a loop around the surface, so their moves add up, not the
+            // two ends.
+            let adds_material = |path: &Vec<(usize, bool)>| {
+                path.iter()
+                    .all(|&(k, _)| k >= n || !traced.pieces[cuts[k].piece].convex)
+            };
+            if paths.len() > 1 && world.face(c).surface().is_periodic() && paths.iter().all(adds_material) {
+                let face = world.face(c);
+                let anchor = world.lane(from).start_uv();
+                let mut lane = world.lane(from);
+                let mut target = lane.end_uv();
+                while lane.id() != to {
+                    lane = lane.next();
+                    target = target + (lane.end_uv() - lane.start_uv());
+                }
+                paths.retain(|path: &Vec<(usize, bool)>| {
+                    let aligned = align(face.surface(), &planned(path), world, Some(anchor), face.facing());
+                    let last = aligned.last().expect("a path has a link");
+                    let edge = world.edge(last.edge);
+                    let reached = last.pcurve.eval(match last.direction {
+                        Direction::Along => edge.t1(),
+                        Direction::Against => edge.t0(),
+                    });
+                    let same_sheet = face.surface().unrolled(reached, target);
+                    same_parameter(same_sheet.x, reached.x) && same_parameter(same_sheet.y, reached.y)
+                });
+            }
             if paths.len() > 1 {
                 paths.retain(|path| !path.iter().any(|&(k, _)| k < n && beyond_contacts[k]));
             }
@@ -3642,26 +3697,8 @@ fn reroute(
                 _ => return Err(BlendError::Unclosed(c)),
             }
         };
-        let fixed: Vec<(EdgeId, PCurve)> = ext.iter().map(|(x, _)| (x.edge, x.pcurve.clone())).collect();
-        let mut lanes: Vec<PlannedLane> = Vec::with_capacity(path.len());
-        for &(k, forward) in &path {
-            let direction = if forward { Direction::Along } else { Direction::Against };
-            if let Some(j) = k.checked_sub(n) {
-                lanes.push(PlannedLane {
-                    edge: fixed[j].0,
-                    direction,
-                    pcurve: fixed[j].1.clone(),
-                });
-                continue;
-            }
-            let edge = cuts[k].edge.expect("every cut is an edge before C5");
-            on_paths.insert(edge);
-            lanes.push(PlannedLane {
-                edge,
-                direction: if forward { Direction::Along } else { Direction::Against },
-                pcurve: cuts[k].on_other.clone(),
-            });
-        }
+        let lanes = planned(&path);
+        on_paths.extend(path.iter().filter(|&&(k, _)| k < n).filter_map(|&(k, _)| cuts[k].edge));
         // The path attaches where the gap began: its curves moved by whole periods to start there.
         let first = world.lane(from);
         let e = first.edge();
@@ -4226,7 +4263,7 @@ fn broken_into(
 /// The regions of a piece after its split at the cuts on it: every chord (a path of cuts from one boundary vertex
 /// through vertices inside a region to another vertex of the same boundary loop) splits the region that holds it, so
 /// that cuts meeting inside the piece (the cuts of a mitre of different radii with an end face and with each other)
-/// split it one after the other; every closed cut inside it becomes a hole and a region of its own. A chord along
+/// split it one after the other; every closed cut or ring of cuts inside it becomes a hole and a region of its own. A chord along
 /// `cuts` goes before any that also takes `later`.
 ///
 /// # Errors
@@ -4237,6 +4274,7 @@ fn split_region(
     region: Region,
     cuts: &[&SewCut],
     later: &[&SewCut],
+    on_a_face: &impl Fn(EdgeId) -> bool,
 ) -> Result<Vec<Region>, BlendError> {
     let piece = region.piece;
     let surface = &traced.sheet.pieces[piece].surface;
@@ -4349,6 +4387,28 @@ fn split_region(
         }
         regions.extend(halves);
     }
+    for lanes in rings_of_open_cuts(world, &open, on_a_face) {
+        let e = world.edge(lanes[0].edge);
+        let probe = lanes[0].pcurve.eval((e.t0() + e.t1()) / 2.0);
+        if is_around(surface, loop_drift(world, &lanes)) {
+            continue;
+        }
+        let inside = |r: &Region| {
+            let loops = r.loop_specs();
+            PlannedFace::new(world, surface, facing, &loops).try_classify(probe) == Some(Containment::Inside)
+        };
+        let Some(holder) = regions.iter().position(inside) else {
+            continue;
+        };
+        let ring = around_its_inside(world, surface, facing, &regions[holder], lanes);
+        regions[holder]
+            .loops
+            .push(ring.iter().rev().map(PlannedLane::reversed).collect());
+        regions.push(Region {
+            piece,
+            loops: vec![ring],
+        });
+    }
     for ring in rings {
         // On a band between two rims around the surface. A closed cut around the surface of a piece of its width
         // alone, whose rim closes in the parameter plane, bounds a region inside it like any ring.
@@ -4375,6 +4435,118 @@ fn split_region(
         });
     }
     Ok(regions)
+}
+
+/// The closed path `lanes` on a piece, aligned on its surface and in the direction in which it bounds the region inside
+/// it: the rim of the region `holder` around it then lies outside it.
+///
+/// # Cost
+/// The alignment of the path and a classification of a point against it.
+fn around_its_inside(
+    world: &World,
+    surface: &Surface,
+    facing: Facing,
+    holder: &Region,
+    lanes: Vec<PlannedLane>,
+) -> Vec<PlannedLane> {
+    let ring = align(surface, &lanes, world, None, facing);
+    let rim = &holder.loops[0][0];
+    let edge = world.edge(rim.edge);
+    let on_rim = rim.pcurve.eval((edge.t0() + edge.t1()) / 2.0);
+    let alone = Region {
+        piece: holder.piece,
+        loops: vec![ring.clone()],
+    };
+    let specs = alone.loop_specs();
+    match PlannedFace::new(world, surface, facing, &specs).try_classify(on_rim) {
+        Some(Containment::Inside) => ring.iter().rev().map(PlannedLane::reversed).collect(),
+        _ => ring,
+    }
+}
+
+/// The rings among the open cuts that no chord took and that lie on their faces (`on_a_face`, asked of their edges):
+/// the closed paths through vertices at which exactly two of those cuts meet. They run inside a region without touching
+/// its boundary and bound a region of their own, like a closed cut: the band of a chamfer across a tube, cut by its
+/// inner walls one after the other, whose hole has four sides.
+///
+/// Decision: only the cuts on their faces. The plane of an inner wall goes on beyond the wall to the rim of the band, and
+/// those parts meet the ring at its corners; they bound nothing and go with the other edges no lane uses. Only where each
+/// vertex has two such cuts, so that the ring is unique; a vertex with more leaves its cuts as they were, and the choice
+/// of the regions reports the edges no region took. Rejected: joining the cuts to a chord over those parts, which ends
+/// on different regions.
+///
+/// # Cost
+/// A classification per open cut left with no free end, usually none; O(cuts³) comparisons of vertices at worst; a piece
+/// has a handful of cuts.
+fn rings_of_open_cuts(
+    world: &World,
+    open: &[PlannedLane],
+    on_a_face: &impl Fn(EdgeId) -> bool,
+) -> Vec<Vec<PlannedLane>> {
+    // Cuts with a free end close nothing: left out first, as a cut on a face is the costly question.
+    let mut closing: Vec<&PlannedLane> = open.iter().collect();
+    loop {
+        let shared = |v: Option<VertexId>, me: &PlannedLane| {
+            closing
+                .iter()
+                .any(|l| l.edge != me.edge && (l.start(world) == v || l.end(world) == v))
+        };
+        let kept: Vec<&PlannedLane> = closing
+            .iter()
+            .copied()
+            .filter(|l| shared(l.start(world), l) && shared(l.end(world), l))
+            .collect();
+        if kept.len() == closing.len() {
+            break;
+        }
+        closing = kept;
+    }
+    let open: Vec<&PlannedLane> = closing.into_iter().filter(|l| on_a_face(l.edge)).collect();
+    let meeting = |v: VertexId| {
+        open.iter()
+            .filter(|l| l.start(world) == Some(v) || l.end(world) == Some(v))
+            .count()
+    };
+    let mut used = vec![false; open.len()];
+    let mut rings = Vec::new();
+    for first in 0..open.len() {
+        if used[first] {
+            continue;
+        }
+        let mut path = vec![(first, (*open[first]).clone())];
+        let start = open[first].start(world);
+        let closed = loop {
+            let end = path[path.len() - 1].1.end(world);
+            if end == start {
+                break true;
+            }
+            let Some(at) = end.filter(|&v| meeting(v) == 2) else {
+                break false;
+            };
+            let next = open.iter().enumerate().find_map(|(k, l)| {
+                if path.iter().any(|(taken, _)| *taken == k) {
+                    None
+                } else if l.start(world) == Some(at) {
+                    Some((k, (*l).clone()))
+                } else if l.end(world) == Some(at) {
+                    Some((k, l.reversed()))
+                } else {
+                    None
+                }
+            });
+            let Some(next) = next else {
+                break false;
+            };
+            path.push(next);
+        };
+        if closed && start.is_some_and(|v| meeting(v) == 2) {
+            for (k, _) in &path {
+                used[*k] = true;
+            }
+            rings.push(path.into_iter().map(|(_, l)| l).collect());
+        }
+    }
+    rings
 }
 
 /// The closed cut `ring` on a piece, in the direction in which it bounds the region inside it, as the rim of the region
