@@ -36,7 +36,7 @@ mod sign;
 use std::f64::consts::TAU;
 
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, representative_from};
-use pm_numerics::{Box2, Box3, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, SolveError, Vec2, Vec3};
 use pm_topology::{
     Direction, EdgeRef, FaceRef, Facing, GenusError, LaneRef, LaneSpec, LoopRef, LoopSpec, ShellRef, World,
 };
@@ -210,6 +210,30 @@ pub trait OrientedLoopRef {
     /// An adaptive quadrature over each span of each lane, to [`LOOP_SIGN_FIRST_TARGET`] of the area of the box of the
     /// loop, usually one rule per span; refined by [`LOOP_SIGN_REFINEMENT`] while the sign is not certain.
     fn surrounds_face(self) -> Option<bool>;
+
+    /// The area the loop encloses in (u, v), run with the face on its left, and the centroid of that area: positive
+    /// for the outer loop of a disc, negative for a hole, by Green's theorem over the curves of its lanes and the
+    /// chords along poles between them, as for [`OrientedLoopRef::surrounds_face`]. On a plane, whose parametrization
+    /// is the frame of the plane, the point of the centroid is the centroid in space, e.g. of the section of a loft.
+    ///
+    /// # Parameters
+    /// - `target`: the accuracy of each integral per span of a lane, relative to the square of the diagonal of the box
+    ///   of the loop (the integrals are taken in units of that diagonal). The centroid is good to about that times
+    ///   the number of spans, times the diagonal over the area in units of the diagonal.
+    ///
+    /// # Returns
+    /// The signed area and the centroid, in the parameter plane.
+    ///
+    /// # Preconditions
+    /// The loop does not wind ([`pm_topology::LoopRef::winding`] is (0, 0)) and encloses an area beyond the accuracy of
+    /// its integral; `target` > 0.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if the quadrature of a span does not converge.
+    ///
+    /// # Cost
+    /// An adaptive quadrature over each span of each lane, three integrals per evaluation of a curve; one allocation.
+    fn uv_area_centroid(self, target: f64) -> Result<(f64, Vec2), SolveError>;
 }
 
 /// The extension of [`LaneRef`].
@@ -392,6 +416,10 @@ impl OrientedLoopRef for LoopRef<'_> {
 
     fn surrounds_face(self) -> Option<bool> {
         layout::surrounds_face(self)
+    }
+
+    fn uv_area_centroid(self, target: f64) -> Result<(f64, Vec2), SolveError> {
+        layout::uv_area_centroid(self, target)
     }
 }
 
