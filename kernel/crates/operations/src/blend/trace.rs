@@ -5003,7 +5003,7 @@ impl<'w> Builder<'w> {
                     let PCurve::Line2(line) = piece.blended.cross(u) else {
                         unreachable!("a cross curve on a blend is a line of constant u")
                     };
-                    let sigma = if same { 1.0 } else { -1.0 };
+                    let sigma = if same { 1.0 } else { -1.0 } * piece.blended.place_scale_from(&traced[j].blended);
                     let shared_use = SheetUse {
                         curve,
                         direction: if same { Direction::Along } else { Direction::Against },

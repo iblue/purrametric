@@ -1,0 +1,14 @@
+# Checked by hand: only the volume, by the derivation in the description, to 10⁻⁶ of it. Counts, area and centroid
+# are the result of the kernel, read but not derived.
+description = "The rim of a rod of R = 2, H = 10 by R: a cone up to its apex on the axis. The top 2 of the rod, πR²·2, keeps a third."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 108.90854532444622
+area = 130.86886728186607
+centroid = [-0.0000000000000000946138562094014, 0.000000000000000024083527035120362, 4.346153846153846]

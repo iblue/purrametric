@@ -1,0 +1,14 @@
+# Checked by hand: only the volume, by the derivation in the description, to 10⁻⁶ of it. Counts, area and centroid
+# are the result of the kernel, read but not derived.
+description = "Three edges at a corner of a cube with the offsets 1 and 2 of one chain seen along its first edge: the cube less the three half spaces and a fourth through the meetings of their contact lines on the faces of the cube, 972 for every way the sides fall that does not turn around the corner."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 21
+vertices = 13
+genus = 0
+volume = 971.9999999999997
+area = 573.3110212737228
+centroid = [5.083419067215364, 5.080246913580247, 4.91366598079561]
