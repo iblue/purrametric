@@ -601,3 +601,52 @@ fn a_rib_exactly_twice_as_wide_as_the_chamfer_comes_to_a_ridge() {
         "no lid is left: two chords, two sides, two ends and the bottom"
     );
 }
+
+#[test]
+fn a_measure_scaled_to_a_size_keeps_its_kind_its_ratio_its_angle_and_its_side() {
+    assert_eq!(equal(1.0).with_size(2.5), equal(2.5));
+    let offsets = ChamferMeasure::TwoOffsets {
+        first: 2.0,
+        second: 3.0,
+        flip: true,
+    };
+    assert_eq!(
+        offsets.with_size(4.0),
+        ChamferMeasure::TwoOffsets {
+            first: 4.0,
+            second: 6.0,
+            flip: true,
+        }
+    );
+    let angle = ChamferMeasure::OffsetAngle {
+        width: 1.0,
+        angle: FRAC_PI_6,
+        flip: true,
+    };
+    assert_eq!(
+        angle.with_size(2.0),
+        ChamferMeasure::OffsetAngle {
+            width: 2.0,
+            angle: FRAC_PI_6,
+            flip: true,
+        }
+    );
+    // Scaled offsets are the offsets of the scaled measure: the conversion is linear in the lengths.
+    let [l, r] = offsets.offsets(FRAC_PI_2).expect("a right angle fits");
+    let [l2, r2] = offsets.with_size(4.0).offsets(FRAC_PI_2).expect("a right angle fits");
+    assert!((l2 - 2.0 * l).abs() < EPS && (r2 - 2.0 * r).abs() < EPS);
+}
+
+#[test]
+fn a_chamfer_scaled_to_a_size_changes_every_set_and_keeps_the_rest() {
+    let set_of = |w: f64| ChamferSet {
+        targets: Vec::new(),
+        measure: equal(w),
+    };
+    let name = Name::numbered(None, Token::Chamfer, 1);
+    let feature = ChamferFeature::new(name.clone(), vec![set_of(1.0), set_of(2.0)], false);
+    let scaled = feature.with_size(3.0);
+    assert!(scaled.sets().iter().all(|s| s.measure == equal(3.0)));
+    assert!(!scaled.propagate());
+    assert_eq!(scaled.header().name(), &name);
+}
