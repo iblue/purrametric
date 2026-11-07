@@ -78,7 +78,7 @@
       "counters": {
         "CandidatePairs": 103,
         "Classifications": 101,
-        "CurveEvaluations": 30148,
+        "CurveEvaluations": 30160,
         "CurveSurfaceIntersections": 58,
         "FaceIntersections": 29,
         "Fits": 5,
@@ -90,7 +90,7 @@
         "QuadratureIntervals": 20,
         "RootSteps": 2864,
         "SubdivisionPairs": 30,
-        "SurfaceEvaluations": 15324,
+        "SurfaceEvaluations": 15348,
         "SurfaceIntersections": 29
       }
     },
@@ -106,7 +106,7 @@
       "counters": {
         "CandidatePairs": 94,
         "Classifications": 83,
-        "CurveEvaluations": 70142,
+        "CurveEvaluations": 70166,
         "CurveSurfaceIntersections": 116,
         "FaceIntersections": 25,
         "Fits": 6,
@@ -119,7 +119,7 @@
         "QuadratureIntervals": 18,
         "RootSteps": 11467,
         "SubdivisionPairs": 201,
-        "SurfaceEvaluations": 129828,
+        "SurfaceEvaluations": 129876,
         "SurfaceIntersections": 25
       }
     },
@@ -135,7 +135,7 @@
       "counters": {
         "CandidatePairs": 22,
         "Classifications": 39,
-        "CurveEvaluations": 7048,
+        "CurveEvaluations": 7072,
         "CurveSurfaceIntersections": 31,
         "FaceIntersections": 10,
         "LeafCopies": 17,
@@ -147,7 +147,7 @@
         "QuadratureIntervals": 18,
         "RootSteps": 3658,
         "SubdivisionPairs": 6,
-        "SurfaceEvaluations": 18826,
+        "SurfaceEvaluations": 18874,
         "SurfaceIntersections": 10
       }
     },
@@ -167,7 +167,7 @@
       "counters": {
         "CandidatePairs": 178,
         "Classifications": 346,
-        "CurveEvaluations": 67000,
+        "CurveEvaluations": 67024,
         "CurveSurfaceIntersections": 162,
         "FaceIntersections": 38,
         "Fits": 4,
@@ -179,7 +179,7 @@
         "QuadratureIntervals": 71,
         "RootSteps": 12548,
         "SubdivisionPairs": 204,
-        "SurfaceEvaluations": 99470,
+        "SurfaceEvaluations": 99518,
         "SurfaceIntersections": 38
       }
     }

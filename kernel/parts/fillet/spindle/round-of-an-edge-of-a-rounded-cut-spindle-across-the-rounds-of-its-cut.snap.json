@@ -109,7 +109,7 @@
       "counters": {
         "CandidatePairs": 34,
         "Classifications": 53,
-        "CurveEvaluations": 36808,
+        "CurveEvaluations": 36820,
         "CurveSurfaceIntersections": 25,
         "FaceIntersections": 11,
         "Fits": 6,
@@ -121,7 +121,7 @@
         "QuadratureIntervals": 2806,
         "RootSteps": 1633,
         "SubdivisionPairs": 34,
-        "SurfaceEvaluations": 62420,
+        "SurfaceEvaluations": 62444,
         "SurfaceIntersections": 11
       }
     },

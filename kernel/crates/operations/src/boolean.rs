@@ -44,15 +44,18 @@ mod table;
 use regions::Classes;
 use stamp::Stamped;
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+use pm_analysis::prelude::*;
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment3, FaceIndex};
 use pm_geometric_algorithms::IntersectionError;
+use pm_geometry::{Curve, CurveEval};
 use pm_naming::Name;
-use pm_numerics::{Box3, BoxTree, MAX_LOCAL_TOL, Vec3};
+use pm_numerics::{Box3, BoxTree, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, compare_exact};
 use pm_oriented_geometry::faces_space_box;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, EdgeId, FaceId, VertexId, World};
@@ -129,6 +132,10 @@ pub enum BooleanError {
     /// cannot run. A topology without seams needs a ring edge on a curve that runs on; the creator of the edge broke
     /// that. Addition to the documentation, which assumes it.
     SeamedRing(EdgeId),
+    /// The cuts do not decide the piece of this face: they end inside it without closing a ring, or a region of it lies
+    /// inside the other operand at one seam and outside at another. Addition to the documentation: what the
+    /// intersections give for operands that touch within their tolerances need not be consistent.
+    Unresolved(FaceId),
 }
 
 /// The operands of one step: the bodies of the target (the target itself, or what earlier tools left of it) and the
@@ -304,10 +311,11 @@ pub(crate) fn boolean(
             format!("the result of a boolean violates the topology: {errors:?}"),
         );
     }
-    let edges = edges
+    let edges: Vec<EdgeId> = edges
         .into_iter()
         .filter(|&e| world.edges().try_get(e).is_some())
         .collect();
+    seal_tolerances(world, &edges)?;
     Ok(BooleanResult {
         bodies,
         overlaps,
@@ -395,6 +403,75 @@ fn step(
     progress.edges.extend(assembled.edges);
     progress.edges.extend(stamped.touched(world));
     Ok(())
+}
+
+/// Grows the tolerances of the edges `edges` the boolean touched and of their vertices to what the finished topology
+/// deviates. The groups of points and the sections know the places they joined; the ends of the curves on their faces
+/// are known only once the pieces stand, with a period chosen, and may lie farther: three cylinders that meet in one
+/// point, or rounding beyond the measured deviation of a section.
+///
+/// Only edges with a local tolerance are measured along: it was set to a measured value and has no margin against a
+/// rounding, while an edge at the floor of the tolerances has it. The vertices of curves that are not analytic are
+/// measured at the ends of the curves there.
+///
+/// Decision: measuring here, the same measure as the full check, so a result the check would refuse by a rounding or by
+/// the end of a curve carries its real tolerance. Rejected: a margin on each tolerance of a group or a section, which
+/// widens every tolerance and still does not bound the ends of the curves; measuring every edge, which costs a
+/// boolean a third more evaluations of surfaces.
+///
+/// # Errors
+/// [`BooleanError::ToleranceExceeded`] where a deviation lies above [`MAX_LOCAL_TOL`].
+///
+/// # Cost
+/// A few evaluations per lane of an edge with a local tolerance, and one per lane at each vertex of another curve.
+fn seal_tolerances(world: &mut World, edges: &[EdgeId]) -> Result<(), BooleanError> {
+    let mut vertices = BTreeSet::new();
+    for &e in edges {
+        let edge = world.edge(e);
+        // The ends of an analytic curve are the vertices it was split at; those of another curve are found by iterating.
+        if !matches!(edge.curve(), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_)) {
+            vertices.extend(edge.vertices().map(|v| v.id()));
+        }
+        if compare_exact(
+            edge.tolerance(),
+            LINEAR_RESOLUTION,
+            "a stored tolerance against the floor of the tolerances, which is a stored value too",
+        ) != Ordering::Greater
+        {
+            continue;
+        }
+        let deviation = edge.deviation();
+        let position = edge.curve().eval(edge.t0());
+        if exceeds_local_tolerance(deviation) {
+            return Err(BooleanError::ToleranceExceeded(position, deviation));
+        }
+        let off = compare_exact(
+            deviation,
+            edge.tolerance(),
+            "a deviation against the stored tolerance, which the full check compares the same way",
+        ) == Ordering::Greater;
+        if off {
+            world.edge_mut(e).set_tol(deviation);
+        }
+    }
+    for v in vertices {
+        let vertex = world.vertex(v);
+        let deviation = vertex.deviation();
+        if exceeds_local_tolerance(deviation) {
+            return Err(BooleanError::ToleranceExceeded(vertex.point(), deviation));
+        }
+        world.vertex_mut(v).raise_tol(deviation);
+    }
+    Ok(())
+}
+
+/// True if the measured `deviation` lies above [`MAX_LOCAL_TOL`], the bound of a stored tolerance.
+fn exceeds_local_tolerance(deviation: f64) -> bool {
+    compare_exact(
+        deviation,
+        MAX_LOCAL_TOL,
+        "a deviation against the bound of a stored tolerance, the same comparison the store makes",
+    ) == Ordering::Greater
 }
 
 /// How far apart, at least, the boxes of the tools of a batch lie: each box is grown by it. The largest local

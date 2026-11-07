@@ -2600,11 +2600,11 @@ impl Corners<'_> {
 
 /// What phase B found for the chains of a round.
 pub(super) enum Tracing {
-    /// The sheet, ready to be sewn; boxed, the other variant is two IDs.
+    /// The sheet, ready to be sewn; boxed, the other variant is one ID.
     Traced(Box<Traced>),
-    /// The strips of the blends along the two edges, of different convexity, overlap (B6): the chains need two rounds,
+    /// The strip of the blend along the edge overlaps one of different convexity (B6): the chains need two rounds,
     /// and nothing of the sheet is kept.
-    Overlap(EdgeId, EdgeId),
+    Overlap(EdgeId),
 }
 
 /// The phase B of the chains in general, see the module; stops where strips of different convexity overlap.
@@ -2879,8 +2879,8 @@ fn trace_reaching(
     }
     let (crossed, overlapping, stretch_ends, rim_mitres) = builder.crossed(&traced, &ends)?;
     builder.free_mitres.extend(rim_mitres);
-    if let Some((i, j)) = mixed_overlap(&traced, &crossed, &overlapping) {
-        return Ok(Attempt::Done(Tracing::Overlap(traced[i].edge, traced[j].edge)));
+    if let Some((i, _)) = mixed_overlap(&traced, &crossed, &overlapping) {
+        return Ok(Attempt::Done(Tracing::Overlap(traced[i].edge)));
     }
     mitre_extensions(world, &mut traced, &ends, &crossed);
     let mut meets = builder.meets(&traced, &ends, &crossed, &stretch_ends);

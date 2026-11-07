@@ -1,0 +1,5 @@
+description = "A tool whose edges on a plane of the body give a cut with loose ends: the boolean fails instead of raising a bug."
+
+[fails]
+feature = "Extrude 4"
+error = "Operation.Boolean.Unresolved"

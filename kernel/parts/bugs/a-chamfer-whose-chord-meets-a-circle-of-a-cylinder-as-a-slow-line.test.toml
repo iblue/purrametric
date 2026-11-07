@@ -1,0 +1,5 @@
+description = "The path of a chord meets a line of a parameter plane whose direction is no unit vector: no bug. The chamfer then fails to close."
+
+[fails]
+feature = "Chamfer 2"
+error = "Operation.Blend.Unclosed"

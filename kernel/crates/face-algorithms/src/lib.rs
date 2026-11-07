@@ -325,6 +325,13 @@ pub trait FaceAlgorithmsFaceRef {
     /// As [`FaceAlgorithmsFaceRef::classify`].
     fn classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Containment;
 
+    /// [`FaceAlgorithmsFaceRef::classify_against`], empty where every path to `uv` is degenerate instead of a bug: for
+    /// an operation that plans loops which may not bound an area.
+    ///
+    /// # Cost
+    /// As for [`FaceAlgorithmsFaceRef::classify`].
+    fn try_classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Option<Containment>;
+
     /// [`FaceAlgorithmsFaceRef::classify`], empty where every path to `uv` is degenerate instead of a bug: for a caller
     /// that asks of a face whose loops it is rebuilding.
     ///
@@ -648,6 +655,10 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Containment {
         classify::classify(Against::new(self, loops), uv)
+    }
+
+    fn try_classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Option<Containment> {
+        classify::attempt_in(Against::new(self, loops), uv, None)
     }
 
     fn try_classify(self, uv: Vec2) -> Option<Containment> {

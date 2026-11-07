@@ -118,9 +118,9 @@ pub(crate) fn classify(
             let class = match region_class(world, region, &counterparts, &on) {
                 Ok(Some(class)) => class,
                 Ok(None) => by_point(world, region, others.get_or_init(|| other_indices(world, ops, side))),
-                Err(contradiction) => match sheet {
+                Err(()) => match sheet {
                     Some(tool) => return Err(BooleanError::NotDividing(tool)),
-                    None => inconsistent(face_names(world, region.iter().copied()), contradiction),
+                    None => return Err(BooleanError::Unresolved(region[0])),
                 },
             };
             for &f in region {
@@ -207,14 +207,14 @@ fn coincident_pieces(world: &World, table: &Table, stamped: &Stamped) -> BTreeMa
 /// The class of a region from its pieces lying on the other operand or from its seams; empty if neither decides.
 ///
 /// # Errors
-/// The description of two seams that contradict each other: a bug against a solid, a sheet that does not divide the
+/// Two seams that contradict each other: an undecided region against a solid, a sheet that does not divide the
 /// target against a sheet.
 fn region_class(
     world: &World,
     region: &[FaceId],
     counterparts: &BTreeMap<EdgeId, Vec<EdgeId>>,
     on: &BTreeMap<FaceId, Orientation>,
-) -> Result<Option<Class>, String> {
+) -> Result<Option<Class>, ()> {
     let on_faces: Vec<Orientation> = region.iter().filter_map(|f| on.get(f).copied()).collect();
     if let Some(&orientation) = on_faces.first() {
         if on_faces.len() != region.len() || on_faces.iter().any(|&o| o != orientation) {
@@ -247,7 +247,7 @@ fn region_class(
         return Ok(None);
     };
     match firm.find(|&class| class != first) {
-        Some(class) => Err(format!("a region is {first:?} at one seam and {class:?} at another")),
+        Some(_) => Err(()),
         None => Ok(Some(first)),
     }
 }

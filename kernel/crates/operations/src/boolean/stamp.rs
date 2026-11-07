@@ -13,7 +13,7 @@ use pm_topology::{EdgeId, FaceId, VertexId, World};
 use crate::OperationsWorld;
 use crate::boolean::table::{Carrier, SectionPartner, Table};
 use crate::boolean::{BooleanError, Operands, face_names, inconsistent, names_at};
-use crate::imprint::{EdgeSplit, ImprintEdge};
+use crate::imprint::{EdgeSplit, ImprintEdge, NoRing, try_imprint_face};
 
 /// An edge of the target and its counterpart in the tool: the same cut piece, or an edge and the section on it.
 #[derive(Clone, Debug, PartialEq)]
@@ -266,7 +266,9 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Result<
     }
     for faces in imprints {
         for (face, edges) in faces {
-            for piece in world.imprint_face(face, &edges) {
+            let pieces =
+                try_imprint_face(world, face, &edges).map_err(|NoRing(piece)| BooleanError::Unresolved(piece))?;
+            for piece in pieces {
                 stamped.root.insert(piece, face);
             }
         }

@@ -3512,6 +3512,12 @@ fn reroute(
             // Behind an edge of the opposite convexity the face grows into the wedge up to the cuts, the wall at the
             // foot of a boss rounded all around; else it shrinks to them.
             let rim = world.lane(from).edge();
+            // The face beyond the rim went with an earlier rerouting: the rim has no convexity left to tell whether
+            // this face grows or shrinks. Decision: the sewing fails. Rejected: a side by the convexity before the
+            // sewing, which a rim of a face that is gone no longer bounds.
+            if rim.lanes().count() < 2 {
+                return Err(BlendError::Unclosed(c));
+            }
             let grows = |k: usize| of_opposite_convexity(traced.pieces[cuts[k].piece].convex, rim);
             let beyond_face = |k: usize| {
                 k < n

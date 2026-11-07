@@ -3,6 +3,7 @@
 //! edges are inserted into a face. The module knows nothing of the operation that calls it: it gets points, edges and
 //! chains as data, and what they mean (the events of a boolean) only the caller knows.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
@@ -841,11 +842,23 @@ fn arc(world: &World, from: LaneId, to: LaneId) -> Vec<LaneSpec> {
 /// # Cost
 /// A classification per loop whose middle neither the box nor the topology decides, plus one or two for the point
 /// beyond the box.
-fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Option<LoopId>) -> Vec<LoopId> {
+fn loops_inside(
+    world: &World,
+    piece: FaceId,
+    planned: &[LaneSpec],
+    except: Option<LoopId>,
+) -> Result<Vec<LoopId>, NoRing> {
     let face = world.face(piece);
     let surface = face.surface();
     let ring = LoopSpec {
         lanes: planned.to_vec(),
+    };
+    let degenerate = Cell::new(false);
+    let against = |loops: &[LoopSpec], uv: Vec2| {
+        face.try_classify_against(loops, uv).unwrap_or_else(|| {
+            degenerate.set(true);
+            Containment::Outside
+        })
     };
     let winding = ring.winding(world, surface, face.facing());
     if matches!(surface.periods(), (Some(_), Some(_))) && winding != (0, 0) {
@@ -853,12 +866,12 @@ fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Opti
     }
     let region = [ring];
     let reach = face.spec_uv_box(&region);
-    let bounded = bounding_reach(surface, reach, |p| face.classify_against(&region, p)).is_some();
+    let bounded = bounding_reach(surface, reach, |p| against(&region, p)).is_some();
     let complement = if bounded || surface.is_periodic() {
         None
     } else {
         let reversed = [region[0].reversed()];
-        bounding_reach(surface, reach, |p| face.classify_against(&reversed, p)).map(|_| reversed)
+        bounding_reach(surface, reach, |p| against(&reversed, p)).map(|_| reversed)
     };
     let band = |probe: Vec2| -> Option<bool> {
         let (along, turns) = match (surface.periods(), winding) {
@@ -881,7 +894,8 @@ fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Opti
         Some(left != face.is_uv_mirrored())
     };
     let mut winding_loops: Option<bool> = None;
-    face.loops()
+    let inside = face
+        .loops()
         .filter(|l| Some(l.id()) != except)
         .filter(|l| {
             let lane = l.lanes().next().expect("a loop has a lane");
@@ -891,7 +905,7 @@ fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Opti
                 return false;
             }
             if let Some(reversed) = &complement {
-                return !reach.contains(probe) || face.classify_against(reversed, probe) == Containment::Outside;
+                return !reach.contains(probe) || against(reversed, probe) == Containment::Outside;
             }
             if let Some(inside) = band(probe) {
                 return inside;
@@ -900,14 +914,19 @@ fn loops_inside(world: &World, piece: FaceId, planned: &[LaneSpec], except: Opti
             if disc && let Some(inside) = winding_loops {
                 return inside;
             }
-            let inside = face.classify_against(&region, probe) == Containment::Inside;
+            let inside = against(&region, probe) == Containment::Inside;
             if disc {
                 winding_loops = Some(inside);
             }
             inside
         })
         .map(|l| l.id())
-        .collect()
+        .collect();
+    if degenerate.get() {
+        Err(NoRing(piece))
+    } else {
+        Ok(inside)
+    }
 }
 
 /// The box `reach` of the loops of a region if no point of the region lies outside it: on a surface without periods,
@@ -928,19 +947,25 @@ fn bounding_reach(surface: &Surface, reach: Box2, classify: impl FnOnce(Vec2) ->
 ///
 /// # Cost
 /// A classification per loop that does not wind, against the ring and the loops that wind against it.
-fn loops_inside_band(face: FaceRef<'_>, ring: LoopSpec, winding: (i32, i32), except: Option<LoopId>) -> Vec<LoopId> {
+fn loops_inside_band(
+    face: FaceRef<'_>,
+    ring: LoopSpec,
+    winding: (i32, i32),
+    except: Option<LoopId>,
+) -> Result<Vec<LoopId>, NoRing> {
     // The loops of a face do not cross the ring, so those that wind run parallel to it, along or against it.
     let against = |w: (i32, i32)| w.0 * winding.0 + w.1 * winding.1 < 0;
     let others: Vec<LoopRef<'_>> = face.loops().filter(|l| Some(l.id()) != except).collect();
     let opposite: Vec<LoopRef<'_>> = others.iter().copied().filter(|l| against(l.winding())).collect();
     if opposite.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let mut band = vec![ring];
     band.extend(opposite.iter().map(|l| LoopSpec {
         lanes: l.lanes().map(|lane| lane.spec()).collect(),
     }));
-    others
+    let degenerate = Cell::new(false);
+    let inside = others
         .iter()
         .filter(|l| {
             let w = l.winding();
@@ -950,10 +975,18 @@ fn loops_inside_band(face: FaceRef<'_>, ring: LoopSpec, winding: (i32, i32), exc
             let lane = l.lanes().next().expect("a loop has a lane");
             let e = lane.edge();
             let probe = lane.pcurve().eval((e.t0() + e.t1()) / 2.0);
-            face.classify_against(&band, probe) == Containment::Inside
+            face.try_classify_against(&band, probe).unwrap_or_else(|| {
+                degenerate.set(true);
+                Containment::Outside
+            }) == Containment::Inside
         })
         .map(|l| l.id())
-        .collect()
+        .collect();
+    if degenerate.get() {
+        Err(NoRing(face.id()))
+    } else {
+        Ok(inside)
+    }
 }
 
 /// What to insert of a net of chains that touches a loop of the piece but has no chain from a loop to a loop.
@@ -1112,7 +1145,7 @@ pub(crate) fn try_imprint_face(world: &mut World, face: FaceId, edges: &[Imprint
                 let piece = piece_of[c];
                 (
                     piece,
-                    insert(world, piece, &chains[c], kind),
+                    insert(world, piece, &chains[c], kind)?,
                     edges_of(&chains[c].lanes),
                 )
             }
@@ -1124,14 +1157,14 @@ pub(crate) fn try_imprint_face(world: &mut World, face: FaceId, edges: &[Imprint
                         pending.retain(|c| !used.contains(c));
                         let chain = Chain { lanes, closed: false };
                         let kind = insertion(world, piece, &chain).expect("a path runs from a loop to a loop");
-                        (piece, insert(world, piece, &chain, kind), edges_of(&chain.lanes))
+                        (piece, insert(world, piece, &chain, kind)?, edges_of(&chain.lanes))
                     }
                     Some(NetPart::Slit(lanes, used)) => {
                         pending.retain(|c| !used.contains(c));
                         let chain = Chain { lanes, closed: false };
                         (
                             piece,
-                            insert(world, piece, &chain, Insertion::Slit),
+                            insert(world, piece, &chain, Insertion::Slit)?,
                             edges_of(&chain.lanes),
                         )
                     }
@@ -1151,7 +1184,7 @@ pub(crate) fn try_imprint_face(world: &mut World, face: FaceId, edges: &[Imprint
                             None,
                         )
                         .lanes;
-                        let loops = loops_inside(world, piece, &ring, None);
+                        let loops = loops_inside(world, piece, &ring, None)?;
                         let edges = edges_of(&ring);
                         (piece, world.cut_ring(piece, LoopSpec { lanes: ring }, &loops), edges)
                     }
@@ -1249,12 +1282,12 @@ fn moved_chains<'a>(
 
 /// Inserts one chain into its piece with the method its kind needs; the new piece, if one arises. The chain is
 /// attached first ([`attached`]): a ring where it lies, every other chain at the start of the lane it leaves from.
-fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> Option<FaceId> {
+fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> Result<Option<FaceId>, NoRing> {
     let face = world.face(piece);
     if kind == Insertion::Ring {
         let ring = attached(world, piece, chain, None).lanes;
-        let loops = loops_inside(world, piece, &ring, None);
-        return world.cut_ring(piece, LoopSpec { lanes: ring }, &loops);
+        let loops = loops_inside(world, piece, &ring, None)?;
+        return Ok(world.cut_ring(piece, LoopSpec { lanes: ring }, &loops));
     }
     if kind == Insertion::Slit {
         let first = &chain.lanes[0];
@@ -1262,7 +1295,7 @@ fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> O
         let at_start = attachment(world, piece, s, Departure::of_spec(face, world, first, false));
         let attached = attached(world, piece, chain, Some(world.lane(at_start).start_uv()));
         world.insert_slit(piece, at_start, attached.lanes);
-        return None;
+        return Ok(None);
     }
     let ends = |chain: &Chain| {
         let first = &chain.lanes[0];
@@ -1294,7 +1327,7 @@ fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> O
     }
     let attached = attached(world, piece, chain, Some(world.lane(at_start).start_uv()));
     let chain = &attached;
-    match kind {
+    Ok(match kind {
         Insertion::Join => {
             world.join_loops(piece, at_start, at_end, chain.lanes.clone());
             None
@@ -1303,11 +1336,11 @@ fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> O
             let k = world.lane(at_start).r#loop().id();
             let mut planned = chain.lanes.clone();
             planned.extend(arc(world, at_end, at_start));
-            let inner = loops_inside(world, piece, &planned, Some(k));
+            let inner = loops_inside(world, piece, &planned, Some(k))?;
             Some(world.split_face(piece, at_start, at_end, chain.lanes.clone(), &inner))
         }
         Insertion::Ring | Insertion::Slit => unreachable!("rings and slits are inserted above"),
-    }
+    })
 }
 
 /// Raises [`BugKind::Inconsistent`] for the face: the edges violate the preconditions of the insertion.
@@ -1906,7 +1939,8 @@ mod tests {
             }];
             let face = world.face(mantle);
             assert_eq!(region[0].winding(&world, face.surface(), face.facing()), (turns, 0));
-            let inside = loops_inside(&world, mantle, &planned, None);
+            let inside =
+                loops_inside(&world, mantle, &planned, None).expect("the probes of a mantle are not degenerate");
             assert_eq!(inside, classified(&world, mantle, &region));
             assert_eq!(inside.len(), 1, "one of the two ends lies on the left");
             inside_loops.push(inside[0]);
@@ -1941,7 +1975,8 @@ mod tests {
                 lanes: planned.to_vec(),
             }];
             assert_eq!(region[0].winding(&world, &surface, world.face(mantle).facing()), (0, 0));
-            let inside = loops_inside(&world, mantle, &planned, None);
+            let inside =
+                loops_inside(&world, mantle, &planned, None).expect("the probes of a mantle are not degenerate");
             assert_eq!(inside, classified(&world, mantle, &region));
             assert_eq!(inside.len(), expected);
         }
