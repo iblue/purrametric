@@ -1787,6 +1787,12 @@ impl Builder<'_> {
         if op.ends_with("opBoolean") && matches!(kind, Some("COPY" | "MERGE" | "SPLIT")) {
             let mut pairs = Vec::new();
             for d in derived()? {
+                // What the program lacks takes no edge away from a merge, as it names nothing anywhere: library part
+                // 00281402 merges an edge of an older boolean with one of a feature deleted from its program, and its
+                // reference rounds the edge that is left.
+                if kind == Some("MERGE") && self.names_what_is_absent(d) {
+                    continue;
+                }
                 let criteria = self.edge_criteria(d)?;
                 // Decision: a merge names one edge from all the edges it derives from, and an edge it derives from that
                 // is gone leaves nothing to name. Library part 00059484 merges the rim of a wall with the start edge of
@@ -6559,6 +6565,20 @@ mod tests {
             "fillet(context, id + \"F4\", {{\"entities\" : qUnion([{}]), \"radius\" : 0.5 * mm}});",
             queries.join(", ")
         )
+    }
+
+    #[test]
+    fn a_merge_leaves_out_an_edge_of_a_feature_the_program_lacks() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let top = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let lacked = top.replace("F1.opExtrude", "F76PT.opExtrude");
+        let merge = format!(
+            "makeQuery(id + \"F76PT.boolean.opBoolean\", \"MERGE\", EDGE, {{\"derivedFrom\" : [{top}, {lacked}]}})"
+        );
+        let translation = translate(&format!("{base}\n{}", fillet(&[merge], 1.0, ""))).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        let spandrel = 1.0 - std::f64::consts::PI / 4.0;
+        assert_volumes(&translation, &[1000.0 - spandrel * 20.0]);
     }
 
     #[test]
