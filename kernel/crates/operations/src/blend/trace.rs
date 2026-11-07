@@ -2619,24 +2619,22 @@ fn trace_reaching(
     // The edges without a cross section whose ball stands still on an earlier round, with their failure, which stands
     // if no corner ([`standing_corner`]) takes them.
     let mut standing: Vec<(usize, EdgeId, BlendError)> = Vec::new();
-    edges.retain(|&(c, edge)| match blend_of_edge(world, edge, &chains[c]) {
-        Ok(blend) => {
-            blends.push(Ok(blend));
-            true
+    let mut rolling = Vec::with_capacity(edges.len());
+    for &(c, edge) in &edges {
+        match blend_of_edge(world, edge, &chains[c]) {
+            Ok(blend) => {
+                blends.push(blend);
+                rolling.push((c, edge));
+            }
+            Err(failure @ (BlendError::TooBig(..) | BlendError::Unsupported(BlendUnsupported::RunOut(_))))
+                if !rounds_under_a_standing_ball(world, edge, &chains[c]).is_empty() =>
+            {
+                standing.push((c, edge, failure));
+            }
+            Err(failure) => return Err(failure),
         }
-        Err(failure @ (BlendError::TooBig(..) | BlendError::Unsupported(BlendUnsupported::RunOut(_))))
-            if !rounds_under_a_standing_ball(world, edge, &chains[c]).is_empty() =>
-        {
-            standing.push((c, edge, failure));
-            false
-        }
-        Err(failure) => {
-            blends.push(Err(failure));
-            true
-        }
-    });
-    let blends: Result<Vec<EdgeBlended>, BlendError> = blends.into_iter().collect();
-    let mut blends = blends?;
+    }
+    let mut edges = rolling;
     let index_of: BTreeMap<EdgeId, usize> = edges.iter().enumerate().map(|(i, &(_, e))| (e, i)).collect();
     let mut ends: Vec<[PieceEnd; 2]> = Vec::with_capacity(edges.len());
     for (i, &(c, edge)) in edges.iter().enumerate() {

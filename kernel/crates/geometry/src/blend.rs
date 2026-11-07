@@ -2661,13 +2661,14 @@ impl Blended {
     }
 
     /// The path of the centre of the cross section, in the parameter of the edge: a line for a translation, a circle
-    /// about the axis for a rotation; empty where it is a point (the sphere).
+    /// about the axis for a rotation; empty where it is a point (the sphere) or the blend is procedural, whose centre
+    /// has no closed form along the edge.
     ///
     /// Addition: the spine, on which the corner of three blends of equal radius finds the centre of its sphere.
     pub fn spine(&self) -> Option<Curve> {
-        match self.folded() {
-            Symmetry::Translation(d) => Some(Curve::Line(Line::new(self.centre - d * self.t_ref, d))),
-            Symmetry::Rotation(frame) => self.around_axis(&frame, self.centre),
+        match self.symmetry.as_ref()? {
+            Symmetry::Translation(d) => Some(Curve::Line(Line::new(self.centre - *d * self.t_ref, *d))),
+            Symmetry::Rotation(frame) => self.around_axis(frame, self.centre),
         }
     }
 
@@ -3736,6 +3737,7 @@ mod tests {
         )
         .expect("builds");
         assert!(result.symmetry.is_none() && matches!(result.surface, Surface::Blend(_)));
+        assert!(result.spine().is_none(), "no closed form for the path of the centre");
         let Surface::Blend(procedural) = &result.surface else {
             unreachable!("matched above")
         };
