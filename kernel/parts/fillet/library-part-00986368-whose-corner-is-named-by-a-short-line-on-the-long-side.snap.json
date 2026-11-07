@@ -72,7 +72,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 62,
-        "CurveEvaluations": 2789,
+        "CurveEvaluations": 2816,
         "CurveSurfaceIntersections": 78,
         "LeafCopies": 18,
         "Projections": 252,
@@ -85,10 +85,10 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 19,
-        "CurveEvaluations": 1888,
+        "CurveEvaluations": 1896,
         "CurveSurfaceIntersections": 18,
         "LeafCopies": 9,
-        "Projections": 82,
+        "Projections": 84,
         "RootSteps": 8,
         "SurfaceEvaluations": 1637,
         "SurfaceIntersections": 3

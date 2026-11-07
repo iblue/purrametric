@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "d48b150bf70e2181",
+  "hash": "d27a8b0c9b67e820",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -16,8 +16,8 @@
       "volume": 114995.73518043233,
       "area": 22772.68327766175,
       "centroid": [
-        0.17668157547043073,
-        -0.10705311355856724,
+        0.17668157547043023,
+        -0.107053113558567,
         10.31376819928781
       ],
       "min": [
@@ -93,7 +93,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 84,
-        "CurveEvaluations": 3165,
+        "CurveEvaluations": 3201,
         "CurveSurfaceIntersections": 80,
         "LeafCopies": 12,
         "Projections": 256,
@@ -106,7 +106,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 47,
-        "CurveEvaluations": 3086,
+        "CurveEvaluations": 3105,
         "CurveSurfaceIntersections": 111,
         "LeafCopies": 14,
         "Projections": 294,
@@ -119,15 +119,12 @@
     {
       "feature": "Chamfer 1",
       "counters": {
-        "Classifications": 67,
-        "CurveEvaluations": 7145,
-        "CurveSurfaceIntersections": 152,
-        "LeafCopies": 16,
-        "NewtonSolves": 139,
-        "NewtonSteps": 144,
-        "Projections": 618,
-        "RootSteps": 252,
-        "SurfaceEvaluations": 2813,
+        "Classifications": 26,
+        "CurveEvaluations": 2275,
+        "CurveSurfaceIntersections": 56,
+        "LeafCopies": 18,
+        "Projections": 149,
+        "SurfaceEvaluations": 1850,
         "SurfaceIntersections": 24
       }
     },
@@ -155,10 +152,10 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 40,
-        "CurveEvaluations": 2926,
+        "CurveEvaluations": 2934,
         "CurveSurfaceIntersections": 24,
-        "LeafCopies": 20,
-        "Projections": 177,
+        "LeafCopies": 16,
+        "Projections": 178,
         "RootSteps": 16,
         "SurfaceEvaluations": 2270,
         "SurfaceIntersections": 4
@@ -168,15 +165,15 @@
       "feature": "Chamfer 2",
       "counters": {
         "Classifications": 83,
-        "CurveEvaluations": 10630,
+        "CurveEvaluations": 9678,
         "CurveSurfaceIntersections": 303,
-        "LeafCopies": 38,
-        "NewtonSolves": 226,
+        "LeafCopies": 36,
+        "NewtonSolves": 220,
         "NewtonSteps": 176,
-        "Projections": 1338,
+        "Projections": 918,
         "QuadratureIntervals": 12,
-        "RootSteps": 368,
-        "SurfaceEvaluations": 5317,
+        "RootSteps": 354,
+        "SurfaceEvaluations": 5235,
         "SurfaceIntersections": 42
       }
     }
