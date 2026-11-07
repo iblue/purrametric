@@ -1599,6 +1599,7 @@ impl Builder<'_> {
     /// A cap face named as a whole starts from the edge next to its sketch entity that comes first by
     /// [`sketch_entity_order`], as a cap edge; the other edges share the cap, so that the rule above keeps it in its role.
     /// Measured the same way: 16 of 17 features with a labelled edge (272 of 274 edges) on the parts it was looked for on.
+    /// On 150 parts with such a chamfer it had not seen, 38 build through: 35 have the shape of their reference.
     /// Rejected: the selected face as the first face, right at only 7 of those; the first entity in the order of the
     /// sketch whatever its kind, right at 14 of 19. A side face named as a whole has too little data: 2 features, that
     /// disagree. They stay unsupported.
