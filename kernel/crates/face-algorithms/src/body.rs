@@ -12,14 +12,14 @@ use std::collections::BTreeSet;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3,
-    classify as classify_value, compare_exact, compare_with_tolerance,
+    classify as classify_value, compare_exact, compare_with_tolerance, smallest_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, BodyRef, EdgeId, FaceId, FaceRef, ShellRef, VertexId, World};
 use pm_trace::{Counter, Module, Trace};
 
 use crate::classify::{classify as classify_in_face, inner_point};
-use crate::{Containment, Containment3, FaceAlgorithmsFaceRef};
+use crate::{Containment, Containment3, FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef};
 
 /// A spatial index over the faces of a body: for many points against the same body, built once.
 ///
@@ -69,6 +69,74 @@ impl FaceIndex {
             hull,
         }
     }
+
+    /// The distance from `p` to the nearest of the faces, and the face. Faces are taken nearest box first; the search
+    /// ends at the first box farther than the best distance so far, or as soon as a distance is at most `enough`: for
+    /// many points of which most lie on a face, whose neighbours need no asking. So with `enough` = 0 the least
+    /// distance, on equal distances of the nearest box; otherwise a distance within `enough` is any one of them.
+    /// Each distance as [`crate::FaceAlgorithmsFaceRef::distance_below`], so an upper bound at worst.
+    ///
+    /// # Preconditions
+    /// `world` holds the faces of the index, and the index has faces; `enough` ≥ 0.
+    ///
+    /// # Errors
+    /// None.
+    ///
+    /// # Cost
+    /// O(log faces) per face taken from the tree, per face a projection onto its surface, and a classification of the
+    /// foot only for a face whose surface comes nearer than the best distance so far: usually one or a few per point.
+    pub fn distance(&self, world: &World, p: Vec3, enough: f64) -> (f64, FaceId) {
+        assert!(!self.faces.is_empty(), "a distance needs a face to measure to");
+        let mut best = (f64::INFINITY, self.faces[0]);
+        for i in self.tree.nearest_first(p) {
+            match compare_exact(
+                self.tree.bounds_of(i).distance_to(p),
+                best.0,
+                "a lower bound against the best distance so far: a box exactly as far cannot improve on it",
+            ) {
+                Ordering::Less => {}
+                Ordering::Equal | Ordering::Greater => break,
+            }
+            if let Some(d) = world.face(self.faces[i]).distance_below(p, best.0) {
+                best = (d, self.faces[i]);
+                if compare_exact(
+                    d,
+                    enough,
+                    "a measured distance against what the caller asks: at it, it is enough",
+                ) != Ordering::Greater
+                {
+                    break;
+                }
+            }
+        }
+        best
+    }
+}
+
+/// See [`crate::FaceAlgorithmsFaceRef::distance_below`].
+pub(crate) fn distance_below(face: FaceRef<'_>, p: Vec3, bound: f64) -> Option<f64> {
+    let is_below = |d: f64| {
+        compare_exact(
+            d,
+            bound,
+            "a measured distance against the best so far: equal ones change nothing, so a tie keeps that one",
+        ) == Ordering::Less
+    };
+    let (uv, on_surface) = face.surface().project(p, face.uv_box());
+    if !is_below(on_surface) {
+        return None;
+    }
+    match face.try_classify(uv) {
+        Some(Containment::Inside | Containment::Boundary(..)) => return Some(on_surface),
+        Some(Containment::Outside) | None => {}
+    }
+    let edges = face.edges().map(|edge| edge.project(p).1);
+    let on_boundary = smallest_exact(
+        edges,
+        f64::INFINITY,
+        "distances to the edges of a face, the smallest of which is the answer; a tie changes nothing",
+    );
+    is_below(on_boundary).then_some(on_boundary)
 }
 
 /// A hit of the segment on the boundary of the body.

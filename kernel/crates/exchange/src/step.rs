@@ -9,6 +9,8 @@
 //!   identity (an assembly: `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`, `MAPPED_ITEM`) is refused
 //!   ([`StepError::Unsupported`]); placements that move nothing, as exporters of single parts write them, are
 //!   accepted.
+//! - **Vertex loops:** a bound that is a single point (the apex of a cone, a pole, the one bound of a whole sphere or
+//!   torus) bounds no area and becomes no vertex; only where it lies is checked.
 //! - **Surfaces:** plane, cylinder, cone, sphere, torus, the degenerate torus and B-spline surfaces (also rational,
 //!   simple or complex instances, a closed direction in the unclamped form periodic), with the knot rules of the
 //!   kernel. Surfaces of extrusion or revolution are refused ([`StepError::Unsupported`]); no file of the library
@@ -38,7 +40,7 @@ use std::sync::Arc;
 
 use pm_geometry::{
     Circle, Cone, Curve, Cylinder, Ellipse, Frame, KnotVector, Line, NurbsCurve, NurbsError, NurbsSurface, Plane,
-    Sphere, Surface, Torus,
+    Sphere, Surface, Torus, remove_knot,
 };
 use pm_naming::Name;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance, same_parameter};
@@ -76,6 +78,8 @@ mod position {
     pub(super) const BOUND_LOOP: usize = 1;
     /// The orientation of a `FACE_BOUND` or a `FACE_OUTER_BOUND`.
     pub(super) const BOUND_ORIENTATION: usize = 2;
+    /// The vertex of a `VERTEX_LOOP`.
+    pub(super) const LOOP_VERTEX: usize = 1;
     /// The oriented edges of an `EDGE_LOOP`.
     pub(super) const LOOP_EDGES: usize = 1;
     /// The edge of an `ORIENTED_EDGE`, after its derived start and end.
@@ -548,6 +552,7 @@ impl Reader<'_> {
         let (surface, surface_facing) = self.surface(attributes.reference(position::FACE_SURFACE)?)?;
         let same_sense = attributes.flag(position::FACE_SAME_SENSE)?;
         let mut loops = Vec::with_capacity(bounds.len());
+        let mut points = Vec::new();
         for bound in bounds {
             let bound_instance = self.file.get(bound).ok_or(StepError::Missing(bound))?;
             let (name, bound_parameters) = bound_instance.first_part();
@@ -557,6 +562,10 @@ impl Reader<'_> {
             let bound_attributes = Attributes::new(bound_parameters, bound, "FACE_BOUND");
             let lp = bound_attributes.reference(position::BOUND_LOOP)?;
             let orientation = bound_attributes.flag(position::BOUND_ORIENTATION)?;
+            if let Some(point) = self.vertex_loop(lp)? {
+                points.push(point);
+                continue;
+            }
             let mut lanes = self.edge_loop(lp)?;
             if orientation != along {
                 lanes.reverse();
@@ -571,15 +580,29 @@ impl Reader<'_> {
         } else {
             surface_facing.reversed()
         };
-        Ok(BoundaryFace { surface, facing, loops })
+        Ok(BoundaryFace {
+            surface,
+            facing,
+            loops,
+            points,
+        })
+    }
+
+    /// The point of a `VERTEX_LOOP`, in millimetres; empty for any other loop. Exporters write one for the apex of a
+    /// cone, for the poles of a whole sphere or spindle torus, for the one bound of a whole torus or sphere, and for a
+    /// point on a plane where a tip touches it. It makes no vertex of the description (see [`BoundaryFace::points`]).
+    fn vertex_loop(&self, number: u64) -> Result<Option<Vec3>, StepError> {
+        let instance = self.file.get(number).ok_or(StepError::Missing(number))?;
+        let Some(vertex_loop) = instance.part("VERTEX_LOOP") else {
+            return Ok(None);
+        };
+        let vertex = Attributes::new(vertex_loop, number, "VERTEX_LOOP").reference(position::LOOP_VERTEX)?;
+        let point = Attributes::of(self.file, vertex, "VERTEX_POINT")?.reference(position::VERTEX_GEOMETRY)?;
+        self.point(point).map(Some)
     }
 
     /// The lanes of an `EDGE_LOOP`: per oriented edge the edge and the direction against the curve of the edge.
     fn edge_loop(&mut self, number: u64) -> Result<Vec<(usize, Direction)>, StepError> {
-        let instance = self.file.get(number).ok_or(StepError::Missing(number))?;
-        if instance.part("VERTEX_LOOP").is_some() {
-            return Err(StepError::Unsupported(number, "VERTEX_LOOP".to_string()));
-        }
         let oriented = Attributes::of(self.file, number, "EDGE_LOOP")?.references(position::LOOP_EDGES)?;
         let mut lanes = Vec::with_capacity(oriented.len());
         for o in oriented {
@@ -836,20 +859,24 @@ impl Reader<'_> {
         let closed = curve
             .named("the closed flag of a B-spline curve")
             .flag(position::SPLINE_CLOSED)?;
-        let (knots, first) = spline_knots(
+        let knots = expanded_knots(
             number,
-            SplineAxis {
-                degree,
-                count: points.len(),
-                closed,
-                multiplicities: knots.get(position::KNOT_MULTIPLICITIES),
-                values: knots.get(position::KNOT_VALUES),
-            },
-            |i, k| {
-                points[i].coincides(points[k], LINEAR_RESOLUTION)
-                    && (weights.is_empty() || same_weight(weights[i], weights[k]))
-            },
+            degree,
+            points.len(),
+            knots.get(position::KNOT_MULTIPLICITIES),
+            knots.get(position::KNOT_VALUES),
         )?;
+        let mut net = vec![points];
+        let mut net_weights = if weights.is_empty() { Vec::new() } else { vec![weights] };
+        let knots = repaired_knots(degree, closed, knots, &mut net, &mut net_weights);
+        let (points, weights) = (
+            net.pop().expect("a curve is one line"),
+            net_weights.pop().unwrap_or_default(),
+        );
+        let (knots, first) = spline_knots(number, degree, points.len(), closed, knots, |i, k| {
+            points[i].coincides(points[k], LINEAR_RESOLUTION)
+                && (weights.is_empty() || same_weight(weights[i], weights[k]))
+        })?;
         let weights = weights.get(first..).map_or_else(Vec::new, <[f64]>::to_vec);
         let points = points[first..].to_vec();
         let curve = NurbsCurve::new(Arc::new(knots), points, weights).map_err(|e| StepError::Nurbs(number, e))?;
@@ -895,34 +922,44 @@ impl Reader<'_> {
         if !weights.is_empty() && (weights.len() != rows.len() || weights.iter().any(|row| row.len() != columns)) {
             return Err(StepError::Malformed(number, "a weight per control point"));
         }
+        let flag =
+            |closed: usize| Attributes::new(surface, number, "the closed flags of a B-spline surface").flag(closed);
+        let (u_degree, v_degree) = (
+            spline_degree(surface, position::SPLINE_U_DEGREE, number)?,
+            spline_degree(surface, position::SPLINE_V_DEGREE, number)?,
+        );
+        let (u_closed, v_closed) = (flag(position::SPLINE_U_CLOSED)?, flag(position::SPLINE_V_CLOSED)?);
+        let u_knots = expanded_knots(
+            number,
+            u_degree,
+            rows.len(),
+            knots.get(position::U_KNOT_MULTIPLICITIES),
+            knots.get(position::U_KNOT_VALUES),
+        )?;
+        let v_knots = expanded_knots(
+            number,
+            v_degree,
+            columns,
+            knots.get(position::V_KNOT_MULTIPLICITIES),
+            knots.get(position::V_KNOT_VALUES),
+        )?;
+        // Along u the lines are the columns of the net.
+        let (mut columns_net, mut column_weights) = (transposed(&rows), transposed(&weights));
+        let u_knots = repaired_knots(u_degree, u_closed, u_knots, &mut columns_net, &mut column_weights);
+        let (mut rows, mut weights) = (transposed(&columns_net), transposed(&column_weights));
+        let v_knots = repaired_knots(v_degree, v_closed, v_knots, &mut rows, &mut weights);
+        let columns = rows.first().map_or(0, Vec::len);
         // The control points (i, j) and (k, l) and their weights agree.
         let agree = |(i, j): (usize, usize), (k, l): (usize, usize)| {
             rows[i][j].coincides(rows[k][l], LINEAR_RESOLUTION)
                 && (weights.is_empty() || same_weight(weights[i][j], weights[k][l]))
         };
-        let axis = |degree: usize, count: usize, closed: usize, own: [usize; 2]| -> Result<SplineAxis<'_>, StepError> {
-            Ok(SplineAxis {
-                degree: spline_degree(surface, degree, number)?,
-                count,
-                closed: Attributes::new(surface, number, "the closed flags of a B-spline surface").flag(closed)?,
-                multiplicities: knots.get(own[0]),
-                values: knots.get(own[1]),
-            })
-        };
-        let u = axis(
-            position::SPLINE_U_DEGREE,
-            rows.len(),
-            position::SPLINE_U_CLOSED,
-            [position::U_KNOT_MULTIPLICITIES, position::U_KNOT_VALUES],
-        )?;
-        let v = axis(
-            position::SPLINE_V_DEGREE,
-            columns,
-            position::SPLINE_V_CLOSED,
-            [position::V_KNOT_MULTIPLICITIES, position::V_KNOT_VALUES],
-        )?;
-        let (u_knots, u_first) = spline_knots(number, u, |i, k| (0..columns).all(|j| agree((i, j), (k, j))))?;
-        let (v_knots, v_first) = spline_knots(number, v, |j, l| (0..rows.len()).all(|i| agree((i, j), (i, l))))?;
+        let (u_knots, u_first) = spline_knots(number, u_degree, rows.len(), u_closed, u_knots, |i, k| {
+            (0..columns).all(|j| agree((i, j), (k, j)))
+        })?;
+        let (v_knots, v_first) = spline_knots(number, v_degree, columns, v_closed, v_knots, |j, l| {
+            (0..rows.len()).all(|i| agree((i, j), (i, l)))
+        })?;
         let kept = || (u_first..rows.len()).flat_map(|i| (v_first..columns).map(move |j| (i, j)));
         let points = kept().map(|(i, j)| rows[i][j]).collect();
         let weights = if weights.is_empty() {
@@ -1023,47 +1060,31 @@ fn same_weight(a: f64, b: f64) -> bool {
     compare_with_tolerance(a, b, LINEAR_RESOLUTION * a.abs()) == Comparison::Within
 }
 
-/// One direction of a B-spline as a file states it: the degree, the number of control points (or rows of them)
-/// along it, whether STEP calls it closed, and the lists of the multiplicities and the values of its knots.
-#[derive(Clone, Copy)]
-struct SplineAxis<'f> {
-    degree: usize,
-    count: usize,
-    closed: bool,
-    multiplicities: Option<&'f Parameter>,
-    values: Option<&'f Parameter>,
-}
+/// The distance within which removing a knot of too high a multiplicity must leave a spline of a file where it is, in
+/// mm: the linear resolution, so that the import does not change the shape in any way the kernel could tell.
+const KNOT_REMOVAL_TOLERANCE: f64 = LINEAR_RESOLUTION;
 
-/// The knots of one direction of a B-spline in the form of the kernel, and the index of the first control point (or
-/// row) the kernel keeps. The knots are expanded by their multiplicities. A direction that STEP calls closed and that
-/// is not clamped (both end knots of multiplicity degree + 1) is in the unclamped form of STEP: n control points and
-/// n + p + 1 knots, the last p points repeating the first p. It becomes periodic: one period of the knots, k_p to k_n,
-/// and the n − p distinct points from index p on. On the first interval of the period the kernel reads the points −p
-/// to 0 (modulo their number), STEP the points 0 to p, so the kernel's point i is the STEP point i + p. Checked:
-/// `repeats(i, i + n − p)` (the item i of the direction agrees with the item i + n − p) for the first p items, and the
-/// knots outside the period continue it. A clamped direction stays open even where STEP calls it closed: its ends meet
-/// at a clamped knot.
+/// The knots of one direction of a B-spline with `count` control points (or rows of them), expanded by their
+/// multiplicities.
 ///
 /// # Errors
 /// [`StepError::Malformed`] for missing lists, a multiplicity without its knot, multiplicities that are not positive
 /// integers of at most degree + 1 or whose sum exceeds the number of knots of the control points (n + degree + 1), so
-/// that no file makes the reader allocate more than its own size, and for a closed direction without n + p + 1 knots
-/// for n > p items; [`StepError::Unsupported`] for a closed direction whose items or knots do not repeat;
-/// [`StepError::Nurbs`] for knots that break the rules of the kernel.
-fn spline_knots(
+/// that no file makes the reader allocate more than its own size.
+fn expanded_knots(
     number: u64,
-    axis: SplineAxis<'_>,
-    repeats: impl Fn(usize, usize) -> bool,
-) -> Result<(KnotVector, usize), StepError> {
-    let SplineAxis { degree, count: n, .. } = axis;
-    let (Some(Parameter::List(multiplicities)), Some(Parameter::List(values))) = (axis.multiplicities, axis.values)
-    else {
+    degree: usize,
+    count: usize,
+    multiplicities: Option<&Parameter>,
+    values: Option<&Parameter>,
+) -> Result<Vec<f64>, StepError> {
+    let (Some(Parameter::List(multiplicities)), Some(Parameter::List(values))) = (multiplicities, values) else {
         return Err(StepError::Malformed(number, "knots with multiplicities"));
     };
     if multiplicities.len() != values.len() {
         return Err(StepError::Malformed(number, "a multiplicity per knot"));
     }
-    let most = n + degree + 1;
+    let most = count + degree + 1;
     let mut knots = Vec::new();
     for (m, k) in multiplicities.iter().zip(values) {
         let (&Parameter::Integer(m), Some(k)) = (m, k.as_number()) else {
@@ -1078,6 +1099,244 @@ fn spline_knots(
             ))?;
         knots.extend(std::iter::repeat_n(k, m));
     }
+    Ok(knots)
+}
+
+/// Lines of homogeneous control points (w · P, w) along one direction of a spline.
+type HomogeneousNet = Vec<Vec<(Vec3, f64)>>;
+
+/// The rows of `net` as columns; empty for an empty net.
+fn transposed<T: Copy>(net: &[Vec<T>]) -> Vec<Vec<T>> {
+    let columns = net.first().map_or(0, Vec::len);
+    (0..columns).map(|j| net.iter().map(|row| row[j]).collect()).collect()
+}
+
+/// True if two knots of one spline as a file gives them are one knot of a multiplicity.
+fn same_knot(a: f64, b: f64) -> bool {
+    compare_exact(
+        a,
+        b,
+        "knots of one spline as the file gives them: a multiple knot repeats one value",
+    ) == Ordering::Equal
+}
+
+/// The largest multiplicity the kernel allows a knot of a spline of `degree` (at least C²).
+fn allowed_multiplicity(degree: usize) -> usize {
+    degree.saturating_sub(2)
+}
+
+/// Prepares a spline for the rules of the kernel where a file carries a knot of too high a multiplicity although the
+/// spline is smooth there: the knots go, as far as each line of `points` with its `weights` stays within
+/// [`KNOT_REMOVAL_TOLERANCE`] (see [`remove_knot`]). The data stay untouched where no knot is too high. A knot that
+/// cannot go stays, and [`KnotVector::new`] refuses it.
+///
+/// Why: exporters write a closed cubic with a knot of multiplicity p at its seam, so that the seam is an interpolated
+/// control point; in a run of 10,000 of the library 8 references did that, with first derivatives equal across the seam,
+/// and one had a double inner knot. See [`seam_as_unclamped`].
+///
+/// # Preconditions
+/// `points` are lines of n points, `weights` empty or lines of n weights, `knots` has n + degree + 1 values or fewer
+/// (then this does nothing and the caller reports it).
+///
+/// # Cost
+/// O(lines · (n + degree)) per knot removed; nothing without a knot too high.
+fn repaired_knots(
+    degree: usize,
+    closed: bool,
+    knots: Vec<f64>,
+    points: &mut Vec<Vec<Vec3>>,
+    weights: &mut Vec<Vec<f64>>,
+) -> Vec<f64> {
+    let n = points.first().map_or(0, Vec::len);
+    let allowed = allowed_multiplicity(degree);
+    if allowed == 0 || n <= degree || knots.len() != n + degree + 1 {
+        return knots;
+    }
+    let inner = (degree + 1..n).any(|i| multiplicity_ending_at(&knots, i) > allowed);
+    let seam = closed && seam_multiplicity(&knots, degree) > 1;
+    if !inner && !seam {
+        return knots;
+    }
+    let rational = !weights.is_empty();
+    let mut lines: Vec<Vec<(Vec3, f64)>> = points
+        .iter()
+        .enumerate()
+        .map(|(l, line)| {
+            line.iter()
+                .enumerate()
+                .map(|(i, &p)| {
+                    let w = if rational { weights[l][i] } else { 1.0 };
+                    (p * w, w)
+                })
+                .collect()
+        })
+        .collect();
+    let mut knots = knots;
+    if seam && let Some(form) = seam_as_unclamped(degree, &knots, &lines) {
+        (knots, lines) = form;
+    }
+    let mut last = degree + 1;
+    while last < knots.len().saturating_sub(degree + 1) {
+        let m = multiplicity_ending_at(&knots, last);
+        if m > allowed
+            && !(last + 1 < knots.len() && same_knot(knots[last], knots[last + 1]))
+            && remove_knot(degree, &mut knots, &mut lines, last, m, KNOT_REMOVAL_TOLERANCE)
+        {
+            last = (last - 1).max(degree + 1);
+            continue;
+        }
+        last += 1;
+    }
+    *points = lines
+        .iter()
+        .map(|line| {
+            line.iter()
+                .map(|&(p, w)| if rational { p * (1.0 / w) } else { p })
+                .collect()
+        })
+        .collect();
+    if rational {
+        *weights = lines
+            .iter()
+            .map(|line| line.iter().map(|&(_, w)| w).collect())
+            .collect();
+    }
+    knots
+}
+
+/// How many knots up to index `last` equal the one there.
+fn multiplicity_ending_at(knots: &[f64], last: usize) -> usize {
+    knots[..=last]
+        .iter()
+        .rev()
+        .take_while(|&&k| same_knot(k, knots[last]))
+        .count()
+}
+
+/// The multiplicity of the knot k_p at the start of the range of a spline of degree p that is not clamped there; one for
+/// a clamped end, whose degree + 1 equal knots are the rule and no seam, and for a knot that goes on past k_p.
+fn seam_multiplicity(knots: &[f64], degree: usize) -> usize {
+    let m = multiplicity_ending_at(knots, degree);
+    if m > degree || same_knot(knots[degree], knots[degree + 1]) {
+        1
+    } else {
+        m
+    }
+}
+
+/// A closed spline of degree p with a knot of multiplicity m at its seam (k_{p−m+1} = … = k_p) as the same spline in the
+/// unclamped form the reader knows, with the seam knot down to a simple one: n′ control points, the last p repeating
+/// the first, and n′ + p + 1 knots, one period from k_p to k_{n′} continued on both sides. Empty if the data do not repeat
+/// by the period, the period is too short for the seam, or the spline is not smooth at it within
+/// [`KNOT_REMOVAL_TOLERANCE`].
+///
+/// With f = p − m + 1 the data are periodic with D = n − f control points, since the m knots at the seam belong to one
+/// place: the point i + D repeats the point i, and the knot i + D is the knot i plus the period. To remove the knot, the
+/// data are unrolled around the seam, between the neighbouring copies of it, where the seam is an inner knot.
+///
+/// # Cost
+/// O(lines · n · m).
+fn seam_as_unclamped(degree: usize, knots: &[f64], lines: &[Vec<(Vec3, f64)>]) -> Option<(Vec<f64>, HomogeneousNet)> {
+    let n = lines.first()?.len();
+    let m = seam_multiplicity(knots, degree);
+    let f = degree + 1 - m;
+    let distinct = n - f;
+    if distinct < m + degree + 1 {
+        return None;
+    }
+    let period = knots[n] - knots[degree];
+    let continues = (0..knots.len() - distinct).all(|i| same_parameter(knots[i + distinct] - knots[i], period));
+    let repeats = lines.iter().all(|line| {
+        (0..f).all(|i| {
+            line[i].0.coincides(line[i + distinct].0, LINEAR_RESOLUTION) && same_weight(line[i].1, line[i + distinct].1)
+        })
+    });
+    if !continues || !repeats {
+        return None;
+    }
+    // The knot and the point with an index i of the unrolled data, counted from the first knot of the seam.
+    let knot_at = |i: isize| {
+        let turns = i.div_euclid(distinct as isize);
+        knots[f + i.rem_euclid(distinct as isize) as usize] + period * turns as f64
+    };
+    let start = m as isize - distinct as isize;
+    let count = 2 * distinct - m;
+    let mut unrolled: Vec<f64> = (0..count).map(|j| knot_at(start + j as isize)).collect();
+    let mut net: Vec<Vec<(Vec3, f64)>> = lines
+        .iter()
+        .map(|line| {
+            (0..count - degree - 1)
+                .map(|j| {
+                    let i = f as isize + start + j as isize;
+                    line[i.rem_euclid(distinct as isize) as usize]
+                })
+                .collect()
+        })
+        .collect();
+    let mut last = distinct - 1;
+    for multiplicity in (2..=m).rev() {
+        if !remove_knot(
+            degree,
+            &mut unrolled,
+            &mut net,
+            last,
+            multiplicity,
+            KNOT_REMOVAL_TOLERANCE,
+        ) {
+            return None;
+        }
+        last -= 1;
+    }
+    let reduced = distinct - m + 1;
+    let round = |line: &Vec<(Vec3, f64)>, i: usize| {
+        let at = last + i;
+        if at < line.len() { line[at] } else { line[at - reduced] }
+    };
+    let form: Vec<Vec<(Vec3, f64)>> = net
+        .iter()
+        .map(|line| {
+            (reduced - degree..reduced)
+                .chain(0..reduced)
+                .map(|i| round(line, i))
+                .collect()
+        })
+        .collect();
+    let period_knot = |j: usize| {
+        if last + j < unrolled.len() {
+            unrolled[last + j]
+        } else {
+            unrolled[last] + period
+        }
+    };
+    let mut new_knots: Vec<f64> = (1..=degree).rev().map(|j| period_knot(reduced - j) - period).collect();
+    new_knots.extend((0..=reduced).map(period_knot));
+    new_knots.extend((1..=degree).map(|j| period_knot(j) + period));
+    Some((new_knots, form))
+}
+
+/// The knots of one direction of a B-spline in the form of the kernel, and the index of the first control point (or
+/// row) the kernel keeps. A direction that STEP calls closed and that
+/// is not clamped (both end knots of multiplicity degree + 1) is in the unclamped form of STEP: n control points and
+/// n + p + 1 knots, the last p points repeating the first p. It becomes periodic: one period of the knots, k_p to k_n,
+/// and the n − p distinct points from index p on. On the first interval of the period the kernel reads the points −p
+/// to 0 (modulo their number), STEP the points 0 to p, so the kernel's point i is the STEP point i + p. Checked:
+/// `repeats(i, i + n − p)` (the item i of the direction agrees with the item i + n − p) for the first p items, and the
+/// knots outside the period continue it. A clamped direction stays open even where STEP calls it closed: its ends meet
+/// at a clamped knot.
+///
+/// # Errors
+/// [`StepError::Malformed`] for a closed direction without n + p + 1 knots for n > p items;
+/// [`StepError::Unsupported`] for a closed direction whose items or knots do not repeat;
+/// [`StepError::Nurbs`] for knots that break the rules of the kernel.
+fn spline_knots(
+    number: u64,
+    degree: usize,
+    n: usize,
+    closed: bool,
+    knots: Vec<f64>,
+    repeats: impl Fn(usize, usize) -> bool,
+) -> Result<(KnotVector, usize), StepError> {
+    let most = n + degree + 1;
     let clamped = knots.len() > 2 * degree
         && knots[..=degree].iter().all(|&k| {
             compare_exact(
@@ -1093,7 +1352,7 @@ fn spline_knots(
                 "knots of one spline as the file gives them: a clamped end repeats one value",
             ) == Ordering::Equal
         });
-    let periodic = axis.closed && !clamped;
+    let periodic = closed && !clamped;
     let (knots, first) = if periodic {
         if n <= degree || knots.len() != most {
             return Err(StepError::Malformed(number, "n + p + 1 knots for n control points"));
@@ -1364,6 +1623,170 @@ mod tests {
         }
     }
 
+    /// A file of one face on the surface `surface` (a line of its instance numbered #6 on the placement #5), whose bounds
+    /// are single points, one vertex loop per point in `points`; plus `extra` instances that continue at #100 and whose
+    /// `faces` join the shell.
+    fn vertex_loops(surface: &str, points: &[[f64; 3]], extra: &str, faces: &str) -> String {
+        let mut data = format!(
+            "#1=CARTESIAN_POINT('',(0.,0.,0.));\n\
+             #3=DIRECTION('',(0.,0.,1.));\n\
+             #4=DIRECTION('',(1.,0.,0.));\n\
+             #5=AXIS2_PLACEMENT_3D('',#1,#3,#4);\n\
+             #6={surface};\n"
+        );
+        let mut bounds = Vec::new();
+        for (i, p) in points.iter().enumerate() {
+            let n = 10 + 4 * i;
+            let _ = write!(
+                data,
+                "#{n}=CARTESIAN_POINT('',({:?},{:?},{:?}));\n\
+                 #{}=VERTEX_POINT('',#{n});\n\
+                 #{}=VERTEX_LOOP('',#{});\n\
+                 #{}=FACE_BOUND('',#{},.T.);\n",
+                p[0],
+                p[1],
+                p[2],
+                n + 1,
+                n + 2,
+                n + 1,
+                n + 3,
+                n + 2,
+            );
+            bounds.push(format!("#{}", n + 3));
+        }
+        file(
+            &(context(true)
+                + &data
+                + extra
+                + &format!(
+                    "#90=ADVANCED_FACE('',({}),#6,.T.);\n#91=CLOSED_SHELL('',(#90{faces}));\n\
+                 #92=MANIFOLD_SOLID_BREP('',#91);\n",
+                    bounds.join(",")
+                )),
+        )
+    }
+
+    /// The solid of a file that must read: one valid solid with no edge beyond those of the file, with its volume.
+    fn read_valid(text: &str, edges: usize, expected: f64) {
+        let (world, bodies) = read(text).expect("the file reads");
+        assert_eq!(bodies.len(), 1);
+        assert_eq!(world.deep_check(None), vec![]);
+        assert_eq!(world.body(bodies[0]).edges().count(), edges);
+        let measured = volume(&world, bodies[0]);
+        assert!((measured - expected).abs() < 1e-7, "{measured} against {expected}");
+    }
+
+    #[test]
+    fn a_whole_sphere_bounded_by_a_vertex_loop_reads_as_a_ball() {
+        let text = vertex_loops("SPHERICAL_SURFACE('',#5,2.)", &[[0.0, 0.0, 2.0]], "", "");
+        read_valid(&text, 0, 4.0 / 3.0 * std::f64::consts::PI * 8.0);
+    }
+
+    #[test]
+    fn a_whole_torus_bounded_by_a_vertex_loop_reads_as_a_ring() {
+        let text = vertex_loops("TOROIDAL_SURFACE('',#5,5.,1.)", &[[6.0, 0.0, 0.0]], "", "");
+        read_valid(&text, 0, 2.0 * std::f64::consts::PI * std::f64::consts::PI * 5.0);
+    }
+
+    #[test]
+    fn a_lemon_and_an_apple_bounded_by_vertex_loops_at_their_poles_read_as_solids() {
+        // r = 5 and the major radius ±3, the lemon with −3: the poles at z = ±4, at v = ±a with cos a = ∓3/5. The volume
+        // is π ∫ (R + r cos v)² r cos v dv over [−a, a], in closed form.
+        let pi = std::f64::consts::PI;
+        for (flag, major) in [(".F.", -3.0_f64), (".T.", 3.0_f64)] {
+            let a = pm_numerics::acos(-major / 5.0);
+            let (sin, cos) = (pm_numerics::sin(a), pm_numerics::cos(a));
+            let integral = major * major * 2.0 * sin
+                + 2.0 * major * 5.0 * (a + sin * cos)
+                + 25.0 * 2.0 * (sin - sin * sin * sin / 3.0);
+            let surface = format!("DEGENERATE_TOROIDAL_SURFACE('',#5,3.,5.,{flag})");
+            let text = vertex_loops(&surface, &[[0.0, 0.0, 4.0], [0.0, 0.0, -4.0]], "", "");
+            read_valid(&text, 0, pi * integral * 5.0);
+        }
+    }
+
+    /// A circle of radius 3 at z = 0 with its ring edge and a plane closing it from above, as the instances for
+    /// [`vertex_loops`]; the first number is that of the lane the other face needs, against the circle.
+    const CAP: &str = "#100=CARTESIAN_POINT('',(3.,0.,0.));\n\
+         #101=VERTEX_POINT('',#100);\n\
+         #102=CIRCLE('',#5,3.);\n\
+         #103=EDGE_CURVE('',#101,#101,#102,.T.);\n\
+         #104=ORIENTED_EDGE('',*,*,#103,.T.);\n\
+         #105=ORIENTED_EDGE('',*,*,#103,.F.);\n\
+         #106=EDGE_LOOP('',(#104));\n\
+         #107=EDGE_LOOP('',(#105));\n\
+         #108=FACE_OUTER_BOUND('',#106,.T.);\n\
+         #109=FACE_OUTER_BOUND('',#107,.T.);\n\
+         #110=PLANE('',#5);\n\
+         #111=ADVANCED_FACE('',(#108),#110,.T.);\n";
+
+    #[test]
+    fn a_cone_with_a_vertex_loop_at_its_apex_reads_with_the_ring_of_its_base_alone() {
+        // Radius 3 at z = 0, half angle atan(3/4): the apex at z = −4, volume π · 3² · 4 / 3.
+        let half_angle = pm_numerics::atan(3.0 / 4.0);
+        let mut text = vertex_loops(
+            &format!("CONICAL_SURFACE('',#5,3.,{half_angle:?})"),
+            &[[0.0, 0.0, -4.0]],
+            CAP,
+            ",#111",
+        );
+        // The face of the cone also has the ring of the base as a bound.
+        text = text.replace("#90=ADVANCED_FACE('',(#13)", "#90=ADVANCED_FACE('',(#13,#109)");
+        read_valid(&text, 1, std::f64::consts::PI * 9.0 * 4.0 / 3.0);
+        let (world, bodies) = read(&text).expect("reads");
+        // The apex is no vertex: the kernel has none without an edge.
+        assert_eq!(world.body(bodies[0]).vertices().count(), 1);
+        let area = world.body(bodies[0]).area(1e-9).expect("the area converges");
+        assert!((area - std::f64::consts::PI * (3.0 * 5.0 + 9.0)).abs() < 1e-7, "{area}");
+    }
+
+    #[test]
+    fn a_vertex_loop_on_a_plane_changes_nothing_of_the_solid() {
+        // A box whose top also states a point, as a tip touching a plane is exported.
+        let plain = box_instances(Vec3::new(2.0, 3.0, 4.0), false);
+        let top = plain
+            .lines()
+            .find(|l| l.contains("ADVANCED_FACE"))
+            .expect("a box has faces")
+            .to_string();
+        let number = top.split('=').next().expect("an instance has a number").to_string();
+        let with_point = plain.replace(
+            &top,
+            &format!(
+                "{number}=ADVANCED_FACE('',({},#803),{}\n\
+                 #800=CARTESIAN_POINT('',(1.,1.,0.));\n\
+                 #801=VERTEX_POINT('',#800);\n\
+                 #802=VERTEX_LOOP('',#801);\n\
+                 #803=FACE_BOUND('',#802,.T.);",
+                top.split(['(', ')']).nth(2).expect("the list of bounds"),
+                top.split("),").nth(1).expect("the rest of a face"),
+            ),
+        );
+        let (world, bodies) = read(&file(&(context(true) + &with_point))).expect("reads");
+        assert_eq!(world.deep_check(None), vec![]);
+        assert_eq!(world.body(bodies[0]).vertices().count(), 8);
+        assert!((volume(&world, bodies[0]) - 24.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_face_bounded_only_by_points_on_a_surface_that_does_not_close_is_refused() {
+        let text = vertex_loops("PLANE('',#5)", &[[0.0, 0.0, 0.0]], "", "");
+        assert_eq!(
+            read(&text).map(|_| ()),
+            Err(StepError::Import(ImportError::Unbounded(0)))
+        );
+    }
+
+    #[test]
+    fn a_vertex_loop_off_its_surface_is_refused_with_its_distance() {
+        let text = vertex_loops("SPHERICAL_SURFACE('',#5,2.)", &[[0.0, 0.0, 3.0]], "", "");
+        let Err(StepError::Import(ImportError::OutOfTolerance { cell, deviation })) = read(&text).map(|_| ()) else {
+            panic!("a point a millimetre off its surface must not read");
+        };
+        assert_eq!(cell, ImportCell::Face(0));
+        assert!((deviation - 1.0).abs() < 1e-9);
+    }
+
     #[test]
     fn faces_and_bounds_against_their_surfaces_and_loops_read_the_same() {
         let text = file(&(context(true) + &box_instances(Vec3::new(2.0, 3.0, 4.0), true)));
@@ -1607,6 +2030,119 @@ mod tests {
         let expected =
             (Vec3::new(1.0, 0.0, 0.0) + Vec3::new(0.0, 1.0, 0.0) * 4.0 + Vec3::new(-1.0, 0.0, 0.0)) * (1.0 / 6.0);
         assert!(Curve::Nurbs(n).eval(3.0).dist(expected) < 1e-12);
+    }
+
+    /// A B-spline curve instance #5 of degree 3 through the given control points (from #10 on), closed or not, with
+    /// the given lists of multiplicities and knots.
+    fn cubic(points: &[Vec3], closed: &str, multiplicities: &str, knots: &str) -> String {
+        let mut data = String::new();
+        let mut refs = Vec::new();
+        for (i, p) in points.iter().enumerate() {
+            let _ = writeln!(data, "#{}=CARTESIAN_POINT('',({:?},{:?},{:?}));", 10 + i, p.x, p.y, p.z);
+            refs.push(format!("#{}", 10 + i));
+        }
+        let _ = writeln!(
+            data,
+            "#5=B_SPLINE_CURVE_WITH_KNOTS('',3,({}),.UNSPECIFIED.,{closed},.F.,({multiplicities}),({knots}),\
+             .UNSPECIFIED.);",
+            refs.join(",")
+        );
+        data
+    }
+
+    /// Eight points around the origin, uneven so that nothing is symmetric: the control points of a uniform closed cubic.
+    fn closed_points() -> Vec<Vec3> {
+        (0..8)
+            .map(|i| {
+                let a = i as f64 * std::f64::consts::FRAC_PI_4;
+                let r = 2.0 + (i % 3) as f64;
+                Vec3::new(r * pm_numerics::cos(a), r * pm_numerics::sin(a), (i % 2) as f64)
+            })
+            .collect()
+    }
+
+    /// The closed cubic of `closed_points` with the knot of its seam at u = 0 raised to the multiplicity 3, as an exporter
+    /// writes it: the point at the seam is interpolated, its neighbours are the ends of the Bézier pieces there.
+    fn seam_cubic(g: &[Vec3], moved: Vec3) -> String {
+        let at = |i: usize| g[i % 8];
+        let middle = (at(7) + at(0) * 4.0 + at(1)) * (1.0 / 6.0);
+        let (left, right) = ((at(7) + at(0) * 2.0) * (1.0 / 3.0), (at(0) * 2.0 + at(1)) * (1.0 / 3.0));
+        let points = [
+            middle,
+            right + moved,
+            at(1),
+            at(2),
+            at(3),
+            at(4),
+            at(5),
+            at(6),
+            at(7),
+            left,
+            middle,
+        ];
+        cubic(
+            &points,
+            ".T.",
+            "1,3,1,1,1,1,1,1,1,3,1",
+            "-1.,0.,1.,2.,3.,4.,5.,6.,7.,8.,9.",
+        )
+    }
+
+    #[test]
+    fn a_closed_cubic_with_a_multiple_knot_at_its_seam_reads_as_the_periodic_cubic_it_is() {
+        let g = closed_points();
+        let plain: Vec<Vec3> = [7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1].iter().map(|&i| g[i]).collect();
+        let plain = cubic(
+            &plain,
+            ".T.",
+            "1,1,1,1,1,1,1,1,1,1,1,1,1,1,1",
+            "-3.,-2.,-1.,0.,1.,2.,3.,4.,5.,6.,7.,8.,9.,10.,11.",
+        );
+        let plain = geometry(&plain);
+        let plain = reader(&plain).curve(5).expect("the plain form reads");
+        let seam = geometry(&seam_cubic(&g, Vec3::ZERO));
+        let Curve::Nurbs(n) = reader(&seam).curve(5).expect("the seam form reads") else {
+            panic!("a NURBS curve");
+        };
+        assert_eq!(n.period(), Some(8.0));
+        assert_eq!(n.knots().range(), (0.0, 8.0));
+        let read = Curve::Nurbs(n);
+        for i in 0..=64 {
+            let t = f64::from(i) / 8.0;
+            assert!(read.eval(t).dist(plain.eval(t)) < 1e-9, "at {t}");
+        }
+    }
+
+    #[test]
+    fn a_real_kink_at_the_seam_of_a_closed_cubic_stays_refused() {
+        let data = seam_cubic(&closed_points(), Vec3::new(0.0, 0.0, 0.25));
+        let file = geometry(&data);
+        assert!(reader(&file).curve(5).is_err());
+    }
+
+    #[test]
+    fn an_inner_knot_of_too_high_a_multiplicity_goes_where_the_curve_is_smooth() {
+        // A cubic Bézier split at its middle: the knot 1 of multiplicity 3 joins two pieces of one polynomial.
+        let p = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 2.0, 0.0),
+            Vec3::new(3.0, 3.0, 1.0),
+            Vec3::new(4.0, 0.0, 0.0),
+        ];
+        let mid = |a: Vec3, b: Vec3| (a + b) * 0.5;
+        let (a, b, c) = (mid(p[0], p[1]), mid(p[1], p[2]), mid(p[2], p[3]));
+        let (d, e) = (mid(a, b), mid(b, c));
+        let f = mid(d, e);
+        let data = cubic(&[p[0], a, d, f, e, c, p[3]], ".F.", "4,3,4", "0.,1.,2.");
+        let file = geometry(&data);
+        let Curve::Nurbs(n) = reader(&file).curve(5).expect("reads") else {
+            panic!("a NURBS curve");
+        };
+        assert_eq!(n.knots().range(), (0.0, 2.0));
+        let read = Curve::Nurbs(n);
+        assert!(read.eval(1.0).dist(f) < 1e-12);
+        assert!(read.eval(0.0).dist(p[0]) < 1e-12);
+        assert!(read.eval(2.0).dist(p[3]) < 1e-12);
     }
 
     #[test]

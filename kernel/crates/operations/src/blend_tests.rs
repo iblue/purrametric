@@ -3413,6 +3413,7 @@ fn stump_on_a_patch_with_a_pole() -> BoundarySpec {
         surface,
         facing,
         loops: vec![lanes],
+        points: Vec::new(),
     };
     let faces = vec![
         face(

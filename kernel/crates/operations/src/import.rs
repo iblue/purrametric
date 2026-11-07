@@ -64,8 +64,18 @@ pub struct BoundaryFace {
     /// Whether the normal of the surface points out of the material.
     pub facing: Facing,
     /// The loops, each a list of edges (indices) with the direction the loop runs through them, so that the face lies
-    /// to the left of each loop seen from its normal.
+    /// to the left of each loop seen from its normal. Empty for a face that is the whole of a closed surface.
     pub loops: Vec<Vec<(usize, Direction)>>,
+    /// Single points a file states as bounds of the face, e.g. the apex of a cone, the poles of a sphere or a point
+    /// where a tip touches a plane. A point bounds no area, so the import only checks that it lies on the surface and
+    /// makes no vertex of it.
+    ///
+    /// Decision: the kernel has no vertex without an edge. Where a file's vertex loop stands for the apex of a cone or
+    /// a pole, the surface already contracts there and the region in the parameter plane reaches its end; where it
+    /// stands on a plane, the set of points of the face is the same with or without it. Rejected: an edge of no length
+    /// at the point, against the minimum size of an edge, and a loop kind of its own, which every algorithm over
+    /// loops would have to skip.
+    pub points: Vec<Vec3>,
 }
 
 /// What an object of the import arises from, for its name: the index in the description.
@@ -108,9 +118,13 @@ pub enum ImportError {
         /// The failure of the fit.
         error: IntersectionError,
     },
-    /// An edge or a vertex deviates from its faces by more than the largest local tolerance.
+    /// A face has no loop on a surface that does not close by itself, e.g. only a vertex loop on a plane: the whole
+    /// surface, which is not the boundary of a solid. The index of the face.
+    Unbounded(usize),
+    /// An edge or a vertex deviates from its faces, or a point of a face from its surface, by more than the largest
+    /// local tolerance.
     OutOfTolerance {
-        /// The edge or vertex.
+        /// The edge, the vertex or the face.
         cell: ImportCell,
         /// The measured deviation.
         deviation: f64,
@@ -565,8 +579,9 @@ fn natural_range(curve: &Curve) -> Option<(f64, f64)> {
     }
 }
 
-/// Fails for a face on a surface without the fitting of curves in its parameter plane, and for a face that runs
-/// through an edge twice.
+/// Fails for a face on a surface without the fitting of curves in its parameter plane, for a face that runs through
+/// an edge twice, for a face without loops on a surface that does not close by itself (see [`closes_by_itself`]) and
+/// for a point of a face off its surface.
 fn check_faces(spec: &BoundarySpec) -> Result<(), ImportError> {
     let faces = spec.solids.iter().flat_map(|s| &s.shells).flatten();
     for (i, face) in faces.enumerate() {
@@ -578,8 +593,27 @@ fn check_faces(spec: &BoundarySpec) -> Result<(), ImportError> {
         if edges.windows(2).any(|w| w[0] == w[1]) {
             return Err(ImportError::Seam(i));
         }
+        if face.loops.is_empty() && !closes_by_itself(&face.surface) {
+            return Err(ImportError::Unbounded(i));
+        }
+        if !face.points.is_empty() {
+            let whole = face.surface.principal_region(Box2::unbounded());
+            for &point in &face.points {
+                let (_, deviation) = face.surface.project(point, whole);
+                checked_tolerance(deviation, ImportCell::Face(i))?;
+            }
+        }
     }
     Ok(())
+}
+
+/// True if the whole `surface` bounds a region of space without any edge: a sphere, a torus of any kind (a spindle
+/// closes at its poles), a surface periodic in both directions.
+///
+/// # Cost
+/// O(1).
+fn closes_by_itself(surface: &Surface) -> bool {
+    matches!(surface, Surface::Sphere(_) | Surface::Torus(_)) || surface.is_doubly_periodic()
 }
 
 /// The curve of the lane of edge `e` in the parameter plane of `surface`: exact where the curve lies in a plane,
@@ -670,6 +704,7 @@ mod tests {
                     surface: Surface::Plane(Plane::new(frame)),
                     facing: Facing::Outward,
                     loops: vec![lanes],
+                    points: Vec::new(),
                 }
             })
             .collect();
@@ -703,16 +738,19 @@ mod tests {
                 surface: Surface::Cylinder(Cylinder::new(frame(0.0), r)),
                 facing: Facing::Outward,
                 loops: vec![vec![(0, Direction::Along)], vec![(1, Direction::Against)]],
+                points: Vec::new(),
             },
             BoundaryFace {
                 surface: Surface::Plane(Plane::new(frame(0.0))),
                 facing: Facing::Inward,
                 loops: vec![vec![(0, Direction::Against)]],
+                points: Vec::new(),
             },
             BoundaryFace {
                 surface: Surface::Plane(Plane::new(frame(h))),
                 facing: Facing::Outward,
                 loops: vec![vec![(1, Direction::Along)]],
+                points: Vec::new(),
             },
         ];
         BoundarySpec {
@@ -849,6 +887,7 @@ mod tests {
                     surface: Surface::Sphere(Sphere::new(frame, r)),
                     facing: Facing::Outward,
                     loops: vec![vec![(0, Direction::Along), (1, Direction::Against)]],
+                    points: Vec::new(),
                 }]],
             }],
         }
@@ -1036,6 +1075,7 @@ mod tests {
             surface,
             facing,
             loops: vec![lanes],
+            points: Vec::new(),
         };
         let faces = vec![
             face(
@@ -1129,6 +1169,43 @@ mod tests {
         };
         assert!(matches!(cell, ImportCell::Edge(_)), "{cell:?}");
         assert!((deviation - 10.0 * MAX_LOCAL_TOL).abs() < 1e-9, "{deviation}");
+    }
+
+    #[test]
+    fn a_whole_sphere_has_no_loops_and_its_points_lie_on_it() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let spec = |surface: Surface, points: Vec<Vec3>| BoundarySpec {
+            vertices: Vec::new(),
+            edges: Vec::new(),
+            solids: vec![BoundarySolid {
+                shells: vec![vec![BoundaryFace {
+                    surface,
+                    facing: Facing::Outward,
+                    loops: Vec::new(),
+                    points,
+                }]],
+            }],
+        };
+        let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
+        let mut world = World::new();
+        let bodies = world
+            .import_solids(&spec(sphere.clone(), vec![Vec3::Z * 2.0]), named)
+            .expect("a whole sphere with a point on it imports");
+        assert_eq!(world.body(bodies[0]).faces().count(), 1);
+        assert_eq!(world.body(bodies[0]).vertices().count(), 0);
+        let off = world.import_solids(&spec(sphere, vec![Vec3::Z * 3.0]), named);
+        assert!(
+            matches!(
+                off,
+                Err(ImportError::OutOfTolerance {
+                    cell: ImportCell::Face(0),
+                    ..
+                })
+            ),
+            "{off:?}"
+        );
+        let plane = world.import_solids(&spec(Surface::Plane(Plane::new(frame)), Vec::new()), named);
+        assert_eq!(plane, Err(ImportError::Unbounded(0)));
     }
 
     #[test]
