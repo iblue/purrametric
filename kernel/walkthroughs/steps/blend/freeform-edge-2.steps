@@ -1,6 +1,6 @@
 blend.A | chain of 1 edges, convex, cross section Some(4.0)
 fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: 0.0, y: 25.16825502692595 }, Vec2 { x: 7.164891601363928e-11, y: 3.491822918235066e-13 }]), radius 4
+procedural.first | start Edge([Vec2 { x: 0.0, y: 25.16825502692595 }, Vec2 { x: -1.3285201008146616e-12, y: -1.3636002620846852e-13 }]), radius 4
 procedural.march | 4 cross sections through the spans of the edge, stopped None
 procedural.fit | 154 spans, deviation 9.107e-7, of the contact points 8.782e-7
 blend.B1 | blend along nurbs degree 3 with 6 points, rational: normal_reversed false, radius 4, width 3.7544

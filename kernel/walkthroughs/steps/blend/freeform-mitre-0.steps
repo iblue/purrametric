@@ -1,6 +1,6 @@
 blend.A | chain of 1 edges, convex, cross section Some(1.0); chain of 1 edges, convex, cross section Some(1.0); chain of 1 edges, convex, cross section Some(1.0); chain of 1 edges, convex, cross section Some(1.0)
 fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: 0.0, y: 25.16825502692595 }, Vec2 { x: 7.164891601363928e-11, y: 3.491822918235066e-13 }]), radius 1
+procedural.first | start Edge([Vec2 { x: 0.0, y: 25.16825502692595 }, Vec2 { x: -1.3285201008146616e-12, y: -1.3636002620846852e-13 }]), radius 1
 procedural.march | 4 cross sections through the spans of the edge, stopped None
 procedural.fit | 128 spans, deviation 8.568e-7, of the contact points 7.261e-7
 fold.declined | EdgeWithoutSymmetry
@@ -8,11 +8,11 @@ procedural.first | start Edge([Vec2 { x: 0.0, y: 21.68170653733204 }, Vec2 { x: 
 procedural.march | 4 cross sections through the spans of the edge, stopped None
 procedural.fit | 98 spans, deviation 3.991e-7, of the contact points 2.454e-7
 fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: 8.17516523293764e-11, y: 2.9999999999993476 }, Vec2 { x: -60.0, y: -22.817254306809616 }]), radius 1
+procedural.first | start Edge([Vec2 { x: -1.897017638499637e-12, y: 3.00000000000004 }, Vec2 { x: -60.0, y: -22.817254306809616 }]), radius 1
 procedural.march | 4 cross sections through the spans of the edge, stopped None
 procedural.fit | 124 spans, deviation 7.854e-7, of the contact points 7.711e-7
 fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: -2.8935786272185093e-13, y: 6.753801362099842e-11 }, Vec2 { x: -60.0, y: -25.16825502692595 }]), radius 1
+procedural.first | start Edge([Vec2 { x: -9.881514759461515e-14, y: -1.4887699345535896e-12 }, Vec2 { x: -60.0, y: -25.16825502692595 }]), radius 1
 procedural.march | 4 cross sections through the spans of the edge, stopped None
 procedural.fit | 130 spans, deviation 8.844e-7, of the contact points 8.584e-7
 blend.B1 | blend along nurbs degree 3 with 6 points, rational: normal_reversed false, radius 1, width 0.9223
