@@ -6165,7 +6165,7 @@ impl<'w> Builder<'w> {
         };
         let position = contact.curve.eval(t);
         let tol = larger_tolerance(contact.deviation, edge.tolerance());
-        let on = match vertex_at(edge, s) {
+        let on = match vertex_at(edge, s).or_else(|| vertex_near(edge, position)) {
             Some(v) => CornerOn::Vertex(v),
             None => CornerOn::Edge(edge.id(), s),
         };
@@ -9950,6 +9950,24 @@ fn vertex_at(edge: EdgeRef<'_>, s: f64) -> Option<VertexId> {
     } else {
         None
     }
+}
+
+/// The vertex at an end of `edge` that `point` lies on, within the tolerance of the edge; empty elsewhere.
+///
+/// Decision: a crossing of a contact curve is at a vertex in space, not only in the parameter of the edge. A contact curve
+/// that runs into a tangent edge finds its crossing to the second order only, 8 · 10⁻⁸ beside the vertex at a chamfer as
+/// wide as its face (library part 00167632): far inside the tolerance of the edge and outside the resolution of its
+/// parameter. A vertex there would stand beside the one that is already there, and the contact curve along the edge next
+/// to it would find no piece between them. Rejected: the distance in the parameter alone, which is what failed.
+///
+/// # Cost
+/// O(1).
+fn vertex_near(edge: EdgeRef<'_>, point: Vec3) -> Option<VertexId> {
+    [edge.start(), edge.end()]
+        .into_iter()
+        .flatten()
+        .find(|v| v.point().coincides(point, edge.tolerance()))
+        .map(|v| v.id())
 }
 
 /// Whether a contact curve, by its `segments`, lies on its support somewhere within `range` of its parameter: a segment
