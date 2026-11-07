@@ -49,6 +49,8 @@ export interface MeasureFieldProps {
   readonly range?: ValueRange;
   /** A control in front of the input that belongs to the value, e.g. the button that reverses its direction. */
   readonly leading?: ReactNode;
+  /** Whether the value is why the feature failed: the field is marked, as an invalid entry is. */
+  readonly invalid?: boolean;
 }
 
 /** The unit shown in a field of each kind of value. */
@@ -90,7 +92,15 @@ function useWheelSteps(
  * types a number or an expression with units, as for a dimension (see `evaluateExpression`); an invalid entry, or one
  * outside the range, is marked and not passed on. The wheel over the input steps the value by a millimetre or a degree.
  */
-export function MeasureField({ label, unit, value, change, range = 'positive', leading }: MeasureFieldProps) {
+export function MeasureField({
+  label,
+  unit,
+  value,
+  change,
+  range = 'positive',
+  leading,
+  invalid = false,
+}: MeasureFieldProps) {
   const t = useTranslate();
   const [input, setInput] = useState<HTMLInputElement | null>(null);
   useWheelSteps(input, unit, range, value, change);
@@ -118,7 +128,8 @@ export function MeasureField({ label, unit, value, change, range = 'positive', l
           <input
             id={id}
             ref={setInput}
-            className={`pm-input${valid ? '' : ' invalid'}`}
+            className={`pm-input${valid && !invalid ? '' : ' invalid'}`}
+            aria-invalid={!valid || invalid}
             inputMode="decimal"
             value={text}
             onChange={(event) => {
@@ -140,17 +151,19 @@ export function MeasureField({ label, unit, value, change, range = 'positive', l
 export interface DirectionToggleProps {
   readonly pressed: boolean;
   readonly change: (pressed: boolean) => void;
+  /** What it reverses, as its tooltip; by default the direction of the feature. */
+  readonly label?: MessageKey;
 }
 
-/** A small button with the flip icon that is either pressed or not: it reverses the direction of a feature. */
-export function DirectionToggle({ pressed, change }: DirectionToggleProps) {
+/** A small button with the flip icon that is either pressed or not: it reverses a direction or a side of a feature. */
+export function DirectionToggle({ pressed, change, label = 'pm.reverse' }: DirectionToggleProps) {
   const t = useTranslate();
   return (
     <button
       type="button"
       className={`pm-toggle${pressed ? ' active' : ''}`}
-      title={t('pm.reverse')}
-      aria-label={t('pm.reverse')}
+      title={t(label)}
+      aria-label={t(label)}
       aria-pressed={pressed}
       onClick={() => change(!pressed)}
     >

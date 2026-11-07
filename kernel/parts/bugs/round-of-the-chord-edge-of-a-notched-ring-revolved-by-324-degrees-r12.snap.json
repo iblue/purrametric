@@ -13,12 +13,12 @@
       "edges": 27,
       "vertices": 18,
       "genus": 0,
-      "volume": 1974096.4335285323,
+      "volume": 1974096.4335285325,
       "area": 143673.7432454841,
       "centroid": [
         52.43581048709211,
-        47.68204065437785,
-        -2.516050517676748
+        47.68204065437786,
+        -2.5160505176767516
       ],
       "min": [
         -61.26667520134852,
@@ -66,7 +66,7 @@
       "feature": "Fillet 6",
       "counters": {
         "Classifications": 18,
-        "CurveEvaluations": 1978,
+        "CurveEvaluations": 1987,
         "CurveSurfaceIntersections": 61,
         "LeafCopies": 8,
         "Projections": 133,

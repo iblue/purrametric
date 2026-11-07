@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
 import type { Preferences } from '../ui-store';
+import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH } from '../features/chamfer-feature';
 import { DEFAULT_FILLET_RADIUS } from '../features/fillet-feature';
 import { DEFAULT_PLANE_DISTANCE } from '../features/plane-feature';
 import { keepView, recallView } from '../view-memory';
@@ -967,6 +968,41 @@ describe('Viewport', () => {
       fireEvent.change(overflow, { target: { value } });
       expect(draftOverflow()).toBe(value);
     }
+  });
+
+  it('offers a chamfer on an edge, whose measure changes kind, swaps sides and marks a wrong angle', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    viewer.hit = { kind: 'edge', name: 16, point: [0, 0, 0] };
+    rightClick(overlayOf(container));
+    fireEvent.click(menuItem('token.Chamfer'));
+    const measure = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' && mode.draft.spec.type === 'chamfer'
+        ? mode.draft.spec.sets[0]?.measure
+        : null;
+    };
+    expect(measure()).toEqual({ type: 'equal', width: DEFAULT_CHAMFER_WIDTH });
+    expect(screen.queryByRole('button', { name: t('chamfer.flip') })).toBeNull();
+    const kind = await screen.findByRole('combobox', { name: t('chamfer.measure') });
+    fireEvent.change(kind, { target: { value: 'twoOffsets' } });
+    expect(measure()).toEqual({ type: 'twoOffsets', first: 1, second: 1, flip: false });
+    fireEvent.change(screen.getByRole('textbox', { name: t('chamfer.second') }), { target: { value: '2' } });
+    expect(measure()).toEqual({ type: 'twoOffsets', first: 1, second: 2, flip: false });
+    const flip = screen.getByRole('button', { name: t('chamfer.flip') });
+    fireEvent.click(flip);
+    expect(measure()).toEqual({ type: 'twoOffsets', first: 1, second: 2, flip: true });
+    expect(flip.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.change(kind, { target: { value: 'offsetAngle' } });
+    expect(measure()).toEqual({ type: 'offsetAngle', width: 1, angle: DEFAULT_CHAMFER_ANGLE, flip: true });
+    const angle = screen.getByRole('textbox', { name: t('chamfer.angle') });
+    fireEvent.change(angle, { target: { value: '90' } });
+    expect(angle.getAttribute('aria-invalid')).toBe('true');
+    expect(measure()).toEqual({ type: 'offsetAngle', width: 1, angle: DEFAULT_CHAMFER_ANGLE, flip: true });
+    fireEvent.change(angle, { target: { value: '30' } });
+    expect(angle.getAttribute('aria-invalid')).toBe('false');
+    expect(measure()).toMatchObject({ type: 'offsetAngle', flip: true });
   });
 
   it('offers a sketch on a base plane from its context menu', async () => {

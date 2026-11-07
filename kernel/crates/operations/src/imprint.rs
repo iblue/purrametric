@@ -1177,7 +1177,7 @@ pub(crate) fn try_imprint_face(world: &mut World, face: FaceId, edges: &[Imprint
                 new,
                 pending.iter().filter(|&&c| piece_of[c] == piece),
                 |c| chain_probe(world, &chains[c]),
-            );
+            )?;
             for c in moved {
                 piece_of[c] = new;
             }
@@ -1198,6 +1198,11 @@ pub(crate) fn try_imprint_face(world: &mut World, face: FaceId, edges: &[Imprint
 /// Rejected: classifying against `new` always, which cost a classification against the whole plate per pending hole
 /// per hole, O(n² · k).
 ///
+/// # Errors
+/// [`NoRing`] for a piece without area, whose every path to a probe runs along its lanes: an inserted chain lay on the
+/// loop of the piece, as two contact curves do that meet exactly on a rib twice as wide as their chamfers (library part
+/// 00423125). The net bounds nothing there; a blend reports that as a face it cannot close.
+///
 /// # Cost
 /// O(lanes of both pieces) to count them, one classification for the box, and one per probe within it.
 fn moved_chains<'a>(
@@ -1206,28 +1211,47 @@ fn moved_chains<'a>(
     new: FaceId,
     pending: impl Iterator<Item = &'a usize>,
     probe: impl Fn(usize) -> Vec2,
-) -> Vec<usize> {
+) -> Result<Vec<usize>, NoRing> {
     let lanes = |f: FaceId| world.face(f).lanes().count();
     let against_new = lanes(new) <= lanes(piece);
     let face = world.face(if against_new { new } else { piece });
+    let classify = |x: Vec2| face.try_classify(x).ok_or(NoRing(face.id()));
     let mut reach: Option<Option<Box2>> = None;
-    pending
-        .copied()
-        .filter(|&c| {
-            let p = probe(c);
-            let near = reach.get_or_insert_with(|| bounding_reach(face.surface(), face.uv_box(), |x| face.classify(x)));
-            let class = if near.is_none_or(|b| b.contains(p)) {
-                face.classify(p)
-            } else {
-                Containment::Outside
-            };
-            if against_new {
-                class == Containment::Inside
-            } else {
-                class == Containment::Outside
+    let mut moved = Vec::new();
+    for &c in pending {
+        let p = probe(c);
+        let near = match reach {
+            Some(near) => near,
+            None => {
+                let mut undecided = false;
+                let near = bounding_reach(face.surface(), face.uv_box(), |x| {
+                    face.try_classify(x).unwrap_or_else(|| {
+                        undecided = true;
+                        Containment::Outside
+                    })
+                });
+                if undecided {
+                    return Err(NoRing(face.id()));
+                }
+                reach = Some(near);
+                near
             }
-        })
-        .collect()
+        };
+        let class = if near.is_none_or(|b| b.contains(p)) {
+            classify(p)?
+        } else {
+            Containment::Outside
+        };
+        let moves = if against_new {
+            class == Containment::Inside
+        } else {
+            class == Containment::Outside
+        };
+        if moves {
+            moved.push(c);
+        }
+    }
+    Ok(moved)
 }
 
 /// Inserts one chain into its piece with the method its kind needs; the new piece, if one arises. The chain is

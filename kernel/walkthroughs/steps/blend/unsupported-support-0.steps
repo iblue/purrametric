@@ -498,7 +498,7 @@ ssi.skip | start at [4.245991947609971, 0.27098844515606685, 9.968441975759033] 
 ssi.skip | start at [4.4330707707368235, 0.3644150239350965, 9.946032114509343] lies on a branch already traced
 ssi.skip | start at [4.608527272898732, 0.46768090233402204, 9.93762831517703] lies on a branch already traced
 ssi.skip | start at [4.770626718249328, 0.5782483561157641, 9.94205708176867] lies on a branch already traced
-ssi.skip | start at [4.855109409209214, 0.6423382176691583, 9.949573036924626] lies on a branch already traced
+ssi.skip | start at [4.855109409209214, 0.6423382176691583, 9.949573029885645] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along circle r=1.4999999999999998 x plane: no closed form applies to this position

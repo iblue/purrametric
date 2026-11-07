@@ -17,7 +17,7 @@
       "area": 458.02238448220794,
       "centroid": [
         -26.386800076695362,
-        2.844412744796e-16,
+        1.6237584336376408e-16,
         1.27
       ],
       "min": [
@@ -163,7 +163,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 70,
-        "CurveEvaluations": 8374,
+        "CurveEvaluations": 8395,
         "CurveSurfaceIntersections": 180,
         "LeafCopies": 14,
         "MarchingSteps": 520,

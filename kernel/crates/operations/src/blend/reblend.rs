@@ -47,7 +47,8 @@ use super::stitch::{PlannedLane, align, merge_extension};
 /// How far the search for a sharp edge goes beyond the round on top of it, as a multiple of the radius of the round:
 /// the sharp vertex lies r · tan(θ/2) beyond the end of the contact curve, with θ the turning angle of the faces, and
 /// 64 covers a turn of 178 degrees, the sharpest spike a round of a model is seen on. A sharper one fails as not found.
-const SHARP_EDGE_REACH: f64 = 64.0;
+/// A ball that stands still on a round lies that far from the vertex of the edge beside it as well.
+pub(super) const SHARP_EDGE_REACH: f64 = 64.0;
 
 /// The points at which a cross curve of a round is sampled: an arc is known by three points on one sphere.
 const CROSS_SAMPLES: usize = 3;
@@ -308,15 +309,7 @@ fn sharp_vertex(
     let e = world.edge(edge);
     let at_start = e.start().map(|v| v.id()) == Some(p);
     let (t_p, _) = e.leaving(p);
-    let reach = e.curve().parameter_reach(t_p, SHARP_EDGE_REACH * radius);
-    let asked = if at_start {
-        (t_p - reach, t_p)
-    } else {
-        (t_p, t_p + reach)
-    };
-    // A curve traced along an intersection is defined only as far as that intersection goes.
-    let defined = e.curve().domain(asked.0, asked.1).range?;
-    let range = (defined.lo(), defined.hi());
+    let range = e.curve().defined_reach(t_p, SHARP_EDGE_REACH * radius, at_start)?;
     let other = world.face(beyond);
     let tol = floored_tolerance(e.tolerance());
     let region = other.surface().grown_range(other.uv_box(), SHARP_EDGE_REACH * radius);

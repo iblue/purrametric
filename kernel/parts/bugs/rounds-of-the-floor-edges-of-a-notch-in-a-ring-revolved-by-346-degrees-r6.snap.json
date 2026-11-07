@@ -16,9 +16,9 @@
       "volume": 2148949.104652787,
       "area": 157957.1577054841,
       "centroid": [
-        48.18099141048804,
-        45.41892429705655,
-        -0.36581065890413633
+        48.18099141048805,
+        45.418924297056556,
+        -0.3658106589041363
       ],
       "min": [
         -61.26667520134852,
@@ -67,7 +67,7 @@
       "feature": "Fillet 6",
       "counters": {
         "Classifications": 37,
-        "CurveEvaluations": 3049,
+        "CurveEvaluations": 3067,
         "CurveSurfaceIntersections": 130,
         "LeafCopies": 11,
         "Projections": 237,

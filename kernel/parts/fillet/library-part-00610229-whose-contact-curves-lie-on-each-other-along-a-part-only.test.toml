@@ -1,5 +1,1 @@
-description = "Library part 00610229: two contact curves of its first fillet lie on each other along a part of their length only, a partial full round. It would need a corner on the longer curve where the shorter one ends, which the sewing does not build."
-
-[fails]
-feature = "Fillet 1"
-error = "Operation.Blend.Unsupported.Strip"
+description = "Library part 00610229: two contact curves of its first fillet lie on each other along a part of their length only, a partial full round. The longer curve gets a corner where the shorter one ends, the stretch up to there is one curve that both blends share, and the rest bounds what stays of the support."

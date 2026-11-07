@@ -19,9 +19,9 @@
       "volume": 367087.4432917636,
       "area": 41583.39067900024,
       "centroid": [
-        -5.76557379133481e-16,
+        9.32695711209646e-16,
         10.741122842904758,
-        -3.855400379057712
+        -3.8554003790577083
       ],
       "min": [
         -25.0,
@@ -67,7 +67,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 40,
-        "CurveEvaluations": 1400,
+        "CurveEvaluations": 1418,
         "CurveSurfaceIntersections": 24,
         "LeafCopies": 14,
         "Projections": 115,

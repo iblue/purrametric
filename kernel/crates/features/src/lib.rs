@@ -21,11 +21,13 @@
 //! algorithm.
 //!
 //! Present are the features Sketch, Extrude, Revolve and Sweep, with every result kind (a new body, or added to,
-//! removed from or intersected with the bodies of a scope), the boolean feature, the fillet and the construction
-//! plane.
+//! removed from or intersected with the bodies of a scope), the boolean feature, the fillet, the chamfer and the
+//! construction plane.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
+mod blend_targets;
 mod boolean_feature;
+mod chamfer;
 mod derive;
 mod error;
 mod extrude;
@@ -46,6 +48,7 @@ mod sweep_feature;
 mod tool;
 
 pub use boolean_feature::{BooleanFeature, BooleanSpec};
+pub use chamfer::{ChamferFeature, ChamferMeasure, ChamferSet};
 pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning,
     OperationError, OperationFailure, OperationKind, ParameterError,
@@ -76,6 +79,8 @@ pub mod prelude {
 /// crate of the kernel. A build that needs to tell commits apart sets the version of the workspace.
 pub const KERNEL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+#[cfg(test)]
+mod chamfer_tests;
 #[cfg(test)]
 mod extrude_tests;
 #[cfg(test)]

@@ -1,0 +1,14 @@
+# Checked by hand: only the volume, by the derivation in the description, to 10⁻⁶ of it. Counts, area and centroid
+# are the result of the kernel, read but not derived.
+description = "The tip of a lens of two cylinders of r = 13 by 1, a plane through the feet of the centre at the offset 1 inside both walls: the triangle of the tip and the feet plus the two circular segments over the height 10."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 9
+vertices = 6
+genus = 0
+volume = 2774.1262548997424
+area = 1165.5853709855123
+centroid = [-0.003302953002155773, 0.0000000000000002665304062755315, 5.0]

@@ -15,6 +15,7 @@ Implementiert ist der erste durchgehende Weg:
 - **Boolean:** Vereinigung, Differenz und Schnitt von Solids und Sheets nach dem Ablauf der Architektur (Kandidaten, Ereignisse, Schnittkurven, Gruppen, Einprägen, Klassifizieren, Zusammenbauen), mit aufliegenden Flächen, Hohlräumen, mehreren Werkzeugen und Berührungen in Kanten und Punkten; was keine Mannigfaltigkeit ergibt (z. B. eine Wand der Dicke 0), scheitert mit `NotManifold`. Ein Sheet als Werkzeug beschneidet einen Solid (der Teil vor bzw. hinter dem Sheet bleibt), ein Solid beschneidet ein Sheet; die Vereinigung mit einem Sheet und Booleans zweier Sheets lehnt der Kernel ab (`SheetOperands`). Schnitte von Flächen in geschlossener Form: Ebenen und gerade Flächen gleicher Richtung, Flächen mit gemeinsamer Achse (Kreise), schräge Ebenen durch Zylinder und Kegel (Ellipsen bzw. Parabeln und Hyperbeln), Ebenen durch die Achse eines Torus, Kegel mit gemeinsamer Spitze und gleich große Zylinder mit sich kreuzenden Achsen. Alle übrigen Paare werden verfolgt: Startpunkte mit Garantie über Normalenkegel, Schnittkurven (`IntersectionCurve`) mit einem gemeinsamen Fit von Kurve und PCurves als B-Splines; kreuzen sich Äste (z. B. die Acht eines Zylinders, der die Wand eines anderen innen berührt), endet jeder Ast im Kreuzungspunkt, und in seiner Berührzone folgt die Kurve der Führung statt des Korrektors.
 - **Boolean-Feature:** Bodies vereinigen, voneinander abziehen (auch mit behaltenen Werkzeugen) oder schneiden.
 - **Fillet:** Edges und die Edges gewählter Faces mit konstantem Radius pro Set verrunden, tangential anschließende Edges mitgenommen. Gerade und kreisförmige Edges zwischen Flächen, die entlang der Edge ihre Form behalten (Ebenen, Zylinder, Kegel, Kugeln, Tori aus Extrude, Revolve, Sweep und Booleans), werden zu Zylindern, Tori oder Kugeln; an den Enden Kappen (die Endfläche wird gekürzt oder wächst), Gehrungen zweier Blends und Kugelecken dreier Blends gleichen Radius. Was darüber hinausgeht (andere Edges, Ausläufe, Überläufe, gemischte Ecken, Streifen mit Löchern oder sich überlappende Streifen), scheitert mit `Operation.Blend.Unsupported.<Grund>`.
+- **Chamfer:** Edges und die Edges gewählter Faces entlang einer geraden Sehne abschrägen, je Set mit gleichen Abständen, zwei Abständen oder Abstand und Winkel, und auf derselben Blend-Operation wie der Fillet. Ein Abstand ist der Versatz von der Fläche, nicht eine Länge auf ihr: An einer rechtwinkligen Edge liegt die Kontaktkurve auf der einen Fläche im Abstand der anderen. „Seite tauschen“ tauscht die zwei Abstände; links und rechts gelten entlang der Kette, die aus der ersten Edge eines Sets entsteht, von außerhalb des Materials gesehen. Eine Fase überläuft nur mit einer Kerbe.
 - **Part:** Liste der Features mit Regeneration, Rollback, Unterdrücken, Undo und Redo, stabile Namen für Faces, Edges und Vertices, Speichern und Öffnen im eigenen Dateiformat.
 - **Geometrie:** Ebene, Zylinder, Kegel, Kugel, Torus, Extrusionsfläche und NURBS-Fläche; Linie, Kreis, Ellipse und NURBS-Kurve (rational, offen oder periodisch). NURBS entstehen bisher nur als Fits von Schnittkurven und PCurves, noch durch kein Feature.
 - **UI:** Feature-Baum, Feature Settings, Sketcher, 3D-Ansicht in WebGL 2, Deutsch und Englisch.
@@ -32,7 +33,7 @@ Implementiert ist der erste durchgehende Weg:
 
 - **Bug-Reports:** Der Knopf „Bug melden“ in der Titelleiste (Strg+Umschalt+B) speichert jederzeit das Teil, das, was gerade versucht wird (der offene Sketch in seinem jetzigen Stand oder der Entwurf der offenen Feature-Seite), eine Notiz und die letzten Anfragen und Meldungen in `bug-reports/<Zeitpunkt>/` (von git ignoriert), dazu die Reproduktionsdatei eines Bugs des nativen Kernels.
 
-Noch nicht implementiert sind unter anderem Chamfer, variable Radien, Verrundungen mit prozeduralen Flächen und Features, die NURBS-Flächen erzeugen.
+Noch nicht implementiert sind unter anderem variable Radien, Verrundungen mit prozeduralen Flächen und Features, die NURBS-Flächen erzeugen.
 
 ## Aufbau
 
@@ -165,6 +166,7 @@ cargo run --release -p pm-testing -- library run --data <daten>             # 50
 cargo run --release -p pm-testing -- library run --data <daten> --limit 500 # weniger Teile
 cargo run --release -p pm-testing -- library run --data <daten> --unlimited # alle 382.609 Teile, weit über eine Stunde
 cargo run --release -p pm-testing -- library run --data <daten> <id>…       # einzelne Teile
+cargo run --release -p pm-testing -- library audit --data <daten> --out <verzeichnis> --ids <datei>  # die Form gegen die Referenz prüfen, schreibt audit.json
 ```
 
 Der Lauf schreibt die Ergebnisse pro Chunk nach `kernel/library/results/` und den Bericht nach `kernel/library/report.md`; beides wird mit dem Code committet.

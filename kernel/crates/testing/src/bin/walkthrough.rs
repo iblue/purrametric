@@ -93,6 +93,7 @@ fn blend_code(e: &BlendError) -> &'static str {
         BlendError::ChainConflict(_) => "Operation.Blend.ChainConflict",
         BlendError::Consumed(_) => "Operation.Blend.Consumed",
         BlendError::TooBig(..) => "Operation.Blend.TooBig",
+        BlendError::CannotRunOut(..) => "Operation.Blend.CannotRunOut",
         BlendError::NoCap(_) => "Operation.Blend.NoCap",
         BlendError::CornerFailed(_) => "Operation.Blend.CornerFailed",
         BlendError::Overflow(..) => "Operation.Blend.Overflow",
@@ -494,6 +495,7 @@ fn freeform_block() -> (World, [EdgeId; 4], [EdgeId; 4]) {
         surface,
         facing: Facing::Outward,
         loops: vec![lanes],
+        points: Vec::new(),
     };
     let faces = vec![
         face(surface, vec![(8, along), (9, along), (10, against), (11, against)]),
@@ -607,6 +609,7 @@ fn slit_block() -> Option<(World, EdgeId)> {
         surface,
         facing: Facing::Outward,
         loops: vec![lanes],
+        points: Vec::new(),
     };
     let faces = vec![
         face(

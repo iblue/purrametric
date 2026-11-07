@@ -17,6 +17,7 @@
 //! `Changed` (every check holds, but something differs: to be approved), `Failed` (a check fails; never approved).
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
+mod audit;
 mod budget;
 mod featurescript;
 mod intersection;
@@ -28,6 +29,7 @@ mod translator;
 
 use std::path::PathBuf;
 
+pub use audit::{AUDIT_DISTANCE, DirectedDistance, LibraryAudit, ShapeAudit, SurfaceKind, audit, audit_report};
 pub use budget::{Budget, PERF_MIN_TIME, PERF_RUNS, PERF_TOLERANCE, RELEASE, Timing, median, median_times};
 pub use featurescript::{Call, Expr, ProgramError, read_program};
 pub use intersection::{INTERSECT, INTERSECTION_EXTENSION, IntersectionTest, PIECE_SAMPLES};

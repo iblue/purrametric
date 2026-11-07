@@ -1,0 +1,20 @@
+description = "The lid of a block of 20 × 10 × 5 chosen as a face and chamfered with equal offsets of 2; four bands meeting in mitres at the corners."
+
+# Checked by hand, with w = 2: every edge loses the triangle w²/2 over its length (60 together), and at each corner both
+# prisms overlap where x < w − d and y < w − d at the depth d below the lid, ∫₀^w (w − d)² dd = w³/3, counted twice:
+# volume 1000 − 60·w²/2 + 4·w³/3 = 890.66667.
+# Area: bottom 200, lid 16·6, sides 2·20·3 + 2·10·3, and four trapezoids of height w·√2 on the lengths of lid and block,
+# 2·(16 + 20)/2·w√2 + 2·(6 + 10)/2·w√2 with w = 2: 147.07821; together 623.07821.
+# Centroid (10, 5) by symmetry, z from the moments: 2500 − 120·(5 − w/3) + 4·∫₀^w (w − d)²·(5 − d) dd = 2028, over the
+# volume. 10 faces as for the fillet of this lid.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 890.6666666666666
+area = 623.0782104868019
+centroid = [10.0, 5.0, 2.2769461077844313]

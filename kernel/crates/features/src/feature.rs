@@ -5,6 +5,7 @@ use std::cell::Cell;
 use pm_naming::{Name, Reference, Token};
 
 use crate::boolean_feature::BooleanFeature;
+use crate::chamfer::ChamferFeature;
 use crate::error::FeatureError;
 use crate::extrude::ExtrudeFeature;
 use crate::fillet::FilletFeature;
@@ -79,6 +80,8 @@ pub enum Feature {
     Boolean(BooleanFeature),
     /// Edges rounded.
     Fillet(FilletFeature),
+    /// Edges cut along a straight chord.
+    Chamfer(ChamferFeature),
     /// A construction plane.
     Plane(PlaneFeature),
 }
@@ -93,6 +96,7 @@ impl Feature {
             Feature::Sweep(f) => f.header(),
             Feature::Boolean(f) => f.header(),
             Feature::Fillet(f) => f.header(),
+            Feature::Chamfer(f) => f.header(),
             Feature::Plane(f) => f.header(),
         }
     }
@@ -111,6 +115,7 @@ impl Feature {
             Feature::Sweep(_) => Token::Sweep,
             Feature::Boolean(_) => Token::Boolean,
             Feature::Fillet(_) => Token::Fillet,
+            Feature::Chamfer(_) => Token::Chamfer,
             Feature::Plane(_) => Token::Plane,
         }
     }
@@ -129,6 +134,7 @@ impl Feature {
             Feature::Sweep(f) => f.header_mut(),
             Feature::Boolean(f) => f.header_mut(),
             Feature::Fillet(f) => f.header_mut(),
+            Feature::Chamfer(f) => f.header_mut(),
             Feature::Plane(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
@@ -150,7 +156,8 @@ impl Feature {
             | Feature::Revolve(_)
             | Feature::Sweep(_)
             | Feature::Boolean(_)
-            | Feature::Fillet(_) => false,
+            | Feature::Fillet(_)
+            | Feature::Chamfer(_) => false,
         }
     }
 
@@ -194,6 +201,7 @@ impl Feature {
             Feature::Sweep(f) => f.references(),
             Feature::Boolean(f) => f.references(),
             Feature::Fillet(f) => f.references(),
+            Feature::Chamfer(f) => f.references(),
             Feature::Plane(f) => f.references(),
         }
     }
@@ -211,6 +219,7 @@ impl Feature {
             Feature::Sweep(f) => f.set_reference(index, reference),
             Feature::Boolean(f) => f.set_reference(index, reference),
             Feature::Fillet(f) => f.set_reference(index, reference),
+            Feature::Chamfer(f) => f.set_reference(index, reference),
             Feature::Plane(f) => f.set_reference(index, reference),
         }
     }
@@ -240,6 +249,7 @@ impl Feature {
             Feature::Sweep(f) => f.regenerate(ctx),
             Feature::Boolean(f) => f.regenerate(ctx),
             Feature::Fillet(f) => f.regenerate(ctx),
+            Feature::Chamfer(f) => f.regenerate(ctx),
             Feature::Plane(f) => f.regenerate(ctx),
         }
     }
@@ -248,7 +258,7 @@ impl Feature {
     /// application can draw a mark for each and let the user drag it: the lengths of an extrusion
     /// ([`ExtrudeFeature::parameter_locations`]), the angles of a revolution
     /// ([`RevolveFeature::parameter_locations`]), the radii of a fillet ([`FilletFeature::parameter_locations`]), the
-    /// distance of a construction plane ([`PlaneFeature::parameter_locations`]), the twist of a sweep
+    /// measures of a chamfer ([`ChamferFeature::parameter_locations`]), the distance of a construction plane ([`PlaneFeature::parameter_locations`]), the twist of a sweep
     /// ([`SweepFeature::parameter_locations`]); none for the kinds without such a
     /// number. The references resolve as in [`Feature::regenerate`], through a context of
     /// the feature on `input` whose state is never written; the feature's result does not count, so a feature that
@@ -266,6 +276,7 @@ impl Feature {
             Feature::Extrude(f) => f.parameter_locations(&mut ctx),
             Feature::Revolve(f) => f.parameter_locations(&mut ctx),
             Feature::Fillet(f) => f.parameter_locations(&mut ctx),
+            Feature::Chamfer(f) => f.parameter_locations(&mut ctx),
             Feature::Plane(f) => f.parameter_locations(&mut ctx),
             Feature::Sweep(f) => f.parameter_locations(&mut ctx),
             Feature::Sketch(_) | Feature::Boolean(_) => Ok(Vec::new()),

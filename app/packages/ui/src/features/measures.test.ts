@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { EXTRUDE_MEASURES } from './extrude-feature';
 import type { SpecOf } from './feature-module';
+import { CHAMFER_MEASURES } from './chamfer-feature';
 import { FILLET_MEASURES } from './fillet-feature';
 import { REVOLVE_MEASURES } from './revolve-feature';
 import { SWEEP_MEASURES } from './sweep-feature';
@@ -92,6 +93,59 @@ describe('the twist of a sweep', () => {
       'positive',
       'positive',
     ]);
+  });
+});
+
+/** The names of the numbers of a set of a chamfer. */
+const first = (set: number) => ({ type: 'chamferFirst', set }) as const;
+const second = (set: number) => ({ type: 'chamferSecond', set }) as const;
+const angle = (set: number) => ({ type: 'chamferAngle', set }) as const;
+
+/** The measure of a set of a chamfer. */
+const measureOf = (spec: SpecOf<'chamfer'>, set: number) => spec.sets[set]?.measure;
+
+describe('the numbers of a chamfer', () => {
+  const chamfer: SpecOf<'chamfer'> = {
+    type: 'chamfer',
+    sets: [
+      { targets: [1], measure: { type: 'equal', width: 1 } },
+      { targets: [2], measure: { type: 'twoOffsets', first: 2, second: 3, flip: false } },
+      { targets: [3], measure: { type: 'offsetAngle', width: 4, angle: 0.5, flip: true } },
+    ],
+    propagate: true,
+  };
+
+  it('are lengths, and an acute angle', () => {
+    expect(CHAMFER_MEASURES.unit(first(0))).toBe('length');
+    expect(CHAMFER_MEASURES.unit(second(1))).toBe('length');
+    expect(CHAMFER_MEASURES.unit(angle(2))).toBe('angle');
+    expect(CHAMFER_MEASURES.range(first(0))).toBe('positive');
+    expect(CHAMFER_MEASURES.range(angle(2))).toBe('acute');
+  });
+
+  it('read each number of its set, and no number a measure does not have', () => {
+    expect(CHAMFER_MEASURES.value(chamfer, first(0))).toBe(1);
+    expect(CHAMFER_MEASURES.value(chamfer, first(1))).toBe(2);
+    expect(CHAMFER_MEASURES.value(chamfer, second(1))).toBe(3);
+    expect(CHAMFER_MEASURES.value(chamfer, first(2))).toBe(4);
+    expect(CHAMFER_MEASURES.value(chamfer, angle(2))).toBe(0.5);
+    expect(CHAMFER_MEASURES.value(chamfer, second(0))).toBeNull();
+    expect(CHAMFER_MEASURES.value(chamfer, angle(1))).toBeNull();
+    expect(CHAMFER_MEASURES.value(chamfer, first(3))).toBeNull();
+    expect(CHAMFER_MEASURES.value(chamfer, EXTENT)).toBeNull();
+  });
+
+  it('write each number and keep the others', () => {
+    expect(measureOf(CHAMFER_MEASURES.withValue(chamfer, first(0), 9), 0)).toEqual({ type: 'equal', width: 9 });
+    expect(measureOf(CHAMFER_MEASURES.withValue(chamfer, first(1), 9), 1)).toMatchObject({ first: 9, second: 3 });
+    expect(measureOf(CHAMFER_MEASURES.withValue(chamfer, second(1), 9), 1)).toMatchObject({ first: 2, second: 9 });
+    expect(measureOf(CHAMFER_MEASURES.withValue(chamfer, first(2), 9), 2)).toMatchObject({
+      width: 9,
+      angle: 0.5,
+      flip: true,
+    });
+    expect(measureOf(CHAMFER_MEASURES.withValue(chamfer, angle(2), 1), 2)).toMatchObject({ width: 4, angle: 1 });
+    expect(CHAMFER_MEASURES.withValue(chamfer, EXTENT, 9)).toBe(chamfer);
   });
 });
 

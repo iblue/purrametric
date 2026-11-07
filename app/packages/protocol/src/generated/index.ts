@@ -7,6 +7,8 @@ export * from './BodyView';
 export * from './BooleanOperation';
 export * from './CapturedName';
 export * from './CapturedObject';
+export * from './ChamferMeasure';
+export * from './ChamferSet';
 export * from './ConstraintSpec';
 export * from './CounterBudget';
 export * from './CurveKind';

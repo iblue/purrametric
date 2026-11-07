@@ -757,8 +757,19 @@ fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: 
             match surface.foot(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {
                 Ok(uv) => uv,
                 // The foot lies beyond the domain (a point beside a side the surface does not continue): the nearest
-                // point of the range of the knots, unrolled nearest to `near`.
-                Err(_) => surface.unrolled(surface_distance::project(surface, p, n.knot_range()).0, near),
+                // point of the domain, unrolled nearest to `near`. Beyond the range of the knots where the other
+                // direction continues: a point beside the ruled side of a surface and near its end in the other
+                // direction would otherwise jump to the range of the knots, and the fit never close that jump.
+                Err(_) => {
+                    let knots = n.knot_range();
+                    let (reach_u, reach_v) = (knots.max.x - knots.min.x, knots.max.y - knots.min.y);
+                    let wider = Box2::new(
+                        Vec2::new(knots.min.x - reach_u, knots.min.y - reach_v),
+                        Vec2::new(knots.max.x + reach_u, knots.max.y + reach_v),
+                    );
+                    let held = surface.domain(wider).range;
+                    surface.unrolled(surface_distance::project(surface, p, held).0, near)
+                }
             }
         }
         (Surface::Sweep(sweep), near) => {
@@ -957,8 +968,43 @@ pub(crate) fn uv_box_on(
     );
     let table = unrolled(curve, surface, t0, t1)?;
     let grow = surface.parameter_reach(table.iter().map(|&(_, uv)| uv), reach);
-    let uv = Box2::from_points(table.into_iter().map(|(_, uv)| uv));
+    let uv = Box2::from_points(table.iter().map(|&(_, uv)| uv).chain(tops_between_samples(&table)));
     Ok(Box2::new(uv.min - grow, uv.max + grow))
+}
+
+/// The extrema of each coordinate of the unrolled curve between the samples of `table`: of the parabola through each
+/// three neighbouring samples, where its vertex lies among them, the sample in the middle in the other coordinate. A
+/// coordinate that runs monotonically over the three has none.
+///
+/// Decision: part of the box, because the extremum of a curve lies between its samples as a rule. A closed curve of 20
+/// spans along a cylinder of radius 12.8 mm passed its top between samples 1.5 mm apart, 1.1 · 10⁻² mm beyond their
+/// box, and a search in that box cut the intersection there into three branches. Rejected: a larger reach at the
+/// caller, which knows nothing of the samples and would grow every box; growing the box by the largest sagitta of the
+/// table, which widens it along coordinates that have no extremum there; more samples, which only shrink the gap.
+///
+/// # Cost
+/// O(samples), no allocation.
+fn tops_between_samples(table: &[(f64, Vec2)]) -> impl Iterator<Item = Vec2> + '_ {
+    table.windows(3).flat_map(|w| {
+        let [(ta, a), (tb, b), (tc, c)] = [w[0], w[1], w[2]];
+        let vertex = |a: f64, b: f64, c: f64| {
+            let first = (b - a) / (tb - ta);
+            let second = ((c - b) / (tc - tb) - first) / (tc - ta);
+            let slope = |t: f64| first + second * (2.0 * t - ta - tb);
+            let inside = compare_exact(
+                slope(ta) * slope(tc),
+                0.0,
+                "the slopes of a parabola at its ends: a vertex within rounding of an end is the sample there",
+            ) == Ordering::Less;
+            inside.then(|| {
+                let t = (ta + tb) / 2.0 - first / (2.0 * second);
+                a + first * (t - ta) + second * (t - ta) * (t - tb)
+            })
+        };
+        let u = vertex(a.x, b.x, c.x).map(|x| Vec2::new(x, b.y));
+        let v = vertex(a.y, b.y, c.y).map(|y| Vec2::new(b.x, y));
+        u.into_iter().chain(v)
+    })
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::pcurve_on`].
@@ -1010,7 +1056,9 @@ pub(crate) fn pcurve_on(
     };
     let (pcurve, error) = fitted.map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))?;
     let pcurve = match bounds {
-        Some(b) => pcurve.held_in(b),
+        Some(b) => pcurve
+            .held_in(b)
+            .map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))?,
         None => pcurve,
     };
     Ok((PCurve::Nurbs2(Arc::new(pcurve)), error))
@@ -1669,6 +1717,25 @@ mod tests {
             "{near:?}"
         );
         assert!((near.max.x - near.min.x - TAU - 0.1).abs() < 1e-12, "{near:?}");
+    }
+
+    #[test]
+    fn the_box_on_a_surface_holds_the_top_of_a_curve_between_its_samples() {
+        // A circle whose samples miss the extremes of its coordinates by 0.19: the frame is turned against the axes of
+        // the plane. The parabolas reach them within their error, of the fourth order in the step, about 0.01.
+        let plane = Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+        ));
+        let (sin, cos) = sin_cos(0.3);
+        let radius = 10.0;
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::new(sin, cos, 0.0)).expect("not parallel"),
+            radius,
+        ));
+        let uv = circle.uv_box_on(&plane, 0.0, TAU, 0.02).expect("a smooth curve");
+        assert!(uv.max.x >= radius && uv.min.x <= -radius, "{uv:?}");
+        assert!(uv.max.y >= radius && uv.min.y <= -radius, "{uv:?}");
+        assert!(uv.max.x < radius + 0.05 && uv.max.y < radius + 0.05, "{uv:?}");
     }
 
     #[test]

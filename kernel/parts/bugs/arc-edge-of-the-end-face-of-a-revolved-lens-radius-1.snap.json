@@ -13,12 +13,12 @@
       "edges": 9,
       "vertices": 6,
       "genus": 0,
-      "volume": 234383.80891345098,
+      "volume": 234383.80892035298,
       "area": 24807.881950199993,
       "centroid": [
-        -15.03567168463899,
-        8.449050962254628,
-        -3.8345850897954934
+        -15.035671682362468,
+        8.449050963363671,
+        -3.8345850897540554
       ],
       "min": [
         -54.133438588931874,
@@ -66,7 +66,7 @@
         "LeafCopies": 7,
         "MarchingSteps": 248,
         "NewtonSolves": 899,
-        "NewtonSteps": 677,
+        "NewtonSteps": 680,
         "NotConverged": 1,
         "Projections": 918,
         "QuadratureIntervals": 284,

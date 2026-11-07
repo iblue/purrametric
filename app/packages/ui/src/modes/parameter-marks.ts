@@ -85,7 +85,7 @@ const Z_AXIS: Vec3 = [0, 0, 1];
 
 /** Whether two names of the kernel stand for the same number. */
 export function sameParameter(a: Revived<FeatureParameter>, b: Revived<FeatureParameter>): boolean {
-  return a.type === b.type && (a.type !== 'radius' || (b.type === 'radius' && a.set === b.set));
+  return a.type === b.type && ('set' in a ? 'set' in b && a.set === b.set : true);
 }
 
 /**

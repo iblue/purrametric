@@ -99,8 +99,8 @@ pub use blend::{
 };
 pub use blend_surface::{
     BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BLEND_MARCH_HALVINGS, BLEND_MAX_CHUNKS, BlendRunOuts, BlendStart,
-    BlendSurface, BlendSurfaceError, CARRIED_CONTACT_ACCURACY, CrossSection, SectionCircle, SectionFit, SectionPoint,
-    TUBE_CONE_HALVINGS,
+    BlendSurface, BlendSurfaceError, CARRIED_CONTACT_ACCURACY, CHORD_PLACE_REACH, CrossSection, SectionCircle,
+    SectionFit, SectionPoint, TUBE_CONE_HALVINGS,
 };
 pub use chart::{CHART_PIECES, Chart, ChartAxis};
 pub use circle::Circle;
@@ -127,7 +127,9 @@ pub use intersection_curve::{
     IntersectionCurve, IntersectionPCurve, MARCH_ANGLE_MARGIN, MARCH_JUMP_SPANS, MARCH_MAX_ANGLE, MARCH_MIN_STEP,
     MARCH_STEPS_PER_SPAN, MARCH_TARGET_ANGLE, Side, SurfacePair, TouchZone,
 };
-pub use knots::{BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE};
+pub use knots::{
+    BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE, insert_knot, remove_knot,
+};
 pub use line::Line;
 pub use line2::Line2;
 pub use normal_cone::NormalCone;

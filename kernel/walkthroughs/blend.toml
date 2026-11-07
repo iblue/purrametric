@@ -253,11 +253,19 @@ stops = [[3.5, "Built"], [5.0, "Built"]]
 
 [[case]]
 id = "unsupported-strip"
-title = "Contact curves share a stretch"
+title = "Contact curve beside an edge"
 group = "error"
-why = "Two contact curves lie on each other along a part of their length only, a partial full round: it would need a corner on the longer curve where the shorter one ends, which the sewing does not build."
+why = "A contact curve along an edge of its support goes on past the end of that edge: what lies between them has no width, a sliver the sewing does not join."
+part = "fillet/library-part-00819898-whose-contact-curve-runs-along-an-edge-of-its-support-and-beyond-it"
+stops = [[0.635, "Operation.Blend.Unsupported.Strip"]]
+
+[[case]]
+id = "contact-curves-share-a-stretch"
+title = "Contact curves share a stretch"
+group = "ladder"
+why = "Two contact curves lie on each other along a part of their length only, a partial full round: the longer curve gets a corner where the shorter one ends, and the stretch up to there is one curve that both blends share."
 part = "fillet/library-part-00610229-whose-contact-curves-lie-on-each-other-along-a-part-only"
-stops = [[2.5, "Operation.Blend.Unsupported.Strip"]]
+stops = [[2.5, "Built"]]
 
 [[case]]
 id = "crease-across-a-chain"

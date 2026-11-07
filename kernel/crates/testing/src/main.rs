@@ -11,8 +11,11 @@
 //! pm-testing library fetch --data <directory>                    download the archives of the library and check them
 //! pm-testing library verify --data <directory>                   check the archives of the library
 //! pm-testing library run --data <directory> [--limit <n> | --unlimited] [--jobs <n>] [--out <directory>]
-//!                         [--manifest <file>] [<id>…]
+//!                         [--manifest <file>] [--ids <file>] [<id>…]
 //!                                                                 build parts of the library and write the results
+//! pm-testing library audit --data <directory> [--limit <n> | --unlimited] [--jobs <n>] [--out <directory>]
+//!                         [--manifest <file>] [--ids <file>] [<id>…]
+//!                                                                 also audit the shapes, write `<out>/audit.json`
 //! ```
 //!
 //! The tests are the part tests and the tests of intersections below the directory of the parts; every command but
@@ -36,6 +39,9 @@
 //! files of their chunks in `--out` (by default beside the selected manifest) and writes and prints the report. The
 //! worker is the hidden command `library worker`. `--manifest` selects a different input/reference pair and defaults
 //! its results to that manifest's directory, keeping original-model audits separate from processed-program audits.
+//! `--ids` adds the ids in a file, separated by white space. `audit` selects parts like `run`, builds them in the same
+//! workers (the hidden command `library audit-worker`) and audits their shapes (see [`pm_testing::audit`]): it writes
+//! one object from id to audit into `audit.json` in `--out` and prints a report.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 use std::io::Read;
@@ -44,8 +50,9 @@ use std::process::ExitCode;
 
 use pm_protocol::testing::{PartTestReport, TimeCheck, Verdict};
 use pm_testing::{
-    BugFiles, FeatureScriptTranslator, IntersectionTest, Library, LibraryManifest, MANIFEST_FILE, PERF_MIN_TIME,
-    PartTest, SketchSources, TestRunner, Timing, repository_library, repository_parts,
+    BugFiles, FeatureScriptTranslator, IntersectionTest, Library, LibraryAudit, LibraryManifest, LibraryResult,
+    MANIFEST_FILE, PERF_MIN_TIME, PartTest, SketchSources, TestRunner, Timing, audit_report, repository_library,
+    repository_parts,
 };
 
 mod library_run;
@@ -198,8 +205,8 @@ fn text(report: &PartTestReport) -> String {
 
 /// The commands of the library, after `library`.
 fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
-    let usage = "usage: pm-testing library fetch|verify|run --data <directory> [--limit <n> | --unlimited] \
-                 [--jobs <n>] [--out <directory>] [--manifest <file>] [<id>…]";
+    let usage = "usage: pm-testing library fetch|verify|run|audit --data <directory> [--limit <n> | --unlimited] \
+                 [--jobs <n>] [--out <directory>] [--manifest <file>] [--ids <file>] [<id>…]";
     let command = args.next().ok_or(usage)?;
     let (mut data, mut limit, mut unlimited, mut jobs) = (None, None, false, None);
     let (mut out, mut ids) = (None, Vec::new());
@@ -211,6 +218,11 @@ fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
             "--out" => out = Some(PathBuf::from(value("a directory")?)),
             "--manifest" => manifest_path = PathBuf::from(value("a file")?),
             "--limit" => limit = Some(value("a number")?.parse().map_err(|_| "--limit needs a number")?),
+            "--ids" => {
+                let path = value("a file")?;
+                let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {path}: {e}"))?;
+                ids.extend(text.split_whitespace().map(str::to_string));
+            }
             "--unlimited" => unlimited = true,
             "--jobs" => jobs = Some(value("a number")?.parse().map_err(|_| "--jobs needs a number")?),
             other if other.starts_with("--") => return Err(format!("unknown option {other}; {usage}")),
@@ -243,8 +255,9 @@ fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
             eprintln!("the archives in {} match the manifest", data.display());
             Ok(())
         }
-        "worker" => library_run::worker(&manifest, &data),
-        "run" => {
+        "worker" => library_run::worker(library_run::Job::Build, &manifest, &data),
+        "audit-worker" => library_run::worker(library_run::Job::Audit, &manifest, &data),
+        "run" | "audit" => {
             let all = Library::open(&manifest, &data)?.ids().to_vec();
             if unlimited && limit.is_some() {
                 return Err(format!("--limit and --unlimited exclude each other; {usage}"));
@@ -260,8 +273,17 @@ fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
             let selected = library_run::select(&all, &ids, limit);
             let jobs = jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
             let exe = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
-            let results = library_run::run(&exe, &data, &manifest_path, selected, jobs);
-            print!("{}", library_run::write(&out, &results)?);
+            if command == "run" {
+                let results: Vec<LibraryResult> =
+                    library_run::run(library_run::Job::Build, &exe, &data, &manifest_path, selected, jobs);
+                print!("{}", library_run::write(&out, &results)?);
+            } else {
+                let audits: Vec<LibraryAudit> =
+                    library_run::run(library_run::Job::Audit, &exe, &data, &manifest_path, selected, jobs);
+                let path = library_run::write_audits(&out, &audits)?;
+                print!("{}", audit_report(&audits));
+                eprintln!("the audits are in {}", path.display());
+            }
             Ok(())
         }
         _ => Err(usage.to_string()),

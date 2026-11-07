@@ -332,6 +332,28 @@ pub trait FaceAlgorithmsFaceRef {
     /// As for [`FaceAlgorithmsFaceRef::classify`].
     fn try_classify(self, uv: Vec2) -> Option<Containment>;
 
+    /// The distance from `p` to the trimmed face, if it is below `bound`: to the foot on the surface where that lies in
+    /// the face, otherwise to the nearest edge. With `bound` at infinity this is the distance, e.g. to compare two
+    /// shapes point by point.
+    ///
+    /// Only the nearest foot over the range of the face is asked ([`pm_geometric_algorithms::GeometricAlgorithmsSurface::project`]). Where it
+    /// lies outside the trim and a farther stationary point of the distance lies inside, the result is that of the
+    /// edges: an upper bound of the true distance. A point on the face is unaffected: its foot is itself.
+    ///
+    /// Rejected: every stationary point of the distance, which no surface here offers and whose cost would be
+    /// spent on points that are far from the face and are decided by another one anyway.
+    ///
+    /// # Preconditions
+    /// `bound` > 0.
+    ///
+    /// # Errors
+    /// None. A foot whose classification is undecided counts as outside.
+    ///
+    /// # Cost
+    /// A projection onto the surface; if it comes nearer than `bound` a classification and, off the face, a projection
+    /// per lane.
+    fn distance_below(self, p: Vec3, bound: f64) -> Option<f64>;
+
     /// A point (u, v) surely in the interior of the face, deterministic: the middle of the longest piece inside of a
     /// line of constant v through the face, at the middle of the range of v or else at the v of the middle of each
     /// lane, or else at the middles between consecutive ones of these levels and the ends of the range of v; without
@@ -630,6 +652,10 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn try_classify(self, uv: Vec2) -> Option<Containment> {
         classify::attempt_in(self, uv, None)
+    }
+
+    fn distance_below(self, p: Vec3, bound: f64) -> Option<f64> {
+        body::distance_below(self, p, bound)
     }
 
     fn inner_point(self) -> Vec2 {
