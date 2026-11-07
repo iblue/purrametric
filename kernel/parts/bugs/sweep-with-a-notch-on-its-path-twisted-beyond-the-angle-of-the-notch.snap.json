@@ -1,0 +1,46 @@
+{
+  "test": "bugs/sweep-with-a-notch-on-its-path-twisted-beyond-the-angle-of-the-notch",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "Sweep 1",
+    "error": "Operation.Boolean.NotManifold"
+  },
+  "hash": "09bb71fb54596258",
+  "bodies": [],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 62,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CandidatePairs": 558,
+        "Classifications": 483,
+        "CurveEvaluations": 2119011,
+        "CurveSurfaceIntersections": 335,
+        "FaceIntersections": 57,
+        "Fits": 26,
+        "MarchingSteps": 195,
+        "NewtonSolves": 88344,
+        "NewtonSteps": 199914,
+        "NotConverged": 21250,
+        "Projections": 15353,
+        "RootSteps": 8718,
+        "SubdivisionPairs": 100,
+        "SurfaceEvaluations": 1211676,
+        "SurfaceIntersections": 57
+      }
+    }
+  ]
+}

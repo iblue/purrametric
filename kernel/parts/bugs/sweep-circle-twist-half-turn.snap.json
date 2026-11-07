@@ -3,42 +3,36 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "ce13c8c41a41113e",
+  "hash": "4d1afbda87e7ff6c",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 8,
-      "edges": 16,
-      "vertices": 8,
+      "faces": 2,
+      "edges": 2,
+      "vertices": 0,
       "genus": 1,
-      "volume": 364886.7855523389,
-      "area": 63700.825822710365,
+      "volume": 364886.75527710357,
+      "area": 63700.82582267327,
       "centroid": [
-        1.367015370315289e-6,
-        -0.07732885623581254,
-        1.025261534088253e-6
+        -3.511930195420494e-6,
+        -0.07733388592913615,
+        1.9503066195767913e-8
       ],
       "min": [
-        -124.0205986424971,
-        -124.02059864252075,
-        -16.99759440752004
+        -130.692214519402,
+        -130.692214519402,
+        -23.669210284413232
       ],
       "max": [
-        124.02059864252075,
-        124.02059864252075,
-        16.997594407531963
+        130.692214519402,
+        130.692214519402,
+        23.669210284413232
       ],
       "faceNames": [
-        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1) ‹Sweep 1: Twin, Rank 1›",
-        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1) ‹Sweep 1: Twin, Rank 2›",
-        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2) ‹Sweep 1: Twin, Rank 1›",
-        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2) ‹Sweep 1: Twin, Rank 2›",
-        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3) ‹Sweep 1: Twin, Rank 1›",
-        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3) ‹Sweep 1: Twin, Rank 2›",
-        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4) ‹Sweep 1: Twin, Rank 1›",
-        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4) ‹Sweep 1: Twin, Rank 2›"
+        "Merged(Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))",
+        "Merged(Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4))"
       ]
     }
   ],
@@ -60,21 +54,12 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CandidatePairs": 382,
-        "Classifications": 354,
-        "CurveEvaluations": 3757406,
-        "CurveSurfaceIntersections": 208,
-        "FaceIntersections": 32,
-        "Fits": 48,
-        "NewtonSolves": 230021,
-        "NewtonSteps": 576319,
-        "NotConverged": 14833,
-        "Projections": 14238,
+        "CurveEvaluations": 1075,
+        "NewtonSolves": 8,
+        "NewtonSteps": 16,
+        "Projections": 8,
         "QuadratureIntervals": 16,
-        "RootSteps": 2765,
-        "SubdivisionPairs": 76,
-        "SurfaceEvaluations": 3248751,
-        "SurfaceIntersections": 32
+        "SurfaceEvaluations": 960
       }
     }
   ]

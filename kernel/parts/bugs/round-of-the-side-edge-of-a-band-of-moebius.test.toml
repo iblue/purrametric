@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A round along the side edge of a rectangle swept once around a circle with half a turn of twist: two side faces, two side edges each going around twice, and the ball rolls all the way without meeting a joint. The reference names the edge between the sides of two lines of the profile, which the twist merges with the sides of the opposite lines."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 3
+edges = 3
+vertices = 0
+genus = 1
+volume = 2741733.42129736
+area = 214131.5452463519
+centroid = [-0.008173095343135373, -149.2305746326998, 0.00000991097251147057]

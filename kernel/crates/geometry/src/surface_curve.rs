@@ -58,6 +58,9 @@ use crate::surface::Surface;
 pub struct SurfaceCurve {
     surface: Surface,
     pcurve: PCurve,
+    /// The period after which the curve closes on the surface by its construction, where the curve in the parameter
+    /// plane does not say so itself ([`SurfaceCurve::closing`]).
+    closes: Option<f64>,
     spans: KeyedCache<(i64, i64), Arc<SpanParts>>,
 }
 
@@ -132,7 +135,28 @@ impl SurfaceCurve {
         SurfaceCurve {
             surface,
             pcurve,
+            closes: None,
             spans: KeyedCache::new(),
+        }
+    }
+
+    /// The curve of [`SurfaceCurve::new`], which closes on the surface with the period `period`: for a line in the
+    /// parameter plane that winds around a surface in a whole number of turns, which a line cannot say, as no winding
+    /// comes out exact from a slope of a turn over a length.
+    ///
+    /// # Preconditions
+    /// The curve repeats on the surface with the period `period`, which is positive.
+    ///
+    /// # Cost
+    /// That of [`SurfaceCurve::new`].
+    pub fn closing(surface: Surface, pcurve: PCurve, period: f64) -> SurfaceCurve {
+        assert!(
+            compare_exact(period, 0.0, "a period as given, whose sign is a precondition") == Ordering::Greater,
+            "a period is positive, got {period}"
+        );
+        SurfaceCurve {
+            closes: Some(period),
+            ..SurfaceCurve::new(surface, pcurve)
         }
     }
 
@@ -402,7 +426,7 @@ impl CurveEval for SurfaceCurve {
     /// around a closed edge, wound once along u on the blend surface. Exact: a winding that is a whole multiple of a
     /// period only up to rounding is no closure.
     fn period(&self) -> Option<f64> {
-        if let Some(period) = self.pcurve.period() {
+        if let Some(period) = self.closes.or(self.pcurve.period()) {
             return Some(period);
         }
         let repeat = self.pcurve.repeat()?;
@@ -426,7 +450,7 @@ impl CurveEval for SurfaceCurve {
 
     /// That of the curve in the parameter plane: a wound one repeats on a periodic surface.
     fn repeat(&self) -> Option<f64> {
-        self.pcurve.repeat()
+        self.closes.or(self.pcurve.repeat())
     }
 
     /// No statement: C′ mixes the directions of the surface with those of the curve in its parameter plane, and the
@@ -634,10 +658,10 @@ impl CurveEval for SurfaceCurve {
 
     /// The same curve in the parameter plane on the transformed surface.
     fn transformed(&self, t: &Transform) -> Curve {
-        Curve::Surface(Arc::new(SurfaceCurve::new(
-            self.surface.transformed(t),
-            self.pcurve.clone(),
-        )))
+        Curve::Surface(Arc::new(SurfaceCurve {
+            closes: self.closes,
+            ..SurfaceCurve::new(self.surface.transformed(t), self.pcurve.clone())
+        }))
     }
 }
 
@@ -950,6 +974,26 @@ mod tests {
             cone,
             PCurve::Line2(Line2::new(Vec2::new(0.5, 3.0), Vec2::new(0.0, -direction))),
         )
+    }
+
+    #[test]
+    fn a_closing_curve_answers_with_its_period_where_the_curve_in_the_parameter_plane_has_none() {
+        let line = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0)));
+        let surface = down_a_cone(1.0).surface().clone();
+        let open = SurfaceCurve::new(surface.clone(), line.clone());
+        assert_eq!(open.period(), None);
+        assert_eq!(open.repeat(), None);
+        let closing = SurfaceCurve::closing(surface, line, 2.5);
+        assert_eq!(closing.period(), Some(2.5));
+        assert_eq!(closing.repeat(), Some(2.5));
+        assert_eq!(closing.eval(0.25), open.eval(0.25));
+    }
+
+    #[test]
+    #[should_panic(expected = "a period is positive")]
+    fn a_closing_curve_needs_a_positive_period() {
+        let line = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0)));
+        SurfaceCurve::closing(down_a_cone(1.0).surface().clone(), line, 0.0);
     }
 
     #[test]

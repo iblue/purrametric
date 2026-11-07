@@ -867,35 +867,131 @@ fn the_halves_of_an_open_path_join_at_the_middle_of_its_middle_segment() {
     assert_eq!(a.path.segments[0].t1, b.path.segments[0].t0);
 }
 
-#[test]
-fn the_two_halves_of_a_closed_segment_name_it_as_one() {
-    let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
-    let mut sides = Vec::new();
-    let mut joints = Vec::new();
+/// What a sweep asks names for: the sides of the edges of the profile, its side edges, and its copies of the profile.
+fn named_cells(path: &SweepPath) -> (usize, usize, usize) {
+    let (mut sides, mut rails, mut copies) = (0, 0, 0);
     let mut world = World::new();
-    let profile = sheet(&mut world, &[square()]);
+    let profile = sheet(&mut world, &[rectangle_about_the_origin()]);
     world
-        .sweep(
-            profile,
-            &with_twist(&ring, 1.0 / 3.0),
-            name(Token::Body, 2),
-            |world, cell| {
-                match cell {
-                    SweepCell::Side(_, k) | SweepCell::Rail(_, k) => sides.push(k),
-                    SweepCell::EdgeCopy(_, j) | SweepCell::VertexCopy(_, j) => joints.push(j),
-                    SweepCell::Cap(..) => panic!("a closed path has no caps"),
+        .sweep(profile, path, name(Token::Body, 2), |world, cell| {
+            match cell {
+                SweepCell::Side(_, k) => {
+                    assert_eq!(k, 0, "one segment");
+                    sides += 1;
                 }
-                by_cell(world, cell)
-            },
-        )
+                SweepCell::Rail(_, k) => {
+                    assert_eq!(k, 0, "one segment");
+                    rails += 1;
+                }
+                SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => copies += 1,
+                SweepCell::Cap(..) => panic!("a closed path has no caps"),
+            }
+            by_cell(world, cell)
+        })
         .expect("a twisted ring");
-    assert_eq!(sides.len(), 4 * 2 + 4 * 2, "a side face and a side edge per half");
-    assert!(sides.iter().all(|&k| k == 0));
-    assert!(joints.contains(&1), "the joint at the middle keeps its number");
+    (sides, rails, copies)
+}
+
+/// A rectangle of 2 by 1 about the origin in the ground plane, which half a turn maps onto itself.
+fn rectangle_about_the_origin() -> ProfileLoop {
+    polygon(&[
+        Vec3::new(-1.0, -0.5, 0.0),
+        Vec3::new(1.0, -0.5, 0.0),
+        Vec3::new(1.0, 0.5, 0.0),
+        Vec3::new(-1.0, 0.5, 0.0),
+    ])
 }
 
 #[test]
-fn a_failure_in_a_half_of_a_closed_segment_names_segment_0() {
+fn a_closed_segment_twisted_by_whole_turns_has_one_side_face_and_side_edge_per_edge_and_vertex_and_no_copy() {
+    let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
+    assert_eq!(named_cells(&with_twist(&ring, 1.0 / 3.0)), (4, 4, 0));
+}
+
+#[test]
+fn a_closed_segment_twisted_by_half_a_turn_makes_a_band_of_moebius_if_the_profile_goes_onto_itself() {
+    let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
+    let length = path_length(&ring);
+    let half = with_twist(&ring, PI / length);
+    assert_eq!(
+        named_cells(&half),
+        (4, 2, 0),
+        "half a turn swaps opposite sides and corners"
+    );
+    let (volume, faces, _, surfaces) = sweep_checked(&[rectangle_about_the_origin()], &half).expect("a band");
+    assert_volume(volume, 2.0 * length);
+    assert_eq!(faces, 2);
+    assert!(surfaces.iter().all(|s| matches!(s, Surface::Sweep(_))));
+    // Three half turns close the same way and the other way around too, the side faces then once more around.
+    for turns in [3.0, -1.0] {
+        let (volume, faces, ..) =
+            sweep_checked(&[rectangle_about_the_origin()], &with_twist(&ring, turns * PI / length)).expect("a band");
+        assert_volume(volume, 2.0 * length);
+        assert_eq!(faces, 2);
+    }
+}
+
+#[test]
+fn a_block_cuts_a_band_of_moebius_on_both_of_its_runs() {
+    let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
+    let length = path_length(&ring);
+    let tube = 2.0 * length;
+    // Across the band at a quarter of the ring, a notch into one corner there, and a slice along it near the start.
+    let cuts = [
+        (Vec3::new(2.8, -3.0, -5.0), Vec3::new(3.2, 3.0, -1.0), 0.75, 0.85),
+        (Vec3::new(2.8, 0.2, -5.0), Vec3::new(3.2, 3.0, -1.0), 0.25, 0.35),
+        (Vec3::new(-0.2, -3.0, -0.3), Vec3::new(0.2, 3.0, 0.3), 0.2, 0.3),
+    ];
+    for (min, max, least, most) in cuts {
+        let mut world = World::new();
+        let profile = sheet(&mut world, &[rectangle_about_the_origin()]);
+        let solid = world
+            .sweep(profile, &with_twist(&ring, PI / length), name(Token::Body, 2), by_cell)
+            .expect("a band");
+        let block = crate::boolean_tests::block(&mut world, 9, min, max);
+        let result = world
+            .boolean(solid, &[block], crate::BoolOp::Subtract)
+            .expect("the boolean");
+        assert_eq!(result.bodies.len(), 1);
+        assert!(world.check_topology(CheckScope::Operation).is_empty());
+        let volume = world
+            .body(result.bodies[0])
+            .mass_properties(1e-6)
+            .expect("converges")
+            .volume;
+        let lost = tube - volume;
+        assert!(lost > least && lost < most, "{min:?}: {lost}");
+    }
+}
+
+#[test]
+fn a_closed_segment_twisted_so_that_the_profile_does_not_go_onto_itself_or_closes_onto_one_side_edge_does_not_close() {
+    let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
+    let length = path_length(&ring);
+    let quarter = with_twist(&ring, FRAC_PI_2 / length);
+    assert_eq!(
+        sweep_checked(&[rectangle_about_the_origin()], &quarter).err(),
+        Some(SweepError::TwistDoesNotClose)
+    );
+    // A square goes onto itself by a quarter turn, but its one side face would have both rims on one side edge.
+    assert_eq!(
+        sweep_checked(&[square()], &quarter).err(),
+        Some(SweepError::TwistDoesNotClose)
+    );
+    let off_centre = polygon(&[
+        Vec3::new(-1.0, -0.2, 0.0),
+        Vec3::new(1.0, -0.2, 0.0),
+        Vec3::new(1.0, 0.8, 0.0),
+        Vec3::new(-1.0, 0.8, 0.0),
+    ]);
+    assert_eq!(
+        sweep_checked(&[off_centre], &with_twist(&ring, PI / length)).err(),
+        Some(SweepError::TwistDoesNotClose)
+    );
+}
+
+#[test]
+fn a_failure_on_a_closed_segment_names_it() {
     let ring = in_xz(vec![arc(Vec3::new(0.6, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
     let length = path_length(&ring);
     assert_eq!(

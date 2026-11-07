@@ -1,0 +1,79 @@
+{
+  "test": "bugs/round-of-the-side-edge-of-a-band-of-moebius",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "c21bc7a343dc1198",
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 3,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 2741733.42129736,
+      "area": 214131.5452463519,
+      "centroid": [
+        -0.008173095343135373,
+        -149.2305746326998,
+        9.91097251147057e-6
+      ],
+      "min": [
+        -205.2471947606157,
+        -355.13230956342306,
+        -55.362079957808334
+      ],
+      "max": [
+        205.2471947606157,
+        55.36207995780834,
+        55.362079957808334
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Merged(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1))))",
+        "Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1))",
+        "Merged(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 1049,
+        "NewtonSolves": 6,
+        "NewtonSteps": 18,
+        "Projections": 4,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 938
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 4,
+        "CurveEvaluations": 84003,
+        "Fits": 3,
+        "LeafCopies": 4,
+        "NewtonSolves": 1463,
+        "NewtonSteps": 3144,
+        "Projections": 960,
+        "QuadratureIntervals": 1032,
+        "SurfaceEvaluations": 80396
+      }
+    }
+  ]
+}
