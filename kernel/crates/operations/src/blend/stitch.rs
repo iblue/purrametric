@@ -3636,8 +3636,24 @@ fn reroute(
                     paths.retain(on_the_face);
                 }
             }
+            // A path with a cut beyond the contact curves gives way to one without, unless that one runs around the
+            // back of the surface, which is no path at all ([`runs_around_the_back`]): then the paths beyond the
+            // contact curves stay. A band of a round between two cuts that both join the anchors of its gap, one
+            // across the band beyond the contact curves and one around the back of its cylinder, had no path left
+            // (library parts 00167328 and 00266683, a later round and a chamfer of rounds). Where every path has a cut
+            // beyond the contact curves, none stays, as before: the round of 00222175 overflows there instead.
             if paths.len() > 1 {
-                paths.retain(|path| !path.iter().any(|&(k, _)| k < n && beyond_contacts[k]));
+                let (beyond, plain): (Vec<_>, Vec<_>) = std::mem::take(&mut paths)
+                    .into_iter()
+                    .partition(|path| path.iter().any(|&(k, _)| k < n && beyond_contacts[k]));
+                let (around, through): (Vec<_>, Vec<_>) = plain
+                    .into_iter()
+                    .partition(|path| runs_around_the_back(world, c, path, cuts));
+                paths = if through.is_empty() && !around.is_empty() {
+                    beyond
+                } else {
+                    through.into_iter().chain(around).collect()
+                };
             }
             paths.retain(|path| !runs_around_the_back(world, c, path, cuts));
             if paths.len() > 1 {
@@ -3686,16 +3702,20 @@ fn reroute(
         let surface = world.face(c).surface().clone();
         let lanes = align(&surface, &lanes, world, Some(anchor), world.face(c).facing());
         // A continuation of an edge on a support borders the strip there until the strips go in C7; the strip goes
-        // now, since a path may hold only edges with at most one lane.
+        // now, since a path may hold only edges with at most one lane. An edge with strips on both sides keeps one of
+        // them until C7: without lanes it would go with the strips, and the path needs it. Two contact curves that
+        // meet exactly on a rib twice as wide as their chamfers leave such an edge, the ridge, between their strips
+        // (three pockets of library part 00423125 around one corner of the grid of its ribs).
         for l in &lanes {
-            if world.edge(l.edge).lanes().count() > 1 {
-                let beside: Vec<FaceId> = world
-                    .edge(l.edge)
+            let edge = world.edge(l.edge);
+            if edge.lanes().count() > 1 {
+                let beside: Vec<FaceId> = edge
                     .faces()
                     .map(|f| f.id())
                     .filter(|f| strips.binary_search(f).is_ok())
                     .collect();
-                for f in beside {
+                let kept = usize::from(beside.len() == edge.lanes().count());
+                for f in beside.into_iter().skip(kept) {
                     world.remove_face(f);
                 }
             }

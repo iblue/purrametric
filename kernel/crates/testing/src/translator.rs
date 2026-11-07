@@ -77,7 +77,7 @@ use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, EllipseEntity, EntityGeometry, EntityId, LineEntity, PointEntity, Region,
     Sketch, SketchEdit, SketchObject, SketchRef, SketchSegment,
 };
-use pm_topology::{BodyRef, Direction, EdgeId, EdgeRef, FaceId, LaneRef, World};
+use pm_topology::{BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, World};
 
 use crate::featurescript::{Call, Expr, read_program};
 use crate::sketch_sources::{CircleDirections, SketchSources};
@@ -2076,6 +2076,12 @@ impl Builder<'_> {
     /// `blendedInto` the edge between its faces `Blend` from the two edges `blendedFrom` names, where two bands meet at a
     /// corner. The edges a blend comes from no longer exist; their names live on as the sources of those faces.
     ///
+    /// Decision: a `SPLIT` face in `blendedInto` is the piece its `TD` names, not every piece of that face. Library part
+    /// 00096780 names the edge between a chamfer and the piece of the top beside a slot, and a later cut parted that
+    /// piece from the one the chamfer lies on: the query names no edge, and its reference does not round the four
+    /// edges where the chamfers meet the top. Rejected: every piece of the face, which rounded them, 12 mm of edge in
+    /// that part.
+    ///
     /// An `OD(i)` among the data tells the pieces of one such edge apart by an order the kernel does not reproduce: it
     /// is unsupported with its own reason. Rejected: all pieces, which blends more than the program names.
     ///
@@ -2101,12 +2107,14 @@ impl Builder<'_> {
         let edges = self.edge_criteria(first)?;
         if let Some(face) = into.first() {
             let into = self.face_criteria(face)?;
+            let beside = self.neighbours_of_named_piece(face, &into);
             return Ok(edges
                 .into_iter()
                 .map(|edge| EdgeCriterion::Blended {
                     creators: creators.clone(),
                     edge: Box::new(edge),
                     into: into.clone(),
+                    beside: beside.clone(),
                 })
                 .collect());
         }
@@ -3201,13 +3209,7 @@ impl Builder<'_> {
     /// # Cost
     /// The resolution of the neighbours, and per piece a search of the faces of the part and a visit of its edges.
     fn pieces_beside(&self, pieces: Vec<Name>, data: Option<&Expr>) -> Vec<Name> {
-        let neighbours: Vec<Vec<Name>> = adjacent_objects(data)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|q| self.face_criteria(q).ok())
-            .map(|criteria| self.faces_matching(&criteria))
-            .filter(|names| !names.is_empty())
-            .collect();
+        let neighbours = self.neighbours_told(data);
         if neighbours.is_empty() {
             return pieces;
         }
@@ -3215,19 +3217,51 @@ impl Builder<'_> {
         let beside: Vec<Name> = pieces
             .iter()
             .filter(|&piece| {
-                world.faces().iter().any(|(id, face)| {
-                    face.name() == piece
-                        && neighbours.iter().all(|names| {
-                            world
-                                .face(id)
-                                .edges()
-                                .any(|edge| edge.faces().any(|other| names.contains(other.name())))
-                        })
-                })
+                world
+                    .faces()
+                    .iter()
+                    .any(|(id, face)| face.name() == piece && lies_beside(world.face(id), &neighbours))
             })
             .cloned()
             .collect();
         if beside.is_empty() { pieces } else { beside }
+    }
+
+    /// The names of the faces of the current state per face the disambiguation `data` of a query names (`TD([face, …])`),
+    /// leaving out what names no face the part has.
+    ///
+    /// # Cost
+    /// Per neighbour a pass over the faces of the world.
+    fn neighbours_told(&self, data: Option<&Expr>) -> Vec<Vec<Name>> {
+        adjacent_objects(data)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|q| self.face_criteria(q).ok())
+            .map(|criteria| self.faces_matching(&criteria))
+            .filter(|names| !names.is_empty())
+            .collect()
+    }
+
+    /// The neighbours that tell the piece the `SPLIT` face query `face`, with the criteria `into`, names, by the rule of
+    /// [`Builder::pieces_beside`]: empty for another query, or if no face that meets `into` lies beside them. Pieces can
+    /// share one name, so a [`EdgeCriterion::Blended`] asks this of the face at the edge itself.
+    ///
+    /// # Cost
+    /// [`Builder::neighbours_told`], and a pass over the faces of the world with a visit of their edges.
+    fn neighbours_of_named_piece(&self, face: &Expr, into: &[FaceCriterion]) -> Vec<Vec<Name>> {
+        let Expr::Call(_, q) = face else {
+            return Vec::new();
+        };
+        if kind_of(q) != Some("SPLIT") {
+            return Vec::new();
+        }
+        let neighbours = self.neighbours_told(q.get(3));
+        let world = self.state().world();
+        let told = world
+            .faces()
+            .iter()
+            .any(|(id, f)| into.iter().any(|c| c.matches(f.name())) && lies_beside(world.face(id), &neighbours));
+        if told { neighbours } else { Vec::new() }
     }
 
     /// The criterion of the faces a face query of an extrude or a revolve names: `SWEPT_FACE` the face `Side` from its
@@ -3573,11 +3607,12 @@ enum EdgeCriterion {
         faces: Vec<FaceCriterion>,
     },
     /// One face is a face `Blend` of one of `creators` from an edge that met `edge` in the state before it; the other
-    /// meets one of `into`: where the contact curve of a blend lies.
+    /// meets one of `into`, and shares an edge with a face of each of `beside`: where the contact curve of a blend lies.
     Blended {
         creators: Vec<Name>,
         edge: Box<EdgeCriterion>,
         into: Vec<FaceCriterion>,
+        beside: Vec<Vec<Name>>,
     },
     /// Both faces are faces `Blend` of one of `creators`, one from an edge that met the first of `edges` in the state
     /// before it, the other from an edge that met the second: where two bands meet at a corner.
@@ -3600,10 +3635,12 @@ impl EdgeCriterion {
                         .vertices()
                         .any(|v| v.faces().any(|f| faces.iter().any(|c| c.matches(f.name()))))
             }
+            EdgeCriterion::Blended { into, beside, .. } => edge
+                .faces()
+                .any(|f| into.iter().any(|c| c.matches(f.name())) && lies_beside(f, beside)),
             EdgeCriterion::Between(..)
             | EdgeCriterion::Sides { .. }
             | EdgeCriterion::OnAnOlderPlane { .. }
-            | EdgeCriterion::Blended { .. }
             | EdgeCriterion::BetweenBlends { .. } => true,
         }
     }
@@ -3612,9 +3649,9 @@ impl EdgeCriterion {
     fn matches(&self, a: &Name, b: &Name) -> bool {
         match self {
             EdgeCriterion::Touching { edges, .. } => edges.matches(a, b),
-            EdgeCriterion::Blended { creators, edge, into } => {
-                into.iter().any(|c| c.matches(b)) && blended_from(a, creators, edge)
-            }
+            EdgeCriterion::Blended {
+                creators, edge, into, ..
+            } => into.iter().any(|c| c.matches(b)) && blended_from(a, creators, edge),
             EdgeCriterion::BetweenBlends { creators, edges } => {
                 blended_from(a, creators, &edges.0) && blended_from(b, creators, &edges.1)
             }
@@ -3655,6 +3692,17 @@ impl EdgeCriterion {
             }
         }
     }
+}
+
+/// True if `face` shares an edge with a face of each of `neighbours`: true without any.
+///
+/// # Cost
+/// A visit of the edges of the face per neighbour.
+fn lies_beside(face: FaceRef<'_>, neighbours: &[Vec<Name>]) -> bool {
+    neighbours.iter().all(|names| {
+        face.edges()
+            .any(|edge| edge.faces().any(|other| names.contains(other.name())))
+    })
 }
 
 /// True if the face named `face` (or a part of it) is a face `Blend` of one of `creators` from an edge that met `edge`,
@@ -6333,6 +6381,53 @@ mod tests {
             ((both - plain) - 2.0 * (one - plain)).abs() < 1e-6 * plain,
             "{one} and {both}"
         );
+    }
+
+    #[test]
+    fn a_split_face_a_blend_edge_runs_into_is_the_piece_beside_the_face_of_its_disambiguation() {
+        // A wall across the middle of the top of the block splits it in two pieces, and a chamfer runs along the edge of
+        // one of them. The wall has a side at each piece: only the side at that piece names the edge between the chamfer
+        // and the top.
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E3"], ", \"isStart\" : false");
+        let base = format!(
+            "{}\n{}\nvar sketch = newSketch(context, id + \"F5\", {{\"sketchPlane\" : qUnion([{}])}});\n{}skSolve(sketch);\n\
+             extrude(context, id + \"F3\", {{\"entities\" : qUnion([qSketchRegion(id + \"F5\", false)]), \
+             \"operationType\" : NewBodyOperationType.ADD, \"depth\" : 5 * mm}});\n\
+             chamfer(context, id + \"F6\", {{\"entities\" : qUnion([{cap}]), \"width\" : 1 * mm}});",
+            rectangle(""),
+            extrude("F1", ALL_REGIONS, 5.0),
+            extrude_query("CAP_FACE", "FACE", &["E0", "E1", "E2", "E3"], ", \"isStart\" : false"),
+            lines(&[
+                ("E4", (8.0, 0.0), (12.0, 0.0)),
+                ("E5", (12.0, 0.0), (12.0, 10.0)),
+                ("E6", (12.0, 10.0), (8.0, 10.0)),
+                ("E7", (8.0, 10.0), (8.0, 0.0)),
+            ]),
+        );
+        let top = extrude_query("CAP_FACE", "FACE", &["E0", "E1", "E2", "E3"], ", \"isStart\" : false");
+        let targets = |wall: &str| {
+            let side = format!(
+                "makeQuery(id + \"F3.opExtrude\", \"SWEPT_FACE\", FACE, {{\"disambiguationData\" : \
+                 [OSD([sQuery(id + \"F5.wireOp\", EDGE, \"{wall}\")])]}})"
+            );
+            let piece = format!(
+                "makeQuery(id + \"F3.boolean.opBoolean\", \"SPLIT\", FACE, {{\"disambiguationData\" : [TD([{side}])], \
+                 \"derivedFrom\" : {top}}})"
+            );
+            let edge = format!(
+                "makeQuery(id + \"F6.opChamfer\", \"BLEND_EDGE\", EDGE, {{\"blendedFrom\" : [{cap}, {piece}], \
+                 \"blendedInto\" : [{piece}]}})"
+            );
+            let other = extrude_query("CAP_EDGE", "EDGE", &["E1"], ", \"isStart\" : false");
+            let translation = translate(&format!("{base}\n{}", fillet(&[edge, other], 0.2, ""))).expect("translated");
+            let at = translation.part.features().len() - 1;
+            let Feature::Fillet(round) = &translation.part.features()[at] else {
+                panic!("the last feature is the round");
+            };
+            round.sets()[0].targets.len()
+        };
+        assert_eq!(targets("E7"), 2, "the side at the piece of the chamfer");
+        assert_eq!(targets("E5"), 1, "the side at the other piece");
     }
 
     #[test]

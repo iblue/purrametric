@@ -557,3 +557,47 @@ fn the_numbers_of_a_measure_lie_where_they_act() {
     let up = angled[1].geometry.point(FRAC_PI_2);
     assert!(((up - contact).length() - 2.0).abs() < 1e-9);
 }
+
+#[test]
+fn a_rib_exactly_twice_as_wide_as_the_chamfer_comes_to_a_ridge() {
+    use pm_geometry::CurveEval;
+
+    use crate::tests::{extrude, rectangle, region_reference, sketch_feature};
+
+    let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
+    let (feature, _, _) = sketch_feature(&mut part, &rectangle(0.0, 0.0, 20.0, 10.0));
+    part.insert(feature);
+    part.regenerate(0).expect("the sketch regenerates");
+    let region = region_reference(&part, 0, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    part.insert(extrude(name, vec![region], 12.0));
+    part.regenerate(1).expect("the extrusion regenerates");
+    let state = part.current();
+    let long_edges_of_the_lid: Vec<Reference> = state
+        .world()
+        .body(state.bodies()[0])
+        .edges()
+        .filter(|e| {
+            let (a, b) = (e.curve().eval(e.t0()), e.curve().eval(e.t1()));
+            (a.z - 12.0).abs() < EPS && (b.z - 12.0).abs() < EPS && (a.dist(b) - 20.0).abs() < EPS
+        })
+        .map(|e| Reference::new(state, e.name().expect("named").clone()).expect("the edge exists"))
+        .collect();
+    assert_eq!(long_edges_of_the_lid.len(), 2);
+    let at = chamfer(
+        &mut part,
+        vec![ChamferSet {
+            targets: long_edges_of_the_lid,
+            measure: equal(5.0),
+        }],
+    )
+    .expect("the chords meet on the middle of the lid");
+    // Two triangles of 5 · 5 / 2 over a length of 20 off a block of 20 · 10 · 12.
+    assert!((volume(&part, at) - 1900.0).abs() < 1e-6);
+    let state = part.state_after(at).expect("computed");
+    assert_eq!(
+        state.world().body(state.bodies()[0]).faces().count(),
+        7,
+        "no lid is left: two chords, two sides, two ends and the bottom"
+    );
+}

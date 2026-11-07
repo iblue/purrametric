@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Three square pockets of 9 at a pitch of 12 around one corner of a grid, their rims chamfered by 1.5: the ribs of 3 between them are twice as wide as the chamfers, whose contact curves meet exactly on them. The chamfer fails cleanly where the ridges meet; it aborted with a bug before."
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.NotManifold"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 48
+vertices = 32
+genus = 3
+volume = 18953.999999999985
+area = 13932.000000000002
+centroid = [-33.5, 33.5, 1.5]
