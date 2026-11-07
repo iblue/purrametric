@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A nearly flat chord cuts a round of radius 2 along the far arc of an ellipse, which bounds nothing of the face: the blend must not leave that loop behind."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 42
+edges = 96
+vertices = 56
+genus = 0
+volume = 30541.48230817666
+area = 10035.10328395728
+centroid = [0.0000000007953229911098362, 0.7816399158276225, 22.294057336450905]

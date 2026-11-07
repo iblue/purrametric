@@ -55,8 +55,9 @@ use pm_geometry::{Curve, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceE
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING, Placement,
-    Range, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, consecutive_stops, floored_tolerance,
-    larger_tolerance, largest_tolerance, orient, part_bound, same_parameter, second_order_reach, smaller_exact,
+    Range, Vec2, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance, consecutive_stops,
+    floored_tolerance, larger_tolerance, largest_tolerance, orient, part_bound, same_parameter, second_order_reach,
+    smaller_exact,
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
@@ -3683,6 +3684,7 @@ fn reroute(
             if paths.len() > 1 {
                 paths.retain(|path| !path.iter().any(|&(k, _)| k < n && beyond_contacts[k]));
             }
+            paths.retain(|path| !runs_around_the_back(world, c, path, cuts));
             if paths.len() > 1 {
                 // A cut can run around a crossing face in either direction between the same anchors. Only a path
                 // with the retained material on its left can replace the old loop. The other arc of a bore, for
@@ -4053,6 +4055,56 @@ fn ring_facing_rim(
             "distances of rings from a rim, the nearest of which closes it; a tie keeps the first",
         )
     })
+}
+
+/// Whether `path` runs around the back of the surface of `c`, so that it cannot bound the face: the face takes less than
+/// half a period of a periodic surface (a band of a round on a cylinder), and the path travels half a period or more.
+/// Two points of such a face are joined across it by the shorter way; the longer one leaves the face on the far side,
+/// where the surface bounds nothing of the body, and a loop along it does not close in the parameter plane.
+///
+/// Decision: refused, whether it is the only path or not, so that the gap has no path and the blend reports it. Taking
+/// it leaves a loop the check of the result finds as a bug (library parts 00635830 and 00993717, where a plane cuts a
+/// round of radius 2 along the far arc of an ellipse and no cut gives the near arc). No part test has such a path, so
+/// that a face that grows around a cylinder is not lost by this. Rejected: the shorter of several paths as the choice,
+/// which decides nothing where there is one; a loop closed by a period, which is the same wrong boundary.
+///
+/// # Cost
+/// O(cuts on the path) evaluations on a periodic surface, none otherwise; the box of the face in the parameter plane
+/// only for a path that travels that far.
+fn runs_around_the_back(world: &World, c: FaceId, path: &[(usize, bool)], cuts: &[SewCut]) -> bool {
+    let face = world.face(c);
+    let periods = face.surface().periods();
+    let below_half = |value: f64, period: f64| match compare_parameters(value, period / 2.0) {
+        Comparison::Less => true,
+        Comparison::Within | Comparison::Greater => false,
+    };
+    // The way between two points of a cut along one parameter, the shorter way around its period: a cut runs less than
+    // half a period between its end and its middle, being a piece of a section the face meets once.
+    let travels_far = |period: f64, coordinate: fn(Vec2) -> f64| {
+        let step = |from: f64, to: f64| {
+            let turns = (to - from) / period;
+            (turns - turns.round()).abs() * period
+        };
+        let travel: f64 = path
+            .iter()
+            .filter(|&&(k, _)| k < cuts.len())
+            .map(|&(k, _)| {
+                let cut = &cuts[k];
+                let at = |t: f64| coordinate(cut.on_other.eval(t));
+                let middle = at((cut.t0 + cut.t1) / 2.0);
+                step(at(cut.t0), middle) + step(middle, at(cut.t1))
+            })
+            .sum();
+        !below_half(travel, period)
+    };
+    let far_u = periods.0.filter(|&p| travels_far(p, |uv| uv.x));
+    let far_v = periods.1.filter(|&p| travels_far(p, |uv| uv.y));
+    if far_u.is_none() && far_v.is_none() {
+        return false;
+    }
+    let span = face.uv_box();
+    far_u.is_some_and(|p| below_half(span.max.x - span.min.x, p))
+        || far_v.is_some_and(|p| below_half(span.max.y - span.min.y, p))
 }
 
 /// Whether the face `c` that stays lies to the left of `cut` along its curve, seen from the normal of the face: at the
