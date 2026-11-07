@@ -57,19 +57,35 @@ pub enum FeatureError {
 pub enum ParameterError {
     /// Extrude: the resolved regions lie in more than one sketch. The sketches, sorted by name.
     RegionsFromDifferentSketches(Vec<Name>),
-    /// Extrude with an end up to a vertex: the vertex lies behind the sketch, not on the side the extrusion goes to.
+    /// Extrude with an end up to a vertex: the vertex or the point of a sketch lies behind the sketch, not on the side
+    /// the extrusion goes to.
     EndOnWrongSide {
-        /// The vertex.
+        /// The vertex or the point of a sketch.
         vertex: Name,
         /// Its distance from the plane of the sketch, with sign, in the direction of the side.
         distance: f64,
     },
-    /// Extrude with an end up to a vertex: the vertex lies in the plane of the sketch, on neither side, so there is no
-    /// length to extrude.
+    /// Extrude with an end up to a vertex: the vertex or the point of a sketch lies in the plane of the sketch, on
+    /// neither side, so there is no length to extrude.
     EndInSketchPlane {
-        /// The vertex.
+        /// The vertex or the point of a sketch.
         vertex: Name,
     },
+    /// Extrude with an end up to a face: the plane of the face (or the base or construction plane) contains the
+    /// direction of the side, so the side runs along it and never reaches it.
+    EndPlaneAlongDirection,
+    /// Extrude with an end up to a face: the plane does not lie ahead of the whole profile on the side the extrusion
+    /// goes to, it lies behind the sketch, in its plane, or crosses the profile.
+    EndPlaneNotAhead {
+        /// The least distance from a point of the profile to the plane along the direction of the side, with sign:
+        /// 0 or below.
+        distance: f64,
+    },
+    /// Extrude with an end up to the next body or up to a body: over part of the profile the extrusion meets no face
+    /// of the bodies, so the side has no end there; e.g. the bodies lie behind the sketch or beside the profile, or the
+    /// part has no solid. A cut or an intersection up to next fails so only where the profile meets no face at all.
+    /// The regions of the profile, sorted.
+    EndNotReached(Vec<Name>),
     /// Extrude with an end through all and a new body: the part has no body before the feature, so there is nothing
     /// to go through and no length to extrude.
     NoBodyToGoThrough,
@@ -323,6 +339,8 @@ pub struct OperationFailure {
 pub enum OperationKind {
     /// The planar sheet of a profile.
     PlanarSheet,
+    /// A sheet of one face on a surface, e.g. on the plane an extrusion ends at, which cuts its tool there.
+    SurfaceSheet,
     /// The extrusion of a sheet.
     Extrude,
     /// The revolution of a sheet.

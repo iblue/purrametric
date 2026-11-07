@@ -39,7 +39,7 @@ use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveIntersection, GeometricAlgorithmsCurve, IntersectionBranch, IntersectionError,
     IntersectionPoint, Orientation,
 };
-use pm_geometry::{Curve, Line, PCurve};
+use pm_geometry::{Curve, Line, PCurve, Plane};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3, floored_tolerance};
 use pm_oriented_geometry::{OrientedFaceRef, PlannedFace};
 use pm_topology::{BodyRef, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexRef};
@@ -533,6 +533,58 @@ pub trait FaceAlgorithmsFaceRef {
     /// # Cost
     /// O(1) for equal surfaces; otherwise a closed form.
     fn shares_surface_with(self, other: FaceRef<'_>, extents: [&FaceExtent; 2]) -> Result<bool, IntersectionError>;
+
+    /// How the face lies in the unbounded plane `plane`: [`Orientation::Same`] if it lies in it with its normal (out of
+    /// the material) along the normal of the plane, [`Orientation::Opposite`] if against it, none if it does not lie
+    /// in it: its surface is no plane, or a plane apart from `plane` or across it. Lying in it is decided as for
+    /// [`FaceAlgorithmsFaceRef::shares_surface`], within the largest tolerance of the edges of the face plus the linear
+    /// resolution, over the extent of the face. E.g. which of the pieces of a tool cut by a body still touch the plane
+    /// the tool starts at.
+    ///
+    /// # Parameters
+    /// - `plane`: the unbounded plane, with the normal of its frame.
+    ///
+    /// # Returns
+    /// The orientation of the normal of the face against that of the plane where the face lies in it; none otherwise.
+    ///
+    /// # Cost
+    /// O(1) for a face on another surface; otherwise the extent of the face (two passes over its lanes) and the closed
+    /// form of two planes.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::TAU;
+    ///
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::Orientation;
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Frame, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::{BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
+    ///
+    /// // A disc of radius 2 in the plane z = 3, its normal up.
+    /// let mut world = World::new();
+    /// # let name = Name::numbered(None, Token::Extrude, 1);
+    /// let frame = Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+    /// let plane = Plane::new(frame);
+    /// # let body = world.add_body(BodyKind::Sheet, name.clone());
+    /// # let shell = world.add_shell(body);
+    /// # let rim = Curve::Circle(Circle::new(frame, 2.0));
+    /// # let edge = world.add_edge(rim, 0.0, TAU, None, None, None, None);
+    /// # let pcurve = world.edge(edge).curve().on_plane(&plane);
+    /// # let lanes = vec![LaneSpec { edge, direction: Direction::Along, pcurve }];
+    /// let disc = world.add_face(shell, Surface::Plane(plane), Facing::Outward, name, None, vec![LoopSpec { lanes }]);
+    ///
+    /// // Any plane z = 3 holds it, along its normal or against it; z = 4 does not.
+    /// let at = |z: f64, normal: Vec3| {
+    ///     Plane::new(Frame::new(Vec3::new(7.0, 1.0, z), normal, Vec3::X).expect("not parallel"))
+    /// };
+    /// assert_eq!(world.face(disc).lies_in_plane(&at(3.0, Vec3::Z)), Some(Orientation::Same));
+    /// assert_eq!(world.face(disc).lies_in_plane(&at(3.0, -Vec3::Z)), Some(Orientation::Opposite));
+    /// assert_eq!(world.face(disc).lies_in_plane(&at(4.0, Vec3::Z)), None);
+    /// ```
+    fn lies_in_plane(self, plane: &Plane) -> Option<Orientation>;
 }
 
 /// The extension of [`VertexRef`].
@@ -778,6 +830,10 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn shares_surface_with(self, other: FaceRef<'_>, extents: [&FaceExtent; 2]) -> Result<bool, IntersectionError> {
         face_face::shares_surface_with(self, other, extents)
+    }
+
+    fn lies_in_plane(self, plane: &Plane) -> Option<Orientation> {
+        face_face::lies_in_plane(self, plane)
     }
 }
 

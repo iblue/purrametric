@@ -345,14 +345,28 @@ pub(crate) fn resolve_in_sketches(
 /// # Cost
 /// A lookup per region and a box per segment of its outer loop.
 pub(crate) fn profile_center(state: &State, frame: &Frame, regions: &[Name]) -> Vec3 {
-    let into = frame.to_world().inverse();
-    let bounds = regions.iter().fold(Box3::empty(), |b, name| {
-        let region = state.locate(name).expect("a resolved region is in the state");
-        b.union(&state.box_of(region, &into).expect("a region has a box"))
-    });
+    let bounds = regions_box(state, regions, &frame.to_world().inverse());
     assert!(!bounds.is_empty(), "a profile has at least one region");
     let center = bounds.center();
     frame.to_world().apply_point(Vec3::new(center.x, center.y, 0.0))
+}
+
+/// The box of the outer loops of the regions `regions` (named in `state`) in the coordinates `into` (a transform from
+/// the world into them): the union of the boxes of the regions, carried from their sketch into the world first. The box
+/// of every segment is taken in those coordinates, so along each of their axes it bounds the profile as closely as the
+/// boxes of the curves do (exactly for lines and arcs); e.g. the extent of a profile along a direction in its plane is
+/// that along the x axis of a frame with that x axis.
+///
+/// # Preconditions
+/// Every name is that of a region in `state`.
+///
+/// # Cost
+/// A lookup per region and a box per segment of its outer loop.
+pub(crate) fn regions_box(state: &State, regions: &[Name], into: &Transform) -> Box3 {
+    regions.iter().fold(Box3::empty(), |b, name| {
+        let region = state.locate(name).expect("a resolved region is in the state");
+        b.union(&state.box_of(region, into).expect("a region has a box"))
+    })
 }
 
 /// The names of the sketches with these indices, sorted.

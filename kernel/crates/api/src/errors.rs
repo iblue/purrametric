@@ -124,6 +124,15 @@ impl Coded for ParameterError {
             ParameterError::EndOnWrongSide { vertex, distance } => {
                 data.segment("EndOnWrongSide").objects([vertex]).number(*distance);
             }
+            ParameterError::EndPlaneAlongDirection => {
+                data.segment("EndPlaneAlongDirection");
+            }
+            ParameterError::EndPlaneNotAhead { distance } => {
+                data.segment("EndPlaneNotAhead").number(*distance);
+            }
+            ParameterError::EndNotReached(regions) => {
+                data.segment("EndNotReached").objects(regions);
+            }
             ParameterError::NoBodyToGoThrough => {
                 data.segment("NoBodyToGoThrough");
             }

@@ -1,7 +1,8 @@
-// The extrude feature: regions of a sketch extruded perpendicular to its plane, with how far (blind, up to a vertex,
-// through all, symmetric, or two sides), the direction, and what happens to the bodies (a new body, added to, removed
-// from or intersected with bodies of a scope). Cutting is an extrusion that removes; there is no feature of its own, so that
-// references to the extrusion's faces survive switching between adding and removing.
+// The extrude feature: regions of a sketch extruded perpendicular to its plane, with how far (blind, up to the next
+// body, a face, a body or a vertex, through all, symmetric, or two sides), the direction, and what happens to the bodies
+// (a new body, added to, removed from or intersected with bodies of a scope). Cutting is an extrusion that removes;
+// there is no feature of its own, so that references to the extrusion's faces survive switching between adding and
+// removing.
 import type { EndCondition, ExtrudeExtent, FeatureParameter, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 import type { ReactNode } from 'react';
@@ -15,9 +16,12 @@ import {
   type FeatureModule,
   type FeaturePageProps,
   openPage,
+  pickedBody,
+  type PickedItem,
   type SelectionField,
   type SpecOf,
 } from './feature-module';
+import { pickedChoice, pickedPoint } from './plane-choice';
 import {
   newOperation,
   operationComplete,
@@ -38,31 +42,46 @@ type End = Revived<EndCondition>;
  */
 export const DEFAULT_EXTRUDE_LENGTH = 10;
 
+/** How one end is chosen: as the kinds of end the kernel has. */
+export type EndKind = End['type'];
+
 /**
- * How the extent is chosen on the page. Through all on both sides is chosen as two directions, each through all: the
- * kernel has no symmetric extent through all, since the end of a side through all is no dimension of the design.
+ * How the extent is chosen on the page: one side by the kind of its end, symmetric, or two sides. Through all on both
+ * sides is chosen as two directions, each through all: the kernel has no symmetric extent through all, since the end of
+ * a side through all is no dimension of the design.
  */
-export type ExtentKind = 'blind' | 'upToVertex' | 'throughAll' | 'symmetric' | 'twoSides';
+export type ExtentKind = EndKind | 'symmetric' | 'twoSides';
 
-/** How one end of a two-sided extent is chosen. */
-export type EndKind = 'blind' | 'upToVertex' | 'throughAll';
+/** The kinds of ends up to an object the user picks, each with a selection field per end (see `endField`). */
+export type PickedEndKind = Extract<EndKind, 'upToFace' | 'upToBody' | 'upToVertex'>;
 
-const EXTENT_OPTIONS: readonly ChoiceOption<ExtentKind>[] = [
+const PICKED_ENDS: readonly PickedEndKind[] = ['upToFace', 'upToBody', 'upToVertex'];
+
+/** Whether an end of the kind `kind` goes up to an object the user picks. */
+function isPicked(kind: ExtentKind): kind is PickedEndKind {
+  return PICKED_ENDS.some((picked) => picked === kind);
+}
+
+const END_OPTIONS: readonly ChoiceOption<EndKind>[] = [
   { value: 'blind', label: 'extent.blind' },
+  { value: 'upToNext', label: 'extrude.extent.upToNext' },
+  { value: 'upToFace', label: 'extrude.extent.upToFace' },
+  { value: 'upToBody', label: 'extrude.extent.upToBody' },
   { value: 'upToVertex', label: 'extrude.extent.upToVertex' },
   { value: 'throughAll', label: 'extent.throughAll' },
+];
+
+const EXTENT_OPTIONS: readonly ChoiceOption<ExtentKind>[] = [
+  ...END_OPTIONS,
   { value: 'symmetric', label: 'extent.symmetric' },
   { value: 'twoSides', label: 'extent.twoSides' },
 ];
 
-const END_OPTIONS: readonly ChoiceOption<EndKind>[] = [
-  { value: 'blind', label: 'extent.blind' },
-  { value: 'upToVertex', label: 'extrude.extent.upToVertex' },
-  { value: 'throughAll', label: 'extent.throughAll' },
-];
-
 /** An end through all: the kernel derives its length from the bodies the extrusion acts on. */
 const THROUGH_ALL: End = { type: 'throughAll' };
+
+/** An end up to the next body: the kernel finds the faces the profile meets. */
+const UP_TO_NEXT: End = { type: 'upToNext' };
 
 /** A length the extent has, to keep when its kind changes. */
 function lengthOf(extent: Extent): number {
@@ -79,9 +98,9 @@ function lengthOf(extent: Extent): number {
 }
 
 /**
- * The extent after the user chose another kind. An extent up to a vertex keeps the extent it has until a vertex is
- * picked, as a blind one if it was not one-sided: the parameters have no extent waiting for its vertex, so the page
- * awaits the vertex's field instead (see `awaitedEnds`).
+ * The extent after the user chose another kind. An extent up to a face, a body or a vertex keeps the extent it has until
+ * the object is picked, as a blind one if it was not one-sided: the parameters have no extent waiting for its object, so
+ * the page awaits the object's field instead (see `awaitedEnds`).
  */
 export function withExtentKind(extent: Extent, kind: ExtentKind): Extent {
   const length = lengthOf(extent);
@@ -89,8 +108,12 @@ export function withExtentKind(extent: Extent, kind: ExtentKind): Extent {
   switch (kind) {
     case 'blind':
       return { type: 'oneSide', end: blind };
+    case 'upToFace':
+    case 'upToBody':
     case 'upToVertex':
       return extent.type === 'oneSide' ? extent : { type: 'oneSide', end: blind };
+    case 'upToNext':
+      return { type: 'oneSide', end: UP_TO_NEXT };
     case 'throughAll':
       return { type: 'oneSide', end: THROUGH_ALL };
     case 'symmetric':
@@ -100,43 +123,53 @@ export function withExtentKind(extent: Extent, kind: ExtentKind): Extent {
   }
 }
 
-/** The ends of an extent the user can pick a vertex for, by field id. */
+/** The ends of an extent: the one end of one side, or the first and the second of two. */
 type EndSlot = 'end' | 'first' | 'second';
 
-/** The slots of a one-sided extent, and of one with two sides. */
-const ONE_SIDE_SLOTS: readonly EndSlot[] = ['end'];
-const TWO_SIDES_SLOTS: readonly EndSlot[] = ['first', 'second'];
+const END_SLOTS: readonly EndSlot[] = ['end', 'first', 'second'];
 
-/**
- * The fields of the vertices the page awaits after the user chose the extent kind `kind`: that of a one-sided extent
- * up to a vertex until its vertex is picked, else none.
- */
-export function awaitedEnds(extent: Extent, kind: ExtentKind): readonly EndSlot[] {
-  return kind === 'upToVertex' && endAt(extent, 'end')?.type !== 'upToVertex' ? ONE_SIDE_SLOTS : [];
+/** The id of the selection field of the object the end at `slot` goes up to while it is of the kind `kind`. */
+export function endFieldId(slot: EndSlot, kind: PickedEndKind): string {
+  return `${slot}.${kind}`;
+}
+
+/** The kind of the end at `slot` whose object the draft awaits, if any. */
+function awaitedKind(slot: EndSlot, awaiting: readonly string[]): PickedEndKind | null {
+  return PICKED_ENDS.find((kind) => awaiting.includes(endFieldId(slot, kind))) ?? null;
 }
 
 /**
- * How an end is chosen on the page: up to a vertex while the draft awaits its field (the end is blind until the vertex
- * is picked), else as the parameters have it.
+ * The fields the page awaits after the user chose the extent kind `kind`: that of the object of a one-sided extent up
+ * to a face, a body or a vertex until the object is picked, else none.
+ */
+export function awaitedEnds(extent: Extent, kind: ExtentKind): readonly string[] {
+  return isPicked(kind) && endAt(extent, 'end')?.type !== kind ? [endFieldId('end', kind)] : [];
+}
+
+/**
+ * How an end is chosen on the page: up to an object while the draft awaits its field (the end is as before until the
+ * object is picked), else as the parameters have it.
  */
 export function endKind(extent: Extent, slot: EndSlot, awaiting: readonly string[]): EndKind {
-  return awaiting.includes(slot) ? 'upToVertex' : (endAt(extent, slot)?.type ?? 'blind');
+  return awaitedKind(slot, awaiting) ?? endAt(extent, slot)?.type ?? 'blind';
 }
 
 /**
- * How the extent is chosen on the page: as the parameters have it, or up to a vertex while the draft awaits the vertex
+ * How the extent is chosen on the page: as the parameters have it, or up to an object while the draft awaits the object
  * of a one-sided extent.
  */
 export function extentKind(extent: Extent, awaiting: readonly string[]): ExtentKind {
   return extent.type === 'oneSide' ? endKind(extent, 'end', awaiting) : extent.type;
 }
 
-/** The fields of every end, by id. */
-const END_SLOTS: ReadonlySet<string> = new Set([...ONE_SIDE_SLOTS, ...TWO_SIDES_SLOTS]);
+/** The fields of the objects of every end, by id. */
+const END_FIELD_IDS: ReadonlySet<string> = new Set(
+  END_SLOTS.flatMap((slot) => PICKED_ENDS.map((kind) => endFieldId(slot, kind))),
+);
 
 /** The awaited fields with those of the ends of the extent replaced by `ends`. */
-function withAwaitedEnds(awaiting: readonly string[], ends: readonly EndSlot[]): readonly string[] {
-  return [...awaiting.filter((id) => !END_SLOTS.has(id)), ...ends];
+function withAwaitedEnds(awaiting: readonly string[], ends: readonly string[]): readonly string[] {
+  return [...awaiting.filter((id) => !END_FIELD_IDS.has(id)), ...ends];
 }
 
 function endAt(extent: Extent, slot: EndSlot): End | null {
@@ -206,41 +239,136 @@ const REGIONS: SelectionField<'extrude'> = regionsField();
 
 const SCOPE: SelectionField<'extrude'> = scopeField();
 
-/** The field of the vertex an end goes up to. */
-function vertexField(slot: EndSlot, label: MessageKey): SelectionField<'extrude'> {
-  return {
-    id: slot,
-    label,
+/** The texts of the fields of an end up to an object, by its kind: the label per end, and the hint. */
+const END_FIELD_TEXTS: {
+  readonly [K in PickedEndKind]: { readonly labels: Readonly<Record<EndSlot, MessageKey>>; readonly hint: MessageKey };
+} = {
+  upToFace: {
+    labels: { end: 'extrude.face', first: 'extrude.firstFace', second: 'extrude.secondFace' },
+    hint: 'planeChoice.hint',
+  },
+  upToBody: {
+    labels: { end: 'extrude.body', first: 'extrude.firstBody', second: 'extrude.secondBody' },
+    hint: 'extrude.bodyHint',
+  },
+  upToVertex: {
+    labels: { end: 'extrude.vertex', first: 'extrude.firstVertex', second: 'extrude.secondVertex' },
     hint: 'extrude.vertexHint',
-    kinds: ['vertex'],
-    items(spec) {
-      const end = endAt(spec.extent, slot);
-      return end?.type === 'upToVertex' ? [{ kind: 'name', name: end.vertex }] : [];
+  },
+};
+
+/** What the 3D view lets the user pick for an end up to an object of the kind: a face picks the body it belongs to. */
+const END_FIELD_KINDS: { readonly [K in PickedEndKind]: SelectionField<'extrude'>['kinds'] } = {
+  upToFace: ['basePlane', 'face', 'plane'],
+  upToBody: ['face'],
+  upToVertex: ['vertex', 'sketchPoint'],
+};
+
+/** The item of an end up to an object: the object; none for another end. */
+function endItems(end: End | null): readonly PickedItem[] {
+  switch (end?.type) {
+    case 'upToFace':
+      return end.plane.type === 'base'
+        ? [{ kind: 'basePlane', plane: end.plane.plane }]
+        : [{ kind: 'name', name: end.plane.reference }];
+    case 'upToBody':
+      return [{ kind: 'name', name: end.body }];
+    case 'upToVertex':
+      return [{ kind: 'name', name: end.vertex }];
+    case 'blind':
+    case 'upToNext':
+    case 'throughAll':
+    case undefined:
+      return [];
+  }
+}
+
+/** The end of an end of the kind `kind` up to an object, with every name replaced by `rename`. */
+function renamedEnd(end: End, rename: (name: number) => number): End {
+  switch (end.type) {
+    case 'upToFace':
+      return end.plane.type === 'base'
+        ? end
+        : { ...end, plane: { type: 'on', reference: rename(end.plane.reference) } };
+    case 'upToBody':
+      return { ...end, body: rename(end.body) };
+    case 'upToVertex':
+      return { ...end, vertex: rename(end.vertex) };
+    case 'blind':
+    case 'upToNext':
+    case 'throughAll':
+      return end;
+  }
+}
+
+/**
+ * The field of the object the end at `slot` goes up to while it is of the kind `kind`: a face, a base plane or a
+ * construction plane up to a face, a body by one of its faces, a vertex or a point of a sketch. It holds one item, which
+ * a pick replaces; removing it makes the end blind again. Whether a face is planar is the kernel's decision.
+ */
+function endField(slot: EndSlot, kind: PickedEndKind): SelectionField<'extrude'> {
+  const { labels, hint } = END_FIELD_TEXTS[kind];
+  const at = (spec: ExtrudeSpec): End | null => {
+    const end = endAt(spec.extent, slot);
+    return end?.type === kind ? end : null;
+  };
+  const withEndOf = (spec: ExtrudeSpec, end: End | null): ExtrudeSpec | null =>
+    end === null ? null : { ...spec, extent: withEnd(spec.extent, slot, end) };
+  return {
+    id: endFieldId(slot, kind),
+    label: labels[slot],
+    hint,
+    kinds: END_FIELD_KINDS[kind],
+    items: (spec) => endItems(at(spec)),
+    pick(spec, hit, state) {
+      switch (kind) {
+        case 'upToFace': {
+          const plane = pickedChoice(hit);
+          return withEndOf(spec, plane === null ? null : { type: 'upToFace', plane });
+        }
+        case 'upToBody': {
+          const body = pickedBody(hit, state);
+          return withEndOf(spec, body === null ? null : { type: 'upToBody', body });
+        }
+        case 'upToVertex': {
+          const point = pickedPoint(hit);
+          return withEndOf(spec, point?.type === 'on' ? { type: 'upToVertex', vertex: point.reference } : null);
+        }
+      }
     },
-    pick: (spec, hit) =>
-      hit.kind === 'vertex'
-        ? { ...spec, extent: withEnd(spec.extent, slot, { type: 'upToVertex', vertex: hit.name }) }
-        : null,
     remove: (spec) => ({
       ...spec,
       extent: withEnd(spec.extent, slot, { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH }),
     }),
     renamed(spec, rename) {
-      const end = endAt(spec.extent, slot);
-      return end?.type === 'upToVertex'
-        ? { ...spec, extent: withEnd(spec.extent, slot, { type: 'upToVertex', vertex: rename(end.vertex) }) }
-        : spec;
+      const end = at(spec);
+      return end === null ? spec : { ...spec, extent: withEnd(spec.extent, slot, renamedEnd(end, rename)) };
     },
   };
 }
 
-const END_VERTEX = vertexField('end', 'extrude.vertex');
-const FIRST_VERTEX = vertexField('first', 'extrude.firstVertex');
-const SECOND_VERTEX = vertexField('second', 'extrude.secondVertex');
+/** The fields of the objects of the ends, by end and kind. */
+const END_FIELDS: Readonly<Record<EndSlot, { readonly [K in PickedEndKind]: SelectionField<'extrude'> }>> = {
+  end: {
+    upToFace: endField('end', 'upToFace'),
+    upToBody: endField('end', 'upToBody'),
+    upToVertex: endField('end', 'upToVertex'),
+  },
+  first: {
+    upToFace: endField('first', 'upToFace'),
+    upToBody: endField('first', 'upToBody'),
+    upToVertex: endField('first', 'upToVertex'),
+  },
+  second: {
+    upToFace: endField('second', 'upToFace'),
+    upToBody: endField('second', 'upToBody'),
+    upToVertex: endField('second', 'upToVertex'),
+  },
+};
 
 /**
- * Whether an end is valid: up to a vertex always (it has its vertex), through all always (the kernel derives its
- * length), blind with a positive length.
+ * Whether an end is valid: up to an object always (it has its object), up to next and through all always (the kernel
+ * finds the end), blind with a positive length.
  */
 function positive(end: End): boolean {
   return end.type !== 'blind' || end.length > 0;
@@ -290,16 +418,16 @@ interface EndEditorProps extends Omit<FeaturePageProps<'extrude'>, 'failure'> {
 }
 
 /**
- * The editor of one end: blind with its length, up to a vertex, or through all without a length. Choosing a vertex,
- * and removing the picked one, makes the draft await the vertex's field; picking one, or choosing another kind, ends
- * that.
+ * The editor of one end: blind with its length, up to the next body or through all without anything to choose, or up
+ * to a face, a body or a vertex with its field. Choosing one of those, and removing the picked object, makes the draft
+ * await the object's field; picking one, or choosing another kind, ends that.
  */
 function EndEditor({ spec, awaiting, change, slot, choosable, leading }: EndEditorProps) {
   const { ui } = useUiContext();
   const end = endAt(spec.extent, slot);
   const kind = endKind(spec.extent, slot, awaiting);
-  const field = slot === 'end' ? END_VERTEX : slot === 'first' ? FIRST_VERTEX : SECOND_VERTEX;
-  const others = awaiting.filter((id) => id !== slot);
+  const own = new Set(PICKED_ENDS.map((picked) => endFieldId(slot, picked)));
+  const others = awaiting.filter((id) => !own.has(id));
   return (
     <>
       {choosable && (
@@ -313,9 +441,11 @@ function EndEditor({ spec, awaiting, change, slot, choosable, leading }: EndEdit
               change({ ...spec, extent: withEnd(spec.extent, slot, blind) }, others);
             } else if (next === 'throughAll') {
               change({ ...spec, extent: withEnd(spec.extent, slot, THROUGH_ALL) }, others);
+            } else if (next === 'upToNext') {
+              change({ ...spec, extent: withEnd(spec.extent, slot, UP_TO_NEXT) }, others);
             } else {
-              ui.setState({ activeField: slot });
-              change(spec, end?.type === 'upToVertex' ? others : [...others, slot]);
+              ui.setState({ activeField: endFieldId(slot, next) });
+              change(spec, end?.type === next ? others : [...others, endFieldId(slot, next)]);
             }
           }}
         />
@@ -329,8 +459,12 @@ function EndEditor({ spec, awaiting, change, slot, choosable, leading }: EndEdit
           change={(length) => change({ ...spec, extent: withEnd(spec.extent, slot, { type: 'blind', length }) })}
         />
       )}
-      {kind === 'upToVertex' && (
-        <SelectionBox field={field} spec={spec} change={(next) => change(next, [...others, slot])} />
+      {isPicked(kind) && (
+        <SelectionBox
+          field={END_FIELDS[slot][kind]}
+          spec={spec}
+          change={(next) => change(next, [...others, endFieldId(slot, kind)])}
+        />
       )}
     </>
   );
@@ -367,14 +501,14 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
           options={EXTENT_OPTIONS}
           leading={kind !== 'symmetric' && !atLength ? direction : undefined}
           change={(next) => {
-            if (next === 'upToVertex') {
-              ui.setState({ activeField: 'end' });
+            if (isPicked(next)) {
+              ui.setState({ activeField: endFieldId('end', next) });
             }
             const nextExtent = withExtentKind(extent, next);
             change({ ...spec, extent: nextExtent }, withAwaitedEnds(awaiting, awaitedEnds(nextExtent, next)));
           }}
         />
-        {(kind === 'blind' || kind === 'upToVertex') && (
+        {(kind === 'blind' || isPicked(kind)) && (
           <EndEditor {...props} slot="end" choosable={false} leading={atLength ? direction : undefined} />
         )}
         {kind === 'symmetric' && extent.type === 'symmetric' && (
@@ -402,7 +536,7 @@ export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
   kind: 'extrude',
   icon: 'extrude',
   label: 'token.Extrude',
-  fields: () => [REGIONS, END_VERTEX, FIRST_VERTEX, SECOND_VERTEX, SCOPE],
+  fields: () => [REGIONS, ...END_SLOTS.flatMap((slot) => PICKED_ENDS.map((kind) => END_FIELDS[slot][kind])), SCOPE],
   previewable: complete,
   previewModes: true,
   complete,

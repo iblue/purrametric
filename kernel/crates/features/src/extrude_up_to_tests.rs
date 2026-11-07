@@ -1,0 +1,712 @@
+//! Tests of the ends of an extrusion up to a face, up to the next body and up to a body: where a side ends against a
+//! blind side of the same length (the special case against the general one), a slanted cap on a tilted plane, a cut
+//! from a face through a wall into a cavity, a boss added up to a body, two sides of which one ends at a body against
+//! one prism, the references of the ends, and the failures.
+
+use std::f64::consts::PI;
+use std::sync::Arc;
+
+use pm_analysis::prelude::*;
+use pm_naming::{Name, NameBody, Reference, Token};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_sketch::{EntityGeometry, LineEntity, SketchEdit};
+
+use crate::prelude::*;
+use crate::tests::{Collect, body_reference, circle, created, extrude_into, heights_of_last, locations_at, near};
+use crate::tests::{rectangle, sketch_on, slanted_prism};
+use crate::{
+    BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, ParameterError, Part, PlaneChoice,
+    PlaneDefinition, PlaneFeature, ToolOperation,
+};
+
+fn new_part() -> Part {
+    Part::new(Arc::new(Collect::default()))
+}
+
+/// One side ending at `end`.
+fn one_side(end: EndCondition) -> ExtrudeExtent {
+    ExtrudeExtent::OneSide(end)
+}
+
+/// A box from the rectangle (x, y, width, depth) on Top, `height` high, as a new body; the index of the extrusion.
+fn block(part: &mut Part, (x, y, width, depth): (f64, f64, f64, f64), height: f64) -> usize {
+    let sketch = sketch_on(part, PlaneChoice::Base(BasePlane::Top), &rectangle(x, y, width, depth));
+    extrude_into(
+        part,
+        sketch,
+        &[0],
+        one_side(EndCondition::Blind(height)),
+        false,
+        ToolOperation::NewBody,
+    )
+    .expect("the box extrudes")
+}
+
+/// The face the feature at `at` created in the role `role`, as a reference in the state after it.
+fn face_of(part: &Part, at: usize, role: Token) -> Reference {
+    let state = part.state_after(at).expect("computed");
+    let feature = part.features()[at].name();
+    let face = state
+        .world()
+        .faces()
+        .iter()
+        .map(|(_, f)| f.name().clone())
+        .find(|n| matches!(n.body(), NameBody::Created { creator, role: r, .. } if creator == feature && *r == role))
+        .expect("the feature created a face in the role");
+    Reference::new(state, face).expect("the face exists")
+}
+
+/// The body the feature at `at` created, as a reference in the state after it.
+fn body_of(part: &Part, at: usize) -> Reference {
+    let state = part.state_after(at).expect("computed");
+    let feature = part.features()[at].name();
+    let body = state
+        .bodies()
+        .iter()
+        .map(|&b| state.world().body(b).name().clone())
+        .find(|n| matches!(n.body(), NameBody::Created { creator, .. } if creator == feature))
+        .expect("the feature created a body");
+    Reference::new(state, body).expect("the body exists")
+}
+
+/// The volumes of the bodies of the state after `at`, ascending.
+fn volumes(part: &Part, at: usize) -> Vec<f64> {
+    let state = part.state_after(at).expect("computed");
+    let mut volumes: Vec<f64> = state
+        .bodies()
+        .iter()
+        .map(|&b| {
+            state
+                .world()
+                .body(b)
+                .mass_properties(LINEAR_RESOLUTION)
+                .expect("converges")
+                .volume
+        })
+        .collect();
+    volumes.sort_by(f64::total_cmp);
+    volumes
+}
+
+/// The volume of the body the feature at `at` created.
+fn volume_of(part: &Part, at: usize) -> f64 {
+    let state = part.state_after(at).expect("computed");
+    let body = body_of(part, at);
+    let Some(crate::Located::Body(b)) = state.locate(body.name()) else {
+        panic!("a body");
+    };
+    state
+        .world()
+        .body(b)
+        .mass_properties(LINEAR_RESOLUTION)
+        .expect("converges")
+        .volume
+}
+
+/// The faces of the body the feature at `at` created, as (role, sources) without the feature, sorted: what tells the
+/// faces of two extrusions of the same sketch apart from each other, apart from their creator.
+fn faces_of(part: &Part, at: usize) -> Vec<(Token, Vec<Name>)> {
+    let state = part.state_after(at).expect("computed");
+    let body = body_of(part, at);
+    let Some(crate::Located::Body(b)) = state.locate(body.name()) else {
+        panic!("a body");
+    };
+    let mut faces: Vec<(Token, Vec<Name>)> = state
+        .world()
+        .body(b)
+        .faces()
+        .map(|f| match f.name().body() {
+            NameBody::Created { role, sources, .. } => (*role, sources.clone()),
+            other => panic!("a face of an extrusion is created by it, not {other:?}"),
+        })
+        .collect();
+    faces.sort();
+    faces
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-6 * b.abs().max(1.0)
+}
+
+/// Replaces the newest feature by an extrusion of the first region of the sketch at `sketch` with `extent` (`flip`
+/// against the normal) and `operation`; its index or the error.
+fn extrude_again(
+    part: &mut Part,
+    sketch: usize,
+    extent: ExtrudeExtent,
+    flip: bool,
+    operation: ToolOperation,
+) -> Result<usize, FeatureError> {
+    part.set_rollback(sketch + 1);
+    extrude_into(part, sketch, &[0], extent, flip, operation)
+}
+
+#[test]
+fn an_end_up_to_a_plane_parallel_to_the_sketch_is_the_length_to_it() {
+    // The block 20 × 10 × 5 on Top, and a square beside it on Top.
+    let mut part = new_part();
+    let a = block(&mut part, (0.0, 0.0, 20.0, 10.0), 5.0);
+    let top_of_a = face_of(&part, a, Token::End);
+    let sketch = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &rectangle(40.0, 0.0, 5.0, 5.0),
+    );
+    let blind = extrude_into(
+        &mut part,
+        sketch,
+        &[0],
+        one_side(EndCondition::Blind(5.0)),
+        false,
+        ToolOperation::NewBody,
+    )
+    .expect("extrudes");
+    let (blind_faces, blind_volume) = (faces_of(&part, blind), volume_of(&part, blind));
+
+    // Up to the top of the block: the same body as the blind end of 5, its cap named End as well.
+    let up = one_side(EndCondition::UpToFace(PlaneChoice::On(top_of_a.clone())));
+    let at = extrude_again(&mut part, sketch, up, false, ToolOperation::NewBody).expect("extrudes");
+    let (low, high) = heights_of_last(part.state_after(at).expect("computed"));
+    assert!(near(low, 0.0) && near(high, 5.0), "{low} {high}");
+    assert_eq!(faces_of(&part, at), blind_faces);
+    assert!(close(volume_of(&part, at), blind_volume));
+    assert!(locations_at(&part, at).is_empty(), "an end up to a face has no length");
+
+    // Up to a construction plane 7 above Top.
+    part.set_rollback(sketch + 1);
+    let name = part.new_feature_name(Token::Plane);
+    let definition = PlaneDefinition::Offset {
+        base: PlaneChoice::Base(BasePlane::Top),
+        distance: 7.0,
+        reverse: false,
+    };
+    let plane = part.insert(Feature::Plane(PlaneFeature::new(name.clone(), definition, false)));
+    part.regenerate(plane).expect("the plane regenerates");
+    let plane_reference = Reference::new(part.state_after(plane).expect("computed"), name).expect("the plane");
+    let up = one_side(EndCondition::UpToFace(PlaneChoice::On(plane_reference)));
+    let at = extrude_into(&mut part, sketch, &[0], up, false, ToolOperation::NewBody).expect("extrudes");
+    let (low, high) = heights_of_last(part.state_after(at).expect("computed"));
+    assert!(near(low, 0.0) && near(high, 7.0), "{low} {high}");
+
+    // From the top of the block down to the base plane Top: the block once more.
+    part.set_rollback(sketch);
+    let on_top = sketch_on(&mut part, PlaneChoice::On(top_of_a), &rectangle(2.0, 2.0, 3.0, 3.0));
+    let down = one_side(EndCondition::UpToFace(PlaneChoice::Base(BasePlane::Top)));
+    let at = extrude_into(&mut part, on_top, &[0], down.clone(), true, ToolOperation::NewBody).expect("extrudes");
+    assert!(close(volume_of(&part, at), 45.0), "{}", volume_of(&part, at));
+
+    // Up from the top of the block to Top, behind the sketch: the plane is not ahead.
+    let behind = extrude_again(&mut part, on_top, down, false, ToolOperation::NewBody).expect_err("Top is behind");
+    assert!(
+        matches!(behind, FeatureError::Parameter(ParameterError::EndPlaneNotAhead { distance }) if near(distance, -5.0)),
+        "{behind:?}"
+    );
+}
+
+#[test]
+fn an_end_up_to_a_point_of_a_sketch_is_the_length_to_its_plane() {
+    // A point at (3, 7) of a sketch on Front lies 7 above Top; a square on Top extruded up to it is 7 high.
+    let mut part = new_part();
+    let marks = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Front),
+        &[SketchEdit::AddPoint {
+            position: Vec3::new(3.0, 7.0, 0.0),
+        }],
+    );
+    let state = part.state_after(marks).expect("computed");
+    let sketch = &state.sketch(part.features()[marks].name()).expect("the sketch").sketch;
+    let point = sketch
+        .points()
+        .filter(|&(id, _)| id != sketch.origin())
+        .map(|(_, p)| p.name.clone())
+        .next()
+        .expect("the point");
+    let point = Reference::new(state, point).expect("the point exists");
+    let square = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &rectangle(0.0, 0.0, 2.0, 2.0),
+    );
+    let up = one_side(EndCondition::UpToVertex(point.clone()));
+    let at = extrude_into(&mut part, square, &[0], up.clone(), false, ToolOperation::NewBody).expect("extrudes");
+    let (low, high) = heights_of_last(part.state_after(at).expect("computed"));
+    assert!(near(low, 0.0) && near(high, 7.0), "{low} {high}");
+    let wrong = extrude_again(&mut part, square, up, true, ToolOperation::NewBody).expect_err("behind");
+    assert!(
+        matches!(&wrong, FeatureError::Parameter(ParameterError::EndOnWrongSide { vertex, distance })
+            if vertex == point.name() && near(*distance, -7.0)),
+        "{wrong:?}"
+    );
+}
+
+/// A wedge over the triangle (0, 0), (10, 0), (0, 10) of a sketch on Front, extruded 10 along −Y; returns its face
+/// over the slanted side, in the plane x + z = 10 with the normal (1, 0, 1) / √2.
+fn wedge(part: &mut Part) -> Reference {
+    let corners = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)];
+    let mut edits: Vec<SketchEdit> = corners
+        .iter()
+        .map(|&(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .collect();
+    for i in 0..3 {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(i),
+                end: created((i + 1) % 3),
+            }),
+            construction: false,
+        });
+    }
+    let sketch = sketch_on(part, PlaneChoice::Base(BasePlane::Front), &edits);
+    let prism = extrude_into(
+        part,
+        sketch,
+        &[0],
+        one_side(EndCondition::Blind(10.0)),
+        false,
+        ToolOperation::NewBody,
+    )
+    .expect("extrudes");
+    let slanted = Name::numbered(Some(part.features()[sketch].name().clone()), Token::Line, 2);
+    let state = part.state_after(prism).expect("computed");
+    let face = state
+        .world()
+        .faces()
+        .iter()
+        .map(|(_, f)| f.name().clone())
+        .find(|n| matches!(n.body(), NameBody::Created { role: Token::Side, sources, .. } if sources[0] == slanted))
+        .expect("the face over the slanted side");
+    Reference::new(state, face).expect("the face exists")
+}
+
+#[test]
+fn an_end_up_to_a_tilted_plane_is_a_slanted_cap_on_its_extension() {
+    let mut part = new_part();
+    let slanted = wedge(&mut part);
+    let up = || one_side(EndCondition::UpToFace(PlaneChoice::On(slanted.clone())));
+    // The square x ∈ [1, 3], y ∈ [5, 7] on Top lies beside the wedge, under the extension of its slanted face: the
+    // height is 10 − x, the volume 2 · ∫ (10 − x) dx over [1, 3] = 32.
+    let sketch = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &rectangle(1.0, 5.0, 2.0, 2.0),
+    );
+    let at = extrude_into(&mut part, sketch, &[0], up(), false, ToolOperation::NewBody).expect("extrudes");
+    assert!(close(volume_of(&part, at), 32.0), "{}", volume_of(&part, at));
+    let (low, high) = heights_of_last(part.state_after(at).expect("computed"));
+    assert!(near(low, 0.0) && near(high, 9.0), "{low} {high}");
+    let roles: Vec<Token> = faces_of(&part, at).into_iter().map(|(role, _)| role).collect();
+    let mut expected = vec![
+        Token::Side,
+        Token::Side,
+        Token::Side,
+        Token::Side,
+        Token::Start,
+        Token::End,
+    ];
+    expected.sort();
+    assert_eq!(
+        roles, expected,
+        "four sides, the start and the slanted cap named as the end"
+    );
+
+    // Downwards the plane lies behind the sketch: 9 above it at x = 1, 7 at x = 3; the least distance is −9.
+    let behind = extrude_again(&mut part, sketch, up(), true, ToolOperation::NewBody).expect_err("behind");
+    assert!(
+        matches!(behind, FeatureError::Parameter(ParameterError::EndPlaneNotAhead { distance }) if near(distance, -9.0)),
+        "{behind:?}"
+    );
+
+    // The square x ∈ [8, 12] crosses the line where the plane meets Top: at x = 12 it lies 2 below the sketch.
+    part.set_rollback(sketch);
+    let across = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &rectangle(8.0, 5.0, 4.0, 2.0),
+    );
+    let crossing = extrude_into(&mut part, across, &[0], up(), false, ToolOperation::NewBody).expect_err("crosses");
+    assert!(
+        matches!(crossing, FeatureError::Parameter(ParameterError::EndPlaneNotAhead { distance }) if near(distance, -2.0)),
+        "{crossing:?}"
+    );
+}
+
+#[test]
+fn an_end_up_to_a_plane_along_the_direction_or_a_curved_face_fails() {
+    let mut part = new_part();
+    let upright = slanted_prism(&mut part);
+    let sketch = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &rectangle(20.0, 0.0, 2.0, 2.0),
+    );
+    let along = one_side(EndCondition::UpToFace(PlaneChoice::On(upright)));
+    let error = extrude_into(&mut part, sketch, &[0], along, false, ToolOperation::NewBody).expect_err("along");
+    assert!(
+        matches!(error, FeatureError::Parameter(ParameterError::EndPlaneAlongDirection)),
+        "{error:?}"
+    );
+
+    part.set_rollback(sketch);
+    let disc = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Front), &circle(30.0, 3.0, 2.0));
+    let cylinder = extrude_into(
+        &mut part,
+        disc,
+        &[0],
+        one_side(EndCondition::Blind(10.0)),
+        false,
+        ToolOperation::NewBody,
+    )
+    .expect("extrudes");
+    let mantle = face_of(&part, cylinder, Token::Side);
+    let sketch = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &rectangle(29.0, -6.0, 2.0, 2.0),
+    );
+    let curved = one_side(EndCondition::UpToFace(PlaneChoice::On(mantle.clone())));
+    let error = extrude_into(&mut part, sketch, &[0], curved, false, ToolOperation::NewBody).expect_err("curved");
+    assert!(
+        matches!(&error, FeatureError::Parameter(ParameterError::NotPlanarFace { face }) if face == mantle.name()),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_cut_up_to_next_from_a_face_goes_through_the_wall_into_the_cavity() {
+    // The block 20 × 10 × 10 with a pocket 16 × 6 × 4 from below: its ceiling lies at z = 4. A circle of radius 2 on
+    // the top cut down up to next goes through the wall above the pocket and stops at it, as a cut 6 deep does.
+    let mut part = new_part();
+    let a = block(&mut part, (0.0, 0.0, 20.0, 10.0), 10.0);
+    let top = face_of(&part, a, Token::End);
+    let pocket = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &rectangle(2.0, 2.0, 16.0, 6.0),
+    );
+    let scope = vec![body_reference(&part, a)];
+    extrude_into(
+        &mut part,
+        pocket,
+        &[0],
+        one_side(EndCondition::Blind(4.0)),
+        false,
+        ToolOperation::Remove(scope.clone()),
+    )
+    .expect("the pocket is cut");
+    let hole = sketch_on(&mut part, PlaneChoice::On(top), &circle(10.0, 5.0, 2.0));
+    let expected = 2000.0 - 16.0 * 6.0 * 4.0 - PI * 4.0 * 6.0;
+    let mut faces = Vec::new();
+    for end in [EndCondition::UpToNext, EndCondition::Blind(6.0)] {
+        let at = extrude_again(
+            &mut part,
+            hole,
+            one_side(end.clone()),
+            true,
+            ToolOperation::Remove(scope.clone()),
+        )
+        .expect("the hole is cut");
+        let state = part.state_after(at).expect("computed");
+        assert_eq!(state.bodies().len(), 1, "{end:?}");
+        let body = state.world().body(state.bodies()[0]);
+        faces.push(body.faces().count());
+        assert!(
+            close(volumes(&part, at)[0], expected),
+            "{end:?}: {:?}",
+            volumes(&part, at)
+        );
+    }
+    assert_eq!(faces[0], faces[1], "up to next and the blind cut leave the same faces");
+
+    // Up to the body itself ends there too, and upwards there is nothing to reach.
+    let a_body = body_reference(&part, a);
+    let at = extrude_again(
+        &mut part,
+        hole,
+        one_side(EndCondition::UpToBody(a_body)),
+        true,
+        ToolOperation::Remove(scope.clone()),
+    )
+    .expect("the hole is cut");
+    assert!(close(volumes(&part, at)[0], expected));
+    let up = extrude_again(
+        &mut part,
+        hole,
+        one_side(EndCondition::UpToNext),
+        false,
+        ToolOperation::Remove(scope),
+    )
+    .expect_err("nothing above the top");
+    assert!(
+        matches!(&up, FeatureError::Parameter(ParameterError::EndNotReached(regions)) if regions.len() == 1),
+        "{up:?}"
+    );
+}
+
+#[test]
+fn a_cut_up_to_next_reaching_beyond_the_part_cuts_where_the_material_is() {
+    // The block 20 × 10 × 10 and a circle of radius 2 on its top at its edge x = 20: half the disc lies beyond the
+    // block. Up to next the half on the block goes through to the bottom; the half beside it removes nothing.
+    let mut part = new_part();
+    let a = block(&mut part, (0.0, 0.0, 20.0, 10.0), 10.0);
+    let top = face_of(&part, a, Token::End);
+    let edge = sketch_on(&mut part, PlaneChoice::On(top), &circle(20.0, 5.0, 2.0));
+    let scope = vec![body_reference(&part, a)];
+    let expected = 2000.0 - PI * 4.0 / 2.0 * 10.0;
+    for end in [EndCondition::UpToNext, EndCondition::Blind(10.0)] {
+        let at = extrude_again(
+            &mut part,
+            edge,
+            one_side(end.clone()),
+            true,
+            ToolOperation::Remove(scope.clone()),
+        )
+        .expect("the groove is cut");
+        assert!(
+            close(volumes(&part, at)[0], expected),
+            "{end:?}: {:?}",
+            volumes(&part, at)
+        );
+    }
+    // Up to the block itself the half beside it has no end, and neither has a new body up to next.
+    let cases = [
+        (
+            EndCondition::UpToBody(body_reference(&part, a)),
+            ToolOperation::Remove(scope),
+        ),
+        (EndCondition::UpToNext, ToolOperation::NewBody),
+    ];
+    for (end, operation) in cases {
+        let error = extrude_again(&mut part, edge, one_side(end.clone()), true, operation).expect_err("not reached");
+        assert!(
+            matches!(error, FeatureError::Parameter(ParameterError::EndNotReached(_))),
+            "{end:?}: {error:?}"
+        );
+    }
+}
+
+/// A part with the body C over x ∈ [0, 10], y ∈ [5, 15] and the body B over x ∈ [0, 20], y ∈ [20, 30], both
+/// z ∈ [0, 5]; the indices of the extrusions of C and B.
+fn two_walls(part: &mut Part) -> (usize, usize) {
+    let c = block(part, (0.0, 5.0, 10.0, 10.0), 5.0);
+    let b = block(part, (0.0, 20.0, 20.0, 10.0), 5.0);
+    (c, b)
+}
+
+#[test]
+fn an_end_up_to_next_stops_at_the_first_body_ahead_and_up_to_a_body_at_that_one() {
+    // A rectangle on Front (y = 0), x ∈ [2, 5], z ∈ [1, 3], extruded along +Y (Front's normal is −Y, so flipped).
+    let mut part = new_part();
+    let (_, b) = two_walls(&mut part);
+    let in_front_of_c = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Front),
+        &rectangle(2.0, 1.0, 3.0, 2.0),
+    );
+    let next = extrude_into(
+        &mut part,
+        in_front_of_c,
+        &[0],
+        one_side(EndCondition::UpToNext),
+        true,
+        ToolOperation::NewBody,
+    )
+    .expect("extrudes");
+    let (next_faces, next_volume) = (faces_of(&part, next), volume_of(&part, next));
+    assert!(close(next_volume, 30.0), "up to C at y = 5: {next_volume}");
+    let blind = extrude_again(
+        &mut part,
+        in_front_of_c,
+        one_side(EndCondition::Blind(5.0)),
+        true,
+        ToolOperation::NewBody,
+    )
+    .expect("extrudes");
+    assert_eq!(
+        next_faces,
+        faces_of(&part, blind),
+        "the faces of a blind extrusion as long, the end named End"
+    );
+    assert!(close(volume_of(&part, blind), next_volume));
+
+    // Up to B passes C and stops at B, y = 20.
+    let to_b = one_side(EndCondition::UpToBody(body_of(&part, b)));
+    let at = extrude_again(&mut part, in_front_of_c, to_b, true, ToolOperation::NewBody).expect("extrudes");
+    assert!(close(volume_of(&part, at), 120.0), "{}", volume_of(&part, at));
+
+    // Beside C up to next reaches B.
+    part.set_rollback(in_front_of_c);
+    let beside_c = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Front),
+        &rectangle(12.0, 1.0, 3.0, 2.0),
+    );
+    let at = extrude_into(
+        &mut part,
+        beside_c,
+        &[0],
+        one_side(EndCondition::UpToNext),
+        true,
+        ToolOperation::NewBody,
+    )
+    .expect("extrudes");
+    assert!(close(volume_of(&part, at), 120.0), "{}", volume_of(&part, at));
+}
+
+#[test]
+fn an_end_up_to_next_fails_where_the_profile_or_part_of_it_meets_no_body() {
+    let mut part = new_part();
+    two_walls(&mut part);
+    let marker = part.features().len();
+    // x ∈ [18, 22]: beyond x = 20 the profile passes B.
+    let cases = [((18.0, 1.0, 4.0, 2.0), true), ((2.0, 1.0, 3.0, 2.0), false)];
+    for (rect, flip) in cases {
+        part.set_rollback(marker);
+        let (x, z, w, h) = rect;
+        let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Front), &rectangle(x, z, w, h));
+        let error = extrude_into(
+            &mut part,
+            sketch,
+            &[0],
+            one_side(EndCondition::UpToNext),
+            flip,
+            ToolOperation::NewBody,
+        )
+        .expect_err("not reached");
+        assert!(
+            matches!(&error, FeatureError::Parameter(ParameterError::EndNotReached(regions)) if regions.len() == 1),
+            "{rect:?} {flip}: {error:?}"
+        );
+    }
+
+    // A part without a body has nothing next.
+    let mut empty = new_part();
+    let sketch = sketch_on(
+        &mut empty,
+        PlaneChoice::Base(BasePlane::Top),
+        &rectangle(0.0, 0.0, 1.0, 1.0),
+    );
+    let error = extrude_into(
+        &mut empty,
+        sketch,
+        &[0],
+        one_side(EndCondition::UpToNext),
+        false,
+        ToolOperation::NewBody,
+    )
+    .expect_err("no body");
+    assert!(
+        matches!(error, FeatureError::Parameter(ParameterError::EndNotReached(_))),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_boss_up_to_next_is_added_to_the_body_it_meets() {
+    let mut part = new_part();
+    let (c, _) = two_walls(&mut part);
+    let sketch = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Front),
+        &rectangle(2.0, 1.0, 3.0, 2.0),
+    );
+    let scope = vec![body_of(&part, c)];
+    let at = extrude_into(
+        &mut part,
+        sketch,
+        &[0],
+        one_side(EndCondition::UpToNext),
+        true,
+        ToolOperation::Add(scope),
+    )
+    .expect("the boss is added");
+    let got = volumes(&part, at);
+    assert!(
+        got.len() == 2 && close(got[0], 500.0 + 30.0) && close(got[1], 1000.0),
+        "C with the boss, and B: {got:?}"
+    );
+}
+
+#[test]
+fn two_sides_of_which_one_ends_at_a_body_are_one_tool_as_two_lengths() {
+    // Along +Y up to C at y = 5, and 3 back to y = −3: the faces and the volume of the two blind sides 5 and 3.
+    let mut part = new_part();
+    two_walls(&mut part);
+    let sketch = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Front),
+        &rectangle(2.0, 1.0, 3.0, 2.0),
+    );
+    let two = |first| ExtrudeExtent::TwoSides {
+        first,
+        second: EndCondition::Blind(3.0),
+    };
+    let next = extrude_into(
+        &mut part,
+        sketch,
+        &[0],
+        two(EndCondition::UpToNext),
+        true,
+        ToolOperation::NewBody,
+    )
+    .expect("extrudes");
+    let (faces, volume) = (faces_of(&part, next), volume_of(&part, next));
+    assert_eq!(faces.len(), 6, "{faces:?}");
+    assert!(close(volume, 48.0), "{volume}");
+    let blind = extrude_again(
+        &mut part,
+        sketch,
+        two(EndCondition::Blind(5.0)),
+        true,
+        ToolOperation::NewBody,
+    )
+    .expect("extrudes");
+    assert_eq!(faces, faces_of(&part, blind));
+    assert!(close(volume_of(&part, blind), volume));
+}
+
+#[test]
+fn the_references_of_the_ends_follow_the_regions_and_precede_the_scope() {
+    let mut part = new_part();
+    let (c, b) = two_walls(&mut part);
+    let sketch = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Front),
+        &rectangle(2.0, 1.0, 3.0, 2.0),
+    );
+    let region = crate::tests::region_reference(&part, sketch, 0);
+    let face = face_of(&part, c, Token::Start);
+    let (body, scope) = (body_of(&part, b), body_of(&part, c));
+    let mut feature = ExtrudeFeature::new(
+        part.new_feature_name(Token::Extrude),
+        vec![region.clone()],
+        ExtrudeExtent::TwoSides {
+            first: EndCondition::UpToFace(PlaneChoice::On(face.clone())),
+            second: EndCondition::UpToBody(body.clone()),
+        },
+        false,
+        ToolOperation::Add(vec![scope.clone()]),
+    );
+    assert_eq!(feature.references(), vec![&region, &face, &body, &scope]);
+    feature.set_reference(2, scope.clone());
+    feature.set_reference(1, body.clone());
+    assert_eq!(feature.references(), vec![&region, &body, &scope, &scope]);
+    let ends = ExtrudeExtent::TwoSides {
+        first: EndCondition::UpToNext,
+        second: EndCondition::UpToFace(PlaneChoice::Base(BasePlane::Top)),
+    };
+    let feature = ExtrudeFeature::new(
+        part.new_feature_name(Token::Extrude),
+        vec![region.clone()],
+        ends,
+        false,
+        ToolOperation::NewBody,
+    );
+    assert_eq!(
+        feature.references(),
+        vec![&region],
+        "up to next and up to a base plane hold no reference"
+    );
+}

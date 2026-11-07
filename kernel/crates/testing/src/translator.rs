@@ -815,6 +815,30 @@ impl Builder<'_> {
         Ok(reversal)
     }
 
+    /// An extrude of regions of sketches, as Onshape's `extrude` defines its parameters:
+    ///
+    /// - `endBound` (by default `BLIND`): `BLIND` by `depth`, a negative depth turning the direction; `SYMMETRIC` by
+    ///   `depth` in all, half of it to each side of the sketch; `THROUGH_ALL`; `UP_TO_NEXT`; `UP_TO_SURFACE` up to the
+    ///   face or plane of `endBoundEntityFace`; `UP_TO_BODY` up to the part of `endBoundEntityBody`; `UP_TO_VERTEX` up
+    ///   to the vertex or point of a sketch of `endBoundEntityVertex` ([`Builder::end_condition`]). A bound that is not
+    ///   blind ignores the depth the program still writes (the default of the field Onshape hides): neither its value
+    ///   nor its sign acts.
+    /// - `oppositeDirection` against the normal of the sketch.
+    /// - `hasSecondDirection`: a second side with `secondDirectionBound`, `secondDirectionDepth` and the entity of its
+    ///   bound (`secondDirectionBoundEntityFace`, …), against the normal unless `secondDirectionOppositeDirection` is
+    ///   false.
+    /// - `operationType` and the scope of the operation ([`Builder::sweep`]).
+    ///
+    /// Decision for the entities of the other bounds (`endBoundEntityFace` beside `UP_TO_BODY`, `endBoundEntity` beside
+    /// `UP_TO_NEXT`, …): Onshape's extrude reads only the entity of the bound in effect, so the others are the hidden
+    /// remains of the dialog and change nothing, as `offsetDistance` without `hasOffset`. Measured on the library: 3
+    /// of the 8 extrudes up to a part carry a face beside the part. Rejected: refusing them, which would leave extrudes
+    /// unbuilt for parameters Onshape does not read.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a parameter or a value the kernel does not have, each with its own
+    /// reason; [`TranslationError::Syntax`] for a missing depth; those of [`Builder::end_condition`] and
+    /// [`Builder::sweep`].
     fn extrude(&mut self, args: &[Expr]) -> Step {
         (self.started)(self.part.features().len());
         let (id, _) = args
@@ -834,15 +858,27 @@ impl Builder<'_> {
                 | "symmetric"
                 // The offset of an end bound up to a face, which acts only with `hasOffset`; without it, it is the
                 // default (25 mm or 1 in) that the later programs of the library write. Measured: 142 of 150 parts
-                // built right among those programs carry it.
+                // built right among those programs carry it. Its direction and the offset of the second direction
+                // likewise act only with their switches.
                 | "offsetDistance"
+                | "offsetOppositeDirection"
+                | "secondDirectionOffsetDistance"
+                | "secondDirectionOffsetOppositeDirection"
                 | "hasSecondDirection"
                 | "secondDirectionDepth"
-                | "secondDirectionOppositeDirection" => true,
-                "endBound" | "secondDirectionBound" => matches!(
-                    value,
-                    Expr::Name(n) if n.ends_with(".BLIND") || n.ends_with(".SYMMETRIC") || n.ends_with(".THROUGH_ALL")
-                ),
+                | "secondDirectionOppositeDirection"
+                // Read only for their bound (see above).
+                | "endBoundEntity"
+                | "endBoundEntityFace"
+                | "endBoundEntityBody"
+                | "endBoundEntityVertex"
+                | "secondDirectionBoundEntity"
+                | "secondDirectionBoundEntityFace"
+                | "secondDirectionBoundEntityBody"
+                | "secondDirectionBoundEntityVertex" => true,
+                "endBound" | "secondDirectionBound" => {
+                    matches!(value, Expr::Name(n) if BOUNDS.iter().any(|(bound, _)| n.ends_with(bound)))
+                }
                 "hasDraft" | "hasOffset" | "hasSecondDirectionDraft" | "hasSecondDirectionOffset" => {
                     *value == Expr::Bool(false)
                 }
@@ -861,8 +897,8 @@ impl Builder<'_> {
             .get("depth")
             .and_then(Expr::number)
             .ok_or_else(|| syntax("the depth of an extrude"))?;
-        let symmetric =
-            flag("symmetric") || matches!(map.get("endBound"), Some(Expr::Name(n)) if n.ends_with(".SYMMETRIC"));
+        let first = bound(map, "endBound");
+        let symmetric = flag("symmetric") || first == Bound::Symmetric;
         // The direction of the program: along the normal of the sketch unless oppositeDirection; a negative depth
         // turns it.
         let negative = |value: f64| {
@@ -879,21 +915,11 @@ impl Builder<'_> {
                 "a value as the program gives it: its sign is a datum of the program, not a measurement",
             ) == Ordering::Equal
         };
-        // A bound through all ignores the depth the program still writes (the default of the field Onshape hides):
-        // neither its value nor its sign acts.
-        let through = |key: &str| matches!(map.get(key), Some(Expr::Name(n)) if n.ends_with(".THROUGH_ALL"));
-        let (first_through, second_through) = (through("endBound"), through("secondDirectionBound"));
-        let end = |through_all: bool, depth: f64| {
-            if through_all {
-                EndCondition::ThroughAll
-            } else {
-                EndCondition::Blind(depth.abs())
-            }
-        };
-        let turns = |through_all: bool, depth: f64| !through_all && negative(depth);
-        let none = |through_all: bool, depth: f64| !through_all && zero(depth);
-        let mut flip = flag("oppositeDirection") != turns(first_through, depth);
-        let extent = if symmetric && first_through {
+        let blind = |bound: Bound| matches!(bound, Bound::Blind | Bound::Symmetric);
+        let turns = |bound: Bound, depth: f64| blind(bound) && negative(depth);
+        let none = |bound: Bound, depth: f64| blind(bound) && zero(depth);
+        let mut flip = flag("oppositeDirection") != turns(first, depth);
+        let extent = if symmetric && first == Bound::ThroughAll {
             // Decision: Onshape's symmetric extrude through all goes through all on both sides; the kernel has no
             // symmetric extent through all, because the end of a side through all lies beyond the part by a margin
             // and no cut or intersection depends on it, so it is two sides through all.
@@ -901,9 +927,12 @@ impl Builder<'_> {
                 first: EndCondition::ThroughAll,
                 second: EndCondition::ThroughAll,
             }
-        } else if symmetric {
+        } else if symmetric && blind(first) {
             ExtrudeExtent::Symmetric(depth.abs())
+        } else if symmetric {
+            return Err(unsupported("extrude symmetric up to an object"));
         } else if flag("hasSecondDirection") {
+            let second_bound = bound(map, "secondDirectionBound");
             let second = map
                 .get("secondDirectionDepth")
                 .and_then(Expr::number)
@@ -913,28 +942,89 @@ impl Builder<'_> {
             // false), each turned by a negative depth of a blind bound. Onshape's extrude splits the tool at the
             // sketch exactly where the two differ, so they lie on opposite sides only then.
             let second_against = (map.get("secondDirectionOppositeDirection") != Some(&Expr::Bool(false)))
-                != turns(second_through, second);
+                != turns(second_bound, second);
             if second_against == flip {
                 return Err(unsupported("extrude second direction on the side of the first"));
             }
             // Decision: Onshape extrudes two directions of which one has the blind depth 0 to the other side only;
             // the kernel's two sides each need a positive length (`LengthNotPositive`), so that extrude is one side.
             // Rejected: two extrudes, which would split the faces the program names.
-            if none(first_through, depth) {
+            if none(first, depth) {
                 flip = !flip;
-                ExtrudeExtent::OneSide(end(second_through, second))
-            } else if none(second_through, second) {
-                ExtrudeExtent::OneSide(end(first_through, depth))
+                ExtrudeExtent::OneSide(self.end_condition(map, "secondDirectionBound", second_bound, second)?)
+            } else if none(second_bound, second) {
+                ExtrudeExtent::OneSide(self.end_condition(map, "endBound", first, depth)?)
             } else {
                 ExtrudeExtent::TwoSides {
-                    first: end(first_through, depth),
-                    second: end(second_through, second),
+                    first: self.end_condition(map, "endBound", first, depth)?,
+                    second: self.end_condition(map, "secondDirectionBound", second_bound, second)?,
                 }
             }
         } else {
-            ExtrudeExtent::OneSide(end(first_through, depth))
+            ExtrudeExtent::OneSide(self.end_condition(map, "endBound", first, depth)?)
         };
         self.sweep(id, map, &Sweep::Extrude { extent, flip })
+    }
+
+    /// The end condition of the bound `bound` of the extrude `map` under the key `key` (`endBound` or
+    /// `secondDirectionBound`) with the depth `depth`: blind by the magnitude of the depth, through all, up to next,
+    /// or up to the object the entity of the bound names, `<key>EntityFace`, `<key>EntityBody` or `<key>EntityVertex`
+    /// ([`Builder::end_plane`], [`Builder::end_body`], [`Builder::end_point`]).
+    ///
+    /// # Errors
+    /// [`TranslationError::Syntax`] for a missing entity; [`TranslationError::Unsupported`] for an entity of several
+    /// objects; those of the three.
+    fn end_condition(&self, map: &Expr, key: &str, bound: Bound, depth: f64) -> Result<EndCondition, TranslationError> {
+        let entity = |suffix: &str| -> Result<&Expr, TranslationError> {
+            let union = map
+                .get(&format!("{key}{suffix}"))
+                .ok_or_else(|| syntax(&format!("the entity of the bound {key}")))?;
+            single(union).ok_or_else(|| unsupported(&format!("an end {key} of several objects")))
+        };
+        Ok(match bound {
+            Bound::Blind | Bound::Symmetric => EndCondition::Blind(depth.abs()),
+            Bound::ThroughAll => EndCondition::ThroughAll,
+            Bound::UpToNext => EndCondition::UpToNext,
+            Bound::UpToFace => EndCondition::UpToFace(self.end_plane(entity("EntityFace")?)?),
+            Bound::UpToBody => EndCondition::UpToBody(self.end_body(entity("EntityBody")?)?),
+            Bound::UpToVertex => EndCondition::UpToVertex(self.end_point(entity("EntityVertex")?)?),
+        })
+    }
+
+    /// The plane an end up to a face goes to: the base plane, construction plane or face the query names
+    /// ([`Builder::plane_object`]).
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a point or a line; those of [`Builder::plane_object`].
+    fn end_plane(&self, query: &Expr) -> Result<PlaneChoice, TranslationError> {
+        match self.plane_object(query)? {
+            PlaneObject::Plane(choice) => Ok(choice),
+            PlaneObject::Point(_) | PlaneObject::Line(_) => Err(unsupported("an end up to a face that is no face")),
+        }
+    }
+
+    /// The body an end up to a part goes to: the one body the query names ([`Builder::queried_bodies`]).
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a query of several bodies; those of [`Builder::queried_bodies`].
+    fn end_body(&self, query: &Expr) -> Result<Reference, TranslationError> {
+        match self.queried_bodies(query)?.as_slice() {
+            [one] => reference(self.state(), one.clone()),
+            _ => Err(unsupported("an end up to a part named by several bodies")),
+        }
+    }
+
+    /// The vertex or point of a sketch an end up to a vertex goes to ([`Builder::plane_object`]).
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for the origin of the world, a plane or a line; those of
+    /// [`Builder::plane_object`].
+    fn end_point(&self, query: &Expr) -> Result<Reference, TranslationError> {
+        match self.plane_object(query)? {
+            PlaneObject::Point(PointChoice::On(point)) => Ok(point),
+            PlaneObject::Point(PointChoice::Origin) => Err(unsupported("an end up to the origin")),
+            PlaneObject::Plane(_) | PlaneObject::Line(_) => Err(unsupported("an end up to a vertex that is no point")),
+        }
     }
 
     /// A revolve of regions of sketches about a line of a sketch or a straight edge, as Onshape's `revolve` defines
@@ -4648,6 +4738,54 @@ fn is_world_origin(query: &Expr) -> bool {
     f == "qCreatedBy" && make == "makeId" && matches!(made.as_slice(), [Expr::String(s)] if s == "Origin.pointOp")
 }
 
+/// The bound of one direction of an extrude, without its entity ([`Builder::end_condition`] reads it). A value of
+/// [`BOUNDS`] read by [`bound`]; it has no invariant of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bound {
+    /// By the depth.
+    Blind,
+    /// By the depth in all, half of it to each side of the sketch; only for the first direction.
+    Symmetric,
+    /// Through every body.
+    ThroughAll,
+    /// Up to the next body.
+    UpToNext,
+    /// Up to a face or a plane.
+    UpToFace,
+    /// Up to a part.
+    UpToBody,
+    /// Up to a vertex or a point of a sketch.
+    UpToVertex,
+}
+
+/// The values of a bound of an extrude by the end of their name (`BoundingType.UP_TO_NEXT`,
+/// `SecondDirectionBoundingType.UP_TO_NEXT`).
+const BOUNDS: [(&str, Bound); 7] = [
+    (".BLIND", Bound::Blind),
+    (".SYMMETRIC", Bound::Symmetric),
+    (".THROUGH_ALL", Bound::ThroughAll),
+    (".UP_TO_NEXT", Bound::UpToNext),
+    (".UP_TO_SURFACE", Bound::UpToFace),
+    (".UP_TO_BODY", Bound::UpToBody),
+    (".UP_TO_VERTEX", Bound::UpToVertex),
+];
+
+/// The bound of the extrude `map` under `key`, blind if the program gives none.
+///
+/// # Preconditions
+/// The value under `key`, if any, is one of [`BOUNDS`]; the extrude checks it first.
+fn bound(map: &Expr, key: &str) -> Bound {
+    match map.get(key) {
+        None => Bound::Blind,
+        Some(Expr::Name(n)) => BOUNDS
+            .iter()
+            .find(|(end, _)| n.ends_with(end))
+            .map(|&(_, bound)| bound)
+            .expect("the extrude checked its bounds"),
+        Some(other) => panic!("the extrude checked its bounds, not {other:?}"),
+    }
+}
+
 /// An object among the entities of a construction plane.
 enum PlaneObject {
     /// A base plane, a planar face or a construction plane.
@@ -5552,6 +5690,67 @@ mod tests {
                 ),
             }
         }
+    }
+
+    #[test]
+    fn bounds_up_to_an_object_end_at_it_whatever_depth_the_program_writes() {
+        // The disc on Top, the plane of the bottom of the box, cut upwards: up to next it leaves the box at its top,
+        // up to the top face, up to the box and up to a vertex of its top it ends there too; each a hole through the
+        // box. The entities of the other bounds beside them act in none.
+        let hole = 1000.0 - std::f64::consts::PI * 4.0 * 5.0;
+        let top = extrude_query("CAP_FACE", "FACE", &["E0", "E1", "E2", "E3"], ", \"isStart\" : false");
+        let corner = extrude_query("CAP_VERTEX", "VERTEX", &["E0", "E1"], ", \"isStart\" : false");
+        let body = extrude_query("SWEPT_BODY", "BODY", &["E0", "E1", "E2", "E3"], "");
+        let cases = [
+            "\"endBound\" : BoundingType.UP_TO_NEXT, \"depth\" : -3 * mm".to_string(),
+            format!(
+                "\"endBound\" : BoundingType.UP_TO_NEXT, \"depth\" : 1 * mm, \"endBoundEntityFace\" : qUnion([{top}])"
+            ),
+            format!(
+                "\"endBound\" : BoundingType.UP_TO_SURFACE, \"depth\" : 1 * mm, \"endBoundEntityFace\" : qUnion([{top}])"
+            ),
+            format!(
+                "\"endBound\" : BoundingType.UP_TO_BODY, \"depth\" : 1 * mm, \"endBoundEntityBody\" : qUnion([{body}]), \
+                 \"endBoundEntityFace\" : qUnion([{top}])"
+            ),
+            format!(
+                "\"endBound\" : BoundingType.UP_TO_VERTEX, \"depth\" : 1 * mm, \"endBoundEntityVertex\" : qUnion([{corner}])"
+            ),
+        ];
+        for bounds in cases {
+            let translation = translate(&disc_removed(&bounds)).expect("ok");
+            assert!(
+                translation.result.is_ok(),
+                "{bounds}: {:?}",
+                translation.result.err().map(|f| f.error)
+            );
+            assert_volumes(&translation, &[hole]);
+        }
+        // Up to the top from the plane of the bottom on both sides: up and 2 down, which cuts nothing more.
+        let two = format!(
+            "\"endBound\" : BoundingType.UP_TO_SURFACE, \"depth\" : 1 * mm, \"endBoundEntityFace\" : qUnion([{top}]), \
+             \"hasSecondDirection\" : true, \"secondDirectionBound\" : SecondDirectionBoundingType.BLIND, \
+             \"secondDirectionDepth\" : 2 * mm"
+        );
+        let translation = translate(&disc_removed(&two)).expect("ok");
+        assert!(
+            translation.result.is_ok(),
+            "{:?}",
+            translation.result.err().map(|f| f.error)
+        );
+        assert_volumes(&translation, &[hole]);
+
+        // Without its entity the bound is malformed; a symmetric bound up to an object the kernel does not have.
+        let missing = disc_removed("\"endBound\" : BoundingType.UP_TO_SURFACE, \"depth\" : 1 * mm");
+        assert!(matches!(translate(&missing).err(), Some(TranslationError::Syntax(_))));
+        let symmetric =
+            disc_removed("\"endBound\" : BoundingType.UP_TO_NEXT, \"depth\" : 1 * mm, \"symmetric\" : true");
+        assert_eq!(
+            translate(&symmetric).err(),
+            Some(TranslationError::Unsupported(
+                "extrude symmetric up to an object".to_string()
+            ))
+        );
     }
 
     #[test]
@@ -7705,12 +7904,15 @@ mod tests {
                 Some(TranslationError::Unsupported(reason.to_string()))
             );
         }
-        let next = format!(
+        let offset = format!(
             "{}\nextrude(context, id + \"F1\", {{\"entities\" : {ALL_REGIONS}, \"depth\" : 5 * mm, \
-             \"endBound\" : BoundingType.UP_TO_NEXT}});",
+             \"endBound\" : BoundingType.UP_TO_NEXT, \"hasOffset\" : true, \"offsetDistance\" : 1 * mm}});",
             rectangle("")
         );
-        assert!(matches!(translate(&next).err(), Some(TranslationError::Unsupported(_))));
+        assert_eq!(
+            translate(&offset).err(),
+            Some(TranslationError::Unsupported("extrude hasOffset true".to_string()))
+        );
         let unsolved = rectangle("").replace("skSolve(sketch);", "");
         assert_eq!(
             translate(&unsolved).err(),

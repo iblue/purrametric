@@ -269,6 +269,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'planeChoice.hint':
     'Eine Grundebene (im Baum oder in der Ansicht), eine ebene Fläche oder eine Referenzebene wählen.',
   'extrude.extentSection': 'Richtung',
+  'extrude.extent.upToNext': 'Bis nächste',
+  'extrude.extent.upToFace': 'Bis Fläche',
+  'extrude.extent.upToBody': 'Bis Körper',
   'extrude.extent.upToVertex': 'Bis Eckpunkt',
   'extrude.firstEnd': 'Richtung 1',
   'extrude.secondEnd': 'Richtung 2',
@@ -277,7 +280,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'extrude.vertex': 'Eckpunkt',
   'extrude.firstVertex': 'Eckpunkt der Richtung 1',
   'extrude.secondVertex': 'Eckpunkt der Richtung 2',
-  'extrude.vertexHint': 'Einen Eckpunkt wählen.',
+  'extrude.vertexHint': 'Einen Eckpunkt oder einen Punkt einer Skizze wählen.',
+  'extrude.face': 'Fläche oder Ebene',
+  'extrude.firstFace': 'Fläche oder Ebene der Richtung 1',
+  'extrude.secondFace': 'Fläche oder Ebene der Richtung 2',
+  'extrude.body': 'Körper',
+  'extrude.firstBody': 'Körper der Richtung 1',
+  'extrude.secondBody': 'Körper der Richtung 2',
+  'extrude.bodyHint': 'Eine Fläche des Körpers wählen.',
   'revolve.axis': 'Achse',
   'revolve.axisHint': 'Eine Linie einer Skizze oder eine gerade Kante wählen.',
   'revolve.extentSection': 'Winkel',
@@ -737,9 +747,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.RegionsFromDifferentSketches':
     'Die Bereiche liegen in mehr als einer Skizze ({objects}). Bereiche einer Skizze wählen.',
   'error.Parameter.EndOnWrongSide':
-    'Der Eckpunkt {o0} liegt nicht auf der Seite, in die extrudiert wird (Abstand {n0} mm). Die Richtung umkehren.',
-  'error.Parameter.EndInSketchPlane':
-    'Der Eckpunkt {o0} liegt in der Ebene der Skizze: Es gibt keine Länge zum Extrudieren.',
+    '{o0} liegt nicht auf der Seite, in die extrudiert wird (Abstand {n0} mm). Die Richtung umkehren.',
+  'error.Parameter.EndInSketchPlane': '{o0} liegt in der Ebene der Skizze: Es gibt keine Länge zum Extrudieren.',
+  'error.Parameter.EndPlaneAlongDirection':
+    'Die Ebene verläuft in Richtung der Extrusion und wird nie erreicht. Eine andere Fläche oder Ebene wählen.',
+  'error.Parameter.EndPlaneNotAhead':
+    'Die Ebene liegt nicht vor dem ganzen Profil (Abstand {n0} mm): Sie liegt hinter der Skizze, in ihrer Ebene oder schneidet das Profil. Die Richtung umkehren oder eine andere Fläche oder Ebene wählen.',
+  'error.Parameter.EndNotReached':
+    'Die Extrusion von {objects} trifft über einen Teil ihres Profils keine Fläche der Körper. Die Richtung umkehren oder eine andere Endbedingung wählen.',
   'error.Parameter.NoBodyToGoThrough':
     'Es gibt keinen Körper, durch den extrudiert werden kann. Eine andere Endbedingung wählen.',
   'error.Parameter.BodiesBehindSketch':

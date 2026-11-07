@@ -654,6 +654,17 @@ enum EndFile {
     UpToVertex {
         vertex: ReferenceFile,
     },
+    /// Up to a planar face, a base plane or a construction plane. Added without a new version of the format, as
+    /// `ThroughAll`.
+    UpToFace {
+        plane: PlaneChoiceFile,
+    },
+    /// Up to the next solid. Added as `UpToFace`.
+    UpToNext,
+    /// Up to one solid. Added as `UpToFace`.
+    UpToBody {
+        body: ReferenceFile,
+    },
     /// Without a length: the feature derives it at every regeneration. Added without a new version of the format:
     /// the files written before read as they did, and an older kernel refuses a file with it as an unknown variant
     /// instead of misreading it. Rejected: a new version, which would refuse every older file for a variant they
@@ -1116,6 +1127,13 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 EndCondition::Blind(length) => EndFile::Blind { length: *length },
                 EndCondition::UpToVertex(vertex) => EndFile::UpToVertex {
                     vertex: reference(vertex, table),
+                },
+                EndCondition::UpToFace(plane) => EndFile::UpToFace {
+                    plane: choice_file(plane, table),
+                },
+                EndCondition::UpToNext => EndFile::UpToNext,
+                EndCondition::UpToBody(body) => EndFile::UpToBody {
+                    body: reference(body, table),
                 },
                 EndCondition::ThroughAll => EndFile::ThroughAll,
             };
@@ -1921,6 +1939,9 @@ impl NameReader<'_> {
         Ok(match end {
             EndFile::Blind { length } => EndCondition::Blind(*length),
             EndFile::UpToVertex { vertex } => EndCondition::UpToVertex(self.reference(vertex)?),
+            EndFile::UpToFace { plane } => EndCondition::UpToFace(self.choice(plane)?),
+            EndFile::UpToNext => EndCondition::UpToNext,
+            EndFile::UpToBody { body } => EndCondition::UpToBody(self.reference(body)?),
             EndFile::ThroughAll => EndCondition::ThroughAll,
         })
     }

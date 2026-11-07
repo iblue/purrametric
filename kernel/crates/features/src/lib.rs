@@ -90,6 +90,8 @@ mod chamfer_tests;
 #[cfg(test)]
 mod extrude_tests;
 #[cfg(test)]
+mod extrude_up_to_tests;
+#[cfg(test)]
 mod fillet_tests;
 #[cfg(test)]
 mod hole_tests;

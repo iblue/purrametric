@@ -1670,7 +1670,7 @@ describe('Shell after a reload', () => {
     expect(oks.map((button) => button.hasAttribute('disabled'))).toEqual([true, true]);
     const { mode } = first.app.store.getState();
     expect(mode.kind === 'editFeature' && mode.draft).toMatchObject({
-      awaiting: ['end'],
+      awaiting: ['end.upToVertex'],
       spec: { extent: { type: 'oneSide', end: { type: 'blind' } } },
       preview: { status: 'none' },
     });

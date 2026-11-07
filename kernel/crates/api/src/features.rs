@@ -402,10 +402,7 @@ fn definition_view(definition: &KernelDefinition, names: &mut NameTable) -> Plan
 
 /// The names a definition of a construction plane refers to.
 fn definition_names(definition: &PlaneDefinition) -> Vec<NameId> {
-    let plane = |choice: &PlaneChoice| match choice {
-        PlaneChoice::Base { .. } => None,
-        PlaneChoice::On { reference } => Some(*reference),
-    };
+    let plane = PlaneChoice::reference;
     let point = |choice: &PointChoice| match choice {
         PointChoice::Origin => None,
         PointChoice::On { reference } => Some(*reference),
@@ -478,6 +475,13 @@ fn end_view(end: &KernelEnd, names: &mut NameTable) -> EndCondition {
         KernelEnd::UpToVertex(vertex) => EndCondition::UpToVertex {
             vertex: names.id(vertex.name()),
         },
+        KernelEnd::UpToFace(plane) => EndCondition::UpToFace {
+            plane: choice_view(plane, names),
+        },
+        KernelEnd::UpToNext => EndCondition::UpToNext,
+        KernelEnd::UpToBody(body) => EndCondition::UpToBody {
+            body: names.id(body.name()),
+        },
         KernelEnd::ThroughAll => EndCondition::ThroughAll,
     }
 }
@@ -537,6 +541,9 @@ pub fn build_feature(
                 Ok(match end {
                     EndCondition::Blind { length } => KernelEnd::Blind(*length),
                     EndCondition::UpToVertex { vertex } => KernelEnd::UpToVertex(reference(*vertex, input, names)?),
+                    EndCondition::UpToFace { plane } => KernelEnd::UpToFace(kernel_choice(plane, input, names)?),
+                    EndCondition::UpToNext => KernelEnd::UpToNext,
+                    EndCondition::UpToBody { body } => KernelEnd::UpToBody(reference(*body, input, names)?),
                     EndCondition::ThroughAll => KernelEnd::ThroughAll,
                 })
             };
@@ -884,11 +891,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
                 ExtrudeExtent::TwoSides { first, second } => vec![first, second],
                 ExtrudeExtent::Symmetric { .. } => vec![],
             };
-            for end in ends {
-                if let EndCondition::UpToVertex { vertex } = end {
-                    found.push(*vertex);
-                }
-            }
+            found.extend(ends.into_iter().filter_map(EndCondition::reference));
             found.extend(operation.scope());
         }
         Some(FeatureSpec::Revolve {

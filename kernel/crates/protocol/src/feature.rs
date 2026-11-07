@@ -135,6 +135,28 @@ pub enum PlaneChoice {
     },
 }
 
+impl PlaneChoice {
+    /// The face or construction plane chosen; none for a base plane.
+    ///
+    /// # Returns
+    /// The name of the object, which the session resolves; none for a base plane, which is a value.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_protocol::NameId;
+    /// use pm_protocol::feature::{BasePlane, PlaneChoice};
+    ///
+    /// assert_eq!(PlaneChoice::On { reference: NameId(4) }.reference(), Some(NameId(4)));
+    /// assert_eq!(PlaneChoice::Base { plane: BasePlane::Top }.reference(), None);
+    /// ```
+    pub fn reference(&self) -> Option<NameId> {
+        match self {
+            PlaneChoice::Base { .. } => None,
+            PlaneChoice::On { reference } => Some(*reference),
+        }
+    }
+}
+
 /// A point something passes through.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -327,10 +349,23 @@ pub enum EndCondition {
         /// The distance in millimetres, greater than 0.
         length: f64,
     },
-    /// At the plane through a vertex, parallel to the sketch.
+    /// At the plane through a vertex or a point of a sketch, parallel to the sketch.
     UpToVertex {
-        /// The vertex.
+        /// The vertex or the point of a sketch.
         vertex: NameId,
+    },
+    /// At a plane, extended as far as the profile needs: parallel to the sketch at its distance, tilted in a slanted
+    /// cap on it.
+    UpToFace {
+        /// The planar face, base plane or construction plane.
+        plane: PlaneChoice,
+    },
+    /// At the faces of the solids of the part the profile meets next, beyond the sketch.
+    UpToNext,
+    /// At the faces of one solid the profile meets next.
+    UpToBody {
+        /// The body.
+        body: NameId,
     },
     /// Through every body the extrusion acts on (those of the scope, for a new body every body of the part), a
     /// little beyond the far side of their box; the kernel derives the length at every regeneration.
@@ -359,6 +394,31 @@ pub enum ToolOperation {
         /// The bodies.
         scope: Vec<NameId>,
     },
+}
+
+impl EndCondition {
+    /// The object the end refers to: the vertex, the face or construction plane, the body; none for the others and a
+    /// base plane.
+    ///
+    /// # Returns
+    /// The name of the object; none for an end without one.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_protocol::NameId;
+    /// use pm_protocol::feature::EndCondition;
+    ///
+    /// assert_eq!(EndCondition::UpToBody { body: NameId(7) }.reference(), Some(NameId(7)));
+    /// assert_eq!(EndCondition::UpToNext.reference(), None);
+    /// ```
+    pub fn reference(&self) -> Option<NameId> {
+        match self {
+            EndCondition::UpToVertex { vertex } => Some(*vertex),
+            EndCondition::UpToFace { plane } => plane.reference(),
+            EndCondition::UpToBody { body } => Some(*body),
+            EndCondition::Blind { .. } | EndCondition::UpToNext | EndCondition::ThroughAll => None,
+        }
+    }
 }
 
 impl ToolOperation {
@@ -597,6 +657,37 @@ mod tests {
             ToolOperation::Intersect { scope: bodies.clone() },
         ] {
             assert_eq!(operation.scope(), bodies.as_slice());
+        }
+    }
+
+    #[test]
+    fn an_end_refers_to_its_vertex_face_plane_or_body_and_a_base_plane_to_nothing() {
+        let (a, b) = (NameId(3), NameId(5));
+        assert_eq!(PlaneChoice::On { reference: a }.reference(), Some(a));
+        assert_eq!(PlaneChoice::Base { plane: BasePlane::Top }.reference(), None);
+        let cases = [
+            (EndCondition::Blind { length: 2.0 }, None),
+            (EndCondition::UpToVertex { vertex: a }, Some(a)),
+            (
+                EndCondition::UpToFace {
+                    plane: PlaneChoice::On { reference: b },
+                },
+                Some(b),
+            ),
+            (
+                EndCondition::UpToFace {
+                    plane: PlaneChoice::Base {
+                        plane: BasePlane::Front,
+                    },
+                },
+                None,
+            ),
+            (EndCondition::UpToNext, None),
+            (EndCondition::UpToBody { body: b }, Some(b)),
+            (EndCondition::ThroughAll, None),
+        ];
+        for (end, reference) in cases {
+            assert_eq!(end.reference(), reference, "{end:?}");
         }
     }
 

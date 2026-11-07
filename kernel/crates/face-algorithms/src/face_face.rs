@@ -13,13 +13,13 @@ use pm_geometric_algorithms::{
     BranchEnds, DistanceCheck, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, Orientation, PointKind,
     SearchRegion,
 };
-use pm_geometry::{CurveEval, PCurve, PCurveEval, SurfaceEval};
+use pm_geometry::{CurveEval, PCurve, PCurveEval, Plane, Surface, SurfaceEval};
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify as classify_value, compare_exact,
     compare_parameters, larger_tolerance, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::FaceRef;
+use pm_topology::{FaceRef, Facing};
 use pm_trace::{Counter, Trace};
 
 use crate::classify::{classify, classify_in, first_crossing};
@@ -451,6 +451,36 @@ pub(crate) fn shares_surface_with(
     Ok(a.surface()
         .lies_on(b.surface(), space, ranges, tol)?
         .is_some_and(|orientation| (orientation == Orientation::Same) == same_facing))
+}
+
+/// See [`crate::FaceAlgorithmsFaceRef::lies_in_plane`]. The search region is the box of the face grown by the
+/// tolerance, the extent over which the rule for directions decides whether the planes are parallel; the plane counts
+/// with the linear resolution, as a face does in [`tolerance`].
+pub(crate) fn lies_in_plane(face: FaceRef<'_>, plane: &Plane) -> Option<Orientation> {
+    // Only a plane lies in a plane; every other surface is answered without measuring.
+    let Surface::Plane(_) = face.surface() else {
+        return None;
+    };
+    let extent = face.extent();
+    let tol = pair_tolerance(extent.tolerance, LINEAR_RESOLUTION);
+    let space = extent.space.expanded(tol);
+    let other = Surface::Plane(*plane);
+    let local = Box2::from_points(space.corners().map(|p| plane.frame().local(p).xy()));
+    let ranges = || {
+        [
+            face.surface().principal_region(extent.uv),
+            other.principal_region(local),
+        ]
+    };
+    // Two planes are decided in closed form, which does not fail.
+    let lying = face
+        .surface()
+        .lies_on(&other, space, ranges, tol)
+        .expect("two planes lie on each other or not in closed form")?;
+    Some(match (lying, face.facing()) {
+        (Orientation::Same, Facing::Outward) | (Orientation::Opposite, Facing::Inward) => Orientation::Same,
+        (Orientation::Opposite, Facing::Outward) | (Orientation::Same, Facing::Inward) => Orientation::Opposite,
+    })
 }
 
 /// The range of `face` in the parameter plane, from its index if it has one, without computing it again.

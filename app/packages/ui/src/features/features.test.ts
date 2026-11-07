@@ -14,6 +14,7 @@ import {
   awaitedEnds,
   DEFAULT_EXTRUDE_LENGTH,
   directionShownAtLength,
+  endFieldId,
   endKind,
   extentKind,
   newExtrude,
@@ -52,8 +53,18 @@ describe('withExtentKind', () => {
     });
   });
 
-  it('keeps the extent until a vertex is picked', () => {
+  it('keeps the extent until a vertex, a face or a body is picked', () => {
     expect(withExtentKind(blind, 'upToVertex')).toBe(blind);
+    expect(withExtentKind(blind, 'upToFace')).toBe(blind);
+    expect(withExtentKind(blind, 'upToBody')).toBe(blind);
+    expect(withExtentKind({ type: 'symmetric', length: 4 }, 'upToFace')).toEqual({
+      type: 'oneSide',
+      end: { type: 'blind', length: 4 },
+    });
+  });
+
+  it('goes up to the next body on one side without a length', () => {
+    expect(withExtentKind(blind, 'upToNext')).toEqual({ type: 'oneSide', end: { type: 'upToNext' } });
   });
 
   it('goes through all on one side without a length, and a blind end after it takes the default length', () => {
@@ -97,14 +108,20 @@ describe('the extent kind of the extrude page', () => {
     expect(endKind(twoSides, 'second', [])).toBe('upToVertex');
   });
 
-  it('is up to a vertex while the vertex is awaited, although the end is blind until it is picked', () => {
-    expect(extentKind(blind, ['end'])).toBe('upToVertex');
-    expect(endKind(twoSides, 'first', ['first'])).toBe('upToVertex');
+  it('is up to an object while its field is awaited, although the end is blind until it is picked', () => {
+    expect(extentKind(blind, [endFieldId('end', 'upToVertex')])).toBe('upToVertex');
+    expect(extentKind(blind, [endFieldId('end', 'upToFace')])).toBe('upToFace');
+    expect(endKind(twoSides, 'first', [endFieldId('first', 'upToVertex')])).toBe('upToVertex');
+    expect(endKind(twoSides, 'second', [endFieldId('second', 'upToBody')])).toBe('upToBody');
+    expect(endKind(twoSides, 'first', [endFieldId('second', 'upToBody')])).toBe('blind');
   });
 
-  it('awaits the vertex of a one-sided extent up to a vertex until it is picked', () => {
-    expect(awaitedEnds(blind, 'upToVertex')).toEqual(['end']);
+  it('awaits the object of a one-sided extent up to a vertex, a face or a body until it is picked', () => {
+    expect(awaitedEnds(blind, 'upToVertex')).toEqual(['end.upToVertex']);
     expect(awaitedEnds(upToVertex, 'upToVertex')).toEqual([]);
+    expect(awaitedEnds(upToVertex, 'upToFace')).toEqual(['end.upToFace']);
+    expect(awaitedEnds(blind, 'upToBody')).toEqual(['end.upToBody']);
+    expect(awaitedEnds(blind, 'upToNext')).toEqual([]);
     expect(awaitedEnds(blind, 'blind')).toEqual([]);
     expect(awaitedEnds({ type: 'symmetric', length: 4 }, 'symmetric')).toEqual([]);
   });
@@ -116,10 +133,16 @@ describe('the extent kind of the extrude page', () => {
 
   it('puts it in front of the choice of the extent where that end has no length, and leaves it out if symmetric', () => {
     expect(directionShownAtLength(upToVertex, [])).toBe(false);
-    expect(directionShownAtLength(blind, ['end'])).toBe(false);
-    expect(directionShownAtLength(twoSides, ['first'])).toBe(false);
+    expect(directionShownAtLength(blind, [endFieldId('end', 'upToVertex')])).toBe(false);
+    expect(directionShownAtLength(twoSides, [endFieldId('first', 'upToFace')])).toBe(false);
     expect(directionShownAtLength({ type: 'twoSides', first: upToVertex.end, second: blind.end }, [])).toBe(false);
     expect(directionShownAtLength({ type: 'symmetric', length: 4 }, [])).toBe(false);
+  });
+
+  it('is up to the next body as the parameters have it, awaits nothing, and puts the button at the choice', () => {
+    const next = { type: 'oneSide' as const, end: { type: 'upToNext' as const } };
+    expect(extentKind(next, [])).toBe('upToNext');
+    expect(directionShownAtLength(next, [])).toBe(false);
   });
 
   it('is through all as the parameters have it, awaits nothing, and puts the button at the choice', () => {
@@ -181,6 +204,36 @@ describe('the feature modules', () => {
     expect(once?.regions).toEqual([5]);
     expect(once && regions?.pick(once, hit, state)?.regions).toEqual([]);
     expect(regions?.pick(extrusion, { kind: 'edge', name: 6 }, state)).toBeNull();
+  });
+
+  it('take the object of an end up to a face, a body or a vertex in its field, and make the end blind without it', () => {
+    const state = stateWithFaces([]);
+    const field = (id: string) => {
+      const found = FEATURES.extrude.fields(extrusion).find((candidate) => candidate.id === id);
+      if (found === undefined) {
+        throw new Error(`the extrusion has no field ${id}`);
+      }
+      return found;
+    };
+    const faceField = field(endFieldId('end', 'upToFace'));
+    const onFace = faceField.pick(extrusion, { kind: 'face', name: 1 }, state);
+    expect(onFace?.extent).toEqual({ type: 'oneSide', end: { type: 'upToFace', plane: { type: 'on', reference: 1 } } });
+    const onTop = faceField.pick(extrusion, { kind: 'basePlane', plane: 'Top' }, state);
+    expect(onTop && faceField.items(onTop)).toEqual([{ kind: 'basePlane', plane: 'Top' }]);
+    expect(faceField.pick(extrusion, { kind: 'vertex', name: 4 }, state)).toBeNull();
+    const body = field(endFieldId('end', 'upToBody'));
+    const toBody = body.pick(extrusion, { kind: 'face', name: 2 }, state);
+    expect(toBody?.extent).toEqual({ type: 'oneSide', end: { type: 'upToBody', body: 9 } });
+    expect(toBody && body.items(toBody)).toEqual([{ kind: 'name', name: 9 }]);
+    expect(toBody && faceField.items(toBody)).toEqual([]);
+    const vertex = field(endFieldId('end', 'upToVertex'));
+    const toPoint = vertex.pick(extrusion, { kind: 'sketchPoint', name: 11 }, state);
+    expect(toPoint?.extent).toEqual({ type: 'oneSide', end: { type: 'upToVertex', vertex: 11 } });
+    expect(vertex.pick(extrusion, { kind: 'origin' }, state)).toBeNull();
+    expect(toBody && body.remove(toBody, { kind: 'name', name: 9 }).extent).toEqual({
+      type: 'oneSide',
+      end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH },
+    });
   });
 
   it('offer the overflow of a translated fillet only on a part that holds it', () => {
@@ -804,6 +857,29 @@ describe('SPEC_NAMES', () => {
       operation: { type: 'newBody' },
     } as const;
     expect(SPEC_NAMES.renamed(blind, plus)).toEqual({ ...blind, regions: [101, 102] });
+    const upTo = {
+      ...blind,
+      extent: {
+        type: 'twoSides',
+        first: { type: 'upToFace', plane: { type: 'on', reference: 6 } },
+        second: { type: 'upToBody', body: 7 },
+      },
+    } as const;
+    expect(SPEC_NAMES.names(upTo).toSorted((a, b) => a - b)).toEqual([1, 2, 6, 7]);
+    expect(SPEC_NAMES.renamed(upTo, plus)).toEqual({
+      ...upTo,
+      regions: [101, 102],
+      extent: {
+        type: 'twoSides',
+        first: { type: 'upToFace', plane: { type: 'on', reference: 106 } },
+        second: { type: 'upToBody', body: 107 },
+      },
+    });
+    const onBase = {
+      ...blind,
+      extent: { type: 'oneSide', end: { type: 'upToFace', plane: { type: 'base', plane: 'Top' } } },
+    } as const;
+    expect(SPEC_NAMES.names(onBase).toSorted((a, b) => a - b)).toEqual([1, 2]);
   });
 
   it('reads and replaces the regions, the axis and the scope of a revolution, and the path of a sweep', () => {

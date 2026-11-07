@@ -1,21 +1,29 @@
 //! The extrude feature: chosen regions of a planar sketch extruded perpendicular to its plane, one tool body per
 //! profile, which becomes a body of its own or is united with, subtracted from or intersected with the bodies of a
-//! scope ([`ToolOperation`]).
+//! scope ([`ToolOperation`]). A side ends at a length, or where the profile meets a plane or the faces of bodies.
 
 use std::cmp::Ordering;
 
-use pm_geometry::{Frame, Plane};
-use pm_naming::{EntityKind, Name, Reference};
-use pm_numerics::{Comparison, MAX_LOCAL_TOL, Transform, Vec3, classify, compare_exact};
-use pm_topology::BodyId;
+use pm_analysis::prelude::*;
+use pm_face_algorithms::prelude::*;
+use pm_geometric_algorithms::Orientation;
+use pm_geometry::{Frame, Plane, Surface};
+use pm_naming::{Name, Reference, Token};
+use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, classify, compare_exact};
+use pm_operations::BoolOp;
+use pm_operations::prelude::*;
+use pm_sketch::SketchProfile;
+use pm_topology::{BodyId, BodyKind, FaceId, Facing};
 
-use crate::error::{FeatureError, ParameterError};
+use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
+use crate::plane_choice::{ChosenPlane, PlaneChoice, PointChoice};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 use crate::tool::{
-    THROUGH_ALL_MARGIN, ToolMotion, ToolOperation, bodies_box, profile_center, resolve_regions, swept_tool,
+    THROUGH_ALL_MARGIN, Tool, ToolMotion, ToolOperation, bodies_box, marker, profile_center, regions_box,
+    resolve_regions, swept_tool,
 };
 
 /// Where one side of an extrusion ends.
@@ -23,8 +31,33 @@ use crate::tool::{
 pub enum EndCondition {
     /// At this distance from the sketch, in mm, above 0.
     Blind(f64),
-    /// At the plane through the vertex parallel to the sketch, resolved with [`Need::One`].
+    /// At the plane through the vertex or the point of a sketch ([`PointChoice::KINDS`], resolved with [`Need::One`])
+    /// parallel to the sketch.
     UpToVertex(Reference),
+    /// At a plane: that of a planar face, a base plane or a construction plane ([`PlaneChoice`], resolved with
+    /// [`Need::One`]), extended as far as the profile needs. A plane parallel to the sketch ends the side at its
+    /// distance, as a vertex does; a tilted one ends it in a slanted cap on the plane. The plane must lie ahead of the
+    /// whole profile on the side.
+    ///
+    /// Decision for curved faces: the end lies only on a plane, and a face on another surface fails with
+    /// [`ParameterError::NotPlanarFace`], as a sketch on it does. Measured on the parts of the data set that extrude up
+    /// to a face: about nine in ten name a plane (a cap, a side from a line, a construction plane). Rejected: the
+    /// bodies of the face as the end, which ends at whichever face of the body comes first, not at the chosen one.
+    UpToFace(PlaneChoice),
+    /// At the faces of the solids of the part the profile meets next: along each line from the profile in the
+    /// direction of the side, the first face it crosses beyond the sketch. A sketch on a face of a solid starts inside
+    /// the material on the side into it, and the side ends where it leaves the material; a sketch outside ends where
+    /// it enters a solid. Every solid of the state before the feature counts, whichever the operation changes, as
+    /// systems like e.g. Onshape count the next body of the whole part. Where part of the profile meets no face, a new
+    /// body or a union has no end there and fails; a cut or an intersection goes on where the profile meets one,
+    /// since beside the part there is no material to change.
+    ///
+    /// Decision for sheets: only solids end a side. A sheet has no inside, so the boolean that cuts the tool needs it
+    /// to divide the tool, which a sheet beside the profile does not ([`pm_operations::BooleanError::NotDividing`]).
+    UpToNext,
+    /// At the faces of one solid the profile meets next, as [`EndCondition::UpToNext`] with only this body, resolved
+    /// with [`Need::Many`] (the pieces of a body split later count together).
+    UpToBody(Reference),
     /// Through every body the extrusion can reach: at the plane parallel to the sketch at the distance of the diagonal
     /// of the box of every body of the state before the feature and the regions of the feature, plus
     /// [`THROUGH_ALL_MARGIN`]. The length is derived at every regeneration and never stored, so that it follows the
@@ -53,6 +86,44 @@ pub enum EndCondition {
     /// is no dimension of the design, so making the shorter side as long as the longer one would change no cut or
     /// intersection, and `Symmetric` stays a total length.
     ThroughAll,
+}
+
+impl EndCondition {
+    /// The reference of the end: the vertex, the face or construction plane, the body; none for a blind end, one up to
+    /// the next body, through all, or up to a base plane.
+    ///
+    /// # Returns
+    /// The reference the feature resolves for the end, in the order of [`ExtrudeFeature::references`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{BasePlane, EndCondition, PlaneChoice};
+    ///
+    /// // Neither the next body nor a base plane is an object of the part to refer to.
+    /// assert!(EndCondition::UpToNext.reference().is_none());
+    /// assert!(EndCondition::UpToFace(PlaneChoice::Base(BasePlane::Top)).reference().is_none());
+    /// ```
+    pub fn reference(&self) -> Option<&Reference> {
+        match self {
+            EndCondition::UpToVertex(reference) | EndCondition::UpToBody(reference) => Some(reference),
+            EndCondition::UpToFace(choice) => choice.reference(),
+            EndCondition::Blind(_) | EndCondition::UpToNext | EndCondition::ThroughAll => None,
+        }
+    }
+
+    /// The reference of the end to write, when it is refreshed; none where [`EndCondition::reference`] has none.
+    fn reference_mut(&mut self) -> Option<&mut Reference> {
+        match self {
+            EndCondition::UpToVertex(reference) | EndCondition::UpToBody(reference) => Some(reference),
+            EndCondition::UpToFace(choice) => choice.reference_mut(),
+            EndCondition::Blind(_) | EndCondition::UpToNext | EndCondition::ThroughAll => None,
+        }
+    }
+
+    /// True for a blind end: the only end whose length the user gives, so the only one with a location to drag it.
+    fn is_blind(&self) -> bool {
+        matches!(self, EndCondition::Blind(_))
+    }
 }
 
 /// How far an extrusion goes.
@@ -149,18 +220,11 @@ impl ExtrudeFeature {
         }
     }
 
-    /// The references in this order: the regions, then the vertices of the end conditions (first `end` or `first`,
-    /// then `second`), then the scope of the operation.
+    /// The references in this order: the regions, then the references of the end conditions (the vertex, the face or
+    /// construction plane, the body; first `end` or `first`, then `second`), then the scope of the operation.
     pub fn references(&self) -> Vec<&Reference> {
-        let vertices = self.ends().into_iter().filter_map(|end| match end {
-            EndCondition::UpToVertex(vertex) => Some(vertex),
-            EndCondition::Blind(_) | EndCondition::ThroughAll => None,
-        });
-        self.regions
-            .iter()
-            .chain(vertices)
-            .chain(self.operation.scope())
-            .collect()
+        let ends = self.ends().into_iter().filter_map(EndCondition::reference);
+        self.regions.iter().chain(ends).chain(self.operation.scope()).collect()
     }
 
     /// Replaces reference number `index` in the order of [`ExtrudeFeature::references`], when it is refreshed.
@@ -178,13 +242,10 @@ impl ExtrudeFeature {
             ExtrudeExtent::TwoSides { first, second } => vec![first, second],
             ExtrudeExtent::Symmetric(_) => Vec::new(),
         };
-        let vertices = ends.into_iter().filter_map(|end| match end {
-            EndCondition::UpToVertex(vertex) => Some(vertex),
-            EndCondition::Blind(_) | EndCondition::ThroughAll => None,
-        });
+        let ends = ends.into_iter().filter_map(EndCondition::reference_mut);
         self.regions
             .iter_mut()
-            .chain(vertices)
+            .chain(ends)
             .chain(self.operation.scope_mut())
             .collect()
     }
@@ -197,18 +258,31 @@ impl ExtrudeFeature {
     ///    and keeps its name, which must not depend on the order the user clicked); every body a solid.
     /// 3. **Profiles:** neighbouring regions joined into one profile, their common boundary gone.
     /// 4. **Direction:** n is the z axis of the sketch, reversed with `flip`.
-    /// 5. **Lengths:** the distances a < b of start and end along n from the extent: `OneSide(end)` 0 and L(end),
-    ///    `TwoSides(first, second)` −L(second) and L(first), `Symmetric(length)` ∓length / 2. L of a blind end is its
-    ///    length; L of an end up to a vertex is the distance of the point of the vertex from the plane of the sketch,
-    ///    measured in the direction its side points to; L of an end through all is the diagonal of the box of every
-    ///    body of the state before the feature and the regions, plus [`THROUGH_ALL_MARGIN`] (see
-    ///    [`EndCondition::ThroughAll`]). Where the far side of the bodies it goes through (those of the scope, for a
-    ///    new body every body) lies behind the plane of the sketch or in it, the side through all finds nothing to go
-    ///    through: alone it has no length, beside another side its L is 0, so that two sides through all go through
-    ///    the part on whichever side it lies.
-    /// 6. **Tools, per profile:** the loops carried from the sketch into space and moved by a · n, a planar sheet from
-    ///    them on the moved plane of the sketch, the sheet extruded by (b − a) · n ([`swept_tool`]). The faces are
-    ///    named `Side(entity)`, `Start(regions)` and `End(regions)`.
+    /// 5. **Ends** of the sides, along n (`OneSide(end)`, the `first` of `TwoSides`) and against it (the `second`),
+    ///    each at a length, a plane or bodies ([`side_end`]):
+    ///    - **Lengths:** a blind end its length; an end up to a vertex the distance of the point of the vertex from
+    ///      the plane of the sketch, measured in the direction its side points to; an end up to a plane parallel to
+    ///      the sketch the distance of the plane; an end through all the diagonal of the box of every body of the
+    ///      state before the feature and the regions, plus [`THROUGH_ALL_MARGIN`] (see [`EndCondition::ThroughAll`]).
+    ///      Where the far side of the bodies it goes through (those of the scope, for a new body every body) lies
+    ///      behind the plane of the sketch or in it, the side through all finds nothing to go through: alone it has
+    ///      no length, beside another side its length is 0, so that two sides through all go through the part on
+    ///      whichever side it lies. `Symmetric(length)` is length / 2 on each side.
+    ///    - **A tilted plane** of an end up to a face: it must lie ahead of the whole profile. The tool of the side
+    ///      reaches [`THROUGH_ALL_MARGIN`] beyond it where it lies farthest.
+    ///    - **Bodies** of an end up to the next body (every solid of the state before the feature) or up to a body:
+    ///      the tool of the side reaches [`THROUGH_ALL_MARGIN`] beyond the far side of their box. Without a body ahead
+    ///      the side has no end.
+    /// 6. **Tools, per profile.** The special case, where both sides end at lengths: the loops carried from the sketch
+    ///    into space and moved by a · n, a planar sheet from them on the moved plane of the sketch, the sheet extruded
+    ///    by (b − a) · n ([`swept_tool`]), with a and b the distances of start and end along n, a < b. The faces are
+    ///    named `Side(entity)`, `Start(regions)` and `End(regions)`. Otherwise every side is a tool of its own from the
+    ///    sketch to its length or reach, along n for the first and from −reach to the sketch for the second, so that
+    ///    the caps of both keep their names, and is cut where it ends ([`bounded_tools`]): at a plane by a sheet on it,
+    ///    at bodies by their faces, keeping the pieces that touch the sketch, without those that meet no face beside
+    ///    others in a cut or an intersection up to next; the pieces of both sides are united. The
+    ///    faces where a side ends are named as its cap, `End(regions)` along n and `Start(regions)` against it. The
+    ///    special case gives the same as the general one, with one prism instead of a union of two.
     /// 7. **Result** by the operation:
     ///    - `NewBody`: every tool is a body of its own.
     ///    - `Add`: one union with the first body of the scope as target and the other bodies and the tools as tools.
@@ -224,24 +298,30 @@ impl ExtrudeFeature {
     /// bodies) are told apart at the end of the feature.
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for a region, a vertex or a body of the scope;
-    /// [`ParameterError::RegionsFromDifferentSketches`]; [`ParameterError::EmptyScope`]; [`ParameterError::NotSolid`];
-    /// [`FeatureError::Sketch`] if no profile can be formed; [`ParameterError::LengthNotPositive`] for a blind or
-    /// symmetric length not above 0; [`ParameterError::EndOnWrongSide`] for a vertex behind the sketch and
-    /// [`ParameterError::EndInSketchPlane`] for one in its plane; [`ParameterError::NoBodyToGoThrough`] for an end
-    /// through all of a new body in a part without bodies, [`ParameterError::BodiesBehindSketch`] for one side through
-    /// all, or two, that find nothing to go through;
-    /// [`FeatureError::Operation`] with [`SweepError::TooShort`] if the height lies below the minimum size, or with
-    /// the error of a boolean; [`ParameterError::NoContact`], [`ParameterError::NothingRemoved`] and
+    /// [`FeatureError::Reference`] for a region, a vertex, a face or plane, a body of an end or of the scope;
+    /// [`ParameterError::RegionsFromDifferentSketches`]; [`ParameterError::EmptyScope`]; [`ParameterError::NotSolid`]
+    /// for a sheet in the scope or as the body of an end; [`FeatureError::Sketch`] if no profile can be formed;
+    /// [`ParameterError::LengthNotPositive`] for a blind or symmetric length not above 0;
+    /// [`ParameterError::EndOnWrongSide`] for a vertex behind the sketch and [`ParameterError::EndInSketchPlane`] for
+    /// one in its plane; [`ParameterError::NotPlanarFace`] for an end up to a face on another surface,
+    /// [`ParameterError::EndPlaneAlongDirection`] for a plane along the direction and
+    /// [`ParameterError::EndPlaneNotAhead`] for one not ahead of the profile; [`ParameterError::EndNotReached`] for an
+    /// end up to the next body or a body that the profile, or part of it, does not reach;
+    /// [`ParameterError::NoBodyToGoThrough`] for an end through all of a new body in a part without bodies,
+    /// [`ParameterError::BodiesBehindSketch`] for one side through all, or two, that find nothing to go through;
+    /// [`FeatureError::Operation`] with [`pm_operations::SweepError::TooShort`] if the height lies below the minimum
+    /// size, or with the error of a boolean; [`ParameterError::NoContact`], [`ParameterError::NothingRemoved`] and
     /// [`ParameterError::NoOverlap`] for an operation without effect. The other failures of the operations a valid
     /// feature cannot cause; they are bugs.
     ///
     /// # Cost
     /// The profiles of the sketch; per end through all a box per face of every body and per segment of the outer loops
-    /// of the regions; then per profile
-    /// segment a transformed curve, a vertex, an edge and a lane of the sheet, and the extrusion: O(segments) objects.
-    /// Then the booleans, and for `Remove` with k bodies k − 1 copies of every tool, for `Intersect` with m profiles
-    /// m − 1 copies of every body of the scope.
+    /// of the regions; then per profile segment a transformed curve, a vertex, an edge and a lane of the sheet, and the
+    /// extrusion: O(segments) objects. A side up to a tilted plane adds a sheet of one face and a boolean per profile,
+    /// a side up to bodies a copy of the tool and of every body whose box meets it and 1 + k booleans per profile for
+    /// k such bodies, plus a box of every body of the end; two such sides one union per profile. Then the booleans of
+    /// the operation, and for `Remove` with k bodies k − 1 copies of every tool, for `Intersect` with m tools m − 1
+    /// copies of every body of the scope.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         let (sketch, regions) = resolve_regions(ctx, 0..self.regions.len())?;
         let targets = self
@@ -251,15 +331,14 @@ impl ExtrudeFeature {
         let profiles = entry.sketch.profiles(&regions).map_err(FeatureError::Sketch)?;
         let frame = *entry.sketch.frame();
         let normal = self.direction(&frame);
-        let (a, b) = self.lengths(ctx, &frame, normal, &regions, &targets)?;
-        let shift = Transform::from_translation(normal * a);
-        let place = frame.to_world().then(&shift);
-        let plane = Plane::new(frame.transformed(&shift));
-        let motion = ToolMotion::Extrude(normal * (b - a));
-        let tools = profiles
-            .iter()
-            .map(|profile| swept_tool(ctx, profile, &place, plane, motion))
-            .collect::<Result<Vec<_>, _>>()?;
+        let sides = self.sides(ctx, &frame, normal, &regions, &targets)?;
+        let mut tools = Vec::with_capacity(profiles.len());
+        for profile in &profiles {
+            match sides.lengths() {
+                Some((a, b)) => tools.push(prism(ctx, profile, &frame, normal, a, b)?),
+                None => tools.extend(bounded_tools(ctx, profile, &frame, normal, &sides)?),
+            }
+        }
         self.operation.apply(ctx, &targets, &tools)
     }
 
@@ -268,7 +347,7 @@ impl ExtrudeFeature {
     /// [`ExtrudeFeature::regenerate`], so that the point at a length lies on the plane where that side ends:
     /// `OneSide` a blind end as [`FeatureParameter::Extent`] along n; `TwoSides` a blind first end along n and a blind
     /// second end against it; `Symmetric` the total length along n at half the rate, the end of the side along n. An
-    /// end up to a vertex or through all has no length and no location.
+    /// end up to a vertex, a face or a body, up to the next body or through all has no length and no location.
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for a region; [`ParameterError::RegionsFromDifferentSketches`].
@@ -284,15 +363,15 @@ impl ExtrudeFeature {
             parameter,
             geometry: ParameterGeometry::linear(origin, direction, rate),
         };
-        let blind = |end: &EndCondition| matches!(end, EndCondition::Blind(_));
         Ok(match &self.extent {
-            ExtrudeExtent::OneSide(end) => blind(end)
+            ExtrudeExtent::OneSide(end) => end
+                .is_blind()
                 .then(|| along(FeatureParameter::Extent, normal, 1.0))
                 .into_iter()
                 .collect(),
             ExtrudeExtent::TwoSides { first, second } => [
-                blind(first).then(|| along(FeatureParameter::First, normal, 1.0)),
-                blind(second).then(|| along(FeatureParameter::Second, -normal, 1.0)),
+                first.is_blind().then(|| along(FeatureParameter::First, normal, 1.0)),
+                second.is_blind().then(|| along(FeatureParameter::Second, -normal, 1.0)),
             ]
             .into_iter()
             .flatten()
@@ -306,45 +385,55 @@ impl ExtrudeFeature {
         if self.flip { -frame.z() } else { frame.z() }
     }
 
-    /// The distances (a, b) of start and end along `normal`, a < b. `regions` are the resolved regions of the feature,
-    /// `targets` the bodies of the scope.
-    fn lengths(
+    /// The ends of both sides along `normal` (step 5 of [`ExtrudeFeature::regenerate`]). `regions` are the resolved
+    /// regions of the feature, `targets` the bodies of the scope.
+    ///
+    /// # Errors
+    /// Those of [`side_end`]; [`ParameterError::BodiesBehindSketch`] where the only side, or both, find nothing to go
+    /// through.
+    fn sides(
         &self,
         ctx: &mut Regeneration<'_>,
         frame: &Frame,
         normal: Vec3,
         regions: &[Name],
         targets: &[BodyId],
-    ) -> Result<(f64, f64), FeatureError> {
-        let first_vertex = self.regions.len();
+    ) -> Result<Sides, FeatureError> {
+        let first_reference = self.regions.len();
         let through = match self.operation {
             ToolOperation::NewBody => ctx.input().bodies(),
             ToolOperation::Add(_) | ToolOperation::Remove(_) | ToolOperation::Intersect(_) => targets,
         };
         let behind = |distance| FeatureError::Parameter(ParameterError::BodiesBehindSketch { distance });
-        let through = Through {
-            bodies: through,
+        let ahead = Ahead {
+            through,
             regions,
+            frame,
+            inside: matches!(self.operation, ToolOperation::Remove(_) | ToolOperation::Intersect(_)),
         };
         match &self.extent {
-            ExtrudeExtent::OneSide(end) => match side_length(ctx, end, first_vertex, frame, normal, &through)? {
-                SideLength::Length(b) => Ok((0.0, b)),
-                SideLength::Nothing { distance } => Err(behind(distance)),
+            ExtrudeExtent::OneSide(end) => match side_end(ctx, end, first_reference, &ahead, normal)? {
+                SideEnd::Nothing { distance } => Err(behind(distance)),
+                along => Ok(Sides { along, against: None }),
             },
             ExtrudeExtent::TwoSides { first, second } => {
-                let after_first = first_vertex + usize::from(matches!(first, EndCondition::UpToVertex(_)));
-                let b = side_length(ctx, first, first_vertex, frame, normal, &through)?;
-                let a = side_length(ctx, second, after_first, frame, -normal, &through)?;
-                match (a, b) {
-                    (SideLength::Length(a), SideLength::Length(b)) => Ok((-a, b)),
-                    (SideLength::Nothing { .. }, SideLength::Length(b)) => Ok((0.0, b)),
-                    (SideLength::Length(a), SideLength::Nothing { .. }) => Ok((-a, 0.0)),
-                    (SideLength::Nothing { .. }, SideLength::Nothing { distance }) => Err(behind(distance)),
+                let after_first = first_reference + usize::from(first.reference().is_some());
+                let along = side_end(ctx, first, first_reference, &ahead, normal)?;
+                let against = side_end(ctx, second, after_first, &ahead, -normal)?;
+                match (&along, &against) {
+                    (SideEnd::Nothing { distance }, SideEnd::Nothing { .. }) => Err(behind(*distance)),
+                    _ => Ok(Sides {
+                        along,
+                        against: Some(against),
+                    }),
                 }
             }
             ExtrudeExtent::Symmetric(length) => {
-                positive(*length)?;
-                Ok((-length / 2.0, length / 2.0))
+                let half = positive(*length)? / 2.0;
+                Ok(Sides {
+                    along: SideEnd::Length(half),
+                    against: Some(SideEnd::Length(half)),
+                })
             }
         }
     }
@@ -371,30 +460,151 @@ fn positive(length: f64) -> Result<f64, FeatureError> {
     }
 }
 
-/// L of one side, or that an end through all finds nothing to go through on it.
-#[derive(Clone, Copy, Debug)]
-enum SideLength {
-    /// The length of the side, above 0.
+/// Where one side of the extrusion ends, resolved in the state before the feature.
+///
+/// Invariants: every length and reach above 0, the reach beyond the plane or the bodies over the whole profile; at
+/// least one body. Established by [`side_end`].
+#[derive(Clone, Debug)]
+enum SideEnd {
+    /// At this distance from the sketch, above 0.
     Length(f64),
-    /// An end through all whose bodies lie behind the plane of the sketch or in it.
+    /// An end through all whose bodies lie behind the plane of the sketch or in it: no tool on this side.
     Nothing {
         /// The distance of the far side of their box from the plane, with sign, in the direction of the side.
         distance: f64,
     },
+    /// At a plane that crosses the direction of the side: the tool of the side reaches `reach` and is cut at the
+    /// plane.
+    Plane {
+        /// The plane, its normal pointing away from the sketch (along the side, at an angle).
+        plane: Plane,
+        /// How far the tool of the side reaches: beyond the plane over the whole profile.
+        reach: f64,
+    },
+    /// At the faces of the solids `bodies` the profile meets next: the tool of the side reaches `reach`, beyond all of
+    /// them, and is cut by their faces.
+    Bodies {
+        /// The solids, at least one.
+        bodies: Vec<BodyId>,
+        /// How far the tool of the side reaches.
+        reach: f64,
+        /// What becomes of a piece of the tool where the profile meets none of their faces.
+        unreached: Unreached,
+    },
 }
 
-/// What an end through all is derived from.
+/// What becomes of a piece of the tool of a side up to bodies where the profile meets no face of them, beside pieces
+/// that do (where it meets none at all, the side fails with [`ParameterError::EndNotReached`] either way).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unreached {
+    /// The side has no end there: [`ParameterError::EndNotReached`].
+    Fails,
+    /// The piece is left out: it lies outside every solid of the part, and the operation changes material only inside
+    /// the bodies of its scope.
+    LeftOut,
+}
+
+/// The ends of both sides of an extrusion.
+///
+/// Invariant: not both sides find nothing to go through. Established by [`ExtrudeFeature::sides`].
+#[derive(Clone, Debug)]
+struct Sides {
+    /// The end along the direction n: of a one-sided extent, or the first of two sides.
+    along: SideEnd,
+    /// The end against n, the second of two sides; none for one side.
+    against: Option<SideEnd>,
+}
+
+impl Sides {
+    /// The distances (a, b) of start and end along n, a < b, if both sides end at lengths (a side that finds nothing
+    /// to go through, or none, at 0): the special case of one prism. None if a side ends at a plane or at bodies.
+    fn lengths(&self) -> Option<(f64, f64)> {
+        let length = |end: &SideEnd| match end {
+            SideEnd::Length(length) => Some(*length),
+            SideEnd::Nothing { .. } => Some(0.0),
+            SideEnd::Plane { .. } | SideEnd::Bodies { .. } => None,
+        };
+        let b = length(&self.along)?;
+        let a = match &self.against {
+            None => 0.0,
+            Some(end) => length(end)?,
+        };
+        Some((-a, b))
+    }
+}
+
+/// What the end of a side is derived from, besides the end condition.
 #[derive(Clone, Copy)]
-struct Through<'a> {
-    /// The bodies it goes through: those of the scope, for a new body every body of the state before the feature.
-    bodies: &'a [BodyId],
+struct Ahead<'a> {
+    /// The bodies an end through all goes through: those of the scope, for a new body every body of the state before
+    /// the feature.
+    through: &'a [BodyId],
     /// The resolved regions of the feature.
     regions: &'a [Name],
+    /// The frame of the sketch.
+    frame: &'a Frame,
+    /// True if the operation changes material only inside the bodies of its scope (`Remove`, `Intersect`), so that a
+    /// piece of a tool outside every solid changes nothing.
+    inside: bool,
+}
+
+/// The end of one side of the extrusion (step 5 of [`ExtrudeFeature::regenerate`]): `end` on the side along `side`,
+/// with its reference at `reference`.
+///
+/// # Errors
+/// [`ParameterError::LengthNotPositive`]; those of [`vertex_length`], [`plane_end`], [`bodies_end`] and
+/// [`through_all_length`]; [`FeatureError::Reference`] for the reference of the end; [`ParameterError::NotSolid`] for
+/// the body of an end up to a body that is a sheet.
+fn side_end(
+    ctx: &mut Regeneration<'_>,
+    end: &EndCondition,
+    reference: usize,
+    ahead: &Ahead<'_>,
+    side: Vec3,
+) -> Result<SideEnd, FeatureError> {
+    match end {
+        EndCondition::Blind(length) => positive(*length).map(SideEnd::Length),
+        EndCondition::ThroughAll => through_all_length(ctx, ahead, side),
+        EndCondition::UpToVertex(_) => vertex_length(ctx, reference, ahead.frame, side).map(SideEnd::Length),
+        EndCondition::UpToFace(choice) => {
+            let input = ctx.input();
+            let chosen = choice.chosen(input, |_| ctx.resolve_among(reference, &PlaneChoice::KINDS, Need::One))?;
+            plane_end(ctx, &chosen, ahead, side)
+        }
+        EndCondition::UpToNext => {
+            let world = ctx.input().world();
+            let solids: Vec<BodyId> = ctx
+                .input()
+                .bodies()
+                .iter()
+                .copied()
+                .filter(|&b| world.body(b).kind() == BodyKind::Solid)
+                .collect();
+            // Every solid ends the side, so a piece that meets none lies outside all of them.
+            let unreached = if ahead.inside {
+                Unreached::LeftOut
+            } else {
+                Unreached::Fails
+            };
+            bodies_end(ctx, solids, unreached, ahead, side)
+        }
+        EndCondition::UpToBody(_) => {
+            let bodies = ctx.resolve_bodies(reference..reference + 1)?;
+            for (name, body) in &bodies {
+                if ctx.input().world().body(*body).kind() != BodyKind::Solid {
+                    return Err(FeatureError::Parameter(ParameterError::NotSolid { body: name.clone() }));
+                }
+            }
+            // A piece that meets this body may still lie in another one, where the user did not say to stop.
+            let bodies = bodies.into_iter().map(|(_, b)| b).collect();
+            bodies_end(ctx, bodies, Unreached::Fails, ahead, side)
+        }
+    }
 }
 
 /// L of an end through all (see [`EndCondition::ThroughAll`]): the diagonal of the box of every body of the state
-/// before the feature and the regions of `through`, plus [`THROUGH_ALL_MARGIN`]; [`SideLength::Nothing`] if the far
-/// side of the box of its bodies in the direction `side` lies behind the plane of the sketch in `frame` or within
+/// before the feature and the regions of `ahead`, plus [`THROUGH_ALL_MARGIN`]; [`SideEnd::Nothing`] if the far side of
+/// the box of the bodies it goes through in the direction `side` lies behind the plane of the sketch or within
 /// [`MAX_LOCAL_TOL`] of it.
 ///
 /// # Errors
@@ -403,67 +613,479 @@ struct Through<'a> {
 /// # Cost
 /// A box per face of every body, plus O(faces of the world) per body to find them, and a box per segment of the outer
 /// loops of the regions.
-fn through_all_length(
-    ctx: &Regeneration<'_>,
-    through: &Through<'_>,
-    frame: &Frame,
-    side: Vec3,
-) -> Result<SideLength, FeatureError> {
-    if through.bodies.is_empty() {
+fn through_all_length(ctx: &Regeneration<'_>, ahead: &Ahead<'_>, side: Vec3) -> Result<SideEnd, FeatureError> {
+    if ahead.through.is_empty() {
         return Err(FeatureError::Parameter(ParameterError::NoBodyToGoThrough));
     }
     let state = ctx.input();
-    let (_, far) = bodies_box(state, through.bodies).extent_along(side);
-    let distance = far - frame.origin().dot(side);
-    let whole = through
-        .regions
-        .iter()
-        .fold(bodies_box(state, state.bodies()), |reach, name| {
-            let region = state.locate(name).expect("a resolved region is in the state");
-            reach.union(&state.box_of(region, &Transform::IDENTITY).expect("a region has a box"))
-        });
+    let (_, far) = bodies_box(state, ahead.through).extent_along(side);
+    let distance = far - ahead.frame.origin().dot(side);
+    let whole = bodies_box(state, state.bodies()).union(&regions_box(state, ahead.regions, &Transform::IDENTITY));
     // The box of a body flush with the plane of the sketch sticks out of it by at most the tolerances of its vertices
     // and edges, which `MAX_LOCAL_TOL` bounds: within it the bodies lie in the plane and leave this side nothing to go
     // through, as when they lie behind it.
     Ok(match classify(distance, MAX_LOCAL_TOL) {
-        Comparison::Greater => SideLength::Length(whole.diagonal() + THROUGH_ALL_MARGIN),
-        Comparison::Within | Comparison::Less => SideLength::Nothing { distance },
+        Comparison::Greater => SideEnd::Length(whole.diagonal() + THROUGH_ALL_MARGIN),
+        Comparison::Within | Comparison::Less => SideEnd::Nothing { distance },
     })
 }
 
-/// L of one end condition: its length, the distance of the vertex from the plane of the sketch in the direction `side`
-/// of its side, or for an end through all of `through` what [`through_all_length`] gives. `reference` is the index of
-/// the reference of the vertex.
-fn side_length(
-    ctx: &mut Regeneration<'_>,
-    end: &EndCondition,
-    reference: usize,
-    frame: &Frame,
+/// L of an end up to a vertex: the distance of the point of the vertex or the point of a sketch (the reference at
+/// `reference`) from the plane of the sketch in `frame`, in the direction `side` of its side. A vertex lies on the
+/// plane within its tolerance, a point of a sketch, whose position is exact, within the linear resolution.
+///
+/// # Errors
+/// [`FeatureError::Reference`]; [`ParameterError::EndInSketchPlane`] for a point on the plane,
+/// [`ParameterError::EndOnWrongSide`] for one behind it.
+fn vertex_length(ctx: &mut Regeneration<'_>, reference: usize, frame: &Frame, side: Vec3) -> Result<f64, FeatureError> {
+    let resolution = ctx.resolve_among(reference, &PointChoice::KINDS, Need::One)?;
+    let hit = resolution.hits[0];
+    let input = ctx.input();
+    let point = input
+        .point_of(hit)
+        .expect("a vertex or a point of a sketch has a point");
+    let tolerance = match hit {
+        Located::Vertex(v) => input.world().vertex(v).tolerance(),
+        Located::SketchPoint(..) => LINEAR_RESOLUTION,
+        other => panic!("a reference of the kinds of a point resolves to them, not to {other:?}"),
+    };
+    let distance = (point - frame.origin()).dot(side);
+    let vertex_name = || input.name_of(hit);
+    // A point within its tolerance of the plane of the sketch lies on neither side: no length to extrude.
+    match classify(distance, tolerance) {
+        Comparison::Greater => Ok(distance),
+        Comparison::Within => Err(FeatureError::Parameter(ParameterError::EndInSketchPlane {
+            vertex: vertex_name(),
+        })),
+        Comparison::Less => Err(FeatureError::Parameter(ParameterError::EndOnWrongSide {
+            vertex: vertex_name(),
+            distance,
+        })),
+    }
+}
+
+/// The end of a side up to the plane `chosen`, on the side along `side` of the regions of `ahead`:
+///
+/// - **Along the direction** (the plane contains it, by the rule for directions over the extent of the profile):
+///   never reached.
+/// - **Parallel to the sketch**, by the same rule: the distance of the plane, as for a vertex, if it lies ahead of the
+///   sketch by more than the linear resolution. The special case of a tilted plane that lies at one distance over the
+///   whole profile, and the same result.
+/// - **Tilted:** along every line from a point p of the profile the plane lies at t(p) = (o − p) · m / (d · m), with m
+///   its normal turned away from the sketch, o a point of it and d the direction of the side. t falls linearly along
+///   the direction in which the plane rises over the sketch, so its nearest and farthest values over the profile lie
+///   at the ends of the extent of the profile along that direction, the x extent of its box in a frame with that x
+///   axis ([`regions_box`]). The nearest must lie ahead of the sketch by more than the linear resolution; the tool of
+///   the side reaches [`THROUGH_ALL_MARGIN`] beyond the farthest.
+///
+/// The linear resolution is the tolerance, because the plane is exact: a construction plane or the surface of a face.
+///
+/// # Errors
+/// [`ParameterError::EndPlaneAlongDirection`]; [`ParameterError::EndPlaneNotAhead`] with the nearest distance.
+///
+/// # Cost
+/// A box per segment of the outer loops of the regions, twice for a tilted plane.
+fn plane_end(
+    ctx: &Regeneration<'_>,
+    chosen: &ChosenPlane,
+    ahead: &Ahead<'_>,
     side: Vec3,
-    through: &Through<'_>,
-) -> Result<SideLength, FeatureError> {
+) -> Result<SideEnd, FeatureError> {
+    let state = ctx.input();
+    let size = regions_box(state, ahead.regions, &Transform::IDENTITY).diagonal();
+    let normal = match chosen.normal.side_within(side, size, LINEAR_RESOLUTION) {
+        Comparison::Within => return Err(FeatureError::Parameter(ParameterError::EndPlaneAlongDirection)),
+        Comparison::Greater => chosen.normal,
+        Comparison::Less => -chosen.normal,
+    };
+    let not_ahead = |distance| FeatureError::Parameter(ParameterError::EndPlaneNotAhead { distance });
+    let sketch = ahead.frame.origin();
+    if normal.is_parallel_within(side, size, LINEAR_RESOLUTION) {
+        let distance = (chosen.origin - sketch).dot(side);
+        return match classify(distance, LINEAR_RESOLUTION) {
+            Comparison::Greater => Ok(SideEnd::Length(distance)),
+            Comparison::Within | Comparison::Less => Err(not_ahead(distance)),
+        };
+    }
+    let rise = normal - side * normal.dot(side);
+    let rising = rise
+        .normalized()
+        .expect("the normal of a plane not parallel to the sketch has a part in the plane of the sketch");
+    let along = Frame::new(sketch, side, rising).expect("the rise lies in the plane of the sketch, across its normal");
+    let extent = regions_box(state, ahead.regions, &along.to_world().inverse());
+    let slope = normal.dot(side);
+    let at = |x: f64| ((chosen.origin - sketch).dot(normal) - x * rise.length()) / slope;
+    let (nearest, farthest) = (at(extent.max.x), at(extent.min.x));
+    match classify(nearest, LINEAR_RESOLUTION) {
+        Comparison::Greater => {}
+        Comparison::Within | Comparison::Less => return Err(not_ahead(nearest)),
+    }
+    let frame = Frame::new(chosen.origin, normal, normal.any_perpendicular())
+        .expect("a perpendicular of the normal is no axis along it");
+    Ok(SideEnd::Plane {
+        plane: Plane::new(frame),
+        reach: farthest + THROUGH_ALL_MARGIN,
+    })
+}
+
+/// The end of a side up to the faces of `bodies` (solids), on the side along `side` from the sketch of `ahead`, with
+/// `unreached` for the pieces that meet none: the tool of the side reaches [`THROUGH_ALL_MARGIN`] beyond the far side
+/// of their box, so that its far cap lies apart from every face of them by more than any two tolerances.
+///
+/// # Errors
+/// [`ParameterError::EndNotReached`] with the regions of `ahead` if there is no body, or the far side of their box
+/// lies behind the plane of the sketch or within [`MAX_LOCAL_TOL`] of it (the bound of the tolerances by which the box
+/// of a body flush with the plane sticks out of it).
+///
+/// # Cost
+/// A box per face of every body, plus O(faces of the world) per body to find them.
+fn bodies_end(
+    ctx: &Regeneration<'_>,
+    bodies: Vec<BodyId>,
+    unreached: Unreached,
+    ahead: &Ahead<'_>,
+    side: Vec3,
+) -> Result<SideEnd, FeatureError> {
+    let not_reached = || FeatureError::Parameter(ParameterError::EndNotReached(ahead.regions.to_vec()));
+    if bodies.is_empty() {
+        return Err(not_reached());
+    }
+    let (_, far) = bodies_box(ctx.input(), &bodies).extent_along(side);
+    let distance = far - ahead.frame.origin().dot(side);
+    match classify(distance, MAX_LOCAL_TOL) {
+        Comparison::Greater => Ok(SideEnd::Bodies {
+            bodies,
+            reach: distance + THROUGH_ALL_MARGIN,
+            unreached,
+        }),
+        Comparison::Within | Comparison::Less => Err(not_reached()),
+    }
+}
+
+/// The tool of `profile` of the sketch in `frame` between the distances a < b along `normal`: the loops carried into
+/// space and moved by a · n, the planar sheet on the moved plane of the sketch, extruded by (b − a) · n
+/// ([`swept_tool`]), its caps `Start(regions)` at a and `End(regions)` at b.
+///
+/// # Errors
+/// Those of [`swept_tool`].
+fn prism(
+    ctx: &mut Regeneration<'_>,
+    profile: &SketchProfile,
+    frame: &Frame,
+    normal: Vec3,
+    a: f64,
+    b: f64,
+) -> Result<Tool, FeatureError> {
+    let shift = Transform::from_translation(normal * a);
+    let place = frame.to_world().then(&shift);
+    let plane = Plane::new(frame.transformed(&shift));
+    swept_tool(ctx, profile, &place, plane, ToolMotion::Extrude(normal * (b - a)))
+}
+
+/// One side of an extrusion: along the direction n or against it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    /// Along n: the first side, or the only one.
+    Along,
+    /// Against n: the second side.
+    Against,
+}
+
+impl Side {
+    /// The direction the side goes to.
+    fn direction(self, normal: Vec3) -> Vec3 {
+        match self {
+            Side::Along => normal,
+            Side::Against => -normal,
+        }
+    }
+
+    /// The distances (a, b) along n of the tool of the side reaching `length`: from the sketch along n, or from
+    /// −length to the sketch, so that its cap at the far end is named as that of one prism from the second side to
+    /// the first.
+    fn range(self, length: f64) -> (f64, f64) {
+        match self {
+            Side::Along => (0.0, length),
+            Side::Against => (-length, 0.0),
+        }
+    }
+
+    /// The role of the faces where the side ends: those of the cap of one prism there.
+    fn end_role(self) -> Token {
+        match self {
+            Side::Along => Token::End,
+            Side::Against => Token::Start,
+        }
+    }
+}
+
+/// The tools of `profile` of the sketch in `frame` whose sides end as `sides` says, at least one of them at a plane
+/// or at bodies (step 6 of [`ExtrudeFeature::regenerate`]): every side a prism of its own from the sketch ([`prism`]
+/// over [`Side::range`]), cut where it ends ([`side_pieces`]); the pieces of both sides united into one tool, or
+/// several where they lie apart. A side that finds nothing to go through has no prism.
+///
+/// # Errors
+/// Those of [`side_pieces`] and of the union.
+///
+/// # Cost
+/// Per side a prism, and for its end a sheet and a boolean or the cut of [`cut_at_bodies`]; one union for more than
+/// one piece.
+fn bounded_tools(
+    ctx: &mut Regeneration<'_>,
+    profile: &SketchProfile,
+    frame: &Frame,
+    normal: Vec3,
+    sides: &Sides,
+) -> Result<Vec<Tool>, FeatureError> {
+    let mut pieces = Vec::new();
+    for (side, end) in [
+        (Side::Along, Some(&sides.along)),
+        (Side::Against, sides.against.as_ref()),
+    ] {
+        if let Some(end) = end {
+            pieces.extend(side_pieces(ctx, profile, frame, normal, side, end)?);
+        }
+    }
+    let bodies = if pieces.len() > 1 {
+        ctx.boolean(pieces[0], &pieces[1..], BoolOp::Unite)?.bodies
+    } else {
+        pieces
+    };
+    Ok(bodies
+        .into_iter()
+        .map(|body| Tool {
+            body,
+            marker: marker(ctx, body, &profile.regions),
+            regions: profile.regions.clone(),
+        })
+        .collect())
+}
+
+/// The pieces of the tool of `profile` on the side `side` that ends as `end`: none for a side that finds nothing to go
+/// through; the prism up to a length; the prism up to the reach of a plane or of bodies, cut where the side ends
+/// ([`cut_at_plane`], [`cut_at_bodies`]), its faces there named as the cap of the side.
+///
+/// # Errors
+/// Those of [`prism`], [`cut_at_plane`] and [`cut_at_bodies`].
+fn side_pieces(
+    ctx: &mut Regeneration<'_>,
+    profile: &SketchProfile,
+    frame: &Frame,
+    normal: Vec3,
+    side: Side,
+    end: &SideEnd,
+) -> Result<Vec<BodyId>, FeatureError> {
+    let reaching = |ctx: &mut Regeneration<'_>, reach: f64| {
+        let (a, b) = side.range(reach);
+        let tool = prism(ctx, profile, frame, normal, a, b)?.body;
+        let at = Cut {
+            sketch: frame.origin(),
+            direction: side.direction(normal),
+            reach,
+            name: ctx.created(side.end_role(), profile.regions.clone()),
+            regions: &profile.regions,
+        };
+        Ok::<_, FeatureError>((tool, at))
+    };
     match end {
-        EndCondition::Blind(length) => positive(*length).map(SideLength::Length),
-        EndCondition::ThroughAll => through_all_length(ctx, through, frame, side),
-        EndCondition::UpToVertex(_) => {
-            let resolution = ctx.resolve(reference, EntityKind::Vertex, Need::One)?;
-            let Located::Vertex(v) = resolution.hits[0] else {
-                panic!("a reference to a vertex resolves to vertices");
+        SideEnd::Nothing { .. } => Ok(Vec::new()),
+        SideEnd::Length(length) => Ok(vec![reaching(ctx, *length)?.0]),
+        SideEnd::Plane { plane, reach } => {
+            let (tool, at) = reaching(ctx, *reach)?;
+            cut_at_plane(ctx, tool, plane, &at)
+        }
+        SideEnd::Bodies {
+            bodies,
+            reach,
+            unreached,
+        } => {
+            let (tool, at) = reaching(ctx, *reach)?;
+            cut_at_bodies(ctx, tool, bodies, *unreached, &at)
+        }
+    }
+}
+
+/// Where the tool of one side is cut.
+///
+/// Invariants: `direction` has length 1; `reach` is that of the tool of the side. Established by [`side_pieces`].
+struct Cut<'a> {
+    /// A point of the plane of the sketch, where the side starts.
+    sketch: Vec3,
+    /// The direction the side goes to, a unit vector.
+    direction: Vec3,
+    /// How far the tool of the side reaches from the sketch.
+    reach: f64,
+    /// The name of the faces where the side ends ([`Side::end_role`] with the regions).
+    name: Name,
+    /// The regions of the profile.
+    regions: &'a [Name],
+}
+
+impl Cut<'_> {
+    /// The plane of the sketch facing back, against the side: the plane in which the cap of a piece of the tool lies
+    /// that starts at the sketch.
+    fn start(&self) -> Plane {
+        let across = self.direction.any_perpendicular();
+        Plane::new(Frame::new(self.sketch, -self.direction, across).expect("a perpendicular is no axis along it"))
+    }
+
+    /// The plane of the far cap of the tool facing ahead, along the side.
+    fn far(&self) -> Plane {
+        let origin = self.sketch + self.direction * self.reach;
+        let across = self.direction.any_perpendicular();
+        Plane::new(Frame::new(origin, self.direction, across).expect("a perpendicular is no axis along it"))
+    }
+}
+
+/// True if a face of `body` lies in `plane` with its normal along the normal of the plane
+/// ([`FaceAlgorithmsFaceRef::lies_in_plane`]).
+///
+/// # Cost
+/// Per face the extent of the face and a closed form for a planar one.
+fn touches(ctx: &Regeneration<'_>, body: BodyId, plane: &Plane) -> bool {
+    ctx.state()
+        .world()
+        .body(body)
+        .faces()
+        .any(|f| f.lies_in_plane(plane) == Some(Orientation::Same))
+}
+
+/// The tool `tool` of one side cut at the tilted `plane`, which faces away from the sketch: intersected with a sheet on
+/// the plane that covers the box of the tool, [`THROUGH_ALL_MARGIN`] wider on every side so that its rim lies outside
+/// the tool, the boolean keeps the part behind the sheet, on the side of the sketch. The sheet is named as the end of
+/// the side, so that its piece in the tool becomes the cap there.
+///
+/// # Errors
+/// The errors of the boolean.
+///
+/// # Cost
+/// The box of the tool, a sheet of four vertices and edges and one boolean.
+fn cut_at_plane(
+    ctx: &mut Regeneration<'_>,
+    tool: BodyId,
+    plane: &Plane,
+    at: &Cut<'_>,
+) -> Result<Vec<BodyId>, FeatureError> {
+    let reach = ctx.state().world().body(tool).bounding_box(&Transform::IDENTITY);
+    let cover = Box2::from_points(reach.corners().map(|p| plane.frame().local(p).xy())).expanded(THROUGH_ALL_MARGIN);
+    let corners = vec![
+        cover.min,
+        Vec2::new(cover.max.x, cover.min.y),
+        cover.max,
+        Vec2::new(cover.min.x, cover.max.y),
+    ];
+    let body = ctx.created(Token::Body, Vec::new());
+    let face = at.name.clone();
+    let sheet = ctx
+        .operation(OperationKind::SurfaceSheet, |world| {
+            world.surface_sheet(Surface::Plane(*plane), &[corners], Facing::Outward, face, body)
+        })
+        .expect("the corners of a rectangle at least the margin wide lie apart");
+    Ok(ctx.boolean(tool, &[sheet], BoolOp::Intersect)?.bodies)
+}
+
+/// The tool `tool` of one side cut where the profile meets the faces of `bodies` next: the tool is cut by the faces of
+/// every body whose box meets its box, into the pieces outside all of them (one subtraction of copies of them all) and
+/// those inside each (one intersection per body, with a copy of it). Of these pieces remain those with a face in the
+/// plane of the sketch facing back ([`Cut::start`]): along every line from the profile the piece it starts in ends at
+/// the first face of a body it meets, the end of the side. The faces of the copies are named as the end of the side
+/// first, so that the pieces carry that name where they end. A remaining piece with a face in the plane of the far cap
+/// ([`Cut::far`]) met no face along part of the profile: the side fails, or the piece is left out as `unreached` says,
+/// if other pieces meet faces.
+///
+/// Decision for a cut up to next whose profile reaches beyond the part ([`Unreached::LeftOut`]): the piece beside the
+/// part lies outside every solid and removes nothing, so the cut goes on where the profile meets the material, as
+/// systems like e.g. Onshape cut it. Measured on the library: 7 of the cuts up to next that first built, e.g. 00143717,
+/// whose profile on the end of a turned part reaches beyond its rim, failed while every face of their pieces in the
+/// material was right. A union or a new body would grow without end there and fails.
+///
+/// Decision: pieces of the cut tool chosen by where they start, not the lines from the profile followed to their
+/// first hit. The pieces come from the boolean, which handles faces lying on each other (a sketch on a face of a body)
+/// and every surface it cuts, and the choice is exact. Rejected: building the cap from the parts of the faces seen
+/// from the profile, which would need a hidden-surface computation of its own. The two differ only where a piece
+/// reaches around a body back into the room behind another one, which a profile that every body bounds does not
+/// have.
+///
+/// # Errors
+/// [`ParameterError::EndNotReached`] with the regions of the profile; the errors of the booleans.
+///
+/// # Cost
+/// The boxes of the tool and of the bodies; for k bodies whose boxes meet it k + 1 copies of the tool and 2k copies of
+/// bodies, k + 1 booleans, and per piece a pass over its faces with the extent of every planar one.
+fn cut_at_bodies(
+    ctx: &mut Regeneration<'_>,
+    tool: BodyId,
+    bodies: &[BodyId],
+    unreached: Unreached,
+    at: &Cut<'_>,
+) -> Result<Vec<BodyId>, FeatureError> {
+    let reach = ctx.state().world().body(tool).bounding_box(&Transform::IDENTITY);
+    let meeting: Vec<BodyId> = bodies
+        .iter()
+        .copied()
+        .filter(|&b| {
+            ctx.state()
+                .world()
+                .body(b)
+                .bounding_box(&Transform::IDENTITY)
+                .intersects(&reach)
+        })
+        .collect();
+    let mut pieces = Vec::new();
+    if meeting.is_empty() {
+        pieces.push(tool);
+    } else {
+        let outside = ctx.state_mut().world_mut().copy_body(tool);
+        let copies: Vec<BodyId> = meeting.iter().map(|&b| named_copy(ctx, b, &at.name)).collect();
+        pieces.extend(ctx.boolean(outside, &copies, BoolOp::Subtract)?.bodies);
+        for (i, &b) in meeting.iter().enumerate() {
+            let inside = if i + 1 == meeting.len() {
+                tool
+            } else {
+                ctx.state_mut().world_mut().copy_body(tool)
             };
-            let vertex = ctx.input().world().vertex(v);
-            let distance = (vertex.point() - frame.origin()).dot(side);
-            let vertex_name = || ctx.input().name_of(resolution.hits[0]);
-            // A vertex within its tolerance of the plane of the sketch lies on neither side: no length to extrude.
-            match classify(distance, vertex.tolerance()) {
-                Comparison::Greater => Ok(SideLength::Length(distance)),
-                Comparison::Within => Err(FeatureError::Parameter(ParameterError::EndInSketchPlane {
-                    vertex: vertex_name(),
-                })),
-                Comparison::Less => Err(FeatureError::Parameter(ParameterError::EndOnWrongSide {
-                    vertex: vertex_name(),
-                    distance,
-                })),
+            let copy = named_copy(ctx, b, &at.name);
+            pieces.extend(ctx.boolean(inside, &[copy], BoolOp::Intersect)?.bodies);
+        }
+    }
+    let (start, far) = (at.start(), at.far());
+    let (kept, dropped): (Vec<BodyId>, Vec<BodyId>) = pieces.into_iter().partition(|&p| touches(ctx, p, &start));
+    for piece in dropped {
+        ctx.state_mut().world_mut().remove_body(piece);
+    }
+    assert!(
+        !kept.is_empty(),
+        "every point of the cap of the tool at the sketch lies on a piece, inside a body or outside all"
+    );
+    let (open, ended): (Vec<BodyId>, Vec<BodyId>) = kept.into_iter().partition(|&p| touches(ctx, p, &far));
+    let not_reached = || FeatureError::Parameter(ParameterError::EndNotReached(at.regions.to_vec()));
+    if ended.is_empty() {
+        return Err(not_reached());
+    }
+    if !open.is_empty() {
+        match unreached {
+            Unreached::Fails => return Err(not_reached()),
+            Unreached::LeftOut => {
+                for piece in open {
+                    ctx.state_mut().world_mut().remove_body(piece);
+                }
             }
         }
     }
+    Ok(ended)
+}
+
+/// A copy of `body` in the world of the state, every face of it named `name`: a body that ends a side, whose faces
+/// become the end of the side where a piece of the tool ends at them.
+///
+/// # Cost
+/// The copy, and a write per face.
+fn named_copy(ctx: &mut Regeneration<'_>, body: BodyId, name: &Name) -> BodyId {
+    let world = ctx.state_mut().world_mut();
+    let copy = world.copy_body(body);
+    let faces: Vec<FaceId> = world.body(copy).faces().map(|f| f.id()).collect();
+    for face in faces {
+        world.face_mut(face).set_name(name.clone());
+    }
+    copy
 }

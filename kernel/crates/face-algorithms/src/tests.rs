@@ -1462,6 +1462,44 @@ fn a_path_leaving_a_ring_at_a_shallow_angle_crosses_nothing_where_the_copies_of_
 }
 
 #[test]
+fn a_face_lies_in_a_plane_along_or_against_its_normal_and_not_in_another() {
+    let mut world = World::new();
+    let a = unit(&mut world);
+    let plane = |origin: Vec3, normal: Vec3| Plane::new(Frame::new(origin, normal, Vec3::X).expect("not parallel"));
+    let (bottom, top) = (world.face(box_face(&world, a, 0)), world.face(box_face(&world, a, 1)));
+    // The plane z = 1 with its normal up: the top lies in it along it, the bottom (z = 0) does not lie in it.
+    let up = plane(Vec3::new(5.0, -3.0, 1.0), Vec3::Z);
+    assert_eq!(top.lies_in_plane(&up), Some(Orientation::Same));
+    assert_eq!(bottom.lies_in_plane(&up), None);
+    // With its normal down the top lies in it against it.
+    assert_eq!(
+        top.lies_in_plane(&plane(Vec3::new(0.0, 0.0, 1.0), -Vec3::Z)),
+        Some(Orientation::Opposite)
+    );
+    // Within the linear resolution it still lies in it; beyond the tolerance, or tilted, not.
+    let within = plane(Vec3::new(0.0, 0.0, 1.0 + 0.5 * LINEAR_RESOLUTION), Vec3::Z);
+    assert_eq!(top.lies_in_plane(&within), Some(Orientation::Same));
+    assert_eq!(top.lies_in_plane(&plane(Vec3::new(0.0, 0.0, 1.001), Vec3::Z)), None);
+    let tilted = Vec3::new(0.01, 0.0, 1.0).normalized().expect("not zero");
+    assert_eq!(top.lies_in_plane(&plane(Vec3::new(0.5, 0.5, 1.0), tilted)), None);
+    // A face on another surface lies in no plane.
+    let c = cylinder(&mut world);
+    let mantle = world
+        .body(c)
+        .faces()
+        .find(|f| matches!(f.surface(), Surface::Cylinder(_)))
+        .expect("a mantle");
+    assert_eq!(mantle.lies_in_plane(&up), None);
+    // A face that faces inward lies in the plane against the normal of its surface.
+    let shell = world.body(a).outer_shell().expect("a shell").id();
+    world.reverse_shell(shell);
+    assert_eq!(
+        world.face(box_face(&world, a, 1)).lies_in_plane(&up),
+        Some(Orientation::Opposite)
+    );
+}
+
+#[test]
 fn faces_side_by_side_on_one_plane_share_their_surface_if_they_face_the_same_way() {
     let mut world = World::new();
     let a = unit(&mut world);

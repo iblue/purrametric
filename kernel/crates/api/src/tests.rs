@@ -2470,6 +2470,136 @@ fn an_extrusion_through_all_fails_with_its_codes_builds_through_the_block_and_su
 }
 
 #[test]
+fn extrusions_up_to_next_a_face_and_a_body_fail_with_their_codes_build_and_survive_the_file() {
+    // The 20 × 10 rectangle on Top. Up to next it reaches no body before the block exists.
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    let up_to = |end: EndCondition| FeatureSpec::Extrude {
+        regions: vec![region],
+        extent: ExtrudeExtent::OneSide { end },
+        flip: false,
+        operation: ToolOperation::NewBody,
+    };
+    let failed = |ui: &mut Ui, spec: FeatureSpec, at: usize| {
+        let (preview, _, parameters) = previewed(ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Insert { spec },
+            quality: None,
+        }));
+        assert!(parameters.is_empty(), "an end up to an object has no length to drag");
+        match &preview.features[at].status {
+            FeatureStatus::Failed { error } => error.clone(),
+            other => panic!("the extrusion fails: {other:?}"),
+        }
+    };
+    let lone = failed(&mut ui, up_to(EndCondition::UpToNext), 1);
+    assert_eq!(lone.code, "Parameter.EndNotReached");
+    assert_eq!(lone.objects, vec![region], "the regions of the profile");
+
+    // The block 10 high over the rectangle. From the sketch, which lies on its bottom, up to next goes through it to
+    // its top, up to the block too; Top as the end lies in the plane of the sketch, Front along the direction.
+    let (built, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 10.0),
+        },
+        quality: None,
+    }));
+    assert_eq!(built.features[1].status, FeatureStatus::Ok);
+    let block = views[0].bodies[0].name;
+    let base = |plane| EndCondition::UpToFace {
+        plane: PlaneChoice::Base { plane },
+    };
+    let not_ahead = failed(&mut ui, up_to(base(BasePlane::Top)), 2);
+    assert_eq!(not_ahead.code, "Parameter.EndPlaneNotAhead");
+    assert_eq!(not_ahead.numbers.len(), 1, "the least distance to the plane");
+    let along = failed(&mut ui, up_to(base(BasePlane::Front)), 2);
+    assert_eq!(along.code, "Parameter.EndPlaneAlongDirection");
+
+    let ends = [EndCondition::UpToNext, EndCondition::UpToBody { body: block }];
+    for end in ends {
+        let (built, views) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert { spec: up_to(end) },
+            quality: None,
+        }));
+        let at = built.features.len() - 1;
+        assert_eq!(built.features[at].status, FeatureStatus::Ok, "{end:?}");
+        assert_eq!(built.features[at].spec, up_to(end), "the end as it was given");
+        assert_eq!(views[0].bodies.len(), at, "{end:?}: one body more");
+    }
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert!(matches!(
+        opened.features[2].spec,
+        FeatureSpec::Extrude {
+            extent: ExtrudeExtent::OneSide {
+                end: EndCondition::UpToNext
+            },
+            ..
+        }
+    ));
+    assert!(matches!(
+        opened.features[3].spec,
+        FeatureSpec::Extrude {
+            extent: ExtrudeExtent::OneSide {
+                end: EndCondition::UpToBody { .. }
+            },
+            ..
+        }
+    ));
+    assert_eq!(views[0].bodies.len(), 3);
+}
+
+#[test]
+fn an_extrusion_up_to_a_face_survives_the_file() {
+    // The block 10 high; a sketch on Top extruded up to the top face of the block: a second body of the same height.
+    let mut ui = Ui::new();
+    let (region, extrusion, views) = block(&mut ui, 10.0);
+    let top = views[0]
+        .faces
+        .iter()
+        .map(|f| f.face)
+        .find(|&f| ui.text(f).starts_with("Extrude 1 · End("))
+        .expect("the top of the block");
+    let spec = FeatureSpec::Extrude {
+        regions: vec![region],
+        extent: ExtrudeExtent::OneSide {
+            end: EndCondition::UpToFace {
+                plane: PlaneChoice::On { reference: top },
+            },
+        },
+        flip: false,
+        operation: ToolOperation::NewBody,
+    };
+    let (built, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: spec.clone() },
+        quality: None,
+    }));
+    assert_ne!(built.features[2].name, extrusion);
+    assert_eq!(built.features[2].status, FeatureStatus::Ok);
+    assert_eq!(built.features[2].spec, spec);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features[2].status, FeatureStatus::Ok);
+    assert!(matches!(
+        opened.features[2].spec,
+        FeatureSpec::Extrude {
+            extent: ExtrudeExtent::OneSide {
+                end: EndCondition::UpToFace {
+                    plane: PlaneChoice::On { .. }
+                }
+            },
+            ..
+        }
+    ));
+    assert_eq!(views[0].bodies.len(), 2);
+}
+
+#[test]
 fn a_boolean_feature_unites_bodies_and_survives_the_file() {
     // The block of length 10, and the same region extruded by 5 as a second body inside it: the union of both is the
     // block again, one body.
@@ -2932,6 +3062,24 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
         names_in_edit(&extrude),
         [1, 2, 3, 4, 5].map(n),
         "each once, in the order of the fields"
+    );
+    let up_to = FeatureEdit::Insert {
+        spec: FeatureSpec::Extrude {
+            regions: vec![n(2)],
+            extent: ExtrudeExtent::TwoSides {
+                first: EndCondition::UpToFace {
+                    plane: PlaneChoice::On { reference: n(10) },
+                },
+                second: EndCondition::UpToBody { body: n(11) },
+            },
+            flip: false,
+            operation: ToolOperation::NewBody,
+        },
+    };
+    assert_eq!(
+        names_in_edit(&up_to),
+        [2, 10, 11].map(n),
+        "the face and the body of the ends"
     );
     let new_body = FeatureEdit::Insert {
         spec: blind(vec![n(6)], 1.0),

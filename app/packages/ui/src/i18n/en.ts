@@ -261,6 +261,9 @@ export const en = {
   'operation.intersect': 'Intersect',
   'planeChoice.hint': 'Pick a base plane (in the tree or the view), a planar face or a construction plane.',
   'extrude.extentSection': 'Direction',
+  'extrude.extent.upToNext': 'Up to next',
+  'extrude.extent.upToFace': 'Up to face',
+  'extrude.extent.upToBody': 'Up to body',
   'extrude.extent.upToVertex': 'Up to vertex',
   'extrude.firstEnd': 'Direction 1',
   'extrude.secondEnd': 'Direction 2',
@@ -269,7 +272,14 @@ export const en = {
   'extrude.vertex': 'Vertex',
   'extrude.firstVertex': 'Vertex of direction 1',
   'extrude.secondVertex': 'Vertex of direction 2',
-  'extrude.vertexHint': 'Pick a vertex.',
+  'extrude.vertexHint': 'Pick a vertex or a point of a sketch.',
+  'extrude.face': 'Face or plane',
+  'extrude.firstFace': 'Face or plane of direction 1',
+  'extrude.secondFace': 'Face or plane of direction 2',
+  'extrude.body': 'Body',
+  'extrude.firstBody': 'Body of direction 1',
+  'extrude.secondBody': 'Body of direction 2',
+  'extrude.bodyHint': 'Pick a face of the body.',
   'revolve.axis': 'Axis',
   'revolve.axisHint': 'Pick a line of a sketch or a straight edge.',
   'revolve.extentSection': 'Angle',
@@ -712,8 +722,14 @@ export const en = {
   'error.Parameter.RegionsFromDifferentSketches':
     'The regions lie in more than one sketch ({objects}). Choose regions of one sketch.',
   'error.Parameter.EndOnWrongSide':
-    'The vertex {o0} does not lie on the side the extrusion goes to (distance {n0} mm). Reverse the direction.',
-  'error.Parameter.EndInSketchPlane': 'The vertex {o0} lies in the plane of the sketch: there is no length to extrude.',
+    '{o0} does not lie on the side the extrusion goes to (distance {n0} mm). Reverse the direction.',
+  'error.Parameter.EndInSketchPlane': '{o0} lies in the plane of the sketch: there is no length to extrude.',
+  'error.Parameter.EndPlaneAlongDirection':
+    'The plane runs along the direction of the extrusion and is never reached. Choose another face or plane.',
+  'error.Parameter.EndPlaneNotAhead':
+    'The plane does not lie ahead of the whole profile (distance {n0} mm): it lies behind the sketch, in its plane, or crosses the profile. Reverse the direction or choose another face or plane.',
+  'error.Parameter.EndNotReached':
+    'The extrusion of {objects} meets no face of the bodies over part of its profile. Reverse the direction or choose another end condition.',
   'error.Parameter.NoBodyToGoThrough': 'There is no body to extrude through. Choose another end condition.',
   'error.Parameter.BodiesBehindSketch':
     'The bodies lie behind the sketch or in its plane (distance {n0} mm): there is nothing to extrude through. Reverse the direction.',
