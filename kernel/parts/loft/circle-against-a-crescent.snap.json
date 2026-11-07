@@ -65,17 +65,17 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 88449,
-        "CurveSurfaceIntersections": 20,
+        "CurveEvaluations": 113061,
+        "CurveSurfaceIntersections": 19,
         "FaceIntersections": 2,
-        "NewtonSolves": 2189,
-        "NewtonSteps": 5928,
-        "NotConverged": 639,
-        "Projections": 372,
+        "NewtonSolves": 2858,
+        "NewtonSteps": 8510,
+        "NotConverged": 688,
+        "Projections": 436,
         "QuadratureIntervals": 21,
         "RootSteps": 38,
-        "SubdivisionPairs": 204,
-        "SurfaceEvaluations": 44482,
+        "SubdivisionPairs": 62,
+        "SurfaceEvaluations": 56700,
         "SurfaceIntersections": 2
       }
     }

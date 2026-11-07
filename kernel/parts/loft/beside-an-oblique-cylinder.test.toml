@@ -1,12 +1,16 @@
-description = "A loft between the circle of radius 6.35 about the origin on Top and the circle of the same radius about (0, 15.228) on a plane 25.4 above Top (an oblique cylinder), and added to it a loft from the circle of radius 6.35 about (0, 7.519) on a plane 12.7 above Top down to the circle of radius 7.62 about the origin on Top (an oblique cone): their sides run nearly parallel up to the height where the circles of their sections begin to cross."
+description = "A loft from the circle of radius 6.35 about the origin on Top to the circle of the same radius about (-15.228, 0) on a plane 25.4 above Top (an oblique cylinder), and added to it a loft from the circle of radius 7.62 about the origin on Top to the circle of radius 6.35 about (-7.519, 0) on a plane 12.7 above Top (an oblique cone): their sides run nearly parallel up to the height where the circles of their sections begin to cross."
 
 # Reproduces the boolean that failed as not converged: the sides come together tangentially up to the height where
 # they cross, and the search told their pieces apart by boxes, which lie across the sides instead of along them.
 #
-# Checked by hand: every section at a height z is the union of two circles about points of the y axis, the one of
-# radius 6.35 about (0, 0.59954 z) and up to z = 12.7 the one of radius 7.62 - 0.1 z about (0, 0.59206 z), which holds
-# the first up to z = 11.81608, where r₂ - r₁ = d. Volume and centroid by Gauss quadrature over z of the area and the
-# first moment of the union, split at the radical line of the two circles: 3561.2265922 and (0, 7.0973101,
+# The offsets run along -x and both lofts start at their bottom circle: each ring then begins at its point nearest to
+# the start (+x) of the ring before, at the same angle, so neither loft twists, and their seams lie at +x, away from
+# the side -x where the sides touch.
+#
+# Checked by hand: every section at a height z is the union of two circles about points of the x axis, the one of
+# radius 6.35 about (-0.59954 z, 0) and up to z = 12.7 the one of radius 7.62 - 0.1 z about (-0.59206 z, 0), which
+# holds the first up to z = 11.81608, where r₂ - r₁ = d. Volume and centroid by Gauss quadrature over z of the area
+# and the first moment of the union, split at the radical line of the two circles: 3561.2265922 and (-7.0973101, 0,
 # 11.8776281), within 2·10⁻⁸ of the kernel, the error of the quadrature at the kink where the circles begin to
 # cross. Area: the circle of 7.62 at the bottom, the circle of 6.35 at the top, the top of the cone less the lens it
 # shares with the cylinder at z = 12.7, and both sides by quadrature of their surface elements over the arcs outside
@@ -20,5 +24,5 @@ edges = 5
 vertices = 2
 genus = 0
 volume = 3561.2265224491653
-area = 1466.018836402054
-centroid = [-0.0000000000000007897364093144326, 7.097310174162212, 11.877628202936396]
+area = 1466.0188364020528
+centroid = [-7.09731017416221, -0.0000000000000007441138251041855, 11.877628202936396]
