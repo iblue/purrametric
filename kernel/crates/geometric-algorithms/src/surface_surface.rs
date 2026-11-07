@@ -1499,4 +1499,62 @@ mod tests {
             DistanceCheck::Within(_)
         ));
     }
+
+    #[test]
+    fn a_plane_through_the_middle_line_of_a_lofted_tube_meets_it_along_both_rails_whole() {
+        // A tube lofted between two whole ellipses about the y axis in z = 0, from y = −40 to y = 50, the first read
+        // against its parameter: the plane z = 0 meets it along the rails at the ends of the major axes, u = 0 and
+        // u = 0.5, where both sections lie on a boundary of their quarters. With the rail ends as the events of a
+        // boolean, each rail is one branch over its whole length; the span of the section read backwards ended at
+        // u = 0.5 there, the step width was zero, and tracing stopped half way, misread as a coincidence.
+        use pm_geometry::{LoftBlend, LoftSection, LoftSurface, SectionMap};
+        let frame = |y: f64, x: Vec3, z: Vec3| Frame::from_axes(Vec3::new(0.0, y, 0.0), x, -Vec3::Z, z);
+        let first = Curve::Ellipse(Ellipse::new(frame(-40.0, -Vec3::X, -Vec3::Y), 30.0, 25.0));
+        let second = Curve::Ellipse(Ellipse::new(frame(50.0, Vec3::X, Vec3::Y), 26.0, 19.0));
+        let tube = Surface::Loft(Arc::new(LoftSurface::new(
+            vec![
+                LoftSection::new(
+                    first,
+                    SectionMap::Affine {
+                        t_start: TAU,
+                        t_end: 0.0,
+                    },
+                ),
+                LoftSection::new(
+                    second,
+                    SectionMap::Affine {
+                        t_start: std::f64::consts::PI,
+                        t_end: 3.0 * std::f64::consts::PI,
+                    },
+                ),
+            ],
+            LoftBlend::new(&[0.0, 90.0]),
+        )));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-40.0, -45.0), Vec2::new(40.0, 55.0)),
+            uv_b: Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 90.0)),
+            space: Box3::new(Vec3::new(-40.0, -45.0, -30.0), Vec3::new(40.0, 55.0, 30.0)),
+        };
+        let ends = [
+            Vec3::new(30.0, -40.0, 0.0),
+            Vec3::new(26.0, 50.0, 0.0),
+            Vec3::new(-30.0, -40.0, 0.0),
+            Vec3::new(-26.0, 50.0, 0.0),
+        ];
+        let hints = Hints {
+            through: ends.to_vec(),
+            ..Hints::default()
+        };
+        let x = plane(Vec3::ZERO, Vec3::Z)
+            .intersect(&tube, &region, &hints, TOL)
+            .expect("two rails");
+        assert_eq!(x.branches.len(), 2, "{x:?}");
+        for b in &x.branches {
+            let (p, q) = (b.curve.eval(b.t0), b.curve.eval(b.t1));
+            let whole = [(0, 1), (2, 3)].iter().any(|&(i, j)| {
+                (p.dist(ends[i]) < 1e-6 && q.dist(ends[j]) < 1e-6) || (p.dist(ends[j]) < 1e-6 && q.dist(ends[i]) < 1e-6)
+            });
+            assert!(whole, "a rail from {p:?} to {q:?}");
+        }
+    }
 }

@@ -909,11 +909,54 @@ impl LoftSection {
     }
 
     /// The span of the section that holds `u`: that of the curve at φ(u) mapped back, cut by the pieces of a cubic
-    /// map; on a boundary the one that begins there.
+    /// map; on a boundary the one that begins there. The side of a boundary is decided in u: where the span mapped back
+    /// does not hold u (under a map that runs against its curve the span of the curve that begins at φ(u) is the span
+    /// of the section that ends at u; and φ(u) of a u beside a boundary may round onto it), the neighbouring span of
+    /// the curve on the side of u is taken ([`LoftSection::curve_span_ending_at`] before a boundary).
+    ///
+    /// Decision: the side of a boundary in u, not in t. The surface intersects the spans of all sections
+    /// ([`SurfaceEval::span_widths`]), and on a boundary where one section ran against its curve and another with it,
+    /// the span that ended at u met the one that began there in no width: a plane through the middle line of a tube
+    /// lofted between two ellipses, one read backwards, met it along a rail on such a boundary, and tracing that rail
+    /// stopped half way with a step width of zero.
     fn span_at(&self, u: f64) -> (f64, f64) {
+        let increasing = self.map.is_increasing();
         let (a, b) = self.curve.span_at(self.map.eval(u));
-        let (a, b) = (self.map.inverse(self.held(a)), self.map.inverse(self.held(b)));
-        let (mut lo, mut hi) = if self.map.is_increasing() { (a, b) } else { (b, a) };
+        let ordered = |a: f64, b: f64| {
+            let (x, y) = (self.map.inverse(self.held(a)), self.map.inverse(self.held(b)));
+            if increasing { (x, y) } else { (y, x) }
+        };
+        let (lo, hi) = ordered(a, b);
+        let (a, b) = if compare_exact(
+            u,
+            hi,
+            "a parameter against the ends of the span of the curve mapped back, which decide on which side of a \
+                 boundary it lies",
+        ) != Ordering::Less
+        {
+            // At or beyond the end in u: the span after it, which begins there.
+            if increasing {
+                self.curve.span_at(b)
+            } else {
+                self.curve_span_ending_at(a)
+            }
+        } else if compare_exact(
+            u,
+            lo,
+            "a parameter against the ends of the span of the curve mapped back, which decide on which side of a \
+                 boundary it lies",
+        ) == Ordering::Less
+        {
+            // Before the start in u by the rounding of the map: the span before it.
+            if increasing {
+                self.curve_span_ending_at(a)
+            } else {
+                self.curve.span_at(b)
+            }
+        } else {
+            (a, b)
+        };
+        let (mut lo, mut hi) = ordered(a, b);
         for x in self.map.breaks().into_iter().flatten() {
             if compare_exact(
                 x,
@@ -935,6 +978,19 @@ impl LoftSection {
             }
         }
         (lo, hi)
+    }
+
+    /// The span of the curve that ends at its span boundary `a`: its start is the last boundary of the curve before
+    /// `a`, sought over [a − W, a] with W the length of the piece in the parameter of the curve; where none lies
+    /// inside, the span that holds a − W reaches from it to `a`.
+    fn curve_span_ending_at(&self, a: f64) -> (f64, f64) {
+        let reach = (self.map.t_end() - self.map.t_start()).abs();
+        let before = self.curve.spans(a - reach, a);
+        let start = match before.len() {
+            0..=2 => self.curve.span_at(a - reach).0,
+            n => before[n - 2],
+        };
+        (start, a)
     }
 
     /// The same section under the rigid motion `t`: the curve transformed, the map kept.
