@@ -5912,10 +5912,28 @@ impl<'w> Builder<'w> {
             }
             let end = if k == 0 { t0 } else { t1 };
             let inwards = if k == 0 { Comparison::Greater } else { Comparison::Less };
-            if meets
-                .iter()
-                .any(|m| inside(a, b, m.t) && compare_parameters(m.t, end) != inwards)
-            {
+            // Only a meeting before the contact curve leaves decides: one farther out, where it comes back onto the
+            // support, concerns no ball of this blend. The foot of a boss on a plate beside a rib, with the edges of the
+            // rib against the boss rounded as well: the contact curve on the boss leaves across the edge at the vertex
+            // and comes back beyond the rib, where it meets the contact curve of the far edge of the rib.
+            let leaving = if k == 0 {
+                Transition::Entering
+            } else {
+                Transition::Leaving
+            };
+            let leaves_at = {
+                let mut out = crossings
+                    .iter()
+                    .filter(|c| crosses_within(c, (a, b)) && c.kind == leaving)
+                    .map(|c| if k == 0 { c.t0 } else { c.t1 })
+                    .filter(|&t| compare_parameters(t, end) != inwards);
+                if k == 0 { out.next_back() } else { out.next() }
+            };
+            if meets.iter().any(|m| {
+                inside(a, b, m.t)
+                    && compare_parameters(m.t, end) != inwards
+                    && leaves_at.is_none_or(|at| compare_parameters(m.t, at) == inwards)
+            }) {
                 return None;
             }
             let mut places: Vec<&Crossing> = crossings
@@ -6941,8 +6959,10 @@ impl<'w> Builder<'w> {
     /// part before the last one ends the side, the last one decides it at the open end.
     ///
     /// The search on a side stops at a part whose ball rolls along a cliff edge there, whose contact point is a pole,
-    /// or whose contact curve meets that of another blend (a mitre or a notch between the blends decides there): the
-    /// last part decides that side, as without parts.
+    /// or whose contact curve meets that of another blend at or beyond the end of the chain (a mitre or a notch between
+    /// the blends decides there): the last part decides that side, as without parts. A meeting inside the chain does not
+    /// stop it: a concave edge between a rib and a boss, whose contact curve on the boss meets that of the foot of the
+    /// boss far below the top of the rib, where the top of the rib caps it before the round of the top of the boss.
     ///
     /// Decision: the parts are asked from the end of the chain outwards, before the loops, and not only the last part
     /// at the open end. The continuation of the edge at the vertex meets the contact curve where the face beyond that
@@ -6984,9 +7004,13 @@ impl<'w> Builder<'w> {
                     }
                     for (n, &(p, kp)) in inner.iter().enumerate() {
                         let piece = &pieces[p];
+                        // A meeting on the way from the far end of the chain to its end here decides nothing beyond it.
+                        let inwards = if k == 0 { Comparison::Greater } else { Comparison::Less };
                         if piece.rolls_on[side].is_some()
                             || piece.contacts[side].is_none()
-                            || meets.get(&(p, side)).is_some_and(|list| !list.is_empty())
+                            || meets
+                                .get(&(p, side))
+                                .is_some_and(|list| list.iter().any(|m| compare_parameters(m.t, end) != inwards))
                         {
                             break;
                         }
