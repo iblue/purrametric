@@ -352,9 +352,6 @@ impl Coded for LoftError {
             LoftError::PieceTooShort(section) => {
                 data.segment("PieceTooShort").number(f64::from(*section));
             }
-            LoftError::MatchAmbiguous(section) => {
-                data.segment("MatchAmbiguous").number(f64::from(*section));
-            }
             LoftError::Reverses(end) => {
                 data.segment("Reverses").segment(match end {
                     SweepEnd::Start => "Start",

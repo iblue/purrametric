@@ -16,9 +16,10 @@
 //! 5. **Equal counts:** in order, with the shift of the least sum of distances relative to the centroids of the loops
 //!    across the course.
 //! 6. **Split points:** a ring against points in as many arcs of equal parameter length, from the point of the ring
-//!    nearest to the start of its neighbour; two rings seam on seam; a poorer loop against a richer one by the nearest
-//!    fraction of the arc length from the pair of starts, every piece of the poorer one split into equal parameter
-//!    parts.
+//!    nearest to the start of its neighbour, which is matched to the point of the neighbour nearest to it; a ring
+//!    against a ring from its point nearest to the start of the ring before; a poorer loop against a richer one by the
+//!    fractions of the arc length from the pair of starts, in the order of the loops with the least sum of differences,
+//!    every piece of the poorer one split into equal parameter parts.
 //! 7. **Splitting:** the sheets split at the split points ([`OperationsWorld::split_edges`]).
 //!
 //! Decisions: the vertices of a loop are matched relative to the centroid of the area of their own loop, so that a
@@ -26,17 +27,17 @@
 //! the centroids of the sections. A section is the area centroid of its face, defined for every section, also for
 //! planes that are not parallel and for rings.
 //!
-//! **Cost:** per pair of neighbouring sections O(m²) for equal counts (m shifts of m distances each) and O(m) for
-//! unequal ones (the fractions of both loops merged as two sorted lists); per loop an area integral for its centroid;
-//! a `split_edge` per split point.
+//! **Cost:** per pair of neighbouring sections O(m²) for equal counts (m shifts of m distances each) and O(a · b) for
+//! unequal ones of a and b points (the order-preserving assignment of the fractions of the poorer loop to those of the
+//! richer one); per loop an area integral for its centroid; a `split_edge` per split point.
 
 use std::collections::BTreeMap;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, SurfaceEval};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, TARGET_DIVISOR, Vec3, compare_exact,
-    compare_with_tolerance, first_of_least, larger_exact, part_bounds, smaller_exact,
+    Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, TARGET_DIVISOR, Vec3, compare_with_tolerance,
+    first_of_least, larger_exact, least_ordered_assignment, part_bounds, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, VertexId, World};
@@ -69,9 +70,6 @@ pub enum LoftError {
     TooShort(u32),
     /// Splitting this section gives a piece shorter than the minimum size.
     PieceTooShort(u32),
-    /// Two vertices of this section fall to the same vertex of its richer neighbour, or one to the vertex that its
-    /// start is matched to.
-    MatchAmbiguous(u32),
     /// The side faces leave this cap to both sides.
     Reverses(SweepEnd),
     /// The side face of this matched piece is not regular. The pieces are numbered through the chains of loops, the
@@ -141,12 +139,13 @@ pub(crate) struct Course {
 /// Where a piece of a loop being matched begins.
 ///
 /// Invariant: a `Vertex` is the vertex of the edge of its piece at the start of the piece; `Seam` begins only the one
-/// piece of a ring that is not split. Established by [`read_loop`], [`split_piece`] and [`split_ring`].
+/// piece of a ring that is not split. Established by [`read_loop`], [`split_piece`], [`ring_from`] and [`split_ring`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
     /// At a vertex of the sheet.
     Vertex(VertexId),
-    /// At the start of the curve of a ring edge, which has no vertex.
+    /// Where a ring edge that is not split begins, which has no vertex: the start of its curve as read, or the point
+    /// nearest to the start of the ring matched before it ([`ring_from`]).
     Seam,
     /// Inside an edge, where the sheet is split.
     Split,
@@ -172,7 +171,9 @@ struct Piece {
 
 /// A matched piece of one section after splitting: an edge of the sheet, whole, and how the loft runs through it.
 ///
-/// Invariant: `range` is the range of the edge, ordered by `direction`. Established by [`split`].
+/// Invariant: `range` is the range of the edge, ordered by `direction`; for a ring that is not split, one period of its
+/// curve ordered by `direction` from where the ring is matched to begin, which may lie inside the range of the edge.
+/// Established by [`split`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MatchedPiece {
     /// The edge of the sheet after splitting.
@@ -180,7 +181,8 @@ pub(crate) struct MatchedPiece {
     /// `Along`: the loft runs through the edge along its curve, from the start of the piece to its end about the
     /// direction of the loft.
     pub(crate) direction: Direction,
-    /// The parameters of the curve at the start and the end of the piece in that direction.
+    /// The parameters of the curve at the start and the end of the piece in that direction: those of the ends of the
+    /// edge, or for a ring that is not split a period from where it begins.
     pub(crate) range: (f64, f64),
 }
 
@@ -238,8 +240,8 @@ fn index(k: usize) -> u32 {
 /// # Errors
 /// [`LoftError::TooShort`] and [`LoftError::SectionAlongLoft`] from the courses ([`courses`]);
 /// [`LoftError::LoopCountMismatch`] and [`LoftError::HolesAmbiguous`] from matching the loops ([`match_loops`]);
-/// [`LoftError::MatchAmbiguous`] and [`LoftError::PieceTooShort`] from matching the pieces ([`match_chain`]). Nothing
-/// is split before all of them are decided.
+/// [`LoftError::PieceTooShort`] from matching the pieces ([`match_chain`]). Nothing is split before all of them are
+/// decided.
 ///
 /// # Cost
 /// See the module; per split point a vertex and a `split_edge`.
@@ -558,8 +560,8 @@ fn reference(read: &[Vec<Piece>], start: Option<VertexId>) -> (usize, Vec<Piece>
 /// - `start`: the start vertex of the loft for the outer chain, empty for the chains of holes.
 ///
 /// # Errors
-/// [`LoftError::MatchAmbiguous`] from [`match_neighbour`]; [`LoftError::PieceTooShort`] for the first section with a
-/// piece from a split that is not surely longer than [`MIN_FEATURE_FACTOR`] times its tolerance.
+/// [`LoftError::PieceTooShort`] for the first section with a piece from a split that is not surely longer than
+/// [`MIN_FEATURE_FACTOR`] times its tolerance.
 ///
 /// # Cost
 /// O(sections · m²) for m pieces, a length per piece.
@@ -583,10 +585,10 @@ fn match_chain(
         tol: sections[k].tol,
     };
     for k in reference + 1..n {
-        match_neighbour(world, &mut matched, at(k - 1), at(k), &read[k], courses[k].direction)?;
+        match_neighbour(world, &mut matched, at(k - 1), at(k), &read[k], courses[k].direction);
     }
     for k in (0..reference).rev() {
-        match_neighbour(world, &mut matched, at(k + 1), at(k), &read[k], courses[k].direction)?;
+        match_neighbour(world, &mut matched, at(k + 1), at(k), &read[k], courses[k].direction);
     }
     let matched: Vec<Vec<Piece>> = matched
         .into_iter()
@@ -625,13 +627,27 @@ struct Neighbour {
 
 /// Matches the loop of the section `new`, read as `read`, against the matched section `known`, with `d` the course of
 /// `new`:
-/// - **Rings:** `known` a ring not split yet (all sections so far are rings): seam on seam, the ring as read.
-/// - **Ring against points:** `new` a ring, `known` with m points: m arcs of equal parameter length ([`split_ring`]).
+/// - **Rings:** `known` a ring not split yet (all sections so far are rings): the ring of `new` from its point nearest
+///   to the start of `known` ([`ring_from`]), the whole ring, affine in its parameter.
+/// - **Ring against points:** `new` a ring, `known` with m points: m arcs of equal parameter length from the point of
+///   the ring nearest to the start of `known` ([`split_ring`]); that point is matched to the point of `known` nearest
+///   to it ([`nearest_in_space`]), the others in order.
 /// - **Equal counts:** the read loop turned by the shift of the least sum of distances ([`least_shift`]).
 /// - **Unequal counts:** the start of `known` paired with the nearest point of `new` ([`nearest_point`]), then by the
 ///   fractions of the arc length ([`by_fraction`]): every piece of the poorer loop split into as many equal parameter
 ///   parts as the richer one has pieces between the points matched to its ends. Where the poorer one is `known`, every
 ///   matched section is split alike, so that all keep the same pieces.
+///
+/// Deviation from the rules of seam on seam for two rings and of the start for the first split point, measured on the
+/// references of the library:
+/// - Two rings: the second begins at its point nearest to the start of the first, not at its seam (28 of 28 lofts of
+///   two rings with centres apart, among them circles in planes that are not parallel and ellipses whose major axes
+///   point opposite ways, e.g. library part 00883094, where seam on seam twists the loft by half a turn). Where the
+///   rings share an axis and their seams lie in one direction, as in most sketches, both rules agree.
+/// - A ring against points: the split point nearest to the start is matched to the point of `known` nearest to it in
+///   space (57 of 58 lofts of a circle against a polygon; the start itself in 51), not always to the start, e.g.
+///   library part 00297350, whose start pairs the crescent the wrong way round. Distances in space, not across the
+///   course relative to the centroids (50 of 58).
 ///
 /// # Parameters
 /// - `world`: the world of the sheets.
@@ -641,11 +657,8 @@ struct Neighbour {
 /// - `read`: the pieces of the loop of `new` as read ([`read_loop`]).
 /// - `d`: the course of the loft through `new`.
 ///
-/// # Errors
-/// [`LoftError::MatchAmbiguous`] for the poorer section where two of its points fall to the same point.
-///
 /// # Cost
-/// O(m²) for equal counts, O(m) otherwise, per matched section for a split of `known`.
+/// O(m²) for equal counts, O(a · b) for a and b points otherwise, per matched section for a split of `known`.
 fn match_neighbour(
     world: &World,
     matched: &mut [Option<Vec<Piece>>],
@@ -653,15 +666,20 @@ fn match_neighbour(
     new: Neighbour,
     read: &[Piece],
     d: Vec3,
-) -> Result<(), LoftError> {
+) {
     let ours = matched[known.section]
         .clone()
         .expect("a section is matched against one matched before");
     let tol = known.tol + new.tol;
     let pieces = match (points(&ours), points(read)) {
-        (0, 0) => read.to_vec(),
+        (0, 0) => vec![ring_from(world, &read[0], point_of(world, &ours[0]))],
         (0, _) => unreachable!("a chain with vertices is matched from a section with vertices"),
-        (m, 0) => split_ring(world, &read[0], point_of(world, &ours[0]), m),
+        (m, 0) => {
+            let mut arcs = split_ring(world, &read[0], point_of(world, &ours[0]), m);
+            let first = nearest_in_space(world, point_of(world, &arcs[0]), &ours, tol);
+            arcs.rotate_right(first);
+            arcs
+        }
         (a, b) if a == b => {
             let mut turned = read.to_vec();
             turned.rotate_left(least_shift(
@@ -678,21 +696,18 @@ fn match_neighbour(
             let mut turned = read.to_vec();
             turned.rotate_left(nearest_point(world, start, (read, new.centroid), d, tol));
             if a < b {
-                let counts =
-                    by_fraction(world, &ours, &turned, tol).ok_or(LoftError::MatchAmbiguous(index(known.section)))?;
+                let counts = by_fraction(world, &ours, &turned, tol);
                 for m in matched.iter_mut().flatten() {
                     *m = refined(m, &counts);
                 }
                 turned
             } else {
-                let counts =
-                    by_fraction(world, &turned, &ours, tol).ok_or(LoftError::MatchAmbiguous(index(new.section)))?;
+                let counts = by_fraction(world, &turned, &ours, tol);
                 refined(&turned, &counts)
             }
         }
     };
     matched[new.section] = Some(pieces);
-    Ok(())
 }
 
 /// The shift s for which point (s + i) of the loop `read` is matched to point i of the loop `ours`: the least sum of
@@ -743,6 +758,22 @@ fn nearest_point(world: &World, target: Vec3, (read, centroid): (&[Piece], Vec3)
     first_of_least(&distances, tol)
 }
 
+/// The place of the point of the loop of `pieces` nearest to `target` in space; within `tol` of the nearest the first
+/// in the order of the loop.
+///
+/// # Parameters
+/// - `world`: the world of the sheets.
+/// - `target`: the point to come nearest to.
+/// - `pieces`: the pieces of the loop from its start.
+/// - `tol`: the sum of the tolerances of both sections.
+///
+/// # Cost
+/// O(points), one allocation.
+fn nearest_in_space(world: &World, target: Vec3, pieces: &[Piece], tol: f64) -> usize {
+    let distances: Vec<f64> = pieces.iter().map(|p| point_of(world, p).dist(target)).collect();
+    first_of_least(&distances, tol)
+}
+
 /// The fractions of the arc length of the loop of `pieces` at the start of each piece, from the start of the first,
 /// and the length of the loop.
 ///
@@ -765,10 +796,18 @@ fn fractions(world: &World, pieces: &[Piece]) -> (Vec<f64>, f64) {
 }
 
 /// Per piece of the poorer loop, the number of pieces of the richer loop that its ends enclose, with the starts of
-/// both loops matched: every other point of the poorer one is matched to the point of the richer one whose fraction of
-/// the arc length from the start is nearest to its own. Two candidates whose distances differ by at most `tol` over
-/// the length of the richer loop are a tie, resolved by the order of the loop: the earlier one. Empty where two points
-/// of the poorer loop fall to the same point of the richer one, or one to its start.
+/// both loops matched: every other point of the poorer one is matched to a point of the richer one, in the order of
+/// both loops, two of them never to the same one nor to the start, so that the sum of the differences of their
+/// fractions of the arc length from the start is least ([`least_ordered_assignment`]). Where every point of the poorer
+/// loop has a nearest fraction of its own in that order, this is that nearest point, the rule as measured; where two
+/// would fall to the same point, the least sum decides between them.
+///
+/// Deviation from the rule as measured, which matched each point to the nearest fraction and failed where two points
+/// fell to one: the second loft of library part 00776983 matches a quadrilateral against a hexagon with two edges of
+/// 0.003 mm, whose fractions lie within 0.0002 of their neighbours, and its reference matches the two points of the
+/// quadrilateral that fall to one by the nearest fraction to the two neighbours of the hexagon, as the least sum does.
+/// The least sum keeps the measured rule wherever that rule decides, because each of its terms is then least on its
+/// own.
 ///
 /// # Parameters
 /// - `world`: the world of the sheets.
@@ -780,42 +819,19 @@ fn fractions(world: &World, pieces: &[Piece]) -> (Vec<f64>, f64) {
 /// The poorer loop has fewer points than the richer one, at least one.
 ///
 /// # Cost
-/// O(a + b) for a and b points, a length per piece.
-fn by_fraction(world: &World, poorer: &[Piece], richer: &[Piece], tol: f64) -> Option<Vec<usize>> {
+/// O(a · b) time and memory for a and b points, a length per piece.
+fn by_fraction(world: &World, poorer: &[Piece], richer: &[Piece], tol: f64) -> Vec<usize> {
     let (f, _) = fractions(world, poorer);
     let (g, total) = fractions(world, richer);
-    let (a, b) = (f.len(), g.len());
-    let tol = tol / total;
+    let b = g.len();
     let mut matched = vec![0];
-    let mut below = 0;
-    for &fraction in &f[1..] {
-        // The fractions of the richer loop ascend; the last one at or below this fraction, exactly, to find its two
-        // neighbours. Which of them is nearer is decided with the tolerance below.
-        while below + 1 < b
-            && compare_exact(
-                g[below + 1],
-                fraction,
-                "ascending fractions of one loop against a fraction of the other, to find its neighbours",
-            )
-            .is_le()
-        {
-            below += 1;
-        }
-        let above = if below + 1 < b { g[below + 1] } else { 1.0 };
-        // Within the tolerance both neighbours are as near: the order of the loop decides, the earlier one.
-        let nearest = match compare_with_tolerance(fraction - g[below], above - fraction, tol) {
-            Comparison::Less | Comparison::Within => below,
-            Comparison::Greater => below + 1,
-        };
-        let previous = *matched.last().expect("the starts are matched first");
-        if nearest <= previous || nearest >= b {
-            return None;
-        }
-        matched.push(nearest);
-    }
+    matched.extend(
+        least_ordered_assignment(&f[1..], &g[1..], tol / total)
+            .into_iter()
+            .map(|j| j + 1),
+    );
     matched.push(b);
-    debug_assert_eq!(matched.len(), a + 1);
-    Some(matched.windows(2).map(|w| w[1] - w[0]).collect())
+    matched.windows(2).map(|w| w[1] - w[0]).collect()
 }
 
 /// The pieces with piece i split into `counts[i]` parts of equal parameter length.
@@ -851,9 +867,9 @@ fn split_piece(p: &Piece, parts: usize) -> Vec<Piece> {
         .collect()
 }
 
-/// The ring `ring` in `m` arcs of equal parameter length, the first beginning at the point of the ring nearest to
-/// `toward` ([`GeometricAlgorithmsCurve::project`]; on a circle in the direction of `toward` about its centre), all at
-/// split points, in the direction the ring is read.
+/// The ring `ring` as one piece from its point nearest to `toward` ([`GeometricAlgorithmsCurve::project`]; on a circle
+/// in the direction of `toward` about its centre) once around, in the direction the ring is read, beginning at no
+/// vertex.
 ///
 /// Deviation: the projection is that of [`GeometricAlgorithmsCurve::project`], already public; the private one of the
 /// geometric algorithms behind it stays private, so that there is one public way to project a point onto a curve.
@@ -862,17 +878,27 @@ fn split_piece(p: &Piece, parts: usize) -> Vec<Piece> {
 /// - `world`: the world of the sheet.
 /// - `ring`: the one piece of a ring not split yet.
 /// - `toward`: the start of the matched neighbour.
-/// - `m`: the number of arcs, the points of the neighbour.
-fn split_ring(world: &World, ring: &Piece, toward: Vec3, m: usize) -> Vec<Piece> {
+fn ring_from(world: &World, ring: &Piece, toward: Vec3) -> Piece {
     let edge = world.edge(ring.edge);
     let (t, _) = edge.curve().project(toward, edge.t0(), edge.t1());
-    let around = Piece {
+    Piece {
         from: t,
         to: t + (ring.to - ring.from),
-        start: Place::Split,
+        start: Place::Seam,
         ..*ring
-    };
-    split_piece(&around, m)
+    }
+}
+
+/// The ring `ring` in `m` arcs of equal parameter length, the first beginning at the point of the ring nearest to
+/// `toward` ([`ring_from`]), all at split points, in the direction the ring is read.
+///
+/// # Parameters
+/// - `world`: the world of the sheet.
+/// - `ring`: the one piece of a ring not split yet.
+/// - `toward`: the start of the matched neighbour.
+/// - `m`: the number of arcs, the points of the neighbour.
+fn split_ring(world: &World, ring: &Piece, toward: Vec3, m: usize) -> Vec<Piece> {
+    split_piece(&ring_from(world, ring, toward), m)
         .into_iter()
         .map(|p| Piece {
             start: Place::Split,
@@ -948,10 +974,15 @@ fn split(world: &mut World, plans: &[Vec<Vec<Piece>>]) -> Vec<MatchedLoop> {
                                     .expect("a piece begins at the vertex of its start, which the split put there"),
                             };
                             let e = world.edge(edge);
+                            // A ring not split keeps the period from where it is matched to begin.
+                            let range = match p.start {
+                                Place::Seam => (p.from, p.to),
+                                Place::Vertex(_) | Place::Split => p.direction.ordered(e.t0(), e.t1()),
+                            };
                             MatchedPiece {
                                 edge,
                                 direction: p.direction,
-                                range: p.direction.ordered(e.t0(), e.t1()),
+                                range,
                             }
                         })
                         .collect()

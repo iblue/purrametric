@@ -85,7 +85,6 @@ describe('the codes of a loft', () => {
       'Operation.Loft.HolesAmbiguous',
       'Operation.Loft.TooShort',
       'Operation.Loft.PieceTooShort',
-      'Operation.Loft.MatchAmbiguous',
       'Operation.Loft.Reverses.Start',
       'Operation.Loft.Reverses.End',
       'Operation.Loft.Folds',

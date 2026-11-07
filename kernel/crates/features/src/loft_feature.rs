@@ -292,8 +292,7 @@ fn loft_failure(ctx: &Regeneration<'_>, sections: &[(u32, Vec<Name>)], error: Lo
         | LoftError::LoopCountMismatch(k)
         | LoftError::HolesAmbiguous(k)
         | LoftError::TooShort(k)
-        | LoftError::PieceTooShort(k)
-        | LoftError::MatchAmbiguous(k) => vec![sketch(k as usize)],
+        | LoftError::PieceTooShort(k) => vec![sketch(k as usize)],
         LoftError::Reverses(SweepEnd::Start) => vec![sketch(0)],
         LoftError::Reverses(SweepEnd::End) => vec![sketch(sections.len() - 1)],
         LoftError::Folds(_) | LoftError::NotConverged(_) | LoftError::CrossesItself => Vec::new(),

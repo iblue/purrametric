@@ -318,7 +318,6 @@ pub trait OperationsWorld {
     /// [`LoftError::TooShort`] where the centroid of a section lies within the minimum size of the plane of the one
     /// before; [`LoftError::SectionAlongLoft`] where the plane of a section contains the direction of the loft;
     /// [`LoftError::LoopCountMismatch`] and [`LoftError::HolesAmbiguous`] for loops that do not match;
-    /// [`LoftError::MatchAmbiguous`] where two vertices of a poorer section fall to one of the richer;
     /// [`LoftError::PieceTooShort`] for a split piece below the minimum size; [`LoftError::Folds`] for a side face that
     /// is not regular; [`LoftError::Reverses`] where the side faces leave a cap to both sides;
     /// [`LoftError::NotConverged`] where the curve of a section on a side face does not converge;

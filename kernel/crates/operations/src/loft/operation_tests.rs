@@ -6,6 +6,7 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use pm_analysis::prelude::*;
+use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Circle, Curve, CurveEval, Ellipse, Frame, PCurveEval, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
 use pm_numerics::{Vec3, cos, sin, sqrt};
@@ -298,11 +299,45 @@ fn an_ellipse_against_an_ellipse_is_matched_in_the_parameter() {
         ring(Curve::Ellipse(Ellipse::new(frame, a, b)), Direction::Along)
     };
     let a = sheet(&mut world, &[ellipse(Vec3::ZERO, 3.0, 1.0)], 0.0, false);
-    let b = sheet(&mut world, &[ellipse(Vec3::new(0.5, 0.2, 3.0), 2.0, 1.5)], 3.0, false);
+    // On one axis, so that the point of the upper ellipse nearest to the seam (3, 0) of the lower one is its own seam.
+    let b = sheet(&mut world, &[ellipse(Vec3::new(0.0, 0.0, 3.0), 2.0, 1.5)], 3.0, false);
     let (_, volume, faces) = lofted(&mut world, &[a, b], None);
     assert_eq!(faces, 3);
-    // The midpoints of the rulings at the same parameter form the ellipse of the mean axes, 2.5 by 1.25.
+    // The midpoints of the rulings at the same parameter form the ellipse of the mean axes, 2.5 by 1.25; affine in the
+    // arc length they would not.
     assert_volume(volume, 3.0 / 6.0 * (3.0 * PI + 4.0 * PI * 2.5 * 1.25 + 3.0 * PI));
+}
+
+#[test]
+fn offset_ellipses_with_opposite_major_axes_loft_without_a_twist() {
+    // Library part 00883094 scaled down, which failed as folded while the rings were matched seam on seam: the upper
+    // ellipse begins at its point nearest to the seam of the lower one instead.
+    let mut world = World::new();
+    let lower = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let lower = Curve::Ellipse(Ellipse::new(lower, 5.08, 1.27));
+    let upper = Frame::new(Vec3::new(0.0, -5.08, 12.7), Vec3::Z, -Vec3::X).expect("not parallel");
+    let upper = Curve::Ellipse(Ellipse::new(upper, 1.5875, 0.635));
+    let a = sheet(&mut world, &[ring(lower.clone(), Direction::Along)], 0.0, false);
+    let b = sheet(&mut world, &[ring(upper.clone(), Direction::Along)], 12.7, false);
+    let (_, volume, faces) = lofted(&mut world, &[a, b], None);
+    assert_eq!(faces, 3);
+    // The rulings join the points at the same u, the upper ellipse turned by the parameter of its point nearest to the
+    // seam (5.08, 0, 0); the prismatoid rule with the area of their midpoints, summed over a fine polygon.
+    let (shift, _) = upper.project(Vec3::new(5.08, 0.0, 0.0), 0.0, 2.0 * PI);
+    let samples = 20_000;
+    let at = |c: &Curve, t: f64| {
+        let p = c.eval(t);
+        Vec3::new(p.x, p.y, 0.0)
+    };
+    let ring_of = |f: &dyn Fn(f64) -> Vec3| -> Vec<Vec3> {
+        (0..samples)
+            .map(|i| f(2.0 * PI * f64::from(i) / f64::from(samples)))
+            .collect()
+    };
+    let bottom = area_of(&ring_of(&|t| at(&lower, t)));
+    let top = area_of(&ring_of(&|t| at(&upper, t + shift)));
+    let middle = area_of(&ring_of(&|t| (at(&lower, t) + at(&upper, t + shift)) * 0.5));
+    assert_volume(volume, 12.7 / 6.0 * (bottom + 4.0 * middle + top));
 }
 
 #[test]

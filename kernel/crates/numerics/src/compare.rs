@@ -258,6 +258,72 @@ pub fn first_of_least(values: &[f64], tol: f64) -> usize {
         .expect("the least value lies within the tolerance of itself")
 }
 
+/// The places in `targets` assigned to `values`, ascending strictly, so that the sum of |value − target| over the
+/// pairs is least: an order-preserving assignment by dynamic programming. Sums within `tol` per pair of the least one
+/// are a tie, resolved by the order of the targets: the earlier ones, the knowledge of the construction as for
+/// [`first_of_least`]. Where every value has a nearest target of its own and these ascend, they are the answer, because
+/// each term of the sum is then least on its own.
+///
+/// # Parameters
+/// - `values`: ascending values, each to be assigned a target.
+/// - `targets`: ascending targets, at least as many as there are values.
+/// - `tol`: the tolerance of one difference.
+///
+/// # Returns
+/// Per value the place of its target, strictly ascending.
+///
+/// # Preconditions
+/// `targets` has at least as many entries as `values`; no NaN; `tol` ≥ 0.
+///
+/// # Cost
+/// O(a · b) time and memory for a values and b targets.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::least_ordered_assignment;
+///
+/// // 0.30 and 0.31 are both nearest to 0.305; in order, the second takes the next target.
+/// assert_eq!(least_ordered_assignment(&[0.30, 0.31], &[0.305, 0.4, 0.6], 1e-9), vec![0, 1]);
+/// ```
+pub fn least_ordered_assignment(values: &[f64], targets: &[f64], tol: f64) -> Vec<usize> {
+    let (a, b) = (values.len(), targets.len());
+    assert!(a <= b, "{a} values are assigned to {b} targets, one each");
+    if a == 0 {
+        return Vec::new();
+    }
+    // `best[i][j]`: the least sum for the values up to i with value i assigned to target j, where a target is left
+    // for every later value; `from[i][j]`: the target of value i − 1 on that way.
+    // Only the entries from i to b − a + i of row i are reached; the others stay unread.
+    let mut best = vec![vec![0.0; b]; a];
+    let mut from = vec![vec![0usize; b]; a];
+    for j in 0..=b - a {
+        best[0][j] = (values[0] - targets[j]).abs();
+    }
+    for i in 1..a {
+        // The least sum of value i − 1 over the targets before j, kept as j grows: the earliest within the tolerance
+        // of a tie, a sum of i differences.
+        let ties = tol * i as f64;
+        let (mut least, mut at) = (best[i - 1][i - 1], i - 1);
+        for j in i..=b - a + i {
+            let candidate = best[i - 1][j - 1];
+            match compare_with_tolerance(candidate, least, ties) {
+                Comparison::Less => (least, at) = (candidate, j - 1),
+                Comparison::Within | Comparison::Greater => {}
+            }
+            best[i][j] = least + (values[i] - targets[j]).abs();
+            from[i][j] = at;
+        }
+    }
+    let last = &best[a - 1][a - 1..=b - 1];
+    let mut j = a - 1 + first_of_least(last, tol * a as f64);
+    let mut assigned = vec![0; a];
+    for i in (0..a).rev() {
+        assigned[i] = j;
+        j = from[i][j];
+    }
+    assigned
+}
+
 /// True if two values of floating-point numbers (a point, a vector, an optional or a slice of parameters) are equal
 /// number by number, with the reason why an exact comparison is right at the call, as for [`compare_exact`]: values
 /// of one origin, copied and not computed again, a definition compared with a definition, or a number that is exactly
@@ -553,5 +619,31 @@ mod tests {
     #[should_panic(expected = "with lo ≤ hi, got [1, 0]")]
     fn clamping_to_an_empty_range_is_a_bug() {
         let _ = clamp_exact(0.5, 1.0, 0.0, REASON);
+    }
+
+    #[test]
+    fn the_least_ordered_assignment() {
+        // Each value nearest to a target of its own: the nearest ones, as each term is least on its own.
+        assert_eq!(
+            least_ordered_assignment(&[0.2, 0.5, 0.9], &[0.1, 0.22, 0.4, 0.55, 0.8, 0.95], 1e-9),
+            vec![1, 3, 5]
+        );
+        // Two values nearest to one target: the order costs the least sum, here the second value to the next target.
+        assert_eq!(
+            least_ordered_assignment(&[0.30, 0.31], &[0.1, 0.305, 0.6], 1e-9),
+            vec![0, 1]
+        );
+        assert_eq!(
+            least_ordered_assignment(&[0.30, 0.31], &[0.305, 0.4, 0.6], 1e-9),
+            vec![0, 1]
+        );
+        // As many targets as values: each to its own, in order.
+        assert_eq!(least_ordered_assignment(&[0.9, 0.95], &[0.1, 0.2], 1e-9), vec![0, 1]);
+        // No values.
+        assert_eq!(least_ordered_assignment(&[], &[0.5], 1e-9), Vec::<usize>::new());
+        // A tie: 0.5 lies midway between 0.4 and 0.6; within the tolerance the earlier target is taken.
+        assert_eq!(least_ordered_assignment(&[0.5], &[0.4, 0.6], 1e-9), vec![0]);
+        assert_eq!(least_ordered_assignment(&[0.5 + 1e-12], &[0.4, 0.6], 1e-9), vec![0]);
+        assert_eq!(least_ordered_assignment(&[0.5 + 1e-6], &[0.4, 0.6], 1e-9), vec![1]);
     }
 }

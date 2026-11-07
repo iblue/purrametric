@@ -775,8 +775,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Loft.TooShort': '{o0} liegt zu nahe an der Ebene des Querschnitts davor.',
   'error.Operation.Loft.PieceTooShort':
     'Die Zuordnung von {o0} zu seinem Nachbarn teilt ihn in ein Stück, das kürzer als die Mindestgröße ist.',
-  'error.Operation.Loft.MatchAmbiguous':
-    'Zwei Ecken von {o0} fallen auf dieselbe Ecke seines Nachbarn; die Querschnitte lassen sich nicht zuordnen.',
   'error.Operation.Loft.Reverses.Start':
     'Die Ausformung verlässt den ersten Querschnitt zu beiden Seiten; der Körper würde sich auf sich selbst falten.',
   'error.Operation.Loft.Reverses.End':

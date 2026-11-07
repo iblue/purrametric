@@ -1,0 +1,69 @@
+{
+  "test": "loft/offset-ellipses-with-opposite-major-axes",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "179bbabef69a0a87",
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 130117.90751895487,
+      "area": 21840.48543089995,
+      "centroid": [
+        -1.0223983839619002e-15,
+        -18.333893019053043,
+        45.8347325476326
+      ],
+      "min": [
+        -66.67499999999998,
+        -69.85,
+        0.0
+      ],
+      "max": [
+        66.67499999999998,
+        12.7,
+        127.0
+      ],
+      "faceNames": [
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Ellipse 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Ellipse 1)",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 237,
+        "NewtonSolves": 1,
+        "NewtonSteps": 3,
+        "Projections": 1,
+        "QuadratureIntervals": 120,
+        "SurfaceEvaluations": 134
+      }
+    }
+  ]
+}
