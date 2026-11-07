@@ -108,3 +108,7 @@ Schichten werden immer von oben nach unten dargestellt: Die oberste Schicht (das
 # Markennamen
 
 Vor einem Markennamen muss z.B. stehen. Alternative Formulierungen sind "zum Beispiel", "beispielsweise" oder "manche Kernel machen XYZ, andere ABC". Im Code sollten gar keine Markennamen vorkommen, nur in der Architektur-Doku, um Verfleiche zu ziehen.
+
+# Wichtiger Hinweis
+
+Alles was du startest MUSS mit einem Speicherlimit von 8 GB gestartet werden. Wenn der Kernel so viel RAM frisst, ist was kaputt. Wenn wir zu viel RAM verbrauchen, reißt das die ganze VM in den Abgrund. Das wollen wir nicht.
