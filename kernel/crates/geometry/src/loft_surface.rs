@@ -1308,6 +1308,33 @@ impl LoftSurface {
         &self.blend
     }
 
+    /// The range the definition of the surface gives, without its continuation: [0, 1] along the pieces times
+    /// [v₀, vₙ] from the first section to the last. A side face of a loft spans it.
+    ///
+    /// Addition: the nearest point of the surface needs a finite range to search ([`SurfaceEval::domain`] is unbounded
+    /// in v), as that of a NURBS surface searches the range of its knots.
+    ///
+    /// # Returns
+    /// The box [0, 1] × [v₀, vₙ].
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, LoftBlend, LoftSection, LoftSurface, SectionMap};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let map = SectionMap::Affine { t_start: 0.0, t_end: 1.0 };
+    /// let piece = |z: f64| LoftSection::new(Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::X)), map);
+    /// let s = LoftSurface::new(vec![piece(0.0), piece(1.0), piece(3.0)], LoftBlend::new(&[0.0, 1.0, 2.5]));
+    /// assert_eq!(s.defined_range(), Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 2.5)));
+    /// ```
+    pub fn defined_range(&self) -> Box2 {
+        let nodes = self.blend.nodes();
+        Box2::new(Vec2::new(0.0, nodes[0]), Vec2::new(1.0, nodes[nodes.len() - 1]))
+    }
+
     /// A range that surely contains d · S_v(u, v) for every (u, v) of `region`, by interval arithmetic from the ranges
     /// of the coordinates of S_v (see [`SurfaceEval::normal_cone`] of this type, which bounds S_v the same way): e.g.
     /// on which side of the plane of a section the surface leaves it, over a piece of the section (a region of no

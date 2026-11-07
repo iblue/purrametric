@@ -665,6 +665,21 @@ fn the_slope_in_v_along_a_direction_holds_the_samples_and_shrinks_with_the_regio
     }
 }
 
+#[test]
+fn the_defined_range_runs_over_the_pieces_and_from_the_first_node_to_the_last() {
+    for s in lofts() {
+        let range = s.defined_range();
+        assert_eq!(range, Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, top(&s))));
+        // The corners are the ends of the pieces of the first and the last section.
+        let last = s.sections().len() - 1;
+        for (u, j) in [(0.0, 0), (1.0, 0), (0.0, last), (1.0, last)] {
+            let v = s.blend().nodes()[j];
+            assert_eq!(s.eval(u, v), s.sections()[j].point(u));
+            assert!(range.contains(Vec2::new(u, v)));
+        }
+    }
+}
+
 /// A tube lofted between two whole ellipses about the y axis, the first read against its parameter from 2π to 0, the
 /// second with it from π to 3π: at u = 0.5 both are at a boundary of their quarters, the first at 3π, the second at 2π.
 fn tube_read_both_ways() -> LoftSurface {
@@ -702,22 +717,6 @@ fn on_a_boundary_the_span_is_the_one_that_begins_there_whichever_way_a_section_r
     let (us, _) = s.spans(Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 90.0)));
     assert_eq!(us.len(), 5, "{us:?}");
     for &boundary in &us[1..4] {
-        for u in [boundary.next_down(), boundary, boundary.next_up()] {
-            let width = s.span_widths(u, 45.0);
-            assert!((width.x - 0.25).abs() < 1e-12, "at {u}: {width:?}");
-            for section in s.sections() {
-                let (lo, hi) = section.span_at(u);
-                assert!(lo <= u && u < hi, "at {u}: [{lo}, {hi}]");
-            }
-        }
-        let (lo, _) = s.sections()[0].span_at(boundary);
-        assert!(
-            (lo - boundary).abs() < 1e-15,
-            "the span begins at the boundary {boundary}, not at {lo}"
-        );
-    }
-}
-for &boundary in &us[1..4] {
         for u in [boundary.next_down(), boundary, boundary.next_up()] {
             let width = s.span_widths(u, 45.0);
             assert!((width.x - 0.25).abs() < 1e-12, "at {u}: {width:?}");

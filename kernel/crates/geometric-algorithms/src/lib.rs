@@ -189,18 +189,19 @@ pub trait GeometricAlgorithmsCurve {
     /// fits one with [`Self::pcurve_on`] where this is empty.
     fn in_plane(&self, plane: &Plane) -> Option<PCurve>;
 
-    /// The curve in the parameter plane of the analytic or NURBS `surface` on which the curve lies, over [t0, t1], with
-    /// the same parameter, where it has no closed form (e.g. an ellipse on a cylinder): the inverse of the surface at
-    /// the points of the curve (on a NURBS surface their feet, sought from the point before), unrolled along it (a
-    /// periodic coordinate runs on across the seam), fitted until it lies within [`pm_geometry::FIT_ACCURACY`] in
-    /// space. At a pole at an end of the range the longitude is the limit along the curve. `closed`: the range is one
-    /// period of the curve, and the result is periodic with the winding of the unrolled coordinates over it. With the
-    /// largest deviation of the fit, measured in space.
+    /// The curve in the parameter plane of `surface` (one with an inverse: analytic, NURBS, sweep or loft) on which the
+    /// curve lies, over [t0, t1], with the same parameter, where it has no closed form (e.g. an ellipse on a cylinder):
+    /// the inverse of the surface at the points of the curve (on a NURBS, a sweep or a loft surface their feet, sought
+    /// from the point before), unrolled along it (a periodic coordinate runs on across the seam), fitted until it lies
+    /// within [`pm_geometry::FIT_ACCURACY`] in space. At a pole at an end of the range the longitude is the limit along
+    /// the curve. `closed`: the range is one period of the curve, and the result is periodic with the winding of the
+    /// unrolled coordinates over it. With the largest deviation of the fit, measured in space.
     ///
     /// # Preconditions
-    /// The surface is analytic or a NURBS surface; the curve lies on it within the linear resolution over the range
-    /// (a curve beside it gets the curve of the feet of its points, whose distance the caller measures) and passes
-    /// through no pole of it inside the range; the range is finite, and one period of the curve if `closed`.
+    /// The surface is analytic, a NURBS, a sweep or a loft surface; the curve lies on it within the linear resolution
+    /// over the range (a curve beside it gets the curve of the feet of its points, whose distance the caller measures)
+    /// and passes through no pole of it inside the range; the range is finite, and one period of the curve if
+    /// `closed`.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if the fit does not reach its accuracy.
@@ -235,13 +236,14 @@ pub trait GeometricAlgorithmsCurve {
         tol: f64,
     ) -> Result<(PCurve, f64), IntersectionError>;
 
-    /// The box in the parameter plane of the analytic or NURBS `surface` of its points within `reach` of the curve over
-    /// [t0, t1]: the box of the curve unrolled along it as [`Self::pcurve_on`] unrolls it (its table of the inverse,
-    /// without the fit) with the tops of the parabolas through its samples, grown in u and in v by `reach` over the
-    /// smallest length of a unit step of the surface in that direction at the samples of the table
-    /// ([`Surface::parameter_reach`]). Where the curve runs on the surface, e.g. the range of a search near it. Not a
-    /// bound: the top of a parabola is an estimate, and the length of a step may be smaller elsewhere; at a pole (a step
-    /// of length zero) the box grows by the width of the surface in that direction, and is unbounded in a periodic one.
+    /// The box in the parameter plane of `surface` (one with an inverse, as for [`Self::pcurve_on`]) of its points
+    /// within `reach` of the curve over [t0, t1]: the box of the curve unrolled along it as [`Self::pcurve_on`] unrolls
+    /// it (its table of the inverse, without the fit) with the tops of the parabolas through its samples, grown in u
+    /// and in v by `reach` over the smallest length of a unit step of the surface in that direction at the samples of
+    /// the table ([`Surface::parameter_reach`]). Where the curve runs on the surface, e.g. the range of a search near
+    /// it. Not a bound: the top of a parabola is an estimate, and the length of a step may be smaller elsewhere; at a
+    /// pole (a step of length zero) the box grows by the width of the surface in that direction, and is unbounded in a
+    /// periodic one.
     ///
     /// # Preconditions
     /// As for [`Self::pcurve_on`]; `reach` ≥ 0.

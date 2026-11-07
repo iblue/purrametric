@@ -259,9 +259,10 @@ impl<'g> Job<'g> {
     }
 
     /// True if the probes at the start values alone decide the general way: on an analytic surface, which they
-    /// measure whole, and on a procedural one, which has no section to fit ([`Job::check_whole`] asks only the probes).
-    /// On a NURBS surface whether the curve lies on it is measured once more along the start values themselves,
-    /// without the range of the face ([`Job::lying_on`]), so their places matter beyond the probes.
+    /// measure whole, and on one without an inverse (an extrusion, a blend surface), which has no section to fit
+    /// ([`Job::check_whole`] asks only the probes). On a NURBS, a sweep or a loft surface whether the curve lies on it
+    /// is measured once more along the start values themselves, without the range of the face ([`Job::lying_on`]), so
+    /// their places matter beyond the probes.
     fn probes_decide(&self) -> bool {
         self.probes_whole_surface() || !has_inverse(self.surface)
     }
@@ -295,8 +296,9 @@ impl<'g> Job<'g> {
     /// The runs of neighbouring spans of the curve over [t0, t1] on which the general way probes, each as its span
     /// boundaries: on a surface with a signed distance ([`Surface::implicit`]) a span whose box lies farther than the
     /// tolerance (and the target of the projection) from the whole surface ([`pm_geometry::Implicit::excludes`]) is
-    /// left out; on a surface without an inverse (a procedural one) a span whose box lies that far from every box of
-    /// the span areas of the surface over `uv`; on any other surface (a NURBS surface, a spindle torus) none, all spans
+    /// left out; on a surface without an inverse (an extrusion, a blend surface) a span whose box lies that far from
+    /// every box of the span areas of the surface over `uv`; on any other surface (a NURBS, a sweep or a loft surface,
+    /// a spindle torus) none, all spans
     /// one run. Every point the general way finds lies within that distance of the surface over `uv`
     /// ([`Job::located`]), and every point it finds in a span comes from the start values of that span (the brackets
     /// between neighbouring start values lie in one span, the one that begins at the left of them), so leaving out such
@@ -1268,8 +1270,8 @@ impl<'g> Job<'g> {
     /// it does not. The probes measure the distance from the whole domain of an analytic surface ([`Job::probed`]),
     /// and from the range `uv` otherwise, which is at least the distance from the whole surface: where they are all
     /// within the tolerance the curve lies on the surface, where none is it does not come near the face; in between
-    /// a NURBS surface measures again without the range ([`crate::create::distance_along`]), from the foot of the
-    /// first start value.
+    /// a NURBS, a sweep or a loft surface measures again without the range ([`crate::create::distance_along`]), from
+    /// the foot of the first start value.
     ///
     /// # Preconditions
     /// The surface has an inverse ([`crate::create::has_inverse`]).
@@ -1279,8 +1281,8 @@ impl<'g> Job<'g> {
     ///
     /// # Cost
     /// Nothing beyond the probes where no start value or every one comes within the tolerance, and on an analytic
-    /// surface. On a NURBS surface between, a Newton solve per start value up to the first beyond the tolerance. For a
-    /// curve that lies on the surface, the fit.
+    /// surface. On a NURBS, a sweep or a loft surface between, a Newton solve per start value up to the first beyond
+    /// the tolerance. For a curve that lies on the surface, the fit.
     fn lying_on(&self, ts: &[f64], probes: &[Probe]) -> Result<Option<CurveSurfaceSection>, IntersectionError> {
         let within = |p: &Probe| classify(p.signed, self.tol) == Comparison::Within;
         if !probes.iter().any(within) {
@@ -1801,6 +1803,105 @@ mod tests {
             assert_eq!(x.sections.len(), 1, "{curve}: {x:?}");
             fitted_on_both(&curve, &surface, &x.sections[0]);
         }
+    }
+
+    /// A loft through a segment along x at y = −1 in z = 0, the lower arc of a circle of radius 1.4 in z = 1 and that
+    /// of an ellipse in z = 2.5 under a cubic map: no section is a translate or a coaxial circle of another, so it is a
+    /// loft surface, cubic in v. With the circle, its piece [−3π/4, −π/4] and its node 1.
+    fn loft_of_three() -> (Surface, Curve, (f64, f64), f64) {
+        use pm_geometry::{LoftBlend, LoftSection, LoftSurface, SectionMap};
+        let segment = LoftSection::new(
+            line(Vec3::new(-1.0, -1.0, 0.0), Vec3::X),
+            SectionMap::Affine {
+                t_start: 0.0,
+                t_end: 2.0,
+            },
+        );
+        let arc = circle(Vec3::new(0.0, 0.0, 1.0), Vec3::Z, 1.4);
+        let piece = (-3.0 * FRAC_PI_4, -FRAC_PI_4);
+        let middle = LoftSection::new(
+            arc.clone(),
+            SectionMap::Affine {
+                t_start: piece.0,
+                t_end: piece.1,
+            },
+        );
+        let ellipse = Curve::Ellipse(Ellipse::new(frame(Vec3::new(0.0, 0.2, 2.5), Vec3::Z), 1.8, 1.2));
+        let (t_start, t_end) = (-5.0 * PI / 6.0, -PI / 6.0);
+        let top = LoftSection::new(
+            ellipse,
+            SectionMap::Hermite {
+                t_start,
+                t_end,
+                slope_start: 0.8 * (t_end - t_start),
+                slope_end: 1.3 * (t_end - t_start),
+            },
+        );
+        let loft = LoftSurface::new(vec![segment, middle, top], LoftBlend::new(&[0.0, 1.1, 2.4]));
+        (Surface::Loft(Arc::new(loft)), arc, piece, 1.1)
+    }
+
+    #[test]
+    fn a_curve_lying_in_a_loft_surface_is_a_section_fitted_on_it() {
+        // The edges of other bodies that lie in a loft face: a rail (the v line at u = 0, where an edge of a block
+        // runs along the side of a loft added onto it), the circle of the middle section over its piece (the rim of a
+        // cylinder the loft begins at), a v line inside the face and an oblique line in the parameter plane. The loft
+        // surface has an inverse, so each is a section with a fitted curve in the parameter plane.
+        let (surface, arc, piece, node) = loft_of_three();
+        let Surface::Loft(s) = &surface else {
+            unreachable!("a loft")
+        };
+        let face = s.defined_range();
+        let rail = s.parameter_line(ParameterAxis::V, 0.0).expect("a rail");
+        let inner = s.parameter_line(ParameterAxis::V, 0.4).expect("a v line");
+        let oblique = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(
+            surface.clone(),
+            PCurve::Line2(Line2::new(Vec2::new(0.1, 0.2), Vec2::new(0.3, 0.9))),
+        )));
+        for (curve, t0, t1) in [
+            (rail, 0.0, 2.4),
+            (arc, piece.0, piece.1),
+            (inner, 0.3, 2.0),
+            (oblique, 0.0, 2.0),
+        ] {
+            let x = intersect_surface(&curve, &surface, t0, t1, face, TOL).expect("a section");
+            assert_eq!(x.sections.len(), 1, "{curve}: {x:?}");
+            assert!(x.points.is_empty(), "{curve}: {x:?}");
+            fitted_on_both(&curve, &surface, &x.sections[0]);
+        }
+        // The circle runs along the node of its section: its curve in the parameter plane is the line v = 1.1, from
+        // u = 0 to u = 1 with the affine map of the piece.
+        let arc = circle(Vec3::new(0.0, 0.0, 1.0), Vec3::Z, 1.4);
+        let x = intersect_surface(&arc, &surface, piece.0, piece.1, face, TOL).expect("a section");
+        for k in 0..=8 {
+            let t = piece.0 + (piece.1 - piece.0) * f64::from(k) / 8.0;
+            let uv = x.sections[0].pcurve.eval(t);
+            let exact = Vec2::new((t - piece.0) / (piece.1 - piece.0), node);
+            assert!((uv - exact).length() < 1e-6, "at {t}: {uv:?} against {exact:?}");
+        }
+    }
+
+    #[test]
+    fn a_curve_through_a_loft_surface_pierces_it_and_one_beside_it_does_not_meet_it() {
+        // The vertical line through the point of the loft at (0.5, 0.7) crosses the face there once; moved off the
+        // surface along its normal by a hundred tolerances, a short line along S_u at the same point stays beside it
+        // (its distance from the surface changes by the curvature of the surface times its half length squared over
+        // two, about 10⁻⁶ of the offset).
+        let (surface, ..) = loft_of_three();
+        let Surface::Loft(s) = &surface else {
+            unreachable!("a loft")
+        };
+        let face = s.defined_range();
+        let p = surface.eval(0.5, 0.7);
+        let through = line(p - Vec3::Z * 0.5, Vec3::Z);
+        let x = intersect_surface(&through, &surface, 0.0, 1.0, face, TOL).expect("a piercing");
+        assert!(x.sections.is_empty(), "{x:?}");
+        assert_eq!(x.points.len(), 1, "{x:?}");
+        assert!(x.points[0].position.dist(p) < 1e-9, "{x:?}");
+        let along = surface.derivatives(0.5, 0.7, 1).at(1, 0).normalized().expect("regular");
+        let beside = line(p + surface.normal(0.5, 0.7) * (100.0 * TOL), along);
+        let x = intersect_surface(&beside, &surface, -1e-3, 1e-3, face, TOL).expect("nothing");
+        assert!(x.sections.is_empty() && x.points.is_empty(), "{x:?}");
     }
 
     #[test]
