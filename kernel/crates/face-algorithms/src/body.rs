@@ -151,8 +151,6 @@ struct Hit {
     t: f64,
     face: FaceId,
     uv: Vec2,
-    /// The point of the hit in space.
-    position: Vec3,
     /// The tolerance of the place: of the edge on a boundary, otherwise the linear resolution.
     tol: f64,
     /// On the boundary of its face.
@@ -164,7 +162,8 @@ struct Hit {
 /// The hits of `line` over `range` with the faces of `index`, each classified in its face (inside or on its boundary,
 /// with the tolerance of the place; points outside the face dropped) and as grazing or not, sorted by the parameter
 /// and then by face. The one source of the hits of a line for the point in body and for [`line_crossings`]: what each
-/// decides from them is its own.
+/// decides from them is its own. A point the intersection reports on `known` (a face and a point in space) within the
+/// linear resolution is left out unclassified: the caller knows that hit (the point in body its target).
 ///
 /// # Preconditions
 /// The direction of `line` is a unit vector, so that differences of parameters are lengths.
@@ -176,7 +175,13 @@ struct Hit {
 /// # Cost
 /// The faces whose boxes the segment meets, from the tree; per face a curve-surface intersection and the
 /// classification of its points in the face; O(k log k) to sort k hits.
-fn hits_along(world: &World, index: &FaceIndex, line: &Line, range: Range) -> Result<Vec<Hit>, LineCrossingError> {
+fn hits_along(
+    world: &World,
+    index: &FaceIndex,
+    line: &Line,
+    range: Range,
+    known: Option<(FaceId, Vec3)>,
+) -> Result<Vec<Hit>, LineCrossingError> {
     let curve = Curve::Line(*line);
     let direction = line.direction();
     let mut hits: Vec<Hit> = Vec::new();
@@ -189,6 +194,9 @@ fn hits_along(world: &World, index: &FaceIndex, line: &Line, range: Range) -> Re
             return Err(LineCrossingError::InSurface(face.id()));
         }
         for point in &x.points {
+            if known.is_some_and(|(f, q)| f == face.id() && point.position.coincides(q, LINEAR_RESOLUTION)) {
+                continue;
+            }
             let (boundary, tol) = match classify_in_face(face, point.uv) {
                 Containment::Inside => (false, LINEAR_RESOLUTION),
                 Containment::Boundary(lane, _) => (true, face.lane_at(lane).edge().tolerance()),
@@ -200,7 +208,6 @@ fn hits_along(world: &World, index: &FaceIndex, line: &Line, range: Range) -> Re
                 t: point.t,
                 face: face.id(),
                 uv: point.uv,
-                position: point.position,
                 tol,
                 boundary,
                 grazing,
@@ -242,7 +249,7 @@ pub(crate) fn line_crossings(
 ) -> Result<Vec<LineCrossing>, LineCrossingError> {
     assert!(body.kind() == BodyKind::Solid, "only a solid has an inside to enter");
     let world = body.world();
-    let hits = hits_along(world, index, line, range)?;
+    let hits = hits_along(world, index, line, range, None)?;
     Ok(hits
         .iter()
         .enumerate()
@@ -368,16 +375,11 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
     let direction = (q - p) * (1.0 / length);
     let line = Line::new(p, direction);
     // The hit at q on the target is known (see above); the one the intersection reports there is the same hit.
-    let mut hits: Vec<Hit> = hits_along(world, index, &line, Range::new(0.0, length))
-        .ok()?
-        .into_iter()
-        .filter(|h| h.face != target.id() || !h.position.coincides(q, LINEAR_RESOLUTION))
-        .collect();
+    let mut hits = hits_along(world, index, &line, Range::new(0.0, length), Some((target.id(), q))).ok()?;
     hits.push(Hit {
         t: length,
         face: target.id(),
         uv,
-        position: q,
         tol: LINEAR_RESOLUTION,
         boundary: false,
         grazing: direction.is_perpendicular_within(target.normal(uv), 1.0, ANGULAR_RESOLUTION),
