@@ -49,6 +49,43 @@ function glyphKey(constraint: ViewConstraint): MessageKey | null {
   }
 }
 
+/**
+ * The key of the name of a constraint's kind, e.g. `Tangent` or `Radius`: the label of the command that adds it, where
+ * there is one (both alignments of a kind share theirs), else a name of its own.
+ */
+export function constraintKindKey(constraint: ViewConstraint): MessageKey {
+  switch (constraint.type) {
+    case 'horizontalLine':
+    case 'horizontalPoints':
+      return 'constraint.horizontal';
+    case 'verticalLine':
+    case 'verticalPoints':
+      return 'constraint.vertical';
+    case 'pointPointDistance':
+    case 'pointLineDistance':
+    case 'lineLineDistance':
+      return 'constraint.distance';
+    case 'parallel':
+    case 'perpendicular':
+    case 'collinear':
+    case 'tangent':
+    case 'concentric':
+    case 'equalLength':
+    case 'equalRadius':
+    case 'midpoint':
+    case 'symmetric':
+    case 'pointOnCurve':
+    case 'fix':
+    case 'horizontalDistance':
+    case 'verticalDistance':
+    case 'angle':
+    case 'radius':
+    case 'diameter':
+    case 'arcAngle':
+      return `constraint.${constraint.type}`;
+  }
+}
+
 /** The key of a dimension's text by the kind of value. */
 function dimensionKey(constraint: ValueConstraint): MessageKey {
   switch (constraint.type) {

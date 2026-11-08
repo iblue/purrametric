@@ -97,6 +97,7 @@ export {
   nameLabel,
   type NameTable,
   nameText,
+  ownNameLabel,
   type NameVocabulary,
   toggled,
 } from './names';

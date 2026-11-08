@@ -2,7 +2,7 @@ import type { OverlayContext } from '@purrametric/viewer/api';
 import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
-import { paintSketch, type SketchLabels } from './painter';
+import { hoveredNames, paintSketch, type SketchLabels } from './painter';
 import { TEST_SKETCH } from './sketch.fixture';
 import type { Snap, SnapTarget } from './snap';
 import { NO_PREVIEW } from './tools';
@@ -125,5 +125,17 @@ describe('paintSketch', () => {
     expect(index.points.map((point) => point.name)).toContain(3);
     expect(index.curves.map((curve) => curve.name)).toContain(4);
     expect(index.labels.map((label) => label.constraint)).toEqual([13, 14]);
+  });
+});
+
+describe('hoveredNames', () => {
+  it('emphasizes a hovered constraint with the objects it constrains', () => {
+    expect(hoveredNames(TEST_SKETCH, 13)).toEqual(new Set([13, 1000]));
+    expect(hoveredNames(TEST_SKETCH, 14)).toEqual(new Set([14, 1, 2]));
+  });
+
+  it('emphasizes any other hovered object alone, and nothing without a hover', () => {
+    expect(hoveredNames(TEST_SKETCH, 1000)).toEqual(new Set([1000]));
+    expect(hoveredNames(TEST_SKETCH, null)).toEqual(new Set());
   });
 });

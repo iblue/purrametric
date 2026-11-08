@@ -90,6 +90,10 @@ export interface SketchPaint {
   readonly sketch: Revived<SketchView>;
   readonly frame: Revived<FrameView>;
   readonly selection: ReadonlySet<NameId>;
+  /**
+   * The hovered object; a hovered constraint also emphasizes the objects it constrains, as hover does them, so that the
+   * user sees what it relates (from its label in the view or its row in a list).
+   */
   readonly hover: NameId | null;
   readonly preview: ToolPreview;
   readonly labels: SketchLabels;
@@ -125,6 +129,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   if (paint.grid) {
     drawGrid(overlay, paint.grid, project);
   }
+  const hovered = hoveredNames(paint.sketch, paint.hover);
   const origin = paint.sketch.origin;
   let originMark: ScreenOrigin | null = null;
   if (paint.originShown) {
@@ -133,7 +138,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       overlay,
       project,
       origin,
-      origin === paint.hover ? SKETCH_COLORS.hover : emphasized ? SKETCH_COLORS.selected : ORIGIN_COLOR,
+      hovered.has(origin) ? SKETCH_COLORS.hover : emphasized ? SKETCH_COLORS.selected : ORIGIN_COLOR,
     );
   }
   // A preview of the kernel is drawn in the preview's colours and stays out of the index, or the pointer would snap to
@@ -153,21 +158,20 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     }
     curves.push({ name: entity.name, screen });
     const emphasized = paint.selection.has(entity.name) || paint.preview.picked.includes(entity.name);
-    const color =
-      entity.name === paint.hover
-        ? SKETCH_COLORS.hover
-        : emphasized
-          ? SKETCH_COLORS.selected
-          : entity.derivation !== null
-            ? SKETCH_COLORS.derived
-            : entity.defined
-              ? SKETCH_COLORS.full
-              : SKETCH_COLORS.under;
+    const color = hovered.has(entity.name)
+      ? SKETCH_COLORS.hover
+      : emphasized
+        ? SKETCH_COLORS.selected
+        : entity.derivation !== null
+          ? SKETCH_COLORS.derived
+          : entity.defined
+            ? SKETCH_COLORS.full
+            : SKETCH_COLORS.under;
     stroke(
       context,
       screen,
       color,
-      emphasized || entity.name === paint.hover ? EMPHASIS_WIDTH : CURVE_WIDTH,
+      emphasized || hovered.has(entity.name) ? EMPHASIS_WIDTH : CURVE_WIDTH,
       entity.construction,
     );
     if (entity.geometry.type === 'line') {
@@ -195,16 +199,15 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       continue;
     }
     const emphasized = paint.selection.has(point.name) || paint.preview.picked.includes(point.name);
-    const color =
-      point.name === paint.hover
-        ? SKETCH_COLORS.hover
-        : emphasized
-          ? SKETCH_COLORS.selected
-          : point.derivation !== null
-            ? SKETCH_COLORS.derived
-            : point.defined
-              ? SKETCH_COLORS.full
-              : SKETCH_COLORS.under;
+    const color = hovered.has(point.name)
+      ? SKETCH_COLORS.hover
+      : emphasized
+        ? SKETCH_COLORS.selected
+        : point.derivation !== null
+          ? SKETCH_COLORS.derived
+          : point.defined
+            ? SKETCH_COLORS.full
+            : SKETCH_COLORS.under;
     drawPoint(context, at, color);
   }
   const screenOf = anchorOnScreen(points, curves);
@@ -216,7 +219,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     }
     const { dimension } = constraint;
     if (dimension && isDimension(constraint.constraint)) {
-      const hovered = constraint.name === paint.hover;
+      const lit = hovered.has(constraint.name);
       const selected = paint.selection.has(constraint.name);
       const label: SketchPosition | null =
         moved?.constraint === constraint.name
@@ -226,9 +229,9 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
         dimension,
         text: paint.labels.dimension(constraint.constraint),
         label,
-        color: hovered ? DIMENSION_COLORS.hover : selected ? DIMENSION_COLORS.selected : DIMENSION_COLORS.normal,
+        color: lit ? DIMENSION_COLORS.hover : selected ? DIMENSION_COLORS.selected : DIMENSION_COLORS.normal,
         selected,
-        outlined: hovered || selected,
+        outlined: lit || selected,
         opposite: constraint.constraint.type === 'angle',
       });
       if (box) {
@@ -244,7 +247,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       continue;
     }
     const color =
-      paint.selection.has(constraint.name) || constraint.name === paint.hover
+      paint.selection.has(constraint.name) || hovered.has(constraint.name)
         ? SKETCH_COLORS.selected
         : SKETCH_COLORS.label;
     labels.push({ constraint: constraint.name, box: drawLabel(context, text, at, color) });
@@ -278,6 +281,21 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
 }
 
 type Project = (position: SketchPosition) => ScreenPoint | null;
+
+/**
+ * The names the hover emphasizes: the hovered object, and for a constraint of the sketch also the objects it
+ * constrains; none without a hover.
+ *
+ * # Cost
+ * O(constraints) to find a hovered constraint.
+ */
+export function hoveredNames(sketch: Revived<SketchView>, hover: NameId | null): ReadonlySet<NameId> {
+  if (hover === null) {
+    return new Set();
+  }
+  const constraint = sketch.constraints.find((candidate) => candidate.name === hover);
+  return new Set([hover, ...(constraint ? constrainedNames(constraint.constraint) : [])]);
+}
 
 /** The axes of a sketch's origin: its x and y axes. */
 const SKETCH_AXES: readonly SketchPosition[] = [

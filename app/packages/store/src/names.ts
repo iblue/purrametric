@@ -97,7 +97,7 @@ function text(table: NameTable, id: NameId, words: NameVocabulary, depth: number
   const list = (names: readonly NameId[]) => names.map(inner).join(', ');
   switch (body.type) {
     case 'numbered': {
-      const own = `${words.token(body.kind)} ${words.number(body.number)}`;
+      const own = numberedOwn(body, words);
       return body.owner === null ? own : `${inner(body.owner)} / ${own}`;
     }
     case 'created':
@@ -161,7 +161,7 @@ function label(table: NameTable, id: NameId, words: NameVocabulary, depth: numbe
   };
   switch (body.type) {
     case 'numbered': {
-      const own = `${words.token(body.kind)} ${words.number(body.number)}`;
+      const own = numberedOwn(body, words);
       return body.owner === null ? own : words.owned(own, inner(body.owner));
     }
     case 'created':
@@ -175,6 +175,27 @@ function label(table: NameTable, id: NameId, words: NameVocabulary, depth: numbe
     case 'linked':
       return inner(body.base);
   }
+}
+
+/**
+ * The short label of a name without the whole it belongs to, for a list whose context names the whole already (e.g. the
+ * constraints of the open sketch): `Constraint 2` for `Constraint 2 of Sketch 1`. A name that is not numbered within an
+ * owner has no part to leave out and gets its `nameLabel`.
+ *
+ * # Preconditions
+ * None; names missing from the table are shown with `vocabulary.unknown`.
+ *
+ * # Cost
+ * O(1) for a numbered name, else that of `nameLabel`.
+ */
+export function ownNameLabel(table: NameTable, id: NameId, vocabulary: NameVocabulary): string {
+  const body = table.get(id);
+  return body?.type === 'numbered' ? numberedOwn(body, vocabulary) : nameLabel(table, id, vocabulary);
+}
+
+/** A numbered name by itself, without its owner: its kind and number, e.g. `Line 4`. */
+function numberedOwn(body: Extract<Revived<NameBody>, { readonly type: 'numbered' }>, words: NameVocabulary): string {
+  return `${words.token(body.kind)} ${words.number(body.number)}`;
 }
 
 /**

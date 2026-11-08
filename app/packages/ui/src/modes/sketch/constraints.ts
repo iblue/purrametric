@@ -88,17 +88,21 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  * The operations of a kind on a selection, or none if the selection does not allow the kind, or holds only objects
  * outside the sketch:
  *
- * - coincident: two points, which become one (a point outside the sketch or the origin stays, else the first point);
- *   or a point and a circle or arc, whose centre becomes the point;
- * - horizontal, vertical: one or more lines of the sketch (each), or two points (e.g. a point and the origin: the
- *   point on an axis);
- * - parallel, perpendicular, equal length: two lines;
+ * - coincident: two or more points, which become one (the point that cannot move, i.e. a point outside the sketch or
+ *   the origin, stays, else the first point); or a point and a circle or arc, whose centre becomes the point;
+ * - horizontal, vertical: one or more lines of the sketch (each), or two or more points, all level with one of them
+ *   (e.g. a point and the origin: the point on an axis);
+ * - parallel, equal length: two or more lines, each related to one of them;
+ * - perpendicular: two lines;
  * - tangent: two curves, at least one of them round;
- * - equal radius: two circles or arcs;
- * - point on curve: a point and a curve, an ellipse among them (which takes no other constraint);
+ * - equal radius, concentric: two or more circles or arcs, each related to one of them;
+ * - point on curve: one or more points and a curve, an ellipse among them (which takes no other constraint), each
+ *   point on the curve;
  * - midpoint: a point and a line;
- * - concentric: two circles or arcs;
  * - fix: one or more points of the sketch (each), not the origin, which is fixed.
+ *
+ * A kind that relates more than two objects relates each to the same one, the pivot (see `pivotPairs`), so that `n`
+ * objects take `n − 1` constraints: the fewest that make them all alike, and none of them redundant.
  *
  * # Cost
  * O(selection).
@@ -113,28 +117,65 @@ export function constraintOps(kind: ConstraintKind, selection: readonly NameId[]
   return conditions(kind, selection, lookup).map((constraint): Op => ({ type: 'addConstraint', constraint }));
 }
 
-/** The points of a coincidence: two points, or a point and the centre of a circle or arc. */
+/**
+ * The points of a coincidence: two or more points, which all become the pivot, or a point and the centre of a circle or
+ * arc.
+ */
 function coincidence(selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
   const { points, rounds, other } = parts(selection, lookup);
-  const [a, b] = points;
+  if (other) {
+    return [];
+  }
+  const [point] = points;
   const [round] = rounds;
   const geometry = round === undefined ? undefined : lookup.entity(round)?.geometry;
   const centre = geometry?.type === 'circle' || geometry?.type === 'arc' ? geometry.center : undefined;
-  const pair =
-    other || selection.length !== 2 || a === undefined
-      ? null
-      : b !== undefined
-        ? ([a, b] as const)
-        : centre !== undefined && centre !== a
-          ? ([a, centre] as const)
-          : null;
-  if (pair === null) {
+  const merged =
+    rounds.length === 0
+      ? points.length === selection.length
+        ? points
+        : []
+      : selection.length === 2 && point !== undefined && centre !== undefined && centre !== point
+        ? [point, centre]
+        : [];
+  // The kernel keeps the origin and a point from outside either way; naming it as kept says so.
+  return pivotPairs(merged, lookup).map(({ pivot, other: remove }) => ({
+    type: 'mergePoints',
+    keep: named(pivot),
+    remove: named(remove),
+  }));
+}
+
+/** A pair of objects related to the pivot of a selection, which comes first or second as in the selection. */
+interface PivotPair {
+  readonly pivot: NameId;
+  readonly other: NameId;
+  /** The two in the order of the selection. */
+  readonly ordered: readonly [NameId, NameId];
+}
+
+/**
+ * The pairs that relate two or more objects to one of them, the pivot: the object that cannot move (outside the sketch,
+ * or the origin) if there is one, else the first. Two such objects cannot both be related, as nothing moves either to
+ * meet the other, so a selection with more than one gives no pairs; so does one with fewer than two objects.
+ *
+ * Rejected: a chain (each to the next), which makes the same with as many constraints but lets deleting one in the
+ * middle split the selection into two groups, where the star keeps all but one together.
+ *
+ * # Cost
+ * O(names).
+ */
+function pivotPairs(names: readonly NameId[], lookup: SketchLookup): readonly PivotPair[] {
+  const held = names.filter((name) => name === lookup.origin || lookup.outside(name) !== null);
+  const [first] = names;
+  const pivot = held.length === 0 ? first : held.length === 1 ? held[0] : undefined;
+  if (names.length < 2 || pivot === undefined) {
     return [];
   }
-  // The kernel keeps the origin and a point from outside either way; naming it as kept says so.
-  const held = (name: NameId) => name === lookup.origin || lookup.outside(name) !== null;
-  const [keep, remove] = held(pair[1]) ? [pair[1], pair[0]] : pair;
-  return [{ type: 'mergePoints', keep: named(keep), remove: named(remove) }];
+  const at = names.indexOf(pivot);
+  return names
+    .filter((name) => name !== pivot)
+    .map((other) => ({ pivot, other, ordered: names.indexOf(other) < at ? [other, pivot] : [pivot, other] }));
 }
 
 /** The constraints of a kind that adds constraints on a selection. */
@@ -150,13 +191,16 @@ function conditions(
   }
   const [lineA, lineB] = lines;
   const [point] = points;
+  const pairsOf = (names: readonly NameId[]) =>
+    names.length === selection.length ? pivotPairs(names, lookup).map(({ ordered }) => ordered) : [];
   switch (kind) {
     case 'horizontal':
     case 'vertical':
-      return lines.some((line) => outside.has(line)) ? [] : alignment(kind, points, lines);
+      return lines.some((line) => outside.has(line)) ? [] : alignment(kind, points, lines, pairsOf);
     case 'parallel':
-    case 'perpendicular':
     case 'equalLength':
+      return pairsOf(lines).map(([a, b]) => ({ type: kind, lineA: named(a), lineB: named(b) }));
+    case 'perpendicular':
       return lines.length === 2 && selection.length === 2 && lineA !== undefined && lineB !== undefined
         ? [{ type: kind, lineA: named(lineA), lineB: named(lineB) }]
         : [];
@@ -170,28 +214,23 @@ function conditions(
         ? [{ type: 'tangent', curveA: named(curveA), curveB: named(curveB) }]
         : [];
     }
-    case 'equalRadius': {
-      const [roundA, roundB] = rounds;
-      return rounds.length === 2 && selection.length === 2 && roundA !== undefined && roundB !== undefined
-        ? [{ type: 'equalRadius', a: named(roundA), b: named(roundB) }]
-        : [];
-    }
+    case 'equalRadius':
+    case 'concentric':
+      return pairsOf(rounds).map(([a, b]) => ({ type: kind, a: named(a), b: named(b) }));
     case 'pointOnCurve': {
       const onto = [...curves, ...ellipses];
       const [curve] = onto;
-      return points.length === 1 && onto.length === 1 && point !== undefined && curve !== undefined
-        ? [{ type: 'pointOnCurve', point: named(point), curve: named(curve) }]
+      // Each constraint involves an object of the sketch: the curve, or every point.
+      return points.length > 0 &&
+        onto.length === 1 &&
+        curve !== undefined &&
+        (!outside.has(curve) || points.every((on) => !outside.has(on)))
+        ? points.map((on) => ({ type: 'pointOnCurve', point: named(on), curve: named(curve) }))
         : [];
     }
     case 'midpoint': {
       return points.length === 1 && lines.length === 1 && point !== undefined && lineA !== undefined
         ? [{ type: 'midpoint', point: named(point), line: named(lineA) }]
-        : [];
-    }
-    case 'concentric': {
-      const [roundA, roundB] = rounds;
-      return rounds.length === 2 && selection.length === 2 && roundA !== undefined && roundB !== undefined
-        ? [{ type: 'concentric', a: named(roundA), b: named(roundB) }]
         : [];
     }
     case 'fix':
@@ -203,16 +242,21 @@ function conditions(
   }
 }
 
+/** Lines each horizontal or vertical, or points all level with the pivot or above one another with it. */
 function alignment(
   kind: 'horizontal' | 'vertical',
   points: readonly NameId[],
   lines: readonly NameId[],
+  pairsOf: (names: readonly NameId[]) => readonly (readonly [NameId, NameId])[],
 ): readonly OpConstraint[] {
-  const [a, b] = points;
-  if (points.length === 2 && lines.length === 0 && a !== undefined && b !== undefined) {
-    return [{ type: kind === 'horizontal' ? 'horizontalPoints' : 'verticalPoints', a: named(a), b: named(b) }];
+  if (lines.length === 0) {
+    return pairsOf(points).map(([a, b]) => ({
+      type: kind === 'horizontal' ? 'horizontalPoints' : 'verticalPoints',
+      a: named(a),
+      b: named(b),
+    }));
   }
-  if (points.length === 0 && lines.length > 0) {
+  if (points.length === 0) {
     return lines.map((line) => ({
       type: kind === 'horizontal' ? 'horizontalLine' : 'verticalLine',
       line: named(line),

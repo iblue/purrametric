@@ -603,6 +603,72 @@ describe('constraintOps', () => {
   });
 });
 
+/** The reference to a name in an operation. */
+function ref(name: number) {
+  return { type: 'name', name } as const;
+}
+
+describe('constraintOps on more than two objects', () => {
+  it('relates every line to the first, which makes them all alike', () => {
+    expect(withModel('equalLength', [4, LINE_1, MODEL.line])).toEqual([
+      { type: 'equalLength', lineA: ref(4), lineB: ref(MODEL.line) },
+      { type: 'equalLength', lineA: ref(LINE_1), lineB: ref(MODEL.line) },
+    ]);
+    expect(constraints('parallel', [4, LINE_1])).toEqual([{ type: 'parallel', lineA: ref(4), lineB: ref(LINE_1) }]);
+  });
+
+  it('relates every object to the one that cannot move, in the order of the selection', () => {
+    expect(withModel('equalRadius', [6, MODEL.circle, 8])).toEqual([
+      { type: 'equalRadius', a: ref(6), b: ref(MODEL.circle) },
+      { type: 'equalRadius', a: ref(MODEL.circle), b: ref(8) },
+    ]);
+    expect(withModel('concentric', [6, 8, MODEL.circle])).toEqual([
+      { type: 'concentric', a: ref(6), b: ref(MODEL.circle) },
+      { type: 'concentric', a: ref(8), b: ref(MODEL.circle) },
+    ]);
+    expect(constraints('vertical', [3, 50, 7])).toEqual([
+      { type: 'verticalPoints', a: ref(3), b: ref(50) },
+      { type: 'verticalPoints', a: ref(50), b: ref(7) },
+    ]);
+  });
+
+  it('makes all points one, the point that cannot move staying', () => {
+    expect(constraints('coincident', [3, 5, 7])).toEqual([
+      { type: 'mergePoints', keep: ref(3), remove: ref(5) },
+      { type: 'mergePoints', keep: ref(3), remove: ref(7) },
+    ]);
+    expect(withModel('coincident', [3, MODEL.vertex, 5])).toEqual([
+      { type: 'mergePoints', keep: ref(MODEL.vertex), remove: ref(3) },
+      { type: 'mergePoints', keep: ref(MODEL.vertex), remove: ref(5) },
+    ]);
+  });
+
+  it('relates nothing where two objects cannot move, since neither would meet the other', () => {
+    expect(withModel('coincident', [50, 3, MODEL.vertex])).toEqual([]);
+    expect(withModel('horizontal', [50, MODEL.vertex, 3])).toEqual([]);
+  });
+
+  it('puts every point on the one curve, unless a point and the curve both lie outside', () => {
+    expect(withModel('pointOnCurve', [3, 5, MODEL.line])).toEqual([
+      { type: 'pointOnCurve', point: ref(3), curve: ref(MODEL.line) },
+      { type: 'pointOnCurve', point: ref(5), curve: ref(MODEL.line) },
+    ]);
+    expect(withModel('pointOnCurve', [3, MODEL.vertex, MODEL.line])).toEqual([]);
+    expect(withModel('pointOnCurve', [3, MODEL.vertex, 6])).toEqual([
+      { type: 'pointOnCurve', point: ref(3), curve: ref(6) },
+      { type: 'pointOnCurve', point: ref(MODEL.vertex), curve: ref(6) },
+    ]);
+  });
+
+  it('relates only pairs by perpendicular, tangent and midpoint, and nothing on a mixed selection', () => {
+    expect(withModel('perpendicular', [LINE_1, 4, MODEL.line])).toEqual([]);
+    expect(withModel('tangent', [LINE_1, 6, 8])).toEqual([]);
+    expect(constraints('equalLength', [LINE_1, 4, 6])).toEqual([]);
+    expect(constraints('coincident', [3, 5, LINE_1])).toEqual([]);
+    expect(constraints('equalRadius', [6, 8, 3])).toEqual([]);
+  });
+});
+
 /** The operations of a kind on a selection that may hold objects of the model, constraints as constraints. */
 function withModel(kind: ConstraintKind, selection: readonly number[]) {
   return constraintOps(kind, selection, MODEL_LOOKUP).map((op) => (op.type === 'addConstraint' ? op.constraint : op));

@@ -1,13 +1,14 @@
 // The page of the feature settings while a sketch is open: its status, the hint of the active tool, the selection with
 // the relations it allows, the derivations and constraints of the selection, and the commands that close the sketch;
 // or the page of a value a command of the sketch asks for (e.g. the distance of Offset Entities).
+import type { NameId } from '@purrametric/protocol';
 import { named, sketchStatus } from '@purrametric/store';
 
 import { commandById } from '../../commands/registry';
 import { useValueEntry } from '../../components/DimensionEditor';
 import { commandAction, ErrorBox, PageHeader } from '../../components/PageHeader';
 import { useCommandContext } from '../../components/use-commands';
-import { useNameLabel, useNameText, useTranslate, useUi, useUiContext } from '../../context';
+import { useNameLabel, useNameText, useOwnNameLabel, useTranslate, useUi, useUiContext } from '../../context';
 import { CheckField, Section } from '../../features/fields';
 import { requestErrorText } from '../../i18n/errors';
 import { formatNumber } from '../../i18n/i18n';
@@ -15,13 +16,15 @@ import { Icon } from '../../icons';
 import type { DimensionEditing } from '../../ui-store';
 import type { ModeConfirmation, ModePageProps } from '../mode';
 import { CONSTRAINT_KINDS } from './constraints';
-import { existingOffsetDraft, isDimension, OFFSET_PAGE } from './dimensions';
+import { existingOffsetDraft, OFFSET_PAGE } from './dimensions';
+import { constraintKindKey } from './labels';
 import { constrainedNames } from './sketch-model';
 import { DRAWING_TOOLS } from './tool-registry';
 
 function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation }) {
   const t = useTranslate();
   const nameLabel = useNameLabel();
+  const ownNameLabel = useOwnNameLabel();
   const context = useCommandContext();
   const { app, ui } = useUiContext();
   const locale = useUi((state) => state.locale);
@@ -43,6 +46,14 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
     (constraint) =>
       selected.has(constraint.name) || constrainedNames(constraint.constraint).some((name) => selected.has(name)),
   );
+  // A constraint by its kind and its own name, as the list of the sketch makes its sketch clear: `Tangent Constraint 2`.
+  const constraints = new Map(sketch.constraints.map((constraint) => [constraint.name, constraint.constraint]));
+  const label = (name: NameId) => {
+    const constraint = constraints.get(name);
+    return constraint === undefined
+      ? nameLabel(name)
+      : t('sketch.constraintNamed', { kind: t(constraintKindKey(constraint)), name: ownNameLabel(name) });
+  };
   const applicable = CONSTRAINT_KINDS.map((kind) => commandById(`constraint.${kind}`)).filter((command) =>
     command.enabled(context),
   );
@@ -89,7 +100,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
         <Section title="sketch.selection" icon="select">
           <ul className="pm-list">
             {state.selection.map((name) => (
-              <li key={name}>{nameLabel(name)}</li>
+              <li key={name}>{label(name)}</li>
             ))}
           </ul>
           {applicable.length > 0 && (
@@ -139,19 +150,21 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
         <Section title="sketch.constraints" icon="horizontal">
           <ul className="pm-list">
             {constraintsOfSelection.map((constraint) => (
-              <li key={constraint.name}>
-                <span>
-                  {t(isDimension(constraint.constraint) ? 'sketch.dimensionNamed' : 'sketch.relationNamed', {
-                    name: nameLabel(constraint.name),
-                  })}
-                </span>
+              <li
+                key={constraint.name}
+                onPointerEnter={() => app.actions.setHover(constraint.name)}
+                onPointerLeave={() => app.actions.setHover(null)}
+              >
+                <span>{label(constraint.name)}</span>
                 <button
                   className="pm-x"
                   title={t('sketch.removeConstraint')}
                   aria-label={t('sketch.removeConstraint')}
-                  onClick={() =>
-                    void app.actions.editSketch([{ type: 'removeConstraint', constraint: named(constraint.name) }])
-                  }
+                  onClick={() => {
+                    // The row under the pointer goes, and with it the hover it set.
+                    app.actions.setHover(null);
+                    void app.actions.editSketch([{ type: 'removeConstraint', constraint: named(constraint.name) }]);
+                  }}
                 >
                   {t('pm.removeSymbol')}
                 </button>

@@ -10,6 +10,7 @@ import {
   type DebuggerState,
   nameLabel,
   nameText,
+  ownNameLabel,
   type NameVocabulary,
   type PartTests,
   type PartTestsState,
@@ -143,6 +144,15 @@ export function useNameLabel(): (name: NameId) => string {
   const names = useAppState((state) => state.names);
   const vocabulary = useVocabulary();
   return useMemo(() => (name: NameId) => nameLabel(names, name, vocabulary), [names, vocabulary]);
+}
+
+/**
+ * The short labels of names without the whole they belong to, for lists whose context names it (see `ownNameLabel`).
+ */
+export function useOwnNameLabel(): (name: NameId) => string {
+  const names = useAppState((state) => state.names);
+  const vocabulary = useVocabulary();
+  return useMemo(() => (name: NameId) => ownNameLabel(names, name, vocabulary), [names, vocabulary]);
 }
 
 /** The full text of names in the chosen language, from the session's name table. */
