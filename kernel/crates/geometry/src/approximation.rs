@@ -1,0 +1,392 @@
+//! The polynomial approximation of a surface over a region of its parameter plane: one patch in Bernstein form with
+//! the same parametrization as the surface, and certified bounds of its deviation in position, in the first
+//! derivatives and in the direction of the normal ([`Approximation`]). For the intersection of two surfaces by
+//! subdivision, which works on the control points of polynomial patches (boxes, cones of normals) and widens what it
+//! derives from them by the bounds, so that what it excludes is excluded for the exact surfaces too.
+//!
+//! **Construction.** A NURBS surface over a region within one of its pieces is that piece, cut to the region, exact
+//! ([`crate::NurbsSurface`]); an extrusion of a NURBS curve within one piece of it likewise. Every other surface with
+//! bounds of its higher derivatives ([`SurfaceEval::higher_derivative_bounds`]) gets the Taylor polynomial of degree
+//! n − 1 about the middle of the region, n = 4 where its third derivatives are continuous over the region and n = 3
+//! otherwise, as a bicubic patch ([`taylor_patch`]).
+//!
+//! **Certificate.** Along the segment from the middle c to a point p of the region, g(τ) = S(c + τ(p − c)) has the
+//! derivatives of the Taylor polynomial T at τ = 0 up to the order n − 1, so by the remainder of Lagrange (in its
+//! integral form, which needs g⁽ⁿ⁻¹⁾ only absolutely continuous) |S(p) − T(p)| ≤ sup |g⁽ⁿ⁾| / n! ≤ Σᵢ Mᵢ · aⁱ · bⁿ⁻ⁱ /
+//! (i! (n − i)!), with a, b the half widths of the region and Mᵢ the bound of |∂uⁱ ∂vⁿ⁻ⁱ S|. The derivative ∂u T is the
+//! Taylor polynomial of S_u of degree n − 2, so the same argument one order lower bounds |S_u − T_u| with the bounds
+//! of ∂u S of the order n − 1, and likewise for S_v. The normals: with |S_u − T_u| ≤ δ_u and |S_v − T_v| ≤ δ_v, S_u ×
+//! S_v − T_u × T_v = (S_u − T_u) × S_v + T_u × (S_v − T_v) is at most δ_u (|T_v| + δ_v) + |T_u| δ_v = Δ, and a vector
+//! within Δ of one of length at least N > Δ deviates from its direction by at most arcsin(Δ / N). |T_u| and |T_v| are
+//! bounded by the hulls of the coefficients of the derivatives of the patch, and |T_u × T_v| from below by its value
+//! at the middle less the largest change the hulls allow ([`normal_bounds`]); |S_u × S_v| from below by that less Δ.
+//! The second derivatives of S over the region are those at the middle plus the bounds of the third ones times the
+//! half widths, for the curvature of an intersection curve.
+//!
+//! Decision: the Taylor polynomial about the middle, one evaluation of the third derivatives, as the patch. Its
+//! deviation is exactly what the certificate bounds: a patch built otherwise (the bicubic Hermite patch from the
+//! values and derivatives at the four corners, a fit by least squares) is certified through the same Taylor
+//! polynomial, as |S − F| ≤ |S − T| + |T − F|, so its bound is never smaller, and it costs four evaluations or a grid
+//! of them more. The patches of neighbouring regions do not join; the subdivision uses each one alone. Rejected: the
+//! Hermite patch, which joins its neighbours C1 at no use to the search, for its cost; a certificate by the Lipschitz
+//! constants of S and of the patch alone (|S − F| at the corners plus (Lip S + Lip F) times the half diagonal), whose
+//! bound falls only with the width of the region, so that its ratio to the size of the region, which the search
+//! compares with its target, never shrinks.
+//!
+//! The bounds are those of the exact arithmetic: the rounding of the coefficients, about the spacing of the numbers at
+//! the size of the coordinates, lies below every tolerance and is not added.
+
+use std::cmp::Ordering;
+use std::f64::consts::PI;
+
+use pm_numerics::{Box2, Vec3, atan2, binomial, compare_exact, larger_exact, largest_exact, sqrt};
+
+use crate::bernstein::Patch;
+use crate::eval::SurfaceEval;
+
+/// The degree of a Taylor patch in each direction: cubic, which holds the Taylor polynomial of degree 3 in two
+/// variables (total degree 3, so at most 3 in each). Follows from the order of the certificate.
+const TAYLOR_DEGREE: usize = 3;
+
+/// The factorials 0! … 4!, for the coefficients of the Taylor polynomials and their remainders. Follow from the
+/// mathematics.
+const FACTORIALS: [f64; 5] = [1.0, 1.0, 2.0, 6.0, 24.0];
+
+/// Bounds of the partial derivatives of the third and the fourth order of a surface over a region: `third[i]` bounds
+/// |∂uⁱ ∂v³⁻ⁱ S|, `fourth[i]` bounds |∂uⁱ ∂v⁴⁻ⁱ S|.
+///
+/// Invariant: every entry is not negative. A third derivative bound holds wherever the third derivative exists, so it
+/// is a Lipschitz constant of the second derivatives, which are continuous on every surface. The fourth ones hold
+/// where the third derivatives are continuous over the region and are ∞ where one may jump within it (a knot of a
+/// NURBS, a node of a loft, the join of two pieces of a fit). Established by the types that compute them.
+///
+/// # Cost
+/// 72 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HigherDerivativeBounds {
+    /// |∂uⁱ ∂v³⁻ⁱ S| ≤ `third[i]`.
+    pub third: [f64; 4],
+    /// |∂uⁱ ∂v⁴⁻ⁱ S| ≤ `fourth[i]`, ∞ where a third derivative may jump.
+    pub fourth: [f64; 5],
+}
+
+/// Certified bounds of the deviation of an approximation F from its surface S over a region, at equal parameters.
+///
+/// Invariant: every entry is not negative; the angle lies in [0, π], π where no bound can be given. Established by
+/// [`crate::Surface::approximate`].
+///
+/// # Cost
+/// 32 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DeviationBounds {
+    /// |S − F| ≤ `position`, in mm.
+    pub position: f64,
+    /// |S_u − F_u| ≤ `u_derivative`, in mm per unit of u.
+    pub u_derivative: f64,
+    /// |S_v − F_v| ≤ `v_derivative`, in mm per unit of v.
+    pub v_derivative: f64,
+    /// The angle between the normals S_u × S_v and F_u × F_v is at most `normal_angle`, in radians.
+    pub normal_angle: f64,
+}
+
+impl DeviationBounds {
+    /// No deviation: the approximation is the surface.
+    pub const EXACT: DeviationBounds = DeviationBounds {
+        position: 0.0,
+        u_derivative: 0.0,
+        v_derivative: 0.0,
+        normal_angle: 0.0,
+    };
+}
+
+/// A polynomial patch over a region of a surface with the same parametrization, the certified bounds of its
+/// deviation from the surface over that region, and certified bounds of the exact surface over it that the patch
+/// gives: of its second derivatives and, from below, of the length of its normal S_u × S_v. The last two bound the
+/// curvature of an intersection curve over the region.
+///
+/// Invariant: the region of `patch` is the region asked; every bound holds over it, ∞ (second derivatives) or 0
+/// (normal) where none can be given. Established by [`crate::Surface::approximate`].
+///
+/// # Cost
+/// A [`Patch`] on the stack, about 4.6 KB.
+#[derive(Clone, Copy, Debug)]
+pub struct Approximation {
+    /// The patch, in Bernstein form over the region; rational only where an exact conversion needs it.
+    pub patch: Patch,
+    /// The bounds of its deviation from the surface over the region.
+    pub deviation: DeviationBounds,
+    /// Bounds of |S_uu|, |S_uv| and |S_vv| of the exact surface over the region; ∞ for an exact rational patch.
+    pub second_derivatives: [f64; 3],
+    /// A lower bound of |S_u × S_v| of the exact surface over the region; 0 where none is proven.
+    pub least_normal: f64,
+}
+
+/// The product of two bounds, 0 where either is 0: a factor that vanishes leaves no term, also beside a bound of ∞
+/// (a derivative that may jump where it is multiplied by 0).
+pub(crate) fn product_of_bounds(a: f64, b: f64) -> f64 {
+    let zero = |x: f64| compare_exact(x, 0.0, "a bound, exactly 0 where its term vanishes") == Ordering::Equal;
+    if zero(a) || zero(b) { 0.0 } else { a * b }
+}
+
+/// Σᵢ `bounds[i]` · aⁱ · bᵏ⁻ⁱ / (i! (k − i)!) for k = bounds.len() − 1: the remainder of Lagrange of a Taylor polynomial
+/// of degree k − 1 over a rectangle of the half widths a and b, with `bounds[i]` the bound of |∂uⁱ ∂vᵏ⁻ⁱ| of the function.
+fn remainder(bounds: &[f64], a: f64, b: f64) -> f64 {
+    let k = bounds.len() - 1;
+    (0..=k)
+        .map(|i| {
+            let power = |x: f64, n: usize| (0..n).fold(1.0, |p, _| p * x);
+            product_of_bounds(
+                bounds[i],
+                power(a, i) * power(b, k - i) / (FACTORIALS[i] * FACTORIALS[k - i]),
+            )
+        })
+        .sum()
+}
+
+/// The bicubic patch in Bernstein form over `region` of the polynomial Σ `c[i][j]` · duⁱ · dvʲ about the middle of
+/// `region` (du = u − u_c, dv = v − v_c), of degree at most 3 in each variable: with s, t ∈ [0, 1] across the region,
+/// du = a (2s − 1) for the half width a, expanded in powers of s and t, then the powers converted to the Bernstein
+/// basis, sᵐ = Σₖ C(k, m) / C(3, m) · B₃ₖ(s).
+fn bernstein_of(c: &[[Vec3; 4]; 4], region: Box2) -> Patch {
+    let (a, b) = ((region.max.x - region.min.x) / 2.0, (region.max.y - region.min.y) / 2.0);
+    let sign = |k: usize| if k.is_multiple_of(2) { 1.0 } else { -1.0 };
+    // (a (2s − 1))ⁱ = Σₘ C(i, m) aⁱ 2ᵐ (−1)ⁱ⁻ᵐ sᵐ.
+    let expansion = |i: usize, m: usize, half: f64| {
+        let power = |x: f64, n: usize| (0..n).fold(1.0, |p, _| p * x);
+        binomial(i, m) * power(half, i) * power(2.0, m) * sign(i - m)
+    };
+    let mut powers = [[Vec3::ZERO; 4]; 4];
+    for (m, row) in powers.iter_mut().enumerate() {
+        for (n, slot) in row.iter_mut().enumerate() {
+            for (i, ci) in c.iter().enumerate().skip(m) {
+                for (j, cij) in ci.iter().enumerate().skip(n) {
+                    *slot = *slot + *cij * (expansion(i, m, a) * expansion(j, n, b));
+                }
+            }
+        }
+    }
+    let mut patch = Patch::new(TAYLOR_DEGREE, TAYLOR_DEGREE, region, false);
+    for k in 0..=TAYLOR_DEGREE {
+        for l in 0..=TAYLOR_DEGREE {
+            let mut point = Vec3::ZERO;
+            for (m, row) in powers.iter().enumerate().take(k + 1) {
+                for (n, p) in row.iter().enumerate().take(l + 1) {
+                    let factor =
+                        binomial(k, m) / binomial(TAYLOR_DEGREE, m) * binomial(l, n) / binomial(TAYLOR_DEGREE, n);
+                    point = point + *p * factor;
+                }
+            }
+            let at = patch.index(k, l);
+            patch.points[at] = point;
+        }
+    }
+    patch
+}
+
+/// The coefficients of the first derivative of a patch that is not rational along u (`along_u`) or v, in Bernstein
+/// form: degree / width times the differences of neighbouring coefficients, visited one by one.
+fn derivative_coefficients(patch: &Patch, along_u: bool, mut visit: impl FnMut(Vec3)) {
+    let (p, q) = patch.degrees();
+    let region = patch.region();
+    let (scale, rows, columns) = if along_u {
+        (p as f64 / (region.max.x - region.min.x), p, q + 1)
+    } else {
+        (q as f64 / (region.max.y - region.min.y), p + 1, q)
+    };
+    for i in 0..rows {
+        for j in 0..columns {
+            let next = if along_u { (i + 1, j) } else { (i, j + 1) };
+            visit((patch.points[patch.index(next.0, next.1)] - patch.points[patch.index(i, j)]) * scale);
+        }
+    }
+}
+
+/// The bound of the angle between the normals of S and of a patch F that is not rational over its region and a lower
+/// bound of |S_u × S_v| there, from the bounds `du` and `dv` of the deviation of the first derivatives and the
+/// derivatives `fu`, `fv` of F at the middle (see the module): N = |F_u × F_v|(c) − r_u · |F_v| − |F_u(c)| · r_v is a
+/// lower bound of |F_u × F_v| over the region (r the largest distance of the coefficients of a derivative from its
+/// value at the middle, |F_u|, |F_v| the largest lengths of the coefficients), Δ = δ_u (|F_v| + δ_v) + |F_u| δ_v bounds
+/// |S_u × S_v − F_u × F_v|; the angle is arcsin(Δ / N), π where N ≤ Δ (no bound), and |S_u × S_v| ≥ N − Δ, 0 where
+/// that is not positive.
+fn normal_bounds(patch: &Patch, fu: Vec3, fv: Vec3, du: f64, dv: f64) -> (f64, f64) {
+    let spread = |along_u: bool, middle: Vec3| {
+        let (mut largest, mut farthest) = (0.0_f64, 0.0_f64);
+        derivative_coefficients(patch, along_u, |c| {
+            largest = larger_exact(
+                largest,
+                c.length(),
+                "lengths of coefficients, the largest of which bounds the derivative; a tie changes nothing",
+            );
+            farthest = larger_exact(
+                farthest,
+                (c - middle).length(),
+                "distances of coefficients, the largest of which bounds the change; a tie changes nothing",
+            );
+        });
+        (largest, farthest)
+    };
+    let (u_length, u_change) = spread(true, fu);
+    let (v_length, v_change) = spread(false, fv);
+    let least = fu.cross(fv).length() - u_change * v_length - fu.length() * v_change;
+    let off = du * (v_length + dv) + u_length * dv;
+    // Two bounds: a statement exists only where the least length exceeds the largest change; a tie gives none.
+    if compare_exact(
+        least,
+        off,
+        "two bounds: the least length of the normal against the largest change of it, a statement only above",
+    ) != Ordering::Greater
+    {
+        return (PI, 0.0);
+    }
+    (atan2(off, sqrt(least * least - off * off)), least - off)
+}
+
+/// The approximation by an exact piece of the surface: no deviation; the second derivatives and the least normal
+/// from the coefficients where the piece is not rational ([`Patch::mixed_derivative_bound`], [`normal_bounds`]),
+/// ∞ and 0 (no statement) where it is.
+///
+/// # Preconditions
+/// `patch` is the surface over its region, which has a width in both directions.
+///
+/// # Cost
+/// O(1) arithmetic on the coefficients, no allocation.
+pub(crate) fn exact_approximation(patch: Patch) -> Approximation {
+    let (second_derivatives, least_normal) = if patch.is_rational() {
+        ([f64::INFINITY; 3], 0.0)
+    } else {
+        let middle = patch.region().center();
+        let (_, fu, fv) = patch.derivatives_at(middle.x, middle.y);
+        let second = [
+            patch.mixed_derivative_bound(2, 0),
+            patch.mixed_derivative_bound(1, 1),
+            patch.mixed_derivative_bound(0, 2),
+        ];
+        (second, normal_bounds(&patch, fu, fv, 0.0, 0.0).1)
+    };
+    Approximation {
+        patch,
+        deviation: DeviationBounds::EXACT,
+        second_derivatives,
+        least_normal,
+    }
+}
+
+/// The Taylor patch of `s` over `region` with its certified bounds (see the module): of degree 3 where the bounds of
+/// the fourth derivatives are finite over the region, of degree 2 where only those of the third are; empty where the
+/// type has no bounds or neither order is finite.
+///
+/// # Preconditions
+/// `region` lies in the domain of `s`, is bounded and has a width in both directions.
+///
+/// # Cost
+/// One evaluation of the derivatives of `s` up to the third (degree 3) or the second order (degree 2) at the middle,
+/// one call of [`SurfaceEval::higher_derivative_bounds`], and O(1) arithmetic on the 16 coefficients; no allocation.
+pub(crate) fn taylor_patch(s: &impl SurfaceEval, region: Box2) -> Option<Approximation> {
+    let bounds = s.higher_derivative_bounds(region)?;
+    let finite = |b: &[f64]| b.iter().all(|x| x.is_finite());
+    let order: &[f64] = if finite(&bounds.fourth) {
+        &bounds.fourth
+    } else if finite(&bounds.third) {
+        &bounds.third
+    } else {
+        return None;
+    };
+    let n = order.len() - 1;
+    let middle = region.center();
+    let d = s.derivatives(middle.x, middle.y, n - 1);
+    let mut c = [[Vec3::ZERO; 4]; 4];
+    for (i, row) in c.iter_mut().enumerate().take(n) {
+        for (j, slot) in row.iter_mut().enumerate().take(n - i) {
+            *slot = d.at(i, j) * (1.0 / (FACTORIALS[i] * FACTORIALS[j]));
+        }
+    }
+    let patch = bernstein_of(&c, region);
+    let (a, b) = ((region.max.x - region.min.x) / 2.0, (region.max.y - region.min.y) / 2.0);
+    let position = remainder(order, a, b);
+    let u_derivative = remainder(&order[1..], a, b);
+    let v_derivative = remainder(&order[..n], a, b);
+    let (normal_angle, least_normal) = normal_bounds(&patch, d.at(1, 0), d.at(0, 1), u_derivative, v_derivative);
+    // A second derivative at p differs from that at the middle by at most the bounds of the third ones times the
+    // half widths (the mean value theorem along the segment, the second derivatives being Lipschitz).
+    let t = bounds.third;
+    let second_derivatives = [
+        d.at(2, 0).length() + t[3] * a + t[2] * b,
+        d.at(1, 1).length() + t[2] * a + t[1] * b,
+        d.at(0, 2).length() + t[1] * a + t[0] * b,
+    ];
+    Some(Approximation {
+        patch,
+        deviation: DeviationBounds {
+            position,
+            u_derivative,
+            v_derivative,
+            normal_angle,
+        },
+        second_derivatives,
+        least_normal,
+    })
+}
+
+/// The largest of `bounds`, at least `floor`: the bound of a sum over parts that each hold one of them.
+pub(crate) fn largest_bound(bounds: impl Iterator<Item = f64>, floor: f64) -> f64 {
+    largest_exact(
+        bounds,
+        floor,
+        "bounds of parts of one region, the largest of which bounds all; a tie changes nothing",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pm_numerics::Vec2;
+
+    #[test]
+    fn the_bernstein_form_of_a_polynomial_about_the_middle_has_its_values() {
+        let mut c = [[Vec3::ZERO; 4]; 4];
+        c[0][0] = Vec3::new(1.0, 2.0, 3.0);
+        c[1][0] = Vec3::new(0.5, 0.0, 0.0);
+        c[0][2] = Vec3::new(0.0, 0.25, 0.0);
+        c[2][1] = Vec3::new(0.0, 0.0, 2.0);
+        c[3][0] = Vec3::new(-1.0, 0.0, 0.0);
+        c[0][3] = Vec3::new(0.0, 0.0, 1.5);
+        let region = Box2::new(Vec2::new(1.0, -2.0), Vec2::new(1.5, -1.0));
+        let patch = bernstein_of(&c, region);
+        let middle = region.center();
+        for (u, v) in [(1.0, -2.0), (1.5, -1.0), (1.2, -1.3), (1.25, -1.5)] {
+            let (du, dv) = (u - middle.x, v - middle.y);
+            let mut expected = Vec3::ZERO;
+            for (i, row) in c.iter().enumerate() {
+                for (j, cij) in row.iter().enumerate() {
+                    expected = expected + *cij * ((0..i).fold(1.0, |p, _| p * du) * (0..j).fold(1.0, |p, _| p * dv));
+                }
+            }
+            let (point, ..) = patch.derivatives_at(u, v);
+            assert!(
+                point.dist(expected) < 1e-14,
+                "{point:?} against {expected:?} at ({u}, {v})"
+            );
+        }
+    }
+
+    #[test]
+    fn the_remainder_sums_the_terms_of_the_order() {
+        // k = 2: M₀ b² / 2 + M₁ a b + M₂ a² / 2.
+        let r = remainder(&[1.0, 2.0, 3.0], 0.5, 0.25);
+        assert!((r - (0.0625 / 2.0 + 2.0 * 0.125 + 3.0 * 0.25 / 2.0)).abs() < 1e-15);
+        assert_eq!(remainder(&[0.0, f64::INFINITY, 0.0], 0.5, 0.0), 0.0);
+    }
+
+    #[test]
+    fn a_product_with_a_vanishing_factor_vanishes_also_beside_infinity() {
+        assert_eq!(product_of_bounds(0.0, f64::INFINITY), 0.0);
+        assert_eq!(product_of_bounds(2.0, 3.0), 6.0);
+        assert_eq!(product_of_bounds(2.0, f64::INFINITY), f64::INFINITY);
+    }
+
+    #[test]
+    fn the_largest_bound_is_at_least_the_floor() {
+        assert_eq!(largest_bound([1.0, 3.0, 2.0].into_iter(), 0.0), 3.0);
+        assert_eq!(largest_bound(std::iter::empty(), 0.5), 0.5);
+    }
+}

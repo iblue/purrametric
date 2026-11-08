@@ -518,6 +518,137 @@ impl Patch {
         i * (self.degree_v + 1) + j
     }
 
+    /// The degrees in u and in v.
+    pub fn degrees(&self) -> (usize, usize) {
+        (self.degree_u, self.degree_v)
+    }
+
+    /// The rectangle of (u, v) the patch spans.
+    pub fn region(&self) -> Box2 {
+        self.region
+    }
+
+    /// True if the patch has weights other than 1.
+    pub fn is_rational(&self) -> bool {
+        self.rational
+    }
+
+    /// The coefficient (i, j), i in u: the control point, projected (H / w) if rational.
+    ///
+    /// # Preconditions
+    /// i ≤ degree in u, j ≤ degree in v.
+    pub fn point(&self, i: usize, j: usize) -> Vec3 {
+        assert!(
+            i <= self.degree_u && j <= self.degree_v,
+            "a patch of degree ({}, {}) has no coefficient ({i}, {j})",
+            self.degree_u,
+            self.degree_v
+        );
+        let k = self.index(i, j);
+        if self.rational {
+            self.points[k] * (1.0 / self.weights[k])
+        } else {
+            self.points[k]
+        }
+    }
+
+    /// The weight of the coefficient (i, j); 1 if not rational.
+    ///
+    /// # Preconditions
+    /// i ≤ degree in u, j ≤ degree in v.
+    pub fn weight(&self, i: usize, j: usize) -> f64 {
+        assert!(
+            i <= self.degree_u && j <= self.degree_v,
+            "a patch of degree ({}, {}) has no coefficient ({i}, {j})",
+            self.degree_u,
+            self.degree_v
+        );
+        self.weights[self.index(i, j)]
+    }
+
+    /// The point at (u, v) with its first derivatives (S, S_u, S_v), by de Casteljau on the homogeneous coefficients
+    /// and the weights, first along v per row, then along u, and the rule of the quotient for a rational patch. Also
+    /// beyond the region, where the polynomial continues.
+    ///
+    /// # Preconditions
+    /// The region has a width in both directions.
+    ///
+    /// # Cost
+    /// O((degree_u + 1) · (degree_v + 1) · (degree_u + degree_v)), no allocation.
+    pub fn derivatives_at(&self, u: f64, v: f64) -> (Vec3, Vec3, Vec3) {
+        let r = self.region;
+        let (wu, wv) = (r.max.x - r.min.x, r.max.y - r.min.y);
+        let (x, y) = ((u - r.min.x) / wu, (v - r.min.y) / wv);
+        let (p, q) = (self.degree_u, self.degree_v);
+        let mut h = [Vec3::ZERO; MAX_NURBS_DEGREE + 1];
+        let mut hv = [Vec3::ZERO; MAX_NURBS_DEGREE + 1];
+        let mut w = [0.0; MAX_NURBS_DEGREE + 1];
+        let mut w_v = [0.0; MAX_NURBS_DEGREE + 1];
+        for i in 0..=p {
+            let row = &self.points[self.index(i, 0)..=self.index(i, q)];
+            let weights = &self.weights[self.index(i, 0)..=self.index(i, q)];
+            (h[i], hv[i]) = bernstein_value_and_slope(row, y);
+            (w[i], w_v[i]) = bernstein_value_and_slope(weights, y);
+        }
+        let (point, along_u) = bernstein_value_and_slope(&h[..=p], x);
+        let (along_v, _) = bernstein_value_and_slope(&hv[..=p], x);
+        let (h_u, h_v) = (along_u * (1.0 / wu), along_v * (1.0 / wv));
+        if !self.rational {
+            return (point, h_u, h_v);
+        }
+        let (weight, weight_u) = bernstein_value_and_slope(&w[..=p], x);
+        let (weight_v, _) = bernstein_value_and_slope(&w_v[..=p], x);
+        let s = point * (1.0 / weight);
+        (
+            s,
+            (h_u - s * (weight_u / wu)) * (1.0 / weight),
+            (h_v - s * (weight_v / wv)) * (1.0 / weight),
+        )
+    }
+
+    /// A bound of |∂uⁱ ∂vʲ S| over the patch, not rational: the largest length of the coefficients of that derivative,
+    /// p!/(p − i)! · q!/(q − j)! / (Δuⁱ Δvʲ) times the mixed forward differences Δⁱ,ʲ of the control points, in whose
+    /// convex hull the derivative lies; 0 where i or j exceeds the degree.
+    ///
+    /// # Preconditions
+    /// The patch is not rational; its region has a width in every direction in which a derivative is taken.
+    ///
+    /// # Cost
+    /// O((degree_u + 1) · (degree_v + 1) · (i + 1) · (j + 1)), no allocation.
+    pub fn mixed_derivative_bound(&self, i: usize, j: usize) -> f64 {
+        assert!(
+            !self.rational,
+            "the derivatives in Bernstein form are those of a patch that is not rational"
+        );
+        let (p, q) = (self.degree_u, self.degree_v);
+        if i > p || j > q {
+            return 0.0;
+        }
+        let r = self.region;
+        // n!/(n − k)! / widthᵏ, multiplied out factor by factor.
+        let factor = |n: usize, k: usize, width: f64| ((n - k + 1)..=n).fold(1.0, |f, m| f * m as f64 / width);
+        let scale = factor(p, i, r.max.x - r.min.x) * factor(q, j, r.max.y - r.min.y);
+        let sign = |k: usize| if k.is_multiple_of(2) { 1.0 } else { -1.0 };
+        let mut bound: f64 = 0.0;
+        for k in 0..=p - i {
+            for l in 0..=q - j {
+                let mut difference = Vec3::ZERO;
+                for a in 0..=i {
+                    for b in 0..=j {
+                        let c = sign(i - a + j - b) * binomial(i, a) * binomial(j, b);
+                        difference = difference + self.points[self.index(k + a, l + b)] * c;
+                    }
+                }
+                bound = larger_exact(
+                    bound,
+                    difference.length() * scale,
+                    "lengths of coefficients of a derivative, the largest of which bounds it; a tie changes nothing",
+                );
+            }
+        }
+        bound
+    }
+
     /// The column j (all i) as a segment in u.
     fn column(&self, j: usize) -> Segment<Vec3> {
         let mut s = Segment::empty(self.degree_u, self.region.min.x, self.region.max.x, self.rational);

@@ -80,6 +80,11 @@ impl CurveEval for Line {
         Some(self.direction.length())
     }
 
+    /// (|d|, 0, 0, 0): C′ = d is constant.
+    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[f64; 4]> {
+        Some([self.derivative_bound(t0, t1)?, 0.0, 0.0, 0.0])
+    }
+
     /// The direction, constant.
     fn derivative_box(&self, _t0: f64, _t1: f64) -> Box3 {
         Box3::from_point(self.direction)

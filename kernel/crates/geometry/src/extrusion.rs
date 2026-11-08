@@ -5,11 +5,14 @@
 //! profile). The extrusion computes from its profile: derivatives by the chain rule, boxes and cones from those of the
 //! profile, conservative where the profile's are; nothing is sampled.
 
+use std::cmp::Ordering;
 use std::hash::Hasher;
 
-use pm_numerics::{ANGULAR_RESOLUTION, BitHash, Box2, Box3, Range, Transform, Vec2, Vec3};
+use pm_numerics::{ANGULAR_RESOLUTION, BitHash, Box2, Box3, Range, Transform, Vec2, Vec3, compare_exact};
 
 use crate::analytic_box::{box3, plus3, sweep3};
+use crate::approximation::HigherDerivativeBounds;
+use crate::bernstein::Patch;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, ParameterAxis, SurfaceSide};
@@ -46,6 +49,68 @@ impl ExtrusionSurface {
             "the direction of an extrusion is a unit vector, got {direction:?}"
         );
         ExtrusionSurface { profile, direction }
+    }
+
+    /// The exact patch over `region` where the profile is a NURBS curve and [u0, u1] lies within one of its pieces:
+    /// the piece of the profile in Bernstein form (rational where the profile is) times the line of degree 1 in v,
+    /// P(u) + v·d with the homogeneous coefficients wᵢ · (Pᵢ + v·d) at v0 and v1. Empty otherwise: a conic has no
+    /// rational form in its parameter, the angle, and a range over several pieces no single polynomial.
+    ///
+    /// Addition: the exact case of the approximation of the surface ([`crate::Surface::approximate`]).
+    ///
+    /// # Parameters
+    /// - `region`: the region of the parameter plane.
+    ///
+    /// # Returns
+    /// The patch over `region`, exact up to rounding, or nothing.
+    ///
+    /// # Preconditions
+    /// `region` lies in the domain, is bounded and has a width in both directions.
+    ///
+    /// # Cost
+    /// One extraction of a knot interval of the profile, O(degree²), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{Curve, ExtrusionSurface, KnotVector, NurbsCurve, SurfaceEval};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    /// let points = vec![Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
+    /// let profile = NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("a parabola");
+    /// let s = ExtrusionSurface::new(Curve::Nurbs(Arc::new(profile)), Vec3::Z);
+    /// let patch = s.exact_patch(Box2::new(Vec2::new(0.25, -1.0), Vec2::new(0.75, 2.0))).expect("one piece");
+    /// let (point, ..) = patch.derivatives_at(0.5, 1.0);
+    /// assert!(point.dist(s.eval(0.5, 1.0)) < 1e-15);
+    /// ```
+    pub fn exact_patch(&self, region: Box2) -> Option<Patch> {
+        let Curve::Nurbs(profile) = &self.profile else {
+            return None;
+        };
+        let mut pieces = Vec::with_capacity(1);
+        profile.pieces(region.min.x, region.max.x, |segment, shift| {
+            let wide =
+                compare_exact(segment.t0, segment.t1, "the ends of a piece as cut from the range") == Ordering::Less;
+            if wide {
+                pieces.push((*segment, shift));
+            }
+        });
+        let [(segment, shift)] = pieces.as_slice() else {
+            return None;
+        };
+        let mut patch = Patch::new(segment.degree, 1, region, segment.rational);
+        for i in 0..=segment.degree {
+            let w = segment.weights[i];
+            let base = segment.points[i] + *shift * w;
+            for (j, v) in [region.min.y, region.max.y].into_iter().enumerate() {
+                let at = patch.index(i, j);
+                patch.points[at] = base + self.direction * (v * w);
+                patch.weights[at] = w;
+            }
+        }
+        Some(patch)
     }
 
     /// The profile, shared.
@@ -184,6 +249,16 @@ impl SurfaceEval for ExtrusionSurface {
     fn span_widths(&self, u: f64, _v: f64) -> Vec2 {
         let (s0, s1) = self.profile.span_at(u);
         Vec2::new(s1 - s0, f64::INFINITY)
+    }
+
+    /// Only the pure derivatives in u: ∂uⁱ S = P⁽ⁱ⁾(u) for i ≥ 2, and every derivative with ∂v is zero beyond S_v = d,
+    /// which is constant ([`CurveEval::derivative_bounds_to_fourth`] of the profile). Empty where the profile has none.
+    fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
+        let [_, _, third, fourth] = self.profile.derivative_bounds_to_fourth(region.min.x, region.max.x)?;
+        Some(HigherDerivativeBounds {
+            third: [0.0, 0.0, 0.0, third],
+            fourth: [0.0, 0.0, 0.0, 0.0, fourth],
+        })
     }
 
     /// (the bound of the profile over [u0, u1], 1): S_u = P′(u) and S_v = d, a unit vector. Empty where the profile

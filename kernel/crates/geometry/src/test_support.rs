@@ -351,3 +351,138 @@ pub(crate) fn check_surface_derivative_bounds(s: &impl SurfaceEval, region: Box2
     }
     bound
 }
+
+/// Samples per direction when checking an approximation against its surface.
+const APPROXIMATION_SAMPLES: usize = 24;
+
+/// Relative slack of the bounds of an approximation against the sampled deviations: the rounding of the evaluation of
+/// the surface and of the patch, relative to the size of the values.
+const APPROXIMATION_SLACK: f64 = 1e-12;
+
+/// The approximation of `s` over `region` holds its bounds at every sample of a grid: the position, both first
+/// derivatives and the angle between the normals, and the bounds of the exact surface: its second derivatives and the
+/// least length of its normal; the patch spans `region`. Returns the approximation.
+pub(crate) fn check_approximation(s: &Surface, region: Box2) -> crate::Approximation {
+    let a = s.approximate(region).expect("an approximation");
+    assert_eq!(a.patch.region(), region);
+    let bounds = a.deviation;
+    let n = APPROXIMATION_SAMPLES;
+    for i in 0..=n {
+        for j in 0..=n {
+            let u = region.min.x + (region.max.x - region.min.x) * i as f64 / n as f64;
+            let v = region.min.y + (region.max.y - region.min.y) * j as f64 / n as f64;
+            let (f, fu, fv) = a.patch.derivatives_at(u, v);
+            let d = s.derivatives(u, v, 2);
+            let (p, su, sv) = (d.at(0, 0), d.at(1, 0), d.at(0, 1));
+            let slack = |size: f64| APPROXIMATION_SLACK * (1.0 + size);
+            assert!(
+                p.dist(f) <= bounds.position + slack(p.length()),
+                "|S − F| = {} exceeds {} at ({u}, {v})",
+                p.dist(f),
+                bounds.position
+            );
+            assert!(
+                su.dist(fu) <= bounds.u_derivative + slack(su.length()),
+                "|S_u − F_u| = {} exceeds {} at ({u}, {v})",
+                su.dist(fu),
+                bounds.u_derivative
+            );
+            assert!(
+                sv.dist(fv) <= bounds.v_derivative + slack(sv.length()),
+                "|S_v − F_v| = {} exceeds {} at ({u}, {v})",
+                sv.dist(fv),
+                bounds.v_derivative
+            );
+            let angle = su.cross(sv).angle(fu.cross(fv));
+            assert!(
+                angle <= bounds.normal_angle + APPROXIMATION_SLACK,
+                "the normals differ by {angle} > {} at ({u}, {v})",
+                bounds.normal_angle
+            );
+            for (k, (i, j)) in [(2, 0), (1, 1), (0, 2)].into_iter().enumerate() {
+                let x = d.at(i, j).length();
+                assert!(
+                    x <= a.second_derivatives[k] + slack(x),
+                    "|∂u^{i} ∂v^{j} S| = {x} exceeds {} at ({u}, {v})",
+                    a.second_derivatives[k]
+                );
+            }
+            let normal = su.cross(sv).length();
+            assert!(
+                normal >= a.least_normal - slack(normal),
+                "|S_u × S_v| = {normal} lies below {} at ({u}, {v})",
+                a.least_normal
+            );
+        }
+    }
+    a
+}
+
+/// The bounds of the third and the fourth derivatives of `s` over `region` hold at a grid of samples: the third
+/// against the evaluated ones, the fourth against central difference quotients of the third (where they are finite).
+pub(crate) fn check_higher_derivative_bounds(s: &impl SurfaceEval, region: Box2) {
+    let b = s.higher_derivative_bounds(region).expect("bounds");
+    let n = APPROXIMATION_SAMPLES;
+    let (wu, wv) = (region.max.x - region.min.x, region.max.y - region.min.y);
+    for i in 1..n {
+        for j in 1..n {
+            let u = region.min.x + wu * i as f64 / n as f64;
+            let v = region.min.y + wv * j as f64 / n as f64;
+            let d = s.derivatives(u, v, 3);
+            for k in 0..=3 {
+                let x = d.at(k, 3 - k).length();
+                assert!(
+                    x <= b.third[k] * (1.0 + BOUND_SLACK) + BOUND_SLACK,
+                    "|∂u^{k} ∂v^{} S| = {x} exceeds {} at ({u}, {v})",
+                    3 - k,
+                    b.third[k]
+                );
+            }
+            if b.fourth.iter().any(|x| !x.is_finite()) {
+                continue;
+            }
+            let (hu, hv) = (STEP * wu, STEP * wv);
+            let (du_plus, du_minus) = (s.derivatives(u + hu, v, 3), s.derivatives(u - hu, v, 3));
+            let (dv_plus, dv_minus) = (s.derivatives(u, v + hv, 3), s.derivatives(u, v - hv, 3));
+            for k in 0..=4 {
+                let x = if k == 0 {
+                    ((dv_plus.at(0, 3) - dv_minus.at(0, 3)) * (0.5 / hv)).length()
+                } else {
+                    ((du_plus.at(k - 1, 4 - k) - du_minus.at(k - 1, 4 - k)) * (0.5 / hu)).length()
+                };
+                assert!(
+                    x <= b.fourth[k] * (1.0 + DIFFERENCE_TOLERANCE) + DIFFERENCE_TOLERANCE * (1.0 + b.third[0]),
+                    "|∂u^{k} ∂v^{} S| ≈ {x} exceeds {} at ({u}, {v})",
+                    4 - k,
+                    b.fourth[k]
+                );
+            }
+        }
+    }
+}
+
+/// The bounds of |C⁽ᵏ⁾| over [t0, t1] hold at samples: k ≤ 3 against the evaluated derivatives, k = 4 against central
+/// difference quotients of the third where finite.
+pub(crate) fn check_curve_bounds_to_fourth(c: &impl CurveEval, t0: f64, t1: f64) {
+    let b = c.derivative_bounds_to_fourth(t0, t1).expect("bounds");
+    let h = STEP * (t1 - t0);
+    for t in bound_samples(t0 + h, t1 - h) {
+        let d = c.derivatives(t, 3);
+        for k in 1..=3 {
+            assert!(
+                d.at(k).length() <= b[k - 1] * (1.0 + BOUND_SLACK) + BOUND_SLACK,
+                "|C^({k})| = {} exceeds {} at {t}",
+                d.at(k).length(),
+                b[k - 1]
+            );
+        }
+        if b[3].is_finite() {
+            let fourth = ((c.derivatives(t + h, 3).at(3) - c.derivatives(t - h, 3).at(3)) * (0.5 / h)).length();
+            assert!(
+                fourth <= b[3] * (1.0 + DIFFERENCE_TOLERANCE) + DIFFERENCE_TOLERANCE * (1.0 + b[0]),
+                "|C⁗| ≈ {fourth} exceeds {} at {t}",
+                b[3]
+            );
+        }
+    }
+}

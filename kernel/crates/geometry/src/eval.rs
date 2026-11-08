@@ -12,6 +12,7 @@ use pm_numerics::{
 };
 
 use crate::analytic_box::box3;
+use crate::approximation::HigherDerivativeBounds;
 use crate::chart::Chart;
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, PCurveDerivatives, SurfaceDerivatives};
@@ -441,6 +442,28 @@ pub trait SurfaceEval {
         self.domain(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))).range
     }
 
+    /// Bounds of the partial derivatives of the third and the fourth order over `region`
+    /// ([`HigherDerivativeBounds`]): conservative and deterministic; empty where the type has no bound it can prove
+    /// (the default). For the remainders of the Taylor polynomials with which [`Surface::approximate`] certifies a
+    /// polynomial patch of the surface.
+    ///
+    /// Decision: the third and the fourth order, not the first. A certificate from bounds of order k leaves a
+    /// remainder of order hᵏ over a region of width h. The caller of an approximation asks for a deviation relative to
+    /// the size of its region, e.g. a thousandth of it; with bounds of the first order (the Lipschitz constant,
+    /// [`SurfaceEval::lipschitz`]) the certified deviation of a region is about the Lipschitz constant times its half
+    /// diagonal, a fixed fraction of its size that no subdivision lowers, and a deviation of 10⁻⁶ mm over a surface
+    /// 100 mm wide needed cells of 10⁻⁸ of its width. Rejected: the first order, for that; the second order alone,
+    /// whose remainder still falls only with h².
+    ///
+    /// # Preconditions
+    /// `region` lies in the domain, is bounded and not empty.
+    ///
+    /// # Cost
+    /// Per type one pass over the parts of `region`, as for [`SurfaceEval::derivative_bounds`].
+    fn higher_derivative_bounds(&self, _region: Box2) -> Option<HigherDerivativeBounds> {
+        None
+    }
+
     /// The image under `t` with the same parametrization: `eval(u, v)` of the result is `t.apply_point(eval(u, v))`.
     /// The normal stays S_u × S_v of the image, so a reflection turns it against the image of the old normal.
     ///
@@ -530,6 +553,23 @@ pub trait CurveEval {
     /// # Cost
     /// O(1) for the analytic types; for the others one pass over the pieces of the range, as for the bounding box.
     fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64>;
+
+    /// Bounds of |C⁽ᵏ⁾| over [t0, t1] for k = 1 … 4 (entry k − 1): conservative and deterministic. Entry 3 (k = 3)
+    /// bounds the third derivative wherever it exists, so that it is a Lipschitz constant of C″, which is continuous
+    /// on every curve; entry 4 is ∞ where the third derivative jumps within (t0, t1) (at a knot of a NURBS curve), for
+    /// the remainder of a Taylor polynomial of degree 3 needs C‴ continuous. In closed form for the analytic types,
+    /// from the hodographs of the pieces of a NURBS curve that is not rational; empty where the type has no bound it
+    /// can prove (the default). For the bounds of the higher derivatives of the surfaces built on curves
+    /// ([`SurfaceEval::higher_derivative_bounds`]).
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite, in the domain.
+    ///
+    /// # Cost
+    /// O(1) for the analytic types; for a NURBS curve one pass over the pieces of the range.
+    fn derivative_bounds_to_fourth(&self, _t0: f64, _t1: f64) -> Option<[f64; 4]> {
+        None
+    }
 
     /// A box that surely contains the derivative C′(t) for every t in [t0, t1]: conservative and deterministic. For
     /// boxes and cones of composite surfaces whose derivatives are sums of those of curves, e.g. the normal cone of a

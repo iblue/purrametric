@@ -134,6 +134,17 @@ impl CurveEval for Ellipse {
         Some(conic_speed(self.major, self.minor, t0, t1))
     }
 
+    /// The speed bound, then the major semi-axis: C⁽ᵏ⁾ = a · cos⁽ᵏ⁾ t · x + b · sin⁽ᵏ⁾ t · y, whose length
+    /// √(a² cos² + b² sin²) of a shifted angle is at most a.
+    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[f64; 4]> {
+        Some([
+            conic_speed(self.major, self.minor, t0, t1),
+            self.major,
+            self.major,
+            self.major,
+        ])
+    }
+
     /// C′ = −a · sin t · x + b · cos t · y, the arc cos t · by + sin t · (−ax) about the origin: exact ranges per
     /// coordinate.
     fn derivative_box(&self, t0: f64, t1: f64) -> Box3 {

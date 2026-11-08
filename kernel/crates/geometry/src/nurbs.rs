@@ -648,6 +648,57 @@ impl<P: InnerProductSpace> Nurbs<P> {
         bound
     }
 
+    /// Bounds of |C⁽ᵏ⁾| for k = 0 … 4 over [t0, t1] in the seminorm `norm`: per piece of the range ([`Nurbs::pieces`])
+    /// the largest norm of the coefficients of its k-th hodograph ([`Segment::hodograph`]), which hold the derivative
+    /// as convex combinations; the value moved by the winding of its period; ∞ for the value where a ray reaches to
+    /// infinity. The entry k = 4 is ∞ where the range holds more than one piece: at a join the third derivative may
+    /// jump (see [`CurveEval::derivative_bounds_to_fourth`]). A range within the parameter resolution is taken as the
+    /// span that holds it, whose bounds hold at its point. Empty for a rational curve.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; a periodic range is finite.
+    ///
+    /// # Cost
+    /// As [`Nurbs::pieces`], O(degree²) per piece, no allocation.
+    pub(crate) fn hodograph_bounds(&self, t0: f64, t1: f64, norm: impl Fn(P) -> f64 + Copy) -> Option<[f64; 5]> {
+        if self.is_rational() {
+            return None;
+        }
+        let (t0, t1) = if same_parameter(t0, t1) {
+            self.span_at((t0 + t1) / 2.0)
+        } else {
+            (t0, t1)
+        };
+        let mut bounds = [0.0_f64; 5];
+        let mut wide_pieces = 0_usize;
+        let largest = |bound: f64, segment: &Segment<P>, shift: P| {
+            largest_exact(
+                segment.hull().map(|p| norm(p + shift)),
+                bound,
+                "norms of the coefficients of the pieces, the largest of which bounds all; a tie changes nothing",
+            )
+        };
+        let reach = self.pieces(t0, t1, |s, shift| {
+            bounds[0] = largest(bounds[0], s, shift);
+            if compare_exact(s.t0, s.t1, "the ends of a piece as cut from the range") != Ordering::Less {
+                return;
+            }
+            wide_pieces += 1;
+            let mut hodograph = *s;
+            for bound in bounds.iter_mut().skip(1) {
+                hodograph = hodograph.hodograph();
+                *bound = largest(*bound, &hodograph, P::ZERO);
+            }
+        });
+        if matches!(reach, Reach::Unbounded) {
+            bounds[0] = f64::INFINITY;
+        }
+        if wide_pieces > 1 {
+            bounds[4] = f64::INFINITY;
+        }
+        Some(bounds)
+    }
+
     /// The boundaries of the spans in [t0, t1], ascending, with t0 and t1: the knot intervals divided into
     /// [`KnotVector::parts_per_interval`] equal parts (periodic in every period), the transitions and the rays of an
     /// open curve, each a span.
@@ -1019,6 +1070,12 @@ impl CurveEval for NurbsCurve {
             });
         });
         cone.unwrap_or_else(NormalCone::all)
+    }
+
+    /// From the hodographs of the pieces ([`Nurbs::hodograph_bounds`]); empty for a rational curve.
+    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[f64; 4]> {
+        let b = self.hodograph_bounds(t0, t1, Vec3::length)?;
+        Some([b[1], b[2], b[3], b[4]])
     }
 
     /// The largest bound of the hodographs of its pieces ([`Nurbs::speed_bound`]).

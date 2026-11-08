@@ -84,6 +84,10 @@ impl CurveEval for Curve {
         each!(self, c => c.derivative_bound(t0, t1))
     }
 
+    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[f64; 4]> {
+        each!(self, c => c.derivative_bounds_to_fourth(t0, t1))
+    }
+
     fn derivative_box(&self, t0: f64, t1: f64) -> Box3 {
         each!(self, c => c.derivative_box(t0, t1))
     }

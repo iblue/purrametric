@@ -145,6 +145,12 @@ impl CurveEval for Circle {
         Some(conic_speed(self.radius, self.radius, t0, t1))
     }
 
+    /// The radius for every order: C⁽ᵏ⁾ = ρ · (cos⁽ᵏ⁾ t · x + sin⁽ᵏ⁾ t · y), a radius vector of the circle turned by a
+    /// multiple of a quarter.
+    fn derivative_bounds_to_fourth(&self, _t0: f64, _t1: f64) -> Option<[f64; 4]> {
+        Some([self.radius; 4])
+    }
+
     /// C′ = ρ · (−sin t · x + cos t · y), the arc cos t · ρy + sin t · (−ρx) about the origin: exact ranges per
     /// coordinate, the box of the circle itself a quarter period on, moved to the origin.
     fn derivative_box(&self, t0: f64, t1: f64) -> Box3 {

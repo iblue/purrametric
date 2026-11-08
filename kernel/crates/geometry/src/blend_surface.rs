@@ -67,6 +67,7 @@ use pm_numerics::{
 };
 use pm_trace::{Counter, Module, Trace, TraceValue};
 
+use crate::approximation::{HigherDerivativeBounds, largest_bound};
 use crate::bernstein::{Patch, Segment, cross_product_cone};
 use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law, MIN_CHORD_WIDTH, SupportSide};
 use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, line, points, stations};
@@ -3991,6 +3992,58 @@ impl SurfaceEval for BlendSurface {
         ))
     }
 
+    /// ∂uⁱ ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + cos⁽ʲ⁾ v · X⁽ⁱ⁾ + sin⁽ʲ⁾ v · Y⁽ⁱ⁾ on a circle, at most δⱼ₀ · |M⁽ⁱ⁾| + √(|X⁽ⁱ⁾|² +
+    /// |Y⁽ⁱ⁾|²) by the inequality of Cauchy and Schwarz (cos² + sin² = 1); on a chord S = M + v · X, so δⱼ₀ · (|M⁽ⁱ⁾| +
+    /// |v| · |X⁽ⁱ⁾|) + δⱼ₁ · |X⁽ⁱ⁾|. The derivatives of M, X and Y from the hodographs of the control points of the fit
+    /// over each span of `region` in u, whose hulls hold them; the placement is rigid and keeps every length. The fourth
+    /// ∞ where `region` holds more than one span of the fit, at whose joins a third derivative may jump. Empty where a
+    /// span lies outside the fit.
+    fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
+        let (us, _) = self.spans(region);
+        let mut centre = [0.0_f64; 5];
+        let mut axes = [0.0_f64; 5];
+        let chord = self.is_chord();
+        let axes_norm = |p: SectionPoint| {
+            if chord {
+                p.x.length()
+            } else {
+                sqrt(p.x.dot(p.x) + p.y.dot(p.y))
+            }
+        };
+        for w in us.windows(2) {
+            let hull = self.span_hull(w[0], w[1])?;
+            let mut segment = Segment::polynomial(w[0], w[1], &hull);
+            for k in 0..=4 {
+                if k > 0 {
+                    segment = segment.hodograph();
+                }
+                centre[k] = largest_bound(segment.hull().map(|p| p.centre.length()), centre[k]);
+                axes[k] = largest_bound(segment.hull().map(axes_norm), axes[k]);
+            }
+        }
+        let (mut third, mut fourth) = ([0.0; 4], [0.0; 5]);
+        if chord {
+            let reach = larger_exact(
+                region.min.y.abs(),
+                region.max.y.abs(),
+                "the ends of the range of v, the farther of which bounds |v|; a tie changes nothing",
+            );
+            third[3] = centre[3] + reach * axes[3];
+            third[2] = axes[2];
+            fourth[4] = centre[4] + reach * axes[4];
+            fourth[3] = axes[3];
+        } else {
+            third = std::array::from_fn(|i| axes[i]);
+            third[3] += centre[3];
+            fourth = axes;
+            fourth[4] += centre[4];
+        }
+        if us.len() > 2 {
+            fourth = [f64::INFINITY; 5];
+        }
+        Some(HigherDerivativeBounds { third, fourth })
+    }
+
     /// In u the knots of the chunks of the fit within the region with its bounds, but no knot within the parameter
     /// resolution of a bound; in v the quarters of the period.
     ///
@@ -5171,6 +5224,32 @@ mod tests {
     fn fits_of<T>(f: impl FnOnce() -> T) -> (T, u64) {
         let (result, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, f);
         (result, record.expect("recorded").counters.get(Counter::Fits))
+    }
+
+    #[test]
+    fn a_blend_is_approximated_within_its_bounds_and_its_bounds_hold_its_derivatives() {
+        for b in [rim_round(), growing()] {
+            let (t0, t1) = b.range();
+            let middle = (t0 + t1) / 2.0;
+            let width = (t1 - t0) / 64.0;
+            let within = Box2::new(Vec2::new(middle, -0.6), Vec2::new(middle + width, 0.6));
+            check_higher_derivative_bounds(&b, within);
+            check_higher_derivative_bounds(&b, Box2::new(Vec2::new(t0, -1.0), Vec2::new(t1, 1.0)));
+            let s = Surface::Blend(Arc::new(b));
+            let mut before = check_approximation(&s, within).deviation.position;
+            for k in 1..=3 {
+                let half = width / f64::from(1 << k);
+                let r = Box2::new(
+                    Vec2::new(middle, -0.6 / f64::from(1 << k)),
+                    Vec2::new(middle + half, 0.6 / f64::from(1 << k)),
+                );
+                let now = check_approximation(&s, r).deviation.position;
+                assert!(before / now >= 7.9, "the bound fell by {} per halving", before / now);
+                before = now;
+            }
+            // Over the whole edge, across the spans of the fit: coarse, but certified.
+            check_approximation(&s, Box2::new(Vec2::new(t0, -1.0), Vec2::new(t1, 1.0)));
+        }
     }
 
     #[test]

@@ -12,6 +12,8 @@ use pm_numerics::{
 };
 use pm_trace::{Counter, Trace};
 
+use crate::approximation::{Approximation, HigherDerivativeBounds, exact_approximation, taylor_patch};
+use crate::bernstein::Patch;
 use crate::blend_surface::BlendSurface;
 use crate::cone::Cone;
 use crate::curve::Curve;
@@ -135,6 +137,10 @@ impl SurfaceEval for Surface {
 
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
         each!(self, s => s.derivative_bounds(region))
+    }
+
+    fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
+        each!(self, s => s.higher_derivative_bounds(region))
     }
 
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
@@ -357,6 +363,76 @@ impl Surface {
             None => Nurbs::fit(breaks, exact, deviation)?,
         };
         Ok((PCurve::Nurbs2(Arc::new(curve)), error))
+    }
+
+    /// The approximation of the surface over `region` by one polynomial patch in Bernstein form with the same
+    /// parametrization, with certified bounds of its deviation in position, in the first derivatives and in the
+    /// direction of the normal at equal parameters ([`Approximation`]): for the intersection by subdivision, which
+    /// works on the control points of the patches of its regions and widens what it derives from them by the bounds.
+    ///
+    /// - A NURBS surface over a region within one of its pieces: that piece, exact ([`NurbsSurface::exact_patch`],
+    ///   [`crate::DeviationBounds::EXACT`]); an extrusion of a NURBS curve within one piece of it likewise
+    ///   ([`ExtrusionSurface::exact_patch`]).
+    /// - Otherwise every type with bounds of its higher derivatives ([`SurfaceEval::higher_derivative_bounds`]): the
+    ///   bicubic patch of its Taylor polynomial about the middle of `region`, of degree 3 where its third derivatives
+    ///   are continuous over `region` and of degree 2 where they may jump; the deviation falls with the fourth or the
+    ///   third power of the size of the region, that of the derivatives one power less (see [`crate::approximation`]).
+    ///
+    /// With the patch come bounds of the second derivatives of the exact surface and a lower bound of |S_u × S_v| over
+    /// `region`, for the curvature of an intersection curve ([`Approximation`]).
+    ///
+    /// The construction has no target: one patch per region, whose bounds tell how good it is; whoever needs smaller
+    /// bounds asks for smaller regions. Decision: no parameter for a target accuracy, which no step of the construction
+    /// would read. Rejected: a target that chooses between constructions, of which the Taylor patch is both the
+    /// cheapest and the one with the least certified bound.
+    ///
+    /// Empty (the caller works with the exact surface) where `region` is empty, unbounded, without a width in a
+    /// direction or not wholly in the domain; for the analytic types, which keep their closed forms; and where a type
+    /// has no bounds of its higher derivatives over `region`: a sweep surface and a guided loft surface, a rational
+    /// NURBS surface over several pieces, a loft or an extrusion of a curve without such bounds (a rational NURBS
+    /// curve, an intersection curve, a curve on a surface), a region that reaches beyond the fit of a blend.
+    ///
+    /// # Cost
+    /// One domain, and the exact piece or one evaluation of the derivatives up to the third order with one call of
+    /// [`SurfaceEval::higher_derivative_bounds`] (one pass over the parts of `region`); a patch of about 4.6 KB on the
+    /// stack, no allocation beyond the parts.
+    pub fn approximate(&self, region: Box2) -> Option<Approximation> {
+        let wide = |lo: f64, hi: f64| {
+            lo.is_finite()
+                && hi.is_finite()
+                && compare_exact(lo, hi, "the ends of a region as given: only a width is a region") == Ordering::Less
+        };
+        if !wide(region.min.x, region.max.x) || !wide(region.min.y, region.max.y) {
+            return None;
+        }
+        let range = self.domain(region).range;
+        let same = |a: f64, b: f64| {
+            compare_exact(
+                a,
+                b,
+                "a region against its part in the domain, the same bits where it lies wholly inside",
+            ) == Ordering::Equal
+        };
+        let inside = !range.is_empty()
+            && same(range.min.x, region.min.x)
+            && same(range.max.x, region.max.x)
+            && same(range.min.y, region.min.y)
+            && same(range.max.y, region.max.y);
+        if !inside {
+            return None;
+        }
+        let exact = |patch: Option<Patch>| patch.map(exact_approximation);
+        match self {
+            Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => {
+                None
+            }
+            Surface::Nurbs(s) => exact(s.exact_patch(region)).or_else(|| taylor_patch(s.as_ref(), region)),
+            Surface::Extrusion(s) => exact(s.exact_patch(region)).or_else(|| taylor_patch(s.as_ref(), region)),
+            Surface::Blend(s) => taylor_patch(s.as_ref(), region),
+            Surface::Sweep(s) => taylor_patch(s.as_ref(), region),
+            Surface::Loft(s) => taylor_patch(s.as_ref(), region),
+            Surface::GuidedLoft(s) => taylor_patch(s.as_ref(), region),
+        }
     }
 
     /// The number of the variant in the order of declaration: an order of the types, e.g. for choosing which of two

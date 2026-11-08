@@ -43,6 +43,7 @@ use pm_numerics::{
     smallest_exact,
 };
 
+use crate::approximation::{HigherDerivativeBounds, largest_bound};
 use crate::bernstein::{NormalBuffer, Patch, Segment, cone_of};
 use crate::curve::Curve;
 use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
@@ -241,6 +242,70 @@ impl NurbsSurface {
     /// Per side in the order of [`SurfaceSide`]: the row of control points there is one point.
     pub fn poles(&self) -> [bool; 4] {
         self.poles
+    }
+
+    /// The piece of the surface over `region` in Bernstein form where `region` lies within one piece in each direction
+    /// (a knot interval, a transition or a ray of the extension): that piece cut to `region`, exact up to the rounding of
+    /// the extraction and the subdivision; empty where `region` holds more than one piece in a direction, over which
+    /// the surface is no single polynomial.
+    ///
+    /// Addition: the exact case of the approximation of a surface ([`Surface::approximate`]), with which the
+    /// intersection treats every surface that is not analytic alike.
+    ///
+    /// # Parameters
+    /// - `region`: the region of the parameter plane.
+    ///
+    /// # Returns
+    /// The patch over `region`, rational where the surface is, or nothing.
+    ///
+    /// # Preconditions
+    /// `region` lies in the domain, is bounded and has a width in both directions.
+    ///
+    /// # Cost
+    /// One extraction of the piece and a subdivision, O((p + 1)(q + 1)(p + q)); no allocation beyond two short lists.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{KnotVector, NurbsSurface, SurfaceEval};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let knots = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+    /// let points = vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::new(1.0, 1.0, 1.0)];
+    /// let s = NurbsSurface::new(knots.clone(), knots, points, Vec::new()).expect("a bilinear patch");
+    /// let patch = s.exact_patch(Box2::new(Vec2::new(0.25, 0.25), Vec2::new(0.5, 0.75))).expect("one piece");
+    /// let (point, ..) = patch.derivatives_at(0.3, 0.6);
+    /// assert!(point.dist(s.eval(0.3, 0.6)) < 1e-15);
+    /// ```
+    pub fn exact_patch(&self, region: Box2) -> Option<Patch> {
+        let [au, av] = self.axes();
+        let wide = |p: &Piece| {
+            let (a, b) = p.part();
+            compare_exact(a, b, "the ends of a piece as cut from the range") == Ordering::Less
+        };
+        let mut along_u = Vec::with_capacity(1);
+        au.pieces(region.min.x, region.max.x, |p| {
+            if wide(&p) {
+                along_u.push(p);
+            }
+        });
+        let mut along_v = Vec::with_capacity(1);
+        av.pieces(region.min.y, region.max.y, |p| {
+            if wide(&p) {
+                along_v.push(p);
+            }
+        });
+        let ([pu], [pv]) = (along_u.as_slice(), along_v.as_slice()) else {
+            return None;
+        };
+        if !pu.is_bounded() || !pv.is_bounded() {
+            return None;
+        }
+        let mut patch = self.patch(pu, pv);
+        // The part of a periodic direction lies in the range of the knots; the polynomial is the same over the region.
+        patch.region = region;
+        Some(patch)
     }
 
     /// The control point (i, j), indices of periodic directions taken modulo the count.
@@ -1210,6 +1275,57 @@ impl SurfaceEval for NurbsSurface {
             });
         });
         Some(bound)
+    }
+
+    /// Not rational: the largest bounds of the mixed derivatives of the pieces over `region`
+    /// ([`Patch::mixed_derivative_bound`]); the fourth ∞ where `region` holds more than one piece in a direction, at
+    /// whose joins a third derivative may jump. Empty for a rational surface and where a ray reaches to infinity.
+    fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
+        if self.is_rational() {
+            return None;
+        }
+        let [au, av] = self.axes();
+        let mut third = [0.0; 4];
+        let mut fourth = [0.0; 5];
+        let (mut unbounded, mut wide_u, mut wide_v) = (false, 0_usize, 0_usize);
+        let wide = |p: &Piece| {
+            let (a, b) = p.part();
+            compare_exact(a, b, "the ends of a piece as cut from the range") == Ordering::Less
+        };
+        av.pieces(region.min.y, region.max.y, |pv| {
+            if wide(&pv) {
+                wide_v += 1;
+            }
+        });
+        au.pieces(region.min.x, region.max.x, |pu| {
+            if !wide(&pu) {
+                return;
+            }
+            wide_u += 1;
+            av.pieces(region.min.y, region.max.y, |pv| {
+                if !pu.is_bounded() || !pv.is_bounded() {
+                    unbounded = true;
+                    return;
+                }
+                if !wide(&pv) {
+                    return;
+                }
+                let patch = self.patch(&pu, &pv);
+                for (i, slot) in third.iter_mut().enumerate() {
+                    *slot = largest_bound([patch.mixed_derivative_bound(i, 3 - i)].into_iter(), *slot);
+                }
+                for (i, slot) in fourth.iter_mut().enumerate() {
+                    *slot = largest_bound([patch.mixed_derivative_bound(i, 4 - i)].into_iter(), *slot);
+                }
+            });
+        });
+        if unbounded {
+            return None;
+        }
+        if wide_u > 1 || wide_v > 1 {
+            fourth = [f64::INFINITY; 5];
+        }
+        Some(HigherDerivativeBounds { third, fourth })
     }
 
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {

@@ -45,6 +45,9 @@
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod analytic_box;
+mod approximation;
+#[cfg(test)]
+mod approximation_tests;
 mod bernstein;
 mod blend;
 mod blend_folds;
@@ -95,7 +98,8 @@ mod wave;
 #[cfg(test)]
 mod test_support;
 
-pub use bernstein::{NORMAL_CAPACITY, PATCH_CAPACITY, SEGMENT_CAPACITY};
+pub use approximation::{Approximation, DeviationBounds, HigherDerivativeBounds};
+pub use bernstein::{NORMAL_CAPACITY, PATCH_CAPACITY, Patch, SEGMENT_CAPACITY};
 pub use blend::{
     BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law, NormalSide, Sample, SupportFoot,
     SupportSide, Symmetry,
