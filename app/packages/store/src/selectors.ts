@@ -91,6 +91,21 @@ export function sketchStatus(sketch: Revived<SketchView>): SketchStatus {
 }
 
 /**
+ * Whether a name is an object of a sketch: its origin, a point, an entity, a constraint, a derivation or a region.
+ *
+ * # Cost
+ * O(objects of the sketch).
+ */
+export function sketchHolds(sketch: Revived<SketchView>, name: NameId): boolean {
+  return (
+    sketch.origin === name ||
+    [sketch.points, sketch.entities, sketch.constraints, sketch.derivations, sketch.regions].some((objects) =>
+      objects.some((object) => object.name === name),
+    )
+  );
+}
+
+/**
  * The bodies of the applied part, by name, in the part's order.
  *
  * # Cost

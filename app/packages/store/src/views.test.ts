@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState } from './mode';
 import { type AppState, createApp } from './app-store';
 import { REGION_NAMES } from './held.fixture';
-import { activeView, bodyNames, isReady, selectedFeature, shownAnswer, sketchStatus } from './selectors';
+import { activeView, bodyNames, isReady, selectedFeature, shownAnswer, sketchHolds, sketchStatus } from './selectors';
 import { bodyOfFace, isTopologyOf, sketchOfRegion, viewObjects, viewPolyline } from './views';
 
 describe('the questions about a view', () => {
@@ -188,6 +188,12 @@ describe('sketchStatus', () => {
     canUndo: false,
     canRedo: false,
   };
+
+  it('holds its origin and points, and nothing else', () => {
+    expect(sketchHolds(sketch, 2)).toBe(true);
+    expect(sketchHolds({ ...sketch, origin: 3 }, 3)).toBe(true);
+    expect(sketchHolds(sketch, 1)).toBe(false);
+  });
 
   it('is fully defined when every point and entity is', () => {
     expect(sketchStatus(sketch)).toBe('full');

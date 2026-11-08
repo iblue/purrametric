@@ -5,11 +5,14 @@ import type { ComposedView, NameId } from '@purrametric/protocol';
 
 import type { AppState } from './app-store';
 import type { NameTable } from './names';
-import { activeView } from './selectors';
+import { activeView, sketchHolds } from './selectors';
 import { viewObjects } from './views';
 
 /** The part of the state the hover is resolved in. */
 export type HoverSource = Pick<AppState, 'hover' | 'hoverReference' | 'views' | 'part' | 'mode' | 'names'>;
+
+/** The part of the state the hover of the 3D view is resolved in: also the open sketch, which draws its own objects. */
+export type ViewHoverSource = HoverSource & Pick<AppState, 'sketch'>;
 
 /**
  * The features that made an object: the feature a name is numbered in or that created it, the feature of every link
@@ -87,7 +90,9 @@ const NO_BODIES: ReadonlySet<NameId> = new Set();
 /**
  * The objects of the shown view the 3D view emphasizes for the hover: the faces of a hovered body; the faces a hovered
  * feature made (see [`makersOf`]) and, for a sketch, its curves and regions, for a plane feature its construction
- * plane, which carries the feature's name; anything else as itself. None without a hover.
+ * plane, which carries the feature's name; anything else as itself. None without a hover, and none for an object of
+ * the open sketch: the sketch draws its objects as they are now, while the views hold them as the sketch was last
+ * applied, so the 3D view would emphasize the old geometry (e.g. a circle where it lay before it was moved).
  *
  * # Preconditions
  * None.
@@ -96,9 +101,9 @@ const NO_BODIES: ReadonlySet<NameId> = new Set();
  * For a feature O(faces · nodes of their names) plus the curves and regions of its sketch and O(planes); O(bodies)
  * otherwise.
  */
-export function hoveredObjects(source: HoverSource): readonly NameId[] {
+export function hoveredObjects(source: ViewHoverSource): readonly NameId[] {
   const { hover } = source;
-  if (hover === null) {
+  if (hover === null || (source.sketch !== null && sketchHolds(source.sketch, hover))) {
     return [];
   }
   const shown = source.views[activeView(source.mode)];

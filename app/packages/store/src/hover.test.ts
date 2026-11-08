@@ -6,11 +6,12 @@ import {
   type NameNode,
   type PartView,
   type Revived,
+  type SketchView,
 } from '@purrametric/protocol';
 import { mesh } from '@purrametric/protocol/testing';
 import { describe, expect, it } from 'vitest';
 
-import { bodiesOf, type HoverSource, hoveredObjects, hoveredRows, makersOf } from './hover';
+import { bodiesOf, type HoverSource, hoveredObjects, hoveredRows, makersOf, type ViewHoverSource } from './hover';
 import { MODEL_MODE } from './mode';
 import { addNames, EMPTY_NAMES } from './names';
 
@@ -121,6 +122,39 @@ function source(hover: number | null): HoverSource {
   };
 }
 
+/** The hover of the 3D view at an object, with no sketch open. */
+function viewSource(hover: number | null): ViewHoverSource {
+  return { ...source(hover), sketch: null };
+}
+
+/** An open sketch of `SKETCH` with one line entity. */
+function openSketch(line: number): Revived<SketchView> {
+  return {
+    feature: SKETCH,
+    frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
+    points: [],
+    origin: 99,
+    entities: [
+      {
+        name: line,
+        geometry: { type: 'circle', center: 99, radius: 1 },
+        construction: false,
+        defined: true,
+        polyline: new Float32Array(0),
+        derivation: null,
+      },
+    ],
+    constraints: [],
+    regions: [],
+    created: [],
+    previewed: false,
+    derivations: [],
+    canUndo: false,
+    canRedo: false,
+    revision: 0,
+  };
+}
+
 describe('makersOf', () => {
   it('is a feature itself for a feature, and the owner for a numbered object', () => {
     expect([...makersOf(TABLE, EXTRUDE_1)]).toEqual([EXTRUDE_1]);
@@ -161,22 +195,28 @@ describe('bodiesOf', () => {
 
 describe('hoveredObjects', () => {
   it('is nothing without a hover, and an object of the model as itself', () => {
-    expect(hoveredObjects(source(null))).toEqual([]);
-    expect(hoveredObjects(source(EDGE))).toEqual([EDGE]);
+    expect(hoveredObjects(viewSource(null))).toEqual([]);
+    expect(hoveredObjects(viewSource(EDGE))).toEqual([EDGE]);
   });
 
   it('is the faces of a body', () => {
-    expect(hoveredObjects(source(BODY_1))).toEqual([SIDE, END]);
+    expect(hoveredObjects(viewSource(BODY_1))).toEqual([SIDE, END]);
   });
 
   it('is the faces a feature made, and the curves and regions of a sketch', () => {
-    expect(hoveredObjects(source(EXTRUDE_1))).toEqual([SIDE, END]);
-    expect(hoveredObjects(source(EXTRUDE_2))).toEqual([OTHER_SIDE]);
-    expect(hoveredObjects(source(SKETCH))).toEqual([LINE, REGION]);
+    expect(hoveredObjects(viewSource(EXTRUDE_1))).toEqual([SIDE, END]);
+    expect(hoveredObjects(viewSource(EXTRUDE_2))).toEqual([OTHER_SIDE]);
+    expect(hoveredObjects(viewSource(SKETCH))).toEqual([LINE, REGION]);
+  });
+
+  it('is nothing for an object of the open sketch, which the sketch draws as it is now', () => {
+    const open = { ...viewSource(LINE), sketch: openSketch(LINE) };
+    expect(hoveredObjects(open)).toEqual([]);
+    expect(hoveredObjects({ ...open, hover: EDGE })).toEqual([EDGE]);
   });
 
   it('is the construction plane of a plane feature, which carries its name', () => {
-    expect(hoveredObjects(source(PLANE))).toEqual([PLANE]);
+    expect(hoveredObjects(viewSource(PLANE))).toEqual([PLANE]);
   });
 });
 

@@ -116,10 +116,11 @@ function useViewerState(viewer: Viewer | null) {
   const views = useAppState((state) => state.views);
   const part = useAppState((state) => state.part);
   const names = useAppState((state) => state.names);
+  const sketch = useAppState((state) => state.sketch);
   // A hovered feature or body (e.g. a row of the tree) stands for the objects it consists of.
   const hovered = useMemo(
-    () => hoveredObjects({ hover, hoverReference, views, part, mode, names }),
-    [hover, hoverReference, views, part, mode, names],
+    () => hoveredObjects({ hover, hoverReference, views, part, mode, names, sketch }),
+    [hover, hoverReference, views, part, mode, names, sketch],
   );
   const connection = useAppState((state) => state.connection);
   const basePlanesShown = useUi((state) => state.basePlanesShown);

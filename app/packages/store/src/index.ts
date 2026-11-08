@@ -67,7 +67,7 @@ export {
   type PartTestsState,
   type PartTestsStatus,
 } from './part-tests';
-export { bodiesOf, type HoverSource, hoveredObjects, hoveredRows, makersOf } from './hover';
+export { bodiesOf, type HoverSource, hoveredObjects, hoveredRows, makersOf, type ViewHoverSource } from './hover';
 export { dragQuality, fineQuality } from './mesh-quality';
 export {
   addressIn,
@@ -112,6 +112,7 @@ export {
   selectedFeature,
   shownAnswer,
   type SketchStatus,
+  sketchHolds,
   sketchStatus,
 } from './selectors';
 export {
