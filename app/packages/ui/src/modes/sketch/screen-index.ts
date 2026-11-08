@@ -127,3 +127,37 @@ export function nearest<T extends { readonly screen: ScreenPoint }>(
 export function inBox(box: ScreenBox, at: ScreenPoint): boolean {
   return at.x >= box.left && at.x <= box.right && at.y >= box.top && at.y <= box.bottom;
 }
+
+/** Whether two boxes overlap: share more than an edge. */
+export function boxesOverlap(a: ScreenBox, b: ScreenBox): boolean {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+/**
+ * The box of a size centred on a point, moved right past every placed box it would overlap, with `gap` between them,
+ * so that labels that want the same spot line up side by side instead of covering each other. Moving only right,
+ * the box never returns to a box it has passed, so it moves at most once per placed box.
+ *
+ * # Preconditions
+ * `width`, `height` and `gap` are not negative.
+ *
+ * # Cost
+ * O(placed²) in the worst case, where every move meets the next box; O(placed) where labels lie apart.
+ */
+export function freeBox(
+  at: ScreenPoint,
+  width: number,
+  height: number,
+  gap: number,
+  placed: readonly ScreenBox[],
+): ScreenBox {
+  const top = at.y - height / 2;
+  const bottom = at.y + height / 2;
+  let left = at.x - width / 2;
+  const blocking = () =>
+    placed.find((other) => boxesOverlap({ left, top, right: left + width, bottom }, other)) ?? null;
+  for (let hit = blocking(); hit !== null; hit = blocking()) {
+    left = hit.right + gap;
+  }
+  return { left, top, right: left + width, bottom };
+}

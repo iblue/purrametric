@@ -10,7 +10,9 @@ import { DIMENSION_COLORS, paintDimension } from './dimension-painter';
 import { isDimension, type ValueConstraint } from './dimensions';
 import { gridLines, gridStep, type PlaneBounds } from './grid';
 import { constrainedNames, type ViewConstraint } from './sketch-model';
+import { freeBox } from './screen-index';
 import type {
+  ScreenBox,
   ScreenCurve,
   ScreenIndex,
   ScreenLabel,
@@ -62,6 +64,9 @@ export const LABEL_HEIGHT = 15;
 
 /** Space around a label's text in its box, in CSS pixels. */
 export const LABEL_PADDING = 3;
+
+/** Space between labels that would cover each other and are moved side by side, in CSS pixels. */
+export const LABEL_GAP = 2;
 
 /** How far in pixels a label sits beside what it labels, so that it does not hide the curve. */
 export const LABEL_OFFSET = 12;
@@ -250,7 +255,10 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       paint.selection.has(constraint.name) || hovered.has(constraint.name)
         ? SKETCH_COLORS.selected
         : SKETCH_COLORS.label;
-    labels.push({ constraint: constraint.name, box: drawLabel(context, text, at, color) });
+    // Labels near one spot (e.g. of several constraints on one entity) line up instead of covering each other or a
+    // dimension.
+    const placed = labels.map((label) => label.box);
+    labels.push({ constraint: constraint.name, box: drawLabel(context, text, at, color, placed) });
   }
   drawPreview(context, paint.preview, project);
   if (paint.snap) {
@@ -385,22 +393,26 @@ function anchorOnScreen(points: readonly ScreenSketchPoint[], curves: readonly S
   };
 }
 
-/** Draws a label centred on a screen point and returns its box. */
-function drawLabel(context: CanvasRenderingContext2D, text: string, at: ScreenPoint, color: string) {
+/**
+ * Draws a label centred on a screen point, or moved right beside the placed boxes it would cover (see `freeBox`), and
+ * returns its box.
+ */
+function drawLabel(
+  context: CanvasRenderingContext2D,
+  text: string,
+  at: ScreenPoint,
+  color: string,
+  placed: readonly ScreenBox[],
+): ScreenBox {
   context.font = LABEL_FONT;
   const width = context.measureText(text).width + 2 * LABEL_PADDING;
-  const box = {
-    left: at.x - width / 2,
-    top: at.y - LABEL_HEIGHT / 2,
-    right: at.x + width / 2,
-    bottom: at.y + LABEL_HEIGHT / 2,
-  };
+  const box = freeBox(at, width, LABEL_HEIGHT, LABEL_GAP, placed);
   context.fillStyle = SKETCH_COLORS.labelBackground;
   context.fillRect(box.left, box.top, width, LABEL_HEIGHT);
   context.fillStyle = color;
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.fillText(text, at.x, at.y);
+  context.fillText(text, (box.left + box.right) / 2, (box.top + box.bottom) / 2);
   return box;
 }
 
@@ -532,6 +544,12 @@ function drawSnap(context: CanvasRenderingContext2D, snap: Snap, project: Projec
     ...snap.paths.map(({ straight }) => labels.inference(straight ? 'collinear' : 'tangent')),
   ];
   if (symbols.length > 0) {
-    drawLabel(context, symbols.join(' '), { x: at.x + LABEL_OFFSET, y: at.y + LABEL_OFFSET }, SKETCH_COLORS.inference);
+    drawLabel(
+      context,
+      symbols.join(' '),
+      { x: at.x + LABEL_OFFSET, y: at.y + LABEL_OFFSET },
+      SKETCH_COLORS.inference,
+      [],
+    );
   }
 }

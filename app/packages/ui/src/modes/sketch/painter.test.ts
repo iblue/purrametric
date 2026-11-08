@@ -3,6 +3,7 @@ import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
 import { hoveredNames, paintSketch, type SketchLabels } from './painter';
+import { boxesOverlap } from './screen-index';
 import { TEST_SKETCH } from './sketch.fixture';
 import type { Snap, SnapTarget } from './snap';
 import { NO_PREVIEW } from './tools';
@@ -125,6 +126,37 @@ describe('paintSketch', () => {
     expect(index.points.map((point) => point.name)).toContain(3);
     expect(index.curves.map((curve) => curve.name)).toContain(4);
     expect(index.labels.map((label) => label.constraint)).toEqual([13, 14]);
+  });
+});
+
+describe('the labels of constraints', () => {
+  it('line up side by side where they would cover each other', () => {
+    const sketch = {
+      ...TEST_SKETCH,
+      constraints: [
+        ...TEST_SKETCH.constraints,
+        { name: 15, constraint: { type: 'verticalLine', line: 1000 }, dimension: null },
+        { name: 16, constraint: { type: 'fix', point: 1 }, dimension: null },
+      ] as const,
+    };
+    const { labels } = paintSketch(OVERLAY, {
+      sketch,
+      frame: sketch.frame,
+      selection: new Set(),
+      hover: null,
+      preview: NO_PREVIEW,
+      labels: LABELS,
+      originShown: true,
+      snapPoints: [],
+      snap: null,
+      grid: null,
+    });
+    expect(labels.map((label) => label.constraint)).toEqual([13, 14, 15, 16]);
+    for (const [i, a] of labels.entries()) {
+      for (const b of labels.slice(i + 1)) {
+        expect(boxesOverlap(a.box, b.box)).toBe(false);
+      }
+    }
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { nearest, nearestCurve, type ScreenIndex } from './screen-index';
+import { boxesOverlap, freeBox, nearest, nearestCurve, type ScreenIndex } from './screen-index';
 
 const NO_CURVES: ScreenIndex = { points: [], curves: [], midpoints: [], snapPoints: [], labels: [], origin: null };
 
@@ -34,5 +34,47 @@ describe('nearestCurve', () => {
   it('takes the first curve at equal distance', () => {
     const index = { ...NO_CURVES, curves: [lineAt(1, 2), lineAt(2, 2)] };
     expect(nearestCurve(index, { x: 4, y: 0 }, 6)?.name).toBe(1);
+  });
+});
+
+describe('boxesOverlap', () => {
+  const box = { left: 0, top: 0, right: 10, bottom: 10 };
+
+  it('tells overlapping boxes from boxes that only touch or lie apart', () => {
+    expect(boxesOverlap(box, { left: 5, top: 5, right: 15, bottom: 15 })).toBe(true);
+    expect(boxesOverlap(box, { left: 10, top: 0, right: 20, bottom: 10 })).toBe(false);
+    expect(boxesOverlap(box, { left: 0, top: 20, right: 10, bottom: 30 })).toBe(false);
+  });
+});
+
+describe('freeBox', () => {
+  it('centres the box on the point where it is free', () => {
+    expect(freeBox({ x: 5, y: 5 }, 10, 4, 2, [{ left: 20, top: 0, right: 30, bottom: 10 }])).toEqual({
+      left: 0,
+      top: 3,
+      right: 10,
+      bottom: 7,
+    });
+  });
+
+  it('lines up boxes that want the same spot side by side, none covering another', () => {
+    const placed: { left: number; top: number; right: number; bottom: number }[] = [];
+    for (let i = 0; i < 3; i++) {
+      placed.push(freeBox({ x: 5, y: 5 }, 10, 4, 2, placed));
+    }
+    expect(placed.map((box) => box.left)).toEqual([0, 12, 24]);
+    for (const [i, a] of placed.entries()) {
+      for (const b of placed.slice(i + 1)) {
+        expect(boxesOverlap(a, b)).toBe(false);
+      }
+    }
+  });
+
+  it('moves past a box it meets after moving past another', () => {
+    const placed = [
+      { left: 0, top: 0, right: 10, bottom: 10 },
+      { left: 11, top: 0, right: 20, bottom: 10 },
+    ];
+    expect(freeBox({ x: 5, y: 5 }, 6, 4, 1, placed).left).toBe(21);
   });
 });
