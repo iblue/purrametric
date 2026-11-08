@@ -4,11 +4,11 @@
 
 # Aktuelle Phase
 
-Wir implementieren. Die Architektur-Doku (`doc/planned-architecture/`) ist die Spezifikation: Der Code folgt ihr, wo immer möglich, in Namen, Schichten, Verträgen und Algorithmen. Füllt der Code eine Lücke der Doku (z. B. einen fehlenden Konstruktor) oder weicht er begründet ab, steht die Begründung als Doc-Kommentar am Code; die Doku wird dafür nicht nachgezogen. Sie wird später aus dem Code erzeugt.
+Wir implementieren. Der Code ist die Spezifikation: Namen, Schichten, Verträge und Algorithmen stehen als Doc-Kommentare am Code, und die Doku des Kernels wird daraus erzeugt. Jede Entscheidung steht mit ihrer Begründung als Doc-Kommentar an der Stelle, die sie betrifft.
 
-Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (`app/`). Pseudocode in der Doku folgt weiter [pseudocode.md](doc/planned-architecture/pseudocode.md).
+Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (`app/`).
 
-**Alles im Code ist Englisch:** Bezeichner, Klassen, Attribute, Varianten von Enums, Rollen (z. B. `Start`/`End`, nie `Anfang`/`Ende`), Kommentare, Doc-Kommentare, Meldungen von Lints und Tests, Commit-Messages. Die Architektur-Doku (die Markdowns außerhalb des Codes in docs/) bleibt Deutsch, die Inline-Doku ist Englisch. Der Code verweist nicht auf die Architektur-Doku (keine Dateinamen, keine deutschen Abschnittstitel): Jeder Kommentar ist für sich verständlich, weil die Architektur-Doku momentan zur die Inline-Doku ersetzt wird, die aus dem Code entsteht. Deutsch im Code gibt es nur in den Wörterbüchern der i18n. Text, den der Anwender sieht, kommt immer aus der i18n, ohne Ausnahme. Auch in der Doku sind Bezeichner und die Kurzschreibweise von Namen in Tabellen englisch, z. B. (E1, Side, L1).
+**Alles im Code ist Englisch:** Bezeichner, Klassen, Attribute, Varianten von Enums, Rollen (z. B. `Start`/`End`, nie `Anfang`/`Ende`), Kommentare, Doc-Kommentare, Meldungen von Lints und Tests, Commit-Messages. Die Markdowns unter `doc/` bleiben Deutsch, die Inline-Doku ist Englisch. Der Code verweist nicht auf die Markdowns (keine Dateinamen, keine deutschen Abschnittstitel): Jeder Kommentar ist für sich verständlich. Deutsch im Code gibt es nur in den Wörterbüchern der i18n. Text, den der Anwender sieht, kommt immer aus der i18n, ohne Ausnahme. Auch in der Doku sind Bezeichner und die Kurzschreibweise von Namen in Tabellen englisch, z. B. (E1, Side, L1).
 
 # Code
 
@@ -16,17 +16,17 @@ Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (
 
 **DRY:** Bevor eine Funktion geschrieben wird, wird die gesucht, die es schon tut. Reicht sie nicht, wird sie an ihrem Ort erweitert. Zwei Implementierungen desselben Algorithmus sind ein Fehler der Architektur. Eine Umwandlung findet an genau einer Stelle statt. Um schnell zu prüfen, welche Funktionen schon existieren und wie sie funktionieren, kannst du die Inline-Doku verwenden, sie sollte üblicherweise bereits gebaut sein. Siehe [doc/doku-schreiben.md](doc/doku-schreiben.md).
 
-**Ort einer Funktion:** Eine Operation auf einem Typ ist eine Methode dieses Typs (bzw. seiner Extension) in dessen Crate, auch wenn die Doku sie nicht aufzählt: Die Methodenlisten der Doku sind ein Minimum, keine abschließende Aufzählung. Ein freier oder privater Helper ist nur richtig, wenn er ein Konzept seines eigenen Moduls betrifft. Rechnet er nur mit Typen tieferer Crates (z. B. `Vec3` → `f64` für den Winkel zwischen zwei Richtungen), gehört er öffentlich in das tiefste Crate, das diese Typen kennt; vorher wird dort und im ganzen Kernel nach einer bestehenden Fassung gesucht.
+**Ort einer Funktion:** Eine Operation auf einem Typ ist eine Methode dieses Typs (bzw. seiner Extension) in dessen Crate. Ein freier oder privater Helper ist nur richtig, wenn er ein Konzept seines eigenen Moduls betrifft. Rechnet er nur mit Typen tieferer Crates (z. B. `Vec3` → `f64` für den Winkel zwischen zwei Richtungen), gehört er öffentlich in das tiefste Crate, das diese Typen kennt; vorher wird dort und im ganzen Kernel nach einer bestehenden Fassung gesucht.
 
-**Verträge im Code:** Jede öffentliche Funktion hat einen Doc-Kommentar mit dem, was sie tut, ihren Vorbedingungen (`# Preconditions`, verletzt = Bug), ihren Fehlern (`# Errors`) und, wo die Doku sie nennt, ihren Kosten (`# Cost`). Jeder Typ nennt seine Invarianten und wer sie herstellt. Jedes Modul beginnt mit einem Kommentar, wozu es da ist. Siehe auch [doc/doku-schreiben.md](doc/doku-schreiben.md).
+**Verträge im Code:** Jede öffentliche Funktion hat einen Doc-Kommentar mit dem, was sie tut, ihren Vorbedingungen (`# Preconditions`, verletzt = Bug), ihren Fehlern (`# Errors`) und, wo sie für die Wahl des Aufrufers zählen, ihren Kosten (`# Cost`). Jeder Typ nennt seine Invarianten und wer sie herstellt. Jedes Modul beginnt mit einem Kommentar, wozu es da ist. Siehe auch [doc/doku-schreiben.md](doc/doku-schreiben.md).
 
 **Tests:** Jede öffentliche Funktion hat Unit Tests für den Normalfall und die Sonderfälle, die ihre Beschreibung nennt. Ein Spezialfall wird gegen den allgemeinen Fall getestet.
 
 ## Kernel (Rust)
 
-- **Ein Crate pro Schicht bzw. Modul der Doku**, `kernel/crates/<name>`, Paketname `pm-<name>`: `features`, `exchange`, `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `geometric-algorithms`, `geometry`, `numerics`, `trace`, `errors`, `naming`, `cache`, `arena`; darüber `protocol` (die Nachrichten an die UI), `api` (Session und Abbildung auf das Protokoll), `wasm` und `server` (die Transporte). Ein Crate hängt nur von Crates unter ihm ab; `kernel/layers.toml` legt die Reihenfolge fest, ein Test prüft sie.
-- **Scheitern und Bugs:** Scheitern ist ein `Result` mit einem Fehler-Enum der Doku. Eine verletzte Vorbedingung bricht mit `assert!` und einer Erklärung ab; `pm_errors::Bug::raise` verwendet, wer dem Bug Art, Modul und Objekte mitgeben kann (ab der Topologie). Die Grenze am Feature fängt beides. Kein `unwrap` außerhalb von Tests; `expect` nur mit der Invariante, die es garantiert.
-- **Vergleiche von Gleitkommazahlen** nach [toleranzen.md](doc/planned-architecture/toleranzen.md#vergleiche-sind-dreiwertig): Außerhalb von `pm-numerics` gibt es auf `f64` und `f32` keine Vergleichsoperatoren (`<`, `>`, `<=`, `>=`, `==`, `!=`) und keine vergleichenden Methoden (`partial_cmp`, `total_cmp`, `min`, `max`, `clamp`, `signum`, `is_sign_negative`, `is_sign_positive`). Es gibt genau zwei Funktionen in `pm-numerics`: `compare_exact(a, b, reason)` für exakt vergleichbare Größen (Knoten derselben Kurve, Werte derselben Herkunft mit garantierter Ordnung), mit der Begründung als nichtleerem String-Literal am Aufruf; und `compare_with_tolerance(a, b, tol)` → `Less | Within | Greater` (dazu `classify(value, tol)` gegen null) für gemessene Größen (Abstände, Winkel, Parameter aus Projektionen und Schnitten, Vorzeichen von Skalarprodukten gemessener Richtungen) mit einer benannten, abgeleiteten Toleranz der richtigen Ordnung (linear, Winkel mal Hebel, Parameterauflösung, zweite Ordnung), nie mit einem Literal. `Within` wird ausdrücklich behandelt (`match` ohne Default-Arm): mit Wissen der Konstruktion oder als sauberes Scheitern, nie als Seite des Rauschens. Integer, `usize` und `Ordering` vergleichen mit Operatoren. `#[cfg(test)]`-Module sind ausgenommen (Prüfungen, keine Entscheidungen). Ein eigener Lint (`kernel/lints/`, `cargo dylint --all -- --all-targets`) prüft das im Gate; eine Ausnahme ist `#[cfg_attr(dylint_lib = "float_comparison", allow(float_comparison, reason = "…"))]` am Item (so kompiliert es auch ohne Dylint).
+- **Ein Crate pro Schicht bzw. Modul**, `kernel/crates/<name>`, Paketname `pm-<name>`: `features`, `exchange`, `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `geometric-algorithms`, `geometry`, `numerics`, `trace`, `errors`, `naming`, `cache`, `arena`; darüber `protocol` (die Nachrichten an die UI), `api` (Session und Abbildung auf das Protokoll), `wasm` und `server` (die Transporte). Ein Crate hängt nur von Crates unter ihm ab; `kernel/layers.toml` legt die Reihenfolge fest, ein Test prüft sie.
+- **Scheitern und Bugs:** Scheitern ist ein `Result` mit dem Fehler-Enum seiner Schicht. Eine verletzte Vorbedingung bricht mit `assert!` und einer Erklärung ab; `pm_errors::Bug::raise` verwendet, wer dem Bug Art, Modul und Objekte mitgeben kann (ab der Topologie). Die Grenze am Feature fängt beides. Kein `unwrap` außerhalb von Tests; `expect` nur mit der Invariante, die es garantiert.
+- **Vergleiche von Gleitkommazahlen** sind dreiwertig: Außerhalb von `pm-numerics` gibt es auf `f64` und `f32` keine Vergleichsoperatoren (`<`, `>`, `<=`, `>=`, `==`, `!=`) und keine vergleichenden Methoden (`partial_cmp`, `total_cmp`, `min`, `max`, `clamp`, `signum`, `is_sign_negative`, `is_sign_positive`). Es gibt genau zwei Funktionen in `pm-numerics`: `compare_exact(a, b, reason)` für exakt vergleichbare Größen (Knoten derselben Kurve, Werte derselben Herkunft mit garantierter Ordnung), mit der Begründung als nichtleerem String-Literal am Aufruf; und `compare_with_tolerance(a, b, tol)` → `Less | Within | Greater` (dazu `classify(value, tol)` gegen null) für gemessene Größen (Abstände, Winkel, Parameter aus Projektionen und Schnitten, Vorzeichen von Skalarprodukten gemessener Richtungen) mit einer benannten, abgeleiteten Toleranz der richtigen Ordnung (linear, Winkel mal Hebel, Parameterauflösung, zweite Ordnung), nie mit einem Literal. `Within` wird ausdrücklich behandelt (`match` ohne Default-Arm): mit Wissen der Konstruktion oder als sauberes Scheitern, nie als Seite des Rauschens. Integer, `usize` und `Ordering` vergleichen mit Operatoren. `#[cfg(test)]`-Module sind ausgenommen (Prüfungen, keine Entscheidungen). Ein eigener Lint (`kernel/lints/`, `cargo dylint --all -- --all-targets`) prüft das im Gate; eine Ausnahme ist `#[cfg_attr(dylint_lib = "float_comparison", allow(float_comparison, reason = "…"))]` am Item (so kompiliert es auch ohne Dylint).
   Die Toleranz richtet sich nach der Art der Größe, und für jede Art gibt es die Hilfsfunktion in `pm-numerics` (alle dreiwertig, wo `Within` nicht dasselbe wie eine Seite ist):
   - **Längen, Punkte:** lineare Auflösung oder lokale `tol`; zwei Objekte die **Summe** ihrer Toleranzen. `coincides(p, q, tol)` für |p − q| ≤ tol; `compare_with_tolerance(d, r, tol)` für einen Abstand gegen einen Radius oder eine Reichweite.
   - **Richtungen** (Einheitsvektoren): Winkel mal Hebel ≤ tol, Untergrenze `ANGULAR_RESOLUTION`. `is_parallel_within(a, b, size, tol)` (|a × b|·size ≤ tol), `is_perpendicular_within` (|a · b|·size ≤ tol), `side_within(a, b, size, tol)` für das Vorzeichen von a · b mit `Within`, `is_same_direction_within` (parallel und a · b > 0); für `Vec3` und `Vec2`. Winkel gegen Krümmungen: `is_tangent_within(angle, Δκ, tol)`.
@@ -34,7 +34,7 @@ Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (
   - **Parameter:** relative Auflösung `parameter_resolution_at`. `same_parameter(a, b)`, `compare_parameters(a, b)`, `Range::holds(t)` → `Before | Within | Beyond`; Stützstellen über einen Bereich mit `part_bounds` (Enden exakt), Splitter mit `is_sliver`.
   - **Flächen, Orientierung, Determinanten:** `classify(signed_area, tol · size)`; Pivots gegen `SINGULAR_PIVOT` in `linalg`.
   - **Exakt:** `compare_exact`, `smaller_exact`, `larger_exact`, `smallest_exact`, `largest_exact`, `clamp_exact`, `equal_exact` mit `reason`; Schlüssel für geordnete Maps `total_order_key`; gespeicherte Toleranzen ohne `reason` mit `larger_tolerance`, `floored_tolerance`, `largest_tolerance`. Dies ist die Ausnahme, üblicherweise in der Numerik. Du musst bei jedem f32 und f64 damit rechnen, dass eine Toleranz erforderlich ist. Prüfe das jeweils genau, bevor du exakte Funktionen verwendest.
-- **Determinismus** nach [numerik.md](doc/planned-architecture/numerik.md#determinismus): keine Methoden von `f64` für `sqrt` und transzendente Funktionen (die kommen aus `pm-numerics`), kein `mul_add`, kein Durchlaufen einer `HashMap`. `clippy.toml` verbietet sie.
+- **Determinismus:** keine Methoden von `f64` für `sqrt` und transzendente Funktionen (die kommen aus `pm-numerics`), kein `mul_add`, kein Durchlaufen einer `HashMap`. `clippy.toml` verbietet sie.
 - **Abhängigkeiten von außen** nur, wo sie eine Aufgabe besser lösen als eigener Code und keine Regel verletzen (z. B. `serde` für das Protokoll). Die Kern-Crates bis `features` kommen ohne aus, außer einer portablen Mathematik-Bibliothek für die transzendenten Funktionen. Wir versuchen Abhängigkeiten von außen, außer den vorhandenen, soweit wie möglich zu verhindern.
 - `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings` und `cargo test --workspace` sind vor dem Abschluss einer Aufgabe grün. Im Zweifelsfall macht es durchaus Sinn, das vor jedem Commit laufen zu lassen, bei vielen Commits kostet es aber Zeit. Der branch main ist auf jeden Fall immer grün zu halten, heißt vor dem Merge in main oder einem Commit in main muss sichergestellt sein, dass die Tests grün sind.
 
@@ -51,9 +51,9 @@ Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (
 
 Eine Aufgabe vollständig bearbeiten, auch wenn sie mehrere Dokumente berührt, und erst am Ende berichten. Vorher nur fragen, wenn eine Entscheidung die Architektur prägt und mehrere gleichwertige Lösungen hat. Nichts umsetzen, was nicht zur Aufgabe gehört; was dabei auffällt, am Ende melden. Entscheidungen mit Begründung und verworfenen Alternativen festhalten. Wo etwas unklar ist, eine begründete Entscheidung treffen statt eine offene Frage zu notieren.
 
-**Vorschläge sind sauber.** Ein Vorschlag, eine Empfehlung oder eine Aufwandsschätzung beschreibt die saubere Lösung nach den Regeln dieser Datei, nie eine kleinere, die sie verletzt. Aufwand, Größe des Diffs und gesperrte Bereiche (z. B. „dort arbeitet jemand“) bestimmen, wann etwas gebaut wird, nicht wie. Ein neues Konzept des Fachgebiets (Ebene, Achse, Punkt, …) ist ein eigener Typ bzw. ein eigenes Feature, nie ein Feld oder eine Variante eines anderen Konzepts. Im Zweifelsfall ist abzuwägen ob DRY oder diese Vorgabe relevanter für die Sauberkeit und Performance des Codes ist. Was unter „Offene Fragen“ in der Architektur-Doku steht, ist keine Entscheidung und keine Begründung.
+**Vorschläge sind sauber.** Ein Vorschlag, eine Empfehlung oder eine Aufwandsschätzung beschreibt die saubere Lösung nach den Regeln dieser Datei, nie eine kleinere, die sie verletzt. Aufwand, Größe des Diffs und gesperrte Bereiche (z. B. „dort arbeitet jemand“) bestimmen, wann etwas gebaut wird, nicht wie. Ein neues Konzept des Fachgebiets (Ebene, Achse, Punkt, …) ist ein eigener Typ bzw. ein eigenes Feature, nie ein Feld oder eine Variante eines anderen Konzepts. Im Zweifelsfall ist abzuwägen ob DRY oder diese Vorgabe relevanter für die Sauberkeit und Performance des Codes ist.
 
-Kommunikation auf Deutsch. Englische Fachausdrücke werden nicht eingedeutscht, sondern englisch verwendet, auch in der Architektur-Doku (siehe Fachbegriffe).
+Kommunikation auf Deutsch. Englische Fachausdrücke werden nicht eingedeutscht, sondern englisch verwendet, auch in der Doku (siehe Fachbegriffe).
 
 Keine Memories anlegen, außer ich bitte ausdrücklich darum. Regeln für das Projekt gehören in diese Datei.
 
@@ -65,7 +65,7 @@ Keine Memories anlegen, außer ich bitte ausdrücklich darum. Regeln für das Pr
 
 **Verträge:** Jede Methode nennt ihre Vorbedingungen (verletzt = Bug), Nachbedingungen und die Arten ihres Scheiterns (`Result`). Jede Klasse nennt ihre Invarianten und wer sie herstellt.
 
-**Kosten:** Jede Entscheidung über Datenlayout oder Algorithmus nennt ihre Kosten (Komplexität, Speicher pro Objekt, Allokationen) für eine [realistische World](doc/planned-architecture/arena.md#realistische-world). Innere Schleifen kommen ohne Allokation und ohne dynamischen Aufruf aus.
+**Kosten:** Jede Entscheidung über Datenlayout oder Algorithmus nennt ihre Kosten (Komplexität, Speicher pro Objekt, Allokationen) für eine realistische World (wie sie das Modul `arena` in `pm-arena` beschreibt). Innere Schleifen kommen ohne Allokation und ohne dynamischen Aufruf aus.
 
 **Spezialfälle:** Ein Spezialfall ist eine Optimierung: Er liefert innerhalb der Toleranz dasselbe wie der allgemeine Fall und wird dagegen getestet.
 
@@ -85,9 +85,9 @@ Etablierte deutsche Fachbegriffe bleiben deutsch, z. B. Toleranz, Invariante, Ve
 
 # Konstanten
 
-Jede Zahl, die im Code vorkommt, ist als benannte Konstante definiert und erklärt: was sie bedeutet, warum sie diesen Wert hat und wovon sie abhängt (z. B. „ein Zehntel der linearen Auflösung“). Ausgenommen sind nur Zahlen, die sich aus der Mathematik ergeben, z. B. die 0 und die 1 als neutrale Elemente, die 2 in x² oder π. Toleranzen und Genauigkeiten stehen im Toleranzmodell, alle anderen Konstanten in dem Dokument, zu dem sie gehören, jeweils mit dem Modul, in dem sie definiert sind.
+Jede Zahl, die im Code vorkommt, ist als benannte Konstante definiert und erklärt: was sie bedeutet, warum sie diesen Wert hat und wovon sie abhängt (z. B. „ein Zehntel der linearen Auflösung“). Ausgenommen sind nur Zahlen, die sich aus der Mathematik ergeben, z. B. die 0 und die 1 als neutrale Elemente, die 2 in x² oder π. Toleranzen und Genauigkeiten stehen in `pm-numerics`, alle anderen Konstanten in dem Modul, zu dem sie gehören.
 
-Die Architektur-Doku zieht das konsequent durch: Eine Zahl in der Beschreibung eines Algorithmus verweist auf ihre Konstante, statt einfach dazustehen.
+Auch ein Kommentar, der einen Algorithmus beschreibt, nennt statt einer Zahl ihre Konstante.
 
 # Versionen
 
@@ -97,17 +97,17 @@ Wir verwenden überall die neueste stabile Version, unabhängig davon, was auf d
 
 Wie der Code dokumentiert wird (Doc-Kommentare, Beispiele, Testfälle, Schritte eines Algorithmus, die gebaute Doku), steht in [doc/doku-schreiben.md](doc/doku-schreiben.md).
 
-Die Architektur-Doku liegt in `doc/planned-architecture/`, ihr Einstiegspunkt ist dort die README.md. Die README.md im Wurzelverzeichnis beschreibt das Projekt, seinen Aufbau und wie man es startet, prüft und die Doku liest; sie wird nachgezogen, wenn sich daran etwas ändert. Die Markdowns werden mit einem Befehl zu übersichtlichem HTML gerendert (`tools/serve.py`) und sind untereinander verlinkt.
+Die README.md im Wurzelverzeichnis beschreibt das Projekt, seinen Aufbau und wie man es startet, prüft und die Doku liest; sie wird nachgezogen, wenn sich daran etwas ändert. Die Markdowns werden mit einem Befehl zu übersichtlichem HTML gerendert (`tools/serve.py`) und sind untereinander verlinkt.
 
 # Format
 
-Markdown für Architektur-Doku: Zeilen werden nicht umgebrochen, nur am Ende eines Absatzes oder in Code. Code hat eine Zeilenlänge von höchstens 120 Zeichen.
+Markdown: Zeilen werden nicht umgebrochen, nur am Ende eines Absatzes oder in Code. Code hat eine Zeilenlänge von höchstens 120 Zeichen.
 
 Schichten werden immer von oben nach unten dargestellt: Die oberste Schicht (das große Ganze, z. B. Operationen) steht oben bzw. zuerst, die unterste Schicht (z. B. Numerik) unten bzw. zuletzt. Das gilt für Diagramme, Tabellen und die Reihenfolge von Abschnitten in Dokumenten.
 
 # Markennamen
 
-Vor einem Markennamen muss z.B. stehen. Alternative Formulierungen sind "zum Beispiel", "beispielsweise" oder "manche Kernel machen XYZ, andere ABC". Im Code sollten gar keine Markennamen vorkommen, nur in der Architektur-Doku, um Verfleiche zu ziehen.
+Vor einem Markennamen muss z.B. stehen. Alternative Formulierungen sind "zum Beispiel", "beispielsweise" oder "manche Kernel machen XYZ, andere ABC". Im Code sollten gar keine Markennamen vorkommen, nur in den Markdowns unter `doc/`, um Vergleiche zu ziehen.
 
 # Wichtiger Hinweis
 

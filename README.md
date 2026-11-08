@@ -2,7 +2,7 @@
 
 purrametric ist ein parametrischer B-Rep-CAD-Kernel mit eigener Oberfläche im Browser. Ziel ist ein Kernel auf dem Niveau kommerzieller Kernel: Features mit Historie und stabilen Namen der Topologie (Topological Naming), exakte Geometrie, ein durchgehendes Toleranzmodell und bitgleiche Ergebnisse auf jeder Plattform, nativ wie in WebAssembly.
 
-Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (`app/`). Die geplante Architektur steht in [doc/planned-architecture](doc/planned-architecture/README.md); sie ist die Spezifikation, nach der implementiert wird.
+Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (`app/`).
 
 ## Stand
 
@@ -51,7 +51,6 @@ app/                    npm-Workspace der UI
   packages/protocol     aus Rust erzeugte Typen der Nachrichten und ihr Umschlag
   apps/web              die Web-App, die alles zusammensetzt; server/ enthält die Debug-Bridge, die Part-Tests und die Doku für Vite
   e2e                   End-to-End-Tests mit Playwright
-doc/planned-architecture Architektur-Doku (Deutsch)
 doc/doku-schreiben.md   wie der Code dokumentiert wird (Deutsch)
 doc/ui                  Doku der UI (Deutsch), z. B. die Regeln der Icons
 tools/serve.py          rendert die Markdown-Doku als HTML
@@ -199,7 +198,7 @@ Für die End-to-End-Tests braucht Playwright einmal seinen Browser: `npx playwri
 python3 tools/serve.py
 ```
 
-Das rendert die Markdowns der Doku (die im Wurzelverzeichnis und alles unter `doc/`) als HTML mit Live-Reload unter http://127.0.0.1:7080/, auch neben den Entwicklungsservern. Einstieg in die Architektur ist [doc/planned-architecture/README.md](doc/planned-architecture/README.md); wie die Icons der UI gezeichnet werden und wie ein neues entsteht, steht in [doc/ui/icons.md](doc/ui/icons.md).
+Das rendert die Markdowns der Doku (die im Wurzelverzeichnis und alles unter `doc/`) als HTML mit Live-Reload unter http://127.0.0.1:7080/, auch neben den Entwicklungsservern. Wie die Icons der UI gezeichnet werden und wie ein neues entsteht, steht in [doc/ui/icons.md](doc/ui/icons.md).
 
 ## Mitarbeit
 

@@ -8,7 +8,6 @@ Der Grundsatz: **Die Doku hat keinen eigenen Inhalt, den man vergessen könnte.*
 
 | Inhalt | Ort | Sprache |
 |---|---|---|
-| Geplante Architektur, Spezifikation | `doc/planned-architecture/` | Deutsch |
 | Regeln für Code und Arbeitsweise | `AGENTS.md` | Deutsch |
 | Projekt, Aufbau, Start | `README.md` | Deutsch |
 | Vertrag und Verhalten einer Funktion | Doc-Kommentar am Code | Englisch |
