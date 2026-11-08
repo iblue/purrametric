@@ -81,10 +81,18 @@ pub enum ParameterError {
         /// 0 or below.
         distance: f64,
     },
+    /// Extrude with an end up to a face on a curved surface: the region of the surface that the profile meets first
+    /// cannot be bounded by a sheet, because it wraps around the surface or reaches a pole, or the lines from the
+    /// profile cannot be intersected with the surface.
+    EndFaceUnsupported {
+        /// The face.
+        face: Name,
+    },
     /// Extrude with an end up to the next body or up to a body: over part of the profile the extrusion meets no face
     /// of the bodies, so the side has no end there; e.g. the bodies lie behind the sketch or beside the profile, or the
     /// part has no solid. A cut or an intersection up to next fails so only where the profile meets no face at all.
-    /// The regions of the profile, sorted.
+    /// Likewise with an end up to a face whose surface a line from the profile does not cross ahead. The regions of the
+    /// profile, sorted.
     EndNotReached(Vec<Name>),
     /// Extrude with an end through all and a new body: the part has no body before the feature, so there is nothing
     /// to go through and no length to extrude.

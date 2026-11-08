@@ -17,7 +17,7 @@ const OVERLAY: OverlayContext = {
   pixel: 1,
 };
 
-const LABELS: SketchLabels = { glyph: () => 'G', dimension: () => 'D', inference: () => 'I' };
+const LABELS: SketchLabels = { dimension: () => 'D' };
 
 /** The screen index of the test sketch with these flags of the view. */
 function indexOf(previewed: boolean) {

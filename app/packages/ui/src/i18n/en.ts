@@ -284,6 +284,7 @@ export const en = {
   'extrude.face': 'Face or plane',
   'extrude.firstFace': 'Face or plane of direction 1',
   'extrude.secondFace': 'Face or plane of direction 2',
+  'extrude.faceHint': 'Pick a face, a base plane (in the tree or the view) or a construction plane.',
   'extrude.body': 'Body',
   'extrude.firstBody': 'Body of direction 1',
   'extrude.secondBody': 'Body of direction 2',
@@ -554,20 +555,6 @@ export const en = {
   'dimension.radius': 'R{value}',
   'dimension.angle': '{value}°',
 
-  'glyph.horizontal': '─',
-  'glyph.vertical': '│',
-  'glyph.parallel': '∥',
-  'glyph.perpendicular': '⊥',
-  'glyph.collinear': '≡',
-  'glyph.tangent': '⍜',
-  'glyph.concentric': '◎',
-  'glyph.equal': '=',
-  'glyph.midpoint': 'M',
-  'glyph.symmetric': '⇔',
-  'glyph.pointOnCurve': '◦',
-  'glyph.angle': '∠',
-  'glyph.fix': '⚓',
-
   'log.title': 'Requests to the kernel',
   'log.count': '{count} requests',
   'log.id': 'No.',
@@ -747,6 +734,8 @@ export const en = {
     'The plane runs along the direction of the extrusion and is never reached. Choose another face or plane.',
   'error.Parameter.EndPlaneNotAhead':
     'The plane does not lie ahead of the whole profile (distance {n0} mm): it lies behind the sketch, in its plane, or crosses the profile. Reverse the direction or choose another face or plane.',
+  'error.Parameter.EndFaceUnsupported':
+    'The extrusion cannot end on {o0}: the part of its surface the profile meets wraps around it or reaches a pole. Choose another face.',
   'error.Parameter.EndNotReached':
     'The extrusion of {objects} meets no face of the bodies over part of its profile. Reverse the direction or choose another end condition.',
   'error.Parameter.NoBodyToGoThrough': 'There is no body to extrude through. Choose another end condition.',

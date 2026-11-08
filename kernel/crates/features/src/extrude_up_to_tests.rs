@@ -8,15 +8,15 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_naming::{Name, NameBody, Reference, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
-use pm_sketch::{EntityGeometry, LineEntity, SketchEdit};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, asin, sqrt};
+use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, SketchEdit};
 
 use crate::prelude::*;
 use crate::tests::{Collect, body_reference, circle, created, extrude_into, heights_of_last, locations_at, near};
 use crate::tests::{rectangle, sketch_on, slanted_prism};
 use crate::{
     BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, ParameterError, Part, PlaneChoice,
-    PlaneDefinition, PlaneFeature, ToolOperation,
+    PlaneDefinition, PlaneFeature, RevolveExtent, RevolveFeature, ToolOperation,
 };
 
 fn new_part() -> Part {
@@ -333,8 +333,249 @@ fn an_end_up_to_a_tilted_plane_is_a_slanted_cap_on_its_extension() {
     );
 }
 
+/// The cylinder of radius 5 about z from z = 0 to 10, a new body; the index of its extrusion.
+fn cylinder(part: &mut Part) -> usize {
+    let disc = sketch_on(part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 5.0));
+    extrude_into(
+        part,
+        disc,
+        &[0],
+        one_side(EndCondition::Blind(10.0)),
+        false,
+        ToolOperation::NewBody,
+    )
+    .expect("the cylinder extrudes")
+}
+
 #[test]
-fn an_end_up_to_a_plane_along_the_direction_or_a_curved_face_fails() {
+fn a_cut_up_to_a_cylinder_from_the_plane_of_its_axis_ends_where_it_leaves_it() {
+    // The rectangle x ∈ [−2, 2], z ∈ [2, 6] on Front, the plane through the axis, cut along −y up to the mantle: every
+    // line leaves the cylinder at y = −√(25 − x²), so the cut is 4 high over ∫ √(25 − x²) dx on [−2, 2].
+    let mut part = new_part();
+    let c = cylinder(&mut part);
+    let mantle = face_of(&part, c, Token::Side);
+    let slot = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Front),
+        &rectangle(-2.0, 2.0, 4.0, 4.0),
+    );
+    let removed = 4.0 * (2.0 * sqrt(21.0) + 25.0 * asin(0.4));
+    let up = || one_side(EndCondition::UpToFace(PlaneChoice::On(mantle.clone())));
+    let scope = vec![body_reference(&part, c)];
+    let at = extrude_into(&mut part, slot, &[0], up(), false, ToolOperation::Remove(scope)).expect("the slot is cut");
+    let whole = PI * 25.0 * 10.0;
+    assert!(
+        close(volumes(&part, at)[0], whole - removed),
+        "{:?}",
+        volumes(&part, at)
+    );
+
+    // As a new body it is that piece, its end on the mantle named End.
+    let at = extrude_again(&mut part, slot, up(), false, ToolOperation::NewBody).expect("extrudes");
+    assert!(close(volume_of(&part, at), removed), "{}", volume_of(&part, at));
+    let roles: Vec<Token> = faces_of(&part, at).into_iter().map(|(role, _)| role).collect();
+    let mut expected = vec![
+        Token::Side,
+        Token::Side,
+        Token::Side,
+        Token::Side,
+        Token::Start,
+        Token::End,
+    ];
+    expected.sort();
+    assert_eq!(roles, expected);
+
+    // A profile wider than the cylinder meets the mantle nowhere beside it.
+    part.set_rollback(slot);
+    let wide = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Front),
+        &rectangle(-7.0, 2.0, 14.0, 4.0),
+    );
+    let error = extrude_into(&mut part, wide, &[0], up(), false, ToolOperation::NewBody).expect_err("beside it");
+    assert!(
+        matches!(error, FeatureError::Parameter(ParameterError::EndNotReached(_))),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_pipe_from_a_plane_tangent_to_a_cylinder_ends_on_it_where_it_touches_the_plane() {
+    // The cylinder of radius 5 about z and a plane tangent to it in y = −5 (Front moved 5 along its normal −y). A
+    // circle of radius 2 at height 5 on it, extruded up to the mantle towards +y and 3 away from it: the end of the first
+    // side touches the plane along the line where the cylinder does. Volume: 3 · π · 4 and, over the disc,
+    // 5 − √(25 − x²) up to the mantle.
+    let mut part = new_part();
+    let c = cylinder(&mut part);
+    let mantle = face_of(&part, c, Token::Side);
+    let name = part.new_feature_name(Token::Plane);
+    let definition = PlaneDefinition::Offset {
+        base: PlaneChoice::Base(BasePlane::Front),
+        distance: 5.0,
+        reverse: false,
+    };
+    let at = part.insert(Feature::Plane(PlaneFeature::new(name.clone(), definition, false)));
+    part.regenerate(at).expect("the plane regenerates");
+    let tangent = Reference::new(part.state_after(at).expect("computed"), name).expect("the plane");
+    let pipe = sketch_on(&mut part, PlaneChoice::On(tangent), &circle(0.0, 5.0, 2.0));
+    let extent = ExtrudeExtent::TwoSides {
+        first: EndCondition::UpToFace(PlaneChoice::On(mantle)),
+        second: EndCondition::Blind(3.0),
+    };
+    let at = extrude_into(&mut part, pipe, &[0], extent, true, ToolOperation::NewBody).expect("extrudes");
+    let n = 2000;
+    let h = 4.0 / f64::from(n);
+    let mut gap = 0.0;
+    for i in 0..n {
+        let x = -2.0 + (f64::from(i) + 0.5) * h;
+        let chord = 2.0 * sqrt(4.0 - x * x);
+        gap += (5.0 - sqrt(25.0 - x * x)) * chord * h;
+    }
+    let expected = 3.0 * PI * 4.0 + gap;
+    let got = volume_of(&part, at);
+    assert!((got - expected).abs() < 1e-5 * expected, "{got} instead of {expected}");
+}
+
+#[test]
+fn an_end_up_to_a_cone_over_its_apex_is_refused() {
+    // The triangle (0, 0), (10, 0), (0, 10) on Top turned about its side on the y axis: a cone with its apex at
+    // (0, 10, 0). A square centred on the axis on a plane at y = 20 extruded towards the apex meets the cone around it,
+    // a pole that no sheet may cover.
+    let mut part = new_part();
+    let mut triangle: Vec<SketchEdit> = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]
+        .iter()
+        .map(|&(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .collect();
+    for i in 0..3 {
+        triangle.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(i),
+                end: created((i + 1) % 3),
+            }),
+            construction: false,
+        });
+    }
+    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &triangle);
+    let axis = Name::numbered(Some(part.features()[profile].name().clone()), Token::Line, 3);
+    let axis = Reference::new(part.state_after(profile).expect("computed"), axis).expect("the side on the axis");
+    let name = part.new_feature_name(Token::Revolve);
+    let cone = part.insert(Feature::Revolve(RevolveFeature::new(
+        name,
+        vec![crate::tests::region_reference(&part, profile, 0)],
+        axis,
+        RevolveExtent::OneSide(std::f64::consts::TAU),
+        false,
+        ToolOperation::NewBody,
+    )));
+    part.regenerate(cone).expect("the cone regenerates");
+    let slanted = Name::numbered(Some(part.features()[profile].name().clone()), Token::Line, 2);
+    let state = part.state_after(cone).expect("computed");
+    let mantle = state
+        .world()
+        .faces()
+        .iter()
+        .map(|(_, f)| f.name().clone())
+        .find(|n| matches!(n.body(), NameBody::Created { role: Token::Side, sources, .. } if sources[0] == slanted))
+        .expect("the mantle from the slanted side");
+    let mantle = Reference::new(state, mantle).expect("the mantle exists");
+    let plane = part.new_feature_name(Token::Plane);
+    let definition = PlaneDefinition::Offset {
+        base: PlaneChoice::Base(BasePlane::Front),
+        distance: 20.0,
+        reverse: true,
+    };
+    let at = part.insert(Feature::Plane(PlaneFeature::new(plane.clone(), definition, false)));
+    part.regenerate(at).expect("the plane regenerates");
+    let above = Reference::new(part.state_after(at).expect("computed"), plane).expect("the plane");
+    let square = sketch_on(&mut part, PlaneChoice::On(above), &rectangle(-1.0, -1.0, 2.0, 2.0));
+    let end = one_side(EndCondition::UpToFace(PlaneChoice::On(mantle.clone())));
+    let errors: Vec<FeatureError> = [false, true]
+        .into_iter()
+        .filter_map(|flip| extrude_again(&mut part, square, end.clone(), flip, ToolOperation::NewBody).err())
+        .collect();
+    assert!(
+        errors.iter().any(
+            |e| matches!(e, FeatureError::Parameter(ParameterError::EndFaceUnsupported { face }) if face == mantle.name())
+        ),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_boss_down_to_a_dome_ends_on_the_sphere_also_over_its_pole() {
+    // A ball of radius 5 about the origin, turned from a half disc on Front about z, so that its poles lie on z. A
+    // square of side 2 on a plane 10 above Top, centred over the pole, extruded down up to the ball: over every point
+    // (x, y) it is 10 − √(25 − x² − y²) high.
+    let mut part = new_part();
+    let points = [(0.0, 0.0), (0.0, -5.0), (5.0, 0.0), (0.0, 5.0)];
+    let mut edits: Vec<SketchEdit> = points
+        .iter()
+        .map(|&(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: created(0),
+            start: created(1),
+            mid: created(2),
+            end: created(3),
+        }),
+        construction: false,
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(3),
+            end: created(1),
+        }),
+        construction: false,
+    });
+    let half = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Front), &edits);
+    let axis = Name::numbered(Some(part.features()[half].name().clone()), Token::Line, 1);
+    let axis = Reference::new(part.state_after(half).expect("computed"), axis).expect("the line on the axis");
+    let name = part.new_feature_name(Token::Revolve);
+    let ball = part.insert(Feature::Revolve(RevolveFeature::new(
+        name,
+        vec![crate::tests::region_reference(&part, half, 0)],
+        axis,
+        RevolveExtent::OneSide(std::f64::consts::TAU),
+        false,
+        ToolOperation::NewBody,
+    )));
+    part.regenerate(ball).expect("the ball regenerates");
+    let sphere = face_of(&part, ball, Token::Side);
+
+    let plane = part.new_feature_name(Token::Plane);
+    let definition = PlaneDefinition::Offset {
+        base: PlaneChoice::Base(BasePlane::Top),
+        distance: 10.0,
+        reverse: false,
+    };
+    let at = part.insert(Feature::Plane(PlaneFeature::new(plane.clone(), definition, false)));
+    part.regenerate(at).expect("the plane regenerates");
+    let above = Reference::new(part.state_after(at).expect("computed"), plane).expect("the plane");
+    let square = sketch_on(&mut part, PlaneChoice::On(above), &rectangle(-1.0, -1.0, 2.0, 2.0));
+    let down = one_side(EndCondition::UpToFace(PlaneChoice::On(sphere)));
+    let at = extrude_into(&mut part, square, &[0], down, true, ToolOperation::NewBody).expect("extrudes");
+    let n = 400;
+    let h = 2.0 / f64::from(n);
+    let mut expected = 0.0;
+    for i in 0..n {
+        for j in 0..n {
+            let (x, y) = (-1.0 + (f64::from(i) + 0.5) * h, -1.0 + (f64::from(j) + 0.5) * h);
+            expected += (10.0 - sqrt(25.0 - x * x - y * y)) * h * h;
+        }
+    }
+    let got = volume_of(&part, at);
+    assert!((got - expected).abs() < 1e-5 * expected, "{got} instead of {expected}");
+    let (low, high) = heights_of_last(part.state_after(at).expect("computed"));
+    assert!(near(high, 10.0) && (low - sqrt(23.0)).abs() < 1e-6, "{low} {high}");
+}
+
+#[test]
+fn an_end_up_to_a_plane_along_the_direction_fails() {
     let mut part = new_part();
     let upright = slanted_prism(&mut part);
     let sketch = sketch_on(
@@ -346,30 +587,6 @@ fn an_end_up_to_a_plane_along_the_direction_or_a_curved_face_fails() {
     let error = extrude_into(&mut part, sketch, &[0], along, false, ToolOperation::NewBody).expect_err("along");
     assert!(
         matches!(error, FeatureError::Parameter(ParameterError::EndPlaneAlongDirection)),
-        "{error:?}"
-    );
-
-    part.set_rollback(sketch);
-    let disc = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Front), &circle(30.0, 3.0, 2.0));
-    let cylinder = extrude_into(
-        &mut part,
-        disc,
-        &[0],
-        one_side(EndCondition::Blind(10.0)),
-        false,
-        ToolOperation::NewBody,
-    )
-    .expect("extrudes");
-    let mantle = face_of(&part, cylinder, Token::Side);
-    let sketch = sketch_on(
-        &mut part,
-        PlaneChoice::Base(BasePlane::Top),
-        &rectangle(29.0, -6.0, 2.0, 2.0),
-    );
-    let curved = one_side(EndCondition::UpToFace(PlaneChoice::On(mantle.clone())));
-    let error = extrude_into(&mut part, sketch, &[0], curved, false, ToolOperation::NewBody).expect_err("curved");
-    assert!(
-        matches!(&error, FeatureError::Parameter(ParameterError::NotPlanarFace { face }) if face == mantle.name()),
         "{error:?}"
     );
 }

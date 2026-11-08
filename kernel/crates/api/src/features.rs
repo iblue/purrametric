@@ -492,8 +492,8 @@ fn end_view(end: &KernelEnd, names: &mut NameTable) -> EndCondition {
         KernelEnd::UpToVertex(vertex) => EndCondition::UpToVertex {
             vertex: names.id(vertex.name()),
         },
-        KernelEnd::UpToFace(plane) => EndCondition::UpToFace {
-            plane: choice_view(plane, names),
+        KernelEnd::UpToFace(face) => EndCondition::UpToFace {
+            face: choice_view(face, names),
         },
         KernelEnd::UpToNext => EndCondition::UpToNext,
         KernelEnd::UpToBody(body) => EndCondition::UpToBody {
@@ -558,7 +558,7 @@ pub fn build_feature(
                 Ok(match end {
                     EndCondition::Blind { length } => KernelEnd::Blind(*length),
                     EndCondition::UpToVertex { vertex } => KernelEnd::UpToVertex(reference(*vertex, input, names)?),
-                    EndCondition::UpToFace { plane } => KernelEnd::UpToFace(kernel_choice(plane, input, names)?),
+                    EndCondition::UpToFace { face } => KernelEnd::UpToFace(kernel_choice(face, input, names)?),
                     EndCondition::UpToNext => KernelEnd::UpToNext,
                     EndCondition::UpToBody { body } => KernelEnd::UpToBody(reference(*body, input, names)?),
                     EndCondition::ThroughAll => KernelEnd::ThroughAll,
