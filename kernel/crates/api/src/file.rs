@@ -243,6 +243,10 @@ enum FeatureFile {
         /// which would refuse those files for a setting whose absence means none.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         connections: Vec<ConnectionFile>,
+        /// The guides. Absent in files written before a loft could have guides, and not written where it has none, as
+        /// the connections.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        guides: Vec<ReferenceFile>,
         operation: OperationFile,
     },
     Boolean {
@@ -1213,6 +1217,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                         .collect(),
                 })
                 .collect(),
+            guides: f.guides().iter().map(|r| reference(r, table)).collect(),
             operation: operation_file(f.operation(), table),
         },
         Feature::Boolean(f) => {
@@ -2072,6 +2077,7 @@ impl NameReader<'_> {
                 regions,
                 start,
                 connections,
+                guides,
                 operation,
                 ..
             } => {
@@ -2096,12 +2102,14 @@ impl NameReader<'_> {
                         Ok(LoftConnection { points })
                     })
                     .collect::<Result<_, Refusal>>()?;
+                let guides = guides.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
                 let operation = self.operation(operation)?;
                 Feature::Loft(LoftFeature::new(
                     self.at(*name)?,
                     regions,
                     start,
                     connections,
+                    guides,
                     operation,
                 ))
             }

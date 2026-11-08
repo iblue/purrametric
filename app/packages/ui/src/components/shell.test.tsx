@@ -922,7 +922,7 @@ describe('Viewport', () => {
     await row(feature('Extrude', 1));
     act(() =>
       app.actions.beginFeature(
-        { type: 'loft', regions: [12, 12], start: null, connections: [], operation: { type: 'newBody' } },
+        { type: 'loft', regions: [12, 12], start: null, connections: [], guides: [], operation: { type: 'newBody' } },
         null,
         true,
       ),
@@ -989,7 +989,7 @@ describe('Viewport', () => {
     await row(feature('Extrude', 1));
     act(() =>
       app.actions.beginFeature(
-        { type: 'loft', regions: [12, 12], start: null, connections: [], operation: { type: 'newBody' } },
+        { type: 'loft', regions: [12, 12], start: null, connections: [], guides: [], operation: { type: 'newBody' } },
         null,
         true,
       ),

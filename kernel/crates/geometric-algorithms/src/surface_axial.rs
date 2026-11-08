@@ -88,7 +88,12 @@ impl Axis {
 pub(crate) fn is_of_revolution(s: &Surface) -> bool {
     match s {
         Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => true,
-        Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) => false,
+        Surface::Nurbs(_)
+        | Surface::Extrusion(_)
+        | Surface::Blend(_)
+        | Surface::Sweep(_)
+        | Surface::Loft(_)
+        | Surface::GuidedLoft(_) => false,
     }
 }
 
@@ -104,7 +109,8 @@ fn fixed_axis(s: &Surface) -> Option<(Vec3, Vec3, Vec3)> {
         | Surface::Extrusion(_)
         | Surface::Blend(_)
         | Surface::Sweep(_)
-        | Surface::Loft(_) => {
+        | Surface::Loft(_)
+        | Surface::GuidedLoft(_) => {
             return None;
         }
     };
@@ -127,9 +133,12 @@ pub(crate) fn common_axis(a: &Surface, b: &Surface, space: &Box3, tol: f64) -> O
             }
             Surface::Sphere(sp) => on_axis(sp.frame().origin(), o, z),
             Surface::Plane(p) => parallel(p.frame().z(), z),
-            Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) => {
-                false
-            }
+            Surface::Nurbs(_)
+            | Surface::Extrusion(_)
+            | Surface::Blend(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_) => false,
         };
         fits.then(|| Axis::new(o, z, x))
     };
@@ -281,7 +290,12 @@ fn profile(s: &Surface, axis: &Axis, uv: Box2, region: &SearchRegion) -> Option<
             };
             (circle, v)
         }
-        Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) => {
+        Surface::Nurbs(_)
+        | Surface::Extrusion(_)
+        | Surface::Blend(_)
+        | Surface::Sweep(_)
+        | Surface::Loft(_)
+        | Surface::GuidedLoft(_) => {
             unreachable!("only surfaces of revolution have a profile")
         }
     };
@@ -353,7 +367,12 @@ fn lift(s: &Surface, axis: &Axis, circle: &Curve, v: f64) -> Result<Lift, Unclos
         Surface::Cone(c) => line(turn(c.frame(), axis), v),
         Surface::Torus(t) => line(turn(t.frame(), axis), v),
         Surface::Sphere(sp) => sphere_lift(sp, axis, circle),
-        Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) => {
+        Surface::Nurbs(_)
+        | Surface::Extrusion(_)
+        | Surface::Blend(_)
+        | Surface::Sweep(_)
+        | Surface::Loft(_)
+        | Surface::GuidedLoft(_) => {
             unreachable!("only surfaces of revolution lift circles")
         }
     })

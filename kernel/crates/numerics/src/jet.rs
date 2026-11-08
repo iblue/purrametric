@@ -1,0 +1,575 @@
+//! Jets: the value of a function of one variable with its derivatives up to a fixed order at one place, and the
+//! arithmetic on them by the rules of differentiation: the rule of Leibniz for a product, the recurrences of the
+//! reciprocal and of the square root, the rule of Faà di Bruno for a composition. Over `f64` a jet holds the
+//! derivatives at a point; over [`Range`] it holds enclosures of them over an interval, and every operation, the same
+//! rule applied by interval arithmetic, encloses the result over that interval. A formula written once on jets so gives
+//! both the derivatives of what it defines and the boxes of those derivatives, e.g. for a surface moved by a
+//! similarity that depends on its parameter.
+
+use std::cmp::Ordering;
+
+use crate::bernstein::{VectorSpace, binomial};
+use crate::compare::{compare_exact, larger_exact};
+use crate::math::sqrt;
+use crate::range::Range;
+use crate::vector::Vec3;
+
+/// The numbers a [`Jet`] computes with: `f64` for the derivatives at a point, [`Range`] for enclosures of them over an
+/// interval.
+pub trait JetScalar: Copy {
+    /// The number `value`.
+    fn constant(value: f64) -> Self;
+
+    /// The sum.
+    fn plus(self, other: Self) -> Self;
+
+    /// The difference.
+    fn minus(self, other: Self) -> Self;
+
+    /// The product.
+    fn times(self, other: Self) -> Self;
+
+    /// The quotient. Over ranges every number where the range of the divisor holds 0.
+    fn over(self, other: Self) -> Self;
+
+    /// The square root of a number that is not negative. Over ranges the part below 0, which only rounding and the
+    /// overestimation of interval arithmetic reach for a quantity that is not negative, is dropped.
+    fn root(self) -> Self;
+}
+
+impl JetScalar for f64 {
+    fn constant(value: f64) -> f64 {
+        value
+    }
+
+    fn plus(self, other: f64) -> f64 {
+        self + other
+    }
+
+    fn minus(self, other: f64) -> f64 {
+        self - other
+    }
+
+    fn times(self, other: f64) -> f64 {
+        self * other
+    }
+
+    fn over(self, other: f64) -> f64 {
+        self / other
+    }
+
+    fn root(self) -> f64 {
+        sqrt(self)
+    }
+}
+
+impl JetScalar for Range {
+    fn constant(value: f64) -> Range {
+        Range::point(value)
+    }
+
+    fn plus(self, other: Range) -> Range {
+        Range::plus(self, other)
+    }
+
+    /// {a − b}.
+    ///
+    /// # Preconditions
+    /// No infinite ends of equal sign meet: ∞ − ∞ has no value.
+    fn minus(self, other: Range) -> Range {
+        Range::new(self.lo() - other.hi(), self.hi() - other.lo())
+    }
+
+    fn times(self, other: Range) -> Range {
+        Range::times(self, other)
+    }
+
+    /// The product with the range of the reciprocals of `other`, [1 / hi, 1 / lo] where `other` lies on one side of 0.
+    fn over(self, other: Range) -> Range {
+        let (lo, hi) = other.ends();
+        let side = |end: f64| {
+            compare_exact(
+                end,
+                0.0,
+                "an end of a divisor against 0, where its reciprocal has a pole",
+            )
+        };
+        match (side(lo), side(hi)) {
+            (Ordering::Greater, _) | (_, Ordering::Less) => Range::times(self, Range::new(1.0 / hi, 1.0 / lo)),
+            _ => Range::ALL,
+        }
+    }
+
+    fn root(self) -> Range {
+        let at_least_zero = |x: f64| {
+            larger_exact(
+                x,
+                0.0,
+                "a bound of a quantity that is not negative, below 0 only by rounding or overestimation; a tie changes \
+                 nothing",
+            )
+        };
+        Range::new(sqrt(at_least_zero(self.lo())), sqrt(at_least_zero(self.hi())))
+    }
+}
+
+/// A function of one variable at one place: its value and its derivatives up to the order N − 1, place k holding the
+/// k-th derivative (not the coefficient of the Taylor series, which is that over k!).
+///
+/// Invariant: N ≥ 1. Established by the constructors, which assert it.
+///
+/// # Cost
+/// N numbers, `Copy`; a product or a quotient O(N²) operations.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Jet<T, const N: usize> {
+    derivatives: [T; N],
+}
+
+impl<T: JetScalar, const N: usize> Jet<T, N> {
+    /// The jet with these derivatives.
+    ///
+    /// # Parameters
+    /// - `derivatives`: place k holds the k-th derivative.
+    ///
+    /// # Preconditions
+    /// N ≥ 1.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Jet;
+    ///
+    /// // x² at x = 3: the value 9, the slope 6, the second derivative 2.
+    /// let square = Jet::new([9.0, 6.0, 2.0]);
+    /// assert_eq!(square.value(), 9.0);
+    /// ```
+    pub fn new(derivatives: [T; N]) -> Jet<T, N> {
+        assert!(N >= 1, "a jet holds at least the value");
+        Jet { derivatives }
+    }
+
+    /// The jet of a constant: the value, every derivative 0.
+    ///
+    /// # Preconditions
+    /// N ≥ 1.
+    pub fn constant(value: T) -> Jet<T, N> {
+        let mut derivatives = [T::constant(0.0); N];
+        derivatives[0] = value;
+        Jet::new(derivatives)
+    }
+
+    /// The value.
+    pub fn value(&self) -> T {
+        self.derivatives[0]
+    }
+
+    /// The k-th derivative.
+    ///
+    /// # Preconditions
+    /// k < N.
+    pub fn derivative(&self, k: usize) -> T {
+        self.derivatives[k]
+    }
+
+    /// All derivatives, place k holding the k-th.
+    pub fn derivatives(&self) -> [T; N] {
+        self.derivatives
+    }
+
+    /// The jet of the sum.
+    pub fn plus(self, other: Jet<T, N>) -> Jet<T, N> {
+        Jet::new(std::array::from_fn(|k| self.derivatives[k].plus(other.derivatives[k])))
+    }
+
+    /// The jet of the difference.
+    pub fn minus(self, other: Jet<T, N>) -> Jet<T, N> {
+        Jet::new(std::array::from_fn(|k| self.derivatives[k].minus(other.derivatives[k])))
+    }
+
+    /// The jet of the product, by the rule of Leibniz: (fg)⁽ⁿ⁾ = Σₖ C(n, k) f⁽ᵏ⁾ g⁽ⁿ⁻ᵏ⁾.
+    ///
+    /// # Cost
+    /// O(N²).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Jet;
+    ///
+    /// // x² · x³ = x⁵ at x = 1: 1, 5, 20.
+    /// let product = Jet::new([1.0, 2.0, 2.0]).times(Jet::new([1.0, 3.0, 6.0]));
+    /// assert_eq!(product.derivatives(), [1.0, 5.0, 20.0]);
+    /// ```
+    pub fn times(self, other: Jet<T, N>) -> Jet<T, N> {
+        Jet::new(std::array::from_fn(|n| {
+            (0..=n).fold(T::constant(0.0), |sum, k| {
+                sum.plus(T::constant(binomial(n, k)).times(self.derivatives[k].times(other.derivatives[n - k])))
+            })
+        }))
+    }
+
+    /// The jet of the product with the number `factor`.
+    pub fn scaled(self, factor: f64) -> Jet<T, N> {
+        Jet::new(self.derivatives.map(|d| d.times(T::constant(factor))))
+    }
+
+    /// The jet of the reciprocal: from r · g = 1, r⁽ⁿ⁾ = −Σₖ₍ₖ<ₙ₎ C(n, k) r⁽ᵏ⁾ g⁽ⁿ⁻ᵏ⁾ / g.
+    ///
+    /// # Preconditions
+    /// The value is not 0 (over `f64`).
+    ///
+    /// # Cost
+    /// O(N²).
+    pub fn reciprocal(self) -> Jet<T, N> {
+        let g = self.derivatives;
+        let mut r = [T::constant(0.0); N];
+        r[0] = T::constant(1.0).over(g[0]);
+        for n in 1..N {
+            let sum = (0..n).fold(T::constant(0.0), |sum, k| {
+                sum.plus(T::constant(binomial(n, k)).times(r[k].times(g[n - k])))
+            });
+            r[n] = T::constant(0.0).minus(sum).over(g[0]);
+        }
+        Jet::new(r)
+    }
+
+    /// The jet of the quotient, the product with the reciprocal of `other`.
+    ///
+    /// # Preconditions
+    /// The value of `other` is not 0 (over `f64`).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Jet;
+    ///
+    /// // 1 / x at x = 2: 1/2, −1/4, 1/4.
+    /// let quotient = Jet::constant(1.0).over(Jet::new([2.0, 1.0, 0.0]));
+    /// assert_eq!(quotient.derivatives(), [0.5, -0.25, 0.25]);
+    /// ```
+    pub fn over(self, other: Jet<T, N>) -> Jet<T, N> {
+        self.times(other.reciprocal())
+    }
+
+    /// The jet of the square root: from s² = f, s⁽ⁿ⁾ = (f⁽ⁿ⁾ − Σₖ₍₀<ₖ<ₙ₎ C(n, k) s⁽ᵏ⁾ s⁽ⁿ⁻ᵏ⁾) / 2s.
+    ///
+    /// # Preconditions
+    /// The value is not negative, and positive where N > 1 (over `f64`).
+    ///
+    /// # Cost
+    /// O(N²) and a square root.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Jet;
+    ///
+    /// // √x at x = 4: 2, 1/4, −1/32.
+    /// let root = Jet::new([4.0, 1.0, 0.0]).root();
+    /// assert_eq!(root.derivatives(), [2.0, 0.25, -0.03125]);
+    /// ```
+    pub fn root(self) -> Jet<T, N> {
+        let f = self.derivatives;
+        let mut s = [T::constant(0.0); N];
+        s[0] = f[0].root();
+        let twice = s[0].plus(s[0]);
+        for n in 1..N {
+            let sum = (1..n).fold(T::constant(0.0), |sum, k| {
+                sum.plus(T::constant(binomial(n, k)).times(s[k].times(s[n - k])))
+            });
+            s[n] = f[n].minus(sum).over(twice);
+        }
+        Jet::new(s)
+    }
+}
+
+/// A vector of space as a function of one variable at one place: a [`Jet`] per coordinate.
+///
+/// Invariant: those of its jets. Established by the constructors.
+///
+/// # Cost
+/// 3N numbers, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Jet3<T, const N: usize> {
+    coordinates: [Jet<T, N>; 3],
+}
+
+impl<T: JetScalar, const N: usize> Jet3<T, N> {
+    /// The vector with these coordinates.
+    pub fn new(coordinates: [Jet<T, N>; 3]) -> Jet3<T, N> {
+        Jet3 { coordinates }
+    }
+
+    /// The jet of a constant vector given by its coordinates.
+    ///
+    /// # Preconditions
+    /// N ≥ 1.
+    pub fn constant(coordinates: [T; 3]) -> Jet3<T, N> {
+        Jet3::new(coordinates.map(Jet::constant))
+    }
+
+    /// The jet of coordinate `k`.
+    ///
+    /// # Preconditions
+    /// k < 3.
+    pub fn coordinate(&self, k: usize) -> Jet<T, N> {
+        self.coordinates[k]
+    }
+
+    /// The jet of the sum.
+    pub fn plus(self, other: Jet3<T, N>) -> Jet3<T, N> {
+        Jet3::new(std::array::from_fn(|k| self.coordinates[k].plus(other.coordinates[k])))
+    }
+
+    /// The jet of the difference.
+    pub fn minus(self, other: Jet3<T, N>) -> Jet3<T, N> {
+        Jet3::new(std::array::from_fn(|k| self.coordinates[k].minus(other.coordinates[k])))
+    }
+
+    /// The jet of the vector times the function `factor`.
+    pub fn times(self, factor: Jet<T, N>) -> Jet3<T, N> {
+        Jet3::new(self.coordinates.map(|c| c.times(factor)))
+    }
+
+    /// The jet of the scalar product.
+    pub fn dot(self, other: Jet3<T, N>) -> Jet<T, N> {
+        let [a, b, c] = self.coordinates;
+        let [x, y, z] = other.coordinates;
+        a.times(x).plus(b.times(y)).plus(c.times(z))
+    }
+
+    /// The jet of the cross product.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Jet, Jet3};
+    ///
+    /// // (t, 0, 0) × (0, 1, 0) = (0, 0, t) at t = 2.
+    /// let a: Jet3<f64, 2> = Jet3::new([Jet::new([2.0, 1.0]), Jet::constant(0.0), Jet::constant(0.0)]);
+    /// let b = Jet3::constant([0.0, 1.0, 0.0]);
+    /// assert_eq!(a.cross(b).coordinate(2).derivatives(), [2.0, 1.0]);
+    /// ```
+    pub fn cross(self, other: Jet3<T, N>) -> Jet3<T, N> {
+        let [a, b, c] = self.coordinates;
+        let [x, y, z] = other.coordinates;
+        Jet3::new([
+            b.times(z).minus(c.times(y)),
+            c.times(x).minus(a.times(z)),
+            a.times(y).minus(b.times(x)),
+        ])
+    }
+
+    /// The jet of the linear map with the columns `columns` applied to the vector: Σⱼ columnⱼ · xⱼ, where both depend on
+    /// the variable.
+    pub fn mapped(self, columns: &[Jet3<T, N>; 3]) -> Jet3<T, N> {
+        columns[0]
+            .times(self.coordinates[0])
+            .plus(columns[1].times(self.coordinates[1]))
+            .plus(columns[2].times(self.coordinates[2]))
+    }
+}
+
+impl<const N: usize> Jet3<f64, N> {
+    /// The jet of a vector given by its derivatives, place k holding the k-th.
+    pub fn of(derivatives: [Vec3; N]) -> Jet3<f64, N> {
+        Jet3::new(std::array::from_fn(|k| Jet::new(derivatives.map(|d| d.component(k)))))
+    }
+
+    /// The k-th derivative as a vector.
+    ///
+    /// # Preconditions
+    /// k < N.
+    pub fn at(&self, k: usize) -> Vec3 {
+        Vec3::new(
+            self.coordinates[0].derivative(k),
+            self.coordinates[1].derivative(k),
+            self.coordinates[2].derivative(k),
+        )
+    }
+}
+
+impl<const N: usize> Jet3<Range, N> {
+    /// The jet of enclosures given per derivative by the ranges of the coordinates, place k holding the k-th.
+    pub fn of_ranges(derivatives: [[Range; 3]; N]) -> Jet3<Range, N> {
+        Jet3::new(std::array::from_fn(|k| Jet::new(derivatives.map(|d| d[k]))))
+    }
+
+    /// The ranges of the coordinates of the k-th derivative.
+    ///
+    /// # Preconditions
+    /// k < N.
+    pub fn ranges(&self, k: usize) -> [Range; 3] {
+        self.coordinates.map(|c| c.derivative(k))
+    }
+}
+
+/// The derivatives of g ∘ f at a point up to the order 3, from those of g at f(x) (`outer`) and those of f at x
+/// (`inner`), by the rule of Faà di Bruno: (g ∘ f)′ = g′ f′, (g ∘ f)″ = g″ f′² + g′ f″, (g ∘ f)‴ = g‴ f′³ +
+/// 3 g″ f′ f″ + g′ f‴. Place k of each holds the k-th derivative; places above the order of either are taken as given (0 for a
+/// derivative not computed gives 0 where it enters).
+///
+/// # Parameters
+/// - `outer`: the derivatives of g at f(x).
+/// - `inner`: the derivatives of f at x.
+///
+/// # Returns
+/// The derivatives of g ∘ f at x; place 0 is g(f(x)) as given.
+///
+/// # Preconditions
+/// 1 ≤ N ≤ 4.
+///
+/// # Cost
+/// O(1), about twenty operations on `P`.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::composed;
+///
+/// // (2x)² at x = 1 from g(y) = y² at y = 2 and f(x) = 2x: 4, 8, 8, 0.
+/// assert_eq!(composed([4.0, 4.0, 2.0, 0.0], [2.0, 2.0, 0.0, 0.0]), [4.0, 8.0, 8.0, 0.0]);
+/// ```
+pub fn composed<P: VectorSpace, const N: usize>(outer: [P; N], inner: [f64; N]) -> [P; N] {
+    assert!(
+        (1..=4).contains(&N),
+        "the chain rule is written out up to the order 3, asked for {}",
+        N - 1
+    );
+    let mut d = [P::ZERO; N];
+    d[0] = outer[0];
+    if N > 1 {
+        d[1] = outer[1] * inner[1];
+    }
+    if N > 2 {
+        d[2] = outer[2] * (inner[1] * inner[1]) + outer[1] * inner[2];
+    }
+    if N > 3 {
+        d[3] =
+            outer[3] * (inner[1] * inner[1] * inner[1]) + outer[2] * (3.0 * inner[1] * inner[2]) + outer[1] * inner[3];
+    }
+    d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The jet of xᵖ at x, up to the third derivative.
+    fn power(p: i32, x: f64) -> Jet<f64, 4> {
+        let pf = f64::from(p);
+        let to = |e: i32| {
+            let m = (0..e.abs()).fold(1.0, |m, _| m * x);
+            if e < 0 { 1.0 / m } else { m }
+        };
+        let term = |k: i32| {
+            let falling = (0..k).fold(1.0, |f, i| f * (pf - f64::from(i)));
+            if falling == 0.0 { 0.0 } else { falling * to(p - k) }
+        };
+        Jet::new([term(0), term(1), term(2), term(3)])
+    }
+
+    fn close(a: [f64; 4], b: [f64; 4]) -> bool {
+        a.iter().zip(&b).all(|(x, y)| (x - y).abs() <= 1e-12 * (1.0 + y.abs()))
+    }
+
+    #[test]
+    fn a_product_is_differentiated_by_the_rule_of_leibniz() {
+        let x = 1.7;
+        assert!(close(
+            power(2, x).times(power(3, x)).derivatives(),
+            power(5, x).derivatives()
+        ));
+    }
+
+    #[test]
+    fn a_quotient_is_the_product_with_the_reciprocal() {
+        let x = 1.3;
+        assert!(close(
+            power(1, x).reciprocal().derivatives(),
+            power(-1, x).derivatives()
+        ));
+        assert!(close(
+            power(5, x).over(power(2, x)).derivatives(),
+            power(3, x).derivatives()
+        ));
+    }
+
+    #[test]
+    fn the_root_of_a_square_is_the_function() {
+        let x = 2.4;
+        assert!(close(power(4, x).root().derivatives(), power(2, x).derivatives()));
+    }
+
+    #[test]
+    fn a_constant_has_no_derivative_and_scales_a_jet() {
+        let c: Jet<f64, 3> = Jet::constant(5.0);
+        assert_eq!(c.derivatives(), [5.0, 0.0, 0.0]);
+        assert_eq!(Jet::new([1.0, 2.0, 3.0]).scaled(2.0).derivatives(), [2.0, 4.0, 6.0]);
+        assert_eq!(
+            Jet::new([1.0, 2.0]).minus(Jet::new([0.5, 3.0])).derivatives(),
+            [0.5, -1.0]
+        );
+    }
+
+    #[test]
+    fn jets_of_ranges_enclose_the_jets_at_every_point_of_their_interval() {
+        // f(x) = x² + 1 and g(x) = x over [1, 2]: the enclosures of f / g, √f and f · g hold the jets at sampled x.
+        let f = Jet::new([Range::new(2.0, 5.0), Range::new(2.0, 4.0)]);
+        let g = Jet::new([Range::new(1.0, 2.0), Range::point(1.0)]);
+        let quotient = f.over(g);
+        let root = f.root();
+        let product = f.times(g);
+        for i in 0..=10 {
+            let x = 1.0 + f64::from(i) / 10.0;
+            let fx = Jet::new([x * x + 1.0, 2.0 * x]);
+            let gx = Jet::new([x, 1.0]);
+            for (enclosure, point) in [(quotient, fx.over(gx)), (root, fx.root()), (product, fx.times(gx))] {
+                for k in 0..2 {
+                    let (lo, hi) = enclosure.derivative(k).ends();
+                    let value = point.derivative(k);
+                    assert!(lo <= value && value <= hi, "{value} in [{lo}, {hi}]");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_range_divided_by_one_holding_zero_is_unbounded_and_a_root_drops_the_negative_part() {
+        assert_eq!(Range::point(1.0).over(Range::new(-1.0, 2.0)), Range::ALL);
+        assert_eq!(Range::point(1.0).over(Range::new(-4.0, -2.0)), Range::new(-0.5, -0.25));
+        assert_eq!(JetScalar::root(Range::new(-1.0, 4.0)), Range::new(0.0, 2.0));
+        assert_eq!(
+            JetScalar::minus(Range::new(1.0, 2.0), Range::new(0.5, 3.0)),
+            Range::new(-2.0, 1.5)
+        );
+    }
+
+    #[test]
+    fn vectors_of_jets_have_the_derivatives_of_their_products() {
+        // a(t) = (t, t², 1), b(t) = (1, t, t) at t = 2: a · b = t + t³ + t, a × b = (t³ − t, 1 − t², 0).
+        let t = 2.0;
+        let a = Jet3::of([
+            Vec3::new(t, t * t, 1.0),
+            Vec3::new(1.0, 2.0 * t, 0.0),
+            Vec3::new(0.0, 2.0, 0.0),
+        ]);
+        let b = Jet3::of([Vec3::new(1.0, t, t), Vec3::new(0.0, 1.0, 1.0), Vec3::ZERO]);
+        assert_eq!(
+            a.dot(b).derivatives(),
+            [2.0 * t + t * t * t, 2.0 + 3.0 * t * t, 6.0 * t]
+        );
+        let c = a.cross(b);
+        assert_eq!(c.at(0), Vec3::new(t * t * t - t, 1.0 - t * t, 0.0));
+        assert_eq!(c.at(1), Vec3::new(3.0 * t * t - 1.0, -2.0 * t, 0.0));
+        assert_eq!(c.at(2), Vec3::new(6.0 * t, -2.0, 0.0));
+        // The map with the columns of the identity times t is the vector times t.
+        let columns = [Vec3::X, Vec3::Y, Vec3::Z].map(|e| Jet3::of([e * t, e, Vec3::ZERO]));
+        assert_eq!(a.mapped(&columns).at(1), a.at(1) * t + a.at(0));
+    }
+
+    #[test]
+    fn a_composition_follows_the_rule_of_faa_di_bruno() {
+        // g(y) = y³ at y = f(x) = x² with x = 1.5: (g ∘ f)(x) = x⁶.
+        let x = 1.5;
+        let y = x * x;
+        let outer = [y * y * y, 3.0 * y * y, 6.0 * y, 6.0];
+        let inner = [y, 2.0 * x, 2.0, 0.0];
+        assert!(close(composed(outer, inner), power(6, x).derivatives()));
+        assert_eq!(composed([1.0, 2.0], [3.0, 4.0]), [1.0, 8.0]);
+    }
+}

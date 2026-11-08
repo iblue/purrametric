@@ -754,3 +754,76 @@ fn the_extent_along_the_normal_of_a_tilted_ruled_piece_is_that_of_the_surface_no
     assert!(box_hi - box_lo > 1.4, "[{box_lo}, {box_hi}]");
     check_surface_bounds(&s, region);
 }
+
+#[test]
+fn the_image_of_the_regular_range_maps_back_to_its_ends() {
+    // The map of a loft between a fillet arc and a line: it folds about 0.13 beyond its end, and the image of 1 + reach
+    // through the map rounds beyond the end the inverse knows.
+    let folding = SectionMap::Hermite {
+        t_start: 0.0,
+        t_end: 26.012753600220726,
+        slope_start: 26.012753600220726,
+        slope_end: 15.25706760701669,
+    };
+    let backwards = SectionMap::Hermite {
+        t_start: 1.0,
+        t_end: 0.0,
+        slope_start: -0.5,
+        slope_end: -0.5,
+    };
+    for map in [folding, backwards] {
+        let regular = map.regular_range();
+        let image = map.regular_image();
+        // Against the general image of the regular range, within the parameter resolution.
+        let general = map.image(regular.lo(), regular.hi());
+        for (special, general) in [(image.lo(), general.lo()), (image.hi(), general.hi())] {
+            assert!(
+                special == general || (special - general).abs() < 1e-12,
+                "{map:?}: {special} against {general}"
+            );
+        }
+        // A map that runs against its curve reaches the low end of the image at the high end of u.
+        let (first, last) = if map.is_increasing() {
+            (regular.lo(), regular.hi())
+        } else {
+            (regular.hi(), regular.lo())
+        };
+        for (t, u) in [(image.lo(), first), (image.hi(), last)] {
+            if t.is_finite() {
+                let back = map.inverse(t);
+                assert!((back - u).abs() < 1e-9, "{map:?}: {t} maps back to {back}, not {u}");
+            }
+        }
+    }
+    let map = SectionMap::Hermite {
+        t_start: 0.0,
+        t_end: 1.0,
+        slope_start: 1.0,
+        slope_end: 1.0,
+    };
+    assert_eq!(map.regular_image(), Range::ALL);
+}
+
+#[test]
+fn the_spans_of_a_line_under_a_map_that_folds_end_where_it_folds() {
+    // A line has one span over all of its parameter: held to the image of the regular range, the span of the section
+    // under the folding map beyond its end runs from the end to where it folds.
+    let map = SectionMap::Hermite {
+        t_start: 0.0,
+        t_end: 26.012753600220726,
+        slope_start: 26.012753600220726,
+        slope_end: 15.25706760701669,
+    };
+    let line = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 1.0), Vec3::X));
+    let s = LoftSurface::new(
+        vec![segment(), LoftSection::new(line, map)],
+        LoftBlend::new(&[0.0, 1.0]),
+    );
+    let regular = map.regular_range();
+    assert!(regular.hi().is_finite(), "{regular:?}");
+    let width = s.span_widths((1.0 + regular.hi()) / 2.0, 0.5).x;
+    assert!(
+        (width - (regular.hi() - 1.0)).abs() < 1e-9,
+        "{width} against {regular:?}"
+    );
+}

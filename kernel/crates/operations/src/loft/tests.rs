@@ -144,7 +144,7 @@ fn a_square_against_a_turned_square_is_shifted_to_the_nearest_corners() {
     // Turned by 30°, listed from the corner at 165°, so that the shift is not 0.
     let turned = regular(4, sqrt(2.0), PI / 4.0 + PI / 6.0 + FRAC_PI_2, (0.0, 0.0));
     let top = sheet(&mut world, &[polygon(&turned, 5.0)], 5.0, false);
-    let m = match_sections(&mut world, &[bottom, top], None, &[]).expect("matches");
+    let m = match_sections(&mut world, &[bottom, top], None, &[], &[]).expect("matches");
     assert_eq!(world.edges().live(), 8, "no split");
     assert_consistent(&world, &m);
     let rails = rail_points(&world, &m);
@@ -169,7 +169,7 @@ fn a_square_against_one_turned_by_45_degrees_takes_the_first_of_the_tied_shifts(
     let bottom = sheet(&mut world, &[square(0.0)], 0.0, false);
     let turned = regular(4, sqrt(2.0), 0.0, (0.0, 0.0));
     let top = sheet(&mut world, &[polygon(&turned, 5.0)], 5.0, false);
-    let m = match_sections(&mut world, &[bottom, top], None, &[]).expect("matches");
+    let m = match_sections(&mut world, &[bottom, top], None, &[], &[]).expect("matches");
     // (−1, −1) lies as far from (−√2, 0) as from (0, −√2); the first of the two in the order of the loop is taken.
     let rails = rail_points(&world, &m);
     assert!(rails[0][1].dist(Vec3::new(-sqrt(2.0), 0.0, 5.0)) < 1e-12);
@@ -186,7 +186,7 @@ fn a_section_turned_upside_down_is_read_backwards() {
         5.0,
         true,
     );
-    let m = match_sections(&mut world, &[bottom, top], None, &[]).expect("matches");
+    let m = match_sections(&mut world, &[bottom, top], None, &[], &[]).expect("matches");
     let courses = courses(&m.sections).expect("the course of a matched loft");
     assert!(!courses[0].reversed);
     assert!(courses[1].reversed);
@@ -223,7 +223,7 @@ fn a_circle_against_a_rectangle_is_split_in_the_direction_of_the_start_corner() 
             false,
         );
         let start = vertex_at(&world, Vec3::new(x, y, 0.0));
-        let m = match_sections(&mut world, &[rectangle, round], Some(start), &[]).expect("matches");
+        let m = match_sections(&mut world, &[rectangle, round], Some(start), &[], &[]).expect("matches");
         assert_consistent(&world, &m);
         let rails = rail_points(&world, &m);
         assert_eq!(rails.len(), 4, "the circle in four arcs");
@@ -251,7 +251,7 @@ fn a_circle_before_a_square_is_split_at_the_polar_directions_of_its_corners() {
     let round = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
     let top = sheet(&mut world, &[square(4.0)], 4.0, false);
     // Without a start the reference is the first section with vertices, the square, from the start of its loop.
-    let m = match_sections(&mut world, &[round, top], None, &[]).expect("matches");
+    let m = match_sections(&mut world, &[round, top], None, &[], &[]).expect("matches");
     assert_consistent(&world, &m);
     let rails = rail_points(&world, &m);
     assert!(rails[0][1].dist(Vec3::new(-1.0, -1.0, 4.0)) < 1e-12);
@@ -270,7 +270,7 @@ fn an_ellipse_against_a_square_is_split_in_equal_parameter_arcs_from_the_nearest
     let ellipse = Curve::Ellipse(Ellipse::new(frame, 3.0, 1.5));
     let bottom = sheet(&mut world, &[ring(ellipse.clone(), Direction::Along)], 0.0, false);
     let top = sheet(&mut world, &[square(4.0)], 4.0, false);
-    let m = match_sections(&mut world, &[bottom, top], None, &[]).expect("matches");
+    let m = match_sections(&mut world, &[bottom, top], None, &[], &[]).expect("matches");
     assert_consistent(&world, &m);
     let (t, _) = ellipse.project(Vec3::new(-1.0, -1.0, 4.0), 0.0, TAU);
     let rails = rail_points(&world, &m);
@@ -303,7 +303,7 @@ fn two_rings_on_one_axis_lie_seam_on_seam() {
     // the general rule gives seam on seam.
     let ellipse = Curve::Ellipse(Ellipse::new(frame, 3.0, 2.5));
     let top = sheet(&mut world, &[ring(ellipse, Direction::Along)], 5.0, false);
-    let m = match_sections(&mut world, &[bottom, top], None, &[]).expect("matches");
+    let m = match_sections(&mut world, &[bottom, top], None, &[], &[]).expect("matches");
     assert_consistent(&world, &m);
     assert_eq!(world.vertices().live(), 0, "no split");
     assert_eq!(m.loops[0].pieces.len(), 1);
@@ -333,7 +333,7 @@ fn a_ring_begins_at_its_point_nearest_to_the_start_of_the_ring_before() {
     let upper = Frame::new(Vec3::new(0.0, -5.08, 12.7), Vec3::Z, -Vec3::X).expect("not parallel");
     let ellipse = Curve::Ellipse(Ellipse::new(upper, 1.5875, 0.635));
     let top = sheet(&mut world, &[ring(ellipse.clone(), Direction::Along)], 12.7, false);
-    let m = match_sections(&mut world, &[bottom, top], None, &[]).expect("matches");
+    let m = match_sections(&mut world, &[bottom, top], None, &[], &[]).expect("matches");
     assert_consistent(&world, &m);
     assert_eq!(world.vertices().live(), 0, "no split");
     let pieces = &m.loops[0].pieces[0];
@@ -364,7 +364,7 @@ fn a_ring_split_against_points_is_matched_to_the_point_nearest_to_its_first_spli
     let centre = Vec3::new(0.0, -3.71, 5.0);
     let above = sheet(&mut world, &[circle(centre, 2.0, Direction::Along)], 5.0, false);
     let start = vertex_at(&world, Vec3::new(-5.0, 0.0, 0.0));
-    let m = match_sections(&mut world, &[below, above], Some(start), &[]).expect("matches");
+    let m = match_sections(&mut world, &[below, above], Some(start), &[], &[]).expect("matches");
     assert_consistent(&world, &m);
     let rails = rail_points(&world, &m);
     let first = centre + (Vec3::new(-5.0, 0.0, 5.0) - centre).normalized().expect("apart") * 2.0;
@@ -388,7 +388,7 @@ fn a_triangle_against_a_square_is_matched_by_fraction_and_its_long_side_halved()
         false,
     );
     let top = sheet(&mut world, &[square(5.0)], 5.0, false);
-    let m = match_sections(&mut world, &[triangle, top], None, &[]).expect("matches");
+    let m = match_sections(&mut world, &[triangle, top], None, &[], &[]).expect("matches");
     assert_consistent(&world, &m);
     // Fractions 0, 0.29, 0.71 against 0, 0.25, 0.5, 0.75: the hypotenuse holds the corner (1, 1), and is halved.
     let rails = rail_points(&world, &m);
@@ -412,7 +412,7 @@ fn a_square_against_a_hexagon_halves_two_sides_and_resolves_ties_by_the_order_of
     // A regular hexagon with a corner at 225°, listed from the corner at 345°.
     let hexagon = regular(6, 1.5, 5.0 * PI / 4.0 + 2.0 * PI / 3.0, (0.0, 0.0));
     let top = sheet(&mut world, &[polygon(&hexagon, 5.0)], 5.0, false);
-    let m = match_sections(&mut world, &[bottom, top], None, &[]).expect("matches");
+    let m = match_sections(&mut world, &[bottom, top], None, &[], &[]).expect("matches");
     assert_consistent(&world, &m);
     let rails = rail_points(&world, &m);
     assert_eq!(rails.len(), 6);
@@ -446,7 +446,7 @@ fn a_start_on_the_middle_section_matches_to_both_sides() {
         false,
     );
     let start = vertex_at(&world, Vec3::new(2.0, 1.0, 3.0));
-    let m = match_sections(&mut world, &[below, middle, above], Some(start), &[]).expect("matches");
+    let m = match_sections(&mut world, &[below, middle, above], Some(start), &[], &[]).expect("matches");
     assert_consistent(&world, &m);
     assert_eq!(m.loops[0].rails[0][1], start);
     let rails = rail_points(&world, &m);
@@ -473,7 +473,7 @@ fn a_poorer_reference_is_split_together_with_every_section_matched_before() {
     let start = vertex_at(&world, Vec3::new(-1.0, -1.0, 3.0));
     // The triangle above is split to the four pieces of the square first; then the hexagon below splits the square,
     // and the triangle with it.
-    let m = match_sections(&mut world, &[below, middle, above], Some(start), &[]).expect("matches");
+    let m = match_sections(&mut world, &[below, middle, above], Some(start), &[], &[]).expect("matches");
     assert_consistent(&world, &m);
     assert_eq!(m.loops[0].pieces.len(), 6);
     let rails = rail_points(&world, &m);
@@ -495,7 +495,7 @@ fn holes_are_matched_to_the_nearest_hole() {
     let bottom = sheet(&mut world, &[outer(0.0), hole(-2.0, 0.0), hole(2.0, 0.0)], 0.0, false);
     // Listed the other way round above.
     let top = sheet(&mut world, &[outer(5.0), hole(2.2, 5.0), hole(-2.2, 5.0)], 5.0, false);
-    let m = match_sections(&mut world, &[bottom, top], None, &[]).expect("matches");
+    let m = match_sections(&mut world, &[bottom, top], None, &[], &[]).expect("matches");
     assert_consistent(&world, &m);
     assert_eq!(m.loops.len(), 3);
     for chain in &m.loops[1..] {
@@ -515,7 +515,7 @@ fn failures_of_the_matching() {
     let a = sheet(&mut world, &[square(0.0)], 0.0, false);
     let b = sheet(&mut world, &[square(1e-4)], 1e-4, false);
     assert_eq!(
-        match_sections(&mut world, &[a, b], None, &[]).err(),
+        match_sections(&mut world, &[a, b], None, &[], &[]).err(),
         Some(LoftError::TooShort(1))
     );
 
@@ -537,7 +537,7 @@ fn failures_of_the_matching() {
         .planar_sheet(upright, &[lp], name(Token::Region, 2), name(Token::Body, 2))
         .expect("a valid profile");
     assert_eq!(
-        match_sections(&mut world, &[a, b], None, &[]).err(),
+        match_sections(&mut world, &[a, b], None, &[], &[]).err(),
         Some(LoftError::SectionAlongLoft(1))
     );
 
@@ -547,7 +547,7 @@ fn failures_of_the_matching() {
     let a = sheet(&mut world, &[square(0.0), hole], 0.0, false);
     let b = sheet(&mut world, &[square(5.0)], 5.0, false);
     assert_eq!(
-        match_sections(&mut world, &[a, b], None, &[]).err(),
+        match_sections(&mut world, &[a, b], None, &[], &[]).err(),
         Some(LoftError::LoopCountMismatch(1))
     );
 
@@ -568,7 +568,7 @@ fn failures_of_the_matching() {
         false,
     );
     assert_eq!(
-        match_sections(&mut world, &[a, b], None, &[]).err(),
+        match_sections(&mut world, &[a, b], None, &[], &[]).err(),
         Some(LoftError::HolesAmbiguous(1))
     );
 
@@ -594,7 +594,7 @@ fn failures_of_the_matching() {
     let b = sheet(&mut world, &[polygon(&richer, 5.0)], 5.0, false);
     let edges = world.edges().live();
     assert_eq!(
-        match_sections(&mut world, &[a, b], None, &[]).err(),
+        match_sections(&mut world, &[a, b], None, &[], &[]).err(),
         Some(LoftError::PieceTooShort(0))
     );
     assert_eq!(
@@ -617,7 +617,7 @@ fn two_corners_that_would_fall_to_one_are_matched_by_the_least_sum_of_fractions(
     let a = sheet(&mut world, &[poorer], 0.0, false);
     let octagon = regular(8, sqrt(2.0), 5.0 * PI / 4.0, (1.0, 1.0));
     let b = sheet(&mut world, &[polygon(&octagon, 5.0)], 5.0, false);
-    let m = match_sections(&mut world, &[a, b], None, &[]).expect("matches");
+    let m = match_sections(&mut world, &[a, b], None, &[], &[]).expect("matches");
     assert_consistent(&world, &m);
     let rails = rail_points(&world, &m);
     assert_eq!(rails.len(), 8);
@@ -670,7 +670,7 @@ fn a_connection_matches_the_corners_it_connects_and_the_others_in_order() {
         &[bottom, top],
         &[Vec3::new(1.0, 1.0, 0.0), Vec3::new(-1.0, 1.0, 5.0)],
     );
-    let m = match_sections(&mut world, &[bottom, top], None, &[twist]).expect("matches");
+    let m = match_sections(&mut world, &[bottom, top], None, &[twist], &[]).expect("matches");
     assert_eq!(world.edges().live(), 8, "no split");
     assert_consistent(&world, &m);
     let rails = rail_points(&world, &m);
@@ -696,7 +696,7 @@ fn a_connection_where_the_rules_put_a_side_edge_changes_nothing() {
         let bottom = sheet(&mut world, &[square(0.0)], 0.0, false);
         let turned = regular(4, sqrt(2.0), PI / 4.0 + PI / 6.0 + FRAC_PI_2, (0.0, 0.0));
         let top = sheet(&mut world, &[polygon(&turned, 5.0)], 5.0, false);
-        let rails = world.loft_rails(&[bottom, top], None, &[]).expect("matches");
+        let rails = world.loft_rails(&[bottom, top], None, &[], &[]).expect("matches");
         let connections = if connected {
             vec![SheetConnection {
                 points: rails[2].points.clone(),
@@ -704,7 +704,7 @@ fn a_connection_where_the_rules_put_a_side_edge_changes_nothing() {
         } else {
             vec![]
         };
-        let m = match_sections(&mut world, &[bottom, top], None, &connections).expect("matches");
+        let m = match_sections(&mut world, &[bottom, top], None, &connections, &[]).expect("matches");
         let mut rails = rail_points(&world, &m);
         rails.sort_by(|a, b| angle_of(a[0]).total_cmp(&angle_of(b[0])));
         rails
@@ -721,7 +721,7 @@ fn a_connection_inside_edges_splits_them_there_and_matches_the_corners_in_order(
     // turn on, and both midpoints become split points.
     let points = [Vec3::new(0.0, -1.0, 0.0), Vec3::new(1.0, 0.0, 5.0)];
     let c = connection(&world, &[bottom, top], &points);
-    let m = match_sections(&mut world, &[bottom, top], None, &[c]).expect("matches");
+    let m = match_sections(&mut world, &[bottom, top], None, &[c], &[]).expect("matches");
     assert_eq!(world.edges().live(), 10, "one split per section");
     assert_consistent(&world, &m);
     let rails = rail_points(&world, &m);
@@ -749,7 +749,7 @@ fn a_connection_of_two_circles_begins_both_there_without_a_split() {
     );
     let points = [Vec3::new(0.0, 2.0, 0.0), Vec3::new(-2.0, 0.0, 5.0)];
     let c = connection(&world, &[below, above], &points);
-    let m = match_sections(&mut world, &[below, above], None, &[c]).expect("matches");
+    let m = match_sections(&mut world, &[below, above], None, &[c], &[]).expect("matches");
     assert_eq!(world.edges().live(), 2, "no split");
     assert_consistent(&world, &m);
     assert!(m.loops[0].rails.is_empty(), "no side edge");
@@ -775,7 +775,7 @@ fn two_connections_of_two_circles_split_both_into_two_arcs() {
     let at = |a: f64, z: f64| Vec3::new(2.0 * cos(a), 2.0 * sin(a), z);
     let first = connection(&world, &[below, above], &[at(0.0, 0.0), at(FRAC_PI_2, 5.0)]);
     let second = connection(&world, &[below, above], &[at(PI, 0.0), at(PI, 5.0)]);
-    let m = match_sections(&mut world, &[below, above], None, &[first, second]).expect("matches");
+    let m = match_sections(&mut world, &[below, above], None, &[first, second], &[]).expect("matches");
     assert_eq!(world.edges().live(), 4);
     assert_consistent(&world, &m);
     let rails = rail_points(&world, &m);
@@ -808,7 +808,7 @@ fn a_circle_against_a_square_through_a_connection_is_split_by_the_fractions_from
             [corner, on_circle]
         };
         let c = connection(&world, &bodies, &at);
-        let m = match_sections(&mut world, &bodies, None, &[c]).expect("matches");
+        let m = match_sections(&mut world, &bodies, None, &[c], &[]).expect("matches");
         assert_consistent(&world, &m);
         let rails = rail_points(&world, &m);
         assert_eq!(rails.len(), 4, "the circle in four arcs");
@@ -838,14 +838,14 @@ fn connections_that_cross_fail_before_anything_is_split() {
     let third = connection(&world, &[bottom, top], &[b[2], t[1]]);
     let edges = world.edges().live();
     assert_eq!(
-        match_sections(&mut world, &[bottom, top], None, &[first.clone(), second, third]).err(),
+        match_sections(&mut world, &[bottom, top], None, &[first.clone(), second, third], &[]).err(),
         Some(LoftError::ConnectionsCross(1))
     );
     assert_eq!(world.edges().live(), edges, "nothing is split");
     // Two at one point of the first section.
     let other = connection(&world, &[bottom, top], &[b[0], t[2]]);
     assert_eq!(
-        match_sections(&mut world, &[bottom, top], None, &[first, other]).err(),
+        match_sections(&mut world, &[bottom, top], None, &[first, other], &[]).err(),
         Some(LoftError::ConnectionsCross(0))
     );
     // Two within the tolerance of the section, 10⁻⁵, of one corner, apart by more than it: they would begin one piece.
@@ -853,7 +853,7 @@ fn connections_that_cross_fail_before_anything_is_split() {
     let near = connection(&world, &[bottom, top], &[b[1], left]);
     let near_too = connection(&world, &[bottom, top], &[b[2], right]);
     assert_eq!(
-        match_sections(&mut world, &[bottom, top], None, &[near, near_too]).err(),
+        match_sections(&mut world, &[bottom, top], None, &[near, near_too], &[]).err(),
         Some(LoftError::ConnectionsCross(1))
     );
 }
@@ -875,11 +875,11 @@ fn the_rails_of_a_loft_are_where_the_matching_puts_its_side_edges() {
             })
             .collect()
     };
-    let rails = world.loft_rails(&bodies, None, &[]).expect("matches");
+    let rails = world.loft_rails(&bodies, None, &[], &[]).expect("matches");
     assert!(rails.iter().all(|r| r.connection.is_none()), "no connections");
     let planned = at(&rails, &world);
     assert_eq!(world.edges().live(), 5, "nothing is split");
-    let m = match_sections(&mut world, &bodies, None, &[]).expect("matches");
+    let m = match_sections(&mut world, &bodies, None, &[], &[]).expect("matches");
     let built = rail_points(&world, &m);
     assert_eq!(planned.len(), built.len());
     for (p, b) in planned.iter().zip(&built) {
@@ -897,7 +897,7 @@ fn the_rails_of_rings_are_the_one_piece_where_each_begins() {
         5.0,
         false,
     );
-    let rails = world.loft_rails(&[below, above], None, &[]).expect("matches");
+    let rails = world.loft_rails(&[below, above], None, &[], &[]).expect("matches");
     assert_eq!(rails.len(), 1, "one piece");
     let points: Vec<Vec3> = rails[0]
         .points
@@ -922,7 +922,7 @@ fn a_rail_tells_the_connection_it_runs_through() {
         &bodies,
         &[Vec3::new(-1.0, -1.0, 0.0), Vec3::new(-1.0, -1.0, 5.0)],
     );
-    let rails = world.loft_rails(&bodies, None, &[first, second]).expect("matches");
+    let rails = world.loft_rails(&bodies, None, &[first, second], &[]).expect("matches");
     assert_eq!(rails.len(), 5, "four corners and the middle of a side");
     let point = |r: &LoftRail| world.edge(r.points[0].edge).curve().eval(r.points[0].t);
     for rail in &rails {

@@ -166,6 +166,9 @@ impl Coded for ParameterError {
             ParameterError::ConnectionNotOnSection { connection } => {
                 data.segment("ConnectionNotOnSection").number(f64::from(*connection));
             }
+            ParameterError::GuideNotCurve { guide } => {
+                data.segment("GuideNotCurve").objects([guide]);
+            }
             ParameterError::PathOffProfile { distance } => {
                 data.segment("PathOffProfile").number(*distance);
             }
@@ -428,6 +431,19 @@ impl Coded for LoftError {
             }
             LoftError::ConnectionsCross(section) => {
                 data.segment("ConnectionsCross").number(f64::from(*section));
+            }
+            LoftError::GuideMissesSection { guide, section } => {
+                data.segment("GuideMissesSection")
+                    .number(f64::from(*guide))
+                    .number(f64::from(*section));
+            }
+            LoftError::GuideMeetsSectionTwice { guide, section } => {
+                data.segment("GuideMeetsSectionTwice")
+                    .number(f64::from(*guide))
+                    .number(f64::from(*section));
+            }
+            LoftError::GuideReverses(guide) => {
+                data.segment("GuideReverses").number(f64::from(*guide));
             }
             LoftError::Reverses(end) => {
                 data.segment("Reverses").segment(match end {
@@ -869,6 +885,40 @@ mod tests {
         assert_eq!(
             (view.code.as_str(), view.numbers),
             ("Parameter.ConnectionNotOnSection", vec![2.0])
+        );
+        let guide = Name::numbered(None, Token::Arc, 4);
+        let view = error_view(
+            &failure(
+                LoftError::GuideMissesSection { guide: 0, section: 1 },
+                vec![guide.clone(), sketch.clone()],
+            ),
+            &mut names,
+        );
+        assert_eq!(
+            (view.code.as_str(), view.numbers, view.objects),
+            (
+                "Operation.Loft.GuideMissesSection",
+                vec![0.0, 1.0],
+                vec![names.id(&guide), names.id(&sketch)]
+            )
+        );
+        let view = error_view(
+            &failure(LoftError::GuideMeetsSectionTwice { guide: 0, section: 0 }, Vec::new()),
+            &mut names,
+        );
+        assert_eq!(view.code, "Operation.Loft.GuideMeetsSectionTwice");
+        let view = error_view(&failure(LoftError::GuideReverses(2), Vec::new()), &mut names);
+        assert_eq!(
+            (view.code.as_str(), view.numbers),
+            ("Operation.Loft.GuideReverses", vec![2.0])
+        );
+        let view = error_view(
+            &FeatureError::Parameter(ParameterError::GuideNotCurve { guide: guide.clone() }),
+            &mut names,
+        );
+        assert_eq!(
+            (view.code.as_str(), view.objects),
+            ("Parameter.GuideNotCurve", vec![names.id(&guide)])
         );
     }
 

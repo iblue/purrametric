@@ -40,7 +40,7 @@ pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
         Surface::Cone(s) => project_analytic(s, point, uv),
         Surface::Sphere(s) => project_analytic(s, point, uv),
         Surface::Torus(s) => project_analytic(s, point, uv),
-        Surface::Nurbs(_) | Surface::Loft(_) => project_general(surface, point, uv),
+        Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_) => project_general(surface, point, uv),
         Surface::Sweep(sweep) => project_sweep(surface, sweep, point, uv),
         Surface::Blend(b) => b.nearest(point, uv, PROJECTION_TARGET),
         Surface::Extrusion(s) => project_extrusion(surface, s, point, uv),
@@ -686,7 +686,9 @@ impl<'s> OntoSurface<'s> {
     pub(crate) fn new(surface: &'s Surface, uv: Box2) -> OntoSurface<'s> {
         assert!(!uv.is_empty(), "a projection needs a range, got the empty box");
         let general = match surface {
-            Surface::Nurbs(_) | Surface::Sweep(_) | Surface::Loft(_) => Some(General::new(surface, uv)),
+            Surface::Nurbs(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) => {
+                Some(General::new(surface, uv))
+            }
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)

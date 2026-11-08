@@ -29,7 +29,7 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Matrix, Range, Roots, Transform, Vec2, Vec3, Vector, compare_exact, cross_of_ranges,
+    BitHash, Box2, Box3, Matrix, Range, Roots, Transform, Vec2, Vec3, Vector, compare_exact, composed, cross_of_ranges,
     is_sliver, larger_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
 };
 
@@ -461,11 +461,7 @@ impl SectionMap {
         let e = self.extensions()[end];
         let ell = e.length;
         let at = |s: f64| e.at(s)[0];
-        let transition = smaller_exact(
-            ell,
-            e.reach,
-            "the end of the transition and the reach of the extension, the nearer of which ends its regular part",
-        );
+        let transition = Self::regular_transition(&e);
         let sign = if (end == 1) == self.is_increasing() { 1.0 } else { -1.0 };
         let within = compare_exact(
             t * sign,
@@ -485,6 +481,49 @@ impl SectionMap {
             "the parameter {t} lies beyond the regular range of the map {self:?}"
         );
         ell + (t - at(ell)) / (e.outward + e.bend * (ell / 2.0))
+    }
+
+    /// The s at which the regular part of the transition of the extension `e` ends: the end ℓ of the transition, or the
+    /// reach where the extension folds within it. The reach of an extension that folds is never longer than its
+    /// transition, so beyond this s the extension is regular for every s or not at all.
+    fn regular_transition(e: &Extension<f64>) -> f64 {
+        smaller_exact(
+            e.length,
+            e.reach,
+            "the end of the transition and the reach of the extension, the nearer of which ends its regular part",
+        )
+    }
+
+    /// The range of the parameter of the curve over the regular range in u ([`SectionMap::regular_range`]): at an end
+    /// that folds the image of its reach on the extension, with the bits at which [`SectionMap::inverse`] ends the
+    /// regular part; ±∞ in the direction of the map at an end that never folds.
+    ///
+    /// Decision: not [`SectionMap::image`] over the regular range. That evaluates u = 1 + reach, whose s = u − 1
+    /// rounds off the reach, and its image lay a few ulps beyond the end the inverse knows: the span of a section
+    /// held to it and mapped back aborted (a loft between a fillet arc and a line, 26 mm long, under a cubic map that
+    /// folds 3 mm beyond its end).
+    ///
+    /// # Cost
+    /// O(1), a square root per end at most.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SectionMap;
+    /// use pm_numerics::Range;
+    ///
+    /// assert_eq!(SectionMap::Affine { t_start: 2.0, t_end: 1.0 }.regular_image(), Range::ALL);
+    /// ```
+    pub fn regular_image(&self) -> Range {
+        let sign = if self.is_increasing() { 1.0 } else { -1.0 };
+        let [start, end] = self.extensions();
+        let reached = |e: &Extension<f64>, outward: f64| {
+            if e.reach.is_finite() {
+                e.at(Self::regular_transition(e))[0]
+            } else {
+                outward * f64::INFINITY
+            }
+        };
+        Range::spanning(reached(&start, -sign), reached(&end, sign))
     }
 
     /// The root of φ(u) − t on [a, b], where the map brackets t.
@@ -670,16 +709,10 @@ impl LoftSection {
     pub fn derivatives(&self, u: f64, order: usize) -> [Vec3; MAX_DERIVATIVE_ORDER + 1] {
         let f = self.map.derivatives(u);
         let c = self.curve.derivatives(f[0], order);
-        let mut p = [Vec3::ZERO; MAX_DERIVATIVE_ORDER + 1];
-        p[0] = c.at(0);
-        if order >= 1 {
-            p[1] = c.at(1) * f[1];
-        }
-        if order >= 2 {
-            p[2] = c.at(2) * (f[1] * f[1]) + c.at(1) * f[2];
-        }
-        if order >= 3 {
-            p[3] = c.at(3) * (f[1] * f[1] * f[1]) + c.at(2) * (3.0 * f[1] * f[2]) + c.at(1) * f[3];
+        let outer = std::array::from_fn(|k| if k <= order { c.at(k) } else { Vec3::ZERO });
+        let mut p = composed(outer, f);
+        for slot in p.iter_mut().skip(order + 1) {
+            *slot = Vec3::ZERO;
         }
         p
     }
@@ -906,10 +939,10 @@ impl LoftSection {
         }
     }
 
-    /// `t` held in the image of the regular range of the map, where the inverse is defined.
+    /// `t` held in the image of the regular range of the map ([`SectionMap::regular_image`]), where the inverse is
+    /// defined.
     fn held(&self, t: f64) -> f64 {
-        let regular = self.map.regular_range();
-        let image = self.map.image(regular.lo(), regular.hi());
+        let image = self.map.regular_image();
         smaller_exact(
             larger_exact(t, image.lo(), "a parameter held in a range; a tie changes nothing"),
             image.hi(),
@@ -1379,7 +1412,7 @@ impl LoftSurface {
     /// derivatives sum to 0, with c and c′ the middles of the boxes of section 0. Summed about a reference, the ranges do
     /// not grow with the distance of the surface from the origin, and a wide range of a weight multiplies only the
     /// spread of the sections about it.
-    fn derivative_ranges(&self, region: Box2) -> ([Range; 3], [Range; 3]) {
+    pub(crate) fn derivative_ranges(&self, region: Box2) -> ([Range; 3], [Range; 3]) {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
         let first = &self.sections[0];
         let reference = middle_of(&ranges_of(&first.bounding_box(u0, u1)));
@@ -1401,6 +1434,15 @@ impl LoftSurface {
             );
         }
         (su, sv)
+    }
+
+    /// The same loft under the rigid motion `t`: every curve transformed ([`LoftSection::transformed`]), the maps and
+    /// the weights kept. What [`SurfaceEval::transformed`] wraps, and what a guided loft moves its loft with.
+    pub(crate) fn moved(&self, t: &Transform) -> LoftSurface {
+        LoftSurface {
+            sections: self.sections.iter().map(|s| s.transformed(t)).collect(),
+            blend: self.blend.clone(),
+        }
     }
 
     /// The curve of the line `line` on this surface, closing with the period of the surface in u where it has one along
@@ -1675,12 +1717,9 @@ impl SurfaceEval for LoftSurface {
         Vec2::new(hi - lo, v1 - v0)
     }
 
-    /// Every curve transformed ([`LoftSection::transformed`]), the maps and the weights kept.
+    /// Every curve transformed ([`LoftSurface::moved`]).
     fn transformed(&self, t: &Transform) -> Surface {
-        Surface::Loft(Arc::new(LoftSurface {
-            sections: self.sections.iter().map(|s| s.transformed(t)).collect(),
-            blend: self.blend.clone(),
-        }))
+        Surface::Loft(Arc::new(self.moved(t)))
     }
 }
 

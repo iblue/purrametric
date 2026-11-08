@@ -1712,7 +1712,12 @@ impl Surface {
             }
             (Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_), Symmetry::Translation(_))
             | (
-                Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_),
+                Surface::Nurbs(_)
+                | Surface::Extrusion(_)
+                | Surface::Blend(_)
+                | Surface::Sweep(_)
+                | Surface::Loft(_)
+                | Surface::GuidedLoft(_),
                 _,
             ) => false,
         }

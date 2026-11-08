@@ -9,12 +9,12 @@ use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Circle, Curve, CurveEval, Ellipse, Frame, PCurveEval, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec3, cos, sin, sqrt};
+use pm_numerics::{Vec3, asin, cos, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, CheckScope, Closedness, Direction, World};
 
 use super::tests::{angle_of, circle, connection, polygon, regular, ring, sheet, square, vertex_at};
-use super::{LoftCell, LoftError, SheetConnection};
+use super::{LoftCell, LoftError, SheetConnection, SheetGuide};
 use crate::prelude::*;
 use crate::tests::{assert_mesh_encloses, entity, name, name_edges_and_vertices, segment};
 use crate::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
@@ -53,8 +53,19 @@ fn lofted_through(
     start: Option<pm_topology::VertexId>,
     connections: &[SheetConnection],
 ) -> (BodyId, f64, usize) {
+    lofted_along(world, sections, start, connections, &[])
+}
+
+/// As [`lofted`], through the connections `connections` and along the guides `guides`.
+fn lofted_along(
+    world: &mut World,
+    sections: &[BodyId],
+    start: Option<pm_topology::VertexId>,
+    connections: &[SheetConnection],
+    guides: &[SheetGuide],
+) -> (BodyId, f64, usize) {
     let solid = world
-        .loft(sections, start, connections, name(Token::Body, 2), namer())
+        .loft(sections, start, connections, guides, name(Token::Body, 2), namer())
         .expect("a loft");
     for &s in sections {
         world.remove_body(s);
@@ -444,7 +455,7 @@ fn every_cell_is_named_once_by_what_it_arises_from() {
     let b = sheet(&mut world, &[square(4.0)], 4.0, false);
     let mut cells = Vec::new();
     world
-        .loft(&[a, b], None, &[], name(Token::Body, 2), |w, cell| {
+        .loft(&[a, b], None, &[], &[], name(Token::Body, 2), |w, cell| {
             cells.push(format!("{cell:?}"));
             match cell {
                 LoftCell::Side(edges) => {
@@ -487,7 +498,7 @@ fn failures_of_the_loft() {
     let mut world = World::new();
     let a = sheet(&mut world, &[square(0.0)], 0.0, false);
     let b = sheet(&mut world, &[square(1e-4)], 1e-4, false);
-    let result = world.loft(&[a, b], None, &[], name(Token::Body, 2), namer());
+    let result = world.loft(&[a, b], None, &[], &[], name(Token::Body, 2), namer());
     assert_eq!(result.err(), Some(LoftError::TooShort(1)));
 
     // A square below, a C-shape above: a piece of the square running along −x is matched to the inner side of the C
@@ -505,7 +516,7 @@ fn failures_of_the_loft() {
         (-2.0, 2.0),
     ];
     let b = sheet(&mut world, &[polygon(&c, 3.0)], 3.0, false);
-    let result = world.loft(&[a, b], None, &[], name(Token::Body, 2), namer());
+    let result = world.loft(&[a, b], None, &[], &[], name(Token::Body, 2), namer());
     assert!(matches!(result, Err(LoftError::Folds(_))), "{result:?}");
 
     // A square above tilted by 70° about x: its side along y folds where the side faces turn from leaving it upwards
@@ -540,7 +551,7 @@ fn failures_of_the_loft() {
         corners,
     };
     let b = tilted(&mut world, &[top], frame);
-    let result = world.loft(&[a, b], None, &[], name(Token::Body, 2), namer());
+    let result = world.loft(&[a, b], None, &[], &[], name(Token::Body, 2), namer());
     assert_eq!(result.err(), Some(LoftError::Folds(1)));
 
     // A circle of radius 2 below a circle of radius 1 tilted the same way: the side face leaves the tilted circle
@@ -549,7 +560,7 @@ fn failures_of_the_loft() {
     let a = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
     let top = ring(Curve::Circle(Circle::new(frame, 1.0)), Direction::Along);
     let b = tilted(&mut world, &[top], frame);
-    let result = world.loft(&[a, b], None, &[], name(Token::Body, 2), namer());
+    let result = world.loft(&[a, b], None, &[], &[], name(Token::Body, 2), namer());
     assert_eq!(result.err(), Some(LoftError::Reverses(SweepEnd::End)));
 
     // A hole that stays a cylinder of radius 1.45 inside a square of side 3 turned by 45° along the loft: the twisted
@@ -560,7 +571,7 @@ fn failures_of_the_loft() {
     let turned = regular(4, 1.5 * sqrt(2.0), FRAC_PI_2, (0.0, 0.0));
     let b = sheet(&mut world, &[polygon(&turned, 3.0), hole(3.0)], 3.0, false);
     let bodies = world.bodies().live();
-    let result = world.loft(&[a, b], None, &[], name(Token::Body, 2), namer());
+    let result = world.loft(&[a, b], None, &[], &[], name(Token::Body, 2), namer());
     assert_eq!(result.err(), Some(LoftError::CrossesItself));
     assert_eq!(world.bodies().live(), bodies, "the result is removed");
 }
@@ -622,6 +633,204 @@ fn connections_that_cross_fail() {
     );
     let second = connection(&world, &[a, b], &[Vec3::new(1.0, -1.0, 0.0), Vec3::new(-1.0, 1.0, 3.0)]);
     let third = connection(&world, &[a, b], &[Vec3::new(1.0, 1.0, 0.0), Vec3::new(1.0, -1.0, 3.0)]);
-    let result = world.loft(&[a, b], None, &[first, second, third], name(Token::Body, 2), namer());
+    let result = world.loft(
+        &[a, b],
+        None,
+        &[first, second, third],
+        &[],
+        name(Token::Body, 2),
+        namer(),
+    );
     assert_eq!(result.err(), Some(LoftError::ConnectionsCross(1)));
+}
+
+/// The arc of the circle about `centre` of radius `r` in the vertical plane through `centre` along the horizontal
+/// direction `out`, from where it meets the height `z0` to where it meets `z1` on the side of `out`, as a guide: its
+/// parameter rises from z0 to z1.
+fn arc_guide(centre: Vec3, r: f64, out: Vec3, (z0, z1): (f64, f64)) -> SheetGuide {
+    let frame = Frame::new(centre, out.cross(Vec3::Z), out).expect("a horizontal direction");
+    let at = |z: f64| asin((z - centre.z) / r);
+    SheetGuide {
+        curve: Curve::Circle(Circle::new(frame, r)),
+        t0: at(z0),
+        t1: at(z1),
+    }
+}
+
+/// The radius of the circle of the centres of the tube of the torus whose belt the guided lofts make: the tube of
+/// radius 2 about the height 1 meets the planes z = 0 and 2 in circles of radius 3, so 3 − √3.
+fn torus_axis_radius() -> f64 {
+    3.0 - sqrt(3.0)
+}
+
+/// The volume of the solid between z = 0 and 2 inside the torus about the z axis with the radii R = 3 − √3 and 2 about
+/// the height 1: π ∫ (R + √(4 − w²))² dw over [−1, 1] = π (2 R² + 2 R (√3 + 2π/3) + 22/3).
+fn torus_belt_volume() -> f64 {
+    let r = torus_axis_radius();
+    PI * (2.0 * r * r + 2.0 * r * (sqrt(3.0) + 2.0 * PI / 3.0) + 22.0 / 3.0)
+}
+
+/// The circle of radius `r` about the z axis at the height `z` as a sheet.
+fn disc(world: &mut World, r: f64, z: f64) -> BodyId {
+    sheet(world, &[circle(Vec3::new(0.0, 0.0, z), r, Direction::Along)], z, false)
+}
+
+/// The meridian of that torus on the side of `out`, from z = 0 to 2: it leaves the circles of radius 3 there at 60° to
+/// their planes and bulges out to 3 − √3 + 2 halfway.
+fn meridian(out: Vec3) -> SheetGuide {
+    arc_guide(
+        Vec3::new(0.0, 0.0, 1.0) + out * torus_axis_radius(),
+        2.0,
+        out,
+        (0.0, 2.0),
+    )
+}
+
+#[test]
+fn two_meridians_guide_two_circles_into_a_belt_of_a_torus() {
+    let mut world = World::new();
+    let (a, b) = (disc(&mut world, 3.0, 0.0), disc(&mut world, 3.0, 2.0));
+    let guides = [meridian(Vec3::X), meridian(-Vec3::X)];
+    let (solid, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &guides);
+    assert_eq!(faces, 4, "two caps and a side face on each side of the guides");
+    assert_volume(volume, torus_belt_volume());
+    let guided = world
+        .body(solid)
+        .faces()
+        .filter(|f| matches!(f.surface(), Surface::GuidedLoft(_)))
+        .count();
+    assert_eq!(guided, 2);
+}
+
+#[test]
+fn one_meridian_guides_a_ring_into_the_same_belt() {
+    let mut world = World::new();
+    let (a, b) = (disc(&mut world, 3.0, 0.0), disc(&mut world, 3.0, 2.0));
+    let (_, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &[meridian(Vec3::X)]);
+    assert_eq!(faces, 3, "two caps and one side face, closed about the guide");
+    assert_volume(volume, torus_belt_volume());
+}
+
+#[test]
+fn two_meridians_guide_three_circles_on_the_torus_into_the_belt() {
+    let mut world = World::new();
+    let sections = [
+        disc(&mut world, 3.0, 0.0),
+        disc(&mut world, torus_axis_radius() + 2.0, 1.0),
+        disc(&mut world, 3.0, 2.0),
+    ];
+    let guides = [meridian(Vec3::X), meridian(-Vec3::X)];
+    let (_, volume, _) = lofted_along(&mut world, &sections, None, &[], &guides);
+    assert_volume(volume, torus_belt_volume());
+}
+
+#[test]
+fn a_straight_guide_between_two_sections_is_a_connection() {
+    let (h, side) = (3.0, 2.0);
+    let ends = [Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, -1.0, h)];
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(side, 0.0)], 0.0, false);
+    let b = sheet(&mut world, &[square_of(side, h)], h, false);
+    let twist = connection(&world, &[a, b], &ends);
+    let (_, through, faces_through) = lofted_through(&mut world, &[a, b], None, &[twist]);
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(side, 0.0)], 0.0, false);
+    let b = sheet(&mut world, &[square_of(side, h)], h, false);
+    let length = ends[0].dist(ends[1]);
+    let straight = SheetGuide {
+        curve: Curve::Line(pm_geometry::Line::new(ends[0], (ends[1] - ends[0]) * (1.0 / length))),
+        t0: 0.0,
+        t1: length,
+    };
+    let (solid, along, faces) = lofted_along(&mut world, &[a, b], None, &[], &[straight]);
+    assert_eq!(faces, faces_through);
+    assert_volume(along, through);
+    let guided = world
+        .body(solid)
+        .faces()
+        .filter(|f| matches!(f.surface(), Surface::GuidedLoft(_)))
+        .count();
+    assert_eq!(guided, 0, "the ruled sides of the loft, without a similarity");
+}
+
+#[test]
+fn a_guide_at_a_corner_moves_the_two_sides_beside_it_and_runs_along_their_edge() {
+    // A square of side 2 from z = 0 to 2, its corner (1, 1) guided along an arc that bulges out along the diagonal by
+    // s = √2 / 2: the two sides at that corner lean out to the arc, the others stay planar.
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(2.0, 0.0)], 0.0, false);
+    let b = sheet(&mut world, &[square_of(2.0, 2.0)], 2.0, false);
+    let out = Vec3::new(1.0, 1.0, 0.0) * (1.0 / sqrt(2.0));
+    let s = sqrt(2.0) / 2.0;
+    let r = (1.0 + s * s) / (2.0 * s);
+    let guide = arc_guide(Vec3::new(1.0, 1.0, 1.0) - out * (r - s), r, out, (0.0, 2.0));
+    let curve = guide.curve.clone();
+    let (solid, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &[guide]);
+    assert_eq!(faces, 6);
+    // The square plus at most a triangle of the full bulge on each of the two sides: 2 · ½ · 2 · s along the height.
+    assert!(volume > 8.0 && volume < 8.0 + 2.0 * s * 2.0, "{volume}");
+    let along = world.body(solid).edges().filter(|e| e.curve() == &curve).count();
+    assert_eq!(along, 1, "the side edge at the corner is the guide");
+    let guided = world
+        .body(solid)
+        .faces()
+        .filter(|f| matches!(f.surface(), Surface::GuidedLoft(_)))
+        .count();
+    assert_eq!(guided, 2);
+}
+
+#[test]
+fn failures_of_guides() {
+    let line = |from: Vec3, to: Vec3| SheetGuide {
+        curve: Curve::Line(pm_geometry::Line::new(from, (to - from) * (1.0 / from.dist(to)))),
+        t0: 0.0,
+        t1: from.dist(to),
+    };
+    let squares = |world: &mut World, heights: &[f64]| -> Vec<BodyId> {
+        heights
+            .iter()
+            .map(|&z| sheet(world, &[square_of(2.0, z)], z, false))
+            .collect()
+    };
+    let loft = |world: &mut World, bodies: &[BodyId], guide: SheetGuide| {
+        world
+            .loft(bodies, None, &[], &[guide], name(Token::Body, 2), namer())
+            .err()
+    };
+
+    // A guide off both squares.
+    let mut world = World::new();
+    let bodies = squares(&mut world, &[0.0, 3.0]);
+    let off = line(Vec3::new(5.0, 5.0, 0.0), Vec3::new(5.0, 5.0, 3.0));
+    assert_eq!(
+        loft(&mut world, &bodies, off),
+        Some(LoftError::GuideMissesSection { guide: 0, section: 0 })
+    );
+
+    // A guide across the first square, through two of its sides.
+    let mut world = World::new();
+    let bodies = squares(&mut world, &[0.0, 3.0]);
+    let across = line(Vec3::new(-2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0));
+    assert_eq!(
+        loft(&mut world, &bodies, across),
+        Some(LoftError::GuideMeetsSectionTwice { guide: 0, section: 0 })
+    );
+
+    // Sections at z = 0, 3 and 1.5 in this order, the guide up their corners: it meets them at 0, 3 and 1.5 along it.
+    let mut world = World::new();
+    let bodies = squares(&mut world, &[0.0, 3.0, 1.5]);
+    let up = line(Vec3::new(-1.0, -1.0, 0.0), Vec3::new(-1.0, -1.0, 3.0));
+    assert_eq!(loft(&mut world, &bodies, up), Some(LoftError::GuideReverses(0)));
+}
+
+#[test]
+fn the_side_edge_along_a_guide_is_planned_as_the_guide() {
+    let mut world = World::new();
+    let (a, b) = (disc(&mut world, 3.0, 0.0), disc(&mut world, 3.0, 2.0));
+    let guides = [meridian(Vec3::X), meridian(-Vec3::X)];
+    let rails = world.loft_rails(&[a, b], None, &[], &guides).expect("matches");
+    assert_eq!(rails.len(), 2);
+    let mut by_guide: Vec<(Option<usize>, Option<usize>)> = rails.iter().map(|r| (r.connection, r.guide)).collect();
+    by_guide.sort();
+    assert_eq!(by_guide, vec![(None, Some(0)), (None, Some(1))]);
 }

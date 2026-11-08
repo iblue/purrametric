@@ -92,6 +92,10 @@ describe('the codes of a loft', () => {
       'Operation.Loft.CrossesItself',
       'Operation.Loft.ConnectionsCross',
       'Parameter.ConnectionNotOnSection',
+      'Parameter.GuideNotCurve',
+      'Operation.Loft.GuideMissesSection',
+      'Operation.Loft.GuideMeetsSectionTwice',
+      'Operation.Loft.GuideReverses',
     ];
     for (const locale of LOCALES) {
       for (const code of codes) {
@@ -104,6 +108,8 @@ describe('the codes of a loft', () => {
         'loft.sectionsHint',
         'loft.start',
         'loft.startHint',
+        'loft.guides',
+        'loft.guidesHint',
       ]) {
         expect([locale, key, Object.hasOwn(DICTIONARIES[locale], key)]).toEqual([locale, key, true]);
       }

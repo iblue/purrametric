@@ -1516,10 +1516,12 @@ impl Builder<'_> {
     /// - `operationType` and the scope of the operation as for an extrude ([`Builder::sweep`]); the loft is one
     ///   feature, so an intersection is one too.
     /// - The start of the matching, which the program does not carry, as Onshape chooses it ([`Builder::loft_start`]).
+    /// - `connections` where `matchConnections` is true ([`Builder::loft_connection`]), and `guidesArray` where
+    ///   `addGuides` is true ([`Builder::loft_guide`]).
     ///
-    /// Guides, start and end conditions, connections, a spine, wire profiles, a body type and added sections are
-    /// options the kernel's loft does not have, each unsupported with its own reason; `false` for a switch of them is
-    /// its default and changes nothing.
+    /// Start and end conditions, a spine, wire profiles, a body type and added sections are options the kernel's loft
+    /// does not have, each unsupported with its own reason; `false` for a switch of them is its default and changes
+    /// nothing.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for an option or a value the kernel does not have, each with its own reason;
@@ -1537,9 +1539,9 @@ impl Builder<'_> {
         };
         for (key, value) in entries {
             let reason = match key.as_str() {
-                "sheetProfilesArray" | "operationType" | "connections" | "matchConnections" => continue,
-                "addGuides" | "addSections" if *value == Expr::Bool(false) => continue,
-                "guidesArray" | "addGuides" => "loft guides",
+                "sheetProfilesArray" | "operationType" | "connections" | "matchConnections" | "guidesArray"
+                | "addGuides" => continue,
+                "addSections" if *value == Expr::Bool(false) => continue,
                 "startCondition" | "startMagnitude" => "loft startCondition",
                 "endCondition" | "endMagnitude" => "loft endCondition",
                 "spine" => "loft spine",
@@ -1608,7 +1610,20 @@ impl Builder<'_> {
         } else {
             Vec::new()
         };
-        let sweep = Sweep::Loft { start, connections };
+        let guides = if map.get("addGuides") == Some(&Expr::Bool(true)) {
+            match map.get("guidesArray") {
+                Some(Expr::List(list)) => list.iter().map(|g| self.loft_guide(g)).collect::<Result<_, _>>()?,
+                None => Vec::new(),
+                Some(_) => return Err(syntax("the guides of a loft")),
+            }
+        } else {
+            Vec::new()
+        };
+        let sweep = Sweep::Loft {
+            start,
+            connections,
+            guides,
+        };
         let name = self.part.new_feature_name(sweep.token());
         self.features.insert(id.to_string(), name.clone());
         if kind == ResultKind::Add {
@@ -1687,6 +1702,71 @@ impl Builder<'_> {
             return point.map(|p| reference(state, p.clone())).transpose();
         }
         Ok(None)
+    }
+
+    /// The guide `{ "guideEntities": qUnion([…]), "guideDerivativeType": …, "guideDerivativeMagnitude": … }` of a loft:
+    /// the one curve its entities name, an entity of a sketch that is no point (`sQuery`) or the one edge an edge query
+    /// names ([`Builder::edge_names`]). The kernel's guide holds the position of the loft only, which is Onshape's
+    /// `DEFAULT`; its magnitude then means nothing.
+    ///
+    /// # Errors
+    /// [`TranslationError::Syntax`] for a guide without entities; [`TranslationError::Query`] if a query names no entity
+    /// a sketch has, or no edge; [`TranslationError::Unsupported`] for a guide of several entities or edges, for a point
+    /// of a sketch, for another query, and for a derivative type other than `DEFAULT`.
+    fn loft_guide(&self, guide: &Expr) -> Result<Reference, TranslationError> {
+        match guide.get("guideDerivativeType") {
+            None => {}
+            Some(Expr::Name(kind)) if kind.ends_with(".DEFAULT") => {}
+            Some(other) => {
+                return Err(TranslationError::Unsupported(format!(
+                    "loft guide derivative {}",
+                    describe(other)
+                )));
+            }
+        }
+        let entities = guide
+            .get("guideEntities")
+            .ok_or_else(|| syntax("the entities of a guide of a loft"))?;
+        let queries: Vec<&Expr> = match entities {
+            Expr::Call(_, args) => args
+                .iter()
+                .flat_map(|q| match q {
+                    Expr::List(list) => list.iter().collect(),
+                    one => vec![one],
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let query = match queries[..] {
+            [one] => one,
+            [] => return Err(syntax("the entities of a guide of a loft")),
+            _ => return Err(unsupported("a loft guide of several entities")),
+        };
+        if let Some((sketch, entity)) = sketch_entity(query) {
+            let name = self
+                .sketches
+                .get(sketch)
+                .and_then(|entities| entities.get(entity))
+                .cloned()
+                .ok_or_else(|| query_error("a guide a sketch has", query))?;
+            let solved = &self.sketch_entry(sketch)?.sketch;
+            let Ok(SketchObject::Entity(entity)) = solved.object(&name) else {
+                return Err(query_error("an entity of a sketch", query));
+            };
+            if matches!(solved.entity(entity).geometry, EntityGeometry::Point(_)) {
+                return Err(unsupported("a loft guide of a point"));
+            }
+            return reference(self.state(), name);
+        }
+        let edge = matches!(query, Expr::Call(_, args) if args.get(2) == Some(&Expr::Name("EDGE".to_string())));
+        if !edge {
+            return Err(TranslationError::Unsupported(format!("loft guide {}", describe(query))));
+        }
+        match self.edge_names(query)?.as_slice() {
+            [one] => reference(self.state(), one.clone()),
+            [] => Err(query_error("a guide named so", query)),
+            [_, _, ..] => Err(unsupported("a loft guide of several edges")),
+        }
     }
 
     /// The connection `{ "connectionEntities": qUnion([…]), "connectionEdgeQueries": …, "connectionEdgeParameters": … }`
@@ -2866,16 +2946,18 @@ impl Builder<'_> {
                 if self.features.get(id) != Some(&name) {
                     self.further.entry(id.to_string()).or_default().pop();
                 }
-                self.insert_tool(
-                    id,
-                    name,
-                    regions,
-                    &Sweep::Loft {
-                        start: None,
-                        connections: Vec::new(),
-                    },
-                    operation,
-                )
+                let Sweep::Loft {
+                    connections, guides, ..
+                } = sweep
+                else {
+                    panic!("only a loft has a start that lies on a section");
+                };
+                let unstarted = Sweep::Loft {
+                    start: None,
+                    connections: connections.clone(),
+                    guides: guides.clone(),
+                };
+                self.insert_tool(id, name, regions, &unstarted, operation)
             }
             Err(FeatureFailure {
                 error: FeatureError::Parameter(ParameterError::NothingRemoved),
@@ -3973,6 +4055,8 @@ enum Sweep {
         start: Option<Reference>,
         /// The connections of the program.
         connections: Vec<LoftConnection>,
+        /// The guides of the program.
+        guides: Vec<Reference>,
     },
 }
 
@@ -3991,11 +4075,16 @@ impl Sweep {
                 *flip,
                 operation,
             )),
-            Sweep::Loft { start, connections } => Feature::Loft(LoftFeature::new(
+            Sweep::Loft {
+                start,
+                connections,
+                guides,
+            } => Feature::Loft(LoftFeature::new(
                 name,
                 regions,
                 start.clone(),
                 connections.clone(),
+                guides.clone(),
                 operation,
             )),
         }
@@ -8640,7 +8729,6 @@ mod tests {
                 ", \"endCondition\" : LoftEndDerivativeType.NORMAL_TO_PROFILE",
                 "loft endCondition",
             ),
-            (", \"addGuides\" : true", "loft guides"),
             (", \"spine\" : qUnion([])", "loft spine"),
             (", \"bodyType\" : ToolBodyType.SURFACE", "loft bodyType"),
             (", \"addSections\" : true", "loft addSections"),
@@ -8656,6 +8744,70 @@ mod tests {
         let program = loft_program(LOFT_CIRCLE, &loft_rectangle(0), ", \"addGuides\" : false", "");
         let translation = translate(&program).expect("a switch that is off changes nothing");
         assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+    }
+
+    /// The statements of the sketch `F4` on Front with the arc `E9` from (5, 0) through (5 − √75 + 10, 5) to (5, 10):
+    /// the meridian of the torus about the z axis with the radii √75 − 5 … through the circles of radius 5 on Top and 10
+    /// above it, whose tube of radius 10 about the height 5 they lie on, together with the loft `F3` of those circles
+    /// along it with the guide options `guide`.
+    fn guided_circles(guide: &str) -> String {
+        let mid = 15.0 - sqrt(75.0);
+        let sketch = format!(
+            "var sketch = newSketch(context, id + \"F4\", {{\"sketchPlane\" : qUnion([{FRONT}])}});\n\
+             skArc(sketch, \"E9\", {{\"start\": v(5, 0) * mm, \"mid\": v({mid:?}, 5) * mm, \"end\": v(5, 10) * mm}});\n\
+             skSolve(sketch);"
+        );
+        let top = "skCircle(sketch, \"E1\", {\"center\": v(0, 0) * mm, \"radius\": 5 * mm});";
+        format!("{sketch}\n{}", loft_program(LOFT_CIRCLE, top, guide, ""))
+    }
+
+    /// The guide options of a loft along the queries `entities` with the derivative type `kind`.
+    fn loft_guides(entities: &str, kind: &str) -> String {
+        format!(
+            ", \"addGuides\" : true, \"guidesArray\" : [{{ \"guideEntities\" : qUnion([{entities}]), \
+             \"guideDerivativeType\" : LoftGuideDerivativeType.{kind}, \"guideDerivativeMagnitude\" : 1 }}]"
+        )
+    }
+
+    #[test]
+    fn a_loft_follows_an_arc_of_a_sketch_as_its_guide() {
+        let arc = "sQuery(id + \"F4.wireOp\", EDGE, \"E9\")";
+        let translation = translate(&guided_circles(&loft_guides(arc, "DEFAULT"))).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        let Some(Feature::Loft(loft)) = translation.part.features().last() else {
+            panic!("a loft");
+        };
+        assert_eq!(loft.guides().len(), 1);
+        // The belt of the torus with the tube of radius 10 about the circle of radius c = 5 − √75 at the height 5:
+        // π ∫ (c + √(100 − w²))² dw over [−5, 5] = π (10 c² + 2 c (5 √75 + 100 π / 6) + 1000 − 250 / 3).
+        let c = 5.0 - sqrt(75.0);
+        let pi = std::f64::consts::PI;
+        let belt = pi * (10.0 * c * c + 2.0 * c * (5.0 * sqrt(75.0) + 100.0 * pi / 6.0) + 1000.0 - 250.0 / 3.0);
+        assert_volumes(&translation, &[belt]);
+
+        // Without `addGuides` Onshape keeps the guides and does not use them: the cylinder.
+        let kept = format!(", \"guidesArray\" : [{{ \"guideEntities\" : qUnion([{arc}]) }}]");
+        let translation = translate(&guided_circles(&kept)).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        assert_volumes(&translation, &[std::f64::consts::PI * 25.0 * 10.0]);
+    }
+
+    #[test]
+    fn a_loft_guide_the_kernel_cannot_take_is_unsupported_with_its_reason() {
+        let arc = "sQuery(id + \"F4.wireOp\", EDGE, \"E9\")";
+        let cases = [
+            (loft_guides(arc, "NORMAL_TO_GUIDE"), "loft guide derivative"),
+            (
+                loft_guides(&format!("{arc}, sQuery(id + \"F0.wireOp\", EDGE, \"E0\")"), "DEFAULT"),
+                "a loft guide of several entities",
+            ),
+        ];
+        for (guide, reason) in cases {
+            match translate(&guided_circles(&guide)) {
+                Err(TranslationError::Unsupported(why)) => assert!(why.starts_with(reason), "{why}"),
+                other => panic!("{guide}: {:?}", other.map(|t| t.result.is_ok())),
+            }
+        }
     }
 
     /// The connection of a loft through the points `points` (queries) and on the edges `edges`.

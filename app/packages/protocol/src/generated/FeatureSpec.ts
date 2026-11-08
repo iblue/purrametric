@@ -98,6 +98,11 @@ start: NameId | null,
  */
 connections: Array<LoftConnectionSpec>, 
 /**
+ * The guides: each an entity of a sketch or an edge that meets the outer loop of every section once, which
+ * the side of the loft follows; empty for none.
+ */
+guides: Array<NameId>, 
+/**
  * What happens to the lofted body.
  */
 operation: ToolOperation, } | { "type": "boolean", 

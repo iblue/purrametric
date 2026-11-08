@@ -210,6 +210,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                         .collect(),
                 })
                 .collect(),
+            guides: f.guides().iter().map(|r| names.id(r.name())).collect(),
             operation: operation_view(f.operation(), names),
         },
         Feature::Boolean(f) => {
@@ -613,6 +614,7 @@ pub fn build_feature(
             regions,
             start,
             connections,
+            guides,
             operation,
         } => {
             let regions = references(regions, "a loft lofts at least one region", input, names)?;
@@ -633,12 +635,17 @@ pub fn build_feature(
                     Ok(LoftConnection { points })
                 })
                 .collect::<Result<_, Refusal>>()?;
+            let guides = guides
+                .iter()
+                .map(|&g| reference(g, input, names))
+                .collect::<Result<_, Refusal>>()?;
             let operation = kernel_operation(operation, input, names)?;
             Ok(Feature::Loft(LoftFeature::new(
                 name,
                 regions,
                 start,
                 connections,
+                guides,
                 operation,
             )))
         }
@@ -957,11 +964,13 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             regions,
             start,
             connections,
+            guides,
             operation,
         }) => {
             found.extend(regions);
             found.extend(*start);
             found.extend(connections.iter().flat_map(|c| c.points.iter().map(|p| p.entity)));
+            found.extend(guides);
             found.extend(operation.scope());
         }
         Some(FeatureSpec::Boolean { operation }) => match operation {

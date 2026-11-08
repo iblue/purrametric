@@ -52,7 +52,7 @@ mod traced;
 mod triangulation;
 
 pub use align::LoopPiece;
-pub use create::{Extruded, Lofted, Revolved, SweptAlong, loft};
+pub use create::{Extruded, Lofted, Revolved, SweptAlong, guided_loft, loft};
 pub use flatten::Flattened;
 pub use result::{
     BranchEnds, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint, CurveSurfaceIntersection,

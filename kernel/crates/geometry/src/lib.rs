@@ -65,6 +65,7 @@ mod eval;
 mod extrusion;
 mod fit;
 mod frame;
+mod guided_loft_surface;
 mod intersection_curve;
 #[cfg(test)]
 mod intersection_curve_tests;
@@ -123,6 +124,7 @@ pub use fit::{
     FIT_TRUE_ACCURACY, FitPoint,
 };
 pub use frame::{AxialSpread, Frame, Frame2};
+pub use guided_loft_surface::{GuidedLoftSurface, LoftGuidance, LoftGuide};
 pub use intersection_curve::{
     CORRECTOR_TARGET, Condition, Direction, GUIDE_CHUNK_STEPS, GUIDE_PIECE_POINTS, GuideChunk, GuideNode, GuidePoint,
     IntersectionCurve, IntersectionPCurve, MARCH_ANGLE_MARGIN, MARCH_JUMP_SPANS, MARCH_MAX_ANGLE, MARCH_MIN_STEP,

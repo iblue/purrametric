@@ -38,7 +38,7 @@ pub use blend::{
 pub use boolean::{BoolOp, BooleanError, BooleanResult, CandidatePair};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
-pub use loft::{LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection};
+pub use loft::{LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection, SheetGuide};
 pub use profile::{ProfileError, ProfileLoop, ProfileSegment};
 pub use sheet::SheetError;
 pub use sweep::{PathSegment, SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
@@ -304,6 +304,8 @@ pub trait OperationsWorld {
     ///   where there are connections.
     /// - `connections`: points of the outer loops, one per section, through which the loft runs a side edge each
     ///   ([`SheetConnection`]); empty for none.
+    /// - `guides`: curves that meet the outer loop of every section once, along which the loft runs a side edge each,
+    ///   the side faces beside it following the curve ([`SheetGuide`]); empty for none.
     /// - `body`: the name of the new solid.
     /// - `name`: called with the world and what an object arises from ([`LoftCell`]); returns its name, which it must
     ///   give for the caps and the side faces.
@@ -324,8 +326,10 @@ pub trait OperationsWorld {
     /// [`LoftError::TooShort`] where the centroid of a section lies within the minimum size of the plane of the one
     /// before; [`LoftError::SectionAlongLoft`] where the plane of a section contains the direction of the loft;
     /// [`LoftError::LoopCountMismatch`] and [`LoftError::HolesAmbiguous`] for loops that do not match;
-    /// [`LoftError::ConnectionsCross`] where the points of the connections lie in another order around a section than
-    /// around the first one, or two at one point; [`LoftError::PieceTooShort`] for a split piece below the minimum size; [`LoftError::Folds`] for a side face that
+    /// [`LoftError::GuideMissesSection`], [`LoftError::GuideMeetsSectionTwice`] and [`LoftError::GuideReverses`] where
+    /// a guide does not meet each section once, in their order; [`LoftError::ConnectionsCross`] where the points of the
+    /// connections and the guides lie in another order around a section than around the first one, or two at one point;
+    /// [`LoftError::PieceTooShort`] for a split piece below the minimum size; [`LoftError::Folds`] for a side face that
     /// is not regular; [`LoftError::Reverses`] where the side faces leave a cap to both sides;
     /// [`LoftError::NotConverged`] where the curve of a section on a side face does not converge;
     /// [`LoftError::CrossesItself`] where two faces of the result cut each other.
@@ -374,7 +378,7 @@ pub trait OperationsWorld {
     ///
     /// let loft = Name::numbered(None, Token::Loft, 1);
     /// let solid = world
-    ///     .loft(&[below, above], None, &[], named(Token::Body, 2), |_, cell| {
+    ///     .loft(&[below, above], None, &[], &[], named(Token::Body, 2), |_, cell| {
     ///         let created = |role| Some(Name::created(loft.clone(), role, vec![]));
     ///         match cell {
     ///             LoftCell::Side(_) => created(Token::Side),
@@ -397,6 +401,7 @@ pub trait OperationsWorld {
         sections: &[BodyId],
         start: Option<VertexId>,
         connections: &[SheetConnection],
+        guides: &[SheetGuide],
         body: Name,
         name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
     ) -> Result<BodyId, LoftError>;
@@ -404,7 +409,7 @@ pub trait OperationsWorld {
     /// Where the side edges of the outer loop of the loft through `sections` would run, without building or changing
     /// anything: per matched piece of the outer loop, per section in the order of the loft, the point where the piece
     /// begins, on the sheet as it is (a vertex, or a parameter inside an edge where the loft would split it), and the
-    /// connection it runs through ([`LoftRail`]). A loft of rings that are not split has one piece, beginning where
+    /// connection or the guide it runs through ([`LoftRail`]). A loft of rings that are not split has one piece, beginning where
     /// each ring is matched to begin, and no side edge. What an application shows as the connectors of a loft, for the
     /// user to move them ([`SheetConnection`]).
     ///
@@ -417,6 +422,8 @@ pub trait OperationsWorld {
     /// # Errors
     /// The errors of the matching of [`OperationsWorld::loft`]: [`LoftError::TooShort`],
     /// [`LoftError::SectionAlongLoft`], [`LoftError::LoopCountMismatch`], [`LoftError::HolesAmbiguous`],
+    /// [`LoftError::GuideMissesSection`], [`LoftError::GuideMeetsSectionTwice`], [`LoftError::GuideReverses`] (for the
+    /// order of its points; whether it turns back between them is asked where the loft is built),
     /// [`LoftError::ConnectionsCross`] and [`LoftError::PieceTooShort`].
     ///
     /// # Cost
@@ -426,6 +433,7 @@ pub trait OperationsWorld {
         sections: &[BodyId],
         start: Option<VertexId>,
         connections: &[SheetConnection],
+        guides: &[SheetGuide],
     ) -> Result<Vec<LoftRail>, LoftError>;
 
     /// Splits every edge at all its places. Per edge: places whose vertex is already the start or the end of the edge
@@ -814,10 +822,11 @@ impl OperationsWorld for World {
         sections: &[BodyId],
         start: Option<VertexId>,
         connections: &[SheetConnection],
+        guides: &[SheetGuide],
         body: Name,
         name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
     ) -> Result<BodyId, LoftError> {
-        loft::loft(self, sections, start, connections, body, name)
+        loft::loft(self, sections, start, connections, guides, body, name)
     }
 
     fn loft_rails(
@@ -825,8 +834,9 @@ impl OperationsWorld for World {
         sections: &[BodyId],
         start: Option<VertexId>,
         connections: &[SheetConnection],
+        guides: &[SheetGuide],
     ) -> Result<Vec<LoftRail>, LoftError> {
-        loft::rails(self, sections, start, connections)
+        loft::rails(self, sections, start, connections, guides)
     }
 
     fn split_edges(&mut self, splits: &[EdgeSplit]) -> Vec<EdgePieces> {

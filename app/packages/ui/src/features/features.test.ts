@@ -547,12 +547,13 @@ describe('newSweep', () => {
 });
 
 describe('newLoft', () => {
-  it('lofts the selected regions in the order selected into a new body, without a start or connections', () => {
+  it('lofts the selected regions in the order selected into a new body, without a start, connections or guides', () => {
     expect(newLoft(stateWithFaces([8, 6, 5, 10, 7]))).toEqual({
       type: 'loft',
       regions: [6],
       start: null,
       connections: [],
+      guides: [],
       operation: { type: 'newBody' },
     });
   });
@@ -602,6 +603,26 @@ describe('newLoft', () => {
     expect(picked && start?.items(picked)).toEqual([{ kind: 'name', name: 12 }]);
   });
 
+  it('takes curves of sketches and edges as guides, a pick toggling one, and no point', () => {
+    const state = stateWithFaces([]);
+    const spec = newLoft(state);
+    const guides = FEATURES.loft.fields(spec).find((field) => field.id === 'guides');
+    expect(guides?.kinds).toEqual(['sketchCurve', 'edge']);
+    const curve = guides?.pick(spec, { kind: 'sketchCurve', name: 14 }, state);
+    expect(curve?.guides).toEqual([14]);
+    const both = curve && guides?.pick(curve, { kind: 'edge', name: 15 }, state);
+    expect(both?.guides).toEqual([14, 15]);
+    expect(both && guides?.pick(both, { kind: 'sketchCurve', name: 14 }, state)?.guides).toEqual([15]);
+    expect(guides?.pick(spec, { kind: 'sketchPoint', name: 16 }, state)).toBeNull();
+    expect(guides?.pick(spec, { kind: 'face', name: 17 }, state)).toBeNull();
+    expect(both && guides?.remove(both, { kind: 'name', name: 15 }).guides).toEqual([14]);
+    expect(both && guides?.items(both)).toEqual([
+      { kind: 'name', name: 14 },
+      { kind: 'name', name: 15 },
+    ]);
+    expect(curve && FEATURES.loft.complete({ ...curve, regions: [6, 9] })).toBe(true);
+  });
+
   it('is complete with two regions at least and a scope where the operation needs one', () => {
     const spec = { ...newLoft(stateWithFaces([])), regions: [6, 9] };
     expect(MIN_LOFT_REGIONS).toBe(2);
@@ -611,6 +632,7 @@ describe('newLoft', () => {
     expect(FEATURES.loft.fields(spec).map((field) => field.label)).toEqual([
       'loft.sections',
       'loft.start',
+      'loft.guides',
       'toolBody.scope',
       'loft.connections',
     ]);
@@ -940,19 +962,22 @@ describe('SPEC_NAMES', () => {
       regions: [1, 2],
       start: 4,
       connections: [],
+      guides: [7],
       operation: { type: 'remove', scope: [3] },
     } as const;
-    expect(SPEC_NAMES.names(loft)).toEqual([1, 2, 4, 3]);
+    expect(SPEC_NAMES.names(loft)).toEqual([1, 2, 4, 7, 3]);
     expect(SPEC_NAMES.renamed(loft, plus)).toEqual({
       ...loft,
       regions: [101, 102],
       start: 104,
+      guides: [107],
       operation: { type: 'remove', scope: [103] },
     });
     const withoutStart = { ...loft, start: null };
     expect(SPEC_NAMES.renamed(withoutStart, plus)).toEqual({
       ...withoutStart,
       regions: [101, 102],
+      guides: [107],
       operation: { type: 'remove', scope: [103] },
     });
     const connected = {
@@ -966,7 +991,7 @@ describe('SPEC_NAMES', () => {
         },
       ],
     };
-    expect(SPEC_NAMES.names(connected)).toEqual([1, 2, 4, 3, 5, 6]);
+    expect(SPEC_NAMES.names(connected)).toEqual([1, 2, 4, 7, 3, 5, 6]);
     expect(SPEC_NAMES.renamed(connected, plus)).toMatchObject({
       connections: [
         {

@@ -1,7 +1,8 @@
 // The loft feature: regions of several sketches, one section per sketch in the order they are picked, lofted into a
 // body through the sections; optionally the corner point of a section where the matching of the sections begins; the
-// connections the user sets by dragging the connectors in the 3D view; and what happens to the body (a new body, added
-// to, removed from or intersected with bodies of a scope).
+// connections the user sets by dragging the connectors in the 3D view; optionally guides, curves of sketches or edges
+// the side of the loft follows; and what happens to the body (a new body, added to, removed from or intersected with
+// bodies of a scope).
 import type { NameId } from '@purrametric/protocol';
 
 import { command, inModel } from '../commands/command';
@@ -12,6 +13,7 @@ import {
   type FeatureModule,
   type FeaturePageProps,
   nameItems,
+  nameListField,
   openPage,
   optionalNameField,
   type SelectionField,
@@ -49,6 +51,16 @@ const START: SelectionField<'loft'> = optionalNameField(
 );
 
 /**
+ * The field of the guides: curves of sketches or edges of bodies, in any order, each meeting the outer boundary of
+ * every section once; a pick toggles one. Whether a guide meets the sections the kernel decides.
+ */
+const GUIDES: SelectionField<'loft'> = nameListField(
+  { id: 'guides', label: 'loft.guides', hint: 'loft.guidesHint', kinds: ['sketchCurve', 'edge'] },
+  (spec) => spec.guides,
+  (spec, guides) => ({ ...spec, guides }),
+);
+
+/**
  * The field of the connections: the entities of their points, which the user sets by dragging the connectors in the 3D
  * view, not by picking. It lets nothing be picked and the page shows no box for it; it holds the names of the
  * connections like every name of the parameters, e.g. to keep the draft across a new session. Removing an entity drops
@@ -77,8 +89,8 @@ function complete(spec: LoftSpec): boolean {
 }
 
 /**
- * The parameters of a new loft: the selected regions as the sections in the order they were selected, no start, and a
- * new body.
+ * The parameters of a new loft: the selected regions as the sections in the order they were selected, no start, no
+ * connections, no guides, and a new body.
  *
  * # Preconditions
  * None.
@@ -89,6 +101,7 @@ export function newLoft(state: AppState): LoftSpec {
     regions: selectedRegions(state),
     start: null,
     connections: [],
+    guides: [],
     operation: newOperation(state, 'newBody'),
   };
 }
@@ -139,6 +152,9 @@ function LoftPage({ spec, awaiting, change }: FeaturePageProps<'loft'>) {
       <Section title="loft.start" icon="loft">
         <SelectionBox field={START} spec={spec} change={change} />
       </Section>
+      <Section title="loft.guides" icon="loft">
+        <SelectionBox field={GUIDES} spec={spec} change={change} />
+      </Section>
       <ConnectionsSection spec={spec} change={change} />
       <OperationSection {...props} scope={SCOPE} />
     </>
@@ -150,7 +166,7 @@ export const LOFT_FEATURE: FeatureModule<'loft'> = {
   kind: 'loft',
   icon: 'loft',
   label: 'token.Loft',
-  fields: () => [SECTIONS, START, SCOPE, CONNECTIONS],
+  fields: () => [SECTIONS, START, GUIDES, SCOPE, CONNECTIONS],
   previewable: complete,
   previewModes: true,
   complete,

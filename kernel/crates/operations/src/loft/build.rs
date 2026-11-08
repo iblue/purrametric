@@ -2,12 +2,14 @@
 //! surface through them, the checks of the surfaces, and the cells of the result.
 //!
 //! 8. **Surfaces and checks:** the nodes in v from the chord lengths between the centroids of the sections; per piece
-//!    the maps of its sections ([`map_of`]) and the surface ([`pm_geometric_algorithms::loft`]); the loft surface of
+//!    the maps of its sections ([`map_of`]) and the surface ([`pm_geometric_algorithms::loft`]), moved onto the guides
+//!    of its side edges where it has any ([`guidance_of`], [`pm_geometric_algorithms::guided_loft`]); the surface of
 //!    the piece must be regular over the whole face and leave the first and the last section to one side, the same
 //!    side for every piece.
 //! 9. **Cells:** the copies of the vertices and edges of the first and the last section, a side edge per matched vertex
-//!    (smooth where every section is smooth there), the caps from the faces of the first and the last section, a side
-//!    face per piece, all through the rules of the product ([`add_cap`], [`add_side`]).
+//!    (smooth where every section is smooth there and no guide runs, along the guide where one does), the caps from the
+//!    faces of the first and the last section, a side face per piece, all through the rules of the product
+//!    ([`add_cap`], [`add_side`]).
 //! 10. **Penetration:** a result that runs through itself fails.
 //!
 //! The orientation follows the rules of the sweep with the derivative S_v of the loft surface at the first section in
@@ -24,16 +26,20 @@ use std::collections::BTreeMap;
 
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{
-    Curve, CurveEval, LoftBlend, LoftSection, LoftSurface, PCurve, REGULARITY_MAX_DEPTH, SectionMap, SurfaceEval,
+    Curve, CurveEval, GuidedLoftSurface, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NormalCone,
+    PCurve, REGULARITY_MAX_DEPTH, SectionMap, SurfaceEval,
 };
 use pm_naming::Name;
-use pm_numerics::{Box2, Comparison, Vec2, Vec3, classify, compare_exact, largest_tolerance, smaller_exact};
+use pm_numerics::{
+    Box2, Comparison, Range, Vec2, Vec3, classify, compare_exact, larger_tolerance, largest_tolerance, smaller_exact,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, LaneSpec, ShellId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
 use super::{
-    LoftCell, LoftError, MatchedLoop, MatchedPiece, Matching, Section, SheetConnection, index, match_sections,
+    LoftCell, LoftError, MatchedLoop, MatchedPiece, Matching, Section, SheetConnection, SheetGuide, index,
+    match_sections,
 };
 use crate::SweepEnd;
 use crate::product::{SideLoops, SidePiece, Swept, add_cap, add_side, is_smooth, side_facing};
@@ -196,6 +202,113 @@ fn ascends(rail: &(Curve, f64, f64, PCurve)) -> bool {
     compare_exact(rail.1, rail.2, "the parameters of a side edge at two sections apart") == Ordering::Less
 }
 
+/// The surface a piece defines before it is folded: the loft surface through its sections, moved onto the guides of
+/// its side edges where it has any. What its checks ask.
+///
+/// The guided surface is boxed: it holds the curves of its guides by value and is some six times the size of the
+/// plain one. One allocation per guided piece, beside those of its surface.
+enum General {
+    /// Without guides.
+    Loft(LoftSurface),
+    /// Moved onto guides.
+    Guided(Box<GuidedLoftSurface>),
+}
+
+impl General {
+    /// The cone of the normals over `region` ([`SurfaceEval::normal_cone`]).
+    fn normal_cone(&self, region: Box2) -> NormalCone {
+        match self {
+            General::Loft(s) => s.normal_cone(region),
+            General::Guided(s) => s.normal_cone(region),
+        }
+    }
+
+    /// The range of `direction` · S_v over `region` ([`LoftSurface::v_slope_range`]).
+    fn v_slope_range(&self, region: Box2, direction: Vec3) -> Range {
+        match self {
+            General::Loft(s) => s.v_slope_range(region, direction),
+            General::Guided(s) => s.v_slope_range(region, direction),
+        }
+    }
+}
+
+/// The guide the side edge at the start of piece `piece` of the outer chain runs along, with its index among the
+/// guides and the parameters of its curve at the sections; empty for a side edge without a guide.
+///
+/// Special case: a straight guide between two sections is no guide to the surface. It runs from the point of the first
+/// section to that of the last, as the ruled loft does at that end, and its parameter runs in proportion to v as the
+/// point of the loft does; the similarity of the guided surface is the identity there. Left out, the faces fold to the
+/// analytic surface the loft has without it (the plane of two segments). Tested against the guided surface.
+///
+/// # Parameters
+/// - `matching`: the matched sections.
+/// - `guides`: the guides of the loft.
+/// - `piece`: the piece of the outer chain.
+fn guide_at(matching: &Matching, guides: &[SheetGuide], piece: usize) -> Option<(usize, LoftGuide)> {
+    let g = matching.loops[0].connections[piece]?.checked_sub(matching.connections)?;
+    let guide = &guides[g];
+    if matching.sections.len() == 2 && matches!(guide.curve, Curve::Line(_)) {
+        return None;
+    }
+    Some((
+        g,
+        LoftGuide {
+            curve: guide.curve.clone(),
+            parameters: matching.guides[g].parameters.clone(),
+        },
+    ))
+}
+
+/// How piece `piece` of the outer chain moves onto guides, with the indices of its guides: its ends onto the guides
+/// of their side edges, or, for a chain of rings not split, the ring onto its one guide, scaled about the centroids of
+/// the outer loops and lifted along the normals of the sections, turned to point along the loft ([`LoftGuidance`]).
+/// Empty for a piece beside no guide.
+///
+/// # Parameters
+/// - `matching`: the matched sections.
+/// - `guides`: the guides of the loft.
+/// - `piece`: the piece of the outer chain.
+fn guidance_of(matching: &Matching, guides: &[SheetGuide], piece: usize) -> Option<(LoftGuidance, Vec<usize>)> {
+    let chain = &matching.loops[0];
+    let start = guide_at(matching, guides, piece);
+    if chain.rails.is_empty() {
+        let (g, guide) = start?;
+        let centres = matching.sections.iter().map(|s| s.loop_centroids[s.outer]).collect();
+        let normals = matching
+            .sections
+            .iter()
+            .zip(&matching.courses)
+            .map(|(s, c)| {
+                if c.reversed {
+                    -s.profile.normal
+                } else {
+                    s.profile.normal
+                }
+            })
+            .collect();
+        return Some((
+            LoftGuidance::Ring {
+                guide,
+                centres,
+                normals,
+            },
+            vec![g],
+        ));
+    }
+    let end = guide_at(matching, guides, (piece + 1) % chain.pieces.len());
+    if start.is_none() && end.is_none() {
+        return None;
+    }
+    let indices = start.iter().chain(end.iter()).map(|(g, _)| *g).collect();
+    Some((
+        LoftGuidance::Ends {
+            start: start.map(|(_, guide)| guide),
+            end: end.map(|(_, guide)| guide),
+        },
+        indices,
+    ))
+}
+
 /// True if the loft surface is regular over `region`: its normal cone there excludes the zero, or it does over each
 /// quarter, down to [`REGULARITY_MAX_DEPTH`]; a cell not proven then is not regular. Subdivides only where the cone
 /// does not prove it, along a fold.
@@ -204,7 +317,7 @@ fn ascends(rail: &(Curve, f64, f64, PCurve)) -> bool {
 /// - `surface`: the loft surface of a piece.
 /// - `region`: the region of its parameter plane.
 /// - `depth`: the number of quarterings so far.
-fn is_regular(surface: &LoftSurface, region: Box2, depth: usize) -> bool {
+fn is_regular(surface: &General, region: Box2, depth: usize) -> bool {
     if !surface.normal_cone(region).is_all() {
         return true;
     }
@@ -216,7 +329,7 @@ fn is_regular(surface: &LoftSurface, region: Box2, depth: usize) -> bool {
 
 /// The side to which the loft surface leaves the section at its node `v`, over the whole piece u ∈ [0, 1]: true where
 /// `normal` · S_v > 0, false where it is negative; empty where it changes or is not decided. Decided per range of u by
-/// interval arithmetic ([`LoftSurface::v_slope_range`]), the range of `normal` · S_v times the length `height` of the
+/// interval arithmetic ([`General::v_slope_range`]), the range of `normal` · S_v times the length `height` of the
 /// loft in v (the distance the surface leaves the plane by over the loft) against the tolerance `tol`; a range that does
 /// not decide is halved, down to [`REGULARITY_MAX_DEPTH`].
 ///
@@ -226,7 +339,7 @@ fn is_regular(surface: &LoftSurface, region: Box2, depth: usize) -> bool {
 /// - `normal`: the normal of the section.
 /// - `height`: the length of the loft in v, the last node.
 /// - `tol`: the tolerance of the section.
-fn leaves_to(surface: &LoftSurface, v: f64, normal: Vec3, height: f64, tol: f64) -> Option<bool> {
+fn leaves_to(surface: &General, v: f64, normal: Vec3, height: f64, tol: f64) -> Option<bool> {
     let mut side = None;
     let mut cells = vec![(0.0, 1.0, 0)];
     while let Some((u0, u1, depth)) = cells.pop() {
@@ -285,21 +398,30 @@ pub(crate) fn loft(
     bodies: &[BodyId],
     start: Option<VertexId>,
     connections: &[SheetConnection],
+    guides: &[SheetGuide],
     body: Name,
     mut name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
 ) -> Result<BodyId, LoftError> {
     Trace::span(Span::Loft, Module::Operations, || {
-        let matching = match_sections(world, bodies, start, connections)?;
+        let matching = match_sections(world, bodies, start, connections, guides)?;
         let sections = &matching.sections;
         let n = sections.len();
         let nodes = nodes(sections);
         let height = nodes[n - 1];
         let whole = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, height));
-        let smooth: Vec<Vec<bool>> = matching
+        let mut smooth: Vec<Vec<bool>> = matching
             .loops
             .iter()
             .map(|chain| smooth_rails(world, sections, chain))
             .collect();
+        // A side edge along a guide joins its faces only where the guide lets them, which nothing proves: not smooth,
+        // and the maps of the sections stay affine there.
+        let guided: Vec<bool> = (0..matching.loops[0].connections.len())
+            .map(|rail| guide_at(&matching, guides, rail).is_some())
+            .collect();
+        for (smooth, &guided) in smooth[0].iter_mut().zip(&guided) {
+            *smooth = *smooth && !guided;
+        }
         let (mut up, mut end_up) = (None, None);
         let mut sides = Vec::new();
         for (c, chain) in matching.loops.iter().enumerate() {
@@ -312,7 +434,23 @@ pub(crate) fn loft(
                         LoftSection::new(curve, map_of(world, chain, &smooth[c], i, k))
                     })
                     .collect();
-                let general = LoftSurface::new(pieces.clone(), LoftBlend::new(&nodes));
+                let plain = LoftSurface::new(pieces.clone(), LoftBlend::new(&nodes));
+                let guidance = if c == 0 {
+                    guidance_of(&matching, guides, i)
+                } else {
+                    None
+                };
+                let general = match guidance {
+                    None => General::Loft(plain),
+                    Some((guidance, indices)) => {
+                        for (guide, g) in guidance.guides().into_iter().zip(indices) {
+                            if !guide.runs_monotone(plain.blend()) {
+                                return Err(LoftError::GuideReverses(index(g)));
+                            }
+                        }
+                        General::Guided(Box::new(GuidedLoftSurface::new(plain, guidance)))
+                    }
+                };
                 if !is_regular(&general, whole, 0) {
                     return Err(LoftError::Folds(piece));
                 }
@@ -328,8 +466,13 @@ pub(crate) fn loft(
                     SweepEnd::End,
                 )?;
                 let tol = largest_tolerance(edges.iter().map(|&e| world.edge(e).tolerance()));
-                let lofted =
-                    pm_geometric_algorithms::loft(&pieces, &nodes, tol).map_err(|_| LoftError::NotConverged(piece))?;
+                let lofted = match &general {
+                    General::Loft(_) => pm_geometric_algorithms::loft(&pieces, &nodes, tol),
+                    General::Guided(g) => {
+                        pm_geometric_algorithms::guided_loft(&pieces, &nodes, g.guidance().clone(), tol)
+                    }
+                }
+                .map_err(|_| LoftError::NotConverged(piece))?;
                 sides.push(Side {
                     chain: c,
                     piece: i,
@@ -340,8 +483,25 @@ pub(crate) fn loft(
         }
         let up = up.expect("a loft has a piece");
         let end_up = end_up.expect("a loft has a piece");
-        build(world, &matching, &smooth, &sides, (up, end_up), body, &mut name)
+        let rails = RailKinds {
+            smooth: &smooth,
+            guided: &guided,
+        };
+        build(world, &matching, rails, &sides, (up, end_up), body, &mut name)
     })
+}
+
+/// What the side edges are: per chain, per side edge, whether it is smooth, and for the outer chain whether it runs
+/// along a guide.
+///
+/// Invariant: `smooth` has an entry per side edge of every chain, `guided` one per piece of the outer chain.
+/// Established by [`loft`].
+#[derive(Clone, Copy)]
+struct RailKinds<'a> {
+    /// Per chain, per side edge, whether it is smooth.
+    smooth: &'a [Vec<bool>],
+    /// Per piece of the outer chain, whether the side edge at its start runs along a guide.
+    guided: &'a [bool],
 }
 
 /// The vertices and edges of the copies of the first and the last section, by the object of the section and its end.
@@ -363,7 +523,7 @@ struct Copies {
 /// # Parameters
 /// - `world`: the world of the sheets and the result.
 /// - `matching`: the matched sections.
-/// - `smooth`: per chain, per side edge, whether it is smooth.
+/// - `rails`: which side edges are smooth and which run along a guide.
 /// - `sides`: the matched pieces with their surfaces.
 /// - `up`, `end_up`: the side faces leave the first and the last section to the side of its normal.
 /// - `body`: the name of the result.
@@ -374,7 +534,7 @@ struct Copies {
 fn build(
     world: &mut World,
     matching: &Matching,
-    smooth: &[Vec<bool>],
+    rails: RailKinds<'_>,
     sides: &[Side],
     (up, end_up): (bool, bool),
     body: Name,
@@ -415,7 +575,7 @@ fn build(
             copies.edges.insert((e, end), copy);
         }
     }
-    let rails = add_rails(world, matching, smooth, sides, &copies, name);
+    let rails = add_rails(world, matching, rails, sides, &copies, name);
     let cells = Cells {
         shell,
         matching,
@@ -450,18 +610,19 @@ fn build(
 
 /// Creates the side edge of every matched vertex: the rail at u = 0 of the piece that begins there, from the copy of
 /// its vertex in the first section to that in the last, run along its parameter (the ends swapped where its parameter
-/// falls from the first section to the last), with the tolerance of the vertex in the first section, smooth where
-/// every section is smooth there. Returns per chain, per side edge, the edge.
+/// falls from the first section to the last), with the tolerance of the vertex in the first section or the distance of
+/// its ends from the copies, the larger (a guide meets the sections within their tolerance), smooth where every section
+/// is smooth there and no guide runs. Returns per chain, per side edge, the edge.
 ///
 /// Decision: the rail of the piece that begins at the vertex, not of the one that ends there: both run through the same
-/// points of the sections, through the same straight line between two sections and through the same v line of
+/// points of the sections, through the same straight line or guide between two sections and through the same v line of
 /// surfaces equal along it through more, and the one at u = 1 of the piece before is the curve of the side edge in the
 /// parameter plane of that piece.
 ///
 /// # Parameters
 /// - `world`: the world of the sheets and the result.
 /// - `matching`: the matched sections.
-/// - `smooth`: per chain, per side edge, whether it is smooth.
+/// - `kinds`: which side edges are smooth and which run along a guide.
 /// - `sides`: the matched pieces with their surfaces, chain by chain, each in the order of its pieces.
 /// - `copies`: the copies of the first and the last section.
 /// - `name`: the callback of the feature.
@@ -471,7 +632,7 @@ fn build(
 fn add_rails(
     world: &mut World,
     matching: &Matching,
-    smooth: &[Vec<bool>],
+    kinds: RailKinds<'_>,
     sides: &[Side],
     copies: &Copies,
     name: &mut impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
@@ -496,10 +657,20 @@ fn add_rails(
         } else {
             (*t_last, *t_first, last, first)
         };
-        let tol = world.vertex(vertices[0]).tol();
+        let vertex = world.vertex(vertices[0]);
+        let tol = if side.chain == 0 && kinds.guided[side.piece] {
+            // A guide meets the sections within their tolerance: its ends lie that far from the copies of the vertices.
+            let miss = |t: f64, v: VertexId| curve.eval(t).dist(world.vertex(v).point());
+            Some(larger_tolerance(
+                vertex.tolerance(),
+                larger_tolerance(miss(t0, a), miss(t1, b)),
+            ))
+        } else {
+            vertex.tol()
+        };
         let cell_name = name(world, LoftCell::Rail(vertices));
         let rail = world.add_edge(curve.clone(), t0, t1, Some(a), Some(b), tol, cell_name);
-        if smooth[side.chain][side.piece] {
+        if kinds.smooth[side.chain][side.piece] {
             world.edge_mut(rail).set_smooth(true);
         }
         rails[side.chain].push(rail);

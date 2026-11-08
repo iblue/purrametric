@@ -110,9 +110,12 @@ impl SurfaceKind {
             },
             Surface::Sphere(_) => SurfaceKind::Sphere,
             Surface::Torus(_) => SurfaceKind::Torus,
-            Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Sweep(_) | Surface::Blend(_) | Surface::Loft(_) => {
-                SurfaceKind::Other
-            }
+            Surface::Nurbs(_)
+            | Surface::Extrusion(_)
+            | Surface::Sweep(_)
+            | Surface::Blend(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_) => SurfaceKind::Other,
         }
     }
 }

@@ -320,6 +320,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'loft.connectionCount': 'Gesetzte Verbindungen',
   'loft.allConnectors': 'Alle Verbinder anzeigen',
   'loft.resetConnections': 'Verbindungen zurücksetzen',
+  'loft.guides': 'Leitkurven',
+  'loft.guidesHint':
+    'Optional: Kurven von Skizzen oder Kanten wählen, die den äußeren Rand jedes Querschnitts einmal treffen. Die ' +
+    'Seite der Ausformung folgt ihnen.',
   'toolBody.operationSection': 'Ergebnis',
   'toolBody.operation': 'Operation',
   'toolBody.operation.newBody': 'Neuer Körper',
@@ -795,6 +799,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.ConnectionNotOnSection':
     'Eine Verbindung hat einen Punkt außerhalb des äußeren Rands ihres Querschnitts oder eine andere Zahl von Punkten, ' +
     'als die Ausformung Querschnitte hat. Die Verbindungen zurücksetzen.',
+  'error.Parameter.GuideNotCurve':
+    '{o0} ist ein Punkt und gibt keine Kurve, der die Ausformung folgen kann. Eine Kurve oder eine Kante wählen.',
   'error.Parameter.PathOffProfile':
     'Der Pfad beginnt nicht in der Ebene des Profils (Abstand {n0} mm). Den Pfad auf dieser Ebene beginnen lassen.',
   'error.Parameter.NotPlanarFace': '{o0} ist nicht eben. Eine ebene Fläche oder eine Ebene wählen.',
@@ -904,6 +910,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Loft.ConnectionsCross':
     'Die Verbindungen kreuzen sich bei {o0}: Ihre Punkte liegen dort in einer anderen Reihenfolge als um den ersten ' +
     'Querschnitt, oder zwei an einem Punkt.',
+  'error.Operation.Loft.GuideMissesSection':
+    'Die Leitkurve {o0} trifft den äußeren Rand des Querschnitts in {o1} nicht. Jede Leitkurve trifft jeden ' +
+    'Querschnitt einmal.',
+  'error.Operation.Loft.GuideMeetsSectionTwice':
+    'Die Leitkurve {o0} trifft den äußeren Rand des Querschnitts in {o1} mehr als einmal oder läuft an ihm entlang.',
+  'error.Operation.Loft.GuideReverses':
+    'Die Leitkurve {o0} durchläuft die Querschnitte nicht in ihrer Reihenfolge: Sie trifft sie in einer anderen ' +
+    'Reihenfolge oder kehrt zwischen ihnen um.',
   'error.Operation.Offset.TooCurved': 'Der Versatz ist zu groß für die Krümmung der Fläche.',
   'error.Operation.Blend.LaminarEdge': '{o0} ist eine offene Kante und lässt sich nicht verrunden oder fasen.',
   'error.Operation.Blend.SlitEdge': '{o0} liegt zweimal in derselben Fläche und lässt sich nicht verrunden oder fasen.',

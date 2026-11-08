@@ -141,6 +141,11 @@ pub enum ParameterError {
         /// The index of the connection among the connections of the loft.
         connection: u32,
     },
+    /// Loft: this guide is a point of a sketch, which gives no curve to follow.
+    GuideNotCurve {
+        /// The name of the point.
+        guide: Name,
+    },
     /// Construction plane offset from a plane: the distance is below 0 or not a number. The distance goes along the
     /// normal of the source and has no sign; 0 is the plane of the source itself.
     DistanceNegative {

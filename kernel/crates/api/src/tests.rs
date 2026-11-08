@@ -4065,6 +4065,7 @@ fn a_loft_between_two_sketches_survives_the_file_with_its_start() {
         regions: vec![bottom, top],
         start: Some(corner),
         connections: vec![],
+        guides: vec![],
         operation: ToolOperation::NewBody,
     };
     let (lofted, views) = part(ui.send(RequestBody::Edit {
@@ -4102,6 +4103,7 @@ fn a_loft_preview_shows_its_connectors_and_a_connection_from_them_survives_the_f
         regions: vec![bottom, top],
         start: None,
         connections: vec![],
+        guides: vec![],
         operation: ToolOperation::NewBody,
     };
     let ReplyBody::Previewed { connectors, .. } = ui.send(RequestBody::Preview {

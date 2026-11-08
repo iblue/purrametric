@@ -1,16 +1,18 @@
 //! Tests of the loft feature over the part: sections on offset planes lofted with every result kind, the order of
 //! the sections, the start of the matching, the names of the faces, and the failures a user can cause.
 
+use std::f64::consts::PI;
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
+use pm_geometry::CurveEval;
 use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::{Vec3, sqrt};
 use pm_operations::LoftError;
-use pm_sketch::{Sketch, SketchEdit};
+use pm_sketch::{ArcEntity, EntityGeometry, PointEntity, Sketch, SketchEdit};
 
 use crate::prelude::*;
-use crate::tests::{Collect, circle, rectangle, region_reference};
+use crate::tests::{Collect, circle, created, extrude, rectangle, region_reference};
 use crate::{
     BasePlane, Feature, FeatureError, LoftConnection, LoftConnector, LoftConnectors, LoftFeature, OperationError,
     OperationKind, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ProfilePoint, SketchFeature,
@@ -74,6 +76,7 @@ fn loft(
         name,
         regions,
         start,
+        Vec::new(),
         Vec::new(),
         operation,
     )));
@@ -243,6 +246,7 @@ fn a_reference_to_a_cap_survives_switching_the_result_kind() {
         new_body.regions().to_vec(),
         None,
         Vec::new(),
+        Vec::new(),
         ToolOperation::Add(scope),
     );
     part.replace(at, Feature::Loft(added));
@@ -405,7 +409,7 @@ fn a_connection_a_corner_on_twists_two_squares() {
         ],
     };
     let name = part.new_feature_name(Token::Loft);
-    let feature = LoftFeature::new(name, regions, None, vec![twist], ToolOperation::NewBody);
+    let feature = LoftFeature::new(name, regions, None, vec![twist], Vec::new(), ToolOperation::NewBody);
     let at = part.insert(Feature::Loft(feature));
     part.regenerate(at).expect("the loft regenerates");
     // The rulings from each corner to the next one above: their midpoints make a square of half the area, so
@@ -429,6 +433,7 @@ fn a_connection_inside_the_lines_where_the_rules_match_keeps_the_shape() {
         regions,
         None,
         vec![middle],
+        Vec::new(),
         ToolOperation::NewBody,
     )));
     part.regenerate(at).expect("the loft regenerates");
@@ -468,7 +473,14 @@ fn a_connection_off_the_outer_loop_of_its_section_fails() {
     for points in cases {
         let name = part.new_feature_name(Token::Loft);
         let connections = vec![fine.clone(), LoftConnection { points }];
-        let feature = LoftFeature::new(name, regions.clone(), None, connections, ToolOperation::NewBody);
+        let feature = LoftFeature::new(
+            name,
+            regions.clone(),
+            None,
+            connections,
+            Vec::new(),
+            ToolOperation::NewBody,
+        );
         let at = part.insert(Feature::Loft(feature));
         let error = part.regenerate(at).map_err(|f| f.error).expect_err("off its section");
         assert!(not_on_section(&error), "{error:?}");
@@ -489,7 +501,7 @@ fn connections_that_cross_name_the_sketch_of_the_section() {
     };
     let connections = vec![connect(0, 0), connect(1, 3), connect(2, 1)];
     let name = part.new_feature_name(Token::Loft);
-    let feature = LoftFeature::new(name, regions, None, connections, ToolOperation::NewBody);
+    let feature = LoftFeature::new(name, regions, None, connections, Vec::new(), ToolOperation::NewBody);
     let at = part.insert(Feature::Loft(feature));
     let error = part.regenerate(at).map_err(|f| f.error).expect_err("crossing");
     let FeatureError::Operation(failure) = error else {
@@ -569,7 +581,7 @@ fn the_connectors_run_where_the_loft_puts_its_side_edges_and_name_their_connecti
         ],
     };
     let name = part.features()[at].name().clone();
-    let feature = LoftFeature::new(name, regions, None, vec![twist], ToolOperation::NewBody);
+    let feature = LoftFeature::new(name, regions, None, vec![twist], Vec::new(), ToolOperation::NewBody);
     part.replace(at, Feature::Loft(feature));
     part.regenerate(at).expect("the loft regenerates");
     let connectors = connectors_of(&part, at);
@@ -606,9 +618,133 @@ fn a_connector_taken_as_a_connection_keeps_the_loft() {
             .collect();
         let name = part.features()[at].name().clone();
         let connection = LoftConnection { points };
-        let feature = LoftFeature::new(name, regions.clone(), None, vec![connection], ToolOperation::NewBody);
+        let feature = LoftFeature::new(
+            name,
+            regions.clone(),
+            None,
+            vec![connection],
+            Vec::new(),
+            ToolOperation::NewBody,
+        );
         part.replace(at, Feature::Loft(feature));
         part.regenerate(at).expect("the loft regenerates");
         assert_close(volumes(&part, at)[0], volume);
     }
+}
+
+/// Inserts the loft of `regions` along the guides `guides` as a new body and regenerates from it; its index or the
+/// failure.
+fn guided_loft(part: &mut Part, regions: Vec<Reference>, guides: Vec<Reference>) -> Result<usize, FeatureError> {
+    let name = part.new_feature_name(Token::Loft);
+    let feature = LoftFeature::new(name, regions, None, Vec::new(), guides, ToolOperation::NewBody);
+    let at = part.insert(Feature::Loft(feature));
+    part.regenerate(at).map(|()| at).map_err(|f| f.error)
+}
+
+/// A part with circles of radius 3 about the z axis on Top and 2 above it and, on Front, the arc of a meridian of the
+/// torus about the z axis with the radii 3 − √3 and 2 about the height 1, from (3, 0, 0) through (5 − √3, 0, 1) to
+/// (3, 0, 2), with a point entity at its centre; the references to the regions of the circles, the index of the sketch
+/// of the arc, and the names of the arc and of the point entity.
+fn circles_and_a_meridian() -> (Part, Vec<Reference>, usize, Name, Name) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (bottom, _) = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let above = above_top(&mut part, 2.0);
+    let (top, _) = sketch_on(&mut part, above, &circle(0.0, 0.0, 3.0));
+    // On Front sketch x is world x and sketch y is world z.
+    let r = 3.0 - sqrt(3.0);
+    let mut edits: Vec<SketchEdit> = [(r, 1.0), (3.0, 0.0), (r + 2.0, 1.0), (3.0, 2.0)]
+        .map(|(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .to_vec();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: created(0),
+            start: created(1),
+            mid: created(2),
+            end: created(3),
+        }),
+        construction: false,
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Point(PointEntity { point: created(0) }),
+        construction: false,
+    });
+    let (guide, names) = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Front), &edits);
+    let regions = vec![region_reference(&part, bottom, 0), region_reference(&part, top, 0)];
+    (part, regions, guide, names[4][0].clone(), names[5][0].clone())
+}
+
+/// The volume inside the torus of [`circles_and_a_meridian`] between z = 0 and 2: π (2 R² + 2 R (√3 + 2π/3) + 22/3)
+/// with R = 3 − √3.
+fn belt_volume() -> f64 {
+    let r = 3.0 - sqrt(3.0);
+    PI * (2.0 * r * r + 2.0 * r * (sqrt(3.0) + 2.0 * PI / 3.0) + 22.0 / 3.0)
+}
+
+#[test]
+fn an_arc_of_a_sketch_guides_two_circles_into_the_belt_of_a_torus() {
+    let (mut part, regions, guide, arc, _) = circles_and_a_meridian();
+    let guides = vec![reference(&part, guide, &arc)];
+    let at = guided_loft(&mut part, regions, guides).expect("the loft regenerates");
+    assert_close(volumes(&part, at)[0], belt_volume());
+    // The guide holds its side edge: no connector to drag there.
+    assert!(connectors_of(&part, at).connectors.is_empty());
+}
+
+#[test]
+fn a_straight_edge_of_a_body_guides_a_loft_as_its_side_edge() {
+    // A block on the square [0, 4]² from Top up to 10, and the loft of the same square on Top and 10 above it along
+    // the edge of the block at the corner (0, 0): the straight guide is the side edge the loft draws there anyway.
+    let (mut part, bottom, top, _, _) = two_equal_squares();
+    let name = part.new_feature_name(Token::Extrude);
+    let block = part.insert(extrude(name, vec![region_reference(&part, bottom, 0)], 10.0));
+    part.regenerate(block).expect("the block regenerates");
+    let state = part.state_after(block).expect("computed");
+    let edge = state
+        .world()
+        .edges()
+        .iter()
+        .find(|&(id, _)| {
+            let e = state.world().edge(id);
+            let (a, b) = (e.curve().eval(e.t0()), e.curve().eval(e.t1()));
+            a.dist(Vec3::ZERO) < 1e-9 && b.dist(Vec3::new(0.0, 0.0, 10.0)) < 1e-9
+                || b.dist(Vec3::ZERO) < 1e-9 && a.dist(Vec3::new(0.0, 0.0, 10.0)) < 1e-9
+        })
+        .map(|(_, e)| e.name().expect("named").clone())
+        .expect("the edge at the corner");
+    let regions = vec![region_reference(&part, bottom, 0), region_reference(&part, top, 0)];
+    let guides = vec![reference(&part, block, &edge)];
+    let at = guided_loft(&mut part, regions, guides).expect("the loft regenerates");
+    assert_close(volumes(&part, at)[1], 160.0);
+}
+
+#[test]
+fn a_point_of_a_sketch_is_no_guide() {
+    let (mut part, regions, guide, _, point) = circles_and_a_meridian();
+    let guides = vec![reference(&part, guide, &point)];
+    let error = guided_loft(&mut part, regions, guides).expect_err("a point");
+    assert!(
+        matches!(&error, FeatureError::Parameter(ParameterError::GuideNotCurve { guide }) if *guide == point),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_guide_off_the_sections_names_the_sketch_of_the_section() {
+    let (mut part, mut regions, guide, arc, _) = circles_and_a_meridian();
+    // A smaller circle above, which the meridian misses.
+    let above = above_top(&mut part, 2.0);
+    let (smaller, _) = sketch_on(&mut part, above, &circle(0.0, 0.0, 2.5));
+    regions[1] = region_reference(&part, smaller, 0);
+    let guides = vec![reference(&part, guide, &arc)];
+    let error = guided_loft(&mut part, regions, guides).expect_err("off the circle");
+    let FeatureError::Operation(failure) = error else {
+        panic!("the loft fails: {error:?}");
+    };
+    assert_eq!(
+        failure.error,
+        OperationError::Loft(LoftError::GuideMissesSection { guide: 0, section: 1 })
+    );
+    assert_eq!(failure.objects, vec![arc, part.features()[smaller].name().clone()]);
 }

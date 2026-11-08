@@ -215,7 +215,7 @@ impl<'g> Job<'g> {
             ) => self.revolution(),
             (
                 Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_),
-                Surface::Nurbs(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_),
+                Surface::Nurbs(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_),
             )
             | (Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_), _) => None,
         }
@@ -252,9 +252,12 @@ impl<'g> Job<'g> {
             Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => {
                 true
             }
-            Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) => {
-                false
-            }
+            Surface::Nurbs(_)
+            | Surface::Extrusion(_)
+            | Surface::Blend(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_) => false,
         }
     }
 
@@ -836,6 +839,7 @@ impl<'g> Job<'g> {
             | Surface::Extrusion(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
+            | Surface::GuidedLoft(_)
             | Surface::Blend(_) => {
                 unreachable!("only a cone, a sphere and a torus are taken about their axis here")
             }
@@ -956,6 +960,7 @@ impl<'g> Job<'g> {
             | Surface::Extrusion(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
+            | Surface::GuidedLoft(_)
             | Surface::Blend(_) => {
                 unreachable!("only a cone, a sphere and a torus are taken about their axis here")
             }

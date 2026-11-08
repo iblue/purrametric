@@ -13,9 +13,9 @@ use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface,
-    FIT_ACCURACY, Frame, Frame2, Line, Line2, LoftBlend, LoftSection, LoftSurface, NurbsCurve2, NurbsSurface, PCurve,
-    PCurveEval, ParameterAxis, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, SweepSurface,
-    Torus, Twist, periods_between, representative_from,
+    FIT_ACCURACY, Frame, Frame2, GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection,
+    LoftSurface, NurbsCurve2, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, Sinusoid2, Sphere, Surface,
+    SurfaceCurve, SurfaceEval, SurfaceSide, SweepSurface, Torus, Twist, periods_between, representative_from,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
@@ -400,14 +400,12 @@ pub fn loft(sections: &[LoftSection], nodes: &[f64], tol: f64) -> Result<Lofted,
         Some(parts) => parts,
         None => loft_parts(&general)?,
     };
-    let first = &sections[0];
-    let t = first.map().eval(0.5);
-    let swept = first
-        .curve()
-        .derivative(t)
-        .cross(general.derivatives(0.5, nodes[0], 1).at(0, 1));
-    let uv = pcurves[0].eval(t);
-    let normal_reversed = is_reversed(surface.normal(uv.x, uv.y), swept);
+    let normal_reversed = reversed_at_first(
+        &sections[0],
+        general.derivatives(0.5, nodes[0], 1).at(0, 1),
+        &surface,
+        &pcurves[0],
+    );
     Ok(Lofted {
         surface,
         sections: pcurves,
@@ -416,14 +414,182 @@ pub fn loft(sections: &[LoftSection], nodes: &[f64], tol: f64) -> Result<Lofted,
     })
 }
 
-/// The parts of the loft surface itself: per section the line v = vⱼ with the parameter of its curve, exact under an
-/// affine map and fitted under a cubic one; the side edges as lines between two sections, as the v lines of the
-/// surface through more.
-fn loft_parts(general: &Arc<LoftSurface>) -> Result<LoftParts, SolveError> {
-    let surface = Surface::Loft(Arc::clone(general));
-    let nodes = general.blend().nodes();
+/// The loft surface through `sections` at the nodes `nodes` moved onto the guides of `guidance`
+/// ([`GuidedLoftSurface`]), with the curves of the sections and of the side edges in its parameter plane: the sections
+/// as for the loft ([`loft`]); a side edge along a guide between two sections the curve of the guide itself, whose
+/// parameter runs in proportion to v, with the line u = 0 or 1 as its curve in the plane; through three and more
+/// sections the v line of the surface; a side edge without a guide that of the loft, on which the surface stays.
+///
+/// Folded only into a plane ([`guided_plane`]): two segments in one plane within `tol` whose guides lie in that plane
+/// are the strip of the plane between them, bounded by the guides. The similarity that moves the loft onto its guides
+/// turns about the normal of their plane and keeps it, so the guided surface is that plane strip, which a boolean
+/// meets as a plane (two such lofts side by side share their plane, which as two procedural surfaces no intersection
+/// separates). No other analytic surface: a guide moves a cylinder or a cone off itself.
+///
+/// # Parameters
+/// - `sections`: the pieces of the sections, in their order, at least two.
+/// - `nodes`: the parameter v of each section, ascending.
+/// - `guidance`: what moves onto which guide; every guide with one parameter per section.
+/// - `tol`: the distance within which the four ends of two segments count as lying in one plane, in model units: the
+///   larger tolerance of the pieces, as for [`loft`].
+///
+/// # Returns
+/// The surface with the curves of the sections and of the side edges, and its orientation.
+///
+/// # Preconditions
+/// Those of [`loft`] and of [`GuidedLoftSurface::new`]; the parameters of a guide differ at the first and the last
+/// section.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] if the fit of the piece of a section under a cubic map does not converge.
+///
+/// # Cost
+/// The weights of the blend, the runs of the guides, the first derivatives of the surface once and a fit per section
+/// under a cubic map.
+///
+/// # Examples
+/// ```
+/// use pm_geometric_algorithms::guided_loft;
+/// use pm_geometry::{Circle, Curve, Frame, Line, LoftGuidance, LoftGuide, LoftSection, SectionMap, Surface};
+/// use pm_numerics::Vec3;
+/// use std::f64::consts::PI;
+///
+/// // Two segments one above the other, the start guided along a half circle that bulges out of their plane: the side
+/// // edge is the guide.
+/// let piece = |z: f64| {
+///     let line = Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::X));
+///     LoftSection::new(line, SectionMap::Affine { t_start: 0.0, t_end: 2.0 })
+/// };
+/// let frame = Frame::new(Vec3::new(0.0, 0.0, 0.5), Vec3::X, Vec3::Z).expect("a frame");
+/// let bulge = Curve::Circle(Circle::new(frame, 0.5));
+/// let guide = LoftGuide { curve: bulge.clone(), parameters: vec![PI, 2.0 * PI] };
+/// let guidance = LoftGuidance::Ends { start: Some(guide), end: None };
+/// let lofted = guided_loft(&[piece(0.0), piece(1.0)], &[0.0, 1.0], guidance, 1e-6).expect("no fit");
+/// assert!(matches!(lofted.surface, Surface::GuidedLoft(_)));
+/// assert_eq!(lofted.rails[0].0, bulge);
+/// ```
+pub fn guided_loft(
+    sections: &[LoftSection],
+    nodes: &[f64],
+    guidance: LoftGuidance,
+    tol: f64,
+) -> Result<Lofted, SolveError> {
+    assert!(
+        compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") == Ordering::Greater,
+        "a tolerance is positive, got {tol}"
+    );
+    let loft = Arc::new(LoftSurface::new(sections.to_vec(), LoftBlend::new(nodes)));
+    let guided = Arc::new(GuidedLoftSurface::new((*loft).clone(), guidance));
+    let (surface, pcurves, rails) = match guided_plane(sections, guided.guidance(), tol) {
+        Some(parts) => parts,
+        None => guided_parts(&guided, &loft)?,
+    };
+    let normal_reversed = reversed_at_first(
+        &sections[0],
+        guided.derivatives(0.5, nodes[0], 1).at(0, 1),
+        &surface,
+        &pcurves[0],
+    );
+    Ok(Lofted {
+        surface,
+        sections: pcurves,
+        rails,
+        normal_reversed,
+    })
+}
+
+/// The plane strip of a guided loft of two segments in one plane within `tol` whose guides lie in that plane, see
+/// [`guided_loft`]: the sections as in the plane of the loft ([`plane_of_lines`]), a side edge along a guide the guide
+/// with its curve in the plane, one without a guide the segment between the ends of the sections. Empty where the
+/// sections are no two segments in one plane, or a guide does not lie in it within the resolutions its exact curve in
+/// the plane needs ([`lies_in_plane`]); a ring has closed sections and is never a strip.
+fn guided_plane(sections: &[LoftSection], guidance: &LoftGuidance, tol: f64) -> Option<LoftParts> {
+    let LoftGuidance::Ends { start, end } = guidance else {
+        return None;
+    };
+    let [a, b] = sections else {
+        return None;
+    };
+    let (Curve::Line(x), Curve::Line(y)) = (a.curve(), b.curve()) else {
+        return None;
+    };
+    let plane = plane_through(a, b, tol)?;
+    let (surface, pcurves, mut rails) = plane_of_lines(a, x, b, y, tol)?;
+    for (rail, guide) in rails.iter_mut().zip([start, end]) {
+        if let Some(g) = guide {
+            let pcurve = in_plane(&g.curve, &plane)?;
+            *rail = (g.curve.clone(), g.parameters[0], g.parameters[1], pcurve);
+        }
+    }
+    Some((surface, pcurves, rails))
+}
+
+/// The parts of a guided loft surface that is no plane strip, see [`guided_loft`]: the sections as for the loft
+/// ([`section_pcurves`]), a side edge along a guide between two sections the guide, through more the v line of the
+/// surface, one without a guide that of the loft `loft` under it.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] if the fit of the piece of a section under a cubic map does not converge.
+fn guided_parts(guided: &Arc<GuidedLoftSurface>, loft: &Arc<LoftSurface>) -> Result<LoftParts, SolveError> {
+    let surface = Surface::GuidedLoft(Arc::clone(guided));
+    let sections = loft.sections();
+    let nodes = loft.blend().nodes();
+    let pcurves = section_pcurves(&surface, sections, nodes)?;
+    let (_, _, default_rails) = loft_parts(loft)?;
+    let guides: [Option<&LoftGuide>; 2] = match guided.guidance() {
+        LoftGuidance::Ends { start, end } => [start.as_ref(), end.as_ref()],
+        LoftGuidance::Ring { guide, .. } => [Some(guide), Some(guide)],
+    };
+    let (v0, vn) = (nodes[0], nodes[nodes.len() - 1]);
+    let rails = [0, 1].map(|k| {
+        let u = if k == 0 { 0.0 } else { 1.0 };
+        match (guides[k], sections.len()) {
+            (None, _) => default_rails[k].clone(),
+            (Some(g), 2) => {
+                let (t0, t1) = (g.parameters[0], g.parameters[1]);
+                let rate = (vn - v0) / (t1 - t0);
+                let pcurve = PCurve::Line2(Line2::new(Vec2::new(u, v0 - t0 * rate), Vec2::new(0.0, rate)));
+                (g.curve.clone(), t0, t1, pcurve)
+            }
+            (Some(_), _) => {
+                let curve = surface
+                    .parameter_line(ParameterAxis::V, u)
+                    .expect("a guided loft surface has every v line, without a pole");
+                (curve, v0, vn, PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::Y)))
+            }
+        }
+    });
+    Ok((surface, pcurves, rails))
+}
+
+/// Whether the normal of `surface` points against C₀′ × S_v at the first section at u = ½, C₀′ the derivative of the
+/// curve of the first section and `along_v` the derivative S_v of the general surface there ([`Lofted`]).
+///
+/// # Parameters
+/// - `first`: the piece of the first section.
+/// - `along_v`: S_v of the surface the loft defines, at u = ½ on the first section.
+/// - `surface`: the surface the loft is built on, possibly folded.
+/// - `pcurve`: the piece of the first section in the parameter plane of `surface`, with the parameter of its curve.
+fn reversed_at_first(first: &LoftSection, along_v: Vec3, surface: &Surface, pcurve: &PCurve) -> bool {
+    let t = first.map().eval(0.5);
+    let swept = first.curve().derivative(t).cross(along_v);
+    let uv = pcurve.eval(t);
+    is_reversed(surface.normal(uv.x, uv.y), swept)
+}
+
+/// Per section the line v = vⱼ on `surface` with the parameter of its curve: exact under an affine map and fitted
+/// under a cubic one, whose inverse has no closed form.
+///
+/// # Parameters
+/// - `surface`: a loft surface, guided or not, through `sections`.
+/// - `sections`: the pieces of the sections.
+/// - `nodes`: their nodes.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] if a fit does not converge.
+fn section_pcurves(surface: &Surface, sections: &[LoftSection], nodes: &[f64]) -> Result<Vec<PCurve>, SolveError> {
     let mut pcurves = Vec::with_capacity(nodes.len());
-    for (section, &v) in general.sections().iter().zip(nodes) {
+    for (section, &v) in sections.iter().zip(nodes) {
         let map = *section.map();
         let pcurve = if map.is_affine() {
             let secant = map.t_end() - map.t_start();
@@ -440,6 +606,15 @@ fn loft_parts(general: &Arc<LoftSurface>) -> Result<LoftParts, SolveError> {
         };
         pcurves.push(pcurve);
     }
+    Ok(pcurves)
+}
+
+/// The parts of the loft surface itself: per section the line v = vⱼ with the parameter of its curve
+/// ([`section_pcurves`]); the side edges as lines between two sections, as the v lines of the surface through more.
+fn loft_parts(general: &Arc<LoftSurface>) -> Result<LoftParts, SolveError> {
+    let surface = Surface::Loft(Arc::clone(general));
+    let nodes = general.blend().nodes();
+    let pcurves = section_pcurves(&surface, general.sections(), nodes)?;
     let (v0, vn) = (nodes[0], nodes[nodes.len() - 1]);
     let rail = |u: f64| match general.sections() {
         [a, b] => {
@@ -479,20 +654,10 @@ fn within(value: f64, tol: f64) -> bool {
 }
 
 /// The plane of two lines whose four ends lie in it within `tol`, see [`loft`]: the frame at the start of the first
-/// piece with x along it, every edge the projection of its line onto the plane with its parameter.
+/// piece with x along it ([`plane_through`]), every edge the projection of its line onto the plane with its parameter.
 fn plane_of_lines(a: &LoftSection, x: &Line, b: &LoftSection, y: &Line, tol: f64) -> Option<LoftParts> {
+    let plane = plane_through(a, b, tol)?;
     let (p00, p01, p10, p11) = (a.point(0.0), a.point(1.0), b.point(0.0), b.point(1.0));
-    let along = p01 - p00;
-    let normal = along.cross(p10 - p00);
-    // The distance of the third end from the line of the first two: within the tolerance the three span no plane.
-    if within(normal.length() / along.length(), tol) {
-        return None;
-    }
-    let frame = Frame::new(p00, normal, along).expect("the normal is perpendicular to the first piece");
-    if !within((p11 - p00).dot(frame.z()).abs(), tol) {
-        return None;
-    }
-    let plane = Plane::new(frame);
     let side = |p: Vec3, q: Vec3| {
         let line = Line::new(
             p,
@@ -507,6 +672,21 @@ fn plane_of_lines(a: &LoftSection, x: &Line, b: &LoftSection, y: &Line, tol: f64
         vec![plane.line_on_plane(x), plane.line_on_plane(y)],
         [side(p00, p10), side(p01, p11)],
     ))
+}
+
+/// The plane in which the four ends of two pieces of lines lie within `tol`: the frame at the start of the first piece
+/// with x along it and z along the normal of the first three ends; empty where the third end lies on the line of the
+/// first two within `tol` (the three span no plane) or the fourth end off their plane by more.
+fn plane_through(a: &LoftSection, b: &LoftSection, tol: f64) -> Option<Plane> {
+    let (p00, p01, p10, p11) = (a.point(0.0), a.point(1.0), b.point(0.0), b.point(1.0));
+    let along = p01 - p00;
+    let normal = along.cross(p10 - p00);
+    // The distance of the third end from the line of the first two: within the tolerance the three span no plane.
+    if within(normal.length() / along.length(), tol) {
+        return None;
+    }
+    let frame = Frame::new(p00, normal, along).expect("the normal is perpendicular to the first piece");
+    within((p11 - p00).dot(frame.z()).abs(), tol).then(|| Plane::new(frame))
 }
 
 /// The translation w with which `b` is `a` moved within `tol` (see [`loft`]): the same type, and the deviation of the
@@ -1028,6 +1208,7 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
         | Surface::Extrusion(_)
         | Surface::Sweep(_)
         | Surface::Loft(_)
+        | Surface::GuidedLoft(_)
         | Surface::Blend(_) => {
             return None;
         }
@@ -1138,7 +1319,7 @@ fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: 
         (Surface::Nurbs(_), Some(near)) if surface.is_pole(near, LINEAR_RESOLUTION) => {
             surface_distance::project(surface, p, defined_range(surface)).0
         }
-        (Surface::Nurbs(_) | Surface::Loft(_), None) => {
+        (Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_), None) => {
             let start = surface_distance::project(surface, p, defined_range(surface)).0;
             if surface.is_pole(start, LINEAR_RESOLUTION) {
                 start
@@ -1146,7 +1327,7 @@ fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: 
                 foot_on_continuation(surface, p, start)
             }
         }
-        (Surface::Nurbs(_) | Surface::Loft(_), Some(near)) => {
+        (Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_), Some(near)) => {
             match surface.foot(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {
                 Ok(uv) => uv,
                 // The foot lies beyond the domain (a point beside a side the surface does not continue): the nearest
@@ -1297,14 +1478,15 @@ pub(crate) fn has_inverse(surface: &Surface) -> bool {
         | Surface::Torus(_)
         | Surface::Nurbs(_)
         | Surface::Sweep(_)
-        | Surface::Loft(_) => true,
+        | Surface::Loft(_)
+        | Surface::GuidedLoft(_) => true,
         Surface::Extrusion(_) | Surface::Blend(_) => false,
     }
 }
 
 /// The range the definition of a NURBS or a loft surface gives, which the search of the nearest point of a point in
 /// [`inverse_at`] covers where Newton has no foot to start from: the range of the knots of a NURBS surface, [0, 1] ×
-/// [v₀, vₙ] of a loft surface ([`pm_geometry::LoftSurface::defined_range`]).
+/// [v₀, vₙ] of a loft surface, guided or not ([`pm_geometry::LoftSurface::defined_range`]).
 ///
 /// # Preconditions
 /// The surface is a NURBS or a loft surface; every other surface with an inverse inverts without a range.
@@ -1312,6 +1494,7 @@ fn defined_range(surface: &Surface) -> Box2 {
     match surface {
         Surface::Nurbs(n) => n.knot_range(),
         Surface::Loft(l) => l.defined_range(),
+        Surface::GuidedLoft(l) => l.defined_range(),
         Surface::Plane(_)
         | Surface::Cylinder(_)
         | Surface::Cone(_)
@@ -2567,6 +2750,169 @@ mod tests {
             "the orientation of {}",
             lofted.surface
         );
+    }
+
+    /// The guided loft of `sections` at `nodes` under `guidance` ([`guided_loft`]), checked against the guided surface
+    /// of the same pieces: the curves of the sections lie on the surface where their curves are, each side edge runs
+    /// from the point of the first section to that of the last and lies on the surface where its curve is, the points
+    /// of the guided surface lie on a folded one, and the orientation is that of the guided surface at the first
+    /// section.
+    fn guided(sections: &[LoftSection], nodes: &[f64], guidance: LoftGuidance) -> Lofted {
+        let lofted = guided_loft(sections, nodes, guidance.clone(), LOFT_TOL).expect("affine maps");
+        let general = GuidedLoftSurface::new(LoftSurface::new(sections.to_vec(), LoftBlend::new(nodes)), guidance);
+        let on = |c: &PCurve, t: f64| {
+            let uv = c.eval(t);
+            lofted.surface.eval(uv.x, uv.y)
+        };
+        let mut uvs = Vec::new();
+        for (section, pcurve) in sections.iter().zip(&lofted.sections) {
+            for k in 0..=10 {
+                let t = section.map().eval(f64::from(k) / 10.0);
+                assert!(on(pcurve, t).dist(section.curve().eval(t)) < 1e-12, "a section at {t}");
+                uvs.push(pcurve.eval(t));
+            }
+        }
+        for (k, (curve, s0, s1, pcurve)) in lofted.rails.iter().enumerate() {
+            let u = k as f64;
+            assert!(
+                curve.eval(*s0).dist(sections[0].point(u)) < 1e-12,
+                "the start of rail {k}"
+            );
+            assert!(
+                curve.eval(*s1).dist(sections[sections.len() - 1].point(u)) < 1e-12,
+                "the end of rail {k}"
+            );
+            for i in 0..=10 {
+                let s = s0 + (s1 - s0) * f64::from(i) / 10.0;
+                assert!(on(pcurve, s).dist(curve.eval(s)) < 1e-12, "rail {k} at {s}");
+                uvs.push(pcurve.eval(s));
+            }
+        }
+        let (v0, vn) = (nodes[0], nodes[nodes.len() - 1]);
+        if !matches!(lofted.surface, Surface::GuidedLoft(_)) {
+            let region = Box2::from_points(uvs).expanded(0.5);
+            for i in 0..=6 {
+                for j in 0..=6 {
+                    let (u, v) = (f64::from(i) / 6.0, v0 + (vn - v0) * f64::from(j) / 6.0);
+                    let p = general.eval(u, v);
+                    let (_, d) = surface_distance::project(&lofted.surface, p, region);
+                    assert!(
+                        d < 1e-12,
+                        "{}: the guided loft at ({u}, {v}) lies {d} off",
+                        lofted.surface
+                    );
+                }
+            }
+        }
+        let first = &sections[0];
+        let t = first.map().eval(0.5);
+        let uv = lofted.sections[0].eval(t);
+        let swept = first
+            .curve()
+            .derivative(t)
+            .cross(general.derivatives(0.5, v0, 1).at(0, 1));
+        assert_eq!(
+            lofted.surface.normal(uv.x, uv.y).dot(swept) < 0.0,
+            lofted.normal_reversed,
+            "the orientation of {}",
+            lofted.surface
+        );
+        lofted
+    }
+
+    /// Two segments along x at z = 0 and z = 2 in the plane y = 0, the start guided along the half circle about
+    /// (0, 0, 1) of radius 1 in the plane with the normal `normal`, from (0, 0, 0) at π to (0, 0, 2) at 2π.
+    fn bulged_strip(normal: Vec3) -> ([LoftSection; 2], LoftGuidance) {
+        let line = |z: f64| piece(Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::X)), 0.0, 2.0);
+        let guide = LoftGuide {
+            curve: circle_at(Vec3::new(0.0, 0.0, 1.0), normal, Vec3::Z, 1.0),
+            parameters: vec![PI, TAU],
+        };
+        let guidance = LoftGuidance::Ends {
+            start: Some(guide),
+            end: None,
+        };
+        ([line(0.0), line(2.0)], guidance)
+    }
+
+    #[test]
+    fn a_guided_end_between_two_sections_runs_along_its_guide() {
+        // The start bulging out of the plane of the segments and the end kept: the side edge at u = 0 is the guide
+        // with its own parameter, the one at u = 1 the line of the loft.
+        let (sections, guidance) = bulged_strip(Vec3::X);
+        let bulge = guidance.guides()[0].curve.clone();
+        let l = guided(&sections, &[0.0, 2.0], guidance);
+        assert!(matches!(l.surface, Surface::GuidedLoft(_)));
+        assert_eq!(l.rails[0].0, bulge);
+        assert!(matches!(l.rails[1].0, Curve::Line(_)));
+        // The side edge is the guide: its middle bulges out to y = 1.
+        let uv = l.rails[0].3.eval(1.5 * PI);
+        assert!(l.surface.eval(uv.x, uv.y).dist(Vec3::new(0.0, 1.0, 1.0)) < 1e-12);
+    }
+
+    #[test]
+    fn two_segments_guided_in_their_plane_are_the_strip_of_the_plane() {
+        // The half circle bulges out to x = −1 in the plane y = 0 of the segments: the guided surface stays in that
+        // plane, the face is the plane bounded by the guide, against the guided surface itself.
+        let (sections, guidance) = bulged_strip(Vec3::Y);
+        let bulge = guidance.guides()[0].curve.clone();
+        let l = guided(&sections, &[0.0, 2.0], guidance);
+        let Surface::Plane(plane) = &l.surface else {
+            panic!("a plane, got {}", l.surface);
+        };
+        assert!(plane.frame().z().cross(Vec3::Y).length() < 1e-12);
+        assert_eq!(l.rails[0].0, bulge);
+        assert!(matches!(l.rails[1].0, Curve::Line(_)));
+        let uv = l.rails[0].3.eval(1.5 * PI);
+        assert!(l.surface.eval(uv.x, uv.y).dist(Vec3::new(-1.0, 0.0, 1.0)) < 1e-12);
+        // Bulging out of the plane by more than the resolution, the guided surface stays.
+        let (sections, guidance) = bulged_strip(Vec3::new(1e-3, 1.0, 0.0));
+        assert!(matches!(
+            guided(&sections, &[0.0, 2.0], guidance).surface,
+            Surface::GuidedLoft(_)
+        ));
+    }
+
+    #[test]
+    fn a_guided_end_through_three_sections_runs_along_the_v_line() {
+        let line = |x: f64, z: f64| piece(Curve::Line(Line::new(Vec3::new(x, 0.0, z), Vec3::X)), 0.0, 2.0);
+        let sections = [line(0.0, 0.0), line(-0.4, 1.0), line(0.0, 2.0)];
+        // The circle through (2, 0, 0), (1.6, 0, 1) and (2, 0, 2): its centre on z = 1 at x = 2 + (0.16 − 1) / 0.8.
+        let cx = (2.0 * 2.0 - 1.6 * 1.6 - 1.0) / (2.0 * (2.0 - 1.6));
+        let r = 2.0 - cx;
+        let circle = circle_at(
+            Vec3::new(cx, 0.0, 1.0),
+            Vec3::Y,
+            Vec3::X,
+            pm_numerics::sqrt(r * r + 1.0),
+        );
+        let angle = |x: f64, z: f64| pm_numerics::atan2(-(z - 1.0), x - cx);
+        let guide = LoftGuide {
+            curve: circle,
+            parameters: vec![angle(2.0, 0.0), angle(1.6, 1.0), angle(2.0, 2.0)],
+        };
+        let guidance = LoftGuidance::Ends {
+            start: None,
+            end: Some(guide),
+        };
+        let l = guided(&sections, &[0.0, 1.0, 2.0], guidance);
+        assert!(matches!(l.rails[1].0, Curve::Surface(_)), "{}", l.rails[1].0);
+    }
+
+    #[test]
+    fn a_ring_guided_once_keeps_the_sections_and_its_orientation() {
+        let ring = |z: f64| piece(circle_at(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X, 3.0), 0.0, TAU);
+        let sections = [ring(0.0), ring(2.0)];
+        let meridian = LoftGuide {
+            curve: circle_at(Vec3::new(3.0, 0.0, 1.0), Vec3::Y, Vec3::X, 1.0),
+            parameters: vec![PI / 2.0, -PI / 2.0],
+        };
+        let guidance = LoftGuidance::Ring {
+            guide: meridian,
+            centres: vec![Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)],
+            normals: vec![Vec3::Z, Vec3::Z],
+        };
+        guided(&sections, &[0.0, 2.0], guidance);
     }
 
     fn lofted(sections: &[LoftSection], nodes: &[f64]) -> Lofted {

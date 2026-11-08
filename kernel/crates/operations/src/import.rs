@@ -638,7 +638,7 @@ fn check_faces(spec: &BoundarySpec) -> Result<(), ImportError> {
     for (i, face) in faces.enumerate() {
         if matches!(
             face.surface,
-            Surface::Extrusion(_) | Surface::Sweep(_) | Surface::Loft(_)
+            Surface::Extrusion(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_)
         ) {
             return Err(ImportError::UnsupportedSurface(i));
         }
