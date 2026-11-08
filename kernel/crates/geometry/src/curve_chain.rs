@@ -42,6 +42,7 @@ use pm_numerics::{
     larger_exact, same_parameter, smaller_exact, sqrt,
 };
 
+use crate::approximation::composed_bounds;
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER};
 use crate::eval::CurveEval;
@@ -50,6 +51,10 @@ use crate::periodic::{periods_up_to, representative_from};
 /// The length of the derivatives of the map of a piece: the value and the derivatives up to
 /// [`MAX_DERIVATIVE_ORDER`]. Follows from it.
 const JET: usize = MAX_DERIVATIVE_ORDER + 1;
+
+/// The length of the derivatives of the map of a piece for the bounds up to the fourth order
+/// ([`CurveChain::derivative_bounds_to_fourth`]): the value and four derivatives. Follows from the order.
+const MAP_BOUNDS: usize = 5;
 
 /// A piece of a chain: a range of a curve, run in a direction.
 ///
@@ -684,7 +689,7 @@ impl CurveChain {
     /// The point of piece `i` at the parameter `s` of the chain and its derivatives up to `order`, its curve composed
     /// with its map, also beyond its range.
     fn piece_derivatives(&self, i: usize, s: f64, order: usize) -> CurveDerivatives {
-        let inner = self.map_jet(i, s, order);
+        let inner = self.map_jet::<JET>(i, s, order);
         let c = self.pieces[i].curve.derivatives(inner[0], order);
         let outer = std::array::from_fn(|k| if k <= order { c.at(k) } else { Vec3::ZERO });
         let along = composed(outer, inner);
@@ -723,7 +728,7 @@ impl CurveChain {
         self.parts(s0, s1).into_iter().fold(Box3::empty(), |b, part| {
             let (t0, t1) = self.curve_range(part);
             let d = self.pieces[part.piece].curve.derivative_box(t0, t1);
-            let slope = |s: f64| self.map_jet(part.piece, s, 1)[1];
+            let slope = |s: f64| self.map_jet::<JET>(part.piece, s, 1)[1];
             let rate = Range::spanning(slope(part.lo), slope(part.hi));
             let scaled = |lo: f64, hi: f64| Range::new(lo, hi).times(rate);
             let (x, y, z) = (
@@ -736,6 +741,75 @@ impl CurveChain {
                 Vec3::new(x.hi(), y.hi(), z.hi()),
             ))
         })
+    }
+
+    /// Bounds of the derivatives of the chain by its parameter over [s0, s1], |C⁽ᵏ⁾| for k = 1 … 4 (entry k − 1), as
+    /// [`CurveEval::derivative_bounds_to_fourth`] gives them for a curve: those of the curve of the piece over the part
+    /// of its range composed with the bounds of its map by the rule of Faà di Bruno ([`composed_bounds`]). The map is
+    /// rational linear, t⁽ᵏ⁾ = cₖ / Dᵏ⁺¹ with D linear in s and without a zero in the range of the chain where the map
+    /// is regular, so |t⁽ᵏ⁾| is largest at an end of the part. Empty where the range holds a joint with a width on both
+    /// sides, at which the second derivative may jump (the curvature of a line into an arc), and where the curve has
+    /// no bounds.
+    ///
+    /// Addition: the bounds of the higher derivatives of a guided loft, whose guides are chains
+    /// ([`crate::GuidedLoftSurface`]).
+    ///
+    /// # Parameters
+    /// - `s0`: the start of the range.
+    /// - `s1`: its end.
+    ///
+    /// # Returns
+    /// The four bounds, conservative; ∞ in the fourth where that of the curve is.
+    ///
+    /// # Preconditions
+    /// s0 ≤ s1, both finite; the range lies where the maps are regular ([`CurveChain::regular_range`]).
+    ///
+    /// # Cost
+    /// The parts of the range, the bounds of one curve and the derivatives of its map at two places.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, Frame, Line};
+    /// use pm_numerics::Vec3;
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// // A line of length 2 and a quarter of a circle of radius 3 tangent to it, by the arc length: the line has no
+    /// // curvature, the arc 1/3; a range across the joint has no bounds.
+    /// let line = Curve::Line(Line::new(Vec3::new(-2.0, 0.0, 0.0), Vec3::X));
+    /// let frame = Frame::new(Vec3::new(0.0, 3.0, 0.0), Vec3::Z, -Vec3::Y).expect("a frame");
+    /// let arc = Curve::Circle(Circle::new(frame, 3.0));
+    /// let chain = CurveChain::new(
+    ///     vec![ChainPiece::new(line, 0.0, 2.0, false), ChainPiece::new(arc, 0.0, FRAC_PI_2, false)],
+    ///     false,
+    /// );
+    /// assert_eq!(chain.derivative_bounds_to_fourth(0.5, 1.5).expect("bounds")[1], 0.0);
+    /// let bend = chain.derivative_bounds_to_fourth(2.5, 3.5).expect("bounds")[1];
+    /// assert!((bend - 1.0 / 3.0).abs() < 1e-12);
+    /// assert!(chain.derivative_bounds_to_fourth(1.5, 2.5).is_none());
+    /// ```
+    pub fn derivative_bounds_to_fourth(&self, s0: f64, s1: f64) -> Option<[f64; 4]> {
+        let parts = self.parts(s0, s1);
+        let wide = |p: &&Part| compare_exact(p.lo, p.hi, "the ends of a part as cut from the range") == Ordering::Less;
+        let mut inside = parts.iter().filter(wide);
+        let part = match (inside.next(), inside.next()) {
+            (Some(part), None) => *part,
+            (Some(_), Some(_)) => return None,
+            (None, _) => parts[0],
+        };
+        let (t0, t1) = self.curve_range(part);
+        let curve = self.pieces[part.piece].curve.derivative_bounds_to_fourth(t0, t1)?;
+        let (lo, hi) = (
+            self.map_jet::<MAP_BOUNDS>(part.piece, part.lo, 4),
+            self.map_jet::<MAP_BOUNDS>(part.piece, part.hi, 4),
+        );
+        let map = std::array::from_fn(|k| {
+            larger_exact(
+                lo[k + 1].abs(),
+                hi[k + 1].abs(),
+                "the derivatives of a map at the ends of a part, the larger of which bounds it; a tie changes nothing",
+            )
+        });
+        Some(composed_bounds(curve, map))
     }
 
     /// The boundaries of the spans of the chain in [s0, s1], ascending, with s0 and s1 (once for a range of no width):
@@ -839,15 +913,15 @@ impl CurveChain {
 
     /// The parameter of the curve of piece `i` at the parameter `s` of the chain, in the range of the chain.
     fn curve_parameter(&self, i: usize, s: f64) -> f64 {
-        self.map_jet(i, s, 0)[0]
+        self.map_jet::<JET>(i, s, 0)[0]
     }
 
     /// The parameter of the curve of piece `i` and its derivatives up to `order` with respect to the parameter `s` of
     /// the chain, the places above the order 0: t = t_start + (t_end − t_start) τ(σ) with σ = (s − from) / width and
-    /// τ^(k)(σ) = (−1)^(k+1) k! ρ (1 − ρ)^(k−1) / D^(k+1), D = ρ + (1 − ρ) σ.
-    fn map_jet(&self, i: usize, s: f64, order: usize) -> [f64; JET] {
+    /// τ^(k)(σ) = (−1)^(k+1) k! ρ (1 − ρ)^(k−1) / D^(k+1), D = ρ + (1 − ρ) σ. `order` < N.
+    fn map_jet<const N: usize>(&self, i: usize, s: f64, order: usize) -> [f64; N] {
         let (p, m) = (&self.pieces[i], self.maps[i]);
-        let mut jet = [0.0; JET];
+        let mut jet = [0.0; N];
         if m.identity {
             jet[0] = s;
             if order > 0 {

@@ -502,3 +502,112 @@ fn a_point_of_the_spine_has_a_parameter_on_every_run() {
         assert!(spine.eval(at).dist(spine.eval(4.0)) < 1e-12);
     }
 }
+
+/// Sweeps whose higher derivatives are bounded, each with a region about its profile: straight, bent along a circle, an
+/// ellipse and within one piece of a NURBS spine, and twisted, with a ring and an oblique profile.
+fn bounded() -> Vec<(&'static str, SweepSurface, Box2)> {
+    let near = |at: f64| Box2::new(Vec2::new(1.0, at - 0.2), Vec2::new(1.6, at + 0.1));
+    let ring = |spine: Curve, at: f64, twist: Twist| {
+        SweepSurface::new(ring_about(&spine, Vec3::Z, at, 0.4), spine, Vec3::Z, at, twist)
+    };
+    let oblique =
+        |spine: Curve, at: f64, twist: Twist| SweepSurface::new(oblique_about(&spine, at), spine, -Vec3::Z, at, twist);
+    vec![
+        ("straight", ring(line_spine(), 0.5, Twist::Rate(0.0)), near(0.5)),
+        (
+            "straight, twisted",
+            oblique(line_spine(), 0.5, Twist::Rate(0.6)),
+            near(0.5),
+        ),
+        ("bent", ring(circle_spine(), 0.7, Twist::Rate(0.0)), near(0.7)),
+        (
+            "bent, twisted",
+            oblique(circle_spine(), 0.7, Twist::Rate(-1.3)),
+            near(0.7),
+        ),
+        (
+            "along an ellipse, twisted",
+            oblique(ellipse_spine(), 1.2, Twist::Rate(0.6)),
+            near(1.2),
+        ),
+        (
+            "along a NURBS, twisted",
+            ring(nurbs_spine(), 0.3, Twist::Rate(0.6)),
+            Box2::new(Vec2::new(1.0, 0.2), Vec2::new(1.6, 0.4)),
+        ),
+    ]
+}
+
+#[test]
+fn the_bounds_of_the_higher_derivatives_hold() {
+    for (name, s, r) in bounded() {
+        check_higher_derivative_bounds(&s, r);
+        let b = s.higher_derivative_bounds(r).expect("bounds");
+        assert!(b.fourth.iter().all(|x| x.is_finite()), "{name}: {b:?}");
+        // Over a whole turn of the profile and a long range of v, along a NURBS spine within its piece: coarse, but
+        // certified.
+        let (v0, v1) = match s.spine() {
+            Curve::Nurbs(_) => (0.0, 0.5),
+            _ => (r.min.y - 1.0, r.max.y + 1.0),
+        };
+        check_higher_derivative_bounds(&s, Box2::new(Vec2::new(0.0, v0), Vec2::new(TAU, v1)));
+    }
+    // Across the join of the pieces of the NURBS spine its third derivative jumps: no bounds.
+    let s = SweepSurface::new(
+        ring_about(&nurbs_spine(), Vec3::Z, 0.3, 0.4),
+        nurbs_spine(),
+        Vec3::Z,
+        0.3,
+        Twist::Rate(0.0),
+    );
+    assert!(
+        s.higher_derivative_bounds(Box2::new(Vec2::new(1.0, 0.4), Vec2::new(1.6, 0.6)))
+            .is_none()
+    );
+}
+
+#[test]
+fn a_sweep_is_approximated_with_the_fourth_order() {
+    for (name, s, r) in bounded() {
+        let surface = Surface::Sweep(Arc::new(s));
+        let ratios = shrinking(&surface, r, 3, 4);
+        let millimetre = millimetre_region(&surface, r.center());
+        let a = check_approximation(&surface, millimetre);
+        println!(
+            "{name}: over 1 mm × 1 mm the position within {:.2e} mm (sampled {:.2e} mm), the normal within {:.2e}; \
+             per halving {ratios:.1?}",
+            a.deviation.position,
+            sampled_deviation(&surface, &a),
+            a.deviation.normal_angle
+        );
+    }
+}
+
+/// The time of the bounds and of an approximation of sweeps, for the report of their cost; run with `--nocapture` to
+/// see it. Nothing is asserted about the time, which depends on the machine.
+#[test]
+fn the_cost_of_the_bounds_of_a_sweep() {
+    for (name, s, r) in bounded() {
+        let count = 500;
+        let shifted = |k: i32| {
+            let shift = Vec2::new(0.0, 0.1 * f64::from(k) / f64::from(count));
+            Box2::new(r.min + shift, r.max + shift)
+        };
+        let start = std::time::Instant::now();
+        for k in 0..count {
+            assert!(s.higher_derivative_bounds(shifted(k)).is_some());
+        }
+        let bounds = start.elapsed().as_secs_f64() / f64::from(count);
+        let surface = Surface::Sweep(Arc::new(s));
+        let start = std::time::Instant::now();
+        for k in 0..count {
+            assert!(surface.approximate(shifted(k)).is_some());
+        }
+        let approximation = start.elapsed().as_secs_f64() / f64::from(count);
+        println!(
+            "{name}: bounds {:.1} µs, approximation {:.1} µs",
+            bounds * 1e6,
+            approximation * 1e6
+        );
+    }
+}

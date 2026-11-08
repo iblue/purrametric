@@ -269,6 +269,43 @@ impl Curve {
         }
     }
 
+    /// A bound of |C⁽⁵⁾| over [t0, t1], one order above [`CurveEval::derivative_bounds_to_fourth`]: for whoever bounds
+    /// the fourth derivative of a frame that turns with the tangent of the curve, e.g. the fourth derivatives of a
+    /// surface swept along it. 0 on a line; on a circle and an ellipse that of the first derivative, the derivatives by
+    /// the angle repeating every four orders; on a NURBS curve from its fifth hodographs, by the rule of Leibniz where
+    /// it is rational, ∞ where the range holds more than one piece, at whose join the fourth derivative may jump. Empty
+    /// for the curves of other types.
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range.
+    /// - `t1`: its end.
+    ///
+    /// # Returns
+    /// The bound, conservative, or nothing where the type has none it can prove.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite, in the domain.
+    ///
+    /// # Cost
+    /// O(1) for the analytic types; for a NURBS curve one pass over the pieces of the range.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// assert_eq!(Curve::Circle(Circle::new(frame, 2.0)).fifth_derivative_bound(0.0, 1.0), Some(2.0));
+    /// ```
+    pub fn fifth_derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
+        match self {
+            Curve::Line(_) => Some(0.0),
+            Curve::Circle(_) | Curve::Ellipse(_) => Some(self.derivative_bounds_to_fourth(t0, t1)?[0]),
+            Curve::Nurbs(n) => Some(n.hodograph_bounds::<6>(t0, t1, Vec3::length)[5]),
+            Curve::Intersection(_) | Curve::Surface(_) => None,
+        }
+    }
+
     /// A range that surely holds the signed curvature κ = (C′ × C″) · `normal` / |C′|³ over [t0, t1] of a curve in a
     /// plane with the unit normal `normal`: positive where the curve turns counterclockwise seen against `normal`.
     /// Exact on a line (0), a circle (±1/ρ) and an ellipse (ab / D^(3/2) with D = a²·sin² t + b²·cos² t, whose range is

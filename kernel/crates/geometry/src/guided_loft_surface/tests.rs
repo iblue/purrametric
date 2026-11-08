@@ -881,3 +881,107 @@ fn a_guide_alone_on_a_line_or_an_arc_runs_along_that_curve() {
     let bulge = bulged().guidance().guides()[0].clone();
     assert!(bulge.curve().is_some());
 }
+
+/// The guided lofts whose higher derivatives are bounded, each with a region within one span: two guides with a chord
+/// that turns by a quarter, a ring guided once, a chain guide alone on its arc, a guide that misses a section, a guide
+/// beside a kept end, four guides around a quarter and more anchors than the map carries.
+fn bounded() -> Vec<(GuidedLoftSurface, Box2)> {
+    let chained = chained();
+    let joints = chained.guidance().joints(chained.loft().blend(), &[LINEAR_RESOLUTION]);
+    let on_arc = (joints[0] + joints[1]) / 2.0;
+    let near = |u: f64, v: f64, du: f64, dv: f64| Box2::new(Vec2::new(u, v), Vec2::new(u + du, v + dv));
+    vec![
+        (quarter_turn(), near(0.3, 0.4, 0.2, 0.3)),
+        (torus_ring(), near(0.1, 0.5, 0.05, 0.3)),
+        (alone_at(&chained, on_arc), near(0.2, on_arc - 0.1, 0.2, 0.2)),
+        (three(), near(0.3, 0.4, 0.2, 0.3)),
+        (bulged(), near(0.3, 0.4, 0.2, 0.3)),
+        (
+            quarter_among(&[0.0, FRAC_PI_2, PI, 1.5 * PI], &[1.0, 0.5, 0.8, 0.3]),
+            near(0.3, 0.4, 0.2, 0.3),
+        ),
+        (doubled(&bulged()), near(0.3, 0.4, 0.2, 0.3)),
+    ]
+}
+
+#[test]
+fn the_bounds_of_the_higher_derivatives_hold_over_small_regions_and_whole_faces() {
+    for (s, small) in bounded() {
+        check_higher_derivative_bounds(&s, small);
+        let b = s.higher_derivative_bounds(small).expect("bounds");
+        assert!(b.fourth.iter().all(|x| x.is_finite()), "{s}: {b:?} within one span");
+        // Over the whole face, across the nodes of the weights where they are cubic: coarse, but certified.
+        check_higher_derivative_bounds(&s, s.defined_range());
+    }
+}
+
+#[test]
+fn a_guide_across_a_joint_of_its_chain_has_no_bounds_and_alone_on_a_piece_it_has() {
+    // At the joint of the line and the arc the second derivatives of the surface jump.
+    let s = chained();
+    let joints = s.guidance().joints(s.loft().blend(), &[LINEAR_RESOLUTION]);
+    let across = Box2::new(Vec2::new(0.2, joints[0] - 0.1), Vec2::new(0.4, joints[0] + 0.1));
+    assert!(s.higher_derivative_bounds(across).is_none());
+    let before = Box2::new(Vec2::new(0.2, joints[0] - 0.3), Vec2::new(0.4, joints[0] - 0.1));
+    check_higher_derivative_bounds(&s, before);
+}
+
+#[test]
+fn a_guided_loft_is_approximated_with_the_fourth_order() {
+    for (s, small) in bounded() {
+        let name = s.to_string();
+        let surface = Surface::GuidedLoft(Arc::new(s));
+        let ratios = shrinking(&surface, small, 3, 4);
+        // The surfaces of the tests are a few millimetres wide: a region of 1 mm is a good part of one.
+        let millimetre = millimetre_region(&surface, small.center());
+        let tenth = scaled(millimetre, 0.1);
+        let (a, b) = (
+            check_approximation(&surface, millimetre),
+            check_approximation(&surface, tenth),
+        );
+        println!(
+            "{name}: over 1 mm × 1 mm the position within {:.2e} mm (sampled {:.2e} mm), over 0.1 mm × 0.1 mm {:.2e} \
+             mm (sampled {:.2e} mm), the normal there within {:.2e}; per halving {ratios:.1?}",
+            a.deviation.position,
+            sampled_deviation(&surface, &a),
+            b.deviation.position,
+            sampled_deviation(&surface, &b),
+            b.deviation.normal_angle
+        );
+        assert!(
+            b.deviation.position < a.deviation.position / 1e3,
+            "{name}: {:?}",
+            b.deviation
+        );
+    }
+}
+
+/// The time of the bounds and of an approximation of guided lofts, for the report of their cost; run with
+/// `--nocapture` to see it. Nothing is asserted about the time, which depends on the machine.
+#[test]
+fn the_cost_of_the_bounds_of_a_guided_loft() {
+    for (s, small) in bounded() {
+        let name = s.to_string();
+        let count = 200;
+        let start = std::time::Instant::now();
+        for k in 0..count {
+            let shift = Vec2::new(0.0, 0.1 * f64::from(k) / f64::from(count));
+            let r = Box2::new(small.min + shift, small.max + shift);
+            assert!(s.higher_derivative_bounds(r).is_some());
+        }
+        let bounds = start.elapsed().as_secs_f64() / f64::from(count);
+        let surface = Surface::GuidedLoft(Arc::new(s));
+        let start = std::time::Instant::now();
+        for k in 0..count {
+            let shift = Vec2::new(0.0, 0.1 * f64::from(k) / f64::from(count));
+            let r = Box2::new(small.min + shift, small.max + shift);
+            assert!(surface.approximate(r).is_some());
+        }
+        let approximation = start.elapsed().as_secs_f64() / f64::from(count);
+        println!(
+            "{name}: bounds {:.1} µs, approximation {:.1} µs",
+            bounds * 1e6,
+            approximation * 1e6
+        );
+    }
+}

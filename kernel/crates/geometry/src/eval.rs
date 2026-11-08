@@ -593,8 +593,9 @@ pub trait CurveEval {
     /// bounds the third derivative wherever it exists, so that it is a Lipschitz constant of C″, which is continuous
     /// on every curve; entry 4 is ∞ where the third derivative jumps within (t0, t1) (at a knot of a NURBS curve), for
     /// the remainder of a Taylor polynomial of degree 3 needs C‴ continuous. In closed form for the analytic types,
-    /// from the hodographs of the pieces of a NURBS curve that is not rational; empty where the type has no bound it
-    /// can prove (the default). For the bounds of the higher derivatives of the surfaces built on curves
+    /// from the hodographs of the pieces of a NURBS curve, by the rule of Leibniz on its weights where it is rational;
+    /// empty where the type has no bound it can prove (the default). For the bounds of the higher derivatives of the
+    /// surfaces built on curves
     /// ([`SurfaceEval::higher_derivative_bounds`]).
     ///
     /// # Preconditions

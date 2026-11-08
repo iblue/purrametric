@@ -30,11 +30,11 @@ use std::sync::Arc;
 
 use pm_numerics::{
     BitHash, Box2, Box3, Matrix, Range, Roots, Transform, Vec2, Vec3, Vector, compare_exact, composed, cross_of_ranges,
-    is_sliver, larger_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
+    is_sliver, larger_exact, parameter_resolution_at, product_of_bounds, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::analytic_box::box3;
-use crate::approximation::{HigherDerivativeBounds, product_of_bounds};
+use crate::approximation::{HigherDerivativeBounds, composed_bounds};
 use crate::bernstein::cone_of;
 use crate::curve::Curve;
 use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
@@ -873,9 +873,9 @@ impl LoftSection {
     }
 
     /// Bounds of |Pⱼ⁽ᵏ⁾| over [u0, u1] for k = 1 … 4 (entry k − 1) of the piece Pⱼ = C ∘ φ, by the rule of Faà di Bruno
-    /// with the bounds cₖ of the curve over the image of the range ([`CurveEval::derivative_bounds_to_fourth`]) and fₖ of
-    /// the map ([`SectionMap::derivative_bounds_to_fourth`]): c₁f₁; c₂f₁² + c₁f₂; c₃f₁³ + 3c₂f₁f₂ + c₁f₃; c₄f₁⁴ +
-    /// 6c₃f₁²f₂ + c₂(3f₂² + 4f₁f₃) + c₁f₄. ∞ in the fourth where the curve or the map may jump in its third derivative.
+    /// ([`composed_bounds`]) with the bounds of the curve over the image of the range
+    /// ([`CurveEval::derivative_bounds_to_fourth`]) and of the map ([`SectionMap::derivative_bounds_to_fourth`]). ∞ in
+    /// the fourth where the curve or the map may jump in its third derivative.
     /// Empty where the curve has no bounds.
     ///
     /// Addition: the bounds of the higher derivatives of a loft surface ([`SurfaceEval::higher_derivative_bounds`]).
@@ -907,15 +907,8 @@ impl LoftSection {
     /// ```
     pub fn derivative_bounds_to_fourth(&self, u0: f64, u1: f64) -> Option<[f64; 4]> {
         let t = self.map.image(u0, u1);
-        let [c1, c2, c3, c4] = self.curve.derivative_bounds_to_fourth(t.lo(), t.hi())?;
-        let [f1, f2, f3, f4] = self.map.derivative_bounds_to_fourth(u0, u1);
-        let p = product_of_bounds;
-        Some([
-            p(c1, f1),
-            p(c2, f1 * f1) + p(c1, f2),
-            p(c3, f1 * f1 * f1) + 3.0 * p(c2, f1 * f2) + p(c1, f3),
-            p(c4, f1 * f1 * f1 * f1) + 6.0 * p(c3, f1 * f1 * f2) + p(c2, 3.0 * f2 * f2 + 4.0 * f1 * f3) + p(c1, f4),
-        ])
+        let curve = self.curve.derivative_bounds_to_fourth(t.lo(), t.hi())?;
+        Some(composed_bounds(curve, self.map.derivative_bounds_to_fourth(u0, u1)))
     }
 
     /// True if the piece is a whole period of a closed curve under an affine map: the surface then closes in u with
@@ -1445,6 +1438,77 @@ impl LoftSurface {
         &self.blend
     }
 
+    /// Bounds of |∂uⁱ ∂vᵐ (L − A)| over `region` for i + m ≤ 4 (entry `[i][m]`, 0 above), with L the surface and A(v) =
+    /// Σⱼ Lⱼ(v) · aⱼ the points aⱼ = `about(j)` carried by the weights: ∂uⁱ ∂vᵐ (L − A) = Σⱼ Lⱼ⁽ᵐ⁾(v) · (Pⱼ⁽ⁱ⁾(u) − δᵢ₀
+    /// aⱼ), bounded by Σⱼ |Lⱼ⁽ᵐ⁾| · |Pⱼ⁽ⁱ⁾ − δᵢ₀ aⱼ| with the bounds of the weights from their hodographs
+    /// ([`Nurbs::hodograph_bounds`]) and of the pieces ([`LoftSection::derivative_bounds_to_fourth`]). For i = 0 about
+    /// the middle r of the box of Pⱼ − aⱼ of section 0: the weights sum to 1 and their derivatives to 0, so L − A = r +
+    /// Σⱼ Lⱼ · (Pⱼ − aⱼ − r) and its derivatives in v are Σⱼ Lⱼ⁽ᵐ⁾ · (Pⱼ − aⱼ − r), and only the spread of the pieces
+    /// about r enters. The fourth derivatives of the weights are ∞ where a node lies within the range of v, of a piece
+    /// where its curve or map may jump in its third derivative; a bound of ∞ stays in the entries it enters. Empty
+    /// where a curve has no bounds.
+    ///
+    /// Addition: the bounds of the higher derivatives of the loft (`about` the origin) and of a guided loft, which
+    /// moves L − P with P the point of its anchor ([`crate::GuidedLoftSurface`]).
+    ///
+    /// # Parameters
+    /// - `region`: the region of the parameter plane.
+    /// - `about`: per section the point aⱼ.
+    ///
+    /// # Returns
+    /// The bounds, conservative.
+    ///
+    /// # Preconditions
+    /// `region` lies in the domain, is bounded and not empty; `about` gives a point for every section.
+    ///
+    /// # Cost
+    /// Per section the bounds of its piece and of its weight and its box, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, LoftBlend, LoftSection, LoftSurface, SectionMap};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// // Two segments of length 2, 1 apart in z: L_u has the length 2, L_v the length 1, nothing beyond; the bounds sum
+    /// // over both sections by the magnitudes of their weights.
+    /// let map = SectionMap::Affine { t_start: 0.0, t_end: 2.0 };
+    /// let piece = |z: f64| LoftSection::new(Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::X)), map);
+    /// let loft = LoftSurface::new(vec![piece(0.0), piece(1.0)], LoftBlend::new(&[0.0, 1.0]));
+    /// let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+    /// let b = loft.relative_derivative_bounds(region, |_| Vec3::ZERO).expect("bounds");
+    /// assert!(b[1][0] >= 2.0 && b[0][1] >= 1.0);
+    /// assert_eq!((b[2][0], b[0][2], b[3][0]), (0.0, 0.0, 0.0));
+    /// ```
+    pub fn relative_derivative_bounds(&self, region: Box2, about: impl Fn(usize) -> Vec3) -> Option<[[f64; 5]; 5]> {
+        let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+        let relative = |j: usize| {
+            let b = self.sections[j].bounding_box(u0, u1);
+            let a = about(j);
+            Box3::new(b.min - a, b.max - a)
+        };
+        let reference = relative(0).center();
+        let mut bounds = [[0.0; 5]; 5];
+        for (j, (section, weight)) in self.sections.iter().zip(self.blend.weights()).enumerate() {
+            let [p1, p2, p3, p4] = section.derivative_bounds_to_fourth(u0, u1)?;
+            let reach = relative(j).corners().into_iter().fold(0.0, |m, c| {
+                larger_exact(
+                    m,
+                    c.dist(reference),
+                    "distances of corners, the largest of which bounds; a tie changes nothing",
+                )
+            });
+            let piece = [reach, p1, p2, p3, p4];
+            let w: [f64; 5] = weight.hodograph_bounds(v0, v1, f64::abs);
+            for (i, row) in bounds.iter_mut().enumerate() {
+                for (m, slot) in row.iter_mut().enumerate().take(5 - i) {
+                    *slot += product_of_bounds(w[m], piece[i]);
+                }
+            }
+        }
+        bounds[0][0] += reference.length();
+        Some(bounds)
+    }
+
     /// The range the definition of the surface gives, without its continuation: [0, 1] along the pieces times
     /// [v₀, vₙ] from the first section to the last. A side face of a loft spans it.
     ///
@@ -1767,36 +1831,16 @@ impl SurfaceEval for LoftSurface {
         Some(Vec2::new(longest(&su), longest(&sv)))
     }
 
-    /// ∂uⁱ ∂vᵐ S = Σⱼ Lⱼ⁽ᵐ⁾(v) · Pⱼ⁽ⁱ⁾(u), bounded by Σⱼ |Lⱼ⁽ᵐ⁾| · |Pⱼ⁽ⁱ⁾| with the bounds of the weights from their
-    /// hodographs ([`Nurbs::hodograph_bounds`]) and of the pieces ([`LoftSection::derivative_bounds_to_fourth`]).
-    /// For i = 0 (m ≥ 1) about the middle c of the box of section 0, Σⱼ Lⱼ⁽ᵐ⁾ · (Pⱼ − c), because the derivatives of
-    /// the weights sum to 0: the bound does not grow with the distance from the origin. The weights are cubic or linear on
-    /// every span and their fourth derivative vanishes there; it is ∞ where a node lies within the range of v. Empty
-    /// where a curve has no bounds.
+    /// The entries of the third and the fourth order of [`LoftSurface::relative_derivative_bounds`] about the origin:
+    /// for i = 0 about the middle of the box of section 0, so that the bound does not grow with the distance from the
+    /// origin. The weights are cubic or linear on every span and their fourth derivative vanishes there; it is ∞ where
+    /// a node lies within the range of v. Empty where a curve has no bounds.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
-        let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
-        let reference = self.sections[0].bounding_box(u0, u1).center();
-        let mut third = [0.0; 4];
-        let mut fourth = [0.0; 5];
-        for (section, weight) in self.sections.iter().zip(self.blend.weights()) {
-            let [p1, p2, p3, p4] = section.derivative_bounds_to_fourth(u0, u1)?;
-            let reach = section.bounding_box(u0, u1).corners().into_iter().fold(0.0, |m, c| {
-                larger_exact(
-                    m,
-                    c.dist(reference),
-                    "distances of corners, the largest of which bounds; a tie changes nothing",
-                )
-            });
-            let piece = [reach, p1, p2, p3, p4];
-            let w = weight.hodograph_bounds(v0, v1, f64::abs)?;
-            for (i, slot) in third.iter_mut().enumerate() {
-                *slot += product_of_bounds(w[3 - i], piece[i]);
-            }
-            for (i, slot) in fourth.iter_mut().enumerate() {
-                *slot += product_of_bounds(w[4 - i], piece[i]);
-            }
-        }
-        Some(HigherDerivativeBounds { third, fourth })
+        let b = self.relative_derivative_bounds(region, |_| Vec3::ZERO)?;
+        Some(HigherDerivativeBounds {
+            third: std::array::from_fn(|i| b[i][3 - i]),
+            fourth: std::array::from_fn(|i| b[i][4 - i]),
+        })
     }
 
     /// The v line at u is Σₖ Nₖ(v) · Qₖ with Qₖ = Σⱼ cⱼₖ · Pⱼ(u) and cⱼₖ the coefficients of the weights: a NURBS curve

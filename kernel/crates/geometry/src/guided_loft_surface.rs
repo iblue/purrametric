@@ -44,8 +44,9 @@
 //! Why a type of its own: the loft and the guides stay exact, as the loft surface keeps its sections exact. The map is
 //! written once on jets ([`Jet`]): over `f64` they give the derivatives up to [`MAX_DERIVATIVE_ORDER`] by the rules of
 //! differentiation, over [`Range`] the enclosures of the value and of S_v over a region, from which the box, the normal
-//! cone and the bounds of the derivatives follow by interval arithmetic and shrink with the region. Nothing is sampled,
-//! and no solver runs in an evaluation.
+//! cone and the bounds of the derivatives follow by interval arithmetic and shrink with the region, and to the fourth
+//! order the bounds of the higher derivatives of the map, for the certified approximation of the surface by patches.
+//! Nothing is sampled, and no solver runs in an evaluation.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -54,11 +55,12 @@ use std::sync::Arc;
 
 use pm_numerics::{
     BitHash, Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3,
-    VectorSpace, classify, compare_exact, compare_parameters, composed, cross_of_ranges, is_sliver, larger_exact,
-    same_parameter, smaller_exact, sqrt,
+    VectorSpace, binomial, classify, compare_exact, compare_parameters, composed, cross_of_ranges, is_sliver,
+    larger_exact, product_of_bounds, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::analytic_box::box3;
+use crate::approximation::{HigherDerivativeBounds, bounds_over_halves, composed_bounds};
 use crate::bernstein::cone_of;
 use crate::curve::Curve;
 use crate::curve_chain::CurveChain;
@@ -82,11 +84,13 @@ const POINT_JET: usize = MAX_DERIVATIVE_ORDER + 1;
 const ENCLOSURE_JET: usize = 2;
 
 /// The most halvings in v of a region whose enclosure by interval arithmetic is unbounded
-/// ([`GuidedLoftSurface::enclosures`]), and of a span of a box over which the chord of the map turns by more than
-/// [`ENCLOSURE_TURN`] ([`SurfaceEval::bounding_box`]): over a whole face the chord of the map may turn so far that
-/// every coordinate of it passes 0, and then |D|², which the map divides by, encloses 0 though it never is. Halving v narrows the turn per piece; 6 halvings, 64 pieces, bound a chord that turns by less
-/// than a quarter turn per sixty-fourth of the face, sixteen quarter turns over it, far beyond any guide that leaves a
-/// regular face. Depends on nothing else.
+/// ([`GuidedLoftSurface::enclosures`]) or whose bounds of the higher derivatives are
+/// ([`SurfaceEval::higher_derivative_bounds`]), and of a span of a box over which the chord of the map turns by more
+/// than [`ENCLOSURE_TURN`] ([`SurfaceEval::bounding_box`]): over a whole face the chord of the map may turn so far that
+/// every coordinate of it passes 0, and then |D|², which the map divides by, encloses 0 though it never is. Halving v
+/// narrows the turn per piece; 6 halvings, 64 pieces, bound a chord that turns by less than a quarter turn per
+/// sixty-fourth of the face, sixteen quarter turns over it, far beyond any guide that leaves a regular face. Depends on
+/// nothing else.
 const ENCLOSURE_HALVINGS: usize = 6;
 
 /// The largest turn of the chord of the map over a piece of a region that is enclosed in one
@@ -622,15 +626,35 @@ impl Deviation {
         Jet3::of(std::array::from_fn(|k| along[k] - through[k]))
     }
 
-    /// Enclosures of the deviation and of its derivative over [v0, v1]: the box of the guide over the range of its run
-    /// and its derivative box times the range of the slope of the run, less the weighted points ([`weighted_ranges`]).
-    fn enclosure(&self, blend: &LoftBlend, v0: f64, v1: f64) -> Jet3<Range, ENCLOSURE_JET> {
+    /// Enclosures of the deviation and of its derivatives up to the order N − 1 over [v0, v1]: the box of the guide
+    /// over the range of its run, its derivative box times the range of the slope of the run, the higher ones symmetric
+    /// about 0 from their bounds ([`Deviation::higher_bounds`]), less the weighted points ([`weighted_ranges`]) with
+    /// the ranges `weights` of the weights over [v0, v1] ([`weight_ranges`]). Empty where N > 2 and the guide has no
+    /// bounds of its higher derivatives over the range.
+    fn enclosure<const N: usize>(&self, weights: &[[Range; N]], v0: f64, v1: f64) -> Option<Jet3<Range, N>> {
         let t = self.run.value_range(v0, v1);
-        let speed = self.run.slope_range(v0, v1);
-        let value = ranges_of(&self.chain.bounding_box(t.lo(), t.hi()));
-        let slope = ranges_of(&self.chain.derivative_box(t.lo(), t.hi())).map(|r| r.times(speed));
-        let (through, through_slope) = weighted_ranges(blend, &self.through, v0, v1);
-        Jet3::of_ranges([value, slope]).minus(Jet3::of_ranges([through, through_slope]))
+        let higher = if N > 2 { self.higher_bounds(v0, v1)? } else { [0.0; 4] };
+        let along = std::array::from_fn(|k| match k {
+            0 => ranges_of(&self.chain.bounding_box(t.lo(), t.hi())),
+            1 => {
+                let speed = self.run.slope_range(v0, v1);
+                ranges_of(&self.chain.derivative_box(t.lo(), t.hi())).map(|r| r.times(speed))
+            }
+            _ => [Range::new(-higher[k - 1], higher[k - 1]); 3],
+        });
+        Some(Jet3::of_ranges(along).minus(weighted_ranges(weights, &self.through)))
+    }
+
+    /// Bounds of |(G ∘ t)⁽ᵏ⁾| over [v0, v1] for k = 1 … 4 (entry k − 1), the guide G along its run t: those of the
+    /// chain over the range of the run ([`CurveChain::derivative_bounds_to_fourth`]) composed with those of the run
+    /// ([`Nurbs::hodograph_bounds`]) by the rule of Faà di Bruno ([`composed_bounds`]); ∞ in the fourth where the run
+    /// passes a node or the chain may jump in its third derivative. Empty where the run passes a joint of the chain
+    /// within the range or the chain has no bounds.
+    fn higher_bounds(&self, v0: f64, v1: f64) -> Option<[f64; 4]> {
+        let t = self.run.value_range(v0, v1);
+        let chain = self.chain.derivative_bounds_to_fourth(t.lo(), t.hi())?;
+        let [_, f1, f2, f3, f4] = self.run.hodograph_bounds(v0, v1, f64::abs);
+        Some(composed_bounds(chain, [f1, f2, f3, f4]))
     }
 
     /// The range of v over which the parameter of the guide stays in the range of its chain
@@ -718,23 +742,39 @@ fn weighted(blend: &LoftBlend, values: &[Vec3], v: f64, order: usize) -> [Vec3; 
     sum
 }
 
-/// Ranges of the coordinates of Σⱼ Lⱼ(v) · wⱼ and of its derivative over [v0, v1], summed about w₀: Σⱼ Lⱼ = 1 and Σⱼ
-/// Lⱼ′ = 0, so the value is w₀ + Σⱼ Lⱼ · (wⱼ − w₀) and the derivative Σⱼ Lⱼ′ · (wⱼ − w₀), and a wide range of a weight
-/// multiplies only the spread of the values about w₀.
-fn weighted_ranges(blend: &LoftBlend, values: &[Vec3], v0: f64, v1: f64) -> ([Range; 3], [Range; 3]) {
+/// Per weight of `blend` the ranges of its value and of its derivatives up to the order N − 1 over [v0, v1]
+/// ([`Nurbs::derivative_ranges`]).
+///
+/// # Preconditions
+/// v0 ≤ v1, both finite; 1 ≤ N ≤ 5.
+fn weight_ranges<const N: usize>(blend: &LoftBlend, v0: f64, v1: f64) -> Vec<[Range; N]> {
+    blend
+        .weights()
+        .iter()
+        .map(|w| {
+            w.derivative_ranges(v0, v1)
+                .expect("the weights of a loft are not rational")
+        })
+        .collect()
+}
+
+/// The jet of ranges of the coordinates of Σⱼ Lⱼ(v) · wⱼ over the range of v of `weights` (per weight its ranges,
+/// [`weight_ranges`]), summed about w₀: Σⱼ Lⱼ = 1 and Σⱼ Lⱼ⁽ᵏ⁾ = 0 for k ≥ 1, so the value is w₀ + Σⱼ Lⱼ · (wⱼ − w₀)
+/// and the derivatives Σⱼ Lⱼ⁽ᵏ⁾ · (wⱼ − w₀), and a wide range of a weight multiplies only the spread of the values
+/// about w₀.
+fn weighted_ranges<const N: usize>(weights: &[[Range; N]], values: &[Vec3]) -> Jet3<Range, N> {
     let reference = values[0];
-    let mut value = <[f64; 3]>::from(reference).map(Range::point);
-    let mut slope = [Range::point(0.0); 3];
-    for (&w, weight) in values.iter().zip(blend.weights()) {
-        let (l, dl) = (weight.value_range(v0, v1), weight.slope_range(v0, v1));
+    let mut sum = [[Range::point(0.0); 3]; N];
+    sum[0] = <[f64; 3]>::from(reference).map(Range::point);
+    for (&w, ranges) in values.iter().zip(weights) {
         let about = w - reference;
-        for k in 0..3 {
-            let c = Range::point(about.component(k));
-            value[k] = value[k].plus(l.times(c));
-            slope[k] = slope[k].plus(dl.times(c));
+        for (slot, range) in sum.iter_mut().zip(ranges) {
+            for (k, coordinate) in slot.iter_mut().enumerate() {
+                *coordinate = coordinate.plus(range.times(Range::point(about.component(k))));
+            }
         }
     }
-    (value, slope)
+    Jet3::of_ranges(sum)
 }
 
 /// The derivatives up to `order`, the places above it set to 0.
@@ -952,6 +992,25 @@ struct Motion<T: JetScalar, const N: usize> {
     map: [Jet3<T, N>; 3],
     /// The rests r_a and r_b; none for a ring and where the map carries every anchor.
     rest: Option<(Jet3<T, N>, Jet3<T, N>)>,
+}
+
+/// Bounds over a region of the motion of a guided loft and of its derivatives in v, entry k the k-th
+/// ([`GuidedLoftSurface::motion_bounds`]).
+///
+/// Invariant: every entry is not negative; ∞ above the order computed and where interval arithmetic gives no bound.
+/// Established by [`GuidedLoftSurface::motion_bounds`].
+///
+/// # Cost
+/// 160 bytes on the stack.
+struct MotionBounds {
+    /// |M⁽ᵏ⁾| in the operator norm, bounded by the Frobenius norm.
+    map: [f64; 5],
+    /// |A⁽ᵏ⁾| of the anchor after the move, A = P + δ̄.
+    anchor: [f64; 5],
+    /// |c⁽ᵏ⁾| of the rest over the fractions of the region.
+    rest: [f64; 5],
+    /// |∂u c⁽ᵏ⁾| of the rest.
+    rest_slope: [f64; 5],
 }
 
 /// A loft surface L moved at each v onto the guides of its piece (see the module); u runs along the piece over [0, 1],
@@ -1336,13 +1395,13 @@ impl GuidedLoftSurface {
     /// map encloses 0.
     fn enclosed(&self, region: Box2) -> ([Range; 3], [Range; 3], [Range; 3]) {
         let (v0, v1) = (region.min.y, region.max.y);
-        let blend = self.loft.blend();
+        let weights = weight_ranges::<ENCLOSURE_JET>(self.loft.blend(), v0, v1);
         let motion = self.motion(
-            |values| {
-                let (value, slope) = weighted_ranges(blend, values, v0, v1);
-                Jet3::of_ranges([value, slope])
+            |values| weighted_ranges(&weights, values),
+            |d| {
+                d.enclosure(&weights, v0, v1)
+                    .expect("the value and the slope of a guide are enclosed without bounds of higher derivatives")
             },
-            |d| d.enclosure(blend, v0, v1),
         );
         let x = Jet3::of_ranges(self.relative_ranges(region));
         let (su, _) = self.loft.derivative_ranges(region);
@@ -1434,6 +1493,92 @@ impl GuidedLoftSurface {
             value[k].meet_exact(centred).unwrap_or(value[k])
         });
         box3(ranges)
+    }
+
+    /// The bounds of the higher derivatives over `region` in one piece ([`SurfaceEval::higher_derivative_bounds`]), and
+    /// whether the fourth ones may be finite at all: no node of the weights and no knot of a guide or of a section
+    /// where a third derivative may jump lies within it. With S = A + M X + c, A = P + δ̄ the anchor after the move, X
+    /// = L − P and c linear in u, ∂uⁱ ∂vᵏ S = Σⱼ C(k, j) M⁽ᵏ⁻ʲ⁾ ∂uⁱ ∂vʲ X + δᵢ₀ (A⁽ᵏ⁾ + c⁽ᵏ⁾) + δᵢ₁ ∂u c⁽ᵏ⁾, bounded
+    /// term by term: X by the loft about the anchors ([`LoftSurface::relative_derivative_bounds`]), M, A and the rests
+    /// by [`GuidedLoftSurface::motion_bounds`]. Empty where a guide or a section has no bounds over the region.
+    fn bounds_of_piece(&self, region: Box2) -> Option<(HigherDerivativeBounds, bool)> {
+        let (v0, v1) = (region.min.y, region.max.y);
+        let x = self.loft.relative_derivative_bounds(region, |j| self.anchor[j])?;
+        // The weights share their knots: one of them tells whether a node lies within the range.
+        let [.., node]: [f64; 5] = self.loft.blend().weights()[0].hodograph_bounds(v0, v1, f64::abs);
+        let mut smooth = node.is_finite() && (0..=4).all(|i| x[i][4 - i].is_finite());
+        for deviation in self.deviations() {
+            smooth &= deviation.higher_bounds(v0, v1)?[3].is_finite();
+        }
+        let m = if smooth {
+            self.motion_bounds::<5>(region)
+        } else {
+            self.motion_bounds::<4>(region)
+        };
+        let entry = |n: usize, i: usize| {
+            let k = n - i;
+            let moved: f64 = (0..=k)
+                .map(|j| binomial(k, j) * product_of_bounds(m.map[k - j], x[i][j]))
+                .sum();
+            match i {
+                0 => moved + m.anchor[n] + m.rest[n],
+                1 => moved + m.rest_slope[k],
+                _ => moved,
+            }
+        };
+        let third = std::array::from_fn(|i| entry(3, i));
+        let fourth = if smooth {
+            std::array::from_fn(|i| entry(4, i))
+        } else {
+            [f64::INFINITY; 5]
+        };
+        Some((HigherDerivativeBounds { third, fourth }, smooth))
+    }
+
+    /// Bounds over `region` of the motion and its derivatives in v up to the order N − 1 (∞ above), by interval
+    /// arithmetic on jets of that order ([`GuidedLoftSurface::motion`]) with the ranges of the weights
+    /// ([`weight_ranges`]) and the enclosures of the deviations ([`Deviation::enclosure`]): of the matrix M by the
+    /// Frobenius norm of its columns, of the anchor after the move A = P + δ̄, of the rest c = r_a + f (r_b − r_a) over
+    /// the fractions f of the region and of ∂u c = (f₁ − f₀)(r_b − r_a); 0 for the rests where there are none.
+    ///
+    /// # Preconditions
+    /// Every guide has bounds of its higher derivatives over `region` ([`Deviation::higher_bounds`]); N is 4 or 5.
+    fn motion_bounds<const N: usize>(&self, region: Box2) -> MotionBounds {
+        let (v0, v1) = (region.min.y, region.max.y);
+        let weights = weight_ranges::<N>(self.loft.blend(), v0, v1);
+        let motion = self.motion(
+            |values| weighted_ranges(&weights, values),
+            |d| {
+                d.enclosure(&weights, v0, v1)
+                    .expect("the guides have bounds over the region, the precondition")
+            },
+        );
+        let mut bounds = MotionBounds {
+            map: [f64::INFINITY; 5],
+            anchor: [f64::INFINITY; 5],
+            rest: [f64::INFINITY; 5],
+            rest_slope: [f64::INFINITY; 5],
+        };
+        let anchor = motion.anchor.plus(motion.moved);
+        let (f0, slope) = self.fraction(region.min.x);
+        let (f1, _) = self.fraction(region.max.x);
+        for k in 0..N {
+            let squares: f64 = motion.map.iter().map(|c| longest(&c.ranges(k))).map(|l| l * l).sum();
+            bounds.map[k] = sqrt(squares);
+            bounds.anchor[k] = longest(&anchor.ranges(k));
+            (bounds.rest[k], bounds.rest_slope[k]) = match motion.rest {
+                Some((ra, rb)) => {
+                    let difference = rb.minus(ra);
+                    let at = ra.plus(difference.times(Jet::constant(Range::spanning(f0, f1))));
+                    (
+                        longest(&at.ranges(k)),
+                        product_of_bounds(slope.abs(), longest(&difference.ranges(k))),
+                    )
+                }
+                None => (0.0, 0.0),
+            };
+        }
+        bounds
     }
 
     /// The deviations of the guides.
@@ -1634,6 +1779,31 @@ impl SurfaceEval for GuidedLoftSurface {
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
         let (_, su, sv) = self.enclosures(region);
         Some(Vec2::new(longest(&su), longest(&sv)))
+    }
+
+    /// ∂uⁱ ∂vᵏ S of S = P + δ̄ + M (L − P) + c by the rule of Leibniz in v, each term bounded by the product of the
+    /// bounds of its factors: M, P + δ̄ and the rests by interval arithmetic on jets of the order 4 over the range of v
+    /// (the order 3 where a third derivative may jump within it), L − P by the loft about its anchors
+    /// ([`LoftSurface::relative_derivative_bounds`]); over the halves of the region in v where interval arithmetic
+    /// gives no bound, down to [`ENCLOSURE_HALVINGS`] halvings ([`bounds_over_halves`]). The fourth ones ∞ where a node
+    /// of the weights, a knot of a section or a span of a guide with a jump in its third derivative lies within the
+    /// region. Empty where a guide passes a joint of its chain within the region, at which the second derivatives of
+    /// the surface jump, and where a guide or a section has no bounds.
+    ///
+    /// Decision: bounds of the factors, not one jet of the surface over ranges of u and v. The map depends on v alone,
+    /// so its jets need one variable; the loft keeps its own bounds, in which the sections enter by their curves and
+    /// maps. Rejected: a jet of the whole surface in both variables, whose interval arithmetic would carry the same
+    /// overestimation of the map into every term and needs jets in two variables the kernel has nowhere else. The
+    /// price, measured: the certified deviation of a patch is 5 to 40 times the sampled one on the guided lofts of the
+    /// tests and some 300 times on a quarter turn along two guides, where the map stretches a chord the loft shortens
+    /// across the corner, so that M and L − P change fast where their product does not.
+    ///
+    /// # Cost
+    /// Per piece the bounds of the loft, of the weights and of each guide, and the motion on jets of five ranges per
+    /// coordinate, O(25) operations per product: measured 10 to 30 µs with one or two guides, 80 µs with four; at most
+    /// 2⁷ − 1 pieces where the map turns far.
+    fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
+        bounds_over_halves(region, ENCLOSURE_HALVINGS, &|piece| self.bounds_of_piece(piece))
     }
 
     /// The curve of the line on this surface, each with the parameter of the surface: the moved curves have no type of

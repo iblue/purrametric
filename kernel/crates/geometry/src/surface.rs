@@ -388,9 +388,10 @@ impl Surface {
     ///
     /// Empty (the caller works with the exact surface) where `region` is empty, unbounded, without a width in a
     /// direction or not wholly in the domain; for the analytic types, which keep their closed forms; and where a type
-    /// has no bounds of its higher derivatives over `region`: a sweep surface and a guided loft surface, a rational
-    /// NURBS surface over several pieces, a loft or an extrusion of a curve without such bounds (a rational NURBS
-    /// curve, an intersection curve, a curve on a surface), a region that reaches beyond the fit of a blend.
+    /// has no bounds of its higher derivatives over `region`: a rational NURBS surface over several pieces, a loft, an
+    /// extrusion or a sweep of a curve without such bounds (an intersection curve, a curve on a surface), a sweep
+    /// across a join of the pieces of its NURBS spine, a guided loft across a joint of the chain of a guide, a region
+    /// that reaches beyond the fit of a blend.
     ///
     /// # Cost
     /// One domain, and the exact piece or one evaluation of the derivatives up to the third order with one call of

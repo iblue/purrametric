@@ -23,10 +23,12 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Mat3, Range, Transform, Vec2, Vec3, atan2, compare_exact,
-    compare_with_tolerance, cross_of_ranges, equal_exact, is_sliver, larger_exact, largest_exact, sin_cos,
-    smaller_exact, sqrt, total_order_key,
+    BitHash, Box2, Box3, Comparison, Jet, Jet3, LINEAR_RESOLUTION, Mat3, Range, Transform, Vec2, Vec3, atan2,
+    compare_exact, compare_with_tolerance, cross_of_ranges, equal_exact, is_sliver, larger_exact, largest_exact,
+    product_of_bounds, sin_cos, smaller_exact, sqrt, total_order_key,
 };
+
+use crate::approximation::{HigherDerivativeBounds, bounds_over_halves};
 
 use crate::circle::Circle;
 use crate::curve::Curve;
@@ -49,6 +51,14 @@ use crate::wave::Wave;
 /// the spine: a quarter period, as the angle spans of a cylinder, so that a span sees at most one extreme of each
 /// coordinate of the turning frame and its box and cone stay tight. Depends on nothing else.
 pub const SWEEP_SPAN_ANGLE: f64 = FRAC_PI_2;
+
+/// The most halvings in v of a region whose bounds of the higher derivatives of a sweep surface, from interval
+/// arithmetic on the angular velocity of its frame, are unbounded ([`SurfaceEval::higher_derivative_bounds`]): over a
+/// range on which the tangent of the spine turns far the box of P′ holds the origin and |P′|², which the turn of the
+/// tangent divides by, encloses 0 though the spine has a tangent everywhere. 6 halvings, 64 pieces, leave less than
+/// 6° of a full turn of the tangent per piece, over which the box of P′ stays far from the origin. Depends on nothing
+/// else.
+const SWEEP_BOUND_HALVINGS: usize = 6;
 
 /// How the profile of a sweep surface turns about the tangent of its spine.
 ///
@@ -335,6 +345,55 @@ impl SweepSurface {
             x.scaled(rate),
             Range::point(1.0).plus(kappa.times(x).scaled(-1.0)),
         ]
+    }
+
+    /// The bounds of the higher derivatives over `region` in one piece ([`SurfaceEval::higher_derivative_bounds`]), and
+    /// whether the fourth ones may be finite at all (the profile has no knot within the range of u). With S = P + R q,
+    /// R = [c1 c2 T] the turned frame and q the profile in the frame at `at`, ∂uⁱ ∂vʲ S = R⁽ʲ⁾ q⁽ⁱ⁾ + δᵢ₀ P⁽ʲ⁾. R′ = Ω
+    /// R with Ω the cross product with ω, so R⁽ʲ⁾ = Aⱼ R with A₁ = Ω and Aⱼ₊₁ = Aⱼ′ + Aⱼ Ω: each Aⱼ is a sum of
+    /// products of the derivatives of Ω with the coefficients of the complete polynomial of Bell Bⱼ, which bounds it
+    /// with |ω⁽ᵏ⁾| for the derivatives (R is a rotation, |Ω| = |ω|): |R′| ≤ x₁, |R″| ≤ x₁² + x₂, |R‴| ≤ x₁³ + 3x₁x₂ +
+    /// x₃, |R⁗| ≤ x₁⁴ + 6x₁²x₂ + 4x₁x₃ + 3x₂² + x₄ with xₖ the bound of |ω⁽ᵏ⁻¹⁾|
+    /// ([`SweepMotion::angular_velocity_bounds`]). The profile by its bounds
+    /// ([`CurveEval::derivative_bounds_to_fourth`]) and |q| by the farthest corner of its box from the spine at `at`;
+    /// the spine by its bounds and [`Curve::fifth_derivative_bound`].
+    ///
+    /// Empty where the profile or the spine has no bounds, and where the range of v holds a join of the pieces of a
+    /// NURBS spine: its third derivative may jump there, and with it, through the turn of the frame, the second
+    /// derivatives of the surface.
+    fn bounds_of_piece(&self, region: Box2) -> Option<(HigherDerivativeBounds, bool)> {
+        let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+        let spine = &self.motion.spine;
+        let [_, p2, p3, p4] = spine.derivative_bounds_to_fourth(v0, v1)?;
+        if !p4.is_finite() {
+            return None;
+        }
+        let p5 = spine.fifth_derivative_bound(v0, v1)?;
+        let [q1, q2, q3, q4] = self.local.derivative_bounds_to_fourth(u0, u1)?;
+        let q0 = self.local.bounding_box(u0, u1).corners().into_iter().fold(0.0, |m, c| {
+            larger_exact(
+                m,
+                c.length(),
+                "distances of corners, the largest of which bounds; a tie changes nothing",
+            )
+        });
+        let q = [q0, q1, q2, q3, q4];
+        let [x1, x2, x3, x4] = self.motion.angular_velocity_bounds(v0, v1, [p2, p3, p4, p5]);
+        let p = product_of_bounds;
+        let r = [
+            1.0,
+            x1,
+            p(x1, x1) + x2,
+            p(x1, p(x1, x1)) + 3.0 * p(x1, x2) + x3,
+            p(p(x1, x1), p(x1, x1)) + 6.0 * p(p(x1, x1), x2) + 4.0 * p(x1, x3) + 3.0 * p(x2, x2) + x4,
+        ];
+        let spine_at = [0.0, 0.0, 0.0, p3, p4];
+        let entry = |n: usize, i: usize| p(r[n - i], q[i]) + if i == 0 { spine_at[n] } else { 0.0 };
+        let bounds = HigherDerivativeBounds {
+            third: std::array::from_fn(|i| entry(3, i)),
+            fourth: std::array::from_fn(|i| entry(4, i)),
+        };
+        Some((bounds, q4.is_finite()))
     }
 
     /// The v line through the profile at u, the path of one point (see [`SurfaceEval::parameter_line`]); empty where
@@ -791,6 +850,31 @@ impl SweepMotion {
         }
     }
 
+    /// Bounds of |ω⁽ᵏ⁾| for k = 0 … 3 over [v0, v1] of the angular velocity ω = θ′·T + α′·B of the frame (see
+    /// [`Moving`]): θ′·T = rate·P′ and α′ = w / q with w = (P′ × P″) · B and q = P′ · P′, so ω⁽ᵏ⁾ = rate·P⁽ᵏ⁺¹⁾ +
+    /// α′⁽ᵏ⁾·B, by interval arithmetic on jets of the order 3: P′ from the box of the derivative of the spine, P″ …
+    /// P⁽⁵⁾ symmetric about 0 from the bounds `higher` of their lengths. ∞ where the box of P′ holds the origin, so
+    /// that q encloses 0.
+    fn angular_velocity_bounds(&self, v0: f64, v1: f64, higher: [f64; 4]) -> [f64; 4] {
+        let symmetric = |b: f64| [Range::new(-b, b); 3];
+        let d = self.spine.derivative_box(v0, v1);
+        let first = std::array::from_fn(|k| Range::new(d.min.component(k), d.max.component(k)));
+        let p1: Jet3<Range, 4> =
+            Jet3::of_ranges([first, symmetric(higher[0]), symmetric(higher[1]), symmetric(higher[2])]);
+        let p2: Jet3<Range, 4> = Jet3::of_ranges(higher.map(symmetric));
+        let b = Jet3::constant(<[f64; 3]>::from(self.binormal).map(Range::point));
+        let turn = p1.cross(p2).dot(b).over(p1.dot(p1));
+        let omega = p1.times(Jet::constant(Range::point(self.rate()))).plus(b.times(turn));
+        std::array::from_fn(|k| {
+            let squares: f64 = omega
+                .ranges(k)
+                .iter()
+                .map(|r| r.largest_magnitude() * r.largest_magnitude())
+                .sum();
+            sqrt(squares)
+        })
+    }
+
     /// The rigid motion M(v) that carries the profile from v = `at` to v: F(v) · Rot_z(θ(v)) · F(at)⁻¹.
     ///
     /// # Parameters
@@ -1179,6 +1263,19 @@ impl SurfaceEval for SweepSurface {
         let g = SweepSurface::velocity_ranges(big_x, big_y, z, kappa, self.motion.rate());
         let squared: f64 = g.iter().map(|r| r.largest_magnitude() * r.largest_magnitude()).sum();
         Some(Vec2::new(along, speed * sqrt(squared)))
+    }
+
+    /// From the bounds of the profile and of the angular velocity of the frame ([`SweepSurface::bounds_of_piece`]),
+    /// over the halves of the region in v where interval arithmetic gives no bound, down to [`SWEEP_BOUND_HALVINGS`]
+    /// halvings ([`bounds_over_halves`]). The fourth ones ∞ only where they involve a fourth derivative of the profile
+    /// across one of its knots. Empty where the profile or the spine has no bounds and across a join of the pieces of
+    /// a NURBS spine.
+    ///
+    /// # Cost
+    /// Per piece the bounds of the profile and of the spine and the angular velocity on jets of four ranges per
+    /// coordinate: measured 3 to 5 µs; at most 2⁷ − 1 pieces where the tangent of the spine turns far over the region.
+    fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
+        bounds_over_halves(region, SWEEP_BOUND_HALVINGS, &|piece| self.bounds_of_piece(piece))
     }
 
     /// The u line at v is the profile moved by M(v), exact. The v line at u is the path of one point: the spine for a

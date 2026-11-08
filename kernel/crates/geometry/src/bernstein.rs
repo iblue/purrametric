@@ -428,6 +428,69 @@ impl<P: VectorSpace> Segment<P> {
         s
     }
 
+    /// Bounds of |C⁽ᵏ⁾| over the piece for k = 0 … K − 1 (entry k) in the seminorm `norm`. The value from the
+    /// projected points, which hold the piece. A piece that is not rational: the coefficients of its k-th hodograph
+    /// ([`Segment::hodograph`]), which hold the derivative as convex combinations. A rational piece C = H / w about the
+    /// centroid c of its projected points: w (C − c) = G with G = H − c w polynomial, so by the rule of Leibniz w C⁽ᵐ⁾
+    /// = G⁽ᵐ⁾ − Σₖ₌₁ᵐ C(m, k) w⁽ᵏ⁾ (C − c)⁽ᵐ⁻ᵏ⁾, and |C⁽ᵐ⁾| ≤ (|G⁽ᵐ⁾| + Σₖ₌₁ᵐ C(m, k) |w⁽ᵏ⁾| |(C − c)⁽ᵐ⁻ᵏ⁾|) / w_min
+    /// with |C − c| at most the largest distance of a projected point from c, the hodographs of G and of w bounded by
+    /// their coefficients and w_min the lightest weight (the weights are positive, w their convex combination). For m =
+    /// 1 that is the bound of [`Segment::derivative_bound`].
+    ///
+    /// Addition: the bounds of the higher derivatives of a NURBS curve
+    /// ([`crate::CurveEval::derivative_bounds_to_fourth`]), rational or not.
+    ///
+    /// # Preconditions
+    /// t0 < t1; K ≥ 1.
+    ///
+    /// # Cost
+    /// O(K · degree), no allocation.
+    pub(crate) fn derivative_bounds_to<const K: usize>(&self, norm: impl Fn(P) -> f64 + Copy) -> [f64; K] {
+        let largest = |values: &mut dyn Iterator<Item = f64>| {
+            largest_exact(
+                values,
+                0.0,
+                "norms of the coefficients of a piece, the largest of which bounds it; a tie changes nothing",
+            )
+        };
+        let mut bounds = [0.0_f64; K];
+        bounds[0] = largest(&mut self.hull().map(norm));
+        if !self.rational {
+            let mut hodograph = *self;
+            for bound in bounds.iter_mut().skip(1) {
+                hodograph = hodograph.hodograph();
+                *bound = largest(&mut hodograph.hull().map(norm));
+            }
+            return bounds;
+        }
+        let n = self.degree;
+        let centre = self.hull().fold(P::ZERO, |sum, p| sum + p) * (1.0 / (n + 1) as f64);
+        let mut centred = Segment::empty(n, self.t0, self.t1, false);
+        let mut weight = Segment::<f64>::empty(n, self.t0, self.t1, false);
+        for k in 0..=n {
+            centred.points[k] = self.points[k] - centre * self.weights[k];
+            weight.points[k] = self.weights[k];
+        }
+        let lightest = smallest_exact(
+            self.weights[..=n].iter().copied(),
+            f64::INFINITY,
+            "weights of one piece, the lightest of which bounds it; a tie changes nothing",
+        );
+        // |(C − c)⁽ᵐ⁾|, the same as |C⁽ᵐ⁾| for m ≥ 1.
+        let mut about = [0.0_f64; K];
+        about[0] = largest(&mut self.hull().map(|p| norm(p - centre)));
+        let mut changes = [0.0_f64; K];
+        for m in 1..K {
+            centred = centred.hodograph();
+            weight = weight.hodograph();
+            changes[m] = largest(&mut weight.hull().map(f64::abs));
+            let carried: f64 = (1..=m).map(|k| binomial(m, k) * changes[k] * about[m - k]).sum();
+            about[m] = (largest(&mut centred.hull().map(norm)) + carried) / lightest;
+            bounds[m] = about[m];
+        }
+        bounds
+    }
+
     /// The point at t and the derivative there of a piece that is not rational, by de Casteljau
     /// ([`bernstein_value_and_slope`] at the local parameter, its slope over the width).
     ///

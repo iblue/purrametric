@@ -39,7 +39,9 @@
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 
-use pm_numerics::{Box2, Vec3, atan2, binomial, compare_exact, larger_exact, largest_exact, sqrt};
+use pm_numerics::{
+    Box2, Vec2, Vec3, atan2, binomial, compare_exact, is_sliver, larger_exact, largest_exact, product_of_bounds, sqrt,
+};
 
 use crate::bernstein::Patch;
 use crate::eval::SurfaceEval;
@@ -119,13 +121,6 @@ pub struct Approximation {
     pub second_derivatives: [f64; 3],
     /// A lower bound of |S_u × S_v| of the exact surface over the region; 0 where none is proven.
     pub least_normal: f64,
-}
-
-/// The product of two bounds, 0 where either is 0: a factor that vanishes leaves no term, also beside a bound of ∞
-/// (a derivative that may jump where it is multiplied by 0).
-pub(crate) fn product_of_bounds(a: f64, b: f64) -> f64 {
-    let zero = |x: f64| compare_exact(x, 0.0, "a bound, exactly 0 where its term vanishes") == Ordering::Equal;
-    if zero(a) || zero(b) { 0.0 } else { a * b }
 }
 
 /// Σᵢ `bounds[i]` · aⁱ · bᵏ⁻ⁱ / (i! (k − i)!) for k = bounds.len() − 1: the remainder of Lagrange of a Taylor polynomial
@@ -336,10 +331,72 @@ pub(crate) fn largest_bound(bounds: impl Iterator<Item = f64>, floor: f64) -> f6
     )
 }
 
+/// Bounds of |(g ∘ f)⁽ᵏ⁾| for k = 1 … 4 (entry k − 1) from bounds gₖ of |g⁽ᵏ⁾| over the image (`outer`) and fₖ of
+/// |f⁽ᵏ⁾| (`inner`), by the rule of Faà di Bruno with every term by its magnitude: g₁f₁; g₂f₁² + g₁f₂; g₃f₁³ +
+/// 3g₂f₁f₂ + g₁f₃; g₄f₁⁴ + 6g₃f₁²f₂ + g₂(3f₂² + 4f₁f₃) + g₁f₄. A bound of ∞ stays in the terms it enters and leaves
+/// those where its factor vanishes ([`product_of_bounds`]). E.g. a curve under the map of its parameter, or a guide
+/// along the run of its parameter.
+///
+/// # Cost
+/// O(1), some twenty operations.
+pub(crate) fn composed_bounds(outer: [f64; 4], inner: [f64; 4]) -> [f64; 4] {
+    let [g1, g2, g3, g4] = outer;
+    let [f1, f2, f3, f4] = inner;
+    let p = product_of_bounds;
+    [
+        p(g1, f1),
+        p(g2, f1 * f1) + p(g1, f2),
+        p(g3, f1 * f1 * f1) + 3.0 * p(g2, f1 * f2) + p(g1, f3),
+        p(g4, f1 * f1 * f1 * f1) + 6.0 * p(g3, f1 * f1 * f2) + p(g2, 3.0 * f2 * f2 + 4.0 * f1 * f3) + p(g1, f4),
+    ]
+}
+
+impl HigherDerivativeBounds {
+    /// The larger of the two bounds in every entry: the bounds over the union of the regions of both.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn larger(self, other: HigherDerivativeBounds) -> HigherDerivativeBounds {
+        let larger = |a: f64, b: f64| larger_exact(a, b, "bounds over two parts; the larger bounds both");
+        HigherDerivativeBounds {
+            third: std::array::from_fn(|i| larger(self.third[i], other.third[i])),
+            fourth: std::array::from_fn(|i| larger(self.fourth[i], other.fourth[i])),
+        }
+    }
+}
+
+/// The bounds of the higher derivatives over `region` by `bounds`, over the halves of `region` in v where they come out
+/// unbounded, down to `halvings` halvings, and the largest of the halves: for a surface whose bounds come from interval
+/// arithmetic on a map of v, which over a wide range in v may enclose a divisor that never is 0 by a range that holds 0
+/// (a chord or a tangent that turns far). `bounds` gives the bounds over one piece and whether its fourth ones may be
+/// finite at all (no third derivative of its parts may jump within the piece); a piece is halved where its third bounds
+/// are unbounded, or its fourth ones while they may be finite. Empty where `bounds` is empty over a piece.
+///
+/// # Preconditions
+/// `region` is bounded and not empty.
+///
+/// # Cost
+/// One call of `bounds` over a region whose bounds are finite; at most 2^(`halvings` + 1) − 1 otherwise.
+pub(crate) fn bounds_over_halves(
+    region: Box2,
+    halvings: usize,
+    bounds: &impl Fn(Box2) -> Option<(HigherDerivativeBounds, bool)>,
+) -> Option<HigherDerivativeBounds> {
+    let (found, smooth) = bounds(region)?;
+    let finite = |b: &[f64]| b.iter().all(|x| x.is_finite());
+    let (v0, v1) = (region.min.y, region.max.y);
+    if (finite(&found.third) && (finite(&found.fourth) || !smooth)) || halvings == 0 || is_sliver(v0, v1) {
+        return Some(found);
+    }
+    let middle = (v0 + v1) / 2.0;
+    let lower = Box2::new(region.min, Vec2::new(region.max.x, middle));
+    let upper = Box2::new(Vec2::new(region.min.x, middle), region.max);
+    Some(bounds_over_halves(lower, halvings - 1, bounds)?.larger(bounds_over_halves(upper, halvings - 1, bounds)?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pm_numerics::Vec2;
 
     #[test]
     fn the_bernstein_form_of_a_polynomial_about_the_middle_has_its_values() {
@@ -378,15 +435,81 @@ mod tests {
     }
 
     #[test]
-    fn a_product_with_a_vanishing_factor_vanishes_also_beside_infinity() {
-        assert_eq!(product_of_bounds(0.0, f64::INFINITY), 0.0);
-        assert_eq!(product_of_bounds(2.0, 3.0), 6.0);
-        assert_eq!(product_of_bounds(2.0, f64::INFINITY), f64::INFINITY);
-    }
-
-    #[test]
     fn the_largest_bound_is_at_least_the_floor() {
         assert_eq!(largest_bound([1.0, 3.0, 2.0].into_iter(), 0.0), 3.0);
         assert_eq!(largest_bound(std::iter::empty(), 0.5), 0.5);
+    }
+
+    #[test]
+    fn composed_bounds_are_those_of_a_composition_of_powers() {
+        // g(y) = y⁴ about y = 1 with |g⁽ᵏ⁾| ≤ 4, 12, 24, 24 and f(x) = 1 + 2x with f′ = 2: (g ∘ f)⁽ᵏ⁾ = 2ᵏ g⁽ᵏ⁾.
+        assert_eq!(
+            composed_bounds([4.0, 12.0, 24.0, 24.0], [2.0, 0.0, 0.0, 0.0]),
+            [8.0, 48.0, 192.0, 384.0]
+        );
+        // The identity outside, f inside: the bounds of f.
+        assert_eq!(
+            composed_bounds([1.0, 0.0, 0.0, 0.0], [2.0, 3.0, 4.0, 5.0]),
+            [2.0, 3.0, 4.0, 5.0]
+        );
+        // A fourth bound of ∞ stays in the fourth; a third derivative of 0 inside keeps it out of the third.
+        let b = composed_bounds([1.0, 1.0, 1.0, f64::INFINITY], [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(b, [1.0, 1.0, 1.0, f64::INFINITY]);
+    }
+
+    #[test]
+    fn larger_bounds_take_the_larger_entry() {
+        let a = HigherDerivativeBounds {
+            third: [1.0, 5.0, 0.0, 2.0],
+            fourth: [0.0, 1.0, 2.0, 3.0, 4.0],
+        };
+        let b = HigherDerivativeBounds {
+            third: [2.0, 1.0, 0.0, 2.0],
+            fourth: [f64::INFINITY, 0.0, 0.0, 0.0, 5.0],
+        };
+        let c = a.larger(b);
+        assert_eq!(c.third, [2.0, 5.0, 0.0, 2.0]);
+        assert_eq!(c.fourth, [f64::INFINITY, 1.0, 2.0, 3.0, 5.0]);
+    }
+
+    #[test]
+    fn bounds_unbounded_over_a_region_are_taken_over_its_halves() {
+        // Bounds finite only over pieces of v no wider than 1/4: two halvings of [0, 1], the largest of the pieces.
+        let calls = std::cell::Cell::new(0);
+        let bounds = |r: Box2| {
+            calls.set(calls.get() + 1);
+            let width = r.max.y - r.min.y;
+            let b = if width <= 0.25 { r.max.y } else { f64::INFINITY };
+            Some((
+                HigherDerivativeBounds {
+                    third: [b; 4],
+                    fourth: [b; 5],
+                },
+                true,
+            ))
+        };
+        let whole = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+        let found = bounds_over_halves(whole, 6, &bounds).expect("bounds");
+        assert_eq!(found.third, [1.0; 4]);
+        assert_eq!(calls.get(), 7);
+        // No halving left: the unbounded bounds as they are.
+        assert_eq!(
+            bounds_over_halves(whole, 0, &bounds).expect("bounds").third,
+            [f64::INFINITY; 4]
+        );
+        // Fourth bounds that may not be finite (a third derivative jumps) are not halved for.
+        let jumping = |_: Box2| {
+            Some((
+                HigherDerivativeBounds {
+                    third: [1.0; 4],
+                    fourth: [f64::INFINITY; 5],
+                },
+                false,
+            ))
+        };
+        assert_eq!(
+            bounds_over_halves(whole, 6, &jumping).expect("bounds").fourth,
+            [f64::INFINITY; 5]
+        );
     }
 }

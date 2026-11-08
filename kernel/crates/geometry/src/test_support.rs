@@ -486,3 +486,59 @@ pub(crate) fn check_curve_bounds_to_fourth(c: &impl CurveEval, t0: f64, t1: f64)
         }
     }
 }
+
+/// How far the fall of a bound per halving may stay below its order: the rounding of the bounds.
+const ORDER_SLACK: f64 = 0.99;
+
+/// The region of the same middle as `r`, `factor` times as wide in each direction.
+pub(crate) fn scaled(r: Box2, factor: f64) -> Box2 {
+    let (c, h) = (r.center(), (r.max - r.min) * (factor / 2.0));
+    Box2::new(c - h, c + h)
+}
+
+/// The position bounds over `r` shrunk by half `halvings` times, each over the one before, checked to fall at least by
+/// 2^`order` per halving (by more where the bounds of the derivatives tighten with the region, as interval bounds do).
+/// Returns the factors per halving.
+pub(crate) fn shrinking(s: &Surface, r: Box2, halvings: usize, order: i32) -> Vec<f64> {
+    let mut ratios = Vec::new();
+    let mut before = check_approximation(s, r).deviation.position;
+    for k in 1..=halvings {
+        let now = check_approximation(s, scaled(r, 1.0 / f64::from(1_i32 << k)))
+            .deviation
+            .position;
+        let ratio = before / now;
+        assert!(
+            ratio >= f64::from(1_i32 << order) * ORDER_SLACK,
+            "the bound fell by {ratio} per halving, less than 2^{order}"
+        );
+        ratios.push(ratio);
+        before = now;
+    }
+    println!("the bounds fell per halving by {ratios:?}");
+    ratios
+}
+
+/// The region about `at` whose sides the surface maps to about 1 mm each: the half widths 0.5 mm over the lengths of
+/// S_u and S_v there.
+pub(crate) fn millimetre_region(s: &impl SurfaceEval, at: Vec2) -> Box2 {
+    let d = s.derivatives(at.x, at.y, 1);
+    let half = Vec2::new(0.5 / d.at(1, 0).length(), 0.5 / d.at(0, 1).length());
+    Box2::new(at - half, at + half)
+}
+
+/// The largest distance of the patch of `a` from `s` at a grid of samples over its region: the deviation the bound of
+/// the approximation is to be compared with.
+pub(crate) fn sampled_deviation(s: &Surface, a: &crate::Approximation) -> f64 {
+    let region = a.patch.region();
+    let n = APPROXIMATION_SAMPLES;
+    let mut largest: f64 = 0.0;
+    for i in 0..=n {
+        for j in 0..=n {
+            let u = region.min.x + (region.max.x - region.min.x) * i as f64 / n as f64;
+            let v = region.min.y + (region.max.y - region.min.y) * j as f64 / n as f64;
+            let (f, ..) = a.patch.derivatives_at(u, v);
+            largest = largest.max(s.eval(u, v).dist(f));
+        }
+    }
+    largest
+}

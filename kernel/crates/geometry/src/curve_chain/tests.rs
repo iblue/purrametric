@@ -452,3 +452,62 @@ fn items_that_share_ends_link_into_chains_in_the_order_given() {
         Err(ChainBranch { items: vec![0, 1, 2] })
     );
 }
+
+/// The bounds of the derivatives of `chain` over [s0, s1] hold at samples: the first three against the evaluated
+/// derivatives, the fourth against central differences of the third.
+fn check_bounds_to_fourth(chain: &CurveChain, s0: f64, s1: f64) {
+    let b = chain.derivative_bounds_to_fourth(s0, s1).expect("bounds");
+    for k in 1..40 {
+        let s = s0 + (s1 - s0) * f64::from(k) / 40.0;
+        let d = chain.derivatives(s, 3);
+        for order in 1..=3 {
+            assert!(
+                d.at(order).length() <= b[order - 1] * (1.0 + ROUNDING) + ROUNDING,
+                "|C^({order})| = {} exceeds {} at {s}",
+                d.at(order).length(),
+                b[order - 1]
+            );
+        }
+        let fourth =
+            ((chain.derivatives(s + STEP, 3).at(3) - chain.derivatives(s - STEP, 3).at(3)) * (0.5 / STEP)).length();
+        assert!(
+            fourth <= b[3] * (1.0 + DIFFERENCE_TOLERANCE) + DIFFERENCE_TOLERANCE,
+            "|C⁗| ≈ {fourth} exceeds {} at {s}",
+            b[3]
+        );
+    }
+}
+
+#[test]
+fn the_bounds_to_the_fourth_hold_within_a_piece_and_none_cross_a_joint() {
+    // The ellipse under its rational map, alone also up to near its pole, and the lines beyond the ends.
+    let chain = line_ellipse_line();
+    let (start, end) = chain.range();
+    let joints = chain.joints();
+    check_bounds_to_fourth(&chain, joints[0] + 0.1, joints[1] - 0.1);
+    check_bounds_to_fourth(&chain, start - 1.0, joints[0]);
+    check_bounds_to_fourth(&chain, joints[1], end + 1.0);
+    let alone = chain.piece_alone(1);
+    let (lo, hi) = alone.regular_range();
+    let near_pole = if lo.is_finite() {
+        (lo + 0.3, joints[0])
+    } else {
+        (joints[1], hi - 0.3)
+    };
+    check_bounds_to_fourth(&alone, near_pole.0, near_pole.1);
+    assert!(
+        chain
+            .derivative_bounds_to_fourth(joints[0] - 0.1, joints[0] + 0.1)
+            .is_none()
+    );
+    // A closed chain over its closing joint, and over a range of one side: a line has no curvature.
+    let s = square();
+    assert!(s.derivative_bounds_to_fourth(-0.5, 0.5).is_none());
+    assert_eq!(s.derivative_bounds_to_fourth(8.5, 9.5), Some([1.0, 0.0, 0.0, 0.0]));
+    // An arc at unit speed: the curvature 1/3 and its powers.
+    let arc = line_arc_line();
+    let b = arc.derivative_bounds_to_fourth(2.5, 3.5).expect("bounds");
+    for (x, expected) in b.iter().zip([1.0, 1.0 / 3.0, 1.0 / 9.0, 1.0 / 27.0]) {
+        assert!((x - expected).abs() < 1e-12, "{x} against {expected}");
+    }
+}
