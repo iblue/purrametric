@@ -90,6 +90,8 @@ describe('the codes of a loft', () => {
       'Operation.Loft.Folds',
       'Operation.Loft.NotConverged',
       'Operation.Loft.CrossesItself',
+      'Operation.Loft.ConnectionsCross',
+      'Parameter.ConnectionNotOnSection',
     ];
     for (const locale of LOCALES) {
       for (const code of codes) {

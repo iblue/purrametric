@@ -1,23 +1,93 @@
 //! The loft feature: chosen regions of planar sketches, one section per sketch, lofted into one tool body through the
 //! sections in the order they were chosen, which becomes a body of its own or is united with, subtracted from or
-//! intersected with the bodies of a scope ([`ToolOperation`]).
+//! intersected with the bodies of a scope ([`ToolOperation`]); with connections the user sets to match points of the
+//! sections, and the connectors an application shows to let the user set them ([`LoftFeature::connectors`]).
 
-use pm_geometry::Plane;
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{CurveEval, Plane, representative_from};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::LINEAR_RESOLUTION;
+use pm_numerics::{LINEAR_RESOLUTION, Placement, Range, Transform, Vec3};
 use pm_operations::prelude::*;
-use pm_operations::{LoftCell, LoftError, SweepEnd};
-use pm_sketch::SketchProfile;
-use pm_topology::{BodyId, VertexId, World};
+use pm_operations::{LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection, SweepEnd};
+use pm_sketch::{EntityCurve, SketchObject, SketchProfile, SketchSegment};
+use pm_topology::{BodyId, EdgeId, VertexId, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
-use crate::tool::{Tool, ToolOperation, marker, profile_sheet, resolve_in_sketches};
+use crate::tool::{SketchHits, Tool, ToolOperation, marker, profile_sheet, resolve_in_sketches};
 
 /// The smallest number of sections of a loft: a first and a last.
 const MIN_SECTIONS: usize = 2;
+
+/// A point on the profile of a section of a loft: on the entity `entity` of the sketch of the section, at the fraction
+/// `at` of the parameter range of its curve ([`EntityCurve::parameter_at`]): 0 at its start, 1 at its end, on a circle
+/// once around from where its curve begins (beyond 1 the same points once more).
+///
+/// Decision: an entity and a fraction of its range, no point in space and no corner. The entity keeps its name when the
+/// sketch changes, so the point follows it as it moves or grows; the fraction maps to the parameter of the edge of the
+/// sheet exactly, since the edges of a sheet carry the curves of their entities with their parameters. Rejected: a point
+/// in space, which a changed sketch leaves behind; a corner, which leaves out the points inside an entity that a
+/// connector slides to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProfilePoint {
+    /// The entity, resolved with [`Need::One`].
+    pub entity: Reference,
+    /// The fraction of the range of its curve.
+    pub at: f64,
+}
+
+/// A connection of a loft: per section, in the order of the sections, a point on the outer loop of its profile, through
+/// all of which the loft runs a side edge, whatever the matching would match them to ([`SheetConnection`]).
+///
+/// Invariant: none; a connection with another number of points than the loft has sections fails when the feature
+/// regenerates ([`ParameterError::ConnectionNotOnSection`]), so that a loft whose sections the user changes keeps its
+/// connections until the user sets them again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoftConnection {
+    /// Per section its point.
+    pub points: Vec<ProfilePoint>,
+}
+
+/// A place on the outer loop of the profile of a section of a loft, for an application: the entity and the fraction of
+/// its range as a connection names it ([`ProfilePoint`]), and the point in space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutlinePoint {
+    /// The name of the entity.
+    pub entity: Name,
+    /// The fraction of the range of its curve.
+    pub at: f64,
+    /// The point in space.
+    pub position: Vec3,
+}
+
+/// A connector of a loft: where a side edge runs through the sections as the loft matches them, for an application to
+/// draw and to let the user drag; a ring against a ring has one, where both begin, without a side edge.
+///
+/// Invariant: one point per section, in the order of the sections. Established by [`LoftFeature::connectors`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoftConnector {
+    /// Per section its point.
+    pub points: Vec<OutlinePoint>,
+    /// The index of the connection of the feature it runs through; empty where the matching put it.
+    pub connection: Option<usize>,
+}
+
+/// The connectors of a loft and the outlines they slide along ([`LoftFeature::connectors`]).
+///
+/// Invariant: `outlines` has one entry per section, in the order of the sections; every connector one point per
+/// section. Established by [`LoftFeature::connectors`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoftConnectors {
+    /// Per section the outer loop of its profile as a polyline once around in the direction of the loop, its last
+    /// point the first again: per segment of the loop its samples from its start to its end (two at every corner, one
+    /// for each side), whose fractions grow or fall monotonically, so that an application may interpolate the fraction
+    /// between two neighbours of one entity.
+    pub outlines: Vec<Vec<OutlinePoint>>,
+    /// The connectors, around the loft from where its matching begins.
+    pub connectors: Vec<LoftConnector>,
+}
 
 /// Regions of planar sketches lofted through their sections, one section per sketch.
 ///
@@ -28,6 +98,12 @@ const MIN_SECTIONS: usize = 2;
 /// the sketch, which would make the shape depend on the order in which the user drew; the lexicographically smallest
 /// corner stays the default without a start.
 ///
+/// Decision: connections ([`LoftConnection`]) beside the start, as a user moves the connectors of a loft to take a
+/// twist out of it or to put one in, e.g. through three circles that bend, whose matching from their nearest points
+/// twists the loft at the middle one. The rules of the matching stay the default, so that a loft without connections
+/// is matched as before and as another system matches it; the start keeps its meaning without connections and has no
+/// effect with them. Rejected: changing the rules for twisted cases, which no rule decides alike for every user.
+///
 /// Invariant: at least one region reference. Established by [`LoftFeature::new`]. That they lie in two sketches at
 /// least is checked when the feature regenerates ([`ParameterError::TooFewSections`]), so that a feature the user is
 /// still choosing for fails there and not where it is built.
@@ -36,18 +112,21 @@ pub struct LoftFeature {
     header: FeatureHeader,
     regions: Vec<Reference>,
     start: Option<Reference>,
+    connections: Vec<LoftConnection>,
     operation: ToolOperation,
 }
 
 impl LoftFeature {
     /// A loft named `name` (e.g. Loft 1), not suppressed, through the regions `regions`, grouped by sketch into
-    /// sections in the order the sketches are first hit, its matching begun at `start`.
+    /// sections in the order the sketches are first hit, its matching begun at `start` or run through `connections`.
     ///
     /// # Parameters
     /// - `name`: the name of the feature.
     /// - `regions`: the references to the regions of the sections, in the order the user chose them.
     /// - `start`: a reference to a point of a sketch of a section at a corner of the outer loop of its profile, where
     ///   the matching of the sections begins; empty for the default of the loft.
+    /// - `connections`: the points of the sections the loft connects by side edges ([`LoftConnection`]); empty for
+    ///   none.
     /// - `operation`: what happens to the tool body.
     ///
     /// # Returns
@@ -55,12 +134,19 @@ impl LoftFeature {
     ///
     /// # Preconditions
     /// At least one region.
-    pub fn new(name: Name, regions: Vec<Reference>, start: Option<Reference>, operation: ToolOperation) -> LoftFeature {
+    pub fn new(
+        name: Name,
+        regions: Vec<Reference>,
+        start: Option<Reference>,
+        connections: Vec<LoftConnection>,
+        operation: ToolOperation,
+    ) -> LoftFeature {
         assert!(!regions.is_empty(), "a loft lofts at least one region");
         LoftFeature {
             header: FeatureHeader::new(name),
             regions,
             start,
+            connections,
             operation,
         }
     }
@@ -85,16 +171,23 @@ impl LoftFeature {
         self.start.as_ref()
     }
 
+    /// The connections, each point's entity resolved with [`Need::One`].
+    pub fn connections(&self) -> &[LoftConnection] {
+        &self.connections
+    }
+
     /// What happens to the tool body.
     pub fn operation(&self) -> &ToolOperation {
         &self.operation
     }
 
-    /// The references in this order: the regions, the start if there is one, then the scope of the operation.
+    /// The references in this order: the regions, the start if there is one, the entities of the points of the
+    /// connections (connection by connection, section by section), then the scope of the operation.
     pub fn references(&self) -> Vec<&Reference> {
         self.regions
             .iter()
             .chain(&self.start)
+            .chain(self.connections.iter().flat_map(|c| c.points.iter().map(|p| &p.entity)))
             .chain(self.operation.scope())
             .collect()
     }
@@ -108,6 +201,11 @@ impl LoftFeature {
             .regions
             .iter_mut()
             .chain(&mut self.start)
+            .chain(
+                self.connections
+                    .iter_mut()
+                    .flat_map(|c| c.points.iter_mut().map(|p| &mut p.entity)),
+            )
             .chain(self.operation.scope_mut())
             .collect();
         *references
@@ -128,60 +226,53 @@ impl LoftFeature {
     ///    lie at a corner of the outer loop of its profile, within the linear resolution, the accuracy to which
     ///    sketches are solved, otherwise [`ParameterError::StartNotOnSection`]. Its corner becomes a vertex of the
     ///    sheet of the section, where the matching begins.
-    /// 5. **Sheets:** per section a planar sheet of its profile in the plane of its sketch.
-    /// 6. **Loft** through the sheets ([`OperationsWorld::loft`]). The faces are named `Side(entities)` after the
+    /// 5. **Connections:** every point resolved with [`Need::One`] to an entity of the sketch of its section (point k
+    ///    to section k); the parameter of its curve at its fraction ([`EntityCurve::parameter_at`]; on a circle moved
+    ///    by whole periods) must lie on a segment of that entity in the outer loop of the profile, within the parameter
+    ///    resolution; a connection with another number of points than sections, or a point elsewhere:
+    ///    [`ParameterError::ConnectionNotOnSection`]. The point becomes the parameter on the edge of the sheet of that
+    ///    segment, which carries its curve.
+    /// 6. **Sheets:** per section a planar sheet of its profile in the plane of its sketch.
+    /// 7. **Loft** through the sheets and the connections ([`OperationsWorld::loft`]). The faces are named
+    ///    `Side(entities)` after the
     ///    entities of the pieces the side face runs through, one per section (a source set: a circle split into four
     ///    arcs against a square gives four faces `Side(circle, line)`, told apart by their lines), `Start(regions of
     ///    the first section)` and `End(regions of the last section)`; edges and vertices stay implicit. A failure names
     ///    a section by its sketch and a cap by the sketch of its section.
-    /// 7. **Tool:** side faces on one surface merged ([`Regeneration::merge_swept`]), e.g. the pieces of a cone between
+    /// 8. **Tool:** side faces on one surface merged ([`Regeneration::merge_swept`]), e.g. the pieces of a cone between
     ///    two circles; the sheets removed.
-    /// 8. **Result** by the operation ([`ToolOperation::apply`]). The tool stands for the regions of all sections.
+    /// 9. **Result** by the operation ([`ToolOperation::apply`]). The tool stands for the regions of all sections.
     ///
     /// Deviation: a matched piece of a failure ([`LoftError::Folds`], [`LoftError::NotConverged`]) is named by its
     /// number alone, not by the names of its entities. The loft numbers its pieces by its own matching, which it does
     /// not hand out; reading them back from the split sheets would match the sections a second time.
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for a region, the start or a body of the scope; [`ParameterError::TooFewSections`];
-    /// [`ParameterError::SectionNotConnected`]; [`ParameterError::StartNotOnSection`]; [`FeatureError::Sketch`] if
-    /// no profile can be formed; [`FeatureError::Operation`] with every [`LoftError`], which a valid feature can
-    /// cause; those of [`ToolOperation::apply`].
+    /// [`FeatureError::Reference`] for a region, the start, an entity of a connection or a body of the scope;
+    /// [`ParameterError::TooFewSections`]; [`ParameterError::SectionNotConnected`];
+    /// [`ParameterError::StartNotOnSection`]; [`ParameterError::ConnectionNotOnSection`]; [`FeatureError::Sketch`] if
+    /// no profile can be formed or an entity of a connection gives no curve; [`FeatureError::Operation`] with every
+    /// [`LoftError`], which a valid feature can cause; those of [`ToolOperation::apply`].
     ///
     /// # Cost
     /// The profiles of the sketches, per section a sheet of O(segments), the loft (O(pieces × sections) objects), then
     /// the booleans as for the extrusion.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        let sections = resolve_in_sketches(ctx, 0..self.regions.len(), EntityKind::Region)?;
-        if sections.len() < MIN_SECTIONS {
-            return Err(FeatureError::Parameter(ParameterError::TooFewSections));
-        }
-        let first_scope = self.regions.len() + usize::from(self.start.is_some());
-        let targets = self.operation.resolve_scope(ctx, first_scope)?;
-        let mut profiles = Vec::with_capacity(sections.len());
-        for (sketch, regions) in &sections {
-            let entry = ctx.input().sketch_at(*sketch);
-            let mut found = entry.sketch.profiles(regions).map_err(FeatureError::Sketch)?;
-            if found.len() != 1 {
-                return Err(FeatureError::Parameter(ParameterError::SectionNotConnected {
-                    sketch: entry.name.clone(),
-                }));
-            }
-            profiles.push(found.remove(0));
-        }
+        let (sections, profiles) = self.sections(ctx)?;
+        let targets = self.operation.resolve_scope(ctx, self.first_scope())?;
         let start = self.resolve_start(ctx, &sections, &profiles)?;
-        let mut sheets = Vec::with_capacity(sections.len());
-        for ((sketch, _), profile) in sections.iter().zip(&profiles) {
-            let frame = *ctx.input().sketch_at(*sketch).sketch.frame();
-            sheets.push(profile_sheet(ctx, profile, &frame.to_world(), Plane::new(frame)));
-        }
+        let connections = self.resolve_connections(ctx, &sections, &profiles)?;
+        let sheets = section_sheets(ctx, &sections, &profiles);
         let start = start.map(|(section, corner)| outer_corner(ctx.state().world(), sheets[section], corner));
+        let connections = sheet_connections(ctx.state().world(), &sheets, &connections);
         let first = &profiles[0].regions;
         let last = &profiles[profiles.len() - 1].regions;
         let feature = ctx.feature().clone();
         let body = ctx.created(Token::Body, Vec::new());
         let name = |world: &World, cell: LoftCell<'_>| cell_name(&feature, first, last, world, cell);
-        let lofted = ctx.operation(OperationKind::Loft, |world| world.loft(&sheets, start, body, name));
+        let lofted = ctx.operation(OperationKind::Loft, |world| {
+            world.loft(&sheets, start, &connections, body, name)
+        });
         let solid = match lofted {
             Ok(solid) => solid,
             Err(error) => {
@@ -204,6 +295,158 @@ impl LoftFeature {
         self.operation.apply(ctx, &targets, &[tool])
     }
 
+    /// The connectors of the loft and the outlines of its sections in `ctx`, the state before the feature, so that an
+    /// application can draw them and let the user drag them: the side edges of the outer loops as the loft would match
+    /// the sections now ([`OperationsWorld::loft_rails`]), each point on the profile of its section as an entity and a
+    /// fraction of its range ([`OutlinePoint`]); the outer loop of each profile sampled at the chord `chord` and the
+    /// angle `angle` ([`GeometricAlgorithmsCurve::sample`]). Steps 1 and 3 to 6 of [`LoftFeature::regenerate`], then
+    /// the matching alone; the sheets are removed again, the state of `ctx` is the caller's to drop.
+    ///
+    /// # Errors
+    /// Those of steps 1 and 3 to 5 of [`LoftFeature::regenerate`]; [`FeatureError::Operation`] with the
+    /// [`LoftError`] of the matching. A loft that fails after the matching (e.g. a side face that folds) still has its
+    /// connectors.
+    ///
+    /// # Cost
+    /// The profiles and sheets of the sections, the matching of the loft without the splits, and O(samples) for the
+    /// outlines.
+    pub fn connectors(
+        &self,
+        ctx: &mut Regeneration<'_>,
+        chord: f64,
+        angle: f64,
+    ) -> Result<LoftConnectors, FeatureError> {
+        let (sections, profiles) = self.sections(ctx)?;
+        let start = self.resolve_start(ctx, &sections, &profiles)?;
+        let connections = self.resolve_connections(ctx, &sections, &profiles)?;
+        let sheets = section_sheets(ctx, &sections, &profiles);
+        let world = ctx.state().world();
+        let start = start.map(|(section, corner)| outer_corner(world, sheets[section], corner));
+        let rails = world.loft_rails(&sheets, start, &sheet_connections(world, &sheets, &connections));
+        let rails = match rails {
+            Ok(rails) => rails,
+            Err(error) => {
+                let failure = loft_failure(ctx, &sections, error);
+                remove_sheets(ctx, &sheets);
+                return Err(failure);
+            }
+        };
+        let curves: Vec<Vec<EntityCurve>> = sections
+            .iter()
+            .zip(&profiles)
+            .map(|((sketch, _), profile)| outer_curves(ctx, *sketch, profile))
+            .collect::<Result<_, _>>()?;
+        let places: Vec<Transform> = sections
+            .iter()
+            .map(|(sketch, _)| ctx.input().sketch_at(*sketch).sketch.frame().to_world())
+            .collect();
+        let world = ctx.state().world();
+        let connectors = rails
+            .iter()
+            .map(|rail| connector(world, &sheets, &profiles, &curves, rail))
+            .collect();
+        let outlines = profiles
+            .iter()
+            .zip(&curves)
+            .zip(&places)
+            .map(|((profile, curves), place)| outline(profile, curves, place, chord, angle))
+            .collect();
+        remove_sheets(ctx, &sheets);
+        Ok(LoftConnectors { outlines, connectors })
+    }
+
+    /// The index of the first reference of the scope in the order of [`LoftFeature::references`].
+    fn first_scope(&self) -> usize {
+        self.regions.len()
+            + usize::from(self.start.is_some())
+            + self.connections.iter().map(|c| c.points.len()).sum::<usize>()
+    }
+
+    /// The sections and their profiles (steps 1 and 3 of [`LoftFeature::regenerate`]): per section the index of its
+    /// sketch and its regions, in the order of the choice, and the one profile of its regions.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for a region; [`ParameterError::TooFewSections`];
+    /// [`ParameterError::SectionNotConnected`]; [`FeatureError::Sketch`] if no profile can be formed.
+    ///
+    /// # Cost
+    /// The resolution of the regions and the profiles of the sketches.
+    fn sections(&self, ctx: &mut Regeneration<'_>) -> Result<(Vec<SketchHits>, Vec<SketchProfile>), FeatureError> {
+        let sections = resolve_in_sketches(ctx, 0..self.regions.len(), EntityKind::Region)?;
+        if sections.len() < MIN_SECTIONS {
+            return Err(FeatureError::Parameter(ParameterError::TooFewSections));
+        }
+        let mut profiles = Vec::with_capacity(sections.len());
+        for (sketch, regions) in &sections {
+            let entry = ctx.input().sketch_at(*sketch);
+            let mut found = entry.sketch.profiles(regions).map_err(FeatureError::Sketch)?;
+            if found.len() != 1 {
+                return Err(FeatureError::Parameter(ParameterError::SectionNotConnected {
+                    sketch: entry.name.clone(),
+                }));
+            }
+            profiles.push(found.remove(0));
+        }
+        Ok((sections, profiles))
+    }
+
+    /// Where the points of the connections lie (step 5 of [`LoftFeature::regenerate`]): per connection, per section,
+    /// the index of the segment of the outer loop of its profile and the parameter on its curve, in the range of the
+    /// segment.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for an entity; [`ParameterError::ConnectionNotOnSection`];
+    /// [`FeatureError::Sketch`] if an entity gives no valid curve.
+    ///
+    /// # Cost
+    /// Per point the resolution of its entity and O(segments of the outer loop) comparisons.
+    fn resolve_connections(
+        &self,
+        ctx: &mut Regeneration<'_>,
+        sections: &[SketchHits],
+        profiles: &[SketchProfile],
+    ) -> Result<Vec<Vec<(usize, f64)>>, FeatureError> {
+        let mut index = self.regions.len() + usize::from(self.start.is_some());
+        let mut resolved = Vec::with_capacity(self.connections.len());
+        for (c, connection) in self.connections.iter().enumerate() {
+            let not_on_section = || {
+                FeatureError::Parameter(ParameterError::ConnectionNotOnSection {
+                    connection: u32::try_from(c).expect("a loft has fewer than 2³² connections"),
+                })
+            };
+            if connection.points.len() != sections.len() {
+                return Err(not_on_section());
+            }
+            let mut points = Vec::with_capacity(sections.len());
+            for (k, point) in connection.points.iter().enumerate() {
+                let resolution = ctx.resolve(index, EntityKind::SketchEntity, Need::One)?;
+                index += 1;
+                let [Located::SketchEntity(sketch, entity)] = resolution.hits[..] else {
+                    panic!("a reference to an entity of a sketch resolves with Need::One to one entity of a sketch");
+                };
+                if sketch != sections[k].0 {
+                    return Err(not_on_section());
+                }
+                let sketch = &ctx.input().sketch_at(sketch).sketch;
+                let curve = sketch
+                    .entity_curve(entity)
+                    .map_err(FeatureError::Sketch)?
+                    .ok_or_else(not_on_section)?;
+                let name = &sketch.entity(entity).name;
+                let place = segment_at(
+                    &profiles[k].loops[0].segments,
+                    name,
+                    &curve,
+                    curve.parameter_at(point.at),
+                )
+                .ok_or_else(not_on_section)?;
+                points.push(place);
+            }
+            resolved.push(points);
+        }
+        Ok(resolved)
+    }
+
     /// Where the matching begins (step 4 of [`LoftFeature::regenerate`]): the index of the section and of the corner
     /// of the outer loop of its profile at the start; none without a start.
     ///
@@ -215,7 +458,7 @@ impl LoftFeature {
     fn resolve_start(
         &self,
         ctx: &mut Regeneration<'_>,
-        sections: &[(u32, Vec<Name>)],
+        sections: &[SketchHits],
         profiles: &[SketchProfile],
     ) -> Result<Option<(usize, usize)>, FeatureError> {
         if self.start.is_none() {
@@ -256,6 +499,189 @@ fn outer_corner(world: &World, sheet: BodyId, corner: usize) -> VertexId {
         .expect("the outer loop of a sheet has a lane from every corner")
 }
 
+/// The edge of the sheet `sheet` of segment `segment` of the outer loop of its profile: the edge of its lane there,
+/// since the sheet has a lane per segment of its profile in order, each with the curve and the range of its segment.
+///
+/// # Preconditions
+/// `sheet` is a planar sheet of a profile whose outer loop has a segment at index `segment`.
+fn outer_edge(world: &World, sheet: BodyId, segment: usize) -> EdgeId {
+    let face = world.body(sheet).faces().next().expect("a planar sheet has one face");
+    face.loop_at(0)
+        .lanes()
+        .nth(segment)
+        .map(|lane| lane.edge().id())
+        .expect("the outer loop of a sheet has a lane per segment")
+}
+
+/// The segment of `segments` of the entity named `entity` (with the curve `curve`) whose range holds the parameter `t`
+/// of that curve, within the parameter resolution; on a closed curve `t` moved by whole periods into the range of the
+/// segment first. Its index and the parameter in its range; the first such segment where the point lies at the end of
+/// one and the start of the next.
+///
+/// # Cost
+/// O(segments).
+fn segment_at(segments: &[SketchSegment], entity: &Name, curve: &EntityCurve, t: f64) -> Option<(usize, f64)> {
+    segments.iter().enumerate().find_map(|(i, s)| {
+        if s.entity != *entity {
+            return None;
+        }
+        let t = if curve.closed {
+            representative_from(t, s.t0, curve.t1 - curve.t0)
+        } else {
+            t
+        };
+        match Range::new(s.t0, s.t1).holds(t) {
+            Placement::Within => Some((i, t)),
+            Placement::Before | Placement::Beyond => None,
+        }
+    })
+}
+
+/// The sheets of the sections (step 6 of [`LoftFeature::regenerate`]): per section a planar sheet of its profile in
+/// the plane of its sketch.
+///
+/// # Cost
+/// Per section a sheet of O(segments).
+fn section_sheets(ctx: &mut Regeneration<'_>, sections: &[SketchHits], profiles: &[SketchProfile]) -> Vec<BodyId> {
+    let mut sheets = Vec::with_capacity(sections.len());
+    for ((sketch, _), profile) in sections.iter().zip(profiles) {
+        let frame = *ctx.input().sketch_at(*sketch).sketch.frame();
+        sheets.push(profile_sheet(ctx, profile, &frame.to_world(), Plane::new(frame)));
+    }
+    sheets
+}
+
+/// The connections on the sheets `sheets`: per connection, per section, the point on the edge of the segment where
+/// [`LoftFeature::resolve_connections`] found it, at its parameter, which the edge shares with its segment.
+///
+/// # Cost
+/// O(points · segments) for the edges.
+fn sheet_connections(world: &World, sheets: &[BodyId], connections: &[Vec<(usize, f64)>]) -> Vec<SheetConnection> {
+    connections
+        .iter()
+        .map(|points| SheetConnection {
+            points: points
+                .iter()
+                .zip(sheets)
+                .map(|(&(segment, t), &sheet)| SectionPoint {
+                    edge: outer_edge(world, sheet, segment),
+                    t,
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// Per segment of the outer loop of `profile` (of the sketch with index `sketch`) the curve of its entity.
+///
+/// # Errors
+/// [`FeatureError::Sketch`] if an entity gives no valid curve, which an entity of a profile always gives.
+///
+/// # Cost
+/// O(segments).
+fn outer_curves(
+    ctx: &Regeneration<'_>,
+    sketch: u32,
+    profile: &SketchProfile,
+) -> Result<Vec<EntityCurve>, FeatureError> {
+    let sketch = &ctx.input().sketch_at(sketch).sketch;
+    profile.loops[0]
+        .segments
+        .iter()
+        .map(|s| {
+            let Ok(SketchObject::Entity(entity)) = sketch.object(&s.entity) else {
+                panic!("a segment of a profile comes from an entity of its sketch");
+            };
+            let curve = sketch.entity_curve(entity).map_err(FeatureError::Sketch)?;
+            Ok(curve.expect("an entity of a profile is a curve"))
+        })
+        .collect()
+}
+
+/// The connector of the side edge `rail`: per section its point on the profile, from the edge of the sheet it lies on
+/// (the edge of a segment of the outer loop, [`outer_edge`]) and its parameter there, on a closed curve moved by whole
+/// periods into the range of the segment.
+///
+/// # Preconditions
+/// `rail` has a point per section on an edge of the outer loop of its sheet; `curves` holds per section the curves of
+/// the segments of that loop.
+///
+/// # Cost
+/// O(sections · segments).
+fn connector(
+    world: &World,
+    sheets: &[BodyId],
+    profiles: &[SketchProfile],
+    curves: &[Vec<EntityCurve>],
+    rail: &LoftRail,
+) -> LoftConnector {
+    let points = rail
+        .points
+        .iter()
+        .enumerate()
+        .map(|(k, p)| {
+            let face = world
+                .body(sheets[k])
+                .faces()
+                .next()
+                .expect("a planar sheet has one face");
+            let segment = face
+                .loop_at(0)
+                .lanes()
+                .position(|lane| lane.edge().id() == p.edge)
+                .expect("a side edge runs through an edge of the outer loop of each sheet");
+            let (s, curve) = (&profiles[k].loops[0].segments[segment], &curves[k][segment]);
+            let t = if curve.closed {
+                representative_from(p.t, s.t0, curve.t1 - curve.t0)
+            } else {
+                p.t
+            };
+            OutlinePoint {
+                entity: s.entity.clone(),
+                at: curve.fraction_at(t),
+                position: world.edge(p.edge).curve().eval(p.t),
+            }
+        })
+        .collect();
+    LoftConnector {
+        points,
+        connection: rail.connection,
+    }
+}
+
+/// The outer loop of `profile` as a polyline once around in space (carried there by `place`): per segment, in the
+/// direction of the loop, the samples of its curve at the chord `chord` and the angle `angle` from its start to its
+/// end, each with its entity and the fraction of its range; the end of one segment and the start of the next at one
+/// corner, so that the fraction can be interpolated up to the corner on either side, and the end of the last segment
+/// the start of the first.
+///
+/// # Preconditions
+/// `curves` holds the curves of the entities of the segments of the outer loop, in their order.
+///
+/// # Cost
+/// O(samples).
+fn outline(
+    profile: &SketchProfile,
+    curves: &[EntityCurve],
+    place: &Transform,
+    chord: f64,
+    angle: f64,
+) -> Vec<OutlinePoint> {
+    let mut points = Vec::new();
+    for (s, curve) in profile.loops[0].segments.iter().zip(curves) {
+        let mut samples = s.curve.sample(s.t0, s.t1, chord, Some(angle));
+        if s.reversed {
+            samples.reverse();
+        }
+        points.extend(samples.into_iter().map(|t| OutlinePoint {
+            entity: s.entity.clone(),
+            at: curve.fraction_at(t),
+            position: place.apply_point(s.curve.eval(t)),
+        }));
+    }
+    points
+}
+
 /// The name of a cell of the loft of the feature `feature` whose first section has the regions `first` and whose last
 /// has the regions `last`: a side face after the entities of its edges (the edges of the sheets carry the names of
 /// their entities, also the pieces of a split edge), the caps after the regions of their sections; edges and vertices
@@ -285,14 +711,15 @@ fn cell_name(feature: &Name, first: &[Name], last: &[Name], world: &World, cell:
 /// The failure of the feature from the failed loft through the sections `sections`: a section by the name of its
 /// sketch, a cap by that of the sketch of its section, a matched piece and a crossing by nothing (see the deviation at
 /// [`LoftFeature::regenerate`]).
-fn loft_failure(ctx: &Regeneration<'_>, sections: &[(u32, Vec<Name>)], error: LoftError) -> FeatureError {
+fn loft_failure(ctx: &Regeneration<'_>, sections: &[SketchHits], error: LoftError) -> FeatureError {
     let sketch = |k: usize| ctx.input().sketch_at(sections[k].0).name.clone();
     let objects = match error {
         LoftError::SectionAlongLoft(k)
         | LoftError::LoopCountMismatch(k)
         | LoftError::HolesAmbiguous(k)
         | LoftError::TooShort(k)
-        | LoftError::PieceTooShort(k) => vec![sketch(k as usize)],
+        | LoftError::PieceTooShort(k)
+        | LoftError::ConnectionsCross(k) => vec![sketch(k as usize)],
         LoftError::Reverses(SweepEnd::Start) => vec![sketch(0)],
         LoftError::Reverses(SweepEnd::End) => vec![sketch(sections.len() - 1)],
         LoftError::Folds(_) | LoftError::NotConverged(_) | LoftError::CrossesItself => Vec::new(),

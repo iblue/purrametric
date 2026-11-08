@@ -9,8 +9,9 @@ use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet, EndCondition, ExtrudeExtent, FeatureParameter,
-    FeatureSpec, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, Overflow, ParameterGeometryView, ParameterView,
-    PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, RevolveExtent, Thread, ThreadExtent, ToolOperation,
+    FeatureSpec, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, LoftConnectionSpec, OutlinePointView, Overflow,
+    ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec,
+    RevolveExtent, Thread, ThreadExtent, ToolOperation,
 };
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
 use pm_protocol::name::NameBody;
@@ -4026,10 +4027,10 @@ fn the_revision_of_a_sketch_changes_with_its_history_and_not_with_a_preview() {
     assert_ne!(undone.revision, edited.revision);
 }
 
-#[test]
-fn a_loft_between_two_sketches_survives_the_file_with_its_start() {
-    let mut ui = Ui::new();
-    let (bottom, _) = rectangle_on_top(&mut ui);
+/// A rectangle on Top and the same 10 above it, in a sketch of its own on a construction plane; the regions of both and
+/// the sketch above.
+fn two_rectangles(ui: &mut Ui) -> (NameId, NameId, SketchView) {
+    let (bottom, _) = rectangle_on_top(ui);
     let top = PlaneChoice::Base { plane: BasePlane::Top };
     let (planed, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
@@ -4055,6 +4056,13 @@ fn a_loft_between_two_sketches_survives_the_file_with_its_start() {
         ops: rectangle(10.0, 5.0),
     }));
     ui.send(RequestBody::FinishSketch { quality: None });
+    (bottom, drawn.regions[0].name, drawn)
+}
+
+#[test]
+fn a_loft_between_two_sketches_survives_the_file_with_its_start() {
+    let mut ui = Ui::new();
+    let (bottom, top, drawn) = two_rectangles(&mut ui);
     let corner = drawn
         .points
         .iter()
@@ -4062,8 +4070,9 @@ fn a_loft_between_two_sketches_survives_the_file_with_its_start() {
         .expect("a corner of the rectangle")
         .name;
     let loft = FeatureSpec::Loft {
-        regions: vec![bottom, drawn.regions[0].name],
+        regions: vec![bottom, top],
         start: Some(corner),
+        connections: vec![],
         operation: ToolOperation::NewBody,
     };
     let (lofted, views) = part(ui.send(RequestBody::Edit {
@@ -4091,6 +4100,95 @@ fn a_loft_between_two_sketches_survives_the_file_with_its_start() {
     assert_eq!(regions.len(), 2);
     assert!(start.is_some(), "the start is saved");
     assert_eq!(views[0].bodies[0].faces.len(), 6);
+}
+
+#[test]
+fn a_loft_preview_shows_its_connectors_and_a_connection_from_them_survives_the_file() {
+    let mut ui = Ui::new();
+    let (bottom, top, _) = two_rectangles(&mut ui);
+    let mut loft = FeatureSpec::Loft {
+        regions: vec![bottom, top],
+        start: None,
+        connections: vec![],
+        operation: ToolOperation::NewBody,
+    };
+    let ReplyBody::Previewed { connectors, .. } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert { spec: loft.clone() },
+        quality: None,
+    }) else {
+        panic!("a preview")
+    };
+    let connectors = connectors.expect("a loft has connectors");
+    assert_eq!(connectors.connectors.len(), 4, "one per corner");
+    assert_eq!(connectors.outlines.len(), 2);
+    for outline in &connectors.outlines {
+        assert_eq!(outline.len(), 8, "four lines from end to end");
+    }
+    // The rectangle of 20 by 10 below and that of 10 by 5 above, both from the origin: corner to corner.
+    for connector in &connectors.connectors {
+        assert_eq!(connector.connection, None);
+        let [lower, upper] = &connector.points[..] else {
+            panic!("a point per section")
+        };
+        assert_eq!(
+            [lower.position[0], lower.position[1], lower.position[2] + 10.0],
+            [2.0 * upper.position[0], 2.0 * upper.position[1], upper.position[2]],
+            "corner to corner"
+        );
+    }
+
+    // Each corner below to the next one above: a connection from the points of two connectors.
+    let point = |p: &OutlinePointView| ProfilePointSpec {
+        entity: p.entity,
+        at: p.at,
+    };
+    let twist = LoftConnectionSpec {
+        points: vec![
+            point(&connectors.connectors[0].points[0]),
+            point(&connectors.connectors[1].points[1]),
+        ],
+    };
+    let FeatureSpec::Loft { connections, .. } = &mut loft else {
+        unreachable!("a loft")
+    };
+    connections.push(twist);
+    let ReplyBody::Previewed {
+        part: shown,
+        connectors,
+        ..
+    } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert { spec: loft.clone() },
+        quality: None,
+    })
+    else {
+        panic!("a preview")
+    };
+    assert_eq!(shown.features[3].status, FeatureStatus::Ok);
+    let connectors = connectors.expect("a loft has connectors");
+    assert_eq!(
+        connectors.connectors.iter().filter(|c| c.connection == Some(0)).count(),
+        1,
+        "the connector of the connection"
+    );
+    let (lofted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: loft.clone() },
+        quality: None,
+    }));
+    assert_eq!(lofted.features[3].status, FeatureStatus::Ok);
+    assert_eq!(lofted.features[3].spec, loft);
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut other = Ui::new();
+    let (opened, _) = part(other.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features[3].status, FeatureStatus::Ok);
+    let FeatureSpec::Loft { connections, .. } = &opened.features[3].spec else {
+        panic!("a loft")
+    };
+    assert_eq!(connections.len(), 1, "the connection is saved");
+    assert_eq!(connections[0].points.len(), 2);
+    assert_eq!(connections[0].points[0].at, 0.0);
 }
 
 /// A point at `position` on a new sketch on Top, as the last feature of the session's part; returns the point.

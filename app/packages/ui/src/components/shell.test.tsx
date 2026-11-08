@@ -2,7 +2,7 @@
 import { DOCS_PATH } from '@purrametric/kernel-client/debug-server';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { DapClient } from '@purrametric/kernel-client';
-import { base64, Refusal, ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
+import { base64, Refusal, type ScriptedAnswer, ScriptedDebugBridge } from '@purrametric/kernel-client/testing';
 import {
   createBugReporter,
   createDebugger,
@@ -13,7 +13,7 @@ import {
   type PartTests,
 } from '@purrametric/store';
 import type { BugReportRequest } from '@purrametric/kernel-client';
-import { encodeEnvelope, type PartTestResult } from '@purrametric/protocol';
+import { encodeEnvelope, type PartTestResult, type Request } from '@purrametric/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
@@ -22,7 +22,7 @@ import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH } from '../features/chamfe
 import { DEFAULT_FILLET_RADIUS } from '../features/fillet-feature';
 import { DEFAULT_PLANE_DISTANCE } from '../features/plane-feature';
 import { keepView, recallView } from '../view-memory';
-import { CREATED_NAMES, NAMES, renderShell, ViewerDouble } from './shell.fixture';
+import { answer, CREATED_NAMES, NAMES, renderShell, ViewerDouble } from './shell.fixture';
 
 afterEach(cleanup);
 
@@ -98,6 +98,19 @@ function offsetDistances(ops: readonly { readonly ops: readonly unknown[] }[]): 
 /** The item of the open context menu with a label. */
 function menuItem(key: MessageKey): HTMLElement {
   return screen.getByRole('menuitem', { name: t(key) });
+}
+
+/** The answers for the test part, a loft with connections previewed without connectors, as one whose connections cross. */
+function crossing(request: Request): ScriptedAnswer {
+  const scripted = answer(request);
+  const body = request.body;
+  const connected =
+    body.type === 'preview' && 'spec' in body.edit && body.edit.spec.type === 'loft'
+      ? body.edit.spec.connections.length > 0
+      : false;
+  return connected && scripted.kind === 'ok' && scripted.body.type === 'previewed'
+    ? { ...scripted, body: { ...scripted.body, connectors: null } }
+    : scripted;
 }
 
 describe('Shell', () => {
@@ -901,6 +914,110 @@ describe('Viewport', () => {
     expect(fireEvent.wheel(overlay, { deltaY: -100, clientX: 12, clientY: 0 })).toBe(true);
     expect(fireEvent.wheel(overlay, { deltaY: -100, clientX: 100, clientY: 100 })).toBe(true);
     expect(lengthOfDraft()).toBe(24);
+  });
+
+  it('slides the knob of a connector of a loft along its section into a connection, which a button resets', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container, transport } = renderShell({ viewer });
+    await row(feature('Extrude', 1));
+    act(() =>
+      app.actions.beginFeature(
+        { type: 'loft', regions: [12, 12], start: null, connections: [], operation: { type: 'newBody' } },
+        null,
+        true,
+      ),
+    );
+    const connectionsOfDraft = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' && mode.draft.spec.type === 'loft' ? mode.draft.spec.connections : null;
+    };
+    await waitFor(() => {
+      const { mode } = app.store.getState();
+      expect(mode.kind === 'editFeature' && mode.draft.preview.status).toBe('shown');
+    });
+    const reset = screen.getByRole('button', { name: t('loft.resetConnections') });
+    expect(reset).toHaveProperty('disabled', true);
+    // The first connector is shown, its lower knob at the corner (0, 0) on the screen of the double; a press there
+    // grabs it instead of picking what lies behind it.
+    const overlay = overlayOf(container);
+    viewer.hit = { kind: 'face', name: 13, point: [0, 0, 0] };
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 2, clientY: 1 });
+    // Along the lower line of the section, line 31, to its middle; the upper point of the connector stays.
+    fireEvent.pointerMove(overlay, { button: 0, clientX: 50, clientY: 4 });
+    expect(connectionsOfDraft()).toEqual([
+      {
+        points: [
+          { entity: 31, at: 0.5 },
+          { entity: 41, at: 0 },
+        ],
+      },
+    ]);
+    // Near the next corner it snaps to it; the same connection moves, no second one is added.
+    fireEvent.pointerMove(overlay, { button: 0, clientX: 97, clientY: 3 });
+    expect(connectionsOfDraft()).toEqual([
+      {
+        points: [
+          { entity: 31, at: 1 },
+          { entity: 41, at: 0 },
+        ],
+      },
+    ]);
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 97, clientY: 3 });
+    // Coarse while dragged (the second step replaces the first, still pending), then once more at the quality of the
+    // view.
+    await waitFor(() =>
+      expect(transport.requestsOf('preview').map((body) => body.quality)).toEqual([
+        fineQuality(viewer.pixel),
+        dragQuality(viewer.pixel),
+        fineQuality(viewer.pixel),
+      ]),
+    );
+    // The regions stay as they were: the press took no pick.
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.spec.type === 'loft' && mode.draft.spec.regions).toEqual([12, 12]);
+    const all = screen.getByRole('checkbox', { name: t('loft.allConnectors') });
+    fireEvent.click(all);
+    expect(all).toHaveProperty('checked', true);
+    expect(reset).toHaveProperty('disabled', false);
+    fireEvent.click(reset);
+    expect(connectionsOfDraft()).toEqual([]);
+  });
+
+  it('keeps sliding the knob of a connector when the preview of the loft reports no connectors', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container, transport } = renderShell({ viewer, answer: crossing });
+    await row(feature('Extrude', 1));
+    act(() =>
+      app.actions.beginFeature(
+        { type: 'loft', regions: [12, 12], start: null, connections: [], operation: { type: 'newBody' } },
+        null,
+        true,
+      ),
+    );
+    await waitFor(() => {
+      const { mode } = app.store.getState();
+      expect(mode.kind === 'editFeature' && mode.draft.preview.status).toBe('shown');
+    });
+    const overlay = overlayOf(container);
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 2, clientY: 1 });
+    fireEvent.pointerMove(overlay, { button: 0, clientX: 50, clientY: 4 });
+    await waitFor(() => expect(transport.requestsOf('preview')).toHaveLength(2));
+    await waitFor(() => {
+      const { mode } = app.store.getState();
+      const preview = mode.kind === 'editFeature' ? mode.draft.preview : null;
+      expect(preview?.status === 'shown' && preview.connectors).toBeNull();
+    });
+    fireEvent.pointerMove(overlay, { button: 0, clientX: 25, clientY: 4 });
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.spec.type === 'loft' && mode.draft.spec.connections).toEqual([
+      {
+        points: [
+          { entity: 31, at: 0.25 },
+          { entity: 41, at: 0 },
+        ],
+      },
+    ]);
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 25, clientY: 4 });
   });
 
   it('opens the context menu on a right click that does not move', async () => {

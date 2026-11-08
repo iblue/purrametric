@@ -5,6 +5,7 @@ import {
   type BasePlaneView,
   type FaceMesh,
   type FeatureView,
+  type LoftConnectorsView,
   type ModelView,
   type ModelViews,
   type NameNode,
@@ -153,6 +154,43 @@ const PREVIEWED_PARAMETERS: readonly ParameterView[] = [
   },
 ];
 
+/** The outline of the square [0, 100]² at the height `z`, of the lines `first` to `first + 3`, each from end to end. */
+function squareOutline(first: number, z: number): LoftConnectorsView['outlines'][number] {
+  const corners = [
+    [0, 0],
+    [100, 0],
+    [100, 100],
+    [0, 100],
+  ] as const;
+  return corners.flatMap(([x, y], i) => {
+    const [nx, ny] = corners[(i + 1) % corners.length] ?? corners[0];
+    return [
+      { entity: first + i, at: 0, position: [x, y, z] },
+      { entity: first + i, at: 1, position: [nx, ny, z] },
+    ];
+  });
+}
+
+/**
+ * Where the kernel says the connectors of a previewed loft lie: through the squares [0, 100]² on the ground (lines 31
+ * to 34) and 100 above it (lines 41 to 44), corner to corner, so that the knobs are seen at the corners on the screen of
+ * the viewer double, the lower ones on top of the upper ones.
+ */
+export const PREVIEWED_CONNECTORS: LoftConnectorsView = (() => {
+  const outlines = [squareOutline(31, 0), squareOutline(41, 100)];
+  const corner = (outline: number, i: number) => {
+    const point = outlines[outline]?.[2 * i];
+    if (point === undefined) {
+      throw new Error('a corner of the square');
+    }
+    return point;
+  };
+  return {
+    outlines,
+    connectors: [0, 1, 2, 3].map((i) => ({ points: [corner(0, i), corner(1, i)], connection: null })),
+  };
+})();
+
 /** Answers the requests of the UI for the test part. */
 export function answer(request: Request): ScriptedAnswer {
   const body = request.body;
@@ -214,7 +252,8 @@ export function answer(request: Request): ScriptedAnswer {
     case 'featureInput':
       return { kind: 'ok', body: { type: 'views', views: [{ ...MAIN_VIEW, kind: 'Base' }] } };
     case 'edit':
-    case 'preview':
+    case 'preview': {
+      const spec = 'spec' in body.edit ? body.edit.spec : null;
       return {
         kind: 'ok',
         body: {
@@ -223,8 +262,10 @@ export function answer(request: Request): ScriptedAnswer {
           part: PART,
           views: [{ ...MAIN_VIEW, kind: 'Base' }],
           parameters: [...PREVIEWED_PARAMETERS],
+          connectors: spec?.type === 'loft' ? PREVIEWED_CONNECTORS : null,
         },
       };
+    }
     case 'endPreview':
     case 'undo':
     case 'redo':
@@ -441,6 +482,8 @@ export function renderShell(
     readonly bugReporter?: (app: App) => BugReporter;
     /** Where the page keeps the view across a reload. */
     readonly memory?: Preferences;
+    /** How the kernel answers; by default as for the test part (`answer`). */
+    readonly answer?: (request: Request) => ScriptedAnswer;
   } = {},
 ) {
   // The test DOM has no ResizeObserver, although the browser's types declare it.
@@ -451,7 +494,7 @@ export function renderShell(
   if (!('scrollIntoView' in Element.prototype)) {
     Object.assign(Element.prototype, { scrollIntoView: () => undefined });
   }
-  const transport = new ScriptedTransport(answer);
+  const transport = new ScriptedTransport(options.answer ?? answer);
   let clock = 0;
   const app: App = createApp({ transport, storage: null, now: () => clock++, specNames: SPEC_NAMES });
   const environment = new EnvironmentDouble();

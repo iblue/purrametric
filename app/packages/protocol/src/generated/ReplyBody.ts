@@ -4,6 +4,7 @@ import type { CapturedName } from "./CapturedName";
 import type { CapturedObject } from "./CapturedObject";
 import type { DebugInspection } from "./DebugInspection";
 import type { DimensionCandidate } from "./DimensionCandidate";
+import type { LoftConnectorsView } from "./LoftConnectorsView";
 import type { ModelView } from "./ModelView";
 import type { NameId } from "./NameId";
 import type { ParameterView } from "./ParameterView";
@@ -86,7 +87,13 @@ views: Array<ModelView>,
  * if the feature fails; empty for other changes, for a feature without such numbers, and where the state
  * before the feature is not computed or the references the locations need do not resolve.
  */
-parameters: Array<ParameterView>, } | { "type": "sketch", 
+parameters: Array<ParameterView>, 
+/**
+ * The connectors of a changed or inserted loft in the state before it, also if the loft fails after its
+ * matching; none for other changes and other features, and where the state before the loft is not computed or
+ * its sections cannot be matched.
+ */
+connectors: LoftConnectorsView | null, } | { "type": "sketch", 
 /**
  * The sketch. Boxed, because it is far larger than the other variants.
  */

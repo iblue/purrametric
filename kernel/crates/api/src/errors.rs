@@ -166,6 +166,9 @@ impl Coded for ParameterError {
             ParameterError::StartNotOnSection => {
                 data.segment("StartNotOnSection");
             }
+            ParameterError::ConnectionNotOnSection { connection } => {
+                data.segment("ConnectionNotOnSection").number(f64::from(*connection));
+            }
             ParameterError::PathOffProfile { distance } => {
                 data.segment("PathOffProfile").number(*distance);
             }
@@ -425,6 +428,9 @@ impl Coded for LoftError {
             }
             LoftError::PieceTooShort(section) => {
                 data.segment("PieceTooShort").number(f64::from(*section));
+            }
+            LoftError::ConnectionsCross(section) => {
+                data.segment("ConnectionsCross").number(f64::from(*section));
             }
             LoftError::Reverses(end) => {
                 data.segment("Reverses").segment(match end {
@@ -852,6 +858,21 @@ mod tests {
         assert_eq!(view.objects, vec![names.id(&sketch)]);
         let view = error_view(&FeatureError::Parameter(ParameterError::TooFewSections), &mut names);
         assert_eq!(view.code, "Parameter.TooFewSections");
+        let view = error_view(
+            &failure(LoftError::ConnectionsCross(1), vec![sketch.clone()]),
+            &mut names,
+        );
+        assert_eq!(view.code, "Operation.Loft.ConnectionsCross");
+        assert_eq!(view.numbers, vec![1.0]);
+        assert_eq!(view.objects, vec![names.id(&sketch)]);
+        let view = error_view(
+            &FeatureError::Parameter(ParameterError::ConnectionNotOnSection { connection: 2 }),
+            &mut names,
+        );
+        assert_eq!(
+            (view.code.as_str(), view.numbers),
+            ("Parameter.ConnectionNotOnSection", vec![2.0])
+        );
     }
 
     #[test]

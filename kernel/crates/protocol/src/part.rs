@@ -9,7 +9,7 @@ use ts_rs::TS;
 
 use crate::debug::{DebugField, DebugInspection};
 use crate::error::{ErrorView, RequestError};
-use crate::feature::{BasePlane, FeatureSpec, ParameterView};
+use crate::feature::{BasePlane, FeatureSpec, LoftConnectorsView, ParameterView};
 use crate::model::{MeshQualityView, ModelView};
 use crate::name::{NameId, NameNode};
 use crate::sketch::{DimensionCandidate, FrameView, SketchOp, SketchView, SnapPointView};
@@ -349,6 +349,10 @@ pub enum ReplyBody {
         /// if the feature fails; empty for other changes, for a feature without such numbers, and where the state
         /// before the feature is not computed or the references the locations need do not resolve.
         parameters: Vec<ParameterView>,
+        /// The connectors of a changed or inserted loft in the state before it, also if the loft fails after its
+        /// matching; none for other changes and other features, and where the state before the loft is not computed or
+        /// its sections cannot be matched.
+        connectors: Option<LoftConnectorsView>,
     },
     /// The open sketch changed.
     Sketch {

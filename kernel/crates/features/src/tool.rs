@@ -301,6 +301,10 @@ pub(crate) fn resolve_regions(
     )))
 }
 
+/// The hits of references in one sketch: the index of the sketch in the state and the names of the hits, in the order
+/// of the references ([`resolve_in_sketches`]).
+pub(crate) type SketchHits = (u32, Vec<Name>);
+
 /// The objects of kind `kind` (regions or entities) the references at `indices` resolve to, each with [`Need::Many`],
 /// grouped by sketch: per sketch, in the order the sketches are first hit, its index and the names of its hits in the
 /// order of the references. One group for the regions of an extrusion; one group per section for a loft, whose
@@ -315,8 +319,8 @@ pub(crate) fn resolve_in_sketches(
     ctx: &mut Regeneration<'_>,
     indices: std::ops::Range<usize>,
     kind: EntityKind,
-) -> Result<Vec<(u32, Vec<Name>)>, FeatureError> {
-    let mut groups: Vec<(u32, Vec<Name>)> = Vec::new();
+) -> Result<Vec<SketchHits>, FeatureError> {
+    let mut groups: Vec<SketchHits> = Vec::new();
     for index in indices {
         let resolution = ctx.resolve(index, kind, Need::Many)?;
         for hit in resolution.hits {

@@ -47,6 +47,28 @@ pub struct EntityCurve {
     pub end: Option<SketchPointId>,
 }
 
+impl EntityCurve {
+    /// The parameter of the curve at the fraction `at` of its range: t0 at 0, t1 at 1, affine between, e.g. where a
+    /// point that names a place on an entity by its fraction lies (a connection of a loft). The fraction follows the
+    /// entity as it moves or grows, where a parameter would not.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn parameter_at(&self, at: f64) -> f64 {
+        self.t0 + at * (self.t1 - self.t0)
+    }
+
+    /// The fraction of the range of the curve at the parameter `t`, the inverse of [`EntityCurve::parameter_at`]. On a
+    /// closed curve a parameter whole periods beyond the range gives a fraction as many whole units beyond [0, 1], at
+    /// the same point: the fractions stay monotone along a piece of the curve that runs past the end of its range.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn fraction_at(&self, t: f64) -> f64 {
+        (t - self.t0) / (self.t1 - self.t0)
+    }
+}
+
 /// A curve of an entity placed at given positions, without the points it came from.
 ///
 /// Invariant: as [`EntityCurve`]. Established by [`placed_curve`].
@@ -276,6 +298,36 @@ mod tests {
         assert_eq!((c.t0, c.t1, c.closed), (0.0, 5.0, false));
         assert!(c.curve.eval(5.0).dist(Vec3::new(4.0, 5.0, 0.0)) < 1e-12);
         assert_eq!((c.start, c.end), (Some(a), Some(b)));
+    }
+
+    #[test]
+    fn a_fraction_of_the_range_is_the_parameter_there_and_back() {
+        let mut s = empty();
+        let a = point(&mut s, 1.0, 1.0);
+        let b = point(&mut s, 4.0, 5.0);
+        let l = line(&mut s, a, b);
+        let c = s.entity_curve(l).expect("valid").expect("a curve");
+        assert_eq!(c.parameter_at(0.0), c.t0);
+        assert_eq!(c.parameter_at(1.0), c.t1);
+        assert!(c.curve.eval(c.parameter_at(0.4)).dist(Vec3::new(2.2, 2.6, 0.0)) < 1e-12);
+        assert!((c.fraction_at(c.parameter_at(0.4)) - 0.4).abs() < 1e-15);
+        assert!(
+            (c.fraction_at(6.0) - 1.2).abs() < 1e-15,
+            "beyond the end of an open entity, beyond 1"
+        );
+    }
+
+    #[test]
+    fn a_fraction_of_a_circle_wound_beyond_its_range_lies_beyond_by_whole_units() {
+        let mut s = empty();
+        let m = point(&mut s, 0.0, 0.0);
+        let k = circle(&mut s, m, 2.0);
+        let c = s.entity_curve(k).expect("valid").expect("a curve");
+        let quarter = c.parameter_at(0.25);
+        assert!(c.curve.eval(quarter).dist(Vec3::new(0.0, 2.0, 0.0)) < 1e-12);
+        assert!((c.fraction_at(quarter + TAU) - 1.25).abs() < 1e-15);
+        assert!(c.curve.eval(c.parameter_at(1.25)).dist(Vec3::new(0.0, 2.0, 0.0)) < 1e-12);
+        assert_eq!(c.fraction_at(c.t1), 1.0, "the end of the range");
     }
 
     #[test]

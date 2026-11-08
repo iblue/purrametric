@@ -142,6 +142,13 @@ pub enum ParameterError {
     },
     /// Loft: the start is no point of a sketch of a section at a corner of the outer loop of its profile.
     StartNotOnSection,
+    /// Loft: a point of this connection lies on no entity of the outer loop of the profile of its section (an entity
+    /// of another sketch, a hole, a part of the entity off the outer loop), or the connection has another number of
+    /// points than the loft has sections.
+    ConnectionNotOnSection {
+        /// The index of the connection among the connections of the loft.
+        connection: u32,
+    },
     /// Construction plane offset from a plane: the distance is below 0 or not a number. The distance goes along the
     /// normal of the source and has no sign; 0 is the plane of the source itself.
     DistanceNegative {

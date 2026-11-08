@@ -1,6 +1,7 @@
 // The loft as a user meets it, against the real kernel: a part with two sketches, one on Top and one on a plane above
-// it, lofted into a frustum; the loft opened on its page, deleted, built again from the regions picked in the 3D view in
-// order, undone and redone, saved and opened again. Every step is checked against what the kernel reported.
+// it, lofted into a frustum; the loft opened on its page with its connectors, deleted, built again from the regions
+// picked in the 3D view in order, undone and redone, saved and opened again. Every step is checked against what the
+// kernel reported.
 import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
@@ -25,6 +26,15 @@ async function draftLoft(page: Page): Promise<{ readonly regions: readonly numbe
       throw new Error('the page of a loft is open');
     }
     return { regions: mode.draft.spec.regions, start: mode.draft.spec.start };
+  });
+}
+
+/** The connections of the connectors the preview of the open page shows, one entry per connector; none without. */
+async function previewedConnectors(page: Page): Promise<readonly (number | null)[] | null> {
+  return page.evaluate(() => {
+    const { mode } = window.purrametric?.store.getState() ?? {};
+    const preview = mode?.kind === 'editFeature' ? mode.draft.preview : null;
+    return preview?.status === 'shown' ? (preview.connectors?.connectors.map((c) => c.connection) ?? null) : null;
   });
 }
 
@@ -86,6 +96,9 @@ test('a loft between two sketches is opened, built again from picked regions, un
   expect(opened.regions).toHaveLength(SECTIONS);
   expect(opened.start).not.toBeNull();
   await previewShown(page);
+  // Its connectors come with the preview, one per corner of the rectangles, none of them a connection.
+  expect(await previewedConnectors(page)).toEqual([null, null, null, null]);
+  await expect(page.getByRole('button', { name: 'Reset connections', exact: true })).toBeDisabled();
   await page.locator('.pm-cancel').click();
   await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
 

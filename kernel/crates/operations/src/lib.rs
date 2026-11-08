@@ -38,7 +38,7 @@ pub use blend::{
 pub use boolean::{BoolOp, BooleanError, BooleanResult, CandidatePair};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
-pub use loft::{LoftCell, LoftError};
+pub use loft::{LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection};
 pub use profile::{ProfileError, ProfileLoop, ProfileSegment};
 pub use sheet::SheetError;
 pub use sweep::{PathSegment, SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
@@ -272,7 +272,9 @@ pub trait OperationsWorld {
     ///    numbers of vertices in order with the shift of the least sum of distances, a ring against m vertices in m arcs
     ///    of equal parameter length from its point nearest to the start of its neighbour, two rings seam on seam, a
     ///    poorer loop against a richer one by the nearest fraction of the arc length, its pieces split into equal
-    ///    parameter parts. The sheets are split at the split points.
+    ///    parameter parts. With `connections`, the outer loops are cut at their points instead, and the arcs between
+    ///    two connections matched in order or by the fractions of their arc length. The sheets are split at the split
+    ///    points.
     /// 2. **Surfaces:** the nodes in v from the chord lengths between the centroids of the sections, from 0; per
     ///    matched piece the map of each section, affine in the parameter of its curve except at an end at a vertex where
     ///    every section is smooth (a smooth vertex of the sheet, or a split point inside a curve): there a monotone cubic
@@ -298,7 +300,10 @@ pub trait OperationsWorld {
     /// # Parameters
     /// - `sections`: the planar sheets of the sections in the order of the loft, each of one face on a plane.
     /// - `start`: a vertex on the outer loop of one of the sheets, where the matching begins, e.g. the start of the first
-    ///   entity of a sketch; empty for the start of the outer loop of the first section with vertices.
+    ///   entity of a sketch; empty for the start of the outer loop of the first section with vertices. Without effect
+    ///   where there are connections.
+    /// - `connections`: points of the outer loops, one per section, through which the loft runs a side edge each
+    ///   ([`SheetConnection`]); empty for none.
     /// - `body`: the name of the new solid.
     /// - `name`: called with the world and what an object arises from ([`LoftCell`]); returns its name, which it must
     ///   give for the caps and the side faces.
@@ -311,14 +316,16 @@ pub trait OperationsWorld {
     ///
     /// # Preconditions
     /// At least two sections, each a sheet of one face on a plane; `start`, if given, a vertex on the outer loop of one
-    /// of them; the callback names every face, otherwise [`pm_errors::BugKind::Unnamed`], raised before the result is
+    /// of them; every connection has a point per section, on an edge of the outer loop of its sheet, in the range of the
+    /// edge; the callback names every face, otherwise [`pm_errors::BugKind::Unnamed`], raised before the result is
     /// created.
     ///
     /// # Errors
     /// [`LoftError::TooShort`] where the centroid of a section lies within the minimum size of the plane of the one
     /// before; [`LoftError::SectionAlongLoft`] where the plane of a section contains the direction of the loft;
     /// [`LoftError::LoopCountMismatch`] and [`LoftError::HolesAmbiguous`] for loops that do not match;
-    /// [`LoftError::PieceTooShort`] for a split piece below the minimum size; [`LoftError::Folds`] for a side face that
+    /// [`LoftError::ConnectionsCross`] where the points of the connections lie in another order around a section than
+    /// around the first one, or two at one point; [`LoftError::PieceTooShort`] for a split piece below the minimum size; [`LoftError::Folds`] for a side face that
     /// is not regular; [`LoftError::Reverses`] where the side faces leave a cap to both sides;
     /// [`LoftError::NotConverged`] where the curve of a section on a side face does not converge;
     /// [`LoftError::CrossesItself`] where two faces of the result cut each other.
@@ -367,7 +374,7 @@ pub trait OperationsWorld {
     ///
     /// let loft = Name::numbered(None, Token::Loft, 1);
     /// let solid = world
-    ///     .loft(&[below, above], None, named(Token::Body, 2), |_, cell| {
+    ///     .loft(&[below, above], None, &[], named(Token::Body, 2), |_, cell| {
     ///         let created = |role| Some(Name::created(loft.clone(), role, vec![]));
     ///         match cell {
     ///             LoftCell::Side(_) => created(Token::Side),
@@ -389,9 +396,37 @@ pub trait OperationsWorld {
         &mut self,
         sections: &[BodyId],
         start: Option<VertexId>,
+        connections: &[SheetConnection],
         body: Name,
         name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
     ) -> Result<BodyId, LoftError>;
+
+    /// Where the side edges of the outer loop of the loft through `sections` would run, without building or changing
+    /// anything: per matched piece of the outer loop, per section in the order of the loft, the point where the piece
+    /// begins, on the sheet as it is (a vertex, or a parameter inside an edge where the loft would split it), and the
+    /// connection it runs through ([`LoftRail`]). A loft of rings that are not split has one piece, beginning where
+    /// each ring is matched to begin, and no side edge. What an application shows as the connectors of a loft, for the
+    /// user to move them ([`SheetConnection`]).
+    ///
+    /// # Parameters
+    /// As [`OperationsWorld::loft`].
+    ///
+    /// # Preconditions
+    /// As [`OperationsWorld::loft`], without the callback.
+    ///
+    /// # Errors
+    /// The errors of the matching of [`OperationsWorld::loft`]: [`LoftError::TooShort`],
+    /// [`LoftError::SectionAlongLoft`], [`LoftError::LoopCountMismatch`], [`LoftError::HolesAmbiguous`],
+    /// [`LoftError::ConnectionsCross`] and [`LoftError::PieceTooShort`].
+    ///
+    /// # Cost
+    /// The matching of the loft, without the splits; O(pieces × sections) for the result.
+    fn loft_rails(
+        &self,
+        sections: &[BodyId],
+        start: Option<VertexId>,
+        connections: &[SheetConnection],
+    ) -> Result<Vec<LoftRail>, LoftError>;
 
     /// Splits every edge at all its places. Per edge: places whose vertex is already the start or the end of the edge
     /// fall away, places with the same vertex count once with the smallest t; the rest sorted by t. A ring edge
@@ -778,10 +813,20 @@ impl OperationsWorld for World {
         &mut self,
         sections: &[BodyId],
         start: Option<VertexId>,
+        connections: &[SheetConnection],
         body: Name,
         name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
     ) -> Result<BodyId, LoftError> {
-        loft::loft(self, sections, start, body, name)
+        loft::loft(self, sections, start, connections, body, name)
+    }
+
+    fn loft_rails(
+        &self,
+        sections: &[BodyId],
+        start: Option<VertexId>,
+        connections: &[SheetConnection],
+    ) -> Result<Vec<LoftRail>, LoftError> {
+        loft::rails(self, sections, start, connections)
     }
 
     fn split_edges(&mut self, splits: &[EdgeSplit]) -> Vec<EdgePieces> {
