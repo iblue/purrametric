@@ -7,7 +7,9 @@ use std::f64::consts::{FRAC_PI_2, PI, SQRT_2};
 
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, CurveEval, Ellipse, Frame, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{
+    ChainPiece, Circle, Curve, CurveChain, CurveEval, Ellipse, Frame, Line, PCurveEval, Surface, SurfaceEval,
+};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, asin, cos, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
@@ -25,7 +27,7 @@ fn namer() -> impl FnMut(&World, LoftCell<'_>) -> Option<Name> {
     let feature = name(Token::Loft, 1);
     let mut sides = 0;
     move |world, cell| match cell {
-        LoftCell::Side(edges) => {
+        LoftCell::Side(edges, _) => {
             sides += 1;
             let mut sources: Vec<Name> = edges
                 .iter()
@@ -36,7 +38,11 @@ fn namer() -> impl FnMut(&World, LoftCell<'_>) -> Option<Name> {
         }
         LoftCell::Cap(_, SweepEnd::Start) => Some(Name::created(feature.clone(), Token::Start, vec![])),
         LoftCell::Cap(_, SweepEnd::End) => Some(Name::created(feature.clone(), Token::End, vec![])),
-        LoftCell::Rail(_) | LoftCell::EdgeCopy(..) | LoftCell::VertexCopy(..) => None,
+        LoftCell::Rail(..)
+        | LoftCell::JointVertex(..)
+        | LoftCell::Joint(..)
+        | LoftCell::EdgeCopy(..)
+        | LoftCell::VertexCopy(..) => None,
     }
 }
 
@@ -458,7 +464,8 @@ fn every_cell_is_named_once_by_what_it_arises_from() {
         .loft(&[a, b], None, &[], &[], name(Token::Body, 2), |w, cell| {
             cells.push(format!("{cell:?}"));
             match cell {
-                LoftCell::Side(edges) => {
+                LoftCell::Side(edges, pieces) => {
+                    assert!(pieces.is_empty(), "no guides, no parts");
                     assert_eq!(edges.len(), 2, "one edge per section");
                     assert!(
                         w.body(a).edges().any(|e| e.id() == edges[0]),
@@ -475,10 +482,12 @@ fn every_cell_is_named_once_by_what_it_arises_from() {
                     assert_eq!(w.body(sheet).faces().next().map(|f| f.id()), Some(face));
                     Some(name(Token::Start, cells.len() as u32))
                 }
-                LoftCell::Rail(vertices) => {
+                LoftCell::Rail(vertices, part) => {
                     assert_eq!(vertices.len(), 2, "one vertex per section");
+                    assert_eq!(part, 0, "no joints, one edge per side edge");
                     None
                 }
+                LoftCell::JointVertex(..) | LoftCell::Joint(..) => panic!("no guides, no joints"),
                 LoftCell::EdgeCopy(..) | LoftCell::VertexCopy(..) => None,
             }
         })
@@ -962,4 +971,120 @@ fn the_side_edge_along_a_guide_is_planned_as_the_guide() {
     let mut by_guide: Vec<(Option<usize>, Option<usize>)> = rails.iter().map(|r| (r.connection, r.guide)).collect();
     by_guide.sort();
     assert_eq!(by_guide, vec![(None, Some(0)), (None, Some(1))]);
+}
+
+/// The guide on the side of `out` (a horizontal unit vector) of two circles about the z axis, the lower of radius 3
+/// at z = 0: up the line from radius 3 to the height 1, on along the arc of radius 2 tangent to it that bends outward,
+/// up to the height 2, 3 + 2 − √3 out: a curvature jump from 0 to 1/2 at the height 1.
+fn line_and_arc(out: Vec3) -> SheetGuide {
+    line_and_arc_from(out * 3.0, out)
+}
+
+/// The guide from `start` at z = 0 up a line to the height 1, then along the arc of radius 2 tangent to it that bends
+/// toward the horizontal unit `out`, up to the height 2, 2 − √3 further out than `start`.
+fn line_and_arc_from(start: Vec3, out: Vec3) -> SheetGuide {
+    let up = ChainPiece::new(Curve::Line(Line::new(start, Vec3::Z)), 0.0, 1.0, false);
+    // The circle about the point 2 further out at the height 1 in the vertical plane of `out`, from its point nearest
+    // `start` upward: the angle π from x = out about the normal out × z.
+    let frame = Frame::new(start + out * 2.0 + Vec3::Z, out.cross(Vec3::Z), out).expect("a horizontal direction");
+    let turn = asin(0.5);
+    let arc = ChainPiece::new(Curve::Circle(Circle::new(frame, 2.0)), PI - turn, PI, true);
+    SheetGuide {
+        chain: CurveChain::new(vec![up, arc], false),
+        tol: LINEAR_RESOLUTION,
+    }
+}
+
+#[test]
+fn a_curvature_jump_of_the_guides_ends_the_side_faces_at_a_smooth_edge() {
+    // Two guides opposite each other, each a line into an arc: the side faces end where the guides leave their lines,
+    // at a smooth edge across each piece, and the parts on both sides are smooth surfaces of their own.
+    let mut world = World::new();
+    let top = 5.0 - sqrt(3.0);
+    let (a, b) = (disc(&mut world, 3.0, 0.0), disc(&mut world, top, 2.0));
+    let guides = [line_and_arc(Vec3::X), line_and_arc(-Vec3::X)];
+    let check = guides[0].chain.clone();
+    let (solid, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &guides);
+    assert_eq!(faces, 6, "two caps and two parts on each side of the guides");
+    let smooth: Vec<_> = world
+        .body(solid)
+        .edges()
+        .filter(|e| e.is_smooth() && e.vertices().all(|v| (v.point().z - 1.0).abs() < 1e-9))
+        .collect();
+    assert_eq!(smooth.len(), 2, "an edge across each piece at the height 1");
+    // Every horizontal section is the ellipse out to the guides, as wide across them as the circles at that place of
+    // the loft, which runs in proportion to the arc length s of the guide: π · x(s) · ρ(s) dz.
+    let (_, length) = check.range();
+    let n = 4000;
+    let mut exact = 0.0;
+    for k in 0..n {
+        let (s0, s1) = (length * k as f64 / n as f64, length * (k + 1) as f64 / n as f64);
+        let (p0, p1) = (check.eval(s0), check.eval(s1));
+        let s = (s0 + s1) / 2.0;
+        let x = check.eval(s).x;
+        let rho = 3.0 + (top - 3.0) * s / length;
+        exact += PI * x * rho * (p1.z - p0.z);
+    }
+    assert!((volume - exact).abs() < 1e-5 * exact, "volume {volume} against {exact}");
+}
+
+#[test]
+fn a_curvature_jump_of_the_one_guide_of_a_ring_ends_its_band_at_a_smooth_ring_edge() {
+    // Coaxial circles with one guide in a plane through their axis, a line into an arc: the surface of revolution of
+    // the guide, cut into two bands where the guide leaves its line, at a smooth edge around without vertices.
+    let mut world = World::new();
+    let top = 5.0 - sqrt(3.0);
+    let (a, b) = (disc(&mut world, 3.0, 0.0), disc(&mut world, top, 2.0));
+    let guide = line_and_arc(Vec3::X);
+    let check = guide.chain.clone();
+    let (solid, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &[guide]);
+    assert_eq!(faces, 4, "two caps and two bands");
+    let rings: Vec<_> = world
+        .body(solid)
+        .edges()
+        .filter(|e| e.is_smooth() && e.vertices().count() == 0)
+        .collect();
+    assert_eq!(rings.len(), 1, "one ring edge across at the height 1");
+    // π ∫ x² dz along the guide.
+    let (_, length) = check.range();
+    let n = 4000;
+    let mut exact = 0.0;
+    for k in 0..n {
+        let (s0, s1) = (length * k as f64 / n as f64, length * (k + 1) as f64 / n as f64);
+        let x = check.eval((s0 + s1) / 2.0).x;
+        exact += PI * x * x * (check.eval(s1).z - check.eval(s0).z);
+    }
+    assert!((volume - exact).abs() < 1e-5 * exact, "volume {volume} against {exact}");
+}
+
+#[test]
+fn a_face_beside_a_cut_stretch_runs_along_both_edges_of_its_side_edge() {
+    // A square of side 2 below, its corner (1, 1) guided by a line into an arc outward along the diagonal: the two
+    // sides at that corner are cut where the guide leaves its line, the other two not, and their side faces run along
+    // the two edges into which the cut splits the side edges at the corners beside it.
+    let mut world = World::new();
+    let out = Vec3::new(1.0, 1.0, 0.0) * (1.0 / sqrt(2.0));
+    let half = 1.0 + (2.0 - sqrt(3.0)) / sqrt(2.0);
+    let a = sheet(&mut world, &[square_of(2.0, 0.0)], 0.0, false);
+    let b = sheet(&mut world, &[square_of(2.0 * half, 2.0)], 2.0, false);
+    let guide = line_and_arc_from(Vec3::new(1.0, 1.0, 0.0), out);
+    let (solid, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &[guide]);
+    assert_eq!(
+        faces, 8,
+        "two caps, the two guided sides in two parts each, the other two whole"
+    );
+    let smooth = world.body(solid).edges().filter(|e| e.is_smooth()).count();
+    assert_eq!(smooth, 2, "an edge across each guided side");
+    // The loft without the guide moves the corner straight to the upper corner; the guide rises first and bends out
+    // later, so it runs inside that frustum and outside the prism over the lower square.
+    let plain = {
+        let mut w = World::new();
+        let a = sheet(&mut w, &[square_of(2.0, 0.0)], 0.0, false);
+        let b = sheet(&mut w, &[square_of(2.0 * half, 2.0)], 2.0, false);
+        lofted(&mut w, &[a, b], None).1
+    };
+    assert!(
+        volume > 8.0 && volume < plain,
+        "{volume} between the prism 8 and the plain loft {plain}"
+    );
 }

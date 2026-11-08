@@ -1560,9 +1560,9 @@ impl Sweep {
                 if joints {
                     SideLoops::Between {
                         bottom: copy(k, bottom, swept.start()),
-                        ahead: forwards,
+                        ahead: forwards.into_iter().collect(),
                         top: copy(end, top, swept.end()),
-                        back: backwards,
+                        back: backwards.into_iter().collect(),
                     }
                 } else {
                     SideLoops::Rails(forwards.into_iter().chain(backwards).collect())

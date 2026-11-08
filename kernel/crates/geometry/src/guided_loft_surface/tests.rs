@@ -22,6 +22,7 @@ fn guide(curve: Curve, parameters: Vec<f64>) -> LoftGuide {
     LoftGuide {
         chain: CurveChain::single(curve, lo, hi),
         parameters,
+        alone: None,
     }
 }
 
@@ -257,9 +258,15 @@ fn chained() -> GuidedLoftSurface {
     let guide = LoftGuide {
         chain,
         parameters: vec![start, end],
+        alone: None,
     };
     let kept = LoftAnchor::Kept(vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 4.0)]);
     GuidedLoftSurface::new(loft, span(vec![LoftAnchor::Guide(guide), kept], 2))
+}
+
+/// The guidance of `s` with every guide alone on the piece it runs on at v.
+fn alone_at(s: &GuidedLoftSurface, v: f64) -> GuidedLoftSurface {
+    GuidedLoftSurface::new(s.loft().clone(), s.guidance().alone_at(s.loft().blend(), v))
 }
 
 fn surfaces() -> Vec<GuidedLoftSurface> {
@@ -720,4 +727,157 @@ fn a_quarter_turn_along_two_guides_is_the_quarter_of_the_ring_and_its_box_stays_
     );
     let ratio = (b.max - b.min).length() / (sampled.max - sampled.min).length();
     assert!(ratio < 2.0, "the box is {ratio} times the samples");
+}
+
+#[test]
+fn the_joints_of_a_guide_lie_where_its_parameter_reaches_them() {
+    // The chain runs from 0 to its length L over v in [0, 4], in proportion: its joints at 1 and 1 + π lie at
+    // v = 4 s / L.
+    let s = chained();
+    let chain = chain_of_three();
+    let (_, length) = chain.range();
+    let joints = s.guidance().joints(s.loft().blend(), &[LINEAR_RESOLUTION]);
+    assert_eq!(joints.len(), 2);
+    for (v, at) in joints.iter().zip([1.0, 1.0 + PI]) {
+        // Found by halving down to the parameter resolution.
+        assert!((v - 4.0 * at / length).abs() < 1e-10, "{v} for the joint at {at}");
+    }
+    let guide = s.guidance().guides()[0];
+    assert_eq!(guide.piece_at(s.loft().blend(), 0.5 * joints[0]), 0);
+    assert_eq!(
+        guide.piece_at(s.loft().blend(), joints[0]),
+        1,
+        "at a joint the piece that begins there"
+    );
+    assert_eq!(guide.piece_at(s.loft().blend(), 3.9), 2);
+    // A guide of one piece, or one whose joints lie at the sections, has none.
+    assert!(
+        bulged()
+            .guidance()
+            .joints(bulged().loft().blend(), &[LINEAR_RESOLUTION])
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_surface_is_c1_at_a_joint_and_the_guides_alone_make_it_smooth_and_the_same_between() {
+    let s = chained();
+    let blend = s.loft().blend();
+    let joints = s.guidance().joints(blend, &[LINEAR_RESOLUTION]);
+    let bounds = [0.0, joints[0], joints[1], 4.0];
+    for w in bounds.windows(2) {
+        let alone = alone_at(&s, (w[0] + w[1]) / 2.0);
+        for k in 0..=8 {
+            let v = w[0] + (w[1] - w[0]) * f64::from(k) / 8.0;
+            for u in [0.0, 0.4, 1.0] {
+                assert!(
+                    alone.eval(u, v).dist(s.eval(u, v)) < 1e-12,
+                    "the same surface at ({u}, {v}) in [{}, {}]",
+                    w[0],
+                    w[1]
+                );
+            }
+        }
+        // Across the bounds of its part the surface of the piece alone is smooth.
+        for &v in w {
+            check_surface_derivatives(&alone, 0.3, v);
+        }
+    }
+    // The surface with the whole chain: S_vv jumps at the joint of the line and the arc, from 0 to the curvature.
+    let v = joints[0];
+    let before = s.derivatives(0.0, v - 1e-9, 2).at(0, 2);
+    let after = s.derivatives(0.0, v + 1e-9, 2).at(0, 2);
+    assert!(before.dist(after) > 1e-2, "S_vv {before:?} against {after:?}");
+}
+
+#[test]
+fn a_piece_alone_whose_map_has_a_pole_ends_the_domain_there() {
+    // A line up the z axis to height 1, a quarter of the ellipse about (−3, 0, 1) with the half axes 3 along x and 1
+    // along z, and a line along −x: the ellipse runs at different speeds at its ends, so its map has a pole, and its
+    // surface alone ends in v before it.
+    let up = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), 0.0, 1.0, false);
+    let ellipse = crate::ellipse::Ellipse::new(frame(Vec3::new(-3.0, 0.0, 1.0), -Vec3::Y, Vec3::X), 3.0, 1.0);
+    let quarter = ChainPiece::new(Curve::Ellipse(ellipse), 0.0, FRAC_PI_2, false);
+    let back = ChainPiece::new(
+        Curve::Line(Line::new(Vec3::new(-3.0, 0.0, 2.0), -Vec3::X)),
+        0.0,
+        2.0,
+        false,
+    );
+    let chain = CurveChain::new(vec![up, quarter, back], false);
+    let (start, end) = chain.range();
+    let top = chain.eval(end);
+    let last = LoftSection::new(
+        Curve::Line(Line::new(top, Vec3::X)),
+        SectionMap::Affine {
+            t_start: 0.0,
+            t_end: 2.0 - top.x,
+        },
+    );
+    let loft = LoftSurface::new(vec![segment(0.0), last], LoftBlend::new(&[0.0, 4.0]));
+    let guide = LoftGuide {
+        chain,
+        parameters: vec![start, end],
+        alone: None,
+    };
+    let kept = LoftAnchor::Kept(vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 4.0)]);
+    let whole = GuidedLoftSurface::new(loft, span(vec![LoftAnchor::Guide(guide), kept], 2));
+    let unbounded = Box2::new(Vec2::new(0.0, -1e6), Vec2::new(1.0, 1e6));
+    let d = whole.domain(unbounded);
+    assert_eq!(
+        (d.range.min.y, d.range.max.y),
+        (-1e6, 1e6),
+        "the whole chain is regular everywhere"
+    );
+    let joints = whole.guidance().joints(whole.loft().blend(), &[LINEAR_RESOLUTION]);
+    let alone = alone_at(&whole, (joints[0] + joints[1]) / 2.0);
+    let d = alone.domain(unbounded);
+    let (lo, hi) = (d.range.min.y, d.range.max.y);
+    let cut = if lo > -1e6 {
+        (lo, SurfaceSide::VMin)
+    } else {
+        (hi, SurfaceSide::VMax)
+    };
+    assert!((lo > -1e6) != (hi < 1e6), "one side cut: [{lo}, {hi}]");
+    assert_eq!(d.limit(cut.1), Some(DomainLimit::Singular));
+    assert!(
+        !(joints[0]..=joints[1]).contains(&cut.0),
+        "the pole lies beyond the piece: {}",
+        cut.0
+    );
+    // Up to it the surface is finite.
+    let inside = if cut.1 == SurfaceSide::VMin {
+        cut.0 + 1e-3
+    } else {
+        cut.0 - 1e-3
+    };
+    assert!(alone.eval(0.5, inside).length().is_finite());
+}
+
+#[test]
+fn a_guide_alone_on_a_line_or_an_arc_runs_along_that_curve() {
+    let s = chained();
+    let blend = s.loft().blend();
+    let whole = s.guidance().guides()[0].clone();
+    assert!(whole.curve().is_none(), "a chain of three pieces is no curve");
+    let joints = whole.joints(blend, LINEAR_RESOLUTION);
+    for (k, v) in [(0, joints[0] / 2.0), (1, (joints[0] + joints[1]) / 2.0), (2, 3.9)] {
+        let alone = whole.alone_at(blend, v);
+        assert_eq!(alone.alone, Some(k));
+        let (curve, t0, t1) = alone.curve().expect("a line or an arc maps affinely");
+        // The curve at its parameters at the sections is the piece continued to the sections, and in between where
+        // the guide runs on it the curve is the guide.
+        let followed = alone.followed();
+        assert!(curve.eval(t0).dist(followed.eval(alone.parameters[0])) < 1e-12);
+        assert!(curve.eval(t1).dist(followed.eval(alone.parameters[1])) < 1e-12);
+        let t = whole.parameters[0] + (whole.parameters[1] - whole.parameters[0]) * v / 4.0;
+        let along = t0 + (t1 - t0) * v / 4.0;
+        assert!(
+            curve.eval(along).dist(whole.chain.eval(t)) < 1e-12,
+            "on piece {k} at v = {v}"
+        );
+    }
+    // A chain of one curve along it is that curve.
+    let bulge = bulged().guidance().guides()[0].clone();
+    assert!(bulge.curve().is_some());
 }

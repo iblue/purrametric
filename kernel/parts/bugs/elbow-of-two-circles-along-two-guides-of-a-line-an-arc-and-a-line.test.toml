@@ -5,9 +5,9 @@ description = "Bug report 2026-11-08-154554: a loft from a circle of radius 31.3
 [[bodies]]
 name = "Loft 1 · Body()"
 shells = 1
-faces = 8
-edges = 14
-vertices = 8
+faces = 16
+edges = 30
+vertices = 16
 genus = 0
 volume = 449000.6879601036
 area = 33351.01930253925

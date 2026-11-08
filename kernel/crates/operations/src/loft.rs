@@ -193,12 +193,21 @@ pub struct LoftRail {
 /// sections are in the order of the loft, and the edges and vertices of the sheets are those after splitting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LoftCell<'a> {
-    /// A side face: per section, in order, the edge of the piece it runs through.
-    Side(&'a [EdgeId]),
+    /// A side face: per section, in order, the edge of the piece it runs through, and where the joints of its guides
+    /// cut the piece into parts, per guide its index among the guides of the loft and the piece of its chain the part
+    /// follows (empty for a piece no joint cuts).
+    Side(&'a [EdgeId], &'a [(u32, u32)]),
     /// A cap: the face of the first or the last section.
     Cap(FaceId, SweepEnd),
-    /// A side edge: per section the vertex or the split point it runs through.
-    Rail(&'a [VertexId]),
+    /// An edge of a side edge: per section the vertex or the split point it runs through, and the place of the edge
+    /// along it from 0 at the first section, where the joints of the pieces beside it cut it.
+    Rail(&'a [VertexId], u32),
+    /// The vertex where a joint cuts a side edge: per section the vertex or the split point the side edge runs
+    /// through, and the cut from 1 at the first section on.
+    JointVertex(&'a [VertexId], u32),
+    /// The edge across a piece at a joint of its guides: per section, in order, the edge of the piece, and the joint
+    /// from 1 at the first section on.
+    Joint(&'a [EdgeId], u32),
     /// The copy of an edge of the first or the last section.
     EdgeCopy(EdgeId, SweepEnd),
     /// The copy of a vertex of the first or the last section.

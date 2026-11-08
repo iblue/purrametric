@@ -425,8 +425,10 @@ pub fn loft(sections: &[LoftSection], nodes: &[f64], tol: f64) -> Result<Lofted,
 /// ([`pm_geometry::CurveChain::as_curve`]), through three and more sections or at an end the guides move, the v line of
 /// the surface, which no single curve of the geometry is.
 ///
-/// Folded only into a plane ([`guided_plane`]): two segments in one plane within `tol`, each end along a guide of one
-/// curve in that plane or kept, are the strip of the plane between them, bounded by the guides. The map that moves the
+/// Folded only into a plane ([`guided_plane`]), and only where no guide runs alone on a piece of its chain
+/// ([`pm_geometry::LoftGuide::alone`], a part of a loft between two joints of its guides, whose parts share one
+/// parameter plane): two segments in one plane within `tol`, each end along a guide of one curve in that plane or
+/// kept, are the strip of the plane between them, bounded by the guides. The map that moves the
 /// loft onto its guides keeps the normal of their plane and maps the plane to itself, so the guided surface is that
 /// plane strip, which a boolean meets as a plane (two such lofts side by side share their plane, which as two
 /// procedural surfaces no intersection separates). No other analytic surface: a guide moves a cylinder or a cone off
@@ -471,7 +473,8 @@ pub fn loft(sections: &[LoftSection], nodes: &[f64], tol: f64) -> Result<Lofted,
 /// };
 /// let frame = Frame::new(Vec3::new(0.0, 0.0, 0.5), Vec3::X, Vec3::Z).expect("a frame");
 /// let bulge = Curve::Circle(Circle::new(frame, 0.5));
-/// let guide = LoftGuide { chain: CurveChain::single(bulge.clone(), PI, 2.0 * PI), parameters: vec![PI, 2.0 * PI] };
+/// let chain = CurveChain::single(bulge.clone(), PI, 2.0 * PI);
+/// let guide = LoftGuide { chain, parameters: vec![PI, 2.0 * PI], alone: None };
 /// let kept = LoftAnchor::Kept(vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 1.0)]);
 /// let guidance = LoftGuidance::Span {
 ///     anchors: vec![LoftAnchor::Guide(guide), kept],
@@ -504,7 +507,10 @@ pub fn guided_loft(
         GuidedEnd::Kept => Rail::Kept,
         GuidedEnd::Moved => Rail::Moved,
     });
-    let (surface, pcurves, rails) = match guided_plane(sections, ends, tol) {
+    // A part of a loft between two joints of its guides stays on its guided surface: the parts beside it share its
+    // parameter plane along their common edges.
+    let part = guides.iter().any(|g| g.alone.is_some());
+    let (surface, pcurves, rails) = match (!part).then(|| guided_plane(sections, ends, tol)).flatten() {
         Some(parts) => parts,
         None => guided_parts(&guided, &loft, ends)?,
     };
@@ -563,9 +569,9 @@ fn guided_plane(sections: &[LoftSection], ends: [Rail<'_>; 2], tol: f64) -> Opti
     for (rail, end) in rails.iter_mut().zip(ends) {
         match end {
             Rail::Guide(g) => {
-                let curve = g.chain.as_curve()?;
-                let pcurve = in_plane(curve, &plane)?;
-                *rail = (curve.clone(), g.parameters[0], g.parameters[1], pcurve);
+                let (curve, t0, t1) = g.curve()?;
+                let pcurve = in_plane(&curve, &plane)?;
+                *rail = (curve, t0, t1, pcurve);
             }
             Rail::Kept => {}
             Rail::Moved => return None,
@@ -593,17 +599,16 @@ fn guided_parts(
     let rails = [0, 1].map(|k| {
         let u = if k == 0 { 0.0 } else { 1.0 };
         let one_curve = match ends[k] {
-            Rail::Guide(g) if sections.len() == 2 => Some(g.chain.as_curve().map(|curve| (g, curve))),
+            Rail::Guide(g) if sections.len() == 2 => Some(g.curve()),
             Rail::Kept => None,
             Rail::Guide(_) | Rail::Moved => Some(None),
         };
         match one_curve {
             None => loft_rail(loft, u),
-            Some(Some((g, curve))) => {
-                let (t0, t1) = (g.parameters[0], g.parameters[1]);
+            Some(Some((curve, t0, t1))) => {
                 let rate = (vn - v0) / (t1 - t0);
                 let pcurve = PCurve::Line2(Line2::new(Vec2::new(u, v0 - t0 * rate), Vec2::new(0.0, rate)));
-                (curve.clone(), t0, t1, pcurve)
+                (curve, t0, t1, pcurve)
             }
             Some(None) => {
                 let curve = surface
@@ -1918,6 +1923,7 @@ mod tests {
         LoftGuide {
             chain: CurveChain::single(curve, lo, hi),
             parameters,
+            alone: None,
         }
     }
 
@@ -2950,6 +2956,7 @@ mod tests {
             let chained_guide = LoftGuide {
                 chain: halves,
                 parameters: vec![PI, TAU],
+                alone: None,
             };
             let straight = single.guides()[1].clone();
             let chained = horizontal(vec![LoftAnchor::Guide(chained_guide), LoftAnchor::Guide(straight)], 2);

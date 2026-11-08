@@ -225,16 +225,18 @@ pub(crate) type SidePiece = (LaneSpec, f64, f64);
 pub(crate) enum SideLoops {
     /// An edge with vertices between two copies: one loop of the copy at the start, the side edge at the end of that
     /// copy (`ahead`), the copy at the end and the side edge at the start of the first copy (`back`), in this order. A
-    /// side edge is missing where its vertex does not move (on the axis of a turn).
+    /// side edge is missing where its vertex does not move (on the axis of a turn), and is several edges in a row where
+    /// a face beside it ends in between (a loft whose stretch beside it is cut at the joints of its guides).
     Between {
         /// The copy at the start.
         bottom: SidePiece,
-        /// The side edge at the end of the copy at the start, run from the start to the end of the product.
-        ahead: Option<SidePiece>,
+        /// The edges of the side edge at the end of the copy at the start, run from the start to the end of the
+        /// product, in that order.
+        ahead: Vec<SidePiece>,
         /// The copy at the end.
         top: SidePiece,
-        /// The side edge at the start of the copy at the start, run back.
-        back: Option<SidePiece>,
+        /// The edges of the side edge at the start of the copy at the start, run back, in that order.
+        back: Vec<SidePiece>,
     },
     /// A ring edge between two copies: each copy a loop of its own.
     Rings {

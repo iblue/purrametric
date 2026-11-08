@@ -3,41 +3,49 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "ad38b86eebead97a",
+  "hash": "8a233f91570d8cd6",
   "bodies": [
     {
       "name": "Loft 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 8,
-      "edges": 14,
-      "vertices": 8,
+      "faces": 16,
+      "edges": 30,
+      "vertices": 16,
       "genus": 0,
-      "volume": 449000.6879601036,
-      "area": 33351.01930253925,
+      "volume": 449000.68796010345,
+      "area": 33351.01930253926,
       "centroid": [
-        -20.071014439339734,
-        6.473407884265602e-14,
-        56.22081449575319
+        -20.07101443933974,
+        6.482514258301866e-14,
+        56.22081449575318
       ],
       "min": [
-        -140.5040952396391,
-        -32.756728829390106,
-        -56.62269495103266
+        -140.50409523963572,
+        -32.75672882887754,
+        -56.62269495103627
       ],
       "max": [
-        102.08720903358885,
-        32.7567288293901,
-        176.23016204130175
+        102.08720903359979,
+        32.756728828877506,
+        176.23016204129397
       ],
       "faceNames": [
-        "Fillet 1 · Blend(Edge(Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1) ‹Loft 1: Twin, Rank 1›))",
-        "Fillet 1 · Blend(Edge(Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1) ‹Loft 1: Twin, Rank 2›))",
-        "Fillet 1 · Blend(Edge(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1) ‹Loft 1: Twin, Rank 1›))",
-        "Fillet 1 · Blend(Edge(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1) ‹Loft 1: Twin, Rank 2›))",
+        "Fillet 1 · Blend(Edge(Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 1, Sketch 3 / Line 3) ‹Loft 1: Twin, Rank 1›))",
+        "Fillet 1 · Blend(Edge(Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 1, Sketch 3 / Line 3) ‹Loft 1: Twin, Rank 2›))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 2, Sketch 3 / Line 4) ‹Loft 1: Twin, Rank 1›))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 2, Sketch 3 / Line 4) ‹Loft 1: Twin, Rank 2›))",
         "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
-        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1) ‹Loft 1: Twin, Rank 1›",
-        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1) ‹Loft 1: Twin, Rank 2›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Arc 1, Sketch 3 / Arc 2) ‹Loft 1: Twin, Rank 1›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Arc 1, Sketch 3 / Arc 2) ‹Loft 1: Twin, Rank 2›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 1, Sketch 3 / Line 3) ‹Loft 1: Twin, Rank 1›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 1, Sketch 3 / Line 3) ‹Loft 1: Twin, Rank 2›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 2, Sketch 3 / Line 4) ‹Loft 1: Twin, Rank 1›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 2, Sketch 3 / Line 4) ‹Loft 1: Twin, Rank 2›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 3, Sketch 3 / Arc 1) ‹Loft 1: Twin, Rank 1›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 3, Sketch 3 / Arc 1) ‹Loft 1: Twin, Rank 2›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 4, Sketch 3 / Arc 1) ‹Loft 1: Twin, Rank 1›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 4, Sketch 3 / Arc 1) ‹Loft 1: Twin, Rank 2›",
         "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
       ]
     }
@@ -70,25 +78,32 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 3530,
-        "Projections": 30,
-        "QuadratureIntervals": 34,
-        "SurfaceEvaluations": 668
+        "CurveEvaluations": 138538,
+        "FaceIntersections": 32,
+        "Projections": 350,
+        "QuadratureIntervals": 56,
+        "SubdivisionPairs": 3124,
+        "SurfaceEvaluations": 6076,
+        "SurfaceIntersections": 32
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 30,
-        "CurveEvaluations": 101637,
+        "Classifications": 28,
+        "CurveEvaluations": 2234016,
+        "CurveSurfaceIntersections": 260,
         "Fits": 20,
-        "LeafCopies": 13,
-        "NewtonSolves": 995,
-        "NewtonSteps": 797,
-        "Projections": 839,
-        "QuadratureIntervals": 922,
-        "RootSteps": 426,
-        "SurfaceEvaluations": 61673
+        "LeafCopies": 21,
+        "NewtonSolves": 34082,
+        "NewtonSteps": 69995,
+        "NotConverged": 16130,
+        "Projections": 11232,
+        "QuadratureIntervals": 944,
+        "RootSteps": 11946,
+        "SubdivisionPairs": 4976,
+        "SurfaceEvaluations": 568268,
+        "SurfaceIntersections": 24
       }
     }
   ]

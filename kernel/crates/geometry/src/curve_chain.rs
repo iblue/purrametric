@@ -265,7 +265,11 @@ impl CurveChain {
             };
             let (before, after) = (looped || i > 0, looped || i + 1 < n);
             let (c0, c1) = (speed(piece.start_parameter()), speed(piece.end_parameter()));
+            // A line and a circle run at one speed by their definition: their map is affine exactly, not by the ratio
+            // of two speeds that rounding may set a little apart.
+            let constant = matches!(piece.curve, Curve::Line(_) | Curve::Circle(_));
             let (width, ratio) = match (before, after) {
+                (true, true) if constant => (span * c0, 1.0),
                 (true, true) => (span * sqrt(c0 * c1), sqrt(c0 / c1)),
                 (false, true) => (span * c1, 1.0),
                 (true, false) => (span * c0, 1.0),
@@ -307,10 +311,128 @@ impl CurveChain {
         self.maps[0].identity.then(|| &self.pieces[0].curve)
     }
 
+    /// The curve of a chain of one piece whose parameter maps affinely to that of its curve: the chain along its curve
+    /// ([`CurveChain::as_curve`]), or a piece alone whose map has the ratio 1 (a line, an arc, any piece with a joint
+    /// at one end only); empty for a chain of several pieces or a rational map. Its parameter is then
+    /// [`CurveChain::piece_parameter`], affine in that of the chain.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn affine_curve(&self) -> Option<&Curve> {
+        let m = &self.maps[0];
+        let affine = m.identity
+            || compare_exact(m.ratio, 1.0, "the ratio of a map, exactly 1 where it is affine") == Ordering::Equal;
+        (self.pieces.len() == 1 && affine).then(|| &self.pieces[0].curve)
+    }
+
     /// The range of the parameter of the chain, from the start of its first piece to the end of its last.
     pub fn range(&self) -> (f64, f64) {
         let last = self.maps[self.maps.len() - 1];
         (self.maps[0].from, last.from + last.width)
+    }
+
+    /// The parameters of the chain at its joints, where one piece ends and the next begins, ascending: the start of
+    /// every piece but the first, and for a closed chain of several pieces also the start of the first, its joint with
+    /// the last. At a joint the chain is C1 where its pieces join tangentially (see the module), but its curvature may
+    /// jump, e.g. from a line into an arc.
+    ///
+    /// # Cost
+    /// One allocation, a number per joint.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // Two lines of length 2 and 3 end to end: one joint, 2 along the chain.
+    /// let piece = |from: Vec3, length: f64| {
+    ///     ChainPiece::new(Curve::Line(Line::new(from, Vec3::X)), 0.0, length, false)
+    /// };
+    /// let chain = CurveChain::new(vec![piece(Vec3::ZERO, 2.0), piece(Vec3::new(2.0, 0.0, 0.0), 3.0)], false);
+    /// assert_eq!(chain.joints(), vec![2.0]);
+    /// ```
+    pub fn joints(&self) -> Vec<f64> {
+        let looped = self.closed && self.pieces.len() > 1;
+        let first = if looped { 0 } else { 1 };
+        self.maps[first..].iter().map(|m| m.from).collect()
+    }
+
+    /// The piece `piece` alone as a chain with the parameter of this one: over the range of the piece the same points
+    /// at the same parameters, beyond it the curve of the piece and its map continued instead of the pieces beside it.
+    /// For whatever must be C2 in the parameter of the chain where it follows one piece: at a joint the chain may be C1
+    /// only, the piece alone is as smooth as its curve and its map. Open, also where the chain is closed.
+    ///
+    /// # Preconditions
+    /// `piece` is below the number of pieces.
+    ///
+    /// # Cost
+    /// A clone of the piece.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A line along x of length 2, then one along y: the second alone goes on along y before its start.
+    /// let first = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 0.0, 2.0, false);
+    /// let second = ChainPiece::new(Curve::Line(Line::new(Vec3::new(2.0, 0.0, 0.0), Vec3::Y)), 0.0, 3.0, false);
+    /// let chain = CurveChain::new(vec![first, second], false);
+    /// let alone = chain.piece_alone(1);
+    /// assert!(alone.eval(3.0).dist(chain.eval(3.0)) < 1e-15);
+    /// assert!(alone.eval(1.0).dist(Vec3::new(2.0, -1.0, 0.0)) < 1e-15);
+    /// ```
+    pub fn piece_alone(&self, piece: usize) -> CurveChain {
+        assert!(
+            piece < self.pieces.len(),
+            "piece {piece} of a chain of {} pieces",
+            self.pieces.len()
+        );
+        CurveChain {
+            pieces: vec![self.pieces[piece].clone()],
+            closed: false,
+            maps: vec![self.maps[piece]],
+        }
+    }
+
+    /// The range of the parameter over which the chain is defined, where the map of the piece it evaluates there has
+    /// no pole. Unbounded for every chain of [`CurveChain::new`]: a closed one repeats, and the first and the last
+    /// piece of an open one, which it continues beyond its ends, have affine maps. Bounded on a side where a piece
+    /// alone ([`CurveChain::piece_alone`]) has a rational map: D = ρ + (1 − ρ) σ vanishes at σ = −ρ / (1 − ρ), before
+    /// its start for ρ < 1 and beyond its end for ρ > 1, and the range ends there, open.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let line = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 0.0, 2.0, false);
+    /// assert_eq!(CurveChain::new(vec![line], false).regular_range(), (f64::NEG_INFINITY, f64::INFINITY));
+    /// ```
+    pub fn regular_range(&self) -> (f64, f64) {
+        if self.closed {
+            return (f64::NEG_INFINITY, f64::INFINITY);
+        }
+        let pole = |m: &PieceMap| m.from + m.width * (-m.ratio / (1.0 - m.ratio));
+        let side = |m: &PieceMap| {
+            if m.identity {
+                Ordering::Equal
+            } else {
+                compare_exact(m.ratio, 1.0, "the ratio of a map, exactly 1 where it is affine")
+            }
+        };
+        let (first, last) = (&self.maps[0], &self.maps[self.maps.len() - 1]);
+        let lo = match side(first) {
+            Ordering::Less => pole(first),
+            Ordering::Equal | Ordering::Greater => f64::NEG_INFINITY,
+        };
+        let hi = match side(last) {
+            Ordering::Greater => pole(last),
+            Ordering::Equal | Ordering::Less => f64::INFINITY,
+        };
+        (lo, hi)
     }
 
     /// The period of the parameter of a closed chain: the width of its range; empty for an open chain.
@@ -352,6 +474,45 @@ impl CurveChain {
                 Comparison::Greater => true,
             }
         })
+    }
+
+    /// The parameters of the chain at the joints where its curvature jumps, ascending: the second derivatives of the
+    /// pieces on both sides of the joint (the curvature vectors, at the speed 1 of the chain there) differ by Δ with
+    /// Δ · ℓ² / 2 above `tol`, ℓ the length of the shorter piece, the distance by which a curve that kept the curvature
+    /// of one side would leave the other over that piece. A line into an arc jumps, two arcs of one circle do not. A
+    /// joint where the pieces do not join tangentially ([`CurveChain::corner`]) is no concern of this question.
+    ///
+    /// # Parameters
+    /// - `tol`: the tolerance of the chain, e.g. the linear resolution for a chain of entities of a sketch.
+    ///
+    /// # Cost
+    /// Per joint two second derivatives and the lengths of two pieces.
+    pub fn curvature_jumps(&self, tol: f64) -> Vec<f64> {
+        let n = self.pieces.len();
+        let joints = if self.closed && n > 1 { n } else { n - 1 };
+        let mut jumps: Vec<f64> = (1..=joints)
+            .map(|j| j % n)
+            .filter(|&j| {
+                let i = (j + n - 1) % n;
+                let (before, after) = (self.maps[i], self.maps[j]);
+                let left = self.piece_derivatives(i, before.from + before.width, 2).at(2);
+                let right = self.piece_derivatives(j, after.from, 2).at(2);
+                let length = |p: &ChainPiece| p.length().unwrap_or(f64::INFINITY);
+                let shorter = smaller_exact(
+                    length(&self.pieces[i]),
+                    length(&self.pieces[j]),
+                    "lengths of two pieces, the shorter of which is the lever; a tie changes nothing",
+                );
+                // A length is not negative; within the tolerance the curvature goes on across the joint.
+                match classify(left.dist(right) * shorter * shorter / 2.0, tol) {
+                    Comparison::Less | Comparison::Within => false,
+                    Comparison::Greater => true,
+                }
+            })
+            .map(|j| self.maps[j].from)
+            .collect();
+        jumps.sort_by(|a, b| compare_exact(*a, *b, "parameters of joints, apart, sorted"));
+        jumps
     }
 
     /// The arc length of the chain, the sum of those of its pieces.
@@ -517,6 +678,12 @@ impl CurveChain {
     /// One evaluation of the derivatives of a curve, O(log pieces) to find it.
     pub fn derivatives(&self, s: f64, order: usize) -> CurveDerivatives {
         let (i, s) = self.located(s);
+        self.piece_derivatives(i, s, order)
+    }
+
+    /// The point of piece `i` at the parameter `s` of the chain and its derivatives up to `order`, its curve composed
+    /// with its map, also beyond its range.
+    fn piece_derivatives(&self, i: usize, s: f64, order: usize) -> CurveDerivatives {
         let inner = self.map_jet(i, s, order);
         let c = self.pieces[i].curve.derivatives(inner[0], order);
         let outer = std::array::from_fn(|k| if k <= order { c.at(k) } else { Vec3::ZERO });

@@ -6,6 +6,7 @@ use crate::ellipse::Ellipse;
 use crate::frame::Frame;
 use crate::line::Line;
 use crate::test_support::motion;
+use pm_numerics::LINEAR_RESOLUTION;
 
 /// Step of the central difference quotients.
 const STEP: f64 = 1e-5;
@@ -229,6 +230,110 @@ fn the_spans_end_at_the_joints_and_a_joint_begins_the_span_after_it() {
         "the line goes on before the chain"
     );
     assert_eq!(chain.span_at(end + 5.0).1, f64::INFINITY, "and after it");
+}
+
+#[test]
+fn the_joints_lie_where_the_pieces_meet_and_close_a_closed_chain() {
+    let chain = line_arc_line();
+    let joints = chain.joints();
+    assert_eq!(joints.len(), 2);
+    assert_eq!(joints[0], 2.0);
+    assert!((joints[1] - (2.0 + 3.0 * FRAC_PI_2)).abs() < ROUNDING);
+    assert!(chain.eval(joints[1]).dist(Vec3::new(3.0, 3.0, 0.0)) < ROUNDING);
+    assert_eq!(square().joints(), vec![0.0, 2.0, 4.0, 6.0]);
+    let alone = CurveChain::new(vec![line(Vec3::ZERO, Vec3::X, 1.0)], false);
+    assert!(alone.joints().is_empty());
+}
+
+#[test]
+fn the_curvature_jumps_from_a_line_into_an_arc_but_not_between_arcs_of_one_circle() {
+    let chain = line_arc_line();
+    assert_eq!(chain.curvature_jumps(LINEAR_RESOLUTION), chain.joints());
+    // The jump of 1/3 over the shorter piece of length 2 moves a curve by 2/3: within a tolerance above, none.
+    assert!(chain.curvature_jumps(0.7).is_empty());
+    assert_eq!(chain.curvature_jumps(0.6).len(), 2);
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    let circle = Curve::Circle(Circle::new(frame, 2.0));
+    let arcs = CurveChain::new(
+        vec![
+            ChainPiece::new(circle.clone(), 0.0, 1.0, false),
+            ChainPiece::new(circle, 1.0, 2.5, false),
+        ],
+        false,
+    );
+    assert!(arcs.curvature_jumps(LINEAR_RESOLUTION).is_empty(), "one circle");
+    let lines = CurveChain::new(vec![line(Vec3::ZERO, Vec3::X, 1.0), line(Vec3::X, Vec3::X, 2.0)], false);
+    assert!(lines.curvature_jumps(LINEAR_RESOLUTION).is_empty(), "one line");
+}
+
+#[test]
+fn a_piece_alone_is_the_chain_over_its_range_and_its_curve_beyond() {
+    for chain in [line_arc_line(), line_ellipse_line()] {
+        let joints = chain.joints();
+        let alone = chain.piece_alone(1);
+        let (lo, hi) = (joints[0], joints[1]);
+        for k in 0..=10 {
+            let s = lo + (hi - lo) * f64::from(k) / 10.0;
+            assert!(alone.eval(s).dist(chain.eval(s)) < ROUNDING, "the same point at {s}");
+            check_derivatives(&alone, s);
+        }
+        // Beyond the piece the chain turns into the lines, the piece alone runs on along its curve, smoothly.
+        let (beyond, before) = (hi + 0.5, lo - 0.3);
+        assert!(
+            alone.eval(beyond).dist(chain.eval(beyond)) > 1e-3,
+            "not the line after it"
+        );
+        check_derivatives(&alone, beyond);
+        check_derivatives(&alone, before);
+    }
+    let arc = line_arc_line().piece_alone(1);
+    for s in [-1.0, 0.5, 9.0] {
+        assert!(
+            (arc.eval(s).dist(Vec3::new(0.0, 3.0, 0.0)) - 3.0).abs() < ROUNDING,
+            "on the circle at {s}"
+        );
+    }
+    assert!(!square().piece_alone(2).is_closed());
+}
+
+#[test]
+fn a_piece_alone_on_a_line_or_an_arc_maps_affinely_to_its_curve() {
+    let chain = line_arc_line();
+    assert!(chain.affine_curve().is_none(), "three pieces");
+    for k in 0..3 {
+        let alone = chain.piece_alone(k);
+        let curve = alone.affine_curve().expect("a line or an arc");
+        let joints = chain.joints();
+        let s = if k == 0 { 1.0 } else { joints[k - 1] + 0.5 };
+        assert!(curve.eval(alone.piece_parameter(s).1).dist(chain.eval(s)) < ROUNDING);
+    }
+    assert!(
+        line_ellipse_line().piece_alone(1).affine_curve().is_none(),
+        "the ellipse maps rationally"
+    );
+}
+
+#[test]
+fn a_piece_alone_with_a_rational_map_is_regular_up_to_its_pole() {
+    assert_eq!(line_ellipse_line().regular_range(), (f64::NEG_INFINITY, f64::INFINITY));
+    assert_eq!(square().regular_range(), (f64::NEG_INFINITY, f64::INFINITY));
+    // The quarter ellipse runs three times as fast at its end: its map has ρ ≠ 1, and alone its pole bounds one side.
+    let chain = line_ellipse_line();
+    let alone = chain.piece_alone(1);
+    let (lo, hi) = alone.regular_range();
+    let m = chain.maps[1];
+    let pole = m.from - m.width * m.ratio / (1.0 - m.ratio);
+    assert!(lo.is_finite() != hi.is_finite(), "one side bounded: ({lo}, {hi})");
+    let bound = if lo.is_finite() { lo } else { hi };
+    assert_eq!(bound, pole);
+    // Towards it the parameter of the curve runs off.
+    let towards = |d: f64| alone.derivatives(bound + (pole_side(lo) * d), 1).at(1).length();
+    assert!(towards(1e-3) > 10.0 * towards(1.0), "the speed grows towards the pole");
+}
+
+/// +1 where the regular range is bounded below (the pole lies before the piece), −1 where above.
+fn pole_side(lo: f64) -> f64 {
+    if lo.is_finite() { 1.0 } else { -1.0 }
 }
 
 #[test]

@@ -27,12 +27,13 @@ use std::collections::BTreeMap;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{GeometricAlgorithmsCurve, GuidedEnd};
 use pm_geometry::{
-    Circle, Curve, CurveEval, Frame, GuidedLoftSurface, LoftAnchor, LoftBlend, LoftGuidance, LoftGuide, LoftSection,
-    LoftSurface, NormalCone, PCurve, Plane, REGULARITY_MAX_DEPTH, SectionMap, SurfaceEval,
+    Circle, Curve, CurveEval, Frame, GuidedLoftSurface, Line2, LoftAnchor, LoftBlend, LoftGuidance, LoftGuide,
+    LoftSection, LoftSurface, NormalCone, PCurve, ParameterAxis, Plane, REGULARITY_MAX_DEPTH, SectionMap, SurfaceEval,
 };
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Comparison, Range, Vec2, Vec3, classify, compare_exact, larger_tolerance, largest_tolerance, smaller_exact,
+    Box2, Comparison, Range, Vec2, Vec3, classify, compare_exact, compare_parameters, floored_tolerance,
+    larger_tolerance, largest_tolerance, same_parameter, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, LaneSpec, ShellId, VertexId, World};
@@ -53,9 +54,12 @@ use crate::unnamed;
 /// 3 itself is not, where both ends reach it. Follows from the mathematics of the cubic.
 const SMOOTH_SLOPE_LIMIT: f64 = 2.0;
 
-/// A matched piece of a loft with everything its side face needs.
+/// A part of a matched piece of a loft with everything its side face needs: the whole piece, or where the joints of
+/// its guides cut it, the part between two of them, or between a section and a joint ([`LoftGuidance::joints`]).
 ///
-/// Invariant: `edges` holds one edge per section, `lofted` passes through their pieces. Established by [`loft`].
+/// Invariant: `edges` holds one edge per section, `lofted` passes through their pieces; `range` lies in the range of
+/// the nodes, the parts of one piece follow each other in v from the first node to the last, and `guide_pieces` is
+/// empty exactly where `range` is the whole range. Established by [`loft`].
 struct Side {
     /// The chain of the piece.
     chain: usize,
@@ -63,7 +67,15 @@ struct Side {
     piece: usize,
     /// Per section the edge of the piece.
     edges: Vec<EdgeId>,
-    /// The surface through the pieces with its curves in the parameter plane.
+    /// The part of the piece along v, from 0 at the first section on.
+    part: usize,
+    /// Its range of v.
+    range: (f64, f64),
+    /// Per guide the part follows, its index among the guides of the loft and the piece of its chain it runs on
+    /// there; empty for a piece no joint cuts.
+    guide_pieces: Vec<(u32, u32)>,
+    /// The surface through the pieces with its curves in the parameter plane, the guides alone on their pieces where
+    /// joints cut the piece.
     lofted: Swept,
 }
 
@@ -301,6 +313,7 @@ fn outer_guidance(
     let loft_guide = |g: usize| LoftGuide {
         chain: guides[g].chain.clone(),
         parameters: matching.guides[g].parameters.clone(),
+        alone: None,
     };
     let ring = |g: usize, ends: [GuidedEnd; 2]| PieceGuidance {
         guidance: LoftGuidance::Ring {
@@ -618,7 +631,6 @@ pub(crate) fn loft(
         let n = sections.len();
         let nodes = nodes(sections);
         let height = nodes[n - 1];
-        let whole = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, height));
         let mut smooth: Vec<Vec<bool>> = matching
             .loops
             .iter()
@@ -648,9 +660,11 @@ pub(crate) fn loft(
         }
         let (mut up, mut end_up) = (None, None);
         let mut sides = Vec::new();
+        let mut piece = 0;
         for (c, chain) in matching.loops.iter().enumerate() {
             for i in 0..chain.pieces.len() {
-                let piece = index(sides.len());
+                let at = index(piece);
+                piece += 1;
                 let edges: Vec<EdgeId> = chain.pieces[i].iter().map(|p| p.edge).collect();
                 let pieces: Vec<LoftSection> = (0..n)
                     .map(|k| {
@@ -664,47 +678,88 @@ pub(crate) fn loft(
                 } else {
                     None
                 };
-                let general = match guidance {
-                    None => General::Loft(plain),
-                    Some(g) => {
-                        for (guide, &k) in g.guidance.guides().into_iter().zip(&g.indices) {
-                            if !guide.runs_monotone(plain.blend()) {
-                                return Err(LoftError::GuideReverses(index(k)));
-                            }
+                if let Some(g) = guidance {
+                    for (guide, &k) in g.guidance.guides().into_iter().zip(&g.indices) {
+                        if !guide.runs_monotone(plain.blend()) {
+                            return Err(LoftError::GuideReverses(index(k)));
                         }
-                        General::Guided(Box::new(GuidedLoftSurface::new(plain, g.guidance.clone())))
                     }
-                };
-                if !is_regular(&general, whole, 0) {
-                    return Err(LoftError::Folds(piece));
                 }
-                let (first, last) = (&sections[0], &sections[n - 1]);
-                same_side(
-                    &mut up,
-                    leaves_to(&general, nodes[0], first.profile.normal, height, first.tol),
-                    SweepEnd::Start,
-                )?;
-                same_side(
-                    &mut end_up,
-                    leaves_to(&general, height, last.profile.normal, height, last.tol),
-                    SweepEnd::End,
-                )?;
+                // The bounds of the parts in v: the sections at the ends, the joints of the guides between.
+                let joints = guidance
+                    .map(|g| {
+                        let tols: Vec<f64> = g.indices.iter().map(|&k| guides[k].tol).collect();
+                        g.guidance.joints(plain.blend(), &tols)
+                    })
+                    .unwrap_or_default();
+                let bounds: Vec<f64> = std::iter::once(nodes[0])
+                    .chain(joints.iter().copied())
+                    .chain(std::iter::once(height))
+                    .collect();
                 let tol = largest_tolerance(edges.iter().map(|&e| world.edge(e).tolerance()));
-                let lofted = match (&general, guidance) {
-                    (General::Guided(g), Some(piece)) => {
-                        pm_geometric_algorithms::guided_loft(&pieces, &nodes, g.guidance().clone(), piece.ends, tol)
+                let last_part = bounds.len() - 2;
+                for (part, range) in bounds.windows(2).enumerate() {
+                    let (lo, hi) = (range[0], range[1]);
+                    let followed = guidance.map(|g| {
+                        if joints.is_empty() {
+                            g.guidance.clone()
+                        } else {
+                            g.guidance.alone_at(plain.blend(), (lo + hi) / 2.0)
+                        }
+                    });
+                    let general = match &followed {
+                        None => General::Loft(plain.clone()),
+                        Some(f) => General::Guided(Box::new(GuidedLoftSurface::new(plain.clone(), f.clone()))),
+                    };
+                    let region = Box2::new(Vec2::new(0.0, lo), Vec2::new(1.0, hi));
+                    if !is_regular(&general, region, 0) {
+                        return Err(LoftError::Folds(at));
                     }
-                    (General::Loft(_), _) | (General::Guided(_), None) => {
-                        pm_geometric_algorithms::loft(&pieces, &nodes, tol)
+                    let (first, last) = (&sections[0], &sections[n - 1]);
+                    if part == 0 {
+                        same_side(
+                            &mut up,
+                            leaves_to(&general, nodes[0], first.profile.normal, height, first.tol),
+                            SweepEnd::Start,
+                        )?;
                     }
+                    if part == last_part {
+                        same_side(
+                            &mut end_up,
+                            leaves_to(&general, height, last.profile.normal, height, last.tol),
+                            SweepEnd::End,
+                        )?;
+                    }
+                    let lofted = match (followed, guidance) {
+                        (Some(f), Some(g)) => pm_geometric_algorithms::guided_loft(&pieces, &nodes, f, g.ends, tol),
+                        _ => pm_geometric_algorithms::loft(&pieces, &nodes, tol),
+                    }
+                    .map_err(|_| LoftError::NotConverged(at))?;
+                    let guide_pieces = match (&general, guidance) {
+                        (General::Guided(s), Some(g)) if !joints.is_empty() => s
+                            .guidance()
+                            .guides()
+                            .into_iter()
+                            .zip(&g.indices)
+                            .map(|(guide, &k)| {
+                                (
+                                    index(k),
+                                    index(guide.alone.expect("a part between joints follows its guides alone")),
+                                )
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    sides.push(Side {
+                        chain: c,
+                        piece: i,
+                        edges: edges.clone(),
+                        part,
+                        range: (lo, hi),
+                        guide_pieces,
+                        lofted: Swept::Lofted(Box::new(lofted)),
+                    });
                 }
-                .map_err(|_| LoftError::NotConverged(piece))?;
-                sides.push(Side {
-                    chain: c,
-                    piece: i,
-                    edges,
-                    lofted: Swept::Lofted(Box::new(lofted)),
-                });
             }
         }
         let up = up.expect("a loft has a piece");
@@ -743,14 +798,14 @@ struct Copies {
 }
 
 /// Creates the cells of the loft (see the module): asks the names of all faces before anything is created, then the
-/// body, the copies, the side edges, the caps and the side faces, and checks that the result does not run through
-/// itself.
+/// body, the copies, the side edges with the vertices where joints cut them, the edges across the pieces at the
+/// joints, the caps and the side faces, and checks that the result does not run through itself.
 ///
 /// # Parameters
 /// - `world`: the world of the sheets and the result.
 /// - `matching`: the matched sections.
 /// - `rails`: which side edges are smooth and which run along a guide.
-/// - `sides`: the matched pieces with their surfaces.
+/// - `sides`: the parts of the matched pieces with their surfaces, chain by chain, piece by piece, part by part.
 /// - `up`, `end_up`: the side faces leave the first and the last section to the side of its normal.
 /// - `body`: the name of the result.
 /// - `name`: the callback of the feature.
@@ -773,7 +828,7 @@ fn build(
     let caps = ends.map(|(end, s)| face_name(world, LoftCell::Cap(s.profile.face, end)));
     let side_names: Vec<Name> = sides
         .iter()
-        .map(|side| face_name(world, LoftCell::Side(&side.edges)))
+        .map(|side| face_name(world, LoftCell::Side(&side.edges, &side.guide_pieces)))
         .collect();
     let result = world.add_body(BodyKind::Solid, body);
     let shell = world.add_shell(result);
@@ -801,12 +856,15 @@ fn build(
             copies.edges.insert((e, end), copy);
         }
     }
-    let rails = add_rails(world, matching, rails, sides, &copies, name);
+    let parts = Parts::of(matching, sides);
+    let rails = add_rails(world, matching, rails, &parts, &copies, name);
+    let joints = add_joints(world, matching, &parts, &rails, name);
     let cells = Cells {
         shell,
         matching,
         copies,
         rails,
+        joints,
         up,
     };
     for ((end, s), cap) in ends.into_iter().zip(caps) {
@@ -834,11 +892,114 @@ fn build(
     Ok(result)
 }
 
+/// The parts of the matched pieces by chain and piece, and where the side edges are cut.
+///
+/// Invariant: `parts` holds per chain, per piece, the places of its parts in the list of sides in their order along
+/// v, at least one; `cuts` per chain, per side edge, the values of v strictly inside the loft where a part of a piece
+/// beside it ends, ascending, those within the parameter resolution of each other once. Established by
+/// [`Parts::of`].
+struct Parts<'a> {
+    /// The parts of the pieces.
+    sides: &'a [Side],
+    /// Per chain, per piece, the places of its parts in `sides`.
+    parts: Vec<Vec<Vec<usize>>>,
+    /// Per chain, per side edge, where it is cut.
+    cuts: Vec<Vec<Vec<f64>>>,
+}
+
+impl<'a> Parts<'a> {
+    /// The parts of `sides` and the cuts of the side edges of `matching`: a side edge is cut where a part of the piece
+    /// before it or of the piece after it ends inside the loft.
+    fn of(matching: &Matching, sides: &'a [Side]) -> Parts<'a> {
+        let mut parts: Vec<Vec<Vec<usize>>> = matching
+            .loops
+            .iter()
+            .map(|chain| vec![Vec::new(); chain.pieces.len()])
+            .collect();
+        for (k, side) in sides.iter().enumerate() {
+            parts[side.chain][side.piece].push(k);
+        }
+        let inner = |chain: usize, piece: usize| -> Vec<f64> {
+            let list = &parts[chain][piece];
+            list[..list.len() - 1].iter().map(|&k| sides[k].range.1).collect()
+        };
+        let cuts = matching
+            .loops
+            .iter()
+            .enumerate()
+            .map(|(c, chain)| {
+                let m = chain.pieces.len();
+                (0..chain.rails.len())
+                    .map(|r| {
+                        let mut all = inner(c, r);
+                        for v in inner(c, (r + m - 1) % m) {
+                            if !all.iter().any(|&x| same_parameter(x, v)) {
+                                all.push(v);
+                            }
+                        }
+                        all.sort_by(|a, b| compare_exact(*a, *b, "cuts of a side edge, apart, sorted"));
+                        all
+                    })
+                    .collect()
+            })
+            .collect();
+        Parts { sides, parts, cuts }
+    }
+
+    /// The part of piece `piece` of chain `chain` whose range holds [lo, hi].
+    fn part_over(&self, chain: usize, piece: usize, lo: f64, hi: f64) -> &'a Side {
+        let sides = self.sides;
+        self.parts[chain][piece]
+            .iter()
+            .map(|&k| &sides[k])
+            .find(|s| {
+                compare_parameters(s.range.0, lo) != Comparison::Greater
+                    && compare_parameters(s.range.1, hi) != Comparison::Less
+            })
+            .expect("the parts of a piece cover the loft, and every cut of a side edge beside it ends one of them")
+    }
+}
+
+/// The parameter of the curve of a side edge where it reaches v, between the nodes `(v0, vn)`: affine in v from its
+/// parameter at the first section to that at the last. A side edge between two sections is a straight line by its
+/// length or a guide whose parameter runs in proportion to v, and one through more is the v line of the surface
+/// ([`pm_geometric_algorithms::Lofted::rails`]), also on a folded surface, whose curves in the parameter plane run
+/// otherwise.
+fn rail_parameter(rail: &(Curve, f64, f64, PCurve), (v0, vn): (f64, f64), v: f64) -> f64 {
+    rail.1 + (rail.2 - rail.1) * ((v - v0) / (vn - v0))
+}
+
+/// The side edge at u = 0 of the part `side`, with its parameters at the first and the last section and its curve in
+/// the parameter plane of the part.
+fn first_rail(side: &Side) -> &(Curve, f64, f64, PCurve) {
+    let Swept::Lofted(l) = &side.lofted else {
+        unreachable!("a side of a loft is lofted");
+    };
+    &l.rails[0]
+}
+
+/// An edge of a side edge: its range of v, the edge, and its vertex at the upper end of the range.
+#[derive(Clone, Copy)]
+struct RailEdge {
+    /// The range of v.
+    range: (f64, f64),
+    /// The edge.
+    edge: EdgeId,
+    /// The vertex at the upper end of the range.
+    upper: VertexId,
+}
+
+/// The side edges of a chain, each as its edges in the order of v.
+type RailEdges = Vec<Vec<RailEdge>>;
+
 /// Creates the side edge of every matched vertex: the rail at u = 0 of the piece that begins there, from the copy of
-/// its vertex in the first section to that in the last, run along its parameter (the ends swapped where its parameter
+/// its vertex in the first section to that in the last, cut where a part of a piece beside it ends ([`Parts`]); each
+/// edge the rail of the part of the piece over its range, run along its parameter (the ends swapped where its parameter
 /// falls from the first section to the last), with the tolerance of the vertex in the first section or the distance of
-/// its ends from the copies, the larger (a guide meets the sections within their tolerance), smooth where every section
-/// is smooth there and no guide runs. Returns per chain, per side edge, the edge.
+/// its ends from its vertices, the larger (a guide meets the sections within their tolerance), smooth where every
+/// section is smooth there and no guide runs. A cut has a vertex on the rail of the part below it, with the distance
+/// of the rail of the part above as its tolerance where they differ. Returns per chain, per side edge, its edges with
+/// their ranges of v.
 ///
 /// Decision: the rail of the piece that begins at the vertex, not of the one that ends there: both run through the same
 /// points of the sections, through the same straight line or guide between two sections and through the same v line of
@@ -849,66 +1010,159 @@ fn build(
 /// - `world`: the world of the sheets and the result.
 /// - `matching`: the matched sections.
 /// - `kinds`: which side edges are smooth and which run along a guide.
-/// - `sides`: the matched pieces with their surfaces, chain by chain, each in the order of its pieces.
+/// - `parts`: the parts of the pieces and the cuts of the side edges.
 /// - `copies`: the copies of the first and the last section.
 /// - `name`: the callback of the feature.
 ///
 /// # Cost
-/// An edge per matched vertex.
+/// An edge per matched vertex and cut, a vertex per cut.
 fn add_rails(
     world: &mut World,
     matching: &Matching,
     kinds: RailKinds<'_>,
-    sides: &[Side],
+    parts: &Parts<'_>,
     copies: &Copies,
     name: &mut impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
-) -> Vec<Vec<EdgeId>> {
+) -> Vec<RailEdges> {
     let n = matching.sections.len();
-    let mut rails: Vec<Vec<EdgeId>> = vec![Vec::new(); matching.loops.len()];
-    for side in sides {
-        let chain = &matching.loops[side.chain];
-        let Some(vertices) = chain.rails.get(side.piece) else {
-            continue;
-        };
-        let Swept::Lofted(lofted) = &side.lofted else {
-            unreachable!("a side of a loft is lofted");
-        };
-        let (curve, t_first, t_last, _) = &lofted.rails[0];
-        let (first, last) = (
-            copies.vertices[&(vertices[0], SweepEnd::Start)],
-            copies.vertices[&(vertices[n - 1], SweepEnd::End)],
-        );
-        let (t0, t1, a, b) = if ascends(&lofted.rails[0]) {
-            (*t_first, *t_last, first, last)
-        } else {
-            (*t_last, *t_first, last, first)
-        };
-        let vertex = world.vertex(vertices[0]);
-        let tol = if side.chain == 0 && kinds.guided[side.piece] {
-            // A guide meets the sections within their tolerance: its ends lie that far from the copies of the vertices.
-            let miss = |t: f64, v: VertexId| curve.eval(t).dist(world.vertex(v).point());
-            Some(larger_tolerance(
-                vertex.tolerance(),
-                larger_tolerance(miss(t0, a), miss(t1, b)),
-            ))
-        } else {
-            vertex.tol()
-        };
-        let cell_name = name(world, LoftCell::Rail(vertices));
-        let rail = world.add_edge(curve.clone(), t0, t1, Some(a), Some(b), tol, cell_name);
-        if kinds.smooth[side.chain][side.piece] {
-            world.edge_mut(rail).set_smooth(true);
+    let nodes = (parts.sides[0].range.0, parts.sides[parts.sides.len() - 1].range.1);
+    let lofted = first_rail;
+    let mut all = Vec::with_capacity(matching.loops.len());
+    for (c, chain) in matching.loops.iter().enumerate() {
+        let mut edges: RailEdges = Vec::with_capacity(chain.rails.len());
+        for (r, vertices) in chain.rails.iter().enumerate() {
+            let cuts = &parts.cuts[c][r];
+            let bounds: Vec<f64> = std::iter::once(nodes.0)
+                .chain(cuts.iter().copied())
+                .chain(std::iter::once(nodes.1))
+                .collect();
+            // The vertices along the side edge: the copies at the ends, a new one at every cut.
+            let mut along = vec![copies.vertices[&(vertices[0], SweepEnd::Start)]];
+            for (k, &v) in cuts.iter().enumerate() {
+                let below = lofted(parts.part_over(c, r, bounds[k], v));
+                let above = lofted(parts.part_over(c, r, v, bounds[k + 2]));
+                let point = below.0.eval(rail_parameter(below, nodes, v));
+                let off = above.0.eval(rail_parameter(above, nodes, v)).dist(point);
+                let cell_name = name(world, LoftCell::JointVertex(vertices, index(k + 1)));
+                along.push(world.add_vertex(point, Some(floored_tolerance(off)), cell_name));
+            }
+            along.push(copies.vertices[&(vertices[n - 1], SweepEnd::End)]);
+            let mut pieces = Vec::with_capacity(bounds.len() - 1);
+            for (k, range) in bounds.windows(2).enumerate() {
+                let rail = lofted(parts.part_over(c, r, range[0], range[1]));
+                let (curve, ta, tb) = (
+                    &rail.0,
+                    rail_parameter(rail, nodes, range[0]),
+                    rail_parameter(rail, nodes, range[1]),
+                );
+                let (a, b) = (along[k], along[k + 1]);
+                let (t0, t1, start, end) =
+                    if compare_exact(ta, tb, "the parameters of a side edge at two places apart") == Ordering::Less {
+                        (ta, tb, a, b)
+                    } else {
+                        (tb, ta, b, a)
+                    };
+                let vertex = world.vertex(vertices[0]);
+                let tol = if c == 0 && kinds.guided[r] {
+                    // A guide meets the sections within their tolerance: its ends lie that far from the vertices.
+                    let miss = |t: f64, v: VertexId| curve.eval(t).dist(world.vertex(v).point());
+                    Some(larger_tolerance(
+                        vertex.tolerance(),
+                        larger_tolerance(miss(t0, start), miss(t1, end)),
+                    ))
+                } else {
+                    vertex.tol()
+                };
+                let cell_name = name(world, LoftCell::Rail(vertices, index(k)));
+                let edge = world.add_edge(curve.clone(), t0, t1, Some(start), Some(end), tol, cell_name);
+                if kinds.smooth[c][r] {
+                    world.edge_mut(edge).set_smooth(true);
+                }
+                pieces.push(RailEdge {
+                    range: (range[0], range[1]),
+                    edge,
+                    upper: b,
+                });
+            }
+            edges.push(pieces);
         }
-        rails[side.chain].push(rail);
+        all.push(edges);
     }
-    rails
+    all
 }
 
-/// What the side faces are built from: the shell, the matching, the copies, the side edges and the side the material
-/// goes to at the first section.
+/// Creates the edge across every piece at every joint that cuts it: the u line of the surface of the part below the
+/// joint, from the vertex of the cut on the side edge at u = 0 to that on the side edge at u = 1 (a ring edge without
+/// vertices on a piece of a chain of rings), with the parameter u of the surface, smooth: the surfaces of the parts on
+/// both sides join tangentially there, only their curvature changes. Its tolerance is its distance from the surface of
+/// the part above. Returns per chain, per piece, its edges across in the order of v.
 ///
-/// Invariant: `copies` holds every vertex and edge of the first and the last section, `rails` per chain one edge per
-/// side edge. Established by [`build`].
+/// # Parameters
+/// - `world`: the world of the result.
+/// - `matching`: the matched sections.
+/// - `parts`: the parts of the pieces.
+/// - `rails`: the edges of the side edges ([`add_rails`]).
+/// - `name`: the callback of the feature.
+///
+/// # Cost
+/// An edge per joint of a piece, and the deviation of its curve from the surface above.
+fn add_joints(
+    world: &mut World,
+    matching: &Matching,
+    parts: &Parts<'_>,
+    rails: &[RailEdges],
+    name: &mut impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
+) -> Vec<Vec<Vec<EdgeId>>> {
+    let mut all = Vec::with_capacity(matching.loops.len());
+    for (c, chain) in matching.loops.iter().enumerate() {
+        let m = chain.pieces.len();
+        let mut per_piece = Vec::with_capacity(m);
+        for (i, list) in parts.parts[c].iter().enumerate() {
+            let mut across = Vec::with_capacity(list.len() - 1);
+            for (k, pair) in list.windows(2).enumerate() {
+                let (below, above) = (&parts.sides[pair[0]], &parts.sides[pair[1]]);
+                let v = below.range.1;
+                let curve = below
+                    .lofted
+                    .surface()
+                    .parameter_line(ParameterAxis::U, v)
+                    .expect("a loft surface has every u line, without a pole");
+                let line = PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::X));
+                let off = curve.deviation_on_surface(above.lofted.surface(), &line, 0.0, 1.0);
+                // The vertex of the cut at v on a side edge: where its edge below ends.
+                let vertex_at = |r: usize| {
+                    rails[c][r]
+                        .iter()
+                        .find(|e| same_parameter(e.range.1, v))
+                        .expect("a side edge beside a piece is cut at every joint of its parts")
+                        .upper
+                };
+                let ends = (!chain.rails.is_empty()).then(|| (vertex_at(i), vertex_at((i + 1) % m)));
+                let cell_name = name(world, LoftCell::Joint(&below.edges, index(k + 1)));
+                let edge = world.add_edge(
+                    curve,
+                    0.0,
+                    1.0,
+                    ends.map(|e| e.0),
+                    ends.map(|e| e.1),
+                    Some(floored_tolerance(off)),
+                    cell_name,
+                );
+                world.edge_mut(edge).set_smooth(true);
+                across.push(edge);
+            }
+            per_piece.push(across);
+        }
+        all.push(per_piece);
+    }
+    all
+}
+
+/// What the side faces are built from: the shell, the matching, the copies, the side edges, the edges across at the
+/// joints and the side the material goes to at the first section.
+///
+/// Invariant: `copies` holds every vertex and edge of the first and the last section, `rails` per chain, per side edge
+/// its edges, `joints` per chain, per piece, one edge per joint of its parts. Established by [`build`].
 struct Cells<'a> {
     /// The shell of the result.
     shell: ShellId,
@@ -916,8 +1170,10 @@ struct Cells<'a> {
     matching: &'a Matching,
     /// The copies of the first and the last section.
     copies: Copies,
-    /// Per chain, per side edge, the edge.
-    rails: Vec<Vec<EdgeId>>,
+    /// Per chain, per side edge, its edges with their ranges of v.
+    rails: Vec<RailEdges>,
+    /// Per chain, per piece, the edges across it at the joints of its parts, in the order of v.
+    joints: Vec<Vec<Vec<EdgeId>>>,
     /// The material goes to the side of the normal of the first section.
     up: bool,
 }
@@ -943,10 +1199,12 @@ fn piece_of(world: &World, edge: EdgeId, direction: Direction, pcurve: &PCurve) 
 }
 
 impl Cells<'_> {
-    /// The side face of `side`, named `name`: its loop runs around the region of the piece in the parameter plane of its
-    /// loft surface, counterclockwise seen from the face where the face normal points along the normal of the loft surface
-    /// S_u × S_v: the copy of the first section along u, the side edge at u = 1 up to the last section, the copy of the last
-    /// section back, the side edge at u = 0 down; clockwise the other way round. A ring gives two loops, its copies.
+    /// The side face of the part `side`, named `name`: its loop runs around the region of the part in the parameter
+    /// plane of its loft surface, counterclockwise seen from the face where the face normal points along the normal of
+    /// the loft surface S_u × S_v: the copy of the first section or the edge across at the joint below along u, the
+    /// edges of the side edge at u = 1 up to the last section or the joint above, the copy of the last section or the
+    /// edge across at the joint above back, the edges of the side edge at u = 0 down; clockwise the other way round. A
+    /// ring gives two loops, its rims.
     ///
     /// The face normal points along C₀′ × S_v (C₀′ the derivative of the curve of the first section) where the lane of
     /// that edge runs along it exactly if `up` ([`side_facing`] before the reversal of the surface), and S_u × S_v points
@@ -954,7 +1212,7 @@ impl Cells<'_> {
     ///
     /// # Parameters
     /// - `world`: the world of the result.
-    /// - `side`: the matched piece.
+    /// - `side`: the part of a matched piece.
     /// - `name`: the name of the side face.
     fn add_side_face(&self, world: &mut World, side: &Side, name: Name) {
         let (matching, copies, up) = (self.matching, &self.copies, self.up);
@@ -973,32 +1231,57 @@ impl Cells<'_> {
         let facing = side_facing(lane, up, &side.lofted);
         let counterclockwise = ((lane == Direction::Along) == up) == (first.direction == Direction::Along);
         let directed = |d: Direction, forwards: bool| if forwards { d } else { d.reversed() };
-        let bottom = piece_of(
-            world,
-            copies.edges[&(first.edge, SweepEnd::Start)],
-            directed(first.direction, counterclockwise),
-            &lofted.sections[0],
-        );
-        let top = piece_of(
-            world,
-            copies.edges[&(last.edge, SweepEnd::End)],
-            directed(last.direction, !counterclockwise),
-            &lofted.sections[n - 1],
-        );
+        let across = &self.joints[side.chain][side.piece];
+        // The edge across at v, along u in the parameter plane.
+        let joint = |k: usize, v: f64, forwards: bool| {
+            let line = PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::X));
+            piece_of(world, across[k], directed(Direction::Along, forwards), &line)
+        };
+        let bottom = if side.part == 0 {
+            piece_of(
+                world,
+                copies.edges[&(first.edge, SweepEnd::Start)],
+                directed(first.direction, counterclockwise),
+                &lofted.sections[0],
+            )
+        } else {
+            joint(side.part - 1, side.range.0, counterclockwise)
+        };
+        let top = if side.part == across.len() {
+            piece_of(
+                world,
+                copies.edges[&(last.edge, SweepEnd::End)],
+                directed(last.direction, !counterclockwise),
+                &lofted.sections[n - 1],
+            )
+        } else {
+            joint(side.part, side.range.1, !counterclockwise)
+        };
         let loops = if chain.rails.is_empty() {
             SideLoops::Rings { bottom, top }
         } else {
             let m = chain.pieces.len();
-            let edges = &self.rails[side.chain];
-            // The side edge at u = 0 (k = 0) or u = 1 (k = 1) of this piece, run up from the first section or down.
+            // The edges of the side edge at u = 0 (k = 0) or u = 1 (k = 1) of this part, run up from the first
+            // section or down.
             let rail = |k: usize, upwards: bool| {
-                let edge = edges[(side.piece + k) % m];
                 let along = if ascends(&lofted.rails[k]) {
                     Direction::Along
                 } else {
                     Direction::Against
                 };
-                piece_of(world, edge, directed(along, upwards), &lofted.rails[k].3)
+                let (lo, hi) = side.range;
+                let mut edges: Vec<SidePiece> = self.rails[side.chain][(side.piece + k) % m]
+                    .iter()
+                    .filter(|e| {
+                        compare_parameters(e.range.0, lo) != Comparison::Less
+                            && compare_parameters(e.range.1, hi) != Comparison::Greater
+                    })
+                    .map(|e| piece_of(world, e.edge, directed(along, upwards), &lofted.rails[k].3))
+                    .collect();
+                if !upwards {
+                    edges.reverse();
+                }
+                edges
             };
             let (ahead, back) = if counterclockwise {
                 (rail(1, true), rail(0, false))
@@ -1007,9 +1290,9 @@ impl Cells<'_> {
             };
             SideLoops::Between {
                 bottom,
-                ahead: Some(ahead),
+                ahead,
                 top,
-                back: Some(back),
+                back,
             }
         };
         add_side(world, self.shell, &side.lofted, facing, loops, name);

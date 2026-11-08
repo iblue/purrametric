@@ -381,10 +381,11 @@ pub trait OperationsWorld {
     ///     .loft(&[below, above], None, &[], &[], named(Token::Body, 2), |_, cell| {
     ///         let created = |role| Some(Name::created(loft.clone(), role, vec![]));
     ///         match cell {
-    ///             LoftCell::Side(_) => created(Token::Side),
+    ///             LoftCell::Side(..) => created(Token::Side),
     ///             LoftCell::Cap(_, SweepEnd::Start) => created(Token::Start),
     ///             LoftCell::Cap(_, SweepEnd::End) => created(Token::End),
-    ///             LoftCell::Rail(_) | LoftCell::EdgeCopy(..) | LoftCell::VertexCopy(..) => None,
+    ///             LoftCell::Rail(..) | LoftCell::JointVertex(..) | LoftCell::Joint(..) => None,
+    ///             LoftCell::EdgeCopy(..) | LoftCell::VertexCopy(..) => None,
     ///         }
     ///     })
     ///     .expect("two squares one above the other");

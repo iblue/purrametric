@@ -304,7 +304,8 @@ impl LoftFeature {
         let last = &profiles[profiles.len() - 1].regions;
         let feature = ctx.feature().clone();
         let body = ctx.created(Token::Body, Vec::new());
-        let name = |world: &World, cell: LoftCell<'_>| cell_name(&feature, first, last, world, cell);
+        let guide_names: Vec<&[Name]> = guides.iter().map(|g| g.names.as_slice()).collect();
+        let name = |world: &World, cell: LoftCell<'_>| cell_name(&feature, first, last, &guide_names, world, cell);
         let lofted = ctx.operation(OperationKind::Loft, |world| {
             world.loft(&sheets, start, &connections, &sheet_guides, body, name)
         });
@@ -828,14 +829,23 @@ fn outline(
 }
 
 /// The name of a cell of the loft of the feature `feature` whose first section has the regions `first` and whose last
-/// has the regions `last`: a side face after the entities of its edges (the edges of the sheets carry the names of
-/// their entities, also the pieces of a split edge), the caps after the regions of their sections; edges and vertices
-/// stay implicit.
-fn cell_name(feature: &Name, first: &[Name], last: &[Name], world: &World, cell: LoftCell<'_>) -> Option<Name> {
+/// has the regions `last`, along guides whose pieces have the names `guides`: a side face after the entities of its
+/// edges (the edges of the sheets carry the names of their entities, also the pieces of a split edge) and, where the
+/// joints of its guides cut it into parts, the names of the pieces of the guides its part follows, as a sweep names a
+/// side face after the segment of its path; the caps after the regions of their sections; edges and vertices stay
+/// implicit.
+fn cell_name(
+    feature: &Name,
+    first: &[Name],
+    last: &[Name],
+    guides: &[&[Name]],
+    world: &World,
+    cell: LoftCell<'_>,
+) -> Option<Name> {
     let created = |role, sources| Some(Name::created(feature.clone(), role, sources));
     match cell {
-        LoftCell::Side(edges) => {
-            let entities = edges
+        LoftCell::Side(edges, pieces) => {
+            let mut entities: Vec<Name> = edges
                 .iter()
                 .map(|&e| {
                     world
@@ -845,11 +855,20 @@ fn cell_name(feature: &Name, first: &[Name], last: &[Name], world: &World, cell:
                         .clone()
                 })
                 .collect();
+            entities.extend(
+                pieces
+                    .iter()
+                    .map(|&(guide, piece)| guides[guide as usize][piece as usize].clone()),
+            );
             created(Token::Side, entities)
         }
         LoftCell::Cap(_, SweepEnd::Start) => created(Token::Start, first.to_vec()),
         LoftCell::Cap(_, SweepEnd::End) => created(Token::End, last.to_vec()),
-        LoftCell::Rail(_) | LoftCell::EdgeCopy(..) | LoftCell::VertexCopy(..) => None,
+        LoftCell::Rail(..)
+        | LoftCell::JointVertex(..)
+        | LoftCell::Joint(..)
+        | LoftCell::EdgeCopy(..)
+        | LoftCell::VertexCopy(..) => None,
     }
 }
 

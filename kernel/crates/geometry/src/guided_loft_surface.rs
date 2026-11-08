@@ -54,8 +54,8 @@ use std::sync::Arc;
 
 use pm_numerics::{
     BitHash, Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3,
-    VectorSpace, classify, compare_exact, composed, cross_of_ranges, is_sliver, larger_exact, same_parameter,
-    smaller_exact, sqrt,
+    VectorSpace, classify, compare_exact, compare_parameters, composed, cross_of_ranges, is_sliver, larger_exact,
+    same_parameter, smaller_exact, sqrt,
 };
 
 use crate::analytic_box::box3;
@@ -63,7 +63,7 @@ use crate::bernstein::cone_of;
 use crate::curve::Curve;
 use crate::curve_chain::CurveChain;
 use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
-use crate::domain::{Domain, ParameterAxis};
+use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::SurfaceEval;
 use crate::line2::Line2;
 use crate::loft_surface::{LoftBlend, LoftSurface};
@@ -120,6 +120,10 @@ pub struct LoftGuide {
     pub chain: CurveChain,
     /// Per section the parameter of the chain where the guide meets it.
     pub parameters: Vec<f64>,
+    /// The piece of the chain the guide runs on alone between the sections ([`CurveChain::piece_alone`]), for the
+    /// part of a loft between two joints ([`LoftGuide::alone_at`]); none for the whole chain. The guide still meets
+    /// the sections where the chain does.
+    pub alone: Option<usize>,
 }
 
 impl LoftGuide {
@@ -171,8 +175,8 @@ impl LoftGuide {
     ///
     /// let line = CurveChain::single(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), 0.0, 2.0);
     /// let blend = LoftBlend::new(&[0.0, 1.0, 2.0]);
-    /// let even = LoftGuide { chain: line.clone(), parameters: vec![0.0, 1.0, 2.0] };
-    /// let back = LoftGuide { chain: line, parameters: vec![0.0, 2.0, 1.0] };
+    /// let even = LoftGuide { chain: line.clone(), parameters: vec![0.0, 1.0, 2.0], alone: None };
+    /// let back = LoftGuide { chain: line, parameters: vec![0.0, 2.0, 1.0], alone: None };
     /// assert!(even.runs_monotone(&blend) && !back.runs_monotone(&blend));
     /// ```
     pub fn runs_monotone(&self, blend: &LoftBlend) -> bool {
@@ -182,11 +186,123 @@ impl LoftGuide {
         side(slopes.lo()) == Ordering::Greater || side(slopes.hi()) == Ordering::Less
     }
 
+    /// The values of v strictly between the first and the last node of `blend` at which the guide passes a joint of
+    /// its chain where its curvature jumps beyond `tol` ([`CurveChain::curvature_jumps`]), ascending: where its
+    /// parameter t(v) reaches the joint. There the surface that follows the guide is C1 only (the curvature of the
+    /// guide jumps from a line into an arc), so whoever builds faces on it ends them there. A joint within the
+    /// parameter resolution of the first or the last node lies at that section and is left out.
+    ///
+    /// # Parameters
+    /// - `blend`: the weights of the loft.
+    /// - `tol`: the tolerance of the guide.
+    ///
+    /// # Preconditions
+    /// One parameter per node of `blend`; the guide runs monotone ([`LoftGuide::runs_monotone`]).
+    ///
+    /// # Cost
+    /// The run, and a search by halving per joint inside.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, Frame, Line, LoftBlend, LoftGuide};
+    /// use pm_numerics::Vec3;
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// // A line up the z axis of length 1 into a quarter of the circle of radius 1 about (−1, 0, 1), from the section
+    /// // at v = 0 to the one at v = 1 + π / 2: the curvature jumps at the joint, v = 1.
+    /// let line = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), 0.0, 1.0, false);
+    /// let frame = Frame::new(Vec3::new(-1.0, 0.0, 1.0), -Vec3::Y, Vec3::X).expect("a frame");
+    /// let arc = ChainPiece::new(Curve::Circle(Circle::new(frame, 1.0)), 0.0, FRAC_PI_2, false);
+    /// let chain = CurveChain::new(vec![line, arc], false);
+    /// let guide = LoftGuide { chain, parameters: vec![0.0, 1.0 + FRAC_PI_2], alone: None };
+    /// let joints = guide.joints(&LoftBlend::new(&[0.0, 1.0 + FRAC_PI_2]), 1e-5);
+    /// assert_eq!(joints.len(), 1);
+    /// assert!((joints[0] - 1.0).abs() < 1e-12);
+    /// ```
+    pub fn joints(&self, blend: &LoftBlend, tol: f64) -> Vec<f64> {
+        let run = self.run(blend);
+        let nodes = blend.nodes();
+        let (v0, vn) = (nodes[0], nodes[nodes.len() - 1]);
+        let ends = Range::spanning(run.eval(v0), run.eval(vn));
+        let inside = |x: f64, lo: f64, hi: f64| {
+            compare_parameters(x, lo) == Comparison::Greater && compare_parameters(x, hi) == Comparison::Less
+        };
+        self.followed()
+            .curvature_jumps(tol)
+            .into_iter()
+            .filter(|&t| inside(t, ends.lo(), ends.hi()))
+            .map(|t| parameter_of(&run, t, v0, vn))
+            .filter(|&v| inside(v, v0, vn))
+            .fold(Vec::new(), with_joint)
+    }
+
+    /// The index of the piece of the chain the guide runs on at v, at a joint the piece that begins there in the
+    /// direction of the chain ([`CurveChain::piece_parameter`]).
+    ///
+    /// # Preconditions
+    /// One parameter per node of `blend`.
+    ///
+    /// # Cost
+    /// The run, and O(log pieces).
+    pub fn piece_at(&self, blend: &LoftBlend, v: f64) -> usize {
+        self.chain.piece_parameter(self.run(blend).eval(v)).0
+    }
+
+    /// The guide with the piece of its chain it runs on at v alone ([`CurveChain::piece_alone`]): the same over the
+    /// part of the loft where it runs on that piece, its curve continued beyond, so that a surface that follows it is
+    /// as smooth there as the piece. It meets the sections where the whole chain does.
+    ///
+    /// # Preconditions
+    /// One parameter per node of `blend`.
+    ///
+    /// # Cost
+    /// A clone of the piece and the run.
+    pub fn alone_at(&self, blend: &LoftBlend, v: f64) -> LoftGuide {
+        LoftGuide {
+            chain: self.chain.clone(),
+            parameters: self.parameters.clone(),
+            alone: Some(self.piece_at(blend, v)),
+        }
+    }
+
+    /// The chain the guide runs along between the sections: the piece alone where it has one, the whole chain
+    /// otherwise.
+    ///
+    /// # Cost
+    /// A clone of the chain or of the piece.
+    pub fn followed(&self) -> CurveChain {
+        match self.alone {
+            Some(piece) => self.chain.piece_alone(piece),
+            None => self.chain.clone(),
+        }
+    }
+
+    /// The curve the guide runs along between the first and the last section, with its parameters at both, where the
+    /// parameter of the guide maps affinely to that of one curve ([`CurveChain::affine_curve`]): a chain of one piece,
+    /// or a piece alone on a line or an arc. Then a side edge along the guide is that curve itself. Empty otherwise.
+    ///
+    /// # Preconditions
+    /// At least one parameter.
+    ///
+    /// # Cost
+    /// The chain followed, a clone of the curve.
+    pub fn curve(&self) -> Option<(Curve, f64, f64)> {
+        let chain = self.followed();
+        let curve = chain.affine_curve()?.clone();
+        let at = |t: f64| chain.piece_parameter(t).1;
+        Some((
+            curve,
+            at(self.parameters[0]),
+            at(self.parameters[self.parameters.len() - 1]),
+        ))
+    }
+
     /// The same guide under the rigid motion `t`: the chain transformed, the parameters kept.
     fn transformed(&self, t: &Transform) -> LoftGuide {
         LoftGuide {
             chain: self.chain.transformed(t),
             parameters: self.parameters.clone(),
+            alone: self.alone,
         }
     }
 }
@@ -291,6 +407,69 @@ impl LoftGuidance {
 }
 
 impl LoftGuidance {
+    /// The values of v strictly between the first and the last node of `blend` at which a guide passes a joint of its
+    /// chain where its curvature jumps ([`LoftGuide::joints`]), ascending, joints of several guides within the
+    /// parameter resolution of each other once. The map follows every guide of the piece, so the surface is C1 only at
+    /// each of them.
+    ///
+    /// # Parameters
+    /// - `blend`: the weights of the loft.
+    /// - `tols`: the tolerance of each guide, in the order of [`LoftGuidance::guides`].
+    ///
+    /// # Preconditions
+    /// One parameter per node of `blend` for every guide; every guide runs monotone; a tolerance per guide.
+    ///
+    /// # Cost
+    /// Those of [`LoftGuide::joints`] per guide, and O(joints²) to merge them.
+    pub fn joints(&self, blend: &LoftBlend, tols: &[f64]) -> Vec<f64> {
+        let guides = self.guides();
+        assert_eq!(guides.len(), tols.len(), "a tolerance per guide");
+        guides
+            .into_iter()
+            .zip(tols)
+            .flat_map(|(g, &tol)| g.joints(blend, tol))
+            .fold(Vec::new(), with_joint)
+    }
+
+    /// The same guidance with every guide replaced by the piece of its chain it runs on at v alone
+    /// ([`LoftGuide::alone_at`]): the surface of the part of the loft between two joints, as smooth as those pieces.
+    ///
+    /// # Preconditions
+    /// One parameter per node of `blend` for every guide.
+    ///
+    /// # Cost
+    /// A clone of the guidance with one piece per guide.
+    pub fn alone_at(&self, blend: &LoftBlend, v: f64) -> LoftGuidance {
+        match self {
+            LoftGuidance::Ring {
+                guide,
+                centres,
+                normals,
+            } => LoftGuidance::Ring {
+                guide: guide.alone_at(blend, v),
+                centres: centres.clone(),
+                normals: normals.clone(),
+            },
+            LoftGuidance::Span {
+                anchors,
+                normals,
+                between,
+                fractions,
+            } => LoftGuidance::Span {
+                anchors: anchors
+                    .iter()
+                    .map(|a| match a {
+                        LoftAnchor::Guide(g) => LoftAnchor::Guide(g.alone_at(blend, v)),
+                        LoftAnchor::Kept(points) => LoftAnchor::Kept(points.clone()),
+                    })
+                    .collect(),
+                normals: normals.clone(),
+                between: *between,
+                fractions: *fractions,
+            },
+        }
+    }
+
     /// Whether the map of a stretch carries every anchor onto its target, so that the surface needs no rest between
     /// them (see the module): one anchor, two whose chord reaches across the normals, or three that span the plane
     /// across them. Always for a ring. Decided at the nodes, as the surface decides it.
@@ -348,6 +527,10 @@ impl BitHash for LoftGuidance {
     fn bit_hash<H: Hasher>(&self, state: &mut H) {
         let guide = |g: &LoftGuide, state: &mut H| {
             g.chain.bit_hash(state);
+            match g.alone {
+                Some(piece) => (piece as u64 + 1).bit_hash(state),
+                None => 0u64.bit_hash(state),
+            }
             (g.parameters.len() as u64).bit_hash(state);
             for t in &g.parameters {
                 t.bit_hash(state);
@@ -410,7 +593,7 @@ impl BitHash for LoftGuidance {
 /// loft. Established by [`Deviation::new`].
 #[derive(Clone, Debug, PartialEq)]
 struct Deviation {
-    /// The chain of the guide.
+    /// The chain the guide runs along ([`LoftGuide::followed`]).
     chain: CurveChain,
     /// Its parameter as a function of v ([`LoftGuide::run`]).
     run: Nurbs<f64>,
@@ -422,7 +605,7 @@ impl Deviation {
     /// The deviation of `guide` over the weights of `blend`.
     fn new(guide: &LoftGuide, blend: &LoftBlend) -> Deviation {
         Deviation {
-            chain: guide.chain.clone(),
+            chain: guide.followed(),
             run: guide.run(blend),
             through: guide.parameters.iter().map(|&t| guide.chain.eval(t)).collect(),
         }
@@ -448,6 +631,39 @@ impl Deviation {
         let slope = ranges_of(&self.chain.derivative_box(t.lo(), t.hi())).map(|r| r.times(speed));
         let (through, through_slope) = weighted_ranges(blend, &self.through, v0, v1);
         Jet3::of_ranges([value, slope]).minus(Jet3::of_ranges([through, through_slope]))
+    }
+
+    /// The range of v over which the parameter of the guide stays in the range of its chain
+    /// ([`CurveChain::regular_range`]), unbounded where the chain is: its run is monotone and runs on beyond the first
+    /// and the last node along its tangent there (the extension of the weights), so each bound of the chain is reached
+    /// at one v, inside by halving, beyond by the tangent.
+    fn regular_v(&self) -> (f64, f64) {
+        let (s_lo, s_hi) = self.chain.regular_range();
+        let (v0, vn) = self.run.knots().range();
+        let rising =
+            compare_exact(self.run.eval(vn), self.run.eval(v0), "the ends of a monotone run") == Ordering::Greater;
+        // The v at which the run reaches s.
+        let at = |s: f64| {
+            let (r0, rn) = (self.run.eval(v0), self.run.eval(vn));
+            let before = Range::spanning(r0, rn);
+            if compare_exact(s, before.lo(), "a parameter against the run over the loft") == Ordering::Less
+                || compare_exact(s, before.hi(), "a parameter against the run over the loft") == Ordering::Greater
+            {
+                // Beyond the nodes: along the tangent of the end it lies beyond.
+                let beyond_end =
+                    (compare_exact(s, rn, "a parameter against the end of the run") == Ordering::Greater) == rising;
+                let (v, r) = if beyond_end { (vn, rn) } else { (v0, r0) };
+                v + (s - r) / self.run.derivatives_at(v, 1)[1]
+            } else {
+                parameter_of(&self.run, s, v0, vn)
+            }
+        };
+        let bound = |s: f64, infinite: f64| if s.is_finite() { at(s) } else { infinite };
+        if rising {
+            (bound(s_lo, f64::NEG_INFINITY), bound(s_hi, f64::INFINITY))
+        } else {
+            (bound(s_hi, f64::NEG_INFINITY), bound(s_lo, f64::INFINITY))
+        }
     }
 
     /// The boundaries of the spans of the guide strictly inside (v0, v1), mapped to v by its run.
@@ -537,6 +753,17 @@ fn ranges_of(b: &Box3) -> [Range; 3] {
 /// The length of the longest vector in coordinate ranges.
 fn longest(r: &[Range; 3]) -> f64 {
     sqrt(r.iter().map(|x| x.largest_magnitude() * x.largest_magnitude()).sum())
+}
+
+/// `sorted` with `v` inserted in ascending order, left out where it lies within the parameter resolution of a value
+/// already there: joints of guides at the same v are one joint of the surface.
+fn with_joint(mut sorted: Vec<f64>, v: f64) -> Vec<f64> {
+    if sorted.iter().any(|&x| same_parameter(x, v)) {
+        return sorted;
+    }
+    let at = sorted.partition_point(|&x| compare_exact(x, v, "joints in v, apart, sorted") == Ordering::Less);
+    sorted.insert(at, v);
+    sorted
 }
 
 /// The v in [lo, hi] at which the monotone run reaches `t`, by halving to the parameter resolution; an end where `t`
@@ -785,7 +1012,8 @@ impl GuidedLoftSurface {
     /// let loft = LoftSurface::new(vec![piece(0.0), piece(2.0)], blend);
     /// let frame = Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Y, Vec3::Z).expect("a frame");
     /// let arc = Curve::Circle(Circle::new(frame, 1.0));
-    /// let guide = LoftGuide { chain: CurveChain::single(arc, PI, 2.0 * PI), parameters: vec![PI, 2.0 * PI] };
+    /// let chain = CurveChain::single(arc, PI, 2.0 * PI);
+    /// let guide = LoftGuide { chain, parameters: vec![PI, 2.0 * PI], alone: None };
     /// let kept = LoftAnchor::Kept(vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 2.0)]);
     /// let guidance = LoftGuidance::Span {
     ///     anchors: vec![LoftAnchor::Guide(guide), kept],
@@ -1299,10 +1527,39 @@ impl SurfaceEval for GuidedLoftSurface {
     }
 
     /// That of the loft: the sections decide where u is defined, and in v the weights and the guides continue (a guide
-    /// on its extension). Where the map degenerates (the guides meet, a target chord turns against its chord) the
-    /// surface is not regular, which the creator checks over the face.
+    /// on its extension); cut in v where the parameter of a guide reaches the end of the range of its chain
+    /// ([`CurveChain::regular_range`], the pole of the map of a piece alone), [`DomainLimit::Singular`] there. Where
+    /// the map degenerates (the guides meet, a target chord turns against its chord) the surface is not regular, which
+    /// the creator checks over the face.
     fn domain(&self, within: Box2) -> Domain {
-        self.loft.domain(within)
+        let mut domain = self.loft.domain(within);
+        if domain.range.is_empty() {
+            return domain;
+        }
+        for deviation in self.deviations() {
+            let (lo, hi) = deviation.regular_v();
+            let (min, max) = (domain.range.min.y, domain.range.max.y);
+            if compare_exact(lo, min, "a bound of the range of a guide against the range asked") == Ordering::Greater {
+                domain.range.min.y = lo;
+                domain.limits[SurfaceSide::VMin.index()] = Some(DomainLimit::Singular);
+            }
+            if compare_exact(hi, max, "a bound of the range of a guide against the range asked") == Ordering::Less {
+                domain.range.max.y = hi;
+                domain.limits[SurfaceSide::VMax.index()] = Some(DomainLimit::Singular);
+            }
+            if compare_exact(
+                domain.range.min.y,
+                domain.range.max.y,
+                "the ends of the range in v after a cut",
+            ) == Ordering::Greater
+            {
+                return Domain {
+                    range: Box2::empty(),
+                    limits: domain.limits,
+                };
+            }
+        }
+        domain
     }
 
     /// The union over the spans in v of the region ([`SurfaceEval::spans`]), each halved where the chord of the map
@@ -1325,6 +1582,13 @@ impl SurfaceEval for GuidedLoftSurface {
             let piece = Box2::new(Vec2::new(region.min.x, w[0]), Vec2::new(region.max.x, w[1]));
             b.union(&self.box_of_turn(piece, 0))
         })
+    }
+
+    /// The extents of one box ([`SurfaceEval::bounding_box`]) along each of `ds`: the same values as one box per
+    /// direction, which the default asks, for a sixth of the work of the six directions of a subdivision.
+    fn extents_along(&self, region: Box2, ds: &[Vec3]) -> Vec<(f64, f64)> {
+        let b = self.bounding_box(region);
+        ds.iter().map(|&d| b.extent_along(d)).collect()
     }
 
     /// The cone about the box of S_u × S_v, from their enclosures by the interval arithmetic of the cross product
