@@ -1,53 +1,10 @@
-// The labels the sketch painter writes, in a language: the symbols of constraints and alignments, and the values of
-// dimensions with their units.
+// The texts of the sketch in a language: the names of the kinds of constraints, and the values of dimensions with their
+// units, which the sketch painter writes.
 import { displayValue } from '../../features/expression';
 import { type Locale, type MessageKey, translate } from '../../i18n/i18n';
 import { unitOf, type ValueConstraint } from './dimensions';
 import type { ViewConstraint } from './sketch-model';
 import type { SketchLabels } from './painter';
-
-/** The key of the symbol of a geometric constraint, or none for a dimension. */
-function glyphKey(constraint: ViewConstraint): MessageKey | null {
-  switch (constraint.type) {
-    case 'horizontalLine':
-    case 'horizontalPoints':
-      return 'glyph.horizontal';
-    case 'verticalLine':
-    case 'verticalPoints':
-      return 'glyph.vertical';
-    case 'parallel':
-      return 'glyph.parallel';
-    case 'perpendicular':
-      return 'glyph.perpendicular';
-    case 'collinear':
-      return 'glyph.collinear';
-    case 'tangent':
-      return 'glyph.tangent';
-    case 'concentric':
-      return 'glyph.concentric';
-    case 'equalLength':
-    case 'equalRadius':
-      return 'glyph.equal';
-    case 'midpoint':
-      return 'glyph.midpoint';
-    case 'symmetric':
-      return 'glyph.symmetric';
-    case 'pointOnCurve':
-      return 'glyph.pointOnCurve';
-    case 'fix':
-      return 'glyph.fix';
-    case 'pointPointDistance':
-    case 'pointLineDistance':
-    case 'lineLineDistance':
-    case 'horizontalDistance':
-    case 'verticalDistance':
-    case 'angle':
-    case 'radius':
-    case 'diameter':
-    case 'arcAngle':
-      return null;
-  }
-}
 
 /**
  * The key of the name of a constraint's kind, e.g. `Tangent` or `Radius`: the label of the command that adds it, where
@@ -113,14 +70,9 @@ function dimensionKey(constraint: ValueConstraint): MessageKey {
  */
 export function sketchLabels(locale: Locale): SketchLabels {
   return {
-    glyph(constraint) {
-      const key = glyphKey(constraint);
-      return key === null ? null : translate(locale, key);
-    },
     dimension: (constraint) =>
       translate(locale, dimensionKey(constraint), {
         value: displayValue(unitOf(constraint.type), constraint.value),
       }),
-    inference: (kind) => translate(locale, `glyph.${kind}`),
   };
 }

@@ -6,6 +6,7 @@ import type { SketchPosition } from '@purrametric/store';
 import { emphasisCssColor, ORIGIN_COLOR, paintOriginAxes, strokeScreenPath } from '@purrametric/viewer/api';
 import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
 
+import { BADGE_SIZE, constraintSymbol, drawBadge, inferenceSymbol } from './badges';
 import { DIMENSION_COLORS, paintDimension } from './dimension-painter';
 import { isDimension, type ValueConstraint } from './dimensions';
 import { gridLines, gridStep, type PlaneBounds } from './grid';
@@ -21,7 +22,7 @@ import type {
   ScreenSketchPoint,
   ScreenSnapPoint,
 } from './screen-index';
-import type { Inference, Snap, SnapTarget } from './snap';
+import type { Snap, SnapTarget } from './snap';
 import type { ToolPreview } from './tools';
 
 /**
@@ -80,14 +81,10 @@ export const SNAP_MARK_WIDTH = 1.5;
 /** Width of the lines of the grid, in CSS pixels: hairlines, behind everything. */
 export const GRID_WIDTH = 0.5;
 
-/** The texts the painter writes, from the translations. */
+/** The texts the painter writes, from the translations. Symbols are drawings (see `drawBadge`), no text. */
 export interface SketchLabels {
-  /** The symbol of a geometric constraint, or none to draw no label. */
-  glyph(constraint: ViewConstraint): string | null;
   /** The text of a dimension with its value and unit. */
   dimension(constraint: ValueConstraint): string;
-  /** The symbol of how a line lies from the anchor, of an alignment along an axis, or of a path from an end of a curve. */
-  inference(kind: Inference['kind'] | 'collinear'): string;
 }
 
 /** What to draw. */
@@ -244,25 +241,33 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       }
       continue;
     }
-    const text = isDimension(constraint.constraint)
-      ? paint.labels.dimension(constraint.constraint)
-      : paint.labels.glyph(constraint.constraint);
-    const at = text === null ? null : screenOf(constraint.constraint);
-    if (text === null || !at) {
+    const at = screenOf(constraint.constraint);
+    if (!at) {
       continue;
     }
-    const color =
-      paint.selection.has(constraint.name) || hovered.has(constraint.name)
-        ? SKETCH_COLORS.selected
-        : SKETCH_COLORS.label;
     // Labels near one spot (e.g. of several constraints on one entity) line up instead of covering each other or a
     // dimension.
     const placed = labels.map((label) => label.box);
-    labels.push({ constraint: constraint.name, box: drawLabel(context, text, at, color, placed) });
+    const ink = hovered.has(constraint.name)
+      ? SKETCH_COLORS.hover
+      : paint.selection.has(constraint.name)
+        ? SKETCH_COLORS.selected
+        : SKETCH_COLORS.label;
+    if (isDimension(constraint.constraint)) {
+      const text = paint.labels.dimension(constraint.constraint);
+      labels.push({ constraint: constraint.name, box: drawLabel(context, text, at, ink, placed) });
+      continue;
+    }
+    const symbol = constraintSymbol(constraint.constraint);
+    if (symbol !== null) {
+      const box = freeBox(at, BADGE_SIZE, BADGE_SIZE, LABEL_GAP, placed);
+      drawBadge(context, symbol, box, { ink, paper: SKETCH_COLORS.labelBackground });
+      labels.push({ constraint: constraint.name, box });
+    }
   }
   drawPreview(context, paint.preview, project);
   if (paint.snap) {
-    drawSnap(context, paint.snap, project, paint.labels);
+    drawSnap(context, paint.snap, project);
   }
   const placing = paint.preview.dimension;
   if (placing && isDimension(placing.candidate.constraint)) {
@@ -524,8 +529,8 @@ function traceSnapMark(context: CanvasRenderingContext2D, target: SnapTarget, { 
   }
 }
 
-/** Draws what the pointer snapped to: its mark, the dashed guides it lies on, and the symbols. */
-function drawSnap(context: CanvasRenderingContext2D, snap: Snap, project: Project, labels: SketchLabels): void {
+/** Draws what the pointer snapped to: its mark, the dashed guides it lies on, and the badges of what it implies. */
+function drawSnap(context: CanvasRenderingContext2D, snap: Snap, project: Project): void {
   const at = project(snap.position);
   if (!at) {
     return;
@@ -539,17 +544,16 @@ function drawSnap(context: CanvasRenderingContext2D, snap: Snap, project: Projec
   traceSnapMark(context, snap.target, at);
   context.stroke();
   const symbols = [
-    ...(snap.inference ? [labels.inference(snap.inference.kind)] : []),
-    ...snap.alignments.map(({ axis }) => labels.inference(axis)),
-    ...snap.paths.map(({ straight }) => labels.inference(straight ? 'collinear' : 'tangent')),
+    ...(snap.inference ? [inferenceSymbol(snap.inference.kind)] : []),
+    ...snap.alignments.map(({ axis }) => inferenceSymbol(axis)),
+    ...snap.paths.map(({ straight }) => inferenceSymbol(straight ? 'collinear' : 'tangent')),
   ];
-  if (symbols.length > 0) {
-    drawLabel(
-      context,
-      symbols.join(' '),
-      { x: at.x + LABEL_OFFSET, y: at.y + LABEL_OFFSET },
-      SKETCH_COLORS.inference,
-      [],
-    );
+  // The badges in a row beside the pointer, each moved past the one before.
+  const placed: ScreenBox[] = [];
+  const beside = { x: at.x + LABEL_OFFSET, y: at.y + LABEL_OFFSET };
+  for (const symbol of symbols) {
+    const box = freeBox(beside, BADGE_SIZE, BADGE_SIZE, LABEL_GAP, placed);
+    drawBadge(context, symbol, box, { ink: SKETCH_COLORS.inference, paper: SKETCH_COLORS.labelBackground });
+    placed.push(box);
   }
 }
