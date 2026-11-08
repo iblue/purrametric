@@ -97,7 +97,7 @@ Wir verwenden überall die neueste stabile Version, unabhängig davon, was auf d
 
 Wie der Code dokumentiert wird (Doc-Kommentare, Beispiele, Testfälle, Schritte eines Algorithmus, die gebaute Doku), steht in [doc/doku-schreiben.md](doc/doku-schreiben.md).
 
-Die README.md im Wurzelverzeichnis beschreibt das Projekt, seinen Aufbau und wie man es startet, prüft und die Doku liest; sie wird nachgezogen, wenn sich daran etwas ändert. Die Markdowns werden mit einem Befehl zu übersichtlichem HTML gerendert (`tools/serve.py`) und sind untereinander verlinkt.
+Die README.md im Wurzelverzeichnis beschreibt das Projekt, seinen Aufbau und wie man es startet, prüft und die Doku liest; sie wird nachgezogen, wenn sich daran etwas ändert. Die Markdowns sind untereinander verlinkt.
 
 # Format
 

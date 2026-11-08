@@ -53,7 +53,6 @@ app/                    npm-Workspace der UI
   e2e                   End-to-End-Tests mit Playwright
 doc/doku-schreiben.md   wie der Code dokumentiert wird (Deutsch)
 doc/ui                  Doku der UI (Deutsch), z. B. die Regeln der Icons
-tools/serve.py          rendert die Markdown-Doku als HTML
 tools/walkthroughs      baut die Doku des Kernels aus Code, Katalogen und Aufzeichnungen
 tools/float_comparisons.py zählt die Meldungen des Lints float_comparison pro Crate
 ```
@@ -67,7 +66,7 @@ Der Kernel läuft entweder als WebAssembly in einem Web Worker oder nativ hinter
 - **Rust** über [rustup](https://rustup.rs). `rust-toolchain.toml` legt die Version fest; rustup installiert sie samt Clippy, rustfmt und dem Target `wasm32-unknown-unknown` beim ersten Aufruf von `cargo`.
 - **Node** 26.12.1 (`.tool-versions`) mit **npm** 12.2.1 (`packageManager` in `app/package.json`).
 - **gdb** ab Version 14 (mit Unterstützung für das Debug Adapter Protocol), für den Debug-Tab und für den Test der Pretty Printer des Kernels (`cargo test --workspace`).
-- **Python 3** mit dem Paket `markdown`, nur für `tools/serve.py`.
+- **Python 3** für `npm run docs` und `tools/float_comparisons.py`.
 - **Dylint** für die eigenen Lints des Kernels: `cargo install cargo-dylint@6.3.1 dylint-link@6.3.1 --locked`. Die Toolchain der Lints (`kernel/lints/*/rust-toolchain.toml`, nightly) installiert rustup beim ersten Aufruf.
 - **hf** 2.3.0, das Kommandozeilenwerkzeug von Hugging Face aus dem Python-Paket `huggingface_hub` (`pip install huggingface_hub==2.3.0`), nur zum Herunterladen der Library (`pm-testing library fetch`).
 
@@ -194,11 +193,7 @@ Für die End-to-End-Tests braucht Playwright einmal seinen Browser: `npx playwri
 
 ## Doku
 
-```sh
-python3 tools/serve.py
-```
-
-Das rendert die Markdowns der Doku (die im Wurzelverzeichnis und alles unter `doc/`) als HTML mit Live-Reload unter http://127.0.0.1:7080/, auch neben den Entwicklungsservern. Wie die Icons der UI gezeichnet werden und wie ein neues entsteht, steht in [doc/ui/icons.md](doc/ui/icons.md).
+Die Doku des Kernels entsteht aus dem Code: `npm run docs` in `app/` baut sie nach `kernel/target/walkthroughs`, der Befehl `Docs` im Tab `Debug` öffnet sie (siehe oben). Wie sie geschrieben wird, steht in [doc/doku-schreiben.md](doc/doku-schreiben.md). Wie die Icons der UI gezeichnet werden und wie ein neues entsteht, steht in [doc/ui/icons.md](doc/ui/icons.md).
 
 ## Mitarbeit
 
