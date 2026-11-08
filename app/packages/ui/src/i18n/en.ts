@@ -285,6 +285,13 @@ export const en = {
     'Pick regions of two or more sketches, in the order the loft runs through them: one section per sketch.',
   'loft.start': 'Start',
   'loft.startHint': 'Optional: pick a corner point of a section where the matching of the sections begins.',
+  'loft.connections': 'Connections',
+  'loft.connectionsHint':
+    'Drag a handle of a connector along its section to connect points of the sections: the loft runs a side edge ' +
+    'through them. The connections replace the start.',
+  'loft.connectionCount': 'Connections set',
+  'loft.allConnectors': 'Show all connectors',
+  'loft.resetConnections': 'Reset connections',
   'toolBody.operationSection': 'Result',
   'toolBody.operation': 'Operation',
   'toolBody.operation.newBody': 'New body',
@@ -733,6 +740,9 @@ export const en = {
     'The regions chosen in {o0} form more than one profile. A section is one connected profile.',
   'error.Parameter.StartNotOnSection':
     'The start is no point of a section at a corner of its outer boundary. Pick such a corner, or none.',
+  'error.Parameter.ConnectionNotOnSection':
+    'A connection has a point off the outer boundary of its section, or another number of points than the loft has ' +
+    'sections. Reset the connections.',
   'error.Parameter.PathOffProfile':
     'The path does not start in the plane of the profile (distance {n0} mm). Let the path begin on that plane.',
   'error.Parameter.NotPlanarFace': '{o0} is not planar. Choose a planar face or a plane.',
@@ -831,6 +841,9 @@ export const en = {
     'A side face of the loft folds over itself (piece {n0}). Change the sections or the start of the matching.',
   'error.Operation.Loft.NotConverged': 'A side face of the loft could not be computed (piece {n0}).',
   'error.Operation.Loft.CrossesItself': 'The loft runs through itself.',
+  'error.Operation.Loft.ConnectionsCross':
+    'The connections cross at {o0}: their points lie in another order around it than around the first section, or ' +
+    'two at one point.',
   'error.Operation.Offset.TooCurved': 'The offset is too large for the curvature of the surface.',
   'error.Operation.Blend.LaminarEdge': '{o0} is an open edge and cannot be rounded or chamfered.',
   'error.Operation.Blend.SlitEdge': '{o0} lies twice in the same face and cannot be rounded or chamfered.',

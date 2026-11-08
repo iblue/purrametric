@@ -66,7 +66,11 @@ pub enum FeatureSpec {
         regions: Vec<NameId>,
         /// A point of a sketch of a section at a corner of the outer loop of its profile, where the matching of the
         /// sections begins; none for the default, the start of the outer loop of the first section with corners.
+        /// Without effect where there are connections.
         start: Option<NameId>,
+        /// The points of the sections the loft connects by side edges, whatever its matching would match them to;
+        /// empty for none.
+        connections: Vec<LoftConnectionSpec>,
         /// What happens to the lofted body.
         operation: ToolOperation,
     },
@@ -855,6 +859,69 @@ pub enum ParameterGeometryView {
         /// How far the point turns per unit of the value: 1, or 1/2 for a total that spreads to both sides.
         rate: f64,
     },
+}
+
+/// A point on the profile of a section of a loft: on an entity of the sketch of the section, at a fraction of the
+/// parameter range of its curve: 0 at its start, 1 at its end, on a circle once around from where its curve begins
+/// (beyond 1 the same points once more).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ProfilePointSpec {
+    /// The entity.
+    pub entity: NameId,
+    /// The fraction of the range of its curve.
+    pub at: f64,
+}
+
+/// A connection of a loft: per section, in the order of the sections, a point on the outer loop of its profile; the
+/// loft runs a side edge through them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LoftConnectionSpec {
+    /// Per section its point.
+    pub points: Vec<ProfilePointSpec>,
+}
+
+/// A place on the outer loop of the profile of a section of a loft: the entity and the fraction of its range as a
+/// connection names it ([`ProfilePointSpec`]), and the point in space.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OutlinePointView {
+    /// The entity.
+    pub entity: NameId,
+    /// The fraction of the range of its curve.
+    pub at: f64,
+    /// The point in space.
+    pub position: [f64; 3],
+}
+
+/// A connector of a loft: where a side edge runs through the sections as the loft matches them, so that the UI can draw
+/// it and let the user drag its points along the outlines of the sections; a loft of rings has one, where they begin.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LoftConnectorView {
+    /// Per section, in the order of the sections, its point.
+    pub points: Vec<OutlinePointView>,
+    /// The index of the connection of the loft it runs through; none where the matching put it.
+    pub connection: Option<u32>,
+}
+
+/// The connectors of a loft and the outlines of its sections they slide along.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LoftConnectorsView {
+    /// Per section, in the order of the sections, the outer loop of its profile as a polyline once around in the
+    /// direction of the loop, its last point the first again: per entity of the loop its samples from its start to its
+    /// end, two at every corner, whose fractions grow or fall monotonically, so that the UI may interpolate the fraction
+    /// between two neighbours of one entity.
+    pub outlines: Vec<Vec<OutlinePointView>>,
+    /// The connectors, around the loft from where its matching begins.
+    pub connectors: Vec<LoftConnectorView>,
 }
 
 /// A length or an angle of a feature's parameters with where it lies, so that the UI can draw a mark for it and let

@@ -287,7 +287,7 @@ function previewing(shown: boolean): AppState {
         previewMode: 'ghost',
         reference: 'Main',
         preview: shown
-          ? { status: 'shown', changedObjects: [], feature, parameters: [] }
+          ? { status: 'shown', changedObjects: [], feature, parameters: [], connectors: null }
           : { status: 'pending', previous: null },
       },
     },

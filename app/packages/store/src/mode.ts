@@ -2,6 +2,7 @@
 import type {
   FeatureSpec,
   FeatureView,
+  LoftConnectorsView,
   NameId,
   ParameterView,
   RequestError,
@@ -18,8 +19,9 @@ export type PreviewMode = 'none' | 'ghost' | 'full';
 /** The kernel's answer to the preview of a draft. */
 export type PreviewAnswer =
   /**
-   * The kernel previewed the draft; `feature` is the previewed feature with its status, if the part lists it, and
-   * `parameters` its lengths and angles with where they lie in the model, for the marks the user drags.
+   * The kernel previewed the draft; `feature` is the previewed feature with its status, if the part lists it,
+   * `parameters` its lengths and angles with where they lie in the model, for the marks the user drags, and
+   * `connectors` those of a loft with the outlines of its sections, for the handles the user drags along them.
    */
   | {
       readonly status: 'shown';
@@ -27,6 +29,7 @@ export type PreviewAnswer =
       readonly changedObjects: readonly NameId[];
       readonly feature: Revived<FeatureView> | null;
       readonly parameters: readonly Revived<ParameterView>[];
+      readonly connectors: Revived<LoftConnectorsView> | null;
     }
   /** The kernel refused the preview as a whole, e.g. as unsupported. */
   | { readonly status: 'refused'; readonly error: Revived<RequestError> };

@@ -6,6 +6,7 @@ import type { FilletSet } from "./FilletSet";
 import type { HoleEnd } from "./HoleEnd";
 import type { HoleShape } from "./HoleShape";
 import type { HoleStart } from "./HoleStart";
+import type { LoftConnectionSpec } from "./LoftConnectionSpec";
 import type { NameId } from "./NameId";
 import type { Overflow } from "./Overflow";
 import type { PlaneChoice } from "./PlaneChoice";
@@ -88,8 +89,14 @@ regions: Array<NameId>,
 /**
  * A point of a sketch of a section at a corner of the outer loop of its profile, where the matching of the
  * sections begins; none for the default, the start of the outer loop of the first section with corners.
+ * Without effect where there are connections.
  */
 start: NameId | null, 
+/**
+ * The points of the sections the loft connects by side edges, whatever its matching would match them to;
+ * empty for none.
+ */
+connections: Array<LoftConnectionSpec>, 
 /**
  * What happens to the lofted body.
  */

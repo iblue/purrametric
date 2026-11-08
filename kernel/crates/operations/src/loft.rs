@@ -12,14 +12,17 @@
 //! 3. **Loops:** outer to outer, a hole to the hole of the section before with the nearest centroid across the
 //!    course, relative to the centroids of the sections.
 //! 4. **Reference:** the section of the start vertex, or the first section with vertices from the start of its loop;
-//!    without vertices section 0 from the start of its curve. From there section by section to both sides.
+//!    without vertices section 0 from the start of its curve. From there section by section to both sides. With
+//!    connections, the outer loops are cut at their points instead and matched between them (step 6).
 //! 5. **Equal counts:** in order, with the shift of the least sum of distances relative to the centroids of the loops
 //!    across the course.
 //! 6. **Split points:** a ring against points in as many arcs of equal parameter length, from the point of the ring
 //!    nearest to the start of its neighbour, which is matched to the point of the neighbour nearest to it; a ring
 //!    against a ring from its point nearest to the start of the ring before; a poorer loop against a richer one by the
 //!    fractions of the arc length from the pair of starts, in the order of the loops with the least sum of differences,
-//!    every piece of the poorer one split into equal parameter parts.
+//!    every piece of the poorer one split into equal parameter parts. Through connections: every outer loop cut at
+//!    the points of the connections, and the arcs between two connections matched from section 0 on as open chains,
+//!    in order or by the fractions of their arc length, as a poorer loop against a richer one.
 //! 7. **Splitting:** the sheets split at the split points ([`OperationsWorld::split_edges`]).
 //!
 //! Decisions: the vertices of a loop are matched relative to the centroid of the area of their own loop, so that a
@@ -34,10 +37,10 @@
 use std::collections::BTreeMap;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, SurfaceEval};
+use pm_geometry::{CurveEval, SurfaceEval, representative_from};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, TARGET_DIVISOR, Vec3, compare_with_tolerance,
-    first_of_least, larger_exact, least_ordered_assignment, part_bounds, smaller_exact,
+    Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, TARGET_DIVISOR, Vec3, compare_exact,
+    compare_with_tolerance, first_of_least, larger_exact, least_ordered_assignment, part_bounds, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, VertexId, World};
@@ -83,6 +86,46 @@ pub enum LoftError {
     NotConverged(u32),
     /// Two faces of the result cut each other.
     CrossesItself,
+    /// The points of the connections lie on the outer loop of this section in another order than on that of the first
+    /// section, or two of them at one point: their side edges would cross.
+    ConnectionsCross(u32),
+}
+
+/// A point on the outer loop of a section of a loft: on the edge `edge` of its sheet at the parameter `t` of the curve
+/// of the edge. A point at an end of the edge is the vertex there.
+///
+/// Invariant: `t` lies in the range of the edge, for a ring edge anywhere in a period of its curve. Established by the
+/// caller (a precondition of the loft).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SectionPoint {
+    /// The edge of the sheet.
+    pub edge: EdgeId,
+    /// The parameter on the curve of the edge.
+    pub t: f64,
+}
+
+/// A connection of the sections of a loft: per section a point on its outer loop, through all of which the loft runs a
+/// side edge, whatever the rules of the matching would match them to. A user sets it to take a twist out of a loft or
+/// to put one in, e.g. where two circles with centres apart would be matched from their nearest points.
+///
+/// Invariant: one point per section, in the order of the loft. Established by the caller (a precondition of the
+/// loft).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SheetConnection {
+    /// Per section its point.
+    pub points: Vec<SectionPoint>,
+}
+
+/// A side edge of a loft as planned, before anything is built ([`crate::OperationsWorld::loft_rails`]).
+///
+/// Invariant: one point per section, in the order of the loft; `connection` is the index of the connection whose
+/// point on the first section is the point of the side edge there, within its tolerance. Established by [`rails`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoftRail {
+    /// Per section the point it runs through, on the sheet as it is.
+    pub points: Vec<SectionPoint>,
+    /// The index of the connection it runs through among the connections of the loft; empty where the matching put it.
+    pub connection: Option<usize>,
 }
 
 /// What an object of a loft arises from. The IDs are those of the section sheets, which lie in the same world; the
@@ -169,6 +212,10 @@ struct Piece {
     start: Place,
 }
 
+/// The pieces of one chain of loops matched across all sections before splitting: per section, its pieces in the
+/// order of the matching, piece i of every section running into piece i of the next ([`match_chain`]).
+type ChainPlan = Vec<Vec<Piece>>;
+
 /// A matched piece of one section after splitting: an edge of the sheet, whole, and how the loft runs through it.
 ///
 /// Invariant: `range` is the range of the edge, ordered by `direction`; for a ring that is not split, one period of its
@@ -229,19 +276,21 @@ fn index(k: usize) -> u32 {
 /// - `world`: the world of the sheets, which are split.
 /// - `bodies`: the sheets of the sections in the order of the loft.
 /// - `start`: a vertex on the outer loop of one section, where matching begins; empty for the start of the loop of the
-///   first section with vertices.
+///   first section with vertices. Without effect where there are connections.
+/// - `connections`: points of the outer loops matched to each other ([`SheetConnection`]); empty for none.
 ///
 /// # Returns
 /// The sections and the matched chains of loops; the course of the loft lives on in the direction of each piece.
 ///
 /// # Preconditions
-/// At least two sections, each a sheet of one face on a plane; `start` lies on the outer loop of one of them.
+/// At least two sections, each a sheet of one face on a plane; `start` lies on the outer loop of one of them; every
+/// connection has a point per section, on the outer loop of its sheet.
 ///
 /// # Errors
 /// [`LoftError::TooShort`] and [`LoftError::SectionAlongLoft`] from the courses ([`courses`]);
 /// [`LoftError::LoopCountMismatch`] and [`LoftError::HolesAmbiguous`] from matching the loops ([`match_loops`]);
-/// [`LoftError::PieceTooShort`] from matching the pieces ([`match_chain`]). Nothing is split before all of them are
-/// decided.
+/// [`LoftError::ConnectionsCross`] and [`LoftError::PieceTooShort`] from matching the pieces ([`match_chain`]).
+/// Nothing is split before all of them are decided.
 ///
 /// # Cost
 /// See the module; per split point a vertex and a `split_edge`.
@@ -249,20 +298,9 @@ pub(crate) fn match_sections(
     world: &mut World,
     bodies: &[BodyId],
     start: Option<VertexId>,
+    connections: &[SheetConnection],
 ) -> Result<Matching, LoftError> {
-    assert!(
-        bodies.len() >= 2,
-        "a loft has at least two sections, got {}",
-        bodies.len()
-    );
-    let sections: Vec<Section> = bodies.iter().map(|&b| read_section(world, b)).collect();
-    let courses = courses(&sections)?;
-    let chains = match_loops(&sections, &courses)?;
-    let plans = chains
-        .iter()
-        .enumerate()
-        .map(|(c, chain)| match_chain(world, &sections, &courses, chain, if c == 0 { start } else { None }))
-        .collect::<Result<Vec<_>, _>>()?;
+    let (sections, plans) = plan_sections(world, bodies, start, connections)?;
     let loops = split(world, &plans);
     let sections = sections
         .into_iter()
@@ -272,6 +310,98 @@ pub(crate) fn match_sections(
         })
         .collect();
     Ok(Matching { sections, loops })
+}
+
+/// The sections of a loft read and their chains of loops matched, without splitting anything: the sections, and per
+/// chain, per section, its pieces on the sheets as they are (steps 1 to 6 of the module; [`match_sections`] splits).
+///
+/// # Parameters
+/// As [`match_sections`].
+///
+/// # Preconditions
+/// As [`match_sections`].
+///
+/// # Errors
+/// As [`match_sections`].
+///
+/// # Cost
+/// See the module, without the splits.
+fn plan_sections(
+    world: &World,
+    bodies: &[BodyId],
+    start: Option<VertexId>,
+    connections: &[SheetConnection],
+) -> Result<(Vec<Section>, Vec<ChainPlan>), LoftError> {
+    assert!(
+        bodies.len() >= 2,
+        "a loft has at least two sections, got {}",
+        bodies.len()
+    );
+    for connection in connections {
+        assert_eq!(
+            connection.points.len(),
+            bodies.len(),
+            "a connection of a loft has a point on every section"
+        );
+    }
+    let sections: Vec<Section> = bodies.iter().map(|&b| read_section(world, b)).collect();
+    let courses = courses(&sections)?;
+    let chains = match_loops(&sections, &courses)?;
+    let plans = chains
+        .iter()
+        .enumerate()
+        .map(|(c, chain)| {
+            let (start, connections) = if c == 0 { (start, connections) } else { (None, &[][..]) };
+            match_chain(world, &sections, &courses, chain, start, connections)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((sections, plans))
+}
+
+/// Where the side edges of the outer chain of a loft through `bodies` run, without building or splitting anything: per
+/// matched piece of the outer chain, per section in the order of the loft, the point where the piece begins, on the
+/// sheet as it is, with the connection it runs through. A chain of rings that are not split has one piece, which begins
+/// where each ring is matched to begin and has no side edge. What an application shows as the connectors of a loft, to
+/// let the user move them.
+///
+/// # Parameters
+/// As [`match_sections`].
+///
+/// # Preconditions
+/// As [`match_sections`].
+///
+/// # Errors
+/// As [`match_sections`].
+///
+/// # Cost
+/// The matching (see the module), without the splits; O(pieces × sections) for the result, O(pieces × connections)
+/// for the connections of the side edges.
+pub(crate) fn rails(
+    world: &World,
+    bodies: &[BodyId],
+    start: Option<VertexId>,
+    connections: &[SheetConnection],
+) -> Result<Vec<LoftRail>, LoftError> {
+    let (sections, plans) = plan_sections(world, bodies, start, connections)?;
+    let outer = &plans[0];
+    let at = |p: SectionPoint| world.edge(p.edge).curve().eval(p.t);
+    Ok((0..outer[0].len())
+        .map(|i| {
+            let points: Vec<SectionPoint> = outer
+                .iter()
+                .map(|pieces| SectionPoint {
+                    edge: pieces[i].edge,
+                    t: pieces[i].from,
+                })
+                .collect();
+            // The points of the connections lie apart by more than the tolerance (or the matching fails), so at most
+            // one of them lies at the point.
+            let connection = connections
+                .iter()
+                .position(|c| at(c.points[0]).coincides(at(points[0]), sections[0].tol));
+            LoftRail { points, connection }
+        })
+        .collect())
 }
 
 /// The section of the sheet `body`: its profile, tolerance and the centroids of its loops and its face.
@@ -549,8 +679,8 @@ fn reference(read: &[Vec<Piece>], start: Option<VertexId>) -> (usize, Vec<Piece>
 }
 
 /// The pieces of the chain `chain` matched across all sections: per section, the same number of pieces, piece i of
-/// every section running into piece i of the next. From the reference ([`reference`]) the sections after it one by one
-/// against the one before, then the sections before it one by one against the one after ([`match_neighbour`]).
+/// every section running into piece i of the next. Without connections from the reference ([`from_reference`]),
+/// through the connections otherwise ([`through_connections`]).
 ///
 /// # Parameters
 /// - `world`: the world of the sheets.
@@ -558,10 +688,11 @@ fn reference(read: &[Vec<Piece>], start: Option<VertexId>) -> (usize, Vec<Piece>
 /// - `courses`: the course of the loft through each section.
 /// - `chain`: per section the place of the loop of the chain in its profile ([`match_loops`]).
 /// - `start`: the start vertex of the loft for the outer chain, empty for the chains of holes.
+/// - `connections`: the connections of the loft for the outer chain, empty for the chains of holes.
 ///
 /// # Errors
-/// [`LoftError::PieceTooShort`] for the first section with a piece from a split that is not surely longer than
-/// [`MIN_FEATURE_FACTOR`] times its tolerance.
+/// [`LoftError::ConnectionsCross`] from the connections; [`LoftError::PieceTooShort`] for the first section with a
+/// piece from a split that is not surely longer than [`MIN_FEATURE_FACTOR`] times its tolerance.
 ///
 /// # Cost
 /// O(sections · m²) for m pieces, a length per piece.
@@ -571,29 +702,17 @@ fn match_chain(
     courses: &[Course],
     chain: &[usize],
     start: Option<VertexId>,
+    connections: &[SheetConnection],
 ) -> Result<Vec<Vec<Piece>>, LoftError> {
     let n = sections.len();
     let read: Vec<Vec<Piece>> = (0..n)
         .map(|k| read_loop(world, &sections[k].profile.loops[chain[k]], courses[k].reversed))
         .collect();
-    let (reference, first) = reference(&read, start);
-    let mut matched: Vec<Option<Vec<Piece>>> = vec![None; n];
-    matched[reference] = Some(first);
-    let at = |k: usize| Neighbour {
-        section: k,
-        centroid: sections[k].loop_centroids[chain[k]],
-        tol: sections[k].tol,
+    let matched = if connections.is_empty() {
+        from_reference(world, sections, courses, chain, &read, start)
+    } else {
+        through_connections(world, sections, &read, connections)?
     };
-    for k in reference + 1..n {
-        match_neighbour(world, &mut matched, at(k - 1), at(k), &read[k], courses[k].direction);
-    }
-    for k in (0..reference).rev() {
-        match_neighbour(world, &mut matched, at(k + 1), at(k), &read[k], courses[k].direction);
-    }
-    let matched: Vec<Vec<Piece>> = matched
-        .into_iter()
-        .map(|m| m.expect("every section is matched from the reference"))
-        .collect();
     for (k, pieces) in matched.iter().enumerate() {
         let tol = sections[k].tol;
         for (i, p) in pieces.iter().enumerate() {
@@ -609,6 +728,306 @@ fn match_chain(
         }
     }
     Ok(matched)
+}
+
+/// The pieces of the chain read as `read` matched from the reference ([`reference`]): the sections after it one by
+/// one against the one before, then the sections before it one by one against the one after ([`match_neighbour`]).
+///
+/// # Parameters
+/// - `world`: the world of the sheets.
+/// - `sections`: the sections in the order of the loft.
+/// - `courses`: the course of the loft through each section.
+/// - `chain`: per section the place of the loop of the chain in its profile ([`match_loops`]).
+/// - `read`: per section the pieces of the loop of the chain as read ([`read_loop`]).
+/// - `start`: the start vertex of the loft for the outer chain, empty for the chains of holes.
+///
+/// # Cost
+/// O(sections · m²) for m pieces.
+fn from_reference(
+    world: &World,
+    sections: &[Section],
+    courses: &[Course],
+    chain: &[usize],
+    read: &[Vec<Piece>],
+    start: Option<VertexId>,
+) -> Vec<Vec<Piece>> {
+    let n = sections.len();
+    let (reference, first) = reference(read, start);
+    let mut matched: Vec<Option<Vec<Piece>>> = vec![None; n];
+    matched[reference] = Some(first);
+    let at = |k: usize| Neighbour {
+        section: k,
+        centroid: sections[k].loop_centroids[chain[k]],
+        tol: sections[k].tol,
+    };
+    for k in reference + 1..n {
+        match_neighbour(world, &mut matched, at(k - 1), at(k), &read[k], courses[k].direction);
+    }
+    for k in (0..reference).rev() {
+        match_neighbour(world, &mut matched, at(k + 1), at(k), &read[k], courses[k].direction);
+    }
+    matched
+        .into_iter()
+        .map(|m| m.expect("every section is matched from the reference"))
+        .collect()
+}
+
+/// The pieces of the outer chain read as `read` matched through the connections `connections`: every loop cut at the
+/// points of the connections, from the point of the first one ([`cut_at`]); then the arcs between the points of two
+/// connections that follow each other around the loops, of all sections from section 0 on, matched as open chains
+/// from their starts ([`in_order`]): in order where two have as many pieces, else by the fractions of their arc length,
+/// as a poorer loop is matched against a richer one.
+///
+/// Decision: the points of the connections take the place of the start and of the rules that place it (the least
+/// shift, the point of a ring nearest to the start), and between them the arcs are matched as the loops are from a
+/// pair of starts. A connection the user sets then changes the loft only on the arcs on both sides of it. Rejected:
+/// matching the whole loops by the rules first and moving their matched points to the connections afterwards, which
+/// would let a connection pull at side edges far from it.
+///
+/// # Parameters
+/// - `world`: the world of the sheets.
+/// - `sections`: the sections in the order of the loft.
+/// - `read`: per section the pieces of its outer loop as read ([`read_loop`]).
+/// - `connections`: at least one connection, each with a point per section on its outer loop.
+///
+/// # Errors
+/// [`LoftError::ConnectionsCross`] for the first section in which two points of connections lie at one point, within
+/// its tolerance, or whose points lie in another order around its loop than in section 0.
+///
+/// # Cost
+/// O(points · pieces) per section for the cuts; per arc O(a · b) for a and b pieces of neighbouring sections.
+fn through_connections(
+    world: &World,
+    sections: &[Section],
+    read: &[Vec<Piece>],
+    connections: &[SheetConnection],
+) -> Result<Vec<Vec<Piece>>, LoftError> {
+    let n = read.len();
+    let rings = read.iter().all(|r| points(r) == 0);
+    let mut cuts = Vec::with_capacity(n);
+    for k in 0..n {
+        let points: Vec<SectionPoint> = connections.iter().map(|c| c.points[k]).collect();
+        let cut =
+            cut_at(world, &read[k], &points, sections[k].tol, rings).ok_or(LoftError::ConnectionsCross(index(k)))?;
+        cuts.push(cut);
+    }
+    let order = |places: &[usize]| {
+        let mut connections: Vec<usize> = (0..places.len()).collect();
+        connections.sort_by_key(|&c| places[c]);
+        connections
+    };
+    let around = order(&cuts[0].1);
+    if let Some(k) = (1..n).find(|&k| order(&cuts[k].1) != around) {
+        return Err(LoftError::ConnectionsCross(index(k)));
+    }
+    let mut matched: Vec<Vec<Piece>> = vec![Vec::new(); n];
+    for (j, &c) in around.iter().enumerate() {
+        let arc = |k: usize| {
+            let (pieces, places) = &cuts[k];
+            let end = around.get(j + 1).map_or(pieces.len(), |&d| places[d]);
+            pieces[places[c]..end].to_vec()
+        };
+        let mut arcs: Vec<Option<Vec<Piece>>> = vec![None; n];
+        arcs[0] = Some(arc(0));
+        for k in 1..n {
+            let ours = arcs[k - 1].clone().expect("the arc of the section before is matched");
+            let tol = sections[k - 1].tol + sections[k].tol;
+            arcs[k] = Some(in_order(world, &mut arcs, &ours, arc(k), tol));
+        }
+        for (k, a) in arcs.into_iter().enumerate() {
+            matched[k].extend(a.expect("the arc of every section is matched"));
+        }
+    }
+    Ok(matched)
+}
+
+/// The loop read as `read` cut at the points `cuts`: its pieces with one beginning at every point, at the vertex
+/// where a point lies on one within `tol`, at a split point inside the piece the point lies on otherwise; turned so
+/// that the first piece begins at the first point. A ring that is not split is cut into as many arcs as there are
+/// points ([`cut_ring`]). Returned with the place of the piece each point begins, in the order of `cuts`.
+///
+/// # Parameters
+/// - `world`: the world of the sheet.
+/// - `read`: the pieces of the loop as read ([`read_loop`]).
+/// - `cuts`: at least one point, each on an edge of the loop.
+/// - `tol`: the tolerance of the section.
+/// - `rings`: every section of the chain is a ring that is not split.
+///
+/// # Returns
+/// Empty if two of the points lie at one point, within `tol`, or begin one piece, as two points within `tol` of one
+/// vertex.
+///
+/// # Preconditions
+/// Every point lies on an edge of the loop, in the range of the edge.
+///
+/// # Cost
+/// O(points²) for the coincidences, O(points · pieces) for the cuts, one allocation per piece.
+fn cut_at(
+    world: &World,
+    read: &[Piece],
+    cuts: &[SectionPoint],
+    tol: f64,
+    rings: bool,
+) -> Option<(Vec<Piece>, Vec<usize>)> {
+    let at: Vec<Vec3> = cuts.iter().map(|p| world.edge(p.edge).curve().eval(p.t)).collect();
+    for (i, a) in at.iter().enumerate() {
+        if at[..i].iter().any(|b| b.coincides(*a, tol)) {
+            return None;
+        }
+    }
+    let (mut pieces, mut places) = if points(read) == 0 {
+        cut_ring(&read[0], cuts, rings)
+    } else {
+        cut_pieces(world, read, cuts, &at, tol)
+    };
+    for (i, place) in places.iter().enumerate() {
+        if places[..i].contains(place) {
+            return None;
+        }
+    }
+    let first = places[0];
+    pieces.rotate_left(first);
+    let m = pieces.len();
+    for place in &mut places {
+        *place = (*place + m - first) % m;
+    }
+    Some((pieces, places))
+}
+
+/// The ring `ring`, a piece that is not split, cut at the points `points` into as many arcs, each beginning at a split
+/// point, in the direction the ring is read from where it begins; with the place of the arc each point begins. Where
+/// every section is a ring and there is one point, the ring stays whole and begins there without a split, as rings are
+/// matched without connections ([`ring_from`]): the side face stays closed around, without a side edge.
+///
+/// # Parameters
+/// - `ring`: the one piece of a ring not split yet.
+/// - `points`: at least one point on the edge of the ring, no two at one point.
+/// - `rings`: every section of the chain is a ring that is not split.
+///
+/// # Cost
+/// O(points · log points).
+fn cut_ring(ring: &Piece, points: &[SectionPoint], rings: bool) -> (Vec<Piece>, Vec<usize>) {
+    let start = if rings && points.len() == 1 {
+        Place::Seam
+    } else {
+        Place::Split
+    };
+    let period = (ring.to - ring.from).abs();
+    let sign = match ring.direction {
+        Direction::Along => 1.0,
+        Direction::Against => -1.0,
+    };
+    // How far each point lies from where the ring begins, in the direction it is read, in [0, period).
+    let offsets: Vec<f64> = points
+        .iter()
+        .map(|p| {
+            assert_eq!(
+                p.edge, ring.edge,
+                "a point of a connection lies on the edge of the ring"
+            );
+            representative_from(sign * (p.t - ring.from), 0.0, period)
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..points.len()).collect();
+    order.sort_by(|&a, &b| {
+        compare_exact(
+            offsets[a],
+            offsets[b],
+            "offsets of distinct points of one ring along it, where it is read",
+        )
+    });
+    let mut places = vec![0; points.len()];
+    let arcs = order
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            places[c] = i;
+            let next = order.get(i + 1).map_or(offsets[order[0]] + period, |&d| offsets[d]);
+            Piece {
+                from: ring.from + sign * offsets[c],
+                to: ring.from + sign * next,
+                start,
+                ..*ring
+            }
+        })
+        .collect();
+    (arcs, places)
+}
+
+/// The pieces of a loop with vertices read as `read`, cut at the points `points` (at `at` in space): a point within
+/// `tol` of the vertex at the start or the end of the piece of its edge begins the piece there, any other one begins a
+/// piece at a split point inside it; with the place of the piece each point begins.
+///
+/// # Parameters
+/// - `world`: the world of the sheet.
+/// - `read`: the pieces of the loop as read, at least one with a vertex.
+/// - `points`: the points, each on an edge of the loop, no two at one point.
+/// - `at`: the points in space, in the order of `points`.
+/// - `tol`: the tolerance of the section.
+///
+/// # Cost
+/// O(points · pieces).
+fn cut_pieces(
+    world: &World,
+    read: &[Piece],
+    points: &[SectionPoint],
+    at: &[Vec3],
+    tol: f64,
+) -> (Vec<Piece>, Vec<usize>) {
+    let m = read.len();
+    // Per piece of the loop: whether a point lies at the vertex where it begins, and the points inside it.
+    let mut at_start: Vec<Vec<usize>> = vec![Vec::new(); m];
+    let mut inside: Vec<Vec<usize>> = vec![Vec::new(); m];
+    for (c, p) in points.iter().enumerate() {
+        let i = read
+            .iter()
+            .position(|piece| piece.edge == p.edge)
+            .expect("a point of a connection lies on an edge of the outer loop of its section");
+        let next = (i + 1) % m;
+        if at[c].coincides(point_of(world, &read[i]), tol) {
+            at_start[i].push(c);
+        } else if at[c].coincides(point_of(world, &read[next]), tol) {
+            at_start[next].push(c);
+        } else {
+            inside[i].push(c);
+        }
+    }
+    let mut pieces = Vec::with_capacity(m + points.len());
+    let mut places = vec![0; points.len()];
+    for (i, piece) in read.iter().enumerate() {
+        for &c in &at_start[i] {
+            places[c] = pieces.len();
+        }
+        let sign = match piece.direction {
+            Direction::Along => 1.0,
+            Direction::Against => -1.0,
+        };
+        let mut cuts = inside[i].clone();
+        cuts.sort_by(|&a, &b| {
+            compare_exact(
+                sign * points[a].t,
+                sign * points[b].t,
+                "parameters of distinct points of one edge, in the direction the loop runs along it",
+            )
+        });
+        let mut from = (piece.from, piece.start);
+        for &c in &cuts {
+            pieces.push(Piece {
+                from: from.0,
+                to: points[c].t,
+                start: from.1,
+                ..*piece
+            });
+            places[c] = pieces.len();
+            from = (points[c].t, Place::Split);
+        }
+        pieces.push(Piece {
+            from: from.0,
+            start: from.1,
+            ..*piece
+        });
+    }
+    (pieces, places)
 }
 
 /// A section of a chain as one side of a pair being matched.
@@ -691,23 +1110,56 @@ fn match_neighbour(
             ));
             turned
         }
-        (a, b) => {
+        _ => {
             let start = across(point_of(world, &ours[0]), known.centroid, d);
             let mut turned = read.to_vec();
             turned.rotate_left(nearest_point(world, start, (read, new.centroid), d, tol));
-            if a < b {
-                let counts = by_fraction(world, &ours, &turned, tol);
-                for m in matched.iter_mut().flatten() {
-                    *m = refined(m, &counts);
-                }
-                turned
-            } else {
-                let counts = by_fraction(world, &turned, &ours, tol);
-                refined(&turned, &counts)
-            }
+            in_order(world, matched, &ours, turned, tol)
         }
     };
     matched[new.section] = Some(pieces);
+}
+
+/// The pieces `new` matched to the matched pieces `ours`, both from a pair of starts matched to each other, in the
+/// order of both: as they are where both have as many pieces; else by the fractions of the arc length from the starts
+/// ([`by_fraction`]), every piece of the poorer one split into as many equal parameter parts as the richer one has
+/// pieces between the points matched to its ends. Where `ours` is the poorer one, every section matched so far in
+/// `matched` is split alike, so that all keep the same pieces. For whole loops and for the arcs between connections
+/// alike: an arc ends where the next begins, at the fraction 1.
+///
+/// # Parameters
+/// - `world`: the world of the sheets.
+/// - `matched`: per section its matched pieces, empty for a section not matched yet; `ours` among them.
+/// - `ours`: the matched pieces of the neighbour.
+/// - `new`: the pieces to match, from the point matched to the start of `ours`.
+/// - `tol`: the sum of the tolerances of both sections, a length.
+///
+/// # Preconditions
+/// Both have at least one piece.
+///
+/// # Cost
+/// O(a · b) for a and b pieces, per matched section a split of its pieces where `ours` is the poorer one.
+fn in_order(
+    world: &World,
+    matched: &mut [Option<Vec<Piece>>],
+    ours: &[Piece],
+    new: Vec<Piece>,
+    tol: f64,
+) -> Vec<Piece> {
+    match ours.len().cmp(&new.len()) {
+        std::cmp::Ordering::Equal => new,
+        std::cmp::Ordering::Less => {
+            let counts = by_fraction(world, ours, &new, tol);
+            for m in matched.iter_mut().flatten() {
+                *m = refined(m, &counts);
+            }
+            new
+        }
+        std::cmp::Ordering::Greater => {
+            let counts = by_fraction(world, &new, ours, tol);
+            refined(&new, &counts)
+        }
+    }
 }
 
 /// The shift s for which point (s + i) of the loop `read` is matched to point i of the loop `ours`: the least sum of
@@ -918,7 +1370,7 @@ fn split_ring(world: &World, ring: &Piece, toward: Vec3, m: usize) -> Vec<Piece>
 ///
 /// # Cost
 /// A vertex and a `split_edge` per split point; O(pieces · pieces of an edge) for finding the edges.
-fn split(world: &mut World, plans: &[Vec<Vec<Piece>>]) -> Vec<MatchedLoop> {
+fn split(world: &mut World, plans: &[ChainPlan]) -> Vec<MatchedLoop> {
     let mut splits = Vec::new();
     let mut starts: Vec<Vec<Vec<Option<VertexId>>>> = Vec::with_capacity(plans.len());
     for plan in plans {

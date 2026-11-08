@@ -152,6 +152,7 @@ class FakeKernel {
             part: { ...this.part(), features, rollback: features.length },
             views: [this.view('Preview')],
             parameters: [PARAMETER],
+            connectors: null,
           },
         };
       }

@@ -295,6 +295,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'loft.start': 'Start',
   'loft.startHint':
     'Optional: einen Eckpunkt eines Querschnitts wählen, an dem die Zuordnung der Querschnitte beginnt.',
+  'loft.connections': 'Verbindungen',
+  'loft.connectionsHint':
+    'Einen Griff eines Verbinders entlang seines Querschnitts ziehen, um Punkte der Querschnitte zu verbinden: Die ' +
+    'Ausformung legt eine Seitenkante durch sie. Die Verbindungen ersetzen den Start.',
+  'loft.connectionCount': 'Gesetzte Verbindungen',
+  'loft.allConnectors': 'Alle Verbinder anzeigen',
+  'loft.resetConnections': 'Verbindungen zurücksetzen',
   'toolBody.operationSection': 'Ergebnis',
   'toolBody.operation': 'Operation',
   'toolBody.operation.newBody': 'Neuer Körper',
@@ -762,6 +769,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die in {o0} gewählten Bereiche bilden mehr als ein Profil. Ein Querschnitt ist ein zusammenhängendes Profil.',
   'error.Parameter.StartNotOnSection':
     'Der Start ist kein Punkt eines Querschnitts an einer Ecke seines äußeren Rands. Eine solche Ecke wählen oder keine.',
+  'error.Parameter.ConnectionNotOnSection':
+    'Eine Verbindung hat einen Punkt außerhalb des äußeren Rands ihres Querschnitts oder eine andere Zahl von Punkten, ' +
+    'als die Ausformung Querschnitte hat. Die Verbindungen zurücksetzen.',
   'error.Parameter.PathOffProfile':
     'Der Pfad beginnt nicht in der Ebene des Profils (Abstand {n0} mm). Den Pfad auf dieser Ebene beginnen lassen.',
   'error.Parameter.NotPlanarFace': '{o0} ist nicht eben. Eine ebene Fläche oder eine Ebene wählen.',
@@ -868,6 +878,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine Seitenfläche der Ausformung faltet sich (Stück {n0}). Die Querschnitte oder den Start der Zuordnung ändern.',
   'error.Operation.Loft.NotConverged': 'Eine Seitenfläche der Ausformung ließ sich nicht berechnen (Stück {n0}).',
   'error.Operation.Loft.CrossesItself': 'Die Ausformung durchdringt sich selbst.',
+  'error.Operation.Loft.ConnectionsCross':
+    'Die Verbindungen kreuzen sich bei {o0}: Ihre Punkte liegen dort in einer anderen Reihenfolge als um den ersten ' +
+    'Querschnitt, oder zwei an einem Punkt.',
   'error.Operation.Offset.TooCurved': 'Der Versatz ist zu groß für die Krümmung der Fläche.',
   'error.Operation.Blend.LaminarEdge': '{o0} ist eine offene Kante und lässt sich nicht verrunden oder fasen.',
   'error.Operation.Blend.SlitEdge': '{o0} liegt zweimal in derselben Fläche und lässt sich nicht verrunden oder fasen.',

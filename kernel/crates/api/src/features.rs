@@ -7,20 +7,21 @@ use pm_features::{
     ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, EndCondition as KernelEnd,
     ExtrudeExtent as KernelExtent, ExtrudeFeature, Feature, FeatureFailure, FeatureParameter as KernelParameter,
     FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
-    HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, LoftFeature, Overflow as KernelOverflow,
-    ParameterGeometry, ParameterLocation, Part, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition,
-    PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, ReferenceError,
-    RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature, State, SweepFeature, Thread as KernelThread,
-    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
-    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
+    HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, LoftConnection, LoftConnectors, LoftFeature,
+    OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PlaneChoice as KernelChoice,
+    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
+    ProfilePoint, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature, State,
+    SweepFeature, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
+    ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
 };
 use pm_naming::{Reference, Token};
 use pm_protocol::NameId;
 use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure, ChamferSet as WireChamferSet,
     EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead,
-    HoleShape, HoleStart, Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle,
-    PointChoice, RevolveExtent, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    HoleShape, HoleStart, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, OutlinePointView, Overflow,
+    ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec,
+    RevolveExtent, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -28,6 +29,7 @@ use pm_sketch::Sketch;
 use crate::errors::{Refusal, error_view, warning_view};
 use crate::names::NameTable;
 use crate::sketch::{frame_view, known};
+use crate::{DISPLAY_ANGLE, DISPLAY_CHORD};
 
 /// The base planes, in the order the UI lists them.
 pub const BASE_PLANES: [BasePlane; 3] = [BasePlane::Top, BasePlane::Front, BasePlane::Right];
@@ -194,6 +196,20 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
         Feature::Loft(f) => FeatureSpec::Loft {
             regions: f.regions().iter().map(|r| names.id(r.name())).collect(),
             start: f.start().map(|r| names.id(r.name())),
+            connections: f
+                .connections()
+                .iter()
+                .map(|c| LoftConnectionSpec {
+                    points: c
+                        .points
+                        .iter()
+                        .map(|p| ProfilePointSpec {
+                            entity: names.id(p.entity.name()),
+                            at: p.at,
+                        })
+                        .collect(),
+                })
+                .collect(),
             operation: operation_view(f.operation(), names),
         },
         Feature::Boolean(f) => {
@@ -589,12 +605,35 @@ pub fn build_feature(
         FeatureSpec::Loft {
             regions,
             start,
+            connections,
             operation,
         } => {
             let regions = references(regions, "a loft lofts at least one region", input, names)?;
             let start = start.map(|start| reference(start, input, names)).transpose()?;
+            let connections = connections
+                .iter()
+                .map(|c| {
+                    let points = c
+                        .points
+                        .iter()
+                        .map(|p| {
+                            Ok(ProfilePoint {
+                                entity: reference(p.entity, input, names)?,
+                                at: p.at,
+                            })
+                        })
+                        .collect::<Result<_, Refusal>>()?;
+                    Ok(LoftConnection { points })
+                })
+                .collect::<Result<_, Refusal>>()?;
             let operation = kernel_operation(operation, input, names)?;
-            Ok(Feature::Loft(LoftFeature::new(name, regions, start, operation)))
+            Ok(Feature::Loft(LoftFeature::new(
+                name,
+                regions,
+                start,
+                connections,
+                operation,
+            )))
         }
         FeatureSpec::Boolean { operation } => {
             let mut list = |ids: &[NameId]| -> Result<Vec<Reference>, Refusal> {
@@ -914,10 +953,12 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         Some(FeatureSpec::Loft {
             regions,
             start,
+            connections,
             operation,
         }) => {
             found.extend(regions);
             found.extend(*start);
+            found.extend(connections.iter().flat_map(|c| c.points.iter().map(|p| p.entity)));
             found.extend(operation.scope());
         }
         Some(FeatureSpec::Boolean { operation }) => match operation {
@@ -952,7 +993,60 @@ pub fn feature_at(part: &Part, id: NameId, names: &NameTable) -> Result<usize, R
 /// # Cost
 /// That of [`Feature::parameter_locations`]; finding a replaced feature is O(features).
 pub fn parameter_views(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Vec<ParameterView> {
-    let at = match edit {
+    let locations = edited_at(part, edit, names)
+        .and_then(|at| Some((&part.features()[at], part.state_before(at)?)))
+        .and_then(|(feature, input)| feature.parameter_locations(input).ok())
+        .unwrap_or_default();
+    locations.iter().map(parameter_view).collect()
+}
+
+/// The connectors of the loft that `edit` inserts or replaces in `part` (the part with the edit applied and
+/// regenerated), in the state before it, its outlines sampled at [`DISPLAY_CHORD`] and [`DISPLAY_ANGLE`]
+/// ([`Feature::loft_connectors`]), for the reply to a preview. None for other edits and other features, if the state
+/// before the feature is not computed, and if its sections cannot be matched: the status of the feature tells the user
+/// why then.
+///
+/// # Cost
+/// That of [`Feature::loft_connectors`]; finding a replaced feature is O(features).
+pub fn connector_views(part: &Part, edit: &FeatureEdit, names: &mut NameTable) -> Option<LoftConnectorsView> {
+    let at = edited_at(part, edit, names)?;
+    let input = part.state_before(at)?;
+    let connectors = part.features()[at]
+        .loft_connectors(input, DISPLAY_CHORD, DISPLAY_ANGLE)
+        .ok()??;
+    Some(connectors_view(&connectors, names))
+}
+
+/// The wire form of the connectors of a loft.
+fn connectors_view(connectors: &LoftConnectors, names: &mut NameTable) -> LoftConnectorsView {
+    let mut point = |p: &OutlinePoint| OutlinePointView {
+        entity: names.id(&p.entity),
+        at: p.at,
+        position: p.position.into(),
+    };
+    LoftConnectorsView {
+        outlines: connectors
+            .outlines
+            .iter()
+            .map(|outline| outline.iter().map(&mut point).collect())
+            .collect(),
+        connectors: connectors
+            .connectors
+            .iter()
+            .map(|c| LoftConnectorView {
+                points: c.points.iter().map(&mut point).collect(),
+                connection: c
+                    .connection
+                    .map(|i| u32::try_from(i).expect("a loft has fewer than 2³² connections")),
+            })
+            .collect(),
+    }
+}
+
+/// The index of the feature that `edit` inserts or replaces in `part`, the part with the edit applied; none for other
+/// edits and for a replaced feature the part does not hold.
+fn edited_at(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Option<usize> {
+    match edit {
         // The marker moves behind an inserted feature.
         FeatureEdit::Insert { .. } => part.rollback().checked_sub(1),
         FeatureEdit::Replace { feature, .. } => feature_at(part, *feature, names).ok(),
@@ -961,12 +1055,7 @@ pub fn parameter_views(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Ve
         | FeatureEdit::Suppress { .. }
         | FeatureEdit::Hide { .. }
         | FeatureEdit::SetRollback { .. } => None,
-    };
-    let locations = at
-        .and_then(|at| Some((&part.features()[at], part.state_before(at)?)))
-        .and_then(|(feature, input)| feature.parameter_locations(input).ok())
-        .unwrap_or_default();
-    locations.iter().map(parameter_view).collect()
+    }
 }
 
 /// The index of a set of a fillet or a chamfer on the wire.

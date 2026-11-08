@@ -21,7 +21,8 @@ use serde::Deserialize;
 use crate::debug::{inspection, inspection_fields};
 use crate::errors::{Refusal, error_view, request_error};
 use crate::features::{
-    Input, apply_edit, base_plane_views, feature_at, names_in_edit, parameter_views, part_view, sketch_feature,
+    Input, apply_edit, base_plane_views, connector_views, feature_at, names_in_edit, parameter_views, part_view,
+    sketch_feature,
 };
 use crate::file::{read_part, write_part};
 use crate::names::NameTable;
@@ -715,6 +716,7 @@ impl SessionState {
             part: step_view(&step, &self.history, &mut self.names),
             views,
             parameters: parameter_views(&step.part, edit, &self.names),
+            connectors: connector_views(&step.part, edit, &mut self.names),
         })
     }
 

@@ -1,0 +1,80 @@
+{
+  "test": "loft/elbow-through-three-circles-untwisted-by-a-connection",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "a7925030241b8f1c",
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 1558017.3495185089,
+      "area": 85397.44294043355,
+      "centroid": [
+        -2.6774471155894908e-15,
+        -26.148994654670183,
+        26.148994653183678
+      ],
+      "min": [
+        -135.0000000025031,
+        -159.16666666676642,
+        -98.48647182196021
+      ],
+      "max": [
+        135.0000000025031,
+        206.81980515400718,
+        206.8198051552935
+      ],
+      "faceNames": [
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Circle 1)",
+        "Loft 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 2",
+      "counters": {}
+    },
+    {
+      "feature": "Plane 3",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 232,
+        "QuadratureIntervals": 36,
+        "SurfaceEvaluations": 135
+      }
+    }
+  ]
+}

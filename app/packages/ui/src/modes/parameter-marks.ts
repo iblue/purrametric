@@ -4,7 +4,7 @@
 // label beyond the arrowhead. Dragging the knob changes the value in whole steps, the wheel over the knob steps it. The UI
 // computes only in the plane of a mark's frame and on the screen, as the sketcher does in the plane of a sketch.
 import type { FeatureParameter, FrameView, ParameterGeometryView, Revived } from '@purrametric/protocol';
-import { type App, type AppState, shownAnswer, type Spec } from '@purrametric/store';
+import { type AppState, shownAnswer, type Spec } from '@purrametric/store';
 import {
   emphasisCssColor,
   fillArrowHead,
@@ -17,16 +17,13 @@ import {
   type Vec3,
   type Viewer,
 } from '@purrametric/viewer/api';
-import type { StoreApi } from 'zustand/vanilla';
-
 import { displayValue, type ExpressionUnit, type ValueRange } from '../features/expression';
 import { changeDraft } from '../features/pages';
 import { withFeature } from '../features/registry';
 import { snapped, stepped, WheelSteps } from '../features/stepping';
 import { type Locale, translate } from '../i18n/i18n';
-import type { UiState } from '../ui-store';
-import type { PointerInput, WheelInput } from './controller';
 import { PRIMARY_BUTTON } from './controller';
+import type { HandlesController, HandlesDependencies } from './handles';
 import { DIMENSION_BOX_HEIGHT, DIMENSION_COLORS, paintValueLabel, valueLabelWidth } from './sketch/dimension-painter';
 import { sampleArc } from './sketch/planar';
 
@@ -258,6 +255,24 @@ function labelCenter(context: CanvasRenderingContext2D, knob: ScreenPoint, tip: 
 }
 
 /**
+ * Draws a knob at `at` in `color` with a light rim, the handle the user grabs: of a mark, or of a connector of a loft.
+ *
+ * # Preconditions
+ * None.
+ */
+export function paintKnob(context: CanvasRenderingContext2D, at: ScreenPoint, color: string): void {
+  context.save();
+  context.fillStyle = color;
+  context.beginPath();
+  context.arc(at.x, at.y, KNOB_RADIUS_PX, 0, 2 * Math.PI);
+  context.fill();
+  context.strokeStyle = KNOB_RIM_COLOR;
+  context.lineWidth = KNOB_RIM_WIDTH;
+  context.stroke();
+  context.restore();
+}
+
+/**
  * Draws a mark: for a length the line from the value 0 to the knob, for an angle the radius to the value 0 and the arc
  * to the knob; the arrowhead beyond the knob where the value grows, the knob, and the label with `text` beyond the
  * arrowhead (see `labelCenter`).
@@ -295,33 +310,10 @@ export function paintMark(overlay: OverlayContext, mark: ParameterMark, text: st
   if (tip !== null) {
     fillArrowHead(context, knob, tip);
   }
-  context.beginPath();
-  context.arc(knob.x, knob.y, KNOB_RADIUS_PX, 0, 2 * Math.PI);
-  context.fill();
-  context.strokeStyle = KNOB_RIM_COLOR;
-  context.lineWidth = KNOB_RIM_WIDTH;
-  context.stroke();
+  paintKnob(context, knob, color);
   context.restore();
   const label = labelCenter(context, knob, tip, text);
   paintValueLabel(context, label, { text, color, selected: false, outlined: emphasized });
-}
-
-/** What the controller of a page does with the marks; each handler returns whether the marks took the input. */
-export interface MarksController {
-  pointerDown(input: PointerInput): boolean;
-  pointerMove(input: PointerInput): boolean;
-  pointerUp(): boolean;
-  pointerLeave(): void;
-  wheel(input: WheelInput): boolean;
-  paint(overlay: OverlayContext): void;
-  dispose(): void;
-}
-
-/** What the marks work with. */
-export interface MarksDependencies {
-  readonly app: App;
-  readonly ui: StoreApi<UiState>;
-  readonly viewer: Viewer;
 }
 
 /**
@@ -335,7 +327,7 @@ export interface MarksDependencies {
  * # Preconditions
  * None; without an open page the marks are none and take no input.
  */
-export function marksController({ app, ui, viewer }: MarksDependencies): MarksController {
+export function marksController({ app, ui, viewer }: HandlesDependencies): HandlesController {
   let hovered: Revived<FeatureParameter> | null = null;
   let drag: MarkDrag | null = null;
   /** The mark the wheel stepped last and where the pointer was then, until the pointer moves. */
@@ -431,6 +423,7 @@ export function marksController({ app, ui, viewer }: MarksDependencies): MarksCo
         paintMark(overlay, mark, markText(locale, mark), emphasized);
       }
     },
+    dragging: () => drag !== null,
     dispose() {
       endDrag();
       unsubscribe();

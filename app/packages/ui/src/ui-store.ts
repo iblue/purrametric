@@ -55,6 +55,11 @@ export interface UiState {
   readonly angleRaster: boolean;
   /** The selection field of the open page that receives picks, or none. */
   readonly activeField: string | null;
+  /**
+   * Whether the page of a loft shows all its connectors, not only those of its connections (and the first without
+   * any).
+   */
+  readonly allConnectors: boolean;
   /** Whether the base planes are shown where a sketch can be placed. */
   readonly basePlanesShown: boolean;
   /** Whether the origin is shown: that of the world in the model, that of the open sketch in the sketcher. */
@@ -199,6 +204,7 @@ export function createUiStore(
     gridSnap: false,
     angleRaster: false,
     activeField: null,
+    allConnectors: false,
     basePlanesShown: recalled?.basePlanesShown ?? true,
     originShown: recalled?.originShown ?? true,
     displayStyle: recalled?.displayStyle ?? 'shadedWithEdges',

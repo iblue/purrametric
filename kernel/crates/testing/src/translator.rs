@@ -66,9 +66,9 @@ use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
     AngleFrom, BasePlane, BugSink, ChamferFeature, ChamferMeasure, ChamferSet, EndCondition, ExtrudeExtent,
-    ExtrudeFeature, Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Located, LoftFeature, Need,
-    Overflow, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
-    RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State, ToolOperation,
+    ExtrudeFeature, Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Located, LoftConnection,
+    LoftFeature, Need, Overflow, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle,
+    PointChoice, ProfilePoint, RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State, ToolOperation,
 };
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame, PCurveEval, Surface, SurfaceEval};
@@ -1447,12 +1447,11 @@ impl Builder<'_> {
         };
         for (key, value) in entries {
             let reason = match key.as_str() {
-                "sheetProfilesArray" | "operationType" => continue,
-                "addGuides" | "matchConnections" | "addSections" if *value == Expr::Bool(false) => continue,
+                "sheetProfilesArray" | "operationType" | "connections" | "matchConnections" => continue,
+                "addGuides" | "addSections" if *value == Expr::Bool(false) => continue,
                 "guidesArray" | "addGuides" => "loft guides",
                 "startCondition" | "startMagnitude" => "loft startCondition",
                 "endCondition" | "endMagnitude" => "loft endCondition",
-                "connections" | "matchConnections" => "loft connections",
                 "spine" => "loft spine",
                 "wireProfilesArray" => "loft wireProfilesArray",
                 "bodyType" => "loft bodyType",
@@ -1507,7 +1506,19 @@ impl Builder<'_> {
         let naming = self.loft_naming(&sketches, &sections);
         self.lofts.insert(id.to_string(), naming);
         let start = self.loft_start(&sketches, &sections)?;
-        let sweep = Sweep::Loft { start };
+        let connections = if map.get("matchConnections") == Some(&Expr::Bool(true)) {
+            match map.get("connections") {
+                Some(Expr::List(list)) => list
+                    .iter()
+                    .map(|c| self.loft_connection(c, &sketches))
+                    .collect::<Result<_, _>>()?,
+                None => Vec::new(),
+                Some(_) => return Err(syntax("the connections of a loft")),
+            }
+        } else {
+            Vec::new()
+        };
+        let sweep = Sweep::Loft { start, connections };
         let name = self.part.new_feature_name(sweep.token());
         self.features.insert(id.to_string(), name.clone());
         if kind == ResultKind::Add {
@@ -1586,6 +1597,68 @@ impl Builder<'_> {
             return point.map(|p| reference(state, p.clone())).transpose();
         }
         Ok(None)
+    }
+
+    /// The connection `{ "connectionEntities": qUnion([…]), "connectionEdgeQueries": …, "connectionEdgeParameters": … }`
+    /// of a loft through the sections in the sketches `sketches` (indices in the state, in the order of the sections):
+    /// per section the one point of its sketch among the entities, the start or the end of an entity
+    /// (`sQuery(id + "F0.wireOp", VERTEX, "E1.end")`), as the fraction 0 or 1 of the range of its curve, which runs from
+    /// the start of the entity to its end. Onshape uses the connections only where `matchConnections` is true; the
+    /// caller reads them only then.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a point on an edge at a parameter, a vertex of the model, a point that is
+    /// no end of an entity, and a section with no point or two; [`TranslationError::Syntax`] for another form.
+    fn loft_connection(&self, connection: &Expr, sketches: &[u32]) -> Result<LoftConnection, TranslationError> {
+        let queries = |key: &str| -> Result<Vec<&Expr>, TranslationError> {
+            match connection.get(key) {
+                Some(Expr::Call(f, args)) if f == "qUnion" => Ok(args
+                    .iter()
+                    .flat_map(|q| match q {
+                        Expr::List(list) => list.iter().collect(),
+                        one => vec![one],
+                    })
+                    .collect()),
+                _ => Err(syntax("the queries of a connection of a loft")),
+            }
+        };
+        if !queries("connectionEdgeQueries")?.is_empty() {
+            return Err(unsupported("loft connection on an edge"));
+        }
+        let mut points: Vec<Option<ProfilePoint>> = vec![None; sketches.len()];
+        for query in queries("connectionEntities")? {
+            let Some((sketch, id)) = sketch_entity(query) else {
+                return Err(unsupported("loft connection of a vertex of the model"));
+            };
+            let missing = || query_error("a point a sketch has", query);
+            let entities = self.sketches.get(sketch).ok_or_else(missing)?;
+            let (entity, part) = point_entity(entities, id).ok_or_else(missing)?;
+            let at = match part {
+                Some("start") => 0.0,
+                Some("end") => 1.0,
+                _ => return Err(unsupported("loft connection at a point that is no end of an entity")),
+            };
+            let name = self.features.get(sketch).ok_or_else(missing)?;
+            let section = match self.state().locate(name) {
+                Some(Located::Sketch(index)) => sketches.iter().position(|&s| s == index),
+                _ => None,
+            };
+            let Some(section) = section else {
+                return Err(unsupported("loft connection off its sections"));
+            };
+            if points[section].is_some() {
+                return Err(unsupported("loft connection with two points on a section"));
+            }
+            points[section] = Some(ProfilePoint {
+                entity: reference(self.state(), entity.clone())?,
+                at,
+            });
+        }
+        let points = points
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| unsupported("loft connection without a point on a section"))?;
+        Ok(LoftConnection { points })
     }
 
     /// A fillet of constant radius along edges and the edges of faces, with or without tangent propagation.
@@ -2703,7 +2776,16 @@ impl Builder<'_> {
                 if self.features.get(id) != Some(&name) {
                     self.further.entry(id.to_string()).or_default().pop();
                 }
-                self.insert_tool(id, name, regions, &Sweep::Loft { start: None }, operation)
+                self.insert_tool(
+                    id,
+                    name,
+                    regions,
+                    &Sweep::Loft {
+                        start: None,
+                        connections: Vec::new(),
+                    },
+                    operation,
+                )
             }
             Err(FeatureFailure {
                 error: FeatureError::Parameter(ParameterError::NothingRemoved),
@@ -3799,6 +3881,8 @@ enum Sweep {
     Loft {
         /// The point where the matching begins; none for the default of the kernel.
         start: Option<Reference>,
+        /// The connections of the program.
+        connections: Vec<LoftConnection>,
     },
 }
 
@@ -3817,7 +3901,13 @@ impl Sweep {
                 *flip,
                 operation,
             )),
-            Sweep::Loft { start } => Feature::Loft(LoftFeature::new(name, regions, start.clone(), operation)),
+            Sweep::Loft { start, connections } => Feature::Loft(LoftFeature::new(
+                name,
+                regions,
+                start.clone(),
+                connections.clone(),
+                operation,
+            )),
         }
     }
 
@@ -8349,7 +8439,6 @@ mod tests {
                 "loft endCondition",
             ),
             (", \"addGuides\" : true", "loft guides"),
-            (", \"matchConnections\" : true", "loft connections"),
             (", \"spine\" : qUnion([])", "loft spine"),
             (", \"bodyType\" : ToolBodyType.SURFACE", "loft bodyType"),
             (", \"addSections\" : true", "loft addSections"),
@@ -8365,6 +8454,82 @@ mod tests {
         let program = loft_program(LOFT_CIRCLE, &loft_rectangle(0), ", \"addGuides\" : false", "");
         let translation = translate(&program).expect("a switch that is off changes nothing");
         assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+    }
+
+    /// The connection of a loft through the points `points` (queries) and on the edges `edges`.
+    fn loft_connection(points: &[&str], edges: &[&str]) -> String {
+        format!(
+            "{{ \"connectionEntities\" : qUnion([{}]), \"connectionEdgeQueries\" : qUnion([{}]), \
+             \"connectionEdgeParameters\" : [] }}",
+            points.join(", "),
+            edges.join(", ")
+        )
+    }
+
+    /// The loft of two squares of side 6, 10 apart, with the options `more`.
+    fn twin_squares(more: &str) -> String {
+        loft_program(&loft_square(3.0, 0), &loft_square(3.0, 4), more, "")
+    }
+
+    #[test]
+    fn a_loft_connection_of_two_ends_of_lines_twists_the_loft_where_connections_are_matched() {
+        // The lower left corner below, the start of E0, to the lower right one above, the start of E5.
+        let connection = loft_connection(
+            &[
+                "sQuery(id + \"F0.wireOp\", VERTEX, \"E0.start\")",
+                "sQuery(id + \"F2.wireOp\", VERTEX, \"E5.start\")",
+            ],
+            &[],
+        );
+        let matched = format!(", \"matchConnections\" : true, \"connections\" : [{connection}]");
+        let translation = translate(&twin_squares(&matched)).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        let Some(Feature::Loft(loft)) = translation.part.features().last() else {
+            panic!("a loft");
+        };
+        let at: Vec<f64> = loft.connections()[0].points.iter().map(|p| p.at).collect();
+        assert_eq!(at, vec![0.0, 0.0], "the starts of the lines");
+        // The midpoints of the rulings from each corner to the next one make a square of half the area:
+        // 10/6 · (36 + 4 · 18 + 36), against 360 untwisted.
+        assert_volumes(&translation, &[10.0 / 6.0 * (36.0 + 4.0 * 18.0 + 36.0)]);
+
+        // Without `matchConnections` Onshape keeps the connections and does not use them.
+        let kept = format!(", \"connections\" : [{connection}]");
+        let translation = translate(&twin_squares(&kept)).expect("translated");
+        assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+        assert_volumes(&translation, &[360.0]);
+    }
+
+    #[test]
+    fn a_loft_connection_the_kernel_cannot_take_is_unsupported_with_its_reason() {
+        let below = "sQuery(id + \"F0.wireOp\", VERTEX, \"E0.start\")";
+        let above = "sQuery(id + \"F2.wireOp\", VERTEX, \"E5.start\")";
+        let model = "makeQuery(id + \"F1.planeOp\", \"CORNER\", VERTEX, {})";
+        let cases = [
+            (
+                loft_connection(&[below, above], &["sQuery(id + \"F0.wireOp\", EDGE, \"E1\")"]),
+                "loft connection on an edge",
+            ),
+            (
+                loft_connection(&[below, model], &[]),
+                "loft connection of a vertex of the model",
+            ),
+            (
+                loft_connection(&[below, "sQuery(id + \"F0.wireOp\", VERTEX, \"E1.start\")"], &[]),
+                "loft connection with two points on a section",
+            ),
+            (
+                loft_connection(&[below], &[]),
+                "loft connection without a point on a section",
+            ),
+        ];
+        for (connection, reason) in cases {
+            let more = format!(", \"matchConnections\" : true, \"connections\" : [{connection}]");
+            match translate(&twin_squares(&more)) {
+                Err(TranslationError::Unsupported(why)) => assert_eq!(why, reason),
+                other => panic!("{connection}: {:?}", other.map(|t| t.result.is_ok())),
+            }
+        }
     }
 
     #[test]
