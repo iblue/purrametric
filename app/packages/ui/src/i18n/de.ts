@@ -903,7 +903,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Loft.ConnectionsCross':
     'Die Verbindungen kreuzen sich bei {o0}: Ihre Punkte liegen dort in einer anderen Reihenfolge als um den ersten ' +
     'Querschnitt, oder zwei an einem Punkt (in der Ansicht markiert). Eine Leitkurve zählt als Verbindung durch die ' +
-    'Punkte, an denen sie die Querschnitte trifft.',
+    'Punkte, an denen sie die Querschnitte trifft. Den Button „Verbindungen zurücksetzen“ versuchen.',
   'error.Operation.Loft.GuideMissesSection':
     'Die Leitkurve {rest} trifft den äußeren Rand des Querschnitts in {o0} nicht. Jede Leitkurve trifft jeden ' +
     'Querschnitt einmal.',
