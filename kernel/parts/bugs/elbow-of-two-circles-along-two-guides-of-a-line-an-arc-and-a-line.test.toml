@@ -1,0 +1,18 @@
+description = "Bug report 2026-11-08-154554: a loft from a circle of radius 31.364 on Top to one of radius 29.888 on a plane 80 to the side of Right, along two guides drawn on Front, each a line, an arc and a line tangent to each other, picked as six curves; then two edges rounded with r = 3. The loft failed with GuideMissesSection on the arc of the first guide: each curve was a guide of its own, and none but the whole chain meets both sections. The curves that touch now form one guide each. The reported loft also had a connection from the inner guide's point on the first circle, 0.24 off it, to its point on the second; with the guides it fails as ConnectionsCross (two side edges through one point), so the test has the loft without it."
+
+# Checked: the sections and the guides are symmetric to the plane y = 0 of Front, so is the solid (centroid y = 0).
+# The volume keeps the kernel's value: the guides of 197 and 79 in length run in proportion to the parameter of the
+# loft, so the section widens to a chord of about 82 between them halfway, against diameters of 63 and 60 at the ends;
+# a mean section of some 4 500 along the centroid path of some 145 gives the order of 6.5 · 10⁵. The rims of both caps
+# are rounded all around (the round propagates along the tangent rims): four faces of the fillet.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 8
+edges = 14
+vertices = 8
+genus = 0
+volume = 667341.5596835774
+area = 40790.38886674574
+centroid = [-18.37572091912338, 0.0000000000005793908121046211, 58.12063653118786]

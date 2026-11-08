@@ -51,8 +51,9 @@ const START: SelectionField<'loft'> = optionalNameField(
 );
 
 /**
- * The field of the guides: curves of sketches or edges of bodies, in any order, each meeting the outer boundary of
- * every section once; a pick toggles one. Whether a guide meets the sections the kernel decides.
+ * The field of the guides: curves of sketches or edges of bodies, in any order; curves that touch each other form one
+ * guide, a chain that meets the outer boundary of every section once; a pick toggles one curve. Which curves form a
+ * guide and whether it meets the sections the kernel decides.
  */
 const GUIDES: SelectionField<'loft'> = nameListField(
   { id: 'guides', label: 'loft.guides', hint: 'loft.guidesHint', kinds: ['sketchCurve', 'edge'] },

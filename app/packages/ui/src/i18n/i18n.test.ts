@@ -96,6 +96,8 @@ describe('the codes of a loft', () => {
       'Operation.Loft.GuideMissesSection',
       'Operation.Loft.GuideMeetsSectionTwice',
       'Operation.Loft.GuideReverses',
+      'Operation.Loft.GuideCorner',
+      'Parameter.GuidesBranch',
     ];
     for (const locale of LOCALES) {
       for (const code of codes) {
@@ -223,6 +225,13 @@ describe('errorText', () => {
     expect(errorText('en', error, nameOf)).toBe(
       DICTIONARIES.en['error.Sketch.NotOnEntity'].replace('{o0}', '#3').replace('{o1}', '#4'),
     );
+  });
+
+  it('names the objects after the first as the rest', () => {
+    const error = { code: 'Operation.Loft.GuideMissesSection', objects: [3, 4, 5], numbers: [0, 1], position: null };
+    const text = errorText('en', error, nameOf);
+    expect(text).toContain('#3');
+    expect(text).toContain(listText('en', ['#4', '#5']));
   });
 
   it('shows a code without a text', () => {

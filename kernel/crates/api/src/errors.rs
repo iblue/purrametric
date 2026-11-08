@@ -172,6 +172,9 @@ impl Coded for ParameterError {
             ParameterError::GuideNotCurve { guide } => {
                 data.segment("GuideNotCurve").objects([guide]);
             }
+            ParameterError::GuidesBranch(curves) => {
+                data.segment("GuidesBranch").objects(curves);
+            }
             ParameterError::PathOffProfile { distance } => {
                 data.segment("PathOffProfile").number(*distance);
             }
@@ -447,6 +450,11 @@ impl Coded for LoftError {
             }
             LoftError::GuideReverses(guide) => {
                 data.segment("GuideReverses").number(f64::from(*guide));
+            }
+            LoftError::GuideCorner { guide, joint } => {
+                data.segment("GuideCorner")
+                    .number(f64::from(*guide))
+                    .number(f64::from(*joint));
             }
             LoftError::Reverses(end) => {
                 data.segment("Reverses").segment(match end {
@@ -893,7 +901,7 @@ mod tests {
         let view = error_view(
             &failure(
                 LoftError::GuideMissesSection { guide: 0, section: 1 },
-                vec![guide.clone(), sketch.clone()],
+                vec![sketch.clone(), guide.clone()],
             ),
             &mut names,
         );
@@ -902,7 +910,7 @@ mod tests {
             (
                 "Operation.Loft.GuideMissesSection",
                 vec![0.0, 1.0],
-                vec![names.id(&guide), names.id(&sketch)]
+                vec![names.id(&sketch), names.id(&guide)]
             )
         );
         let view = error_view(
@@ -922,6 +930,30 @@ mod tests {
         assert_eq!(
             (view.code.as_str(), view.objects),
             ("Parameter.GuideNotCurve", vec![names.id(&guide)])
+        );
+        let line = Name::numbered(None, Token::Line, 2);
+        let view = error_view(
+            &failure(
+                LoftError::GuideCorner { guide: 1, joint: 2 },
+                vec![guide.clone(), line.clone()],
+            ),
+            &mut names,
+        );
+        assert_eq!(
+            (view.code.as_str(), view.numbers, view.objects),
+            (
+                "Operation.Loft.GuideCorner",
+                vec![1.0, 2.0],
+                vec![names.id(&guide), names.id(&line)]
+            )
+        );
+        let view = error_view(
+            &FeatureError::Parameter(ParameterError::GuidesBranch(vec![guide.clone(), line.clone()])),
+            &mut names,
+        );
+        assert_eq!(
+            (view.code.as_str(), view.objects),
+            ("Parameter.GuidesBranch", vec![names.id(&guide), names.id(&line)])
         );
     }
 

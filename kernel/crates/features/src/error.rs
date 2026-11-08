@@ -154,6 +154,9 @@ pub enum ParameterError {
         /// The name of the point.
         guide: Name,
     },
+    /// Loft: more than two curves of the guides meet at one point of a sketch or at one vertex, so they form no chain:
+    /// the curves that meet there, by the names of their references.
+    GuidesBranch(Vec<Name>),
     /// Construction plane offset from a plane: the distance is below 0 or not a number. The distance goes along the
     /// normal of the source and has no sign; 0 is the plane of the source itself.
     DistanceNegative {

@@ -323,8 +323,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'loft.resetConnections': 'Verbindungen zurücksetzen',
   'loft.guides': 'Leitkurven',
   'loft.guidesHint':
-    'Optional: Kurven von Skizzen oder Kanten wählen, die den äußeren Rand jedes Querschnitts einmal treffen. Die ' +
-    'Seite der Ausformung folgt ihnen.',
+    'Optional: Kurven von Skizzen oder Kanten wählen, die den äußeren Rand jedes Querschnitts einmal treffen. Kurven, ' +
+    'die sich berühren, bilden eine Leitkurve und müssen tangential ineinander übergehen. Die Seite der Ausformung ' +
+    'folgt ihnen.',
   'toolBody.operationSection': 'Ergebnis',
   'toolBody.operation': 'Operation',
   'toolBody.operation.newBody': 'Neuer Körper',
@@ -790,6 +791,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'als die Ausformung Querschnitte hat. Die Verbindungen zurücksetzen.',
   'error.Parameter.GuideNotCurve':
     '{o0} ist ein Punkt und gibt keine Kurve, der die Ausformung folgen kann. Eine Kurve oder eine Kante wählen.',
+  'error.Parameter.GuidesBranch':
+    '{objects} treffen sich in einem Punkt. Kurven von Leitkurven, die sich berühren, bilden eine Leitkurve, die sich ' +
+    'nicht verzweigen kann.',
   'error.Parameter.PathOffProfile':
     'Der Pfad beginnt nicht in der Ebene des Profils (Abstand {n0} mm). Den Pfad auf dieser Ebene beginnen lassen.',
   'error.Parameter.NotPlanarFace': '{o0} ist nicht eben. Eine ebene Fläche oder eine Ebene wählen.',
@@ -900,13 +904,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Verbindungen kreuzen sich bei {o0}: Ihre Punkte liegen dort in einer anderen Reihenfolge als um den ersten ' +
     'Querschnitt, oder zwei an einem Punkt.',
   'error.Operation.Loft.GuideMissesSection':
-    'Die Leitkurve {o0} trifft den äußeren Rand des Querschnitts in {o1} nicht. Jede Leitkurve trifft jeden ' +
+    'Die Leitkurve {rest} trifft den äußeren Rand des Querschnitts in {o0} nicht. Jede Leitkurve trifft jeden ' +
     'Querschnitt einmal.',
   'error.Operation.Loft.GuideMeetsSectionTwice':
-    'Die Leitkurve {o0} trifft den äußeren Rand des Querschnitts in {o1} mehr als einmal oder läuft an ihm entlang.',
+    'Die Leitkurve {rest} trifft den äußeren Rand des Querschnitts in {o0} mehr als einmal oder läuft an ihm entlang.',
   'error.Operation.Loft.GuideReverses':
-    'Die Leitkurve {o0} durchläuft die Querschnitte nicht in ihrer Reihenfolge: Sie trifft sie in einer anderen ' +
+    'Die Leitkurve {objects} durchläuft die Querschnitte nicht in ihrer Reihenfolge: Sie trifft sie in einer anderen ' +
     'Reihenfolge oder kehrt zwischen ihnen um.',
+  'error.Operation.Loft.GuideCorner':
+    'Die Leitkurve hat eine Ecke, wo {o0} auf {o1} trifft. Die Kurven einer Leitkurve müssen tangential ineinander ' +
+    'übergehen.',
   'error.Operation.Offset.TooCurved': 'Der Versatz ist zu groß für die Krümmung der Fläche.',
   'error.Operation.Blend.LaminarEdge': '{o0} ist eine offene Kante und lässt sich nicht verrunden oder fasen.',
   'error.Operation.Blend.SlitEdge': '{o0} liegt zweimal in derselben Fläche und lässt sich nicht verrunden oder fasen.',

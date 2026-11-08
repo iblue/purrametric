@@ -416,9 +416,10 @@ pub fn loft(sections: &[LoftSection], nodes: &[f64], tol: f64) -> Result<Lofted,
 
 /// The loft surface through `sections` at the nodes `nodes` moved onto the guides of `guidance`
 /// ([`GuidedLoftSurface`]), with the curves of the sections and of the side edges in its parameter plane: the sections
-/// as for the loft ([`loft`]); a side edge along a guide between two sections the curve of the guide itself, whose
-/// parameter runs in proportion to v, with the line u = 0 or 1 as its curve in the plane; through three and more
-/// sections the v line of the surface; a side edge without a guide that of the loft, on which the surface stays.
+/// as for the loft ([`loft`]); a side edge along a guide of one curve between two sections that curve itself, whose
+/// parameter runs in proportion to v, with the line u = 0 or 1 as its curve in the plane; along a guide of several
+/// pieces ([`pm_geometry::CurveChain::as_curve`]) or through three and more sections the v line of the surface, which
+/// no single curve of the geometry is; a side edge without a guide that of the loft, on which the surface stays.
 ///
 /// Folded only into a plane ([`guided_plane`]): two segments in one plane within `tol` whose guides lie in that plane
 /// are the strip of the plane between them, bounded by the guides. The similarity that moves the loft onto its guides
@@ -450,7 +451,7 @@ pub fn loft(sections: &[LoftSection], nodes: &[f64], tol: f64) -> Result<Lofted,
 /// # Examples
 /// ```
 /// use pm_geometric_algorithms::guided_loft;
-/// use pm_geometry::{Circle, Curve, Frame, Line, LoftGuidance, LoftGuide, LoftSection, SectionMap, Surface};
+/// use pm_geometry::{Circle, Curve, CurveChain, Frame, Line, LoftGuidance, LoftGuide, LoftSection, SectionMap, Surface};
 /// use pm_numerics::Vec3;
 /// use std::f64::consts::PI;
 ///
@@ -462,7 +463,7 @@ pub fn loft(sections: &[LoftSection], nodes: &[f64], tol: f64) -> Result<Lofted,
 /// };
 /// let frame = Frame::new(Vec3::new(0.0, 0.0, 0.5), Vec3::X, Vec3::Z).expect("a frame");
 /// let bulge = Curve::Circle(Circle::new(frame, 0.5));
-/// let guide = LoftGuide { curve: bulge.clone(), parameters: vec![PI, 2.0 * PI] };
+/// let guide = LoftGuide { chain: CurveChain::single(bulge.clone(), PI, 2.0 * PI), parameters: vec![PI, 2.0 * PI] };
 /// let guidance = LoftGuidance::Ends { start: Some(guide), end: None };
 /// let lofted = guided_loft(&[piece(0.0), piece(1.0)], &[0.0, 1.0], guidance, 1e-6).expect("no fit");
 /// assert!(matches!(lofted.surface, Surface::GuidedLoft(_)));
@@ -502,7 +503,7 @@ pub fn guided_loft(
 /// [`guided_loft`]: the sections as in the plane of the loft ([`plane_of_lines`]), a side edge along a guide the guide
 /// with its curve in the plane, one without a guide the segment between the ends of the sections. Empty where the
 /// sections are no two segments in one plane, or a guide does not lie in it within the resolutions its exact curve in
-/// the plane needs ([`lies_in_plane`]); a ring has closed sections and is never a strip.
+/// the plane needs ([`lies_in_plane`]) or is no single curve; a ring has closed sections and is never a strip.
 fn guided_plane(sections: &[LoftSection], guidance: &LoftGuidance, tol: f64) -> Option<LoftParts> {
     let LoftGuidance::Ends { start, end } = guidance else {
         return None;
@@ -517,16 +518,17 @@ fn guided_plane(sections: &[LoftSection], guidance: &LoftGuidance, tol: f64) -> 
     let (surface, pcurves, mut rails) = plane_of_lines(a, x, b, y, tol)?;
     for (rail, guide) in rails.iter_mut().zip([start, end]) {
         if let Some(g) = guide {
-            let pcurve = in_plane(&g.curve, &plane)?;
-            *rail = (g.curve.clone(), g.parameters[0], g.parameters[1], pcurve);
+            let curve = g.chain.as_curve()?;
+            let pcurve = in_plane(curve, &plane)?;
+            *rail = (curve.clone(), g.parameters[0], g.parameters[1], pcurve);
         }
     }
     Some((surface, pcurves, rails))
 }
 
 /// The parts of a guided loft surface that is no plane strip, see [`guided_loft`]: the sections as for the loft
-/// ([`section_pcurves`]), a side edge along a guide between two sections the guide, through more the v line of the
-/// surface, one without a guide that of the loft `loft` under it.
+/// ([`section_pcurves`]), a side edge along a guide of one curve between two sections that curve, along one of several
+/// pieces or through more sections the v line of the surface, one without a guide that of the loft `loft` under it.
 ///
 /// # Errors
 /// [`SolveError::NotConverged`] if the fit of the piece of a section under a cubic map does not converge.
@@ -543,15 +545,18 @@ fn guided_parts(guided: &Arc<GuidedLoftSurface>, loft: &Arc<LoftSurface>) -> Res
     let (v0, vn) = (nodes[0], nodes[nodes.len() - 1]);
     let rails = [0, 1].map(|k| {
         let u = if k == 0 { 0.0 } else { 1.0 };
-        match (guides[k], sections.len()) {
+        let one_curve = guides[k]
+            .filter(|_| sections.len() == 2)
+            .and_then(|g| g.chain.as_curve().map(|curve| (g, curve)));
+        match (guides[k], one_curve) {
             (None, _) => default_rails[k].clone(),
-            (Some(g), 2) => {
+            (Some(_), Some((g, curve))) => {
                 let (t0, t1) = (g.parameters[0], g.parameters[1]);
                 let rate = (vn - v0) / (t1 - t0);
                 let pcurve = PCurve::Line2(Line2::new(Vec2::new(u, v0 - t0 * rate), Vec2::new(0.0, rate)));
-                (g.curve.clone(), t0, t1, pcurve)
+                (curve.clone(), t0, t1, pcurve)
             }
-            (Some(_), _) => {
+            (Some(_), None) => {
                 let curve = surface
                     .parameter_line(ParameterAxis::V, u)
                     .expect("a guided loft surface has every v line, without a pole");
@@ -1845,7 +1850,20 @@ mod tests {
     use super::*;
     use crate::GeometricAlgorithmsCurve;
 
-    use pm_geometry::NurbsCurve;
+    use pm_geometry::{ChainPiece, CurveChain, NurbsCurve};
+
+    /// The guide along the whole `curve` with its parameters at the sections, a chain of one piece over their hull.
+    fn guide(curve: Curve, parameters: Vec<f64>) -> LoftGuide {
+        let (lo, hi) = parameters
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &t| {
+                (lo.min(t), hi.max(t))
+            });
+        LoftGuide {
+            chain: CurveChain::single(curve, lo, hi),
+            parameters,
+        }
+    }
 
     /// A strip of a chamfer as a file writes it, ruled across in u and cubic along v between two double knots, with the
     /// parameters of the file: the surface continues beyond its rims in u, and the foot of a point just beyond its end
@@ -2824,10 +2842,7 @@ mod tests {
     /// (0, 0, 1) of radius 1 in the plane with the normal `normal`, from (0, 0, 0) at π to (0, 0, 2) at 2π.
     fn bulged_strip(normal: Vec3) -> ([LoftSection; 2], LoftGuidance) {
         let line = |z: f64| piece(Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::X)), 0.0, 2.0);
-        let guide = LoftGuide {
-            curve: circle_at(Vec3::new(0.0, 0.0, 1.0), normal, Vec3::Z, 1.0),
-            parameters: vec![PI, TAU],
-        };
+        let guide = guide(circle_at(Vec3::new(0.0, 0.0, 1.0), normal, Vec3::Z, 1.0), vec![PI, TAU]);
         let guidance = LoftGuidance::Ends {
             start: Some(guide),
             end: None,
@@ -2836,11 +2851,46 @@ mod tests {
     }
 
     #[test]
+    fn a_guide_of_two_pieces_is_the_guide_of_one_and_runs_its_side_edge_along_the_surface() {
+        // The bulge as two quarter circles: the parameter of the chain is the angle again (radius 1, from π), so the
+        // surface is the same, and the side edge is the v line of the surface, which no single curve is. In the plane
+        // of the segments the chain bounds no strip of the plane.
+        for normal in [Vec3::X, Vec3::Y] {
+            let (sections, single) = bulged_strip(normal);
+            let circle = single.guides()[0].chain.pieces()[0].curve.clone();
+            let halves = CurveChain::new(
+                vec![
+                    ChainPiece::new(circle.clone(), PI, 1.5 * PI, false),
+                    ChainPiece::new(circle, 1.5 * PI, TAU, false),
+                ],
+                false,
+            );
+            let chained = LoftGuidance::Ends {
+                start: Some(LoftGuide {
+                    chain: halves,
+                    parameters: vec![PI, TAU],
+                }),
+                end: None,
+            };
+            let one = GuidedLoftSurface::new(LoftSurface::new(sections.to_vec(), LoftBlend::new(&[0.0, 2.0])), single);
+            let l = guided(&sections, &[0.0, 2.0], chained);
+            assert!(matches!(l.surface, Surface::GuidedLoft(_)), "no strip of the plane");
+            assert!(matches!(l.rails[0].0, Curve::Surface(_)), "the v line of the surface");
+            for (u, v) in [(0.0, 0.5), (0.3, 1.0), (1.0, 1.7), (0.6, 1.5)] {
+                assert!(
+                    l.surface.eval(u, v).dist(one.eval(u, v)) < 1e-12,
+                    "the same surface at ({u}, {v})"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_guided_end_between_two_sections_runs_along_its_guide() {
         // The start bulging out of the plane of the segments and the end kept: the side edge at u = 0 is the guide
         // with its own parameter, the one at u = 1 the line of the loft.
         let (sections, guidance) = bulged_strip(Vec3::X);
-        let bulge = guidance.guides()[0].curve.clone();
+        let bulge = guidance.guides()[0].chain.as_curve().expect("one curve").clone();
         let l = guided(&sections, &[0.0, 2.0], guidance);
         assert!(matches!(l.surface, Surface::GuidedLoft(_)));
         assert_eq!(l.rails[0].0, bulge);
@@ -2855,7 +2905,7 @@ mod tests {
         // The half circle bulges out to x = −1 in the plane y = 0 of the segments: the guided surface stays in that
         // plane, the face is the plane bounded by the guide, against the guided surface itself.
         let (sections, guidance) = bulged_strip(Vec3::Y);
-        let bulge = guidance.guides()[0].curve.clone();
+        let bulge = guidance.guides()[0].chain.as_curve().expect("one curve").clone();
         let l = guided(&sections, &[0.0, 2.0], guidance);
         let Surface::Plane(plane) = &l.surface else {
             panic!("a plane, got {}", l.surface);
@@ -2887,10 +2937,7 @@ mod tests {
             pm_numerics::sqrt(r * r + 1.0),
         );
         let angle = |x: f64, z: f64| pm_numerics::atan2(-(z - 1.0), x - cx);
-        let guide = LoftGuide {
-            curve: circle,
-            parameters: vec![angle(2.0, 0.0), angle(1.6, 1.0), angle(2.0, 2.0)],
-        };
+        let guide = guide(circle, vec![angle(2.0, 0.0), angle(1.6, 1.0), angle(2.0, 2.0)]);
         let guidance = LoftGuidance::Ends {
             start: None,
             end: Some(guide),
@@ -2903,10 +2950,10 @@ mod tests {
     fn a_ring_guided_once_keeps_the_sections_and_its_orientation() {
         let ring = |z: f64| piece(circle_at(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X, 3.0), 0.0, TAU);
         let sections = [ring(0.0), ring(2.0)];
-        let meridian = LoftGuide {
-            curve: circle_at(Vec3::new(3.0, 0.0, 1.0), Vec3::Y, Vec3::X, 1.0),
-            parameters: vec![PI / 2.0, -PI / 2.0],
-        };
+        let meridian = guide(
+            circle_at(Vec3::new(3.0, 0.0, 1.0), Vec3::Y, Vec3::X, 1.0),
+            vec![PI / 2.0, -PI / 2.0],
+        );
         let guidance = LoftGuidance::Ring {
             guide: meridian,
             centres: vec![Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)],

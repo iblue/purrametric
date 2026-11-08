@@ -3191,3 +3191,47 @@ fn a_vertex_without_edges_can_be_removed() {
     world.remove_bare_vertex(v);
     assert!(world.vertices().try_get(v).is_none());
 }
+
+#[test]
+fn edges_join_into_chains_at_their_vertices_in_the_order_given() {
+    let mut world = World::new();
+    let p = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (2.0, 1.0), (5.0, 5.0), (6.0, 5.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let v: Vec<VertexId> = p.iter().map(|&q| world.add_vertex(q, None, None)).collect();
+    let segment = |world: &mut World, a: usize, b: usize, tol: Option<f64>| {
+        let line = Curve::Line(Line::new(p[a], (p[b] - p[a]).normalized().expect("apart")));
+        world.add_edge(line, 0.0, p[a].dist(p[b]), Some(v[a]), Some(v[b]), tol, None)
+    };
+    let first = segment(&mut world, 1, 0, None);
+    let second = segment(&mut world, 1, 2, Some(1e-5));
+    let third = segment(&mut world, 3, 2, None);
+    let far = segment(&mut world, 4, 5, None);
+    let ring = world.add_edge(
+        Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            1.0,
+        )),
+        0.0,
+        TAU,
+        None,
+        None,
+        None,
+        None,
+    );
+    let chains = world
+        .edge_chains(&[first, far, second, third, ring])
+        .expect("no branch");
+    assert_eq!(chains.len(), 3);
+    assert_eq!(chains[0].edges, vec![first, second, third]);
+    let reversed: Vec<bool> = chains[0].chain.pieces().iter().map(|piece| piece.reversed).collect();
+    assert_eq!(reversed, vec![true, false, true], "from the free end of the first edge");
+    assert!(chains[0].chain.pieces()[0].start().dist(p[0]) < 1e-12);
+    assert_eq!(chains[0].tol, 1e-5, "the largest tolerance of its edges");
+    assert_eq!(chains[1].edges, vec![far]);
+    assert_eq!(chains[1].tol, LINEAR_RESOLUTION);
+    assert!(chains[2].chain.is_closed(), "a ring edge on its own");
+    let branch = segment(&mut world, 1, 4, None);
+    assert_eq!(
+        world.edge_chains(&[first, second, branch]).map(|_| ()),
+        Err(pm_geometry::ChainBranch { items: vec![0, 1, 2] })
+    );
+}

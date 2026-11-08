@@ -1,6 +1,7 @@
 // The texts of the kernel's errors and of the store's notices. The kernel sends codes with data; the text is chosen
 // by the code, and the data fill its parameters: `{o0}`, `{o1}`, … are the names of the objects in order,
-// `{objects}` all of them, `{n0}`, `{n1}`, … the numbers.
+// `{objects}` all of them, `{rest}` all of them after the first (e.g. the curves of a guide after the sketch it misses),
+// `{n0}`, `{n1}`, … the numbers.
 import { PROTOCOL_VERSION, type NameId, type Revived, type ErrorView, type RequestError } from '@purrametric/protocol';
 import type { NoticeMessage } from '@purrametric/store';
 
@@ -14,6 +15,7 @@ function errorParams(locale: Locale, error: Revived<ErrorView>, nameOf: NameText
   const params: Record<string, string | number> = {
     code: error.code,
     objects: listText(locale, error.objects.map(nameOf)),
+    rest: listText(locale, error.objects.slice(1).map(nameOf)),
   };
   error.objects.forEach((name, i) => {
     params[`o${i}`] = nameOf(name);

@@ -7,9 +7,9 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_geometry::CurveEval;
 use pm_naming::{Name, NameBody, Reference, Token};
-use pm_numerics::{Vec3, sqrt};
+use pm_numerics::{Vec3, cos, sin, sqrt};
 use pm_operations::LoftError;
-use pm_sketch::{ArcEntity, EntityGeometry, PointEntity, Sketch, SketchEdit};
+use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, PointEntity, Sketch, SketchEdit};
 
 use crate::prelude::*;
 use crate::tests::{Collect, circle, created, extrude, rectangle, region_reference};
@@ -746,5 +746,214 @@ fn a_guide_off_the_sections_names_the_sketch_of_the_section() {
         failure.error,
         OperationError::Loft(LoftError::GuideMissesSection { guide: 0, section: 1 })
     );
-    assert_eq!(failure.objects, vec![arc, part.features()[smaller].name().clone()]);
+    assert_eq!(failure.objects, vec![part.features()[smaller].name().clone(), arc]);
+}
+
+/// The radius of the upper circle of [`circle_and_chain`]: where the line along the end of the arc reaches z = 4.
+fn upper_radius() -> f64 {
+    2.0 * sqrt(2.0) - 2.0
+}
+
+/// The edits of a chain of a sketch on Front, its first edit at `first` in the list of the sketch, on the side `side`
+/// of the z axis (1 or −1): up from (3, 0) to (3, 1), on along the circle of radius 2 about (1, 1) by 45° to (1 + √2,
+/// 1 + √2), and along its tangent there to ([`upper_radius`], 4); tangent at both joints. Edits 6, 7 and 8 from
+/// `first` are the line, the arc and the line.
+fn chain_edits(first: usize, side: f64) -> Vec<SketchEdit> {
+    let half = PI / 8.0;
+    let corners = [
+        (3.0, 0.0),
+        (3.0, 1.0),
+        (1.0, 1.0),
+        (1.0 + 2.0 * cos(half), 1.0 + 2.0 * sin(half)),
+        (1.0 + sqrt(2.0), 1.0 + sqrt(2.0)),
+        (upper_radius(), 4.0),
+    ];
+    let mut edits: Vec<SketchEdit> = corners
+        .map(|(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(side * x, y, 0.0),
+        })
+        .to_vec();
+    let at = |k: usize| created(first + k);
+    let line = |a: usize, b: usize| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: at(a),
+            end: at(b),
+        }),
+        construction: false,
+    };
+    edits.push(line(0, 1));
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: at(2),
+            start: at(1),
+            mid: at(3),
+            end: at(4),
+        }),
+        construction: false,
+    });
+    edits.push(line(4, 5));
+    edits
+}
+
+/// A part with circles about the z axis of radius 3 on Top and of [`upper_radius`] 4 above it, and a sketch on Front of
+/// the edits `edits`; the references to the regions of the circles, the index of the sketch on Front and the names its
+/// edits created.
+fn circle_and_chain(edits: &[SketchEdit]) -> (Part, Vec<Reference>, usize, Vec<Vec<Name>>) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (bottom, _) = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let above = above_top(&mut part, 4.0);
+    let (top, _) = sketch_on(&mut part, above, &circle(0.0, 0.0, upper_radius()));
+    let (guide, names) = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Front), edits);
+    let regions = vec![region_reference(&part, bottom, 0), region_reference(&part, top, 0)];
+    (part, regions, guide, names)
+}
+
+/// The volume of the solid of revolution of the chain of [`chain_edits`] about the z axis: π ∫ x² dz over its line up,
+/// 9; over its arc, x = 1 + 2 cos θ and z = 1 + 2 sin θ for θ in [0, π/4], π + 2 + 13√2/3; over its last line, where
+/// x falls by as much as z rises, (a³ − b³)/3 from a = 1 + √2 down to b = [`upper_radius`].
+fn chain_volume() -> f64 {
+    let (a, b) = (1.0 + sqrt(2.0), upper_radius());
+    PI * (9.0 + PI + 2.0 + 13.0 * sqrt(2.0) / 3.0 + (a * a * a - b * b * b) / 3.0)
+}
+
+#[test]
+fn lines_and_an_arc_tangent_to_each_other_are_one_guide() {
+    // The chain is a meridian: the loft of the two circles along it is the solid of its revolution.
+    let (mut part, regions, guide, names) = circle_and_chain(&chain_edits(0, 1.0));
+    let guides = [8, 6, 7].map(|k| reference(&part, guide, &names[k][0])).to_vec();
+    let at = guided_loft(&mut part, regions, guides).expect("the loft regenerates");
+    assert_close(volumes(&part, at)[0], chain_volume());
+}
+
+#[test]
+fn two_chains_of_one_sketch_are_two_guides() {
+    // The chain and its mirror image across the z axis, chosen in any order, as a user picks the curves of two guides
+    // drawn in one sketch: two guides opposite each other, the same solid of revolution.
+    let mut edits = chain_edits(0, 1.0);
+    edits.extend(chain_edits(9, -1.0));
+    let (mut part, regions, guide, names) = circle_and_chain(&edits);
+    let guides = [16, 7, 15, 6, 17, 8]
+        .map(|k| reference(&part, guide, &names[k][0]))
+        .to_vec();
+    let at = guided_loft(&mut part, regions, guides).expect("the loft regenerates");
+    assert_close(volumes(&part, at)[0], chain_volume());
+    assert!(
+        connectors_of(&part, at).connectors.is_empty(),
+        "the guides hold the side edges"
+    );
+}
+
+#[test]
+fn edges_of_a_body_that_meet_at_vertices_are_one_guide() {
+    // The region between the z axis and the chain, extruded from Front: the edges of its start cap along the chain,
+    // joined at their vertices, guide the loft as the entities of the sketch do.
+    let mut edits = chain_edits(0, 1.0);
+    for (x, y) in [(0.0, 0.0), (0.0, 4.0)] {
+        edits.push(SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        });
+    }
+    for (a, b) in [(9, 0), (5, 10), (10, 9)] {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(a),
+                end: created(b),
+            }),
+            construction: false,
+        });
+    }
+    let (mut part, regions, profile, _) = circle_and_chain(&edits);
+    let name = part.new_feature_name(Token::Extrude);
+    let block = part.insert(extrude(name, vec![region_reference(&part, profile, 0)], 2.0));
+    part.regenerate(block).expect("the block regenerates");
+    let state = part.state_after(block).expect("computed");
+    let world = state.world();
+    let on_chain = |p: Vec3| p.y.abs() < 1e-9 && p.x > 0.5;
+    let edges: Vec<Name> = world
+        .edges()
+        .iter()
+        .filter(|&(id, _)| {
+            let e = world.edge(id);
+            on_chain(e.curve().eval(e.t0())) && on_chain(e.curve().eval(e.t1())) && on_chain(e.middle())
+        })
+        .map(|(_, e)| e.name().expect("named").clone())
+        .collect();
+    assert_eq!(edges.len(), 3, "the line, the arc and the line");
+    let guides = edges.iter().map(|e| reference(&part, block, e)).collect();
+    let at = guided_loft(&mut part, regions, guides).expect("the loft regenerates");
+    let volumes = volumes(&part, at);
+    assert!(
+        volumes
+            .iter()
+            .any(|&v| (v - chain_volume()).abs() <= 1e-8 * chain_volume()),
+        "the loft among {volumes:?}"
+    );
+}
+
+#[test]
+fn a_guide_with_a_corner_names_the_two_curves_that_meet_there() {
+    // Up from (3, 0) to (3, 2), then straight to the upper circle: a corner at (3, 2), joint 1 of the chain.
+    let edits = vec![
+        SketchEdit::AddPoint {
+            position: Vec3::new(3.0, 0.0, 0.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(3.0, 2.0, 0.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(upper_radius(), 4.0, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(0),
+                end: created(1),
+            }),
+            construction: false,
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(1),
+                end: created(2),
+            }),
+            construction: false,
+        },
+    ];
+    let (mut part, regions, guide, names) = circle_and_chain(&edits);
+    let (low, high) = (names[3][0].clone(), names[4][0].clone());
+    let guides = vec![reference(&part, guide, &high), reference(&part, guide, &low)];
+    let error = guided_loft(&mut part, regions, guides).expect_err("a corner");
+    let FeatureError::Operation(failure) = error else {
+        panic!("the loft fails: {error:?}");
+    };
+    assert_eq!(
+        failure.error,
+        OperationError::Loft(LoftError::GuideCorner { guide: 0, joint: 1 })
+    );
+    assert_eq!(failure.objects, vec![low, high]);
+}
+
+#[test]
+fn three_curves_of_guides_at_one_point_form_no_chain() {
+    let mut edits = chain_edits(0, 1.0);
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(5.0, 2.0, 0.0),
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(1),
+            end: created(9),
+        }),
+        construction: false,
+    });
+    let (mut part, regions, guide, names) = circle_and_chain(&edits);
+    let branch = [6, 7, 10].map(|k| names[k][0].clone());
+    let guides = [6, 7, 8, 10].map(|k| reference(&part, guide, &names[k][0])).to_vec();
+    let error = guided_loft(&mut part, regions, guides).expect_err("a branch");
+    let FeatureError::Parameter(ParameterError::GuidesBranch(mut at)) = error else {
+        panic!("the guides branch: {error:?}");
+    };
+    at.sort();
+    let mut expected = branch.to_vec();
+    expected.sort();
+    assert_eq!(at, expected);
 }

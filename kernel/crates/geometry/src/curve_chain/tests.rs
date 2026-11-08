@@ -1,0 +1,349 @@
+use std::f64::consts::{FRAC_PI_2, PI};
+
+use super::*;
+use crate::circle::Circle;
+use crate::ellipse::Ellipse;
+use crate::frame::Frame;
+use crate::line::Line;
+use crate::test_support::motion;
+
+/// Step of the central difference quotients.
+const STEP: f64 = 1e-5;
+
+/// Accepted error of a central difference against a derivative of the chain, relative to the size of the values.
+const DIFFERENCE_TOLERANCE: f64 = 1e-5;
+
+/// Rounding of an evaluation of the chains of the tests, whose coordinates are of the order of 1.
+const ROUNDING: f64 = 1e-12;
+
+/// The piece of the line through `origin` along the unit `direction` over [0, `length`].
+fn line(origin: Vec3, direction: Vec3, length: f64) -> ChainPiece {
+    ChainPiece::new(Curve::Line(Line::new(origin, direction)), 0.0, length, false)
+}
+
+/// A line of length 2 along x to the origin, a quarter of the circle of radius 3 about (0, 3, 0) to (3, 3, 0), and a
+/// line of length 2 along y from there: tangent at both joints, of constant speed.
+fn line_arc_line() -> CurveChain {
+    let frame = Frame::new(Vec3::new(0.0, 3.0, 0.0), Vec3::Z, -Vec3::Y).expect("a frame");
+    let arc = ChainPiece::new(Curve::Circle(Circle::new(frame, 3.0)), 0.0, FRAC_PI_2, false);
+    CurveChain::new(
+        vec![
+            line(Vec3::new(-2.0, 0.0, 0.0), Vec3::X, 2.0),
+            arc,
+            line(Vec3::new(3.0, 3.0, 0.0), Vec3::Y, 2.0),
+        ],
+        false,
+    )
+}
+
+/// A line of length 2 along y to (3, 0, 0), a quarter of the ellipse with the axes 3 along x and 1 along y about the
+/// origin to (0, 1, 0), and a line of length 2 along −x from there: tangent at both joints, the ellipse running three
+/// times as fast at its end as at its start.
+fn line_ellipse_line() -> CurveChain {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    let quarter = ChainPiece::new(Curve::Ellipse(Ellipse::new(frame, 3.0, 1.0)), 0.0, FRAC_PI_2, false);
+    CurveChain::new(
+        vec![
+            line(Vec3::new(3.0, -2.0, 0.0), Vec3::Y, 2.0),
+            quarter,
+            line(Vec3::new(0.0, 1.0, 0.0), -Vec3::X, 2.0),
+        ],
+        false,
+    )
+}
+
+/// The square with corners at (0, 0), (2, 0), (2, 2) and (0, 2), counterclockwise, closed.
+fn square() -> CurveChain {
+    let corners = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let pieces = (0..4)
+        .map(|i| {
+            let (a, b) = (corners[i], corners[(i + 1) % 4]);
+            line(a, (b - a).normalized().expect("apart"), 2.0)
+        })
+        .collect();
+    CurveChain::new(pieces, true)
+}
+
+/// Samples of the range of `chain`, beyond its ends by `beyond` on both sides.
+fn samples(chain: &CurveChain, beyond: f64) -> Vec<f64> {
+    let (start, end) = chain.range();
+    let (lo, hi) = (start - beyond, end + beyond);
+    (0..=40).map(|k| lo + (hi - lo) * k as f64 / 40.0).collect()
+}
+
+/// Checks the derivatives of `chain` at `s` against central differences of the order below.
+fn check_derivatives(chain: &CurveChain, s: f64) {
+    let d = chain.derivatives(s, MAX_DERIVATIVE_ORDER);
+    assert!(d.at(0).dist(chain.eval(s)) < ROUNDING, "the point at {s}");
+    for k in 1..=MAX_DERIVATIVE_ORDER {
+        let (before, after) = (
+            chain.derivatives(s - STEP, k - 1).at(k - 1),
+            chain.derivatives(s + STEP, k - 1).at(k - 1),
+        );
+        let quotient = (after - before) * (0.5 / STEP);
+        let scale = 1.0 + d.at(k).length();
+        assert!(
+            (quotient - d.at(k)).length() < DIFFERENCE_TOLERANCE * scale,
+            "derivative {k} at {s}: {:?} against {quotient:?}",
+            d.at(k)
+        );
+    }
+}
+
+#[test]
+fn the_only_piece_along_its_curve_keeps_its_parameter() {
+    let circle = Curve::Circle(Circle::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        2.0,
+    ));
+    let chain = CurveChain::single(circle.clone(), 0.5, 2.0);
+    assert_eq!(chain.range(), (0.5, 2.0));
+    assert_eq!(chain.as_curve(), Some(&circle));
+    for s in [-1.0, 0.5, 1.3, 2.0, 4.0] {
+        assert_eq!(chain.eval(s), circle.eval(s), "the parameter of the curve, bit for bit");
+        assert_eq!(chain.piece_parameter(s), (0, s));
+        assert_eq!(chain.chain_parameter(0, s), s);
+    }
+    let reversed = chain.reversed();
+    assert_eq!(reversed.as_curve(), None, "run against its curve");
+    assert!(reversed.eval(reversed.range().0).dist(circle.eval(2.0)) < ROUNDING);
+}
+
+#[test]
+fn lines_and_arcs_run_by_arc_length_and_are_c1_at_their_joints() {
+    let chain = line_arc_line();
+    let (start, end) = chain.range();
+    assert_eq!(start, 0.0, "from the start of the first piece");
+    assert!((end - start - (4.0 + 3.0 * FRAC_PI_2)).abs() < ROUNDING);
+    for s in samples(&chain, 1.0) {
+        let speed = chain.derivatives(s, 1).at(1).length();
+        assert!((speed - 1.0).abs() < ROUNDING, "unit speed at {s}, got {speed}");
+        check_derivatives(&chain, s);
+    }
+    assert!(
+        chain.eval(2.0).dist(Vec3::ZERO) < ROUNDING,
+        "the first joint after the length of the line"
+    );
+    assert!(chain.eval(end).dist(Vec3::new(3.0, 5.0, 0.0)) < ROUNDING);
+    assert_eq!(chain.corner(1e-9), None);
+}
+
+#[test]
+fn an_ellipse_between_two_joints_runs_at_unit_speed_at_both() {
+    let chain = line_ellipse_line();
+    let maps = &chain.maps;
+    assert!(
+        (maps[1].ratio - sqrt(1.0 / 3.0)).abs() < ROUNDING,
+        "the speeds 1 and 3 at its ends"
+    );
+    assert!(
+        maps[0].ratio == 1.0 && maps[2].ratio == 1.0,
+        "affine where a piece has one joint"
+    );
+    for joint in [maps[1].from, maps[2].from] {
+        let before = chain.derivatives(joint - 1e-9, 1).at(1);
+        let after = chain.derivatives(joint, 1).at(1);
+        assert!(
+            (after.length() - 1.0).abs() < ROUNDING,
+            "unit speed after the joint at {joint}"
+        );
+        assert!((before - after).length() < 1e-8, "C1 at the joint {joint}");
+    }
+    for s in samples(&chain, 0.5) {
+        check_derivatives(&chain, s);
+    }
+    assert!(chain.eval(maps[2].from).dist(Vec3::new(0.0, 1.0, 0.0)) < ROUNDING);
+}
+
+#[test]
+fn the_parameter_of_a_piece_and_of_the_chain_invert_each_other() {
+    let mut pieces = line_ellipse_line().pieces().to_vec();
+    pieces.reverse();
+    for p in &mut pieces {
+        p.reversed = !p.reversed;
+    }
+    let chain = CurveChain::new(pieces, false);
+    assert!(chain.eval(chain.range().0).dist(Vec3::new(-2.0, 1.0, 0.0)) < ROUNDING);
+    for s in samples(&chain, 0.5) {
+        let (i, t) = chain.piece_parameter(s);
+        assert!(chain.pieces()[i].curve.eval(t).dist(chain.eval(s)) < ROUNDING);
+        assert!((chain.chain_parameter(i, t) - s).abs() < ROUNDING, "back at {s}");
+    }
+    assert_eq!(chain.reversed(), line_ellipse_line(), "reversed twice, the same chain");
+}
+
+#[test]
+fn the_boxes_hold_the_chain_and_its_derivative_also_beyond_its_ends() {
+    let chain = line_ellipse_line();
+    let (start, end) = chain.range();
+    for (s0, s1) in [
+        (start, end),
+        (start - 1.0, start + 0.3),
+        (start + 1.5, end - 1.0),
+        (end - 0.1, end + 2.0),
+    ] {
+        let (b, d) = (chain.bounding_box(s0, s1), chain.derivative_box(s0, s1));
+        for k in 0..=50 {
+            let s = s0 + (s1 - s0) * f64::from(k) / 50.0;
+            let x = chain.derivatives(s, 1);
+            assert!(
+                b.expanded(ROUNDING).contains(x.at(0)),
+                "the point at {s} in [{s0}, {s1}]"
+            );
+            assert!(
+                d.expanded(ROUNDING).contains(x.at(1)),
+                "the derivative at {s} in [{s0}, {s1}]"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_spans_end_at_the_joints_and_a_joint_begins_the_span_after_it() {
+    let chain = line_arc_line();
+    let (start, end) = chain.range();
+    let spans = chain.spans(start, end);
+    assert_eq!((spans[0], spans[spans.len() - 1]), (start, end));
+    assert!(spans.windows(2).all(|w| w[0] < w[1]), "ascending: {spans:?}");
+    for joint in [chain.maps[1].from, chain.maps[2].from] {
+        assert!(spans.contains(&joint), "the joint {joint} in {spans:?}");
+        assert_eq!(
+            chain.span_at(joint).0,
+            joint,
+            "the span that begins at the joint {joint}"
+        );
+    }
+    let (lo, hi) = chain.span_at(chain.maps[2].from - 0.5);
+    assert!(
+        lo >= chain.maps[1].from && hi == chain.maps[2].from,
+        "a span of the arc, cut at the joint"
+    );
+    assert_eq!(
+        chain.spans(chain.maps[1].from, chain.maps[1].from),
+        vec![chain.maps[1].from],
+        "no width, one span"
+    );
+    assert_eq!(
+        chain.span_at(start - 5.0).0,
+        f64::NEG_INFINITY,
+        "the line goes on before the chain"
+    );
+    assert_eq!(chain.span_at(end + 5.0).1, f64::INFINITY, "and after it");
+}
+
+#[test]
+fn a_corner_is_the_joint_where_the_tangents_turn() {
+    let corner = CurveChain::new(vec![line(Vec3::ZERO, Vec3::X, 1.0), line(Vec3::X, Vec3::Y, 1.0)], false);
+    assert_eq!(corner.corner(1e-9), Some(1));
+    assert_eq!(square().corner(1e-9), Some(1), "the first from joint 1 on");
+    let slight = CurveChain::new(
+        vec![
+            line(Vec3::ZERO, Vec3::X, 1.0),
+            line(Vec3::X, Vec3::new(1.0, 1e-12, 0.0).normalized().expect("not zero"), 1.0),
+        ],
+        false,
+    );
+    assert_eq!(
+        slight.corner(1e-9),
+        None,
+        "an angle times the shorter length within the tolerance"
+    );
+}
+
+#[test]
+fn a_closed_chain_repeats_with_its_period_and_turns_round() {
+    let chain = square();
+    assert_eq!(chain.period(), Some(8.0));
+    for s in [0.3, 2.0, 5.5] {
+        assert!(chain.eval(s + 8.0).dist(chain.eval(s)) < ROUNDING);
+        assert!(chain.eval(s - 16.0).dist(chain.eval(s)) < ROUNDING);
+    }
+    let b = chain.bounding_box(-3.0, 20.0);
+    assert!(b.contains(Vec3::ZERO) && b.contains(Vec3::new(2.0, 2.0, 0.0)));
+    let spans = chain.spans(7.0, 11.0);
+    assert_eq!(spans, vec![7.0, 8.0, 10.0, 11.0], "the joints one period on");
+    let turned = chain.starting_at(2);
+    assert!(turned.eval(turned.range().0).dist(Vec3::new(2.0, 2.0, 0.0)) < ROUNDING);
+    let (opened, origin) = chain.opened(Some((1, 1.0)));
+    assert!(!opened.is_closed());
+    assert_eq!(
+        origin,
+        vec![1, 2, 3, 0, 1],
+        "the cut piece after the cut first, before it last"
+    );
+    assert!(opened.eval(opened.range().0).dist(Vec3::new(2.0, 1.0, 0.0)) < ROUNDING);
+    let (between, origin) = chain.opened(Some((1, 2.0)));
+    assert_eq!(
+        (between.pieces().len(), origin),
+        (4, vec![2, 3, 0, 1]),
+        "at the end of a piece, between two"
+    );
+}
+
+#[test]
+fn a_lone_closed_piece_is_cut_open_once_around() {
+    let circle = Curve::Circle(Circle::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        1.0,
+    ));
+    let ring = CurveChain::new(vec![ChainPiece::new(circle, 0.0, 2.0 * PI, false)], true);
+    assert_eq!(ring.corner(1e-9), None, "no joint");
+    let (opened, origin) = ring.opened(Some((0, 1.0)));
+    assert_eq!(origin, vec![0]);
+    assert_eq!((opened.pieces()[0].t0, opened.pieces()[0].t1), (1.0, 1.0 + 2.0 * PI));
+}
+
+#[test]
+fn a_transformed_chain_is_the_chain_transformed() {
+    let chain = line_ellipse_line();
+    let t = motion();
+    let moved = chain.transformed(&t);
+    for s in samples(&chain, 0.5) {
+        assert!(moved.eval(s).dist(t.apply_point(chain.eval(s))) < 1e-9);
+    }
+}
+
+#[test]
+fn pieces_split_halve_and_order_in_their_direction_of_travel() {
+    let piece = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 0.0, 2.0, true);
+    assert_eq!((piece.start_parameter(), piece.end_parameter()), (2.0, 0.0));
+    assert_eq!(piece.ordered(1, 2), (2, 1));
+    let (first, second) = piece.halves();
+    assert_eq!((first.t0, first.t1, second.t0, second.t1), (1.0, 2.0, 0.0, 1.0));
+    assert_eq!(piece.tangent_at(0.5), -Vec3::X);
+    assert_eq!(piece.around_from(0.5).t0, -1.5);
+    assert_eq!(piece.length(), Ok(2.0));
+}
+
+#[test]
+fn items_that_share_ends_link_into_chains_in_the_order_given() {
+    // 0: 1 → 2, 1: 3 → 2, 2: 7 → 8, 3: none, 4: 3 → 4.
+    let chains = link_chains(&[Some((1, 2)), Some((3, 2)), Some((7, 8)), None, Some((3, 4))]).expect("no branch");
+    assert_eq!(chains.len(), 3);
+    assert_eq!(chains[0].items, vec![(0, false), (1, true), (4, false)]);
+    assert!(!chains[0].closed);
+    assert_eq!(
+        chains[1],
+        ChainLinks {
+            items: vec![(2, false)],
+            closed: false
+        }
+    );
+    assert_eq!(
+        chains[2],
+        ChainLinks {
+            items: vec![(3, false)],
+            closed: true
+        }
+    );
+    // The free end of the first item begins the chain, its end if its start is joined.
+    let from_end = link_chains(&[Some((2, 1)), Some((2, 3))]).expect("no branch");
+    assert_eq!(from_end[0].items, vec![(0, true), (1, false)]);
+    let ring = link_chains(&[Some((1, 2)), Some((3, 1)), Some((2, 3))]).expect("no branch");
+    assert_eq!(ring[0].items, vec![(0, false), (2, false), (1, false)]);
+    assert!(ring[0].closed);
+    assert_eq!(
+        link_chains(&[Some((1, 2)), Some((2, 3)), Some((4, 2))]),
+        Err(ChainBranch { items: vec![0, 1, 2] })
+    );
+}

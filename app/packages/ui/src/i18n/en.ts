@@ -313,8 +313,8 @@ export const en = {
   'loft.resetConnections': 'Reset connections',
   'loft.guides': 'Guides',
   'loft.guidesHint':
-    'Optional: pick curves of sketches or edges that meet the outer boundary of every section once. The side of the ' +
-    'loft follows them.',
+    'Optional: pick curves of sketches or edges that meet the outer boundary of every section once. Curves that touch ' +
+    'each other form one guide and must meet tangentially. The side of the loft follows them.',
   'toolBody.operationSection': 'Result',
   'toolBody.operation': 'Operation',
   'toolBody.operation.newBody': 'New body',
@@ -761,6 +761,8 @@ export const en = {
     'A connection has a point off the outer boundary of its section, or another number of points than the loft has ' +
     'sections. Reset the connections.',
   'error.Parameter.GuideNotCurve': '{o0} is a point and gives no curve to guide the loft. Pick a curve or an edge.',
+  'error.Parameter.GuidesBranch':
+    '{objects} meet at one point. Curves of guides that touch form one guide, which cannot branch.',
   'error.Parameter.PathOffProfile':
     'The path does not start in the plane of the profile (distance {n0} mm). Let the path begin on that plane.',
   'error.Parameter.NotPlanarFace': '{o0} is not planar. Choose a planar face or a plane.',
@@ -863,12 +865,14 @@ export const en = {
     'The connections cross at {o0}: their points lie in another order around it than around the first section, or ' +
     'two at one point.',
   'error.Operation.Loft.GuideMissesSection':
-    'The guide {o0} does not meet the outer boundary of the section in {o1}. Every guide meets every section once.',
+    'The guide {rest} does not meet the outer boundary of the section in {o0}. Every guide meets every section once.',
   'error.Operation.Loft.GuideMeetsSectionTwice':
-    'The guide {o0} meets the outer boundary of the section in {o1} more than once, or runs along it.',
+    'The guide {rest} meets the outer boundary of the section in {o0} more than once, or runs along it.',
   'error.Operation.Loft.GuideReverses':
-    'The guide {o0} does not run through the sections in their order: it meets them in another order, or turns back ' +
-    'between them.',
+    'The guide {objects} does not run through the sections in their order: it meets them in another order, or turns ' +
+    'back between them.',
+  'error.Operation.Loft.GuideCorner':
+    'The guide has a corner where {o0} meets {o1}. The curves of a guide must meet tangentially.',
   'error.Operation.Offset.TooCurved': 'The offset is too large for the curvature of the surface.',
   'error.Operation.Blend.LaminarEdge': '{o0} is an open edge and cannot be rounded or chamfered.',
   'error.Operation.Blend.SlitEdge': '{o0} lies twice in the same face and cannot be rounded or chamfered.',

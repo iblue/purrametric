@@ -40,7 +40,7 @@
 use std::collections::BTreeMap;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, SurfaceEval, representative_from};
+use pm_geometry::{CurveChain, CurveEval, SurfaceEval, representative_from};
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, TARGET_DIVISOR, Vec3, compare_exact,
     compare_with_tolerance, first_of_least, larger_exact, least_ordered_assignment, part_bounds, smaller_exact,
@@ -109,6 +109,14 @@ pub enum LoftError {
     /// The points where this guide meets the sections do not follow each other along it in the order of the sections,
     /// or its parameter turns back between them.
     GuideReverses(u32),
+    /// The pieces of this guide do not join tangentially at this joint, the start of its piece of that index: the side
+    /// faces could follow its corner only with an edge of their own.
+    GuideCorner {
+        /// The index of the guide.
+        guide: u32,
+        /// The index of the joint ([`pm_geometry::CurveChain::corner`]).
+        joint: u32,
+    },
 }
 
 /// A point on the outer loop of a section of a loft: on the edge `edge` of its sheet at the parameter `t` of the curve
@@ -136,20 +144,26 @@ pub struct SheetConnection {
     pub points: Vec<SectionPoint>,
 }
 
-/// A guide of a loft: a curve over a range of its parameter, e.g. an edge of a sketch or of a body, that the side of the
-/// loft follows. It meets the outer loop of every section once, in the order of the sections; the matching runs a side
-/// edge through those points as through the points of a connection, and the side faces beside it follow the curve
-/// between the sections ([`pm_geometry::GuidedLoftSurface`]).
+/// A guide of a loft: a chain of curves that the side of the loft follows, e.g. an entity of a sketch, lines and arcs of
+/// a sketch drawn tangent to each other, or edges of a body. It meets the outer loop of every section once, in the order
+/// of the sections; the matching runs a side edge through those points as through the points of a connection, and the
+/// side faces beside it follow the chain between the sections ([`pm_geometry::GuidedLoftSurface`]), by its parameter,
+/// which is C1 where its pieces join tangentially ([`CurveChain`]).
 ///
-/// Invariant: t0 < t1, within the domain of the curve. Established by the caller (a precondition of the loft).
+/// Decision: a chain, not a single curve, as a user draws a guide from several entities and lets them meet tangentially;
+/// the pieces must join tangentially ([`LoftError::GuideCorner`]). Rejected: a corner, which the side faces could not
+/// follow without an edge of their own along the loft.
+///
+/// Invariant: the pieces of the chain meet within `tol`, each within the domain of its curve. Established by the caller
+/// (a precondition of the loft).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SheetGuide {
-    /// The curve of the guide.
-    pub curve: Curve,
-    /// The start of its range.
-    pub t0: f64,
-    /// The end of its range.
-    pub t1: f64,
+    /// The chain of the guide.
+    pub chain: CurveChain,
+    /// The tolerance of the chain: its pieces meet within it, and join tangentially where the angle between their
+    /// tangents times the shorter of the two lies within it, e.g. the linear resolution for entities of a sketch, the
+    /// largest tolerance of the edges for edges of a body.
+    pub tol: f64,
 }
 
 /// A side edge of a loft as planned, before anything is built ([`crate::OperationsWorld::loft_rails`]).
@@ -318,7 +332,7 @@ pub(crate) struct Matching {
 pub(crate) struct GuideRun {
     /// Per section the point of its outer loop where the guide meets it, on the sheet as it is.
     pub(crate) points: Vec<SectionPoint>,
-    /// Per section the parameter of the curve of the guide there.
+    /// Per section the parameter of the chain of the guide there.
     pub(crate) parameters: Vec<f64>,
 }
 
@@ -358,8 +372,8 @@ fn index(k: usize) -> u32 {
 /// # Errors
 /// [`LoftError::TooShort`] and [`LoftError::SectionAlongLoft`] from the courses ([`courses`]);
 /// [`LoftError::LoopCountMismatch`] and [`LoftError::HolesAmbiguous`] from matching the loops ([`match_loops`]);
-/// [`LoftError::GuideMissesSection`], [`LoftError::GuideMeetsSectionTwice`] and [`LoftError::GuideReverses`] from the
-/// guides ([`guide_runs`]); [`LoftError::ConnectionsCross`] and [`LoftError::PieceTooShort`] from matching the pieces
+/// [`LoftError::GuideCorner`], [`LoftError::GuideMissesSection`], [`LoftError::GuideMeetsSectionTwice`] and
+/// [`LoftError::GuideReverses`] from the guides ([`guide_runs`]); [`LoftError::ConnectionsCross`] and [`LoftError::PieceTooShort`] from matching the pieces
 /// ([`match_chain`]). Nothing is split before all of them are decided.
 ///
 /// # Cost
@@ -465,11 +479,12 @@ fn plan_sections(
     })
 }
 
-/// Where each guide meets the outer loops of the sections: per guide and section the one point where its curve over
-/// its range meets an edge of the outer loop ([`GeometricAlgorithmsCurve::intersect_curve`] within the tolerance of
-/// the section), points of two edges at their common vertex counted once; and the parameters of the guide there, which
-/// must run one way from the first section to the last, and do so over the weights of the loft through more than two
-/// sections ([`pm_geometry::LoftGuide::runs_monotone`] is asked where the loft is built).
+/// Where each guide meets the outer loops of the sections: per guide and section the one point where a piece of its
+/// chain over its range meets an edge of the outer loop ([`GeometricAlgorithmsCurve::intersect_curve`] within the
+/// tolerance of the section), points of two edges at their common vertex and of two pieces at their joint counted once;
+/// and the parameters of the chain there, which must run one way from the first section to the last, and do so over
+/// the weights of the loft through more than two sections ([`pm_geometry::LoftGuide::runs_monotone`] is asked where the
+/// loft is built). A guide whose pieces meet at a corner ([`CurveChain::corner`] within its tolerance) fails first.
 ///
 /// # Parameters
 /// - `world`: the world of the sheets.
@@ -477,15 +492,23 @@ fn plan_sections(
 /// - `guides`: the guides.
 ///
 /// # Errors
+/// [`LoftError::GuideCorner`] where the pieces of a guide do not join tangentially;
 /// [`LoftError::GuideMissesSection`] where a guide meets no edge of a section, or the intersection fails;
 /// [`LoftError::GuideMeetsSectionTwice`] where it meets the loop at two points or runs along an edge;
 /// [`LoftError::GuideReverses`] where its parameters at the sections do not run one way.
 ///
 /// # Cost
-/// Per guide and section an intersection of two curves per edge of the outer loop.
+/// Per guide the check of its joints; per guide and section an intersection of two curves per piece of the guide and
+/// edge of the outer loop.
 fn guide_runs(world: &World, sections: &[Section], guides: &[SheetGuide]) -> Result<Vec<GuideRun>, LoftError> {
     let mut runs = Vec::with_capacity(guides.len());
     for (g, guide) in guides.iter().enumerate() {
+        if let Some(joint) = guide.chain.corner(guide.tol) {
+            return Err(LoftError::GuideCorner {
+                guide: index(g),
+                joint: index(joint),
+            });
+        }
         let mut points = Vec::with_capacity(sections.len());
         let mut parameters = Vec::with_capacity(sections.len());
         for (k, section) in sections.iter().enumerate() {
@@ -500,23 +523,25 @@ fn guide_runs(world: &World, sections: &[Section], guides: &[SheetGuide]) -> Res
             let mut hits: Vec<(f64, SectionPoint, Vec3)> = Vec::new();
             for &l in &section.profile.loops[section.outer] {
                 let edge = world.lane(l).edge();
-                let found = guide
-                    .curve
-                    .intersect_curve(edge.curve(), guide.t0, guide.t1, edge.t0(), edge.t1(), section.tol)
-                    .map_err(|_| misses)?;
-                if !found.overlaps.is_empty() {
-                    return Err(twice);
-                }
-                for p in found.points {
-                    if !hits.iter().any(|(_, _, at)| at.coincides(p.position, section.tol)) {
-                        hits.push((
-                            p.t,
-                            SectionPoint {
-                                edge: edge.id(),
-                                t: p.s,
-                            },
-                            p.position,
-                        ));
+                for (i, piece) in guide.chain.pieces().iter().enumerate() {
+                    let found = piece
+                        .curve
+                        .intersect_curve(edge.curve(), piece.t0, piece.t1, edge.t0(), edge.t1(), section.tol)
+                        .map_err(|_| misses)?;
+                    if !found.overlaps.is_empty() {
+                        return Err(twice);
+                    }
+                    for p in found.points {
+                        if !hits.iter().any(|(_, _, at)| at.coincides(p.position, section.tol)) {
+                            hits.push((
+                                guide.chain.chain_parameter(i, p.t),
+                                SectionPoint {
+                                    edge: edge.id(),
+                                    t: p.s,
+                                },
+                                p.position,
+                            ));
+                        }
                     }
                 }
             }

@@ -3806,13 +3806,15 @@ fn twisted_ring(world: &mut World, turns: f64) -> BodyId {
     let profile = crate::ProfileLoop { segments, corners };
     let frame = pm_geometry::Frame::new(Vec3::new(150.0, 0.0, 0.0), Vec3::Y, -Vec3::X).expect("not parallel");
     let path = crate::SweepPath {
-        segments: vec![crate::PathSegment {
-            curve: pm_geometry::Curve::Circle(pm_geometry::Circle::new(frame, 150.0)),
-            t0: 0.0,
-            t1: 2.0 * PI,
-            direction: Direction::Along,
-        }],
-        closed: true,
+        chain: pm_geometry::CurveChain::new(
+            vec![pm_geometry::ChainPiece::new(
+                pm_geometry::Curve::Circle(pm_geometry::Circle::new(frame, 150.0)),
+                0.0,
+                2.0 * PI,
+                false,
+            )],
+            true,
+        ),
         normal: Vec3::Y,
         twist: turns * 2.0 * PI / (2.0 * PI * 150.0),
     };

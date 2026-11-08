@@ -7,9 +7,9 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Circle, Curve, CurveEval, Ellipse, Frame, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, CurveEval, Ellipse, Frame, PCurveEval, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec3, asin, cos, sin, sqrt};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, asin, cos, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, CheckScope, Closedness, Direction, World};
 
@@ -650,10 +650,14 @@ fn connections_that_cross_fail() {
 fn arc_guide(centre: Vec3, r: f64, out: Vec3, (z0, z1): (f64, f64)) -> SheetGuide {
     let frame = Frame::new(centre, out.cross(Vec3::Z), out).expect("a horizontal direction");
     let at = |z: f64| asin((z - centre.z) / r);
+    single(Curve::Circle(Circle::new(frame, r)), at(z0), at(z1))
+}
+
+/// The guide along the one curve `curve` over [t0, t1], of the tolerance of a sketch.
+fn single(curve: Curve, t0: f64, t1: f64) -> SheetGuide {
     SheetGuide {
-        curve: Curve::Circle(Circle::new(frame, r)),
-        t0: at(z0),
-        t1: at(z1),
+        chain: CurveChain::single(curve, t0, t1),
+        tol: LINEAR_RESOLUTION,
     }
 }
 
@@ -737,11 +741,11 @@ fn a_straight_guide_between_two_sections_is_a_connection() {
     let a = sheet(&mut world, &[square_of(side, 0.0)], 0.0, false);
     let b = sheet(&mut world, &[square_of(side, h)], h, false);
     let length = ends[0].dist(ends[1]);
-    let straight = SheetGuide {
-        curve: Curve::Line(pm_geometry::Line::new(ends[0], (ends[1] - ends[0]) * (1.0 / length))),
-        t0: 0.0,
-        t1: length,
-    };
+    let straight = single(
+        Curve::Line(pm_geometry::Line::new(ends[0], (ends[1] - ends[0]) * (1.0 / length))),
+        0.0,
+        length,
+    );
     let (solid, along, faces) = lofted_along(&mut world, &[a, b], None, &[], &[straight]);
     assert_eq!(faces, faces_through);
     assert_volume(along, through);
@@ -764,7 +768,7 @@ fn a_guide_at_a_corner_moves_the_two_sides_beside_it_and_runs_along_their_edge()
     let s = sqrt(2.0) / 2.0;
     let r = (1.0 + s * s) / (2.0 * s);
     let guide = arc_guide(Vec3::new(1.0, 1.0, 1.0) - out * (r - s), r, out, (0.0, 2.0));
-    let curve = guide.curve.clone();
+    let curve = guide.chain.pieces()[0].curve.clone();
     let (solid, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &[guide]);
     assert_eq!(faces, 6);
     // The square plus at most a triangle of the full bulge on each of the two sides: 2 · ½ · 2 · s along the height.
@@ -781,10 +785,13 @@ fn a_guide_at_a_corner_moves_the_two_sides_beside_it_and_runs_along_their_edge()
 
 #[test]
 fn failures_of_guides() {
+    let piece = |from: Vec3, to: Vec3| {
+        let line = Curve::Line(pm_geometry::Line::new(from, (to - from) * (1.0 / from.dist(to))));
+        ChainPiece::new(line, 0.0, from.dist(to), false)
+    };
     let line = |from: Vec3, to: Vec3| SheetGuide {
-        curve: Curve::Line(pm_geometry::Line::new(from, (to - from) * (1.0 / from.dist(to)))),
-        t0: 0.0,
-        t1: from.dist(to),
+        chain: CurveChain::new(vec![piece(from, to)], false),
+        tol: LINEAR_RESOLUTION,
     };
     let squares = |world: &mut World, heights: &[f64]| -> Vec<BodyId> {
         heights
@@ -821,6 +828,56 @@ fn failures_of_guides() {
     let bodies = squares(&mut world, &[0.0, 3.0, 1.5]);
     let up = line(Vec3::new(-1.0, -1.0, 0.0), Vec3::new(-1.0, -1.0, 3.0));
     assert_eq!(loft(&mut world, &bodies, up), Some(LoftError::GuideReverses(0)));
+
+    // A guide up a corner of the squares that bends at half the height: a corner at its joint 1.
+    let mut world = World::new();
+    let bodies = squares(&mut world, &[0.0, 3.0]);
+    let (low, middle, high) = (
+        Vec3::new(-1.0, -1.0, 0.0),
+        Vec3::new(-1.5, -1.5, 1.5),
+        Vec3::new(-1.0, -1.0, 3.0),
+    );
+    let bent = SheetGuide {
+        chain: CurveChain::new(vec![piece(low, middle), piece(middle, high)], false),
+        tol: LINEAR_RESOLUTION,
+    };
+    assert_eq!(
+        loft(&mut world, &bodies, bent),
+        Some(LoftError::GuideCorner { guide: 0, joint: 1 })
+    );
+}
+
+#[test]
+fn a_guide_of_two_tangent_arcs_is_the_guide_of_one_and_meets_each_section_once() {
+    // The guide of the corner (1, 1) of the squares at z = 0 and 2 as two arcs that meet at the height 1: the same
+    // surface and volume as the one arc, and the side edge along it the v line of the surface, which no curve is.
+    let out = Vec3::new(1.0, 1.0, 0.0) * (1.0 / sqrt(2.0));
+    let s = sqrt(2.0) / 2.0;
+    let r = (1.0 + s * s) / (2.0 * s);
+    let whole = arc_guide(Vec3::new(1.0, 1.0, 1.0) - out * (r - s), r, out, (0.0, 2.0));
+    let one = &whole.chain.pieces()[0];
+    let middle = (one.t0 + one.t1) / 2.0;
+    let halves = SheetGuide {
+        chain: CurveChain::new(
+            vec![
+                ChainPiece::new(one.curve.clone(), one.t0, middle, false),
+                ChainPiece::new(one.curve.clone(), middle, one.t1, false),
+            ],
+            false,
+        ),
+        tol: LINEAR_RESOLUTION,
+    };
+    let loft = |guide: SheetGuide| {
+        let mut world = World::new();
+        let a = sheet(&mut world, &[square_of(2.0, 0.0)], 0.0, false);
+        let b = sheet(&mut world, &[square_of(2.0, 2.0)], 2.0, false);
+        let (_, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &[guide]);
+        (volume, faces)
+    };
+    let (volume, faces) = loft(whole);
+    let (chained, chained_faces) = loft(halves);
+    assert_eq!(chained_faces, faces);
+    assert_volume(chained, volume);
 }
 
 #[test]

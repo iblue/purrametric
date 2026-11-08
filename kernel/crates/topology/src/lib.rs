@@ -38,6 +38,7 @@
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod bits;
+mod chains;
 mod check;
 mod copy;
 mod handles;
@@ -51,6 +52,7 @@ mod split;
 mod structure;
 mod world;
 
+pub use chains::EdgeChain;
 pub use check::{CheckError, CheckScope};
 pub use handles::{
     BodyMut, BodyRef, EdgeMut, EdgeRef, FaceMut, FaceRef, GenusError, LaneMut, LaneRef, LoopRef, ShellRef, VertexMut,

@@ -1,0 +1,931 @@
+//! Chains of curves: pieces of curves joined end to end, each run in a direction of travel, and the chain as one curve
+//! with a parameter of its own. The path of a sweep and a guide of a loft are chains, e.g. a line, an arc and a line
+//! drawn tangent to each other.
+//!
+//! **Linking** ([`link_chains`]): items that share an end follow each other, exactly, by the identity of the end (a
+//! point of a sketch, a vertex of a body), without a tolerance. An end may join at most two items; every set of items
+//! connected through their ends is one chain, open (two ends join one item only) or closed. An item without ends (a
+//! circle, a ring edge) is a closed chain on its own. A chain starts at the free end of its first item in the order
+//! given (at the start of that item if both of its ends are free), a closed chain at the start of its first item, so
+//! that the same items in the same order give the same chain however they lie.
+//!
+//! **The parameter of the chain** runs through the pieces one after the other, from the parameter where the first
+//! piece starts. Over the range of piece i, from sᵢ of the width wᵢ, the fraction σ = (s − sᵢ) / wᵢ maps to the fraction
+//! τ(σ) = σ / (ρ + (1 − ρ) σ) of the range of its curve in the direction of travel, a rational linear map with the
+//! ratio ρ. τ′(0) = 1 / ρ and τ′(1) = ρ: the ratio sets the speeds at the two ends against each other, the width their
+//! product. At every joint the speed of the chain is 1 from both sides, so that a chain whose pieces join tangentially
+//! is C1. A piece with a joint at one end only (the first and the last of an open chain) is mapped affinely (ρ = 1) with
+//! the speed 1 at that joint; the only piece of a chain, without joints, keeps the parameter of its curve. Only a piece
+//! between two joints whose curve runs at different speeds at its ends (an arc of an ellipse, a NURBS curve) has a
+//! ratio other than 1. On lines and arcs of circles, whose speed is constant, the parameter is the arc length from the
+//! first joint on.
+//!
+//! Why C1: whatever follows the chain by its parameter inherits its continuity. A guided loft runs its guide in
+//! proportion to the parameter of the loft, and a speed that jumps at a joint would crease the surface there although
+//! the guide has no corner. Why rational linear: the least map that sets the speed at both ends of a piece; it keeps
+//! the curve exact and has its derivatives and its inverse in closed form. Rejected: the arc length, which has no
+//! closed form on an ellipse or a NURBS curve and no exact inverse; one NURBS curve through the chain, which an
+//! intersection curve or a curve on a surface, the curves of the edges of a body, cannot become exactly.
+//!
+//! A chain is no curve of the geometry ([`Curve`]) and no edge carries one: its pieces may meet at a corner, which
+//! whoever needs it smooth decides ([`CurveChain::corner`]), and it bounds no face.
+//!
+//! **Cost:** a chain of n pieces holds its pieces (a curve each, cheap to clone) and three numbers per piece; an
+//! evaluation finds its piece by bisection, O(log n), and evaluates one curve. Linking m items costs O(m log m).
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::hash::Hasher;
+
+use pm_numerics::{
+    BitHash, Box3, Comparison, Range, SolveError, Transform, Vec3, clamp_exact, classify, compare_exact, composed,
+    larger_exact, same_parameter, smaller_exact, sqrt,
+};
+
+use crate::curve::Curve;
+use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER};
+use crate::eval::CurveEval;
+use crate::periodic::{periods_up_to, representative_from};
+
+/// The length of the derivatives of the map of a piece: the value and the derivatives up to
+/// [`MAX_DERIVATIVE_ORDER`]. Follows from it.
+const JET: usize = MAX_DERIVATIVE_ORDER + 1;
+
+/// A piece of a chain: a range of a curve, run in a direction.
+///
+/// Invariant: t0 < t1, both finite. Established by [`ChainPiece::new`].
+///
+/// # Cost
+/// The curve (cheap to clone), two numbers and a flag.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChainPiece {
+    /// The curve.
+    pub curve: Curve,
+    /// The start of the range of the curve.
+    pub t0: f64,
+    /// The end of the range of the curve.
+    pub t1: f64,
+    /// The chain runs through the curve from t1 to t0.
+    pub reversed: bool,
+}
+
+impl ChainPiece {
+    /// The piece of `curve` over [`t0`, `t1`], run against its parameter if `reversed`.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite.
+    pub fn new(curve: Curve, t0: f64, t1: f64, reversed: bool) -> ChainPiece {
+        assert!(
+            t0.is_finite()
+                && t1.is_finite()
+                && compare_exact(t0, t1, "the range of a piece as given, checked as the precondition")
+                    == Ordering::Less,
+            "the range of a piece of a chain is finite and ascending, got [{t0}, {t1}]"
+        );
+        ChainPiece {
+            curve,
+            t0,
+            t1,
+            reversed,
+        }
+    }
+
+    /// The parameter of the curve where the piece starts in its direction of travel.
+    pub fn start_parameter(&self) -> f64 {
+        if self.reversed { self.t1 } else { self.t0 }
+    }
+
+    /// The parameter of the curve where the piece ends in its direction of travel.
+    pub fn end_parameter(&self) -> f64 {
+        if self.reversed { self.t0 } else { self.t1 }
+    }
+
+    /// The two values in the direction of travel: `(a, b)` along the curve, `(b, a)` against it, e.g. the points at t0
+    /// and t1 as the start and the end of the piece.
+    pub fn ordered<T>(&self, a: T, b: T) -> (T, T) {
+        if self.reversed { (b, a) } else { (a, b) }
+    }
+
+    /// The point where the piece starts.
+    pub fn start(&self) -> Vec3 {
+        self.curve.eval(self.start_parameter())
+    }
+
+    /// The point where the piece ends.
+    pub fn end(&self) -> Vec3 {
+        self.curve.eval(self.end_parameter())
+    }
+
+    /// The derivative of the curve at `t` in the direction of travel: negated where the piece runs against it.
+    pub fn tangent_at(&self, t: f64) -> Vec3 {
+        let d = self.curve.derivative(t);
+        if self.reversed { -d } else { d }
+    }
+
+    /// The middle of the range of the curve.
+    pub fn middle(&self) -> f64 {
+        (self.t0 + self.t1) / 2.0
+    }
+
+    /// The piece cut at the parameter `t` of its curve: the part before `t` and the part after it, in the direction of
+    /// travel.
+    ///
+    /// # Preconditions
+    /// t0 < t < t1.
+    pub fn split_at(&self, t: f64) -> (ChainPiece, ChainPiece) {
+        let part = |t0, t1| ChainPiece::new(self.curve.clone(), t0, t1, self.reversed);
+        let (low, high) = (part(self.t0, t), part(t, self.t1));
+        self.ordered(low, high)
+    }
+
+    /// The two halves of the piece at the middle of its range, in the direction of travel.
+    pub fn halves(&self) -> (ChainPiece, ChainPiece) {
+        self.split_at(self.middle())
+    }
+
+    /// The closed piece run from its parameter `t` once around: the range of the same length that starts at `t` in the
+    /// direction of travel, beyond the range of the curve where it wraps.
+    ///
+    /// # Preconditions
+    /// The curve is periodic with the length of the range as its period, `t` lies in the range.
+    pub fn around_from(&self, t: f64) -> ChainPiece {
+        let period = self.t1 - self.t0;
+        let (t0, t1) = if self.reversed {
+            (t - period, t)
+        } else {
+            (t, t + period)
+        };
+        ChainPiece::new(self.curve.clone(), t0, t1, self.reversed)
+    }
+
+    /// The arc length of the piece ([`CurveEval::length`]).
+    ///
+    /// # Errors
+    /// Those of [`CurveEval::length`].
+    pub fn length(&self) -> Result<f64, SolveError> {
+        self.curve.length(self.t0, self.t1)
+    }
+
+    /// The same piece under the motion `t`: the curve transformed, the range and the direction kept.
+    pub fn transformed(&self, t: &Transform) -> ChainPiece {
+        ChainPiece {
+            curve: self.curve.transformed(t),
+            ..self.clone()
+        }
+    }
+}
+
+impl BitHash for ChainPiece {
+    /// The curve, the range and the direction.
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.curve.bit_hash(state);
+        self.t0.bit_hash(state);
+        self.t1.bit_hash(state);
+        self.reversed.bit_hash(state);
+    }
+}
+
+/// Where a piece lies in the parameter of its chain and how its curve runs over it (see the module).
+///
+/// Invariant: `width` > 0, `ratio` > 0; `identity` only for the one piece of a chain that runs along its curve, whose
+/// `from` is then t0 and `width` the width of its range. Established by [`CurveChain::new`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PieceMap {
+    /// The parameter of the chain where the piece begins.
+    from: f64,
+    /// The width of its range in the parameter of the chain.
+    width: f64,
+    /// The ratio ρ of the rational linear map; 1 for an affine one.
+    ratio: f64,
+    /// The parameter of the chain is that of the curve.
+    identity: bool,
+}
+
+/// Pieces of curves joined end to end, and the chain as one curve with its own parameter (see the module).
+///
+/// Invariant: at least one piece; each piece begins where the one before it ends, and for a closed chain the first
+/// where the last ends, within the tolerance of whoever made it; a closed chain of one piece is a whole periodic curve;
+/// every piece is regular at its ends; `maps` has one entry per piece, each beginning where the one before ends.
+/// Established by [`CurveChain::new`] (the maps) and its caller (the rest).
+///
+/// # Cost
+/// The pieces and 32 bytes per piece.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurveChain {
+    pieces: Vec<ChainPiece>,
+    closed: bool,
+    maps: Vec<PieceMap>,
+}
+
+impl CurveChain {
+    /// The chain of `pieces`, in their order, and closed if `closed`, with its parameter (see the module).
+    ///
+    /// # Parameters
+    /// - `pieces`: the pieces in the direction of travel.
+    /// - `closed`: the last piece ends where the first begins.
+    ///
+    /// # Preconditions
+    /// The invariant of [`CurveChain`] for the pieces.
+    ///
+    /// # Cost
+    /// The derivative of every piece at both ends.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, Frame, Line};
+    /// use pm_numerics::Vec3;
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// // A line of length 2 and a quarter of a circle of radius 3 tangent to it: the parameter is the arc length.
+    /// let line = Curve::Line(Line::new(Vec3::new(-2.0, 0.0, 0.0), Vec3::X));
+    /// let frame = Frame::new(Vec3::new(0.0, 3.0, 0.0), Vec3::Z, -Vec3::Y).expect("a frame");
+    /// let arc = Curve::Circle(Circle::new(frame, 3.0));
+    /// let chain = CurveChain::new(
+    ///     vec![ChainPiece::new(line, 0.0, 2.0, false), ChainPiece::new(arc, 0.0, FRAC_PI_2, false)],
+    ///     false,
+    /// );
+    /// let (start, end) = chain.range();
+    /// assert!((end - start - (2.0 + 3.0 * FRAC_PI_2)).abs() < 1e-12);
+    /// ```
+    pub fn new(pieces: Vec<ChainPiece>, closed: bool) -> CurveChain {
+        assert!(!pieces.is_empty(), "a chain has at least one piece");
+        let n = pieces.len();
+        let looped = closed && n > 1;
+        let mut from = pieces[0].start_parameter();
+        let mut maps = Vec::with_capacity(n);
+        for (i, piece) in pieces.iter().enumerate() {
+            let span = piece.t1 - piece.t0;
+            let speed = |t: f64| {
+                let s = piece.curve.derivative(t).length();
+                assert!(
+                    compare_exact(s, 0.0, "a length, whose sign is the precondition checked") == Ordering::Greater,
+                    "a piece of a chain is regular at its ends"
+                );
+                s
+            };
+            let (before, after) = (looped || i > 0, looped || i + 1 < n);
+            let (c0, c1) = (speed(piece.start_parameter()), speed(piece.end_parameter()));
+            let (width, ratio) = match (before, after) {
+                (true, true) => (span * sqrt(c0 * c1), sqrt(c0 / c1)),
+                (false, true) => (span * c1, 1.0),
+                (true, false) => (span * c0, 1.0),
+                (false, false) => (span, 1.0),
+            };
+            maps.push(PieceMap {
+                from,
+                width,
+                ratio,
+                identity: !before && !after && !piece.reversed,
+            });
+            from += width;
+        }
+        CurveChain { pieces, closed, maps }
+    }
+
+    /// The chain of the one piece of `curve` over [`t0`, `t1`] along its parameter, which is then the parameter of the
+    /// chain.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite; the curve is regular at both.
+    pub fn single(curve: Curve, t0: f64, t1: f64) -> CurveChain {
+        CurveChain::new(vec![ChainPiece::new(curve, t0, t1, false)], false)
+    }
+
+    /// The pieces in the direction of travel.
+    pub fn pieces(&self) -> &[ChainPiece] {
+        &self.pieces
+    }
+
+    /// True if the last piece ends where the first begins.
+    pub fn is_closed(&self) -> bool {
+        self.closed
+    }
+
+    /// The curve whose parameter is that of the chain: that of the only piece of a chain that runs along it; empty for a
+    /// chain of several pieces or one run against its curve.
+    pub fn as_curve(&self) -> Option<&Curve> {
+        self.maps[0].identity.then(|| &self.pieces[0].curve)
+    }
+
+    /// The range of the parameter of the chain, from the start of its first piece to the end of its last.
+    pub fn range(&self) -> (f64, f64) {
+        let last = self.maps[self.maps.len() - 1];
+        (self.maps[0].from, last.from + last.width)
+    }
+
+    /// The period of the parameter of a closed chain: the width of its range; empty for an open chain.
+    pub fn period(&self) -> Option<f64> {
+        self.closed.then(|| {
+            let (start, end) = self.range();
+            end - start
+        })
+    }
+
+    /// The first joint where the pieces do not join tangentially: the angle between their tangents there times the
+    /// length of the shorter of the two pieces above `tol`, the rule for directions the kernel decides with everywhere.
+    /// Joint j lies at the start of piece j, between it and the piece before; joint 0 only in a closed chain of several
+    /// pieces, where the joints are visited from joint 1 on, as the pieces follow each other.
+    ///
+    /// # Parameters
+    /// - `tol`: the tolerance of the chain, e.g. the linear resolution for a chain of entities of a sketch.
+    ///
+    /// # Returns
+    /// The index of the joint; empty for a chain without a corner.
+    ///
+    /// # Cost
+    /// Per joint two derivatives and the lengths of two pieces.
+    pub fn corner(&self, tol: f64) -> Option<usize> {
+        let n = self.pieces.len();
+        let joints = if self.closed && n > 1 { n } else { n - 1 };
+        (1..=joints).map(|j| j % n).find(|&j| {
+            let (a, b) = (&self.pieces[(j + n - 1) % n], &self.pieces[j]);
+            let angle = a.tangent_at(a.end_parameter()).angle(b.tangent_at(b.start_parameter()));
+            let length = |p: &ChainPiece| p.length().unwrap_or(f64::INFINITY);
+            let shorter = smaller_exact(
+                length(a),
+                length(b),
+                "lengths of two pieces, the shorter of which is the lever; a tie changes nothing",
+            );
+            // An angle is not negative; within the tolerance the pieces join tangentially.
+            match classify(angle * shorter, tol) {
+                Comparison::Less | Comparison::Within => false,
+                Comparison::Greater => true,
+            }
+        })
+    }
+
+    /// The arc length of the chain, the sum of those of its pieces.
+    ///
+    /// # Errors
+    /// Those of [`CurveEval::length`] for a piece.
+    ///
+    /// # Cost
+    /// The length of every piece.
+    pub fn length(&self) -> Result<f64, SolveError> {
+        self.pieces.iter().map(ChainPiece::length).sum()
+    }
+
+    /// The same chain run the other way: the pieces in the opposite order, each reversed.
+    ///
+    /// # Cost
+    /// O(pieces), a clone of every curve.
+    pub fn reversed(&self) -> CurveChain {
+        let pieces = self
+            .pieces
+            .iter()
+            .rev()
+            .map(|p| ChainPiece {
+                reversed: !p.reversed,
+                ..p.clone()
+            })
+            .collect();
+        CurveChain::new(pieces, self.closed)
+    }
+
+    /// The closed chain begun at the start of its piece `piece`: the pieces turned round so that it is the first.
+    ///
+    /// # Preconditions
+    /// The chain is closed, `piece` is below the number of its pieces.
+    ///
+    /// # Cost
+    /// O(pieces), a clone of every curve.
+    pub fn starting_at(&self, piece: usize) -> CurveChain {
+        assert!(
+            self.closed && piece < self.pieces.len(),
+            "a closed chain of {} pieces starts at one of them, got {piece}",
+            self.pieces.len()
+        );
+        let mut pieces = self.pieces.clone();
+        pieces.rotate_left(piece);
+        CurveChain::new(pieces, true)
+    }
+
+    /// The closed chain cut open: the same way from the parameter `t` of the curve of the piece `piece` once around to
+    /// the same point, or from the start of the chain for None. Returns the open chain and, per piece, the piece of this
+    /// chain it comes from: a piece cut at `t` gives its part after `t` first and its part before `t` last, a `t` at an
+    /// end of a piece (the same parameter) cuts between two pieces, and a lone closed piece stays one piece, whose
+    /// range starts at `t` and may run beyond that of its curve.
+    ///
+    /// # Preconditions
+    /// The chain is closed; `piece` is below the number of pieces; `t` lies in the range of the piece; a lone piece is
+    /// a curve periodic in its parameter (a circle or an ellipse).
+    ///
+    /// # Cost
+    /// O(pieces), a clone of every curve.
+    pub fn opened(&self, at: Option<(usize, f64)>) -> (CurveChain, Vec<usize>) {
+        assert!(self.closed, "only a closed chain is cut open");
+        let n = self.pieces.len();
+        let mut pieces = Vec::with_capacity(n + 1);
+        let mut origin = Vec::with_capacity(n + 1);
+        match at {
+            None => {
+                pieces.extend_from_slice(&self.pieces);
+                origin.extend(0..n);
+            }
+            Some((k, t)) if n == 1 => {
+                assert!(k == 0, "a chain of one piece is cut in piece 0, got {k}");
+                pieces.push(self.pieces[0].around_from(t));
+                origin.push(0);
+            }
+            Some((k, t)) => {
+                assert!(k < n, "a chain of {n} pieces is cut in one of them, got {k}");
+                let cut = &self.pieces[k];
+                let first = if same_parameter(t, cut.start_parameter()) {
+                    Some(k)
+                } else if same_parameter(t, cut.end_parameter()) {
+                    Some((k + 1) % n)
+                } else {
+                    None
+                };
+                if let Some(first) = first {
+                    for i in 0..n {
+                        pieces.push(self.pieces[(first + i) % n].clone());
+                        origin.push((first + i) % n);
+                    }
+                } else {
+                    let (before, after) = cut.split_at(t);
+                    pieces.push(after);
+                    origin.push(k);
+                    for i in 1..n {
+                        pieces.push(self.pieces[(k + i) % n].clone());
+                        origin.push((k + i) % n);
+                    }
+                    pieces.push(before);
+                    origin.push(k);
+                }
+            }
+        }
+        (CurveChain::new(pieces, false), origin)
+    }
+
+    /// The same chain under the motion `t`: the curves transformed, the parameter kept.
+    ///
+    /// # Preconditions
+    /// `t` keeps lengths (a rigid motion, possibly with a mirror), so that it keeps the speeds of the curves.
+    pub fn transformed(&self, t: &Transform) -> CurveChain {
+        CurveChain {
+            pieces: self.pieces.iter().map(|p| p.transformed(t)).collect(),
+            closed: self.closed,
+            maps: self.maps.clone(),
+        }
+    }
+
+    /// The piece at the parameter `s` of the chain and the parameter of its curve there. An open chain goes on beyond
+    /// its ends along its first and its last piece; a closed chain repeats with its period. At a joint the piece that
+    /// begins there.
+    ///
+    /// # Cost
+    /// O(log pieces).
+    pub fn piece_parameter(&self, s: f64) -> (usize, f64) {
+        let (i, s) = self.located(s);
+        (i, self.curve_parameter(i, s))
+    }
+
+    /// The parameter of the chain where the curve of the piece `piece` is at its parameter `t`, the inverse of
+    /// [`CurveChain::piece_parameter`]; for a closed chain the one in the range of the chain.
+    ///
+    /// # Preconditions
+    /// `piece` is below the number of pieces; `t` lies in the range of the piece, or beyond it only at an open end of
+    /// the chain.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn chain_parameter(&self, piece: usize, t: f64) -> f64 {
+        let (p, m) = (&self.pieces[piece], self.maps[piece]);
+        if m.identity {
+            return t;
+        }
+        let tau = (t - p.start_parameter()) / (p.end_parameter() - p.start_parameter());
+        let sigma = m.ratio * tau / (1.0 - (1.0 - m.ratio) * tau);
+        m.from + m.width * sigma
+    }
+
+    /// The point of the chain at its parameter `s`.
+    pub fn eval(&self, s: f64) -> Vec3 {
+        let (i, t) = self.piece_parameter(s);
+        self.pieces[i].curve.eval(t)
+    }
+
+    /// The point of the chain at its parameter `s` and its derivatives up to `order`, those of the curve of the piece
+    /// there composed with its map by the rule of Faà di Bruno ([`composed`]). At a joint those of the piece that begins
+    /// there; the first derivative is the same from both sides where the pieces join tangentially.
+    ///
+    /// # Preconditions
+    /// `order` ≤ [`MAX_DERIVATIVE_ORDER`].
+    ///
+    /// # Cost
+    /// One evaluation of the derivatives of a curve, O(log pieces) to find it.
+    pub fn derivatives(&self, s: f64, order: usize) -> CurveDerivatives {
+        let (i, s) = self.located(s);
+        let inner = self.map_jet(i, s, order);
+        let c = self.pieces[i].curve.derivatives(inner[0], order);
+        let outer = std::array::from_fn(|k| if k <= order { c.at(k) } else { Vec3::ZERO });
+        let along = composed(outer, inner);
+        let mut d = CurveDerivatives::new(order);
+        for (k, &value) in along.iter().enumerate().take(order + 1) {
+            d.set(k, value);
+        }
+        d
+    }
+
+    /// A box that surely contains the chain over [s0, s1]: the union of the boxes of the curves of its pieces over the
+    /// parts of their ranges that the range covers.
+    ///
+    /// # Preconditions
+    /// s0 ≤ s1, both finite.
+    ///
+    /// # Cost
+    /// A box of a curve per piece the range covers.
+    pub fn bounding_box(&self, s0: f64, s1: f64) -> Box3 {
+        self.parts(s0, s1).into_iter().fold(Box3::empty(), |b, part| {
+            let (t0, t1) = self.curve_range(part);
+            b.union(&self.pieces[part.piece].curve.bounding_box(t0, t1))
+        })
+    }
+
+    /// A box that surely contains the derivative of the chain over [s0, s1]: per piece the box of the derivative of its
+    /// curve over the part of its range times the range of the slope of its map there, which is monotone (the
+    /// denominator of the map is linear), so that the slopes at the two ends bound it.
+    ///
+    /// # Preconditions
+    /// s0 ≤ s1, both finite.
+    ///
+    /// # Cost
+    /// A derivative box of a curve per piece the range covers.
+    pub fn derivative_box(&self, s0: f64, s1: f64) -> Box3 {
+        self.parts(s0, s1).into_iter().fold(Box3::empty(), |b, part| {
+            let (t0, t1) = self.curve_range(part);
+            let d = self.pieces[part.piece].curve.derivative_box(t0, t1);
+            let slope = |s: f64| self.map_jet(part.piece, s, 1)[1];
+            let rate = Range::spanning(slope(part.lo), slope(part.hi));
+            let scaled = |lo: f64, hi: f64| Range::new(lo, hi).times(rate);
+            let (x, y, z) = (
+                scaled(d.min.x, d.max.x),
+                scaled(d.min.y, d.max.y),
+                scaled(d.min.z, d.max.z),
+            );
+            b.union(&Box3::new(
+                Vec3::new(x.lo(), y.lo(), z.lo()),
+                Vec3::new(x.hi(), y.hi(), z.hi()),
+            ))
+        })
+    }
+
+    /// The boundaries of the spans of the chain in [s0, s1], ascending, with s0 and s1 (once for a range of no width):
+    /// the joints and the boundaries of the spans of the curves of the pieces, mapped to the parameter of the chain.
+    ///
+    /// # Preconditions
+    /// s0 ≤ s1, both finite.
+    ///
+    /// # Cost
+    /// The spans of the curve of every piece the range covers; two allocations.
+    pub fn spans(&self, s0: f64, s1: f64) -> Vec<f64> {
+        let mut inner = Vec::new();
+        for part in self.parts(s0, s1) {
+            // The ends of the part exactly, the inner boundaries of the spans of its curve mapped.
+            inner.push(part.offset + part.lo);
+            inner.push(part.offset + part.hi);
+            let (t0, t1) = self.curve_range(part);
+            let spans = self.pieces[part.piece].curve.spans(t0, t1);
+            if spans.len() > 2 {
+                for &t in &spans[1..spans.len() - 1] {
+                    inner.push(part.offset + self.chain_parameter(part.piece, t));
+                }
+            }
+        }
+        let inside = |x: &f64| {
+            compare_exact(*x, s0, "a boundary of a span against the range asked") == Ordering::Greater
+                && compare_exact(*x, s1, "a boundary of a span against the range asked") == Ordering::Less
+        };
+        inner.retain(inside);
+        inner.sort_by(|a, b| compare_exact(*a, *b, "boundaries of spans, sorted"));
+        inner.dedup_by(|a, b| compare_exact(*a, *b, "boundaries of spans, one of each") == Ordering::Equal);
+        let mut spans = Vec::with_capacity(inner.len() + 2);
+        spans.push(s0);
+        spans.extend(inner);
+        if compare_exact(s0, s1, "the ends of a range as given: of no width they are one") == Ordering::Less {
+            spans.push(s1);
+        }
+        spans
+    }
+
+    /// The span of the chain that contains `s`, as [`CurveChain::spans`] divides it: the span of the curve of the piece
+    /// there mapped to the parameter of the chain and cut at the joints; ±∞ where it reaches beyond an open end of the
+    /// chain over a single span of the curve. On the boundary of two spans the one that begins there.
+    ///
+    /// # Cost
+    /// The span of a curve, O(log pieces) to find it.
+    pub fn span_at(&self, s: f64) -> (f64, f64) {
+        let (i, local) = self.located(s);
+        let offset = s - local;
+        let (p, m) = (&self.pieces[i], self.maps[i]);
+        let t = self.curve_parameter(i, local);
+        let (a, b) = p.curve.span_at(t);
+        let n = self.pieces.len();
+        let looped = self.closed && n > 1;
+        let (open_start, open_end) = (!looped && i == 0, !looped && i + 1 == n);
+        // The bounds of the span in the direction of travel, each mapped where it lies in the piece, or at the end of
+        // the piece where it lies beyond and the chain goes on there.
+        let (before, after) = p.ordered(a, b);
+        let lower = if open_start && !before.is_finite() {
+            f64::NEG_INFINITY
+        } else {
+            self.bound_in(i, before, open_start)
+        };
+        let upper = if open_end && !after.is_finite() {
+            f64::INFINITY
+        } else {
+            self.bound_in(i, after, open_end)
+        };
+        let lower = if open_start { lower } else { larger(lower, m.from) };
+        let upper = if open_end {
+            upper
+        } else {
+            smaller_exact(
+                upper,
+                m.from + m.width,
+                "a bound of a span against the end of its piece; a tie is either",
+            )
+        };
+        (offset + lower, offset + upper)
+    }
+
+    /// The piece at the parameter `s` and `s` moved by whole periods into the range of a closed chain.
+    fn located(&self, s: f64) -> (usize, f64) {
+        let s = match self.period() {
+            Some(period) => representative_from(s, self.range().0, period),
+            None => s,
+        };
+        let n = self.maps.len();
+        // The pieces whose start lies at or below s, the last of them; the first piece for an s before the chain.
+        let i = self.maps[1..]
+            .partition_point(|m| {
+                compare_exact(
+                    m.from,
+                    s,
+                    "a parameter against the starts of the pieces, at a joint the next",
+                ) != Ordering::Greater
+            })
+            .min(n - 1);
+        (i, s)
+    }
+
+    /// The parameter of the curve of piece `i` at the parameter `s` of the chain, in the range of the chain.
+    fn curve_parameter(&self, i: usize, s: f64) -> f64 {
+        self.map_jet(i, s, 0)[0]
+    }
+
+    /// The parameter of the curve of piece `i` and its derivatives up to `order` with respect to the parameter `s` of
+    /// the chain, the places above the order 0: t = t_start + (t_end − t_start) τ(σ) with σ = (s − from) / width and
+    /// τ^(k)(σ) = (−1)^(k+1) k! ρ (1 − ρ)^(k−1) / D^(k+1), D = ρ + (1 − ρ) σ.
+    fn map_jet(&self, i: usize, s: f64, order: usize) -> [f64; JET] {
+        let (p, m) = (&self.pieces[i], self.maps[i]);
+        let mut jet = [0.0; JET];
+        if m.identity {
+            jet[0] = s;
+            if order > 0 {
+                jet[1] = 1.0;
+            }
+            return jet;
+        }
+        let (start, end) = (p.start_parameter(), p.end_parameter());
+        let sigma = (s - m.from) / m.width;
+        let rho = m.ratio;
+        let d = rho + (1.0 - rho) * sigma;
+        jet[0] = start + (end - start) * (sigma / d);
+        let h = 1.0 / m.width;
+        // t^(k+1) / t^(k) = −(k + 1) (1 − ρ) h / D, from t′ = (t_end − t_start) ρ h / D².
+        let mut value = (end - start) * rho * h / (d * d);
+        for (k, place) in jet.iter_mut().enumerate().take(order + 1).skip(1) {
+            *place = value;
+            value *= -((k + 1) as f64) * (1.0 - rho) * h / d;
+        }
+        jet
+    }
+
+    /// The parameter of the chain of the bound `t` of a span of the curve of piece `i`: mapped where it lies in the
+    /// range of the piece, or beyond it where `beyond` lets the chain go on; otherwise at the end of the piece it passes.
+    fn bound_in(&self, i: usize, t: f64, beyond: bool) -> f64 {
+        let p = &self.pieces[i];
+        let t = if beyond {
+            t
+        } else {
+            clamp_exact(t, p.t0, p.t1, "a bound of a span held to the range of its piece")
+        };
+        self.chain_parameter(i, t)
+    }
+
+    /// The parts of the pieces that the range [s0, s1] covers, in order: an open chain goes on beyond its ends along
+    /// its first and its last piece, a closed chain repeats with its period.
+    fn parts(&self, s0: f64, s1: f64) -> Vec<Part> {
+        assert!(
+            s0.is_finite()
+                && s1.is_finite()
+                && compare_exact(s0, s1, "a range as given, checked as the precondition") != Ordering::Greater,
+            "a range of a chain is finite and ascending, got [{s0}, {s1}]"
+        );
+        let n = self.pieces.len();
+        let (start, end) = self.range();
+        let mut parts = Vec::new();
+        let (first_offset, period) = match self.period() {
+            Some(period) => (period * periods_up_to(start, s0, period), Some(period)),
+            None => (0.0, None),
+        };
+        let mut offset = first_offset;
+        loop {
+            for (i, m) in self.maps.iter().enumerate() {
+                let open = period.is_none();
+                let lo = if open && i == 0 {
+                    f64::NEG_INFINITY
+                } else {
+                    offset + m.from
+                };
+                let hi = if open && i + 1 == n {
+                    f64::INFINITY
+                } else {
+                    offset + m.from + m.width
+                };
+                let (a, b) = (
+                    larger(s0, lo),
+                    smaller_exact(s1, hi, "the end of a range against that of a piece"),
+                );
+                if compare_exact(a, b, "the ends of the part of a piece in a range") != Ordering::Greater {
+                    parts.push(Part {
+                        piece: i,
+                        lo: a - offset,
+                        hi: b - offset,
+                        offset,
+                    });
+                }
+            }
+            match period {
+                Some(p)
+                    if compare_exact(offset + end, s1, "the end of a period against the range") == Ordering::Less =>
+                {
+                    offset += p;
+                }
+                Some(_) | None => break,
+            }
+        }
+        parts
+    }
+
+    /// The range of the curve of the part `part`, ascending.
+    fn curve_range(&self, part: Part) -> (f64, f64) {
+        let (a, b) = (
+            self.curve_parameter(part.piece, part.lo),
+            self.curve_parameter(part.piece, part.hi),
+        );
+        if self.pieces[part.piece].reversed {
+            (b, a)
+        } else {
+            (a, b)
+        }
+    }
+}
+
+/// The larger of two parameters; a tie is either.
+fn larger(a: f64, b: f64) -> f64 {
+    larger_exact(
+        a,
+        b,
+        "two parameters of a chain, the larger of which bounds; a tie is either",
+    )
+}
+
+/// The part of a piece in a range of a chain ([`CurveChain::parts`]).
+#[derive(Clone, Copy, Debug)]
+struct Part {
+    /// The piece.
+    piece: usize,
+    /// The start of the part in the parameter of the chain, in the range of the chain.
+    lo: f64,
+    /// Its end.
+    hi: f64,
+    /// The whole number of periods of a closed chain by which the part lies beyond the range of the chain, as a
+    /// parameter; 0 for an open chain.
+    offset: f64,
+}
+
+impl BitHash for CurveChain {
+    /// The number of pieces, the pieces, and whether it is closed; the maps follow from them.
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        (self.pieces.len() as u64).bit_hash(state);
+        for p in &self.pieces {
+            p.bit_hash(state);
+        }
+        self.closed.bit_hash(state);
+    }
+}
+
+/// How items that share their ends follow each other in one chain ([`link_chains`]).
+///
+/// Invariant: at least one item; every item of the input in at most one chain; consecutive items share an end, and
+/// the last and the first of a closed chain. Established by [`link_chains`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChainLinks {
+    /// The items in the direction of travel, each with whether it is run from its end to its start.
+    pub items: Vec<(usize, bool)>,
+    /// The last item ends where the first begins.
+    pub closed: bool,
+}
+
+/// Items that meet at one end in more than two: no chain runs through them ([`link_chains`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChainBranch {
+    /// The items at the end, ascending.
+    pub items: Vec<usize>,
+}
+
+/// The chains that items form through the ends they share (see the module).
+///
+/// # Parameters
+/// - `ends`: per item its start and its end, e.g. the points of an entity of a sketch or the vertices of an edge; empty
+///   for an item without ends, a closed curve.
+///
+/// # Returns
+/// The chains, ordered by their first item in the order given; every item lies in one of them.
+///
+/// # Errors
+/// [`ChainBranch`] with the items at the first end (in the order of the ends) that more than two items share.
+///
+/// # Cost
+/// O(m log m) for m items.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::link_chains;
+///
+/// // Two items from 1 to 2 and from 3 to 2 form one chain from 1, the second item reversed; the third is closed.
+/// let chains = link_chains(&[Some((1, 2)), Some((3, 2)), None]).expect("no branch");
+/// assert_eq!(chains[0].items, vec![(0, false), (1, true)]);
+/// assert!(chains[1].closed);
+/// ```
+pub fn link_chains<K: Ord + Copy>(ends: &[Option<(K, K)>]) -> Result<Vec<ChainLinks>, ChainBranch> {
+    let mut at: BTreeMap<K, Vec<usize>> = BTreeMap::new();
+    for (i, e) in ends.iter().enumerate() {
+        if let Some((s, e)) = *e {
+            at.entry(s).or_default().push(i);
+            at.entry(e).or_default().push(i);
+        }
+    }
+    if let Some(list) = at.values().find(|list| list.len() > 2) {
+        let mut items = list.clone();
+        items.sort_unstable();
+        items.dedup();
+        return Err(ChainBranch { items });
+    }
+    let mut visited = vec![false; ends.len()];
+    let mut chains = Vec::new();
+    for first in 0..ends.len() {
+        if visited[first] {
+            continue;
+        }
+        let Some(_) = ends[first] else {
+            visited[first] = true;
+            chains.push(ChainLinks {
+                items: vec![(first, false)],
+                closed: true,
+            });
+            continue;
+        };
+        // The items connected to the first, in the order given.
+        let mut component = vec![first];
+        let mut seen = vec![first];
+        while let Some(i) = seen.pop() {
+            let (s, e) = ends[i].expect("an item with neighbours has ends");
+            for j in at[&s].iter().chain(&at[&e]).copied() {
+                if !component.contains(&j) {
+                    component.push(j);
+                    seen.push(j);
+                }
+            }
+        }
+        component.sort_unstable();
+        let ends_of = |i: usize| ends[i].expect("the items of a component have ends");
+        let open_end = |i: usize| {
+            let (s, e) = ends_of(i);
+            [s, e].into_iter().find(|p| at[p].len() == 1)
+        };
+        let first_open = component.iter().find_map(|&i| open_end(i).map(|p| (i, p)));
+        let closed = first_open.is_none();
+        let (mut current, mut point) = first_open.unwrap_or((component[0], ends_of(component[0]).0));
+        let mut items = Vec::with_capacity(component.len());
+        loop {
+            visited[current] = true;
+            let (s, e) = ends_of(current);
+            let reversed = point != s;
+            items.push((current, reversed));
+            point = if reversed { s } else { e };
+            match at[&point].iter().find(|&&j| !visited[j]) {
+                Some(&next) => current = next,
+                None => break,
+            }
+        }
+        chains.push(ChainLinks { items, closed });
+    }
+    Ok(chains)
+}
+
+#[cfg(test)]
+mod tests;

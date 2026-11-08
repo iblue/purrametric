@@ -7,7 +7,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use pm_analysis::prelude::*;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, PCurveEval, Surface};
+use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, CurveEval, Frame, Line, PCurveEval, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::{Transform, Vec3, sin, tan};
 use pm_oriented_geometry::prelude::*;
@@ -15,7 +15,7 @@ use pm_topology::{BodyId, CheckScope, Closedness, Direction, EdgeId, World};
 
 use crate::prelude::*;
 use crate::tests::{assert_mesh_encloses, circle, entity, name, name_edges_and_vertices, segment, sheet};
-use crate::{PathSegment, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath};
+use crate::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath};
 
 /// The axis of the revolutions: the y axis, in the ground plane of the profiles.
 fn y_axis() -> Line {
@@ -338,25 +338,25 @@ fn square() -> ProfileLoop {
 }
 
 /// The segment of a line from `a` to `b`.
-fn straight(a: Vec3, b: Vec3) -> PathSegment {
+fn straight(a: Vec3, b: Vec3) -> ChainPiece {
     let d = b - a;
-    PathSegment {
-        curve: Curve::Line(Line::new(a, d * (1.0 / d.length()))),
-        t0: 0.0,
-        t1: d.length(),
-        direction: Direction::Along,
-    }
+    ChainPiece::new(
+        Curve::Line(Line::new(a, d * (1.0 / d.length()))),
+        0.0,
+        d.length(),
+        false,
+    )
 }
 
 /// The arc about `centre` with the axis `axis` from `from` by `angle`, counterclockwise about the axis.
-fn arc(centre: Vec3, axis: Vec3, from: Vec3, angle: f64) -> PathSegment {
+fn arc(centre: Vec3, axis: Vec3, from: Vec3, angle: f64) -> ChainPiece {
     let frame = Frame::new(centre, axis, from - centre).expect("not parallel");
-    PathSegment {
-        curve: Curve::Circle(Circle::new(frame, (from - centre).length())),
-        t0: 0.0,
-        t1: angle,
-        direction: Direction::Along,
-    }
+    ChainPiece::new(
+        Curve::Circle(Circle::new(frame, (from - centre).length())),
+        0.0,
+        angle,
+        false,
+    )
 }
 
 /// Sweeps the unit square along `path` and returns the volume and the number of faces of the checked result.
@@ -367,7 +367,7 @@ fn swept(path: &SweepPath) -> (f64, usize) {
         .sweep(profile, path, name(Token::Body, 2), by_cell)
         .expect("a swept solid");
     let smooth = world.edges().iter().filter(|(_, e)| e.is_smooth()).count();
-    let joints = match (path.closed, path.segments.len()) {
+    let joints = match (path.chain.is_closed(), path.chain.pieces().len()) {
         (true, 1) => 0,
         (true, n) => n,
         (false, n) => n - 1,
@@ -380,12 +380,14 @@ fn swept(path: &SweepPath) -> (f64, usize) {
 fn a_square_along_a_line_a_bend_and_a_line_keeps_its_area_along_the_path() {
     // Up from the profile, a quarter turn about the axis through (3, 0, 2) along y towards +x, then along +x.
     let path = SweepPath {
-        segments: vec![
-            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
-            arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
-            straight(Vec3::new(3.0, 0.0, 5.0), Vec3::new(5.0, 0.0, 5.0)),
-        ],
-        closed: false,
+        chain: CurveChain::new(
+            vec![
+                straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+                arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
+                straight(Vec3::new(3.0, 0.0, 5.0), Vec3::new(5.0, 0.0, 5.0)),
+            ],
+            false,
+        ),
         normal: Vec3::Y,
         twist: 0.0,
     };
@@ -397,11 +399,13 @@ fn a_square_along_a_line_a_bend_and_a_line_keeps_its_area_along_the_path() {
 #[test]
 fn the_place_along_a_path_carries_its_start_to_the_point_with_the_tangent_of_the_path() {
     let path = SweepPath {
-        segments: vec![
-            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
-            arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
-        ],
-        closed: false,
+        chain: CurveChain::new(
+            vec![
+                straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+                arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
+            ],
+            false,
+        ),
         normal: Vec3::Y,
         twist: 0.0,
     };
@@ -412,7 +416,7 @@ fn the_place_along_a_path_carries_its_start_to_the_point_with_the_tangent_of_the
     assert!(on_line.apply_point(start).dist(Vec3::new(0.0, 0.0, 1.0)) < 1e-12);
     // In the arc the turn up to the point, also for a segment run against its curve.
     let on_arc = path.place_at(1, FRAC_PI_2 / 2.0).expect("a circle");
-    let segment = &path.segments[1];
+    let segment = &path.chain.pieces()[1];
     let point = segment.curve.eval(FRAC_PI_2 / 2.0);
     assert!(on_arc.apply_point(start).dist(point) < 1e-12);
     assert!(
@@ -421,13 +425,12 @@ fn the_place_along_a_path_carries_its_start_to_the_point_with_the_tangent_of_the
             .dist(segment.curve.derivative(FRAC_PI_2 / 2.0) * (1.0 / 3.0))
             < 1e-12
     );
-    let against = PathSegment {
-        direction: Direction::Against,
+    let against = ChainPiece {
+        reversed: true,
         ..segment.clone()
     };
     let back = SweepPath {
-        segments: vec![against],
-        closed: false,
+        chain: CurveChain::new(vec![against], false),
         normal: Vec3::Y,
         twist: 0.0,
     };
@@ -439,12 +442,14 @@ fn the_place_along_a_path_carries_its_start_to_the_point_with_the_tangent_of_the
 #[test]
 fn the_pieces_of_a_path_add_up_to_the_sweep_along_it() {
     let path = SweepPath {
-        segments: vec![
-            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
-            arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
-            straight(Vec3::new(3.0, 0.0, 5.0), Vec3::new(5.0, 0.0, 5.0)),
-        ],
-        closed: false,
+        chain: CurveChain::new(
+            vec![
+                straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+                arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
+                straight(Vec3::new(3.0, 0.0, 5.0), Vec3::new(5.0, 0.0, 5.0)),
+            ],
+            false,
+        ),
         normal: Vec3::Y,
         twist: 0.0,
     };
@@ -455,12 +460,7 @@ fn the_pieces_of_a_path_add_up_to_the_sweep_along_it() {
         pieces.iter().map(|p| p.segments.clone()).collect::<Vec<_>>(),
         vec![vec![0], vec![0, 1], vec![1, 2], vec![2]]
     );
-    let length = |p: &SweepPath| {
-        p.segments
-            .iter()
-            .map(|s| s.curve.length(s.t0, s.t1).expect("finite"))
-            .sum::<f64>()
-    };
+    let length = |p: &SweepPath| p.chain.length().expect("finite");
     let total: f64 = pieces.iter().map(|p| length(&p.path)).sum();
     assert_volume(total, whole);
     // Each piece starts where the whole path passes the middle of the segment before it.
@@ -468,11 +468,13 @@ fn the_pieces_of_a_path_add_up_to_the_sweep_along_it() {
     assert_eq!(pieces[2].place, middle);
     // A closed path of n segments has n pieces, the last around the joint at its start.
     let ring = SweepPath {
-        segments: vec![
-            arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, PI),
-            arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::new(6.0, 0.0, 0.0), PI),
-        ],
-        closed: true,
+        chain: CurveChain::new(
+            vec![
+                arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, PI),
+                arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::new(6.0, 0.0, 0.0), PI),
+            ],
+            true,
+        ),
         normal: Vec3::Y,
         twist: 0.0,
     };
@@ -486,8 +488,7 @@ fn the_pieces_of_a_path_add_up_to_the_sweep_along_it() {
 #[test]
 fn a_closed_path_has_no_caps() {
     let ring = SweepPath {
-        segments: vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)],
-        closed: true,
+        chain: CurveChain::new(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true),
         normal: Vec3::Y,
         twist: 0.0,
     };
@@ -496,13 +497,15 @@ fn a_closed_path_has_no_caps() {
     assert_eq!(faces, 4);
     // A stadium: up, a half turn over to x = 2, down, a half turn back.
     let stadium = SweepPath {
-        segments: vec![
-            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
-            arc(Vec3::new(1.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), PI),
-            straight(Vec3::new(2.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 0.0)),
-            arc(Vec3::new(1.0, 0.0, 0.0), Vec3::Y, Vec3::new(2.0, 0.0, 0.0), PI),
-        ],
-        closed: true,
+        chain: CurveChain::new(
+            vec![
+                straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+                arc(Vec3::new(1.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), PI),
+                straight(Vec3::new(2.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 0.0)),
+                arc(Vec3::new(1.0, 0.0, 0.0), Vec3::Y, Vec3::new(2.0, 0.0, 0.0), PI),
+            ],
+            true,
+        ),
         normal: Vec3::Y,
         twist: 0.0,
     };
@@ -516,11 +519,13 @@ fn failures_of_the_sweep_along_a_path() {
     let mut world = World::new();
     let profile = sheet(&mut world, &[square()]);
     let corner = SweepPath {
-        segments: vec![
-            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
-            straight(Vec3::new(0.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0)),
-        ],
-        closed: false,
+        chain: CurveChain::new(
+            vec![
+                straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+                straight(Vec3::new(0.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0)),
+            ],
+            false,
+        ),
         normal: Vec3::Y,
         twist: 0.0,
     };
@@ -528,11 +533,13 @@ fn failures_of_the_sweep_along_a_path() {
     assert_eq!(result, Err(SweepError::PathCorner(1)));
     // A bend whose axis runs through the square.
     let tight = SweepPath {
-        segments: vec![
-            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
-            arc(Vec3::new(0.3, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
-        ],
-        closed: false,
+        chain: CurveChain::new(
+            vec![
+                straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+                arc(Vec3::new(0.3, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
+            ],
+            false,
+        ),
         normal: Vec3::Y,
         twist: 0.0,
     };
@@ -550,10 +557,9 @@ fn with_twist(path: &SweepPath, rate: f64) -> SweepPath {
 }
 
 /// The path of `segments` in the plane y = 0.
-fn in_xz(segments: Vec<PathSegment>, closed: bool) -> SweepPath {
+fn in_xz(segments: Vec<ChainPiece>, closed: bool) -> SweepPath {
     SweepPath {
-        segments,
-        closed,
+        chain: CurveChain::new(segments, closed),
         normal: Vec3::Y,
         twist: 0.0,
     }
@@ -561,7 +567,8 @@ fn in_xz(segments: Vec<PathSegment>, closed: bool) -> SweepPath {
 
 /// The length of the path.
 fn path_length(path: &SweepPath) -> f64 {
-    path.segments
+    path.chain
+        .pieces()
         .iter()
         .map(|s| s.curve.length(s.t0, s.t1).expect("converges"))
         .sum()
@@ -671,14 +678,14 @@ fn a_closed_path_turns_by_whole_turns_or_fails() {
 }
 
 /// The quarter of the ellipse with the half axes 3 and 2 about (3, 0, 0) in the plane y = 0, up from the origin.
-fn ellipse_quarter() -> PathSegment {
+fn ellipse_quarter() -> ChainPiece {
     let frame = Frame::new(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, -Vec3::X).expect("not parallel");
-    PathSegment {
-        curve: Curve::Ellipse(pm_geometry::Ellipse::new(frame, 3.0, 2.0)),
-        t0: 0.0,
-        t1: FRAC_PI_2,
-        direction: Direction::Along,
-    }
+    ChainPiece::new(
+        Curve::Ellipse(pm_geometry::Ellipse::new(frame, 3.0, 2.0)),
+        0.0,
+        FRAC_PI_2,
+        false,
+    )
 }
 
 #[test]
@@ -692,10 +699,10 @@ fn an_elliptic_arc_carries_the_profile_with_and_without_twist_also_against_its_p
     }
     // Down from the origin: the lower quarter, run against its parameter from 0 to −π/2.
     let against = in_xz(
-        vec![PathSegment {
+        vec![ChainPiece {
             t0: -FRAC_PI_2,
             t1: 0.0,
-            direction: Direction::Against,
+            reversed: true,
             ..ellipse_quarter()
         }],
         false,
@@ -706,7 +713,7 @@ fn an_elliptic_arc_carries_the_profile_with_and_without_twist_also_against_its_p
     }
     // A whole ellipse closes with whole turns.
     let whole = in_xz(
-        vec![PathSegment {
+        vec![ChainPiece {
             t1: TAU,
             ..ellipse_quarter()
         }],
@@ -730,12 +737,12 @@ fn a_nurbs_path_carries_the_profile() {
     ];
     let curve = pm_geometry::NurbsCurve::new(std::sync::Arc::new(knots), points, Vec::new()).expect("regular");
     let path = in_xz(
-        vec![PathSegment {
-            curve: Curve::Nurbs(std::sync::Arc::new(curve)),
-            t0: 0.0,
-            t1: 1.0,
-            direction: Direction::Along,
-        }],
+        vec![ChainPiece::new(
+            Curve::Nurbs(std::sync::Arc::new(curve)),
+            0.0,
+            1.0,
+            false,
+        )],
         false,
     );
     let length = path_length(&path);
@@ -808,27 +815,27 @@ fn ring_of_two_arcs(rate: f64) -> SweepPath {
 #[test]
 fn a_closed_path_is_opened_at_a_point_of_a_segment_at_its_ends_or_at_its_start() {
     let ring = ring_of_two_arcs(0.1);
-    let ranges = |path: &SweepPath| path.segments.iter().map(|s| (s.t0, s.t1)).collect::<Vec<_>>();
+    let ranges = |path: &SweepPath| path.chain.pieces().iter().map(|s| (s.t0, s.t1)).collect::<Vec<_>>();
     let (from_start, origin) = ring.opened(None);
-    assert!(!from_start.closed);
+    assert!(!from_start.chain.is_closed());
     assert_eq!(origin, vec![0, 1]);
-    assert_eq!(from_start.segments, ring.segments);
+    assert_eq!(from_start.chain.pieces(), ring.chain.pieces());
     assert_eq!(from_start.twist, ring.twist);
     let (inside, origin) = ring.opened(Some((0, FRAC_PI_2)));
     assert_eq!(origin, vec![0, 1, 0]);
     assert_eq!(ranges(&inside), vec![(FRAC_PI_2, PI), (0.0, PI), (0.0, FRAC_PI_2)]);
-    assert!(inside.segments[0].curve.eval(FRAC_PI_2).dist(Vec3::ZERO) < 1e-12);
+    assert!(inside.chain.pieces()[0].curve.eval(FRAC_PI_2).dist(Vec3::ZERO) < 1e-12);
     let (at_start, origin) = ring.opened(Some((1, 0.0)));
     assert_eq!(origin, vec![1, 0]);
-    assert_eq!(at_start.segments[0], ring.segments[1]);
+    assert_eq!(at_start.chain.pieces()[0], ring.chain.pieces()[1]);
     let (at_end, origin) = ring.opened(Some((1, PI)));
     assert_eq!(origin, vec![0, 1]);
-    assert_eq!(at_end.segments[0], ring.segments[0]);
+    assert_eq!(at_end.chain.pieces()[0], ring.chain.pieces()[0]);
     // Against the direction of the curve the part after t is the one below it.
-    let mut back = ring.segments[0].clone();
-    back.direction = Direction::Against;
+    let mut back = ring.chain.pieces()[0].clone();
+    back.reversed = true;
     let against = SweepPath {
-        segments: vec![back, ring.segments[1].clone()],
+        chain: CurveChain::new(vec![back, ring.chain.pieces()[1].clone()], true),
         ..ring.clone()
     };
     assert_eq!(ranges(&against.opened(Some((0, 1.0))).0)[0], (0.0, 1.0));
@@ -840,16 +847,22 @@ fn a_lone_closed_segment_is_opened_by_shifting_its_range() {
     let ring = in_xz(vec![circle.clone()], true);
     let (along, origin) = ring.opened(Some((0, 1.0)));
     assert_eq!(origin, vec![0]);
-    assert_eq!((along.segments[0].t0, along.segments[0].t1), (1.0, 1.0 + TAU));
+    assert_eq!(
+        (along.chain.pieces()[0].t0, along.chain.pieces()[0].t1),
+        (1.0, 1.0 + TAU)
+    );
     let against = in_xz(
-        vec![PathSegment {
-            direction: Direction::Against,
+        vec![ChainPiece {
+            reversed: true,
             ..circle
         }],
         true,
     );
     let (opened, _) = against.opened(Some((0, 1.0)));
-    assert_eq!((opened.segments[0].t0, opened.segments[0].t1), (1.0 - TAU, 1.0));
+    assert_eq!(
+        (opened.chain.pieces()[0].t0, opened.chain.pieces()[0].t1),
+        (1.0 - TAU, 1.0)
+    );
 }
 
 #[test]
@@ -866,7 +879,7 @@ fn the_halves_of_an_open_path_join_at_the_middle_of_its_middle_segment() {
     let line = in_xz(vec![straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0))], false);
     let [a, b] = line.halves().expect("a line");
     assert_eq!((a.segments.clone(), b.segments.clone()), (vec![0], vec![0]));
-    assert_eq!(a.path.segments[0].t1, b.path.segments[0].t0);
+    assert_eq!(a.path.chain.pieces()[0].t1, b.path.chain.pieces()[0].t0);
 }
 
 /// What a sweep of `profile` asks names for: the sides of the edges of the profile, its side edges, and its copies of

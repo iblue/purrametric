@@ -233,9 +233,10 @@ impl General {
 }
 
 /// The guide the side edge at the start of piece `piece` of the outer chain runs along, with its index among the
-/// guides and the parameters of its curve at the sections; empty for a side edge without a guide.
+/// guides and the parameters of its chain at the sections; empty for a side edge without a guide.
 ///
-/// Special case: a straight guide between two sections is no guide to the surface. It runs from the point of the first
+/// Special case: a straight guide between two sections, of lines only (which join tangentially, so they lie on one
+/// line and run by its length), is no guide to the surface. It runs from the point of the first
 /// section to that of the last, as the ruled loft does at that end, and its parameter runs in proportion to v as the
 /// point of the loft does; the similarity of the guided surface is the identity there. Left out, the faces fold to the
 /// analytic surface the loft has without it (the plane of two segments). Tested against the guided surface.
@@ -247,13 +248,14 @@ impl General {
 fn guide_at(matching: &Matching, guides: &[SheetGuide], piece: usize) -> Option<(usize, LoftGuide)> {
     let g = matching.loops[0].connections[piece]?.checked_sub(matching.connections)?;
     let guide = &guides[g];
-    if matching.sections.len() == 2 && matches!(guide.curve, Curve::Line(_)) {
+    let straight = guide.chain.pieces().iter().all(|p| matches!(p.curve, Curve::Line(_)));
+    if matching.sections.len() == 2 && straight {
         return None;
     }
     Some((
         g,
         LoftGuide {
-            curve: guide.curve.clone(),
+            chain: guide.chain.clone(),
             parameters: matching.guides[g].parameters.clone(),
         },
     ))

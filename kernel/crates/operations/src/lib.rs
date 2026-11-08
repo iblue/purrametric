@@ -41,7 +41,7 @@ pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, P
 pub use loft::{LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection, SheetGuide};
 pub use profile::{ProfileError, ProfileLoop, ProfileSegment};
 pub use sheet::SheetError;
-pub use sweep::{PathSegment, SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
+pub use sweep::{SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
 
 use std::fmt::Debug;
 

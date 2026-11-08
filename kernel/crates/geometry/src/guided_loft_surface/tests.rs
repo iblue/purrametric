@@ -5,10 +5,25 @@ use pm_numerics::StableHasher;
 
 use super::*;
 use crate::circle::Circle;
+use crate::curve_chain::ChainPiece;
+use crate::eval::CurveEval;
 use crate::frame::Frame;
 use crate::line::Line;
 use crate::loft_surface::{LoftSection, SectionMap};
 use crate::test_support::*;
+
+/// The guide along the whole `curve` with its parameters at the sections, a chain of one piece over their hull.
+fn guide(curve: Curve, parameters: Vec<f64>) -> LoftGuide {
+    let (lo, hi) = parameters
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &t| {
+            (lo.min(t), hi.max(t))
+        });
+    LoftGuide {
+        chain: CurveChain::single(curve, lo, hi),
+        parameters,
+    }
+}
 
 /// The frame at `origin` with the normal `z` and the axis `x`.
 fn frame(origin: Vec3, z: Vec3, x: Vec3) -> Frame {
@@ -34,10 +49,7 @@ fn bulge() -> Curve {
 /// The segment at z = 0 and at z = 2, its start guided along [`bulge`].
 fn bulged() -> GuidedLoftSurface {
     let loft = LoftSurface::new(vec![segment(0.0), segment(2.0)], LoftBlend::new(&[0.0, 2.0]));
-    let start = LoftGuide {
-        curve: bulge(),
-        parameters: vec![PI, TAU],
-    };
+    let start = guide(bulge(), vec![PI, TAU]);
     GuidedLoftSurface::new(
         loft,
         LoftGuidance::Ends {
@@ -62,18 +74,18 @@ fn circle_piece(z: f64, from: f64, turn: f64) -> LoftSection {
 /// The meridian arc of the torus about the z axis with the radii 3 and 1 about the height 1, in the plane y = 0 on
 /// the side of +x: from (3, 0, 0) at π/2 to (3, 0, 2) at −π/2, through (4, 0, 1).
 fn meridian() -> LoftGuide {
-    LoftGuide {
-        curve: Curve::Circle(Circle::new(frame(Vec3::new(3.0, 0.0, 1.0), Vec3::Y, Vec3::X), 1.0)),
-        parameters: vec![FRAC_PI_2, -FRAC_PI_2],
-    }
+    guide(
+        Curve::Circle(Circle::new(frame(Vec3::new(3.0, 0.0, 1.0), Vec3::Y, Vec3::X), 1.0)),
+        vec![FRAC_PI_2, -FRAC_PI_2],
+    )
 }
 
 /// The meridian arc opposite [`meridian`], on the side of −x: from (−3, 0, 0) at −π/2 to (−3, 0, 2) at π/2.
 fn opposite_meridian() -> LoftGuide {
-    LoftGuide {
-        curve: Curve::Circle(Circle::new(frame(Vec3::new(-3.0, 0.0, 1.0), Vec3::Y, -Vec3::X), 1.0)),
-        parameters: vec![-FRAC_PI_2, FRAC_PI_2],
-    }
+    guide(
+        Curve::Circle(Circle::new(frame(Vec3::new(-3.0, 0.0, 1.0), Vec3::Y, -Vec3::X), 1.0)),
+        vec![-FRAC_PI_2, FRAC_PI_2],
+    )
 }
 
 /// The half of the loft between two circles of radius 3 at z = 0 and z = 2 from the angle 0 to π, both ends on
@@ -137,10 +149,7 @@ fn three() -> GuidedLoftSurface {
     // The middle end lies off the circle; the guide passes the point of the circle at that height, a miss of the
     // guide that the surface takes out at the node.
     let middle_t = pm_numerics::asin(0.5 / r);
-    let end = LoftGuide {
-        curve: Curve::Circle(circle),
-        parameters: vec![at(ends[0]), middle_t, at(ends[2])],
-    };
+    let end = guide(Curve::Circle(circle), vec![at(ends[0]), middle_t, at(ends[2])]);
     GuidedLoftSurface::new(
         loft,
         LoftGuidance::Ends {
@@ -168,8 +177,84 @@ fn grid(s: &GuidedLoftSurface) -> impl Iterator<Item = (f64, f64)> {
     })
 }
 
+/// The guide of [`chained`]: up the z axis from the origin to height 1, on along the circle of radius 3 about
+/// (−3, 0, 1) in the plane y = 0 over 60°, and on along its tangent there up to height 4; tangent at both joints.
+fn chain_of_three() -> CurveChain {
+    let up = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), 0.0, 1.0, false);
+    let circle = Circle::new(frame(Vec3::new(-3.0, 0.0, 1.0), -Vec3::Y, Vec3::X), 3.0);
+    let turn = FRAC_PI_2 * 2.0 / 3.0;
+    let arc = ChainPiece::new(Curve::Circle(circle), 0.0, turn, false);
+    let from = arc.end();
+    let along = arc.tangent_at(turn).normalized().expect("regular");
+    let length = (4.0 - from.z) / along.z;
+    let out = ChainPiece::new(Curve::Line(Line::new(from, along)), 0.0, length, false);
+    CurveChain::new(vec![up, arc, out], false)
+}
+
+/// The segment at z = 0 and the one at z = 4 from the end of [`chain_of_three`] to (2, 0, 4), its start guided along
+/// that chain.
+fn chained() -> GuidedLoftSurface {
+    let chain = chain_of_three();
+    let (start, end) = chain.range();
+    let top = chain.eval(end);
+    let width = 2.0 - top.x;
+    let last = LoftSection::new(
+        Curve::Line(Line::new(top, Vec3::X)),
+        SectionMap::Affine {
+            t_start: 0.0,
+            t_end: width,
+        },
+    );
+    let loft = LoftSurface::new(vec![segment(0.0), last], LoftBlend::new(&[0.0, 4.0]));
+    let guide = LoftGuide {
+        chain,
+        parameters: vec![start, end],
+    };
+    GuidedLoftSurface::new(
+        loft,
+        LoftGuidance::Ends {
+            start: Some(guide),
+            end: None,
+        },
+    )
+}
+
 fn surfaces() -> Vec<GuidedLoftSurface> {
-    vec![bulged(), torus_half(), torus_ring(), three()]
+    vec![bulged(), torus_half(), torus_ring(), three(), chained()]
+}
+
+#[test]
+fn a_guide_of_tangent_pieces_moves_the_surface_smoothly_across_its_joints() {
+    let s = chained();
+    let chain = chain_of_three();
+    let (start, end) = chain.range();
+    let v_of = |t: f64| 4.0 * (t - start) / (end - start);
+    for k in 0..=16 {
+        let v = 4.0 * f64::from(k) / 16.0;
+        let on = chain.eval(start + (end - start) * v / 4.0);
+        assert!(
+            s.eval(0.0, v).dist(on) < 1e-12,
+            "the guided end on the chain at v = {v}"
+        );
+    }
+    let joints = [1.0, 1.0 + 3.0 * FRAC_PI_2 * 2.0 / 3.0];
+    for joint in joints.map(v_of) {
+        for u in [0.0, 0.5, 1.0] {
+            let before = s.derivatives(u, joint - 1e-7, 1);
+            let after = s.derivatives(u, joint, 1);
+            assert!(
+                (before.at(0, 1) - after.at(0, 1)).length() < 1e-5,
+                "S_v continuous at u = {u} across the joint at v = {joint}"
+            );
+        }
+    }
+    let (_, vs) = s.spans(s.defined_range());
+    for joint in joints.map(v_of) {
+        assert!(
+            vs.iter().any(|&v| (v - joint).abs() < 1e-9),
+            "a span ends at the joint {joint}: {vs:?}"
+        );
+    }
 }
 
 #[test]
@@ -222,10 +307,7 @@ fn a_guide_along_the_rail_of_the_loft_is_the_loft() {
     // The straight guide from the start of the segment below to that above is the rail of the ruled loft, with the
     // same speed: the similarity is the identity.
     let loft = LoftSurface::new(vec![segment(0.0), segment(2.0)], LoftBlend::new(&[0.0, 2.0]));
-    let straight = LoftGuide {
-        curve: Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)),
-        parameters: vec![0.0, 2.0],
-    };
+    let straight = guide(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), vec![0.0, 2.0]);
     let s = GuidedLoftSurface::new(
         loft.clone(),
         LoftGuidance::Ends {
@@ -337,12 +419,9 @@ fn the_spans_in_v_end_where_a_guide_crosses_a_span_of_its_curve() {
 #[test]
 fn a_guide_runs_monotone_unless_it_turns_back_between_sections() {
     let blend = LoftBlend::new(&[0.0, 1.6, 4.0]);
-    let guide = |middle: f64| LoftGuide {
-        curve: Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)),
-        parameters: vec![0.0, middle, 4.0],
-    };
-    assert!(guide(1.6).runs_monotone(&blend));
-    assert!(!guide(4.5).runs_monotone(&blend));
+    let along = |middle: f64| guide(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), vec![0.0, middle, 4.0]);
+    assert!(along(1.6).runs_monotone(&blend));
+    assert!(!along(4.5).runs_monotone(&blend));
 }
 
 #[test]

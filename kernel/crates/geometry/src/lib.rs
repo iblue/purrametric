@@ -55,6 +55,7 @@ mod circle;
 mod circle2;
 mod cone;
 mod curve;
+mod curve_chain;
 mod curve_support;
 mod cylinder;
 mod derivatives;
@@ -109,6 +110,7 @@ pub use circle::Circle;
 pub use circle2::Circle2;
 pub use cone::Cone;
 pub use curve::Curve;
+pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, link_chains};
 pub use curve_support::CurveSupport;
 pub use cylinder::Cylinder;
 pub use derivatives::{

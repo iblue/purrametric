@@ -4,13 +4,15 @@
 //! sections, the connectors an application shows to let the user set them ([`LoftFeature::connectors`]), and guides,
 //! curves of sketches or edges of bodies the side of the loft follows.
 
+use std::collections::BTreeMap;
+
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, Plane, representative_from};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Placement, Range, Transform, Vec3};
 use pm_operations::prelude::*;
 use pm_operations::{LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection, SheetGuide, SweepEnd};
-use pm_sketch::{EntityCurve, SketchObject, SketchProfile, SketchSegment};
+use pm_sketch::{EntityCurve, EntityId, SketchError, SketchObject, SketchProfile, SketchSegment};
 use pm_topology::{BodyId, EdgeId, VertexId, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
@@ -105,10 +107,14 @@ pub struct LoftConnectors {
 /// is matched as before and as another system matches it; the start keeps its meaning without connections and has no
 /// effect with them. Rejected: changing the rules for twisted cases, which no rule decides alike for every user.
 ///
-/// Decision: a guide is one reference, to an entity of a sketch or to an edge, and meets the outer loop of every
-/// section once ([`SheetGuide`]). The side of the loft runs along it, and it connects the points where it meets the
-/// sections as a connection does. Rejected: a chain of entities as one guide, which the guides of the lofts seen so far
-/// never are; a chain has a corner the side faces could not follow without an edge of their own.
+/// Decision: a guide is a chain of the chosen curves, entities of a sketch or edges: the guides chosen that share a point
+/// of their sketch or a vertex follow each other in one chain ([`pm_sketch::Sketch::paths`], [`World::edge_chains`]),
+/// whose pieces join tangentially and which meets the outer loop of every section once ([`SheetGuide`]). The side of
+/// the loft runs along it, and it connects the points where it meets the sections as a connection does. Rejected: one
+/// guide per reference, which a guide drawn as a line, an arc and a line tangent to each other cannot be, since each
+/// piece alone misses a section; a list of chains in the feature, which would ask the user to group what the points of
+/// the sketch already join; joining entities of different sketches, or entities and edges, where they coincide in
+/// space, a decision by a tolerance about what the construction does not say.
 ///
 /// Invariant: at least one region reference. Established by [`LoftFeature::new`]. That they lie in two sketches at
 /// least is checked when the feature regenerates ([`ParameterError::TooFewSections`]), so that a feature the user is
@@ -134,7 +140,8 @@ impl LoftFeature {
     ///   the matching of the sections begins; empty for the default of the loft.
     /// - `connections`: the points of the sections the loft connects by side edges ([`LoftConnection`]); empty for
     ///   none.
-    /// - `guides`: the references to the guides, each an entity of a sketch or an edge; empty for none.
+    /// - `guides`: the references to the curves of the guides, each an entity of a sketch or an edge, those that share a
+    ///   point of their sketch or a vertex one guide; empty for none.
     /// - `operation`: what happens to the tool body.
     ///
     /// # Returns
@@ -186,7 +193,8 @@ impl LoftFeature {
         &self.connections
     }
 
-    /// The references to the guides, each resolved with [`Need::One`] to an entity of a sketch or an edge.
+    /// The references to the curves of the guides, each resolved with [`Need::One`] to an entity of a sketch or an edge;
+    /// those that share a point of their sketch or a vertex form one guide.
     pub fn guides(&self) -> &[Reference] {
         &self.guides
     }
@@ -249,9 +257,13 @@ impl LoftFeature {
     ///    resolution; a connection with another number of points than sections, or a point elsewhere:
     ///    [`ParameterError::ConnectionNotOnSection`]. The point becomes the parameter on the edge of the sheet of that
     ///    segment, which carries its curve.
-    /// 6. **Guides:** every guide resolved with [`Need::One`] to an entity of a sketch, its curve carried into space by
-    ///    the frame of its sketch, or to an edge of the state, each over its range ([`SheetGuide`]); a point of a sketch
-    ///    as a guide: [`ParameterError::GuideNotCurve`].
+    /// 6. **Guides:** every reference of a guide resolved with [`Need::One`] to an entity of a sketch or to an edge of
+    ///    the state; a point of a sketch as a guide: [`ParameterError::GuideNotCurve`]. The entities of each sketch
+    ///    joined into chains at the points they share ([`pm_sketch::Sketch::paths`]) and carried into space by the
+    ///    frame of their sketch, of the tolerance of the linear resolution, the accuracy to which sketches are solved;
+    ///    the edges joined into chains at their vertices ([`World::edge_chains`]), of the tolerance of their edges; three
+    ///    or more at one point: [`ParameterError::GuidesBranch`]. Each chain is one guide ([`SheetGuide`]), the guides
+    ///    in the order of their first reference.
     /// 7. **Sheets:** per section a planar sheet of its profile in the plane of its sketch.
     /// 8. **Loft** through the sheets, the connections and the guides ([`OperationsWorld::loft`]). The faces are named
     ///    `Side(entities)` after the
@@ -271,7 +283,7 @@ impl LoftFeature {
     /// [`FeatureError::Reference`] for a region, the start, an entity of a connection, a guide or a body of the scope;
     /// [`ParameterError::TooFewSections`]; [`ParameterError::SectionNotConnected`];
     /// [`ParameterError::StartNotOnSection`]; [`ParameterError::ConnectionNotOnSection`];
-    /// [`ParameterError::GuideNotCurve`]; [`FeatureError::Sketch`] if no profile can be formed or an entity of a
+    /// [`ParameterError::GuideNotCurve`]; [`ParameterError::GuidesBranch`]; [`FeatureError::Sketch`] if no profile can be formed or an entity of a
     /// connection or a guide gives no valid curve; [`FeatureError::Operation`] with every
     /// [`LoftError`], which a valid feature can cause; those of [`ToolOperation::apply`].
     ///
@@ -284,6 +296,7 @@ impl LoftFeature {
         let start = self.resolve_start(ctx, &sections, &profiles)?;
         let connections = self.resolve_connections(ctx, &sections, &profiles)?;
         let guides = self.resolve_guides(ctx)?;
+        let sheet_guides: Vec<SheetGuide> = guides.iter().map(|g| g.sheet.clone()).collect();
         let sheets = section_sheets(ctx, &sections, &profiles);
         let start = start.map(|(section, corner)| outer_corner(ctx.state().world(), sheets[section], corner));
         let connections = sheet_connections(ctx.state().world(), &sheets, &connections);
@@ -293,12 +306,12 @@ impl LoftFeature {
         let body = ctx.created(Token::Body, Vec::new());
         let name = |world: &World, cell: LoftCell<'_>| cell_name(&feature, first, last, world, cell);
         let lofted = ctx.operation(OperationKind::Loft, |world| {
-            world.loft(&sheets, start, &connections, &guides, body, name)
+            world.loft(&sheets, start, &connections, &sheet_guides, body, name)
         });
         let solid = match lofted {
             Ok(solid) => solid,
             Err(error) => {
-                let failure = loft_failure(ctx, &sections, &self.guides, error);
+                let failure = loft_failure(ctx, &sections, &guides, error);
                 remove_sheets(ctx, &sheets);
                 return Err(failure);
             }
@@ -343,6 +356,7 @@ impl LoftFeature {
         let start = self.resolve_start(ctx, &sections, &profiles)?;
         let connections = self.resolve_connections(ctx, &sections, &profiles)?;
         let guides = self.resolve_guides(ctx)?;
+        let sheet_guides: Vec<SheetGuide> = guides.iter().map(|g| g.sheet.clone()).collect();
         let sheets = section_sheets(ctx, &sections, &profiles);
         let world = ctx.state().world();
         let start = start.map(|(section, corner)| outer_corner(world, sheets[section], corner));
@@ -350,12 +364,12 @@ impl LoftFeature {
             &sheets,
             start,
             &sheet_connections(world, &sheets, &connections),
-            &guides,
+            &sheet_guides,
         );
         let rails = match rails {
             Ok(rails) => rails,
             Err(error) => {
-                let failure = loft_failure(ctx, &sections, &self.guides, error);
+                let failure = loft_failure(ctx, &sections, &guides, error);
                 remove_sheets(ctx, &sheets);
                 return Err(failure);
             }
@@ -397,51 +411,100 @@ impl LoftFeature {
             + self.connections.iter().map(|c| c.points.len()).sum::<usize>()
     }
 
-    /// The guides (step 6 of [`LoftFeature::regenerate`]): per guide its curve in space over its range, from an entity
-    /// of a sketch carried by the frame of the sketch, or from an edge of the state.
+    /// The guides (step 6 of [`LoftFeature::regenerate`]): the chosen curves joined into chains, entities of a sketch at
+    /// the points they share and carried into space by the frame of their sketch, edges of the state at their vertices;
+    /// each chain one guide, in the order of its first reference.
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for a guide; [`ParameterError::GuideNotCurve`] for a point of a sketch;
-    /// [`FeatureError::Sketch`] if an entity gives no valid curve.
+    /// [`ParameterError::GuidesBranch`] for three or more curves at one point; [`FeatureError::Sketch`] if an entity
+    /// gives no valid curve.
     ///
     /// # Cost
-    /// Per guide the resolution of its reference and a curve transformed.
-    fn resolve_guides(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<SheetGuide>, FeatureError> {
+    /// Per guide the resolution of its reference; per sketch and for the edges the chains, O(c log c) for c curves, and
+    /// a curve transformed per entity.
+    fn resolve_guides(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ResolvedGuide>, FeatureError> {
         let first = self.first_guide();
-        let mut guides = Vec::with_capacity(self.guides.len());
+        let mut entities: BTreeMap<u32, Vec<(EntityId, usize)>> = BTreeMap::new();
+        let mut edges: Vec<(EdgeId, usize)> = Vec::new();
         for g in 0..self.guides.len() {
             let kinds = [EntityKind::SketchEntity, EntityKind::Edge];
             let resolution = ctx.resolve_among(first + g, &kinds, Need::One)?;
-            let guide = match resolution.hits[..] {
+            match resolution.hits[..] {
                 [Located::SketchEntity(sketch, entity)] => {
-                    let sketch = &ctx.input().sketch_at(sketch).sketch;
-                    let curve = sketch
-                        .entity_curve(entity)
-                        .map_err(FeatureError::Sketch)?
-                        .ok_or_else(|| {
-                            FeatureError::Parameter(ParameterError::GuideNotCurve {
-                                guide: sketch.entity(entity).name.clone(),
-                            })
-                        })?;
-                    SheetGuide {
-                        curve: curve.curve.transformed(&sketch.frame().to_world()),
-                        t0: curve.t0,
-                        t1: curve.t1,
+                    let entry = &ctx.input().sketch_at(sketch).sketch;
+                    if entry.entity_curve(entity).map_err(FeatureError::Sketch)?.is_none() {
+                        return Err(FeatureError::Parameter(ParameterError::GuideNotCurve {
+                            guide: entry.entity(entity).name.clone(),
+                        }));
                     }
+                    entities.entry(sketch).or_default().push((entity, g));
                 }
                 [Located::Edge(edge)] => {
-                    let edge = ctx.state().world().edge(edge);
-                    SheetGuide {
-                        curve: edge.curve().clone(),
-                        t0: edge.t0(),
-                        t1: edge.t1(),
+                    if !edges.iter().any(|&(e, _)| e == edge) {
+                        edges.push((edge, g));
                     }
                 }
                 _ => panic!("a reference to an entity or an edge resolves with Need::One to one of them"),
-            };
-            guides.push(guide);
+            }
         }
-        Ok(guides)
+        let names =
+            |references: &[usize]| -> Vec<Name> { references.iter().map(|&g| self.guides[g].name().clone()).collect() };
+        let mut guides: Vec<(usize, ResolvedGuide)> = Vec::new();
+        for (&sketch, chosen) in &entities {
+            let entry = &ctx.input().sketch_at(sketch).sketch;
+            let reference_of = |entity: &Name| {
+                chosen
+                    .iter()
+                    .find(|&&(e, _)| &entry.entity(e).name == entity)
+                    .map(|&(_, g)| g)
+                    .expect("an entity of a path is one of those chosen")
+            };
+            let ids: Vec<EntityId> = chosen.iter().map(|&(e, _)| e).collect();
+            let paths = entry.paths(&ids).map_err(|error| match error {
+                SketchError::NotAChain(at) => {
+                    let references: Vec<usize> = at.iter().map(reference_of).collect();
+                    FeatureError::Parameter(ParameterError::GuidesBranch(names(&references)))
+                }
+                other => FeatureError::Sketch(other),
+            })?;
+            let to_world = entry.frame().to_world();
+            for path in paths {
+                let references: Vec<usize> = path.entities.iter().map(reference_of).collect();
+                let sheet = SheetGuide {
+                    chain: path.chain.transformed(&to_world),
+                    tol: LINEAR_RESOLUTION,
+                };
+                guides.push(first_of(&references, sheet, names(&references)));
+            }
+        }
+        if !edges.is_empty() {
+            let ids: Vec<EdgeId> = edges.iter().map(|&(e, _)| e).collect();
+            let chains = ctx.state().world().edge_chains(&ids).map_err(|branch| {
+                let references: Vec<usize> = branch.items.iter().map(|&i| edges[i].1).collect();
+                FeatureError::Parameter(ParameterError::GuidesBranch(names(&references)))
+            })?;
+            for chain in chains {
+                let references: Vec<usize> = chain
+                    .edges
+                    .iter()
+                    .map(|e| {
+                        edges
+                            .iter()
+                            .find(|(edge, _)| edge == e)
+                            .map(|&(_, g)| g)
+                            .expect("an edge of a chain is one of those chosen")
+                    })
+                    .collect();
+                let sheet = SheetGuide {
+                    chain: chain.chain,
+                    tol: chain.tol,
+                };
+                guides.push(first_of(&references, sheet, names(&references)));
+            }
+        }
+        guides.sort_by_key(|&(first, _)| first);
+        Ok(guides.into_iter().map(|(_, guide)| guide).collect())
     }
 
     /// The sections and their profiles (steps 1 and 3 of [`LoftFeature::regenerate`]): per section the index of its
@@ -791,17 +854,18 @@ fn cell_name(feature: &Name, first: &[Name], last: &[Name], world: &World, cell:
 }
 
 /// The failure of the feature from the failed loft through the sections `sections` along the guides `guides`: a
-/// section by the name of its sketch, a cap by that of the sketch of its section, a guide by the name it is referred
-/// to by (before the sketch of the section it misses), a matched piece and a crossing by nothing (see the deviation at
+/// section by the name of its sketch, a cap by that of the sketch of its section, a guide by the names its curves are
+/// referred to by in the order of its chain (after the sketch of the section it misses), a corner of a guide by the
+/// names of the two curves that meet there, a matched piece and a crossing by nothing (see the deviation at
 /// [`LoftFeature::regenerate`]).
 fn loft_failure(
     ctx: &Regeneration<'_>,
     sections: &[SketchHits],
-    guides: &[Reference],
+    guides: &[ResolvedGuide],
     error: LoftError,
 ) -> FeatureError {
     let sketch = |k: usize| ctx.input().sketch_at(sections[k].0).name.clone();
-    let guide = |g: u32| guides[g as usize].name().clone();
+    let guide = |g: u32| guides[g as usize].names.clone();
     let objects = match error {
         LoftError::SectionAlongLoft(k)
         | LoftError::LoopCountMismatch(k)
@@ -810,8 +874,15 @@ fn loft_failure(
         | LoftError::PieceTooShort(k)
         | LoftError::ConnectionsCross(k) => vec![sketch(k as usize)],
         LoftError::GuideMissesSection { guide: g, section: k }
-        | LoftError::GuideMeetsSectionTwice { guide: g, section: k } => vec![guide(g), sketch(k as usize)],
-        LoftError::GuideReverses(g) => vec![guide(g)],
+        | LoftError::GuideMeetsSectionTwice { guide: g, section: k } => {
+            std::iter::once(sketch(k as usize)).chain(guide(g)).collect()
+        }
+        LoftError::GuideReverses(g) => guide(g),
+        LoftError::GuideCorner { guide: g, joint } => {
+            let names = guide(g);
+            let (n, j) = (names.len(), joint as usize);
+            vec![names[(j + n - 1) % n].clone(), names[j].clone()]
+        }
         LoftError::Reverses(SweepEnd::Start) => vec![sketch(0)],
         LoftError::Reverses(SweepEnd::End) => vec![sketch(sections.len() - 1)],
         LoftError::Folds(_) | LoftError::NotConverged(_) | LoftError::CrossesItself => Vec::new(),
@@ -822,6 +893,24 @@ fn loft_failure(
         objects,
         position: None,
     })
+}
+
+/// A guide of the loft as resolved (step 6 of [`LoftFeature::regenerate`]): its chain in space, and per piece of the
+/// chain the name of the reference that chose its entity or edge, by which a failure names it.
+///
+/// Invariant: one name per piece of the chain, in its order. Established by [`LoftFeature::resolve_guides`].
+struct ResolvedGuide {
+    /// The guide as the loft takes it.
+    sheet: SheetGuide,
+    /// Per piece the name of its reference.
+    names: Vec<Name>,
+}
+
+/// The guide `sheet` with the names `names` of its pieces, keyed by the first of the places `references` of their
+/// references among the guides of the feature, which orders the guides.
+fn first_of(references: &[usize], sheet: SheetGuide, names: Vec<Name>) -> (usize, ResolvedGuide) {
+    let first = references.iter().copied().min().expect("a chain has a piece");
+    (first, ResolvedGuide { sheet, names })
 }
 
 /// Removes the sheets of the sections, intermediate results of the feature.

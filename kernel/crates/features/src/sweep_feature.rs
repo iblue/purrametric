@@ -11,9 +11,9 @@ use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{
     Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify, compare_exact, compare_with_tolerance,
 };
-use pm_operations::{BoolOp, PathSegment, SweepError, SweepPath};
+use pm_operations::{BoolOp, SweepError, SweepPath};
 use pm_sketch::{EntityId, SketchPath, SketchProfile};
-use pm_topology::{BodyId, Direction};
+use pm_topology::BodyId;
 
 use crate::error::{FeatureError, FeatureWarning, OperationError, ParameterError};
 use crate::feature::FeatureHeader;
@@ -200,7 +200,7 @@ impl SweepFeature {
         let profiles = entry.sketch.profiles(&regions).map_err(FeatureError::Sketch)?;
         let frame = *entry.sketch.frame();
         let (path, place) = self.resolve_path(ctx, &frame)?;
-        let names: Vec<Name> = path.segments.iter().map(|s| s.entity.clone()).collect();
+        let names: Vec<Name> = path.entities.clone();
         let sweep_path = swept_path(&path, &place, self.twist);
         let crossing = crossing_of_profile(&sweep_path, &frame, &profiles)
             .map_err(|distance| FeatureError::Parameter(ParameterError::PathOffProfile { distance }))?;
@@ -256,29 +256,22 @@ impl SweepFeature {
         let untwisted = swept_path(&path, &place, 0.0);
         let crossing = crossing_of_profile(&untwisted, &frame, &profiles)
             .map_err(|distance| FeatureError::Parameter(ParameterError::PathOffProfile { distance }))?;
-        let (untwisted, back) = if untwisted.closed {
+        let (untwisted, back) = if untwisted.chain.is_closed() {
             (untwisted.opened(crossing).0, Transform::IDENTITY)
         } else {
             let back = start_of_profile(&untwisted, crossing);
             (untwisted, back)
         };
-        let last = untwisted.segments.len() - 1;
-        let end = &untwisted.segments[last];
-        let t = match end.direction {
-            Direction::Along => end.t1,
-            Direction::Against => end.t0,
-        };
+        let last = untwisted.chain.pieces().len() - 1;
+        let end = &untwisted.chain.pieces()[last];
+        let t = end.end_parameter();
         let arrive = untwisted
             .place_at(last, t)
             .unwrap_or_else(|e| impossible(OperationError::Sweep(e)));
         let first = &profiles[0].loops[0].segments[0];
         let mark = arrive.apply_point(back.apply_point(frame.to_world().apply_point(first.curve.eval(first.t0))));
         let center = end.curve.eval(t);
-        let tangent = match end.direction {
-            Direction::Along => end.curve.derivative(t),
-            Direction::Against => -end.curve.derivative(t),
-        };
-        let axis = tangent.normalized().expect("a path has a tangent everywhere");
+        let axis = end.tangent_at(t).normalized().expect("a path has a tangent everywhere");
         let from = (mark - center).perpendicular_to(axis);
         if classify(from.length(), LINEAR_RESOLUTION) != Comparison::Greater {
             return Ok(Vec::new());
@@ -323,7 +316,7 @@ impl SweepFeature {
             return Ok((path, to_world));
         }
         let distance = |corner: Vec3| (to_world.apply_point(corner) - frame.origin()).dot(frame.z()).abs();
-        let candidates: Vec<usize> = if path.closed {
+        let candidates: Vec<usize> = if path.chain.is_closed() {
             (0..path.corners.len()).collect()
         } else {
             vec![0, path.corners.len() - 1]
@@ -352,7 +345,7 @@ impl SweepFeature {
             Comparison::Less | Comparison::Within => {}
             Comparison::Greater => return Ok((path, to_world)),
         }
-        let path = match (path.closed, nearest.0) {
+        let path = match (path.chain.is_closed(), nearest.0) {
             (true, corner) => path.starting_at(corner),
             (false, 0) => path,
             (false, _) => path.reversed(),
@@ -406,7 +399,7 @@ fn through_itself(
     path: &SweepPath,
     names: &[Name],
 ) -> Result<Tool, FeatureError> {
-    if path.segments.len() == 1 || !ctx.state().world().body(tool.body).crosses_itself() {
+    if path.chain.pieces().len() == 1 || !ctx.state().world().body(tool.body).crosses_itself() {
         return Ok(tool);
     }
     ctx.warn(FeatureWarning::SweepSelfIntersecting {
@@ -463,33 +456,14 @@ fn united(ctx: &mut Regeneration<'_>, profile: &SketchProfile, bodies: &[BodyId]
 /// The path `path` in space, by the transform `place` from the coordinates of its sketch, in the plane of the sketch,
 /// twisted by the whole angle `twist` over its length.
 fn swept_path(path: &SketchPath, place: &Transform, twist: f64) -> SweepPath {
-    let length: f64 = path
-        .segments
-        .iter()
-        .map(|s| {
-            s.curve
-                .length(s.t0, s.t1)
-                .expect("an entity of a sketch has its length in closed form or converges")
-        })
-        .sum();
+    let length = path
+        .chain
+        .length()
+        .expect("an entity of a sketch has its length in closed form or converges");
     SweepPath {
+        chain: path.chain.transformed(place),
         normal: place.apply_vector(Vec3::Z),
         twist: twist / length,
-        segments: path
-            .segments
-            .iter()
-            .map(|s| PathSegment {
-                curve: s.curve.transformed(place),
-                t0: s.t0,
-                t1: s.t1,
-                direction: if s.reversed {
-                    Direction::Against
-                } else {
-                    Direction::Along
-                },
-            })
-            .collect(),
-        closed: path.closed,
     }
 }
 
@@ -510,18 +484,14 @@ fn crossing_of_profile(
     frame: &Frame,
     profiles: &[SketchProfile],
 ) -> Result<Option<(usize, f64)>, f64> {
-    let first = &path.segments[0];
-    let start = first.curve.eval(match first.direction {
-        Direction::Along => first.t0,
-        Direction::Against => first.t1,
-    });
+    let start = path.chain.pieces()[0].start();
     let height = (start - frame.origin()).dot(frame.z()).abs();
     // A distance is not negative: within the linear resolution the path starts on the plane of the profile.
     let in_plane = match classify(height, LINEAR_RESOLUTION) {
         Comparison::Less | Comparison::Within => true,
         Comparison::Greater => false,
     };
-    if in_plane && !path.closed {
+    if in_plane && !path.chain.is_closed() {
         return Ok(None);
     }
     let centre = profiles
@@ -534,7 +504,7 @@ fn crossing_of_profile(
         .center();
     let centre = frame.to_world().apply_point(centre);
     let mut nearest: Option<(usize, f64, f64)> = None;
-    for (k, s) in path.segments.iter().enumerate() {
+    for (k, s) in path.chain.pieces().iter().enumerate() {
         let crossings = s
             .curve
             .plane_crossings(s.t0, s.t1, frame, LINEAR_RESOLUTION)

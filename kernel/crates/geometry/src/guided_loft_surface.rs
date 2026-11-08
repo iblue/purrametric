@@ -45,9 +45,10 @@ use pm_numerics::{
 use crate::analytic_box::box3;
 use crate::bernstein::cone_of;
 use crate::curve::Curve;
+use crate::curve_chain::CurveChain;
 use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, ParameterAxis};
-use crate::eval::{CurveEval, SurfaceEval};
+use crate::eval::SurfaceEval;
 use crate::line2::Line2;
 use crate::loft_surface::{LoftBlend, LoftSurface};
 use crate::normal_cone::NormalCone;
@@ -77,25 +78,26 @@ const ENCLOSURE_HALVINGS: usize = 6;
 /// resolution stops long before. Follows from the 64 bits of a double.
 const INVERSE_HALVINGS: usize = 64;
 
-/// A guide of a loft: a curve the side of the loft follows, and the parameter of the curve where it meets each section,
-/// in the order of the sections. Between the sections the parameter runs by the weights of the loft, t(v) = Σⱼ Lⱼ(v) ·
+/// A guide of a loft: a chain of curves the side of the loft follows ([`CurveChain`], e.g. a line, an arc and a line
+/// tangent to each other, or a single curve), and the parameter of the chain where it meets each section, in the order
+/// of the sections. Between the sections the parameter runs by the weights of the loft, t(v) = Σⱼ Lⱼ(v) ·
 /// tⱼ: for two sections in proportion to v.
 ///
 /// Invariant: one parameter per section, strictly monotone along the sections. Established by the caller; the guided
 /// loft surface asserts the count and [`LoftGuide::runs_monotone`] tells the rest.
 ///
 /// # Cost
-/// The curve (cheap to clone) and a number per section.
+/// The chain (its curves cheap to clone) and a number per section.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoftGuide {
-    /// The curve of the guide.
-    pub curve: Curve,
-    /// Per section the parameter of the curve where the guide meets it.
+    /// The chain of the guide, C1 in its parameter where its pieces join tangentially.
+    pub chain: CurveChain,
+    /// Per section the parameter of the chain where the guide meets it.
     pub parameters: Vec<f64>,
 }
 
 impl LoftGuide {
-    /// The parameter of the curve as a function of v over the weights of `blend`, t(v) = Σⱼ Lⱼ(v) · tⱼ: a function of
+    /// The parameter of the chain as a function of v over the weights of `blend`, t(v) = Σⱼ Lⱼ(v) · tⱼ: a function of
     /// the knots of the weights with the coefficients summed.
     ///
     /// # Preconditions
@@ -138,13 +140,13 @@ impl LoftGuide {
     ///
     /// # Examples
     /// ```
-    /// use pm_geometry::{Curve, Line, LoftBlend, LoftGuide};
+    /// use pm_geometry::{Curve, CurveChain, Line, LoftBlend, LoftGuide};
     /// use pm_numerics::Vec3;
     ///
-    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+    /// let line = CurveChain::single(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), 0.0, 2.0);
     /// let blend = LoftBlend::new(&[0.0, 1.0, 2.0]);
-    /// let even = LoftGuide { curve: line.clone(), parameters: vec![0.0, 1.0, 2.0] };
-    /// let back = LoftGuide { curve: line, parameters: vec![0.0, 2.0, 1.0] };
+    /// let even = LoftGuide { chain: line.clone(), parameters: vec![0.0, 1.0, 2.0] };
+    /// let back = LoftGuide { chain: line, parameters: vec![0.0, 2.0, 1.0] };
     /// assert!(even.runs_monotone(&blend) && !back.runs_monotone(&blend));
     /// ```
     pub fn runs_monotone(&self, blend: &LoftBlend) -> bool {
@@ -154,10 +156,10 @@ impl LoftGuide {
         side(slopes.lo()) == Ordering::Greater || side(slopes.hi()) == Ordering::Less
     }
 
-    /// The same guide under the rigid motion `t`: the curve transformed, the parameters kept.
+    /// The same guide under the rigid motion `t`: the chain transformed, the parameters kept.
     fn transformed(&self, t: &Transform) -> LoftGuide {
         LoftGuide {
-            curve: self.curve.transformed(t),
+            chain: self.chain.transformed(t),
             parameters: self.parameters.clone(),
         }
     }
@@ -224,7 +226,7 @@ impl BitHash for LoftGuidance {
     /// The kind, then per guide its curve and parameters, for a ring its centres and normals.
     fn bit_hash<H: Hasher>(&self, state: &mut H) {
         let guide = |g: &LoftGuide, state: &mut H| {
-            g.curve.bit_hash(state);
+            g.chain.bit_hash(state);
             (g.parameters.len() as u64).bit_hash(state);
             for t in &g.parameters {
                 t.bit_hash(state);
@@ -266,8 +268,8 @@ impl BitHash for LoftGuidance {
 /// loft. Established by [`Deviation::new`].
 #[derive(Clone, Debug, PartialEq)]
 struct Deviation {
-    /// The curve of the guide.
-    curve: Curve,
+    /// The chain of the guide.
+    chain: CurveChain,
     /// Its parameter as a function of v ([`LoftGuide::run`]).
     run: Nurbs<f64>,
     /// Per section the point of the guide there.
@@ -278,9 +280,9 @@ impl Deviation {
     /// The deviation of `guide` over the weights of `blend`.
     fn new(guide: &LoftGuide, blend: &LoftBlend) -> Deviation {
         Deviation {
-            curve: guide.curve.clone(),
+            chain: guide.chain.clone(),
             run: guide.run(blend),
-            through: guide.parameters.iter().map(|&t| guide.curve.eval(t)).collect(),
+            through: guide.parameters.iter().map(|&t| guide.chain.eval(t)).collect(),
         }
     }
 
@@ -288,7 +290,7 @@ impl Deviation {
     /// ([`composed`]) less the weighted points.
     fn jet(&self, blend: &LoftBlend, v: f64, order: usize) -> Jet3<f64, POINT_JET> {
         let inner = cut(self.run.derivatives_at(v, order), order);
-        let c = self.curve.derivatives(inner[0], order);
+        let c = self.chain.derivatives(inner[0], order);
         let outer = std::array::from_fn(|k| if k <= order { c.at(k) } else { Vec3::ZERO });
         let along = cut(composed(outer, inner), order);
         let through = weighted(blend, &self.through, v, order);
@@ -300,8 +302,8 @@ impl Deviation {
     fn enclosure(&self, blend: &LoftBlend, v0: f64, v1: f64) -> Jet3<Range, ENCLOSURE_JET> {
         let t = self.run.value_range(v0, v1);
         let speed = self.run.slope_range(v0, v1);
-        let value = ranges_of(&self.curve.bounding_box(t.lo(), t.hi()));
-        let slope = ranges_of(&self.curve.derivative_box(t.lo(), t.hi())).map(|r| r.times(speed));
+        let value = ranges_of(&self.chain.bounding_box(t.lo(), t.hi()));
+        let slope = ranges_of(&self.chain.derivative_box(t.lo(), t.hi())).map(|r| r.times(speed));
         let (through, through_slope) = weighted_ranges(blend, &self.through, v0, v1);
         Jet3::of_ranges([value, slope]).minus(Jet3::of_ranges([through, through_slope]))
     }
@@ -309,7 +311,7 @@ impl Deviation {
     /// The boundaries of the spans of the guide strictly inside (v0, v1), mapped to v by its run.
     fn inner_bounds(&self, v0: f64, v1: f64, out: &mut Vec<f64>) {
         let t = Range::spanning(self.run.eval(v0), self.run.eval(v1));
-        let spans = self.curve.spans(t.lo(), t.hi());
+        let spans = self.chain.spans(t.lo(), t.hi());
         if spans.len() > 2 {
             for &at in &spans[1..spans.len() - 1] {
                 out.push(parameter_of(&self.run, at, v0, v1));
@@ -320,7 +322,7 @@ impl Deviation {
     /// The span of the guide at v mapped to v by its run, within [lo, hi], the span of the weights there; on a boundary
     /// the one that begins there.
     fn span_within(&self, v: f64, lo: f64, hi: f64) -> (f64, f64) {
-        let (a, b) = self.curve.span_at(self.run.eval(v));
+        let (a, b) = self.chain.span_at(self.run.eval(v));
         let run = Range::spanning(self.run.eval(lo), self.run.eval(hi));
         let inside = |t: f64| {
             compare_exact(t, run.lo(), "a boundary of the guide against its run over the span") == Ordering::Greater
@@ -514,8 +516,8 @@ impl GuidedLoftSurface {
     /// # Examples
     /// ```
     /// use pm_geometry::{
-    ///     Circle, Curve, Frame, GuidedLoftSurface, Line, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface,
-    ///     SectionMap, SurfaceEval,
+    ///     Circle, Curve, CurveChain, Frame, GuidedLoftSurface, Line, LoftBlend, LoftGuidance, LoftGuide, LoftSection,
+    ///     LoftSurface, SectionMap, SurfaceEval,
     /// };
     /// use pm_numerics::Vec3;
     /// use std::f64::consts::PI;
@@ -528,7 +530,7 @@ impl GuidedLoftSurface {
     /// let loft = LoftSurface::new(vec![piece(0.0), piece(2.0)], blend);
     /// let frame = Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Y, Vec3::Z).expect("a frame");
     /// let arc = Curve::Circle(Circle::new(frame, 1.0));
-    /// let start = LoftGuide { curve: arc, parameters: vec![PI, 2.0 * PI] };
+    /// let start = LoftGuide { chain: CurveChain::single(arc, PI, 2.0 * PI), parameters: vec![PI, 2.0 * PI] };
     /// let s = GuidedLoftSurface::new(loft, LoftGuidance::Ends { start: Some(start), end: None });
     /// assert!(s.eval(0.0, 1.0).dist(Vec3::new(-1.0, 0.0, 1.0)) < 1e-12);
     /// assert!(s.eval(1.0, 1.0).dist(Vec3::new(2.0, 0.0, 1.0)) < 1e-12);
