@@ -7,11 +7,16 @@ use std::cmp::Ordering;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::Orientation;
-use pm_geometry::{Frame, Plane, Surface};
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{Curve, DomainLimit, Frame, Line, Plane, Sphere, Surface, SurfaceEval};
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, classify, compare_exact};
+use pm_numerics::{
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, classify, compare_exact,
+    compare_parameters, smaller_exact,
+};
 use pm_operations::BoolOp;
 use pm_operations::prelude::*;
+use pm_oriented_geometry::prelude::*;
 use pm_sketch::SketchProfile;
 use pm_topology::{BodyId, BodyKind, FaceId, Facing};
 
@@ -34,15 +39,20 @@ pub enum EndCondition {
     /// At the plane through the vertex or the point of a sketch ([`PointChoice::KINDS`], resolved with [`Need::One`])
     /// parallel to the sketch.
     UpToVertex(Reference),
-    /// At a plane: that of a planar face, a base plane or a construction plane ([`PlaneChoice`], resolved with
-    /// [`Need::One`]), extended as far as the profile needs. A plane parallel to the sketch ends the side at its
-    /// distance, as a vertex does; a tilted one ends it in a slanted cap on the plane. The plane must lie ahead of the
-    /// whole profile on the side.
+    /// At the surface of a face, a base plane or a construction plane ([`PlaneChoice`], resolved with [`Need::One`]),
+    /// extended as far as the profile needs: along every line from the profile in the direction of the side, the
+    /// first point beyond the sketch where it crosses the surface, entering or leaving, so that a cut from the plane
+    /// through the axis of a cylinder ends where it leaves the cylinder. A plane parallel to the sketch ends the side at
+    /// its distance, as a vertex does; a tilted plane or a curved surface ends it in a cap on the surface. A plane must
+    /// lie ahead of the whole profile on the side.
     ///
-    /// Decision for curved faces: the end lies only on a plane, and a face on another surface fails with
-    /// [`ParameterError::NotPlanarFace`], as a sketch on it does. Measured on the parts of the data set that extrude up
-    /// to a face: about nine in ten name a plane (a cap, a side from a line, a construction plane). Rejected: the
-    /// bodies of the face as the end, which ends at whichever face of the body comes first, not at the chosen one.
+    /// Deviation: [`PlaneChoice`] holds the choice although the face need not be planar here. It is the choice of a
+    /// base plane, a face or a construction plane; only where a plane is needed (a sketch, the base of a construction
+    /// plane, [`PlaneChoice::chosen`]) must the face be planar. Rejected: a type of its own with the same variants,
+    /// which would resolve the same choice twice.
+    ///
+    /// Rejected: the body of the face as the end, as up to that body, which ends at whichever face of the body comes
+    /// first, not at the chosen one.
     UpToFace(PlaneChoice),
     /// At the faces of the solids of the part the profile meets next: along each line from the profile in the
     /// direction of the side, the first face it crosses beyond the sketch. A sketch on a face of a solid starts inside
@@ -303,8 +313,8 @@ impl ExtrudeFeature {
     /// for a sheet in the scope or as the body of an end; [`FeatureError::Sketch`] if no profile can be formed;
     /// [`ParameterError::LengthNotPositive`] for a blind or symmetric length not above 0;
     /// [`ParameterError::EndOnWrongSide`] for a vertex behind the sketch and [`ParameterError::EndInSketchPlane`] for
-    /// one in its plane; [`ParameterError::NotPlanarFace`] for an end up to a face on another surface,
-    /// [`ParameterError::EndPlaneAlongDirection`] for a plane along the direction and
+    /// one in its plane; [`ParameterError::EndFaceUnsupported`] for an end up to a curved face whose region cannot be
+    /// bounded, [`ParameterError::EndPlaneAlongDirection`] for a plane along the direction and
     /// [`ParameterError::EndPlaneNotAhead`] for one not ahead of the profile; [`ParameterError::EndNotReached`] for an
     /// end up to the next body or a body that the profile, or part of it, does not reach;
     /// [`ParameterError::NoBodyToGoThrough`] for an end through all of a new body in a part without bodies,
@@ -473,12 +483,15 @@ enum SideEnd {
         /// The distance of the far side of their box from the plane, with sign, in the direction of the side.
         distance: f64,
     },
-    /// At a plane that crosses the direction of the side: the tool of the side reaches `reach` and is cut at the
-    /// plane.
-    Plane {
-        /// The plane, its normal pointing away from the sketch (along the side, at an angle).
-        plane: Plane,
-        /// How far the tool of the side reaches: beyond the plane over the whole profile.
+    /// At a surface that the side crosses at different distances (a tilted plane, a curved surface): the tool of the
+    /// side reaches `reach` and is cut by a sheet on the surface over `region` ([`side_pieces`]).
+    Surface {
+        /// The surface.
+        surface: Surface,
+        /// The region of its parameter plane the sheet covers: where the lines from the profile cross it first, with a
+        /// margin, so that the rim of the sheet lies outside the tool.
+        region: Box2,
+        /// How far the tool of the side reaches: beyond the sheet.
         reach: f64,
     },
     /// At the faces of the solids `bodies` the profile meets next: the tool of the side reaches `reach`, beyond all of
@@ -517,12 +530,12 @@ struct Sides {
 
 impl Sides {
     /// The distances (a, b) of start and end along n, a < b, if both sides end at lengths (a side that finds nothing
-    /// to go through, or none, at 0): the special case of one prism. None if a side ends at a plane or at bodies.
+    /// to go through, or none, at 0): the special case of one prism. None if a side ends at a surface or at bodies.
     fn lengths(&self) -> Option<(f64, f64)> {
         let length = |end: &SideEnd| match end {
             SideEnd::Length(length) => Some(*length),
             SideEnd::Nothing { .. } => Some(0.0),
-            SideEnd::Plane { .. } | SideEnd::Bodies { .. } => None,
+            SideEnd::Surface { .. } | SideEnd::Bodies { .. } => None,
         };
         let b = length(&self.along)?;
         let a = match &self.against {
@@ -552,7 +565,7 @@ struct Ahead<'a> {
 /// with its reference at `reference`.
 ///
 /// # Errors
-/// [`ParameterError::LengthNotPositive`]; those of [`vertex_length`], [`plane_end`], [`bodies_end`] and
+/// [`ParameterError::LengthNotPositive`]; those of [`vertex_length`], [`face_end`], [`bodies_end`] and
 /// [`through_all_length`]; [`FeatureError::Reference`] for the reference of the end; [`ParameterError::NotSolid`] for
 /// the body of an end up to a body that is a sheet.
 fn side_end(
@@ -566,11 +579,7 @@ fn side_end(
         EndCondition::Blind(length) => positive(*length).map(SideEnd::Length),
         EndCondition::ThroughAll => through_all_length(ctx, ahead, side),
         EndCondition::UpToVertex(_) => vertex_length(ctx, reference, ahead.frame, side).map(SideEnd::Length),
-        EndCondition::UpToFace(choice) => {
-            let input = ctx.input();
-            let chosen = choice.chosen(input, |_| ctx.resolve_among(reference, &PlaneChoice::KINDS, Need::One))?;
-            plane_end(ctx, &chosen, ahead, side)
-        }
+        EndCondition::UpToFace(choice) => face_end(ctx, choice, reference, ahead, side),
         EndCondition::UpToNext => {
             let world = ctx.input().world();
             let solids: Vec<BodyId> = ctx
@@ -676,7 +685,8 @@ fn vertex_length(ctx: &mut Regeneration<'_>, reference: usize, frame: &Frame, si
 ///   the direction in which the plane rises over the sketch, so its nearest and farthest values over the profile lie
 ///   at the ends of the extent of the profile along that direction, the x extent of its box in a frame with that x
 ///   axis ([`regions_box`]). The nearest must lie ahead of the sketch by more than the linear resolution; the tool of
-///   the side reaches [`THROUGH_ALL_MARGIN`] beyond the farthest.
+///   the side reaches [`THROUGH_ALL_MARGIN`] beyond the farthest, and the sheet on the plane covers the box of the
+///   tool, [`THROUGH_ALL_MARGIN`] wider on every side.
 ///
 /// The linear resolution is the tolerance, because the plane is exact: a construction plane or the surface of a face.
 ///
@@ -722,10 +732,215 @@ fn plane_end(
     }
     let frame = Frame::new(chosen.origin, normal, normal.any_perpendicular())
         .expect("a perpendicular of the normal is no axis along it");
-    Ok(SideEnd::Plane {
-        plane: Plane::new(frame),
-        reach: farthest + THROUGH_ALL_MARGIN,
+    let reach = farthest + THROUGH_ALL_MARGIN;
+    // The sheet covers the box of the tool: the box of the profile and the same moved to the far end. Every point of
+    // the tool lies in it, so its projection onto the plane lies in the projection of the box.
+    let near = regions_box(state, ahead.regions, &Transform::IDENTITY);
+    let far = near.transformed(&Transform::from_translation(side * reach));
+    let corners = near.corners().into_iter().chain(far.corners());
+    let region = Box2::from_points(corners.map(|p| frame.local(p).xy())).expanded(THROUGH_ALL_MARGIN);
+    Ok(SideEnd::Surface {
+        surface: Surface::Plane(Plane::new(frame)),
+        region,
+        reach,
     })
+}
+
+/// The end of a side up to the face, base plane or construction plane `choice`, its reference at `reference`: up to
+/// a base plane, a construction plane or a planar face its plane ([`plane_end`]), up to a face on another surface that
+/// surface ([`surface_end`]).
+///
+/// # Errors
+/// [`FeatureError::Reference`]; those of [`plane_end`] and [`surface_end`].
+fn face_end(
+    ctx: &mut Regeneration<'_>,
+    choice: &PlaneChoice,
+    reference: usize,
+    ahead: &Ahead<'_>,
+    side: Vec3,
+) -> Result<SideEnd, FeatureError> {
+    let input = ctx.input();
+    let resolution = match choice {
+        PlaneChoice::Base(_) => None,
+        PlaneChoice::On(_) => Some(ctx.resolve_among(reference, &PlaneChoice::KINDS, Need::One)?),
+    };
+    if let Some(Located::Face(f)) = resolution.as_ref().map(|r| r.hits[0])
+        && !matches!(input.world().face(f).surface(), Surface::Plane(_))
+    {
+        return surface_end(ctx, f, ahead, side);
+    }
+    let chosen = choice.chosen(input, |_| {
+        Ok(resolution.expect("a choice with a reference is resolved before"))
+    })?;
+    plane_end(ctx, &chosen, ahead, side)
+}
+
+/// How densely the lines from the profile sample where they cross the surface of an end up to a face: the polygons of
+/// the loops of the profile within this fraction of the diagonal of the profile, a fiftieth. The lines only seed the
+/// region of the sheet, which grows by [`END_REGION_MARGIN`] afterwards, far more than a chord of a fiftieth bends the
+/// crossings aside; finer samples would only cost intersections. Depends on [`END_REGION_MARGIN`].
+const END_SAMPLE_CHORD: f64 = 2e-2;
+
+/// The largest turn of the polygons of [`END_SAMPLE_CHORD`], in radians: about 30°, so that a quarter of a circle has
+/// three samples at least and its extreme point is not cut short by more than the margin grows.
+const END_SAMPLE_ANGLE: f64 = 0.5;
+
+/// How far the region of the sheet of an end up to a face grows beyond the crossings of the lines from the profile on
+/// every side, as a fraction of the extent of the crossings in space: a quarter. The rim of the sheet must lie outside
+/// the tool, but not reach round a fold of the surface into it again (the far side of a cylinder behind its
+/// silhouette); a quarter clears the bulge of the crossings between the samples of [`END_SAMPLE_CHORD`] many times and
+/// stays near the crossings. Depends on [`END_SAMPLE_CHORD`].
+const END_REGION_MARGIN: f64 = 0.25;
+
+/// The end of a side up to the curved surface of the face `face`, on the side along `side` from the profile of
+/// `ahead`, as a sheet on the surface that the tool is cut with ([`SideEnd::Surface`]):
+///
+/// 1. **Lines:** from the points of the polygons of every loop of the regions ([`pm_sketch::SketchLoop::polygon`],
+///    within [`END_SAMPLE_CHORD`] of the diagonal of the profile and [`END_SAMPLE_ANGLE`]), the lines along `side`
+///    intersected with the surface ([`GeometricAlgorithmsCurve::intersect_surface`]) up to the far side of the box of
+///    the face and the profile along the side, plus the diagonal of that box; per line the first crossing that does
+///    not lie behind the sketch by more than the linear resolution: one at the sketch, where the surface meets its
+///    plane (where a cylinder touches a plane tangent to it, the rim of a cone flush with the sketch), ends the line
+///    there. Where the boundary of the profile crosses first, its inside crosses in between, as long as no line
+///    touches the surface.
+/// 2. **Region:** the box of the parameters of the crossings, a periodic direction unrolled from one to the next
+///    along the loops (a loop whose crossings wind around the surface encloses a pole or its axis, see [`winds`]), grown on every side by [`END_REGION_MARGIN`] of the diagonal of the crossings in space plus
+///    [`THROUGH_ALL_MARGIN`], as a step of the parameters at its middle. It stays less than a period wide and within
+///    the regular part of the surface ([`SurfaceEval::domain`]).
+/// 3. **Reach:** the tool of the side reaches [`THROUGH_ALL_MARGIN`] beyond the far side of the surface over the
+///    region along the side.
+///
+/// The surface is that of the face, a sphere with its poles turned across the side ([`without_poles_along`]).
+///
+/// # Errors
+/// [`ParameterError::EndNotReached`] with the regions where a line meets the surface nowhere ahead;
+/// [`ParameterError::EndFaceUnsupported`] where the crossings cannot be found, wrap around the surface, or the region
+/// reaches a pole or a place where a step of a parameter does not move the surface.
+///
+/// # Cost
+/// The polygons of the loops of the regions, an intersection of a line with the surface per point, two evaluations of
+/// the surface and its box over the region.
+fn surface_end(ctx: &Regeneration<'_>, face: FaceId, ahead: &Ahead<'_>, side: Vec3) -> Result<SideEnd, FeatureError> {
+    let state = ctx.input();
+    let target = state.world().face(face);
+    let surface = without_poles_along(target.surface(), side);
+    let unsupported = || {
+        FeatureError::Parameter(ParameterError::EndFaceUnsupported {
+            face: target.name().clone(),
+        })
+    };
+    let profile = regions_box(state, ahead.regions, &Transform::IDENTITY);
+    let both = profile.union(&target.bounding_box(&Transform::IDENTITY));
+    let sketch = ahead.frame.origin().dot(side);
+    let length = both.extent_along(side).1 - sketch + both.diagonal();
+    let search = surface.principal_region(target.uv_box().expanded(length));
+    let chord = END_SAMPLE_CHORD * profile.diagonal();
+    let mut crossings: Vec<(Vec2, Vec3)> = Vec::new();
+    for name in ahead.regions {
+        let Some(Located::Region(s, r)) = state.locate(name) else {
+            panic!("a resolved region is a region of a sketch");
+        };
+        let entry = state.sketch_at(s);
+        let place = entry.sketch.frame().to_world();
+        for l in &entry.regions[r as usize].loops {
+            let first = crossings.len();
+            for point in l.polygon(chord, END_SAMPLE_ANGLE).points {
+                let start = place.apply_point(Vec3::new(point.x, point.y, 0.0));
+                let line = Curve::Line(Line::new(start, side));
+                let hits = line
+                    .intersect_surface(&surface, 0.0, length, search, LINEAR_RESOLUTION)
+                    .map_err(|_| unsupported())?;
+                // The first crossing not behind the sketch: a line from where the surface meets the plane of the
+                // sketch (where a cylinder touches a plane tangent to it, the rim of a cone flush with it) ends there.
+                let first = hits.points.iter().find(|p| match classify(p.t, LINEAR_RESOLUTION) {
+                    Comparison::Greater | Comparison::Within => true,
+                    Comparison::Less => false,
+                });
+                let Some(first) = first else {
+                    return Err(FeatureError::Parameter(ParameterError::EndNotReached(
+                        ahead.regions.to_vec(),
+                    )));
+                };
+                let uv = match crossings.last() {
+                    Some(&(previous, _)) => surface.unrolled(first.uv, previous),
+                    None => first.uv,
+                };
+                crossings.push((uv, first.position));
+            }
+            if winds(&surface, &crossings[first..]) {
+                return Err(unsupported());
+            }
+        }
+    }
+    let hit = Box2::from_points(crossings.iter().map(|&(uv, _)| uv));
+    let reach_in_space = Box3::from_points(crossings.iter().map(|&(_, p)| p));
+    let grow = END_REGION_MARGIN * reach_in_space.diagonal() + THROUGH_ALL_MARGIN;
+    let middle = hit.center();
+    let d = surface.derivatives(middle.x, middle.y, 1);
+    // A step of a parameter that moves the surface by less than the linear resolution per unit marks a pole, where the
+    // region cannot grow by a length.
+    let step = |rate: f64| match classify(rate, LINEAR_RESOLUTION) {
+        Comparison::Greater => Ok(grow / rate),
+        Comparison::Within | Comparison::Less => Err(unsupported()),
+    };
+    let (du, dv) = (step(d.at(1, 0).length())?, step(d.at(0, 1).length())?);
+    let (pu, pv) = surface.periods();
+    let within_period = |width: f64, margin: f64, period: Option<f64>| match period {
+        None => Ok(margin),
+        Some(p) => match compare_parameters(width, p) {
+            Comparison::Less => Ok(smaller_exact(
+                margin,
+                (p - width) / 4.0,
+                "a margin and a quarter of what the crossings leave of a period, the smaller of which keeps the region \
+                 less than a period wide; a tie changes nothing",
+            )),
+            Comparison::Within | Comparison::Greater => Err(unsupported()),
+        },
+    };
+    let du = within_period(hit.max.x - hit.min.x, du, pu)?;
+    let dv = within_period(hit.max.y - hit.min.y, dv, pv)?;
+    let grown = Box2::new(hit.min - Vec2::new(du, dv), hit.max + Vec2::new(du, dv));
+    let domain = surface.domain(grown);
+    if domain.limits.iter().flatten().any(|&limit| limit == DomainLimit::Pole) {
+        return Err(unsupported());
+    }
+    let region = domain.range;
+    let reach = surface.extent_along(region, side).1 - sketch + THROUGH_ALL_MARGIN;
+    Ok(SideEnd::Surface { surface, region, reach })
+}
+
+/// True if the crossings of the lines from one loop of a profile, unrolled from one to the next (`crossings`, in the
+/// order of the loop), wind around `surface` in a periodic direction: back at the first, the last lies about a period
+/// away from it. The loop then encloses a pole (the apex of a cone met along its axis) or the axis of the surface, and
+/// the crossings of its inside lie beside those of its boundary, where no region of the parameters bounds them.
+fn winds(surface: &Surface, crossings: &[(Vec2, Vec3)]) -> bool {
+    let (Some(&(first, _)), Some(&(last, _))) = (crossings.first(), crossings.last()) else {
+        return false;
+    };
+    let closed = surface.unrolled(first, last);
+    let (pu, pv) = surface.periods();
+    let apart = |a: f64, b: f64, period: Option<f64>| {
+        period.is_some_and(|p| match compare_parameters((a - b).abs(), p / 2.0) {
+            Comparison::Less => false,
+            Comparison::Within | Comparison::Greater => true,
+        })
+    };
+    apart(closed.x, first.x, pu) || apart(closed.y, first.y, pv)
+}
+
+/// `surface` as the sheet of an end along `side` lies on it: the same sphere with the axis of its poles across `side`
+/// (and u = 0 along it), every other surface as it is. The lines along `side` cross a sphere on its near or far side,
+/// around the equator of that frame, so that the region of the sheet stays away from the poles, through which no side
+/// of a sheet may run, as when a dome is extruded up to from above. The end lies on the same sphere either way.
+fn without_poles_along(surface: &Surface, side: Vec3) -> Surface {
+    match surface {
+        Surface::Sphere(sphere) => {
+            let frame = Frame::new(sphere.frame().origin(), side.any_perpendicular(), side)
+                .expect("a direction is no axis across itself");
+            Surface::Sphere(Sphere::new(frame, sphere.radius()))
+        }
+        other => other.clone(),
+    }
 }
 
 /// The end of a side up to the faces of `bodies` (solids), on the side along `side` from the sketch of `ahead`, with
@@ -800,13 +1015,13 @@ impl Side {
         }
     }
 
-    /// The distances (a, b) along n of the tool of the side reaching `length`: from the sketch along n, or from
-    /// −length to the sketch, so that its cap at the far end is named as that of one prism from the second side to
-    /// the first.
-    fn range(self, length: f64) -> (f64, f64) {
+    /// The distances (a, b) along n of the tool of the side reaching `length` and starting `behind` behind the sketch:
+    /// from −behind along n, or from −length to `behind`, so that its cap at the far end is named as that of one prism
+    /// from the second side to the first.
+    fn range(self, length: f64, behind: f64) -> (f64, f64) {
         match self {
-            Side::Along => (0.0, length),
-            Side::Against => (-length, 0.0),
+            Side::Along => (-behind, length),
+            Side::Against => (-length, behind),
         }
     }
 
@@ -819,10 +1034,17 @@ impl Side {
     }
 }
 
-/// The tools of `profile` of the sketch in `frame` whose sides end as `sides` says, at least one of them at a plane
+/// The tools of `profile` of the sketch in `frame` whose sides end as `sides` says, at least one of them at a surface
 /// or at bodies (step 6 of [`ExtrudeFeature::regenerate`]): every side a prism of its own from the sketch ([`prism`]
 /// over [`Side::range`]), cut where it ends ([`side_pieces`]); the pieces of both sides united into one tool, or
 /// several where they lie apart. A side that finds nothing to go through has no prism.
+///
+/// Decision for a side up to a surface beside a side at a length (or none): one prism from the far end of the other
+/// side, cut by the sheet alone, which lies ahead of the sketch and so cuts only its own side. A tool of its own from
+/// the sketch would end where the surface touches the plane of the sketch, pinched to nothing along that line, and
+/// the sheet would touch its start there, which no boolean divides; library part 00135222 extrudes a pipe from a plane
+/// tangent to a tube up to the tube and 200 mm away from it. Bodies may lie on both sides of the sketch, so a side up
+/// to them stays a tool of its own.
 ///
 /// # Errors
 /// Those of [`side_pieces`] and of the union.
@@ -837,13 +1059,28 @@ fn bounded_tools(
     normal: Vec3,
     sides: &Sides,
 ) -> Result<Vec<Tool>, FeatureError> {
+    let length = |end: Option<&SideEnd>| match end {
+        None | Some(SideEnd::Nothing { .. }) => Some(0.0),
+        Some(SideEnd::Length(length)) => Some(*length),
+        Some(SideEnd::Surface { .. } | SideEnd::Bodies { .. }) => None,
+    };
+    let (along, against) = (Some(&sides.along), sides.against.as_ref());
+    // A sheet ahead of the sketch cuts only its own side: beside a side at a length both are one prism, from the far
+    // end of that side, and only the sheet cuts it.
     let mut pieces = Vec::new();
-    for (side, end) in [
-        (Side::Along, Some(&sides.along)),
-        (Side::Against, sides.against.as_ref()),
-    ] {
-        if let Some(end) = end {
-            pieces.extend(side_pieces(ctx, profile, frame, normal, side, end)?);
+    match (along, against) {
+        (Some(end @ SideEnd::Surface { .. }), other) if let Some(behind) = length(other) => {
+            pieces.extend(side_pieces(ctx, profile, frame, normal, Side::Along, end, behind)?);
+        }
+        (other, Some(end @ SideEnd::Surface { .. })) if let Some(behind) = length(other) => {
+            pieces.extend(side_pieces(ctx, profile, frame, normal, Side::Against, end, behind)?);
+        }
+        _ => {
+            for (side, end) in [(Side::Along, along), (Side::Against, against)] {
+                if let Some(end) = end {
+                    pieces.extend(side_pieces(ctx, profile, frame, normal, side, end, 0.0)?);
+                }
+            }
         }
     }
     let bodies = if pieces.len() > 1 {
@@ -861,12 +1098,13 @@ fn bounded_tools(
         .collect())
 }
 
-/// The pieces of the tool of `profile` on the side `side` that ends as `end`: none for a side that finds nothing to go
-/// through; the prism up to a length; the prism up to the reach of a plane or of bodies, cut where the side ends
-/// ([`cut_at_plane`], [`cut_at_bodies`]), its faces there named as the cap of the side.
+/// The pieces of the tool of `profile` on the side `side` that ends as `end`, starting `behind` behind the sketch
+/// (0, or the length of the other side that the tool takes along): none for a side that finds nothing to go through;
+/// the prism up to a length; the prism up to the reach of a surface or of bodies, cut where the side ends by a sheet on
+/// the surface or by the bodies ([`cut_at_bodies`]), its faces there named as the cap of the side.
 ///
 /// # Errors
-/// Those of [`prism`], [`cut_at_plane`] and [`cut_at_bodies`].
+/// Those of [`prism`] and [`cut_at_bodies`].
 fn side_pieces(
     ctx: &mut Regeneration<'_>,
     profile: &SketchProfile,
@@ -874,14 +1112,16 @@ fn side_pieces(
     normal: Vec3,
     side: Side,
     end: &SideEnd,
+    behind: f64,
 ) -> Result<Vec<BodyId>, FeatureError> {
     let reaching = |ctx: &mut Regeneration<'_>, reach: f64| {
-        let (a, b) = side.range(reach);
+        let (a, b) = side.range(reach, behind);
         let tool = prism(ctx, profile, frame, normal, a, b)?.body;
+        let direction = side.direction(normal);
         let at = Cut {
-            sketch: frame.origin(),
-            direction: side.direction(normal),
-            reach,
+            start: frame.origin() - direction * behind,
+            far: frame.origin() + direction * reach,
+            direction,
             name: ctx.created(side.end_role(), profile.regions.clone()),
             regions: &profile.regions,
         };
@@ -890,9 +1130,23 @@ fn side_pieces(
     match end {
         SideEnd::Nothing { .. } => Ok(Vec::new()),
         SideEnd::Length(length) => Ok(vec![reaching(ctx, *length)?.0]),
-        SideEnd::Plane { plane, reach } => {
+        SideEnd::Surface { surface, region, reach } => {
             let (tool, at) = reaching(ctx, *reach)?;
-            cut_at_plane(ctx, tool, plane, &at)
+            let corners = vec![
+                region.min,
+                Vec2::new(region.max.x, region.min.y),
+                region.max,
+                Vec2::new(region.min.x, region.max.y),
+            ];
+            let (face, body) = (at.name.clone(), ctx.created(Token::Body, Vec::new()));
+            let sheet = ctx
+                .operation(OperationKind::SurfaceSheet, |world| {
+                    world.surface_sheet(surface.clone(), &[corners], Facing::Outward, face, body)
+                })
+                .expect("the corners of a region grown by a margin on every side lie apart");
+            let pieces = cut_at_bodies(ctx, tool, &[sheet], Unreached::Fails, &at);
+            ctx.state_mut().world_mut().remove_body(sheet);
+            pieces
         }
         SideEnd::Bodies {
             bodies,
@@ -907,14 +1161,16 @@ fn side_pieces(
 
 /// Where the tool of one side is cut.
 ///
-/// Invariants: `direction` has length 1; `reach` is that of the tool of the side. Established by [`side_pieces`].
+/// Invariants: `direction` has length 1; `start` and `far` lie in the planes of the caps of the tool of the side.
+/// Established by [`side_pieces`].
 struct Cut<'a> {
-    /// A point of the plane of the sketch, where the side starts.
-    sketch: Vec3,
+    /// A point of the plane where the tool of the side starts: the plane of the sketch, or the far end of the other
+    /// side that the tool takes along.
+    start: Vec3,
+    /// A point of the plane of the far cap of the tool.
+    far: Vec3,
     /// The direction the side goes to, a unit vector.
     direction: Vec3,
-    /// How far the tool of the side reaches from the sketch.
-    reach: f64,
     /// The name of the faces where the side ends ([`Side::end_role`] with the regions).
     name: Name,
     /// The regions of the profile.
@@ -922,18 +1178,17 @@ struct Cut<'a> {
 }
 
 impl Cut<'_> {
-    /// The plane of the sketch facing back, against the side: the plane in which the cap of a piece of the tool lies
-    /// that starts at the sketch.
+    /// The plane where the tool starts, facing back against the side: the plane in which the cap of a piece of the
+    /// tool lies that starts there.
     fn start(&self) -> Plane {
         let across = self.direction.any_perpendicular();
-        Plane::new(Frame::new(self.sketch, -self.direction, across).expect("a perpendicular is no axis along it"))
+        Plane::new(Frame::new(self.start, -self.direction, across).expect("a perpendicular is no axis along it"))
     }
 
     /// The plane of the far cap of the tool facing ahead, along the side.
     fn far(&self) -> Plane {
-        let origin = self.sketch + self.direction * self.reach;
         let across = self.direction.any_perpendicular();
-        Plane::new(Frame::new(origin, self.direction, across).expect("a perpendicular is no axis along it"))
+        Plane::new(Frame::new(self.far, self.direction, across).expect("a perpendicular is no axis along it"))
     }
 }
 
@@ -950,48 +1205,15 @@ fn touches(ctx: &Regeneration<'_>, body: BodyId, plane: &Plane) -> bool {
         .any(|f| f.lies_in_plane(plane) == Some(Orientation::Same))
 }
 
-/// The tool `tool` of one side cut at the tilted `plane`, which faces away from the sketch: intersected with a sheet on
-/// the plane that covers the box of the tool, [`THROUGH_ALL_MARGIN`] wider on every side so that its rim lies outside
-/// the tool, the boolean keeps the part behind the sheet, on the side of the sketch. The sheet is named as the end of
-/// the side, so that its piece in the tool becomes the cap there.
-///
-/// # Errors
-/// The errors of the boolean.
-///
-/// # Cost
-/// The box of the tool, a sheet of four vertices and edges and one boolean.
-fn cut_at_plane(
-    ctx: &mut Regeneration<'_>,
-    tool: BodyId,
-    plane: &Plane,
-    at: &Cut<'_>,
-) -> Result<Vec<BodyId>, FeatureError> {
-    let reach = ctx.state().world().body(tool).bounding_box(&Transform::IDENTITY);
-    let cover = Box2::from_points(reach.corners().map(|p| plane.frame().local(p).xy())).expanded(THROUGH_ALL_MARGIN);
-    let corners = vec![
-        cover.min,
-        Vec2::new(cover.max.x, cover.min.y),
-        cover.max,
-        Vec2::new(cover.min.x, cover.max.y),
-    ];
-    let body = ctx.created(Token::Body, Vec::new());
-    let face = at.name.clone();
-    let sheet = ctx
-        .operation(OperationKind::SurfaceSheet, |world| {
-            world.surface_sheet(Surface::Plane(*plane), &[corners], Facing::Outward, face, body)
-        })
-        .expect("the corners of a rectangle at least the margin wide lie apart");
-    Ok(ctx.boolean(tool, &[sheet], BoolOp::Intersect)?.bodies)
-}
-
-/// The tool `tool` of one side cut where the profile meets the faces of `bodies` next: the tool is cut by the faces of
-/// every body whose box meets its box, into the pieces outside all of them (one subtraction of copies of them all) and
-/// those inside each (one intersection per body, with a copy of it). Of these pieces remain those with a face in the
-/// plane of the sketch facing back ([`Cut::start`]): along every line from the profile the piece it starts in ends at
+/// The tool `tool` of one side cut where the profile meets the faces of `bodies` next, solids or a sheet on the surface
+/// of an end up to a face: the tool is cut by the faces of every body whose box meets its box, into the pieces outside
+/// all of them (one subtraction of copies of them all) and those inside each (one intersection per body, with a copy of
+/// it); for a sheet, which has no inside, the pieces in front of it and behind it. Of these pieces remain those with a face in the
+/// plane where the tool starts facing back ([`Cut::start`]): along every line from the profile the piece it starts in ends at
 /// the first face of a body it meets, the end of the side. The faces of the copies are named as the end of the side
 /// first, so that the pieces carry that name where they end. A remaining piece with a face in the plane of the far cap
 /// ([`Cut::far`]) met no face along part of the profile: the side fails, or the piece is left out as `unreached` says,
-/// if other pieces meet faces.
+/// if other pieces meet faces. `bodies` stay as they are.
 ///
 /// Decision for a cut up to next whose profile reaches beyond the part ([`Unreached::LeftOut`]): the piece beside the
 /// part lies outside every solid and removes nothing, so the cut goes on where the profile meets the material, as

@@ -2507,7 +2507,7 @@ fn extrusions_up_to_next_a_face_and_a_body_fail_with_their_codes_build_and_survi
     assert_eq!(built.features[1].status, FeatureStatus::Ok);
     let block = views[0].bodies[0].name;
     let base = |plane| EndCondition::UpToFace {
-        plane: PlaneChoice::Base { plane },
+        face: PlaneChoice::Base { plane },
     };
     let not_ahead = failed(&mut ui, up_to(base(BasePlane::Top)), 2);
     assert_eq!(not_ahead.code, "Parameter.EndPlaneNotAhead");
@@ -2568,7 +2568,7 @@ fn an_extrusion_up_to_a_face_survives_the_file() {
         regions: vec![region],
         extent: ExtrudeExtent::OneSide {
             end: EndCondition::UpToFace {
-                plane: PlaneChoice::On { reference: top },
+                face: PlaneChoice::On { reference: top },
             },
         },
         flip: false,
@@ -2584,20 +2584,28 @@ fn an_extrusion_up_to_a_face_survives_the_file() {
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
-    assert_eq!(opened.features[2].status, FeatureStatus::Ok);
-    assert!(matches!(
-        opened.features[2].spec,
-        FeatureSpec::Extrude {
-            extent: ExtrudeExtent::OneSide {
-                end: EndCondition::UpToFace {
-                    plane: PlaneChoice::On { .. }
-                }
-            },
-            ..
-        }
-    ));
-    assert_eq!(views[0].bodies.len(), 2);
+    // Files written while the end took only planes name its object `plane`; they open alike.
+    let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    let end = &mut file["features"][2]["extent"]["end"];
+    let face = end["face"].take();
+    assert!(face.is_object(), "the new form is written: {end}");
+    *end = serde_json::json!({ "type": "upToFace", "plane": face });
+    for content in [content, file.to_string()] {
+        let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+        assert_eq!(opened.features[2].status, FeatureStatus::Ok);
+        assert!(matches!(
+            opened.features[2].spec,
+            FeatureSpec::Extrude {
+                extent: ExtrudeExtent::OneSide {
+                    end: EndCondition::UpToFace {
+                        face: PlaneChoice::On { .. }
+                    }
+                },
+                ..
+            }
+        ));
+        assert_eq!(views[0].bodies.len(), 2);
+    }
 }
 
 #[test]
@@ -3069,7 +3077,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
             regions: vec![n(2)],
             extent: ExtrudeExtent::TwoSides {
                 first: EndCondition::UpToFace {
-                    plane: PlaneChoice::On { reference: n(10) },
+                    face: PlaneChoice::On { reference: n(10) },
                 },
                 second: EndCondition::UpToBody { body: n(11) },
             },
