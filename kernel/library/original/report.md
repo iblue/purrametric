@@ -1,24 +1,24 @@
 # Library
 
-10000 parts, 6381 supported.
+10000 parts, 6377 supported.
 
 | Outcome | Parts |
 |---|---|
 | Bug | 1 |
 | Built | 231 |
 | Correct | 5422 |
-| FeatureFailed | 155 |
+| FeatureFailed | 142 |
 | Invalid | 1 |
-| ReferenceFailed | 522 |
+| ReferenceFailed | 531 |
 | TranslationFailed | 49 |
-| Unsupported | 3619 |
+| Unsupported | 3623 |
 
 Correct among the supported parts: 85.0 %.
 
 ## Regressions
 
 
-0 regressions, 177 improvements.
+0 regressions, 0 improvements.
 
 ## Unsupported
 
@@ -27,18 +27,18 @@ Correct among the supported parts: 85.0 %.
 | 537 | skFitSpline | 00004129 |
 | 309 | shell | 00000316 |
 | 297 | skText | 00009907 |
-| 292 | face query makeQuery IMPRINT | 00003810 |
+| 293 | face query makeQuery IMPRINT | 00003810 |
 | 187 | imprint of model geometry makeQuery IMPRINT | 00008596 |
 | 157 | extrude surfaceEntities qUnion | 00002418 |
 | 143 | an imprint face that names several regions | 00008265 |
 | 133 | sweep | 00002526 |
+| 132 | mirror | 00010326 |
 | 131 | assignVariable | 00033645 |
-| 131 | mirror | 00010326 |
 | 129 | an imprint edge named by the order of intersections | 00007485 |
 | 129 | region query makeQuery CAP_FACE | 00002598 |
 | 93 | transform | 00004391 |
 | 87 | extrude hasDraft true | 00009109 |
-| 82 | extrude bodyType ToolBodyType.SURFACE | 00001048 |
+| 82 | circularPattern | 00003075 |
 
 ## TranslationFailed
 
@@ -63,7 +63,6 @@ Correct among the supported parts: 85.0 %.
 | Parts | Reason | Example |
 |---|---|---|
 | 16 | Fillet Operation.Blend.Unclosed | 00039647 |
-| 15 | Extrude Parameter.NotPlanarFace | 00007010 |
 | 13 | Fillet Operation.Blend.NoCap | 00029289 |
 | 12 | Chamfer Operation.Blend.Unclosed | 00065848 |
 | 12 | Fillet Operation.Blend.TooBig | 00039521 |
@@ -75,6 +74,7 @@ Correct among the supported parts: 85.0 %.
 | 5 | Loft Operation.Boolean.IntersectionFailed.NotConverged | 00184895 |
 | 4 | Extrude Operation.Boolean.NotManifold | 00189517 |
 | 4 | Extrude Operation.Boolean.Unresolved | 00007767 |
+| 4 | Fillet Operation.Blend.Breakthrough | 00045858 |
 | 4 | Fillet Operation.Blend.Unsupported.Overflow | 00368717 |
 | 4 | Fillet Operation.Blend.Unsupported.RunOut | 00423471 |
 
@@ -94,8 +94,8 @@ Correct among the supported parts: 85.0 %.
 
 | Parts | Reason | Example |
 |---|---|---|
-| 289 | Nurbs( | 00000716 |
-| 167 | Unsupported( | 00001406 |
+| 293 | Nurbs( | 00000716 |
+| 172 | Unsupported( | 00001406 |
 | 63 | Malformed( | 00002691 |
 | 2 | panic | 00028825 |
 | 1 | Import(VertexOffCurve { edge | 00725119 |
@@ -124,18 +124,18 @@ Correct among the supported parts: 85.0 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00013409 | 23479 | Unsupported |
-| 00518456 | 8478 | Correct |
-| 00940605 | 6128 | ReferenceFailed |
-| 00546993 | 5212 | Correct |
-| 00229646 | 3673 | Unsupported |
-| 00600312 | 3601 | Correct |
-| 00124464 | 3399 | ReferenceFailed |
-| 00452216 | 2489 | ReferenceFailed |
-| 00751904 | 2248 | Unsupported |
-| 00898553 | 2134 | Correct |
-| 00398403 | 2044 | Correct |
-| 00406808 | 2041 | ReferenceFailed |
-| 00478865 | 1955 | FeatureFailed |
-| 00221914 | 1506 | Unsupported |
-| 00945693 | 1468 | ReferenceFailed |
+| 00940605 | 10697 | ReferenceFailed |
+| 00013409 | 10195 | Unsupported |
+| 00518456 | 9043 | Correct |
+| 00546993 | 5811 | Correct |
+| 00751904 | 4272 | Unsupported |
+| 00229646 | 4016 | Unsupported |
+| 00600312 | 3770 | Correct |
+| 00124464 | 3667 | ReferenceFailed |
+| 00898553 | 3304 | Correct |
+| 00452216 | 3077 | ReferenceFailed |
+| 00478865 | 2669 | FeatureFailed |
+| 00398403 | 2606 | Correct |
+| 00406808 | 2577 | ReferenceFailed |
+| 00962276 | 2511 | ReferenceFailed |
+| 00839344 | 2242 | Unsupported |

@@ -1,24 +1,24 @@
 # Library
 
-10000 parts, 6375 supported.
+10000 parts, 6372 supported.
 
 | Outcome | Parts |
 |---|---|
 | Bug | 1 |
 | Built | 162 |
-| Correct | 5980 |
-| FeatureFailed | 156 |
+| Correct | 5989 |
+| FeatureFailed | 144 |
 | Invalid | 1 |
 | ReferenceFailed | 25 |
 | TranslationFailed | 50 |
-| Unsupported | 3625 |
+| Unsupported | 3628 |
 
-Correct among the supported parts: 93.8 %.
+Correct among the supported parts: 94.0 %.
 
 ## Regressions
 
 
-0 regressions, 636 improvements.
+0 regressions, 9 improvements.
 
 ## Unsupported
 
@@ -27,13 +27,13 @@ Correct among the supported parts: 93.8 %.
 | 537 | skFitSpline | 00004129 |
 | 308 | shell | 00000316 |
 | 297 | skText | 00009907 |
-| 292 | face query makeQuery IMPRINT | 00003810 |
+| 293 | face query makeQuery IMPRINT | 00003810 |
 | 187 | imprint of model geometry makeQuery IMPRINT | 00008596 |
 | 156 | extrude surfaceEntities qUnion | 00002418 |
 | 143 | an imprint face that names several regions | 00008265 |
 | 133 | sweep | 00002526 |
+| 132 | mirror | 00010326 |
 | 131 | assignVariable | 00033645 |
-| 131 | mirror | 00010326 |
 | 129 | an imprint edge named by the order of intersections | 00007485 |
 | 129 | region query makeQuery CAP_FACE | 00002598 |
 | 93 | transform | 00004391 |
@@ -63,7 +63,6 @@ Correct among the supported parts: 93.8 %.
 | Parts | Reason | Example |
 |---|---|---|
 | 17 | Fillet Operation.Blend.Unclosed | 00039647 |
-| 14 | Extrude Parameter.NotPlanarFace | 00014777 |
 | 14 | Fillet Operation.Blend.NoCap | 00029289 |
 | 12 | Fillet Operation.Blend.TooBig | 00039521 |
 | 11 | Chamfer Operation.Blend.Unclosed | 00065848 |
@@ -75,6 +74,7 @@ Correct among the supported parts: 93.8 %.
 | 5 | Loft Operation.Boolean.IntersectionFailed.NotConverged | 00184895 |
 | 4 | Extrude Operation.Boolean.NotManifold | 00189517 |
 | 4 | Extrude Operation.Boolean.Unresolved | 00007767 |
+| 4 | Fillet Operation.Blend.Breakthrough | 00045858 |
 | 4 | Fillet Operation.Blend.Unsupported.Overflow | 00368717 |
 | 4 | Fillet Operation.Blend.Unsupported.RunOut | 00423471 |
 
@@ -127,18 +127,18 @@ Correct among the supported parts: 93.8 %.
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00806958 | 22086 | Correct |
-| 00945693 | 22007 | Correct |
-| 00170374 | 18571 | Built |
-| 00851599 | 17161 | Correct |
-| 00822892 | 15160 | Correct |
-| 00431181 | 11668 | Correct |
-| 00759980 | 11058 | Correct |
-| 00164463 | 11048 | Built |
-| 00864097 | 10784 | Correct |
-| 00646310 | 9815 | Correct |
-| 00546993 | 8850 | Correct |
-| 00940605 | 8703 | ReferenceFailed |
-| 00175349 | 8116 | Correct |
-| 00459992 | 8003 | Correct |
-| 00442758 | 7932 | Correct |
+| 00806958 | 16661 | Correct |
+| 00945693 | 16250 | Correct |
+| 00170374 | 12635 | Built |
+| 00851599 | 12207 | Correct |
+| 00822892 | 9652 | Correct |
+| 00164463 | 8064 | Built |
+| 00431181 | 7605 | Correct |
+| 00864097 | 6871 | Correct |
+| 00546993 | 6286 | Correct |
+| 00646310 | 6274 | Correct |
+| 00759980 | 6162 | Correct |
+| 00175349 | 6012 | Correct |
+| 00365514 | 5865 | Built |
+| 00309251 | 5441 | Built |
+| 00940605 | 5401 | ReferenceFailed |
