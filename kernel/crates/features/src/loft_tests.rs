@@ -12,8 +12,9 @@ use pm_sketch::{Sketch, SketchEdit};
 use crate::prelude::*;
 use crate::tests::{Collect, circle, rectangle, region_reference};
 use crate::{
-    BasePlane, Feature, FeatureError, LoftFeature, OperationError, OperationKind, ParameterError, Part, PlaneChoice,
-    PlaneDefinition, PlaneFeature, SketchFeature, ToolOperation,
+    BasePlane, Feature, FeatureError, LoftConnection, LoftConnector, LoftConnectors, LoftFeature, OperationError,
+    OperationKind, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ProfilePoint, SketchFeature,
+    ToolOperation,
 };
 
 /// Inserts a sketch on `placement` from `edits` and regenerates it; its index and the names each edit created.
@@ -69,7 +70,13 @@ fn loft(
     operation: ToolOperation,
 ) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(Token::Loft);
-    let at = part.insert(Feature::Loft(LoftFeature::new(name, regions, start, operation)));
+    let at = part.insert(Feature::Loft(LoftFeature::new(
+        name,
+        regions,
+        start,
+        Vec::new(),
+        operation,
+    )));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
 
@@ -235,6 +242,7 @@ fn a_reference_to_a_cap_survives_switching_the_result_kind() {
         new_body.header().name().clone(),
         new_body.regions().to_vec(),
         None,
+        Vec::new(),
         ToolOperation::Add(scope),
     );
     part.replace(at, Feature::Loft(added));
@@ -364,4 +372,243 @@ fn a_failed_loft_names_the_sketch_of_its_section() {
     assert_eq!(failure.operation, OperationKind::Loft);
     assert_eq!(failure.error, OperationError::Loft(LoftError::LoopCountMismatch(1)));
     assert_eq!(failure.objects, vec![sketch]);
+}
+
+/// The point of the entity named `entity` of the sketch at `sketch` at the fraction `at` of its range.
+fn profile_point(part: &Part, sketch: usize, entity: &Name, at: f64) -> ProfilePoint {
+    ProfilePoint {
+        entity: reference(part, sketch, entity),
+        at,
+    }
+}
+
+/// A part with the square [0, 4]² on Top and the same 10 above it; the indices of the two sketches and the names of
+/// the lines of each, from the lower one counterclockwise.
+fn two_equal_squares() -> (Part, usize, usize, Vec<Name>, Vec<Name>) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (bottom, below) = square_at(&mut part, 0.0, 4.0, 0.0);
+    let (top, above) = square_at(&mut part, 0.0, 4.0, 10.0);
+    let lines = |names: &[Vec<Name>]| names[4..8].iter().map(|n| n[0].clone()).collect();
+    (part, bottom, top, lines(&below), lines(&above))
+}
+
+#[test]
+fn a_connection_a_corner_on_twists_two_squares() {
+    let (mut part, bottom, top, below, above) = two_equal_squares();
+    let regions = vec![region_reference(&part, bottom, 0), region_reference(&part, top, 0)];
+    // The lower left corner below, the start of the lower line, to the lower right one above, the start of the right
+    // line: every corner runs to the next one counterclockwise.
+    let twist = LoftConnection {
+        points: vec![
+            profile_point(&part, bottom, &below[0], 0.0),
+            profile_point(&part, top, &above[1], 0.0),
+        ],
+    };
+    let name = part.new_feature_name(Token::Loft);
+    let feature = LoftFeature::new(name, regions, None, vec![twist], ToolOperation::NewBody);
+    let at = part.insert(Feature::Loft(feature));
+    part.regenerate(at).expect("the loft regenerates");
+    // The rulings from each corner to the next one above: their midpoints make a square of half the area, so
+    // h/6 · (16 + 4 · 8 + 16) against 160 untwisted.
+    assert_close(volumes(&part, at)[0], 10.0 / 6.0 * (16.0 + 4.0 * 8.0 + 16.0));
+}
+
+#[test]
+fn a_connection_inside_the_lines_where_the_rules_match_keeps_the_shape() {
+    let (mut part, bottom, top, below, above) = two_equal_squares();
+    let regions = vec![region_reference(&part, bottom, 0), region_reference(&part, top, 0)];
+    let middle = LoftConnection {
+        points: vec![
+            profile_point(&part, bottom, &below[0], 0.5),
+            profile_point(&part, top, &above[0], 0.5),
+        ],
+    };
+    let name = part.new_feature_name(Token::Loft);
+    let at = part.insert(Feature::Loft(LoftFeature::new(
+        name,
+        regions,
+        None,
+        vec![middle],
+        ToolOperation::NewBody,
+    )));
+    part.regenerate(at).expect("the loft regenerates");
+    assert_close(volumes(&part, at)[0], 160.0);
+}
+
+#[test]
+fn a_connection_off_the_outer_loop_of_its_section_fails() {
+    let (mut part, bottom, top, below, above) = two_equal_squares();
+    let regions = vec![region_reference(&part, bottom, 0), region_reference(&part, top, 0)];
+    let not_on_section = |error: &FeatureError| {
+        matches!(
+            error,
+            FeatureError::Parameter(ParameterError::ConnectionNotOnSection { connection: 1 })
+        )
+    };
+    let fine = LoftConnection {
+        points: vec![
+            profile_point(&part, bottom, &below[0], 0.0),
+            profile_point(&part, top, &above[0], 0.0),
+        ],
+    };
+    let cases = [
+        // The point of the first section on an entity of the second sketch.
+        vec![
+            profile_point(&part, top, &above[2], 0.0),
+            profile_point(&part, top, &above[2], 0.0),
+        ],
+        // Beyond the end of a line.
+        vec![
+            profile_point(&part, bottom, &below[2], 1.5),
+            profile_point(&part, top, &above[2], 0.0),
+        ],
+        // One point for two sections.
+        vec![profile_point(&part, bottom, &below[2], 0.0)],
+    ];
+    for points in cases {
+        let name = part.new_feature_name(Token::Loft);
+        let connections = vec![fine.clone(), LoftConnection { points }];
+        let feature = LoftFeature::new(name, regions.clone(), None, connections, ToolOperation::NewBody);
+        let at = part.insert(Feature::Loft(feature));
+        let error = part.regenerate(at).map_err(|f| f.error).expect_err("off its section");
+        assert!(not_on_section(&error), "{error:?}");
+        part.remove(at);
+    }
+}
+
+#[test]
+fn connections_that_cross_name_the_sketch_of_the_section() {
+    let (mut part, bottom, top, below, above) = two_equal_squares();
+    let sketch = part.features()[top].name().clone();
+    let regions = vec![region_reference(&part, bottom, 0), region_reference(&part, top, 0)];
+    let connect = |i: usize, j: usize| LoftConnection {
+        points: vec![
+            profile_point(&part, bottom, &below[i], 0.0),
+            profile_point(&part, top, &above[j], 0.0),
+        ],
+    };
+    let connections = vec![connect(0, 0), connect(1, 3), connect(2, 1)];
+    let name = part.new_feature_name(Token::Loft);
+    let feature = LoftFeature::new(name, regions, None, connections, ToolOperation::NewBody);
+    let at = part.insert(Feature::Loft(feature));
+    let error = part.regenerate(at).map_err(|f| f.error).expect_err("crossing");
+    let FeatureError::Operation(failure) = error else {
+        panic!("the loft fails: {error:?}");
+    };
+    assert_eq!(failure.error, OperationError::Loft(LoftError::ConnectionsCross(1)));
+    assert_eq!(failure.objects, vec![sketch]);
+}
+
+/// The chord at which the tests sample the outlines of the sections, in mm.
+const OUTLINE_CHORD: f64 = 0.01;
+/// The angle at which the tests sample the outlines of the sections, in rad.
+const OUTLINE_ANGLE: f64 = 0.2;
+
+/// The connectors of the loft at `at` of `part`.
+fn connectors_of(part: &Part, at: usize) -> LoftConnectors {
+    let input = part.state_before(at).expect("computed");
+    part.features()[at]
+        .loft_connectors(input, OUTLINE_CHORD, OUTLINE_ANGLE)
+        .expect("the connectors")
+        .expect("a loft has connectors")
+}
+
+/// The point of the entity named `entity` at the fraction `at` of its range, in space, in the state before the
+/// feature at `before`.
+fn point_of(part: &Part, before: usize, entity: &Name, at: f64) -> Vec3 {
+    let state = part.state_before(before).expect("computed");
+    let (curve, place) = state
+        .sketches()
+        .find_map(|entry| {
+            let Ok(pm_sketch::SketchObject::Entity(e)) = entry.sketch.object(entity) else {
+                return None;
+            };
+            let curve = entry.sketch.entity_curve(e).expect("valid").expect("a curve");
+            Some((curve, entry.sketch.frame().to_world()))
+        })
+        .expect("the entity lies in a sketch");
+    place.apply_point(pm_geometry::CurveEval::eval(&curve.curve, curve.parameter_at(at)))
+}
+
+#[test]
+fn the_connectors_run_where_the_loft_puts_its_side_edges_and_name_their_connections() {
+    let (mut part, bottom, top, below, above) = two_equal_squares();
+    let regions = vec![region_reference(&part, bottom, 0), region_reference(&part, top, 0)];
+    let at = loft(&mut part, regions.clone(), None, ToolOperation::NewBody).expect("the loft regenerates");
+    let connectors = connectors_of(&part, at);
+    assert_eq!(connectors.connectors.len(), 4, "one per corner");
+    for connector in &connectors.connectors {
+        assert_eq!(connector.connection, None);
+        let [lower, upper] = &connector.points[..] else {
+            panic!("a point per section");
+        };
+        assert!(
+            (upper.position - lower.position).dist(Vec3::new(0.0, 0.0, 10.0)) < 1e-9,
+            "every corner up"
+        );
+        for p in [lower, upper] {
+            assert!(point_of(&part, at, &p.entity, p.at).dist(p.position) < 1e-9);
+        }
+    }
+    // Per section four lines from end to end: two points each, the fractions along the loop.
+    assert_eq!(connectors.outlines.len(), 2);
+    for (outline, lines) in connectors.outlines.iter().zip([&below, &above]) {
+        assert_eq!(outline.len(), 8);
+        for (i, p) in outline.iter().enumerate() {
+            assert_eq!(p.entity, lines[i / 2]);
+            assert_eq!(p.at, if i % 2 == 0 { 0.0 } else { 1.0 });
+            assert!(point_of(&part, at, &p.entity, p.at).dist(p.position) < 1e-9);
+        }
+    }
+
+    // A connection a corner on: its connector names it, the others follow it.
+    let twist = LoftConnection {
+        points: vec![
+            profile_point(&part, bottom, &below[0], 0.0),
+            profile_point(&part, top, &above[1], 0.0),
+        ],
+    };
+    let name = part.features()[at].name().clone();
+    let feature = LoftFeature::new(name, regions, None, vec![twist], ToolOperation::NewBody);
+    part.replace(at, Feature::Loft(feature));
+    part.regenerate(at).expect("the loft regenerates");
+    let connectors = connectors_of(&part, at);
+    let connected: Vec<&LoftConnector> = connectors
+        .connectors
+        .iter()
+        .filter(|c| c.connection == Some(0))
+        .collect();
+    assert_eq!(connected.len(), 1);
+    assert!(connected[0].points[0].position.dist(Vec3::ZERO) < 1e-9);
+    assert!(connected[0].points[1].position.dist(Vec3::new(4.0, 0.0, 10.0)) < 1e-9);
+}
+
+#[test]
+fn a_connector_taken_as_a_connection_keeps_the_loft() {
+    // A circle against a rectangle: the connectors of the default matching, one of them set as a connection, give
+    // the same solid.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (bottom, _) = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 5.0));
+    let above = above_top(&mut part, 10.0);
+    let (top, _) = sketch_on(&mut part, above, &rectangle(-4.0, -2.0, 8.0, 4.0));
+    let regions = vec![region_reference(&part, bottom, 0), region_reference(&part, top, 0)];
+    let at = loft(&mut part, regions.clone(), None, ToolOperation::NewBody).expect("the loft regenerates");
+    let volume = volumes(&part, at)[0];
+    let connectors = connectors_of(&part, at);
+    assert_eq!(connectors.connectors.len(), 4, "the circle in four arcs");
+    let sketches = [bottom, top];
+    for connector in &connectors.connectors {
+        let points = connector
+            .points
+            .iter()
+            .zip(sketches)
+            .map(|(p, s)| profile_point(&part, s, &p.entity, p.at))
+            .collect();
+        let name = part.features()[at].name().clone();
+        let connection = LoftConnection { points };
+        let feature = LoftFeature::new(name, regions.clone(), None, vec![connection], ToolOperation::NewBody);
+        part.replace(at, Feature::Loft(feature));
+        part.regenerate(at).expect("the loft regenerates");
+        assert_close(volumes(&part, at)[0], volume);
+    }
 }

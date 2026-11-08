@@ -547,13 +547,46 @@ describe('newSweep', () => {
 });
 
 describe('newLoft', () => {
-  it('lofts the selected regions in the order selected into a new body, without a start', () => {
+  it('lofts the selected regions in the order selected into a new body, without a start or connections', () => {
     expect(newLoft(stateWithFaces([8, 6, 5, 10, 7]))).toEqual({
       type: 'loft',
       regions: [6],
       start: null,
+      connections: [],
       operation: { type: 'newBody' },
     });
+  });
+
+  it('holds the entities of its connections in a field that takes no pick and drops a connection with an entity', () => {
+    const state = stateWithFaces([]);
+    const spec = {
+      ...newLoft(state),
+      regions: [6, 9],
+      connections: [
+        {
+          points: [
+            { entity: 20, at: 0 },
+            { entity: 30, at: 0.5 },
+          ],
+        },
+        {
+          points: [
+            { entity: 21, at: 1 },
+            { entity: 30, at: 0.25 },
+          ],
+        },
+      ],
+    };
+    const connections = FEATURES.loft.fields(spec).find((field) => field.id === 'connections');
+    expect(connections?.kinds).toEqual([]);
+    expect(connections?.items(spec)).toEqual([
+      { kind: 'name', name: 20 },
+      { kind: 'name', name: 30 },
+      { kind: 'name', name: 21 },
+    ]);
+    expect(connections?.pick(spec, { kind: 'edge', name: 20 }, state)).toBeNull();
+    expect(connections?.remove(spec, { kind: 'name', name: 21 }).connections).toEqual([spec.connections[0]]);
+    expect(connections?.remove(spec, { kind: 'name', name: 30 }).connections).toEqual([]);
   });
 
   it('takes one point of a sketch as its start, which a new pick replaces and the same pick clears', () => {
@@ -579,6 +612,7 @@ describe('newLoft', () => {
       'loft.sections',
       'loft.start',
       'toolBody.scope',
+      'loft.connections',
     ]);
   });
 });
@@ -901,7 +935,13 @@ describe('SPEC_NAMES', () => {
     const sweep = { type: 'sweep', regions: [1], path: [4, 5], twist: 0.5, operation: { type: 'newBody' } } as const;
     expect(SPEC_NAMES.names(sweep)).toEqual([1, 4, 5]);
     expect(SPEC_NAMES.renamed(sweep, plus)).toEqual({ ...sweep, regions: [101], path: [104, 105] });
-    const loft = { type: 'loft', regions: [1, 2], start: 4, operation: { type: 'remove', scope: [3] } } as const;
+    const loft = {
+      type: 'loft',
+      regions: [1, 2],
+      start: 4,
+      connections: [],
+      operation: { type: 'remove', scope: [3] },
+    } as const;
     expect(SPEC_NAMES.names(loft)).toEqual([1, 2, 4, 3]);
     expect(SPEC_NAMES.renamed(loft, plus)).toEqual({
       ...loft,
@@ -914,6 +954,28 @@ describe('SPEC_NAMES', () => {
       ...withoutStart,
       regions: [101, 102],
       operation: { type: 'remove', scope: [103] },
+    });
+    const connected = {
+      ...loft,
+      connections: [
+        {
+          points: [
+            { entity: 5, at: 0 },
+            { entity: 6, at: 0.5 },
+          ],
+        },
+      ],
+    };
+    expect(SPEC_NAMES.names(connected)).toEqual([1, 2, 4, 3, 5, 6]);
+    expect(SPEC_NAMES.renamed(connected, plus)).toMatchObject({
+      connections: [
+        {
+          points: [
+            { entity: 105, at: 0 },
+            { entity: 106, at: 0.5 },
+          ],
+        },
+      ],
     });
   });
 

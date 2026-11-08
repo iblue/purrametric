@@ -111,7 +111,13 @@ describe('activeView', () => {
     preview: { status: 'none' },
   };
   const editing = (preview: PreviewState): Mode => ({ kind: 'editFeature', draft: { ...draft, preview } });
-  const shown: PreviewAnswer = { status: 'shown', feature: null, parameters: [], changedObjects: [] };
+  const shown: PreviewAnswer = {
+    status: 'shown',
+    feature: null,
+    parameters: [],
+    connectors: null,
+    changedObjects: [],
+  };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
 
   it('keeps the applied model for Ghost and None even if a preview is known', () => {
@@ -141,7 +147,13 @@ describe('activeView', () => {
 });
 
 describe('shownAnswer', () => {
-  const shown: PreviewAnswer = { status: 'shown', feature: null, parameters: [], changedObjects: [] };
+  const shown: PreviewAnswer = {
+    status: 'shown',
+    feature: null,
+    parameters: [],
+    connectors: null,
+    changedObjects: [],
+  };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
 
   it('is the current answer', () => {

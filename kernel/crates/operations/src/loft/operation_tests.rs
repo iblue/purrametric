@@ -13,8 +13,8 @@ use pm_numerics::{Vec3, cos, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, CheckScope, Closedness, Direction, World};
 
-use super::tests::{angle_of, circle, polygon, regular, ring, sheet, square, vertex_at};
-use super::{LoftCell, LoftError};
+use super::tests::{angle_of, circle, connection, polygon, regular, ring, sheet, square, vertex_at};
+use super::{LoftCell, LoftError, SheetConnection};
 use crate::prelude::*;
 use crate::tests::{assert_mesh_encloses, entity, name, name_edges_and_vertices, segment};
 use crate::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
@@ -43,8 +43,18 @@ fn namer() -> impl FnMut(&World, LoftCell<'_>) -> Option<Name> {
 /// Lofts `sections`, removes them, checks the topology, names and deep-checks the result, tessellates it and returns
 /// its world, the solid, its exact volume and the number of its faces.
 fn lofted(world: &mut World, sections: &[BodyId], start: Option<pm_topology::VertexId>) -> (BodyId, f64, usize) {
+    lofted_through(world, sections, start, &[])
+}
+
+/// As [`lofted`], through the connections `connections`.
+fn lofted_through(
+    world: &mut World,
+    sections: &[BodyId],
+    start: Option<pm_topology::VertexId>,
+    connections: &[SheetConnection],
+) -> (BodyId, f64, usize) {
     let solid = world
-        .loft(sections, start, name(Token::Body, 2), namer())
+        .loft(sections, start, connections, name(Token::Body, 2), namer())
         .expect("a loft");
     for &s in sections {
         world.remove_body(s);
@@ -434,7 +444,7 @@ fn every_cell_is_named_once_by_what_it_arises_from() {
     let b = sheet(&mut world, &[square(4.0)], 4.0, false);
     let mut cells = Vec::new();
     world
-        .loft(&[a, b], None, name(Token::Body, 2), |w, cell| {
+        .loft(&[a, b], None, &[], name(Token::Body, 2), |w, cell| {
             cells.push(format!("{cell:?}"));
             match cell {
                 LoftCell::Side(edges) => {
@@ -477,7 +487,7 @@ fn failures_of_the_loft() {
     let mut world = World::new();
     let a = sheet(&mut world, &[square(0.0)], 0.0, false);
     let b = sheet(&mut world, &[square(1e-4)], 1e-4, false);
-    let result = world.loft(&[a, b], None, name(Token::Body, 2), namer());
+    let result = world.loft(&[a, b], None, &[], name(Token::Body, 2), namer());
     assert_eq!(result.err(), Some(LoftError::TooShort(1)));
 
     // A square below, a C-shape above: a piece of the square running along −x is matched to the inner side of the C
@@ -495,7 +505,7 @@ fn failures_of_the_loft() {
         (-2.0, 2.0),
     ];
     let b = sheet(&mut world, &[polygon(&c, 3.0)], 3.0, false);
-    let result = world.loft(&[a, b], None, name(Token::Body, 2), namer());
+    let result = world.loft(&[a, b], None, &[], name(Token::Body, 2), namer());
     assert!(matches!(result, Err(LoftError::Folds(_))), "{result:?}");
 
     // A square above tilted by 70° about x: its side along y folds where the side faces turn from leaving it upwards
@@ -530,7 +540,7 @@ fn failures_of_the_loft() {
         corners,
     };
     let b = tilted(&mut world, &[top], frame);
-    let result = world.loft(&[a, b], None, name(Token::Body, 2), namer());
+    let result = world.loft(&[a, b], None, &[], name(Token::Body, 2), namer());
     assert_eq!(result.err(), Some(LoftError::Folds(1)));
 
     // A circle of radius 2 below a circle of radius 1 tilted the same way: the side face leaves the tilted circle
@@ -539,7 +549,7 @@ fn failures_of_the_loft() {
     let a = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
     let top = ring(Curve::Circle(Circle::new(frame, 1.0)), Direction::Along);
     let b = tilted(&mut world, &[top], frame);
-    let result = world.loft(&[a, b], None, name(Token::Body, 2), namer());
+    let result = world.loft(&[a, b], None, &[], name(Token::Body, 2), namer());
     assert_eq!(result.err(), Some(LoftError::Reverses(SweepEnd::End)));
 
     // A hole that stays a cylinder of radius 1.45 inside a square of side 3 turned by 45° along the loft: the twisted
@@ -550,7 +560,68 @@ fn failures_of_the_loft() {
     let turned = regular(4, 1.5 * sqrt(2.0), FRAC_PI_2, (0.0, 0.0));
     let b = sheet(&mut world, &[polygon(&turned, 3.0), hole(3.0)], 3.0, false);
     let bodies = world.bodies().live();
-    let result = world.loft(&[a, b], None, name(Token::Body, 2), namer());
+    let result = world.loft(&[a, b], None, &[], name(Token::Body, 2), namer());
     assert_eq!(result.err(), Some(LoftError::CrossesItself));
     assert_eq!(world.bodies().live(), bodies, "the result is removed");
+}
+
+#[test]
+fn a_connection_a_corner_on_twists_two_squares_into_ruled_sides() {
+    let (h, side) = (3.0, 2.0);
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(side, 0.0)], 0.0, false);
+    let b = sheet(&mut world, &[square_of(side, h)], h, false);
+    let twist = connection(&world, &[a, b], &[Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, -1.0, h)]);
+    let (_, volume, faces) = lofted_through(&mut world, &[a, b], None, &[twist]);
+    assert_eq!(faces, 6);
+    // The rulings from each corner to the next one above: the midpoints of the rulings make the square of the
+    // midpoints of the sides, of area 2; h/6 · (4 + 4 · 2 + 4), against 4 h untwisted.
+    assert_volume(volume, h / 6.0 * (4.0 + 4.0 * 2.0 + 4.0));
+}
+
+#[test]
+fn a_connection_a_quarter_turn_on_twists_two_circles_into_a_hyperboloid() {
+    let (h, r) = (3.0, 2.0);
+    let mut world = World::new();
+    let a = sheet(&mut world, &[circle(Vec3::ZERO, r, Direction::Along)], 0.0, false);
+    let b = sheet(
+        &mut world,
+        &[circle(Vec3::new(0.0, 0.0, h), r, Direction::Along)],
+        h,
+        false,
+    );
+    let twist = connection(&world, &[a, b], &[Vec3::new(r, 0.0, 0.0), Vec3::new(0.0, r, h)]);
+    let (_, volume, faces) = lofted_through(&mut world, &[a, b], None, &[twist]);
+    assert_eq!(faces, 3, "two caps and one side face of two rings");
+    // The midpoints of the rulings lie on the circle of radius r/√2: h/6 · (π r² + 4 · π r²/2 + π r²) = 2/3 π r² h,
+    // against π r² h untwisted.
+    assert_volume(volume, 2.0 / 3.0 * PI * r * r * h);
+}
+
+#[test]
+fn a_connection_inside_the_sides_where_the_rules_match_keeps_the_shape() {
+    let (h, side) = (3.0, 2.0);
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(side, 0.0)], 0.0, false);
+    let b = sheet(&mut world, &[square_of(side, h)], h, false);
+    let middle = connection(&world, &[a, b], &[Vec3::new(0.0, -1.0, 0.0), Vec3::new(0.0, -1.0, h)]);
+    let (_, volume, faces) = lofted_through(&mut world, &[a, b], None, &[middle]);
+    assert_eq!(faces, 7, "the side through the connection in two halves");
+    assert_volume(volume, side * side * h);
+}
+
+#[test]
+fn connections_that_cross_fail() {
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(2.0, 0.0)], 0.0, false);
+    let b = sheet(&mut world, &[square_of(2.0, 3.0)], 3.0, false);
+    let first = connection(
+        &world,
+        &[a, b],
+        &[Vec3::new(-1.0, -1.0, 0.0), Vec3::new(-1.0, -1.0, 3.0)],
+    );
+    let second = connection(&world, &[a, b], &[Vec3::new(1.0, -1.0, 0.0), Vec3::new(-1.0, 1.0, 3.0)]);
+    let third = connection(&world, &[a, b], &[Vec3::new(1.0, 1.0, 0.0), Vec3::new(1.0, -1.0, 3.0)]);
+    let result = world.loft(&[a, b], None, &[first, second, third], name(Token::Body, 2), namer());
+    assert_eq!(result.err(), Some(LoftError::ConnectionsCross(1)));
 }

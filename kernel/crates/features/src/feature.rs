@@ -10,7 +10,7 @@ use crate::error::FeatureError;
 use crate::extrude::ExtrudeFeature;
 use crate::fillet::FilletFeature;
 use crate::hole::HoleFeature;
-use crate::loft_feature::LoftFeature;
+use crate::loft_feature::{LoftConnectors, LoftFeature};
 use crate::parameter::ParameterLocation;
 use crate::plane_feature::PlaneFeature;
 use crate::regeneration::Regeneration;
@@ -302,6 +302,30 @@ impl Feature {
             Feature::Sweep(f) => f.parameter_locations(&mut ctx),
             Feature::Sketch(_) | Feature::Loft(_) | Feature::Boolean(_) => Ok(Vec::new()),
         }
+    }
+
+    /// The connectors of a loft and the outlines of its sections in `input`, the state before the feature, sampled at
+    /// the chord `chord` and the angle `angle`, so that an application can draw them and let the user drag them
+    /// ([`LoftFeature::connectors`]); none for the other kinds. The references resolve as in [`Feature::regenerate`],
+    /// through a context of the feature on `input` whose state is dropped afterwards.
+    ///
+    /// # Errors
+    /// Those of [`LoftFeature::connectors`].
+    ///
+    /// # Cost
+    /// That of [`LoftFeature::connectors`]; the context clones `input` in O(1).
+    pub fn loft_connectors(
+        &self,
+        input: &State,
+        chord: f64,
+        angle: f64,
+    ) -> Result<Option<LoftConnectors>, FeatureError> {
+        let Feature::Loft(f) = self else {
+            return Ok(None);
+        };
+        let operation = Cell::new(None);
+        let mut ctx = Regeneration::new(self, input, &operation);
+        f.connectors(&mut ctx, chord, angle).map(Some)
     }
 }
 

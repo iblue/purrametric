@@ -32,7 +32,9 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, LaneSpec, ShellId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
-use super::{LoftCell, LoftError, MatchedLoop, MatchedPiece, Matching, Section, index, match_sections};
+use super::{
+    LoftCell, LoftError, MatchedLoop, MatchedPiece, Matching, Section, SheetConnection, index, match_sections,
+};
 use crate::SweepEnd;
 use crate::product::{SideLoops, SidePiece, Swept, add_cap, add_side, is_smooth, side_facing};
 use crate::unnamed;
@@ -282,11 +284,12 @@ pub(crate) fn loft(
     world: &mut World,
     bodies: &[BodyId],
     start: Option<VertexId>,
+    connections: &[SheetConnection],
     body: Name,
     mut name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
 ) -> Result<BodyId, LoftError> {
     Trace::span(Span::Loft, Module::Operations, || {
-        let matching = match_sections(world, bodies, start)?;
+        let matching = match_sections(world, bodies, start, connections)?;
         let sections = &matching.sections;
         let n = sections.len();
         let nodes = nodes(sections);

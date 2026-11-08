@@ -1,11 +1,17 @@
 // The loft feature: regions of several sketches, one section per sketch in the order they are picked, lofted into a
-// body through the sections; optionally the corner point of a section where the matching of the sections begins; and
-// what happens to the body (a new body, added to, removed from or intersected with bodies of a scope).
+// body through the sections; optionally the corner point of a section where the matching of the sections begins; the
+// connections the user sets by dragging the connectors in the 3D view; and what happens to the body (a new body, added
+// to, removed from or intersected with bodies of a scope).
+import type { NameId } from '@purrametric/protocol';
+
 import { command, inModel } from '../commands/command';
-import { Section, SelectionBox } from './fields';
+import { useTranslate, useUi, useUiContext } from '../context';
+import { Icon } from '../icons';
+import { CheckField, Section, SelectionBox, ValueRow } from './fields';
 import {
   type FeatureModule,
   type FeaturePageProps,
+  nameItems,
   openPage,
   optionalNameField,
   type SelectionField,
@@ -42,6 +48,29 @@ const START: SelectionField<'loft'> = optionalNameField(
   (spec, start) => ({ ...spec, start }),
 );
 
+/**
+ * The field of the connections: the entities of their points, which the user sets by dragging the connectors in the 3D
+ * view, not by picking. It lets nothing be picked and the page shows no box for it; it holds the names of the
+ * connections like every name of the parameters, e.g. to keep the draft across a new session. Removing an entity drops
+ * the connections with a point on it.
+ */
+export const CONNECTIONS: SelectionField<'loft'> = {
+  id: 'connections',
+  label: 'loft.connections',
+  hint: 'loft.connectionsHint',
+  kinds: [],
+  items: (spec) => nameItems([...new Set(spec.connections.flatMap((c) => c.points.map((p) => p.entity)))]),
+  pick: () => null,
+  remove: (spec, item) =>
+    item.kind === 'name'
+      ? { ...spec, connections: spec.connections.filter((c) => !c.points.some((p) => p.entity === item.name)) }
+      : spec,
+  renamed: (spec, rename: (name: NameId) => NameId) => ({
+    ...spec,
+    connections: spec.connections.map((c) => ({ points: c.points.map((p) => ({ ...p, entity: rename(p.entity) })) })),
+  }),
+};
+
 /** Whether the parameters describe a loft the kernel can try to build. */
 function complete(spec: LoftSpec): boolean {
   return spec.regions.length >= MIN_LOFT_REGIONS && operationComplete(spec.operation);
@@ -59,8 +88,47 @@ export function newLoft(state: AppState): LoftSpec {
     type: 'loft',
     regions: selectedRegions(state),
     start: null,
+    connections: [],
     operation: newOperation(state, 'newBody'),
   };
+}
+
+/** Properties of the section of the connections. */
+interface ConnectionsSectionProps {
+  readonly spec: LoftSpec;
+  readonly change: (spec: LoftSpec) => void;
+}
+
+/**
+ * The connections: how many the user set by dragging connectors, whether the 3D view shows all connectors or only
+ * those of the connections, and a button that removes all connections, so that the rules of the matching hold again.
+ */
+function ConnectionsSection({ spec, change }: ConnectionsSectionProps) {
+  const t = useTranslate();
+  const { ui } = useUiContext();
+  const all = useUi((state) => state.allConnectors);
+  return (
+    <Section title="loft.connections" icon="loft">
+      <div className="pm-note">{t('loft.connectionsHint')}</div>
+      <ValueRow label="loft.connectionCount" value={String(spec.connections.length)} />
+      <CheckField
+        label="loft.allConnectors"
+        checked={all}
+        change={(checked) => ui.setState({ allConnectors: checked })}
+      />
+      <div className="pm-buttons">
+        <button
+          type="button"
+          className="pm-btn"
+          disabled={spec.connections.length === 0}
+          onClick={() => change({ ...spec, connections: [] })}
+        >
+          <Icon name="trash" />
+          {t('loft.resetConnections')}
+        </button>
+      </div>
+    </Section>
+  );
 }
 
 function LoftPage({ spec, awaiting, change }: FeaturePageProps<'loft'>) {
@@ -71,6 +139,7 @@ function LoftPage({ spec, awaiting, change }: FeaturePageProps<'loft'>) {
       <Section title="loft.start" icon="loft">
         <SelectionBox field={START} spec={spec} change={change} />
       </Section>
+      <ConnectionsSection spec={spec} change={change} />
       <OperationSection {...props} scope={SCOPE} />
     </>
   );
@@ -81,7 +150,7 @@ export const LOFT_FEATURE: FeatureModule<'loft'> = {
   kind: 'loft',
   icon: 'loft',
   label: 'token.Loft',
-  fields: () => [SECTIONS, START, SCOPE],
+  fields: () => [SECTIONS, START, SCOPE, CONNECTIONS],
   previewable: complete,
   previewModes: true,
   complete,

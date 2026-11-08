@@ -1,0 +1,20 @@
+description = "Three circles of radius 45: on Front offset by 130 (Plane 2), on the plane bisecting Top and Front (Plane 1) and on Top offset by 130 (Plane 3), lofted in this order through a connection of their points at +x, which the matching from the nearest points would twist by the turn of the frame of the middle plane."
+
+# Checked: the three circles and the connection through their points at +x are symmetric under the reflection
+# (x, y, z) → (x, −z, −y), which swaps the first and the last section and keeps the middle one, so the untwisted loft is
+# too: its centroid has x = 0 and y = −z. One side face of two rings, its ends the two caps. The matching from the
+# nearest points without the connection begins the middle circle 0.32 of a turn from +x and the last one 0.85 of a turn
+# on: a twisted loft of volume 1438524.5, centroid (0.076, −22.04, 30.38), off the symmetry; the connection takes the
+# twist out and gives the larger volume. Volume and area as the kernel computes them for a loft through three sections,
+# whose side face is a spline in the direction of the loft, without a closed form to check them against.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 1558017.3495185089
+area = 85397.44294043355
+centroid = [-0.0000000000000026774471155894908, -26.148994654670183, 26.148994653183678]

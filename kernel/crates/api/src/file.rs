@@ -32,9 +32,9 @@ use pm_arena::PersistentMap;
 use pm_features::{
     AngleFrom, BasePlane, BooleanFeature, BooleanSpec, BugFile, ChamferFeature, ChamferMeasure, ChamferSet,
     EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead,
-    HoleShape, HoleStart, LoftFeature, Overflow, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle,
-    PointChoice, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, Thread, ThreadDesignation, ThreadExtent,
-    ThreadStandard, ToolOperation,
+    HoleShape, HoleStart, LoftConnection, LoftFeature, Overflow, Part, PlaneChoice, PlaneDefinition, PlaneFeature,
+    PlaneMiddle, PointChoice, ProfilePoint, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, Thread,
+    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -238,6 +238,11 @@ enum FeatureFile {
         /// The point where the matching begins; not written where the loft has none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         start: Option<ReferenceFile>,
+        /// The connections of the sections. Absent in files written before a loft could have connections, and not
+        /// written where it has none, so that such files stay as they were. Rejected: a new version of the format,
+        /// which would refuse those files for a setting whose absence means none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        connections: Vec<ConnectionFile>,
         operation: OperationFile,
     },
     Boolean {
@@ -465,6 +470,21 @@ enum BooleanFile {
     Intersect {
         bodies: Vec<ReferenceFile>,
     },
+}
+
+/// A connection of a loft: per section its point.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ConnectionFile {
+    points: Vec<ProfilePointFile>,
+}
+
+/// A point on the profile of a section of a loft: the entity and the fraction of the range of its curve.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProfilePointFile {
+    entity: ReferenceFile,
+    at: f64,
 }
 
 /// A reference.
@@ -1179,6 +1199,20 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             suppressed: f.header().is_suppressed(),
             regions: f.regions().iter().map(|r| reference(r, table)).collect(),
             start: f.start().map(|r| reference(r, table)),
+            connections: f
+                .connections()
+                .iter()
+                .map(|c| ConnectionFile {
+                    points: c
+                        .points
+                        .iter()
+                        .map(|p| ProfilePointFile {
+                            entity: reference(&p.entity, table),
+                            at: p.at,
+                        })
+                        .collect(),
+                })
+                .collect(),
             operation: operation_file(f.operation(), table),
         },
         Feature::Boolean(f) => {
@@ -2037,6 +2071,7 @@ impl NameReader<'_> {
                 name,
                 regions,
                 start,
+                connections,
                 operation,
                 ..
             } => {
@@ -2045,8 +2080,30 @@ impl NameReader<'_> {
                 }
                 let regions = regions.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
                 let start = start.as_ref().map(|r| self.reference(r)).transpose()?;
+                let connections = connections
+                    .iter()
+                    .map(|c| {
+                        let points = c
+                            .points
+                            .iter()
+                            .map(|p| {
+                                Ok(ProfilePoint {
+                                    entity: self.reference(&p.entity)?,
+                                    at: p.at,
+                                })
+                            })
+                            .collect::<Result<_, Refusal>>()?;
+                        Ok(LoftConnection { points })
+                    })
+                    .collect::<Result<_, Refusal>>()?;
                 let operation = self.operation(operation)?;
-                Feature::Loft(LoftFeature::new(self.at(*name)?, regions, start, operation))
+                Feature::Loft(LoftFeature::new(
+                    self.at(*name)?,
+                    regions,
+                    start,
+                    connections,
+                    operation,
+                ))
             }
             FeatureFile::Boolean { name, spec, .. } => {
                 let list =
