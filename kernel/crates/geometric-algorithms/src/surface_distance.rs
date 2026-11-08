@@ -700,6 +700,16 @@ impl<'s> OntoSurface<'s> {
         OntoSurface { surface, uv, general }
     }
 
+    /// The surface it projects onto.
+    pub(crate) fn surface(&self) -> &'s Surface {
+        self.surface
+    }
+
+    /// The range of the surface it projects onto.
+    pub(crate) fn uv(&self) -> Box2 {
+        self.uv
+    }
+
     /// The projection of `point`, as [`project`] gives it.
     pub(crate) fn project(&self, point: Vec3) -> (Vec2, f64) {
         match &self.general {

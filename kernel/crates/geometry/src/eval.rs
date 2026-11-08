@@ -7,8 +7,9 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, PARAMETER_RESOLUTION, Quadrature, Range, SolveError,
-    Transform, Vec2, Vec3, classify, compare_exact, larger_exact, parameter_step, part_bounds, smaller_exact,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, OrientedBox, PARAMETER_RESOLUTION, Quadrature, Range,
+    SolveError, Transform, Vec2, Vec3, classify, compare_exact, larger_exact, parameter_step, part_bounds,
+    smaller_exact,
 };
 
 use crate::analytic_box::box3;
@@ -210,6 +211,40 @@ pub trait SurfaceEval {
     /// point of the hull and direction.
     fn extents_along(&self, region: Box2, ds: &[Vec3]) -> Vec<(f64, f64)> {
         ds.iter().map(|&d| self.extent_along(region, d)).collect()
+    }
+
+    /// An oriented box that surely contains the image of `region`, conservative and deterministic: the fast oriented
+    /// box of Li et al. (2026). Its axes are the frame of the four corners of the region ([`OrientedBox::quad_axes`]),
+    /// the axes of space where the corners give none (the region collapsed along u, e.g. at a pole on both sides), and
+    /// its ranges the extents along them ([`SurfaceEval::extents_along`], over the hull where a type has one; the whole
+    /// line where an extent is unbounded). Tighter
+    /// than the bounding box wherever the piece lies oblique to the axes of space, e.g. two surfaces side by side with
+    /// parallel normals part along the normal of the frame long before their boxes do.
+    ///
+    /// # Preconditions
+    /// `region` is finite and not empty.
+    ///
+    /// # Cost
+    /// Four evaluations and [`SurfaceEval::extents_along`] along three directions.
+    fn oriented_box(&self, region: Box2) -> OrientedBox {
+        assert!(
+            region.is_finite() && !region.is_empty(),
+            "an oriented box needs a finite region, got {region:?}"
+        );
+        let (lo, hi) = (region.min, region.max);
+        let corners = [lo, Vec2::new(hi.x, lo.y), Vec2::new(lo.x, hi.y), hi].map(|p| self.eval(p.x, p.y));
+        let axes = OrientedBox::quad_axes(corners).unwrap_or([Vec3::X, Vec3::Y, Vec3::Z]);
+        let extents = self.extents_along(region, &axes);
+        // A piece that reaches to infinity (a ray of the extension of a NURBS) has no bounded extent along some
+        // direction: the box makes no statement there.
+        let range = |(lo, hi): (f64, f64)| {
+            if lo.is_finite() && hi.is_finite() {
+                Range::new(lo, hi)
+            } else {
+                Range::new(f64::NEG_INFINITY, f64::INFINITY)
+            }
+        };
+        OrientedBox::new(axes, [0, 1, 2].map(|k| range(extents[k])))
     }
 
     /// The boundaries of the spans in u and in v that meet `region`, ascending, with the edges of `region`.
@@ -968,11 +1003,55 @@ mod tests {
     use super::*;
     use crate::{
         Circle, Circle2, Cone, Curve, Cylinder, ExtrusionSurface, Frame, Frame2, KnotVector, Line, Line2, NurbsCurve,
-        PCurve, Plane, Sphere, Surface, SurfaceCurve, Torus, unroll,
+        NurbsSurface, PCurve, Plane, Sphere, Surface, SurfaceCurve, Torus, unroll,
     };
 
     fn frame() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    #[test]
+    fn the_oriented_box_of_a_piece_holds_it_and_lies_flat_on_an_oblique_plane() {
+        let oblique = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 1.0, 1.0), Vec3::X).expect("not parallel");
+        let (x, y) = (oblique.x(), oblique.y());
+        let bilinear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+        let corners = [Vec3::ZERO, y * 3.0, x * 4.0, x * 4.0 + y * 3.0].map(|p| p + oblique.origin());
+        let patch = Surface::Nurbs(Arc::new(
+            NurbsSurface::new(Arc::clone(&bilinear), bilinear, corners.to_vec(), Vec::new()).expect("a plane"),
+        ));
+        let torus = Surface::Torus(Torus::new(oblique, 5.0, 2.0));
+        for (s, region) in [
+            (&patch, Box2::new(Vec2::new(0.1, 0.2), Vec2::new(0.7, 0.9))),
+            (&torus, Box2::new(Vec2::new(0.2, -0.4), Vec2::new(1.1, 0.9))),
+        ] {
+            let b = s.oriented_box(region);
+            for i in 0..=8 {
+                for j in 0..=8 {
+                    let (lo, hi) = (region.min, region.max);
+                    let (u, v) = (
+                        lo.x + (hi.x - lo.x) * i as f64 / 8.0,
+                        lo.y + (hi.y - lo.y) * j as f64 / 8.0,
+                    );
+                    let p = s.eval(u, v);
+                    for (axis, range) in b.axes().iter().zip(b.ranges()) {
+                        let x = axis.dot(p);
+                        assert!(x >= range.lo() - 1e-12 && x <= range.hi() + 1e-12, "{s}: {p:?} outside");
+                    }
+                }
+            }
+        }
+        // On the patch the frame of the corners has the normal of its plane as its third axis, and the hull of its
+        // control points makes the box flat; its axis-aligned box is not.
+        let region = Box2::new(Vec2::new(0.1, 0.2), Vec2::new(0.7, 0.9));
+        let flat = patch.oriented_box(region);
+        assert!(flat.axes()[2].cross(oblique.z()).length() < 1e-14);
+        let thickness = flat.ranges()[2].hi() - flat.ranges()[2].lo();
+        assert!(
+            thickness < 2.0 * LINEAR_RESOLUTION + 1e-12,
+            "the hull grown by the resolution, {thickness}"
+        );
+        let aabb = patch.bounding_box(region);
+        assert!(aabb.max.z - aabb.min.z > 0.5, "the axis-aligned box is not flat");
     }
 
     #[test]

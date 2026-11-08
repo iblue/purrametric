@@ -1,3 +1,3 @@
 ssi.no-closed-form | nurbs surface degree (3, 3) with 6 × 6 points, rational x nurbs surface degree (3, 3) with 6 × 6 points, rational: no closed form applies to this position
 ssi.region | a = nurbs surface degree (3, 3) with 6 × 6 points, rational, b = nurbs surface degree (3, 3) with 6 × 6 points, rational, way: general, both sides are subdivided into pairs, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.0 }, max: Vec2 { x: 3.0, y: 3.0 } }
-ssi.failed | NotConverged(Vec3 { x: 10.424072265625, y: 7.8135986328125, z: -0.0004939072165100963 })
+ssi.failed | NotConverged(Vec3 { x: 11.064300537109375, y: 8.049652099609375, z: -0.06510555455936318 })

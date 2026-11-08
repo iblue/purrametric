@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "a94384d13743ce97",
+  "hash": "a59ea66bc15ea829",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -137,7 +137,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 35,
-        "CurveEvaluations": 18032,
+        "CurveEvaluations": 18056,
         "CurveSurfaceIntersections": 153,
         "Fits": 82,
         "LeafCopies": 27,
@@ -148,7 +148,7 @@
         "QuadratureIntervals": 35,
         "RootSteps": 619,
         "SubdivisionPairs": 84,
-        "SurfaceEvaluations": 25354,
+        "SurfaceEvaluations": 25378,
         "SurfaceIntersections": 21
       }
     },
@@ -181,7 +181,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 16,
-        "CurveEvaluations": 9854,
+        "CurveEvaluations": 9858,
         "CurveSurfaceIntersections": 49,
         "Fits": 47,
         "LeafCopies": 19,
@@ -192,7 +192,7 @@
         "QuadratureIntervals": 115,
         "RootSteps": 250,
         "SubdivisionPairs": 20,
-        "SurfaceEvaluations": 14252,
+        "SurfaceEvaluations": 14256,
         "SurfaceIntersections": 5
       }
     },
@@ -220,19 +220,19 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 47,
-        "CurveEvaluations": 64266,
-        "CurveSurfaceIntersections": 139,
+        "CurveEvaluations": 57813,
+        "CurveSurfaceIntersections": 153,
         "Fits": 40,
         "LeafCopies": 26,
         "MarchingSteps": 1634,
-        "NewtonSolves": 14591,
-        "NewtonSteps": 4154,
-        "NotConverged": 33,
-        "Projections": 13030,
+        "NewtonSolves": 9847,
+        "NewtonSteps": 4038,
+        "NotConverged": 37,
+        "Projections": 8398,
         "QuadratureIntervals": 2251,
-        "RootSteps": 19839,
-        "SubdivisionPairs": 510,
-        "SurfaceEvaluations": 105829,
+        "RootSteps": 12115,
+        "SubdivisionPairs": 540,
+        "SurfaceEvaluations": 96271,
         "SurfaceIntersections": 15
       }
     }

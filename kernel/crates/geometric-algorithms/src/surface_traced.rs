@@ -9,17 +9,20 @@
 //!    the one with the earlier variant of [`Surface`], on equal variants a.
 //! 3. **Start points**, with a guarantee after Sederberg and Meyers (1988): if the normals of two pieces share no
 //!    direction, not even reversed, the pair has neither closed branches nor singular points, and every branch in it
-//!    crosses a rim of one of the pieces. A list of pairs of pieces starts with both parameter ranges; a pair whose
-//!    boxes (each widened by the tolerance) miss each other or the space of the region falls away; one whose normal
-//!    cones are separated is a leaf; one whose pieces are both smaller than the minimum size is a suspicious leaf;
-//!    every other one is halved at the piece with the larger box, in its longer direction (by the length in space of
-//!    its sides through its middle), both halves at the end of the list. The rims of the pieces of a leaf, parameter
-//!    lines, are intersected with the other surface over its piece: their points are start points (each line once, see
-//!    the deviations). This is the general way; where a side enters by its signed distance the implicit way subdivides
-//!    only the other side (see the deviations). Every point of the hints `through` is a start point too. Start points
-//!    within the tolerance of a known branch fall away, those within the tolerance of an earlier one (the points of the
-//!    hints first) merge into it, and the rest are sorted by (u_a, v_a, u_b, v_b), so that the order does not depend on
-//!    the subdivision.
+//!    crosses a rim of one of the pieces. After Li et al. (2026) each surface has a bounding volume hierarchy, a tree
+//!    over its parameter range whose nodes are quarters (or, where a node is long and narrow, halves) of their parent,
+//!    each enclosed once when first visited: its box, its oriented box from the frame of its corners, its normal cone
+//!    and the bounds of its derivatives (see the module [`tree`]). A list of pairs of nodes starts with both roots; a
+//!    pair whose boxes (each widened by the tolerance) miss each other or the space of the region falls away, as does
+//!    one whose oriented boxes part by more than the tolerance; one whose normal cones are separated is a leaf; one
+//!    whose pieces are both smaller than the minimum size is a suspicious leaf; in every other one the node with the
+//!    larger box is split, its children paired with the other node at the end of the list. The rims of the pieces of a
+//!    leaf, parameter lines, are intersected with the other surface over the piece of the other node of the leaf only:
+//!    their points are start points (merged per line and node, see [`Search::leaf_starts`]). This is the general way;
+//!    where a side enters by its signed distance the implicit way subdivides only the other side (see the deviations).
+//!    Every point of the hints `through` is a start point too. Start points within the tolerance of a known branch fall
+//!    away, those within the tolerance of an earlier one (the points of the hints first) merge into it, and the rest
+//!    are sorted by (u_a, v_a, u_b, v_b), so that the order does not depend on the subdivision.
 //! 4. **Tracing** from every start point that lies on no branch yet: the corrector pulls it onto both surfaces (the
 //!    seed); the guide of the intersection curve is read in both directions until it leaves a parameter range (the
 //!    point of exit by the corrector with the equation of the bound, or a point of the hints there; also between two
@@ -69,12 +72,11 @@
 //!   once, and the subdivision drops the pairs in the strips about them as about a branch of `known`; where none
 //!   explains the candidate, the pair fails as `Tangential` at once, in every way. Without it the subdivision halved
 //!   along the curve up to [`SUBDIVISION_MAX_PAIRS`] and failed as `NotConverged`.
-//! - It drops a pair whose pieces part along one of the tangents or normals of either piece at its middle by more than
-//!   the tolerance ([`SurfaceEval::extent_along`]), not only along the axes of their boxes: two surfaces side by side
-//!   with parallel normals, e.g. two blends of one chain joined through a piece a micrometre long between them, part
-//!   along the direction of the chain at once, while their boxes part only once the pieces are shorter than the gap,
-//!   which takes more pairs along the cross curve than [`SUBDIVISION_MAX_PAIRS`]. A separating direction found from
-//!   the pieces is as conservative as the box: the ranges contain the pieces.
+//! - It drops a pair whose oriented boxes part by more than the tolerance, not only one whose boxes do: two surfaces
+//!   side by side with parallel normals, e.g. two blends of one chain joined through a piece a micrometre long between
+//!   them, part along the direction of the chain (an axis of the frame of the corners of a piece) at once, while their
+//!   boxes part only once the pieces are shorter than the gap, which takes more pairs along the cross curve than
+//!   [`SUBDIVISION_MAX_PAIRS`]. The oriented box is as conservative as the box: its ranges contain the piece.
 //! - Likewise it drops a pair whose pieces both lie in the ball about a point of the hints `through` at which the
 //!   surfaces touch, in which the gradient of their distance follows its second order (see [`Ball`]): about a shallow
 //!   crossing the normal cones separate only far down, and the pairs on the way exceed [`SUBDIVISION_MAX_PAIRS`]. The
@@ -110,12 +112,10 @@
 //!   to join to the hint a second time.
 //! - Whether a start lies on a known branch is asked of its seed too: beside a crossing the band in which the surfaces
 //!   lie within the tolerance is wide, and a start there can lie farther than the tolerance from its branch.
-//! - The rims of the leaves are not intersected one by one: every parameter line that bounds a leaf is intersected
-//!   once, over the whole range of its surface against the other surface over its whole range, and of its points those
-//!   on a rim of a leaf whose partner lies in the piece of that leaf are the start points, the same as the rims would
-//!   give. The leaves of a pair share their rims, and their rims lie on few lines: in the pairs of crossing cylinders
-//!   measured, 900 to 5,900 rims lay on 31 to 157 lines, and an intersection along a whole line costs about as much
-//!   as one along a short piece of it (the general way samples per span of the line).
+//! - The rims of the leaves are intersected locally, each with the piece of the other node of its leaf, as Li et al.
+//!   (2026) do, but merged per line and node of the other surface where they meet ([`Search::leaf_starts`]): the
+//!   leaves of neighbouring nodes share their rims. Before, every line was intersected once over the whole range of
+//!   its surface against the whole other surface, the probes of the general way far from every leaf.
 //! - A rim whose intersection with the other surface has a section that the intersection of a curve and a surface
 //!   cannot represent (it fails as `Unsupported` at its middle, e.g. through the zone of a crossing) contributes that
 //!   middle as a start point, as for every section.
@@ -173,8 +173,8 @@ use std::sync::Arc;
 
 use pm_geometry::{
     BlendSurface, Condition, Curve, CurveEval, Direction, DomainLimit, GUIDE_PIECE_POINTS, GuideNode, GuidePoint,
-    IntersectionCurve, Line2, NormalCone, PCurve, PCurveEval, ParameterAxis, Side, SupportSide, Surface, SurfaceCurve,
-    SurfaceEval, SurfacePair, TouchZone, WaveZeros, covers_period, unroll,
+    IntersectionCurve, Line2, PCurve, PCurveEval, ParameterAxis, Side, SupportSide, Surface, SurfaceCurve, SurfaceEval,
+    SurfacePair, TouchZone, WaveZeros, covers_period, unroll,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
@@ -186,16 +186,19 @@ use pm_numerics::{
 
 mod implicit;
 mod sections;
+mod tree;
 mod tubes;
 
 use crate::curve_distance::{is_longer_than, project, project_from, samples};
-use crate::surface_distance;
+use crate::surface_distance::{self, OntoSurface};
 use crate::surface_lift::{Lift, Lifted, Pair, emit};
 use crate::surface_surface::{Geometry, Raw, Unclosed};
 use crate::{
     Contact, CurveSurfaceSection, GeometricAlgorithmsCurve, Hints, IntersectionError, IntersectionPoint, PointKind,
     SearchRegion,
 };
+use implicit::merged;
+use tree::{NodeBounds, Tree};
 
 /// The most pairs of pieces the search for start points lays out for a pair of surfaces. Guards against endless
 /// subdivision where the normal cones overlap down to the minimum size, e.g. along a touch nobody knows. Sized by
@@ -293,11 +296,6 @@ struct Rim {
     other: Box2,
 }
 
-/// The rims of a leaf: per surface the lines along each direction at both ends of the other, over the piece.
-fn rims_of(p: &Pieces) -> impl Iterator<Item = Rim> + use<> {
-    rims_on(Side::A, p.a, p.b).chain(rims_on(Side::B, p.b, p.a))
-}
-
 /// The rims of the piece `own` of the surface of `side`: the lines along each direction at both of its ends across,
 /// over the piece, each with the piece `other` of the other surface that it meets in the leaf.
 fn rims_on(side: Side, own: Box2, other: Box2) -> impl Iterator<Item = Rim> {
@@ -311,19 +309,6 @@ fn rims_on(side: Side, own: Box2, other: Box2) -> impl Iterator<Item = Rim> {
             other,
         })
     })
-}
-
-/// A pair of pieces of the parameter ranges of a and b, with the bounds of a piece where they are known.
-///
-/// Invariant: `bounds[0]` (of a) and `bounds[1]` (of b) are empty or the box and the normal cone of their surface over
-/// their piece. Established by [`Search::start_points`], which hands the bounds of the piece that is not halved on
-/// to both halves of a pair: a piece lies in many pairs, one per piece of the other surface it is paired with, and
-/// its box and cone (over a blend surface the patches of all spans it covers) were computed again for each.
-#[derive(Clone, Copy, Debug)]
-struct Pieces {
-    a: Box2,
-    b: Box2,
-    bounds: [Option<(Box3, NormalCone)>; 2],
 }
 
 /// The factor by which the distance of the surfaces across a curve along which they touch may differ from its second
@@ -1691,40 +1676,6 @@ impl<'s> Search<'s> {
         })
     }
 
-    /// True if the pieces of `p` part along a tangent or the normal of one of them at the middle of its piece by more
-    /// than the tolerance (see the module): no point of the one lies within the tolerance of the other.
-    ///
-    /// # Cost
-    /// Up to six directions, the extents of both pieces along all of them ([`SurfaceEval::extents_along`]).
-    fn parted(&self, p: &Pieces) -> bool {
-        let mut directions = Vec::with_capacity(6);
-        for (surface, piece) in [(self.a, p.a), (self.b, p.b)] {
-            if !piece.is_finite() {
-                continue;
-            }
-            let c = piece.center();
-            let d = surface.derivatives(c.x, c.y, 1);
-            directions.extend(
-                [d.at(1, 0), d.at(0, 1), d.normal().unwrap_or(Vec3::ZERO)]
-                    .into_iter()
-                    .filter_map(Vec3::normalized),
-            );
-        }
-        let (along_a, along_b) = (
-            self.a.extents_along(p.a, &directions),
-            self.b.extents_along(p.b, &directions),
-        );
-        // Parted by more than the tolerance; within it the pieces may meet, and the pair stays.
-        let beyond = |lo: f64, hi: f64| match compare_with_tolerance(lo, hi, self.tol) {
-            Comparison::Greater => true,
-            Comparison::Less | Comparison::Within => false,
-        };
-        along_a
-            .into_iter()
-            .zip(along_b)
-            .any(|((a0, a1), (b0, b1))| beyond(a0, b1) || beyond(b0, a1))
-    }
-
     /// The parameter range of the surface of `side`.
     fn uv(&self, side: Side) -> Box2 {
         match side {
@@ -1833,12 +1784,44 @@ impl<'s> Search<'s> {
         }
     }
 
-    /// The start points of the general way (step 3 of the module): the subdivision of both surfaces into pairs. A pair
-    /// whose pieces both lie in one of the zones `zones` (see [`KnownTouch`]) or in the strip about one of the touches
-    /// `found` falls away; a candidate of a suspicious leaf may add to those ([`Search::bottom_touch`]).
+    /// The start points of the general way (step 3 of the module): the pairs of nodes of the trees of both surfaces
+    /// ([`Tree`]), from the pair of their roots, in the order of a list (level by level). Per pair:
+    ///
+    /// - it falls away where the boxes of its nodes, each grown by the tolerance, miss each other or the space of the
+    ///   region (the cheap test first), or where both lie in one of the zones `zones` (see [`KnownTouch`]) or in the
+    ///   strip about one of the touches `found`;
+    /// - it falls away where the oriented boxes of its nodes part by more than the tolerance
+    ///   ([`pm_numerics::OrientedBox::parts_from`]): no point of the one lies within the tolerance of the other;
+    /// - it is a leaf where the normal cones of its nodes are separated (Sederberg and Meyers): every branch over it
+    ///   crosses a rim of one of its pieces;
+    /// - it is a suspicious leaf where both pieces are below the minimum size: its candidate from the middles
+    ///   ([`Search::suspicious`]), classified at once where it lies on a touch along a curve ([`Search::bottom_touch`]);
+    /// - otherwise the node with the larger box (by its diagonal, a on a tie) is split ([`Tree::children`]), and the
+    ///   pairs of its children with the other node go to the end of the list.
+    ///
+    /// Then the rims of the pieces of every leaf are intersected with the other surface over the piece of the other
+    /// node of the leaf only ([`Search::leaf_starts`]).
+    ///
+    /// Decision: the order of the tests is that of Li et al. (2026), the bounding volumes before the normal cones: a
+    /// pair that parts is no leaf, whose rims would be intersected for nothing. Rejected: the cones first, which made
+    /// such pairs leaves.
+    ///
+    /// Decision: one node of a pair is split, the larger, not both at once. A pair of children whose boxes miss each
+    /// other falls away before its own children are made, and splitting both at once tests sixteen pairs where one
+    /// split per level tests four plus four per surviving pair. The node, its children and their enclosures stay in the
+    /// tree for every other pair they lie in. Rejected: splitting both nodes, the simultaneous descent.
+    ///
+    /// Decision: the oriented boxes replace the parting of the pieces along the tangents and the normals at their
+    /// middles: the frame of the corners of a piece runs along its sides and its normal, so two surfaces side by side
+    /// with parallel normals (two blends of one chain joined through a piece a micrometre long) part along it as early,
+    /// and the cross products of the separating axis theorem part pairs that no axis of a single piece parts.
     ///
     /// # Errors
     /// As for [`Search::start_points`].
+    ///
+    /// # Cost
+    /// Per node of either tree visited its enclosures once ([`NodeBounds`]); per pair two box tests, at most fifteen
+    /// directions of the oriented boxes and the test of the cones. Then the intersections of the rims of the leaves.
     fn general_start_points(
         &self,
         zones: &[KnownTouch],
@@ -1847,12 +1830,9 @@ impl<'s> Search<'s> {
         found: &mut FoundTouches,
     ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
         let min_size = MIN_FEATURE_FACTOR * self.tol;
-        let mut pairs = vec![Pieces {
-            a: self.region.uv_a,
-            b: self.region.uv_b,
-            bounds: [None, None],
-        }];
-        let mut rims: Vec<Rim> = Vec::new();
+        let mut trees = [Tree::new(self.a, self.region.uv_a), Tree::new(self.b, self.region.uv_b)];
+        let mut pairs: Vec<[usize; 2]> = vec![[Tree::ROOT, Tree::ROOT]];
+        let mut leaves: Vec<[usize; 2]> = Vec::new();
         let mut candidates = Vec::new();
         let mut next = 0;
         let recording = pm_trace::Trace::records_steps();
@@ -1867,17 +1847,17 @@ impl<'s> Search<'s> {
                 level += 1;
                 level_end = pairs.len();
             }
-            let p = pairs[next];
+            let pair = pairs[next];
             next += 1;
+            let (piece_a, piece_b) = (trees[0].piece(pair[0]), trees[1].piece(pair[1]));
             let mut note = |outcome: PieceOutcome| {
                 if recording {
-                    log.push((level, outcome, p.a));
+                    log.push((level, outcome, piece_a));
                 }
             };
             pm_trace::Trace::count(pm_trace::Counter::SubdivisionPairs, 1);
-            let known = |i: usize| p.bounds[i].map(|(space, _)| space);
-            let box_a = known(0).unwrap_or_else(|| self.a.bounding_box(p.a));
-            let box_b = known(1).unwrap_or_else(|| self.b.bounding_box(p.b));
+            let (bounds_a, bounds_b) = (*trees[0].bounds(pair[0]), *trees[1].bounds(pair[1]));
+            let (box_a, box_b) = (bounds_a.space, bounds_b.space);
             let (wide_a, wide_b) = (box_a.expanded(self.tol), box_b.expanded(self.tol));
             if !wide_a.intersects(&wide_b)
                 || !wide_a.intersects(&self.region.space)
@@ -1890,65 +1870,159 @@ impl<'s> Search<'s> {
                 note(PieceOutcome::Away);
                 continue;
             }
-            let cone = |i: usize, surface: &Surface, piece: Box2| {
-                p.bounds[i].map_or_else(|| surface.normal_cone(piece), |(_, cone)| cone)
-            };
-            let (cone_a, cone_b) = (cone(0, self.a, p.a), cone(1, self.b, p.b));
-            if cone_a.is_separated(&cone_b) {
-                note(PieceOutcome::Leaf);
-                rims.extend(rims_of(&p));
+            if bounds_a.oriented.parts_from(&bounds_b.oriented, self.tol) {
+                note(PieceOutcome::Away);
                 continue;
             }
-            if self.parted(&p) {
-                note(PieceOutcome::Away);
+            if bounds_a.cone.is_separated(&bounds_b.cone) {
+                note(PieceOutcome::Leaf);
+                leaves.push(pair);
                 continue;
             }
             if below_minimum_size(box_a.diagonal(), min_size) && below_minimum_size(box_b.diagonal(), min_size) {
                 note(PieceOutcome::Suspicious);
                 if let Some(c) = self.suspicious(GuidePoint {
                     position: (box_a.center() + box_b.center()) * 0.5,
-                    uv_a: p.a.center(),
-                    uv_b: p.b.center(),
+                    uv_a: piece_a.center(),
+                    uv_b: piece_b.center(),
                 }) {
                     self.bottom_touch(&c.point, hints, zones, touches, found)?;
                     candidates.push(c);
                 }
                 continue;
             }
-            if pairs.len() + 2 > SUBDIVISION_MAX_PAIRS {
+            let split = match compare_exact(
+                box_a.diagonal(),
+                box_b.diagonal(),
+                "the sizes of the pieces of a pair, the larger of which is split; on a tie that of a",
+            ) {
+                Ordering::Less => 1,
+                Ordering::Equal | Ordering::Greater => 0,
+            };
+            let children = trees[split].children(pair[split]);
+            if pairs.len() + children.len() > SUBDIVISION_MAX_PAIRS {
                 return Err(IntersectionError::NotConverged(box_a.center()));
             }
             note(PieceOutcome::Split);
-            let larger_a = compare_exact(
-                box_a.diagonal(),
-                box_b.diagonal(),
-                "the sizes of the pieces of a pair, the larger of which is halved; on a tie that of a",
-            ) != Ordering::Less;
-            let (first, second) = if larger_a {
-                let (x, y) = halves(self.a, p.a);
-                let bounds = [None, Some((box_b, cone_b))];
-                (Pieces { a: x, bounds, ..p }, Pieces { a: y, bounds, ..p })
-            } else {
-                let (x, y) = halves(self.b, p.b);
-                let bounds = [Some((box_a, cone_a)), None];
-                (Pieces { b: x, bounds, ..p }, Pieces { b: y, bounds, ..p })
-            };
-            pairs.push(first);
-            pairs.push(second);
+            pairs.extend(children.map(|k| {
+                let mut child = pair;
+                child[split] = k;
+                child
+            }));
         }
         if recording {
             level_ends.push(pm_trace::Trace::now());
         }
         self.trace_subdivision(Side::A, &log, &level_ends);
-        rims.sort_by_key(|x| x.line.key());
-        let mut starts = Vec::new();
-        for group in rims.chunk_by(|x, y| x.line.key() == y.line.key()) {
-            let against = self.uv(group[0].line.side.other());
-            self.line_starts(group[0].line, group, against, &mut starts, touches)?;
-        }
-        let shown: Vec<Rim> = rims.iter().copied().filter(|r| r.line.side == Side::A).collect();
+        let (starts, rims) = self.leaf_starts(&trees, &leaves, touches)?;
+        let shown: Vec<Rim> = rims.into_iter().filter(|r| r.line.side == Side::A).collect();
         self.trace_rims(Side::A, &shown, &starts);
         Ok((starts, candidates))
+    }
+
+    /// The start points on the rims of the leaves `leaves` (pairs of nodes of `trees`, a and b), with the merged rims
+    /// that were intersected; the touches along them go to `touches`. Per leaf, the rims of each of its pieces (the
+    /// parameter lines at both ends of each direction, over the piece) are intersected with the other surface over
+    /// the piece of the other node of the leaf only, the local intersection of the boundary curves of the sub-patches
+    /// of Li et al. (2026), as [`Search::curve_starts`] does it: every branch over the leaf crosses one of them there.
+    ///
+    /// Decision: the probes along a rim measure the distance from the whole range of the other surface, prepared once
+    /// per surface ([`Tree::projection`]), and of the points found those whose foot lies in the piece of the other
+    /// node are kept. The points are those of the piece; the distance from the whole surface is smooth across the rims
+    /// of the piece, where the distance from the piece alone follows its rim and turns its normal, which halves the
+    /// gaps of the start values, and the points of the general projection are evaluated once for all rims. Rejected: a
+    /// projection prepared per node over its piece, which took 1.8 s instead of 1.1 s for a fillet across a guided
+    /// loft (twice the Newton solves), and one prepared per intersection, which evaluates the start values of the
+    /// projection again for every rim.
+    ///
+    /// Decision: per line and node of the other surface the rims are merged where they meet or overlap
+    /// ([`merged`]), and each merged interval is intersected once with the piece of that node: the leaves of
+    /// neighbouring nodes share their rims, and pieces stacked along a line continue each other's rims against the
+    /// same piece of the other surface, so that merging keeps the intersection local and drops only repetitions. A
+    /// merged interval falls away where the line over it parts from the piece of the other node by more than the
+    /// tolerance ([`Search::parts_from_node`]). Rejected: intersecting each line once over the whole range of its
+    /// surface against the whole other surface and keeping the points in the pieces of the leaves, as before: every
+    /// probe a projection onto the whole other surface, and probes along the whole line, most of them far from any
+    /// leaf.
+    ///
+    /// # Errors
+    /// Those of [`Search::curve_starts`].
+    ///
+    /// # Cost
+    /// One parameter line per line; per merged interval the box and three extents of the line over it and, where it
+    /// comes near, an intersection of a curve with the surface over the piece of the other node.
+    fn leaf_starts(
+        &self,
+        trees: &[Tree<'_>; 2],
+        leaves: &[[usize; 2]],
+        touches: &mut Vec<Raw>,
+    ) -> Result<(Vec<GuidePoint>, Vec<Rim>), IntersectionError> {
+        // Per rim the node of the other surface it is intersected with.
+        let mut rims: Vec<(Rim, usize)> = Vec::with_capacity(leaves.len() * 8);
+        for &[i, j] in leaves {
+            let (piece_a, piece_b) = (trees[0].piece(i), trees[1].piece(j));
+            rims.extend(rims_on(Side::A, piece_a, piece_b).map(|r| (r, j)));
+            rims.extend(rims_on(Side::B, piece_b, piece_a).map(|r| (r, i)));
+        }
+        rims.sort_by(|(x, i), (y, j)| {
+            x.line.key().cmp(&y.line.key()).then(i.cmp(j)).then(compare_exact(
+                x.t0,
+                y.t0,
+                "the starts of rims on one line, ends of pieces of one tree, sorted exactly",
+            ))
+        });
+        let mut starts = Vec::new();
+        let mut searched = Vec::new();
+        for line_rims in rims.chunk_by(|(x, _), (y, _)| x.line.key() == y.line.key()) {
+            let line = line_rims[0].0.line;
+            let Some(curve) = self.pair.surface(line.side).parameter_line(line.axis, line.at) else {
+                continue;
+            };
+            let partners = &trees[match line.side {
+                Side::A => 1,
+                Side::B => 0,
+            }];
+            for group in line_rims.chunk_by(|(_, i), (_, j)| i == j) {
+                let (partner, other) = (partners.bounds(group[0].1), group[0].0.other);
+                let on_line: Vec<Rim> = group.iter().map(|(r, _)| *r).collect();
+                for (t0, t1) in merged(&on_line) {
+                    let rim = Rim { line, t0, t1, other };
+                    if self.parts_from_node(&curve, &rim, partner) {
+                        continue;
+                    }
+                    self.curve_starts(&curve, rim, Some(partners.projection()), &[rim], &mut starts, touches)?;
+                    searched.push(rim);
+                }
+            }
+        }
+        Ok((starts, searched))
+    }
+
+    /// True if the curve `curve` of the rim `rim` over its interval parts from the image of a node with the
+    /// enclosures `partner` by more than the tolerance: along an axis of space (its box against the box of the node)
+    /// or along an axis of the oriented box of the node. Then no point of the rim lies within the tolerance of the
+    /// piece of the node, and its intersection with it is empty.
+    ///
+    /// # Cost
+    /// The box of the curve over the interval and its extents along three directions.
+    fn parts_from_node(&self, curve: &Curve, rim: &Rim, partner: &NodeBounds) -> bool {
+        if !curve
+            .bounding_box(rim.t0, rim.t1)
+            .expanded(self.tol)
+            .intersects(&partner.space)
+        {
+            return true;
+        }
+        let oriented = partner.oriented;
+        oriented.ranges().iter().zip(oriented.axes()).any(|(range, d)| {
+            let (lo, hi) = curve.extent_along(rim.t0, rim.t1, d);
+            // Parted by more than the tolerance; within it the rim may meet the piece, and it is intersected.
+            let beyond = |lo: f64, hi: f64| match compare_with_tolerance(lo, hi, self.tol) {
+                Comparison::Greater => true,
+                Comparison::Less | Comparison::Within => false,
+            };
+            beyond(lo, range.hi()) || beyond(range.lo(), hi)
+        })
     }
 
     /// The candidate for a singular point of a suspicious leaf, whose pieces are below the minimum size: the critical
@@ -2817,9 +2891,40 @@ impl<'s> Search<'s> {
         })
     }
 
-    /// The start points on the rims `rims` of leaves on the parameter line `rim`, see the module: the line over the
-    /// whole range of its surface against the other surface over `against` (its whole range in the general way), once;
-    /// of its points, and of the
+    /// The start points on the rims `rims` of leaves on the parameter line `rim` over the whole range of its surface:
+    /// [`Search::curve_starts`] of the line over that range against the other surface over `against`. For the lines
+    /// that the implicit way intersects the general way, and for the rims of the region itself (without `rims`).
+    ///
+    /// # Preconditions
+    /// `rims` lie on `rim`; `against` lies in the range of the other surface and is not empty.
+    ///
+    /// # Errors
+    /// Those of [`Search::curve_starts`].
+    fn line_starts(
+        &self,
+        rim: RimLine,
+        rims: &[Rim],
+        against: Box2,
+        starts: &mut Vec<GuidePoint>,
+        touches: &mut Vec<Raw>,
+    ) -> Result<(), IntersectionError> {
+        let axis = rim.axis.index();
+        let own = self.uv(rim.side);
+        let Some(curve) = self.pair.surface(rim.side).parameter_line(rim.axis, rim.at) else {
+            return Ok(());
+        };
+        let whole = Rim {
+            line: rim,
+            t0: own.min.component(axis),
+            t1: own.max.component(axis),
+            other: against,
+        };
+        self.curve_starts(&curve, whole, None, rims, starts, touches)
+    }
+
+    /// The start points on the rims `rims` of leaves from the intersection of the parameter line `curve` of `rim`
+    /// over [`rim.t0`, `rim.t1`] with the other surface over `rim.other`, see the module, its distance measured from
+    /// the surface as `onto` is prepared where given (over a range that holds `rim.other`): of its points, and of the
     /// middles of its transversal sections, those on a rim with their point of the other surface in the piece of that
     /// rim; also the middle of a section that the intersection of a curve and a surface cannot represent (e.g. where
     /// the line passes through the zone of touch of a crossing within the tolerance): it reports the middle as the
@@ -2829,24 +2934,32 @@ impl<'s> Search<'s> {
     /// (the same line seen from both surfaces). Without `rims` (a rim of the region itself) only the touches.
     ///
     /// # Preconditions
-    /// `rims` lie on `rim`; `against` lies in the range of the other surface and is not empty.
-    fn line_starts(
+    /// `curve` is the parameter line of `rim.line`; `rims` lie on it; `rim.other` lies in the range of the other
+    /// surface and is not empty.
+    ///
+    /// # Errors
+    /// Those of [`GeometricAlgorithmsCurve::intersect_surface`] but `Unsupported`.
+    fn curve_starts(
         &self,
-        rim: RimLine,
+        curve: &Curve,
+        rim: Rim,
+        onto: Option<&OntoSurface<'_>>,
         rims: &[Rim],
-        against: Box2,
         starts: &mut Vec<GuidePoint>,
         touches: &mut Vec<Raw>,
     ) -> Result<(), IntersectionError> {
-        let RimLine { side, axis: line, at } = rim;
-        let (own, other_range) = (self.uv(side), against);
+        let Rim {
+            line: RimLine { side, axis: line, at },
+            t0,
+            t1,
+            other: other_range,
+        } = rim;
         let (surface, other) = (self.pair.surface(side), self.pair.surface(side.other()));
         let (axis, across) = (line.index(), line.other().index());
-        let (t0, t1) = (own.min.component(axis), own.max.component(axis));
-        let Some(curve) = surface.parameter_line(line, at) else {
-            return Ok(());
-        };
-        let x = match curve.intersect_surface(other, t0, t1, other_range, self.tol) {
+        let x = match onto.map_or_else(
+            || curve.intersect_surface(other, t0, t1, other_range, self.tol),
+            |onto| crate::curve_surface::intersect_prepared(curve, onto, t0, t1, other_range, self.tol),
+        ) {
             Err(IntersectionError::Unsupported(middle)) => {
                 if !rims.is_empty() {
                     starts.push(self.through(middle));
@@ -2901,7 +3014,7 @@ impl<'s> Search<'s> {
                 .length();
             let parallel = classify(sine, ANGULAR_RESOLUTION) == Comparison::Within;
             if parallel {
-                self.add_touch(side, &curve, &own_line, s, touches);
+                self.add_touch(side, curve, &own_line, s, touches);
             } else {
                 push(t, curve.eval(t), other_uv);
             }

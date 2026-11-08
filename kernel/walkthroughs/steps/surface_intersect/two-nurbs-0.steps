@@ -3,13 +3,9 @@ ssi.region | a = nurbs surface degree (3, 3) with 6 × 6 points, b = nurbs surfa
 ssi.subdivide | level 0: 0 away, 0 split, 1 leaf, 0 suspicious
 ssi.rim-general | nurbs degree 3 with 6 points intersected with nurbs surface degree (3, 3) with 6 × 6 points as a curve against a surface: 1 points, 0 sections
 ssi.rim-general | nurbs degree 3 with 6 points intersected with nurbs surface degree (3, 3) with 6 × 6 points as a curve against a surface: 1 points, 0 sections
-ssi.rim-general | nurbs degree 3 with 6 points intersected with nurbs surface degree (3, 3) with 6 × 6 points as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | nurbs degree 3 with 6 points intersected with nurbs surface degree (3, 3) with 6 × 6 points as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | nurbs degree 3 with 6 points intersected with nurbs surface degree (3, 3) with 6 × 6 points as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | nurbs degree 3 with 6 points intersected with nurbs surface degree (3, 3) with 6 × 6 points as a curve against a surface: 0 points, 0 sections
 ssi.rim-general | nurbs degree 3 with 6 points intersected with nurbs surface degree (3, 3) with 6 × 6 points as a curve against a surface: 1 points, 0 sections
 ssi.rim-general | nurbs degree 3 with 6 points intersected with nurbs surface degree (3, 3) with 6 × 6 points as a curve against a surface: 1 points, 0 sections
-ssi.roots | 4 rims of leaves, 4 zeros of the distance along them
+ssi.roots | 2 rims of leaves, 4 zeros of the distance along them
 ssi.clean | 4 start points, 2 after merging those within the tolerance
 num.newton | 4 unknowns, target 9.99e-9
 0: |r| = 6.651e-15

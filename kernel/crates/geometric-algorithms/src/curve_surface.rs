@@ -93,6 +93,38 @@ pub(crate) fn intersect_surface(
     job.closed_form().unwrap_or_else(|| job.general())
 }
 
+/// [`intersect_surface`] of `curve` with the surface of `onto` over `uv`, the probes of the general way measuring the
+/// distance from the surface over the range of `onto`, prepared by the caller, which holds `uv`: several curves
+/// against pieces of one surface share its preparation (the start values of the general projection, evaluated as they
+/// are first asked for), e.g. the rims of the leaves of the subdivision of an intersection of two surfaces, each
+/// against the piece of a node of the other surface. As on an analytic surface, whose probes measure the whole surface
+/// ([`Job::probed`]), the points are those whose foot lies in `uv` ([`Job::located`]); the distance from the larger
+/// range is smooth across the rims of `uv`. A section is decided by the distance from the range of `onto`.
+///
+/// # Preconditions
+/// As for [`intersect_surface`] with the surface of `onto`; `uv` lies in the range of `onto`.
+///
+/// # Errors
+/// As for [`intersect_surface`].
+///
+/// # Cost
+/// As for [`intersect_surface`], without preparing the surface where `onto` serves.
+pub(crate) fn intersect_prepared(
+    curve: &Curve,
+    onto: &OntoSurface<'_>,
+    t0: f64,
+    t1: f64,
+    uv: Box2,
+    tol: f64,
+) -> Result<CurveSurfaceIntersection, IntersectionError> {
+    pm_trace::Trace::count(pm_trace::Counter::CurveSurfaceIntersections, 1);
+    let job = Job {
+        prepared: Some(onto),
+        ..Job::new(curve, onto.surface(), t0, t1, uv, tol)
+    };
+    job.closed_form().unwrap_or_else(|| job.general())
+}
+
 /// [`crate::GeometricAlgorithmsCurve::intersect_surface`] where the pair has a closed form in its position, the same
 /// result; empty where it would take the general way. For a caller with a general way of its own, e.g. the zeros of
 /// the signed distance of a surface along a parameter line of another isolated by a Lipschitz constant, which the
@@ -147,6 +179,9 @@ struct Job<'g> {
     uv: Box2,
     tol: f64,
     probing: OnceCell<OntoSurface<'g>>,
+    /// The surface prepared by the caller over a range that holds `uv`, shared with other jobs (see
+    /// [`intersect_prepared`]): the probes measure the distance from it, unless they measure the whole surface.
+    prepared: Option<&'g OntoSurface<'g>>,
     /// Whether the closed form of the general position, the monotone pieces, applies (the intersection), or the
     /// position is left to the general way of the caller (see [`closed_form`]).
     general_position: bool,
@@ -195,6 +230,7 @@ impl<'g> Job<'g> {
             uv,
             tol,
             probing: OnceCell::new(),
+            prepared: None,
             general_position: true,
         }
     }
@@ -223,8 +259,8 @@ impl<'g> Job<'g> {
 
     /// The range of the surface over which the general way measures the signed distance: the whole domain of an
     /// analytic surface, whose projection is in closed form; the range `uv` of the face on a NURBS or a procedural
-    /// surface, whose general projection samples a finite range. Points whose foot lies outside `uv` are dropped all
-    /// the same ([`Job::located`]).
+    /// surface, whose general projection samples a finite range, or there the range of the surface the caller prepared
+    /// ([`intersect_prepared`]). Points whose foot lies outside `uv` are dropped all the same ([`Job::located`]).
     ///
     /// Decision: on an analytic surface not the range of the face. A foot clamped to the rim of the range turns the
     /// distance into the distance from the rim, which grows linearly and whose rate the normal of the surface does
@@ -241,6 +277,8 @@ impl<'g> Job<'g> {
     fn probed(&self) -> Box2 {
         if self.probes_whole_surface() {
             self.surface.domain(Box2::unbounded()).range
+        } else if let Some(onto) = self.prepared {
+            onto.uv()
         } else {
             self.uv
         }
@@ -273,9 +311,11 @@ impl<'g> Job<'g> {
     /// The signed distance at t.
     fn probe(&self, t: f64) -> Probe {
         let d = self.curve.derivatives(t, 2);
-        let onto = self
-            .probing
-            .get_or_init(|| OntoSurface::new(self.surface, self.probed()));
+        let probed = self.probed();
+        let onto = match self.prepared {
+            Some(onto) if !self.probes_whole_surface() => onto,
+            _ => self.probing.get_or_init(|| OntoSurface::new(self.surface, probed)),
+        };
         let (uv, distance) = onto.project(d.at(0));
         let foot = self.surface.eval(uv.x, uv.y);
         let normal = self.surface.normal(uv.x, uv.y);
@@ -1453,6 +1493,7 @@ mod tests {
             uv,
             tol: TOL,
             probing: OnceCell::new(),
+            prepared: None,
             general_position: true,
         }
         .general()
@@ -1592,6 +1633,7 @@ mod tests {
             uv,
             tol: TOL,
             probing: OnceCell::new(),
+            prepared: None,
             general_position: true,
         }
     }
@@ -1910,6 +1952,42 @@ mod tests {
     }
 
     #[test]
+    fn a_curve_against_a_piece_of_a_prepared_surface_meets_it_where_the_whole_range_has_its_points_in_the_piece() {
+        // A curve that pierces the loft twice, at (0.3, 0.4) and at (0.7, 0.6): against the surface prepared over its
+        // whole range, each piece keeps the points whose foot lies in it, as the intersection over the piece does.
+        let (surface, ..) = loft_of_three();
+        let Surface::Loft(s) = &surface else {
+            unreachable!("a loft")
+        };
+        let face = s.defined_range();
+        let (p, q) = (surface.eval(0.3, 0.4), surface.eval(0.7, 0.6));
+        let below = |x: Vec3, uv: (f64, f64)| x - surface.normal(uv.0, uv.1) * 0.2;
+        let (from, to) = (below(p, (0.3, 0.4)), below(q, (0.7, 0.6)));
+        let middle = (p + q) * 0.5 + surface.normal(0.5, 0.5) * 0.3;
+        let chord = |a: Vec3, b: Vec3| line(a, b - a);
+        let pieces = [chord(from, middle), chord(middle, to)];
+        let onto = OntoSurface::new(&surface, face);
+        let halves = [
+            Box2::new(face.min, Vec2::new(0.5, face.max.y)),
+            Box2::new(Vec2::new(0.5, face.min.y), face.max),
+        ];
+        for c in &pieces {
+            let whole = intersect_prepared(c, &onto, 0.0, 1.0, face, TOL).expect("converges");
+            assert_eq!(whole.points.len(), 1, "{whole:?}");
+            for half in halves {
+                let local = intersect_prepared(c, &onto, 0.0, 1.0, half, TOL).expect("converges");
+                let own = intersect_surface(c, &surface, 0.0, 1.0, half, TOL).expect("converges");
+                let inside = whole.points.iter().filter(|x| half.contains(x.uv)).count();
+                assert_eq!(local.points.len(), inside, "{local:?}");
+                assert_eq!(own.points.len(), inside, "{own:?}");
+                for (x, y) in local.points.iter().zip(&own.points) {
+                    assert!(x.position.dist(y.position) < TOL, "{x:?} against {y:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_curve_grazing_a_procedural_surface_over_a_part_of_its_range_touches_it() {
         // The tangent x = 3 of an extruded ellipse with the semi-axes 3 and 1.5 at its vertex, whose radius of
         // curvature is 1.5² / 3 = 0.75: it stays within the tolerance of the surface for 2 · √(2 · 0.75 · tol), about
@@ -2105,6 +2183,7 @@ mod tests {
             uv: around(),
             tol: TOL,
             probing: OnceCell::new(),
+            prepared: None,
             general_position: true,
         };
         let Surface::Cylinder(c) = &surface else {

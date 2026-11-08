@@ -58,7 +58,7 @@ impl Search<'_> {
     ///   ([`Lipschitz::excludes`] with [`DISTANCE_LIPSCHITZ`] and the tolerance as the accuracy), since every point
     ///   within the tolerance of the box lies within h + tol of its centre; or where d stays beyond the tolerance by its first order along the gradients
     ///   over the box ([`Search::beyond_tolerance`]). These replace the overlap of the boxes of the general way and
-    ///   its parting along tangents and normals ([`Search::parted`]).
+    ///   the separation of their oriented boxes.
     /// - It falls away where its box lies in one of the zones `zones` (see [`KnownTouch`]): every point at which P
     ///   meets the implicit surface over the piece lies in the box, and in a strip the surfaces meet only on its known
     ///   curve, in a ball only along the half branches of its crossing, which the crossing traces itself, in a capsule
@@ -650,8 +650,9 @@ fn closed_roots(
     Some(joined(&points, f, bend, tol).map_err(|_| IntersectionError::NotConverged(curve.eval(lo))))
 }
 
-/// The intervals of `rims`, sorted by their start, with those that overlap or meet merged.
-fn merged(rims: &[Rim]) -> Vec<(f64, f64)> {
+/// The intervals of `rims`, sorted by their start, with those that overlap or meet merged: for the isolation along
+/// the rims of the implicit way and the local intersections of the rims of the general way.
+pub(super) fn merged(rims: &[Rim]) -> Vec<(f64, f64)> {
     let mut out: Vec<(f64, f64)> = Vec::new();
     for r in rims {
         match out.last_mut() {
