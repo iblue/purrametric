@@ -687,6 +687,7 @@ fn belt_volume() -> f64 {
 
 #[test]
 fn an_arc_of_a_sketch_guides_two_circles_into_the_belt_of_a_torus() {
+    // As CADFS: one guide scales the ring about its centre, the solid of revolution of the guide.
     let (mut part, regions, guide, arc, _) = circles_and_a_meridian();
     let guides = vec![reference(&part, guide, &arc)];
     let at = guided_loft(&mut part, regions, guides).expect("the loft regenerates");
@@ -811,6 +812,42 @@ fn circle_and_chain(edits: &[SketchEdit]) -> (Part, Vec<Reference>, usize, Vec<V
     (part, regions, guide, names)
 }
 
+/// The volume ∫ area(x, ρ) dz of the solid along the chain of [`chain_edits`] whose horizontal section at the point
+/// (x, z) of the chain has the area `area` of x and of ρ, the radius of the loft without guides there: the guide and
+/// the loft both run in proportion to the arc length s of the chain, so ρ = 3 + (b − 3) s / S over its length S, and
+/// dz / ds is 1 on the line up, cos φ on the arc (x = 1 + 2 cos φ, z = 1 + 2 sin φ, s = 1 + 2 φ) and 1 / √2 on the last
+/// line. By Simpson's rule per piece.
+fn along_chain(area: impl Fn(f64, f64) -> f64) -> f64 {
+    let (a, b) = (1.0 + sqrt(2.0), upper_radius());
+    let (s1, s2) = (1.0, 1.0 + PI / 2.0);
+    let total = s2 + (4.0 - a) * sqrt(2.0);
+    let rho = |s: f64| 3.0 + (b - 3.0) * s / total;
+    let piece = |from: f64, to: f64, integrand: &dyn Fn(f64) -> f64| {
+        let n = 2000;
+        let h = (to - from) / n as f64;
+        (0..=n)
+            .map(|k| {
+                let weight = if k == 0 || k == n {
+                    1.0
+                } else if k % 2 == 1 {
+                    4.0
+                } else {
+                    2.0
+                };
+                weight * integrand(from + h * k as f64)
+            })
+            .sum::<f64>()
+            * h
+            / 3.0
+    };
+    piece(0.0, s1, &|s| area(3.0, rho(s)))
+        + piece(s1, s2, &|s| {
+            let phi = (s - s1) / 2.0;
+            area(1.0 + 2.0 * cos(phi), rho(s)) * cos(phi)
+        })
+        + piece(s2, total, &|s| area(a - (s - s2) / sqrt(2.0), rho(s)) / sqrt(2.0))
+}
+
 /// The volume of the solid of revolution of the chain of [`chain_edits`] about the z axis: π ∫ x² dz over its line up,
 /// 9; over its arc, x = 1 + 2 cos θ and z = 1 + 2 sin θ for θ in [0, π/4], π + 2 + 13√2/3; over its last line, where
 /// x falls by as much as z rises, (a³ − b³)/3 from a = 1 + √2 down to b = [`upper_radius`].
@@ -819,9 +856,16 @@ fn chain_volume() -> f64 {
     PI * (9.0 + PI + 2.0 + 13.0 * sqrt(2.0) / 3.0 + (a * a * a - b * b * b) / 3.0)
 }
 
+/// The volume of the loft along the chain of [`chain_edits`] and its mirror image: the circle stretched along the chord
+/// between them, an ellipse with the half axes x and ρ at every height.
+fn two_chains_volume() -> f64 {
+    along_chain(|x, rho| PI * x * rho)
+}
+
 #[test]
 fn lines_and_an_arc_tangent_to_each_other_are_one_guide() {
-    // The chain is a meridian: the loft of the two circles along it is the solid of its revolution.
+    // The chain is a meridian: as in CADFS, the loft of the two circles along it is the solid of its
+    // revolution.
     let (mut part, regions, guide, names) = circle_and_chain(&chain_edits(0, 1.0));
     let guides = [8, 6, 7].map(|k| reference(&part, guide, &names[k][0])).to_vec();
     let at = guided_loft(&mut part, regions, guides).expect("the loft regenerates");
@@ -831,7 +875,8 @@ fn lines_and_an_arc_tangent_to_each_other_are_one_guide() {
 #[test]
 fn two_chains_of_one_sketch_are_two_guides() {
     // The chain and its mirror image across the z axis, chosen in any order, as a user picks the curves of two guides
-    // drawn in one sketch: two guides opposite each other, the same solid of revolution.
+    // drawn in one sketch: two guides opposite each other, which stretch the circles between them, as in CADFS
+    // .
     let mut edits = chain_edits(0, 1.0);
     edits.extend(chain_edits(9, -1.0));
     let (mut part, regions, guide, names) = circle_and_chain(&edits);
@@ -839,7 +884,7 @@ fn two_chains_of_one_sketch_are_two_guides() {
         .map(|k| reference(&part, guide, &names[k][0]))
         .to_vec();
     let at = guided_loft(&mut part, regions, guides).expect("the loft regenerates");
-    assert_close(volumes(&part, at)[0], chain_volume());
+    assert_close(volumes(&part, at)[0], two_chains_volume());
     assert!(
         connectors_of(&part, at).connectors.is_empty(),
         "the guides hold the side edges"

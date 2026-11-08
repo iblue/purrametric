@@ -25,6 +25,22 @@ fn guide(curve: Curve, parameters: Vec<f64>) -> LoftGuide {
     }
 }
 
+/// The guidance of a piece between the first and the last of `anchors`, over the whole way, the sections horizontal.
+fn span(anchors: Vec<LoftAnchor>, sections: usize) -> LoftGuidance {
+    let last = anchors.len() - 1;
+    LoftGuidance::Span {
+        anchors,
+        normals: vec![Vec3::Z; sections],
+        between: [0, last],
+        fractions: [0.0, 1.0],
+    }
+}
+
+/// The end of the segments of [`segment`] at u = 1, kept: (2, 0, z) for every height.
+fn kept_end(heights: &[f64]) -> LoftAnchor {
+    LoftAnchor::Kept(heights.iter().map(|&z| Vec3::new(2.0, 0.0, z)).collect())
+}
+
 /// The frame at `origin` with the normal `z` and the axis `x`.
 fn frame(origin: Vec3, z: Vec3, x: Vec3) -> Frame {
     Frame::new(origin, z, x).expect("not parallel")
@@ -46,17 +62,11 @@ fn bulge() -> Curve {
     Curve::Circle(Circle::new(frame(Vec3::new(0.0, 0.0, 1.0), Vec3::Y, Vec3::Z), 1.0))
 }
 
-/// The segment at z = 0 and at z = 2, its start guided along [`bulge`].
+/// The segment at z = 0 and at z = 2, its start guided along [`bulge`], its end kept.
 fn bulged() -> GuidedLoftSurface {
     let loft = LoftSurface::new(vec![segment(0.0), segment(2.0)], LoftBlend::new(&[0.0, 2.0]));
     let start = guide(bulge(), vec![PI, TAU]);
-    GuidedLoftSurface::new(
-        loft,
-        LoftGuidance::Ends {
-            start: Some(start),
-            end: None,
-        },
-    )
+    GuidedLoftSurface::new(loft, span(vec![LoftAnchor::Guide(start), kept_end(&[0.0, 2.0])], 2))
 }
 
 /// The circle of radius 3 about the z axis at height z, from the angle `from` over `turn`.
@@ -88,8 +98,8 @@ fn opposite_meridian() -> LoftGuide {
     )
 }
 
-/// The half of the loft between two circles of radius 3 at z = 0 and z = 2 from the angle 0 to π, both ends on
-/// meridians of one torus.
+/// The half of the loft between two circles of radius 3 at z = 0 and z = 2 from the angle 0 to π, its ends on two
+/// meridians of a torus opposite each other.
 fn torus_half() -> GuidedLoftSurface {
     let loft = LoftSurface::new(
         vec![circle_piece(0.0, 0.0, PI), circle_piece(2.0, 0.0, PI)],
@@ -97,9 +107,47 @@ fn torus_half() -> GuidedLoftSurface {
     );
     GuidedLoftSurface::new(
         loft,
-        LoftGuidance::Ends {
-            start: Some(meridian()),
-            end: Some(opposite_meridian()),
+        span(
+            vec![LoftAnchor::Guide(meridian()), LoftAnchor::Guide(opposite_meridian())],
+            2,
+        ),
+    )
+}
+
+/// The quarter of the loft between the circles of radius 3 at z = 0 and 2 from the angle 0 to π/2, in a stretch with
+/// guides at the angles of `angles`, bulging out by `bulges`: the piece lies between the first two.
+fn quarter_among(angles: &[f64], bulges: &[f64]) -> GuidedLoftSurface {
+    let loft = LoftSurface::new(
+        vec![circle_piece(0.0, 0.0, FRAC_PI_2), circle_piece(2.0, 0.0, FRAC_PI_2)],
+        LoftBlend::new(&[0.0, 2.0]),
+    );
+    let anchors = angles
+        .iter()
+        .zip(bulges)
+        .map(|(&a, &bulge)| {
+            let (c, s) = (pm_numerics::cos(a), pm_numerics::sin(a));
+            let out = Vec3::new(c, s, 0.0);
+            let normal = Vec3::new(-s, c, 0.0);
+            // The arc through (3, 0) at both heights and 3 + bulge halfway in the plane of the angle: radius ρ about
+            // the point 3 + bulge − ρ out at the height 1, ρ = (1 + bulge²) / (2 bulge).
+            let rho = (1.0 + bulge * bulge) / (2.0 * bulge);
+            let at = pm_numerics::asin(1.0 / rho);
+            LoftAnchor::Guide(guide(
+                Curve::Circle(Circle::new(
+                    frame(out * (3.0 + bulge - rho) + Vec3::new(0.0, 0.0, 1.0), normal, out),
+                    rho,
+                )),
+                vec![at, -at],
+            ))
+        })
+        .collect();
+    GuidedLoftSurface::new(
+        loft,
+        LoftGuidance::Span {
+            anchors,
+            normals: vec![Vec3::Z; 2],
+            between: [0, 1],
+            fractions: [0.0, 1.0],
         },
     )
 }
@@ -150,19 +198,19 @@ fn three() -> GuidedLoftSurface {
     // guide that the surface takes out at the node.
     let middle_t = pm_numerics::asin(0.5 / r);
     let end = guide(Curve::Circle(circle), vec![at(ends[0]), middle_t, at(ends[2])]);
-    GuidedLoftSurface::new(
-        loft,
-        LoftGuidance::Ends {
-            start: None,
-            end: Some(end),
-        },
-    )
+    let start = LoftAnchor::Kept(vec![Vec3::ZERO, Vec3::new(0.3, 0.2, 1.5), Vec3::new(0.0, 0.0, 4.0)]);
+    GuidedLoftSurface::new(loft, span(vec![start, LoftAnchor::Guide(end)], 3))
 }
 
 /// The distance of `p` from the torus about the z axis with the radii 3 and 1 about the height 1.
 fn off_torus(p: Vec3) -> f64 {
     let radial = sqrt(p.x * p.x + p.y * p.y) - 3.0;
     (sqrt(radial * radial + (p.z - 1.0) * (p.z - 1.0)) - 1.0).abs()
+}
+
+/// The point of [`meridian`] at v, where its parameter has run in proportion to v from π/2 to −π/2.
+fn on_meridian(v: f64) -> Vec3 {
+    meridian().chain.eval(FRAC_PI_2 - PI * v / 2.0)
 }
 
 fn grid(s: &GuidedLoftSurface) -> impl Iterator<Item = (f64, f64)> {
@@ -210,17 +258,20 @@ fn chained() -> GuidedLoftSurface {
         chain,
         parameters: vec![start, end],
     };
-    GuidedLoftSurface::new(
-        loft,
-        LoftGuidance::Ends {
-            start: Some(guide),
-            end: None,
-        },
-    )
+    let kept = LoftAnchor::Kept(vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 4.0)]);
+    GuidedLoftSurface::new(loft, span(vec![LoftAnchor::Guide(guide), kept], 2))
 }
 
 fn surfaces() -> Vec<GuidedLoftSurface> {
-    vec![bulged(), torus_half(), torus_ring(), three(), chained()]
+    vec![
+        bulged(),
+        torus_half(),
+        torus_ring(),
+        three(),
+        chained(),
+        quarter_among(&[0.0, FRAC_PI_2, PI, 1.5 * PI], &[1.0, 0.5, 0.8, 0.3]),
+        doubled(&bulged()),
+    ]
 }
 
 #[test]
@@ -258,7 +309,7 @@ fn a_guide_of_tangent_pieces_moves_the_surface_smoothly_across_its_joints() {
 }
 
 #[test]
-fn the_guided_end_follows_its_guide_and_the_other_stays_on_its_rail() {
+fn a_guide_tilts_a_segment_about_its_kept_end() {
     let s = bulged();
     for k in 0..=8 {
         let v = 2.0 * f64::from(k) / 8.0;
@@ -275,20 +326,149 @@ fn the_guided_end_follows_its_guide_and_the_other_stays_on_its_rail() {
 }
 
 #[test]
-fn two_meridians_opposite_each_other_make_a_torus() {
+fn two_meridians_opposite_each_other_stretch_the_circle_along_them_and_keep_it_across() {
+    // As CADFS: at the height of the guides the half circle becomes half an ellipse, its half axis along
+    // x out to the guides, across them the radius 3 of the sections.
     let s = torus_half();
     for (u, v) in grid(&s) {
-        let p = s.eval(u, v);
+        let (p, guide) = (s.eval(u, v), on_meridian(v));
+        assert!((p.z - guide.z).abs() < 1e-12, "({u}, {v}) at the height of the guides");
+        let (a, b) = (guide.x, 3.0);
+        let off = (p.x / a) * (p.x / a) + (p.y / b) * (p.y / b) - 1.0;
+        assert!(off.abs() < 1e-12, "({u}, {v}) at {p:?} lies off the ellipse by {off}");
+    }
+    assert!(
+        s.eval(1.0, 1.0).dist(Vec3::new(-4.0, 0.0, 1.0)) < 1e-12,
+        "the end on the opposite guide"
+    );
+}
+
+#[test]
+fn four_meridians_around_keep_the_circle_round() {
+    // As CADFS: four guides that bulge alike carry the quarter between two of them onto the circle
+    // through them.
+    let s = quarter_among(&[0.0, FRAC_PI_2, PI, 1.5 * PI], &[1.0; 4]);
+    for (u, v) in grid(&s) {
+        let (p, guide) = (s.eval(u, v), on_meridian(v));
+        assert!((p.z - guide.z).abs() < 1e-12, "({u}, {v}) at the height of the guides");
+        let r = sqrt(p.x * p.x + p.y * p.y);
         assert!(
-            off_torus(p) < 1e-12,
-            "({u}, {v}) at {p:?} lies {} off the torus",
-            off_torus(p)
+            (r - guide.x).abs() < 1e-12,
+            "({u}, {v}) at the radius {r} of the guides, {}",
+            guide.x
         );
     }
 }
 
 #[test]
-fn a_ring_guided_once_along_a_meridian_makes_a_torus_and_closes() {
+fn guides_no_affine_map_reaches_lie_on_the_surface_all_the_same() {
+    // Four guides that bulge each by its own amount: the least squares miss them, and the rest added between the two
+    // of the piece brings both ends onto them.
+    let (angles, bulges) = ([0.0, FRAC_PI_2, PI, 1.5 * PI], [1.0, 0.5, 0.8, 0.3]);
+    let s = quarter_among(&angles, &bulges);
+    let LoftGuidance::Span { anchors, .. } = s.guidance() else {
+        panic!("a stretch");
+    };
+    let on = |k: usize, v: f64| {
+        let LoftAnchor::Guide(g) = &anchors[k] else {
+            panic!("a guide");
+        };
+        let (t0, t1) = (g.parameters[0], g.parameters[1]);
+        g.chain.eval(t0 + (t1 - t0) * v / 2.0)
+    };
+    for k in 0..=8 {
+        let v = 2.0 * f64::from(k) / 8.0;
+        assert!(s.eval(0.0, v).dist(on(0, v)) < 1e-12, "on the guide at u = 0, v = {v}");
+        assert!(s.eval(1.0, v).dist(on(1, v)) < 1e-12, "on the guide at u = 1, v = {v}");
+    }
+}
+
+#[test]
+fn a_guide_in_line_with_its_kept_vertices_is_reached_by_the_rest() {
+    // The segment between two kept ends, cut at its middle where a guide bulges out of it: the chords lie on one line,
+    // the map stretches along the longest, and the rest moves the middle onto the guide.
+    let half = |z: f64| {
+        LoftSection::new(
+            Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::X)),
+            SectionMap::Affine {
+                t_start: 0.0,
+                t_end: 1.0,
+            },
+        )
+    };
+    let loft = LoftSurface::new(vec![half(0.0), half(2.0)], LoftBlend::new(&[0.0, 2.0]));
+    let start = LoftAnchor::Kept(vec![Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)]);
+    let middle = guide(
+        Curve::Circle(Circle::new(frame(Vec3::new(1.0, 0.0, 1.0), Vec3::X, Vec3::Z), 1.0)),
+        vec![PI, TAU],
+    );
+    let s = GuidedLoftSurface::new(
+        loft,
+        LoftGuidance::Span {
+            anchors: vec![start, LoftAnchor::Guide(middle.clone()), kept_end(&[0.0, 2.0])],
+            normals: vec![Vec3::Z; 2],
+            between: [0, 1],
+            fractions: [0.0, 1.0],
+        },
+    );
+    for k in 0..=8 {
+        let v = 2.0 * f64::from(k) / 8.0;
+        assert!(
+            s.eval(0.0, v).dist(Vec3::new(0.0, 0.0, v)) < 1e-12,
+            "the kept start at v = {v}"
+        );
+        let target = middle.chain.eval(PI + PI * v / 2.0);
+        assert!(
+            s.eval(1.0, v).dist(target) < 1e-12,
+            "the middle on its guide at v = {v}"
+        );
+    }
+    check_surface_derivatives(&s, 0.4, 0.7);
+}
+
+/// The surface `s` with its last anchor twice: the map fits one more anchor than it carries exactly, by least squares,
+/// and must give the same, as the doubled anchor lies where the exact map puts it.
+fn doubled(s: &GuidedLoftSurface) -> GuidedLoftSurface {
+    let LoftGuidance::Span {
+        anchors,
+        normals,
+        between,
+        fractions,
+    } = s.guidance().clone()
+    else {
+        panic!("a stretch");
+    };
+    let mut anchors = anchors;
+    anchors.push(anchors[anchors.len() - 1].clone());
+    GuidedLoftSurface::new(
+        s.loft().clone(),
+        LoftGuidance::Span {
+            anchors,
+            normals,
+            between,
+            fractions,
+        },
+    )
+}
+
+#[test]
+fn the_exact_maps_of_two_and_three_anchors_are_the_least_squares_of_more() {
+    // Two anchors on a line, a guide and a kept end, and three across the plane.
+    let three_around = quarter_among(&[0.0, FRAC_PI_2, PI], &[1.0, 0.5, 0.8]);
+    for s in [bulged(), torus_half(), three_around] {
+        let general = doubled(&s);
+        for (u, v) in grid(&s) {
+            let (p, q) = (s.eval(u, v), general.eval(u, v));
+            assert!(p.dist(q) < 1e-12, "{s} at ({u}, {v}): {p:?} against {q:?}");
+        }
+        check_surface_derivatives(&general, 0.3, 0.6);
+    }
+}
+
+#[test]
+fn a_ring_guided_once_scales_about_its_centre_into_a_torus_and_closes() {
+    // As CADFS: two coaxial circles with one meridian as their guide give the surface of revolution of
+    // the meridian.
     let s = torus_ring();
     assert_eq!(s.periods(), (Some(1.0), None));
     for (u, v) in grid(&s) {
@@ -300,20 +480,46 @@ fn a_ring_guided_once_along_a_meridian_makes_a_torus_and_closes() {
         );
         assert!(p.dist(s.eval(u + 1.0, v)) < 1e-12, "closes at ({u}, {v})");
     }
+    // A piece of the ring, the far half, moves alike.
+    let loft = LoftSurface::new(
+        vec![circle_piece(0.0, PI, PI), circle_piece(2.0, PI, PI)],
+        LoftBlend::new(&[0.0, 2.0]),
+    );
+    let half = GuidedLoftSurface::new(loft, s.guidance().clone());
+    for (u, v) in grid(&half) {
+        let p = half.eval(u, v);
+        assert!(
+            off_torus(p) < 1e-12,
+            "the half at ({u}, {v}) lies {} off the torus",
+            off_torus(p)
+        );
+    }
+}
+
+#[test]
+fn a_stretch_carries_every_anchor_up_to_three_across_the_plane_and_two_on_a_line() {
+    assert!(torus_ring().guidance().carries_every_anchor(), "a ring");
+    assert!(bulged().guidance().carries_every_anchor(), "two anchors");
+    assert!(
+        quarter_among(&[0.0, FRAC_PI_2, PI], &[1.0; 3])
+            .guidance()
+            .carries_every_anchor(),
+        "three"
+    );
+    let four = quarter_among(&[0.0, FRAC_PI_2, PI, 1.5 * PI], &[1.0; 4]);
+    assert!(!four.guidance().carries_every_anchor(), "four, though these fit");
+    assert!(!doubled(&bulged()).guidance().carries_every_anchor(), "three on a line");
 }
 
 #[test]
 fn a_guide_along_the_rail_of_the_loft_is_the_loft() {
     // The straight guide from the start of the segment below to that above is the rail of the ruled loft, with the
-    // same speed: the similarity is the identity.
+    // same speed: it moves nothing.
     let loft = LoftSurface::new(vec![segment(0.0), segment(2.0)], LoftBlend::new(&[0.0, 2.0]));
     let straight = guide(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), vec![0.0, 2.0]);
     let s = GuidedLoftSurface::new(
         loft.clone(),
-        LoftGuidance::Ends {
-            start: Some(straight),
-            end: None,
-        },
+        span(vec![LoftAnchor::Guide(straight), kept_end(&[0.0, 2.0])], 2),
     );
     for (u, v) in grid(&s) {
         let (a, b) = (s.derivatives(u, v, 3), loft.derivatives(u, v, 3));
@@ -449,35 +655,69 @@ fn the_description_names_sections_and_guides_and_the_hash_tells_guides_apart() {
     let loft = torus_half().loft().clone();
     let one = GuidedLoftSurface::new(
         loft,
-        LoftGuidance::Ends {
-            start: Some(meridian()),
-            end: None,
-        },
+        span(vec![LoftAnchor::Guide(meridian()), kept_end(&[0.0, 2.0])], 2),
     );
     assert_ne!(hash(&one), hash(&torus_half()));
     assert_eq!(hash(&torus_half()), hash(&torus_half()));
 }
 
-#[test]
-#[should_panic(expected = "a guide at one end")]
-fn a_guidance_without_a_guide_is_refused() {
-    let loft = LoftSurface::new(vec![segment(0.0), segment(2.0)], LoftBlend::new(&[0.0, 2.0]));
-    GuidedLoftSurface::new(loft, LoftGuidance::Ends { start: None, end: None });
+/// The segment from radius 1 to 3 on the x axis turned a quarter about the z axis onto the y axis, along the two
+/// quarter circles of radius 1 and 3 about it: the quarter of the ring between them.
+fn quarter_turn() -> GuidedLoftSurface {
+    let segment = |from: Vec3, along: Vec3| {
+        LoftSection::new(
+            Curve::Line(Line::new(from, along)),
+            SectionMap::Affine {
+                t_start: 0.0,
+                t_end: 2.0,
+            },
+        )
+    };
+    let loft = LoftSurface::new(
+        vec![segment(Vec3::X, Vec3::X), segment(Vec3::Y, Vec3::Y)],
+        LoftBlend::new(&[0.0, 2.0]),
+    );
+    let quarter = |r: f64| {
+        LoftAnchor::Guide(guide(
+            Curve::Circle(Circle::new(frame(Vec3::ZERO, Vec3::Z, Vec3::X), r)),
+            vec![0.0, FRAC_PI_2],
+        ))
+    };
+    GuidedLoftSurface::new(
+        loft,
+        LoftGuidance::Span {
+            anchors: vec![quarter(1.0), quarter(3.0)],
+            normals: vec![Vec3::Y, -Vec3::X],
+            between: [0, 1],
+            fractions: [0.0, 1.0],
+        },
+    )
 }
 
 #[test]
-#[should_panic(expected = "a loft of whole rings")]
-fn a_ring_guidance_on_pieces_that_are_no_rings_is_refused() {
-    let loft = LoftSurface::new(
-        vec![circle_piece(0.0, 0.0, PI), circle_piece(2.0, 0.0, PI)],
-        LoftBlend::new(&[0.0, 2.0]),
+fn a_quarter_turn_along_two_guides_is_the_quarter_of_the_ring_and_its_box_stays_close() {
+    // The map stretches the chord of the sections, shortened where the loft cuts the corner, back out to the guides:
+    // every point lies on the radial segment at the angle of the guides, and the box over the whole face, from pieces
+    // of every span, stays near the box of the samples though the map turns by a quarter.
+    let s = quarter_turn();
+    let mut sampled = Box3::empty();
+    for (u, v) in grid(&s) {
+        let p = s.eval(u, v);
+        let r = sqrt(p.x * p.x + p.y * p.y);
+        let angle = pm_numerics::atan2(p.y, p.x);
+        assert!(p.z.abs() < 1e-12, "({u}, {v}) in the plane");
+        assert!((r - (1.0 + 2.0 * u)).abs() < 1e-12, "({u}, {v}) at the radius {r}");
+        assert!(
+            (angle - FRAC_PI_2 * v / 2.0).abs() < 1e-12,
+            "({u}, {v}) at the angle {angle}"
+        );
+        sampled = sampled.union(&Box3::from_points([p]));
+    }
+    let b = s.bounding_box(s.defined_range());
+    assert!(
+        b.contains(sampled.min) && b.contains(sampled.max),
+        "{b:?} holds {sampled:?}"
     );
-    GuidedLoftSurface::new(
-        loft,
-        LoftGuidance::Ring {
-            guide: meridian(),
-            centres: vec![Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)],
-            normals: vec![Vec3::Z, Vec3::Z],
-        },
-    );
+    let ratio = (b.max - b.min).length() / (sampled.max - sampled.min).length();
+    assert!(ratio < 2.0, "the box is {ratio} times the samples");
 }

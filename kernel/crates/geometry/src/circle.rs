@@ -4,7 +4,9 @@ use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box3, Comparison, LINEAR_RESOLUTION, SolveError, Transform, Vec3, classify, compare_exact};
+use pm_numerics::{
+    BitHash, Box3, Comparison, LINEAR_RESOLUTION, SolveError, Transform, Vec3, classify, compare_exact, larger_exact,
+};
 
 use crate::analytic_box::{box3, conic_box};
 use crate::curve::Curve;
@@ -71,6 +73,45 @@ impl Circle {
     /// The radius.
     pub fn radius(&self) -> f64 {
         self.radius
+    }
+
+    /// True if `other` lies about the same axis within `tol`: their axes parallel, the angle between them times the
+    /// larger radius at most `tol`, and the centre of `other` within `tol` of the axis line of this one. Either sense
+    /// of the axes; the circles may lie at any height along it and have any radius.
+    ///
+    /// # Preconditions
+    /// `tol` ≥ 0 and finite.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn is_coaxial_with(&self, other: &Circle, tol: f64) -> bool {
+        let axis = self.frame.z();
+        let lever = larger_exact(
+            self.radius,
+            other.radius,
+            "two radii, the larger of which is the lever of a tilt",
+        );
+        axis.is_parallel_within(other.frame.z(), lever, tol)
+            && classify(
+                (other.frame.origin() - self.frame.origin())
+                    .perpendicular_to(axis)
+                    .length(),
+                tol,
+            ) == Comparison::Within
+    }
+
+    /// True if `other` is the same circle within `tol`, as a set of points: coaxial ([`Circle::is_coaxial_with`]), its
+    /// centre within `tol` of this one and its radius within `tol` of this one. Either sense, any start of the angle.
+    ///
+    /// # Preconditions
+    /// `tol` ≥ 0 and finite.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn coincides(&self, other: &Circle, tol: f64) -> bool {
+        self.is_coaxial_with(other, tol)
+            && self.frame.origin().coincides(other.frame.origin(), tol)
+            && classify(self.radius - other.radius, tol) == Comparison::Within
     }
 }
 
@@ -174,6 +215,44 @@ mod tests {
             Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel"),
             2.0,
         )
+    }
+
+    #[test]
+    fn circles_about_one_axis_are_coaxial_at_any_height_radius_and_sense() {
+        let c = circle();
+        let f = c.frame;
+        let up = |h: f64, r: f64, z: Vec3| {
+            Circle::new(Frame::new(f.origin() + f.z() * h, z, f.x()).expect("not parallel"), r)
+        };
+        assert!(c.is_coaxial_with(&up(3.0, 0.5, f.z()), 1e-9));
+        assert!(c.is_coaxial_with(&up(-2.0, 7.0, -f.z()), 1e-9), "the other sense");
+        // Off the axis by twice the tolerance, or tilted so that the larger radius moves by that much.
+        let off = Circle::new(
+            Frame::new(f.origin() + f.x() * 2e-6, f.z(), f.x()).expect("a frame"),
+            2.0,
+        );
+        assert!(!c.is_coaxial_with(&off, 1e-6));
+        assert!(c.is_coaxial_with(&off, 3e-6));
+        let tilt = (f.z() + f.x() * 1e-6).normalized().expect("not zero");
+        assert!(!c.is_coaxial_with(&up(0.0, 2.0, tilt), 1e-6), "2e-6 at the rim");
+        assert!(c.is_coaxial_with(&up(0.0, 2.0, tilt), 3e-6));
+    }
+
+    #[test]
+    fn the_same_circle_coincides_in_either_sense_and_from_any_start() {
+        let c = circle();
+        let f = c.frame;
+        let turned = Circle::new(Frame::new(f.origin(), -f.z(), f.y()).expect("a frame"), 2.0);
+        assert!(c.coincides(&turned, 1e-9));
+        let wider = Circle::new(f, 2.0 + 2e-6);
+        assert!(!c.coincides(&wider, 1e-6));
+        assert!(c.coincides(&wider, 3e-6));
+        let higher = Circle::new(
+            Frame::new(f.origin() + f.z() * 2e-6, f.z(), f.x()).expect("a frame"),
+            2.0,
+        );
+        assert!(!c.coincides(&higher, 1e-6), "coaxial, but its centre lies above");
+        assert!(c.is_coaxial_with(&higher, 1e-6));
     }
 
     #[test]

@@ -1,36 +1,51 @@
-//! The guided loft surface: S(u, v) = P′(v) + M(v) · (L(u, v) − P(v)), a loft surface L ([`LoftSurface`]) moved at
-//! each v by the similarity that carries two anchors P and Q of its curve at v onto their targets P′ and Q′:
-//! M = s · R with the scale s = |Q′ − P′| / |Q − P| and R the rotation of least angle that turns Q − P into the
-//! direction of Q′ − P′, about their cross product. With D = Q − P and E = Q′ − P′, M x = [(D · E) x + k × x + (k · x)
-//! k / (|D| |E| + D · E)] / |D|², k = D × E: M D = E, and M is the identity where E = D.
+//! The guided loft surface: S(u, v) = P′(v) + M(v) · (L(u, v) − P(v)) + c(u, v), a loft surface L ([`LoftSurface`])
+//! moved at each v by an affine map onto the guides of its piece ([`LoftGuidance`]), as CADFS
+//! moves a loft onto its guides, measured against it. P(v) is
+//! the point of the first anchor of the piece before the move and P′(v) where it lies after it; M is linear; c corrects
+//! what no affine map reaches.
 //!
-//! - **Ends** ([`LoftGuidance::Ends`]): the anchors are the ends of the pieces, P(v) = L(0, v) and Q(v) = L(1, v); an
-//!   end with a guide goes onto it, one without stays where the sections put it. The side edges of the loft follow the
-//!   guides, and a piece between them keeps the shape the sections give it at v: a segment stays a segment, an arc an
-//!   arc.
-//! - **Ring** ([`LoftGuidance::Ring`]): a ring guided at one point, whose piece runs from the guide around to it, so
-//!   that both ends are one anchor. The second anchor is the spine c(v) = Σⱼ Lⱼ(v) · cⱼ through the centres of the
-//!   rings, its target lifted along n(v) = Σⱼ Lⱼ(v) · nⱼ, the normals of the sections, by the part of the move of the
-//!   guided end along it: c′ = c + ((P′ − P) · n) n / |n|². The ring keeps its plane, lifts with the guide, and scales
-//!   and turns in its plane about its centre.
+//! **Anchors** ([`LoftGuidance::Span`]): the outer loop of a section is cut at its sharp vertices into stretches, and a
+//! stretch with guides follows them as a whole. Its anchors are the points of its guides, which move onto them, and
+//! the sharp vertices at its ends that no guide runs through, which stay where the loft without guides puts them (a
+//! guide acts up to the next sharp vertex). A guide runs with v by the weights of the loft: its parameter t(v) = Σⱼ
+//! Lⱼ(v) · tⱼ with tⱼ where it meets section j; its point before the move is Σⱼ Lⱼ(v) · G(tⱼ), its point after it
+//! G(t(v)), so it moves by δ(v) = G(t(v)) − Σⱼ Lⱼ(v) · G(tⱼ), 0 at every node, and a kept vertex by 0.
 //!
-//! A guide runs with v by the weights of the loft: its parameter t(v) = Σⱼ Lⱼ(v) · tⱼ with tⱼ where it meets section j,
-//! and the target P′(v) = G(t(v)) − Σⱼ Lⱼ(v) · eⱼ, where eⱼ = G(tⱼ) − P(vⱼ) is how far the guide misses the section, a
-//! rounding within the tolerance of the loft. So every target is its anchor at the nodes, M the identity there, and
-//! the surface passes through the sections; the guide lies on it within its miss.
+//! **The map** is the affine map that carries the anchors onto their targets by least squares and keeps the normal n of
+//! the section, about their centroid: P is the centroid of the anchors Xᵢ, P′ = P + δ̄ that of their targets, and M
+//! fits the chords Dᵢ = Xᵢ − P onto Eᵢ = Dᵢ + δᵢ − δ̄. Where the chords span the plane across n, M = K H⁻¹ with H = n
+//! nᵀ + Σ Dᵢ Dᵢᵀ and K = n nᵀ + Σ Eᵢ Dᵢᵀ; it carries two and three anchors exactly. Where they lie along one line r
+//! across n, M = I + G rᵀ with r · D = 1 for the longest chord D, r · n = 0 and G = Σ (r · Dᵢ)(Eᵢ − Dᵢ) / Σ (r · Dᵢ)²:
+//! it stretches along the line and keeps every length across it, and carries two anchors exactly. Where they are one
+//! point, M = I. So two guides opposite each other stretch a circle along their chord and keep its width across, four
+//! around it keep it round, and the sides of a polygon between two kept vertices stay where they are.
 //!
-//! Why a similarity: it keeps the shape of the curve at v, so that what the sections and the guides describe exactly
-//! comes out exactly: two coaxial circles with meridian arcs as guides, one or two opposite each other, give a torus;
-//! straight guides between the points of two sections give the ruled surface of the loft without them. Rejected: the
-//! correction of a Coons patch, L + (1 − u) (P′ − P) + u (Q′ − Q), which shears a curved piece instead (a circle with
-//! two guides opposite each other bulges near them and stays where it is between them), and one similarity for the
-//! whole section, which cannot follow more than two guides.
+//! **What the map misses**: the rest rᵢ = Eᵢ − M Dᵢ at each anchor, 0 where the map carries it, is added between the
+//! two anchors a and b the piece lies between, linearly in the fraction f of the stretch from a to b: c = (1 − f) r_a +
+//! f r_b with f running from f₀ at u = 0 to f₁ at u = 1. So every guide lies on the surface.
 //!
-//! Why a type of its own: the loft and the guides stay exact, as the loft surface keeps its sections exact. The
-//! similarity is written once on jets ([`Jet`]): over `f64` they give the derivatives up to
-//! [`MAX_DERIVATIVE_ORDER`] by the rules of differentiation, over [`Range`] the enclosures of the value and of S_v over
-//! a region, from which the box, the normal cone and the bounds of the derivatives follow by interval arithmetic and
-//! shrink with the region. Nothing is sampled, and no solver runs in an evaluation.
+//! **A ring about the axis of its guide** ([`LoftGuidance::Ring`]): a closed loop without sharp vertices guided at one
+//! point whose guide makes a surface of revolution (its creator decides where) is scaled and turned about its centre
+//! onto the guide, lifted along the normals by the part of the move along them, as CADFS makes it. Here
+//! P is the point of the guide before the move and M the similarity that turns and scales the chord D = c − P from it
+//! to the centre c(v) = Σⱼ Lⱼ(v) · cⱼ into E = D − δ + n (δ · n) / |n|².
+//!
+//! Why these maps: they are what the loft of CADFS gives, measured on its exports and on the references
+//! of the library; one guide moves a ring along unscaled, but makes the belt of a torus of two coaxial circles with a
+//! meridian; two guides opposite each other make an ellipse as wide as the circles across them, four guides around
+//! them a circle again, and a guide at a corner of a polygon tilts the two sides at the corner only. Other systems
+//! differ: one moves a section with one guide without scaling it in every case and lets a guide act up to the next
+//! guide. Straight guides between the points of two sections move nothing, and
+//! the loft keeps the ruled surface it has without them. Rejected: one similarity per piece between two guides, which
+//! scales a section across its chord as well and swelled a loft along two guides of different lengths to half again
+//! its volume; the correction of a Coons patch alone, which shears a curved piece (a circle between two guides opposite
+//! each other bulges near them and stays where it is between them).
+//!
+//! Why a type of its own: the loft and the guides stay exact, as the loft surface keeps its sections exact. The map is
+//! written once on jets ([`Jet`]): over `f64` they give the derivatives up to [`MAX_DERIVATIVE_ORDER`] by the rules of
+//! differentiation, over [`Range`] the enclosures of the value and of S_v over a region, from which the box, the normal
+//! cone and the bounds of the derivatives follow by interval arithmetic and shrink with the region. Nothing is sampled,
+//! and no solver runs in an evaluation.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -38,8 +53,9 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Jet, Jet3, JetScalar, Range, Transform, Vec2, Vec3, VectorSpace, compare_exact, composed,
-    cross_of_ranges, is_sliver, larger_exact, same_parameter, smaller_exact, sqrt,
+    BitHash, Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3,
+    VectorSpace, classify, compare_exact, composed, cross_of_ranges, is_sliver, larger_exact, same_parameter,
+    smaller_exact, sqrt,
 };
 
 use crate::analytic_box::box3;
@@ -66,12 +82,22 @@ const POINT_JET: usize = MAX_DERIVATIVE_ORDER + 1;
 const ENCLOSURE_JET: usize = 2;
 
 /// The most halvings in v of a region whose enclosure by interval arithmetic is unbounded
-/// ([`GuidedLoftSurface::enclosures`]): over a whole face the chord of the similarity may turn so far that every
-/// coordinate of it passes 0, and then |D|², which the similarity divides by, encloses 0 though it never is. Halving v
-/// narrows the turn per piece; 6 halvings, 64 pieces, bound a chord that turns by less than a quarter turn per
-/// sixty-fourth of the face, sixteen quarter turns over it, far beyond any guide that leaves a regular face. Depends on
-/// nothing else.
+/// ([`GuidedLoftSurface::enclosures`]), and of a span of a box over which the chord of the map turns by more than
+/// [`ENCLOSURE_TURN`] ([`SurfaceEval::bounding_box`]): over a whole face the chord of the map may turn so far that
+/// every coordinate of it passes 0, and then |D|², which the map divides by, encloses 0 though it never is. Halving v narrows the turn per piece; 6 halvings, 64 pieces, bound a chord that turns by less
+/// than a quarter turn per sixty-fourth of the face, sixteen quarter turns over it, far beyond any guide that leaves a
+/// regular face. Depends on nothing else.
 const ENCLOSURE_HALVINGS: usize = 6;
+
+/// The largest turn of the chord of the map over a piece of a region that is enclosed in one
+/// ([`GuidedLoftSurface::enclosures`]), in radians: the anchor, the guides and the map are each enclosed by
+/// themselves, and over a turn every coordinate of the chord and of the normal spreads over a range as wide as the
+/// sine of the turn, which the map multiplies. A sixteenth of a right angle, measured on a quarter turn of a segment
+/// along two guides: the box over the face came to 1.3 times the box of its points with it, 2.1 times with twice the
+/// turn and 17 times with four times; the quarter turn takes 16 pieces per box. Only the box halves by the turn: the
+/// normal cone and the bounds of the derivatives are asked by callers that subdivide themselves, and halving inside
+/// them as well multiplied the work of the check of regularity of an elbow tenfold. Depends on nothing else.
+const ENCLOSURE_TURN: f64 = std::f64::consts::FRAC_PI_8 / 4.0;
 
 /// The most halvings of the search for the v at which a guide reaches a parameter ([`parameter_of`]): each halves the
 /// range of v, and 64 of them bring any range of finite numbers down to neighbouring ones, which the parameter
@@ -165,50 +191,81 @@ impl LoftGuide {
     }
 }
 
-/// What the similarity of a guided loft carries onto its guides (see the module).
-///
-/// Invariant: `Ends` has at least one guide; `Ring` has one centre and one normal per section, the normals not zero and
-/// pointing the same way along the loft, and belongs to a loft of whole rings. Established by the caller;
-/// [`GuidedLoftSurface::new`] asserts it.
+/// An anchor of a stretch of a guided loft ([`LoftGuidance::Span`]).
 ///
 /// # Cost
-/// Its guides and, for a ring, two vectors per section.
+/// A guide, or a point per section.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LoftAnchor {
+    /// A guide, whose point moves onto it.
+    Guide(LoftGuide),
+    /// A sharp vertex no guide runs through, which stays: per section its point.
+    Kept(Vec<Vec3>),
+}
+
+impl LoftAnchor {
+    /// The same anchor under the rigid motion `t`.
+    fn transformed(&self, t: &Transform) -> LoftAnchor {
+        match self {
+            LoftAnchor::Guide(g) => LoftAnchor::Guide(g.transformed(t)),
+            LoftAnchor::Kept(points) => LoftAnchor::Kept(points.iter().map(|&p| t.apply_point(p)).collect()),
+        }
+    }
+}
+
+/// What a piece of a guided loft follows (see the module).
+///
+/// Invariant: `Ring` belongs to a piece of a closed loop without sharp vertices (every piece of it moves alike) and has
+/// one centre and one normal per section; `Span` has a guide
+/// among its anchors, one point per section for each kept anchor, the anchors apart at every section, one normal per
+/// section, `between` two anchors, and `fractions` ascending within [0, 1]; the normals are not zero and point the
+/// same way along the loft. Established by the caller; [`GuidedLoftSurface::new`] asserts the counts.
+///
+/// # Cost
+/// Its guides and anchors, and two vectors per section.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LoftGuidance {
-    /// The ends of the pieces at u = 0 and at u = 1, each onto its guide or, without one, kept.
-    Ends {
-        /// The guide of the end at u = 0.
-        start: Option<LoftGuide>,
-        /// The guide of the end at u = 1.
-        end: Option<LoftGuide>,
-    },
-    /// A ring guided at the one point where its piece begins and ends, scaled and turned about its centre.
+    /// A closed loop without sharp vertices with one guide, scaled and turned about its centre, whole or a piece of it.
     Ring {
         /// The guide.
         guide: LoftGuide,
         /// Per section the centre of its ring.
         centres: Vec<Vec3>,
-        /// Per section the normal of its plane, all pointing the same way along the loft.
+        /// Per section the normal of its plane.
         normals: Vec<Vec3>,
+    },
+    /// A piece of a stretch between sharp vertices, moved by the affine map of the anchors of the stretch.
+    Span {
+        /// The anchors of the stretch, in their order along it.
+        anchors: Vec<LoftAnchor>,
+        /// Per section the normal of its plane.
+        normals: Vec<Vec3>,
+        /// The two anchors the piece lies between, at its start and at its end in the order of the stretch.
+        between: [usize; 2],
+        /// The fractions of the way from the first of them to the second where the piece begins and ends.
+        fractions: [f64; 2],
     },
 }
 
 impl LoftGuidance {
-    /// The guides, in the order start, end; the one of a ring.
+    /// The guides, in the order of the anchors.
     pub fn guides(&self) -> Vec<&LoftGuide> {
         match self {
-            LoftGuidance::Ends { start, end } => start.iter().chain(end.iter()).collect(),
             LoftGuidance::Ring { guide, .. } => vec![guide],
+            LoftGuidance::Span { anchors, .. } => anchors
+                .iter()
+                .filter_map(|a| match a {
+                    LoftAnchor::Guide(g) => Some(g),
+                    LoftAnchor::Kept(_) => None,
+                })
+                .collect(),
         }
     }
 
     /// The same guidance under the rigid motion `t`.
     fn transformed(&self, t: &Transform) -> LoftGuidance {
+        let vectors = |v: &[Vec3]| v.iter().map(|&n| t.apply_vector(n)).collect();
         match self {
-            LoftGuidance::Ends { start, end } => LoftGuidance::Ends {
-                start: start.as_ref().map(|g| g.transformed(t)),
-                end: end.as_ref().map(|g| g.transformed(t)),
-            },
             LoftGuidance::Ring {
                 guide,
                 centres,
@@ -216,14 +273,78 @@ impl LoftGuidance {
             } => LoftGuidance::Ring {
                 guide: guide.transformed(t),
                 centres: centres.iter().map(|&c| t.apply_point(c)).collect(),
-                normals: normals.iter().map(|&n| t.apply_vector(n)).collect(),
+                normals: vectors(normals),
+            },
+            LoftGuidance::Span {
+                anchors,
+                normals,
+                between,
+                fractions,
+            } => LoftGuidance::Span {
+                anchors: anchors.iter().map(|a| a.transformed(t)).collect(),
+                normals: vectors(normals),
+                between: *between,
+                fractions: *fractions,
             },
         }
     }
 }
 
+impl LoftGuidance {
+    /// Whether the map of a stretch carries every anchor onto its target, so that the surface needs no rest between
+    /// them (see the module): one anchor, two whose chord reaches across the normals, or three that span the plane
+    /// across them. Always for a ring. Decided at the nodes, as the surface decides it.
+    ///
+    /// # Preconditions
+    /// The invariant of [`LoftGuidance`].
+    ///
+    /// # Cost
+    /// A point of each guide and a chord per anchor and section.
+    pub fn carries_every_anchor(&self) -> bool {
+        match self {
+            LoftGuidance::Ring { .. } => true,
+            LoftGuidance::Span { anchors, normals, .. } => {
+                let (_, chords) = centred(&anchor_points(anchors), normals.len());
+                fit_of(&chords, normals).is_exact(anchors.len())
+            }
+        }
+    }
+}
+
+/// Per anchor, per section, its point before the move: that of the guide where it meets the section, or the kept
+/// vertex.
+fn anchor_points(anchors: &[LoftAnchor]) -> Vec<Vec<Vec3>> {
+    anchors
+        .iter()
+        .map(|a| match a {
+            LoftAnchor::Guide(g) => g.parameters.iter().map(|&t| g.chain.eval(t)).collect(),
+            LoftAnchor::Kept(points) => points.clone(),
+        })
+        .collect()
+}
+
+/// Per section the centroid of `points` (per anchor, per section), and per anchor, per section the chord from it.
+///
+/// # Preconditions
+/// Every anchor has `sections` points.
+fn centred(points: &[Vec<Vec3>], sections: usize) -> (Vec<Vec3>, Vec<Vec<Vec3>>) {
+    assert!(
+        points.iter().all(|p| p.len() == sections),
+        "an anchor of a guided stretch has a point per section"
+    );
+    let per = 1.0 / points.len() as f64;
+    let centroid: Vec<Vec3> = (0..sections)
+        .map(|j| points.iter().fold(Vec3::ZERO, |sum, p| sum + p[j]) * per)
+        .collect();
+    let chords = points
+        .iter()
+        .map(|p| p.iter().zip(&centroid).map(|(&q, &c)| q - c).collect())
+        .collect();
+    (centroid, chords)
+}
+
 impl BitHash for LoftGuidance {
-    /// The kind, then per guide its curve and parameters, for a ring its centres and normals.
+    /// The kind, then its guides, anchors and vectors, and for a span the anchors and fractions of the piece.
     fn bit_hash<H: Hasher>(&self, state: &mut H) {
         let guide = |g: &LoftGuide, state: &mut H| {
             g.chain.bit_hash(state);
@@ -232,28 +353,49 @@ impl BitHash for LoftGuidance {
                 t.bit_hash(state);
             }
         };
-        match self {
-            LoftGuidance::Ends { start, end } => {
-                0u64.bit_hash(state);
-                for end in [start, end] {
-                    match end {
-                        Some(g) => {
-                            1u64.bit_hash(state);
-                            guide(g, state);
-                        }
-                        None => 0u64.bit_hash(state),
-                    }
-                }
+        let points = |p: &[Vec3], state: &mut H| {
+            (p.len() as u64).bit_hash(state);
+            for q in p {
+                q.bit_hash(state);
             }
+        };
+        match self {
             LoftGuidance::Ring {
                 guide: g,
                 centres,
                 normals,
             } => {
-                1u64.bit_hash(state);
+                0u64.bit_hash(state);
                 guide(g, state);
-                for p in centres.iter().chain(normals) {
-                    p.bit_hash(state);
+                points(centres, state);
+                points(normals, state);
+            }
+            LoftGuidance::Span {
+                anchors,
+                normals,
+                between,
+                fractions,
+            } => {
+                1u64.bit_hash(state);
+                (anchors.len() as u64).bit_hash(state);
+                for a in anchors {
+                    match a {
+                        LoftAnchor::Guide(g) => {
+                            0u64.bit_hash(state);
+                            guide(g, state);
+                        }
+                        LoftAnchor::Kept(p) => {
+                            1u64.bit_hash(state);
+                            points(p, state);
+                        }
+                    }
+                }
+                points(normals, state);
+                for &k in between {
+                    (k as u64).bit_hash(state);
+                }
+                for f in fractions {
+                    f.bit_hash(state);
                 }
             }
         }
@@ -425,6 +567,63 @@ fn parameter_of(run: &Nurbs<f64>, t: f64, lo: f64, hi: f64) -> f64 {
     (a + b) / 2.0
 }
 
+/// What the chords of a stretch span ([`Fit`]): a line where one reaches across the normals beyond the linear
+/// resolution at every node, along the longest, the plane where another reaches across it and the normals as far, the
+/// decision of the construction about which anchors span the plane of the section.
+///
+/// # Parameters
+/// - `chords`: per anchor, per section, the chord from the centroid of the anchors to it.
+/// - `normals`: per section the normal of its plane.
+fn fit_of(chords: &[Vec<Vec3>], normals: &[Vec3]) -> Fit {
+    let units: Vec<Vec3> = normals
+        .iter()
+        .map(|n| n.normalized().expect("the normal of a section is not zero"))
+        .collect();
+    // The least over the nodes of how far chord k reaches across the normal and, if given, across chord `first`.
+    let reach = |k: usize, first: Option<usize>| {
+        chords[k]
+            .iter()
+            .zip(&units)
+            .enumerate()
+            .map(|(j, (&d, &n))| match first {
+                None => d.cross(n).length(),
+                Some(f) => match n.cross(chords[f][j]).normalized() {
+                    Some(across) => d.dot(across).abs(),
+                    None => 0.0,
+                },
+            })
+            .fold(f64::INFINITY, |least, x| {
+                smaller_exact(least, x, "the least of lengths; a tie changes nothing")
+            })
+    };
+    let farthest = |first: Option<usize>| {
+        (0..chords.len())
+            .map(|k| (k, reach(k, first)))
+            .filter(|&(_, r)| classify(r, LINEAR_RESOLUTION) == Comparison::Greater)
+            .fold(None, |best: Option<(usize, f64)>, (k, r)| match best {
+                Some((_, b)) if compare_exact(r, b, "two reaches; a tie keeps the first") != Ordering::Greater => best,
+                _ => Some((k, r)),
+            })
+            .map(|(k, _)| k)
+    };
+    match farthest(None) {
+        None => Fit::Identity,
+        Some(first) => match farthest(Some(first)) {
+            None => Fit::Line(first),
+            Some(second) => Fit::Plane(first, second),
+        },
+    }
+}
+
+/// The columns of the identity as jets.
+fn identity<T: JetScalar, const N: usize>() -> [Jet3<T, N>; 3] {
+    std::array::from_fn(|i| {
+        let mut axis = [T::constant(0.0); 3];
+        axis[i] = T::constant(1.0);
+        Jet3::constant(axis)
+    })
+}
+
 /// The columns of the similarity M that turns and scales the chord `d` into the chord `e` (see the module), as jets:
 /// M x = [(d · e) x + k × x + (k · x) k / (|d| |e| + d · e)] / |d|² with k = d × e, column i the image of the axis i.
 ///
@@ -448,138 +647,212 @@ fn similarity<T: JetScalar, const N: usize>(d: Jet3<T, N>, e: Jet3<T, N>) -> [Je
     })
 }
 
-/// How the anchors of a guided loft move: the deviations of the guides that move them.
-///
-/// The deviations are boxed: each holds the curve of its guide by value, some 600 bytes, which made the two variants
-/// of very different sizes. One allocation per guide when the surface is made, none when it is evaluated.
+/// The columns of the affine map that carries the columns `c` onto `f`, M = F C⁻¹, with C⁻¹ = adj(C) / det(C): its
+/// rows are c₁ × c₂, c₂ × c₀ and c₀ × c₁ over c₀ · (c₁ × c₂). The columns of C are independent.
+fn carrying<T: JetScalar, const N: usize>(c: [Jet3<T, N>; 3], f: [Jet3<T, N>; 3]) -> [Jet3<T, N>; 3] {
+    let rows = [c[1].cross(c[2]), c[2].cross(c[0]), c[0].cross(c[1])];
+    let per = Jet::constant(T::constant(1.0)).over(c[0].dot(rows[0]));
+    std::array::from_fn(|i| {
+        f[0].times(rows[0].coordinate(i))
+            .plus(f[1].times(rows[1].coordinate(i)))
+            .plus(f[2].times(rows[2].coordinate(i)))
+            .times(per)
+    })
+}
+
+/// What the chords of a stretch from the centroid of its anchors span across the normal, at every node beyond the
+/// linear resolution ([`GuidedLoftSurface::new`]), and so which affine map fits them (see the module).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fit {
+    /// Nothing: the anchors are one point, the map the identity.
+    Identity,
+    /// A line, along the chord to this anchor, the longest: the map stretches along it.
+    Line(usize),
+    /// The plane across the normal, spanned by the chords to these two anchors, the longest and the one farthest
+    /// across it: the map fits all chords by least squares.
+    Plane(usize, usize),
+}
+
+impl Fit {
+    /// Whether the map carries every one of `anchors` anchors onto its target: one point, two on a line, three in the
+    /// plane. Then the map is that of the anchors the fit names alone, and the rest is 0.
+    fn is_exact(self, anchors: usize) -> bool {
+        match self {
+            Fit::Identity => anchors == 1,
+            Fit::Line(_) => anchors == 2,
+            Fit::Plane(..) => anchors == 3,
+        }
+    }
+}
+
+/// How a guided loft moves its piece (see the module).
 #[derive(Clone, Debug, PartialEq)]
 enum Moves {
-    /// The end at u = 0 and the end at u = 1 by the deviations of their guides, or not at all.
-    Ends {
-        /// The deviation of the guide of the end at u = 0.
-        start: Option<Box<Deviation>>,
-        /// The deviation of the guide of the end at u = 1.
-        end: Option<Box<Deviation>>,
-    },
-    /// The end of a ring by the deviation of its guide, the centre lifted along the normals of the sections.
+    /// A ring scaled and turned about its centre.
     Ring {
         /// The deviation of the guide.
-        deviation: Box<Deviation>,
+        deviation: Deviation,
+        /// Per section the chord from the point of the guide to the centre of the ring.
+        chord: Vec<Vec3>,
         /// Per section the normal of its plane.
         normals: Vec<Vec3>,
     },
+    /// A piece of a stretch moved by the affine map of its anchors.
+    Span {
+        /// Per anchor its deviation; none for a kept vertex, which does not move.
+        deviations: Vec<Option<Deviation>>,
+        /// Per anchor, per section, the chord from the centroid of the anchors to it before the move.
+        chords: Vec<Vec<Vec3>>,
+        /// Per section the normal of its plane.
+        normals: Vec<Vec3>,
+        /// What the chords span.
+        fit: Fit,
+        /// The two anchors the piece lies between.
+        between: [usize; 2],
+        /// The fractions of the way between them where the piece begins and ends.
+        fractions: [f64; 2],
+    },
 }
 
-/// A loft surface moved at each v by the similarity that carries it onto its guides (see the module); u runs along the
-/// pieces over [0, 1], v from section to section over the nodes of the loft.
+/// The motion of a guided loft at v, as jets: the point P, its move δ to P′ = P + δ, the columns of M, and for a
+/// stretch the rests at the two anchors of the piece.
+struct Motion<T: JetScalar, const N: usize> {
+    /// The point P.
+    anchor: Jet3<T, N>,
+    /// Its move δ.
+    moved: Jet3<T, N>,
+    /// The columns of M.
+    map: [Jet3<T, N>; 3],
+    /// The rests r_a and r_b; none for a ring and where the map carries every anchor.
+    rest: Option<(Jet3<T, N>, Jet3<T, N>)>,
+}
+
+/// A loft surface L moved at each v onto the guides of its piece (see the module); u runs along the piece over [0, 1],
+/// v from section to section over the nodes of the loft.
 ///
-/// Invariant: the guidance fits the loft ([`LoftGuidance`]): a parameter per section for each guide, for a ring a
-/// centre and a normal per section and pieces that are whole rings; the tracks follow from the loft and the guidance.
-/// Established by [`GuidedLoftSurface::new`]. The anchors lie apart, a target never turns against its anchor, and the
-/// surface is regular where it is used, which its creator checks over the face by the normal cone.
+/// Invariant: the guidance fits the loft ([`LoftGuidance`]); the anchor, the chords and the fit follow from the loft
+/// and the guidance. Established by [`GuidedLoftSurface::new`]. The anchors lie apart at every v, and the surface is
+/// regular where it is used, which its creator checks over the face by the normal cone.
 ///
 /// # Cost
-/// The loft surface, the guides, and per section the anchor and the chord, and per guide its run and a point per
-/// section, behind the `Arc` of [`Surface::GuidedLoft`]. An evaluation costs one of the loft, weighted sums over the
-/// sections, a point of each guide and some 300 operations of the similarity on jets; an enclosure the box and the
-/// derivative ranges of the loft, the boxes of its pieces, and those of the guides.
+/// The loft surface, the guides, and per section the anchor, a chord per anchor and the normal, and per guide its run
+/// and a point per section, behind the `Arc` of [`Surface::GuidedLoft`]. An evaluation costs one of the loft, weighted
+/// sums over the sections, a point of each guide and some 300 operations of the map on jets, and per anchor beyond
+/// those the map carries exactly some 100 more; an
+/// enclosure the box and the derivative ranges of the loft, the boxes of its pieces, and those of the guides.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GuidedLoftSurface {
     loft: LoftSurface,
     guidance: LoftGuidance,
-    /// Per section the point of its piece at u = 0: the anchor P(v) = Σⱼ Lⱼ(v) · Pⱼ(0).
+    /// Per section the point of the first anchor there before the move: P(v) = Σⱼ Lⱼ(v) · Pⱼ.
     anchor: Vec<Vec3>,
-    /// Per section the chord from the anchor to the second anchor: the end of its piece at u = 1, or the centre of a
-    /// ring.
-    chord: Vec<Vec3>,
-    /// How the anchors move.
+    /// How the piece moves.
     moves: Moves,
 }
 
 impl GuidedLoftSurface {
-    /// The loft `loft` moved onto the guides of `guidance` (see the module).
+    /// The loft `loft` moved onto the guides of `guidance` (see the module). What the chords of a stretch span is
+    /// decided here, over the nodes.
     ///
     /// # Parameters
     /// - `loft`: the surface through the pieces of the sections.
-    /// - `guidance`: what moves onto which guide.
+    /// - `guidance`: what the piece follows.
     ///
     /// # Returns
     /// The surface.
     ///
     /// # Preconditions
-    /// The invariant of [`LoftGuidance`] against `loft`; each guide meets its anchor at each section within the
-    /// tolerance of the loft.
+    /// The invariant of [`LoftGuidance`] against `loft`; each guide meets the loft at each section within its
+    /// tolerance.
     ///
     /// # Cost
-    /// Per guide its run, O(sections²), and a point of the guide per section.
+    /// Per guide its run, O(sections²), and a point of the guide per section; per anchor a chord per section.
     ///
     /// # Examples
     /// ```
     /// use pm_geometry::{
-    ///     Circle, Curve, CurveChain, Frame, GuidedLoftSurface, Line, LoftBlend, LoftGuidance, LoftGuide, LoftSection,
-    ///     LoftSurface, SectionMap, SurfaceEval,
+    ///     Circle, Curve, CurveChain, Frame, GuidedLoftSurface, Line, LoftAnchor, LoftBlend, LoftGuidance, LoftGuide,
+    ///     LoftSection, LoftSurface, SectionMap, SurfaceEval,
     /// };
     /// use pm_numerics::Vec3;
     /// use std::f64::consts::PI;
     ///
-    /// // A segment from (0, 0, 0) to (2, 0, 0) and the same 2 above, its end at u = 0 guided along a half circle that
-    /// // bulges out to x = −1 halfway: the segment at v = 1 runs from (−1, 0, 1) to (2, 0, 1).
+    /// // A segment from (0, 0, 0) to (2, 0, 0) and the same 2 above, its start guided along a half circle that bulges
+    /// // out to x = −1 halfway, its end kept: the segment tilts, from (−1, 0, 1) to (2, 0, 1) at v = 1.
     /// let map = SectionMap::Affine { t_start: 0.0, t_end: 2.0 };
     /// let piece = |z: f64| LoftSection::new(Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::X)), map);
     /// let blend = LoftBlend::new(&[0.0, 2.0]);
     /// let loft = LoftSurface::new(vec![piece(0.0), piece(2.0)], blend);
     /// let frame = Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Y, Vec3::Z).expect("a frame");
     /// let arc = Curve::Circle(Circle::new(frame, 1.0));
-    /// let start = LoftGuide { chain: CurveChain::single(arc, PI, 2.0 * PI), parameters: vec![PI, 2.0 * PI] };
-    /// let s = GuidedLoftSurface::new(loft, LoftGuidance::Ends { start: Some(start), end: None });
+    /// let guide = LoftGuide { chain: CurveChain::single(arc, PI, 2.0 * PI), parameters: vec![PI, 2.0 * PI] };
+    /// let kept = LoftAnchor::Kept(vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 2.0)]);
+    /// let guidance = LoftGuidance::Span {
+    ///     anchors: vec![LoftAnchor::Guide(guide), kept],
+    ///     normals: vec![Vec3::Z, Vec3::Z],
+    ///     between: [0, 1],
+    ///     fractions: [0.0, 1.0],
+    /// };
+    /// let s = GuidedLoftSurface::new(loft, guidance);
     /// assert!(s.eval(0.0, 1.0).dist(Vec3::new(-1.0, 0.0, 1.0)) < 1e-12);
     /// assert!(s.eval(1.0, 1.0).dist(Vec3::new(2.0, 0.0, 1.0)) < 1e-12);
     /// ```
     pub fn new(loft: LoftSurface, guidance: LoftGuidance) -> GuidedLoftSurface {
         let blend = loft.blend();
-        let at = |u: f64| -> Vec<Vec3> { loft.sections().iter().map(|s| s.point(u)).collect() };
-        let anchor = at(0.0);
-        let (chord, moves) = match &guidance {
-            LoftGuidance::Ends { start, end } => {
-                assert!(
-                    start.is_some() || end.is_some(),
-                    "a guided loft has a guide at one end of its pieces at least"
-                );
-                let deviation = |g: &Option<LoftGuide>| g.as_ref().map(|g| Box::new(Deviation::new(g, blend)));
-                let chord = at(1.0).iter().zip(&anchor).map(|(&q, &p)| q - p).collect();
-                (
-                    chord,
-                    Moves::Ends {
-                        start: deviation(start),
-                        end: deviation(end),
-                    },
-                )
-            }
+        let n = loft.sections().len();
+        let (anchor, moves) = match &guidance {
             LoftGuidance::Ring {
                 guide,
                 centres,
                 normals,
             } => {
-                let n = loft.sections().len();
                 assert!(
-                    loft.periods().0.is_some() && centres.len() == n && normals.len() == n,
-                    "a guided ring is a loft of whole rings with a centre and a normal per section"
+                    centres.len() == n && normals.len() == n,
+                    "a guided ring has a centre and a normal per section"
                 );
+                let deviation = Deviation::new(guide, blend);
+                let anchor = deviation.through.clone();
                 let chord = centres.iter().zip(&anchor).map(|(&c, &p)| c - p).collect();
-                (
+                let moves = Moves::Ring {
+                    deviation,
                     chord,
-                    Moves::Ring {
-                        deviation: Box::new(Deviation::new(guide, blend)),
-                        normals: normals.clone(),
-                    },
-                )
+                    normals: normals.clone(),
+                };
+                (anchor, moves)
+            }
+            LoftGuidance::Span {
+                anchors,
+                normals,
+                between,
+                fractions,
+            } => {
+                assert!(
+                    normals.len() == n && between.iter().all(|&k| k < anchors.len()),
+                    "a guided stretch has a normal per section and the piece lies between two of its anchors"
+                );
+                let deviations: Vec<Option<Deviation>> = anchors
+                    .iter()
+                    .map(|a| match a {
+                        LoftAnchor::Guide(g) => Some(Deviation::new(g, blend)),
+                        LoftAnchor::Kept(_) => None,
+                    })
+                    .collect();
+                let (anchor, chords) = centred(&anchor_points(anchors), n);
+                let moves = Moves::Span {
+                    deviations,
+                    fit: fit_of(&chords, normals),
+                    chords,
+                    normals: normals.clone(),
+                    between: *between,
+                    fractions: *fractions,
+                };
+                (anchor, moves)
             }
         };
         GuidedLoftSurface {
             loft,
             guidance,
             anchor,
-            chord,
             moves,
         }
     }
@@ -624,42 +897,134 @@ impl GuidedLoftSurface {
         along(0).plus(along(1)).plus(along(2))
     }
 
-    /// The jets of the anchor P, of the move δ of its target P′ = P + δ, and of the columns of M, each weighted sum
-    /// over the sections evaluated by `weighted` and each deviation by `deviation`. The chord after the move is E = D −
-    /// δ_P + δ_Q for the ends, an end without a guide not moving; for a ring E = D − δ + n (δ · n) / |n|², the centre
-    /// lifted along the normal.
+    /// The motion at v as jets ([`Motion`]), each weighted sum over the sections evaluated by `weighted` and each
+    /// deviation by `deviation`. A ring: M the similarity of the chord to the centre D into E = D − δ + n (δ · n) /
+    /// |n|². A stretch: M the affine map of its chords Dᵢ onto Eᵢ = Dᵢ + δᵢ − δ̄ that keeps the normal (see the
+    /// module), and where it may miss an anchor of the piece the rests there.
     fn motion<T: JetScalar, const N: usize>(
         &self,
         weighted: impl Fn(&[Vec3]) -> Jet3<T, N>,
         deviation: impl Fn(&Deviation) -> Jet3<T, N>,
-    ) -> (Jet3<T, N>, Jet3<T, N>, [Jet3<T, N>; 3]) {
-        let p = weighted(&self.anchor);
-        let d = weighted(&self.chord);
-        let still = Jet3::constant([T::constant(0.0); 3]);
-        let (moved, e) = match &self.moves {
-            Moves::Ends { start, end } => {
-                let start = start.as_deref().map_or(still, &deviation);
-                let end = end.as_deref().map_or(still, &deviation);
-                (start, d.minus(start).plus(end))
-            }
+    ) -> Motion<T, N> {
+        let anchor = weighted(&self.anchor);
+        match &self.moves {
             Moves::Ring {
                 deviation: guided,
+                chord,
                 normals,
             } => {
-                let delta = deviation(guided.as_ref());
+                let moved = deviation(guided);
+                let d = weighted(chord);
                 let n = weighted(normals);
-                let lift = n.times(delta.dot(n).over(n.dot(n)));
-                (delta, d.minus(delta).plus(lift))
+                let lift = n.times(moved.dot(n).over(n.dot(n)));
+                Motion {
+                    anchor,
+                    moved,
+                    map: similarity(d, d.minus(moved).plus(lift)),
+                    rest: None,
+                }
             }
-        };
-        (p, moved, similarity(d, e))
+            Moves::Span {
+                deviations,
+                chords,
+                normals,
+                fit,
+                between,
+                ..
+            } => {
+                let still = Jet3::constant([T::constant(0.0); 3]);
+                let moves: Vec<Jet3<T, N>> = deviations
+                    .iter()
+                    .map(|d| d.as_ref().map_or(still, &deviation))
+                    .collect();
+                let per = Jet::constant(T::constant(1.0 / moves.len() as f64));
+                let moved = moves.iter().fold(still, |sum, &m| sum.plus(m)).times(per);
+                // The chord to anchor k before the move, and its change Eₖ − Dₖ = δₖ − δ̄.
+                let chord = |k: usize| weighted(&chords[k]);
+                let change = |k: usize| moves[k].minus(moved);
+                // The normal as the weights give it: the map of a line and the exact map of three anchors are
+                // homogeneous in it; the least squares weigh it against the chords and take it as a unit.
+                let n = weighted(normals);
+                // Special cases, tested against the least squares: where the map carries every anchor it is that of
+                // the anchors the fit names alone, which interval arithmetic encloses without the sums over all.
+                let exact = fit.is_exact(chords.len());
+                let map = match *fit {
+                    Fit::Identity => identity(),
+                    Fit::Line(j) => {
+                        // r = ((n · n) d − (d · n) n) / ((d · d)(n · n) − (d · n)²): r · d = 1, r · n = 0.
+                        let d = chord(j);
+                        let (dn, nn) = (d.dot(n), n.dot(n));
+                        let r = d
+                            .times(nn)
+                            .minus(n.times(dn))
+                            .times(Jet::constant(T::constant(1.0)).over(d.dot(d).times(nn).minus(dn.times(dn))));
+                        let g = if exact {
+                            change(j)
+                        } else {
+                            let zero = Jet::constant(T::constant(0.0));
+                            let (mut g, mut weight) = (still, zero);
+                            for k in 0..chords.len() {
+                                let s = r.dot(chord(k));
+                                g = g.plus(change(k).times(s));
+                                weight = weight.plus(s.times(s));
+                            }
+                            g.times(Jet::constant(T::constant(1.0)).over(weight))
+                        };
+                        let columns = identity::<T, N>();
+                        std::array::from_fn(|i| columns[i].plus(g.times(r.coordinate(i))))
+                    }
+                    Fit::Plane(i, j) if exact => {
+                        let (di, dj) = (chord(i), chord(j));
+                        carrying([di, dj, n], [di.plus(change(i)), dj.plus(change(j)), n])
+                    }
+                    Fit::Plane(..) => {
+                        // M = K H⁻¹ with H = n nᵀ + Σ Dₖ Dₖᵀ and K = n nᵀ + Σ Eₖ Dₖᵀ, as columns, n a unit.
+                        let n = n.times(Jet::constant(T::constant(1.0)).over(n.dot(n).root()));
+                        let outer = |a: Jet3<T, N>, b: Jet3<T, N>| -> [Jet3<T, N>; 3] {
+                            std::array::from_fn(|r| a.times(b.coordinate(r)))
+                        };
+                        let (mut h, mut k) = (outer(n, n), outer(n, n));
+                        for i in 0..chords.len() {
+                            let d = chord(i);
+                            let (hd, kd) = (outer(d, d), outer(d.plus(change(i)), d));
+                            h = std::array::from_fn(|r| h[r].plus(hd[r]));
+                            k = std::array::from_fn(|r| k[r].plus(kd[r]));
+                        }
+                        carrying(h, k)
+                    }
+                };
+                // The rest Eₖ − M Dₖ.
+                let miss = |k: usize| {
+                    let d = chord(k);
+                    d.plus(change(k)).minus(d.mapped(&map))
+                };
+                Motion {
+                    anchor,
+                    moved,
+                    map,
+                    rest: (!exact).then(|| (miss(between[0]), miss(between[1]))),
+                }
+            }
+        }
+    }
+
+    /// The fraction of the way between the two anchors of the piece at u, and its slope along u; 0 and 0 for a ring,
+    /// which has no rest.
+    fn fraction(&self, u: f64) -> (f64, f64) {
+        match &self.moves {
+            Moves::Span { fractions, .. } => {
+                let slope = fractions[1] - fractions[0];
+                (fractions[0] + slope * u, slope)
+            }
+            Moves::Ring { .. } => (0.0, 0.0),
+        }
     }
 
     /// Enclosures over `region` of the coordinates of S, of S_u and of S_v: of P + δ + M (L − P), M L_u and P_v + δ_v +
-    /// M_v (L − P) + M (L_v − P_v), by interval arithmetic on jets; where they come out unbounded, over the halves of the
-    /// region in v, united ([`ENCLOSURE_HALVINGS`]). L − P = Σⱼ Lⱼ · (Pⱼ(u) − Pⱼ(0)) comes from the boxes
-    /// of the pieces less their points at u = 0 ([`GuidedLoftSurface::relative_ranges`]), so that L and P, which move
-    /// together in v, are not enclosed apart.
+    /// M_v (L − P) + M (L_v − P_v), by interval arithmetic on jets; where they come out unbounded, over the halves of
+    /// the region in v, united ([`ENCLOSURE_HALVINGS`]). L − P = Σⱼ Lⱼ · (Cⱼ(u) − Pⱼ) comes from the boxes of the
+    /// pieces Cⱼ less the anchors Pⱼ ([`GuidedLoftSurface::relative_ranges`]), so that L and P, which move together in
+    /// v, are not enclosed apart.
     fn enclosures(&self, region: Box2) -> ([Range; 3], [Range; 3], [Range; 3]) {
         self.enclosures_within(region, 0)
     }
@@ -688,12 +1053,63 @@ impl GuidedLoftSurface {
         (union(a.0, b.0), union(a.1, b.1), union(a.2, b.2))
     }
 
+    /// True if the chord the map turns, before or after the move, turns by more than [`ENCLOSURE_TURN`] between `v0`
+    /// and the middle or between the middle and `v1`: then the map is enclosed in halves.
+    fn turns_far(&self, v0: f64, v1: f64) -> bool {
+        let at = [v0, (v0 + v1) / 2.0, v1].map(|v| self.chord_at(v));
+        let far = |a: Vec3, b: Vec3| {
+            compare_exact(
+                a.angle(b),
+                ENCLOSURE_TURN,
+                "a turn against the bound of a piece of an enclosure; either side encloses the surface",
+            ) == Ordering::Greater
+        };
+        at.windows(2).any(|w| match (w[0], w[1]) {
+            (Some((d0, e0)), Some((d1, e1))) => far(d0, d1) || far(e0, e1),
+            _ => false,
+        })
+    }
+
+    /// The chord the map turns at v and its target: for a ring D = c − P and D − δ, for a stretch the chord of the
+    /// fit from the centroid of the anchors to its anchor and the same after the move; none where the map is the
+    /// identity or a chord is zero.
+    fn chord_at(&self, v: f64) -> Option<(Vec3, Vec3)> {
+        let blend = self.loft.blend();
+        let at = |values: &[Vec3]| weighted(blend, values, v, 0)[0];
+        let moved = |d: &Deviation| d.jet(blend, v, 0).at(0);
+        let (d, e) = match &self.moves {
+            Moves::Ring { deviation, chord, .. } => {
+                let d = at(chord);
+                (d, d - moved(deviation))
+            }
+            Moves::Span {
+                deviations,
+                chords,
+                fit,
+                ..
+            } => {
+                let j = match *fit {
+                    Fit::Identity => return None,
+                    Fit::Line(j) | Fit::Plane(j, _) => j,
+                };
+                let moves: Vec<Vec3> = deviations
+                    .iter()
+                    .map(|d| d.as_ref().map_or(Vec3::ZERO, moved))
+                    .collect();
+                let mean = moves.iter().fold(Vec3::ZERO, |sum, &m| sum + m) * (1.0 / moves.len() as f64);
+                let d = at(&chords[j]);
+                (d, d + moves[j] - mean)
+            }
+        };
+        Some((d.normalized()?, e.normalized()?))
+    }
+
     /// The enclosures of [`GuidedLoftSurface::enclosures`] over `region` in one piece, unbounded where a divisor of the
-    /// similarity encloses 0.
+    /// map encloses 0.
     fn enclosed(&self, region: Box2) -> ([Range; 3], [Range; 3], [Range; 3]) {
         let (v0, v1) = (region.min.y, region.max.y);
         let blend = self.loft.blend();
-        let (p, moved, m) = self.motion(
+        let motion = self.motion(
             |values| {
                 let (value, slope) = weighted_ranges(blend, values, v0, v1);
                 Jet3::of_ranges([value, slope])
@@ -702,14 +1118,25 @@ impl GuidedLoftSurface {
         );
         let x = Jet3::of_ranges(self.relative_ranges(region));
         let (su, _) = self.loft.derivative_ranges(region);
-        let surface = x.mapped(&m).plus(p).plus(moved);
-        let along_u = Jet3::of_ranges([su, [Range::point(0.0); 3]]).mapped(&m);
+        let mut surface = x.mapped(&motion.map).plus(motion.anchor).plus(motion.moved);
+        let mut along_u = Jet3::of_ranges([su, [Range::point(0.0); 3]]).mapped(&motion.map);
+        if let Some((ra, rb)) = motion.rest {
+            // c = r_a + f (r_b − r_a) over the fractions of the region, c_u = (f₁ − f₀)(r_b − r_a).
+            let (f0, slope) = self.fraction(region.min.x);
+            let (f1, _) = self.fraction(region.max.x);
+            let f = Jet::constant(Range::spanning(f0, f1));
+            let difference = rb.minus(ra);
+            surface = surface.plus(ra).plus(difference.times(f));
+            let du = difference.times(Jet::constant(Range::point(slope)));
+            along_u = along_u.plus(Jet3::of_ranges([du.ranges(0), [Range::point(0.0); 3]]));
+        }
         (surface.ranges(0), along_u.ranges(0), surface.ranges(1))
     }
 
-    /// Ranges of the coordinates of L − P = Σⱼ Lⱼ(v) · (Pⱼ(u) − Pⱼ(0)) and of its derivative in v over `region`, summed
-    /// about the middle r of the first relative box: r + Σⱼ Lⱼ · (bⱼ − r) and Σⱼ Lⱼ′ · (bⱼ − r) with bⱼ the box of piece
-    /// j over [u0, u1] less its point at u = 0, as the loft sums its boxes ([`LoftSurface::bounding_box`]).
+    /// Ranges of the coordinates of L − P = Σⱼ Lⱼ(v) · (Cⱼ(u) − Pⱼ) and of its derivative in v over `region`, summed
+    /// about the middle r of the first relative box: r + Σⱼ Lⱼ · (bⱼ − r) and Σⱼ Lⱼ′ · (bⱼ − r) with bⱼ the box of
+    /// piece j over [u0, u1] less its anchor, the point of the first guide there, as the loft sums its boxes
+    /// ([`LoftSurface::bounding_box`]).
     fn relative_ranges(&self, region: Box2) -> [[Range; 3]; 2] {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
         let relative = |j: usize| {
@@ -746,51 +1173,109 @@ impl GuidedLoftSurface {
         }))
     }
 
+    /// The box of [`SurfaceEval::bounding_box`] over `region`, halved in v from `depth` on down to
+    /// [`ENCLOSURE_HALVINGS`] where the chord of the map turns by more than [`ENCLOSURE_TURN`] over it
+    /// ([`GuidedLoftSurface::turns_far`]), the halves united.
+    fn box_of_turn(&self, region: Box2, depth: usize) -> Box3 {
+        let (v0, v1) = (region.min.y, region.max.y);
+        if depth == ENCLOSURE_HALVINGS || is_sliver(v0, v1) || !self.turns_far(v0, v1) {
+            return self.box_of_span(region);
+        }
+        let middle = (v0 + v1) / 2.0;
+        let lower = Box2::new(region.min, Vec2::new(region.max.x, middle));
+        let upper = Box2::new(Vec2::new(region.min.x, middle), region.max);
+        self.box_of_turn(lower, depth + 1)
+            .union(&self.box_of_turn(upper, depth + 1))
+    }
+
+    /// The box of [`SurfaceEval::bounding_box`] over `region` in one piece: the common part of the enclosure and of the
+    /// centred form.
+    fn box_of_span(&self, region: Box2) -> Box3 {
+        let (value, su, sv) = self.enclosures(region);
+        let half = (region.max - region.min) * 0.5;
+        if !(half.x.is_finite() && half.y.is_finite()) {
+            return box3(value);
+        }
+        let middle = (region.min + region.max) * 0.5;
+        let centre = self.eval(middle.x, middle.y);
+        let ranges = std::array::from_fn(|k| {
+            let spread = su[k]
+                .times(Range::new(-half.x, half.x))
+                .plus(sv[k].times(Range::new(-half.y, half.y)));
+            let centred = Range::point(centre.component(k)).plus(spread);
+            value[k].meet_exact(centred).unwrap_or(value[k])
+        });
+        box3(ranges)
+    }
+
     /// The deviations of the guides.
     fn deviations(&self) -> Vec<&Deviation> {
         match &self.moves {
-            Moves::Ends { start, end } => start.as_deref().into_iter().chain(end.as_deref()).collect(),
-            Moves::Ring { deviation, .. } => vec![&**deviation],
+            Moves::Ring { deviation, .. } => vec![deviation],
+            Moves::Span { deviations, .. } => deviations.iter().flatten().collect(),
         }
     }
 }
 
 impl SurfaceEval for GuidedLoftSurface {
-    /// The section itself at a node, bit for bit as the loft gives it; otherwise P + δ + M (L − P).
+    /// The section itself at a node, bit for bit as the loft gives it; otherwise P + δ + M (L − P) + c.
     fn eval(&self, u: f64, v: f64) -> Vec3 {
         let point = self.loft.eval(u, v);
         let blend = self.loft.blend();
         if blend.node_at(v).is_some() {
             return point;
         }
-        let (p, moved, m) = self.motion(
+        let motion = self.motion(
             |values| Jet3::<f64, 1>::of([weighted(blend, values, v, 0)[0]]),
             |d| Jet3::of([d.jet(blend, v, 0).at(0)]),
         );
-        Jet3::of([point]).minus(p).mapped(&m).plus(p).plus(moved).at(0)
+        let moved = Jet3::of([point])
+            .minus(motion.anchor)
+            .mapped(&motion.map)
+            .plus(motion.anchor)
+            .plus(motion.moved)
+            .at(0);
+        match motion.rest {
+            Some((ra, rb)) => {
+                let (f, _) = self.fraction(u);
+                moved + ra.at(0) * (1.0 - f) + rb.at(0) * f
+            }
+            None => moved,
+        }
     }
 
-    /// ∂u^i ∂v^k S by the rule of Leibniz on jets in v: for i > 0 the jet of M times that of ∂u^i L, for i = 0 that of M
-    /// times L − P plus those of P and δ. At a node the derivatives along u alone are those of the section, bit for
-    /// bit. One evaluation of the loft and of each guide, no allocation.
+    /// ∂u^i ∂v^k S by the rule of Leibniz on jets in v: for i > 0 the jet of M times that of ∂u^i L, for i = 0 that of
+    /// M times L − P plus those of P and δ; the rest where there is one, linear in u. At a node the derivatives along u
+    /// alone are those of the section, bit for bit. One evaluation of the loft and of each guide, no allocation.
     fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
         let blend = self.loft.blend();
         let node = blend.node_at(v).is_some();
         let s = self.loft.derivatives(u, v, order);
-        let (p, moved, m) = self.motion(
+        let motion = self.motion(
             |values| Jet3::of(weighted(blend, values, v, order)),
             |d| d.jet(blend, v, order),
         );
+        let (p, m) = (motion.anchor, &motion.map);
+        let (f, slope) = self.fraction(u);
         let mut d = SurfaceDerivatives::new(order);
         for i in 0..=order {
             let along: [Vec3; POINT_JET] =
                 std::array::from_fn(|k| if k + i <= order { s.at(i, k) } else { Vec3::ZERO });
             let x = Jet3::of(along);
-            let surface = if i == 0 {
-                x.minus(p).mapped(&m).plus(p).plus(moved)
+            // The rest c = (1 − f) r_a + f r_b, linear in u: c_u = (f₁ − f₀)(r_b − r_a), nothing beyond.
+            let rest = motion.rest.map(|(ra, rb)| match i {
+                0 => ra.times(Jet::constant(1.0 - f)).plus(rb.times(Jet::constant(f))),
+                1 => rb.minus(ra).times(Jet::constant(slope)),
+                _ => Jet3::constant([0.0; 3]),
+            });
+            let mut surface = if i == 0 {
+                x.minus(p).mapped(m).plus(p).plus(motion.moved)
             } else {
-                x.mapped(&m)
+                x.mapped(m)
             };
+            if let Some(rest) = rest {
+                surface = surface.plus(rest);
+            }
             for k in 0..=order - i {
                 let value = if node && k == 0 { s.at(i, 0) } else { surface.at(k) };
                 d.set(i, k, value);
@@ -807,44 +1292,39 @@ impl SurfaceEval for GuidedLoftSurface {
             .expect("a guided loft surface is regular where it is used")
     }
 
-    /// Those of the loft: 1 in u where every piece is a whole ring, which a ring guided at one point keeps (its anchor
-    /// is both ends); never in v.
+    /// Those of the loft: 1 in u where every piece is a whole ring, which the map keeps, the same for all of u; never
+    /// in v.
     fn periods(&self) -> (Option<f64>, Option<f64>) {
         self.loft.periods()
     }
 
     /// That of the loft: the sections decide where u is defined, and in v the weights and the guides continue (a guide
-    /// on its extension). Where the similarity degenerates (the anchors meet, a target turns against its anchor) the
+    /// on its extension). Where the map degenerates (the guides meet, a target chord turns against its chord) the
     /// surface is not regular, which the creator checks over the face.
     fn domain(&self, within: Box2) -> Domain {
         self.loft.domain(within)
     }
 
-    /// Per coordinate the common part of two enclosures: P + δ + M (L − P) by interval arithmetic
+    /// The union over the spans in v of the region ([`SurfaceEval::spans`]), each halved where the chord of the map
+    /// turns far ([`GuidedLoftSurface::box_of_turn`]), of per coordinate the common part of two enclosures: P + δ + M (L − P) by interval arithmetic
     /// ([`GuidedLoftSurface::enclosures`]), and the centred form S(m) + S_u · [−h_u, h_u] + S_v · [−h_v, h_v] about the
-    /// middle m of the region with its half widths h and the enclosures of the derivatives there. Both hold the surface
-    /// over the region, so their common part does. Conservative up to rounding.
+    /// middle m of the piece with its half widths h and the enclosures of the derivatives there. Both hold the surface
+    /// over the piece, so their common part does. Conservative up to rounding.
     ///
-    /// Decision: the centred form as well, not the interval arithmetic alone. The anchor, the guide and the similarity
+    /// Decision: the centred form as well, not the interval arithmetic alone. The anchor, the guide and the map
     /// move together in v, but each is enclosed by itself, so the plain enclosure is several times wider than the
     /// surface even over a small region; the centred form multiplies the overestimation only by the size of the region
     /// and closes in on the surface quadratically.
     fn bounding_box(&self, region: Box2) -> Box3 {
-        let (value, su, sv) = self.enclosures(region);
-        let half = (region.max - region.min) * 0.5;
-        if !(half.x.is_finite() && half.y.is_finite()) {
-            return box3(value);
+        let (v0, v1) = (region.min.y, region.max.y);
+        if !(v0.is_finite() && v1.is_finite()) || is_sliver(v0, v1) {
+            return self.box_of_span(region);
         }
-        let middle = (region.min + region.max) * 0.5;
-        let centre = self.eval(middle.x, middle.y);
-        let ranges = std::array::from_fn(|k| {
-            let spread = su[k]
-                .times(Range::new(-half.x, half.x))
-                .plus(sv[k].times(Range::new(-half.y, half.y)));
-            let centred = Range::point(centre.component(k)).plus(spread);
-            value[k].meet_exact(centred).unwrap_or(value[k])
-        });
-        box3(ranges)
+        let (_, vs) = self.spans(region);
+        vs.windows(2).fold(Box3::empty(), |b, w| {
+            let piece = Box2::new(Vec2::new(region.min.x, w[0]), Vec2::new(region.max.x, w[1]));
+            b.union(&self.box_of_turn(piece, 0))
+        })
     }
 
     /// The cone about the box of S_u × S_v, from their enclosures by the interval arithmetic of the cross product
@@ -915,7 +1395,7 @@ impl SurfaceEval for GuidedLoftSurface {
         Vec2::new(width.x, hi - lo)
     }
 
-    /// The loft and the guides transformed; the similarity commutes with a rigid motion.
+    /// The loft and the guides transformed; the map commutes with a rigid motion.
     fn transformed(&self, t: &Transform) -> Surface {
         Surface::GuidedLoft(Arc::new(GuidedLoftSurface::new(
             self.loft.moved(t),

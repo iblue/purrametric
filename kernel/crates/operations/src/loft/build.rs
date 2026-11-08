@@ -3,13 +3,13 @@
 //!
 //! 8. **Surfaces and checks:** the nodes in v from the chord lengths between the centroids of the sections; per piece
 //!    the maps of its sections ([`map_of`]) and the surface ([`pm_geometric_algorithms::loft`]), moved onto the guides
-//!    of its side edges where it has any ([`guidance_of`], [`pm_geometric_algorithms::guided_loft`]); the surface of
-//!    the piece must be regular over the whole face and leave the first and the last section to one side, the same
-//!    side for every piece.
+//!    of its stretch where the loft has any ([`outer_guidance`], [`pm_geometric_algorithms::guided_loft`]); the
+//!    surface of the piece must be regular over the whole face and leave the first and the last section to one side,
+//!    the same side for every piece.
 //! 9. **Cells:** the copies of the vertices and edges of the first and the last section, a side edge per matched vertex
-//!    (smooth where every section is smooth there and no guide runs, along the guide where one does), the caps from the
-//!    faces of the first and the last section, a side face per piece, all through the rules of the product
-//!    ([`add_cap`], [`add_side`]).
+//!    (smooth where every section is smooth there, no guide runs and the map of its stretch misses no anchor, along the
+//!    guide where one does), the caps from the faces of the first and the last section, a side face per piece, all
+//!    through the rules of the product ([`add_cap`], [`add_side`]).
 //! 10. **Penetration:** a result that runs through itself fails.
 //!
 //! The orientation follows the rules of the sweep with the derivative S_v of the loft surface at the first section in
@@ -25,9 +25,10 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use pm_face_algorithms::prelude::*;
+use pm_geometric_algorithms::{GeometricAlgorithmsCurve, GuidedEnd};
 use pm_geometry::{
-    Curve, CurveEval, GuidedLoftSurface, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NormalCone,
-    PCurve, REGULARITY_MAX_DEPTH, SectionMap, SurfaceEval,
+    Circle, Curve, CurveEval, Frame, GuidedLoftSurface, LoftAnchor, LoftBlend, LoftGuidance, LoftGuide, LoftSection,
+    LoftSurface, NormalCone, PCurve, Plane, REGULARITY_MAX_DEPTH, SectionMap, SurfaceEval,
 };
 use pm_naming::Name;
 use pm_numerics::{
@@ -232,83 +233,290 @@ impl General {
     }
 }
 
-/// The guide the side edge at the start of piece `piece` of the outer chain runs along, with its index among the
-/// guides and the parameters of its chain at the sections; empty for a side edge without a guide.
-///
-/// Special case: a straight guide between two sections, of lines only (which join tangentially, so they lie on one
-/// line and run by its length), is no guide to the surface. It runs from the point of the first
-/// section to that of the last, as the ruled loft does at that end, and its parameter runs in proportion to v as the
-/// point of the loft does; the similarity of the guided surface is the identity there. Left out, the faces fold to the
-/// analytic surface the loft has without it (the plane of two segments). Tested against the guided surface.
+/// The index among the guides of the loft of the guide the side edge at the start of piece `rail` of the outer chain
+/// runs along; empty for a side edge without a guide.
 ///
 /// # Parameters
 /// - `matching`: the matched sections.
-/// - `guides`: the guides of the loft.
-/// - `piece`: the piece of the outer chain.
-fn guide_at(matching: &Matching, guides: &[SheetGuide], piece: usize) -> Option<(usize, LoftGuide)> {
-    let g = matching.loops[0].connections[piece]?.checked_sub(matching.connections)?;
-    let guide = &guides[g];
-    let straight = guide.chain.pieces().iter().all(|p| matches!(p.curve, Curve::Line(_)));
-    if matching.sections.len() == 2 && straight {
-        return None;
-    }
-    Some((
-        g,
-        LoftGuide {
-            chain: guide.chain.clone(),
-            parameters: matching.guides[g].parameters.clone(),
-        },
-    ))
+/// - `rail`: the piece of the outer chain whose start is the side edge.
+fn guide_on(matching: &Matching, rail: usize) -> Option<usize> {
+    matching.loops[0].connections[rail]?.checked_sub(matching.connections)
 }
 
-/// How piece `piece` of the outer chain moves onto guides, with the indices of its guides: its ends onto the guides
-/// of their side edges, or, for a chain of rings not split, the ring onto its one guide, scaled about the centroids of
-/// the outer loops and lifted along the normals of the sections, turned to point along the loft ([`LoftGuidance`]).
-/// Empty for a piece beside no guide.
+/// How a piece of the outer chain moves onto guides ([`outer_guidance`]).
+struct PieceGuidance {
+    /// What the surface follows.
+    guidance: LoftGuidance,
+    /// The indices among the guides of the loft of those of `guidance`, in its order.
+    indices: Vec<usize>,
+    /// What its ends at u = 0 and u = 1 run along.
+    ends: [GuidedEnd; 2],
+}
+
+/// How the pieces of the outer chain move onto the guides of the loft ([`LoftGuidance`]), as CADFS
+/// moves a loft onto its guides: the outer loop is cut at its
+/// sharp side edges (`sharp`) into stretches, and every piece of a stretch follows the guides of the whole stretch,
+/// kept at the sharp side edges at its ends that no guide runs along. The anchors of a stretch are its guides and its
+/// kept ends in the order of the loop (from its first sharp side edge, or from side edge 0 where it has none), and a
+/// piece lies between the nearest anchor at or before its start and the nearest at or after its end, at the fractions
+/// of the length of the outer loop between them, the lengths of the pieces averaged over the sections. So a closed loop
+/// without sharp side edges and with one guide moves along with it, unscaled. Except where that guide makes a surface
+/// of revolution ([`revolves`]): then the ring is scaled and turned about its centre onto it ([`LoftGuidance::Ring`]).
+/// Empty for a piece of a stretch without guides.
+///
+/// Special case: straight guides between two sections move nothing. Such a guide runs from the point of the first
+/// section to that of the last, as the ruled loft does at that end, and its parameter runs in proportion to v as the
+/// point of the loft does, so its move is 0; where every guide of a stretch is straight the map is the identity, and
+/// its pieces are the loft without them, which folds to the analytic surface it has (the plane of two segments).
+/// Tested against the guided surface.
 ///
 /// # Parameters
+/// - `world`: the world of the sheets.
 /// - `matching`: the matched sections.
 /// - `guides`: the guides of the loft.
-/// - `piece`: the piece of the outer chain.
-fn guidance_of(matching: &Matching, guides: &[SheetGuide], piece: usize) -> Option<(LoftGuidance, Vec<usize>)> {
+/// - `sharp`: per side edge of the outer chain whether it is sharp in some section.
+///
+/// # Cost
+/// O(pieces²) for the anchors and fractions of every piece, the lengths of the pieces once.
+fn outer_guidance(
+    world: &World,
+    matching: &Matching,
+    guides: &[SheetGuide],
+    sharp: &[bool],
+) -> Vec<Option<PieceGuidance>> {
     let chain = &matching.loops[0];
-    let start = guide_at(matching, guides, piece);
+    let m = chain.pieces.len();
+    let normals: Vec<Vec3> = matching
+        .sections
+        .iter()
+        .zip(&matching.courses)
+        .map(|(s, c)| {
+            if c.reversed {
+                -s.profile.normal
+            } else {
+                s.profile.normal
+            }
+        })
+        .collect();
+    let loft_guide = |g: usize| LoftGuide {
+        chain: guides[g].chain.clone(),
+        parameters: matching.guides[g].parameters.clone(),
+    };
+    let ring = |g: usize, ends: [GuidedEnd; 2]| PieceGuidance {
+        guidance: LoftGuidance::Ring {
+            guide: loft_guide(g),
+            centres: matching.sections.iter().map(|s| s.loop_centroids[s.outer]).collect(),
+            normals: normals.clone(),
+        },
+        indices: vec![g],
+        ends,
+    };
+    // A chain of rings not split: one piece, around from its guide.
     if chain.rails.is_empty() {
-        let (g, guide) = start?;
-        let centres = matching.sections.iter().map(|s| s.loop_centroids[s.outer]).collect();
-        let normals = matching
-            .sections
-            .iter()
-            .zip(&matching.courses)
-            .map(|(s, c)| {
-                if c.reversed {
-                    -s.profile.normal
-                } else {
-                    s.profile.normal
-                }
+        return vec![guide_on(matching, 0).map(|g| {
+            let ends = [GuidedEnd::Guide(0); 2];
+            if revolves(world, matching, guides, g) {
+                return ring(g, ends);
+            }
+            PieceGuidance {
+                guidance: LoftGuidance::Span {
+                    anchors: vec![LoftAnchor::Guide(loft_guide(g))],
+                    normals: normals.clone(),
+                    between: [0, 0],
+                    fractions: [0.0, 1.0],
+                },
+                indices: vec![g],
+                ends,
+            }
+        })];
+    }
+    let straight = |g: usize| {
+        matching.sections.len() == 2
+            && guides[g]
+                .chain
+                .pieces()
+                .iter()
+                .all(|p| matches!(p.curve, Curve::Line(_)))
+    };
+    let corners: Vec<usize> = (0..m).filter(|&r| sharp[r]).collect();
+    let guided: Vec<usize> = (0..m).filter(|&r| guide_on(matching, r).is_some()).collect();
+    let revolving = (corners.is_empty() && guided.len() == 1)
+        .then(|| guide_on(matching, guided[0]).expect("a guided side edge"))
+        .filter(|&g| revolves(world, matching, guides, g));
+    if let Some(g) = revolving {
+        let end_at = |r: usize| {
+            if r == guided[0] {
+                GuidedEnd::Guide(0)
+            } else {
+                GuidedEnd::Moved
+            }
+        };
+        return (0..m)
+            .map(|i| (!straight(g)).then(|| ring(g, [end_at(i), end_at((i + 1) % m)])))
+            .collect();
+    }
+    // The lengths of the pieces, averaged over the sections.
+    let lengths: Vec<f64> = chain
+        .pieces
+        .iter()
+        .map(|p| p.iter().map(|q| world.edge(q.edge).length()).sum::<f64>() / p.len() as f64)
+        .collect();
+    let closed = corners.len() < 2;
+    let mut out: Vec<Option<PieceGuidance>> = (0..m).map(|_| None).collect();
+    // Each stretch by the side edge it begins at: its walk around the loop and its anchors on it.
+    let begins: Vec<usize> = if corners.is_empty() { vec![0] } else { corners.clone() };
+    for (k, &begin) in begins.iter().enumerate() {
+        // The side edges of the walk, at their distance along the loop from its start.
+        let steps = if closed {
+            m
+        } else {
+            (begins[(k + 1) % begins.len()] + m - begin) % m
+        };
+        let walk: Vec<(usize, f64)> = (0..=steps)
+            .scan(0.0, |at, w| {
+                let r = (begin + w) % m;
+                let here = *at;
+                *at += lengths[r];
+                Some((r, here))
             })
             .collect();
-        return Some((
-            LoftGuidance::Ring {
-                guide,
-                centres,
-                normals,
-            },
-            vec![g],
-        ));
+        // The anchors: per place on the walk (without its end where the walk closes) a guide, or a kept corner.
+        let mut anchors = Vec::new();
+        let mut places = Vec::new();
+        let mut indices = Vec::new();
+        for (w, &(r, _)) in walk.iter().enumerate().take(if closed { steps } else { steps + 1 }) {
+            let anchor = match guide_on(matching, r) {
+                Some(g) => {
+                    indices.push(g);
+                    LoftAnchor::Guide(loft_guide(g))
+                }
+                None if sharp[r] => LoftAnchor::Kept(
+                    chain.pieces[r]
+                        .iter()
+                        .map(|p| world.edge(p.edge).curve().eval(p.range.0))
+                        .collect(),
+                ),
+                None => continue,
+            };
+            anchors.push(anchor);
+            places.push(w);
+        }
+        if indices.is_empty() || indices.iter().all(|&g| straight(g)) {
+            continue;
+        }
+        // What the side edge at each place on the walk runs along: a guide by its index among those of the anchors,
+        // a kept corner, or nothing.
+        let end_at = |w: usize| {
+            let place = if closed { w % steps } else { w };
+            match places.iter().position(|&p| p == place) {
+                Some(a) => match anchors[a] {
+                    LoftAnchor::Guide(_) => GuidedEnd::Guide(
+                        anchors[..a]
+                            .iter()
+                            .filter(|x| matches!(x, LoftAnchor::Guide(_)))
+                            .count(),
+                    ),
+                    LoftAnchor::Kept(_) => GuidedEnd::Kept,
+                },
+                None => GuidedEnd::Moved,
+            }
+        };
+        let total = walk[steps].1;
+        for w in 0..steps {
+            let piece = walk[w].0;
+            // The nearest anchor at or before the start and at or after the end, around the loop where it closes.
+            let a = places.iter().rposition(|&p| p <= w);
+            let b = places.iter().position(|&p| p > w);
+            let (a, from) = match a {
+                Some(a) => (a, walk[places[a]].1),
+                None => (places.len() - 1, walk[places[places.len() - 1]].1 - total),
+            };
+            let (b, to) = match b {
+                Some(b) => (b, walk[places[b]].1),
+                None => (0, walk[places[0]].1 + total),
+            };
+            let span = to - from;
+            let fractions = [(walk[w].1 - from) / span, (walk[w + 1].1 - from) / span];
+            out[piece] = Some(PieceGuidance {
+                guidance: LoftGuidance::Span {
+                    anchors: anchors.clone(),
+                    normals: normals.clone(),
+                    between: [a, b],
+                    fractions,
+                },
+                indices: indices.clone(),
+                ends: [end_at(w), end_at(w + 1)],
+            });
+        }
     }
-    let end = guide_at(matching, guides, (piece + 1) % chain.pieces.len());
-    if start.is_none() && end.is_none() {
-        return None;
+    out
+}
+
+/// True if the one guide `g` of a closed outer loop without sharp side edges makes the surface of revolution of the
+/// guide: every outer loop one circle (all its pieces on the circle of the first within the sum of their tolerances),
+/// the circles about one axis ([`pm_geometry::Circle::is_coaxial_with`], within the sum of the tolerances of the
+/// first section and of each other), and every curve of the guide in the plane through that axis and the point of the
+/// guide at the first section, within the resolutions ([`GeometricAlgorithmsCurve::in_plane`]).
+///
+/// Decision: CADFS scales the ring about its centre onto the guide only there, which makes the surface
+/// of revolution of the guide (measured: two coaxial circles with a meridian as their guide give the belt of a torus,
+/// and so do the library parts 00136363, 00177323 and 00519424); elsewhere one guide moves the section along unscaled
+/// (measured: an elbow of two circles in planes at right angles along one guide, 00020073, and a circle on Top to a
+/// smaller one above it off its axis, 00229491, both as CADFS to 1e-4 of the volume, the sections of the
+/// elbow translated copies of those of the loft without the guide). Rejected: scaling every ring about its centre,
+/// which swells the elbow to a radius some eight times its own halfway, where it folds; moving every ring, which misses
+/// the surfaces of revolution by up to 18 % of the volume.
+///
+/// # Parameters
+/// - `world`: the world of the sheets.
+/// - `matching`: the matched sections.
+/// - `guides`: the guides of the loft.
+/// - `g`: the guide.
+///
+/// # Cost
+/// O(pieces × sections) comparisons of circles, one per curve of the guide.
+fn revolves(world: &World, matching: &Matching, guides: &[SheetGuide], g: usize) -> bool {
+    let chain = &matching.loops[0];
+    let circle_of = |e: EdgeId| match world.edge(e).curve() {
+        Curve::Circle(c) => Some(*c),
+        _ => None,
+    };
+    // Per section its circle, if its outer loop is one.
+    let circles: Option<Vec<Circle>> = (0..matching.sections.len())
+        .map(|k| {
+            let first = chain.pieces[0][k].edge;
+            let circle = circle_of(first)?;
+            chain
+                .pieces
+                .iter()
+                .all(|p| {
+                    let e = p[k].edge;
+                    let tol = world.edge(first).tolerance() + world.edge(e).tolerance();
+                    circle_of(e).is_some_and(|c| circle.coincides(&c, tol))
+                })
+                .then_some(circle)
+        })
+        .collect();
+    let Some(circles) = circles else {
+        return false;
+    };
+    let sections = &matching.sections;
+    let coaxial = circles
+        .iter()
+        .zip(sections)
+        .all(|(c, s)| circles[0].is_coaxial_with(c, sections[0].tol + s.tol));
+    if !coaxial {
+        return false;
     }
-    let indices = start.iter().chain(end.iter()).map(|(g, _)| *g).collect();
-    Some((
-        LoftGuidance::Ends {
-            start: start.map(|(_, guide)| guide),
-            end: end.map(|(_, guide)| guide),
-        },
-        indices,
-    ))
+    let axis = circles[0].frame().z();
+    let centre = circles[0].frame().origin();
+    let guide = &guides[g].chain;
+    let at = guide.eval(matching.guides[g].parameters[0]);
+    let Some(meridian) = Frame::new(centre, axis.cross((at - centre).perpendicular_to(axis)), axis) else {
+        return false;
+    };
+    let plane = Plane::new(meridian);
+    guide.pieces().iter().all(|p| p.curve.in_plane(&plane).is_some())
 }
 
 /// True if the loft surface is regular over `region`: its normal cone there excludes the zero, or it does over each
@@ -416,13 +624,27 @@ pub(crate) fn loft(
             .iter()
             .map(|chain| smooth_rails(world, sections, chain))
             .collect();
-        // A side edge along a guide joins its faces only where the guide lets them, which nothing proves: not smooth,
-        // and the maps of the sections stay affine there.
-        let guided: Vec<bool> = (0..matching.loops[0].connections.len())
-            .map(|rail| guide_at(&matching, guides, rail).is_some())
+        // A side edge along a guide joins faces whose maps of the sections nothing proves to join smoothly there, and
+        // so does one between anchors that the map of its stretch misses, where the rest added along the stretch
+        // turns: not smooth, and the maps of the sections stay affine there. A straight guide between two pieces that
+        // both stay the loft without guides moves nothing and keeps the side edge as the loft has it.
+        let sharp: Vec<bool> = smooth[0].iter().map(|&s| !s).collect();
+        let outer = outer_guidance(world, &matching, guides, &sharp);
+        let m = outer.len();
+        let guided: Vec<bool> = (0..m)
+            .map(|rail| {
+                guide_on(&matching, rail).is_some() && (outer[rail].is_some() || outer[(rail + m - 1) % m].is_some())
+            })
             .collect();
-        for (smooth, &guided) in smooth[0].iter_mut().zip(&guided) {
-            *smooth = *smooth && !guided;
+        let missed: Vec<bool> = (0..m)
+            .map(|rail| {
+                outer[rail]
+                    .as_ref()
+                    .is_some_and(|g| matches!(g.ends[0], GuidedEnd::Moved) && !g.guidance.carries_every_anchor())
+            })
+            .collect();
+        for ((smooth, &guided), &missed) in smooth[0].iter_mut().zip(&guided).zip(&missed) {
+            *smooth = *smooth && !guided && !missed;
         }
         let (mut up, mut end_up) = (None, None);
         let mut sides = Vec::new();
@@ -438,19 +660,19 @@ pub(crate) fn loft(
                     .collect();
                 let plain = LoftSurface::new(pieces.clone(), LoftBlend::new(&nodes));
                 let guidance = if c == 0 {
-                    guidance_of(&matching, guides, i)
+                    outer.get(i).and_then(Option::as_ref)
                 } else {
                     None
                 };
                 let general = match guidance {
                     None => General::Loft(plain),
-                    Some((guidance, indices)) => {
-                        for (guide, g) in guidance.guides().into_iter().zip(indices) {
+                    Some(g) => {
+                        for (guide, &k) in g.guidance.guides().into_iter().zip(&g.indices) {
                             if !guide.runs_monotone(plain.blend()) {
-                                return Err(LoftError::GuideReverses(index(g)));
+                                return Err(LoftError::GuideReverses(index(k)));
                             }
                         }
-                        General::Guided(Box::new(GuidedLoftSurface::new(plain, guidance)))
+                        General::Guided(Box::new(GuidedLoftSurface::new(plain, g.guidance.clone())))
                     }
                 };
                 if !is_regular(&general, whole, 0) {
@@ -468,10 +690,12 @@ pub(crate) fn loft(
                     SweepEnd::End,
                 )?;
                 let tol = largest_tolerance(edges.iter().map(|&e| world.edge(e).tolerance()));
-                let lofted = match &general {
-                    General::Loft(_) => pm_geometric_algorithms::loft(&pieces, &nodes, tol),
-                    General::Guided(g) => {
-                        pm_geometric_algorithms::guided_loft(&pieces, &nodes, g.guidance().clone(), tol)
+                let lofted = match (&general, guidance) {
+                    (General::Guided(g), Some(piece)) => {
+                        pm_geometric_algorithms::guided_loft(&pieces, &nodes, g.guidance().clone(), piece.ends, tol)
+                    }
+                    (General::Loft(_), _) | (General::Guided(_), None) => {
+                        pm_geometric_algorithms::loft(&pieces, &nodes, tol)
                     }
                 }
                 .map_err(|_| LoftError::NotConverged(piece))?;

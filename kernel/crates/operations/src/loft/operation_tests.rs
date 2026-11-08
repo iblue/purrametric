@@ -3,7 +3,7 @@
 //! A_m the area of the midpoints of the rulings) and tessellated; the shapes of the matching, the smooth side edges,
 //! three sections, holes, the names of all cells, the loft against the extrusion, and every failure.
 
-use std::f64::consts::{FRAC_PI_2, PI};
+use std::f64::consts::{FRAC_PI_2, PI, SQRT_2};
 
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
@@ -671,13 +671,6 @@ fn torus_axis_radius() -> f64 {
     3.0 - sqrt(3.0)
 }
 
-/// The volume of the solid between z = 0 and 2 inside the torus about the z axis with the radii R = 3 − √3 and 2 about
-/// the height 1: π ∫ (R + √(4 − w²))² dw over [−1, 1] = π (2 R² + 2 R (√3 + 2π/3) + 22/3).
-fn torus_belt_volume() -> f64 {
-    let r = torus_axis_radius();
-    PI * (2.0 * r * r + 2.0 * r * (sqrt(3.0) + 2.0 * PI / 3.0) + 22.0 / 3.0)
-}
-
 /// The circle of radius `r` about the z axis at the height `z` as a sheet.
 fn disc(world: &mut World, r: f64, z: f64) -> BodyId {
     sheet(world, &[circle(Vec3::new(0.0, 0.0, z), r, Direction::Along)], z, false)
@@ -694,14 +687,29 @@ fn meridian(out: Vec3) -> SheetGuide {
     )
 }
 
+/// The volume of the solid between z = 0 and 2 inside the torus about the z axis with the radii R = 3 − √3 and 2 about
+/// the height 1: π ∫ (R + √(4 − w²))² dw over [−1, 1] = π (2 R² + 2 R (√3 + 2π/3) + 22/3).
+fn torus_belt_volume() -> f64 {
+    let r = torus_axis_radius();
+    PI * (2.0 * r * r + 2.0 * r * (sqrt(3.0) + 2.0 * PI / 3.0) + 22.0 / 3.0)
+}
+
+/// The volume of the solid between z = 0 and 2 whose section at the height z is the ellipse with the half axis out to
+/// the meridians, a(z) = R + √(4 − (z − 1)²) with R = 3 − √3, and the radius 3 of the circles across them:
+/// π ∫ 3 a dz = 3π (2 R + √3 + 2π/3).
+fn stretched_belt_volume() -> f64 {
+    3.0 * PI * (2.0 * torus_axis_radius() + sqrt(3.0) + 2.0 * PI / 3.0)
+}
+
 #[test]
-fn two_meridians_guide_two_circles_into_a_belt_of_a_torus() {
+fn two_meridians_stretch_two_circles_along_them_and_keep_them_across() {
+    // As CADFS: every section is an ellipse out to the guides, as wide across them as the circles.
     let mut world = World::new();
     let (a, b) = (disc(&mut world, 3.0, 0.0), disc(&mut world, 3.0, 2.0));
     let guides = [meridian(Vec3::X), meridian(-Vec3::X)];
     let (solid, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &guides);
     assert_eq!(faces, 4, "two caps and a side face on each side of the guides");
-    assert_volume(volume, torus_belt_volume());
+    assert_volume(volume, stretched_belt_volume());
     let guided = world
         .body(solid)
         .faces()
@@ -711,7 +719,9 @@ fn two_meridians_guide_two_circles_into_a_belt_of_a_torus() {
 }
 
 #[test]
-fn one_meridian_guides_a_ring_into_the_same_belt() {
+fn one_meridian_scales_a_ring_about_its_centre_into_a_belt_of_a_torus() {
+    // As CADFS: the ring is scaled about its centre onto the guide, a surface of revolution of the
+    // meridian.
     let mut world = World::new();
     let (a, b) = (disc(&mut world, 3.0, 0.0), disc(&mut world, 3.0, 2.0));
     let (_, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &[meridian(Vec3::X)]);
@@ -720,16 +730,72 @@ fn one_meridian_guides_a_ring_into_the_same_belt() {
 }
 
 #[test]
-fn two_meridians_guide_three_circles_on_the_torus_into_the_belt() {
+fn one_guide_moves_a_ring_off_its_axis_without_scaling_it() {
+    // As CADFS: the circle of radius 3 on z = 0 about the z axis and the one on z = 2 about (1, 0), the
+    // guide the arc about (0, 0, 11/4) in the plane y = 0 through their points (3, 0, 0) and (4, 0, 2). The circles lie
+    // about no one axis, so the guide moves the circle along unscaled: every horizontal section of the solid is a disc
+    // of radius 3, π · 9 · 2 in all.
     let mut world = World::new();
+    let a = disc(&mut world, 3.0, 0.0);
+    let b = sheet(
+        &mut world,
+        &[circle(Vec3::new(1.0, 0.0, 2.0), 3.0, Direction::Along)],
+        2.0,
+        false,
+    );
+    let guide = arc_guide(Vec3::new(0.0, 0.0, 2.75), sqrt(9.0 + 2.75 * 2.75), Vec3::X, (0.0, 2.0));
+    let (_, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &[guide]);
+    assert_eq!(faces, 3);
+    assert_volume(volume, 18.0 * PI);
+}
+
+#[test]
+fn one_guide_beside_the_axis_moves_a_ring_without_scaling_it() {
+    // As CADFS: the coaxial circles of radius 3, the guide the arc in the plane x = 3 that touches them,
+    // bulging out to y = 2 − √3 halfway. It lies in no plane through their axis and makes no surface of revolution: the
+    // circle moves along unscaled, π · 9 · 2 in all.
+    let mut world = World::new();
+    let (a, b) = (disc(&mut world, 3.0, 0.0), disc(&mut world, 3.0, 2.0));
+    let guide = arc_guide(Vec3::new(3.0, -sqrt(3.0), 1.0), 2.0, Vec3::Y, (0.0, 2.0));
+    let (_, volume, _) = lofted_along(&mut world, &[a, b], None, &[], &[guide]);
+    assert_volume(volume, 18.0 * PI);
+}
+
+#[test]
+fn four_meridians_keep_two_circles_round_in_a_belt_of_a_torus() {
+    // As CADFS: four guides around that bulge alike keep every section a circle through them.
+    let mut world = World::new();
+    let (a, b) = (disc(&mut world, 3.0, 0.0), disc(&mut world, 3.0, 2.0));
+    let guides = [
+        meridian(Vec3::X),
+        meridian(Vec3::Y),
+        meridian(-Vec3::X),
+        meridian(-Vec3::Y),
+    ];
+    let (_, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &guides);
+    assert_eq!(faces, 6, "two caps and a side face between each two guides");
+    assert_volume(volume, torus_belt_volume());
+}
+
+#[test]
+fn two_meridians_guide_three_circles_through_the_middle_one() {
+    // The middle circle on the torus: the sections reach out to the meridians, across them as wide as the loft through
+    // the three circles, between the radius 3 at the ends and R + 2 in the middle. So the solid lies between the one
+    // with the width 3 across and the one with R + 2.
+    let mut world = World::new();
+    let middle = torus_axis_radius() + 2.0;
     let sections = [
         disc(&mut world, 3.0, 0.0),
-        disc(&mut world, torus_axis_radius() + 2.0, 1.0),
+        disc(&mut world, middle, 1.0),
         disc(&mut world, 3.0, 2.0),
     ];
     let guides = [meridian(Vec3::X), meridian(-Vec3::X)];
     let (_, volume, _) = lofted_along(&mut world, &sections, None, &[], &guides);
-    assert_volume(volume, torus_belt_volume());
+    let narrow = stretched_belt_volume();
+    assert!(
+        volume > narrow && volume < narrow * middle / 3.0,
+        "{volume} between {narrow} and more"
+    );
 }
 
 #[test]
@@ -763,8 +829,9 @@ fn a_straight_guide_between_two_sections_is_a_connection() {
 
 #[test]
 fn a_guide_at_a_corner_moves_the_two_sides_beside_it_and_runs_along_their_edge() {
-    // A square of side 2 from z = 0 to 2, its corner (1, 1) guided along an arc that bulges out along the diagonal by
-    // s = √2 / 2: the two sides at that corner lean out to the arc, the others stay planar.
+    // A square of side 2 from z = 0 to 2, its corner (1, 1) guided along an arc that bulges out along the diagonal by s
+    // = √2 / 2: as in CADFS, the two sides at that corner tilt about the kept corners at their other
+    // ends out to the arc, the others stay planar.
     let mut world = World::new();
     let a = sheet(&mut world, &[square_of(2.0, 0.0)], 0.0, false);
     let b = sheet(&mut world, &[square_of(2.0, 2.0)], 2.0, false);
@@ -775,8 +842,9 @@ fn a_guide_at_a_corner_moves_the_two_sides_beside_it_and_runs_along_their_edge()
     let curve = guide.chain.pieces()[0].curve.clone();
     let (solid, volume, faces) = lofted_along(&mut world, &[a, b], None, &[], &[guide]);
     assert_eq!(faces, 6);
-    // The square plus at most a triangle of the full bulge on each of the two sides: 2 · ½ · 2 · s along the height.
-    assert!(volume > 8.0 && volume < 8.0 + 2.0 * s * 2.0, "{volume}");
+    // The square plus a triangle on each of the two sides, ½ · 2 · |δ| / √2 for a move |δ| ≤ s of the corner across
+    // the diagonal: at most 8 + √2 · s · 2 over the height.
+    assert!(volume > 8.0 && volume < 8.0 + SQRT_2 * s * 2.0, "{volume}");
     let along = world.body(solid).edges().filter(|e| e.curve() == &curve).count();
     assert_eq!(along, 1, "the side edge at the corner is the guide");
     let guided = world

@@ -1,10 +1,11 @@
 //! Paths for features: chosen entities joined into chains at the points they share, so that a sweep can follow one
 //! and a loft can be guided along several.
 //!
-//! Entities that meet share a point, so the chains follow the points ([`link_chains`]): two entities are neighbours
-//! where they share an end, exactly, without a tolerance. Every point may join at most two of the chosen entities;
-//! the entities reached from one another form one chain, open (two points join one entity only, its ends) or closed.
-//! A closed entity (a circle or an ellipse) is a path only on its own.
+//! Entities that meet share an end, so the chains follow the ends ([`link_chains`]): two entities are neighbours where
+//! their ends lie within the linear resolution, the same point or two that the regions of the sketch join into one
+//! node as well ([`joined_points`]), e.g. the ends of lines and arcs a file draws apart by its rounding. Every end may
+//! join at most two of the chosen entities; the entities reached from one another form one chain, open (two ends join
+//! one entity only) or closed. A closed entity (a circle or an ellipse) is a path only on its own.
 //!
 //! **Direction:** an open chain starts at the end of its entity with the smallest name (the start of that entity if
 //! both of its ends are ends of the chain), a closed chain at the start of its entity with the smallest name and runs
@@ -19,6 +20,7 @@ use pm_naming::Name;
 use pm_numerics::Vec3;
 
 use crate::error::SketchError;
+use crate::graph::joined_points;
 use crate::id::EntityId;
 use crate::sketch::Sketch;
 
@@ -119,7 +121,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::WrongEntityKind`] for a point entity; [`SketchError::Degenerate`] for an entity without a valid
-    /// curve; [`SketchError::NotAChain`] with the entities at a point that joins more than two of them, sorted.
+    /// curve; [`SketchError::Crowded`] with the entities at ends that lie in a chain of close points, as for the
+    /// regions; [`SketchError::NotAChain`] with the entities at an end that joins more than two of them, sorted.
     ///
     /// # Cost
     /// See the module.
@@ -135,7 +138,31 @@ impl Sketch {
             };
             curves.push(curve);
         }
-        let ends: Vec<_> = curves.iter().map(|c| c.start.zip(c.end)).collect();
+        let points: Vec<_> = curves.iter().map(|c| c.start.zip(c.end)).collect();
+        let mut ids: Vec<_> = points.iter().flatten().flat_map(|&(s, e)| [s, e]).collect();
+        ids.sort();
+        ids.dedup();
+        let positions: Vec<Vec3> = ids.iter().map(|&p| self.point(p).position).collect();
+        let joined = joined_points(&positions);
+        let node = |p| joined.node_of[ids.binary_search(&p).expect("an end of a chosen entity")];
+        let crowded: Vec<Name> = points
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                p.is_some_and(|(s, e)| {
+                    [s, e]
+                        .iter()
+                        .any(|&q| joined.crowded[ids.binary_search(&q).expect("an end of a chosen entity")])
+                })
+            })
+            .map(|(i, _)| self.entity(chosen[i]).name.clone())
+            .collect();
+        if !crowded.is_empty() {
+            let mut names = crowded;
+            names.sort();
+            return Err(SketchError::Crowded(names));
+        }
+        let ends: Vec<_> = points.iter().map(|p| p.map(|(s, e)| (node(s), node(e)))).collect();
         let links = link_chains(&ends).map_err(|branch| {
             let names = branch
                 .items
@@ -156,11 +183,11 @@ impl Sketch {
                     })
                     .collect();
                 let point = |i: usize, at_end: bool| {
-                    let (start, end) = ends[i].expect("an entity of a chain of several has ends");
+                    let (start, end) = points[i].expect("an entity of a chain of several has ends");
                     self.point(if at_end { end } else { start }).position
                 };
                 let mut corners: Vec<Vec3> = Vec::with_capacity(link.items.len() + 1);
-                if ends[link.items[0].0].is_some() {
+                if points[link.items[0].0].is_some() {
                     corners.extend(link.items.iter().map(|&(i, reversed)| point(i, reversed)));
                     if !link.closed {
                         let (last, reversed) = link.items[link.items.len() - 1];
@@ -289,6 +316,26 @@ mod tests {
         assert!(matches!(s.path(&[a, b, c]), Err(SketchError::NotAChain(_))), "a branch");
         assert!(matches!(s.path(&[a, far]), Err(SketchError::NotAChain(_))), "a gap");
         assert!(s.path(&[a, c, far]).is_ok());
+    }
+
+    #[test]
+    fn ends_within_the_linear_resolution_join_as_in_the_regions() {
+        // Two lines whose ends a file wrote 10⁻⁹ apart, two points of the sketch: one chain, as the regions join them.
+        let mut s = empty();
+        let p = [(0.0, 0.0), (1.0, 0.0), (1.0 + 1e-9, 1e-9), (1.0, 1.0)].map(|(x, y)| point(&mut s, x, y));
+        let a = line(&mut s, p[0], p[1]);
+        let b = line(&mut s, p[2], p[3]);
+        let path = s.path(&[a, b]).expect("one chain");
+        assert_eq!(path.chain.pieces().len(), 2);
+        assert_eq!(
+            path.corners[1],
+            Vec3::new(1.0 + 1e-9, 1e-9, 0.0),
+            "the start of the second line, as solved"
+        );
+        // Apart by more than the resolution they are two.
+        let q = point(&mut s, 1.0, 1e-3);
+        let c = line(&mut s, q, p[3]);
+        assert!(matches!(s.path(&[a, c]), Err(SketchError::NotAChain(_))));
     }
 
     #[test]

@@ -217,14 +217,11 @@ impl Sketch {
                 end: false,
             });
         }
-        // Two positions within the linear resolution are one node: their balls of half the resolution meet.
-        let mut sets = DisjointSets::new(positions.len());
-        sets.unite_touching(|i| (positions[i], LINEAR_RESOLUTION / 2.0));
-        let node_of = sets.labels();
-        let nodes: Vec<Vec3> = sets.groups().iter().map(|group| positions[group[0]]).collect();
-        let crowded: Vec<bool> = (0..positions.len())
-            .map(|i| !positions[i].coincides(nodes[node_of[i]], LINEAR_RESOLUTION))
-            .collect();
+        let JoinedPoints {
+            node_of,
+            nodes,
+            crowded,
+        } = joined_points(&positions);
         let mut crowded_nodes = vec![false; nodes.len()];
         for (i, &c) in crowded.iter().enumerate() {
             crowded_nodes[node_of[i]] |= c;
@@ -262,6 +259,41 @@ fn curve_boxes(curves: &[ArrangedCurve]) -> Vec<Box3> {
                 .expanded(LINEAR_RESOLUTION)
         })
         .collect()
+}
+
+/// Points joined into nodes as the arrangement joins them ([`joined_points`]).
+///
+/// Invariant: `node_of` and `crowded` have one entry per point, `node_of` indexes `nodes`. Established by
+/// [`joined_points`].
+pub(crate) struct JoinedPoints {
+    /// Per point its node.
+    pub(crate) node_of: Vec<usize>,
+    /// Per node its position, that of its first point.
+    pub(crate) nodes: Vec<Vec3>,
+    /// Per point whether it lies farther than the linear resolution from its node, at the end of a chain of close
+    /// points.
+    pub(crate) crowded: Vec<bool>,
+}
+
+/// The points `positions` joined into nodes (step 3 of the module): two that lie at most the linear resolution apart
+/// are one node, their balls of half the resolution meet (connected components); a node lies where its first point
+/// does, and a point farther than the linear resolution from it is crowded.
+///
+/// # Cost
+/// O(n log n) for n points ([`DisjointSets::unite_touching`]).
+pub(crate) fn joined_points(positions: &[Vec3]) -> JoinedPoints {
+    let mut sets = DisjointSets::new(positions.len());
+    sets.unite_touching(|i| (positions[i], LINEAR_RESOLUTION / 2.0));
+    let node_of = sets.labels();
+    let nodes: Vec<Vec3> = sets.groups().iter().map(|group| positions[group[0]]).collect();
+    let crowded = (0..positions.len())
+        .map(|i| !positions[i].coincides(nodes[node_of[i]], LINEAR_RESOLUTION))
+        .collect();
+    JoinedPoints {
+        node_of,
+        nodes,
+        crowded,
+    }
 }
 
 /// Step 3, the nodes on curves: a curve passes every node that lies on it within the linear resolution, also where
