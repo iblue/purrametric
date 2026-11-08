@@ -641,7 +641,11 @@ fn connections_that_cross_fail() {
         name(Token::Body, 2),
         namer(),
     );
-    assert_eq!(result.err(), Some(LoftError::ConnectionsCross(1)));
+    // At the third connection, which comes before the second around the second section.
+    let Some(LoftError::ConnectionsCross { section: 1, at }) = result.err() else {
+        panic!("connections that cross at the second section");
+    };
+    assert!(at.dist(Vec3::new(1.0, -1.0, 3.0)) < 1e-12, "{at:?}");
 }
 
 /// The arc of the circle about `centre` of radius `r` in the vertical plane through `centre` along the horizontal

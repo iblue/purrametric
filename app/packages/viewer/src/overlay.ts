@@ -10,7 +10,7 @@ import { paintDebugMarkers } from './debug-overlay';
 import { EMPHASIS_NONE, entryFor } from './emphasis';
 import type { Frame } from './math/frame';
 import { frameToWorld } from './math/frame';
-import { paintOriginAxes } from './marks';
+import { paintErrorMarker, paintOriginAxes } from './marks';
 import { X_AXIS, Y_AXIS, Z_AXIS } from './math/vec3';
 import {
   AXIS_COLORS,
@@ -42,6 +42,8 @@ export interface OverlayScene {
   readonly originShown: boolean;
   /** The labels of the triad's axes x, y and z, in the UI's language, or none to draw them without. */
   readonly axisLabels: AxisLabels | null;
+  /** The place of an error to mark, in world coordinates, or none. */
+  readonly errorMarker: Vec3 | null;
 }
 
 /** The axes of the world, along which the origin mark points. */
@@ -170,9 +172,11 @@ function clearOverlay(context: CanvasRenderingContext2D): void {
 }
 
 /**
- * Clears the overlay and draws a frame of it: dots on the emphasized vertices and the points to pick, the triad of the axes, the origin of the
- * world if shown, the markers of the debug values, then the painters in the order they were added, each with its own
- * state of the 2D context. Everything is drawn in CSS pixels, each `pixelRatio` device pixels of the canvas.
+ * Clears the overlay and draws a frame of it: dots on the emphasized vertices and the points to pick, the triad of the
+ * axes, the origin of the world if shown, the markers of the debug values, then the painters in the order they were
+ * added, each with its own state of the 2D context, and last the marker of the place of an error, which nothing
+ * covers. Everything is drawn in CSS pixels, each `pixelRatio` device pixels of the canvas. A marker behind the camera
+ * is left out.
  *
  * # Preconditions
  * `overlay` draws on the overlay's canvas with `projection`, the projection of the frame; `scene.pixel` is the world
@@ -222,5 +226,9 @@ export function paintOverlay(
     context.save();
     painter(overlay);
     context.restore();
+  }
+  const marked = scene.errorMarker === null ? null : overlay.project(scene.errorMarker);
+  if (marked !== null) {
+    paintErrorMarker(context, marked);
   }
 }

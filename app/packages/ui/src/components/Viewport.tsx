@@ -125,14 +125,19 @@ function useViewerState(viewer: Viewer | null) {
   const connection = useAppState((state) => state.connection);
   const basePlanesShown = useUi((state) => state.basePlanesShown);
   const hoverPlane = useUi((state) => state.hoverPlane);
-  const errorObjects = useMemo(() => {
+  // The error of the feature being edited, as its preview shows it: its objects emphasized, its place marked.
+  const shownError = useMemo(() => {
     const answer = mode.kind === 'editFeature' ? shownAnswer(mode.draft.preview) : null;
     if (answer?.status !== 'shown') {
-      return [];
+      return null;
     }
     const status = answer.feature?.status;
-    return status?.type === 'failed' ? status.error.objects : [];
+    return status?.type === 'failed' ? status.error : null;
   }, [mode]);
+  const errorObjects = useMemo(() => shownError?.objects ?? [], [shownError]);
+  useEffect(() => {
+    viewer?.setErrorMarker(shownError?.position ?? null);
+  }, [viewer, shownError]);
   useEffect(() => {
     viewer?.setModelViews(views);
   }, [viewer, views]);

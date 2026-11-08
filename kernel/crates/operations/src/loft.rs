@@ -62,7 +62,7 @@ const CENTROID_TARGET: f64 = LINEAR_RESOLUTION / MODEL_EXTENT / TARGET_DIVISOR;
 /// Why a loft fails. Sections that are no planar sheets, a start that lies on none of them and a face the callback
 /// leaves unnamed are violated preconditions, bugs of the caller, not failures. The numbers are indices of sections in
 /// the order of the loft, or of matched pieces.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LoftError {
     /// The plane of this section contains the direction of the loft there, or the loft has no direction there (its
     /// neighbours have one centroid).
@@ -90,8 +90,15 @@ pub enum LoftError {
     /// Two faces of the result cut each other.
     CrossesItself,
     /// The points of the connections lie on the outer loop of this section in another order than on that of the first
-    /// section, or two of them at one point: their side edges would cross.
-    ConnectionsCross(u32),
+    /// section, or two of them at one point: their side edges would cross. A guide counts as a connection through the
+    /// points where it meets the sections.
+    ConnectionsCross {
+        /// The index of the section.
+        section: u32,
+        /// Where: the point that two connections share, or the point of the first connection out of order, on the
+        /// sheet of the section.
+        at: Vec3,
+    },
     /// This guide does not meet the outer loop of this section, or where it meets it cannot be computed.
     GuideMissesSection {
         /// The index of the guide.
@@ -1006,7 +1013,8 @@ fn from_reference(
 ///
 /// # Errors
 /// [`LoftError::ConnectionsCross`] for the first section in which two points of connections lie at one point, within
-/// its tolerance, or whose points lie in another order around its loop than in section 0.
+/// its tolerance, or whose points lie in another order around its loop than in section 0; at the point they share, or
+/// at that of the first connection out of order in the order of the section.
 ///
 /// # Cost
 /// O(points · pieces) per section for the cuts; per arc O(a · b) for a and b pieces of neighbouring sections.
@@ -1019,10 +1027,10 @@ fn through_connections(
     let n = read.len();
     let rings = read.iter().all(|r| points(r) == 0);
     let mut cuts = Vec::with_capacity(n);
+    let cross = |k: usize, at: Vec3| LoftError::ConnectionsCross { section: index(k), at };
     for k in 0..n {
         let points: Vec<SectionPoint> = connections.iter().map(|c| c.points[k]).collect();
-        let cut =
-            cut_at(world, &read[k], &points, sections[k].tol, rings).ok_or(LoftError::ConnectionsCross(index(k)))?;
+        let cut = cut_at(world, &read[k], &points, sections[k].tol, rings).map_err(|at| cross(k, at))?;
         cuts.push(cut);
     }
     let order = |places: &[usize]| {
@@ -1031,8 +1039,12 @@ fn through_connections(
         connections
     };
     let around = order(&cuts[0].1);
-    if let Some(k) = (1..n).find(|&k| order(&cuts[k].1) != around) {
-        return Err(LoftError::ConnectionsCross(index(k)));
+    for (k, cut) in cuts.iter().enumerate().skip(1) {
+        let here = order(&cut.1);
+        if let Some(j) = (0..here.len()).find(|&j| here[j] != around[j]) {
+            let p = connections[here[j]].points[k];
+            return Err(cross(k, world.edge(p.edge).curve().eval(p.t)));
+        }
     }
     let mut matched: Vec<Vec<Piece>> = vec![Vec::new(); n];
     for (j, &c) in around.iter().enumerate() {
@@ -1068,8 +1080,8 @@ fn through_connections(
 /// - `rings`: every section of the chain is a ring that is not split.
 ///
 /// # Returns
-/// Empty if two of the points lie at one point, within `tol`, or begin one piece, as two points within `tol` of one
-/// vertex.
+/// The point of the later of two points that lie at one point, within `tol`, or begin one piece, as two points within
+/// `tol` of one vertex, as the error.
 ///
 /// # Preconditions
 /// Every point lies on an edge of the loop, in the range of the edge.
@@ -1082,11 +1094,11 @@ fn cut_at(
     cuts: &[SectionPoint],
     tol: f64,
     rings: bool,
-) -> Option<(Vec<Piece>, Vec<usize>)> {
+) -> Result<(Vec<Piece>, Vec<usize>), Vec3> {
     let at: Vec<Vec3> = cuts.iter().map(|p| world.edge(p.edge).curve().eval(p.t)).collect();
     for (i, a) in at.iter().enumerate() {
         if at[..i].iter().any(|b| b.coincides(*a, tol)) {
-            return None;
+            return Err(*a);
         }
     }
     let (mut pieces, mut places) = if points(read) == 0 {
@@ -1096,7 +1108,7 @@ fn cut_at(
     };
     for (i, place) in places.iter().enumerate() {
         if places[..i].contains(place) {
-            return None;
+            return Err(at[i]);
         }
     }
     for (c, &place) in places.iter().enumerate() {
@@ -1108,7 +1120,7 @@ fn cut_at(
     for place in &mut places {
         *place = (*place + m - first) % m;
     }
-    Some((pieces, places))
+    Ok((pieces, places))
 }
 
 /// The ring `ring`, a piece that is not split, cut at the points `points` into as many arcs, each beginning at a split

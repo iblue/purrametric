@@ -113,6 +113,19 @@ function crossing(request: Request): ScriptedAnswer {
     : scripted;
 }
 
+/** The answers for the test part with a place in the error of its extrusion, which fails, as previewed. */
+function placed(request: Request): ScriptedAnswer {
+  const scripted = answer(request);
+  if (scripted.kind !== 'ok' || scripted.body.type !== 'previewed') {
+    return scripted;
+  }
+  const position: [number, number, number] = [1, 2, 3];
+  const features = scripted.body.part.features.map((f) =>
+    f.status.type === 'failed' ? { ...f, status: { ...f.status, error: { ...f.status.error, position } } } : f,
+  );
+  return { ...scripted, body: { ...scripted.body, part: { ...scripted.body.part, features } } };
+}
+
 describe('Shell', () => {
   it('shows the frame and the features of the part', async () => {
     renderShell();
@@ -981,6 +994,20 @@ describe('Viewport', () => {
     expect(reset).toHaveProperty('disabled', false);
     fireEvent.click(reset);
     expect(connectionsOfDraft()).toEqual([]);
+  });
+
+  it('marks the place of the error of the feature being edited and takes the mark away with the edit', async () => {
+    const viewer = new ViewerDouble();
+    const { app } = renderShell({ viewer, answer: placed });
+    await row(feature('Extrude', 1));
+    const spec = app.store.getState().part?.features[1]?.spec;
+    if (spec?.type !== 'extrude') {
+      throw new Error('the test part has an extrusion second');
+    }
+    act(() => app.actions.beginFeature(spec, 11, true));
+    await waitFor(() => expect(viewer.errorMarker).toEqual([1, 2, 3]));
+    await act(() => app.actions.cancelFeature());
+    await waitFor(() => expect(viewer.errorMarker).toBeNull());
   });
 
   it('keeps sliding the knob of a connector when the preview of the loft reports no connectors', async () => {

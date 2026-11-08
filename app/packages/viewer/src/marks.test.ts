@@ -5,6 +5,7 @@ import {
   arrowHeadBase,
   fillArrowHead,
   originAxisEnd,
+  paintErrorMarker,
   paintOriginAxes,
   type PathContext,
   strokeScreenPath,
@@ -14,6 +15,8 @@ import {
   ARROW_HEAD_HALF_WIDTH,
   ARROW_HEAD_LENGTH,
   emphasisCssColor,
+  ERROR_MARKER_ARM,
+  ERROR_MARKER_RADIUS,
   FILLED_ARROW_HEAD,
   ORIGIN_AXIS_PIXELS,
 } from './render/palette';
@@ -175,6 +178,24 @@ describe('paintOriginAxes', () => {
     const { context, lines } = lineStarts();
     expect(paintOriginAxes(context, 1, () => null, axes, '#000')).toBeNull();
     expect(lines).toEqual([]);
+  });
+});
+
+describe('paintErrorMarker', () => {
+  it('draws a cross through the place whose arms reach beyond the ring about it', () => {
+    const { context, lines } = lineStarts();
+    paintErrorMarker(context, { x: 50, y: 40 });
+    const reach = ERROR_MARKER_RADIUS + ERROR_MARKER_ARM;
+    expect(lines).toEqual([
+      [
+        { x: 50 - reach, y: 40 },
+        { x: 50 + reach, y: 40 },
+      ],
+      [
+        { x: 50, y: 40 - reach },
+        { x: 50, y: 40 + reach },
+      ],
+    ]);
   });
 });
 

@@ -1,11 +1,15 @@
 // Marks drawn on the 2D overlay with a size on the screen, not in the model: the origin (its axes with arrows and a dot
-// in the middle), the arrowheads (filled for the origin and dimensions, stroked for debug arrows, of one geometry), and
-// the triad of the world's axes in the corner of the view. The viewer draws the origin of the world and the triad with
-// them, the UI the origin of an open sketch.
+// in the middle), the arrowheads (filled for the origin and dimensions, stroked for debug arrows, of one geometry), the
+// marker of the place of an error, and the triad of the world's axes in the corner of the view. The viewer draws the
+// origin of the world, the error marker and the triad with them, the UI the origin of an open sketch.
 import type { ArrowHeadShape, ScreenPoint, Vec3 } from './api';
 import { screenDelta, screenDistance, screenLength } from './math/screen';
 import {
   ARROW_HEAD_LENGTH,
+  emphasisCssColor,
+  ERROR_MARKER_ARM,
+  ERROR_MARKER_RADIUS,
+  ERROR_MARKER_WIDTH,
   FILLED_ARROW_HEAD,
   ORIGIN_AXIS_PIXELS,
   ORIGIN_DOT_RADIUS,
@@ -165,4 +169,30 @@ export function paintOriginAxes(
     .filter((end): end is ScreenPoint => end !== null);
   paintOriginMark(context, origin, ends, color);
   return { origin, ends };
+}
+
+/**
+ * Draws the marker of the place of an error at `at` on the screen, in the colour of errors: a ring of
+ * [`ERROR_MARKER_RADIUS`] about it and a cross through it whose arms reach [`ERROR_MARKER_ARM`] beyond the ring, so that
+ * the place shows wherever it lies, also on a face, an edge or inside the model.
+ *
+ * # Preconditions
+ * None.
+ */
+export function paintErrorMarker(context: CanvasRenderingContext2D, at: ScreenPoint): void {
+  const reach = ERROR_MARKER_RADIUS + ERROR_MARKER_ARM;
+  context.save();
+  context.strokeStyle = emphasisCssColor('error');
+  context.lineWidth = ERROR_MARKER_WIDTH;
+  context.lineCap = 'round';
+  context.beginPath();
+  context.arc(at.x, at.y, ERROR_MARKER_RADIUS, 0, 2 * Math.PI);
+  context.stroke();
+  context.beginPath();
+  context.moveTo(at.x - reach, at.y);
+  context.lineTo(at.x + reach, at.y);
+  context.moveTo(at.x, at.y - reach);
+  context.lineTo(at.x, at.y + reach);
+  context.stroke();
+  context.restore();
 }

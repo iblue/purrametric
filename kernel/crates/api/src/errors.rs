@@ -435,7 +435,7 @@ impl Coded for LoftError {
             LoftError::PieceTooShort(section) => {
                 data.segment("PieceTooShort").number(f64::from(*section));
             }
-            LoftError::ConnectionsCross(section) => {
+            LoftError::ConnectionsCross { section, .. } => {
                 data.segment("ConnectionsCross").number(f64::from(*section));
             }
             LoftError::GuideMissesSection { guide, section } => {
@@ -883,7 +883,13 @@ mod tests {
         let view = error_view(&FeatureError::Parameter(ParameterError::TooFewSections), &mut names);
         assert_eq!(view.code, "Parameter.TooFewSections");
         let view = error_view(
-            &failure(LoftError::ConnectionsCross(1), vec![sketch.clone()]),
+            &failure(
+                LoftError::ConnectionsCross {
+                    section: 1,
+                    at: Vec3::new(1.0, 2.0, 3.0),
+                },
+                vec![sketch.clone()],
+            ),
             &mut names,
         );
         assert_eq!(view.code, "Operation.Loft.ConnectionsCross");

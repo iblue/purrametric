@@ -117,6 +117,8 @@ class ViewerImpl implements Viewer {
   /** The debug values last uploaded. */
   private debugUploaded: DebugGeometry | null = null;
   private originShown = true;
+  /** The place of an error to mark, or none. */
+  private errorMarker: Vec3 | null = null;
   private displayStyle: DisplayStyle = 'shadedWithEdges';
   private axisLabels: AxisLabels | null = null;
   private pose: CameraPose = INITIAL_POSE;
@@ -195,6 +197,11 @@ class ViewerImpl implements Viewer {
 
   setEmphasis(sets: readonly EmphasisSet[]): void {
     this.scene.setEmphasis(sets);
+    this.requestRender();
+  }
+
+  setErrorMarker(position: Vec3 | null): void {
+    this.errorMarker = position;
     this.requestRender();
   }
 
@@ -513,6 +520,7 @@ class ViewerImpl implements Viewer {
         pixel,
         originShown: this.originShown,
         axisLabels: this.axisLabels,
+        errorMarker: this.errorMarker,
       },
       this.painters,
     );

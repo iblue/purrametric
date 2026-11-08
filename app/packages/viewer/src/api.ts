@@ -173,6 +173,11 @@ export interface Viewer {
   setModelShown(shown: boolean): void;
   /** Replaces the emphasized objects. Objects of earlier calls lose their emphasis. */
   setEmphasis(sets: readonly EmphasisSet[]): void;
+  /**
+   * Marks the place of an error, in world coordinates, with a crosshair in the colour of errors above everything else
+   * of the view, or removes the mark with none. None until set.
+   */
+  setErrorMarker(position: Vec3 | null): void;
   /** Restricts picking to the given kinds; an empty list turns picking off. */
   setPickable(kinds: readonly PickKind[]): void;
   /** The pickable object under a screen position, nearest to the camera, or none. */

@@ -857,42 +857,49 @@ fn cell_name(feature: &Name, first: &[Name], last: &[Name], world: &World, cell:
 /// section by the name of its sketch, a cap by that of the sketch of its section, a guide by the names its curves are
 /// referred to by in the order of its chain (after the sketch of the section it misses), a corner of a guide by the
 /// names of the two curves that meet there, a matched piece and a crossing by nothing (see the deviation at
-/// [`LoftFeature::regenerate`]).
+/// [`LoftFeature::regenerate`]). Where the failure has a place, the position marks it: connections that cross where
+/// they share a point or where the first is out of order, a corner of a guide at its joint.
 fn loft_failure(
     ctx: &Regeneration<'_>,
     sections: &[SketchHits],
     guides: &[ResolvedGuide],
     error: LoftError,
 ) -> FeatureError {
-    let sketch = |k: usize| ctx.input().sketch_at(sections[k].0).name.clone();
+    let sketch = |k: u32| ctx.input().sketch_at(sections[k as usize].0).name.clone();
     let guide = |g: u32| guides[g as usize].names.clone();
-    let objects = match error {
+    let (objects, position) = match error {
         LoftError::SectionAlongLoft(k)
         | LoftError::LoopCountMismatch(k)
         | LoftError::HolesAmbiguous(k)
         | LoftError::TooShort(k)
-        | LoftError::PieceTooShort(k)
-        | LoftError::ConnectionsCross(k) => vec![sketch(k as usize)],
+        | LoftError::PieceTooShort(k) => (vec![sketch(k)], None),
+        LoftError::ConnectionsCross { section, at } => (vec![sketch(section)], Some(at)),
         LoftError::GuideMissesSection { guide: g, section: k }
         | LoftError::GuideMeetsSectionTwice { guide: g, section: k } => {
-            std::iter::once(sketch(k as usize)).chain(guide(g)).collect()
+            (std::iter::once(sketch(k)).chain(guide(g)).collect(), None)
         }
-        LoftError::GuideReverses(g) => guide(g),
+        LoftError::GuideReverses(g) => (guide(g), None),
         LoftError::GuideCorner { guide: g, joint } => {
             let names = guide(g);
             let (n, j) = (names.len(), joint as usize);
-            vec![names[(j + n - 1) % n].clone(), names[j].clone()]
+            let at = guides[g as usize].sheet.chain.pieces()[j].start();
+            (vec![names[(j + n - 1) % n].clone(), names[j].clone()], Some(at))
         }
-        LoftError::Reverses(SweepEnd::Start) => vec![sketch(0)],
-        LoftError::Reverses(SweepEnd::End) => vec![sketch(sections.len() - 1)],
-        LoftError::Folds(_) | LoftError::NotConverged(_) | LoftError::CrossesItself => Vec::new(),
+        LoftError::Reverses(SweepEnd::Start) => (vec![sketch(0)], None),
+        LoftError::Reverses(SweepEnd::End) => (vec![sketch(index_of_last(sections))], None),
+        LoftError::Folds(_) | LoftError::NotConverged(_) | LoftError::CrossesItself => (Vec::new(), None),
     };
     FeatureError::Operation(OperationFailure {
         operation: OperationKind::Loft,
         error: OperationError::Loft(error),
         objects,
-        position: None,
+        position,
     })
+}
+
+/// The index of the last of the sections `sections`.
+fn index_of_last(sections: &[SketchHits]) -> u32 {
+    u32::try_from(sections.len() - 1).expect("a loft has fewer than 2³² sections")
 }
 
 /// A guide of the loft as resolved (step 6 of [`LoftFeature::regenerate`]): its chain in space, and per piece of the

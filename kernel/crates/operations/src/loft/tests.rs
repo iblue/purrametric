@@ -825,6 +825,15 @@ fn a_circle_against_a_square_through_a_connection_is_split_by_the_fractions_from
     }
 }
 
+/// Checks that `error` is [`LoftError::ConnectionsCross`] at the section `section` and the point `at`.
+fn assert_cross(error: Option<LoftError>, section: u32, at: Vec3) {
+    let Some(LoftError::ConnectionsCross { section: s, at: p }) = error else {
+        panic!("connections that cross, got {error:?}");
+    };
+    assert_eq!(s, section);
+    assert!(p.dist(at) < 1e-12, "at {p:?}, not {at:?}");
+}
+
 #[test]
 fn connections_that_cross_fail_before_anything_is_split() {
     let corners = |z: f64| [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec3::new(x, y, z));
@@ -837,24 +846,26 @@ fn connections_that_cross_fail_before_anything_is_split() {
     let second = connection(&world, &[bottom, top], &[b[1], t[3]]);
     let third = connection(&world, &[bottom, top], &[b[2], t[1]]);
     let edges = world.edges().live();
-    assert_eq!(
-        match_sections(&mut world, &[bottom, top], None, &[first.clone(), second, third], &[]).err(),
-        Some(LoftError::ConnectionsCross(1))
-    );
+    // At the third connection, which comes before the second around the second section.
+    let error = match_sections(&mut world, &[bottom, top], None, &[first.clone(), second, third], &[]).err();
+    assert_cross(error, 1, t[1]);
     assert_eq!(world.edges().live(), edges, "nothing is split");
     // Two at one point of the first section.
     let other = connection(&world, &[bottom, top], &[b[0], t[2]]);
-    assert_eq!(
+    assert_cross(
         match_sections(&mut world, &[bottom, top], None, &[first, other], &[]).err(),
-        Some(LoftError::ConnectionsCross(0))
+        0,
+        b[0],
     );
     // Two within the tolerance of the section, 10⁻⁵, of one corner, apart by more than it: they would begin one piece.
     let (left, right) = (Vec3::new(1.0 - 9e-6, -1.0, 5.0), Vec3::new(1.0, -1.0 + 9e-6, 5.0));
     let near = connection(&world, &[bottom, top], &[b[1], left]);
     let near_too = connection(&world, &[bottom, top], &[b[2], right]);
-    assert_eq!(
+    // At the later of the two.
+    assert_cross(
         match_sections(&mut world, &[bottom, top], None, &[near, near_too], &[]).err(),
-        Some(LoftError::ConnectionsCross(1))
+        1,
+        right,
     );
 }
 

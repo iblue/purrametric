@@ -507,7 +507,10 @@ fn connections_that_cross_name_the_sketch_of_the_section() {
     let FeatureError::Operation(failure) = error else {
         panic!("the loft fails: {error:?}");
     };
-    assert_eq!(failure.error, OperationError::Loft(LoftError::ConnectionsCross(1)));
+    let OperationError::Loft(LoftError::ConnectionsCross { section: 1, at }) = failure.error else {
+        panic!("connections that cross at the second section: {:?}", failure.error);
+    };
+    assert_eq!(failure.position, Some(at), "the place of the failure marks where");
     assert_eq!(failure.objects, vec![sketch]);
 }
 
@@ -930,6 +933,11 @@ fn a_guide_with_a_corner_names_the_two_curves_that_meet_there() {
         OperationError::Loft(LoftError::GuideCorner { guide: 0, joint: 1 })
     );
     assert_eq!(failure.objects, vec![low, high]);
+    let at = failure.position.expect("a corner has its place");
+    assert!(
+        at.dist(Vec3::new(3.0, 0.0, 2.0)) < 1e-9,
+        "at the corner (3, 2) of Front: {at:?}"
+    );
 }
 
 #[test]

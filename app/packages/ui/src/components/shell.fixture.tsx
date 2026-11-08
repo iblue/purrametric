@@ -332,6 +332,13 @@ export class ViewerDouble implements Viewer {
     this.originShown = shown;
   }
 
+  /** The place of an error marked, as the last call of `setErrorMarker` left it. */
+  errorMarker: readonly [number, number, number] | null = null;
+
+  setErrorMarker(position: readonly [number, number, number] | null): void {
+    this.errorMarker = position;
+  }
+
   setDisplayStyle(style: DisplayStyle): void {
     this.displayStyle = style;
   }

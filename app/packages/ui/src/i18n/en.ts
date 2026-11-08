@@ -863,7 +863,8 @@ export const en = {
   'error.Operation.Loft.CrossesItself': 'The loft runs through itself.',
   'error.Operation.Loft.ConnectionsCross':
     'The connections cross at {o0}: their points lie in another order around it than around the first section, or ' +
-    'two at one point.',
+    'two at one point (marked in the view). A guide counts as a connection through the points where it meets the ' +
+    'sections.',
   'error.Operation.Loft.GuideMissesSection':
     'The guide {rest} does not meet the outer boundary of the section in {o0}. Every guide meets every section once.',
   'error.Operation.Loft.GuideMeetsSectionTwice':
