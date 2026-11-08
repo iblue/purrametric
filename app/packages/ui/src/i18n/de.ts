@@ -284,6 +284,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'extrude.face': 'Fläche oder Ebene',
   'extrude.firstFace': 'Fläche oder Ebene der Richtung 1',
   'extrude.secondFace': 'Fläche oder Ebene der Richtung 2',
+  'extrude.faceHint': 'Eine Fläche, eine Grundebene (im Baum oder in der Ansicht) oder eine Referenzebene wählen.',
   'extrude.body': 'Körper',
   'extrude.firstBody': 'Körper der Richtung 1',
   'extrude.secondBody': 'Körper der Richtung 2',
@@ -753,6 +754,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Ebene verläuft in Richtung der Extrusion und wird nie erreicht. Eine andere Fläche oder Ebene wählen.',
   'error.Parameter.EndPlaneNotAhead':
     'Die Ebene liegt nicht vor dem ganzen Profil (Abstand {n0} mm): Sie liegt hinter der Skizze, in ihrer Ebene oder schneidet das Profil. Die Richtung umkehren oder eine andere Fläche oder Ebene wählen.',
+  'error.Parameter.EndFaceUnsupported':
+    'Die Extrusion kann nicht an {o0} enden: Der Teil ihrer Fläche, den das Profil trifft, läuft um sie herum oder erreicht einen Pol. Eine andere Fläche wählen.',
   'error.Parameter.EndNotReached':
     'Die Extrusion von {objects} trifft über einen Teil ihres Profils keine Fläche der Körper. Die Richtung umkehren oder eine andere Endbedingung wählen.',
   'error.Parameter.NoBodyToGoThrough':

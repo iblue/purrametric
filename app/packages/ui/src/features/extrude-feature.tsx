@@ -245,7 +245,7 @@ const END_FIELD_TEXTS: {
 } = {
   upToFace: {
     labels: { end: 'extrude.face', first: 'extrude.firstFace', second: 'extrude.secondFace' },
-    hint: 'planeChoice.hint',
+    hint: 'extrude.faceHint',
   },
   upToBody: {
     labels: { end: 'extrude.body', first: 'extrude.firstBody', second: 'extrude.secondBody' },
@@ -268,9 +268,9 @@ const END_FIELD_KINDS: { readonly [K in PickedEndKind]: SelectionField<'extrude'
 function endItems(end: End | null): readonly PickedItem[] {
   switch (end?.type) {
     case 'upToFace':
-      return end.plane.type === 'base'
-        ? [{ kind: 'basePlane', plane: end.plane.plane }]
-        : [{ kind: 'name', name: end.plane.reference }];
+      return end.face.type === 'base'
+        ? [{ kind: 'basePlane', plane: end.face.plane }]
+        : [{ kind: 'name', name: end.face.reference }];
     case 'upToBody':
       return [{ kind: 'name', name: end.body }];
     case 'upToVertex':
@@ -287,9 +287,7 @@ function endItems(end: End | null): readonly PickedItem[] {
 function renamedEnd(end: End, rename: (name: number) => number): End {
   switch (end.type) {
     case 'upToFace':
-      return end.plane.type === 'base'
-        ? end
-        : { ...end, plane: { type: 'on', reference: rename(end.plane.reference) } };
+      return end.face.type === 'base' ? end : { ...end, face: { type: 'on', reference: rename(end.face.reference) } };
     case 'upToBody':
       return { ...end, body: rename(end.body) };
     case 'upToVertex':
@@ -302,9 +300,9 @@ function renamedEnd(end: End, rename: (name: number) => number): End {
 }
 
 /**
- * The field of the object the end at `slot` goes up to while it is of the kind `kind`: a face, a base plane or a
- * construction plane up to a face, a body by one of its faces, a vertex or a point of a sketch. It holds one item, which
- * a pick replaces; removing it makes the end blind again. Whether a face is planar is the kernel's decision.
+ * The field of the object the end at `slot` goes up to while it is of the kind `kind`: a face (planar or curved), a base
+ * plane or a construction plane up to a face, a body by one of its faces, a vertex or a point of a sketch. It holds one
+ * item, which a pick replaces; removing it makes the end blind again.
  */
 function endField(slot: EndSlot, kind: PickedEndKind): SelectionField<'extrude'> {
   const { labels, hint } = END_FIELD_TEXTS[kind];
@@ -323,8 +321,8 @@ function endField(slot: EndSlot, kind: PickedEndKind): SelectionField<'extrude'>
     pick(spec, hit, state) {
       switch (kind) {
         case 'upToFace': {
-          const plane = pickedChoice(hit);
-          return withEndOf(spec, plane === null ? null : { type: 'upToFace', plane });
+          const face = pickedChoice(hit);
+          return withEndOf(spec, face === null ? null : { type: 'upToFace', face });
         }
         case 'upToBody': {
           const body = pickedBody(hit, state);

@@ -217,7 +217,7 @@ describe('the feature modules', () => {
     };
     const faceField = field(endFieldId('end', 'upToFace'));
     const onFace = faceField.pick(extrusion, { kind: 'face', name: 1 }, state);
-    expect(onFace?.extent).toEqual({ type: 'oneSide', end: { type: 'upToFace', plane: { type: 'on', reference: 1 } } });
+    expect(onFace?.extent).toEqual({ type: 'oneSide', end: { type: 'upToFace', face: { type: 'on', reference: 1 } } });
     const onTop = faceField.pick(extrusion, { kind: 'basePlane', plane: 'Top' }, state);
     expect(onTop && faceField.items(onTop)).toEqual([{ kind: 'basePlane', plane: 'Top' }]);
     expect(faceField.pick(extrusion, { kind: 'vertex', name: 4 }, state)).toBeNull();
@@ -861,7 +861,7 @@ describe('SPEC_NAMES', () => {
       ...blind,
       extent: {
         type: 'twoSides',
-        first: { type: 'upToFace', plane: { type: 'on', reference: 6 } },
+        first: { type: 'upToFace', face: { type: 'on', reference: 6 } },
         second: { type: 'upToBody', body: 7 },
       },
     } as const;
@@ -871,13 +871,13 @@ describe('SPEC_NAMES', () => {
       regions: [101, 102],
       extent: {
         type: 'twoSides',
-        first: { type: 'upToFace', plane: { type: 'on', reference: 106 } },
+        first: { type: 'upToFace', face: { type: 'on', reference: 106 } },
         second: { type: 'upToBody', body: 107 },
       },
     });
     const onBase = {
       ...blind,
-      extent: { type: 'oneSide', end: { type: 'upToFace', plane: { type: 'base', plane: 'Top' } } },
+      extent: { type: 'oneSide', end: { type: 'upToFace', face: { type: 'base', plane: 'Top' } } },
     } as const;
     expect(SPEC_NAMES.names(onBase).toSorted((a, b) => a - b)).toEqual([1, 2]);
   });

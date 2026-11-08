@@ -15,9 +15,9 @@ length: number, } | { "type": "upToVertex",
  */
 vertex: NameId, } | { "type": "upToFace", 
 /**
- * The planar face, base plane or construction plane.
+ * The face (planar or curved), base plane or construction plane.
  */
-plane: PlaneChoice, } | { "type": "upToNext" } | { "type": "upToBody", 
+face: PlaneChoice, } | { "type": "upToNext" } | { "type": "upToBody", 
 /**
  * The body.
  */

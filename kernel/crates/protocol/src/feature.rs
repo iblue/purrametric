@@ -354,11 +354,11 @@ pub enum EndCondition {
         /// The vertex or the point of a sketch.
         vertex: NameId,
     },
-    /// At a plane, extended as far as the profile needs: parallel to the sketch at its distance, tilted in a slanted
-    /// cap on it.
+    /// At the surface of a face, a base plane or a construction plane, extended as far as the profile needs: parallel
+    /// to the sketch at its distance, otherwise in a cap on the surface.
     UpToFace {
-        /// The planar face, base plane or construction plane.
-        plane: PlaneChoice,
+        /// The face (planar or curved), base plane or construction plane.
+        face: PlaneChoice,
     },
     /// At the faces of the solids of the part the profile meets next, beyond the sketch.
     UpToNext,
@@ -414,7 +414,7 @@ impl EndCondition {
     pub fn reference(&self) -> Option<NameId> {
         match self {
             EndCondition::UpToVertex { vertex } => Some(*vertex),
-            EndCondition::UpToFace { plane } => plane.reference(),
+            EndCondition::UpToFace { face } => face.reference(),
             EndCondition::UpToBody { body } => Some(*body),
             EndCondition::Blind { .. } | EndCondition::UpToNext | EndCondition::ThroughAll => None,
         }
@@ -670,13 +670,13 @@ mod tests {
             (EndCondition::UpToVertex { vertex: a }, Some(a)),
             (
                 EndCondition::UpToFace {
-                    plane: PlaneChoice::On { reference: b },
+                    face: PlaneChoice::On { reference: b },
                 },
                 Some(b),
             ),
             (
                 EndCondition::UpToFace {
-                    plane: PlaneChoice::Base {
+                    face: PlaneChoice::Base {
                         plane: BasePlane::Front,
                     },
                 },

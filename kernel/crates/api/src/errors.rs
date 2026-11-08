@@ -130,6 +130,9 @@ impl Coded for ParameterError {
             ParameterError::EndPlaneNotAhead { distance } => {
                 data.segment("EndPlaneNotAhead").number(*distance);
             }
+            ParameterError::EndFaceUnsupported { face } => {
+                data.segment("EndFaceUnsupported").objects([face]);
+            }
             ParameterError::EndNotReached(regions) => {
                 data.segment("EndNotReached").objects(regions);
             }
