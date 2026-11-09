@@ -25,6 +25,18 @@ use crate::accuracy::parameter_resolution_at;
 use crate::roots::Roots;
 use crate::solve::SolveError;
 
+/// The most parts one isolation visits ([`Lipschitz::isolate_curved`]) before it gives up: 65,536. An isolation costs
+/// about log₂((b − a) / width) parts per place times the overestimate L / s of the slope at a simple zero; the largest
+/// one the part tests need took 29,775 parts (a rim of a blend over 34 levels against a plane), and the limit leaves
+/// twice that. More parts mean that f stays near zero, beyond the target, along a stretch of millions of leaves: the
+/// parameter line of a surface along another one within the tolerance, which the leaves cannot tell from a zero and
+/// which took a fillet minutes of evaluations of a procedural surface (bug report 2026-11-09-021225 at a radius of
+/// 49). Then the isolation fails, and its caller takes the way that decides such a stretch as a whole. Depends on the
+/// cost of an evaluation of f: at some 5 µs for a procedural surface, the limit bounds an isolation by about a third
+/// of a second. Measured on that fillet: 16,384 parts took 4.0 s and failed a pocket of the part tests whose
+/// isolation needs more, 131,072 took 6.6 s.
+pub const ISOLATION_MAX_PARTS: usize = 65_536;
+
 /// An interval [t0, t1] of the parameter with the values f0 = f(t0) and f1 = f(t1) of the function there, so that the
 /// caller need not evaluate the ends again.
 ///
@@ -232,7 +244,10 @@ impl Lipschitz {
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] where the refinement of a root does not converge (see [`Roots::find_in`]), which
-    /// needs f to return NaN.
+    /// needs f to return NaN; and where the isolation visits more than [`ISOLATION_MAX_PARTS`] parts: f stays near
+    /// zero (within L · `width` but beyond `target`) over a stretch far longer than `width`, e.g. a curve that runs
+    /// along a surface within the tolerance, which this search cannot resolve leaf by leaf. The caller decides that
+    /// stretch by other means.
     ///
     /// # Cost
     /// Two evaluations for the ends and one per part visited, plus those of the refinement per root, and one
@@ -321,7 +336,12 @@ impl Lipschitz {
         let mut log: Vec<JudgedPart> = Vec::new();
         // The parts still to judge, the leftmost on top, so that leaves are reached in ascending order.
         let mut stack = vec![whole];
+        let mut visited = 0usize;
         while let Some(part) = stack.pop() {
+            visited += 1;
+            if visited > ISOLATION_MAX_PARTS {
+                return Err(SolveError::NotConverged);
+            }
             let half = (part.t1 - part.t0) / 2.0;
             let tm = part.t0 + half;
             let (fm, dm) = f(tm);
@@ -661,13 +681,13 @@ mod tests {
     }
 
     /// The double zero of 1 − cos t at 0 through the second test, with the parts it visits.
-    fn parts_about_a_touch(curvature: f64) -> (usize, Vec<Isolated>) {
+    fn parts_about_a_touch(curvature: f64) -> (usize, Result<Vec<Isolated>, SolveError>) {
         let mut visits = 0;
         let f = |t: f64| {
             visits += 1;
             (1.0 - cos(t), sin(t))
         };
-        let found = Lipschitz::isolate_curved(f, -1.0, 2.0, (1.0, curvature), 1e-9, 1e-13).expect("converges");
+        let found = Lipschitz::isolate_curved(f, -1.0, 2.0, (1.0, curvature), 1e-9, 1e-13);
         (visits, found)
     }
 
@@ -675,10 +695,27 @@ mod tests {
     fn a_bound_of_the_second_derivative_makes_a_touch_cheap_and_finds_the_same() {
         let (plain, touch) = parts_about_a_touch(f64::INFINITY);
         let (curved, same) = parts_about_a_touch(1.0);
-        // The stretch within the target about the touch is a few leaves, not as many as fit in a row.
-        assert!(matches!(touch[..], [Isolated::Touch(_)]));
-        assert!(matches!(same[..], [Isolated::Touch(_)]));
+        // The stretch within the target about the touch is a few leaves, not as many as fit in a row: without the
+        // bound the isolation visits so many that it gives up at its limit.
+        assert_eq!(touch, Err(SolveError::NotConverged));
+        assert!(matches!(same.expect("converges")[..], [Isolated::Touch(_)]));
         assert!(plain > 50 * curved, "{plain} against {curved} parts");
+    }
+
+    #[test]
+    fn an_isolation_along_a_stretch_near_zero_gives_up_at_its_limit() {
+        // f stays a little above zero over the whole interval, beyond the target but within the reach of the leaves:
+        // every part is halved down to the width, 2²⁰ leaves, and the isolation stops at its limit.
+        let mut visits = 0;
+        let f = |_: f64| {
+            visits += 1;
+            (1e-7, 0.0)
+        };
+        assert_eq!(
+            Lipschitz::isolate(f, 0.0, 1.0, 1.0, 1e-6, 1e-13),
+            Err(SolveError::NotConverged)
+        );
+        assert!(visits <= ISOLATION_MAX_PARTS + 2, "{visits}");
     }
 
     #[test]

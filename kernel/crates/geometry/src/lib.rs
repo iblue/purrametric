@@ -100,7 +100,7 @@ mod wave;
 mod test_support;
 
 pub use approach::{APPROACH_MAX_PAIRS, Approach};
-pub use approximation::{Approximation, DeviationBounds, HigherDerivativeBounds};
+pub use approximation::{Approximation, CurveApproximation, DeviationBounds, HigherDerivativeBounds};
 pub use bernstein::{NORMAL_CAPACITY, PATCH_CAPACITY, Patch, SEGMENT_CAPACITY};
 pub use blend::{
     BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law, NormalSide, Sample, SupportFoot,

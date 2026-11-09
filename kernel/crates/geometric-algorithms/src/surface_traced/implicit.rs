@@ -85,14 +85,14 @@ impl Search<'_> {
     /// the implicit side where leaves reach them ([`Search::range_starts`]).
     ///
     /// Decision: the pieces of P are enclosed by the exact surface, not by the patches of the general way (see the
-    /// module `tree`), and the rims are isolated along the exact lines with their own bounds of the speed. Measured
-    /// with the boxes, the cones and the extents along the gradient from the patches widened by their deviations: the
-    /// part tests took 23.6 s against 24.2 s, within the noise of the machine, while 130 of them laid out more pieces
-    /// and projections (up to four times), the extent of a patch along the gradient (of its oriented box) being looser
-    /// than the hull of a NURBS or the closed form of an analytic P that decides `beyond_tolerance`. A Lipschitz
-    /// constant of f along a rim from the patch would not lower the evaluations either: the isolation evaluates f on
-    /// the exact line, and its count follows the constant only through the width of its leaves, which the bound of the
-    /// speed of the line already gives. Rejected: the patches for P, for that.
+    /// module `patch_tree`), and the rims are isolated along the exact lines with their own bounds of the speed.
+    /// Measured with the boxes, the cones and the extents along the gradient from the patches widened by their
+    /// deviations: the part tests took 23.6 s against 24.2 s, within the noise of the machine, while 130 of them laid
+    /// out more pieces and projections (up to four times), the extent of a patch along the gradient (of its oriented
+    /// box) being looser than the hull of a NURBS or the closed form of an analytic P that decides `beyond_tolerance`.
+    /// A Lipschitz constant of f along a rim from the patch would not lower the evaluations either: the isolation
+    /// evaluates f on the exact line, and its count follows the constant only through the width of its leaves, which
+    /// the bound of the speed of the line already gives. Rejected: the patches for P, for that.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] beyond the limits of the pieces above, and where a root along a rim is
@@ -272,15 +272,16 @@ impl Search<'_> {
     /// The general way of the line ([`Search::line_starts`]) instead: for the whole line where it may lie on the
     /// implicit surface (f within the tolerance at both ends of the range of P along it and at its middle), because
     /// only a section, which the general way decides over the whole line, yields a touch along the rim; and for an
-    /// interval over which the speed of C has no finite bound, or over which the leaves would fall below the
-    /// parameter resolution.
+    /// interval over which the speed of C has no finite bound, over which the leaves would fall below the parameter
+    /// resolution, or over which the isolation gives up ([`pm_numerics::ISOLATION_MAX_PARTS`] parts: C runs along the
+    /// implicit surface within the tolerance over a stretch of millions of leaves, which only the general way decides
+    /// as a whole) or a refinement fails.
     ///
     /// # Preconditions
     /// `rims` is not empty, lies on one line of P, and is sorted by its start.
     ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] where the refinement of a root fails; those of [`Search::line_starts`] and
-    /// of the closed form.
+    /// Those of [`Search::line_starts`] and of the closed form.
     ///
     /// # Cost
     /// Per interval the closed form, O(1), or the evaluations of the isolation, about log₂(length / minimum size) per
@@ -331,13 +332,22 @@ impl Search<'_> {
                 0.0,
                 "bounds of the spans, the largest of which is shown for the whole rim; a tie changes nothing",
             );
-            let failed = |_| IntersectionError::NotConverged(curve.eval(lo));
             let way = RimWay::Lipschitz {
                 constant,
                 width: min_size / constant,
             };
             self.step_rim(&curve, line, (lo, hi), &f, way, None);
-            let roots = pm_trace::Trace::detail(|| isolated_roots(&f, &bend, &spans, self.tol)).map_err(failed)?;
+            // Where the isolation gives up (f near zero along a stretch, [`pm_numerics::ISOLATION_MAX_PARTS`]) or a
+            // refinement fails, the interval takes the general way, which decides a stretch along the surface as a
+            // whole.
+            let Ok(roots) = pm_trace::Trace::detail(|| isolated_roots(&f, &bend, &spans, self.tol)) else {
+                general.push(Rim {
+                    t0: lo,
+                    t1: hi,
+                    ..rims[0]
+                });
+                continue;
+            };
             pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.rim-done", || {
                 let at: Vec<String> = roots.iter().map(|t| format!("{t:.6}")).collect();
                 (format!("zeros at t = [{}]", at.join(", ")), Vec::new())

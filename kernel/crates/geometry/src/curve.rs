@@ -8,6 +8,7 @@ use std::sync::Arc;
 use pm_numerics::{BitHash, Box3, Range, SolveError, Transform, Vec3, compare_exact, cos_sin_derivative, sqrt};
 use pm_trace::{Counter, Trace};
 
+use crate::approximation::{CurveApproximation, taylor_segment};
 use crate::circle::Circle;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER};
 use crate::domain::CurveDomain;
@@ -135,6 +136,32 @@ impl CurveEval for Curve {
 /// A short description for developers (logs, traces, debuggers), e.g. `circle r=5`. Never shown to the user of the
 /// application.
 impl Curve {
+    /// A polynomial piece of the curve over [t0, t1] with the same parametrization and a certified bound of its
+    /// deviation: the cubic Taylor piece about the middle with the remainder from the bounds of the fourth derivative
+    /// ([`CurveEval::derivative_bounds_to_fourth`]), the quadratic one where a third derivative may jump within the
+    /// range; exact (deviation 0) for a line. For the intersection of a curve with a surface by subdivision, which
+    /// clips such pieces against the patches of the surface ([`crate::Surface::approximate`]). Empty where t0 < t1
+    /// fails or an end is not finite, and where the type has no bounds of its higher derivatives (an intersection
+    /// curve, a curve on a surface).
+    ///
+    /// Decision: the Taylor piece for every type with bounds, also for a NURBS curve, not the exact piece of a knot
+    /// interval: one construction, whose bound falls with the fourth power of the range. Rejected: the exact rational
+    /// pieces of a circle and of a NURBS curve, a second construction per type for a bound that the search widens by
+    /// anyway.
+    ///
+    /// # Cost
+    /// One evaluation of the derivatives up to the third order and the bounds of the higher derivatives; no
+    /// allocation.
+    pub fn approximate(&self, t0: f64, t1: f64) -> Option<CurveApproximation> {
+        let ascending = t0.is_finite()
+            && t1.is_finite()
+            && compare_exact(t0, t1, "the ends of a range as given: only a width is a range") == Ordering::Less;
+        if !ascending {
+            return None;
+        }
+        taylor_segment(self, t0, t1)
+    }
+
     /// ½ ∫ C × C′ dt over [t0, t1] in closed form: ½ (A × B) for a line from A to B; ½ (o × (B − A) + (x × y)·a·b·(t1 −
     /// t0)) for a circle or an ellipse with centre o, axes x and y and half axes a and b. The curve lies in no
     /// distinguished plane: projected onto a direction, this is the area that the ray from the origin sweeps along the

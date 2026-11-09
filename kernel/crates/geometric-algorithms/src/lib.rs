@@ -35,6 +35,7 @@ mod curve_curve;
 mod curve_distance;
 mod curve_surface;
 mod flatten;
+mod patch_tree;
 mod plane_crossing;
 mod result;
 mod sample;

@@ -1,10 +1,10 @@
 ssi.no-closed-form | nurbs surface degree (3, 3) with 6 × 6 points x nurbs surface degree (3, 3) with 6 × 6 points: no closed form applies to this position
 ssi.region | a = nurbs surface degree (3, 3) with 6 × 6 points, b = nurbs surface degree (3, 3) with 6 × 6 points, way: general, both sides are subdivided into pairs, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.0 }, max: Vec2 { x: 3.0, y: 3.0 } }
 ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 1: 1 away, 3 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 2: 3 away, 9 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 3: 27 away, 9 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 4: 26 away, 0 split, 10 leaf, 0 suspicious
+ssi.subdivide | level 1: 2 away, 2 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 4 away, 4 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 10 away, 6 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 4: 14 away, 0 split, 10 leaf, 0 suspicious
 ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 1 places, 1 points
 ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 0 places, 0 points
 ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 1 places, 1 points
@@ -61,16 +61,16 @@ ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5
 ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 0 places, 0 points
 ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 2 places, 1 points
 ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 1 places, 1 points
 ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 1 places, 1 points
 ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 1 places, 1 points
 ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 0 places, 0 points
 ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 0 places, 0 points
 ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 1 places, 1 points
 ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 1 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 0 places, 0 points
 ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 1 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 1 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 0 places, 0 points
 ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 0 places, 0 points
 ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2e-5: 1 places, 1 points
 ssi.roots | 34 rims of leaves, 16 zeros of the distance along them

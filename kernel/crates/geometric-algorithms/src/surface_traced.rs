@@ -11,22 +11,22 @@
 //!    direction, not even reversed, the pair has neither closed branches nor singular points, and every branch in it
 //!    crosses a rim of one of the pieces. After Li et al. (2026) each surface has a bounding volume hierarchy, a tree
 //!    over its parameter range whose nodes are quarters (or, where a node is long and narrow, halves) of their parent,
-//!    each enclosed once when first visited from its patch, the approximation of the surface over its piece widened by
-//!    its certified deviations (or from the exact surface where it has none): its box, its oriented box from the frame
-//!    of its corners, its normal cone and the bounds of its derivatives (see the module [`tree`]). A list of pairs of
-//!    nodes starts with both roots; a pair whose boxes (each widened by the tolerance) miss each other or the space of
-//!    the region falls away, as does one whose oriented boxes part by more than the tolerance; one whose normal cones
-//!    are separated is a leaf; one whose pieces are both smaller than the minimum size is a suspicious leaf; in every
-//!    other one the node with the larger box is split (or the one whose deviation leaves a test undecided), its
-//!    children paired with the other node at the end of the list. The rims of the pieces of
-//!    a leaf, parameter lines, are intersected with the other surface over the piece of the other node of the leaf
-//!    only: their points are start points (merged per line and node, see [`Search::leaf_starts`]). So does e.g. the
-//!    method of Hohmeyer (1991) work; open-source kernels instead start from the intersection of two meshes and
-//!    can miss small loops. This is the general way; where a side enters by its signed distance the implicit way
+//!    each enclosed once when first visited, by the exact surface and, where it is likely to carry, by its patch, the
+//!    approximation of the surface over its piece widened by its certified deviations (the meet of both): its box, its
+//!    oriented box from the frame of its corners, its normal cone and the bounds of its derivatives (see the module
+//!    [`crate::patch_tree`]). A list of pairs of nodes starts with both roots; a pair whose boxes (each widened by the
+//!    tolerance) miss each other or the space of the region falls away, as does one whose oriented boxes part by more
+//!    than the tolerance; one whose normal cones are separated is a leaf; one whose pieces are both smaller than the
+//!    minimum size is a suspicious leaf; in every other one the node with the larger box is split (or the one whose
+//!    deviation leaves a test undecided), its children paired with the other node at the end of the list. The rims of
+//!    the pieces of a leaf, parameter lines, are intersected with the other surface over the piece of the other node
+//!    of the leaf only: their points are start points (merged per line and node, see [`Search::leaf_starts`]). So does
+//!    e.g. the method of Hohmeyer (1991) work; open-source kernels instead start from the intersection of two meshes
+//!    and can miss small loops. This is the general way; where a side enters by its signed distance the implicit way
 //!    subdivides only the other side (see the deviations). Every point of the hints `through` is a start point too.
-//!    Start points within the tolerance of a known branch fall away, those within the tolerance of an earlier one
-//!    (the points of the hints first) merge into it, and the rest are sorted by (u_a, v_a, u_b, v_b), so that the
-//!    order does not depend on the subdivision.
+//!    Start points within the tolerance of a known branch fall away, those within the tolerance of an earlier one (the
+//!    points of the hints first) merge into it, and the rest are sorted by (u_a, v_a, u_b, v_b), so that the order does
+//!    not depend on the subdivision.
 //! 4. **Tracing** from every start point that lies on no branch yet: the corrector pulls it onto both surfaces (the
 //!    seed); the guide of the intersection curve is read in both directions until it leaves a parameter range (the
 //!    point of exit by the corrector with the equation of the bound, or a point of the hints there; also between two
@@ -38,8 +38,8 @@
 //!    of the faces find.
 //! 5. **Singular points** come from suspicious leaves (the critical point of the distance of both surfaces, if they
 //!    come within the tolerance there), from start points where the surfaces do not cut across, and from branches
-//!    that end in one. With Q = σ · II_b − II_a in an orthonormal basis of the common tangent plane (σ the sign of n_a ·
-//!    n_b), its eigenvalues λ₁, λ₂ (|λ₁| ≤ |λ₂|) and w_i = √(2 · tol / |λ_i|), how far the surfaces stay within the
+//!    that end in one. With Q = σ · II_b − II_a in an orthonormal basis of the common tangent plane (σ the sign of n_a
+//!    · n_b), its eigenvalues λ₁, λ₂ (|λ₁| ≤ |λ₂|) and w_i = √(2 · tol / |λ_i|), how far the surfaces stay within the
 //!    tolerance along each eigenvector, and D half the diagonal of the space of the region: farther apart than the
 //!    tolerance there, `NotConverged`; w₁ and w₂ at least D, `Coincident`; only w₁, `Tangential` (unless a touch
 //!    explains it, see the deviations); Q definite, an
@@ -195,10 +195,10 @@ use pm_numerics::{
 
 mod implicit;
 mod sections;
-mod tree;
 mod tubes;
 
 use crate::curve_distance::{is_longer_than, project, project_from, samples};
+use crate::patch_tree::{NodeBounds, RIM_BAND_FACTOR, RIM_PLACE_SHARE, Tree};
 use crate::surface_distance::{self, OntoSurface};
 use crate::surface_lift::{Lift, Lifted, Pair, emit};
 use crate::surface_surface::{Geometry, Raw, Unclosed};
@@ -207,7 +207,6 @@ use crate::{
     SearchRegion,
 };
 use implicit::merged;
-use tree::{NodeBounds, Tree};
 
 /// The most pairs of pieces the search for start points lays out for a pair of surfaces. Guards against endless
 /// subdivision where the normal cones overlap down to the minimum size, e.g. along a touch nobody knows. Sized by
@@ -342,26 +341,6 @@ fn patch_rims_on(side: Side, own: Box2, other: Box2) -> impl Iterator<Item = (Ri
         )
     })
 }
-
-/// The share of the diagonal of the node of a rim below which the places where the rim comes near the patch of the
-/// other node of its leaf need not be told apart: 1/8. A place is a start value of Newton, and the places that follow
-/// each other along the rim form one run with one solve. Where the rim crosses the other patch, the clip converges to
-/// the band of the crossing whatever this share is, so it bounds only the places where the clip does not converge: a
-/// rim that runs within the reach of the other patch for a long way (two surfaces at a small angle over the leaf),
-/// whose places along the rim and across the patch number about the square of the inverse share. Two crossings of a
-/// rim closer than this lie in one run only where the rim stays within the reach between them, and the band about the
-/// point of the first then explains the second as well (see [`Search::patch_rim_starts`]). Measured: 1/64 made some
-/// 500 places per rim of the leaves at the bottom of a mitre of two rounds (library part 00537991), about a thousand
-/// pairs of pieces each and three times the time of the whole fillet; 1/8 makes at most about 64 and found the same
-/// start points.
-const RIM_PLACE_SHARE: f64 = 1.0 / 8.0;
-
-/// The factor on the width of the band about a crossing of a rim with the other surface in which the rim stays within
-/// the reach of it, reach / (|S_t| · sin θ) to first order: two, for the second order of both surfaces across the band,
-/// which bends the rim away from the other surface or towards it by at most as much again where the band is small
-/// against the curvature. A place beyond the band is searched again; a band too wide by this factor only skips a place
-/// that the band of its own crossing would have explained as well. Depends on nothing else.
-const RIM_BAND_FACTOR: f64 = 2.0;
 
 /// The factor by which the distance of the surfaces across a curve along which they touch may differ from its second
 /// order, ½ · |λ₂| · s², within a strip about the curve (see [`Search::verified_reach`]). Two: a branch beside the
@@ -1845,16 +1824,17 @@ impl<'s> Search<'s> {
     /// - it falls away where the oriented boxes of its nodes part by more than the tolerance
     ///   ([`pm_numerics::OrientedBox::parts_from`]): no point of the one lies within the tolerance of the other;
     /// - it is a leaf where the normal cones of its nodes are separated (Sederberg and Meyers): every branch over it
-    ///   crosses a rim of one of its pieces; unless a node is coarse ([`NodeBounds::is_coarse`], its deviation a
-    ///   larger share of its size than [`tree::NODE_APPROXIMATION_SHARE`]), which is split first (the one with the
-    ///   larger deviation), so that the rims of a leaf are searched with a reach small against its nodes;
+    ///   crosses a rim of one of its pieces; unless a node is coarse ([`NodeBounds::is_coarse`], its deviation a larger
+    ///   share of its size than [`crate::patch_tree::NODE_APPROXIMATION_SHARE`]), which is split first (the one with
+    ///   the larger deviation), so that the rims of a leaf are searched with a reach small against its nodes;
     /// - the deviations decide which node is split where a test is undecided only because of them: where the boxes or
     ///   the oriented boxes of the patches part without the widening by the deviations and not with it, the node with
     ///   the larger deviation; where the cones of the patches are separated without the widening by the angles of the
     ///   normals and not with it, the node with the larger angle (in both cases the other where that one is below the
     ///   minimum size);
     /// - it is a suspicious leaf where both pieces are below the minimum size: its candidate from the middles
-    ///   ([`Search::suspicious`]), classified at once where it lies on a touch along a curve ([`Search::bottom_touch`]);
+    ///   ([`Search::suspicious`]), classified at once where it lies on a touch along a curve
+    ///   ([`Search::bottom_touch`]);
     /// - otherwise the node with the larger box (by its diagonal, a on a tie) is split ([`Tree::children`]), and the
     ///   pairs of its children with the other node go to the end of the list.
     ///
@@ -1924,26 +1904,31 @@ impl<'s> Search<'s> {
                 }
             };
             pm_trace::Trace::count(pm_trace::Counter::SubdivisionPairs, 1);
-            let bounds = [*trees[0].bounds(pair[0]), *trees[1].bounds(pair[1])];
+            let apart = |[a, b]: &[NodeBounds; 2]| {
+                let (wide_a, wide_b) = (a.space.expanded(self.tol), b.space.expanded(self.tol));
+                !wide_a.intersects(&wide_b)
+                    || !wide_a.intersects(&self.region.space)
+                    || !wide_b.intersects(&self.region.space)
+                    || (zones.iter().any(|z| z.holds(&a.space) && z.holds(&b.space))
+                        || found.holds(&[a.space, b.space]))
+                    || a.parts_from(b, self.tol)
+            };
+            let mut bounds = [*trees[0].bounds(pair[0]), *trees[1].bounds(pair[1])];
+            if apart(&bounds) {
+                note(PieceOutcome::Away);
+                continue;
+            }
+            // A pair the exact enclosures leave undecided is decided on the patches of its nodes, built now where
+            // they were skipped (see [`NodeBounds::of`]), and its rims are searched on them where it is a leaf.
+            if !bounds[0].patched || !bounds[1].patched {
+                bounds = [*trees[0].with_patch(pair[0]), *trees[1].with_patch(pair[1])];
+                if apart(&bounds) {
+                    note(PieceOutcome::Away);
+                    continue;
+                }
+            }
             let [bounds_a, bounds_b] = bounds;
             let (box_a, box_b) = (bounds_a.space, bounds_b.space);
-            let (wide_a, wide_b) = (box_a.expanded(self.tol), box_b.expanded(self.tol));
-            if !wide_a.intersects(&wide_b)
-                || !wide_a.intersects(&self.region.space)
-                || !wide_b.intersects(&self.region.space)
-            {
-                note(PieceOutcome::Away);
-                continue;
-            }
-            if zones.iter().any(|z| z.holds(&box_a) && z.holds(&box_b)) || found.holds(&[box_a, box_b]) {
-                note(PieceOutcome::Away);
-                continue;
-            }
-            let widening = bounds_a.deviation + bounds_b.deviation;
-            if bounds_a.oriented.parts_from(&bounds_b.oriented, self.tol + widening) {
-                note(PieceOutcome::Away);
-                continue;
-            }
             // Which node to split before any other rule: the one whose deviation decides a test.
             let splittable = |k: usize| !below_minimum_size(bounds[k].core_space.diagonal(), min_size);
             let larger = |of: fn(&NodeBounds) -> f64| {
@@ -1957,11 +1942,13 @@ impl<'s> Search<'s> {
                 };
                 [k, 1 - k].into_iter().find(|&k| splittable(k))
             };
-            let core_apart = !bounds_a
-                .core_space
-                .expanded(self.tol)
-                .intersects(&bounds_b.core_space.expanded(self.tol))
-                || bounds_a.oriented.parts_from(&bounds_b.oriented, self.tol);
+            let core_apart = bounds_a.patched
+                && bounds_b.patched
+                && (!bounds_a
+                    .core_space
+                    .expanded(self.tol)
+                    .intersects(&bounds_b.core_space.expanded(self.tol))
+                    || bounds_a.oriented.parts_from(&bounds_b.oriented, self.tol));
             // Apart without the widening, together with it: undecided only for the deviations.
             let undecided = if core_apart { larger(|b| b.deviation) } else { None };
             let refine = if undecided.is_some() {

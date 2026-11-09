@@ -1,10 +1,12 @@
-//! The bounding volume hierarchy of the general way of the search for start points (see the parent module): per
-//! surface a tree over its parameter range, whose nodes are pieces of it, each enclosed once, after Li et al. (2026).
-//! The search walks pairs of nodes of both trees; a node lies in many pairs (one per node of the other surface it is
-//! paired with), and its enclosures are computed when it is first visited and kept with it, with the patch they come
-//! from: the approximation of the surface over the piece with certified bounds of its deviation
-//! ([`Surface::approximate`]), whose enclosures widened by those bounds hold the exact surface, so that the search
-//! decides on polynomials and evaluates the exact surfaces only where a start point is pulled onto them.
+//! The bounding volume hierarchy of a surface for the intersections by subdivision: a tree over its parameter range,
+//! whose nodes are pieces of it, each enclosed once, after Li et al. (2026). The general way of the intersection of two
+//! surfaces walks pairs of nodes of both trees (the module `surface_traced`), the intersection of a curve with a
+//! surface pieces of the curve against nodes of the tree (the module `curve_surface`); a node lies in many pairs (one
+//! per node or piece it is paired with), and its enclosures are computed when it is first visited and kept with it:
+//! those of the exact surface, met with those of its patch where the node is likely to carry one, the approximation of
+//! the surface over the piece with certified bounds of its deviation ([`Surface::approximate`]), whose enclosures
+//! widened by those bounds hold the exact surface. A leaf or a piece of a curve is intersected with the patches, so
+//! that the search decides on polynomials and evaluates the exact surfaces only where a point is pulled onto them.
 
 use std::cell::OnceCell;
 use std::cmp::Ordering;
@@ -33,84 +35,153 @@ const SPLIT_ASPECT: f64 = 2.0;
 /// reports 2026-11-08-223803, -224052 and -224626 and all part tests: the same branches everywhere; 1/16 and 1/64 the
 /// same counters within 1 %; 1/256 12 % more Newton solves and 7 % more evaluations of the surfaces on the fillet of
 /// 223803, for leaves whose patches were already fine enough. Within this range the share is no lever of the cost.
-pub(super) const NODE_APPROXIMATION_SHARE: f64 = 1.0 / 64.0;
+pub(crate) const NODE_APPROXIMATION_SHARE: f64 = 1.0 / 64.0;
 
-/// What is known of the image of a node, its enclosures: computed once per node ([`Tree::bounds`]), from the
-/// approximation of the surface over its piece where it has one ([`Surface::approximate`]), otherwise from the exact
-/// surface.
+/// The factor by which the deviation of a Taylor patch is expected to fall from a node to its children: sixteen. The
+/// remainder of the patch falls with the fourth power of the size of its region, and a child is half as large as its
+/// node in at least one direction. Only a prediction, which decides whether a node is worth a patch
+/// ([`NodeBounds::of`]); the patch, once built, is certified by its own bounds. Follows from the order of the
+/// remainder.
+const DEVIATION_FALL_PER_SPLIT: f64 = 16.0;
+
+/// The share of the diagonal of a piece of a curve (a rim of a node, a piece of an edge) below which the places where
+/// it comes near the patch of a node of a surface need not be told apart: 1/8. A place is a start value of Newton, and
+/// the places that follow each other along the rim form one run with one solve. Where the rim crosses the other patch,
+/// the clip converges to the band of the crossing whatever this share is, so it bounds only the places where the clip
+/// does not converge: a rim that runs within the reach of the other patch for a long way (two surfaces at a small angle
+/// over the leaf), whose places along the rim and across the patch number about the square of the inverse share. Two
+/// crossings of a rim closer than this lie in one run only where the rim stays within the reach between them, and the
+/// band about the point of the first then explains the second as well (see the search of the start points of two
+/// surfaces on patches, and of the points of a curve and a surface). Measured: 1/64 made some 500 places per rim of the
+/// leaves at the bottom of a mitre of two rounds (library part 00537991), about a thousand pairs of pieces each and
+/// three times the time of the whole fillet; 1/8 makes at most about 64 and found the same start points.
+pub(crate) const RIM_PLACE_SHARE: f64 = 1.0 / 8.0;
+
+/// The factor on the width of the band about a crossing of a rim with the other surface in which the rim stays within
+/// the reach of it, reach / (|S_t| · sin θ) to first order: two, for the second order of both surfaces across the band,
+/// which bends the rim away from the other surface or towards it by at most as much again where the band is small
+/// against the curvature. A place beyond the band is searched again; a band too wide by this factor only skips a place
+/// that the band of its own crossing would have explained as well. Depends on nothing else.
+pub(crate) const RIM_BAND_FACTOR: f64 = 2.0;
+
+/// What is known of the image of a node, its enclosures: computed once per node ([`Tree::bounds`]), from the exact
+/// surface and, where the node is worth one, from the approximation of the surface over its piece
+/// ([`Surface::approximate`]); where both are known, the meet of both.
 ///
-/// Invariant: every enclosure surely contains what it encloses over the piece of its node: `space`, and `oriented`
-/// grown by `deviation`, the image, `cone` the normals, the bounds the lengths of the first derivatives; `core_space`
-/// and `core_cone` those of the patch alone (the same as the widened ones where the source is the exact surface).
-/// Established by [`NodeBounds::of`].
+/// Invariant: every enclosure surely contains what it encloses over the piece of its node: `space` and `exact` the
+/// image, `oriented` grown by `deviation` the image, `cone` the normals, the bounds the lengths of the first
+/// derivatives; `core_space` and `core_cone` are those of the patch alone (the same as `space` and `cone` without a
+/// patch), `oriented` the box of the patch (`exact` without one). Established by [`NodeBounds::of`].
 ///
 /// # Cost
-/// About 400 bytes per node.
+/// About 520 bytes per node.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct NodeBounds {
-    /// The axis-aligned box of the image: of the control points of the patch grown by its deviation, or
-    /// [`SurfaceEval::bounding_box`].
-    pub(super) space: Box3,
-    /// The box of the control points of the patch alone; `space` where the source is the exact surface.
-    pub(super) core_space: Box3,
+pub(crate) struct NodeBounds {
+    /// The axis-aligned box of the image: [`SurfaceEval::bounding_box`], met with the box of the control points of the
+    /// patch grown by its deviation where there is a patch.
+    pub(crate) space: Box3,
+    /// The box of the control points of the patch alone; `space` without a patch.
+    pub(crate) core_space: Box3,
+    /// The oriented box of the exact surface ([`SurfaceEval::oriented_box`]).
+    pub(crate) exact: OrientedBox,
     /// The oriented box of the patch ([`pm_geometry::Patch::oriented_box`]), which holds the image grown by
-    /// `deviation`; [`SurfaceEval::oriented_box`] where the source is the exact surface.
-    pub(super) oriented: OrientedBox,
-    /// The cone of the normals: of the patch grown by the angle of the deviation of the normals
-    /// ([`pm_geometry::Approximation::normal_cone`]), or [`SurfaceEval::normal_cone`].
-    pub(super) cone: NormalCone,
-    /// The cone of the normals of the patch alone; `cone` where the source is the exact surface.
-    pub(super) core_cone: NormalCone,
+    /// `deviation`; `exact` without a patch.
+    pub(crate) oriented: OrientedBox,
+    /// The cone of the normals: the narrower of [`SurfaceEval::normal_cone`] and that of the patch grown by the angle
+    /// of the deviation of the normals ([`pm_geometry::Approximation::normal_cone`]); both hold every normal.
+    pub(crate) cone: NormalCone,
+    /// The cone of the normals of the patch alone; `cone` without a patch.
+    pub(crate) core_cone: NormalCone,
     /// Bounds of |S_u| and |S_v|: those of the patch plus the deviations of its derivatives, or
-    /// [`SurfaceEval::derivative_bounds`], empty where the surface proves none; their length is the Lipschitz constant
-    /// of the piece. They choose how the node is split ([`Tree::children`]).
-    pub(super) derivatives: Option<Vec2>,
-    /// The deviation δ of the patch from the surface in position; 0 where the source is the exact surface.
-    pub(super) deviation: f64,
-    /// The bound of the angle between the normals of the patch and of the surface; 0 where the source is the exact
-    /// surface.
-    pub(super) angle: f64,
+    /// [`SurfaceEval::derivative_bounds`] without a patch; empty where the surface proves none. Their length is the
+    /// Lipschitz constant of the piece. They choose how the node is split ([`Tree::children`]). Decision: the bounds of
+    /// one source, not the smaller per direction: they shape the split, and bounds of the exact surface in one
+    /// direction against those of the patch in the other halved the nodes of a blend along one direction level after
+    /// level, beyond the limit of the pairs (the way along the cross sections against the general way).
+    pub(crate) derivatives: Option<Vec2>,
+    /// The deviation δ of the patch from the surface in position; 0 without a patch.
+    pub(crate) deviation: f64,
+    /// The bound of the angle between the normals of the patch and of the surface; 0 without a patch.
+    pub(crate) angle: f64,
+    /// True if the node has a patch.
+    pub(crate) patched: bool,
+}
+
+/// What a node knows of its patch.
+#[derive(Debug)]
+enum PatchState {
+    /// Not built: the node was not worth one ([`NodeBounds::of`]).
+    Skipped,
+    /// Asked for, and the surface has none over the piece ([`Surface::approximate`]).
+    Missing,
+    /// The approximation of the surface over the piece.
+    Built(Box<Approximation>),
 }
 
 impl NodeBounds {
-    /// The enclosures of `surface` over `piece`, with the approximation they come from: the one place where a node is
-    /// enclosed. Where the surface has an approximation over the piece ([`Surface::approximate`]), the enclosures of
-    /// its patch (the box of its control points, its oriented box after Li et al. 2026, the cone of its normals, the
-    /// bounds of its derivatives) widened by the certified deviations, so that they contain the exact surface;
-    /// otherwise those of the exact surface, the second source: for the analytic types that the general way meets (a
-    /// spindle torus), a loft, an extrusion or a sweep of a curve without bounds of its higher derivatives, a part of
-    /// a blend beyond its fit, and a node that straddles a place where the surface is only C1 or its bounds fail (a
-    /// joint of the chain of a guide, a join of the pieces of a NURBS spine, a knot of a rational NURBS surface),
-    /// until the tree splits it there ([`Tree::children`]). The exact source is as correct and slower: its boxes
-    /// and cones come from interval arithmetic on the procedural surface, and the rims of its leaves are intersected
-    /// with the exact surface.
+    /// The enclosures of `surface` over `piece`, with what the node knows of its patch: the one place where a node is
+    /// enclosed. Always the exact enclosures of the surface, of the first order (box, oriented box, normal cone, bounds
+    /// of the derivatives). The patch, the approximation of the surface over the piece ([`Surface::approximate`]), is
+    /// built where `patch` asks for it, or where the deviation `predicted` for it is unknown or at most
+    /// [`NODE_APPROXIMATION_SHARE`] of the diagonal of the box of the piece; then every enclosure is the meet of both
+    /// (the box the intersection, the cone the narrower), each holding what it encloses, so their meet does, and the
+    /// oriented boxes of both are kept for the test of parting.
     ///
-    /// Decision: the patch replaces the exact enclosures wherever it exists, also where its deviation is large (at the
-    /// root of a large surface): the widened enclosures are valid at any deviation, and a coarse node is split before
-    /// it becomes a leaf ([`NodeBounds::is_coarse`]). Rejected: taking the tighter of both sources per node, which
-    /// pays the exact enclosures on every node to gain only on the first levels.
+    /// The exact source alone stays for the analytic types without a patch, a loft, an extrusion or a sweep of a curve
+    /// without bounds of its higher derivatives, a part of a blend beyond its fit, and a node that straddles a place
+    /// where the surface is only C1 or its bounds fail (a joint of the chain of a guide, a join of the pieces of a
+    /// NURBS spine, a knot of a rational NURBS surface), until the tree splits it there ([`Tree::children`]); the rims
+    /// of the leaves of such a node are intersected with the exact surface.
+    ///
+    /// Decision: the exact enclosures on every node, the patch only where it is likely to carry. The bounds of the
+    /// higher derivatives that certify a patch cost more than the enclosures of the first order (a guided loft 21 to
+    /// 132 µs a patch), and over a coarse node its deviation exceeds the node (a guided loft over 1 mm: 0.1 mm), so
+    /// that its widened enclosures decide nothing there; once fine, the patch is tighter than interval arithmetic and
+    /// carries the rims. The deviation of a node is predicted from that of its parent ([`DEVIATION_FALL_PER_SPLIT`]),
+    /// and a leaf gets its patch on demand ([`Tree::with_patch`]). Rejected: the patch on every node, the state
+    /// before, whose construction on the coarse nodes of fillets on guided lofts cost more than it decided; the exact
+    /// enclosures only on coarse nodes and the patch alone below, which drops the tighter first-order bounds where a
+    /// patch is just fine enough.
     ///
     /// # Preconditions
     /// `piece` is finite, not empty and lies in the domain of `surface`.
     ///
     /// # Cost
-    /// One approximation of the surface over the piece (5 to 130 µs measured, see [`Surface::approximate`]) and
-    /// O(16) arithmetic per enclosure on a bicubic patch; or the exact enclosures: the box, the oriented box (four
-    /// evaluations and the extents along three directions), the cone and the derivative bounds of the surface.
-    fn of(surface: &Surface, piece: Box2) -> (NodeBounds, Option<Box<Approximation>>) {
+    /// The exact enclosures: the box, the oriented box (four evaluations and the extents along three directions), the
+    /// cone and the derivative bounds of the surface; where built, one approximation (5 to 130 µs, see
+    /// [`Surface::approximate`]) and O(16) arithmetic per enclosure on a bicubic patch.
+    fn of(surface: &Surface, piece: Box2, predicted: Option<f64>, patch: bool) -> (NodeBounds, PatchState) {
+        let (space, cone, oriented) = (
+            surface.bounding_box(piece),
+            surface.normal_cone(piece),
+            surface.oriented_box(piece),
+        );
+        let derivatives = surface.derivative_bounds(piece);
+        let exact = NodeBounds {
+            space,
+            core_space: space,
+            exact: oriented,
+            oriented,
+            cone,
+            core_cone: cone,
+            derivatives,
+            deviation: 0.0,
+            angle: 0.0,
+            patched: false,
+        };
+        let worth = patch
+            || predicted.is_none_or(|d| {
+                compare_exact(
+                    d,
+                    NODE_APPROXIMATION_SHARE * space.diagonal(),
+                    "a predicted deviation against a share of the size of the node, a choice of the search",
+                ) != Ordering::Greater
+            });
+        if !worth {
+            return (exact, PatchState::Skipped);
+        }
         let Some(a) = surface.approximate(piece) else {
-            let (space, cone) = (surface.bounding_box(piece), surface.normal_cone(piece));
-            let bounds = NodeBounds {
-                space,
-                core_space: space,
-                oriented: surface.oriented_box(piece),
-                cone,
-                core_cone: cone,
-                derivatives: surface.derivative_bounds(piece),
-                deviation: 0.0,
-                angle: 0.0,
-            };
-            return (bounds, None);
+            return (exact, PatchState::Missing);
         };
         let d = a.deviation;
         let core_space = Box3::from_points(a.patch.hull());
@@ -126,28 +197,67 @@ impl NodeBounds {
                 ),
             )
         };
+        let narrower = |x: NormalCone, y: NormalCone| match compare_exact(
+            x.half_angle(),
+            y.half_angle(),
+            "half angles of two cones that both hold every normal, the narrower of which is kept; on a tie the first",
+        ) {
+            Ordering::Greater => y,
+            Ordering::Less | Ordering::Equal => x,
+        };
+        let from_patch = a.patch.derivative_bounds() + Vec2::new(d.u_derivative, d.v_derivative);
         let bounds = NodeBounds {
-            space: core_space.expanded(d.position),
+            space: space.intersection(&core_space.expanded(d.position)),
             core_space,
+            exact: oriented,
             oriented: a.patch.oriented_box(),
-            cone: a.normal_cone,
+            cone: narrower(cone, a.normal_cone),
             core_cone,
-            derivatives: Some(a.patch.derivative_bounds() + Vec2::new(d.u_derivative, d.v_derivative)),
+            derivatives: Some(from_patch),
             deviation: d.position,
             angle: d.normal_angle,
+            patched: true,
         };
-        (bounds, Some(Box::new(a)))
+        (bounds, PatchState::Built(Box::new(a)))
     }
 
-    /// True if the deviation of the patch exceeds [`NODE_APPROXIMATION_SHARE`] of the diagonal of its box: the node is
-    /// split before it may become a leaf. Never for the exact source.
-    pub(super) fn is_coarse(&self) -> bool {
-        compare_exact(
-            self.deviation,
-            NODE_APPROXIMATION_SHARE * self.core_space.diagonal(),
-            "a certified bound against a share of the size of the node, a choice of the search: the bound is the \
-             decision",
-        ) == Ordering::Greater
+    /// True if the image of this node and that of `other` part by more than `tol`: their exact oriented boxes, or an
+    /// oriented box of a patch grown by its deviation against the other's (exact or of its patch), part along a
+    /// separating axis ([`OrientedBox::parts_from`]). Every box holds its image, so any of them parting decides.
+    ///
+    /// # Cost
+    /// Up to four tests of fifteen directions.
+    pub(crate) fn parts_from(&self, other: &NodeBounds, tol: f64) -> bool {
+        if self.exact.parts_from(&other.exact, tol) {
+            return true;
+        }
+        let (a, b) = (self.patched, other.patched);
+        (a && b
+            && self
+                .oriented
+                .parts_from(&other.oriented, tol + self.deviation + other.deviation))
+            || (a && self.oriented.parts_from(&other.exact, tol + self.deviation))
+            || (b && self.exact.parts_from(&other.oriented, tol + other.deviation))
+    }
+
+    /// The deviation predicted for a child of this node, the node of the prediction `predicted`: its own over
+    /// [`DEVIATION_FALL_PER_SPLIT`] where it has a patch, its prediction over it where it has none; unknown where
+    /// neither is known.
+    fn child_prediction(&self, predicted: Option<f64>) -> Option<f64> {
+        let base = if self.patched { Some(self.deviation) } else { predicted };
+        base.map(|d| d / DEVIATION_FALL_PER_SPLIT)
+    }
+
+    /// True if the node has a patch whose deviation exceeds [`NODE_APPROXIMATION_SHARE`] of the diagonal of its box:
+    /// the node is split before it may become a leaf. Never without a patch.
+    pub(crate) fn is_coarse(&self) -> bool {
+        self.patched
+            && compare_exact(
+                self.deviation,
+                NODE_APPROXIMATION_SHARE * self.core_space.diagonal(),
+                "a certified bound against a share of the size of the node, a choice of the search: the bound is the \
+                 decision",
+            ) == Ordering::Greater
     }
 }
 
@@ -155,22 +265,25 @@ impl NodeBounds {
 /// children once it was split. What the search knows of a piece lives here, made on demand.
 ///
 /// Invariant: `children` is empty or the indices of two or four nodes whose pieces split `piece` without overlap
-/// ([`Tree::children`]); `bounds` is empty or the enclosures of the surface over `piece`, set together with
-/// `approximation`, the approximation they come from. Established by [`Tree`].
+/// ([`Tree::children`]); `bounds` is empty or the enclosures of the surface over `piece`, set together with `patch`,
+/// what the node knows of its patch. Established by [`Tree`].
 struct Node {
     piece: Box2,
+    /// The deviation predicted for the patch of the node from its parent ([`NodeBounds::child_prediction`]).
+    predicted: Option<f64>,
     bounds: OnceCell<NodeBounds>,
-    approximation: OnceCell<Option<Box<Approximation>>>,
+    patch: OnceCell<PatchState>,
     children: Option<(usize, usize)>,
 }
 
 impl Node {
-    /// The node of `piece`, nothing known of it yet.
-    fn new(piece: Box2) -> Node {
+    /// The node of `piece` with the predicted deviation `predicted`, nothing known of it yet.
+    fn new(piece: Box2, predicted: Option<f64>) -> Node {
         Node {
             piece,
+            predicted,
             bounds: OnceCell::new(),
-            approximation: OnceCell::new(),
+            patch: OnceCell::new(),
             children: None,
         }
     }
@@ -181,10 +294,10 @@ impl Node {
 /// first asks for its children. Nodes are kept in one list and named by their index.
 ///
 /// # Cost
-/// Per node its piece, its enclosures once visited and the indices of its children: about 500 bytes, and its patch
+/// Per node its piece, its enclosures once visited and the indices of its children: about 600 bytes, and its patch
 /// where it has one, about 4.7 KB on the heap; no node is enclosed twice. Once per tree, where a leaf needs it, the
 /// prepared projection.
-pub(super) struct Tree<'s> {
+pub(crate) struct Tree<'s> {
     surface: &'s Surface,
     nodes: Vec<Node>,
     /// The surface over the range of the root prepared for projections, made on first use ([`Tree::projection`]); only
@@ -194,26 +307,26 @@ pub(super) struct Tree<'s> {
 
 impl<'s> Tree<'s> {
     /// The index of the root of every tree.
-    pub(super) const ROOT: usize = 0;
+    pub(crate) const ROOT: usize = 0;
 
     /// The tree of `surface` over `range`, only its root yet.
     ///
     /// # Preconditions
     /// `range` is finite, not empty and lies in the domain of `surface`.
-    pub(super) fn new(surface: &'s Surface, range: Box2) -> Tree<'s> {
+    pub(crate) fn new(surface: &'s Surface, range: Box2) -> Tree<'s> {
         assert!(
             range.is_finite() && !range.is_empty(),
             "a tree of the pieces of a surface needs a finite range, got {range:?}"
         );
         Tree {
             surface,
-            nodes: vec![Node::new(range)],
+            nodes: vec![Node::new(range, None)],
             onto: OnceCell::new(),
         }
     }
 
     /// The piece of the node `i`.
-    pub(super) fn piece(&self, i: usize) -> Box2 {
+    pub(crate) fn piece(&self, i: usize) -> Box2 {
         self.nodes[i].piece
     }
 
@@ -221,29 +334,42 @@ impl<'s> Tree<'s> {
     ///
     /// # Cost
     /// Those of [`NodeBounds::of`] once per node, then O(1).
-    pub(super) fn bounds(&self, i: usize) -> &NodeBounds {
+    pub(crate) fn bounds(&self, i: usize) -> &NodeBounds {
         let node = &self.nodes[i];
         node.bounds.get_or_init(|| {
-            let (bounds, approximation) = NodeBounds::of(self.surface, node.piece);
-            node.approximation
-                .set(approximation)
-                .expect("the approximation is set with the bounds, once");
+            let (bounds, patch) = NodeBounds::of(self.surface, node.piece, node.predicted, false);
+            node.patch.set(patch).expect("the patch is set with the bounds, once");
             bounds
         })
     }
 
-    /// The approximation of the surface over the piece of the node `i` that its enclosures come from, empty where they
-    /// come from the exact surface ([`NodeBounds::of`]); made with the enclosures on the first call.
+    /// The enclosures of the node `i` with its patch built where it was skipped ([`NodeBounds::of`]): for a node that
+    /// is to become a leaf, whose rims are intersected on the patches.
+    ///
+    /// # Cost
+    /// Those of [`NodeBounds::of`] where the patch was skipped, once; then O(1).
+    pub(crate) fn with_patch(&mut self, i: usize) -> &NodeBounds {
+        self.bounds(i);
+        let node = &mut self.nodes[i];
+        if matches!(node.patch.get(), Some(PatchState::Skipped)) {
+            let (bounds, patch) = NodeBounds::of(self.surface, node.piece, node.predicted, true);
+            node.bounds = OnceCell::from(bounds);
+            node.patch = OnceCell::from(patch);
+        }
+        self.bounds(i)
+    }
+
+    /// The approximation of the surface over the piece of the node `i`, empty where the node has none (skipped or
+    /// missing, see [`NodeBounds::of`]).
     ///
     /// # Cost
     /// Those of [`Tree::bounds`].
-    pub(super) fn approximation(&self, i: usize) -> Option<&Approximation> {
+    pub(crate) fn approximation(&self, i: usize) -> Option<&Approximation> {
         self.bounds(i);
-        self.nodes[i]
-            .approximation
-            .get()
-            .expect("the approximation is set with the bounds")
-            .as_deref()
+        match self.nodes[i].patch.get() {
+            Some(PatchState::Built(a)) => Some(a),
+            Some(PatchState::Skipped | PatchState::Missing) | None => None,
+        }
     }
 
     /// The surface over the range of the root prepared for projections ([`OntoSurface`]), made on the first call:
@@ -254,7 +380,7 @@ impl<'s> Tree<'s> {
     /// # Cost
     /// The preparation once per tree (for a NURBS, a sweep or a loft surface the spans and a box per span area), then
     /// O(1).
-    pub(super) fn projection(&self) -> &OntoSurface<'s> {
+    pub(crate) fn projection(&self) -> &OntoSurface<'s> {
         self.onto
             .get_or_init(|| OntoSurface::new(self.surface, self.nodes[Tree::ROOT].piece))
     }
@@ -265,7 +391,7 @@ impl<'s> Tree<'s> {
     /// with the derivative bounds of the node, or with the first derivatives at the middle of the piece where those
     /// bounds are not finite.
     ///
-    /// The lines at which a node without an approximation ([`Tree::approximation`]) or with a coarse one
+    /// The lines at which a node without a patch ([`Tree::approximation`]) or with a coarse one
     /// ([`NodeBounds::is_coarse`]) is split are moved to the boundary of the spans of the surface
     /// ([`SurfaceEval::spans`]) nearest the middle, where one lies in the middle half of the piece. The surface has no
     /// patch over a piece that straddles a place where it is only C1 or where its bounds fail (a joint of the chain of
@@ -287,7 +413,7 @@ impl<'s> Tree<'s> {
     /// # Cost
     /// The derivative bounds of the node (see [`Tree::bounds`]), on the first call an allocation for the children;
     /// for a node without an approximation or with a coarse one the spans of the surface over its piece.
-    pub(super) fn children(&mut self, i: usize) -> std::ops::Range<usize> {
+    pub(crate) fn children(&mut self, i: usize) -> std::ops::Range<usize> {
         if let Some((first, count)) = self.nodes[i].children {
             return first..first + count;
         }
@@ -328,8 +454,9 @@ impl<'s> Tree<'s> {
             let (c, d) = high.split(1, at_v);
             vec![a, c, b, d]
         };
+        let predicted = self.bounds(i).child_prediction(self.nodes[i].predicted);
         let first = self.nodes.len();
-        self.nodes.extend(pieces.into_iter().map(Node::new));
+        self.nodes.extend(pieces.into_iter().map(|p| Node::new(p, predicted)));
         let count = self.nodes.len() - first;
         self.nodes[i].children = Some((first, count));
         first..first + count
@@ -442,26 +569,26 @@ mod tests {
         let mut tree = Tree::new(&s, Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)));
         for k in tree.children(Tree::ROOT) {
             let piece = tree.piece(k);
-            let b = *tree.bounds(k);
+            let b = *tree.with_patch(k);
             let a = tree
                 .approximation(k)
                 .expect("a NURBS within one piece has its exact patch");
             assert_eq!(a.patch.region(), piece);
             assert_eq!(b.deviation, 0.0);
-            assert_eq!(b.space, b.core_space);
             assert_eq!(
-                b.space,
+                b.core_space,
                 Box3::from_points(a.patch.hull()),
                 "the box of the control points of the piece"
             );
-            let exact = s.bounding_box(piece);
-            assert!(
-                exact.contains(b.space.min) && exact.contains(b.space.max),
-                "within that of the surface"
+            assert_eq!(
+                b.space,
+                s.bounding_box(piece).intersection(&b.core_space),
+                "the meet of both"
             );
             assert_eq!(b.oriented, a.patch.oriented_box());
+            assert_eq!(b.exact, s.oriented_box(piece));
             assert_eq!(b.cone, s.normal_cone(piece));
-            assert!(!b.is_coarse());
+            assert!(b.patched && !b.is_coarse());
         }
     }
 
@@ -477,7 +604,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bounds_of_a_node_with_a_taylor_patch_are_those_of_the_patch_widened_by_its_deviation() {
+    fn the_bounds_of_a_node_with_a_taylor_patch_are_the_meet_of_both_sources() {
         let s = box_blend();
         let range = s.domain(Box2::new(Vec2::new(0.0, -10.0), Vec2::new(10.0, 10.0))).range;
         let mut tree = Tree::new(&s, range);
@@ -486,13 +613,22 @@ mod tests {
         nodes.extend(grandchildren);
         for k in nodes {
             let piece = tree.piece(k);
-            let b = *tree.bounds(k);
+            let b = *tree.with_patch(k);
             let a = tree.approximation(k).expect("a blend has Taylor patches");
             assert!(b.deviation > 0.0, "a Taylor patch deviates");
             assert_eq!(b.core_space, Box3::from_points(a.patch.hull()));
-            assert_eq!(b.space, b.core_space.expanded(b.deviation));
+            assert_eq!(
+                b.space,
+                s.bounding_box(piece).intersection(&b.core_space.expanded(b.deviation))
+            );
             assert_eq!(b.oriented, a.patch.oriented_box());
-            assert_eq!(b.cone, a.normal_cone);
+            let exact = s.normal_cone(piece);
+            let narrower = if a.normal_cone.half_angle() < exact.half_angle() {
+                a.normal_cone
+            } else {
+                exact
+            };
+            assert_eq!(b.cone, narrower);
             for uv in grid(piece) {
                 let p = s.eval(uv.x, uv.y);
                 assert!(b.space.contains(p), "{p:?} at {uv:?} outside {:?}", b.space);
@@ -509,19 +645,44 @@ mod tests {
     }
 
     #[test]
+    fn a_node_gets_its_patch_where_its_predicted_deviation_is_fine_or_on_demand() {
+        let s = box_blend();
+        let range = s.domain(Box2::new(Vec2::new(0.0, -10.0), Vec2::new(10.0, 10.0))).range;
+        let mut tree = Tree::new(&s, range);
+        // The root has no prediction: its patch is built, and coarse.
+        let root = *tree.bounds(Tree::ROOT);
+        assert!(root.patched && root.is_coarse(), "{root:?}");
+        // Its children inherit a sixteenth of its deviation, too coarse still: the exact enclosures alone.
+        let kids: Vec<usize> = tree.children(Tree::ROOT).collect();
+        for &k in &kids {
+            let predicted = root.deviation / DEVIATION_FALL_PER_SPLIT;
+            assert_eq!(tree.nodes[k].predicted, Some(predicted));
+            let fine = predicted <= NODE_APPROXIMATION_SHARE * s.bounding_box(tree.piece(k)).diagonal();
+            assert_eq!(tree.bounds(k).patched, fine);
+            if !fine {
+                assert!(tree.approximation(k).is_none());
+                assert_eq!(tree.bounds(k).space, s.bounding_box(tree.piece(k)));
+                // On demand the patch is built, and the enclosures are those of both.
+                assert!(tree.with_patch(k).patched);
+                assert!(tree.approximation(k).is_some());
+            }
+        }
+    }
+
+    #[test]
     fn a_surface_without_a_patch_is_enclosed_exactly() {
         let s = plane();
         let mut tree = Tree::new(&s, Box2::new(Vec2::new(-1.0, -2.0), Vec2::new(3.0, 1.0)));
         for k in tree.children(Tree::ROOT) {
             let piece = tree.piece(k);
+            let b = *tree.with_patch(k);
             assert!(tree.approximation(k).is_none(), "an analytic surface has no patch");
-            let b = *tree.bounds(k);
             assert_eq!(b.space, s.bounding_box(piece));
             assert_eq!(b.core_space, b.space);
             assert_eq!(b.oriented, s.oriented_box(piece));
             assert_eq!(b.cone, s.normal_cone(piece));
             assert_eq!(b.derivatives, s.derivative_bounds(piece));
-            assert_eq!((b.deviation, b.angle), (0.0, 0.0));
+            assert_eq!((b.deviation, b.angle, b.patched), (0.0, 0.0, false));
         }
     }
 
@@ -551,6 +712,7 @@ mod tests {
             pieces(&tree, kids.clone())
         );
         for k in kids {
+            tree.with_patch(k);
             assert!(tree.approximation(k).is_some(), "within one piece: {:?}", tree.piece(k));
         }
     }
@@ -635,6 +797,7 @@ mod tests {
                     .copied()
                     .filter(|&v| v > piece.min.y && v < piece.max.y)
                     .collect();
+                tree.with_patch(k);
                 if inside.is_empty() {
                     assert!(tree.approximation(k).is_some(), "between the joints: {piece:?}");
                     continue;

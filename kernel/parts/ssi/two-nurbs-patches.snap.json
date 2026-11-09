@@ -103,8 +103,8 @@
         "NotConverged": 3,
         "Projections": 4,
         "RootSteps": 22,
-        "SubdivisionPairs": 89,
-        "SurfaceEvaluations": 4742,
+        "SubdivisionPairs": 53,
+        "SurfaceEvaluations": 4894,
         "SurfaceIntersections": 1
       }
     }

@@ -57,17 +57,19 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{
-    Circle, Curve, CurveEval, Cylinder, ExtrusionSurface, Frame, Line, Line2, PCurve, PCurveEval, ParameterAxis, Plane,
-    Surface, SurfaceEval, WaveZeros, representative_from, representative_in,
+    Approach, Circle, Curve, CurveApproximation, CurveEval, Cylinder, ExtrusionSurface, Frame, Line, Line2, PCurve,
+    PCurveEval, ParameterAxis, Plane, Surface, SurfaceEval, WaveZeros, representative_from, representative_in,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Transform, Vec2, Vec3,
-    classify, compare_exact, is_finite_range, larger_exact, largest_exact, same_parameter, sqrt,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MIN_FEATURE_FACTOR, MODEL_EXTENT, Placement, Range, Roots,
+    Transform, Vec2, Vec3, classify, compare_exact, is_finite_range, is_sliver, larger_exact, largest_exact,
+    same_parameter, sqrt,
 };
 
 use crate::create::{distance_along, has_inverse, in_plane, on_cylinder};
 use crate::curve_curve::PROBE_GROWTH;
 use crate::curve_distance::{distance_samples, is_longer_than, project, samples};
+use crate::patch_tree::{NODE_APPROXIMATION_SHARE, RIM_PLACE_SHARE, Tree};
 use crate::plane_crossing::{Height, is_parallel};
 use crate::surface_axial::Turn;
 use crate::surface_distance::{self, OntoSurface};
@@ -1076,6 +1078,9 @@ impl<'g> Job<'g> {
     ///
     /// The start values lie on the spans of [`Job::probed_runs`] only.
     fn general(&self) -> Result<CurveSurfaceIntersection, IntersectionError> {
+        if let Some(x) = self.on_patches() {
+            return x;
+        }
         let (runs, pruned) = self.probed_runs();
         self.general_over(&runs, pruned)
     }
@@ -1408,6 +1413,236 @@ impl<'g> Job<'g> {
             }
         }
         joined
+    }
+}
+
+/// The most pairs of a piece of the curve and a node of the surface the way on patches lays out ([`Job::on_patches`])
+/// before it leaves the job to the probes: 4,096. A curve that crosses a surface needs about log₂(size / piece) levels
+/// of nodes per crossing, a few pairs per level; more pairs mean a curve that runs near the surface for a long way (a
+/// touch along it, a section), which the probes decide as a whole. The same order as the places of one clip
+/// ([`pm_geometry::APPROACH_MAX_PAIRS`]).
+const PATCH_WAY_MAX_PAIRS: usize = 4096;
+
+/// The most halvings of a span of the curve until its Taylor piece is fine enough ([`Job::curve_pieces`]): 16, a
+/// piece 65,536 times shorter than its span. The deviation of a cubic Taylor piece falls with the fourth power of its
+/// length, its ratio to the length with the third, about eightfold per halving, so from a deviation as large as the
+/// span the share [`NODE_APPROXIMATION_SHARE`] is reached within a few halvings; more mean bounds that do not fall,
+/// and the job takes the probes.
+const CURVE_PIECE_MAX_HALVINGS: usize = 16;
+
+/// A piece of the curve with its polynomial approximation ([`Curve::approximate`]).
+struct CurvePiece {
+    approximation: CurveApproximation,
+    /// The diagonal of the box of the points of the piece.
+    size: f64,
+}
+
+impl Job<'_> {
+    /// The pieces of the curve over [t0, t1] for the way on patches: per span its Taylor piece, halved while its
+    /// deviation exceeds [`NODE_APPROXIMATION_SHARE`] of its size. Empty where the curve has no approximation or a
+    /// piece stays coarse after [`CURVE_PIECE_MAX_HALVINGS`] halvings.
+    ///
+    /// # Cost
+    /// An approximation per piece; one allocation.
+    fn curve_pieces(&self) -> Option<Vec<CurvePiece>> {
+        let mut pending: Vec<(f64, f64, usize)> = self
+            .curve
+            .spans(self.t0, self.t1)
+            .windows(2)
+            .rev()
+            .filter(|w| !is_sliver(w[0], w[1]))
+            .map(|w| (w[0], w[1], 0))
+            .collect();
+        let mut pieces = Vec::new();
+        while let Some((lo, hi, depth)) = pending.pop() {
+            let approximation = self.curve.approximate(lo, hi)?;
+            let size = Box3::from_points(approximation.segment.hull()).diagonal();
+            let coarse = compare_exact(
+                approximation.deviation,
+                NODE_APPROXIMATION_SHARE * size,
+                "a certified bound against a share of the size of the piece, a choice of the search",
+            ) == Ordering::Greater;
+            if !coarse {
+                pieces.push(CurvePiece { approximation, size });
+                continue;
+            }
+            if depth == CURVE_PIECE_MAX_HALVINGS {
+                return None;
+            }
+            let middle = (lo + hi) / 2.0;
+            pending.push((middle, hi, depth + 1));
+            pending.push((lo, middle, depth + 1));
+        }
+        Some(pieces)
+    }
+
+    /// The general way on the patches of the surface, where it applies: on a surface that is not analytic, with a
+    /// curve that has polynomial pieces ([`Curve::approximate`]). The pieces of the curve are paired with the nodes of
+    /// the tree of the surface over `uv` ([`Tree`]) from its root: a pair falls away where the box of the piece, grown
+    /// by its deviation and the tolerance, misses the box of the node; a node with a patch that is not coarse is
+    /// clipped against the piece with the reach of both deviations and the tolerance
+    /// ([`pm_geometry::Patch::approaches`]); any other node is split. The places found, sorted by t, form runs where
+    /// they meet, and the probes of the general way decide the spans of the curve about the runs only
+    /// ([`Job::spans_about`], [`Job::general_over`]): outside them the curve stays farther than the tolerance from the
+    /// surface over `uv`, where the probes find no point. No place at all: no point, and no section either, as the
+    /// probes find a section only where one of them comes within the tolerance of the surface over `uv`.
+    ///
+    /// Empty (the probes decide the whole job) where the way does not apply, where the places cover the whole range
+    /// (the curve may lie on the surface, a section, which the probes decide with the whole surface), where a node at
+    /// the bottom has no patch, and beyond [`PATCH_WAY_MAX_PAIRS`].
+    ///
+    /// Decision: the patches decide where the curve comes near, the probes what it does there, at the start values
+    /// they have there anyway. The probes projected every start value of the curve onto the exact surface, a Newton
+    /// solve on a procedural one each, and prepared the projection over `uv` per job (the boxes of the spans of a
+    /// guided loft) at the first one: lines and circles against a guided loft took 1.7 s of the 2 s of the edges of a
+    /// boolean and a fillet (bug report 2026-11-09-021225), most of them far from it. Rejected: Newton on the exact
+    /// curve and surface from the places, with the probes only for what a crossing does not decide: the points it
+    /// gives lie within the target of the probes of theirs but not on the same bits, and a vertex the boolean also
+    /// computes through the probes then no longer closes its faces (a twisted sweep and a box, whose area did not
+    /// converge); it belongs to the conversion of the intersection curves to fitted ones, after which every vertex
+    /// comes from one computation.
+    ///
+    /// # Errors
+    /// Those of [`Job::general_over`] on the spans it decides.
+    ///
+    /// # Cost
+    /// The pieces of the curve; per pair two boxes, per node visited its enclosures and, where it carries, its patch
+    /// ([`Tree`]); per clip [`pm_geometry::Patch::approaches`]; the probes on the spans about the runs, with the
+    /// preparation of the projection where there is one.
+    fn on_patches(&self) -> Option<Result<CurveSurfaceIntersection, IntersectionError>> {
+        if self.probes_whole_surface() {
+            return None;
+        }
+        let pieces = self.curve_pieces()?;
+        let mut tree = Tree::new(self.surface, self.uv);
+        let mut places: Vec<Approach> = Vec::new();
+        let mut pairs = 0;
+        let min_size = MIN_FEATURE_FACTOR * self.tol;
+        for piece in &pieces {
+            let curve_box = Box3::from_points(piece.approximation.segment.hull())
+                .expanded(piece.approximation.deviation + self.tol);
+            let mut nodes = vec![Tree::ROOT];
+            while let Some(node) = nodes.pop() {
+                pairs += 1;
+                if pairs > PATCH_WAY_MAX_PAIRS {
+                    return None;
+                }
+                if !curve_box.intersects(&tree.bounds(node).space) {
+                    continue;
+                }
+                let bounds = *tree.with_patch(node);
+                if !curve_box.intersects(&bounds.space) {
+                    continue;
+                }
+                if let (Some(patch), false) = (tree.approximation(node), bounds.is_coarse()) {
+                    let reach = piece.approximation.deviation + bounds.deviation + self.tol;
+                    let size = larger_exact(
+                        RIM_PLACE_SHARE * piece.size,
+                        reach,
+                        "a size of the places and the reach, the larger of which bounds them; a tie changes nothing",
+                    );
+                    places.extend(patch.patch.approaches(&piece.approximation.segment, reach, size));
+                    continue;
+                }
+                if compare_exact(
+                    bounds.space.diagonal(),
+                    min_size,
+                    "the size of a node against the bound at which the subdivision stops, a bound of the search",
+                ) == Ordering::Less
+                {
+                    // A node at the bottom without a patch: the probes decide.
+                    return None;
+                }
+                nodes.extend(tree.children(node));
+            }
+        }
+        places.sort_by(|x, y| {
+            compare_exact(
+                x.t0,
+                y.t0,
+                "starts of places, ends of pieces of subdivisions, sorted exactly",
+            )
+            .then(compare_exact(
+                x.t1,
+                y.t1,
+                "ends of places, ends of pieces of subdivisions, sorted exactly",
+            ))
+        });
+        // Runs: the places that follow each other with no gap to the farthest end before them.
+        let mut runs: Vec<&[Approach]> = Vec::new();
+        let (mut from, mut end) = (0, f64::NEG_INFINITY);
+        for (k, p) in places.iter().enumerate() {
+            if k > from
+                && compare_exact(
+                    p.t0,
+                    end,
+                    "the start of a place against the end of the run before, ends of pieces",
+                ) == Ordering::Greater
+            {
+                runs.push(&places[from..k]);
+                from = k;
+            }
+            end = larger_exact(end, p.t1, "ends of the places of a run, the last of which ends it");
+        }
+        if from < places.len() {
+            runs.push(&places[from..]);
+        }
+        if let [run] = runs.as_slice()
+            && compare_exact(run[0].t0, self.t0, "the start of a place against that of the range") != Ordering::Greater
+            && compare_exact(
+                run.iter()
+                    .map(|p| p.t1)
+                    .fold(self.t0, |a, b| larger_exact(a, b, "ends of places; a tie the same")),
+                self.t1,
+                "the end of the places against that of the range",
+            ) != Ordering::Less
+        {
+            return None;
+        }
+        let ranges: Vec<(f64, f64)> = runs
+            .iter()
+            .map(|run| {
+                let end = run.iter().map(|p| p.t1).fold(run[0].t1, |a, b| {
+                    larger_exact(a, b, "ends of the places of a run, the last of which ends it")
+                });
+                (run[0].t0, end)
+            })
+            .collect();
+        if ranges.is_empty() {
+            return Some(Ok(self.finish(Vec::new(), Vec::new())));
+        }
+        Some(self.general_over(&self.spans_about(&ranges), true))
+    }
+
+    /// The runs of spans of the probes ([`Job::probed_runs`]) that meet the ranges `ranges` of the curve, each as its
+    /// span boundaries: where the way on patches hands a run of places to the probes, they probe the spans about it as
+    /// the general way does, at the same start values, so that they decide it as it would.
+    ///
+    /// # Cost
+    /// Those of [`Job::probed_runs`]; one allocation per run.
+    fn spans_about(&self, ranges: &[(f64, f64)]) -> Vec<Vec<f64>> {
+        let meets = |w0: f64, w1: f64| {
+            ranges.iter().any(|&(lo, hi)| {
+                compare_exact(w0, hi, "a span against a run of places, ends of pieces") != Ordering::Greater
+                    && compare_exact(lo, w1, "a span against a run of places, ends of pieces") != Ordering::Greater
+            })
+        };
+        let mut runs: Vec<Vec<f64>> = Vec::new();
+        for spans in self.probed_runs().0 {
+            let mut open = false;
+            for w in spans.windows(2) {
+                if !meets(w[0], w[1]) {
+                    open = false;
+                    continue;
+                }
+                match runs.last_mut() {
+                    Some(run) if open => run.push(w[1]),
+                    _ => runs.push(vec![w[0], w[1]]),
+                }
+                open = true;
+            }
+        }
+        runs
     }
 }
 
@@ -1926,6 +2161,72 @@ mod tests {
             let exact = Vec2::new((t - piece.0) / (piece.1 - piece.0), node);
             assert!((uv - exact).length() < 1e-6, "at {t}: {uv:?} against {exact:?}");
         }
+    }
+
+    #[test]
+    fn the_way_on_patches_finds_the_points_of_the_probes_with_fewer_projections() {
+        // Lines and a circle through points of the loft at several angles, a line that passes it, and one that
+        // crosses it twice: the way on patches gives the points of the probes, which it runs on the spans about the
+        // places where the curve comes near only.
+        let (surface, ..) = loft_of_three();
+        let Surface::Loft(s) = &surface else {
+            unreachable!("a loft")
+        };
+        let face = s.defined_range();
+        let at = |u: f64, v: f64| surface.eval(u, v);
+        let normal = |u: f64, v: f64| surface.normal(u, v);
+        let twice = {
+            let (p, q) = (at(0.3, 0.4), at(0.7, 0.6));
+            line(p - (q - p), q - p)
+        };
+        let cases = [
+            (line(at(0.5, 0.7) - Vec3::Z * 0.5, Vec3::Z), 0.0, 1.0),
+            (line(at(0.2, 1.5) - normal(0.2, 1.5), normal(0.2, 1.5)), 0.0, 2.0),
+            (
+                line(
+                    at(0.8, 0.3) - (normal(0.8, 0.3) + Vec3::X) * 0.5,
+                    normal(0.8, 0.3) + Vec3::X,
+                ),
+                0.0,
+                1.5,
+            ),
+            (line(at(0.5, 1.0) + normal(0.5, 1.0) * 0.3, Vec3::X), -1.0, 1.0),
+            (twice, 0.0, 3.0),
+            (circle(Vec3::new(0.0, 0.0, 1.6), Vec3::Z, 1.2), 0.0, TAU),
+        ];
+        let mut totals = (0, 0);
+        for (curve, t0, t1) in cases {
+            let job = Job::new(&curve, &surface, t0, t1, face, TOL);
+            let record = |f: &dyn Fn()| {
+                let ((), r) = pm_trace::Trace::record(
+                    pm_trace::TraceLevel::Spans,
+                    "Test".to_string(),
+                    pm_trace::monotonic_clock,
+                    f,
+                );
+                r.expect("recorded").counters.get(pm_trace::Counter::Projections)
+            };
+            let probes = std::cell::RefCell::new(None);
+            let probed = record(&|| {
+                let (runs, pruned) = job.probed_runs();
+                *probes.borrow_mut() = Some(job.general_over(&runs, pruned).expect("the probes"));
+            });
+            let probes = probes.into_inner().expect("set");
+            let patched = Job::new(&curve, &surface, t0, t1, face, TOL);
+            let projected = record(&|| {
+                let x = patched.on_patches().expect("a way on patches").expect("no failure");
+                assert_eq!(x.points.len(), probes.points.len(), "{curve}: {x:?} against {probes:?}");
+                for (p, q) in x.points.iter().zip(&probes.points) {
+                    assert!(p.position.dist(q.position) < 1e-6, "{curve}: {p:?} against {q:?}");
+                    assert_eq!(p.contact, q.contact, "{curve}");
+                }
+                assert!(x.sections.is_empty());
+            });
+            assert!(projected <= probed, "{curve}: {projected} projections against {probed}");
+            totals = (totals.0 + projected, totals.1 + probed);
+        }
+        // The probes run on the spans about the places only.
+        assert!(totals.0 < totals.1, "{totals:?}");
     }
 
     #[test]

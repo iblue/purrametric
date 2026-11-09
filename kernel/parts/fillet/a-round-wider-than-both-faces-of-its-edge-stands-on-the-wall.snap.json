@@ -64,7 +64,7 @@
         "LeafCopies": 9,
         "Projections": 64,
         "RootSteps": 8,
-        "SurfaceEvaluations": 533,
+        "SurfaceEvaluations": 541,
         "SurfaceIntersections": 4
       }
     },
@@ -72,7 +72,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 23,
-        "CurveEvaluations": 17128,
+        "CurveEvaluations": 17158,
         "CurveSurfaceIntersections": 50,
         "Fits": 45,
         "LeafCopies": 10,
@@ -83,7 +83,7 @@
         "QuadratureIntervals": 12,
         "RootSteps": 1249,
         "SubdivisionPairs": 240,
-        "SurfaceEvaluations": 21583,
+        "SurfaceEvaluations": 21727,
         "SurfaceIntersections": 5
       }
     }

@@ -40,11 +40,12 @@ use std::cmp::Ordering;
 use std::f64::consts::PI;
 
 use pm_numerics::{
-    Box2, Vec2, Vec3, atan2, binomial, compare_exact, is_sliver, larger_exact, largest_exact, product_of_bounds, sqrt,
+    Box2, Vec2, Vec3, atan2, binomial, compare_exact, is_sliver, larger_exact, largest_exact, power_to_bernstein,
+    product_of_bounds, sqrt,
 };
 
-use crate::bernstein::Patch;
-use crate::eval::SurfaceEval;
+use crate::bernstein::{Patch, Segment};
+use crate::eval::{CurveEval, SurfaceEval};
 use crate::normal_cone::NormalCone;
 
 /// The degree of a Taylor patch in each direction: cubic, which holds the Taylor polynomial of degree 3 in two
@@ -410,6 +411,65 @@ pub(crate) fn bounds_over_halves(
     Some(bounds_over_halves(lower, halvings - 1, bounds)?.larger(bounds_over_halves(upper, halvings - 1, bounds)?))
 }
 
+/// A polynomial piece of a curve over [t0, t1] with the same parametrization and a certified bound of its deviation
+/// from the curve over that range, at equal parameters.
+///
+/// Invariant: the range of `segment` is the range asked; |C(t) − F(t)| ≤ `deviation` for every t of it. Established
+/// by [`crate::Curve::approximate`].
+///
+/// # Cost
+/// A [`Segment`] on the stack, about 0.7 KB.
+#[derive(Clone, Copy, Debug)]
+pub struct CurveApproximation {
+    /// The piece, polynomial, in Bernstein form over the range.
+    pub segment: Segment<Vec3>,
+    /// The bound of |C − F| over the range, in mm.
+    pub deviation: f64,
+}
+
+/// The cubic Taylor piece of `curve` over [t0, t1] about its middle with the certified bound of its deviation: the
+/// remainder of Lagrange M₄ · a⁴ / 4! with a the half width and M₄ the bound of |C⁗| over the range
+/// ([`CurveEval::derivative_bounds_to_fourth`]); where that is not finite (a knot within the range), the quadratic
+/// piece with M₃ · a³ / 3!. The argument of [`taylor_patch`] in one variable. Empty where the curve has no bounds of
+/// its higher derivatives or neither order is finite.
+///
+/// # Preconditions
+/// t0 < t1, both finite, in the domain of the curve.
+///
+/// # Cost
+/// One evaluation of the derivatives of the curve up to the third order, one call of
+/// [`CurveEval::derivative_bounds_to_fourth`], O(16) arithmetic; no allocation.
+pub(crate) fn taylor_segment(curve: &impl CurveEval, t0: f64, t1: f64) -> Option<CurveApproximation> {
+    let [_, _, third, fourth] = curve.derivative_bounds_to_fourth(t0, t1)?;
+    let a = (t1 - t0) / 2.0;
+    let (order, bound) = if fourth.is_finite() {
+        (4, fourth)
+    } else if third.is_finite() {
+        (3, third)
+    } else {
+        return None;
+    };
+    let middle = t0 + a;
+    let d = curve.derivatives(middle, order - 1);
+    // The Taylor coefficients dₖ = C⁽ᵏ⁾(m) / k! in t − m = (t1 − t0)(s − ½), expanded in powers of s ∈ [0, 1]:
+    // (s − ½)ᵏ = Σⱼ C(k, j) sʲ (−½)ᵏ⁻ʲ.
+    let mut power = [Vec3::ZERO; TAYLOR_DEGREE + 1];
+    let width = t1 - t0;
+    let power_of = |x: f64, n: usize| (0..n).fold(1.0, |p, _| p * x);
+    for (k, factorial) in FACTORIALS.iter().enumerate().take(order) {
+        let coefficient = d.at(k) * (power_of(width, k) / factorial);
+        for (j, slot) in power.iter_mut().enumerate().take(k + 1) {
+            *slot = *slot + coefficient * (binomial(k, j) * power_of(-0.5, k - j));
+        }
+    }
+    let mut points = [Vec3::ZERO; TAYLOR_DEGREE + 1];
+    power_to_bernstein(&power, &mut points);
+    Some(CurveApproximation {
+        segment: Segment::polynomial(t0, t1, &points),
+        deviation: product_of_bounds(bound, power_of(a, order) / FACTORIALS[order]),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,5 +587,38 @@ mod tests {
             bounds_over_halves(whole, 6, &jumping).expect("bounds").fourth,
             [f64::INFINITY; 5]
         );
+    }
+
+    #[test]
+    fn a_taylor_segment_holds_its_curve_within_its_deviation() {
+        use crate::{Circle, Curve, Frame, Line};
+        let line = Curve::Line(Line::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 0.6, 0.8)));
+        let exact = line.approximate(-2.0, 5.0).expect("a line has bounds");
+        assert_eq!(exact.deviation, 0.0);
+        let frame = Frame::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("a frame");
+        let circle = Curve::Circle(Circle::new(frame, 3.0));
+        let mut last = f64::INFINITY;
+        for (curve, t0, t1) in [
+            (&line, -2.0, 5.0),
+            (&circle, 0.3, 1.3),
+            (&circle, 0.3, 0.8),
+            (&circle, 0.3, 0.55),
+        ] {
+            let a = curve.approximate(t0, t1).expect("bounds");
+            for k in 0..=20 {
+                let t = t0 + (t1 - t0) * k as f64 / 20.0;
+                let off = curve.eval(t).dist(a.segment.value(t));
+                assert!(off <= a.deviation + 1e-12, "{off} > {} at {t}", a.deviation);
+            }
+            if curve == &circle {
+                // Halving the range lowers the bound by the fourth power of two.
+                assert!(
+                    a.deviation < last / 15.0 || last.is_infinite(),
+                    "{} after {last}",
+                    a.deviation
+                );
+                last = a.deviation;
+            }
+        }
     }
 }
