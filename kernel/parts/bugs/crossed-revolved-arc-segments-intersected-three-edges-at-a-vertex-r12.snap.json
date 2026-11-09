@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "67f17816b6d8f63f",
+  "hash": "69ac82649c8715bf",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -18,17 +18,17 @@
       "centroid": [
         -12.226922586705422,
         -67.29287346706482,
-        19.831369231951818
+        19.83136923195182
       ],
       "min": [
         -119.12733564193384,
         -238.3106572178772,
-        -7.783669769373055
+        -7.783669769373034
       ],
       "max": [
         72.14889192219778,
         9.693520801399274,
-        48.51442618234221
+        48.51442618234219
       ],
       "faceNames": [
         "Fillet 16 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 1)) ‹Revolve 1: Twin, Rank 2›)",
@@ -92,7 +92,7 @@
       "feature": "Fillet 16",
       "counters": {
         "Classifications": 57,
-        "CurveEvaluations": 33050,
+        "CurveEvaluations": 32899,
         "CurveSurfaceIntersections": 52,
         "Fits": 8,
         "LeafCopies": 22,
@@ -102,9 +102,9 @@
         "NotConverged": 68,
         "Projections": 3709,
         "QuadratureIntervals": 1525,
-        "RootSteps": 10767,
+        "RootSteps": 10903,
         "SubdivisionPairs": 499,
-        "SurfaceEvaluations": 53550,
+        "SurfaceEvaluations": 53399,
         "SurfaceIntersections": 6
       }
     }

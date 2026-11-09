@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "81664cfd2b056e0a",
+  "hash": "6ef10e475dd76aba",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -14,9 +14,9 @@
       "vertices": 4,
       "genus": 0,
       "volume": 2858508.1500008292,
-      "area": 116105.39010786911,
+      "area": 116105.3901078691,
       "centroid": [
-        6.1794805383819096e-12,
+        6.178731137840288e-12,
         -69.17461627395016,
         14.621430177076757
       ],
@@ -28,7 +28,7 @@
       "max": [
         78.12709814413807,
         71.80119538446195,
-        113.54220331903761
+        113.54220331903753
       ],
       "faceNames": [
         "Extrude 2 · Side(Sketch 2 / Arc 1)",
@@ -99,7 +99,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 15,
-        "CurveEvaluations": 36219,
+        "CurveEvaluations": 35449,
         "CurveSurfaceIntersections": 6,
         "Fits": 5,
         "LeafCopies": 9,
@@ -108,9 +108,9 @@
         "NewtonSteps": 1444,
         "Projections": 1724,
         "QuadratureIntervals": 858,
-        "RootSteps": 1495,
+        "RootSteps": 2110,
         "SubdivisionPairs": 324,
-        "SurfaceEvaluations": 60168,
+        "SurfaceEvaluations": 59920,
         "SurfaceIntersections": 1
       }
     }
