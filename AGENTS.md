@@ -4,7 +4,7 @@
 
 # Aktuelle Phase
 
-Wir implementieren. Der Code ist die Spezifikation: Namen, Schichten, Verträge und Algorithmen stehen als Doc-Kommentare am Code, und die Doku des Kernels wird daraus erzeugt. Jede Entscheidung steht mit ihrer Begründung als Doc-Kommentar an der Stelle, die sie betrifft.
+Wir implementieren und verbessern. Wir prüfen Performance und Robustheit und verbessern diese, ggf. indem wir ganze Teile ersetzen oder zusammenführen (Refactoring). Neue Features folgen erst, wenn die bestehenden stabil sind.
 
 # Sprache
 
