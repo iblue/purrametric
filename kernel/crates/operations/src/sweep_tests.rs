@@ -7,6 +7,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use pm_analysis::prelude::*;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
+use pm_geometric_algorithms::Hints;
 use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, CurveEval, Frame, Line, PCurveEval, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::{Transform, Vec3, sin, tan};
@@ -1038,17 +1039,18 @@ fn the_side_face_of_a_square_twisted_by_a_quarter_turn_meets_a_plane_across_the_
         .collect();
     assert_eq!(corners.len(), 4);
     for through in [Vec::new(), corners] {
+        let count = through.len();
         let x = world
             .face(side)
-            .intersect(world.face(plane), &through, &[])
+            .intersect(
+                world.face(plane),
+                &Hints {
+                    through,
+                    ..Hints::default()
+                },
+            )
             .expect("converges");
-        assert_eq!(
-            x.pieces.len(),
-            4,
-            "with {} points through: {:?}",
-            through.len(),
-            x.pieces
-        );
+        assert_eq!(x.pieces.len(), 4, "with {count} points through: {:?}", x.pieces);
         for piece in &x.pieces {
             let (a, b) = (piece.pcurve_a.eval(piece.t0), piece.pcurve_a.eval(piece.t1));
             assert!((a.x - b.x).abs() > 0.99, "from one rim to the other: {a:?} to {b:?}");

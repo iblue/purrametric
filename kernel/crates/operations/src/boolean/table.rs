@@ -13,7 +13,9 @@ use pm_face_algorithms::LaneIndex;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionBranch, IntersectionPoint, Orientation, PointKind};
+use pm_geometric_algorithms::{
+    BranchEnds, Contact, Hints, IntersectionBranch, IntersectionPoint, Orientation, PointKind,
+};
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval, representative_in};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify,
@@ -598,8 +600,12 @@ impl Table {
                 return Ok(());
             }
         }
-        let positions: Vec<Vec3> = through.iter().map(|&i| self.events[i].position).collect();
-        let x = fa.intersect(fb, &positions, &known)?;
+        let hints = Hints {
+            through: through.iter().map(|&i| self.events[i].position).collect(),
+            known,
+            touching: Vec::new(),
+        };
+        let x = fa.intersect(fb, &hints)?;
         let mut event_of_point: BTreeMap<usize, usize> = BTreeMap::new();
         for (k, p) in x.points.iter().enumerate() {
             match p.hint {

@@ -8,6 +8,7 @@
 //! body only the nearest hit, the crossings of a line every hit on its own, each entering, leaving or undecided.
 
 use pm_errors::{Bug, BugKind};
+use pm_geometric_algorithms::Hints;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Line};
 use pm_naming::Name;
@@ -428,7 +429,7 @@ pub(crate) fn crosses_itself(body: BodyRef<'_>) -> bool {
             box_a.intersects(box_b)
                 && edges_a.is_disjoint(edges_b)
                 && vertices_a.is_disjoint(vertices_b)
-                && a.intersect(*b, &[], &[]).is_ok_and(|x| !x.pieces.is_empty())
+                && a.intersect(*b, &Hints::default()).is_ok_and(|x| !x.pieces.is_empty())
         })
     })
 }

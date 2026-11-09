@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, SQRT_2, TAU};
 use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, CurveSurfacePoint, IntersectionBranch, IntersectionError, Orientation, PointKind,
+    BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, Orientation, PointKind,
 };
 use pm_geometry::{
     Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, Surface, Torus,
@@ -809,7 +809,13 @@ fn two_overlapping_boxes_cut_a_face_in_pieces_inside_both() {
     let through = vec![Vec3::new(0.5, 0.25, 1.0), Vec3::new(0.5, 0.75, 1.0)];
     let x = world
         .face(top_a)
-        .intersect(world.face(left_b), &through, &[])
+        .intersect(
+            world.face(left_b),
+            &Hints {
+                through,
+                ..Hints::default()
+            },
+        )
         .expect("two planes");
     assert_eq!(x.pieces.len(), 1);
     let piece = &x.pieces[0];
@@ -851,7 +857,13 @@ fn a_plane_cutting_a_cylinder_less_deeply_than_an_edge_question_touches_it_as_th
     let touch = ring.points[0].position;
     let x = world
         .face(mantle)
-        .intersect(world.face(side), &[touch], &[])
+        .intersect(
+            world.face(side),
+            &Hints {
+                through: vec![touch],
+                ..Hints::default()
+            },
+        )
         .expect("a cylinder and a plane");
     assert_eq!(x.pieces.len(), 1, "one line where the side touches the mantle, not two");
     assert_eq!(x.pieces[0].contact, Contact::Tangential);
@@ -1309,7 +1321,7 @@ fn a_piece_grazing_the_boundary_of_a_face_at_its_middle_lies_outside_by_its_othe
     );
     let x = world
         .face(strip)
-        .intersect(world.face(square), &[], &[])
+        .intersect(world.face(square), &Hints::default())
         .expect("the piece lies outside the square");
     assert!(x.pieces.is_empty(), "{:?}", x.pieces);
     // The general case: the square moved a millimetre off the cylinder, no tolerance involved, the same answer.
@@ -1319,7 +1331,7 @@ fn a_piece_grazing_the_boundary_of_a_face_at_its_middle_lies_outside_by_its_othe
     );
     let x = world
         .face(strip)
-        .intersect(world.face(apart), &[], &[])
+        .intersect(world.face(apart), &Hints::default())
         .expect("nothing to find");
     assert!(x.pieces.is_empty());
 }
@@ -1349,12 +1361,18 @@ fn a_piece_along_the_boundary_of_a_face_from_a_point_of_the_hints_is_the_touch_t
     let touch = Vec3::new(10.0, 0.0, 0.0);
     let x = world
         .face(strip)
-        .intersect(world.face(face), &[touch], &[])
+        .intersect(
+            world.face(face),
+            &Hints {
+                through: vec![touch],
+                ..Hints::default()
+            },
+        )
         .expect("the piece lies in the zone of the touch");
     assert!(x.pieces.is_empty(), "{:?}", x.pieces);
     assert!(x.points.iter().any(|p| p.hint == Some(0)), "{:?}", x.points);
     // Without the point of the hints the edges found nothing there, and a piece along the boundary contradicts them.
-    let unexplained = world.face(strip).intersect(world.face(face), &[], &[]);
+    let unexplained = world.face(strip).intersect(world.face(face), &Hints::default());
     assert!(
         matches!(unexplained, Err(IntersectionError::NotConverged(_))),
         "{unexplained:?}"
@@ -1373,7 +1391,13 @@ fn a_piece_along_the_boundary_of_a_face_from_a_point_of_the_hints_is_the_touch_t
     );
     let x = world
         .face(strip)
-        .intersect(world.face(apart), &[touch], &[])
+        .intersect(
+            world.face(apart),
+            &Hints {
+                through: vec![touch],
+                ..Hints::default()
+            },
+        )
         .expect("nothing to find");
     assert!(x.pieces.is_empty());
 }
@@ -1395,7 +1419,7 @@ fn a_touch_is_a_point_of_two_faces_only_where_it_lies_in_both() {
         ],
     );
     let torus = world.face(box_face(&world, body, 0));
-    let x = torus.intersect(world.face(about), &[], &[]).expect("a touch");
+    let x = torus.intersect(world.face(about), &Hints::default()).expect("a touch");
     assert!(x.pieces.is_empty());
     assert_eq!(x.points.len(), 1, "{:?}", x.points);
     assert_eq!(x.points[0].kind, PointKind::Touching);
@@ -1403,7 +1427,7 @@ fn a_touch_is_a_point_of_two_faces_only_where_it_lies_in_both() {
     // in which the surfaces stay within the tolerance.
     let zone = pm_numerics::sqrt(2.0 * tolerance(torus, world.face(about)));
     assert!(x.points[0].position.length() <= zone, "{:?}", x.points[0]);
-    let x = torus.intersect(world.face(holed), &[], &[]).expect("nothing");
+    let x = torus.intersect(world.face(holed), &Hints::default()).expect("nothing");
     assert_eq!(x, FaceIntersection::default());
 }
 
@@ -1876,7 +1900,14 @@ fn a_known_branch_comes_back_as_a_piece_marked_known() {
     let through = vec![curve.eval(edge.t0()), curve.eval(edge.t1())];
     let x = world
         .face(top_a)
-        .intersect(world.face(side_b), &through, &[known])
+        .intersect(
+            world.face(side_b),
+            &Hints {
+                through,
+                known: vec![known],
+                touching: Vec::new(),
+            },
+        )
         .expect("two planes");
     assert_eq!(
         x.pieces.len(),
@@ -1935,7 +1966,13 @@ fn faces_whose_boxes_miss_by_rounding_are_searched_along_their_known_edge() {
     };
     let x = world
         .face(top_a)
-        .intersect(world.face(mantle), &[], &[known])
+        .intersect(
+            world.face(mantle),
+            &Hints {
+                known: vec![known],
+                ..Hints::default()
+            },
+        )
         .expect("a plane across a cylinder");
     assert_eq!(x.pieces.len(), 1, "the known circle");
     assert_eq!(x.pieces[0].known, Some(0));

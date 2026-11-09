@@ -15,8 +15,8 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Plane, Surface, SurfaceEval};
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify as classify_value, compare_exact,
-    compare_parameters, larger_tolerance, same_parameter,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec2, classify as classify_value, compare_exact, compare_parameters,
+    larger_tolerance, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceRef, Facing};
@@ -60,13 +60,9 @@ fn pair_tolerance(a: f64, b: f64) -> f64 {
 /// boxes decide by an ulp whether the faces are searched; dropping pieces that short, which hides a contradiction
 /// where a piece lies along an edge; and growing the boxes of the faces themselves, which every other search reads as
 /// well.
-pub(crate) fn intersect(
-    a: FaceRef<'_>,
-    b: FaceRef<'_>,
-    through: &[Vec3],
-    known: &[IntersectionBranch],
-) -> Result<FaceIntersection, IntersectionError> {
+pub(crate) fn intersect(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints) -> Result<FaceIntersection, IntersectionError> {
     Trace::count(Counter::FaceIntersections, 1);
+    let (through, known) = (&hints.through, &hints.known);
     let tol = tolerance(a, b);
     let space = a.space_box().expanded(tol).intersection(&b.space_box().expanded(tol));
     if space.is_empty() && known.is_empty() && through.is_empty() {
@@ -82,12 +78,7 @@ pub(crate) fn intersect(
         uv_b: b.uv_box(),
         space,
     };
-    let hints = Hints {
-        through: through.to_vec(),
-        known: known.to_vec(),
-        touching: Vec::new(),
-    };
-    let x = a.surface().intersect(b.surface(), &region, &hints, tol)?;
+    let x = a.surface().intersect(b.surface(), &region, hints, tol)?;
     let mut pieces = Vec::new();
     for (i, branch) in x.branches.iter().enumerate() {
         let piece = |known: Option<usize>| FacePiece {

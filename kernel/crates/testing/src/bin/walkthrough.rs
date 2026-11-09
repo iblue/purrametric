@@ -1163,10 +1163,10 @@ fn run_intersection_model(model: &str, p: f64) -> Stopped {
 fn run_intersection_test(test: &IntersectionTest) -> Stopped {
     let run = |level: TraceLevel| {
         let (world, [a, b]) = test.sheets().expect("the sheets of the test");
-        let through = test.through();
+        let hints = test.hints().expect("the hints of the test");
         let (result, record) = Trace::record(level, test.name.clone(), monotonic_clock, || {
             catch_unwind(AssertUnwindSafe(|| {
-                world.face(a).intersect(world.face(b), &through, &[]).map(|f| {
+                world.face(a).intersect(world.face(b), &hints).map(|f| {
                     let points: Vec<String> = f
                         .points
                         .iter()

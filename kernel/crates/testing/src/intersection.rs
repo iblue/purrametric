@@ -11,6 +11,16 @@
 //!   ```text
 //!   description = "Why the case matters, and why its result has the pieces and points it has."
 //!   through = [[0.0, 0.0, 6.0]]           # points every piece through which is split there, optional
+//!   touching = [0]                        # indices into `through` where the surfaces touch, optional
+//!
+//!   [[known]]                             # branches known to the caller, taken over, optional
+//!   curve = { type = "line", origin = [0.0, 0.0, 6.0], direction = [0.0, 1.0, 0.0] }   # a curve, see below
+//!   pcurve_a = { type = "line", origin = [0.0, 0.5], direction = [1.0, 0.0] }          # line or nurbs in (u, v)
+//!   pcurve_b = { type = "line", origin = [0.5, 0.0], direction = [0.0, 1.0] }          # over the same parameter
+//!   range = [0.0, 1.0]
+//!   ends = [0, 1]                         # indices into `through`; without, a closed branch
+//!   contact = "tangential"                # or "transversal", the default
+//!   deviation = 0.0                       # optional
 //!
 //!   [a]                                   # the first face, a sheet of one face
 //!   facing = "outward"                    # or "inward": the normal of the face against that of the surface
@@ -29,8 +39,19 @@
 //!   #   list of points along v), weights (the same shape, optional: not rational)
 //!   # type = "blend": range = [t0, t1] of the edge; radius = r, or [r0, r1] growing linearly along the arc length
 //!   #   of the edge; [b.surface.left] and [b.surface.right] with side = "negative" or "positive" (where the centre
-//!   #   lies against the normal of the support) and surface = an analytic surface; [b.surface.edge] with
-//!   #   type = "line" (origin, direction) or type = "circle" (origin, axis, x, radius)
+//!   #   lies against the normal of the support) and surface = an analytic surface; [b.surface.edge] a curve
+//!   # type = "extrusion": profile = a curve, direction (made a unit vector)
+//!   # type = "sweep": profile and spine = curves, binormal (the normal of the plane of the spine), at = the
+//!   #   parameter of the spine where the profile lies as given (0 by default), twist = a rate in radians per length
+//!   #   (0 by default)
+//!   # type = "loft": sections = [{ curve = a curve, map = [t_start, t_end] or { t_start, t_end, slope_start,
+//!   #   slope_end } }], nodes = the parameter v of each section
+//!   # type = "guided_loft": sections and nodes as for a loft, and guidance = { type = "ring", guide, centres,
+//!   #   normals } or { type = "span", anchors, normals, between = [i, j], fractions = [f0, f1] }; an anchor is
+//!   #   { type = "guide", chain, closed (false by default), parameters } or { type = "kept", points }, a guide of a
+//!   #   ring { chain, closed, parameters }, a chain a list of { curve, range = [t0, t1], reversed (false by default) }
+//!   # A curve: type = "line" (origin, direction), "circle" (origin, axis, x, radius), "ellipse" (origin, axis, x,
+//!   #   major, minor) or "nurbs" (degree, knots complete and clamped, points, weights optional).
 //!
 //!   [expect]                              # hard expectations, optional
 //!   pieces = 1
@@ -74,10 +95,12 @@ use std::sync::Arc;
 use pm_errors::{Bug, BugPayload};
 use pm_face_algorithms::FaceIntersection;
 use pm_face_algorithms::prelude::*;
-use pm_geometric_algorithms::{BranchEnds, Contact, IntersectionError, PointKind};
+use pm_geometric_algorithms::{BranchEnds, Contact, Hints, IntersectionBranch, IntersectionError, PointKind};
 use pm_geometry::{
-    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Cone, Curve, CurveEval, Cylinder, Frame, KnotVector,
-    Law, Line, NormalSide, NurbsSurface, Plane, Sample, Sphere, Surface, Torus,
+    BlendSection, BlendStart, BlendSupport, BlendSurface, ChainPiece, Circle, Cone, Curve, CurveChain, CurveEval,
+    Cylinder, Ellipse, ExtrusionSurface, Frame, GuidedLoftSurface, KnotVector, Law, Line, Line2, LoftAnchor, LoftBlend,
+    LoftGuidance, LoftGuide, LoftSection, LoftSurface, NormalSide, NurbsCurve, NurbsCurve2, NurbsSurface, PCurve,
+    Plane, Sample, SectionMap, Sphere, Surface, SweepSurface, Torus, Twist,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{BitHash, StableHasher, Vec2, Vec3, compare_exact, equal_exact, part_bounds};
@@ -149,6 +172,17 @@ impl IntersectionTest {
     fn read(parts: &Path, path: PathBuf, text: &str) -> Result<IntersectionTest, DiscoveryError> {
         let file: IntersectionFile =
             toml::from_str(text).map_err(|e| DiscoveryError::Expectations(path.clone(), e.to_string()))?;
+        let outside = file.indices_outside_through();
+        if !outside.is_empty() {
+            return Err(DiscoveryError::Expectations(
+                path,
+                format!(
+                    "the indices {outside:?} of `touching` or of the ends of known branches lie beyond the {} \
+                     points of `through`",
+                    file.through.len()
+                ),
+            ));
+        }
         let budget = match &file.budget {
             Some(table) => {
                 Budget::read(table, Some(INTERSECT)).map_err(|e| DiscoveryError::Expectations(path.clone(), e))?
@@ -205,9 +239,13 @@ impl IntersectionTest {
         Ok((world, [faces[0], faces[1]]))
     }
 
-    /// The points every piece through which is split there.
-    pub fn through(&self) -> Vec<Vec3> {
-        self.file.through.iter().map(|&p| Vec3::from(p)).collect()
+    /// The hints of the intersection: the points every piece through which is split there, the known branches and
+    /// the points of those at which the surfaces touch.
+    ///
+    /// # Errors
+    /// A text for the developer if a curve of a known branch cannot be built.
+    pub fn hints(&self) -> Result<Hints, String> {
+        self.file.hints()
     }
 }
 
@@ -321,10 +359,10 @@ impl TestRunner {
 fn intersect(test: &IntersectionTest, level: TraceLevel) -> Result<Intersected, String> {
     let (world, [a, b]) = Bug::guard(|| test.sheets())
         .map_err(|bug| format!("building the sheets aborts with the bug {:?}: {}", bug.kind, bug.detail))??;
-    let through = test.through();
+    let hints = test.hints()?;
     let start = monotonic_clock();
     let (result, record) = Trace::record(level, INTERSECT.to_string(), monotonic_clock, || {
-        Bug::guard(|| world.face(a).intersect(world.face(b), &through, &[]))
+        Bug::guard(|| world.face(a).intersect(world.face(b), &hints))
     });
     let nanos = monotonic_clock().saturating_sub(start);
     Ok(Intersected { result, record, nanos })
@@ -498,10 +536,96 @@ struct IntersectionFile {
     description: String,
     #[serde(default)]
     through: Vec<[f64; 3]>,
+    #[serde(default)]
+    touching: Vec<usize>,
+    #[serde(default)]
+    known: Vec<KnownFile>,
     a: FaceFile,
     b: FaceFile,
     expect: Option<ExpectFile>,
     budget: Option<toml::Table>,
+}
+
+impl IntersectionFile {
+    /// The hints of the file as the intersection takes them: `through`, the known branches built and `touching`.
+    ///
+    /// # Errors
+    /// A text for the developer if a curve of a known branch cannot be built.
+    fn hints(&self) -> Result<Hints, String> {
+        let known = self
+            .known
+            .iter()
+            .enumerate()
+            .map(|(i, k)| k.build().map_err(|e| format!("the known branch {i}: {e}")))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Hints {
+            through: self.through.iter().map(|&p| Vec3::from(p)).collect(),
+            known,
+            touching: self.touching.clone(),
+        })
+    }
+
+    /// The indices the file gives that do not lie in `through`: of `touching` and of the ends of the known branches.
+    /// They break a precondition of the intersection; a file with one is refused when it is read.
+    fn indices_outside_through(&self) -> Vec<usize> {
+        let ends = self.known.iter().flat_map(|k| k.ends.into_iter().flatten());
+        self.touching
+            .iter()
+            .copied()
+            .chain(ends)
+            .filter(|&i| i >= self.through.len())
+            .collect()
+    }
+}
+
+/// A known branch as written: its curve in space, its curves in both parameter planes over the same parameter, its
+/// range, the indices of its ends in `through` (none: closed), its contact and its deviation.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KnownFile {
+    curve: CurveFile,
+    pcurve_a: Curve2File,
+    pcurve_b: Curve2File,
+    range: [f64; 2],
+    ends: Option<[usize; 2]>,
+    #[serde(default)]
+    contact: ContactFile,
+    #[serde(default)]
+    deviation: f64,
+}
+
+impl KnownFile {
+    /// The branch.
+    ///
+    /// # Errors
+    /// A text for the developer if a curve cannot be built.
+    fn build(&self) -> Result<IntersectionBranch, String> {
+        Ok(IntersectionBranch {
+            curve: self.curve.build()?,
+            pcurve_a: self.pcurve_a.build()?,
+            pcurve_b: self.pcurve_b.build()?,
+            t0: self.range[0],
+            t1: self.range[1],
+            ends: match self.ends {
+                Some([start, end]) => BranchEnds::Open(start, end),
+                None => BranchEnds::Closed,
+            },
+            contact: match self.contact {
+                ContactFile::Transversal => Contact::Transversal,
+                ContactFile::Tangential => Contact::Tangential,
+            },
+            deviation: self.deviation,
+        })
+    }
+}
+
+/// The contact of a known branch as written.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ContactFile {
+    #[default]
+    Transversal,
+    Tangential,
 }
 
 /// One face as written: its surface, the polygon in its parameter plane with the holes, the facing.
@@ -578,9 +702,32 @@ enum SurfaceFile {
     Blend {
         left: Box<SupportFile>,
         right: Box<SupportFile>,
-        edge: EdgeFile,
+        edge: CurveFile,
         radius: RadiusFile,
         range: [f64; 2],
+    },
+    Extrusion {
+        profile: CurveFile,
+        direction: [f64; 3],
+    },
+    Sweep {
+        profile: CurveFile,
+        spine: CurveFile,
+        binormal: [f64; 3],
+        #[serde(default)]
+        at: f64,
+        #[serde(default)]
+        twist: f64,
+    },
+    Loft {
+        sections: Vec<SectionFile>,
+        nodes: Vec<f64>,
+    },
+    #[serde(rename = "guided_loft")]
+    GuidedLoft {
+        sections: Vec<SectionFile>,
+        nodes: Vec<f64>,
+        guidance: GuidanceFile,
     },
 }
 
@@ -600,10 +747,103 @@ enum SideFile {
     Negative,
 }
 
-/// The edge of a blend as written.
+/// A section of a loft as written: its curve and the map from the parameter of the loft across onto it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SectionFile {
+    curve: CurveFile,
+    map: MapFile,
+}
+
+/// The map of a section as written: affine between the parameters of its ends, or the cubic of its ends and slopes.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(untagged)]
+enum MapFile {
+    Affine([f64; 2]),
+    Hermite {
+        t_start: f64,
+        t_end: f64,
+        slope_start: f64,
+        slope_end: f64,
+    },
+}
+
+impl From<MapFile> for SectionMap {
+    fn from(m: MapFile) -> SectionMap {
+        match m {
+            MapFile::Affine([t_start, t_end]) => SectionMap::Affine { t_start, t_end },
+            MapFile::Hermite {
+                t_start,
+                t_end,
+                slope_start,
+                slope_end,
+            } => SectionMap::Hermite {
+                t_start,
+                t_end,
+                slope_start,
+                slope_end,
+            },
+        }
+    }
+}
+
+/// What a guided loft follows, as written.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
-enum EdgeFile {
+enum GuidanceFile {
+    Ring {
+        guide: GuideFile,
+        centres: Vec<[f64; 3]>,
+        normals: Vec<[f64; 3]>,
+    },
+    Span {
+        anchors: Vec<AnchorFile>,
+        normals: Vec<[f64; 3]>,
+        between: [usize; 2],
+        fractions: [f64; 2],
+    },
+}
+
+/// An anchor of a stretch of a guided loft as written: a guide, or the points of a vertex that stays.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+enum AnchorFile {
+    Guide {
+        chain: Vec<ChainPieceFile>,
+        #[serde(default)]
+        closed: bool,
+        parameters: Vec<f64>,
+    },
+    Kept {
+        points: Vec<[f64; 3]>,
+    },
+}
+
+/// The guide of a ring of a guided loft as written: the pieces of its chain, whether it is closed, and per section the
+/// parameter of the chain where it meets the section.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GuideFile {
+    chain: Vec<ChainPieceFile>,
+    #[serde(default)]
+    closed: bool,
+    parameters: Vec<f64>,
+}
+
+/// A piece of the chain of a guide as written.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChainPieceFile {
+    curve: CurveFile,
+    range: [f64; 2],
+    #[serde(default)]
+    reversed: bool,
+}
+
+/// A curve in space as written; see the module.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+enum CurveFile {
     Line {
         origin: [f64; 3],
         direction: [f64; 3],
@@ -613,6 +853,37 @@ enum EdgeFile {
         axis: [f64; 3],
         x: Option<[f64; 3]>,
         radius: f64,
+    },
+    Ellipse {
+        origin: [f64; 3],
+        axis: [f64; 3],
+        x: Option<[f64; 3]>,
+        major: f64,
+        minor: f64,
+    },
+    Nurbs {
+        degree: usize,
+        knots: Vec<f64>,
+        points: Vec<[f64; 3]>,
+        #[serde(default)]
+        weights: Vec<f64>,
+    },
+}
+
+/// A curve in a parameter plane as written: a line or a NURBS curve.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+enum Curve2File {
+    Line {
+        origin: [f64; 2],
+        direction: [f64; 2],
+    },
+    Nurbs {
+        degree: usize,
+        knots: Vec<f64>,
+        points: Vec<[f64; 2]>,
+        #[serde(default)]
+        weights: Vec<f64>,
     },
 }
 
@@ -673,16 +944,39 @@ fn frame(origin: [f64; 3], axis: [f64; 3], x: Option<[f64; 3]>) -> Result<Frame,
     }
 }
 
+/// The unit vector along `v` as a test file gives it.
+///
+/// # Errors
+/// A text for the developer naming `what` if `v` is zero.
+fn unit(v: [f64; 3], what: &str) -> Result<Vec3, String> {
+    Vec3::from(v)
+        .normalized()
+        .ok_or_else(|| format!("the {what} is not zero"))
+}
+
+/// The knots of a NURBS of `degree` as a test file gives them, complete and clamped.
+///
+/// # Errors
+/// A text for the developer if they are no valid knot vector of that degree.
+fn knots(degree: usize, k: &[f64]) -> Result<Arc<KnotVector>, String> {
+    KnotVector::new(degree, k.to_vec(), false)
+        .map(Arc::new)
+        .map_err(|e| format!("the knots {k:?}: {e:?}"))
+}
+
 impl SurfaceFile {
     /// The surface; a blend surface is the procedural one, fitted over the range of its edge.
     ///
     /// Decision: a blend is always built as [`BlendSurface`], also where [`Surface::blend`] would fold it to a cylinder
     /// or a torus: the analytic surfaces have tests of their own type, and the procedural surface is the one whose
-    /// intersections the blends of the kernel spend their time in.
+    /// intersections the blends of the kernel spend their time in. Likewise an extrusion, a sweep, a loft and a guided
+    /// loft are built as what they are, also where a closed form describes the same surface.
     ///
     /// # Errors
     /// A text for the developer if the data do not make a surface: an axis parallel to its hint, knots or points of a
-    /// NURBS that do not fit, a blend without a cross section, a support of a blend that is not analytic.
+    /// NURBS that do not fit, a blend without a cross section, a support of a blend that is not analytic, a direction
+    /// that is zero, counts of a loft that differ. Data that break a precondition of a procedural surface (a guide
+    /// that misses its sections) abort its constructor, which the test reports as a bug of building its sheets.
     fn build(&self) -> Result<Surface, String> {
         Ok(match *self {
             SurfaceFile::Plane { origin, axis, x } => Surface::Plane(Plane::new(frame(origin, axis, x)?)),
@@ -719,12 +1013,9 @@ impl SurfaceFile {
                 ref points,
                 ref weights,
             } => {
-                let knots = |d: usize, k: &[f64]| {
-                    KnotVector::new(d, k.to_vec(), false).map_err(|e| format!("the knots {k:?}: {e:?}"))
-                };
                 let nurbs = NurbsSurface::new(
-                    Arc::new(knots(degree[0], u_knots)?),
-                    Arc::new(knots(degree[1], v_knots)?),
+                    knots(degree[0], u_knots)?,
+                    knots(degree[1], v_knots)?,
                     points.iter().flatten().map(|&p| Vec3::from(p)).collect(),
                     weights.iter().flatten().copied().collect(),
                 )
@@ -773,35 +1064,203 @@ impl SurfaceFile {
                 .map_err(|e| format!("the blend: {e:?}"))?;
                 Surface::Blend(Arc::new(blend))
             }
+            SurfaceFile::Extrusion { ref profile, direction } => Surface::Extrusion(Arc::new(ExtrusionSurface::new(
+                profile.build()?,
+                unit(direction, "direction of an extrusion")?,
+            ))),
+            SurfaceFile::Sweep {
+                ref profile,
+                ref spine,
+                binormal,
+                at,
+                twist,
+            } => Surface::Sweep(Arc::new(SweepSurface::new(
+                profile.build()?,
+                spine.build()?,
+                unit(binormal, "binormal of a sweep")?,
+                at,
+                Twist::Rate(twist),
+            ))),
+            SurfaceFile::Loft {
+                ref sections,
+                ref nodes,
+            } => Surface::Loft(Arc::new(loft(sections, nodes)?)),
+            SurfaceFile::GuidedLoft {
+                ref sections,
+                ref nodes,
+                ref guidance,
+            } => Surface::GuidedLoft(Arc::new(GuidedLoftSurface::new(
+                loft(sections, nodes)?,
+                guidance.build()?,
+            ))),
         })
     }
 }
 
-impl EdgeFile {
+/// The loft through `sections` at the parameters `nodes` along it.
+///
+/// # Errors
+/// A text for the developer if a curve cannot be built or the counts differ.
+fn loft(sections: &[SectionFile], nodes: &[f64]) -> Result<LoftSurface, String> {
+    if sections.len() != nodes.len() {
+        return Err(format!(
+            "a loft of {} sections has as many nodes, not {}",
+            sections.len(),
+            nodes.len()
+        ));
+    }
+    let sections = sections
+        .iter()
+        .map(|s| Ok(LoftSection::new(s.curve.build()?, s.map.into())))
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(LoftSurface::new(sections, LoftBlend::new(nodes)))
+}
+
+impl GuidanceFile {
+    /// The guidance.
+    ///
+    /// # Errors
+    /// A text for the developer if a curve or a normal cannot be built.
+    fn build(&self) -> Result<LoftGuidance, String> {
+        let normals = |n: &[[f64; 3]]| {
+            n.iter()
+                .map(|&v| unit(v, "normal of a section"))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        Ok(match self {
+            GuidanceFile::Ring {
+                guide: g,
+                centres,
+                normals: n,
+            } => LoftGuidance::Ring {
+                guide: guide(&g.chain, g.closed, &g.parameters)?,
+                centres: centres.iter().map(|&c| Vec3::from(c)).collect(),
+                normals: normals(n)?,
+            },
+            GuidanceFile::Span {
+                anchors,
+                normals: n,
+                between,
+                fractions,
+            } => LoftGuidance::Span {
+                anchors: anchors
+                    .iter()
+                    .map(|a| {
+                        Ok(match a {
+                            AnchorFile::Guide {
+                                chain,
+                                closed,
+                                parameters,
+                            } => LoftAnchor::Guide(guide(chain, *closed, parameters)?),
+                            AnchorFile::Kept { points } => {
+                                LoftAnchor::Kept(points.iter().map(|&p| Vec3::from(p)).collect())
+                            }
+                        })
+                    })
+                    .collect::<Result<Vec<_>, String>>()?,
+                normals: normals(n)?,
+                between: *between,
+                fractions: *fractions,
+            },
+        })
+    }
+}
+
+/// The guide along the pieces `chain`, closed or not, meeting the sections at `parameters` of the chain.
+///
+/// # Errors
+/// A text for the developer if a curve cannot be built or the chain is empty.
+fn guide(chain: &[ChainPieceFile], closed: bool, parameters: &[f64]) -> Result<LoftGuide, String> {
+    if chain.is_empty() {
+        return Err("the chain of a guide has a piece".to_string());
+    }
+    let pieces = chain
+        .iter()
+        .map(|p| Ok(ChainPiece::new(p.curve.build()?, p.range[0], p.range[1], p.reversed)))
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(LoftGuide {
+        chain: CurveChain::new(pieces, closed),
+        parameters: parameters.to_vec(),
+        alone: None,
+    })
+}
+
+impl CurveFile {
     /// The curve.
     ///
     /// # Errors
-    /// A text for the developer if a direction or an axis is zero or parallel to its hint.
+    /// A text for the developer if a direction or an axis is zero or parallel to its hint, or the knots or points of
+    /// a NURBS do not fit.
     fn build(&self) -> Result<Curve, String> {
         Ok(match *self {
-            EdgeFile::Line { origin, direction } => {
-                let d = Vec3::from(direction)
-                    .normalized()
-                    .ok_or("the direction of a line is not zero")?;
-                Curve::Line(Line::new(Vec3::from(origin), d))
+            CurveFile::Line { origin, direction } => {
+                Curve::Line(Line::new(Vec3::from(origin), unit(direction, "direction of a line")?))
             }
-            EdgeFile::Circle {
+            CurveFile::Circle {
                 origin,
                 axis,
                 x,
                 radius,
             } => Curve::Circle(Circle::new(frame(origin, axis, x)?, radius)),
+            CurveFile::Ellipse {
+                origin,
+                axis,
+                x,
+                major,
+                minor,
+            } => Curve::Ellipse(Ellipse::new(frame(origin, axis, x)?, major, minor)),
+            CurveFile::Nurbs {
+                degree,
+                knots: ref k,
+                ref points,
+                ref weights,
+            } => Curve::Nurbs(Arc::new(
+                NurbsCurve::new(
+                    knots(degree, k)?,
+                    points.iter().map(|&p| Vec3::from(p)).collect(),
+                    weights.clone(),
+                )
+                .map_err(|e| format!("the NURBS curve: {e:?}"))?,
+            )),
+        })
+    }
+}
+
+impl Curve2File {
+    /// The curve in the parameter plane.
+    ///
+    /// # Errors
+    /// A text for the developer if a direction is zero, or the knots or points of a NURBS do not fit.
+    fn build(&self) -> Result<PCurve, String> {
+        Ok(match *self {
+            Curve2File::Line { origin, direction } => {
+                let d = Vec2::from(direction);
+                if equal_exact(&d, &Vec2::ZERO, "a direction as a test file gives it, checked as given") {
+                    return Err("the direction of a line in a parameter plane is not zero".to_string());
+                }
+                PCurve::Line2(Line2::new(Vec2::from(origin), d))
+            }
+            Curve2File::Nurbs {
+                degree,
+                knots: ref k,
+                ref points,
+                ref weights,
+            } => PCurve::Nurbs2(Arc::new(
+                NurbsCurve2::new(
+                    knots(degree, k)?,
+                    points.iter().map(|&p| Vec2::from(p)).collect(),
+                    weights.clone(),
+                )
+                .map_err(|e| format!("the NURBS curve in a parameter plane: {e:?}"))?,
+            )),
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::PI;
+
     use pm_errors::BugKind;
     use pm_protocol::testing::{FeatureCounters, PartTestReport, Verdict};
 
@@ -922,6 +1381,116 @@ mod tests {
             IntersectionTest::discover(&dir),
             Err(DiscoveryError::Expectations(..))
         ));
+        fs::remove_dir_all(&dir).expect("removes");
+    }
+
+    #[test]
+    fn known_branches_and_touching_points_are_hints_and_indices_beyond_through_are_refused() {
+        let dir = directory("hints");
+        // The line x = z = 0 from y = −1 to 1, known: the piece is taken over, not traced.
+        let known = "through = [[0.0, -1.0, 0.0], [0.0, 1.0, 0.0]]\ntouching = []\n[[known]]\n\
+                     curve = { type = \"line\", origin = [0.0, -1.0, 0.0], direction = [0.0, 1.0, 0.0] }\n\
+                     pcurve_a = { type = \"line\", origin = [0.0, -1.0], direction = [0.0, 1.0] }\n\
+                     pcurve_b = { type = \"nurbs\", degree = 1, knots = [0.0, 0.0, 2.0, 2.0], \
+                     points = [[-1.0, 0.0], [1.0, 0.0]] }\n\
+                     range = [0.0, 2.0]\nends = [0, 1]\ncontact = \"transversal\"\n";
+        let text = format!(
+            "description = \"two squares that cross\"\n{known}[a]\n{}[b]\n{}",
+            square("[0.0, 0.0, 0.0]", "[0.0, 0.0, 1.0]", 1.0),
+            square("[0.0, 0.0, 0.0]", "[1.0, 0.0, 0.0]", 1.0)
+        );
+        let tests = written(&dir, "known", &text);
+        let hints = tests[0].hints().expect("hints");
+        assert_eq!((hints.through.len(), hints.known.len()), (2, 1));
+        assert_eq!(hints.known[0].ends, BranchEnds::Open(0, 1));
+        let (world, [a, b]) = tests[0].sheets().expect("sheets");
+        let x = world.face(a).intersect(world.face(b), &hints).expect("an intersection");
+        assert_eq!(x.pieces.len(), 1);
+        assert_eq!(x.pieces[0].known, Some(0));
+        for (given, refused) in [
+            ("touching = []\n", "touching = [2]\n"),
+            ("ends = [0, 1]\n", "ends = [0, 2]\n"),
+        ] {
+            fs::write(dir.join("ssi/known.ssi.toml"), text.replacen(given, refused, 1)).expect("writes");
+            assert!(
+                matches!(IntersectionTest::discover(&dir), Err(DiscoveryError::Expectations(..))),
+                "{refused}"
+            );
+        }
+        fs::remove_dir_all(&dir).expect("removes");
+    }
+
+    /// The face of a file over the square [0, 1]² of the parameter plane on the surface `surface`, written inline.
+    fn unit_face(surface: &str) -> String {
+        format!(
+            "facing = \"outward\"\npolygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]\n[{{face}}.surface]\n\
+             {surface}"
+        )
+    }
+
+    #[test]
+    fn extrusions_sweeps_lofts_and_guided_lofts_are_built_as_what_they_are() {
+        let dir = directory("procedural");
+        let quarter = "{ type = \"circle\", origin = [0.0, 0.0, 0.0], axis = [0.0, 0.0, 1.0], radius = 2.0 }";
+        let at = |z: f64| {
+            format!(
+                "{{ curve = {{ type = \"circle\", origin = [0.0, 0.0, {z:?}], axis = [0.0, 0.0, 1.0], \
+                 radius = 3.0 }}, map = [0.0, {PI:?}] }}"
+            )
+        };
+        let surfaces = [
+            (
+                format!("type = \"extrusion\"\nprofile = {quarter}\ndirection = [0.0, 0.0, 2.0]\n"),
+                "extrusion",
+            ),
+            (
+                format!(
+                    "type = \"sweep\"\nprofile = {quarter}\nspine = {{ type = \"line\", origin = [0.0, 0.0, 0.0], \
+                     direction = [0.0, 0.0, 1.0] }}\nbinormal = [0.0, 1.0, 0.0]\ntwist = 0.1\n"
+                ),
+                "sweep",
+            ),
+            (
+                format!(
+                    "type = \"loft\"\nsections = [{}, {}]\nnodes = [0.0, 2.0]\n",
+                    at(0.0),
+                    at(2.0)
+                ),
+                "loft",
+            ),
+            (
+                format!(
+                    "type = \"guided_loft\"\nsections = [{}, {}]\nnodes = [0.0, 2.0]\n\
+                     [{{face}}.surface.guidance]\ntype = \"span\"\nnormals = [[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]]\n\
+                     between = [0, 1]\nfractions = [0.0, 1.0]\n\
+                     [[{{face}}.surface.guidance.anchors]]\ntype = \"guide\"\nparameters = [0.0, 2.0]\n\
+                     chain = [{{ curve = {{ type = \"line\", origin = [3.0, 0.0, 0.0], direction = [0.0, 0.0, 1.0] }}, \
+                     range = [0.0, 2.0] }}]\n\
+                     [[{{face}}.surface.guidance.anchors]]\ntype = \"kept\"\n\
+                     points = [[-3.0, 0.0, 0.0], [-3.0, 0.0, 2.0]]\n",
+                    at(0.0),
+                    at(2.0)
+                ),
+                "guided loft",
+            ),
+        ];
+        for (surface, kind) in surfaces {
+            let text = format!(
+                "description = \"a procedural surface and a plane\"\n[a]\n{}[b]\n{}",
+                unit_face(&surface).replace("{face}", "a"),
+                square("[0.0, 0.0, 1.0]", "[0.0, 0.0, 1.0]", 10.0)
+            );
+            let tests = written(&dir, "procedural", &text);
+            let (world, [a, _]) = tests[0].sheets().unwrap_or_else(|e| panic!("{kind}: {e}"));
+            let built = match world.face(a).surface() {
+                Surface::Extrusion(_) => "extrusion",
+                Surface::Sweep(_) => "sweep",
+                Surface::Loft(_) => "loft",
+                Surface::GuidedLoft(_) => "guided loft",
+                other => panic!("{kind}: built as {other}"),
+            };
+            assert_eq!(built, kind);
+        }
         fs::remove_dir_all(&dir).expect("removes");
     }
 
