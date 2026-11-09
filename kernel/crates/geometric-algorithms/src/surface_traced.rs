@@ -11,12 +11,14 @@
 //!    direction, not even reversed, the pair has neither closed branches nor singular points, and every branch in it
 //!    crosses a rim of one of the pieces. After Li et al. (2026) each surface has a bounding volume hierarchy, a tree
 //!    over its parameter range whose nodes are quarters (or, where a node is long and narrow, halves) of their parent,
-//!    each enclosed once when first visited: its box, its oriented box from the frame of its corners, its normal cone
-//!    and the bounds of its derivatives (see the module [`tree`]). A list of pairs of nodes starts with both roots; a
-//!    pair whose boxes (each widened by the tolerance) miss each other or the space of the region falls away, as does
-//!    one whose oriented boxes part by more than the tolerance; one whose normal cones are separated is a leaf; one
-//!    whose pieces are both smaller than the minimum size is a suspicious leaf; in every other one the node with the
-//!    larger box is split, its children paired with the other node at the end of the list. The rims of the pieces of
+//!    each enclosed once when first visited from its patch, the approximation of the surface over its piece widened by
+//!    its certified deviations (or from the exact surface where it has none): its box, its oriented box from the frame
+//!    of its corners, its normal cone and the bounds of its derivatives (see the module [`tree`]). A list of pairs of
+//!    nodes starts with both roots; a pair whose boxes (each widened by the tolerance) miss each other or the space of
+//!    the region falls away, as does one whose oriented boxes part by more than the tolerance; one whose normal cones
+//!    are separated is a leaf; one whose pieces are both smaller than the minimum size is a suspicious leaf; in every
+//!    other one the node with the larger box is split (or the one whose deviation leaves a test undecided), its
+//!    children paired with the other node at the end of the list. The rims of the pieces of
 //!    a leaf, parameter lines, are intersected with the other surface over the piece of the other node of the leaf
 //!    only: their points are start points (merged per line and node, see [`Search::leaf_starts`]). So does e.g. the
 //!    method of Hohmeyer (1991) work; open-source kernels instead start from the intersection of two meshes and
@@ -115,9 +117,14 @@
 //! - Whether a start lies on a known branch is asked of its seed too: beside a crossing the band in which the surfaces
 //!   lie within the tolerance is wide, and a start there can lie farther than the tolerance from its branch.
 //! - The rims of the leaves are intersected locally, each with the piece of the other node of its leaf, as Li et al.
-//!   (2026) do, but merged per line and node of the other surface where they meet ([`Search::leaf_starts`]): the
-//!   leaves of neighbouring nodes share their rims. Before, every line was intersected once over the whole range of
-//!   its surface against the whole other surface, the probes of the general way far from every leaf.
+//!   (2026) do: where both nodes have a patch (an approximation of the surface over the piece with certified bounds
+//!   of its deviation, [`Surface::approximate`]), the boundary curve of the patch of one node with the patch of the
+//!   other by Bézier clipping with the reach of both deviations and the tolerance, and the places found pulled onto
+//!   the exact surfaces by the corrector with the condition of the rim ([`Search::patch_rim_starts`]); where a node
+//!   has none, the parameter line with the exact other surface over the piece of its node, merged per line and node of
+//!   the other surface where they meet ([`Search::leaf_starts`]). Before, every line was intersected once over the
+//!   whole range of its surface against the whole other surface, the probes of the general way far from every leaf;
+//!   then every rim with the exact other surface, projecting onto it.
 //! - A rim whose intersection with the other surface has a section that the intersection of a curve and a surface
 //!   cannot represent (it fails as `Unsupported` at its middle, e.g. through the zone of a crossing) contributes that
 //!   middle as a start point, as for every section.
@@ -174,9 +181,9 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendSurface, Condition, Curve, CurveEval, Direction, DomainLimit, GUIDE_PIECE_POINTS, GuideNode, GuidePoint,
-    IntersectionCurve, Line2, PCurve, PCurveEval, ParameterAxis, Side, SupportSide, Surface, SurfaceCurve, SurfaceEval,
-    SurfacePair, TouchZone, WaveZeros, covers_period, unroll,
+    Approach, Approximation, BlendSurface, Condition, Curve, CurveEval, Direction, DomainLimit, GUIDE_PIECE_POINTS,
+    GuideNode, GuidePoint, IntersectionCurve, Line2, PCurve, PCurveEval, ParameterAxis, Side, SupportSide, Surface,
+    SurfaceCurve, SurfaceEval, SurfacePair, SurfaceSide, TouchZone, WaveZeros, covers_period, unroll,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
@@ -312,6 +319,49 @@ fn rims_on(side: Side, own: Box2, other: Box2) -> impl Iterator<Item = Rim> {
         })
     })
 }
+
+/// The rims of the piece `own` of the surface of `side`, as [`rims_on`], each with the side of the piece it bounds:
+/// the boundary of the patch of the piece that approximates it.
+fn patch_rims_on(side: Side, own: Box2, other: Box2) -> impl Iterator<Item = (Rim, SurfaceSide)> {
+    SurfaceSide::ALL.into_iter().map(move |bound| {
+        let (line, at) = match bound {
+            SurfaceSide::UMin => (ParameterAxis::V, own.min.x),
+            SurfaceSide::UMax => (ParameterAxis::V, own.max.x),
+            SurfaceSide::VMin => (ParameterAxis::U, own.min.y),
+            SurfaceSide::VMax => (ParameterAxis::U, own.max.y),
+        };
+        let axis = line.index();
+        (
+            Rim {
+                line: RimLine { side, axis: line, at },
+                t0: own.min.component(axis),
+                t1: own.max.component(axis),
+                other,
+            },
+            bound,
+        )
+    })
+}
+
+/// The share of the diagonal of the node of a rim below which the places where the rim comes near the patch of the
+/// other node of its leaf need not be told apart: 1/8. A place is a start value of Newton, and the places that follow
+/// each other along the rim form one run with one solve. Where the rim crosses the other patch, the clip converges to
+/// the band of the crossing whatever this share is, so it bounds only the places where the clip does not converge: a
+/// rim that runs within the reach of the other patch for a long way (two surfaces at a small angle over the leaf),
+/// whose places along the rim and across the patch number about the square of the inverse share. Two crossings of a
+/// rim closer than this lie in one run only where the rim stays within the reach between them, and the band about the
+/// point of the first then explains the second as well (see [`Search::patch_rim_starts`]). Measured: 1/64 made some
+/// 500 places per rim of the leaves at the bottom of a mitre of two rounds (library part 00537991), about a thousand
+/// pairs of pieces each and three times the time of the whole fillet; 1/8 makes at most about 64 and found the same
+/// start points.
+const RIM_PLACE_SHARE: f64 = 1.0 / 8.0;
+
+/// The factor on the width of the band about a crossing of a rim with the other surface in which the rim stays within
+/// the reach of it, reach / (|S_t| · sin θ) to first order: two, for the second order of both surfaces across the band,
+/// which bends the rim away from the other surface or towards it by at most as much again where the band is small
+/// against the curvature. A place beyond the band is searched again; a band too wide by this factor only skips a place
+/// that the band of its own crossing would have explained as well. Depends on nothing else.
+const RIM_BAND_FACTOR: f64 = 2.0;
 
 /// The factor by which the distance of the surfaces across a curve along which they touch may differ from its second
 /// order, ½ · |λ₂| · s², within a strip about the curve (see [`Search::verified_reach`]). Two: a branch beside the
@@ -1795,7 +1845,14 @@ impl<'s> Search<'s> {
     /// - it falls away where the oriented boxes of its nodes part by more than the tolerance
     ///   ([`pm_numerics::OrientedBox::parts_from`]): no point of the one lies within the tolerance of the other;
     /// - it is a leaf where the normal cones of its nodes are separated (Sederberg and Meyers): every branch over it
-    ///   crosses a rim of one of its pieces;
+    ///   crosses a rim of one of its pieces; unless a node is coarse ([`NodeBounds::is_coarse`], its deviation a
+    ///   larger share of its size than [`tree::NODE_APPROXIMATION_SHARE`]), which is split first (the one with the
+    ///   larger deviation), so that the rims of a leaf are searched with a reach small against its nodes;
+    /// - the deviations decide which node is split where a test is undecided only because of them: where the boxes or
+    ///   the oriented boxes of the patches part without the widening by the deviations and not with it, the node with
+    ///   the larger deviation; where the cones of the patches are separated without the widening by the angles of the
+    ///   normals and not with it, the node with the larger angle (in both cases the other where that one is below the
+    ///   minimum size);
     /// - it is a suspicious leaf where both pieces are below the minimum size: its candidate from the middles
     ///   ([`Search::suspicious`]), classified at once where it lies on a touch along a curve ([`Search::bottom_touch`]);
     /// - otherwise the node with the larger box (by its diagonal, a on a tie) is split ([`Tree::children`]), and the
@@ -1818,12 +1875,21 @@ impl<'s> Search<'s> {
     /// with parallel normals (two blends of one chain joined through a piece a micrometre long) part along it as early,
     /// and the cross products of the separating axis theorem part pairs that no axis of a single piece parts.
     ///
+    /// Decision: a test undecided only for the deviations splits the node that deviates more, not the larger one (Li
+    /// et al. 2026): its children have patches that deviate by about a sixteenth, and the next level decides. The
+    /// widening itself is what makes the tests hold for the exact surfaces, whatever the deviation; it costs pairs only
+    /// where it decides. Measured on the part tests: the pairs grow where the patches of blends are coarse at the first
+    /// levels (a chamfer along a round, library part 00635830: 540 to 2,938), and the projections onto the exact
+    /// surfaces, which those pairs replace, fall by far more. Rejected: the exact enclosures where a test is undecided,
+    /// a second source of every enclosure for the price of both.
+    ///
     /// # Errors
     /// As for [`Search::start_points`].
     ///
     /// # Cost
-    /// Per node of either tree visited its enclosures once ([`NodeBounds`]); per pair two box tests, at most fifteen
-    /// directions of the oriented boxes and the test of the cones. Then the intersections of the rims of the leaves.
+    /// Per node of either tree visited its enclosures once ([`NodeBounds`], one approximation of the surface); per pair
+    /// up to four box tests, at most thirty directions of the oriented boxes and the tests of two pairs of cones. Then
+    /// the intersections of the rims of the leaves.
     fn general_start_points(
         &self,
         zones: &[KnownTouch],
@@ -1858,7 +1924,8 @@ impl<'s> Search<'s> {
                 }
             };
             pm_trace::Trace::count(pm_trace::Counter::SubdivisionPairs, 1);
-            let (bounds_a, bounds_b) = (*trees[0].bounds(pair[0]), *trees[1].bounds(pair[1]));
+            let bounds = [*trees[0].bounds(pair[0]), *trees[1].bounds(pair[1])];
+            let [bounds_a, bounds_b] = bounds;
             let (box_a, box_b) = (bounds_a.space, bounds_b.space);
             let (wide_a, wide_b) = (box_a.expanded(self.tol), box_b.expanded(self.tol));
             if !wide_a.intersects(&wide_b)
@@ -1872,16 +1939,54 @@ impl<'s> Search<'s> {
                 note(PieceOutcome::Away);
                 continue;
             }
-            if bounds_a.oriented.parts_from(&bounds_b.oriented, self.tol) {
+            let widening = bounds_a.deviation + bounds_b.deviation;
+            if bounds_a.oriented.parts_from(&bounds_b.oriented, self.tol + widening) {
                 note(PieceOutcome::Away);
                 continue;
             }
-            if bounds_a.cone.is_separated(&bounds_b.cone) {
-                note(PieceOutcome::Leaf);
-                leaves.push(pair);
-                continue;
-            }
-            if below_minimum_size(box_a.diagonal(), min_size) && below_minimum_size(box_b.diagonal(), min_size) {
+            // Which node to split before any other rule: the one whose deviation decides a test.
+            let splittable = |k: usize| !below_minimum_size(bounds[k].core_space.diagonal(), min_size);
+            let larger = |of: fn(&NodeBounds) -> f64| {
+                let k = match compare_exact(
+                    of(&bounds_a),
+                    of(&bounds_b),
+                    "bounds of deviations of the patches of a pair, the larger of which is split; on a tie that of a",
+                ) {
+                    Ordering::Less => 1,
+                    Ordering::Equal | Ordering::Greater => 0,
+                };
+                [k, 1 - k].into_iter().find(|&k| splittable(k))
+            };
+            let core_apart = !bounds_a
+                .core_space
+                .expanded(self.tol)
+                .intersects(&bounds_b.core_space.expanded(self.tol))
+                || bounds_a.oriented.parts_from(&bounds_b.oriented, self.tol);
+            // Apart without the widening, together with it: undecided only for the deviations.
+            let undecided = if core_apart { larger(|b| b.deviation) } else { None };
+            let refine = if undecided.is_some() {
+                undecided
+            } else if bounds_a.cone.is_separated(&bounds_b.cone) {
+                let coarse = [bounds_a.is_coarse(), bounds_b.is_coarse()];
+                let refine = larger(|b| b.deviation)
+                    .filter(|&k| coarse[k])
+                    .or_else(|| (0..2).find(|&k| coarse[k] && splittable(k)));
+                if refine.is_none() {
+                    note(PieceOutcome::Leaf);
+                    leaves.push(pair);
+                    continue;
+                }
+                refine
+            } else if bounds_a.core_cone.is_separated(&bounds_b.core_cone) {
+                // Separated without the widening of the cones, not with it: undecided only for the angles.
+                larger(|b| b.angle)
+            } else {
+                None
+            };
+            if refine.is_none()
+                && below_minimum_size(bounds_a.core_space.diagonal(), min_size)
+                && below_minimum_size(bounds_b.core_space.diagonal(), min_size)
+            {
                 note(PieceOutcome::Suspicious);
                 if let Some(c) = self.suspicious(GuidePoint {
                     position: (box_a.center() + box_b.center()) * 0.5,
@@ -1893,14 +1998,16 @@ impl<'s> Search<'s> {
                 }
                 continue;
             }
-            let split = match compare_exact(
-                box_a.diagonal(),
-                box_b.diagonal(),
-                "the sizes of the pieces of a pair, the larger of which is split; on a tie that of a",
-            ) {
-                Ordering::Less => 1,
-                Ordering::Equal | Ordering::Greater => 0,
-            };
+            let split = refine.unwrap_or_else(|| {
+                match compare_exact(
+                    bounds_a.core_space.diagonal(),
+                    bounds_b.core_space.diagonal(),
+                    "the sizes of the pieces of a pair, the larger of which is split; on a tie that of a",
+                ) {
+                    Ordering::Less => 1,
+                    Ordering::Equal | Ordering::Greater => 0,
+                }
+            });
             let children = trees[split].children(pair[split]);
             if pairs.len() + children.len() > SUBDIVISION_MAX_PAIRS {
                 return Err(IntersectionError::NotConverged(box_a.center()));
@@ -1922,49 +2029,86 @@ impl<'s> Search<'s> {
         Ok((starts, candidates))
     }
 
-    /// The start points on the rims of the leaves `leaves` (pairs of nodes of `trees`, a and b), with the merged rims
-    /// that were intersected; the touches along them go to `touches`. Per leaf, the rims of each of its pieces (the
+    /// The start points on the rims of the leaves `leaves` (pairs of nodes of `trees`, a and b), with the rims that
+    /// were intersected; the touches along them go to `touches`. Per leaf, the rims of each of its pieces (the
     /// parameter lines at both ends of each direction, over the piece) are intersected with the other surface over
     /// the piece of the other node of the leaf only, the local intersection of the boundary curves of the sub-patches
-    /// of Li et al. (2026), as [`Search::curve_starts`] does it: every branch over the leaf crosses one of them there.
+    /// of Li et al. (2026): every branch over the leaf crosses one of them there.
     ///
-    /// Decision: the probes along a rim measure the distance from the whole range of the other surface, prepared once
-    /// per surface ([`Tree::projection`]), and of the points found those whose foot lies in the piece of the other
-    /// node are kept. The points are those of the piece; the distance from the whole surface is smooth across the rims
-    /// of the piece, where the distance from the piece alone follows its rim and turns its normal, which halves the
-    /// gaps of the start values, and the points of the general projection are evaluated once for all rims. Rejected: a
-    /// projection prepared per node over its piece, which took 1.8 s instead of 1.1 s for a fillet across a guided
-    /// loft (twice the Newton solves), and one prepared per intersection, which evaluates the start values of the
-    /// projection again for every rim.
+    /// Where both nodes of a leaf have a patch ([`Tree::approximation`]), the rims are the boundary curves of the
+    /// patch of their node, intersected with the patch of the other node by Bézier clipping, and the places found are
+    /// pulled onto the exact surfaces ([`Search::patch_rim_starts`]): no projection onto an exact surface and no
+    /// sampling of one. A rim that two leaves share (neighbouring nodes of one size against the same node of the other
+    /// surface) is intersected once.
     ///
-    /// Decision: per line and node of the other surface the rims are merged where they meet or overlap
-    /// ([`merged`]), and each merged interval is intersected once with the piece of that node: the leaves of
-    /// neighbouring nodes share their rims, and pieces stacked along a line continue each other's rims against the
-    /// same piece of the other surface, so that merging keeps the intersection local and drops only repetitions. A
-    /// merged interval falls away where the line over it parts from the piece of the other node by more than the
-    /// tolerance ([`Search::parts_from_node`]). Rejected: intersecting each line once over the whole range of its
-    /// surface against the whole other surface and keeping the points in the pieces of the leaves, as before: every
-    /// probe a projection onto the whole other surface, and probes along the whole line, most of them far from any
-    /// leaf.
+    /// Where a node of the leaf has no patch, its rims are intersected with the exact surface, the second source
+    /// (see [`NodeBounds::of`]): the probes along a rim measure the distance from the whole range of the other surface,
+    /// prepared once per surface ([`Tree::projection`]), and of the points found those whose foot lies in the piece of
+    /// the other node are kept. Per line and node of the other surface the rims are merged where they meet or overlap
+    /// ([`merged`]), and each merged interval is intersected once with the piece of that node; a merged interval falls
+    /// away where the line over it parts from the piece of the other node by more than the tolerance
+    /// ([`Search::parts_from_node`]).
+    ///
+    /// Decision: the patches where both nodes have one, as Li et al. (2026) do. The probes of the exact way evaluate
+    /// the procedural surfaces at every start value of a projection and Newton steps for each, the measured cost of a
+    /// fillet on a guided loft; the patches decide where a rim comes near with polynomials, and only the places found
+    /// are evaluated exactly. Rejected: the exact way for every leaf, the state before.
     ///
     /// # Errors
     /// Those of [`Search::curve_starts`].
     ///
     /// # Cost
-    /// One parameter line per line; per merged interval the box and three extents of the line over it and, where it
-    /// comes near, an intersection of a curve with the surface over the piece of the other node.
+    /// Per rim of a leaf with patches a search of places on the polynomials ([`pm_geometry::Patch::approaches`]) and a
+    /// Newton solve per run of places; per merged interval of the exact way the box and three extents of the line over
+    /// it and, where it comes near, an intersection of a curve with the surface over the piece of the other node.
     fn leaf_starts(
         &self,
         trees: &[Tree<'_>; 2],
         leaves: &[[usize; 2]],
         touches: &mut Vec<Raw>,
     ) -> Result<(Vec<GuidePoint>, Vec<Rim>), IntersectionError> {
-        // Per rim the node of the other surface it is intersected with.
-        let mut rims: Vec<(Rim, usize)> = Vec::with_capacity(leaves.len() * 8);
+        // Per rim of a leaf with patches: the side of its node it bounds, its node and the node it is intersected with.
+        let mut patch_rims: Vec<(Rim, SurfaceSide, usize, usize)> = Vec::with_capacity(leaves.len() * 8);
+        // Per rim of a leaf without: the node of the other surface it is intersected with.
+        let mut rims: Vec<(Rim, usize)> = Vec::new();
         for &[i, j] in leaves {
             let (piece_a, piece_b) = (trees[0].piece(i), trees[1].piece(j));
-            rims.extend(rims_on(Side::A, piece_a, piece_b).map(|r| (r, j)));
-            rims.extend(rims_on(Side::B, piece_b, piece_a).map(|r| (r, i)));
+            if trees[0].approximation(i).is_some() && trees[1].approximation(j).is_some() {
+                patch_rims.extend(patch_rims_on(Side::A, piece_a, piece_b).map(|(r, at)| (r, at, i, j)));
+                patch_rims.extend(patch_rims_on(Side::B, piece_b, piece_a).map(|(r, at)| (r, at, j, i)));
+            } else {
+                rims.extend(rims_on(Side::A, piece_a, piece_b).map(|r| (r, j)));
+                rims.extend(rims_on(Side::B, piece_b, piece_a).map(|r| (r, i)));
+            }
+        }
+        let mut starts = Vec::new();
+        let mut searched = Vec::new();
+        let key = |r: &Rim, partner: usize| (r.line.key(), r.t0.to_bits(), r.t1.to_bits(), partner);
+        patch_rims.sort_by(|(x, _, _, i), (y, _, _, j)| {
+            x.line.key().cmp(&y.line.key()).then(i.cmp(j)).then(
+                compare_exact(
+                    x.t0,
+                    y.t0,
+                    "the starts of rims on one line, ends of pieces of one tree, sorted exactly",
+                )
+                .then(compare_exact(
+                    x.t1,
+                    y.t1,
+                    "the ends of rims on one line, ends of pieces of one tree, sorted exactly",
+                )),
+            )
+        });
+        patch_rims.dedup_by(|(x, _, _, i), (y, _, _, j)| key(x, *i) == key(y, *j));
+        for &(rim, at, own, partner) in &patch_rims {
+            let (own_tree, partner_tree) = match rim.line.side {
+                Side::A => (&trees[0], &trees[1]),
+                Side::B => (&trees[1], &trees[0]),
+            };
+            let (Some(own), Some(other)) = (own_tree.approximation(own), partner_tree.approximation(partner)) else {
+                unreachable!("the rims of a leaf with patches are those of nodes with an approximation")
+            };
+            self.patch_rim_starts(rim, own, at, other, &mut starts);
+            searched.push(rim);
         }
         rims.sort_by(|(x, i), (y, j)| {
             x.line.key().cmp(&y.line.key()).then(i.cmp(j)).then(compare_exact(
@@ -1973,8 +2117,6 @@ impl<'s> Search<'s> {
                 "the starts of rims on one line, ends of pieces of one tree, sorted exactly",
             ))
         });
-        let mut starts = Vec::new();
-        let mut searched = Vec::new();
         for line_rims in rims.chunk_by(|(x, _), (y, _)| x.line.key() == y.line.key()) {
             let line = line_rims[0].0.line;
             let Some(curve) = self.pair.surface(line.side).parameter_line(line.axis, line.at) else {
@@ -1998,6 +2140,153 @@ impl<'s> Search<'s> {
             }
         }
         Ok((starts, searched))
+    }
+
+    /// The start points on the rim `rim` of a leaf whose nodes both have a patch, to `starts`: the boundary curve of
+    /// the patch of `own` at the side `at` (the rim within the deviation of `own`) is intersected with the patch of
+    /// `other` with the reach δ₁ + δ₂ + the tolerance ([`pm_geometry::Patch::approaches`]), the tolerant intersection:
+    /// an exact branch crosses the rim where the patches may come apart by up to δ₁ + δ₂, most of all where it crosses
+    /// flatly. The places that follow each other along the rim form a run; per run the corrector pulls the place where
+    /// the patches come nearest onto both exact surfaces with the condition of the rim ([`Condition::Parameter`],
+    /// [`SurfacePair::correct_with`]). A point that it finds on the rim and in the range of the other surface is a
+    /// start point; the places of the run farther from it than the band in which the rim stays within the reach of
+    /// the other surface about a crossing at its angle ([`RIM_BAND_FACTOR`] · reach / (|S_t| · sin θ), S_t the
+    /// derivative along the rim, θ its angle with the tangent plane of the other surface) are left over, and each
+    /// stretch of them that follows each other is a run again. A run without a point (the corrector fails, or ends off
+    /// the rim) is a near miss.
+    ///
+    /// The places are no finer than [`RIM_PLACE_SHARE`] of the diagonal of the node of the rim, at least the reach:
+    /// they are only start values, and two crossings that close fall into one run only where the rim stays within the
+    /// reach between them, where the band about the first explains the second only if they are one crossing as far as
+    /// the band can tell.
+    ///
+    /// Decision: one solve per run and per stretch the band of its point leaves over, not per place. A run of a flat
+    /// crossing has as many places as its band is wider than a place, all of which the corrector would pull to the
+    /// same point. Rejected: a solve per place, which costs those evaluations of the exact surfaces the patches save.
+    ///
+    /// # Cost
+    /// The search of places on the polynomials; per run (and stretch left over) one Newton solve on the exact surfaces
+    /// and, where it converges, their first derivatives at its point.
+    fn patch_rim_starts(
+        &self,
+        rim: Rim,
+        own: &Approximation,
+        at: SurfaceSide,
+        other: &Approximation,
+        starts: &mut Vec<GuidePoint>,
+    ) {
+        let Rim {
+            line:
+                RimLine {
+                    side,
+                    axis: line,
+                    at: across_at,
+                },
+            t0,
+            t1,
+            ..
+        } = rim;
+        let (axis, across) = (line.index(), line.other().index());
+        let segment = own.patch.boundary(at);
+        let reach = own.deviation.position + other.deviation.position + self.tol;
+        let size = larger_exact(
+            RIM_PLACE_SHARE * Box3::from_points(own.patch.hull()).diagonal(),
+            reach,
+            "a size of the places and the reach, the larger of which bounds them; a tie changes nothing",
+        );
+        let places = other.patch.approaches(&segment, reach, size);
+        let uv_at = |t: f64| Vec2::ZERO.with_component(axis, t).with_component(across, across_at);
+        let condition = Condition::Parameter {
+            side,
+            axis: line.other(),
+            value: across_at,
+        };
+        let surface = self.pair.surface(side);
+        let other_surface = self.pair.surface(side.other());
+        let other_range = self.uv(side.other());
+        let meets = |x: &Approach, y: &Approach| {
+            compare_exact(
+                y.t0,
+                x.t1,
+                "the start of a place against the end of the one before, ends of pieces of one subdivision",
+            ) != Ordering::Greater
+        };
+        let mut runs: Vec<&[Approach]> = places.chunk_by(meets).collect();
+        let mut found = 0;
+        while let Some(run) = runs.pop() {
+            let best = run
+                .iter()
+                .min_by(|x, y| {
+                    compare_exact(
+                        x.gap,
+                        y.gap,
+                        "distances of the middles of places on polynomials, the least of which starts Newton; on a \
+                         tie the first",
+                    )
+                })
+                .expect("a run has a place");
+            let t = (best.t0 + best.t1) / 2.0;
+            let start = GuidePoint {
+                position: segment.value(t),
+                uv_a: uv_at(t),
+                uv_b: best.uv.center(),
+            };
+            let start = if side == Side::A { start } else { swapped(start) };
+            let Ok(point) = self.pair.correct_with(start, condition) else {
+                continue;
+            };
+            let (own_uv, other_uv) = (point.uv(side), point.uv(side.other()));
+            let along = own_uv.component(axis);
+            // Measured parameters: within the parameter resolution of an end they lie on the rim, in the range.
+            let holds = |lo: f64, hi: f64, x: f64| Range::new(lo, hi).holds(x) == Placement::Within;
+            if !holds(t0, t1, along)
+                || !holds(other_range.min.x, other_range.max.x, other_uv.x)
+                || !holds(other_range.min.y, other_range.max.y, other_uv.y)
+            {
+                continue;
+            }
+            starts.push(point);
+            found += 1;
+            // The band about the point in which the rim stays within the reach of the other surface.
+            let d = surface.derivatives(own_uv.x, own_uv.y, 1);
+            let tangent = if axis == 0 { d.at(1, 0) } else { d.at(0, 1) };
+            let rate = tangent.dot(other_surface.normal(other_uv.x, other_uv.y)).abs();
+            let band = RIM_BAND_FACTOR * reach / rate;
+            let outside = |x: &Approach| {
+                compare_exact(
+                    x.t1,
+                    along - band,
+                    "a place against the band about a point, a bound of the search",
+                ) == Ordering::Less
+                    || compare_exact(
+                        x.t0,
+                        along + band,
+                        "a place against the band about a point, a bound of the search",
+                    ) == Ordering::Greater
+            };
+            // A point whose band misses its run lies elsewhere on the rim: the corrector left the run, which is then
+            // a near miss like one where it fails. Otherwise the stretches beyond the band are runs again; the place
+            // the solve started from is never one of them.
+            if run.iter().all(outside) {
+                continue;
+            }
+            runs.extend(
+                run.split(|x| !outside(x) || std::ptr::eq(x, best))
+                    .filter(|stretch| !stretch.is_empty()),
+            );
+        }
+        pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.rim-patch", || {
+            (
+                format!(
+                    "a rim of a patch against the patch of the other node, reach {reach:e}: {} places, {found} points",
+                    places.len()
+                ),
+                vec![pm_trace::Tagged::value(
+                    "root",
+                    pm_numerics::TracedPoints::new(starts[starts.len() - found..].iter().map(|p| p.position).collect()),
+                )],
+            )
+        });
     }
 
     /// True if the curve `curve` of the rim `rim` over its interval parts from the image of a node with the
@@ -7502,5 +7791,130 @@ mod tests {
             uv_b: surface_distance::project(&plane, away, region.uv_b).0,
         };
         assert!(search.fold_near(&off).is_none());
+    }
+
+    /// A NURBS patch over [0, 1]² of degree (1, 2) with y = v and x from `left` at u = 0 to 1 at u = 1, z = `tilt`
+    /// · x + `lift` + `bend` · (y − 0.5)².
+    fn sheet(left: f64, tilt: f64, lift: f64, bend: f64) -> Surface {
+        let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+        let quadratic = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+        // (y − 0.5)² over [0, 1] has the Bernstein coefficients 1/4, −1/4, 1/4.
+        let square = [0.25, -0.25, 0.25];
+        let mut points = Vec::new();
+        for i in 0..2 {
+            for (j, s) in square.iter().enumerate() {
+                let x = if i == 0 { left } else { 1.0 };
+                points.push(Vec3::new(x, j as f64 / 2.0, tilt * x + lift + bend * s));
+            }
+        }
+        Surface::Nurbs(Arc::new(
+            NurbsSurface::new(linear, quadratic, points, Vec::new()).expect("regular"),
+        ))
+    }
+
+    /// The square [0, 1]² of the plane z = 0 as a NURBS patch with the parameters (x, y).
+    fn floor() -> Surface {
+        sheet(0.0, 0.0, 0.0, 0.0)
+    }
+
+    #[test]
+    fn a_branch_that_crosses_a_rim_flatly_is_found_within_the_deviations_of_the_patches() {
+        use pm_geometry::DeviationBounds;
+
+        // The sheet z = x − d + (y − 0.5)² over x in [−1, 1] meets the floor over [0, 1]² in the parabola x = d −
+        // (y − 0.5)², which dips across the rim x = 0 of the floor by d, a few tolerances, and crosses it flatly at y =
+        // 0.5 ± √d, at a slope of 2√d (0.7°): over the floor the branch is the arc between those crossings.
+        let d = 4.0 * TOL;
+        let (a, b) = (floor(), sheet(-1.0, 1.0, -d, 1.0));
+        let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let r = SearchRegion {
+            uv_a: unit,
+            uv_b: unit,
+            space: Box3::new(Vec3::new(-2.0, -2.0, -2.0), Vec3::new(2.0, 2.0, 2.0)),
+        };
+        let search = Search::new(&a, &b, &r, &Hints::default(), TOL).expect("a search");
+        let own = a.approximate(unit).expect("the exact patch");
+        let rim = Rim {
+            line: RimLine {
+                side: Side::A,
+                axis: ParameterAxis::V,
+                at: 0.0,
+            },
+            t0: 0.0,
+            t1: 1.0,
+            other: unit,
+        };
+        let crossings = |other: &Approximation| {
+            let mut starts = Vec::new();
+            search.patch_rim_starts(rim, &own, SurfaceSide::UMin, other, &mut starts);
+            starts.sort_by(|p, q| p.uv_a.y.total_cmp(&q.uv_a.y));
+            starts
+        };
+        // The patch of the sheet lifted by twice d, with the deviation it then has: the lifted patch misses the rim,
+        // the exact sheet crosses it, and the reach of the deviation finds both crossings on the exact surfaces.
+        let lifted = sheet(-1.0, 1.0, d, 1.0).approximate(unit).expect("the exact patch");
+        let deviating = Approximation {
+            deviation: DeviationBounds {
+                position: 2.0 * d,
+                ..DeviationBounds::EXACT
+            },
+            ..lifted
+        };
+        // Both crossings lie in one run of places, within the band of either: the start points are one or both, a
+        // crossing perhaps twice (they merge with the other start points of the search).
+        let starts = crossings(&deviating);
+        assert!(!starts.is_empty(), "{starts:?}");
+        for p in &starts {
+            let y = if p.uv_a.y < 0.5 { 0.5 - sqrt(d) } else { 0.5 + sqrt(d) };
+            assert!(
+                p.uv_a.x.abs() < 1e-12 && (p.uv_a.y - y).abs() < 1e-6,
+                "{p:?} at y = {y}"
+            );
+            assert!(b.eval(p.uv_b.x, p.uv_b.y).dist(p.position) < TOL);
+        }
+        // The lifted patch stays farther than the tolerance from the rim: without the deviation in the reach no place
+        // of the rim comes near it, with it the places hold the crossings.
+        let segment = own.patch.boundary(SurfaceSide::UMin);
+        assert!(lifted.patch.approaches(&segment, TOL, TOL).is_empty());
+        let near = lifted.patch.approaches(&segment, 2.0 * d + TOL, TOL);
+        for y in [0.5 - sqrt(d), 0.5 + sqrt(d)] {
+            assert!(near.iter().any(|p| p.t0 <= y && y <= p.t1), "{y} in {near:?}");
+        }
+        // The whole search finds such an arc where tracing can follow it: tracing from a seed on the rim takes no
+        // step along an arc as shallow as the one above (its first step leaves the range again), so a deeper one,
+        // 0.2 mm long and crossing at 11°.
+        let deep = 0.01;
+        let x = traced(&a, &sheet(-1.0, 1.0, -deep, 1.0), &r, &Hints::default(), TOL).expect("traced");
+        assert_eq!(x.branches.len(), 1, "{x:?}");
+    }
+
+    #[test]
+    fn a_pair_whose_oriented_boxes_part_is_no_leaf_though_its_normals_are_apart() {
+        // The ramp z = x and the sheet z = 0.7 + x / 2 above it over x in [0, 1]: their boxes overlap (z in [0, 1]
+        // and [0.7, 1.2]), their normals differ by 18°, so their cones are apart, and their oriented boxes part along
+        // the normal of the ramp, the sheet lying 0.14 to 0.49 above it. The pair falls away at the root, and no rim is
+        // searched.
+        let (a, b) = (sheet(0.0, 1.0, 0.0, 0.0), sheet(0.0, 0.5, 0.7, 0.0));
+        let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let r = SearchRegion {
+            uv_a: unit,
+            uv_b: unit,
+            space: Box3::new(Vec3::new(-2.0, -2.0, -2.0), Vec3::new(2.0, 2.0, 2.0)),
+        };
+        let record = |f: &dyn Fn()| {
+            let ((), record) = pm_trace::Trace::record(
+                pm_trace::TraceLevel::Spans,
+                "Test".to_string(),
+                pm_trace::monotonic_clock,
+                f,
+            );
+            record.expect("recorded").counters
+        };
+        let counters = record(&|| {
+            let x = traced(&a, &b, &r, &Hints::default(), TOL).expect("traced");
+            assert!(x.branches.is_empty());
+        });
+        assert_eq!(counters.get(pm_trace::Counter::SubdivisionPairs), 1);
+        assert_eq!(counters.get(pm_trace::Counter::NewtonSolves), 0, "no rim was searched");
     }
 }

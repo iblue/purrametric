@@ -50,6 +50,8 @@ points = 2
 
 [budget]
 surface_evaluations = 27000
-subdivision_pairs = 1
+# Pairs of the subdivision: the roots are a leaf by their cones, but their patches straddle the knots (a Taylor
+# patch of degree 2), coarse, and are split at the knots until each node lies in one piece, exact.
+subdivision_pairs = 90
 newton_solves = 2500
 time_ms = 246.0

@@ -386,8 +386,13 @@ impl Surface {
     /// would read. Rejected: a target that chooses between constructions, of which the Taylor patch is both the
     /// cheapest and the one with the least certified bound.
     ///
+    /// A torus gets the Taylor patch too, with the cone of its normals in closed form, which holds them at its poles
+    /// where that of the patch makes no statement: a spindle torus is the one analytic type without a signed distance
+    /// (it overlaps itself), so the intersection of two surfaces searches it by its patches like a procedural surface.
+    ///
     /// Empty (the caller works with the exact surface) where `region` is empty, unbounded, without a width in a
-    /// direction or not wholly in the domain; for the analytic types, which keep their closed forms; and where a type
+    /// direction or not wholly in the domain; for the other analytic types, which keep their closed forms and enter
+    /// an intersection by their signed distance; and where a type
     /// has no bounds of its higher derivatives over `region`: a rational NURBS surface over several pieces, a loft, an
     /// extrusion or a sweep of a curve without such bounds (an intersection curve, a curve on a surface), a sweep
     /// across a join of the pieces of its NURBS spine, a guided loft across a joint of the chain of a guide, a region
@@ -422,11 +427,14 @@ impl Surface {
         if !inside {
             return None;
         }
-        let exact = |patch: Option<Patch>| patch.map(exact_approximation);
+        let exact = |patch: Option<Patch>| patch.map(|p| exact_approximation(p, self.normal_cone(region)));
         match self {
-            Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => {
-                None
-            }
+            Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) => None,
+            // The spindle torus has no signed distance and is searched by its patches; its own cone knows its poles.
+            Surface::Torus(t) => taylor_patch(t, region).map(|a| Approximation {
+                normal_cone: t.normal_cone(region),
+                ..a
+            }),
             Surface::Nurbs(s) => exact(s.exact_patch(region)).or_else(|| taylor_patch(s.as_ref(), region)),
             Surface::Extrusion(s) => exact(s.exact_patch(region)).or_else(|| taylor_patch(s.as_ref(), region)),
             Surface::Blend(s) => taylor_patch(s.as_ref(), region),

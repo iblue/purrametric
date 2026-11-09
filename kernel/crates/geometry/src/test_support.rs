@@ -404,8 +404,8 @@ const APPROXIMATION_SAMPLES: usize = 24;
 const APPROXIMATION_SLACK: f64 = 1e-12;
 
 /// The approximation of `s` over `region` holds its bounds at every sample of a grid: the position, both first
-/// derivatives and the angle between the normals, and the bounds of the exact surface: its second derivatives and the
-/// least length of its normal; the patch spans `region`. Returns the approximation.
+/// derivatives and the angle between the normals, and the bounds of the exact surface: its second derivatives, the
+/// least length of its normal and the cone of its normals; the patch spans `region`. Returns the approximation.
 pub(crate) fn check_approximation(s: &Surface, region: Box2) -> crate::Approximation {
     let a = s.approximate(region).expect("an approximation");
     assert_eq!(a.patch.region(), region);
@@ -451,6 +451,12 @@ pub(crate) fn check_approximation(s: &Surface, region: Box2) -> crate::Approxima
                     a.second_derivatives[k]
                 );
             }
+            let unit = su.cross(sv).normalized().expect("a regular point");
+            assert!(
+                a.normal_cone.contains(unit),
+                "the normal {unit:?} lies outside the cone {:?} at ({u}, {v})",
+                a.normal_cone
+            );
             let normal = su.cross(sv).length();
             assert!(
                 normal >= a.least_normal - slack(normal),

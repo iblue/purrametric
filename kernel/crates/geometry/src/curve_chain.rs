@@ -39,7 +39,7 @@ use std::hash::Hasher;
 
 use pm_numerics::{
     BitHash, Box3, Comparison, Range, SolveError, Transform, Vec3, clamp_exact, classify, compare_exact, composed,
-    larger_exact, same_parameter, smaller_exact, sqrt,
+    is_sliver, larger_exact, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::approximation::composed_bounds;
@@ -747,9 +747,9 @@ impl CurveChain {
     /// [`CurveEval::derivative_bounds_to_fourth`] gives them for a curve: those of the curve of the piece over the part
     /// of its range composed with the bounds of its map by the rule of Faà di Bruno ([`composed_bounds`]). The map is
     /// rational linear, t⁽ᵏ⁾ = cₖ / Dᵏ⁺¹ with D linear in s and without a zero in the range of the chain where the map
-    /// is regular, so |t⁽ᵏ⁾| is largest at an end of the part. Empty where the range holds a joint with a width on both
-    /// sides, at which the second derivative may jump (the curvature of a line into an arc), and where the curve has
-    /// no bounds.
+    /// is regular, so |t⁽ᵏ⁾| is largest at an end of the part. Empty where the range holds a joint with more than a
+    /// sliver on both sides ([`is_sliver`]), at which the second derivative may jump (the curvature of a line into an
+    /// arc), and where the curve has no bounds.
     ///
     /// Addition: the bounds of the higher derivatives of a guided loft, whose guides are chains
     /// ([`crate::GuidedLoftSurface`]).
@@ -789,7 +789,9 @@ impl CurveChain {
     /// ```
     pub fn derivative_bounds_to_fourth(&self, s0: f64, s1: f64) -> Option<[f64; 4]> {
         let parts = self.parts(s0, s1);
-        let wide = |p: &&Part| compare_exact(p.lo, p.hi, "the ends of a part as cut from the range") == Ordering::Less;
+        // A sliver beyond a joint is no part of its own ([`is_sliver`]): an end of the range that a rounding puts past
+        // a joint (the end of a piece of a surface split at the joint, mapped back to the chain) lies at the joint.
+        let wide = |p: &&Part| !is_sliver(p.lo, p.hi);
         let mut inside = parts.iter().filter(wide);
         let part = match (inside.next(), inside.next()) {
             (Some(part), None) => *part,

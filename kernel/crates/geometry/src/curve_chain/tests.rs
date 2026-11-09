@@ -500,6 +500,13 @@ fn the_bounds_to_the_fourth_hold_within_a_piece_and_none_cross_a_joint() {
             .derivative_bounds_to_fourth(joints[0] - 0.1, joints[0] + 0.1)
             .is_none()
     );
+    // A range that ends a rounding past a joint ends at it: a sliver is no part of its own.
+    let past = f64::from_bits(joints[0].to_bits() + 1);
+    assert_eq!(
+        chain.derivative_bounds_to_fourth(joints[0] - 0.1, past),
+        chain.derivative_bounds_to_fourth(joints[0] - 0.1, joints[0])
+    );
+    assert!(chain.derivative_bounds_to_fourth(joints[0] - 0.1, past).is_some());
     // A closed chain over its closing joint, and over a range of one side: a line has no curvature.
     let s = square();
     assert!(s.derivative_bounds_to_fourth(-0.5, 0.5).is_none());

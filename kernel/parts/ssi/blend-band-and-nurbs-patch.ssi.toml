@@ -51,6 +51,8 @@ points = 2
 
 [budget]
 surface_evaluations = 7900
-subdivision_pairs = 1
+# Pairs of the subdivision: the roots are a leaf by their cones, but the patch of the blend and the one of the
+# NURBS across its knots are coarse and split until they are fine enough for the rims of the leaves.
+subdivision_pairs = 55
 newton_solves = 870
 time_ms = 10.0

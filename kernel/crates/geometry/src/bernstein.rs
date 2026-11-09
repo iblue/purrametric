@@ -13,8 +13,8 @@ use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_2;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Comparison, InnerProductSpace, Vec2, Vec3, VectorSpace,
-    bernstein_split_left, bernstein_split_right, bernstein_value_and_slope, binomial, compare_exact,
+    ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Comparison, InnerProductSpace, OrientedBox, Range, Vec2, Vec3,
+    VectorSpace, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope, binomial, compare_exact,
     compare_with_tolerance, cos, larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
 };
 
@@ -509,6 +509,24 @@ impl<P: VectorSpace> Segment<P> {
         (value, slope * (1.0 / width))
     }
 
+    /// The point at t, also of a rational piece: de Casteljau on the homogeneous points and on the weights at the
+    /// local parameter, projected. Also beyond [t0, t1], where the polynomial continues.
+    ///
+    /// # Preconditions
+    /// t0 < t1.
+    ///
+    /// # Cost
+    /// O(degree²), no allocation.
+    pub fn value(&self, t: f64) -> P {
+        let x = (t - self.t0) / (self.t1 - self.t0);
+        let (point, _) = bernstein_value_and_slope(&self.points[..=self.degree], x);
+        if !self.rational {
+            return point;
+        }
+        let (weight, _) = bernstein_value_and_slope(&self.weights[..=self.degree], x);
+        point * (1.0 / weight)
+    }
+
     /// The coefficients of a numerator of the derivative, without constant positive factors: not rational P_{k+1} −
     /// P_k (degree − 1); rational w · H′ − w′ · H of degree 2 · degree − 1, with the product of Bernstein polynomials.
     /// The derivative is a sum of them with non-negative weights times a positive factor.
@@ -732,6 +750,37 @@ impl Patch {
         s
     }
 
+    /// The boundary curve of the patch at `side`, with the parameter of the patch along it: at UMin and UMax the
+    /// first and the last row (a segment in v), at VMin and VMax the first and the last column (a segment in u). Exact:
+    /// the patch interpolates its boundary rows of coefficients, which are the Bernstein form of its sides.
+    ///
+    /// # Cost
+    /// O(degree), no allocation.
+    pub fn boundary(&self, side: SurfaceSide) -> Segment<Vec3> {
+        match side {
+            SurfaceSide::UMin => self.row(0),
+            SurfaceSide::UMax => self.row(self.degree_u),
+            SurfaceSide::VMin => self.column(0),
+            SurfaceSide::VMax => self.column(self.degree_v),
+        }
+    }
+
+    /// The oriented box of the patch after Li et al. (2026): its axes the frame of the four corners
+    /// ([`OrientedBox::quad_axes`], the corners of a patch are its corner coefficients), the axes of space where the
+    /// corners give none (a patch collapsed along u), and along each axis the range of the projected coefficients, in
+    /// whose convex hull the patch lies. The box of the patch itself; whoever knows it only within a deviation widens
+    /// the ranges by it (a ball about every point projects onto every axis as the same width).
+    ///
+    /// # Cost
+    /// O((degree_u + 1) · (degree_v + 1)), no allocation.
+    pub fn oriented_box(&self) -> OrientedBox {
+        let (p, q) = (self.degree_u, self.degree_v);
+        let corners = [self.point(0, 0), self.point(p, 0), self.point(0, q), self.point(p, q)];
+        let axes = OrientedBox::quad_axes(corners).unwrap_or([Vec3::X, Vec3::Y, Vec3::Z]);
+        let ranges = axes.map(|d| Range::hull(self.hull().map(|x| x.dot(d))).expect("a patch has coefficients"));
+        OrientedBox::new(axes, ranges)
+    }
+
     /// The same piece over `part` ⊆ `region`, with de Casteljau first in u, then in v.
     ///
     /// Decision (the region was set to `part` before the step in v): a row takes its range in v from the region of
@@ -747,21 +796,21 @@ impl Patch {
                 out.weights[k] = c.weights[i];
             }
         }
-        // Subdivided in u; in v still over the region of the patch.
+        // Subdivided in u; in v still over the region of the patch. Each row is read before it is written, and no
+        // other row is read for it, so the step in v works in place.
         out.region = Box2::new(
             Vec2::new(part.min.x, self.region.min.y),
             Vec2::new(part.max.x, self.region.max.y),
         );
-        let tmp = out;
-        out.region = part;
         for i in 0..=self.degree_u {
-            let r = tmp.row(i).subdivided(part.min.y, part.max.y);
+            let r = out.row(i).subdivided(part.min.y, part.max.y);
             for j in 0..=self.degree_v {
                 let k = out.index(i, j);
                 out.points[k] = r.points[j];
                 out.weights[k] = r.weights[j];
             }
         }
+        out.region = part;
         out
     }
 

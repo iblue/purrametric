@@ -11,6 +11,7 @@ use pm_numerics::{
 };
 
 use crate::analytic_box::{box3, conic_box, plus3, sweep3, union3};
+use crate::approximation::HigherDerivativeBounds;
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
@@ -248,6 +249,20 @@ impl SurfaceEval for Torus {
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
         let rho = Wave::new(self.major, self.minor, 0.0).range(region.min.y, region.max.y);
         Some(Vec2::new(rho.largest_magnitude(), self.minor))
+    }
+
+    /// In closed form: with ρ_j the j-th derivative of R + r·cos v, ∂u^i ∂v^j S = ρ_j·r^(i)(u) for i ≥ 1, whose
+    /// length is |ρ_j| (the derivatives of the radial direction r(u) are unit vectors), and ρ_j·r(u) + r·sin^(j)(v)·z
+    /// for i = 0, of length r for j ≥ 1 (ρ_j = r·cos^(j) v there, and r(u) ⊥ z). So every derivative of the third and
+    /// the fourth order is bounded by r but ∂u³ S and ∂u⁴ S, by max |R + r·cos v| over the region ([`Wave::range`]).
+    /// Exact up to the bound of |ρ_j| by r; finite everywhere, the torus is smooth.
+    fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
+        let rho = Wave::new(self.major, self.minor, 0.0).range(region.min.y, region.max.y);
+        let (along, r) = (rho.largest_magnitude(), self.minor);
+        Some(HigherDerivativeBounds {
+            third: [r, r, r, along],
+            fourth: [r, r, r, r, along],
+        })
     }
 
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {

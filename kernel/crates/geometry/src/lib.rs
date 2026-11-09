@@ -45,6 +45,7 @@
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod analytic_box;
+mod approach;
 mod approximation;
 #[cfg(test)]
 mod approximation_tests;
@@ -98,6 +99,7 @@ mod wave;
 #[cfg(test)]
 mod test_support;
 
+pub use approach::{APPROACH_MAX_PAIRS, Approach};
 pub use approximation::{Approximation, DeviationBounds, HigherDerivativeBounds};
 pub use bernstein::{NORMAL_CAPACITY, PATCH_CAPACITY, Patch, SEGMENT_CAPACITY};
 pub use blend::{

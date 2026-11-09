@@ -13,7 +13,7 @@ use crate::test_support::{
 };
 use crate::{
     Circle, Curve, CurveEval, Ellipse, ExtrusionSurface, Frame, KnotVector, Line, LoftBlend, LoftSection, LoftSurface,
-    NurbsCurve, NurbsSurface, SectionMap, Sphere, Surface, SurfaceEval, SweepSurface, Twist,
+    NurbsCurve, NurbsSurface, SectionMap, Sphere, Surface, SurfaceEval, SweepSurface, Torus, Twist,
 };
 
 fn region(u0: f64, u1: f64, v0: f64, v1: f64) -> Box2 {
@@ -313,6 +313,23 @@ fn nothing_is_given_where_nothing_can_be_certified() {
     )));
     assert!(folding.approximate(region(0.5, fold + 1.0, 0.0, 1.0)).is_none());
     assert!(folding.approximate(region(0.2, 0.8, 0.0, 1.0)).is_some());
+}
+
+#[test]
+fn a_torus_is_approximated_with_the_cone_of_its_normals_in_closed_form() {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    let ring = Surface::Torus(Torus::new(frame, 10.0, 2.0));
+    check_higher_derivative_bounds(&ring, region(0.2, 0.9, -1.0, 0.5));
+    let a = check_approximation(&ring, region(0.2, 0.5, -1.0, -0.7));
+    assert_eq!(a.normal_cone, ring.normal_cone(region(0.2, 0.5, -1.0, -0.7)));
+    shrinking(&ring, region(0.2, 0.6, 0.3, 0.9), 4, 4);
+    // A lemon up to its pole: the patch holds the surface, and the cone of the torus its normals there.
+    let lemon = Torus::new(frame, 1.0, 2.0);
+    let end = lemon.spindle_end();
+    let lemon = Surface::Torus(lemon);
+    check_higher_derivative_bounds(&lemon, region(0.0, 1.0, end - 0.5, end));
+    let pole = check_approximation(&lemon, region(0.0, 0.3, end - 0.2, end - 0.1));
+    assert!(pole.deviation.position < 1e-3, "{:?}", pole.deviation);
 }
 
 #[test]

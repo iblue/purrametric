@@ -45,6 +45,7 @@ use pm_numerics::{
 
 use crate::bernstein::Patch;
 use crate::eval::SurfaceEval;
+use crate::normal_cone::NormalCone;
 
 /// The degree of a Taylor patch in each direction: cubic, which holds the Taylor polynomial of degree 3 in two
 /// variables (total degree 3, so at most 3 in each). Follows from the order of the certificate.
@@ -121,6 +122,11 @@ pub struct Approximation {
     pub second_derivatives: [f64; 3],
     /// A lower bound of |S_u × S_v| of the exact surface over the region; 0 where none is proven.
     pub least_normal: f64,
+    /// A cone that surely holds the normals of the exact surface over the region: that of the coefficients of the
+    /// normal of the patch ([`Patch::normal_coefficients`]) widened by the angle of the deviation of the normals; for
+    /// an exact piece the cone of the surface over the region, which knows its poles (where the normal of the piece
+    /// vanishes on a side and its factor is divided out). Every direction where none can be given.
+    pub normal_cone: NormalCone,
 }
 
 /// Σᵢ `bounds[i]` · aⁱ · bᵏ⁻ⁱ / (i! (k − i)!) for k = bounds.len() − 1: the remainder of Lagrange of a Taylor polynomial
@@ -236,16 +242,17 @@ fn normal_bounds(patch: &Patch, fu: Vec3, fv: Vec3, du: f64, dv: f64) -> (f64, f
     (atan2(off, sqrt(least * least - off * off)), least - off)
 }
 
-/// The approximation by an exact piece of the surface: no deviation; the second derivatives and the least normal
-/// from the coefficients where the piece is not rational ([`Patch::mixed_derivative_bound`], [`normal_bounds`]),
-/// ∞ and 0 (no statement) where it is.
+/// The approximation by an exact piece of the surface with the cone `normal_cone` of its normals: no deviation; the
+/// second derivatives and the least normal from the coefficients where the piece is not rational
+/// ([`Patch::mixed_derivative_bound`], [`normal_bounds`]), ∞ and 0 (no statement) where it is.
 ///
 /// # Preconditions
-/// `patch` is the surface over its region, which has a width in both directions.
+/// `patch` is the surface over its region, which has a width in both directions; `normal_cone` holds the normals of
+/// the surface over it.
 ///
 /// # Cost
 /// O(1) arithmetic on the coefficients, no allocation.
-pub(crate) fn exact_approximation(patch: Patch) -> Approximation {
+pub(crate) fn exact_approximation(patch: Patch, normal_cone: NormalCone) -> Approximation {
     let (second_derivatives, least_normal) = if patch.is_rational() {
         ([f64::INFINITY; 3], 0.0)
     } else {
@@ -263,6 +270,7 @@ pub(crate) fn exact_approximation(patch: Patch) -> Approximation {
         deviation: DeviationBounds::EXACT,
         second_derivatives,
         least_normal,
+        normal_cone,
     }
 }
 
@@ -303,6 +311,13 @@ pub(crate) fn taylor_patch(s: &impl SurfaceEval, region: Box2) -> Option<Approxi
     let (normal_angle, least_normal) = normal_bounds(&patch, d.at(1, 0), d.at(0, 1), u_derivative, v_derivative);
     // A second derivative at p differs from that at the middle by at most the bounds of the third ones times the
     // half widths (the mean value theorem along the segment, the second derivatives being Lipschitz).
+    // The normals of the patch lie in the cone of the coefficients of its normal; those of S within the angle of them.
+    let patch_cone = patch.normal_coefficients([false; 4]).cone();
+    let normal_cone = if patch_cone.is_all() {
+        NormalCone::all()
+    } else {
+        NormalCone::new(patch_cone.axis(), patch_cone.half_angle() + normal_angle)
+    };
     let t = bounds.third;
     let second_derivatives = [
         d.at(2, 0).length() + t[3] * a + t[2] * b,
@@ -319,6 +334,7 @@ pub(crate) fn taylor_patch(s: &impl SurfaceEval, region: Box2) -> Option<Approxi
         },
         second_derivatives,
         least_normal,
+        normal_cone,
     })
 }
 

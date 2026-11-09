@@ -84,6 +84,16 @@ impl Search<'_> {
     /// Then the rims of the leaves are searched per line ([`Search::isolated_starts`]), and the bounds of the range of
     /// the implicit side where leaves reach them ([`Search::range_starts`]).
     ///
+    /// Decision: the pieces of P are enclosed by the exact surface, not by the patches of the general way (see the
+    /// module `tree`), and the rims are isolated along the exact lines with their own bounds of the speed. Measured
+    /// with the boxes, the cones and the extents along the gradient from the patches widened by their deviations: the
+    /// part tests took 23.6 s against 24.2 s, within the noise of the machine, while 130 of them laid out more pieces
+    /// and projections (up to four times), the extent of a patch along the gradient (of its oriented box) being looser
+    /// than the hull of a NURBS or the closed form of an analytic P that decides `beyond_tolerance`. A Lipschitz
+    /// constant of f along a rim from the patch would not lower the evaluations either: the isolation evaluates f on
+    /// the exact line, and its count follows the constant only through the width of its leaves, which the bound of the
+    /// speed of the line already gives. Rejected: the patches for P, for that.
+    ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] beyond the limits of the pieces above, and where a root along a rim is
     /// not found; those of a candidate at the bottom ([`Search::bottom_touch`]) and of the general intersection of a
