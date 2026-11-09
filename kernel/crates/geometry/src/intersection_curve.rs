@@ -81,9 +81,9 @@ use std::sync::Arc;
 use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT,
-    MODEL_SPACING, Newton, Range, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace, clamp_exact,
-    classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact, largest_exact,
-    same_parameter, sin, smaller_exact,
+    MODEL_SPACING, Newton, PARAMETER_RESOLUTION, Range, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace,
+    clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact,
+    largest_exact, same_parameter, sin, smaller_exact,
 };
 
 use crate::bernstein::Segment;
@@ -138,6 +138,34 @@ pub const MARCH_MAX_ANGLE: f64 = MARCH_TARGET_ANGLE * MARCH_ANGLE_MARGIN;
 /// smallest tolerance. A branch that needs shorter steps runs into a singular point or through a narrow pass below the
 /// minimum size, and no topology may exist below it.
 pub const MARCH_MIN_STEP: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+
+/// How far below the parameter resolution the rounding of a point inside a piece of an intersection curve stays: 10.
+/// A point at t is evaluated on its piece from the local parameter (t − t₀) / l, whose rounding moves it by about
+/// ε · l along the curve (its parameter is the arc length) with ε the spacing of `f64` numbers at 1 and l the length
+/// of the piece; a tenth of the resolution keeps that rounding out of every comparison of parameters, and out of the
+/// error estimates of the integrals over the curve, which measure differences of nearby points.
+pub const PIECE_ROUNDING_MARGIN: f64 = 10.0;
+
+/// The longest step of tracing, in mm: the [`PARAMETER_RESOLUTION`] over [`PIECE_ROUNDING_MARGIN`] · ε, about 450,
+/// so that a point inside a piece is rounded by at most a tenth of the parameter resolution (see
+/// [`PIECE_ROUNDING_MARGIN`]). Depends on the parameter resolution only; longer than every curved step of the parts,
+/// which the turn of the tangent bounds ([`MARCH_TARGET_ANGLE`]) at radii below 4.5 m.
+///
+/// Decision: a bound of the length of a step of its own, from the resolution. A straight branch (a plane across a sweep
+/// of a line along a line) has no curvature to bound the step, and a plane no spans; only the spans of the sweep and
+/// the model space bounded it, and its first step from the seed reached 3·10⁵ mm. Every point near the seed was then
+/// rounded by about 6·10⁻¹¹ (the spacing of `f64` numbers at 2¹⁸), the curve of the side on the plane wobbled by that
+/// much between neighbouring parameters, and the area of a face bounded by it did not converge to its target of
+/// 10⁻¹⁰. Rejected: evaluating a piece from its nearer end (a second set of coefficients, or the Bernstein form from
+/// either end), which halves the rounding at best: a point in the middle of a piece 3·10⁵ long is still rounded by
+/// ε · l / 2. Rejected: a floor of the target of the integrals at the rounding of the curve, which would hide a curve
+/// rounded far beyond its resolution instead of tracing it within it. Rejected: the size of the region the creator of
+/// the curve searched, which the curve does not keep: it is traced on as far as anyone evaluates it.
+///
+/// # Cost
+/// A straight branch needs one node per 450 mm; up to the edge of the model space some 1,100 per direction, traced only
+/// as far as someone evaluates it.
+pub const MARCH_MAX_STEP: f64 = PARAMETER_RESOLUTION / (PIECE_ROUNDING_MARGIN * f64::EPSILON);
 
 /// The fewest steps with which tracing crosses a span of each surface. So every span holds at least one inner node,
 /// and a shape within a span cannot vanish between two nodes whose tangents happen to match.
@@ -929,17 +957,17 @@ impl SurfacePair {
     }
 
     /// The width of the next step from `node`: [`MARCH_TARGET_ANGLE`] / |κ|, at most so large that (u, v) of each
-    /// surface changes in each direction by at most 1 / [`MARCH_STEPS_PER_SPAN`] of its span, and at most the model
-    /// extent.
+    /// surface changes in each direction by at most 1 / [`MARCH_STEPS_PER_SPAN`] of its span, and at most
+    /// [`MARCH_MAX_STEP`].
     fn step_width(&self, node: &GuideNode) -> f64 {
         let kappa = node.curvature.length();
         // A step width is no measurement but a bound of the march: only a curvature or a rate of exactly zero has no
         // width to divide into, and the smallest of the widths bounds the step, a tie changing nothing.
         let mut h = match compare_exact(kappa, 0.0, "a length, not negative, whose zero alone bounds no width") {
             Ordering::Greater => MARCH_TARGET_ANGLE / kappa,
-            Ordering::Less | Ordering::Equal => MODEL_EXTENT,
+            Ordering::Less | Ordering::Equal => MARCH_MAX_STEP,
         };
-        h = smaller_exact(h, MODEL_EXTENT, "widths of a step, the smallest of which bounds it");
+        h = smaller_exact(h, MARCH_MAX_STEP, "widths of a step, the smallest of which bounds it");
         for side in [Side::A, Side::B] {
             let uv = node.point().uv(side);
             let widths = self.surface(side).span_widths(uv.x, uv.y);

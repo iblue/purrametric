@@ -482,6 +482,51 @@ fn an_unbounded_branch_ends_at_the_model_extent() {
 }
 
 #[test]
+fn a_straight_branch_is_traced_in_steps_short_enough_that_its_points_near_the_seed_are_not_rounded() {
+    // A line swept along a line and twisted, cut by the plane across the spine at y = 3: the cut is the profile there,
+    // straight on both surfaces, with no curvature to bound the steps. Its curve on the plane is a straight line in t;
+    // near the seed its points lie on it within the rounding of their own coordinates, not that of a piece reaching
+    // to the edge of the model space.
+    let at = 3.0;
+    let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
+    let direction = Vec3::new(1.0, 0.0, 0.3).normalized().expect("not zero");
+    let profile = Curve::Line(Line::new(Vec3::new(1.0, at, 0.0), direction));
+    let side = Surface::Sweep(Arc::new(SweepSurface::new(
+        profile,
+        spine,
+        Vec3::Z,
+        at,
+        Twist::Rate(0.1),
+    )));
+    let across = Frame::new(Vec3::new(0.0, at, 0.0), Vec3::Y, Vec3::X).expect("not parallel");
+    let pair = SurfacePair::new(side.clone(), Surface::Plane(Plane::new(across)), Some(Side::B));
+    let near = side.eval(4.0, at);
+    let on_plane = pair
+        .surface(Side::B)
+        .implicit()
+        .expect("analytic")
+        .uv_of(near, Vec2::ZERO);
+    let tangent = side
+        .derivatives(4.0, at, 1)
+        .at(1, 0)
+        .normalized()
+        .expect("a line has a direction");
+    let start = pair
+        .correct(near, tangent, Vec2::new(4.0, at), on_plane)
+        .expect("the point lies on both surfaces");
+    let line = IntersectionCurve::new(pair, start, false);
+    let plane = Arc::new(line).pcurve(Side::B);
+    let (t0, t1) = (-0.6, 0.0);
+    let (a, b) = (plane.eval(t0), plane.eval(t1));
+    for k in 0..=60 {
+        let t = t0 + (t1 - t0) * f64::from(k) / 60.0;
+        let straight = a + (b - a) * ((t - t0) / (t1 - t0));
+        let off = (plane.eval(t) - straight).length();
+        assert!(off < 1e-12, "at t = {t} the curve on the plane lies {off} off its line");
+    }
+}
+
+#[test]
 fn a_branch_past_the_axis_of_a_twisted_sweep_stays_on_its_sheet() {
     // A straight edge of a profile in the plane x = 0, swept around a circle in the plane z = 0 and twisted slowly:
     // that plane holds the start of the side as a line, a branch with the plane. Past the axis of the circle, where
