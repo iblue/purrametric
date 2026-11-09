@@ -61,9 +61,9 @@ use pm_geometry::{
     PCurveEval, ParameterAxis, Plane, Surface, SurfaceEval, WaveZeros, representative_from, representative_in,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MIN_FEATURE_FACTOR, MODEL_EXTENT, Placement, Range, Roots,
-    Transform, Vec2, Vec3, classify, compare_exact, is_finite_range, is_sliver, larger_exact, largest_exact,
-    part_bound, same_parameter, sqrt,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MIN_FEATURE_FACTOR, MODEL_EXTENT, OrientedBox, Placement,
+    Range, Roots, Transform, Vec2, Vec3, classify, compare_exact, is_finite_range, is_sliver, larger_exact,
+    largest_exact, part_bound, same_parameter, sqrt,
 };
 
 use crate::create::{distance_along, has_inverse, in_plane, on_cylinder};
@@ -1505,6 +1505,42 @@ struct CurvePiece {
     approximation: CurveApproximation,
     /// The diagonal of the box of the points of the piece.
     size: f64,
+    /// The box along the chord of the piece that holds its points grown by its deviation and the tolerance
+    /// ([`oriented_piece`]): what holds every point within the tolerance of the curve over the piece.
+    oriented: OrientedBox,
+}
+
+/// The box along the chord from the first to the last of `points` (any frame about it, the axes of space where the
+/// chord vanishes) that holds `points`, grown by `reach`: for a polynomial piece of a curve its control points, which
+/// hold it, so that the box holds every point within `reach` of the piece. A piece oblique to the axes of space parts
+/// from the oriented boxes of the nodes of a surface ([`pm_geometry::FirstOrderEnclosures`]) long before its box along
+/// the axes does.
+///
+/// # Preconditions
+/// `points` is not empty; `reach` ≥ 0.
+///
+/// # Cost
+/// Three scalar products per point.
+fn oriented_piece(points: &[Vec3], reach: f64) -> OrientedBox {
+    let chord = points[points.len() - 1] - points[0];
+    let axes = chord.normalized().map_or([Vec3::X, Vec3::Y, Vec3::Z], |e1| {
+        let e2 = e1.any_perpendicular();
+        [e1, e2, e1.cross(e2)]
+    });
+    let ranges = axes.map(|a| {
+        let hull = Range::hull(points.iter().map(|&q| a.dot(q))).expect("a piece has a point");
+        Range::new(hull.lo() - reach, hull.hi() + reach)
+    });
+    OrientedBox::new(axes, ranges)
+}
+
+/// The box `b` as an oriented box along the axes of space, to test it against the oriented boxes of nodes
+/// ([`OrientedBox::parts_from`]).
+fn axis_box(b: &Box3) -> OrientedBox {
+    OrientedBox::new(
+        [Vec3::X, Vec3::Y, Vec3::Z],
+        std::array::from_fn(|k| Range::new(b.min.component(k), b.max.component(k))),
+    )
 }
 
 impl Job<'_> {
@@ -1533,7 +1569,13 @@ impl Job<'_> {
                 "a certified bound against a share of the size of the piece, a choice of the search",
             ) == Ordering::Greater;
             if !coarse {
-                pieces.push(CurvePiece { approximation, size });
+                let points: Vec<Vec3> = approximation.segment.hull().collect();
+                let oriented = oriented_piece(&points, approximation.deviation + self.tol);
+                pieces.push(CurvePiece {
+                    approximation,
+                    size,
+                    oriented,
+                });
                 continue;
             }
             if depth == CURVE_PIECE_MAX_HALVINGS {
@@ -1619,6 +1661,14 @@ impl Job<'_> {
             if !curve_box.intersects(&exact.space) {
                 continue;
             }
+            let oriented = if hi - lo > 1 {
+                axis_box(&curve_box)
+            } else {
+                pieces[lo].oriented
+            };
+            if exact.exact.parts_from(&oriented, 0.0) {
+                continue;
+            }
             if hi - lo > 1 {
                 // A run: halved where its node is a leaf, is at the bottom or is the smaller of the two, else the node.
                 let leaf = tree.approximation(node).is_some() && !exact.is_coarse();
@@ -1638,7 +1688,9 @@ impl Job<'_> {
             }
             let piece = &pieces[lo];
             let bounds = *tree.with_patch(node);
-            if !curve_box.intersects(&bounds.space) {
+            if !curve_box.intersects(&bounds.space)
+                || (bounds.patched && bounds.oriented.parts_from(&piece.oriented, bounds.deviation))
+            {
                 continue;
             }
             if let (Some(patch), false) = (tree.approximation(node), bounds.is_coarse()) {
