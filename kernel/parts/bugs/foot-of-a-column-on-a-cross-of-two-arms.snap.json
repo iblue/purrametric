@@ -103,11 +103,11 @@
       "counters": {
         "CandidatePairs": 112,
         "Classifications": 628,
-        "CurveEvaluations": 6222,
+        "CurveEvaluations": 6210,
         "CurveSurfaceIntersections": 88,
         "FaceIntersections": 16,
         "LeafCopies": 12,
-        "Projections": 2798,
+        "Projections": 2792,
         "RootSteps": 16,
         "SurfaceEvaluations": 1364,
         "SurfaceIntersections": 16
@@ -132,11 +132,11 @@
       "counters": {
         "CandidatePairs": 124,
         "Classifications": 130,
-        "CurveEvaluations": 7437,
+        "CurveEvaluations": 7429,
         "CurveSurfaceIntersections": 56,
         "FaceIntersections": 24,
         "LeafCopies": 25,
-        "Projections": 2892,
+        "Projections": 2888,
         "RootSteps": 10,
         "SurfaceEvaluations": 1546,
         "SurfaceIntersections": 24

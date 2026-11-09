@@ -50,10 +50,10 @@
       "feature": "Revolve 1",
       "counters": {
         "Classifications": 4,
-        "CurveEvaluations": 197,
+        "CurveEvaluations": 180,
         "CurveSurfaceIntersections": 2,
         "Projections": 20,
-        "RootSteps": 100,
+        "RootSteps": 87,
         "SurfaceEvaluations": 2
       }
     },
@@ -84,13 +84,13 @@
       "counters": {
         "CandidatePairs": 6,
         "Classifications": 7,
-        "CurveEvaluations": 5187,
+        "CurveEvaluations": 5175,
         "CurveSurfaceIntersections": 2,
         "FaceIntersections": 4,
         "Fits": 2,
         "LeafCopies": 5,
         "NewtonSolves": 39,
-        "Projections": 134,
+        "Projections": 130,
         "QuadratureIntervals": 1280,
         "RootSteps": 16,
         "SurfaceEvaluations": 4175,

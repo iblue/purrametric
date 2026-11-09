@@ -7,8 +7,7 @@ num.isolate | depth 1: 2 parts of reach h = 0.25000, L·h + ε = 1.52584: 2 excl
 num.places | no place: every part excluded
 num.find-in | 0: t = 1.49996948, f = -6.733e-5
 1: t = 1.50003052, f = 6.733e-5
-2: t = 1.50003052, f = 6.733e-5
-3: t = 1.50000000, f = 1.916e-14
+2: t = 1.50000000, f = 1.916e-14
 num.isolate | depth 0: 1 parts of reach h = 0.50000, L·h + ε = 1.26509: 0 excluded, 1 halved, 0 leaves (width 7.90e-5)
 num.isolate | depth 1: 2 parts of reach h = 0.25000, L·h + ε = 0.63255: 0 excluded, 2 halved, 0 leaves (width 7.90e-5)
 num.isolate | depth 2: 4 parts of reach h = 0.12500, L·h + ε = 0.31627: 2 excluded, 2 halved, 0 leaves (width 7.90e-5)
@@ -32,8 +31,7 @@ ssi.rim-done | zeros at t = [1.500000]
 ssi.rim | nurbs degree 3 with 6 points along u over [0.0000, 3.0000] at v = 3.0000, f = d ∘ C by Lipschitz, L = 6.0084 (bound of |C′|), leaf width 3.33e-5
 num.find-in | 0: t = 0.69476318, f = -4.161e-5
 1: t = 0.69477844, f = 3.846e-6
-2: t = 0.69477844, f = 3.846e-6
-3: t = 0.69477715, f = -2.065e-12
+2: t = 0.69477715, f = -2.065e-12
 num.isolate | depth 0: 1 parts of reach h = 0.50000, L·h + ε = 3.00419: 0 excluded, 1 halved, 0 leaves (width 3.33e-5)
 num.isolate | depth 1: 2 parts of reach h = 0.25000, L·h + ε = 1.50210: 1 excluded, 1 halved, 0 leaves (width 3.33e-5)
 num.isolate | depth 2: 2 parts of reach h = 0.12500, L·h + ε = 0.75105: 0 excluded, 2 halved, 0 leaves (width 3.33e-5)

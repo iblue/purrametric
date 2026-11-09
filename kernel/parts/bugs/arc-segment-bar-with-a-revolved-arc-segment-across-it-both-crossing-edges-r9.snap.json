@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "aac42c67b1efc2b3",
+  "hash": "002b609d24af521f",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 24,
       "vertices": 16,
       "genus": 0,
-      "volume": 6298767.495206052,
-      "area": 320857.2484206315,
+      "volume": 6298767.495206046,
+      "area": 320857.2484206311,
       "centroid": [
-        1.3721846579080488,
-        -77.9959624543485,
-        30.955329401844473
+        1.3721846579079278,
+        -77.99596245434856,
+        30.955329401844466
       ],
       "min": [
         -237.59395015845925,
@@ -76,18 +76,18 @@
       "counters": {
         "CandidatePairs": 16,
         "Classifications": 207,
-        "CurveEvaluations": 4991,
+        "CurveEvaluations": 4572,
         "CurveSurfaceIntersections": 16,
         "FaceIntersections": 3,
         "LeafCopies": 10,
         "MarchingSteps": 128,
         "NewtonSolves": 259,
         "NewtonSteps": 371,
-        "Projections": 909,
+        "Projections": 871,
         "QuadratureIntervals": 351,
-        "RootSteps": 1086,
+        "RootSteps": 557,
         "SubdivisionPairs": 37,
-        "SurfaceEvaluations": 4042,
+        "SurfaceEvaluations": 3956,
         "SurfaceIntersections": 3
       }
     },
@@ -95,19 +95,19 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 45,
-        "CurveEvaluations": 52199,
+        "CurveEvaluations": 45762,
         "CurveSurfaceIntersections": 55,
         "Fits": 11,
         "LeafCopies": 25,
         "MarchingSteps": 431,
-        "NewtonSolves": 2410,
-        "NewtonSteps": 3146,
+        "NewtonSolves": 2207,
+        "NewtonSteps": 2805,
         "NotConverged": 8,
-        "Projections": 2813,
+        "Projections": 2105,
         "QuadratureIntervals": 1601,
-        "RootSteps": 3056,
+        "RootSteps": 1325,
         "SubdivisionPairs": 1218,
-        "SurfaceEvaluations": 97474,
+        "SurfaceEvaluations": 92133,
         "SurfaceIntersections": 2
       }
     }

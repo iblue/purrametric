@@ -20,17 +20,17 @@ ssi.rim | circle r=2.0000000002131513 along v over [0.0000, 1.5318] at u = 3.002
 ssi.roots | 12 rims of leaves, 5 zeros of the distance along them
 ssi.clean | 7 start points, 7 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
-0: |r| = 7.105e-15
+0: |r| = 3.219e-12
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9995
-ssi.guide | ahead: 31 nodes, step width 0.200 .. 0.201, ended by Boundary(6.11672841773897, None)
+ssi.guide | ahead: 31 nodes, step width 0.200 .. 0.201, ended by Boundary(6.116728417738869, None)
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.branch | branch 0: intersection of blend along nurbs degree 3 with 6 points, rational and plane over [0.0000, 6.1167], closed: false, seed 0 from its start
-ssi.skip | start at [60.0, -1.1009404499162656e-10, 19.997040428714147] lies on a branch already traced
+ssi.skip | start at [60.000000000083006, -1.1009404499162656e-10, 19.997040428717657] lies on a branch already traced
 ssi.skip | start at [59.99999999999999, 0.4697616448676374, 21.285977161400886] lies on a branch already traced
 ssi.skip | start at [59.999999999995914, 3.2271513062338117, 21.57773649310199] lies on a branch already traced
 ssi.skip | start at [60.0, 1.0527917417128307, 21.760106268502472] lies on a branch already traced
 ssi.skip | start at [60.0, 2.9472082582871706, 21.760106268502472] lies on a branch already traced
-ssi.skip | start at [59.99999999992122, 1.6616045365951186, 21.969986321995183] lies on a branch already traced
+ssi.skip | start at [60.00000000000176, 1.6616045365953112, 21.96998632199866] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
@@ -59,11 +59,11 @@ ssi.skip | start at [6.938893903907228e-18, 0.02276053396680444, 23.001312228717
 ssi.skip | start at [-3.608224830031759e-16, -4.992672941739329e-13, 23.30527048045118] lies on a branch already traced
 ssi.skip | start at [1.3877787807814457e-17, 0.04910267348719488, 23.75022263770359] lies on a branch already traced
 ssi.skip | start at [0.0, 0.3895215641475058, 24.503229460219362] lies on a branch already traced
-ssi.skip | start at [0.0, 0.5295045965797556, 24.67463819596146] lies on a branch already traced
+ssi.skip | start at [-1.143252159607755e-13, 0.5295045965797553, 24.674638195961442] lies on a branch already traced
 ssi.skip | start at [0.0, 3.2973051312535024, 24.842887528538842] lies on a branch already traced
 ssi.skip | start at [0.0, 1.496536646139023, 25.260460466778827] lies on a branch already traced
 ssi.skip | start at [-5.551115123125783e-17, 2.503463353860978, 25.260460466778827] lies on a branch already traced
-ssi.skip | start at [7.83464959575042e-12, 1.8485451412693943, 25.31971039748892] lies on a branch already traced
+ssi.skip | start at [7.833705906179489e-12, 1.8485451412693943, 25.31971039748892] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.C2 | 2 cuts: piece 0 x Face(FaceId(2)), piece 0 x Face(FaceId(4)); 12 points

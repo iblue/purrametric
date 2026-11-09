@@ -71,14 +71,14 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 6,
-        "CurveEvaluations": 5576,
+        "CurveEvaluations": 5378,
         "Fits": 2,
         "LeafCopies": 5,
         "NewtonSolves": 142,
         "NewtonSteps": 47,
-        "Projections": 314,
+        "Projections": 261,
         "QuadratureIntervals": 972,
-        "RootSteps": 212,
+        "RootSteps": 75,
         "SurfaceEvaluations": 20625
       }
     }

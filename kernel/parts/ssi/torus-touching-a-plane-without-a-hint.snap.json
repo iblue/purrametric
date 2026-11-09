@@ -23,13 +23,13 @@
       "feature": "Intersect",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 6102,
+        "CurveEvaluations": 3558,
         "CurveSurfaceIntersections": 12,
         "FaceIntersections": 1,
         "NewtonSolves": 8,
         "Projections": 339,
         "QuadratureIntervals": 8,
-        "RootSteps": 1356,
+        "RootSteps": 122,
         "SubdivisionPairs": 327,
         "SurfaceEvaluations": 267,
         "SurfaceIntersections": 1

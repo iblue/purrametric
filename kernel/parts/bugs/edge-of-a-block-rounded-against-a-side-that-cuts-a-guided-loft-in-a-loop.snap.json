@@ -6,7 +6,7 @@
     "name": "Fillet 99",
     "error": "Operation.Blend.Unclosed"
   },
-  "hash": "abd6a013a579564c",
+  "hash": "8498e53923363da8",
   "bodies": [
     {
       "name": "Loft 1 · Body()",
@@ -16,17 +16,17 @@
       "edges": 41,
       "vertices": 24,
       "genus": 0,
-      "volume": 635706.021958606,
-      "area": 49182.53133749806,
+      "volume": 635706.0219586578,
+      "area": 49182.531337478846,
       "centroid": [
-        -15.99426928950127,
-        -18.4749233093748,
-        58.019829350277774
+        -15.9942692895017,
+        -18.474923309374724,
+        58.01982935027752
       ],
       "min": [
-        -149.06622841269152,
+        -149.06622841371637,
         -99.0,
-        -61.897787948832836
+        -61.897787949230356
       ],
       "max": [
         102.08720537018287,
@@ -113,20 +113,20 @@
       "counters": {
         "CandidatePairs": 188,
         "Classifications": 43,
-        "CurveEvaluations": 195101,
+        "CurveEvaluations": 171247,
         "CurveSurfaceIntersections": 99,
         "FaceIntersections": 46,
         "Fits": 6,
         "LeafCopies": 17,
         "MarchingSteps": 168,
-        "NewtonSolves": 2060,
-        "NewtonSteps": 3788,
-        "NotConverged": 92,
-        "Projections": 3429,
+        "NewtonSolves": 1525,
+        "NewtonSteps": 2569,
+        "NotConverged": 54,
+        "Projections": 2990,
         "QuadratureIntervals": 102,
-        "RootSteps": 3443,
+        "RootSteps": 1239,
         "SubdivisionPairs": 688,
-        "SurfaceEvaluations": 47095,
+        "SurfaceEvaluations": 40876,
         "SurfaceIntersections": 46
       }
     },
@@ -134,18 +134,18 @@
       "feature": "Fillet 99",
       "counters": {
         "Classifications": 34,
-        "CurveEvaluations": 467110,
-        "CurveSurfaceIntersections": 51,
+        "CurveEvaluations": 448160,
+        "CurveSurfaceIntersections": 50,
         "Fits": 23,
         "LeafCopies": 14,
         "MarchingSteps": 1240,
-        "NewtonSolves": 12612,
-        "NewtonSteps": 21589,
-        "NotConverged": 162,
-        "Projections": 9484,
-        "RootSteps": 2559,
+        "NewtonSolves": 11912,
+        "NewtonSteps": 19788,
+        "NotConverged": 156,
+        "Projections": 8905,
+        "RootSteps": 1304,
         "SubdivisionPairs": 3782,
-        "SurfaceEvaluations": 109562,
+        "SurfaceEvaluations": 105352,
         "SurfaceIntersections": 13
       }
     }

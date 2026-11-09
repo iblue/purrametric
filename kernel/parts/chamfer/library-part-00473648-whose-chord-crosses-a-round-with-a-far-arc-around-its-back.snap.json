@@ -106,10 +106,10 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 39,
-        "CurveEvaluations": 2845,
+        "CurveEvaluations": 2841,
         "CurveSurfaceIntersections": 63,
         "LeafCopies": 14,
-        "Projections": 264,
+        "Projections": 262,
         "RootSteps": 28,
         "SurfaceEvaluations": 2077,
         "SurfaceIntersections": 9
@@ -164,15 +164,15 @@
       "feature": "Chamfer 2",
       "counters": {
         "Classifications": 79,
-        "CurveEvaluations": 9599,
+        "CurveEvaluations": 9072,
         "CurveSurfaceIntersections": 303,
         "LeafCopies": 36,
-        "NewtonSolves": 220,
-        "NewtonSteps": 176,
-        "Projections": 914,
+        "NewtonSolves": 212,
+        "NewtonSteps": 162,
+        "Projections": 804,
         "QuadratureIntervals": 12,
-        "RootSteps": 354,
-        "SurfaceEvaluations": 5197,
+        "RootSteps": 182,
+        "SurfaceEvaluations": 5133,
         "SurfaceIntersections": 42
       }
     }

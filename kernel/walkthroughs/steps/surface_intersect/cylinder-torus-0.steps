@@ -40,8 +40,7 @@ ssi.rim-done | zeros at t = []
 ssi.rim | circle r=22.296100594190538 along u over [0.0000, 0.1963] at v = 1.1781, f = d ∘ C by Lipschitz, L = 22.2961 (bound of |C′|), leaf width 4.49e-6
 num.find-in | 0: t = 0.19559154, f = -1.568e-5
 1: t = 0.19559304, f = 9.869e-6
-2: t = 0.19559304, f = 9.869e-6
-3: t = 0.19559246, f = 4.527e-12
+2: t = 0.19559246, f = 4.527e-12
 num.isolate | depth 0: 1 parts of reach h = 0.09817, L·h + ε = 2.18891: 0 excluded, 1 halved, 0 leaves (width 4.49e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.04909, L·h + ε = 1.09446: 1 excluded, 1 halved, 0 leaves (width 4.49e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.02454, L·h + ε = 0.54723: 1 excluded, 1 halved, 0 leaves (width 4.49e-6)
@@ -64,8 +63,7 @@ ssi.rim-done | zeros at t = [0.195592]
 ssi.rim | circle r=22.296100594190538 along u over [6.0868, 6.2832] at v = 1.1781, f = d ∘ C by Lipschitz, L = 22.2961 (bound of |C′|), leaf width 4.49e-6
 num.find-in | 0: t = 6.08759227, f = 9.869e-6
 1: t = 6.08759377, f = -1.568e-5
-2: t = 6.08759227, f = 9.869e-6
-3: t = 6.08759285, f = 4.523e-12
+2: t = 6.08759285, f = 4.523e-12
 num.isolate | depth 0: 1 parts of reach h = 0.09817, L·h + ε = 2.18891: 0 excluded, 1 halved, 0 leaves (width 4.49e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.04909, L·h + ε = 1.09446: 1 excluded, 1 halved, 0 leaves (width 4.49e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.02454, L·h + ε = 0.54723: 1 excluded, 1 halved, 0 leaves (width 4.49e-6)
@@ -88,8 +86,7 @@ ssi.rim-done | zeros at t = [6.087593]
 ssi.rim | circle r=20 along u over [0.0982, 0.3927] at v = 1.5708, f = d ∘ C by Lipschitz, L = 20.0000 (bound of |C′|), leaf width 5.00e-6
 num.find-in | 0: t = 0.25264993, f = -8.559e-7
 1: t = 0.25265218, f = 4.250e-5
-2: t = 0.25264993, f = -8.559e-7
-3: t = 0.25264998, f = -8.882e-16
+2: t = 0.25264998, f = -8.882e-16
 num.isolate | depth 0: 1 parts of reach h = 0.14726, L·h + ε = 2.94524: 0 excluded, 1 halved, 0 leaves (width 5.00e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.07363, L·h + ε = 1.47262: 1 excluded, 1 halved, 0 leaves (width 5.00e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.03682, L·h + ε = 0.73631: 1 excluded, 1 halved, 0 leaves (width 5.00e-6)
@@ -112,8 +109,7 @@ ssi.rim-done | zeros at t = [0.252650]
 ssi.rim | circle r=20 along u over [5.8905, 6.1850] at v = 1.5708, f = d ∘ C by Lipschitz, L = 20.0000 (bound of |C′|), leaf width 5.00e-6
 num.find-in | 0: t = 6.03053313, f = 4.250e-5
 1: t = 6.03053538, f = -8.559e-7
-2: t = 6.03053538, f = -8.559e-7
-3: t = 6.03053533, f = -2.665e-15
+2: t = 6.03053533, f = -2.665e-15
 num.isolate | depth 0: 1 parts of reach h = 0.14726, L·h + ε = 2.94524: 0 excluded, 1 halved, 0 leaves (width 5.00e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.07363, L·h + ε = 1.47262: 1 excluded, 1 halved, 0 leaves (width 5.00e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.03682, L·h + ε = 0.73631: 1 excluded, 1 halved, 0 leaves (width 5.00e-6)
@@ -136,8 +132,7 @@ ssi.rim-done | zeros at t = [6.030535]
 ssi.rim | circle r=15.757359312880716 along u over [0.1963, 0.3927] at v = 2.3562, f = d ∘ C by Lipschitz, L = 15.7574 (bound of |C′|), leaf width 6.35e-6
 num.find-in | 0: t = 0.26853352, f = -3.047e-6
 1: t = 0.26853652, f = 4.104e-5
-2: t = 0.26853352, f = -3.047e-6
-3: t = 0.26853373, f = 2.007e-13
+2: t = 0.26853373, f = 2.007e-13
 num.isolate | depth 0: 1 parts of reach h = 0.09817, L·h + ε = 1.54698: 0 excluded, 1 halved, 0 leaves (width 6.35e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.04909, L·h + ε = 0.77349: 1 excluded, 1 halved, 0 leaves (width 6.35e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.02454, L·h + ε = 0.38674: 1 excluded, 1 halved, 0 leaves (width 6.35e-6)
@@ -159,8 +154,7 @@ ssi.rim-done | zeros at t = [0.268534]
 ssi.rim | circle r=15.757359312880716 along u over [5.8905, 6.0868] at v = 2.3562, f = d ∘ C by Lipschitz, L = 15.7574 (bound of |C′|), leaf width 6.35e-6
 num.find-in | 0: t = 6.01464879, f = 4.104e-5
 1: t = 6.01465178, f = -3.047e-6
-2: t = 6.01465178, f = -3.047e-6
-3: t = 6.01465158, f = 1.990e-13
+2: t = 6.01465158, f = 1.990e-13
 num.isolate | depth 0: 1 parts of reach h = 0.09817, L·h + ε = 1.54698: 0 excluded, 1 halved, 0 leaves (width 6.35e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.04909, L·h + ε = 0.77349: 1 excluded, 1 halved, 0 leaves (width 6.35e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.02454, L·h + ε = 0.38674: 1 excluded, 1 halved, 0 leaves (width 6.35e-6)
@@ -182,8 +176,7 @@ ssi.rim-done | zeros at t = [6.014652]
 ssi.rim | circle r=14 along u over [0.1963, 0.7854] at v = 3.1416, f = d ∘ C by Lipschitz, L = 14.0000 (bound of |C′|), leaf width 7.14e-6
 num.find-in | 0: t = 0.31960205, f = -2.433e-5
 1: t = 0.31960430, f = 6.064e-6
-2: t = 0.31960430, f = 6.064e-6
-3: t = 0.31960385, f = 3.402e-13
+2: t = 0.31960385, f = 3.402e-13
 num.isolate | depth 0: 1 parts of reach h = 0.29452, L·h + ε = 4.12334: 0 excluded, 1 halved, 0 leaves (width 7.14e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.14726, L·h + ε = 2.06167: 1 excluded, 1 halved, 0 leaves (width 7.14e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.07363, L·h + ε = 1.03084: 1 excluded, 1 halved, 0 leaves (width 7.14e-6)
@@ -207,8 +200,7 @@ ssi.rim-done | zeros at t = [0.319604]
 ssi.rim | circle r=14 along u over [5.4978, 6.0868] at v = 3.1416, f = d ∘ C by Lipschitz, L = 14.0000 (bound of |C′|), leaf width 7.14e-6
 num.find-in | 0: t = 5.96358101, f = 6.064e-6
 1: t = 5.96358326, f = -2.433e-5
-2: t = 5.96358101, f = 6.064e-6
-3: t = 5.96358146, f = 3.384e-13
+2: t = 5.96358146, f = 3.384e-13
 num.isolate | depth 0: 1 parts of reach h = 0.29452, L·h + ε = 4.12334: 0 excluded, 1 halved, 0 leaves (width 7.14e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.14726, L·h + ε = 2.06167: 1 excluded, 1 halved, 0 leaves (width 7.14e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.07363, L·h + ε = 1.03084: 1 excluded, 1 halved, 0 leaves (width 7.14e-6)
@@ -232,8 +224,7 @@ ssi.rim-done | zeros at t = [5.963581]
 ssi.rim | circle r=15.757359312880714 along u over [0.0000, 0.7854] at v = 3.9270, f = d ∘ C by Lipschitz, L = 15.7574 (bound of |C′|), leaf width 6.35e-6
 num.find-in | 0: t = 0.31401665, f = -2.639e-6
 1: t = 0.31401965, f = 3.814e-5
-2: t = 0.31401665, f = -2.639e-6
-3: t = 0.31401685, f = 6.928e-14
+2: t = 0.31401685, f = 6.928e-14
 num.isolate | depth 0: 1 parts of reach h = 0.39270, L·h + ε = 6.18790: 0 excluded, 1 halved, 0 leaves (width 6.35e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.19635, L·h + ε = 3.09395: 1 excluded, 1 halved, 0 leaves (width 6.35e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.09817, L·h + ε = 1.54698: 1 excluded, 1 halved, 0 leaves (width 6.35e-6)
@@ -257,8 +248,7 @@ ssi.rim-done | zeros at t = [0.314017]
 ssi.rim | circle r=15.757359312880714 along u over [5.4978, 6.2832] at v = 3.9270, f = d ∘ C by Lipschitz, L = 15.7574 (bound of |C′|), leaf width 6.35e-6
 num.find-in | 0: t = 5.96916566, f = 3.814e-5
 1: t = 5.96916865, f = -2.639e-6
-2: t = 5.96916865, f = -2.639e-6
-3: t = 5.96916846, f = 6.750e-14
+2: t = 5.96916846, f = 6.750e-14
 num.isolate | depth 0: 1 parts of reach h = 0.39270, L·h + ε = 6.18790: 0 excluded, 1 halved, 0 leaves (width 6.35e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.19635, L·h + ε = 3.09395: 1 excluded, 1 halved, 0 leaves (width 6.35e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.09817, L·h + ε = 1.54698: 1 excluded, 1 halved, 0 leaves (width 6.35e-6)
@@ -296,8 +286,7 @@ ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [0.0000, 1.1781] at u = 0.0000, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
 num.find-in | 0: t = 0.81989176, f = 1.208e-5
 1: t = 0.81989625, f = -1.404e-5
-2: t = 0.81989176, f = 1.208e-5
-3: t = 0.81989384, f = -3.215e-12
+2: t = 0.81989384, f = -3.215e-12
 num.isolate | depth 0: 1 parts of reach h = 0.58905, L·h + ε = 3.53429: 0 excluded, 1 halved, 0 leaves (width 1.67e-5)
 num.isolate | depth 1: 2 parts of reach h = 0.29452, L·h + ε = 1.76715: 1 excluded, 1 halved, 0 leaves (width 1.67e-5)
 num.isolate | depth 2: 2 parts of reach h = 0.14726, L·h + ε = 0.88357: 1 excluded, 1 halved, 0 leaves (width 1.67e-5)
@@ -321,8 +310,7 @@ ssi.rim-done | zeros at t = [0.819894]
 ssi.rim | circle r=6 along v over [3.9270, 4.7124] at u = 0.0000, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
 num.find-in | 0: t = 4.46329087, f = -3.468e-6
 1: t = 4.46329687, f = 3.136e-5
-2: t = 4.46329087, f = -3.468e-6
-3: t = 4.46329147, f = -2.647e-13
+2: t = 4.46329147, f = -2.647e-13
 num.isolate | depth 0: 1 parts of reach h = 0.39270, L·h + ε = 2.35619: 0 excluded, 1 halved, 0 leaves (width 1.67e-5)
 num.isolate | depth 1: 2 parts of reach h = 0.19635, L·h + ε = 1.17810: 1 excluded, 1 halved, 0 leaves (width 1.67e-5)
 num.isolate | depth 2: 2 parts of reach h = 0.09817, L·h + ε = 0.58905: 1 excluded, 1 halved, 0 leaves (width 1.67e-5)
@@ -353,12 +341,10 @@ ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [0.0000, 4.7124] at u = 0.1963, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
 num.find-in | 0: t = 1.18144983, f = 1.271e-5
 1: t = 1.18145433, f = -4.564e-6
-2: t = 1.18145433, f = -4.564e-6
-3: t = 1.18145314, f = 2.913e-12
+2: t = 1.18145314, f = 2.913e-12
 num.find-in | 0: t = 4.28503751, f = -1.196e-5
 1: t = 4.28504201, f = 1.065e-5
-2: t = 4.28504201, f = 1.065e-5
-3: t = 4.28503989, f = 4.690e-12
+2: t = 4.28503989, f = 4.690e-12
 num.isolate | depth 0: 1 parts of reach h = 2.35619, L·h + ε = 14.13717: 0 excluded, 1 halved, 0 leaves (width 1.67e-5)
 num.isolate | depth 1: 2 parts of reach h = 1.17810, L·h + ε = 7.06858: 0 excluded, 2 halved, 0 leaves (width 1.67e-5)
 num.isolate | depth 2: 4 parts of reach h = 0.58905, L·h + ε = 3.53429: 0 excluded, 4 halved, 0 leaves (width 1.67e-5)
@@ -382,49 +368,49 @@ num.isolate | depth 19: 4 parts of reach h = 0.00000, L·h + ε = 0.00003: 2 exc
 num.places | Root t = 1.181453 in [1.181450, 1.181454]; Root t = 4.285040 in [4.285038, 4.285042]
 num.find-in | 0: t = 1.18145314, f = -3.843e0
 1: t = 4.28503989, f = 5.030e0
-2: t = 1.18145314, f = -3.843e0
-3: t = 2.73324651, f = -7.433e-1
-4: t = 3.50914320, f = -5.564e-1
-5: t = 3.89709155, f = 3.062e0
-6: t = 3.70311737, f = 1.209e0
-7: t = 3.60613029, f = 2.584e-1
-8: t = 3.55763674, f = -1.722e-1
-9: t = 3.58188352, f = 3.795e-2
-10: t = 3.56976013, f = -6.851e-2
-11: t = 3.57582182, f = -1.561e-2
-12: t = 3.57885267, f = 1.109e-2
-13: t = 3.57733725, f = -2.284e-3
-14: t = 3.57809496, f = 4.396e-3
-15: t = 3.57771610, f = 1.054e-3
-16: t = 3.57752667, f = -6.154e-4
-17: t = 3.57762139, f = 2.194e-4
-18: t = 3.57757403, f = -1.980e-4
-19: t = 3.57759771, f = 1.068e-5
-20: t = 3.57758244, f = -1.239e-4
-21: t = 3.57759008, f = -5.661e-5
-22: t = 3.57759389, f = -2.296e-5
-23: t = 3.57759580, f = -6.142e-6
-24: t = 3.57759676, f = 2.269e-6
-25: t = 3.57759628, f = -1.936e-6
-26: t = 3.57759652, f = 1.662e-7
-27: t = 3.57759628, f = -1.929e-6
-28: t = 3.57759640, f = -8.811e-7
-29: t = 3.57759646, f = -3.574e-7
-30: t = 3.57759649, f = -9.561e-8
-31: t = 3.57759650, f = 3.532e-8
-32: t = 3.57759650, f = -3.014e-8
-33: t = 3.57759650, f = 2.586e-9
-34: t = 3.57759650, f = -3.000e-8
-35: t = 3.57759650, f = -1.371e-8
-36: t = 3.57759650, f = -5.561e-9
-37: t = 3.57759650, f = -1.487e-9
-38: t = 3.57759650, f = 5.494e-10
-39: t = 3.57759650, f = -4.690e-10
-40: t = 3.57759650, f = 4.023e-11
-41: t = 3.57759650, f = -2.144e-10
-42: t = 3.57759650, f = -8.707e-11
-43: t = 3.57759650, f = -2.342e-11
-44: t = 3.57759650, f = 8.408e-12
+2: t = 2.73324651, f = -7.433e-1
+3: t = 3.50914320, f = -5.564e-1
+4: t = 3.89709155, f = 3.062e0
+5: t = 3.70311737, f = 1.209e0
+6: t = 3.60613029, f = 2.584e-1
+7: t = 3.55763674, f = -1.722e-1
+8: t = 3.58188352, f = 3.795e-2
+9: t = 3.56976013, f = -6.851e-2
+10: t = 3.57582182, f = -1.561e-2
+11: t = 3.57885267, f = 1.109e-2
+12: t = 3.57733725, f = -2.284e-3
+13: t = 3.57809496, f = 4.396e-3
+14: t = 3.57771610, f = 1.054e-3
+15: t = 3.57752667, f = -6.154e-4
+16: t = 3.57762139, f = 2.194e-4
+17: t = 3.57757403, f = -1.980e-4
+18: t = 3.57759771, f = 1.068e-5
+19: t = 3.57758244, f = -1.239e-4
+20: t = 3.57759008, f = -5.661e-5
+21: t = 3.57759389, f = -2.296e-5
+22: t = 3.57759580, f = -6.142e-6
+23: t = 3.57759676, f = 2.269e-6
+24: t = 3.57759628, f = -1.936e-6
+25: t = 3.57759652, f = 1.662e-7
+26: t = 3.57759628, f = -1.929e-6
+27: t = 3.57759640, f = -8.811e-7
+28: t = 3.57759646, f = -3.574e-7
+29: t = 3.57759649, f = -9.561e-8
+30: t = 3.57759650, f = 3.532e-8
+31: t = 3.57759650, f = -3.014e-8
+32: t = 3.57759650, f = 2.586e-9
+33: t = 3.57759650, f = -3.000e-8
+34: t = 3.57759650, f = -1.371e-8
+35: t = 3.57759650, f = -5.561e-9
+36: t = 3.57759650, f = -1.487e-9
+37: t = 3.57759650, f = 5.494e-10
+38: t = 3.57759650, f = -4.690e-10
+39: t = 3.57759650, f = 4.023e-11
+40: t = 3.57759650, f = -4.667e-10
+41: t = 3.57759650, f = -2.132e-10
+42: t = 3.57759650, f = -8.650e-11
+43: t = 3.57759650, f = -2.314e-11
+44: t = 3.57759650, f = 8.548e-12
 ssi.rim-done | zeros at t = [1.181453, 4.285040]
 ssi.rim | circle r=6 along v over [0.7854, 4.7124] at u = 0.3927, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
 num.isolate | depth 0: 1 parts of reach h = 1.96350, L·h + ε = 11.78097: 0 excluded, 1 halved, 0 leaves (width 1.67e-5)
@@ -455,12 +441,10 @@ ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [0.0000, 4.7124] at u = 6.0868, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
 num.find-in | 0: t = 1.18144983, f = 1.271e-5
 1: t = 1.18145433, f = -4.564e-6
-2: t = 1.18145433, f = -4.564e-6
-3: t = 1.18145314, f = 2.911e-12
+2: t = 1.18145314, f = 2.911e-12
 num.find-in | 0: t = 4.28503751, f = -1.196e-5
 1: t = 4.28504201, f = 1.065e-5
-2: t = 4.28504201, f = 1.065e-5
-3: t = 4.28503989, f = 4.690e-12
+2: t = 4.28503989, f = 4.690e-12
 num.isolate | depth 0: 1 parts of reach h = 2.35619, L·h + ε = 14.13717: 0 excluded, 1 halved, 0 leaves (width 1.67e-5)
 num.isolate | depth 1: 2 parts of reach h = 1.17810, L·h + ε = 7.06858: 0 excluded, 2 halved, 0 leaves (width 1.67e-5)
 num.isolate | depth 2: 4 parts of reach h = 0.58905, L·h + ε = 3.53429: 0 excluded, 4 halved, 0 leaves (width 1.67e-5)
@@ -484,50 +468,49 @@ num.isolate | depth 19: 4 parts of reach h = 0.00000, L·h + ε = 0.00003: 2 exc
 num.places | Root t = 1.181453 in [1.181450, 1.181454]; Root t = 4.285040 in [4.285038, 4.285042]
 num.find-in | 0: t = 1.18145314, f = -3.843e0
 1: t = 4.28503989, f = 5.030e0
-2: t = 1.18145314, f = -3.843e0
-3: t = 2.73324651, f = -7.433e-1
-4: t = 3.50914320, f = -5.564e-1
-5: t = 3.89709155, f = 3.062e0
-6: t = 3.70311737, f = 1.209e0
-7: t = 3.60613029, f = 2.584e-1
-8: t = 3.55763674, f = -1.722e-1
-9: t = 3.58188352, f = 3.795e-2
-10: t = 3.56976013, f = -6.851e-2
-11: t = 3.57582182, f = -1.561e-2
-12: t = 3.57885267, f = 1.109e-2
-13: t = 3.57733725, f = -2.284e-3
-14: t = 3.57809496, f = 4.396e-3
-15: t = 3.57771610, f = 1.054e-3
-16: t = 3.57752667, f = -6.154e-4
-17: t = 3.57762139, f = 2.194e-4
-18: t = 3.57757403, f = -1.980e-4
-19: t = 3.57759771, f = 1.068e-5
-20: t = 3.57758244, f = -1.239e-4
-21: t = 3.57759008, f = -5.661e-5
-22: t = 3.57759389, f = -2.296e-5
-23: t = 3.57759580, f = -6.142e-6
-24: t = 3.57759676, f = 2.269e-6
-25: t = 3.57759628, f = -1.936e-6
-26: t = 3.57759652, f = 1.662e-7
-27: t = 3.57759628, f = -1.929e-6
-28: t = 3.57759640, f = -8.811e-7
-29: t = 3.57759646, f = -3.574e-7
-30: t = 3.57759649, f = -9.561e-8
-31: t = 3.57759650, f = 3.532e-8
-32: t = 3.57759650, f = -3.014e-8
-33: t = 3.57759650, f = 2.586e-9
-34: t = 3.57759650, f = -3.000e-8
-35: t = 3.57759650, f = -1.371e-8
-36: t = 3.57759650, f = -5.561e-9
-37: t = 3.57759650, f = -1.487e-9
-38: t = 3.57759650, f = 5.494e-10
-39: t = 3.57759650, f = -4.690e-10
-40: t = 3.57759650, f = 4.023e-11
-41: t = 3.57759650, f = -4.667e-10
-42: t = 3.57759650, f = -2.132e-10
-43: t = 3.57759650, f = -8.651e-11
-44: t = 3.57759650, f = -2.314e-11
-45: t = 3.57759650, f = 8.545e-12
+2: t = 2.73324651, f = -7.433e-1
+3: t = 3.50914320, f = -5.564e-1
+4: t = 3.89709155, f = 3.062e0
+5: t = 3.70311737, f = 1.209e0
+6: t = 3.60613029, f = 2.584e-1
+7: t = 3.55763674, f = -1.722e-1
+8: t = 3.58188352, f = 3.795e-2
+9: t = 3.56976013, f = -6.851e-2
+10: t = 3.57582182, f = -1.561e-2
+11: t = 3.57885267, f = 1.109e-2
+12: t = 3.57733725, f = -2.284e-3
+13: t = 3.57809496, f = 4.396e-3
+14: t = 3.57771610, f = 1.054e-3
+15: t = 3.57752667, f = -6.154e-4
+16: t = 3.57762139, f = 2.194e-4
+17: t = 3.57757403, f = -1.980e-4
+18: t = 3.57759771, f = 1.068e-5
+19: t = 3.57758244, f = -1.239e-4
+20: t = 3.57759008, f = -5.661e-5
+21: t = 3.57759389, f = -2.296e-5
+22: t = 3.57759580, f = -6.142e-6
+23: t = 3.57759676, f = 2.269e-6
+24: t = 3.57759628, f = -1.936e-6
+25: t = 3.57759652, f = 1.662e-7
+26: t = 3.57759628, f = -1.929e-6
+27: t = 3.57759640, f = -8.811e-7
+28: t = 3.57759646, f = -3.574e-7
+29: t = 3.57759649, f = -9.561e-8
+30: t = 3.57759650, f = 3.532e-8
+31: t = 3.57759650, f = -3.014e-8
+32: t = 3.57759650, f = 2.586e-9
+33: t = 3.57759650, f = -3.000e-8
+34: t = 3.57759650, f = -1.371e-8
+35: t = 3.57759650, f = -5.561e-9
+36: t = 3.57759650, f = -1.487e-9
+37: t = 3.57759650, f = 5.494e-10
+38: t = 3.57759650, f = -4.690e-10
+39: t = 3.57759650, f = 4.023e-11
+40: t = 3.57759650, f = -4.667e-10
+41: t = 3.57759650, f = -2.132e-10
+42: t = 3.57759650, f = -8.651e-11
+43: t = 3.57759650, f = -2.314e-11
+44: t = 3.57759650, f = 8.545e-12
 ssi.rim-done | zeros at t = [1.181453, 4.285040]
 ssi.rim | circle r=6 along v over [0.0000, 0.7854] at u = 6.1850, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
 num.isolate | depth 0: 1 parts of reach h = 0.39270, L·h + ε = 2.35619: 1 excluded, 0 halved, 0 leaves (width 1.67e-5)
@@ -540,8 +523,7 @@ ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [0.0000, 1.1781] at u = 6.2832, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
 num.find-in | 0: t = 0.81989176, f = 1.208e-5
 1: t = 0.81989625, f = -1.404e-5
-2: t = 0.81989176, f = 1.208e-5
-3: t = 0.81989384, f = -3.215e-12
+2: t = 0.81989384, f = -3.215e-12
 num.isolate | depth 0: 1 parts of reach h = 0.58905, L·h + ε = 3.53429: 0 excluded, 1 halved, 0 leaves (width 1.67e-5)
 num.isolate | depth 1: 2 parts of reach h = 0.29452, L·h + ε = 1.76715: 1 excluded, 1 halved, 0 leaves (width 1.67e-5)
 num.isolate | depth 2: 2 parts of reach h = 0.14726, L·h + ε = 0.88357: 1 excluded, 1 halved, 0 leaves (width 1.67e-5)
@@ -565,8 +547,7 @@ ssi.rim-done | zeros at t = [0.819894]
 ssi.rim | circle r=6 along v over [3.9270, 4.7124] at u = 6.2832, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
 num.find-in | 0: t = 4.46329087, f = -3.468e-6
 1: t = 4.46329687, f = 3.136e-5
-2: t = 4.46329087, f = -3.468e-6
-3: t = 4.46329147, f = -2.647e-13
+2: t = 4.46329147, f = -2.647e-13
 num.isolate | depth 0: 1 parts of reach h = 0.39270, L·h + ε = 2.35619: 0 excluded, 1 halved, 0 leaves (width 1.67e-5)
 num.isolate | depth 1: 2 parts of reach h = 0.19635, L·h + ε = 1.17810: 1 excluded, 1 halved, 0 leaves (width 1.67e-5)
 num.isolate | depth 2: 2 parts of reach h = 0.09817, L·h + ε = 0.58905: 1 excluded, 1 halved, 0 leaves (width 1.67e-5)
