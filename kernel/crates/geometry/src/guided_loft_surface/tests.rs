@@ -1059,3 +1059,38 @@ fn the_enclosures_of_the_first_order_together_are_each_as_its_own_method_gives()
         }
     }
 }
+
+#[test]
+fn the_rows_kept_per_range_of_v_give_the_bits_of_a_surface_that_kept_none() {
+    // The nodes of a subdivision share their ranges of v along u: asked across a row of regions, the kept motion,
+    // enclosures and turns are those a fresh surface computes for each region alone.
+    for s in surfaces() {
+        let whole = s.defined_range();
+        let (lo, hi) = (whole.min, whole.max);
+        let at = |i: usize, j: usize, n: usize| {
+            let x = |k: usize| lo.x + (hi.x - lo.x) * k as f64 / n as f64;
+            let y = |k: usize| lo.y + (hi.y - lo.y) * k as f64 / n as f64;
+            Box2::new(Vec2::new(x(i), y(j)), Vec2::new(x(i + 1), y(j + 1)))
+        };
+        let kept = s.clone();
+        for n in [2, 5] {
+            for j in 0..n {
+                for i in 0..n {
+                    let region = at(i, j, n);
+                    let fresh = GuidedLoftSurface::new(s.loft().clone(), s.guidance().clone());
+                    assert_eq!(
+                        kept.higher_derivative_bounds(region),
+                        fresh.higher_derivative_bounds(region),
+                        "{s} over {region:?}"
+                    );
+                    let fresh = GuidedLoftSurface::new(s.loft().clone(), s.guidance().clone());
+                    assert_eq!(
+                        kept.first_order_enclosures(region),
+                        fresh.first_order_enclosures(region),
+                        "{s} over {region:?}"
+                    );
+                }
+            }
+        }
+    }
+}

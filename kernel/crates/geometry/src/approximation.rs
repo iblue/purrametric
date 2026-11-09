@@ -207,12 +207,17 @@ fn bernstein_of(c: &[[Vec3; 4]; 4], region: Box2) -> Patch {
         let power = |x: f64, n: usize| (0..n).fold(1.0, |p, _| p * x);
         binomial(i, m) * power(half, i) * power(2.0, m) * sign(i - m)
     };
+    // The factors of the expansion per direction, once (the same numbers as computed per term); none above the power.
+    let table = |half: f64| -> [[f64; 4]; 4] {
+        std::array::from_fn(|i| std::array::from_fn(|m| if m <= i { expansion(i, m, half) } else { 0.0 }))
+    };
+    let (along_u, along_v) = (table(a), table(b));
     let mut powers = [[Vec3::ZERO; 4]; 4];
     for (m, row) in powers.iter_mut().enumerate() {
         for (n, slot) in row.iter_mut().enumerate() {
             for (i, ci) in c.iter().enumerate().skip(m) {
                 for (j, cij) in ci.iter().enumerate().skip(n) {
-                    *slot = *slot + *cij * (expansion(i, m, a) * expansion(j, n, b));
+                    *slot = *slot + *cij * (along_u[i][m] * along_v[j][n]);
                 }
             }
         }

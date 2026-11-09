@@ -1,9 +1,10 @@
 //! The bench of the exact evaluation of procedural surfaces: regenerates a part, takes the faces of its result whose
 //! surface is of a type asked for, and times per face the point, the derivatives of each order, the bounding box, the
-//! normal cone, the bounds of the derivatives and all enclosures of the first order together over a grid of the box of
-//! the face in the parameter plane, each the median of several runs. Times depend on the machine and its load; the
-//! ratios within one run are what compares. The last line is a checksum of the bits of every result, which tells
-//! whether a change of the evaluation changed any.
+//! normal cone, the bounds of the derivatives and all enclosures of the first order together, the bounds of the higher
+//! derivatives and the approximation over a grid of the box of the face in the parameter plane, each the median of
+//! several runs, the enclosures each on a fresh copy of the surface (cold, as a search meets them). Times depend on the
+//! machine and its load; the ratios within one run are what compares. The last line is a checksum of the bits of every
+//! result, which tells whether a change of the evaluation changed any.
 //!
 //! ```text
 //! eval_bench <part file> [surface type]
@@ -27,7 +28,7 @@ use std::time::Instant;
 use pm_api::file::read_part;
 use pm_features::Part;
 use pm_geometry::{Surface, SurfaceEval};
-use pm_numerics::{Box2, Box3, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, Transform, Vec2, Vec3};
 use pm_testing::BugFiles;
 
 /// The timed runs per measurement without `RUNS`: an odd number, so that the median is one of them.
@@ -38,6 +39,14 @@ const POINT_GRID: usize = 64;
 
 /// The regions per direction of the grid of enclosures over the box of a face.
 const REGION_GRID: usize = 8;
+
+/// The regions per direction of the grid of the bounds of higher derivatives and of the approximations: as fine as
+/// the nodes of a search on the patches reach where they carry a patch.
+const SMALL_GRID: usize = 32;
+
+/// The columns timed on fresh copies of the surface: the box, the cone, the bounds, all of the first order, the
+/// bounds of the higher derivatives and the approximation.
+const ENCLOSURE_COLUMNS: usize = 6;
 
 /// The highest order of derivatives timed: that of the curvature, which the searches ask for most.
 const TIMED_ORDER: usize = 2;
@@ -148,8 +157,8 @@ fn main() {
             }
         }
     }
-    println!("face\teval\td0\td1\td2\tbox\tcone\tbounds\tfirst\t(ns per call)");
-    let mut sums = [0.0; 8];
+    println!("face\teval\td0\td1\td2\tbox\tcone\tbounds\tfirst\thigher\tapprox\t(ns per call)");
+    let mut sums = [0.0; 10];
     let mut check = Checksum(Checksum::OFFSET);
     for (k, (surface, uv)) in faces.iter().enumerate() {
         let points: Vec<Vec2> = (0..POINT_GRID)
@@ -157,6 +166,7 @@ fn main() {
             .map(|(i, j)| grid(*uv, POINT_GRID, i, j))
             .collect();
         let areas = regions(*uv, REGION_GRID);
+        let smalls = regions(*uv, SMALL_GRID);
         let mut row = vec![median(runs, points.len(), || {
             for p in &points {
                 black_box(surface.eval(p.x, p.y));
@@ -169,19 +179,28 @@ fn main() {
                 }
             }));
         }
+        // Each run of an enclosure on a fresh copy of the surface, so that what a type keeps from earlier calls (the
+        // rows of a guided loft) does not count.
+        let copies: Vec<Surface> = (0..ENCLOSURE_COLUMNS * runs)
+            .map(|_| surface.transformed(&Transform::IDENTITY))
+            .collect();
+        let mut fresh = copies.iter();
         row.push(median(runs, areas.len(), || {
+            let s = fresh.next().expect("a copy per run");
             for r in &areas {
-                black_box(surface.bounding_box(*r));
+                black_box(s.bounding_box(*r));
             }
         }));
         row.push(median(runs, areas.len(), || {
+            let s = fresh.next().expect("a copy per run");
             for r in &areas {
-                black_box(surface.normal_cone(*r));
+                black_box(s.normal_cone(*r));
             }
         }));
         row.push(median(runs, areas.len(), || {
+            let s = fresh.next().expect("a copy per run");
             for r in &areas {
-                black_box(surface.derivative_bounds(*r));
+                black_box(s.derivative_bounds(*r));
             }
         }));
         for p in &points {
@@ -192,6 +211,20 @@ fn main() {
                     for j in 0..=order - i {
                         check.vector(d.at(i, j));
                     }
+                }
+            }
+        }
+        for r in &smalls {
+            if let Some(a) = surface.approximate(*r) {
+                for p in a.patch.hull() {
+                    check.vector(p);
+                }
+                check.number(a.deviation.position);
+                check.number(a.deviation.normal_angle);
+            }
+            if let Some(h) = surface.higher_derivative_bounds(*r) {
+                for x in h.third.iter().chain(&h.fourth) {
+                    check.number(*x);
                 }
             }
         }
@@ -206,8 +239,21 @@ fn main() {
             }
         }
         row.push(median(runs, areas.len(), || {
+            let s = fresh.next().expect("a copy per run");
             for r in &areas {
-                black_box(surface.first_order_enclosures(*r));
+                black_box(s.first_order_enclosures(*r));
+            }
+        }));
+        row.push(median(runs, smalls.len(), || {
+            let s = fresh.next().expect("a copy per run");
+            for r in &smalls {
+                black_box(s.higher_derivative_bounds(*r));
+            }
+        }));
+        row.push(median(runs, smalls.len(), || {
+            let s = fresh.next().expect("a copy per run");
+            for r in &smalls {
+                black_box(s.approximate(*r));
             }
         }));
         for (s, x) in sums.iter_mut().zip(&row) {
