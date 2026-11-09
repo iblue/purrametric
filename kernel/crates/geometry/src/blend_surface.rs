@@ -646,6 +646,10 @@ struct RunOutSection {
     solution: Solution,
     /// The derivative of the point of the fit by u, from the cross sections beside.
     rate: SectionPoint,
+    /// The cross section at the break of the edge nearest to the run-out up to which every break is conditioned
+    /// ([`RUN_OUT_CONDITIONED_OPENING_SQUARED`]), with the second derivative of its ball by u: where the motion of the
+    /// ball is resolved, the start of the stretch over which [`BlendSurface::node`] models it.
+    anchor: (Solution, Vec3),
 }
 
 /// The ends of a blend surface where its supports become tangent, with the place where they are not.
@@ -1195,7 +1199,8 @@ impl BlendSurface {
                 Ok::<_, SolveError>(sum + self.fit_point(s)? * c)
             })?
             * (1.0 / step);
-        Ok(RunOutSection { solution, rate })
+        let anchor = (inner, self.accelerations(&inner)?.1);
+        Ok(RunOutSection { solution, rate, anchor })
     }
 
     /// The left support.
@@ -1782,6 +1787,71 @@ impl BlendSurface {
             return self.chord_rate(s);
         }
         let (_, ball_accel) = self.accelerations(s)?;
+        Ok(self.circle_rate(s, ball_accel))
+    }
+
+    /// The point of the fit at a node and its derivative by u ([`Self::fit_point`], [`Self::section_rate`]) of the
+    /// solution `s`; beside a run-out, where the cross section is not conditioned ([`Self::is_conditioned`]), with the
+    /// motion of the ball modelled over the stretch from the anchor of the run-out ([`RunOutSection::anchor`]) to the
+    /// end: B′(u) = B′ₐ + B″ₐ·(u − uₐ) + Δ·((u − uₐ) / h)², h = t − uₐ, the quadratic with the velocity and the
+    /// acceleration of the ball at the anchor and the velocity of the limit at the end t, whose Δ = B′ₜ − B′ₐ − B″ₐ·h.
+    /// The centre, the contact points and their rates stay those of the solution.
+    ///
+    /// Why: there the system resolves the points but not their motion. The motion of the ball sets the plane of the
+    /// circle and its derivative the turn of that plane, solved with the Jacobian off by the error of the point, so
+    /// they carry it times 1 / opening and 1 / opening². On the rim rounded up to the tangent point of its wall with
+    /// a boss the nodes at the breaks of the edge within 10⁻⁴ of the run-out turned the circle at random by up to
+    /// 7 · 10⁻³ of its radius between them, and the intersections with the surface there needed three times the
+    /// cells. B′ is analytic across the end, and over the stretch the quadratic follows it to its third derivative.
+    ///
+    /// Decision: the motion of the ball modelled, not the breaks of the edge left out of the nodes there, which
+    /// smoothed the circles as well but stalled the fit of the contact points beside the C2 joins of a trace (see
+    /// [`Self::run_out_section`]). Rejected: the closed form of the second order of the singular system, which would
+    /// need the third order of the supports for the turn of the plane.
+    ///
+    /// # Errors
+    /// Those of [`Self::fit_point`] and [`Self::section_rate`].
+    ///
+    /// # Cost
+    /// That of [`Self::section_rate`]; beside a run-out the opening of the solution in addition.
+    fn node(&self, s: &Solution) -> Result<[SectionPoint; 2], SolveError> {
+        let anchored = [self.t0, self.t1]
+            .into_iter()
+            .zip(&self.run_outs)
+            .find_map(|(end, limit)| {
+                let limit = limit.as_ref()?;
+                let (anchor, accel) = limit.anchor;
+                // Strictly between the anchor and the end, by the fraction of the stretch: the end is the limit
+                // itself, the anchor a node of its own.
+                let h = end - anchor.u;
+                let f = (s.u - anchor.u) / h;
+                let inside = compare_exact(f, 0.0, "a place on the stretch of a run-out, of one parameter")
+                    == Ordering::Greater
+                    && compare_exact(f, 1.0, "a place on the stretch of a run-out, of one parameter") == Ordering::Less;
+                (inside && !self.is_chord() && !self.is_conditioned(s)).then(|| {
+                    let delta = limit.solution.ball_rate - anchor.ball_rate - accel * h;
+                    let d = s.u - anchor.u;
+                    (
+                        anchor.ball_rate + accel * d + delta * (f * f),
+                        accel + delta * (2.0 * f / h),
+                    )
+                })
+            });
+        match anchored {
+            Some((ball_rate, ball_accel)) => {
+                let modelled = Solution { ball_rate, ..*s };
+                Ok([self.fit_point(&modelled)?, self.circle_rate(&modelled, ball_accel)])
+            }
+            None => Ok([self.fit_point(s)?, self.section_rate(s)?]),
+        }
+    }
+
+    /// The derivative by u of the point of the fit of the solution `s` on a circle ([`Self::section_rate`]), with
+    /// `ball_accel` the second derivative of its ball.
+    ///
+    /// # Preconditions
+    /// As for [`Self::section_rate`].
+    fn circle_rate(&self, s: &Solution, ball_accel: Vec3) -> SectionPoint {
         let (r, r1, r2) = (s.radius, s.radius_rate, s.radius_accel);
         let speed = s.ball_rate.length();
         let a = s.ball_rate * (1.0 / speed);
@@ -1803,13 +1873,13 @@ impl BlendSurface {
         let e_rate = (w_rate - e * e.dot(w_rate)) * (1.0 / length);
         let across = e.cross(a);
         let across_rate = e_rate.cross(a) + e.cross(a_rate);
-        Ok(SectionPoint {
+        SectionPoint {
             centre: centre_rate,
             x: e * rho_rate + e_rate * rho,
             y: across * rho_rate + across_rate * rho,
             left: Vec2::new(s.rate[0], s.rate[1]),
             right: Vec2::new(s.rate[2], s.rate[3]),
-        })
+        }
     }
 
     /// The derivative by u of the point of the fit of a chord, in closed form from the first order of the solution:
@@ -2275,7 +2345,7 @@ impl BlendSurface {
                         Some(&node) => node,
                         None => {
                             let s = exact(u)?;
-                            let node = [self.fit_point(&s)?, self.section_rate(&s)?];
+                            let node = self.node(&s)?;
                             nodes.insert(total_order_key(u), node);
                             node
                         }
