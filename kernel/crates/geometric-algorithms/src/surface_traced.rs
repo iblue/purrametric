@@ -527,7 +527,9 @@ const BALL_DIRECTIONS: usize = 16;
 const BALL_MODEL_FRACTION: f64 = 0.5;
 
 /// A ball about a point at which both surfaces touch (a point `Junction` where two branches cross, or an isolated
-/// point `Touching`), known before the search from the hints `through`: within `radius` of `centre` the gradient of
+/// point `Touching`), known before the search from the hints `through`, or found by the subdivision of the general way
+/// about a pair it marks as a candidate of a tangency ([`Search::tangency_ball`]): within `radius` of `centre` the
+/// gradient of
 /// their distance follows its second order (checked at samples, see [`Search::verified_ball`]), so they meet there
 /// only along the half branches of the crossing, which [`Search::crossing`] traces from beside the point, and not at
 /// all about a touching point. The subdivision drops a pair whose pieces both lie in a ball: the normal cones of two
@@ -538,18 +540,25 @@ const BALL_MODEL_FRACTION: f64 = 0.5;
 /// down to the minimum size).
 ///
 /// Decision (the estimate of about 8 pairs per level about a singular point holds for a point of touch and a steep
-/// crossing, not for a shallow one): the caller that knows such a point gives it as a hint (the meeting of
-/// two contact curves on a common support, where two blends of the same convexity touch and their mitre begins), as it
-/// gives a known touch along a curve for a [`Strip`]. Rejected: looking for the point during the subdivision, where
-/// the search for a critical point from a pair finds any point of a transversal branch as well, and halving in the
-/// order of the list reaches the pairs about the point last; and a larger limit of pairs, which grows with the square
-/// of the inverse of the angle. As for the strip, the ball is checked at samples, not with the guarantee of the normal
-/// cones.
+/// crossing, not for a shallow one): the caller that knows such a point gives it as a hint (the meeting of two contact
+/// curves on a common support, where two blends of the same convexity touch and their mitre begins), as it gives a
+/// known touch along a curve for a [`Strip`]; and the general way looks for the point itself where a pair of its
+/// subdivision may hold a tangency ([`Search::tangency_ball`]). Rejected before and accepted now: the search during the
+/// subdivision. The ball about a point a solver hands over is robust since it is centred where the second order
+/// vanishes ([`Search::verified_ball`]); a critical point on a transversal branch, which the search from a pair finds as
+/// well, is no candidate ([`Search::may_be_singular`]); and the levels below the one where a pair is marked are dropped
+/// about the point, though the order of the list reaches it late. Measured on the meeting of two rounds of a mitre
+/// beyond the faces (library part 00537991), which no hint names: 37 ms to 4 ms for their cut, the 273 leaves of 0.003
+/// mm about the point gone. Rejected: a hint of the caller from the crossing of the paths of the centres of both
+/// blends, where they share a ball, which needs those paths as curves, a concept of its own that the procedural blends
+/// lack (their centres have no closed form along the edge), for the cut of two blends alone; and a larger limit of
+/// pairs, which grows with the square of the inverse of the angle. As for the strip, the ball is checked at samples, not
+/// with the guarantee of the normal cones.
 ///
 /// The centre is where the second order of the gradient of the distance vanishes, within the first circle of the check
 /// about the critical point the search found (see [`Search::verified_ball`]).
 ///
-/// Invariant: `radius` > 0. Established by [`Search::verified_ball`].
+/// Invariant: `radius` > 0. Established by [`Search::verified_ball`] and by the way along the cross sections.
 #[derive(Clone, Copy, Debug)]
 struct Ball {
     centre: Vec3,
@@ -665,10 +674,11 @@ impl KnownTouch {
     }
 }
 
-/// The touches along curves that a search for start points found while its subdivision ran, where a candidate at its
-/// bottom asked for them ([`Search::bottom_touch`]): the touches along the rims of the region and along the contact
-/// curves of a blend surface ([`Search::region_touches`]), each with the strip about it in which the subdivision drops
-/// a piece or a pair, as in a [`KnownTouch`].
+/// The touches that a search for start points found while its subdivision ran: along curves where a candidate at its
+/// bottom asked for them ([`Search::bottom_touch`]), the touches along the rims of the region and along the contact
+/// curves of a blend surface ([`Search::region_touches`]), each with the strip about it; and at points, the balls about
+/// the tangencies the general way found about the pairs it marked ([`Search::tangency_ball`]). The subdivision drops a
+/// piece or a pair in a strip or a ball, as in a [`KnownTouch`].
 ///
 /// Invariant: `strips` is empty unless `searched`; once `searched`, the touches along the rims are among the touches of
 /// the search. Established by [`Search::bottom_touch`]; a way that declines drops it with what it found.
@@ -678,14 +688,34 @@ struct FoundTouches {
     searched: bool,
     /// The strips about those of them along which the distance follows its second order ([`Search::strip_along`]).
     strips: Vec<Strip>,
+    /// The balls about the tangencies found by the subdivision, with their points; no centre lies in another ball.
+    balls: Vec<(GuidePoint, Ball)>,
 }
 
 impl FoundTouches {
-    /// True if all the boxes `boxes` (one piece, or both pieces of a pair) lie in the strip about one of the touches.
+    /// True if all the boxes `boxes` (one piece, or both pieces of a pair) lie in the strip about one of the touches or
+    /// in one of the balls.
     fn holds(&self, boxes: &[Box3]) -> bool {
         self.strips.iter().any(|s| boxes.iter().all(|b| s.holds(b)))
+            || self.balls.iter().any(|(_, ball)| boxes.iter().all(|b| ball.holds(b)))
     }
 }
+
+/// The largest half angle of the normal cone of each node of a pair whose cones overlap for which the general way looks
+/// for a tangency about the pair ([`Search::tangency_ball`]): 1/16 rad, about 3.6°. Below it both pieces are nearly
+/// flat, and cones that still overlap say that the normals of both surfaces may be parallel there, the system of a
+/// tangency may have a root (the mark of a candidate box of the tangential case in Cheng et al. 2023). Above it the
+/// cones overlap because the pieces are curved, as they do at every crossing near the top of the trees, and a search
+/// there would find a point of a transversal branch. Measured on the meeting of two rounds of a mitre (library part
+/// 00537991): the pair is marked some levels above the leaves of 0.003 mm that its cones would otherwise end in.
+const TANGENCY_CANDIDATE_ANGLE: f64 = 1.0 / 16.0;
+
+/// The share of the size of the space of a pair asked for a tangency ([`Search::tangency_ball`]) below which its
+/// descendants are asked again: 1/4, two halvings of the space, about every four splits of the one node at a time. The
+/// critical point from the middles of a pair converges to the tangency once the pair holds little else; asking every
+/// pair costs a search for a critical point per pair about a transversal crossing at a small angle, where the cones
+/// overlap while narrow down to the leaves.
+const TANGENCY_ASK_SHRINK: f64 = 1.0 / 4.0;
 
 /// How a traced branch ends in one direction.
 #[derive(Clone, Copy, Debug)]
@@ -1597,6 +1627,15 @@ impl<'s> Search<'s> {
         let mut touches = Vec::new();
         let mut found = FoundTouches::default();
         let (starts, mut candidates) = self.start_points(&zones, hints, &mut touches, &mut found)?;
+        // The balls the subdivision found are zones and candidates as those about the points of the hints.
+        let mut zones = zones;
+        for (point, ball) in found.balls.drain(..) {
+            zones.push(KnownTouch::Ball(ball));
+            candidates.push(Candidate {
+                point,
+                ends: Vec::new(),
+            });
+        }
         candidates.extend(about_points.into_iter().map(|(point, _)| Candidate {
             point,
             ends: Vec::new(),
@@ -1942,7 +1981,10 @@ impl<'s> Search<'s> {
             }
         };
         let mut trees = [tree(self.a, self.region.uv_a), tree(self.b, self.region.uv_b)];
-        let mut pairs: Vec<[usize; 2]> = vec![[Tree::ROOT, Tree::ROOT]];
+        // Per pair the size of the space of the last of its ancestors (or itself) that was asked for a tangency
+        // ([`Search::tangency_ball`]), none where none was: its descendants lie in that space, and are asked again only
+        // once they are smaller by [`TANGENCY_ASK_SHRINK`].
+        let mut pairs: Vec<([usize; 2], Option<f64>)> = vec![([Tree::ROOT, Tree::ROOT], None)];
         let mut leaves: Vec<[usize; 2]> = Vec::new();
         let mut candidates = Vec::new();
         let mut next = 0;
@@ -1958,7 +2000,7 @@ impl<'s> Search<'s> {
                 level += 1;
                 level_end = pairs.len();
             }
-            let pair = pairs[next];
+            let (pair, mut asked) = pairs[next];
             next += 1;
             let (piece_a, piece_b) = (trees[0].piece(pair[0]), trees[1].piece(pair[1]));
             let mut note = |outcome: PieceOutcome| {
@@ -1967,7 +2009,7 @@ impl<'s> Search<'s> {
                 }
             };
             pm_trace::Trace::count(pm_trace::Counter::SubdivisionPairs, 1);
-            let apart = |[a, b]: &[NodeBounds; 2]| {
+            let apart = |[a, b]: &[NodeBounds; 2], found: &FoundTouches| {
                 let (wide_a, wide_b) = (a.space.expanded(self.tol), b.space.expanded(self.tol));
                 !wide_a.intersects(&wide_b)
                     || !wide_a.intersects(&self.region.space)
@@ -1978,7 +2020,7 @@ impl<'s> Search<'s> {
             };
             'judge: loop {
                 let mut bounds = [*trees[0].bounds(pair[0]), *trees[1].bounds(pair[1])];
-                if apart(&bounds) {
+                if apart(&bounds, found) {
                     note(PieceOutcome::Away);
                     continue 'pairs;
                 }
@@ -1986,7 +2028,7 @@ impl<'s> Search<'s> {
                 // they were skipped (see [`NodeBounds::of`]), and its rims are searched on them where it is a leaf.
                 if !bounds[0].patched || !bounds[1].patched {
                     bounds = [*trees[0].with_patch(pair[0]), *trees[1].with_patch(pair[1])];
-                    if apart(&bounds) {
+                    if apart(&bounds, found) {
                         note(PieceOutcome::Away);
                         continue 'pairs;
                     }
@@ -2034,6 +2076,36 @@ impl<'s> Search<'s> {
                 } else {
                     None
                 };
+                // Overlapping cones that are both narrow: a candidate of a tangency, whose ball drops the pair and
+                // every pair about the point; the pair is judged again with it.
+                let narrow = |b: &NodeBounds| {
+                    compare_exact(
+                        b.cone.half_angle(),
+                        TANGENCY_CANDIDATE_ANGLE,
+                        "a half angle of a cone against the bound of a candidate, a choice of the search: the bound is \
+                         the decision",
+                    ) != Ordering::Greater
+                };
+                let extent = box_a.union(&box_b).diagonal();
+                let due = asked.is_none_or(|last| {
+                    compare_exact(
+                        extent,
+                        TANGENCY_ASK_SHRINK * last,
+                        "the size of a pair against that of the space last asked, a choice of the search: the bound \
+                         is the decision",
+                    ) != Ordering::Greater
+                });
+                if due
+                    && refine.is_none()
+                    && !bounds_a.cone.is_separated(&bounds_b.cone)
+                    && narrow(&bounds_a)
+                    && narrow(&bounds_b)
+                {
+                    asked = Some(extent);
+                    if self.tangency_ball([&bounds_a, &bounds_b], [piece_a, piece_b], found) {
+                        continue 'judge;
+                    }
+                }
                 // The size of a node: the box of its patch, or the exact box where that is smaller (a patch met with
                 // the exact enclosures, see [`Tree::patched`]).
                 let size = |b: &NodeBounds| {
@@ -2088,7 +2160,7 @@ impl<'s> Search<'s> {
                 pairs.extend(children.map(|k| {
                     let mut child = pair;
                     child[split] = k;
-                    child
+                    (child, asked)
                 }));
                 break;
             }
@@ -2421,6 +2493,58 @@ impl<'s> Search<'s> {
             point: c,
             ends: Vec::new(),
         })
+    }
+
+    /// Looks for a tangency about a pair of the general way whose normal cones overlap while both are narrow (see
+    /// [`TANGENCY_CANDIDATE_ANGLE`]), `bounds` and `pieces` its nodes (a, b): the critical point of the distance from
+    /// the middles of both (as for a suspicious leaf, [`Search::suspicious`]), and where both surfaces meet there and a
+    /// singular point can lie ([`Search::may_be_singular`]), the ball about it ([`Search::verified_ball`]), which joins
+    /// `found` with its point as a candidate of the classification, unless its centre lies in a ball found before. True
+    /// if the pair lies in the ball found, which drops it. The caller marks the pair and its descendants, which lie in
+    /// its space, whatever the answer, and asks them again only once they are smaller by [`TANGENCY_ASK_SHRINK`]: the
+    /// critical point from the middles of a large pair may lie on a transversal branch beside the tangency, which a
+    /// smaller pair about it no longer holds.
+    ///
+    /// The step is that of Cheng et al. 2023, Algorithm 1, steps 2 and 3: a box whose system of a tangency may hold a
+    /// root is marked as a candidate, and the topology about the root is decided in it. The mark is the overlap of the
+    /// cones, and the decision is the ball checked at samples; a certified solver of the system of a tangency after that
+    /// paper can replace the ball in exactly these pairs.
+    ///
+    /// Decision: the cheap exclusions first. A pair whose lineage was asked at a size less than [`TANGENCY_ASK_SHRINK`]
+    /// times its own, in a ball found before (the subdivision drops a pair that lies in one before it gets here) or
+    /// whose critical point the surfaces do not meet at costs no ball; the ball, with its feet on both surfaces per
+    /// sample, is checked only about a point where the normals are parallel or that lies in a zone of touch. Decision: a
+    /// ball that does not hold the pair drops nothing of it, and joins only where its centre lies in no ball found
+    /// before, so that the balls stay few and the critical points of many pairs that lead to one tangency give it once.
+    /// Rejected: asking again at once the pair a ball does not hold, which found the same ball again and again on a pair
+    /// beside a small one (a part test of the rounds of a spindle that did not end); and the places asked in vain as a
+    /// list of spaces, which every pair had to scan.
+    ///
+    /// # Cost
+    /// One search for a critical point, and where it is a candidate the second order there and
+    /// [`Search::verified_ball`]; a scan of the balls found, which are few.
+    fn tangency_ball(&self, bounds: [&NodeBounds; 2], pieces: [Box2; 2], found: &mut FoundTouches) -> bool {
+        let Some(candidate) = self.suspicious(GuidePoint {
+            position: (bounds[0].space.center() + bounds[1].space.center()) * 0.5,
+            uv_a: pieces[0].center(),
+            uv_b: pieces[1].center(),
+        }) else {
+            return false;
+        };
+        let c = candidate.point;
+        if !self.may_be_singular(&c)
+            || found
+                .balls
+                .iter()
+                .any(|(_, ball)| ball.holds(&Box3::from_point(c.position)))
+        {
+            return false;
+        }
+        let Some(ball) = self.verified_ball(&c, self.region.space.diagonal() / 2.0) else {
+            return false;
+        };
+        found.balls.push((c, ball));
+        ball.holds(&bounds[0].space) && ball.holds(&bounds[1].space)
     }
 
     /// Classifies the candidate `c` from the bottom of a subdivision at once where it lies on a touch along a curve:
@@ -6924,15 +7048,22 @@ mod tests {
     #[test]
     fn a_shallow_crossing_given_by_the_hints_is_resolved_within_the_limit_of_pairs() {
         // At a kink of 15° the normal cones about the crossing separate only for pieces smaller than about a quarter
-        // of their distance from it, which costs the general way more pairs than the limit; the ball about the point
-        // of the hints holds them.
+        // of their distance from it, which cost the general way more pairs than the limit; the ball about the point
+        // of the hints holds them, and without a hint the general way finds that ball itself about the pair it marks
+        // as a candidate of a tangency: the same junction with four half branches, within the limit.
         let (a, b, region) = rounds_at_a_kink(15f64.to_radians());
+        let general = traced_generally(&a, &b, &region, &Hints::default(), TOL).expect("the ball found by the search");
+        assert_eq!(general.branches.len(), 4, "{:?}", general.branches.len());
+        assert_eq!(general.points.len(), 1, "{:?}", general.points);
+        assert_eq!(general.points[0].kind, PointKind::Junction);
+        // Where the critical point lies, within the zone of the crossing: there the surfaces lie within the
+        // tolerance of each other, and the solver stops.
+        let search = Search::new(&a, &b, &region, &Hints::default(), TOL).expect("the ranges overlap");
+        let at = search.critical_near(Vec3::ZERO);
         assert!(
-            matches!(
-                traced_generally(&a, &b, &region, &Hints::default(), TOL),
-                Err(IntersectionError::NotConverged(_))
-            ),
-            "the case needs the ball: without the point the subdivision exceeds the limit"
+            general.points[0].position.length() <= search.zone_radius(&at),
+            "{:?}",
+            general.points[0]
         );
         // The implicit way subdivides the torus alone (the cylinder enters by its distance), in one parameter plane
         // instead of pairs of two: it reaches the crossing as a suspicious leaf within the limit even without the

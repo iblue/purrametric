@@ -318,13 +318,13 @@
         "Fits": 50,
         "LeafCopies": 19,
         "MarchingSteps": 537,
-        "NewtonSolves": 3663,
+        "NewtonSolves": 3665,
         "NewtonSteps": 3404,
         "Projections": 6293,
         "QuadratureIntervals": 31,
         "RootSteps": 1521,
         "SubdivisionPairs": 20,
-        "SurfaceEvaluations": 29300,
+        "SurfaceEvaluations": 29302,
         "SurfaceIntersections": 18
       }
     },

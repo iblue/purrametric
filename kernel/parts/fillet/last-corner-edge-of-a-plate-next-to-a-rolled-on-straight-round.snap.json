@@ -216,14 +216,14 @@
         "Fits": 29,
         "LeafCopies": 13,
         "MarchingSteps": 530,
-        "NewtonSolves": 2976,
+        "NewtonSolves": 2977,
         "NewtonSteps": 2761,
         "NotConverged": 11,
         "Projections": 13003,
         "QuadratureIntervals": 230,
         "RootSteps": 1770,
         "SubdivisionPairs": 533,
-        "SurfaceEvaluations": 39682,
+        "SurfaceEvaluations": 39683,
         "SurfaceIntersections": 25
       }
     },
@@ -236,14 +236,14 @@
         "Fits": 21,
         "LeafCopies": 31,
         "MarchingSteps": 116,
-        "NewtonSolves": 2218,
+        "NewtonSolves": 2221,
         "NewtonSteps": 4184,
         "NotConverged": 160,
         "Projections": 2156,
         "QuadratureIntervals": 1158,
         "RootSteps": 2129,
         "SubdivisionPairs": 1354,
-        "SurfaceEvaluations": 49893,
+        "SurfaceEvaluations": 49896,
         "SurfaceIntersections": 13
       }
     }
