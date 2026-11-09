@@ -406,7 +406,7 @@ impl Search<'_> {
         if !space.expanded(self.tol).intersects(&self.region.space) {
             return CellOutcome::Away;
         }
-        if self.apart(distance, x_side, distance.signed_distance(p).0, p, reach)
+        if self.apart(distance, x_side, p, reach).0
             || zones.iter().any(|z| z.holds(&space))
             || found.iter().any(|z| z.holds(&space))
             || curves.holds(&[space])
@@ -428,8 +428,8 @@ impl Search<'_> {
         // The tests of the implicit way on the box of the patches, which holds S(K) more tightly than the ball.
         let boxed = surface.bounding_box(piece);
         let centre = boxed.center();
-        let at_centre = distance.signed_distance(centre).0;
-        if self.apart(distance, x_side, at_centre, centre, boxed.diagonal() / 2.0)
+        let (away, at_centre) = self.apart(distance, x_side, centre, boxed.diagonal() / 2.0);
+        if away
             || zones.iter().any(|z| z.holds(&boxed))
             || found.iter().any(|z| z.holds(&boxed))
             || curves.holds(&[boxed])
@@ -462,8 +462,8 @@ impl Search<'_> {
     }
 
     /// True if every point within `reach` of `at` lies farther than the tolerance from the side `x_side`, X, over its
-    /// range ([`Lipschitz::excludes`] with [`DISTANCE_LIPSCHITZ`]), with `value` the signed distance d (`distance`) at
-    /// `at`: first by |d|, since d vanishes on X over its range and changes no faster than the point moves, so |d|
+    /// range ([`Lipschitz::excludes`] with [`DISTANCE_LIPSCHITZ`]), with the signed distance d (`distance`) at `at`,
+    /// which it returns as well: first by |d|, since d vanishes on X over its range and changes no faster than the point moves, so |d|
     /// bounds the distance from X from below; then, where that does not decide, by the distance from X over its range
     /// (its projection), which also leaves out the zeros of d away from that range. For a blend surface as X that
     /// distance is |d| itself where the nearest point of its tube lies on X over its range
@@ -479,24 +479,35 @@ impl Search<'_> {
     /// projection seeks the foot on its arcs, and most cells lie far from X. Rejected: the signed distance alone,
     /// which keeps the cells near the zeros of d beyond the range of X (the rest of a cylinder, the caps of a tube).
     ///
+    /// Decision: for a blend surface as X its distance and its place from one foot on the centres
+    /// ([`BlendSurface::tube_distance_and_place`]), the place an arc tangent more where |d| decides. Rejected: the place
+    /// by a foot of its own, which took a twentieth of the cells of the rounds of a square ring.
+    ///
     /// # Cost
-    /// For a cell that |d| does not decide a projection onto X, for a blend surface as X its place on the tube first.
-    fn apart(&self, distance: Distance<'_>, x_side: Side, value: f64, at: Vec3, reach: f64) -> bool {
+    /// The signed distance; for a cell that |d| does not decide a projection onto X, for a blend surface as X its place
+    /// on the tube first.
+    fn apart(&self, distance: Distance<'_>, x_side: Side, at: Vec3, reach: f64) -> (bool, f64) {
+        let (value, place) = match distance {
+            Distance::BlendTube(blend, us) => {
+                let ((value, _), place) = blend.tube_distance_and_place(at, us);
+                (value, place)
+            }
+            Distance::Implicit(_) | Distance::Tube(_) => (distance.signed_distance(at).0, None),
+        };
         if Lipschitz::excludes(value.abs(), DISTANCE_LIPSCHITZ, reach, self.tol) {
-            return true;
+            return (true, value);
         }
         let range = self.uv(x_side);
-        if let Distance::BlendTube(blend, us) = distance
-            && blend.tube_place(at, us).is_some_and(|place| range.contains(place))
-        {
-            return false;
+        if place.is_some_and(|place| range.contains(place)) {
+            return (false, value);
         }
-        Lipschitz::excludes(
+        let away = Lipschitz::excludes(
             surface_distance::project(self.pair.surface(x_side), at, range).1,
             DISTANCE_LIPSCHITZ,
             reach,
             self.tol,
-        )
+        );
+        (away, value)
     }
 
     /// The rims of the cell `piece` of the blend surface on `side` that lie on the rim of its range and bound a branch

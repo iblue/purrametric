@@ -17,8 +17,8 @@ use pm_numerics::{
     larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
 };
 
-use super::BlendSurface;
 use super::nearest::SpanIndex;
+use super::{BlendSurface, SectionCircle};
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, SQUARED_DEGREE, SQUARED_POINTS, squared_norm_coefficients};
 
 /// A bound of the rounding of a Bernstein coefficient of the squared distance over a part of a span, in units of
@@ -83,19 +83,20 @@ impl BlendSurface {
     /// ([`SpanIndex::new`]).
     pub fn spine_foot(&self, p: Vec3, us: Range, accuracy: f64) -> (f64, f64) {
         let q = self.placement.inverse().apply_point(p);
-        let (u, centre) = self.spine_centre(q, us, accuracy);
-        (u, q.dist(centre))
+        let (u, circle) = self.spine_centre(q, us, accuracy);
+        (u, q.dist(circle.centre))
     }
 
-    /// The place u of [`BlendSurface::spine_foot`] for the point `q` in the space of the definition, and the centre
-    /// M(u) there, exact on the fit: what the foot and the tube distance ([`BlendSurface::tube_distance`]) take.
+    /// The place u of [`BlendSurface::spine_foot`] for the point `q` in the space of the definition, and the circle of
+    /// the fit there with its centre M(u), exact on the fit: what the foot, the tube distance
+    /// ([`BlendSurface::tube_distance`]) and the place on the tube ([`BlendSurface::tube_place`]) take.
     ///
     /// # Preconditions
     /// As for [`BlendSurface::spine_foot`].
     ///
     /// # Cost
     /// As for [`BlendSurface::spine_foot`].
-    pub(super) fn spine_centre(&self, q: Vec3, us: Range, accuracy: f64) -> (f64, Vec3) {
+    pub(super) fn spine_centre(&self, q: Vec3, us: Range, accuracy: f64) -> (f64, SectionCircle) {
         let (u0, u1) = us.ends();
         assert!(
             u0.is_finite() && u1.is_finite(),
@@ -107,7 +108,7 @@ impl BlendSurface {
         );
         if compare_exact(u0, u1, "the bounds of the range of u as given") == Ordering::Equal {
             // A range without width (a cross section): its one centre.
-            return (u0, self.local_circle(u0).centre);
+            return (u0, self.local_circle(u0));
         }
         let mut foot = Foot {
             q,
@@ -129,7 +130,7 @@ impl BlendSurface {
             }
         }
         let (u, _) = foot.best.expect("a span of the range or its ends give a candidate");
-        (u, self.local_circle(u).centre)
+        (u, self.local_circle(u))
     }
 }
 

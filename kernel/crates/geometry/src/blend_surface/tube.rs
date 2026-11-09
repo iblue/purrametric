@@ -20,7 +20,7 @@ use pm_numerics::{
 };
 
 use super::nearest::SpanIndex;
-use super::{BlendSurface, SectionFit, SectionPoint};
+use super::{BlendSurface, SectionCircle, SectionFit, SectionPoint};
 use crate::bernstein::{SEGMENT_CAPACITY, Segment};
 use crate::blend::BlendSection;
 use crate::eval::SurfaceEval;
@@ -215,31 +215,9 @@ impl BlendSurface {
     /// # Cost
     /// That of [`BlendSurface::spine_foot`]; σ on first use ([`BlendSurface::tube_side`]).
     pub fn tube_distance(&self, p: Vec3, us: Range) -> (f64, Vec3) {
-        let r = self.tube_radius().unwrap_or_else(|| {
-            panic!(
-                "the tube distance needs a constant radius, the blend has {:?}",
-                self.section
-            )
-        });
         let q = self.placement.inverse().apply_point(p);
-        let (u, centre) = self.spine_centre(q, us, CORRECTOR_TARGET);
-        let offset = q - centre;
-        let distance = offset.length();
-        let direction = if compare_exact(
-            distance,
-            0.0,
-            "a length as computed: only 0 has no direction, any other is the direction from the centre",
-        ) == Ordering::Greater
-        {
-            offset * (1.0 / distance)
-        } else {
-            self.local_circle(u)
-                .x
-                .normalized()
-                .expect("a circle of a constant radius has a radius vector of that length")
-        };
-        let sigma = self.tube_side();
-        (sigma * (distance - r), self.placement.apply_vector(direction) * sigma)
+        let (_, circle) = self.spine_centre(q, us, CORRECTOR_TARGET);
+        self.distance_from(q, &circle)
     }
 
     /// The place (u, v) of the point of the tube over `us` nearest to `p`, where it lies on a circle of the surface:
@@ -253,21 +231,58 @@ impl BlendSurface {
     /// The radius is constant ([`BlendSurface::tube_radius`] is not empty); `us` is finite.
     ///
     /// # Cost
-    /// That of [`BlendSurface::spine_foot`] and an evaluation of the fit, an arc tangent.
+    /// That of [`BlendSurface::spine_foot`] and an arc tangent.
     pub fn tube_place(&self, p: Vec3, us: Range) -> Option<Vec2> {
         assert!(
             self.tube_radius().is_some(),
             "the tube distance needs a constant radius"
         );
         let q = self.placement.inverse().apply_point(p);
-        let (u, centre) = self.spine_centre(q, us, CORRECTOR_TARGET);
-        let (u0, u1) = us.ends();
-        let inside = compare_exact(u0, u, "a foot within its range, of the same parameter") == Ordering::Less
-            && compare_exact(u, u1, "a foot within its range, of the same parameter") == Ordering::Less;
-        // On the centres the direction to the point, and with it the place on the circle, is not defined.
-        let off =
-            compare_exact(q.dist(centre), 0.0, "a length as computed: only 0 has no direction") == Ordering::Greater;
-        (inside && off).then(|| Vec2::new(u, self.local_circle(u).nearest_place(q)))
+        let (u, circle) = self.spine_centre(q, us, CORRECTOR_TARGET);
+        place_on(q, (u, &circle), us)
+    }
+
+    /// [`BlendSurface::tube_distance`] and [`BlendSurface::tube_place`] of `p` from one foot on the centres, the same
+    /// values as both: for a caller that asks the place where the distance does not decide.
+    ///
+    /// # Preconditions
+    /// As for [`BlendSurface::tube_distance`].
+    ///
+    /// # Cost
+    /// That of [`BlendSurface::tube_distance`] and an arc tangent.
+    pub fn tube_distance_and_place(&self, p: Vec3, us: Range) -> ((f64, Vec3), Option<Vec2>) {
+        let q = self.placement.inverse().apply_point(p);
+        let (u, circle) = self.spine_centre(q, us, CORRECTOR_TARGET);
+        (self.distance_from(q, &circle), place_on(q, (u, &circle), us))
+    }
+
+    /// σ·(|q − M| − r) and σ times its gradient in the world, for `q` in the space of the definition and `circle` that
+    /// of its foot on the centres with its centre M; on M itself the direction of the radius vector x, see
+    /// [`BlendSurface::tube_distance`].
+    fn distance_from(&self, q: Vec3, circle: &SectionCircle) -> (f64, Vec3) {
+        let r = self.tube_radius().unwrap_or_else(|| {
+            panic!(
+                "the tube distance needs a constant radius, the blend has {:?}",
+                self.section
+            )
+        });
+        let offset = q - circle.centre;
+        let distance = offset.length();
+        let direction = if compare_exact(
+            distance,
+            0.0,
+            "a length as computed: only 0 has no direction, any other is the direction from the centre",
+        ) == Ordering::Greater
+        {
+            offset * (1.0 / distance)
+        } else {
+            circle
+                .x
+                .normalized()
+                .expect("a circle of a constant radius has a radius vector of that length")
+        };
+        let sigma = self.tube_side();
+        (sigma * (distance - r), self.placement.apply_vector(direction) * sigma)
     }
 
     /// A cone that surely contains the gradient of [`BlendSurface::tube_distance`] over `us` at every point of
@@ -316,7 +331,8 @@ impl BlendSurface {
         );
         let local = bounds.transformed(&self.placement.inverse());
         let (c, h) = (local.center(), local.diagonal() / 2.0);
-        let (_, foot) = self.spine_centre(c, us, CORRECTOR_TARGET);
+        let (_, circle) = self.spine_centre(c, us, CORRECTOR_TARGET);
+        let foot = circle.centre;
         // A box that holds a centre holds a point without a gradient: no statement, as the parts would end.
         if local.contains(foot) {
             return NormalCone::all();
@@ -869,6 +885,22 @@ impl BlendSurface {
     }
 }
 
+/// The place of [`BlendSurface::tube_place`] for `q` in the space of the definition with its foot u on the centres over
+/// `us` and the circle there: (u, the nearest place of the circle) where u lies strictly inside `us` and q off the
+/// centre.
+fn place_on(q: Vec3, (u, circle): (f64, &SectionCircle), us: Range) -> Option<Vec2> {
+    let (u0, u1) = us.ends();
+    let inside = compare_exact(u0, u, "a foot within its range, of the same parameter") == Ordering::Less
+        && compare_exact(u, u1, "a foot within its range, of the same parameter") == Ordering::Less;
+    // On the centres the direction to the point, and with it the place on the circle, is not defined.
+    let off = compare_exact(
+        q.dist(circle.centre),
+        0.0,
+        "a length as computed: only 0 has no direction",
+    ) == Ordering::Greater;
+    (inside && off).then(|| Vec2::new(u, circle.nearest_place(q)))
+}
+
 /// True if the box of centres `centres` lies beyond the reach of `toward`, which holds every nearest centre of a point
 /// of its box (see [`BlendSurface::tube_gradient_cone`]).
 fn beyond_reach(centres: &Box3, toward: &Toward) -> bool {
@@ -1265,6 +1297,8 @@ mod tests {
                         let region = Box2::new(Vec2::new(us.lo(), v - 0.5), Vec2::new(us.hi(), v + 0.5));
                         let (_, distance) = s.nearest(p, region, ACCURACY);
                         assert!((s.tube_distance(p, us).0.abs() - distance).abs() < FIT_MATCH);
+                        // Both from one foot are the same values.
+                        assert_eq!(s.tube_distance_and_place(p, us), (s.tube_distance(p, us), Some(place)));
                     }
                 }
             }
@@ -1274,6 +1308,10 @@ mod tests {
                 let (_, end) = us.ends();
                 let beyond = s.circle(end).centre * 2.0 - s.circle(end - 0.01).centre;
                 assert_eq!(s.tube_place(beyond, us), None, "beyond the end of the range");
+                assert_eq!(
+                    s.tube_distance_and_place(beyond, us),
+                    (s.tube_distance(beyond, us), None)
+                );
             }
         }
     }
