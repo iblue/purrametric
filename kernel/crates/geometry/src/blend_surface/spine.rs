@@ -392,8 +392,8 @@ mod tests {
     use crate::surface::Surface;
     use crate::test_support::motion;
 
-    /// The accuracy of the feet compared: a thousandth of the linear resolution.
-    const ACCURACY: f64 = 1e-9;
+    /// The accuracy of the feet compared: the target of the tube distance, which seeks its foot to it.
+    const ACCURACY: f64 = crate::intersection_curve::CORRECTOR_TARGET;
 
     /// The distance from the centres by brute force: the least over a fine grid of u, refined by golden sections in
     /// the cell of the least sample.
@@ -455,7 +455,7 @@ mod tests {
                     );
                     let general = sampled(&s, p, us);
                     assert!(
-                        d <= general + 1e-9,
+                        d <= general + ACCURACY,
                         "{d} against the samples {general} at {p:?} over {us:?}"
                     );
                 }
@@ -472,7 +472,7 @@ mod tests {
         for p in points_about(&s, us) {
             let (u, d) = s.spine_foot(p, us, ACCURACY);
             assert!(us.lo() <= u && u <= us.hi(), "{u} in {us:?}");
-            assert!(d <= sampled(&s, p, us) + 1e-9);
+            assert!(d <= sampled(&s, p, us) + ACCURACY);
         }
         let at = t0 + 0.25 * period;
         let p = s.circle(at).at(PI / 3.0);

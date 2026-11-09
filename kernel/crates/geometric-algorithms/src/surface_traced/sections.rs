@@ -203,8 +203,8 @@ impl Search<'_> {
     ///   the angle β = asin(r / |t|) of t, so the angle between them lies within γ + β of the angle θ between g and t,
     ///   and θ + γ + β < π/2 or θ − γ − β > π/2 fixes the sign. And P must be regular over K, its normal cone
     ///   ([`SurfaceEval::normal_cone`]) inside a half space ([`regular`]): no fold, where tracing stops. The box is
-    ///   first the ball, then, where that does not decide, the box of the patches over K
-    ///   ([`SurfaceEval::bounding_box`]).
+    ///   first the ball where the cone of the gradients is found in closed form ([`Distance::has_closed_cone`]), then,
+    ///   where that does not decide, the box of the patches over K ([`SurfaceEval::bounding_box`]).
     /// - Otherwise the tests of a piece of the implicit way follow on the box of the patches: away by the distance from
     ///   X over its range at its centre, by a zone, or by the first order of d along its gradients
     ///   ([`Search::beyond_tolerance`]); a leaf where the normal cone of P is separated from the gradients of d (∇f
