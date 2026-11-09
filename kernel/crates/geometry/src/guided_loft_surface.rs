@@ -53,10 +53,11 @@ use std::fmt;
 use std::hash::Hasher;
 use std::sync::Arc;
 
+use pm_cache::KeyedCache;
 use pm_numerics::{
     BitHash, Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3,
-    VectorSpace, binomial, classify, compare_exact, compare_parameters, composed, cross_of_ranges, is_sliver,
-    larger_exact, product_of_bounds, same_parameter, smaller_exact, sqrt,
+    VectorSpace, binomial, classify, compare_exact, compare_parameters, composed, cross_of_ranges, equal_exact,
+    is_sliver, larger_exact, product_of_bounds, same_parameter, smaller_exact, sqrt, total_order_key,
 };
 
 use crate::analytic_box::box3;
@@ -594,8 +595,8 @@ impl BitHash for LoftGuidance {
 /// sections (see the module).
 ///
 /// Invariant: `through` holds the point of the guide at each section; `run` is its parameter over the weights of the
-/// loft. Established by [`Deviation::new`].
-#[derive(Clone, Debug, PartialEq)]
+/// loft; `bounds` holds only what [`Deviation::bound_in`] builds from them. Established by [`Deviation::new`].
+#[derive(Clone, Debug)]
 struct Deviation {
     /// The chain the guide runs along ([`LoftGuide::followed`]).
     chain: CurveChain,
@@ -603,6 +604,22 @@ struct Deviation {
     run: Nurbs<f64>,
     /// Per section the point of the guide there.
     through: Vec<Vec3>,
+    /// The bounds of the spans of the guide mapped to v ([`Deviation::bound_in`]), by the bound and the span of the
+    /// weights, as [`total_order_key`]s.
+    bounds: KeyedCache<(i64, i64, i64), Option<f64>>,
+}
+
+impl PartialEq for Deviation {
+    /// Equal definitions: the cache follows from them.
+    fn eq(&self, other: &Deviation) -> bool {
+        self.chain == other.chain
+            && self.run == other.run
+            && equal_exact(
+                &self.through,
+                &other.through,
+                "the stored points of two definitions, the same bits or not",
+            )
+    }
 }
 
 impl Deviation {
@@ -612,6 +629,7 @@ impl Deviation {
             chain: guide.followed(),
             run: guide.run(blend),
             through: guide.parameters.iter().map(|&t| guide.chain.eval(t)).collect(),
+            bounds: KeyedCache::new(),
         }
     }
 
@@ -703,17 +721,14 @@ impl Deviation {
 
     /// The span of the guide at v mapped to v by its run, within [lo, hi], the span of the weights there; on a boundary
     /// the one that begins there.
+    ///
+    /// # Cost
+    /// A point of the run, the span of the chain there and two lookups ([`Deviation::bound_in`]).
     fn span_within(&self, v: f64, lo: f64, hi: f64) -> (f64, f64) {
         let (a, b) = self.chain.span_at(self.run.eval(v));
-        let run = Range::spanning(self.run.eval(lo), self.run.eval(hi));
-        let inside = |t: f64| {
-            compare_exact(t, run.lo(), "a boundary of the guide against its run over the span") == Ordering::Greater
-                && compare_exact(t, run.hi(), "a boundary of the guide against its run over the span") == Ordering::Less
-        };
         let mut ends = (lo, hi);
         for t in [a, b] {
-            if t.is_finite() && inside(t) {
-                let at = parameter_of(&self.run, t, lo, hi);
+            if let Some(at) = self.bound_in(t, lo, hi) {
                 match compare_exact(
                     at,
                     v,
@@ -727,6 +742,34 @@ impl Deviation {
             }
         }
         ends
+    }
+
+    /// The v in (lo, hi) at which the run reaches the bound `t` of a span of the guide ([`parameter_of`]); empty where
+    /// `t` is infinite or the run over [lo, hi] does not pass it.
+    ///
+    /// Decision: kept per bound and span of the weights. The span widths bound every step of a search on the surface,
+    /// the corrector of an intersection curve on it among them, and the halving of the run for a bound took half the
+    /// time of tracing a plane across a guided loft (the fillet of r = 14 along the edge of such a plane, where
+    /// [`INVERSE_HALVINGS`] points of the run per bound and step made up 47 % of the time). A search stays within a few
+    /// spans, so it meets few bounds; the value is the same bits as before for every key. Rejected: all bounds once
+    /// by the creator, which are infinitely many near the pole of the map of a piece alone, where the spans of its
+    /// circle crowd; mapping each bound on every call, as before.
+    ///
+    /// # Cost
+    /// A lookup; on the first ask for a key two points of the run and [`INVERSE_HALVINGS`] more.
+    fn bound_in(&self, t: f64, lo: f64, hi: f64) -> Option<f64> {
+        if !t.is_finite() {
+            return None;
+        }
+        let key = (total_order_key(t), total_order_key(lo), total_order_key(hi));
+        self.bounds.get_or_build(key, || {
+            let run = Range::spanning(self.run.eval(lo), self.run.eval(hi));
+            let inside = compare_exact(t, run.lo(), "a boundary of the guide against its run over the span")
+                == Ordering::Greater
+                && compare_exact(t, run.hi(), "a boundary of the guide against its run over the span")
+                    == Ordering::Less;
+            inside.then(|| parameter_of(&self.run, t, lo, hi))
+        })
     }
 }
 

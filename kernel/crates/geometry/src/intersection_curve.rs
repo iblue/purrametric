@@ -18,7 +18,8 @@
 //! **The end of a branch**: where its predictor crosses the bound of the range of a surface, at the point of the bound,
 //! with the reason of the surface there; where the step falls below [`MARCH_MIN_STEP`] ([`DomainLimit::Singular`]), at
 //! the critical point of the distance of both surfaces near the last node if Newton finds it within the step; beyond
-//! the model space ([`DomainLimit::ModelExtent`]); and where it comes back to its seed (a node from which the next step
+//! the model space ([`DomainLimit::ModelExtent`]); after [`MAX_GUIDE_CHUNKS`] chunks of its guide in one direction
+//! ([`DomainLimit::Length`]); and where it comes back to its seed (a node from which the next step
 //! reaches the seed: the seed no further along its tangent than the next step width and within the reach of that step;
 //! after the branch had been further than two step widths away, with a tangent within [`MARCH_MAX_ANGLE`] of that at
 //! the seed, the seed ahead of it in the direction of travel, and within a step of the seed in both parameter planes):
@@ -50,6 +51,14 @@
 //!   model space ([`DomainLimit::ModelExtent`]), instead of running on around its loop or to infinity: so tracing
 //!   ends however far someone asks, e.g. for the whole range of the curve. Beyond one loop an open branch would only
 //!   repeat its points.
+//! - Every branch ends after [`MAX_GUIDE_CHUNKS`] chunks in each direction ([`DomainLimit::Length`]), so that no
+//!   question about the domain traces without bound. The two ends above do not suffice: a branch can wind within the
+//!   model space without ever coming back to its seed in both parameter planes, where a surface repeats itself on its
+//!   extension without having a period. A plane across the extension of a guided loft of half circles, whose u runs on
+//!   around the whole circle, cuts it in a loop that the branch ran around with u growing by 2 per turn, and the
+//!   fillet that asked for the whole branch traced for more than 15 minutes until the memory ran out. Rejected: a
+//!   return to the seed in space alone, which also closes a branch that passes its seed on another sheet of a surface;
+//!   a bound on the length in mm, whose cost depends on the step width and so is unbounded for a tight loop.
 //! - The guide already holds the point and its first two derivatives at every node, so a quintic piece between two
 //!   nodes costs no exact point at all, where a cubic fit needs a dozen exact points per span and a least squares per
 //!   chunk. One piece holds all seven coordinates (the point and both points in the parameter planes), so one
@@ -144,6 +153,13 @@ pub const MARCH_JUMP_SPANS: f64 = 2.0 / MARCH_STEPS_PER_SPAN;
 /// [`MARCH_TARGET_ANGLE`] ≈ 63): an intersection of the size of a face needs one or two chunks, and tracing runs at
 /// most one chunk further than needed.
 pub const GUIDE_CHUNK_STEPS: usize = 64;
+
+/// The most chunks of the guide of a branch in each direction; the last one ends the branch with
+/// [`DomainLimit::Length`]. 2¹⁰ chunks of [`GUIDE_CHUNK_STEPS`] steps are some 65 000 nodes, a thousand turns of a
+/// helix at the full turn per step (see [`GUIDE_CHUNK_STEPS`]): longer than any edge of a body, and with the guide (176
+/// bytes per node) and the pieces (448 bytes per piece) some 40 MB per direction, which a branch that never ends costs
+/// at most.
+pub const MAX_GUIDE_CHUNKS: usize = 1024;
 
 /// How many step widths a branch must have been away from its seed before a node near the seed counts as its return.
 /// Two: right after the seed the next node lies one step width away and would count as a return; at two the branch
@@ -1237,6 +1253,8 @@ pub struct GuideChunk {
     closes: bool,
     /// The branch has been further than two step widths from its seed by the end of this chunk.
     away: bool,
+    /// The place of the chunk in its direction, 0 for the first after the seed.
+    index: usize,
 }
 
 impl GuideChunk {
@@ -1263,6 +1281,7 @@ impl GuideChunk {
             limit: self.limit,
             closes: self.closes,
             away: self.away,
+            index: self.index,
         }
     }
 }
@@ -1484,10 +1503,10 @@ impl TracedBranch {
         if self.closed && direction == Direction::Behind {
             return None;
         }
-        let (start, mut away) = match previous {
-            None => (self.seed, false),
+        let (start, mut away, index) = match previous {
+            None => (self.seed, false, 0),
             Some(c) if c.limit.is_some() || c.closes => return None,
-            Some(c) => (*c.nodes.last().expect("a chunk has a node"), c.away),
+            Some(c) => (*c.nodes.last().expect("a chunk has a node"), c.away, c.index + 1),
         };
         let sign = direction.sign();
         let pair = &self.pair;
@@ -1615,11 +1634,15 @@ impl TracedBranch {
                 break;
             }
         }
+        if limit.is_none() && !closes && index + 1 == MAX_GUIDE_CHUNKS {
+            limit = Some(DomainLimit::Length);
+        }
         Some(GuideChunk {
             nodes,
             limit,
             closes,
             away,
+            index,
         })
     }
 

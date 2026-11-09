@@ -12,6 +12,7 @@ use pm_numerics::{
 
 use crate::test_support::{
     check_curve_derivative_bound, check_curve_derivatives, check_pcurve_derivative_bound, motion, reflection,
+    winding_ellipse,
 };
 use crate::{
     AnalyticSurface, CORRECTOR_TARGET, Circle, Condition, Cone, Curve, CurveDomain, CurveEval, Cylinder, Direction,
@@ -436,6 +437,26 @@ fn a_closed_branch_has_no_zones_of_touch() {
     let start = seed(&pair, crossed_start());
     let zone = TouchZone { length: 1.0, end: None };
     let _ = IntersectionCurve::new(pair, start, true).with_touch_zones([Some(zone), None]);
+}
+
+#[test]
+fn a_branch_that_winds_without_coming_back_to_its_seed_ends_after_the_most_chunks() {
+    // The branch winds around an ellipse without coming back to its seed in the parameters and stays within the
+    // model space ([`winding_ellipse`]), so only the bound on its chunks ends it.
+    let ellipse = winding_ellipse();
+    assert_eq!(ellipse.a().periods(), (None, None));
+    let d = ellipse.domain(0.0, f64::INFINITY);
+    assert_eq!(d.end, Some(DomainLimit::Length));
+    let last = ellipse
+        .guide_chunk(Direction::Ahead, crate::MAX_GUIDE_CHUNKS - 1)
+        .expect("the last chunk");
+    assert_eq!(last.limit(), Some(DomainLimit::Length));
+    assert!(ellipse.guide_chunk(Direction::Ahead, crate::MAX_GUIDE_CHUNKS).is_none());
+    // Turn after turn on the same ellipse in space, u 2 further each turn.
+    let end = last.nodes()[last.nodes().len() - 1];
+    assert!((end.position.z - 1.0 - end.position.x / 5.0).abs() < CORRECTOR_TARGET);
+    assert!((end.position.x * end.position.x + end.position.y * end.position.y - 9.0).abs() < 1e-6);
+    assert!(end.uv_a.x.abs() > 100.0, "{:?}", end.uv_a);
 }
 
 #[test]

@@ -630,6 +630,36 @@ fn the_spans_in_v_end_where_a_guide_crosses_a_span_of_its_curve() {
 }
 
 #[test]
+fn the_span_widths_in_v_are_those_of_the_spans_of_the_surface_and_the_same_bits_from_the_cache() {
+    // The width at v is the span of the spans over a region that contains it, in the span of the weights and in their
+    // extensions beyond the nodes alike. The bounds of the guides mapped to v are kept per span of the weights: the
+    // second answer, from the cache, and the answer of a surface built anew are the same bits as the first.
+    for s in [torus_half(), quarter_among(&[0.0, 0.6], &[0.5, 0.2])] {
+        // The finite spans of the weights, the nodes and their extensions.
+        let weight = &s.loft().blend().weights()[0];
+        let (from, to) = (weight.span_at(f64::NEG_INFINITY).1, weight.span_at(f64::INFINITY).0);
+        let region = Box2::new(Vec2::new(0.0, from), Vec2::new(1.0, to));
+        let (_, vs) = s.spans(region);
+        assert!(vs.len() > 4, "{vs:?}");
+        let fresh = || GuidedLoftSurface::new(s.loft().clone(), s.guidance().clone());
+        for k in 0..80 {
+            // Off the bounds: on a bound of a guide within the parameter resolution of a node the spans of the surface
+            // hold one of the two, the span widths the other.
+            let v = from + (to - from) * (f64::from(k) + 0.5) / 80.0;
+            let at = vs.partition_point(|&b| b <= v);
+            let (lo, hi) = (vs[at - 1], vs[at]);
+            let width = s.span_widths(0.5, v).y;
+            assert!(
+                (width - (hi - lo)).abs() < 1e-9,
+                "at {v}: {width} against [{lo}, {hi}] of {vs:?}"
+            );
+            assert_eq!(s.span_widths(0.5, v).y.to_bits(), width.to_bits(), "at {v}");
+            assert_eq!(fresh().span_widths(0.5, v).y.to_bits(), width.to_bits(), "at {v}");
+        }
+    }
+}
+
+#[test]
 fn a_guide_runs_monotone_unless_it_turns_back_between_sections() {
     let blend = LoftBlend::new(&[0.0, 1.6, 4.0]);
     let along = |middle: f64| guide(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), vec![0.0, middle, 4.0]);

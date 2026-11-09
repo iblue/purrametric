@@ -47,6 +47,11 @@ pub enum DomainLimit {
     /// around from the other end of its range: beyond, it would only repeat itself. Its creator builds such a branch
     /// closed; an open one ends there, so that tracing ends on every branch and every blend.
     Loop,
+    /// A branch of an intersection curve has run the most chunks of its guide in one direction
+    /// ([`crate::MAX_GUIDE_CHUNKS`]), far longer than any edge of a body, without another end: it winds within the
+    /// model space without coming back to its seed in both parameter planes, e.g. on the extension of a surface that
+    /// repeats itself without a period. It ends there, so that tracing ends on every branch.
+    Length,
     /// A blend surface has no cross section beyond: the edge is more tightly curved than the radius, the radius changes
     /// faster than the centre moves, or the radius no longer fits between the supports.
     NoSection,

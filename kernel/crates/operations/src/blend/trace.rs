@@ -3742,7 +3742,8 @@ fn walk_beyond(
         rolls_on[at.side] = at.rolls_on;
         let support = |side: usize| match rolls_on[side] {
             Some(edge) => BlendSupport::Curve(Arc::new(
-                cliff_support(world, supports[side], edge).expect("a rolled piece has a supported cliff curve"),
+                cliff_support(world, supports[side], edge, piece.radius)
+                    .expect("a rolled piece has a supported cliff curve"),
             )),
             None => {
                 let face = world.face(supports[side]);
@@ -4166,7 +4167,7 @@ fn cliff_from_start(
         let stands_on = match beyond {
             Some(face) => StandsOn::Face(face),
             None => StandsOn::Edge(Arc::new(
-                cliff_support(world, support, crossed)
+                cliff_support(world, support, crossed, piece.radius)
                     .ok_or(BlendError::Unsupported(BlendUnsupported::Overflow(piece.edge, crossed)))?,
             )),
         };
@@ -4213,7 +4214,7 @@ fn cliff_from_start(
             }
             if let Some(rolled) = piece.rolls_on[k] {
                 return BlendSupport::Curve(Arc::new(
-                    cliff_support(world, piece.supports[k], rolled)
+                    cliff_support(world, piece.supports[k], rolled, piece.radius)
                         .expect("a rolled piece has a supported cliff curve"),
                 ));
             }
@@ -4318,27 +4319,47 @@ fn support_place(world: &World, piece: &TracedPiece, side: usize, u: f64) -> Vec
         Some(edge) => {
             let e = world.edge(edge);
             let (s, _) = e.curve().project(contact.curve.eval(u), e.t0(), e.t1());
-            cliff_support(world, piece.supports[side], edge)
+            cliff_support(world, piece.supports[side], edge, piece.radius)
                 .expect("a rolled piece has a supported cliff curve")
                 .place(s, piece.blended.centre_at(u))
         }
     }
 }
 
-/// The support by the edge `edge` of the face `face`.
+/// The support by the edge `edge` of the face `face` for a ball of at most the radius `radius`. On an open
+/// intersection curve the contact point is searched up to the diagonal of the box of the edges of the shell of `face`,
+/// widened by the diameter of the ball, beyond each end of the edge ([`CurveSupport::reach`]).
 ///
-/// Empty for a surface curve, whose domain cannot be queried over an
-/// unbounded parameter window and therefore cannot bound the continuation of a rolling contact.
+/// Empty for a surface curve (see the decision in the code).
+///
+/// Decision: the reach beyond the edge is the diagonal of the box of the edges of the shell widened by the diameter.
+/// A ball that touches the body lies within the diameter of it, so its contact point on the curve does; and a ball
+/// that rolls along the continuation of the edge farther than the body is wide no longer touches it, unless the curve
+/// winds back, where the blend has no business on a second turn. It is a generous bound, not a fit: a contact point
+/// beyond it has no cross section, and the blend fails there instead of tracing without end. It is taken only for an
+/// open intersection curve, the only curve that asks for it.
+///
+/// Decision: the box of the edges, not of the faces. The box of a face that is a blend surface costs the boxes of its
+/// patches, and taken at every question for the support it multiplied the quadratures of the rounds of the crossed
+/// revolved arc segments of the part tests by up to 23; the box of an edge is that of its curve. A face that bulges
+/// beyond its edges by more than the diameter (a sphere with a small hole) can hold a ball beyond the window; such a
+/// ball touches the curve far beyond the edge, which no blend along it reaches. Rejected: the domain of the curve
+/// over all parameters, which traces a branch of an intersection curve to its ends, and some branches never end (see
+/// [`CurveSupport::reach`]); the box of the support face alone, which a ball whose contact point runs over the end of
+/// the edge onto the continuation leaves before the blend does; the box of the faces, for its cost.
 ///
 /// # Preconditions
-/// `edge` bounds `face`.
+/// `edge` bounds `face`; `radius` is positive.
 ///
 /// # Cost
-/// The tangents of the edge at its ends.
-fn cliff_support(world: &World, face: FaceId, edge: EdgeId) -> Option<CurveSupport> {
+/// The tangents of the edge at its ends; for an open intersection curve the boxes of the edges of the shell and the
+/// tracing of its branch over the window on first use.
+fn cliff_support(world: &World, face: FaceId, edge: EdgeId, radius: f64) -> Option<CurveSupport> {
     let (face, e) = (world.face(face), world.edge(edge));
-    // A surface curve supplies its domain only over a finite window. Rolling on it needs the full continuation
-    // to bound Newton; requesting an unbounded window would violate the curve's domain contract.
+    // Decision kept from when the reach of every curve was its domain over all parameters, which a surface curve
+    // cannot give (it needs a finite window): a ball does not roll along a surface curve. The window removed that
+    // reason; whether a ball rolls along such a curve is a decision of its own, with the tests it needs, and not made
+    // here.
     if matches!(e.curve(), Curve::Surface(_)) {
         return None;
     }
@@ -4350,6 +4371,13 @@ fn cliff_support(world: &World, face: FaceId, edge: EdgeId) -> Option<CurveSuppo
         face.surface().clone(),
         lane.pcurve().clone(),
         e.t0()..e.t1(),
+        || {
+            let edges = face.shell().faces().flat_map(|f| f.edges());
+            edges
+                .fold(Box3::empty(), |b, e| b.union(&e.space_box()))
+                .expanded(2.0 * radius)
+                .diagonal()
+        },
     ))
 }
 
@@ -4597,7 +4625,7 @@ fn cliff_at(
     {
         return None;
     }
-    let curve = cliff_support(world, support, edge.id())?;
+    let curve = cliff_support(world, support, edge.id(), piece.radius)?;
     Some(Change {
         side,
         t,
@@ -10292,12 +10320,12 @@ mod tests {
             .edges()
             .find(|edge| matches!(edge.curve(), Curve::Surface(_)))
             .expect("the surface curve");
-        assert!(cliff_support(&world, face.id(), edge.id()).is_none());
+        assert!(cliff_support(&world, face.id(), edge.id(), 1.0).is_none());
         let line = face
             .edges()
             .find(|edge| matches!(edge.curve(), Curve::Line(_)))
             .expect("a regular line");
-        assert!(cliff_support(&world, face.id(), line.id()).is_some());
+        assert!(cliff_support(&world, face.id(), line.id(), 1.0).is_some());
     }
 
     /// Phase B of the round of radius [`RADIUS`] of the top edge along x at y = 0 of the cube of edge 10: one piece, a

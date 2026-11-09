@@ -134,7 +134,7 @@ pub use guided_loft_surface::{GuidedLoftSurface, LoftAnchor, LoftGuidance, LoftG
 pub use intersection_curve::{
     CORRECTOR_TARGET, Condition, Direction, GUIDE_CHUNK_STEPS, GUIDE_PIECE_POINTS, GuideChunk, GuideNode, GuidePoint,
     IntersectionCurve, IntersectionPCurve, MARCH_ANGLE_MARGIN, MARCH_JUMP_SPANS, MARCH_MAX_ANGLE, MARCH_MIN_STEP,
-    MARCH_STEPS_PER_SPAN, MARCH_TARGET_ANGLE, Side, SurfacePair, TouchZone,
+    MARCH_STEPS_PER_SPAN, MARCH_TARGET_ANGLE, MAX_GUIDE_CHUNKS, Side, SurfacePair, TouchZone,
 };
 pub use knots::{
     BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE, insert_knot, remove_knot,

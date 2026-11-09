@@ -1,13 +1,57 @@
 //! Checks shared by the tests of every type: derivatives against difference quotients, boxes and cones against
 //! sampled points and directions, bounds of derivatives against sampled derivatives, and transforms against
-//! transformed points.
+//! transformed points; and shapes several tests share.
 
 use std::f64::consts::PI;
 
 use pm_numerics::{Box2, Box3, Mat3, Transform, Vec2, Vec3, cos};
 
 use crate::eval::{AnalyticSurface, CurveEval, PCurveEval, SurfaceEval};
-use crate::{Frame, MAX_DERIVATIVE_ORDER, NormalCone, Plane, Surface};
+use crate::intersection_curve::{IntersectionCurve, Side, SurfacePair};
+use crate::loft_surface::{LoftBlend, LoftSection, LoftSurface, SectionMap};
+use crate::{Circle, Curve, Frame, MAX_DERIVATIVE_ORDER, NormalCone, Plane, Surface};
+
+/// The branch in which the plane z = 1 + x/5 cuts the loft of two half circles of radius 3 about the z axis at z = 0
+/// and 2, through (0, 3, 1) at u = 1/2, v = 1 on the loft (side a). The loft has no period, but its u runs on around
+/// the whole circle on its extension, 2 per turn: the branch runs around the ellipse in space with u growing by 2 per
+/// turn and never comes back to its seed in the parameters.
+pub(crate) fn winding_ellipse() -> IntersectionCurve {
+    let half = |z: f64| {
+        let frame = Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+        LoftSection::new(
+            Curve::Circle(Circle::new(frame, 3.0)),
+            SectionMap::Affine {
+                t_start: 0.0,
+                t_end: PI,
+            },
+        )
+    };
+    let loft = Surface::Loft(std::sync::Arc::new(LoftSurface::new(
+        vec![half(0.0), half(2.0)],
+        LoftBlend::new(&[0.0, 2.0]),
+    )));
+    let normal = Vec3::new(-0.2, 0.0, 1.0).normalized().expect("not zero");
+    let tilted = Frame::new(Vec3::new(0.0, 0.0, 1.0), normal, Vec3::Y).expect("not parallel");
+    let pair = SurfacePair::new(loft, Surface::Plane(Plane::new(tilted)), Some(Side::B));
+    let near = Vec3::new(0.0, 3.0, 1.0);
+    let (uv_a, uv_b) = (
+        Vec2::new(0.5, 1.0),
+        pair.surface(Side::B)
+            .implicit()
+            .expect("analytic")
+            .uv_of(near, Vec2::ZERO),
+    );
+    let tangent = pair
+        .surface(Side::A)
+        .normal(uv_a.x, uv_a.y)
+        .cross(pair.surface(Side::B).normal(uv_b.x, uv_b.y))
+        .normalized()
+        .expect("the surfaces cut across");
+    let start = pair
+        .correct(near, tangent, uv_a, uv_b)
+        .expect("the point lies on both surfaces");
+    IntersectionCurve::new(pair, start, false)
+}
 
 /// Step of the central difference quotients.
 const STEP: f64 = 1e-5;

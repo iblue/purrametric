@@ -5781,7 +5781,8 @@ mod tests {
             .domain(f64::NEG_INFINITY, f64::INFINITY)
             .range
             .expect("the seed lies on the curve");
-        let cliff = CurveSupport::new(curve, side, pcurve, -1.0..1.0);
+        // A window far beyond the poles: the reach ends where the curve does.
+        let cliff = CurveSupport::new(curve, side, pcurve, -1.0..1.0, || 100.0);
         assert_eq!(cliff.reach(), reach);
         assert!(reach.lo().is_finite() && reach.hi().is_finite(), "{reach:?}");
         let floor = Surface::Plane(crate::Plane::new(
@@ -6322,7 +6323,9 @@ mod tests {
         let at = Vec3::new(0.0, 0.0, 1.0);
         let line = Curve::Line(Line::new(at, Vec3::X));
         let on_surface = PCurve::Line2(crate::Line2::new(Vec2::ZERO, Vec2::X));
-        let cliff = CurveSupport::new(line.clone(), plane.clone(), on_surface, 0.0..10.0);
+        let cliff = CurveSupport::new(line.clone(), plane.clone(), on_surface, 0.0..10.0, || {
+            unreachable!("a line has no window")
+        });
         let centre = Vec3::new(0.0, sqrt(5.0), 3.0);
         let seeds = [Vec2::new(0.0, centre.y), cliff.place(0.0, centre)];
         let edge = Curve::Line(Line::new(Vec3::new(0.0, 1.0, 0.5), Vec3::X));

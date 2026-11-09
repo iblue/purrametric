@@ -3506,6 +3506,7 @@ mod tests {
             Surface::Plane(crate::Plane::new(frame)),
             PCurve::Circle2(Circle2::new(crate::Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), 19.0)),
             range,
+            || unreachable!("a circle has no window"),
         )
     }
 

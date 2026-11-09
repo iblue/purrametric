@@ -8,9 +8,12 @@
 //! The curve is an edge of a face, so its contact points lie on the boundary of that face: a contact curve on this
 //! support has its curve on the surface of the face like one on a support by a surface, by the curve of the edge on it.
 
+use std::cmp::Ordering;
 use std::ops::Range;
 
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec2, Vec3, atan2, classify, same_parameter, sin_cos};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, Vec2, Vec3, atan2, classify, compare_exact, same_parameter, sin_cos,
+};
 
 use crate::curve::Curve;
 use crate::eval::{CurveEval, PCurveEval};
@@ -45,9 +48,9 @@ impl Moving {
 /// The curve a blend rolls on, with the frame the angle φ is measured in.
 ///
 /// Invariant: `reference` is a unit vector, not parallel to the tangent of `curve` over the range of the blend; `pcurve`
-/// is `curve` on `surface`, in the parameter of `curve`; `reach` is the domain of `curve` over all parameters;
-/// `whole_turn` says whether the range of the blend is a whole turn of a closed curve.
-/// Established by [`CurveSupport::new`] from an edge of a face.
+/// is `curve` on `surface`, in the parameter of `curve`; `reach` is the domain of `curve` over the window of the blend
+/// (see [`CurveSupport::reach`]), which holds the range of the blend; `whole_turn` says whether the range of the blend
+/// is a whole turn of a closed curve. Established by [`CurveSupport::new`] from an edge of a face.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveSupport {
     curve: Curve,
@@ -80,16 +83,27 @@ impl CurveSupport {
     /// become tangent a quarter turn later and make the moving frame singular. Other curves use the normal through
     /// their endpoint tangents, or a perpendicular when those are parallel.
     ///
-    /// The reach of the curve ([`Self::reach`]) is taken here, once per support.
+    /// The reach of the curve ([`Self::reach`]) is taken here, once per support: on an open intersection curve over the
+    /// window of `range` widened by the arc length `beyond()` at each end, on every other curve over all parameters.
+    ///
+    /// # Parameters
+    /// - `beyond`: how far along the curve beyond each end of `range` the ball of the blend may touch it, an arc
+    ///   length: its creator bounds the region the ball can reach. Asked only for an open intersection curve.
     ///
     /// # Preconditions
-    /// The tangent of `curve` does not vanish on `range`; `range` lies in the domain of `curve`. The curve accepts a
-    /// domain query over all parameters; a surface curve, which requires a finite window, is not such a curve.
+    /// The tangent of `curve` does not vanish on `range`; `range` lies in the domain of `curve`; `curve` is no surface
+    /// curve, whose domain needs a finite window; `beyond()` is positive and finite.
     ///
     /// # Cost
-    /// The domain of `curve` over all parameters: for an intersection curve the tracing of its branch up to its ends,
-    /// on first use.
-    pub fn new(curve: Curve, surface: Surface, pcurve: PCurve, range: Range<f64>) -> CurveSupport {
+    /// The domain of `curve`: for an open intersection curve `beyond()` and the tracing of its branch over the window
+    /// on first use; O(1) for every other curve.
+    pub fn new(
+        curve: Curve,
+        surface: Surface,
+        pcurve: PCurve,
+        range: Range<f64>,
+        beyond: impl FnOnce() -> f64,
+    ) -> CurveSupport {
         let tangent = |s: f64| {
             curve
                 .derivative(s)
@@ -108,10 +122,29 @@ impl CurveSupport {
                 }
             }
         };
+        let (lo, hi) = match &curve {
+            Curve::Intersection(_) if curve.period().is_none() => {
+                let beyond = beyond();
+                assert!(
+                    beyond.is_finite()
+                        && compare_exact(
+                            beyond,
+                            0.0,
+                            "a length given by the creator against none, a precondition"
+                        ) == Ordering::Greater,
+                    "the reach beyond the range of a blend on a curve is a positive length, got {beyond}"
+                );
+                (
+                    range.start - curve.parameter_reach(range.start, beyond),
+                    range.end + curve.parameter_reach(range.end, beyond),
+                )
+            }
+            _ => (f64::NEG_INFINITY, f64::INFINITY),
+        };
         let reach = curve
-            .domain(f64::NEG_INFINITY, f64::INFINITY)
+            .domain(lo, hi)
             .range
-            .expect("the curve is defined over the range of the blend, the precondition");
+            .expect("the curve is defined over the range of the blend, the precondition, which the window holds");
         let whole_turn = same_parameter(range.end - range.start, std::f64::consts::TAU);
         CurveSupport {
             whole_turn,
@@ -130,18 +163,41 @@ impl CurveSupport {
         &self.curve
     }
 
-    /// The range of s in which the curve is defined ([`CurveEval::domain`] over all parameters), with an infinite end
-    /// where the curve runs on without end: the bounds of a search for a contact point on it, which the curve can only
-    /// be evaluated within.
+    /// The range of s in which a contact point on the curve is sought: the domain of the curve
+    /// ([`CurveEval::domain`]), on an open intersection curve over the window of the blend, the range given to
+    /// [`Self::new`] widened at each end by the parameter that covers the arc length given there
+    /// ([`CurveEval::parameter_reach`]), on every other curve over all parameters, with an infinite end where the curve
+    /// runs on without end. It ends where the curve ends, and on an open intersection curve at the window where it goes
+    /// on beyond: the bounds of a search for a contact point on it, which the curve can only be evaluated within.
     ///
-    /// Why: the Newton of a cross section moves s freely, and on a curve that ends (a branch of an intersection curve)
-    /// it left the curve far behind its end: the round of bug report 2026-11-01-233018 (and four more of that night)
-    /// asked for s = −8423, far beyond the end of the branch, and the evaluation aborted. Bounded by the reach, Newton
-    /// stops at the end, and a ball that would roll beyond it has no cross section there. Rejected: the reach over a
-    /// window about the start, as for a support by a surface, whose ends bind only within the window, so that Newton
-    /// could still run past an end beyond it; the window itself as the bound, which would stop a search where the curve
-    /// goes on and has no length of its own for a curve; the range of the edge, beyond which the ball goes on along the
-    /// continuation of the curve.
+    /// Why bounded: the Newton of a cross section moves s freely, and on a curve that ends (a branch of an intersection
+    /// curve) it left the curve far behind its end: the round of bug report 2026-11-01-233018 (and four more of that
+    /// night) asked for s = −8423, far beyond the end of the branch, and the evaluation aborted. Bounded by the reach,
+    /// Newton stops at the end, and a ball that would roll beyond it has no cross section there.
+    ///
+    /// Decision: on an open intersection curve the domain over the window, not over all parameters. That domain traces
+    /// the branch to its ends, and a branch need not end near the body: a plane across the extension of a guided loft
+    /// of half circles (whose u runs on around the whole circle without the surface having a period) cuts it in a loop
+    /// that the branch runs around without ever coming back to its seed in the parameters, and the fillet of r = 14 on
+    /// the edge of that plane traced it for more than 15 minutes until the memory ran out. The window ends are true
+    /// bounds there: the creator gives as the length beyond the range how far the ball of the blend can reach along the
+    /// curve, so a contact point beyond the window is none of this blend, and evaluating the curve there would trace
+    /// it on towards an end that may lie before.
+    ///
+    /// Decision: every other curve keeps the domain over all parameters, which its definition gives at no cost: in
+    /// closed form, and on a closed intersection curve, which has no end, everything. The window for every curve
+    /// bounded the Newton of a cross section on a line or a circle where the curve goes on: steps cut at the window did
+    /// not converge where they did before, in 24 part tests (up to 150 times as many failed Newtons); and on a closed
+    /// intersection curve, whose window is at most half a period wide on each side ([`CurveEval::parameter_reach`]),
+    /// the round of the pegs on a prism whose walls a cylinder leaves shorter than their rounds failed. A curve whose
+    /// domain costs nothing needs no window.
+    ///
+    /// The rejected alternatives, judged again against the window: the reach over a window about the start of each
+    /// search, as for a support by a surface, whose ends bind only within the window, so that Newton could still run
+    /// past an end beyond it, and which costs a domain query per search; the window without the domain in it, which
+    /// would let Newton leave a curve that ends within the window; the range of the edge, beyond which the ball goes
+    /// on along the continuation of the curve. The objection to the window as the bound before, that a curve has no
+    /// length of its own for it, falls with a window measured in arc length from the region of the ball.
     ///
     /// # Cost
     /// O(1), taken by [`Self::new`].
@@ -217,6 +273,7 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
 
     use super::*;
+    use crate::test_support::winding_ellipse;
     use crate::{Circle, Frame, Line2, Plane, SurfaceEval};
 
     /// A circle of radius 2 about z on the plane z = 0, the curve of the frame.
@@ -225,7 +282,9 @@ mod tests {
         let curve = Curve::Circle(Circle::new(frame, 2.0));
         let plane = Surface::Plane(Plane::new(frame));
         let pcurve = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
-        CurveSupport::new(curve, plane, pcurve, 0.0..1.0)
+        CurveSupport::new(curve, plane, pcurve, 0.0..1.0, || {
+            unreachable!("a circle has no window")
+        })
     }
 
     /// The change of `f` from φ or s by central differences of the step `h`.
@@ -239,6 +298,32 @@ mod tests {
         // sphere in the tests of the blend surface).
         let reach = circle().reach();
         assert_eq!((reach.lo(), reach.hi()), (f64::NEG_INFINITY, f64::INFINITY));
+    }
+
+    /// The support by the branch of [`winding_ellipse`] over [0, 1], `beyond` the window.
+    fn on_the_winding_ellipse(beyond: f64) -> CurveSupport {
+        let ellipse = std::sync::Arc::new(winding_ellipse());
+        let pcurve = PCurve::Intersection(ellipse.pcurve(crate::intersection_curve::Side::B));
+        let plane = ellipse.b().clone();
+        CurveSupport::new(Curve::Intersection(ellipse), plane, pcurve, 0.0..1.0, || beyond)
+    }
+
+    #[test]
+    fn the_reach_of_an_intersection_curve_is_its_domain_over_the_window() {
+        // The branch never ends, so the domain over all parameters would trace it for ever (until the bound on its
+        // chunks); over the window it is the window: the parameter of an intersection curve is its arc length, within
+        // the rounding of the steps.
+        let reach = on_the_winding_ellipse(30.0).reach();
+        assert!(
+            (reach.lo() + 30.0).abs() < 1e-3 && (reach.hi() - 31.0).abs() < 1e-3,
+            "{reach:?}"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "positive length")]
+    fn a_reach_beyond_the_range_of_no_length_is_a_bug() {
+        on_the_winding_ellipse(0.0);
     }
 
     #[test]
@@ -264,6 +349,7 @@ mod tests {
                     Surface::Plane(Plane::new(frame)),
                     PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
                     seam..seam + 2.0 * PI,
+                    || unreachable!("a closed curve has no window"),
                 );
                 for step in 0..=16 {
                     let s = seam + (step as f64 / 16.0) * 2.0 * PI;
