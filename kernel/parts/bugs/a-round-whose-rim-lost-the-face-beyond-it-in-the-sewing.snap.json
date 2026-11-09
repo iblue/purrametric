@@ -6,7 +6,7 @@
     "name": "Fillet 2",
     "error": "Operation.Blend.TooBig"
   },
-  "hash": "5e22fac22c7f998e",
+  "hash": "aae38bc5ca29b6a6",
   "bodies": [
     {
       "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Side(Sketch 1 / Arc 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Circle 1 Right, Sketch 1 / Arc 1 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Circle 1 Right, Sketch 1 / Arc 1 Left)›))›",
@@ -16,12 +16,12 @@
       "edges": 11,
       "vertices": 6,
       "genus": 1,
-      "volume": 7454.683285007415,
-      "area": 4171.72809217991,
+      "volume": 7454.683285018334,
+      "area": 4171.728092188165,
       "centroid": [
-        42.35666479764317,
-        7.143351830095453e-12,
-        3.968750000004471
+        42.35666479765554,
+        -6.011331403477718e-15,
+        3.96875
       ],
       "min": [
         -12.699999999999998,
@@ -161,18 +161,17 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 251,
-        "CurveEvaluations": 74898,
+        "CurveEvaluations": 49236,
         "CurveSurfaceIntersections": 698,
-        "Fits": 42,
         "LeafCopies": 40,
         "MarchingSteps": 1024,
         "NewtonSolves": 1815,
         "NewtonSteps": 1243,
-        "Projections": 9865,
+        "Projections": 4111,
         "QuadratureIntervals": 68,
         "RootSteps": 11381,
         "SubdivisionPairs": 896,
-        "SurfaceEvaluations": 39918,
+        "SurfaceEvaluations": 28452,
         "SurfaceIntersections": 72
       }
     },
@@ -201,7 +200,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 381,
-        "CurveEvaluations": 636092,
+        "CurveEvaluations": 636107,
         "CurveSurfaceIntersections": 234,
         "Fits": 72,
         "LeafCopies": 45,
@@ -210,7 +209,7 @@
         "NewtonSteps": 49868,
         "NotConverged": 1356,
         "Projections": 21780,
-        "RootSteps": 34173,
+        "RootSteps": 33399,
         "SubdivisionPairs": 1416,
         "SurfaceEvaluations": 344213,
         "SurfaceIntersections": 93

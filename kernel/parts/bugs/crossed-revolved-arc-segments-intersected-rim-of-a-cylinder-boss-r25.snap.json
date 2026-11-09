@@ -120,19 +120,19 @@
       "feature": "Fillet 24",
       "counters": {
         "Classifications": 17,
-        "CurveEvaluations": 639857,
+        "CurveEvaluations": 639860,
         "CurveSurfaceIntersections": 86,
         "Fits": 17,
         "LeafCopies": 8,
         "MarchingSteps": 1343,
-        "NewtonSolves": 34355,
-        "NewtonSteps": 62258,
+        "NewtonSolves": 34349,
+        "NewtonSteps": 62252,
         "NotConverged": 235,
-        "Projections": 36158,
+        "Projections": 36152,
         "QuadratureIntervals": 840,
-        "RootSteps": 4163,
+        "RootSteps": 4058,
         "SubdivisionPairs": 3086,
-        "SurfaceEvaluations": 162964,
+        "SurfaceEvaluations": 162977,
         "SurfaceIntersections": 6
       }
     }
