@@ -137,9 +137,9 @@ pub use frame::{AxialSpread, Frame, Frame2};
 pub use guided_loft_surface::{GuidedLoftSurface, LoftAnchor, LoftGuidance, LoftGuide};
 pub use intersection_curve::{
     CORRECTOR_TARGET, Condition, Direction, GUIDE_CHUNK_STEPS, GUIDE_PIECE_POINTS, GuideChunk, GuideNode, GuidePoint,
-    IntersectionCurve, IntersectionPCurve, MARCH_ANGLE_MARGIN, MARCH_JUMP_SPANS, MARCH_MAX_ANGLE, MARCH_MAX_STEP,
-    MARCH_MIN_STEP, MARCH_STEPS_PER_SPAN, MARCH_TARGET_ANGLE, MAX_GUIDE_CHUNKS, PIECE_ROUNDING_MARGIN, Side,
-    SurfacePair, TouchZone,
+    IntersectionCurve, IntersectionPCurve, MARCH_ANGLE_MARGIN, MARCH_CORRECTOR_SHRINKS, MARCH_CORRECTOR_STEPS,
+    MARCH_JUMP_SPANS, MARCH_MAX_ANGLE, MARCH_MAX_STEP, MARCH_MIN_STEP, MARCH_STEPS_PER_SPAN, MARCH_TARGET_ANGLE,
+    MAX_GUIDE_CHUNKS, PIECE_ROUNDING_MARGIN, Side, SurfacePair, TouchZone,
 };
 pub use knots::{
     BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE, insert_knot, remove_knot,

@@ -80,10 +80,10 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT,
-    MODEL_SPACING, Newton, PARAMETER_RESOLUTION, Range, SolveError, TARGET_DIVISOR, Transform, Vec2, Vec3, VectorSpace,
-    clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact,
-    largest_exact, same_parameter, sin, smaller_exact,
+    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, GN_MAX_SHRINKS, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR,
+    MODEL_EXTENT, MODEL_SPACING, NEWTON_MAX_STEPS, Newton, PARAMETER_RESOLUTION, Range, SolveError, TARGET_DIVISOR,
+    Transform, Vec2, Vec3, VectorSpace, clamp_exact, classify, compare_exact, compare_parameters,
+    compare_with_tolerance, equal_exact, larger_exact, largest_exact, same_parameter, sin, smaller_exact,
 };
 
 use crate::bernstein::Segment;
@@ -166,6 +166,22 @@ pub const PIECE_ROUNDING_MARGIN: f64 = 10.0;
 /// A straight branch needs one node per 450 mm; up to the edge of the model space some 1,100 per direction, traced only
 /// as far as someone evaluates it.
 pub const MARCH_MAX_STEP: f64 = PARAMETER_RESOLUTION / (PIECE_ROUNDING_MARGIN * f64::EPSILON);
+
+/// Most steps of Newton in the corrector of a step of the march: eight. The corrector starts at the predicted point
+/// of the step, within the turn the march allows, where Newton converges quadratically: on the rounds where two
+/// swept tori meet and of a rim round passing under a cylinder, 99.9 % of the corrections that converged took at most
+/// four evaluations and none more than eight steps. A correction not done after them belongs to a step too long, or
+/// to a plane that misses the branch where it turns back towards a singular point; there the march halves the step,
+/// and the full budget ([`NEWTON_MAX_STEPS`], each step shrunk up to [`pm_numerics::GN_MAX_SHRINKS`] times) cost 100
+/// to 300 evaluations of the surfaces per refusal, nine tenths of the corrector on those pairs. Depends on the
+/// quadratic convergence of Newton from the predictor.
+pub const MARCH_CORRECTOR_STEPS: usize = 8;
+
+/// Most shrinkings of a step of Newton in the corrector of a step of the march: four, a sixteenth of the step. From
+/// the predicted point Newton takes full steps: of the corrections that converged on the pairs measured for
+/// [`MARCH_CORRECTOR_STEPS`], one in two thousand shrank a step at all. A step that a sixteenth of does not improve
+/// lies outside the basin of convergence, where the march halves its step. Depends on [`pm_numerics::GN_SHRINK`].
+pub const MARCH_CORRECTOR_SHRINKS: usize = 4;
 
 /// The fewest steps with which tracing crosses a span of each surface. So every span holds at least one inner node,
 /// and a shape within a span cannot vanish between two nodes whose tangents happen to match.
@@ -639,7 +655,12 @@ impl SurfacePair {
     /// # Errors
     /// [`SolveError`] if Newton does not converge to [`CORRECTOR_TARGET`].
     pub fn correct_with(&self, start: GuidePoint, condition: Condition) -> Result<GuidePoint, SolveError> {
-        self.correct_in(start, condition, [Box2::unbounded(); 2])
+        self.correct_in(
+            start,
+            condition,
+            [Box2::unbounded(); 2],
+            (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
+        )
     }
 
     /// [`SurfacePair::correct_with`] with Newton held per side (a, b) in `within` as well: for a caller that rejects
@@ -671,17 +692,31 @@ impl SurfacePair {
             within[0].contains(start.uv_a) && within[1].contains(start.uv_b),
             "the start of a corrector lies in its windows, got {start:?} and {within:?}"
         );
-        self.correct_in(start, condition, within)
+        self.correct_in(start, condition, within, (NEWTON_MAX_STEPS, GN_MAX_SHRINKS))
     }
 
-    /// [`SurfacePair::correct_with`] with Newton held per side in `within`, unbounded for the plain corrector.
-    fn correct_in(&self, start: GuidePoint, condition: Condition, within: [Box2; 2]) -> Result<GuidePoint, SolveError> {
+    /// The corrector of [`SurfacePair::correct_with`] with Newton held per side in `within` (unbounded for the plain
+    /// corrector) and within the budget `budget` of Newton, (steps, shrinkings per step) ([`Newton::solve_within`]):
+    /// the full one for the plain corrector, a small one for the march.
+    ///
+    /// # Preconditions
+    /// As for [`SurfacePair::correct_with`] and [`Newton::solve_within`].
+    ///
+    /// # Errors
+    /// As for [`SurfacePair::correct_with`], also where Newton has not converged within the budget.
+    fn correct_in(
+        &self,
+        start: GuidePoint,
+        condition: Condition,
+        within: [Box2; 2],
+        budget: (usize, usize),
+    ) -> Result<GuidePoint, SolveError> {
         match (self.implicit, condition) {
-            (Some(implicit), Condition::Plane { .. }) => self.reduced(implicit, start, condition, within),
+            (Some(implicit), Condition::Plane { .. }) => self.reduced(implicit, start, condition, (within, budget)),
             (Some(implicit), Condition::Parameter { side, .. }) if side != implicit => {
-                self.reduced(implicit, start, condition, within)
+                self.reduced(implicit, start, condition, (within, budget))
             }
-            _ => self.full(start, condition, within),
+            _ => self.full(start, condition, (within, budget)),
         }
     }
 
@@ -711,8 +746,13 @@ impl SurfacePair {
     }
 
     /// The corrector with four unknowns (u_a, v_a, u_b, v_b): a(u_a, v_a) − b(u_b, v_b) = 0 and the condition, held
-    /// per side in `within`. The point is that on a.
-    fn full(&self, start: GuidePoint, condition: Condition, within: [Box2; 2]) -> Result<GuidePoint, SolveError> {
+    /// per side in `within` and within the budget `budget` of Newton. The point is that on a.
+    fn full(
+        &self,
+        start: GuidePoint,
+        condition: Condition,
+        (within, budget): ([Box2; 2], (usize, usize)),
+    ) -> Result<GuidePoint, SolveError> {
         let target = self.target(start);
         let (ra, rb) = (
             self.bounds_near(Side::A, start.uv_a).intersection(&within[0]),
@@ -729,7 +769,7 @@ impl SurfacePair {
                 "a start value clamped into the bounds of Newton, whose ends are the bounds",
             )
         });
-        let x = Newton::solve(
+        let x = Newton::solve_within(
             |x: &[f64; 4]| {
                 let da = self.a.derivatives(x[0], x[1], 1);
                 let db = self.b.derivatives(x[2], x[3], 1);
@@ -754,9 +794,9 @@ impl SurfacePair {
                 (value, jacobian)
             },
             x0,
-            lower,
-            upper,
+            (lower, upper),
             target,
+            budget,
         )?;
         Ok(GuidePoint {
             position: self.a.eval(x[0], x[1]),
@@ -766,14 +806,15 @@ impl SurfacePair {
     }
 
     /// The corrector with two unknowns, (u, v) on the parametric surface s: f(s(u, v)) = 0 with f the signed
-    /// distance of the implicit surface, and the condition, held in the window of s in `within`. The point is that on
+    /// distance of the implicit surface, and the condition, held in the window of s in `within` and within the budget
+    /// `budget` of Newton. The point is that on
     /// s; (u, v) on the implicit surface its inverse, unrolled to the start.
     fn reduced(
         &self,
         implicit: Side,
         start: GuidePoint,
         condition: Condition,
-        within: [Box2; 2],
+        (within, budget): ([Box2; 2], (usize, usize)),
     ) -> Result<GuidePoint, SolveError> {
         let target = self.target(start);
         let distance = self
@@ -803,7 +844,7 @@ impl SurfacePair {
                 "a start value clamped into the bounds of Newton, whose ends are the bounds",
             ),
         ];
-        let x = Newton::solve(
+        let x = Newton::solve_within(
             |x: &[f64; 2]| {
                 let d = s.derivatives(x[0], x[1], 1);
                 let p = d.at(0, 0);
@@ -820,9 +861,9 @@ impl SurfacePair {
                 ([f, g], [[gradient.dot(su), gradient.dot(sv)], row])
             },
             x0,
-            lower,
-            upper,
+            (lower, upper),
             target,
+            budget,
         )?;
         let position = s.eval(x[0], x[1]);
         let point = GuidePoint {
@@ -1120,7 +1161,14 @@ impl SurfacePair {
                 Some((side, axis, value, limit)) => {
                     let clamped = start.with_uv(side, start.uv(side).with_component(axis.index(), value));
                     let condition = Condition::Parameter { side, axis, value };
-                    self.correct_with(clamped, condition).ok().and_then(|q| {
+                    self.correct_in(
+                        clamped,
+                        condition,
+                        [Box2::unbounded(); 2],
+                        (MARCH_CORRECTOR_STEPS, MARCH_CORRECTOR_SHRINKS),
+                    )
+                    .ok()
+                    .and_then(|q| {
                         // Not behind the node by more than the linear resolution. Within it the node lies at the
                         // bound, and the step onto the bound, shorter than the resolution, ends the branch there.
                         let ahead = match classify((q.position - node.position).dot(direction), LINEAR_RESOLUTION) {
@@ -1136,12 +1184,14 @@ impl SurfacePair {
                     })
                 }
                 None => self
-                    .correct_with(
+                    .correct_in(
                         start,
                         Condition::Plane {
                             point: p,
                             normal: direction,
                         },
+                        [Box2::unbounded(); 2],
+                        (MARCH_CORRECTOR_STEPS, MARCH_CORRECTOR_SHRINKS),
                     )
                     .ok()
                     .filter(|q| {

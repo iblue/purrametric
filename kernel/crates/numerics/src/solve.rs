@@ -144,7 +144,60 @@ impl Newton {
         upper: [f64; N],
         target: f64,
     ) -> Result<[f64; N], SolveError> {
-        Self::solve_traced(f, None, start, lower, upper, target)
+        Self::solve_traced(
+            f,
+            None,
+            start,
+            (lower, upper),
+            target,
+            (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
+        )
+    }
+
+    /// [`Newton::solve`] with at most `steps` steps instead of [`NEWTON_MAX_STEPS`], each shrunk at most `shrinks`
+    /// times instead of [`GN_MAX_SHRINKS`] (`budget`): for a caller with a fallback of its own where Newton does not
+    /// converge quickly, e.g. the march of an intersection curve, which halves a step its corrector refuses. From a
+    /// start in the basin of convergence Newton takes full steps and needs a few; a solve that is not done after them,
+    /// or whose step must be shrunk more often, started outside it, and the fallback decides more cheaply than the
+    /// remaining steps.
+    ///
+    /// # Preconditions
+    /// As for [`Newton::solve`]; 1 ≤ steps ≤ [`NEWTON_MAX_STEPS`]; shrinks ≤ [`GN_MAX_SHRINKS`].
+    ///
+    /// # Errors
+    /// As for [`Newton::solve`], [`SolveError::NotConverged`] after `steps` steps or where `shrinks` shrinkings of a
+    /// step do not improve.
+    ///
+    /// # Cost
+    /// As for [`Newton::solve`], at most steps · (shrinks + 1) evaluations of `f` besides the first.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Newton, SolveError};
+    ///
+    /// // x² + 1 has no real root: the full budget ends without one, and so does a short one, sooner.
+    /// let f = |x: &[f64; 1]| ([x[0] * x[0] + 1.0], [[2.0 * x[0]]]);
+    /// let lower = [f64::NEG_INFINITY];
+    /// let upper = [f64::INFINITY];
+    /// assert_eq!(Newton::solve_within(f, [0.5], (lower, upper), 1e-12, (3, 2)), Err(SolveError::NotConverged));
+    /// // x² − 2 from 1.5 converges within three steps.
+    /// let g = |x: &[f64; 1]| ([x[0] * x[0] - 2.0], [[2.0 * x[0]]]);
+    /// let x = Newton::solve_within(g, [1.5], ([0.0], [4.0]), 1e-9, (3, 2)).expect("quadratic convergence");
+    /// assert!((x[0] - 1.414_213_562).abs() < 1e-8);
+    /// ```
+    pub fn solve_within<const N: usize>(
+        f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
+        start: [f64; N],
+        (lower, upper): ([f64; N], [f64; N]),
+        target: f64,
+        budget: (usize, usize),
+    ) -> Result<[f64; N], SolveError> {
+        let (steps, shrinks) = budget;
+        assert!(
+            (1..=NEWTON_MAX_STEPS).contains(&steps) && shrinks <= GN_MAX_SHRINKS,
+            "Newton takes 1 to NEWTON_MAX_STEPS steps and at most GN_MAX_SHRINKS shrinkings, got {budget:?}"
+        );
+        Self::solve_traced(f, None, start, (lower, upper), target, budget)
     }
 
     /// [`Newton::solve`] for a caller that already holds the system at `start`, because it needed the same evaluation
@@ -190,20 +243,28 @@ impl Newton {
         upper: [f64; N],
         target: f64,
     ) -> Result<[f64; N], SolveError> {
-        Self::solve_traced(f, Some(first), start, lower, upper, target)
+        Self::solve_traced(
+            f,
+            Some(first),
+            start,
+            (lower, upper),
+            target,
+            (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
+        )
     }
 
-    /// The iteration with the step of the trace around it, from the system at `start` if it is known.
+    /// The iteration with the step of the trace around it, from the system at `start` if it is known, with at most
+    /// `budget` = (steps, shrinkings per step).
     fn solve_traced<const N: usize>(
         mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
         first: Option<([f64; N], [[f64; N]; N])>,
         start: [f64; N],
-        lower: [f64; N],
-        upper: [f64; N],
+        (lower, upper): ([f64; N], [f64; N]),
         target: f64,
+        budget: (usize, usize),
     ) -> Result<[f64; N], SolveError> {
         if !Trace::in_detail() {
-            return Self::solve_quietly(f, first, start, lower, upper, target);
+            return Self::solve_quietly(f, first, start, (lower, upper), target, budget);
         }
         let mut log: Vec<f64> = first.iter().map(|given| max_abs(&given.0)).collect();
         let result = Self::solve_quietly(
@@ -214,9 +275,9 @@ impl Newton {
             },
             first,
             start,
-            lower,
-            upper,
+            (lower, upper),
             target,
+            budget,
         );
         Trace::step(pm_trace::Module::Numerics, "num.newton", || {
             let steps: Vec<String> = log
@@ -240,14 +301,14 @@ impl Newton {
         result
     }
 
-    /// [`Newton::solve_traced`] without a step.
+    /// [`Newton::solve_traced`] without a step of the trace.
     fn solve_quietly<const N: usize>(
         mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
         first: Option<([f64; N], [[f64; N]; N])>,
         start: [f64; N],
-        lower: [f64; N],
-        upper: [f64; N],
+        (lower, upper): ([f64; N], [f64; N]),
         target: f64,
+        (steps, shrinks): (usize, usize),
     ) -> Result<[f64; N], SolveError> {
         const {
             assert!(
@@ -264,7 +325,7 @@ impl Newton {
         let mut x = start;
         let (mut value, mut jacobian) = first.unwrap_or_else(|| f(&x));
         let mut norm = max_abs(&value);
-        for _ in 0..NEWTON_MAX_STEPS {
+        for _ in 0..steps {
             if norm < target {
                 return Ok(x);
             }
@@ -286,7 +347,7 @@ impl Newton {
             }
             step = step.map(|s| s * fraction);
             let mut improved = false;
-            for _ in 0..=GN_MAX_SHRINKS {
+            for _ in 0..=shrinks {
                 let mut candidate = x;
                 for i in 0..N {
                     candidate[i] = (x[i] + step[i]).clamp(lower[i], upper[i]);
@@ -751,6 +812,67 @@ mod tests {
         let counters = record.expect("recorded").counters;
         assert_eq!(counters.get(Counter::NewtonSolves), 1);
         assert_eq!(counters.get(Counter::NewtonSteps), 1);
+    }
+
+    #[test]
+    fn newton_within_a_budget_runs_as_the_full_one_until_it_ends_and_stays_within_its_evaluations() {
+        // The special case against the general one: where Newton converges within the budget, the same iterates.
+        let system = |x: &[f64; 2]| {
+            let values = [x[0] * x[0] + x[1] * x[1] - 4.0, x[0] - x[1]];
+            (values, [[2.0 * x[0], 2.0 * x[1]], [1.0, -1.0]])
+        };
+        let (start, bounds) = ([1.0, 1.5], ([0.0, 0.0], [4.0, 4.0]));
+        let (mut general, mut special) = (Vec::new(), Vec::new());
+        let plain = Newton::solve(
+            |x: &[f64; 2]| {
+                general.push(*x);
+                system(x)
+            },
+            start,
+            bounds.0,
+            bounds.1,
+            1e-12,
+        );
+        let within = Newton::solve_within(
+            |x: &[f64; 2]| {
+                special.push(*x);
+                system(x)
+            },
+            start,
+            bounds,
+            1e-12,
+            (8, 4),
+        );
+        assert_eq!(plain, within);
+        assert_eq!(general, special);
+        // Without a root (x² + 1, a parabola above zero) the full budget runs its steps and shrinkings, a small one
+        // ends after at most steps · (shrinks + 1) evaluations besides the first.
+        let mut calls = 0;
+        let none = Newton::solve_within(
+            |x: &[f64; 1]| {
+                calls += 1;
+                ([x[0] * x[0] + 1.0], [[2.0 * x[0]]])
+            },
+            [0.3],
+            ([-10.0], [10.0]),
+            1e-12,
+            (3, 2),
+        );
+        assert_eq!(none, Err(SolveError::NotConverged));
+        assert!(calls <= 1 + 3 * 3, "{calls} evaluations");
+        let mut full_calls = 0;
+        let full = Newton::solve(
+            |x: &[f64; 1]| {
+                full_calls += 1;
+                ([x[0] * x[0] + 1.0], [[2.0 * x[0]]])
+            },
+            [0.3],
+            [-10.0],
+            [10.0],
+            1e-12,
+        );
+        assert_eq!(full, Err(SolveError::NotConverged));
+        assert!(full_calls > calls, "{full_calls} against {calls}");
     }
 
     #[test]
