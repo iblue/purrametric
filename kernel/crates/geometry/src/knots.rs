@@ -630,7 +630,12 @@ impl KnotVector {
             }
             ndu[j][j] = saved;
         }
-        let mut values = [0.0; BASIS_SLOTS];
+        let mut basis = Basis {
+            first: span as isize - p as isize,
+            order,
+            values: [0.0; BASIS_SLOTS],
+        };
+        let values = &mut basis.values;
         for j in 0..=p {
             values[j] = ndu[j][p];
         }
@@ -671,21 +676,32 @@ impl KnotVector {
             }
             factor *= (p - k) as f64;
         }
-        Basis {
-            first: span as isize - p as isize,
-            order,
-            values,
-        }
+        basis
     }
 
     /// The values of the degree + 1 basis functions that do not vanish at t, without derivatives (A2.2): the triangle
     /// of [`KnotVector::basis`] without the table its derivatives need, with the same arithmetic, so the same bits.
     fn values(&self, t: f64) -> Basis {
+        if self.degree < SMALL_TABLE {
+            self.values_in::<SMALL_TABLE>(t)
+        } else {
+            self.values_in::<{ MAX_NURBS_DEGREE + 1 }>(t)
+        }
+    }
+
+    /// [`KnotVector::values`] with tables of width `W` (at least degree + 1), written into the basis it returns, so
+    /// that a NURBS of low degree neither sets up the tables of the highest nor copies the values: the same arithmetic
+    /// for every width.
+    fn values_in<const W: usize>(&self, t: f64) -> Basis {
         let p = self.degree;
         let span = self.span(t);
         let w = self.window(span);
-        const W: usize = MAX_NURBS_DEGREE + 1;
-        let mut n = [0.0; W];
+        let mut basis = Basis {
+            first: span as isize - p as isize,
+            order: 0,
+            values: [0.0; BASIS_SLOTS],
+        };
+        let n = &mut basis.values;
         let mut left = [0.0; W];
         let mut right = [0.0; W];
         n[0] = 1.0;
@@ -700,13 +716,7 @@ impl KnotVector {
             }
             n[j] = saved;
         }
-        let mut values = [0.0; BASIS_SLOTS];
-        values[..=p].copy_from_slice(&n[..=p]);
-        Basis {
-            first: span as isize - p as isize,
-            order: 0,
-            values,
-        }
+        basis
     }
 
     /// Checks `weights` against the invariant of the weights of a curve with these knots: empty (not rational) or one
