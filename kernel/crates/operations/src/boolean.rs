@@ -133,8 +133,9 @@ pub enum BooleanError {
     /// that. Addition to the documentation, which assumes it.
     SeamedRing(EdgeId),
     /// The cuts do not decide the piece of this face: they end inside it without closing a ring, a region of it lies
-    /// inside the other operand at one seam and outside at another, or the result leaves the shell open there. Addition to the documentation: what the
-    /// intersections give for operands that touch within their tolerances need not be consistent.
+    /// inside the other operand at one seam and outside at another, or the result leaves the shell open there. Addition
+    /// to the documentation: what the intersections give for operands that touch within their tolerances need not be
+    /// consistent.
     Unresolved(FaceId),
 }
 

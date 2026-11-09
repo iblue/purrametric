@@ -1,7 +1,8 @@
 //! Whether a point lies in the material of a solid, and where a line crosses its boundary. The nearest hit decides, not
-//! the parity: a segment from the point to a point surely inside a face meets the boundary of the body first at a place
-//! h; there it comes from inside if it runs along the normal of the face (out of the material). Only one hit counts, so
-//! a failure or a degeneracy farther along the segment changes nothing.
+//! the parity: a segment from the point to a point surely inside a face meets the boundary of the body first at a
+//! place h; there it comes from inside if it runs along the normal of the face (out of the material). Only one hit
+//! counts, so a failure or a degeneracy farther along the segment changes nothing. Open-source kernels classify
+//! the same way.
 //!
 //! Both questions take their hits from one source ([`hits_along`]); what they decide from them differs: the point in
 //! body only the nearest hit, the crossings of a line every hit on its own, each entering, leaving or undecided.

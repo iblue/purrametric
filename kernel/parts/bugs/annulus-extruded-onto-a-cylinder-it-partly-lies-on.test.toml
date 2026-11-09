@@ -1,7 +1,7 @@
 description = "Library part 00721262: regions of one sketch on Front (circles of radii 76.2 and 57.15 about the origin and lines around them) extruded from the sketch plane by 152.4, 25.4, 101.6 and 127 and added. The cylinder of radius 76.2 of the last extrude lies partly on that of the earlier ones; its circle at the start splits into two halves between the same two vertices, one of them on an arc of the target. That half was paired with the other one, and the region of the cylinder mixed a piece lying on the target with pieces outside it."
 
-# Checked against the STEP of Onshape in the library (Correct): four extrudes of regions of one sketch whose overlap
-# is tedious by hand.
+# Checked against the STEP of CADFS in the library (Correct): four extrudes of regions of one sketch
+# whose overlap is tedious by hand.
 
 [[bodies]]
 name = "Extrude 1 · Body()"

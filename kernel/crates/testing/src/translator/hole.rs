@@ -1,10 +1,10 @@
-//! The translation of Onshape's `hole` into the kernel's hole feature: the shape, the start and the end of the holes,
-//! their points and scope, and the thread of a tapped hole from the table the program names.
+//! The translation of CADFS's `hole` into the kernel's hole feature: the shape, the start and the end of
+//! the holes, their points and scope, and the thread of a tapped hole from the table the program names.
 //!
-//! Onshape's hole dialog writes many parameters into the program whatever the hole is: the measures of a thread and
-//! of the last body of a blind hole, the depth of a blind hole through all, the measures of the other styles. They act
-//! only where the style, the end or the table makes them act, and are read only there. Every key and every value that
-//! acts is known; any other key or value is unsupported, with its own reason.
+//! CADFS's hole dialog writes many parameters into the program whatever the hole is: the measures of a
+//! thread and of the last body of a blind hole, the depth of a blind hole through all, the measures of the other
+//! styles. They act only where the style, the end or the table makes them act, and are read only there. Every key and
+//! every value that acts is known; any other key or value is unsupported, with its own reason.
 
 use pm_features::{
     Feature, FeatureError, FeatureFailure, HoleEnd, HoleFeature, HoleHead, HoleMeasure, HoleShape, HoleStart,
@@ -26,15 +26,15 @@ const MILLIMETRES_PER_INCH: f64 = 25.4;
 const PERCENT: f64 = 0.01;
 
 impl Builder<'_> {
-    /// The holes `hole` of the program as one hole feature, as Onshape's `hole` defines its parameters:
+    /// The holes `hole` of the program as one hole feature, as CADFS's `hole` defines its parameters:
     ///
     /// - `locations`: points of sketches (`sQuery(…, VERTEX, …)`, [`Builder::sketch_point_name`]); `scope`: the bodies
     ///   the holes are cut into ([`Builder::queried_bodies`]).
     /// - `style`: `SIMPLE` a plain bore, `C_BORE` a counterbore of `cBoreDiameter` and `cBoreDepth`, `C_SINK` a
     ///   countersink of `cSinkDiameter` and the full angle `cSinkAngle`; `holeDiameter` the bore.
     /// - `endStyle`: `BLIND` to `holeDepth` at the shoulder of the drill point, `THROUGH` through all; the drill point
-    ///   has the full angle `tipAngle` or else [`STANDARD_DRILL_POINT_ANGLE`], Onshape's default, which the library's
-    ///   references show as cones of a half angle of 59°.
+    ///   has the full angle `tipAngle` or else [`STANDARD_DRILL_POINT_ANGLE`], CADFS's default, which
+    ///   the library's references show as cones of a half angle of 59°.
     /// - The start: `startStyle` `PART` or `SKETCH`, or in the older programs `startFromSketch`; at the part where
     ///   neither is given.
     /// - `oppositeDirection` turns the holes to run along the normal of their sketches, the kernel's `flip`.
@@ -170,7 +170,8 @@ impl Builder<'_> {
     }
 
     /// The references to the points of sketches `qUnion([sQuery(…, VERTEX, …), …])` names, double points once. A point
-    /// the program does not have names nothing ([`Builder::names_what_is_absent`]), as Onshape evaluates it.
+    /// the program does not have names nothing ([`Builder::names_what_is_absent`]), as CADFS evaluates
+    /// it.
     ///
     /// Measured on the library: 00906063 names two points its sketch no longer has besides the two it has, and its
     /// reference has two holes; 00361061 names 19 points of a pattern of which the program has 12, and its reference
@@ -238,15 +239,15 @@ impl Builder<'_> {
     /// `core_line_2` of the profile of its instance `instance` (`F3.hole-0.opRevolve`), the bore, is the face `Bore`
     /// from the point of that instance.
     ///
-    /// Onshape builds a hole as a revolve per instance of a profile sketch of its own, `F3.hole-0.sketch`, and names
-    /// the faces by the lines of that profile. Measured on the library: the swept edge of `core_line_2` and
+    /// CADFS builds a hole as a revolve per instance of a profile sketch of its own, `F3.hole-0.sketch`,
+    /// and names the faces by the lines of that profile. Measured on the library: the swept edge of `core_line_2` and
     /// `core_line_3` is the rim of the bore at the start of the hole (00404709: a chamfer of 0.5 mm at the start of a
     /// blind bore of 10.3 mm; 00272469: a round of 1.27 mm at the start of a bore of 2.54 mm), so `core_line_2` sweeps
     /// the bore and `core_line_3` the cap at its start. 00477336 tells the pieces of a split cap by the bores of the
     /// two instances of a hole and builds right so.
     ///
-    /// Decision: the instance `hole-N` is the point number N in the order of the locations, as Onshape makes one
-    /// instance per location, and as the kernel names an instance by its points. No part of the library the
+    /// Decision: the instance `hole-N` is the point number N in the order of the locations, as CADFS
+    /// makes one instance per location, and as the kernel names an instance by its points. No part of the library the
     /// translation reaches tells the order: each of its queries names an instance of a hole of one point, or every
     /// instance of its hole in one union (00395263, 00477336). The other lines of the profile (`core_line_1`,
     /// `cbore_start_line_N`, `csink_start_line_N`) are unsupported: no part of the library tells their faces.
@@ -284,7 +285,7 @@ impl Builder<'_> {
     }
 }
 
-/// The line of the profile of a plain hole that Onshape sweeps into the bore (see [`Builder::hole_face`]).
+/// The line of the profile of a plain hole that CADFS sweeps into the bore (see [`Builder::hole_face`]).
 const BORE_LINE: &str = "core_line_2";
 
 /// The number of the instance of a hole an operation of it names, `hole-N.opRevolve` or `hole-N.boolean.opBoolean`;
@@ -343,11 +344,12 @@ fn union_items(union: &Expr) -> Option<&[Expr]> {
 /// deeper: a head without a shoulder or without a bore below it.
 ///
 /// Decision: such a hole is unsupported, not failed. The kernel refuses these heads on purpose
-/// ([`HoleFeature::check`]), so that every face of the tool has its role; Onshape builds them, as a bore of the head's
-/// width or a cone through the part. Measured on the library: 00687354 (a counterbore of the bore's diameter, 0 deep),
-/// 00764218 (a counterbore of the bore's diameter and the hole's depth) and 00184824 (a countersink 2.5 deep through a
-/// wall of 2 mm); their references have the holes. Rejected: translating them as a plain bore, which builds the shape
-/// of the first two but not the third, and gives the faces of the head other roles than Onshape's.
+/// ([`HoleFeature::check`]), so that every face of the tool has its role; CADFS builds them, as a bore
+/// of the head's width or a cone through the part. Measured on the library: 00687354 (a counterbore of the bore's
+/// diameter, 0 deep), 00764218 (a counterbore of the bore's diameter and the hole's depth) and 00184824 (a countersink
+/// 2.5 deep through a wall of 2 mm); their references have the holes. Rejected: translating them as a plain bore, which
+/// builds the shape of the first two but not the third, and gives the faces of the head other roles than CADFS's
+/// .
 fn degenerate_head(error: &ParameterError) -> bool {
     matches!(
         error,

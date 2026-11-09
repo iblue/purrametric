@@ -58,7 +58,7 @@ pub enum EndCondition {
     /// direction of the side, the first face it crosses beyond the sketch. A sketch on a face of a solid starts inside
     /// the material on the side into it, and the side ends where it leaves the material; a sketch outside ends where
     /// it enters a solid. Every solid of the state before the feature counts, whichever the operation changes, as
-    /// systems like e.g. Onshape count the next body of the whole part. Where part of the profile meets no face, a new
+    /// CADFS counts the next body of the whole part. Where part of the profile meets no face, a new
     /// body or a union has no end there and fails; a cut or an intersection goes on where the profile meets one,
     /// since beside the part there is no material to change.
     ///
@@ -1217,7 +1217,7 @@ fn touches(ctx: &Regeneration<'_>, body: BodyId, plane: &Plane) -> bool {
 ///
 /// Decision for a cut up to next whose profile reaches beyond the part ([`Unreached::LeftOut`]): the piece beside the
 /// part lies outside every solid and removes nothing, so the cut goes on where the profile meets the material, as
-/// systems like e.g. Onshape cut it. Measured on the library: 7 of the cuts up to next that first built, e.g. 00143717,
+/// CADFS cuts it. Measured on the library: 7 of the cuts up to next that first built, e.g. 00143717,
 /// whose profile on the end of a turned part reaches beyond its rim, failed while every face of their pieces in the
 /// material was right. A union or a new body would grow without end there and fails.
 ///

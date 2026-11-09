@@ -23,7 +23,8 @@ use crate::periodic::representative_from;
 /// per span stay valid.
 pub const SPAN_REFERENCE_DEGREE: usize = 3;
 
-/// The highest degree of a NURBS per direction. Common tools produce up to 11; class A surfaces lie below as Bézier patches with one span, mechanical CAD mostly at 3. Higher degrees add
+/// The highest degree of a NURBS per direction. Common tools produce up to 11 (surface modellers rebuild with degree 1
+/// to 11); class A surfaces lie below as Bézier patches with one span, mechanical CAD mostly at 3. Higher degrees add
 /// little to the shape but cost quadratically in the buffers and the evaluation; the import approximates them.
 pub const MAX_NURBS_DEGREE: usize = 11;
 
@@ -132,15 +133,15 @@ pub fn insert_knot(degree: usize, knots: &mut Vec<f64>, lines: &mut [Vec<(Vec3, 
     knots.insert(k + 1, u);
 }
 
-/// Removes the knot at index `last` of `knots` once from B-spline data that a [`KnotVector`] does not hold yet, if every
-/// line of homogeneous control points (w · P, w) stays within `tol` of itself: e.g. for a file whose spline carries a knot
-/// of too high a multiplicity although it is smooth there, a smooth spline with the knot inserted. `last` is the last
-/// index of the knot among its `multiplicity` equal ones. The lines keep their other points; on failure nothing changes.
-/// Algorithm: A5.8 of Piegl and Tiller, *The NURBS Book*, for one removal.
+/// Removes the knot at index `last` of `knots` once from B-spline data that a [`KnotVector`] does not hold yet, if
+/// every line of homogeneous control points (w · P, w) stays within `tol` of itself: e.g. for a file whose spline
+/// carries a knot of too high a multiplicity although it is smooth there, a smooth spline with the knot inserted.
+/// `last` is the last index of the knot among its `multiplicity` equal ones. The lines keep their other points; on
+/// failure nothing changes. Algorithm: A5.8 of Piegl and Tiller, *The NURBS Book*, for one removal.
 ///
 /// # Preconditions
-/// `knots` has `n + degree + 1` values for lines of n points each, does not fall, and `multiplicity` ≥ 1 equal knots end
-/// at `last`; at least `degree` + 1 knots lie before them and one control point beyond: `last` ≥ `degree` + 1 and
+/// `knots` has `n + degree + 1` values for lines of n points each, does not fall, and `multiplicity` ≥ 1 equal knots
+/// end at `last`; at least `degree` + 1 knots lie before them and one control point beyond: `last` ≥ `degree` + 1 and
 /// `last` − `multiplicity` + 1 < n; `tol` > 0.
 ///
 /// # Errors
@@ -405,8 +406,8 @@ impl KnotVector {
     /// other; whoever walks decides per interval whether it counts.
     ///
     /// Why: the box of a part of a fitted curve went through every interval before the part, so that the boxes along a
-    /// curve took a time that grows with the square of its spans: the third of the time of the classification of a point
-    /// on a face bounded by a curve of 476 spans.
+    /// curve took a time that grows with the square of its spans: the third of the time of the classification of a
+    /// point on a face bounded by a curve of 476 spans.
     ///
     /// # Cost
     /// O(log n), then O(1) per interval, no allocation.

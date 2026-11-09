@@ -173,9 +173,9 @@ pub enum ImportError {
 /// which the import still reads the curve as an approximation of that intersection and replaces it by the
 /// intersection (see [`intersected`]): the minimum size of features at the largest local tolerance,
 /// `MIN_FEATURE_FACTOR` · `MAX_LOCAL_TOL` = 10⁻² mm. A curve farther from where its faces meet would describe a shape
-/// of its own at the largest tolerance, not a rounding of the exporter; exporters such as that of Onshape approximate
-/// intersection curves by B-splines to a few 10⁻³ mm (up to 7.1 · 10⁻³ mm in the 28 parts of a run of 10,000 of the
-/// library whose files failed for it). Depends on `MAX_LOCAL_TOL` and `MIN_FEATURE_FACTOR`.
+/// of its own at the largest tolerance, not a rounding of the exporter; the exporter of CADFS
+/// approximates intersection curves by B-splines to a few 10⁻³ mm (up to 7.1 · 10⁻³ mm in the 28 parts of a run of
+/// 10,000 of the library whose files failed for it). Depends on `MAX_LOCAL_TOL` and `MIN_FEATURE_FACTOR`.
 const MAX_CURVE_APPROXIMATION: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
 
 /// The parts per edge of a face on a sphere whose ends stand for the edge where the poles of the sphere are moved off
@@ -389,9 +389,9 @@ fn checked_tolerance(deviation: f64, cell: ImportCell, bound: f64) -> Result<f64
 /// side only: it removes the distance from one surface, but the curves of two cylinders in the library lie beside
 /// both, and their feet on either still lay 1.2 · 10⁻³ to 5.9 · 10⁻³ mm from the other.
 ///
-/// A world with a coarser bound of its tolerances ([`pm_topology::World::with_tolerance_bound`], `bound`) takes the curve
-/// of the file up to that bound where the intersection does not replace it: faces that meet tangentially (2 · 10⁻³ mm
-/// apart at 2 · 10⁻³ of a radian in library parts 00018485, 00175349, 00560167) have no intersection to follow.
+/// A world with a coarser bound of its tolerances ([`pm_topology::World::with_tolerance_bound`], `bound`) takes the
+/// curve of the file up to that bound where the intersection does not replace it: faces that meet tangentially (2 ·
+/// 10⁻³ mm apart at 2 · 10⁻³ of a radian in library parts 00018485, 00175349, 00560167) have no intersection to follow.
 ///
 /// # Errors
 /// As for [`given`] where neither replaces the curve: [`ImportError::OutOfTolerance`] with the deviation of the curve

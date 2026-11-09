@@ -1,8 +1,8 @@
 description = "Library part 00221847: a rectangular tube 101.6 by 49.5 with walls 5.08 thick, 50.8 high, a hole of radius 5.08 through one wall, and a block 50.8 wide cut 63.5 deep from the side, flush with the rim. The top of the block lies on the rim in two strips 5.08 wide, which fell between the samples of the common region over the box of its ring: the strips had no class."
 
-# Checked against the STEP of Onshape in the library (Correct): the hole through the wall and the block across the
-# rim make the figures too tedious by hand. Genus 3: the tube, the hole through its wall and the cut across both long
-# walls, which leaves the rim in two pieces joined by the short walls.
+# Checked against the STEP of CADFS in the library (Correct): the hole through the wall and the block
+# across the rim make the figures too tedious by hand. Genus 3: the tube, the hole through its wall and the cut across
+# both long walls, which leaves the rim in two pieces joined by the short walls.
 
 [[bodies]]
 name = "Extrude 1 · Body()"

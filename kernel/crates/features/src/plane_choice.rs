@@ -152,8 +152,8 @@ impl ChosenPlane {
         ChosenPlane::through(point, normal, parallel_to_z)
     }
 
-    /// The plane through the points `a`, `b`, `c`, its normal (c − a) × (b − a); none if they lie on one line within the
-    /// linear resolution.
+    /// The plane through the points `a`, `b`, `c`, its normal (c − a) × (b − a); none if they lie on one line within
+    /// the linear resolution.
     ///
     /// # Cost
     /// O(1).
@@ -179,8 +179,8 @@ impl ChosenPlane {
     /// The plane between this plane and `other`:
     ///
     /// - **Parallel**, within the angular resolution, either way: halfway between them, with the normal of this plane.
-    /// - **Crossing:** through their line of intersection, bisecting them: the normal is that of this plane less that of
-    ///   `other`, with `other_bisector` their sum, the two planes that do so.
+    /// - **Crossing:** through their line of intersection, bisecting them: the normal is that of this plane less that
+    ///   of `other`, with `other_bisector` their sum, the two planes that do so.
     ///
     /// # Cost
     /// O(1).
@@ -221,8 +221,8 @@ impl ChosenPlane {
     ///    in the plane, with n the normal after `flip`.
     /// 3. **Frame:** right-handed with y = n × x.
     ///
-    /// Why, as e.g. Onshape does it too: the frame depends only on the plane, not on where a face lies in it or how
-    /// its surface is parametrized. If a face moves within its plane because a dimension changes, the sketch stays,
+    /// Why, as CADFS does it too: the frame depends only on the plane, not on where a face lies in it or
+    /// how its surface is parametrized. If a face moves within its plane because a dimension changes, the sketch stays,
     /// and a hole dimensioned to the origin stays where it was. Rejected: the frame of the plane of the face, which
     /// depends on how the plane arose (for a side face on the start and direction of a line in the sketch below;
     /// drawn the other way round, the sketch would turn on the face).

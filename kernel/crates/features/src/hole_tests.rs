@@ -337,7 +337,7 @@ fn a_countersink_is_a_cone_from_its_diameter_at_the_start_down_to_the_bore() {
 #[test]
 fn a_hole_at_a_point_in_the_material_starts_at_the_point_from_the_part_and_from_the_sketch() {
     // The block from z = -2.5 to 2.5, the point on Top in its middle: the counterbore starts at z = 0 either way, as
-    // Onshape builds a point in the material; the material above stays and the cap of the tool lies in it.
+    // CADFS builds a point in the material; the material above stays and the cap of the tool lies in it.
     let head = HoleHead::Counterbore {
         diameter: 4.0,
         depth: 1.0,

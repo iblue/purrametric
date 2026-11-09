@@ -16,13 +16,15 @@
 //!    pair whose boxes (each widened by the tolerance) miss each other or the space of the region falls away, as does
 //!    one whose oriented boxes part by more than the tolerance; one whose normal cones are separated is a leaf; one
 //!    whose pieces are both smaller than the minimum size is a suspicious leaf; in every other one the node with the
-//!    larger box is split, its children paired with the other node at the end of the list. The rims of the pieces of a
-//!    leaf, parameter lines, are intersected with the other surface over the piece of the other node of the leaf only:
-//!    their points are start points (merged per line and node, see [`Search::leaf_starts`]). This is the general way;
-//!    where a side enters by its signed distance the implicit way subdivides only the other side (see the deviations).
-//!    Every point of the hints `through` is a start point too. Start points within the tolerance of a known branch fall
-//!    away, those within the tolerance of an earlier one (the points of the hints first) merge into it, and the rest
-//!    are sorted by (u_a, v_a, u_b, v_b), so that the order does not depend on the subdivision.
+//!    larger box is split, its children paired with the other node at the end of the list. The rims of the pieces of
+//!    a leaf, parameter lines, are intersected with the other surface over the piece of the other node of the leaf
+//!    only: their points are start points (merged per line and node, see [`Search::leaf_starts`]). So does e.g. the
+//!    method of Hohmeyer (1991) work; open-source kernels instead start from the intersection of two meshes and
+//!    can miss small loops. This is the general way; where a side enters by its signed distance the implicit way
+//!    subdivides only the other side (see the deviations). Every point of the hints `through` is a start point too.
+//!    Start points within the tolerance of a known branch fall away, those within the tolerance of an earlier one
+//!    (the points of the hints first) merge into it, and the rest are sorted by (u_a, v_a, u_b, v_b), so that the
+//!    order does not depend on the subdivision.
 //! 4. **Tracing** from every start point that lies on no branch yet: the corrector pulls it onto both surfaces (the
 //!    seed); the guide of the intersection curve is read in both directions until it leaves a parameter range (the
 //!    point of exit by the corrector with the equation of the bound, or a point of the hints there; also between two

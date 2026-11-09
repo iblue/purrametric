@@ -3,7 +3,7 @@
 //!
 //! The parts come from CADFS (Pyatov et al., "CADFS: A Big CAD Program Dataset and Framework for Computer-Aided
 //! Design with Large Language Models", CVPR 2026; CC BY 4.0): FeatureScript programs of parts of the public library
-//! of Onshape, and per program the STEP file Onshape exported after running it. The archives stay outside the
+//! of CADFS, and per program the STEP file it exported after running it. The archives stay outside the
 //! repository, in a directory of the developer; the repository holds the manifest ([`LibraryManifest`]) with the
 //! revision of the data set and the checksums of the archives, and the results.
 //!
@@ -78,7 +78,7 @@ pub struct LibraryManifest {
     pub revision: String,
     /// The archive of the programs in full precision.
     pub programs: LibraryFile,
-    /// The archive of the STEP files Onshape exported from the programs.
+    /// The archive of the STEP files CADFS exported from the programs.
     pub references: LibraryFile,
     /// The list of the parts without duplicates, as a JSON array of ids.
     pub unique: LibraryFile,
@@ -320,8 +320,8 @@ pub enum LibraryOutcome {
         /// Why.
         reason: String,
     },
-    /// A feature fails. Because the part builds in Onshape, an error of the kernel, unless the kernel rejects on
-    /// purpose what the other kernel allows.
+    /// A feature fails. Because the part builds in CADFS, an error of the kernel, unless the kernel
+    /// rejects on purpose what the other kernel allows.
     FeatureFailed {
         /// The index of the feature.
         feature: u32,
@@ -590,13 +590,14 @@ fn failed(failure: &FeatureFailure) -> LibraryOutcome {
 }
 
 /// The bound of the local tolerances of a reference: the minimum size of features at the largest local tolerance,
-/// `MIN_FEATURE_FACTOR` · `MAX_LOCAL_TOL` = 10⁻² mm, which the import also lets a curve of a file lie off an intersection
-/// and the audit lets the shapes differ. A reference is only measured, and a file that we do not read is no defect of
-/// the data as long as its geometry is right.
+/// `MIN_FEATURE_FACTOR` · `MAX_LOCAL_TOL` = 10⁻² mm, which the import also lets a curve of a file lie off an
+/// intersection and the audit lets the shapes differ. A reference is only measured, and a file that we do not read is
+/// no defect of the data as long as its geometry is right.
 ///
 /// Decision: measured on the seven library parts whose references failed the bound of the model: 1.04 · 10⁻³ to
 /// 5.8 · 10⁻³ mm, all below this. Rejected: leaving them failed, which counted them as faults of the data though their
-/// solids are valid in the kernel that wrote them; the same bound for models built here, which have to keep to the model.
+/// solids are valid in the kernel that wrote them; the same bound for models built here, which have to keep to the
+/// model.
 const REFERENCE_TOLERANCE_BOUND: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
 
 /// The world of the STEP file with its solids, and the solids measured.
@@ -743,7 +744,8 @@ fn difference(ours: &[Measured], theirs: &[Measured]) -> Option<String> {
 
 /// The first of the volume, the area and the centroid of `reference` that `body` misses; none if `body` has the
 /// figures of `reference`. The volume and the centroid as the expectations of the part tests on `body` with their
-/// tolerances, the area with the tolerance of the part tests plus [`SHAPE_DISTANCE`] times the area sensitivity of `body`.
+/// tolerances, the area with the tolerance of the part tests plus [`SHAPE_DISTANCE`] times the area sensitivity of
+/// `body`.
 ///
 /// Decision (the area as the expectation of the part tests, a relative 10⁻⁶): the tolerances of the volume and the
 /// centroid follow from the distance of the shapes, [`SHAPE_DISTANCE`], which the references hold (their edges lie
@@ -787,10 +789,10 @@ pub(crate) fn area_tolerance(area: f64, sensitivity: f64) -> f64 {
     AREA_TOLERANCE * area + SHAPE_DISTANCE * sensitivity
 }
 
-/// The indices of the solids of a reference with a repetition of all of them undone: if the reference has k times as many solids
-/// as `ours` (k > 1), and every solid occurs a multiple of k times in the same place, each occurs a k-th as often;
-/// otherwise the solids as they are. Solids are the same if they have the same figures ([`figure_difference`]) and
-/// the same box.
+/// The indices of the solids of a reference with a repetition of all of them undone: if the reference has k times as
+/// many solids as `ours` (k > 1), and every solid occurs a multiple of k times in the same place, each occurs a k-th as
+/// often; otherwise the solids as they are. Solids are the same if they have the same figures ([`figure_difference`])
+/// and the same box.
 ///
 /// Why: in a run of 10,000 parts of the library, 117 references held every solid of the part k times (k from 2 to
 /// 18, the same k for every solid of a part), as exact copies in the same place, while the program builds each solid

@@ -15,7 +15,7 @@
 //!   simple or complex instances, a closed direction in the unclamped form periodic), with the knot rules of the
 //!   kernel; a surface with knots of too high a multiplicity along v that cannot go becomes one face per strip between
 //!   them ([`crate::kinks`]). Surfaces of extrusion or revolution are refused ([`StepError::Unsupported`]); no file of
-//!   the library (Onshape writes them as B-spline surfaces) has needed them.
+//!   the library (CADFS writes them as B-spline surfaces) has needed them.
 //! - **Curves:** line, circle, ellipse and B-spline curves (also rational), with the knot rules of the kernel.
 //! - **Units:** the length unit and the plane angle unit of the context of the representation, SI with prefix or a
 //!   conversion-based unit on top of one (e.g. inch, degree).
