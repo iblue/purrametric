@@ -200,7 +200,7 @@ ssi.clean | 12 start points, 11 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.57e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9570
-ssi.guide | ahead: 69 nodes, step width 0.000 .. 1.329, ended by Loop
+ssi.guide | ahead: 68 nodes, step width 0.548 .. 1.329, ended by Loop
 ssi.branch | branch 0: intersection of cylinder r=20 and cylinder r=10.395323306109827 over [0.0000, 68.0225], closed: true, seed 0 from its start
 ssi.skip | start at [-2.600421380067715, -19.16996748989852, 100.0] lies on a branch already traced
 ssi.skip | start at [16.04837970565056, -19.16996748989852, 100.0] lies on a branch already traced

@@ -700,7 +700,7 @@ ssi.clean | 19 start points, 18 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.25e-9
 0: |r| = 7.840e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.1248
-ssi.guide | ahead: 81 nodes, step width 0.000 .. 0.947, ended by Loop
+ssi.guide | ahead: 80 nodes, step width 0.008 .. 0.947, ended by Loop
 ssi.branch | branch 0: intersection of torus R=25 r=5 and plane over [0.0000, 17.2861], closed: true, seed 0 from its start
 ssi.skip | start at [4.870307283717883, -29.516659747210515, 14.086086431584725] lies on a branch already traced
 ssi.skip | start at [4.870307283717883, -29.516659747210515, 15.913913568415275] lies on a branch already traced
@@ -758,7 +758,7 @@ ssi.clean | 19 start points, 18 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.25e-9
 0: |r| = 4.441e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.776e-15, sin θ = 0.1248
-ssi.guide | ahead: 81 nodes, step width 0.000 .. 0.947, ended by Loop
+ssi.guide | ahead: 80 nodes, step width 0.008 .. 0.947, ended by Loop
 ssi.branch | branch 0: intersection of torus R=25 r=5 and plane over [0.0000, 17.2861], closed: true, seed 0.0000000000000017763568394002505 from its start
 ssi.skip | start at [11.2592343012925, 27.79079784498373, 14.612686706155998] lies on a branch already traced
 ssi.skip | start at [11.2592343012925, 27.79079784498373, 15.387313293844002] lies on a branch already traced
