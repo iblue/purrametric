@@ -397,17 +397,25 @@ const MODEL_GROWTH: f64 = 2.0;
 /// point lies near the foot while its parameter lies far from it (a curve that comes back near itself), and a sample
 /// within half the diagonal of the foot narrows the strip there.
 ///
+/// Decision: a box whose centre lies outside the box of the curve grown by the largest radius (`reach`) is outside the
+/// strip without the projection of its centre onto the curve. Most boxes a subdivision asks lie far from a touch, and
+/// the projection onto a fitted contact curve took two fifths of the cells of the way along the cross sections of a
+/// boss with a rounded foot against its cylinder. The box of the curve holds it, so the test leaves out only boxes the
+/// strip does not hold.
+///
 /// Invariant: `samples` holds at least two parameters of the curve, ascending, each with its radius ≥ 0; the range of
-/// the strip runs from the first to the last; `points` holds the point of the curve at each sample, in their order.
-/// Established by [`Strip::new`], with the samples from [`Search::strip_along`].
+/// the strip runs from the first to the last; `points` holds the point of the curve at each sample, in their order;
+/// `reach` holds every point within the largest radius of the curve over the range. Established by [`Strip::new`],
+/// with the samples from [`Search::strip_along`].
 ///
 /// # Cost
-/// Per sample its parameter, its radius and its point: 40 bytes.
+/// Per sample its parameter, its radius and its point: 40 bytes; a box.
 #[derive(Clone, Debug)]
 struct Strip {
     curve: Curve,
     samples: Vec<(f64, f64)>,
     points: Vec<Vec3>,
+    reach: Box3,
 }
 
 impl Strip {
@@ -417,7 +425,7 @@ impl Strip {
     /// `samples` holds at least two parameters of the curve, ascending, each with its radius ≥ 0.
     ///
     /// # Cost
-    /// An evaluation of the curve per sample, one allocation.
+    /// An evaluation of the curve per sample and its bounding box over the range, one allocation.
     fn new(curve: Curve, samples: Vec<(f64, f64)>) -> Strip {
         assert!(
             samples.len() >= 2,
@@ -425,13 +433,30 @@ impl Strip {
             samples.len()
         );
         let points = samples.iter().map(|&(t, _)| curve.eval(t)).collect();
-        Strip { curve, samples, points }
+        let widest = largest_exact(
+            samples.iter().map(|&(_, r)| r),
+            0.0,
+            "radii of a strip, the largest of which bounds them; a tie changes nothing",
+        );
+        // Grown by the linear resolution as well, so that the rounding of the box never cuts off a box at the bound.
+        let reach = curve
+            .bounding_box(samples[0].0, samples[samples.len() - 1].0)
+            .expanded(widest + LINEAR_RESOLUTION);
+        Strip {
+            curve,
+            samples,
+            points,
+            reach,
+        }
     }
 
     /// True if the box lies in the strip: its centre within the radius less half its diagonal of the curve, with its
     /// foot at least half the diagonal (along the curve) from the ends of the range. The radius there is the smallest
     /// of the samples on both sides of the foot and of those within half the diagonal of it.
     fn holds(&self, b: &Box3) -> bool {
+        if !self.reach.contains(b.center()) {
+            return false;
+        }
         let half = b.diagonal() / 2.0;
         let (t0, t1) = (self.samples[0].0, self.samples[self.samples.len() - 1].0);
         let (t, distance) = project(&self.curve, b.center(), t0, t1);
@@ -7070,6 +7095,25 @@ mod tests {
             assert_eq!(KnownTouch::Ball(ball).holds(&b), ball.holds(&b));
             assert_eq!(KnownTouch::Capsule(capsule).holds(&b), capsule.holds(&b));
             assert_eq!(KnownTouch::Strip(strip.clone()).holds(&b), strip.holds(&b));
+        }
+    }
+
+    #[test]
+    fn a_strip_holds_a_small_box_near_its_curve_and_none_beyond_its_reach() {
+        // The strip of radius 0.5 along a circle of radius 2 about z over [0, 2]: boxes about points
+        // of the circle are held, boxes beyond the radius or beyond the box of the circle grown by it are not.
+        let circle = Curve::Circle(pm_geometry::Circle::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
+        let strip = Strip::new(circle.clone(), vec![(0.0, 0.5), (1.0, 0.5), (2.0, 0.5)]);
+        let small = |at: Vec3| Box3::new(at - Vec3::new(0.01, 0.01, 0.01), at + Vec3::new(0.01, 0.01, 0.01));
+        assert!(strip.holds(&small(circle.eval(1.0))));
+        assert!(strip.holds(&small(circle.eval(1.0) * 1.1)));
+        assert!(!strip.holds(&small(circle.eval(1.0) * 1.5)), "beyond the radius");
+        assert!(!strip.holds(&small(Vec3::new(0.0, 0.0, 3.0))), "beyond the reach");
+        assert!(!strip.holds(&small(Vec3::new(-5.0, 0.0, 0.0))), "beyond the reach");
+        // The reach holds the curve over the range grown by the largest radius.
+        for k in 0..=20 {
+            let p = circle.eval(2.0 * f64::from(k) / 20.0);
+            assert!(strip.reach.contains(p + Vec3::new(0.0, 0.0, 0.5)));
         }
     }
 
