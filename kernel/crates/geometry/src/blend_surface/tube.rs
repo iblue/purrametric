@@ -213,7 +213,7 @@ impl BlendSurface {
     /// The radius is constant ([`BlendSurface::tube_radius`] is not empty); `us` is finite.
     ///
     /// # Cost
-    /// That of [`BlendSurface::spine_foot`]; an evaluation of the fit and of the normal at the middle of the range.
+    /// That of [`BlendSurface::spine_foot`]; σ on first use ([`BlendSurface::tube_side`]).
     pub fn tube_distance(&self, p: Vec3, us: Range) -> (f64, Vec3) {
         let r = self.tube_radius().unwrap_or_else(|| {
             panic!(
@@ -221,9 +221,10 @@ impl BlendSurface {
                 self.section
             )
         });
-        let (u, distance) = self.spine_foot(p, us, CORRECTOR_TARGET);
-        let circle = self.local_circle(u);
-        let offset = self.placement.inverse().apply_point(p) - circle.centre;
+        let q = self.placement.inverse().apply_point(p);
+        let (u, centre) = self.spine_centre(q, us, CORRECTOR_TARGET);
+        let offset = q - centre;
+        let distance = offset.length();
         let direction = if compare_exact(
             distance,
             0.0,
@@ -232,13 +233,41 @@ impl BlendSurface {
         {
             offset * (1.0 / distance)
         } else {
-            circle
+            self.local_circle(u)
                 .x
                 .normalized()
                 .expect("a circle of a constant radius has a radius vector of that length")
         };
         let sigma = self.tube_side();
         (sigma * (distance - r), self.placement.apply_vector(direction) * sigma)
+    }
+
+    /// The place (u, v) of the point of the tube over `us` nearest to `p`, where it lies on a circle of the surface:
+    /// u the foot on the centres ([`BlendSurface::spine_foot`]) strictly inside `us`, v the nearest place of the circle
+    /// there ([`super::SectionCircle::nearest_place`]); empty where the foot lies at an end of `us`, where the nearest point
+    /// of the union of the balls may lie on the ball at that end instead, or on the centres themselves. Where the place
+    /// lies within the range of the surface, the distance of `p` from the surface over that range is |d| of
+    /// [`BlendSurface::tube_distance`], the length of the radius through `p` beyond or short of the circle.
+    ///
+    /// # Preconditions
+    /// The radius is constant ([`BlendSurface::tube_radius`] is not empty); `us` is finite.
+    ///
+    /// # Cost
+    /// That of [`BlendSurface::spine_foot`] and an evaluation of the fit, an arc tangent.
+    pub fn tube_place(&self, p: Vec3, us: Range) -> Option<Vec2> {
+        assert!(
+            self.tube_radius().is_some(),
+            "the tube distance needs a constant radius"
+        );
+        let q = self.placement.inverse().apply_point(p);
+        let (u, centre) = self.spine_centre(q, us, CORRECTOR_TARGET);
+        let (u0, u1) = us.ends();
+        let inside = compare_exact(u0, u, "a foot within its range, of the same parameter") == Ordering::Less
+            && compare_exact(u, u1, "a foot within its range, of the same parameter") == Ordering::Less;
+        // On the centres the direction to the point, and with it the place on the circle, is not defined.
+        let off =
+            compare_exact(q.dist(centre), 0.0, "a length as computed: only 0 has no direction") == Ordering::Greater;
+        (inside && off).then(|| Vec2::new(u, self.local_circle(u).nearest_place(q)))
     }
 
     /// A cone that surely contains the gradient of [`BlendSurface::tube_distance`] over `us` at every point of
@@ -255,7 +284,8 @@ impl BlendSurface {
     /// box lie within asin((a + h) / |c − m|) of c − m; the union of these cones ([`NormalCone::merged`]), each grown
     /// by the angular resolution for its rounding. A part that may hold a foot is halved while it is wider than the box
     /// or reaches it, at most [`TUBE_CONE_HALVINGS`] times, the centres of each half bounded by the Bézier points of
-    /// the fit over it; no statement where a part still reaches the box: a point of the box may lie on M.
+    /// the fit over it; no statement where a part still reaches the box: a point of the box may lie on M, as one does
+    /// where the box holds the foot of its centre on M.
     ///
     /// Decision: the parts that hold no foot by the change of g fall away, not only those beyond the reach. Near the
     /// surface the reach holds the centres along a stretch of M about √(8 · r · a) long for parts of half diagonal a,
@@ -286,8 +316,12 @@ impl BlendSurface {
         );
         let local = bounds.transformed(&self.placement.inverse());
         let (c, h) = (local.center(), local.diagonal() / 2.0);
-        let (_, d) = self.spine_foot(self.placement.apply_point(c), us, CORRECTOR_TARGET);
-        let reach = d + 2.0 * h;
+        let (_, foot) = self.spine_centre(c, us, CORRECTOR_TARGET);
+        // A box that holds a centre holds a point without a gradient: no statement, as the parts would end.
+        if local.contains(foot) {
+            return NormalCone::all();
+        }
+        let reach = c.dist(foot) + 2.0 * h;
         let (u0, u1) = us.ends();
         let sigma = self.tube_side();
         let mut cone: Option<NormalCone> = None;
@@ -790,20 +824,23 @@ impl BlendSurface {
     /// circles, −1 where it points towards them; the same everywhere, because the surface keeps its orientation along
     /// the band. Read at the shoulder of the cross section at the middle of [t0, t1], where a cross section exists and
     /// the normal is radial (a ball touches the surface there), decided against the linear resolution over the radius.
+    /// Kept with the placement, which a mirror turns ([`super::PlacedValues`]).
     ///
     /// # Cost
-    /// An evaluation of the fit with its first derivatives and of the normal.
+    /// On first use an evaluation of the fit with its first derivatives and of the normal; then a load.
     pub fn tube_side(&self) -> f64 {
-        let u = (self.t0 + self.t1) / 2.0;
-        let normal = self.normal(u, 0.0);
-        let radial = self.circle(u).x;
-        let radius = radial.length();
-        let side = match normal.side_within(radial * (1.0 / radius), radius, LINEAR_RESOLUTION) {
-            Comparison::Greater => Some(1.0),
-            Comparison::Less => Some(-1.0),
-            Comparison::Within => None,
-        };
-        side.expect("the normal of a blend surface is radial at the shoulder of the middle of its range")
+        *self.placed.side.get_or_build(|| {
+            let u = (self.t0 + self.t1) / 2.0;
+            let normal = self.normal(u, 0.0);
+            let radial = self.circle(u).x;
+            let radius = radial.length();
+            let side = match normal.side_within(radial * (1.0 / radius), radius, LINEAR_RESOLUTION) {
+                Comparison::Greater => Some(1.0),
+                Comparison::Less => Some(-1.0),
+                Comparison::Within => None,
+            };
+            side.expect("the normal of a blend surface is radial at the shoulder of the middle of its range")
+        })
     }
 }
 
@@ -897,7 +934,7 @@ fn centres_parts<'f>(spans: &[(&'f SectionFit, f64, f64, f64)], level: u32) -> V
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::PI;
+    use std::f64::consts::{PI, TAU};
 
     use pm_numerics::{Box2, Vec2};
 
@@ -1147,6 +1184,39 @@ mod tests {
                     s.tube_gradient_cone(&at_centre, us).is_all(),
                     "a box on the centres has no statement"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn the_place_on_the_tube_is_that_of_the_nearest_point_of_the_surface() {
+        // The special case against the general one: off the surface along its normal the place is the place of the
+        // point, and |d| the distance from the surface found by its projection; beyond the ends of the range there is
+        // none.
+        for (s, us, places) in tubes() {
+            let r = s.tube_radius().expect("a constant radius");
+            for &u in &places {
+                for v in [-1.0, 0.0, 0.6, 2.0] {
+                    for offset in [0.3 * r, -0.4 * r, 2.0 * r] {
+                        let p = s.eval(u, v) + s.normal(u, v) * offset;
+                        let place = s.tube_place(p, us).expect("a foot inside the range");
+                        // The closed tube goes around once per turn of u.
+                        let shift = (place.x - u).rem_euclid(TAU);
+                        assert!(shift.min(TAU - shift) < 1e-6, "u {} against {u}", place.x);
+                        let turn = (place.y - v).rem_euclid(TAU);
+                        assert!(turn.min(TAU - turn) < 1e-6, "v {} against {v}", place.y);
+                        let region = Box2::new(Vec2::new(us.lo(), v - 0.5), Vec2::new(us.hi(), v + 0.5));
+                        let (_, distance) = s.nearest(p, region, ACCURACY);
+                        assert!((s.tube_distance(p, us).0.abs() - distance).abs() < FIT_MATCH);
+                    }
+                }
+            }
+            // Beyond the end along the centres, where the ball at the end is nearest; a closed tube over more than a
+            // turn has no end there.
+            if !s.is_closed() {
+                let (_, end) = us.ends();
+                let beyond = s.circle(end).centre * 2.0 - s.circle(end - 0.01).centre;
+                assert_eq!(s.tube_place(beyond, us), None, "beyond the end of the range");
             }
         }
     }

@@ -385,7 +385,7 @@ impl Search<'_> {
         if !space.expanded(self.tol).intersects(&self.region.space) {
             return CellOutcome::Away;
         }
-        if self.apart(x_side, distance.signed_distance(p).0, p, reach)
+        if self.apart(distance, x_side, distance.signed_distance(p).0, p, reach)
             || zones.iter().any(|z| z.holds(&space))
             || found.iter().any(|z| z.holds(&space))
             || curves.holds(&[space])
@@ -393,7 +393,8 @@ impl Search<'_> {
             return CellOutcome::Away;
         }
         let mut cone = None;
-        if keeps_sign(&distance.gradient_cone(&space), tangent, reach) {
+        // The cone of the gradients only where the change of S_v leaves its sign to be decided ([`keeps_sign`]).
+        if turns_less(tangent, reach) && keeps_sign(&distance.gradient_cone(&space), tangent, reach) {
             let normals = *cone.get_or_insert_with(|| surface.normal_cone(piece));
             if regular(&normals) {
                 return CellOutcome::Sweep(space);
@@ -403,7 +404,7 @@ impl Search<'_> {
         let boxed = surface.bounding_box(piece);
         let centre = boxed.center();
         let at_centre = distance.signed_distance(centre).0;
-        if self.apart(x_side, at_centre, centre, boxed.diagonal() / 2.0)
+        if self.apart(distance, x_side, at_centre, centre, boxed.diagonal() / 2.0)
             || zones.iter().any(|z| z.holds(&boxed))
             || found.iter().any(|z| z.holds(&boxed))
             || curves.holds(&[boxed])
@@ -436,10 +437,17 @@ impl Search<'_> {
     }
 
     /// True if every point within `reach` of `at` lies farther than the tolerance from the side `x_side`, X, over its
-    /// range ([`Lipschitz::excludes`] with [`DISTANCE_LIPSCHITZ`]), with `value` the signed distance d at `at`: first
-    /// by |d|, since d vanishes on X over its range and changes no faster than the point moves, so |d| bounds the
-    /// distance from X from below; then, where that does not decide, by the distance from X over its range (its
-    /// projection), which also leaves out the zeros of d away from that range.
+    /// range ([`Lipschitz::excludes`] with [`DISTANCE_LIPSCHITZ`]), with `value` the signed distance d (`distance`) at
+    /// `at`: first by |d|, since d vanishes on X over its range and changes no faster than the point moves, so |d|
+    /// bounds the distance from X from below; then, where that does not decide, by the distance from X over its range
+    /// (its projection), which also leaves out the zeros of d away from that range. For a blend surface as X that
+    /// distance is |d| itself where the nearest point of its tube lies on X over its range
+    /// ([`BlendSurface::tube_place`]), and the projection would decide as |d| did.
+    ///
+    /// Decision: the place on the tube before the projection onto a blend surface. A cell near the tube is mostly near
+    /// X, where the projection, a search over the spans and arcs of X of a few microseconds, decides nothing; the place
+    /// costs a foot on the centres and an arc tangent. Rejected: no projection onto a blend at all, which keeps the
+    /// cells along the parts of its tube beyond its range (the inner side of a round, the balls at its ends).
     ///
     /// Decision: the signed distance before the projection. Both decide the same where |d| decides, the projection the
     /// stronger test; for a blend surface of constant radius as X, d is the foot on the curve of its centres while the
@@ -447,15 +455,23 @@ impl Search<'_> {
     /// which keeps the cells near the zeros of d beyond the range of X (the rest of a cylinder, the caps of a tube).
     ///
     /// # Cost
-    /// For a cell that |d| does not decide a projection onto X.
-    fn apart(&self, x_side: Side, value: f64, at: Vec3, reach: f64) -> bool {
-        Lipschitz::excludes(value.abs(), DISTANCE_LIPSCHITZ, reach, self.tol)
-            || Lipschitz::excludes(
-                surface_distance::project(self.pair.surface(x_side), at, self.uv(x_side)).1,
-                DISTANCE_LIPSCHITZ,
-                reach,
-                self.tol,
-            )
+    /// For a cell that |d| does not decide a projection onto X, for a blend surface as X its place on the tube first.
+    fn apart(&self, distance: Distance<'_>, x_side: Side, value: f64, at: Vec3, reach: f64) -> bool {
+        if Lipschitz::excludes(value.abs(), DISTANCE_LIPSCHITZ, reach, self.tol) {
+            return true;
+        }
+        let range = self.uv(x_side);
+        if let Distance::BlendTube(blend, us) = distance
+            && blend.tube_place(at, us).is_some_and(|place| range.contains(place))
+        {
+            return false;
+        }
+        Lipschitz::excludes(
+            surface_distance::project(self.pair.surface(x_side), at, range).1,
+            DISTANCE_LIPSCHITZ,
+            reach,
+            self.tol,
+        )
     }
 
     /// The rims of the cell `piece` of the blend surface on `side` that lie on the rim of its range and bound a branch
@@ -581,24 +597,27 @@ fn halved(surface: &Surface, cell: &Cell) -> Option<(Cell, Cell)> {
     ))
 }
 
+/// True if the change `reach` of S_v over a cell stays below the length of S_v at its centre, `tangent`: the
+/// directions of S_v over the cell lie within a cone about `tangent` narrower than a half space. Where it does not,
+/// S_v may vanish over the cell and [`keeps_sign`] decides nothing, whatever the gradients.
+fn turns_less(tangent: Vec3, reach: f64) -> bool {
+    // A bound of the change of a derivative against its length: at or beyond it S_v may vanish, and the bound is the
+    // decision.
+    compare_exact(
+        reach,
+        tangent.length(),
+        "a bound of the change of a derivative against its length: the bound decides",
+    ) == Ordering::Less
+}
+
 /// True if ∇d · S_v keeps its sign over a cell: ∇d over it lies in `gradients`, and S_v within `reach` of `tangent`,
 /// see [`Search::section_start_points`]. False where the cone makes no statement or the change of S_v reaches its
-/// length at the centre.
+/// length at the centre ([`turns_less`]).
 fn keeps_sign(gradients: &NormalCone, tangent: Vec3, reach: f64) -> bool {
-    if gradients.is_all() {
+    if gradients.is_all() || !turns_less(tangent, reach) {
         return false;
     }
     let length = tangent.length();
-    // A bound of the change of S_v over the cell against its length at the centre: at or beyond it S_v may vanish,
-    // and the bound is the decision.
-    if compare_exact(
-        reach,
-        length,
-        "a bound of the change of a derivative against its length: the bound decides",
-    ) != Ordering::Less
-    {
-        return false;
-    }
     let spread = gradients.half_angle() + atan2(reach, sqrt(length * length - reach * reach));
     let angle = gradients.axis().angle(tangent);
     // Angles against the right angle with the angular resolution: within it ∇d may stand perpendicular to S_v, and

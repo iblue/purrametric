@@ -13,8 +13,8 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Range, Roots, Vec3, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope, binomial,
-    compare_exact, larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
+    Range, Roots, Vec3, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope, compare_exact,
+    larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
 };
 
 use super::BlendSurface;
@@ -89,6 +89,20 @@ impl BlendSurface {
     /// slope per minimum; one evaluation of the fit at the foot. The first search over a chunk builds its spans
     /// ([`SpanIndex::new`]).
     pub fn spine_foot(&self, p: Vec3, us: Range, accuracy: f64) -> (f64, f64) {
+        let q = self.placement.inverse().apply_point(p);
+        let (u, centre) = self.spine_centre(q, us, accuracy);
+        (u, q.dist(centre))
+    }
+
+    /// The place u of [`BlendSurface::spine_foot`] for the point `q` in the space of the definition, and the centre
+    /// M(u) there, exact on the fit: what the foot and the tube distance ([`BlendSurface::tube_distance`]) take.
+    ///
+    /// # Preconditions
+    /// As for [`BlendSurface::spine_foot`].
+    ///
+    /// # Cost
+    /// As for [`BlendSurface::spine_foot`].
+    pub(super) fn spine_centre(&self, q: Vec3, us: Range, accuracy: f64) -> (f64, Vec3) {
         let (u0, u1) = us.ends();
         assert!(
             u0.is_finite() && u1.is_finite(),
@@ -98,10 +112,9 @@ impl BlendSurface {
             compare_exact(accuracy, 0.0, "an accuracy as given, checked as the precondition") == Ordering::Greater,
             "the accuracy of the foot on the centres is positive, got {accuracy}"
         );
-        let q = self.placement.inverse().apply_point(p);
         if compare_exact(u0, u1, "the bounds of the range of u as given") == Ordering::Equal {
             // A range without width (a cross section): its one centre.
-            return (u0, q.dist(self.local_circle(u0).centre));
+            return (u0, self.local_circle(u0).centre);
         }
         let mut foot = Foot {
             q,
@@ -126,7 +139,7 @@ impl BlendSurface {
             }
         }
         let (u, _) = foot.best.expect("a span of the range or its ends give a candidate");
-        (u, q.dist(self.local_circle(u).centre))
+        (u, self.local_circle(u).centre)
     }
 }
 
@@ -148,21 +161,49 @@ fn cut(lo: f64, hi: f64, us: Range) -> Option<(f64, f64)> {
         .then_some((a, b))
 }
 
+/// The binomial coefficient n over k, for the weights of [`PAIR_WEIGHTS`] at compile time.
+const fn choose(n: usize, k: usize) -> u64 {
+    let mut out: u64 = 1;
+    let mut i = 0;
+    while i < k {
+        // Exact: the product of i + 1 consecutive numbers is divisible by (i + 1)!.
+        out = out * (n - i) as u64 / (i + 1) as u64;
+        i += 1;
+    }
+    out
+}
+
+/// The weights of the products Dᵢ · Dⱼ in the coefficient i + j of the squared distance ([`squared_distance`]):
+/// binom(5, i) · binom(5, j) / binom(10, i + j), twice for i ≠ j, where (i, j) and (j, i) give the same term, zero below
+/// the diagonal.
+const PAIR_WEIGHTS: [[f64; PIECE_POINTS]; PIECE_POINTS] = {
+    let mut w = [[0.0; PIECE_POINTS]; PIECE_POINTS];
+    let mut i = 0;
+    while i < PIECE_POINTS {
+        let mut j = i;
+        while j < PIECE_POINTS {
+            let pairs = if i == j { 1 } else { 2 };
+            w[i][j] = (pairs * choose(PIECE_DEGREE, i) * choose(PIECE_DEGREE, j)) as f64
+                / choose(SQUARED_DEGREE, i + j) as f64;
+            j += 1;
+        }
+        i += 1;
+    }
+    w
+};
+
 /// The Bernstein coefficients over [0, 1] of the squared distance |B(τ) − q|² of the point `q` from the quintic with
 /// the Bézier points `points`, and the largest |Bᵢ − q|²: with Dᵢ = Bᵢ − q, the product of the polynomial with itself
-/// has the coefficients c_k = Σ_{i+j=k} binom(5, i) · binom(5, j) / binom(10, k) · Dᵢ · Dⱼ.
+/// has the coefficients c_k = Σ_{i+j=k} binom(5, i) · binom(5, j) / binom(10, k) · Dᵢ · Dⱼ ([`PAIR_WEIGHTS`]).
 ///
 /// # Cost
-/// 21 scalar products and 36 weighted sums, no allocation.
+/// 21 scalar products and weighted sums, no allocation.
 fn squared_distance(points: &[Vec3; PIECE_POINTS], q: Vec3) -> ([f64; SQUARED_POINTS], f64) {
     let d = points.map(|b| b - q);
     let mut c = [0.0; SQUARED_POINTS];
     for i in 0..PIECE_POINTS {
         for j in i..PIECE_POINTS {
-            let weight = binomial(PIECE_DEGREE, i) * binomial(PIECE_DEGREE, j) / binomial(SQUARED_DEGREE, i + j);
-            let term = d[i].dot(d[j]) * weight;
-            // The off-diagonal pairs (i, j) and (j, i) give the same term.
-            c[i + j] += if i == j { term } else { 2.0 * term };
+            c[i + j] += d[i].dot(d[j]) * PAIR_WEIGHTS[i][j];
         }
     }
     let largest = largest_exact(

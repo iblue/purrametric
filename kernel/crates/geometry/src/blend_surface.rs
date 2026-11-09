@@ -582,19 +582,20 @@ pub struct BlendSurface {
     run_outs: [Option<RunOutSection>; 2],
     fits: Arc<BlendFits>,
     placement: Transform,
-    /// The enclosures of regions of several spans, with the placement; empty for a new placement.
-    regions: Arc<RegionBounds>,
+    /// The values that depend on the placement, kept after their first use; empty for a new placement.
+    placed: Arc<PlacedValues>,
     /// Per side the distance of the centre from that support as a fraction of the larger one: 1 on both for a circle,
     /// the offsets over their larger one for a chord, whose `radius` is the larger one. Derived from `section` by
     /// [`BlendSurface::new`].
     offset_scale: [f64; 2],
 }
 
-/// The bits of a region of the parameters, ([`total_order_key`] of u₀, v₀, u₁, v₁), the key of [`RegionBounds`].
+/// The bits of a region of the parameters, ([`total_order_key`] of u₀, v₀, u₁, v₁), the key of [`PlacedValues`].
 type RegionKey = [i64; 4];
 
-/// The enclosures of the surface, with its placement, over regions of more than one span of the fit in u
-/// ([`BlendSurface::kept`]): its box, the cone of its normals and the bounds of its derivatives.
+/// The values of the surface with its placement that are kept after their first use: over regions of more than one span
+/// of the fit in u ([`BlendSurface::kept`]) its box, the cone of its normals and the bounds of its derivatives; and σ of
+/// the tube distance ([`BlendSurface::tube_side`]), asked for with every value of the distance.
 ///
 /// Decision: kept for regions of several spans, built on first use. The trees of patches of the curve × surface
 /// intersections are built per curve, and their nodes near the root cover a face of a blend over a hundred spans; every
@@ -605,16 +606,17 @@ type RegionKey = [i64; 4];
 /// costs about as much as a cone of a region of a few spans and whose merge over a hundred spans stays; the trees
 /// kept per face, which their searches own.
 ///
-/// Invariant: every value is the enclosure of its key's region as computed without the cache; an entry never changes.
-/// Established by [`BlendSurface::kept`], which builds a value only from the surface and the region.
+/// Invariant: every value is the one computed without the cache; an entry never changes. Established by
+/// [`BlendSurface::kept`] and [`BlendSurface::tube_side`], which build a value only from the surface and the region.
 ///
 /// # Cost
-/// Per region kept its key and value in a map node, about a hundred bytes; three maps per placed surface.
+/// Per region kept its key and value in a map node, about a hundred bytes; three maps and a number per placed surface.
 #[derive(Default)]
-struct RegionBounds {
+struct PlacedValues {
     boxes: KeyedCache<RegionKey, Box3>,
     cones: KeyedCache<RegionKey, NormalCone>,
     derivatives: KeyedCache<RegionKey, Option<Vec2>>,
+    side: Cache<f64>,
 }
 
 /// The limit of the cross section at a run-out, where the system of the cross section is singular.
@@ -936,7 +938,7 @@ impl BlendSurface {
             run_outs: [None, None],
             fits: Arc::new(BlendFits::default()),
             placement: Transform::IDENTITY,
-            regions: Arc::new(RegionBounds::default()),
+            placed: Arc::new(PlacedValues::default()),
             offset_scale,
         };
         if let BlendStart::RunOuts(r) = start {
@@ -3447,7 +3449,7 @@ impl BlendSurface {
     }
 
     /// The value of `cache` for `region`, built by `build` on first use, where the region reaches beyond the span of
-    /// the fit in u at its start ([`RegionBounds`]); otherwise `build` itself.
+    /// the fit in u at its start ([`PlacedValues`]); otherwise `build` itself.
     ///
     /// # Cost
     /// The span at the start of the region (a binary search); for a region of several spans a lookup in the map.
@@ -3935,9 +3937,9 @@ impl SurfaceEval for BlendSurface {
     /// which would give points to a part of the surface that does not exist. A question that needs a point there (a
     /// distance) asks beyond the domain of its curve or surface, which its own precondition forbids.
     ///
-    /// Kept for a region of several spans ([`RegionBounds`]).
+    /// Kept for a region of several spans ([`PlacedValues`]).
     fn bounding_box(&self, region: Box2) -> Box3 {
-        self.kept(region, &self.regions.boxes, || {
+        self.kept(region, &self.placed.boxes, || {
             let mut out = Box3::empty();
             self.control_points(region, |p| out = out.union(&Box3::from_point(p)));
             out
@@ -3988,12 +3990,12 @@ impl SurfaceEval for BlendSurface {
 
     /// The union of the cones of the normals over the spans of the fit in u and the quarters of the turn in v
     /// ([`BlendSurface::quarter_cone`]), up to the first union that makes no statement, which no further cone changes.
-    /// Kept for a region of several spans ([`RegionBounds`]).
+    /// Kept for a region of several spans ([`PlacedValues`]).
     ///
     /// # Cost
     /// 270 cross products per span and quarter, no allocation per span.
     fn normal_cone(&self, region: Box2) -> NormalCone {
-        self.kept(region, &self.regions.cones, || {
+        self.kept(region, &self.placed.cones, || {
             let (us, _) = self.spans(region);
             let arcs = self.arcs_within_a_turn(region);
             let mut cone: Option<NormalCone> = None;
@@ -4022,12 +4024,12 @@ impl SurfaceEval for BlendSurface {
     /// the patches bound the rational quarter arcs only within a factor of up to about two. Over a range of u without
     /// width (a cross section) the patches carry no derivative in u: ∞ there.
     ///
-    /// Kept for a region of several spans ([`RegionBounds`]).
+    /// Kept for a region of several spans ([`PlacedValues`]).
     ///
     /// # Cost
     /// One pass over the patches of `region`, and a singular value per control point of the fit and patch.
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
-        self.kept(region, &self.regions.derivatives, || {
+        self.kept(region, &self.placed.derivatives, || {
             let mut patches = Vec2::ZERO;
             let mut circle: f64 = 0.0;
             self.patches(region, |p, hull| {
@@ -4197,7 +4199,7 @@ impl SurfaceEval for BlendSurface {
     fn transformed(&self, t: &Transform) -> Surface {
         Surface::Blend(Arc::new(BlendSurface {
             placement: self.placement.then(t),
-            regions: Arc::new(RegionBounds::default()),
+            placed: Arc::new(PlacedValues::default()),
             ..self.clone()
         }))
     }
