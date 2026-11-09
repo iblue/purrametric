@@ -553,7 +553,14 @@ fn owned_starts(count: usize, spans: usize, k: usize) -> std::ops::Range<usize> 
 
 /// The foot of `p` on a side of the rim of a range, the parameter line `line` at `side` (the u line at v = `side`
 /// for [`ParameterAxis::U`]), by Newton in one unknown from `start`, bounded by [lo, hi] (`bounds`); empty where it
-/// does not converge or the line does not move.
+/// does not converge or the line does not move, and where `start` is an end of the bounds from which the distance
+/// grows into the line (the slope of the squared distance points out of it beyond the target): the nearest point of
+/// the line about the start is the start itself, which the projection has as a candidate already.
+///
+/// Decision: no Newton from an end where the distance rises into the line. Newton on the slope of the distance seeks
+/// where it vanishes, also at a maximum: from the corner of a range of a guided loft beside the contact curve of a
+/// round along it the steps ran to the farther side of the line or back and forth, about 130 evaluations of the
+/// surface per foot that lost, and the projections of the contact curve took 170 µs each.
 ///
 /// # Cost
 /// A Newton solve in one unknown, no allocation.
@@ -575,7 +582,17 @@ fn side_foot(s: &Surface, p: Vec3, line: ParameterAxis, side: f64, start: f64, b
     {
         return None;
     }
-    let [w] = Newton::solve(along, [start], [bounds.0], [bounds.1], target).ok()?;
+    let first = along(&[start]);
+    // A start at an end of the line from which the distance grows into the line: the nearest point of the line
+    // near it is that end, the start itself, a candidate already.
+    let rises = |end: f64, inward: Comparison| {
+        compare_exact(start, end, "a start value against an end of its line, both as given") == Ordering::Equal
+            && classify(first.0[0], target) == inward
+    };
+    if rises(bounds.0, Comparison::Greater) || rises(bounds.1, Comparison::Less) {
+        return None;
+    }
+    let [w] = Newton::solve_from(along, first, [start], [bounds.0], [bounds.1], target).ok()?;
     Some(point(w))
 }
 
@@ -868,6 +885,35 @@ mod tests {
             assert!((d - expected).abs() < 1e-9, "{p:?}: {d} at {uv:?} against {expected}");
             assert_eq!(onto.project(p), (uv, d), "prepared once, the same at {p:?}");
         }
+    }
+
+    #[test]
+    fn a_foot_on_a_side_is_not_sought_from_an_end_where_the_distance_grows_into_the_side() {
+        // The flat patch over [0, 4] × [0, 3] in z = 0, its side v = 0 along x. A point beyond x = 0 is nearest to the
+        // end u = 0 of the side: from there the distance grows into it, and no Newton runs; from the other end Newton
+        // runs to the end u = 0, where the slope points out of the side but does not vanish.
+        let linear =
+            std::sync::Arc::new(pm_geometry::KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
+        let corners = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 3.0, 0.0),
+            Vec3::new(4.0, 0.0, 0.0),
+            Vec3::new(4.0, 3.0, 0.0),
+        ];
+        let patch = pm_geometry::NurbsSurface::new(std::sync::Arc::clone(&linear), linear, corners, Vec::new())
+            .expect("a plane");
+        let s = Surface::Nurbs(std::sync::Arc::new(patch));
+        let beyond = Vec3::new(-1.0, -0.5, 0.2);
+        assert_eq!(side_foot(&s, beyond, ParameterAxis::U, 0.0, 0.0, (0.0, 1.0)), None);
+        let inside = Vec3::new(1.0, -0.5, 0.2);
+        let foot = side_foot(&s, inside, ParameterAxis::U, 0.0, 1.0, (0.0, 1.0)).expect("a foot inside the side");
+        assert!((foot.x - 0.25).abs() < 1e-9 && foot.y == 0.0, "{foot:?}");
+        // The projection takes the corner all the same.
+        let (uv, d) = project(&s, beyond, b(0.0, 1.0, 0.0, 1.0));
+        assert!(
+            uv.x.abs() < 1e-12 && uv.y.abs() < 1e-12 && (d - beyond.length()).abs() < 1e-12,
+            "{uv:?} {d}"
+        );
     }
 
     /// Points around the quarter of the cylinder of radius 2 about z between the x and the y axis, z from 0 to 3:
