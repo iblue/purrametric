@@ -115,4 +115,12 @@ Code aus anderen Projekten, an denen Anwender das Urheberrecht nicht besitzt, da
 
 # Git
 
-Wir arbeiten auf main.
+Wir arbeiten auf main. Subagents arbeiten in Worktrees.
+
+# Subagents
+
+Fable 5.2 Subagents sind extrem teuer und dürfen nur auf explizite Anweisung des Anwenders gestartet werden. Opus 5.5 sollte der Standard für Subagents sein, entweder auf medium oder high. Starte nicht mehr als 3 Subagents, außer der Anwender fordert das explizit an. Idealerweise starte keine Subagents, wenn es nicht sinnvoll ist.
+
+# userEmail
+
+Don't use my email adress at all. It may be wrong.
