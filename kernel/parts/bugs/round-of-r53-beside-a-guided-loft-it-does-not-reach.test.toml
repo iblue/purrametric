@@ -1,0 +1,15 @@
+description = "A round of radius 53 on the extruded block beside a guided loft whose faces lie within twice its width but nowhere near its band: the faces of the loft are not cut, their continuations met the blend far away."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 21
+edges = 45
+vertices = 26
+genus = 0
+volume = 598406.6456181322
+area = 46264.598475118335
+centroid = [-16.540131380294905, -14.249391717754708, 58.32566869430443]
+
+[budget.time_ms]
+"Fillet 7" = 100

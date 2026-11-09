@@ -104,8 +104,8 @@
         "CurveSurfaceIntersections": 3,
         "LeafCopies": 5,
         "Projections": 40,
-        "SurfaceEvaluations": 706,
-        "SurfaceIntersections": 9
+        "SurfaceEvaluations": 690,
+        "SurfaceIntersections": 5
       }
     }
   ]

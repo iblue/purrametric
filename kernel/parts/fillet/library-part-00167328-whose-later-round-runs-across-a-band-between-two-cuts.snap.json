@@ -130,18 +130,18 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 203,
-        "CurveEvaluations": 16325,
-        "CurveSurfaceIntersections": 360,
+        "Classifications": 191,
+        "CurveEvaluations": 15735,
+        "CurveSurfaceIntersections": 336,
         "Fits": 12,
         "LeafCopies": 22,
         "NewtonSolves": 266,
         "NewtonSteps": 158,
-        "Projections": 1334,
+        "Projections": 1268,
         "QuadratureIntervals": 454,
-        "RootSteps": 7001,
-        "SurfaceEvaluations": 10206,
-        "SurfaceIntersections": 77
+        "RootSteps": 6991,
+        "SurfaceEvaluations": 9886,
+        "SurfaceIntersections": 70
       }
     },
     {
@@ -218,33 +218,32 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 20,
-        "CurveEvaluations": 5298,
-        "CurveSurfaceIntersections": 89,
+        "CurveEvaluations": 5242,
+        "CurveSurfaceIntersections": 59,
         "LeafCopies": 10,
-        "Projections": 148,
+        "Projections": 133,
         "QuadratureIntervals": 244,
-        "RootSteps": 368,
-        "SubdivisionPairs": 8,
-        "SurfaceEvaluations": 5135,
-        "SurfaceIntersections": 14
+        "RootSteps": 14,
+        "SurfaceEvaluations": 5088,
+        "SurfaceIntersections": 9
       }
     },
     {
       "feature": "Fillet 4",
       "counters": {
-        "Classifications": 57,
-        "CurveEvaluations": 15798,
+        "Classifications": 53,
+        "CurveEvaluations": 15452,
         "CurveSurfaceIntersections": 54,
-        "LeafCopies": 28,
+        "LeafCopies": 27,
         "MarchingSteps": 1606,
-        "NewtonSolves": 5085,
+        "NewtonSolves": 5081,
         "NewtonSteps": 5016,
         "NotConverged": 2,
-        "Projections": 1119,
+        "Projections": 1049,
         "QuadratureIntervals": 520,
-        "RootSteps": 2368,
+        "RootSteps": 2364,
         "SubdivisionPairs": 12,
-        "SurfaceEvaluations": 48549,
+        "SurfaceEvaluations": 48377,
         "SurfaceIntersections": 8
       }
     },
@@ -252,12 +251,12 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 16,
-        "CurveEvaluations": 6238,
+        "CurveEvaluations": 6222,
         "LeafCopies": 19,
-        "Projections": 70,
+        "Projections": 62,
         "QuadratureIntervals": 960,
-        "SurfaceEvaluations": 6548,
-        "SurfaceIntersections": 8
+        "SurfaceEvaluations": 6532,
+        "SurfaceIntersections": 4
       }
     }
   ]

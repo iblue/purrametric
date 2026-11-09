@@ -84,14 +84,14 @@
     {
       "feature": "Fillet 3",
       "counters": {
-        "Classifications": 21,
-        "CurveEvaluations": 1199,
-        "CurveSurfaceIntersections": 34,
+        "Classifications": 19,
+        "CurveEvaluations": 1148,
+        "CurveSurfaceIntersections": 28,
         "LeafCopies": 12,
-        "Projections": 157,
+        "Projections": 147,
         "RootSteps": 8,
-        "SurfaceEvaluations": 765,
-        "SurfaceIntersections": 5
+        "SurfaceEvaluations": 731,
+        "SurfaceIntersections": 4
       }
     },
     {
@@ -100,7 +100,7 @@
         "Classifications": 44,
         "CurveEvaluations": 7144,
         "CurveSurfaceIntersections": 40,
-        "LeafCopies": 26,
+        "LeafCopies": 25,
         "MarchingSteps": 136,
         "NewtonSolves": 337,
         "NewtonSteps": 228,

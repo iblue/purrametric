@@ -569,10 +569,34 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 continue;
             }
             let face = world.face(f);
-            if !face.space_box().intersects(&space) {
+            // Only a face that may grow up to the sheet is searched within the reach of the piece: a neighbour of a
+            // support across an edge (the wall beyond the end of a chain, the rib a round rolls onto) and a face on
+            // the surface of a support at another place of it. Every other face is cut where it is, within the
+            // tolerances of both (each at most `MAX_LOCAL_TOL`), and not at all where its box misses the box of the
+            // band: a branch on the continuation of its surface bounds nothing.
+            //
+            // Decision: from the topology at the piece, which the sheet grows into, not from the distance alone. A
+            // round of radius 53 reaches 106 mm, and faces of a guided loft within that reach but nowhere near the
+            // band cost the intersection of the blend with the continuation of their surfaces, 20 to 85 ms each,
+            // for branches that were all dropped. Rejected: the box of the band alone for every face, which loses
+            // the cuts of the faces beside a support that grow up to the sheet beyond the band.
+            let grows = at_other_places.contains(&f)
+                || face
+                    .lanes()
+                    .any(|l| l.edge().lanes().any(|o| piece.supports.contains(&o.face().id())));
+            let near = if grows {
+                space
+            } else {
+                own.expanded(2.0 * MAX_LOCAL_TOL)
+            };
+            if !face.space_box().intersects(&near) {
                 continue;
             }
-            let face_region = face.surface().grown_range(face.uv_box(), reach);
+            let face_region = if grows {
+                face.surface().grown_range(face.uv_box(), reach)
+            } else {
+                face.surface().grown_range(face.uv_box(), 2.0 * MAX_LOCAL_TOL)
+            };
             let mut through: Vec<(Vec3, usize)> = Vec::new();
             for (k, c) in sheet.corners.iter().enumerate() {
                 let on_face = match c.on {

@@ -81,8 +81,8 @@
         "NewtonSteps": 12,
         "Projections": 71,
         "RootSteps": 6,
-        "SurfaceEvaluations": 800,
-        "SurfaceIntersections": 3
+        "SurfaceEvaluations": 796,
+        "SurfaceIntersections": 2
       }
     }
   ]

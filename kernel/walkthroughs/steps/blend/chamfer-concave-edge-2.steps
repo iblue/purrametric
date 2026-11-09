@@ -16,10 +16,6 @@ ssi.closed-form | plane x plane: a closed form applies, 0 branches
 ssi.assemble | 0 branches, points []
 ssi.closed-form | plane x plane: a closed form applies, 0 branches
 ssi.assemble | 0 branches, points []
-ssi.closed-form | plane x plane: a closed form applies, 0 branches
-ssi.assemble | 0 branches, points []
-ssi.closed-form | plane x plane: a closed form applies, 0 branches
-ssi.assemble | 0 branches, points []
 blend.C2 | 2 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(2)); 12 points
 blend.C3 | 12 points in 8 groups
 blend.C4 | 2 strips: [FaceId(5), FaceId(17)]

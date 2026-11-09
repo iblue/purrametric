@@ -73,12 +73,12 @@
       "counters": {
         "Classifications": 62,
         "CurveEvaluations": 2816,
-        "CurveSurfaceIntersections": 78,
+        "CurveSurfaceIntersections": 66,
         "LeafCopies": 18,
         "Projections": 252,
         "RootSteps": 24,
-        "SurfaceEvaluations": 1883,
-        "SurfaceIntersections": 12
+        "SurfaceEvaluations": 1875,
+        "SurfaceIntersections": 10
       }
     },
     {

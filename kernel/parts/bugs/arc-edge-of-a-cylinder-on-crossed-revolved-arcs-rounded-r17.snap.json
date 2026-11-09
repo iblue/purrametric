@@ -119,17 +119,17 @@
       "counters": {
         "Classifications": 31,
         "CurveEvaluations": 22179,
-        "CurveSurfaceIntersections": 50,
+        "CurveSurfaceIntersections": 44,
         "LeafCopies": 24,
         "MarchingSteps": 264,
         "NewtonSolves": 1154,
         "NewtonSteps": 1313,
-        "Projections": 2331,
+        "Projections": 2330,
         "QuadratureIntervals": 1033,
         "RootSteps": 8757,
-        "SubdivisionPairs": 177,
-        "SurfaceEvaluations": 14636,
-        "SurfaceIntersections": 6
+        "SubdivisionPairs": 176,
+        "SurfaceEvaluations": 14632,
+        "SurfaceIntersections": 5
       }
     }
   ]

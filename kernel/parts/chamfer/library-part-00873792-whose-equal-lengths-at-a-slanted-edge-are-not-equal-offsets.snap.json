@@ -70,11 +70,11 @@
       "counters": {
         "Classifications": 114,
         "CurveEvaluations": 3164,
-        "CurveSurfaceIntersections": 96,
+        "CurveSurfaceIntersections": 72,
         "LeafCopies": 17,
         "Projections": 308,
-        "SurfaceEvaluations": 1676,
-        "SurfaceIntersections": 16
+        "SurfaceEvaluations": 1644,
+        "SurfaceIntersections": 12
       }
     }
   ]

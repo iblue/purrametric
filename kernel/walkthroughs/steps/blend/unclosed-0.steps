@@ -4563,20 +4563,6 @@ ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x cone r=53.09253207933743 half angle=0.47306616332456414: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=53.09253207933743 half angle=0.47306616332456414, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.657834729786616 }, max: Vec2 { x: 9.232790810055835, y: 1.643077214187667 } }
-ssi.subdivide | level 0: 360 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x cone r=77.4574767857439 half angle=1.0977301634703325: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=77.4574767857439 half angle=1.0977301634703325, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.657834729786616 }, max: Vec2 { x: 9.232790810055835, y: 1.643077214187667 } }
-ssi.subdivide | level 0: 360 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x cone r=118.28491818583663 half angle=1.0977301634703325: no closed form applies to this position
 ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=118.28491818583663 half angle=1.0977301634703325, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.657834729786616 }, max: Vec2 { x: 9.232790810055835, y: 1.643077214187667 } }
 ssi.subdivide | level 0: 360 away, 0 split, 0 leaf, 0 suspicious
@@ -6673,20 +6659,6 @@ ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 x cone r=53.09253207933743 half angle=0.47306616332456414: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332, b = cone r=53.09253207933743 half angle=0.47306616332456414, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0014801425242496288, y: -1.577209108067005 }, max: Vec2 { x: 4.807947878783268, y: 1.5759587976434268 } }
-ssi.subdivide | level 0: 132 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 x cone r=77.4574767857439 half angle=1.0977301634703325: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332, b = cone r=77.4574767857439 half angle=1.0977301634703325, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0014801425242496288, y: -1.577209108067005 }, max: Vec2 { x: 4.807947878783268, y: 1.5759587976434268 } }
-ssi.subdivide | level 0: 132 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 x cone r=90.39229704714376 half angle=0.9308286015285332: no closed form applies to this position
 ssi.region | a = blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332, b = cone r=90.39229704714376 half angle=0.9308286015285332, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0014801425242496288, y: -1.577209108067005 }, max: Vec2 { x: 4.807947878783268, y: 1.5759587976434268 } }
 ssi.subdivide | level 0: 132 away, 0 split, 0 leaf, 0 suspicious
@@ -6798,20 +6770,6 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 x torus R=62.79020747232717 r=36.61771631453519: no closed form applies to this position
 ssi.region | a = blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332, b = torus R=62.79020747232717 r=36.61771631453519, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 4.807947878783268, y: -1.5708510496613488 }, max: Vec2 { x: 4.872085294335266, y: 1.5709604964091712 } }
-ssi.subdivide | level 0: 8 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 x cone r=53.09253207933743 half angle=0.47306616332456414: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332, b = cone r=53.09253207933743 half angle=0.47306616332456414, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 4.807947878783268, y: -1.5708510496613488 }, max: Vec2 { x: 4.872085294335266, y: 1.5709604964091712 } }
-ssi.subdivide | level 0: 8 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 x cone r=77.4574767857439 half angle=1.0977301634703325: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332, b = cone r=77.4574767857439 half angle=1.0977301634703325, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 4.807947878783268, y: -1.5708510496613488 }, max: Vec2 { x: 4.872085294335266, y: 1.5709604964091712 } }
 ssi.subdivide | level 0: 8 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
@@ -7555,20 +7513,6 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along circle r=55.63268601928906 x torus R=62.79020747232717 r=36.61771631453519: no closed form applies to this position
 ssi.region | a = blend along circle r=55.63268601928906, b = torus R=62.79020747232717 r=36.61771631453519, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.596507422441235, y: -1.5707963268104912 }, max: Vec2 { x: 5.59847382127265, y: 1.5707963268068241 } }
-ssi.subdivide | level 0: 8 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along circle r=55.63268601928906 x cone r=53.09253207933743 half angle=0.47306616332456414: no closed form applies to this position
-ssi.region | a = blend along circle r=55.63268601928906, b = cone r=53.09253207933743 half angle=0.47306616332456414, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.596507422441235, y: -1.5707963268104912 }, max: Vec2 { x: 5.59847382127265, y: 1.5707963268068241 } }
-ssi.subdivide | level 0: 8 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along circle r=55.63268601928906 x cone r=77.4574767857439 half angle=1.0977301634703325: no closed form applies to this position
-ssi.region | a = blend along circle r=55.63268601928906, b = cone r=77.4574767857439 half angle=1.0977301634703325, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.596507422441235, y: -1.5707963268104912 }, max: Vec2 { x: 5.59847382127265, y: 1.5707963268068241 } }
 ssi.subdivide | level 0: 8 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance

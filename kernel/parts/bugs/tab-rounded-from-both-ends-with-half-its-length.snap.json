@@ -119,27 +119,27 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 22,
-        "CurveEvaluations": 1846,
-        "CurveSurfaceIntersections": 36,
+        "Classifications": 20,
+        "CurveEvaluations": 1747,
+        "CurveSurfaceIntersections": 24,
         "LeafCopies": 9,
-        "Projections": 80,
-        "RootSteps": 12,
-        "SurfaceEvaluations": 1651,
-        "SurfaceIntersections": 6
+        "Projections": 65,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 1591,
+        "SurfaceIntersections": 4
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 18,
-        "CurveEvaluations": 3147,
-        "CurveSurfaceIntersections": 51,
-        "LeafCopies": 15,
-        "Projections": 655,
-        "RootSteps": 28,
-        "SurfaceEvaluations": 1776,
-        "SurfaceIntersections": 7
+        "Classifications": 16,
+        "CurveEvaluations": 3040,
+        "CurveSurfaceIntersections": 33,
+        "LeafCopies": 14,
+        "Projections": 636,
+        "RootSteps": 24,
+        "SurfaceEvaluations": 1708,
+        "SurfaceIntersections": 4
       }
     },
     {

@@ -95,18 +95,18 @@
       "feature": "Intersect",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 107,
+        "CurveEvaluations": 93,
         "CurveSurfaceIntersections": 5,
         "FaceIntersections": 1,
         "Fits": 1,
         "MarchingSteps": 32,
-        "NewtonSolves": 62,
+        "NewtonSolves": 60,
         "NewtonSteps": 56,
-        "Projections": 35,
+        "Projections": 21,
         "QuadratureIntervals": 8,
-        "RootSteps": 94,
+        "RootSteps": 66,
         "SubdivisionPairs": 4,
-        "SurfaceEvaluations": 436,
+        "SurfaceEvaluations": 422,
         "SurfaceIntersections": 1
       }
     }

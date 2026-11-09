@@ -83,27 +83,27 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 20,
-        "CurveEvaluations": 1019,
-        "CurveSurfaceIntersections": 30,
+        "CurveEvaluations": 1011,
+        "CurveSurfaceIntersections": 18,
         "LeafCopies": 13,
-        "Projections": 62,
+        "Projections": 58,
         "RootSteps": 8,
-        "SurfaceEvaluations": 799,
-        "SurfaceIntersections": 5
+        "SurfaceEvaluations": 791,
+        "SurfaceIntersections": 3
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 32,
-        "CurveEvaluations": 1586,
-        "CurveSurfaceIntersections": 30,
+        "CurveEvaluations": 1582,
+        "CurveSurfaceIntersections": 26,
         "LeafCopies": 19,
-        "Projections": 157,
+        "Projections": 155,
         "QuadratureIntervals": 6,
         "RootSteps": 21,
-        "SurfaceEvaluations": 1131,
-        "SurfaceIntersections": 9
+        "SurfaceEvaluations": 1127,
+        "SurfaceIntersections": 8
       }
     }
   ]

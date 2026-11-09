@@ -30,68 +30,14 @@ blend.B6 | 5 pieces, 20 curves, 16 corners, supports [FaceId(5), FaceId(6), Face
 blend.C1 | 16 corners became vertices, 8 edges of the body split at them, 20 curves became edges
 ssi.closed-form | cylinder r=5 x plane: a closed form applies, 1 branches
 ssi.assemble | 5 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=5 x plane: a closed form applies, 1 branches
-ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=5 x plane: a closed form applies, 3 branches
+ssi.assemble | 5 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=5 x plane: a closed form applies, 2 branches
-ssi.assemble | 4 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None)]
+ssi.assemble | 4 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=5 x plane: a closed form applies, 2 branches
-ssi.assemble | 4 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None)]
+ssi.assemble | 4 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.no-closed-form | torus R=15.520815280171313 r=5 x plane: no closed form applies to this position
 ssi.region | a = torus R=15.520815280171313 r=5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.497787143782138, y: -2.356194490192345 }, max: Vec2 { x: 7.0685834705770345, y: 0.7853981633974483 } }
-ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | torus R=15.520815280171313 r=5 x plane: no closed form applies to this position
-ssi.region | a = torus R=15.520815280171313 r=5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.497787143782138, y: -2.356194490192345 }, max: Vec2 { x: 7.0685834705770345, y: 0.7853981633974483 } }
-ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | torus R=15.520815280171313 r=5 x plane: no closed form applies to this position
-ssi.region | a = torus R=15.520815280171313 r=5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.497787143782138, y: -2.356194490192345 }, max: Vec2 { x: 7.0685834705770345, y: 0.7853981633974483 } }
-ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 3: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 4: 0 away, 2 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 5: 0 away, 4 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 6: 0 away, 4 split, 4 leaf, 0 suspicious
-ssi.subdivide | level 7: 4 away, 0 split, 4 leaf, 0 suspicious
-ssi.rim | circle r=20.520815280171313 along u over [6.6759, 6.8722] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [6.726719]
-ssi.rim | circle r=20.140212942727747 along u over [6.8722, 7.0686] at v = 0.3927, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=19.05634918610405 along u over [6.6759, 7.0686] at v = 0.7854, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=20.140212942727747 along u over [6.8722, 7.0686] at v = -0.3927, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=19.05634918610405 along u over [6.6759, 7.0686] at v = -0.7854, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=5 along v over [-0.7854, 0.7854] at u = 6.6759, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=5 along v over [-0.7854, 0.7854] at u = 6.7741, f = d ∘ C by closed form, zeros at t = [-0.358324, 0.358324]
-ssi.rim | circle r=5 along v over [-0.7854, 0.7854] at u = 6.8722, f = d ∘ C by closed form, zeros at t = [-0.576732, 0.576732]
-ssi.rim | circle r=5 along v over [-0.7854, -0.3927] at u = 6.9704, f = d ∘ C by closed form, zeros at t = [-0.674201]
-ssi.rim | circle r=5 along v over [0.3927, 0.7854] at u = 6.9704, f = d ∘ C by closed form, zeros at t = [0.674201]
-ssi.rim | circle r=5 along v over [-0.7854, -0.3927] at u = 7.0686, f = d ∘ C by closed form, zeros at t = [-0.703633]
-ssi.rim | circle r=5 along v over [0.3927, 0.7854] at u = 7.0686, f = d ∘ C by closed form, zeros at t = [0.703633]
-ssi.roots | 32 rims of leaves, 9 zeros of the distance along them
-ssi.clean | 10 start points, 9 after merging those within the tolerance
-num.newton | 2 unknowns, target 3.35e-9
-0: |r| = 0.000e0
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.3352
-ssi.guide | ahead: 17 nodes, step width 0.168 .. 1.293, ended by Boundary(8.245028371824692, None)
-ssi.guide | behind: 17 nodes, step width 0.168 .. 1.293, ended by Boundary(-8.245028371824692, None)
-ssi.branch | branch 0: intersection of torus R=15.520815280171313 r=5 and plane over [-8.2450, 8.2450], closed: false, seed 0 from its start
-ssi.skip | start at [26.86830439091268, -44.65666518211364, 14.656122914207538] lies on a branch already traced
-ssi.skip | start at [23.36125162869151, -44.65666518211364, 14.656122914207538] lies on a branch already traced
-ssi.skip | start at [27.841214357177055, -44.65666518211364, 16.675182855268055] lies on a branch already traced
-ssi.skip | start at [22.38834166242713, -44.65666518211364, 16.67518285526806] lies on a branch already traced
-ssi.skip | start at [28.236144574871577, -44.65666518211364, 18.616651455095482] lies on a branch already traced
-ssi.skip | start at [21.99341144473261, -44.65666518211364, 18.616651455095482] lies on a branch already traced
-ssi.skip | start at [28.349737372214193, -44.65666518211364, 20.52081528017131] lies on a branch already traced
-ssi.skip | start at [21.879818647390003, -44.65666518211364, 20.52081528017131] lies on a branch already traced
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 1 branches, points [Junction, Boundary(None)]
-ssi.closed-form | torus R=15.520815280171313 r=5 x plane: a closed form applies, 2 branches
-ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None), Boundary(None)]
-ssi.no-closed-form | torus R=15.520815280171309 r=5 x plane: no closed form applies to this position
-ssi.region | a = torus R=15.520815280171309 r=5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.497787143782138, y: -2.356194490192345 }, max: Vec2 { x: 7.0685834705770345, y: 0.7853981633974483 } }
 ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
@@ -99,29 +45,13 @@ ssi.assemble | 0 branches, points []
 ssi.no-closed-form | torus R=15.520815280171309 r=5 x plane: no closed form applies to this position
 ssi.region | a = torus R=15.520815280171309 r=5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.497787143782138, y: -2.356194490192345 }, max: Vec2 { x: 7.0685834705770345, y: 0.7853981633974483 } }
 ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=15.520815280171309 r=5 x plane: a closed form applies, 1 branches
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.no-closed-form | torus R=15.520815280171309 r=5 x plane: no closed form applies to this position
-ssi.region | a = torus R=15.520815280171309 r=5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.497787143782138, y: -2.356194490192345 }, max: Vec2 { x: 7.0685834705770345, y: 0.7853981633974483 } }
-ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 2: 1 away, 0 split, 1 leaf, 0 suspicious
-ssi.rim | circle r=19.056349186104047 along u over [6.2832, 7.0686] at v = -0.7854, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=11.985281374238571 along u over [6.2832, 7.0686] at v = -2.3562, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=5 along v over [-2.3562, -0.7854] at u = 6.2832, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=5 along v over [-2.3562, -0.7854] at u = 7.0686, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 4 rims of leaves, 0 zeros of the distance along them
-ssi.rim-general | line intersected with torus R=15.520815280171309 r=5 as a curve against a surface: 0 points, 0 sections
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.closed-form | cylinder r=5 x plane: a closed form applies, 1 branches
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-blend.C2 | 12 cuts: piece 0 x Face(FaceId(2)), piece 0 x Face(FaceId(2)), piece 0 x Face(FaceId(2)), piece 0 x Face(FaceId(18)), piece 0 x Face(FaceId(20)), piece 0 x Face(FaceId(20)), piece 0 x Face(FaceId(20)), piece 0 x Face(FaceId(21)), piece 0 x Face(FaceId(21)), piece 0 x Face(FaceId(21)), piece 1 x Face(FaceId(21)), piece 4 x Face(FaceId(2)); 31 points
-blend.C3 | 31 points in 25 groups
+blend.C2 | 13 cuts: piece 0 x Face(FaceId(2)), piece 0 x Face(FaceId(2)), piece 0 x Face(FaceId(2)), piece 0 x Face(FaceId(18)), piece 0 x Face(FaceId(18)), piece 0 x Face(FaceId(18)), piece 0 x Face(FaceId(20)), piece 0 x Face(FaceId(20)), piece 0 x Face(FaceId(20)), piece 0 x Face(FaceId(21)), piece 0 x Face(FaceId(21)), piece 0 x Face(FaceId(21)), piece 4 x Face(FaceId(2)); 30 points
+blend.C3 | 30 points in 26 groups
 blend.C4 | 6 strips: [FaceId(9), FaceId(10), FaceId(12), FaceId(13), FaceId(24), FaceId(25)]
 blend.C5 | rerouted {FaceId(2)}, lost {FaceId(9), FaceId(10), FaceId(12), FaceId(13), FaceId(24), FaceId(25)}
 blend.failed | Breakthrough(FaceId(18))

@@ -139,14 +139,14 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 24,
-        "CurveEvaluations": 1110,
-        "CurveSurfaceIntersections": 41,
+        "Classifications": 20,
+        "CurveEvaluations": 1028,
+        "CurveSurfaceIntersections": 35,
         "LeafCopies": 8,
-        "Projections": 80,
+        "Projections": 72,
         "RootSteps": 8,
-        "SurfaceEvaluations": 867,
-        "SurfaceIntersections": 6
+        "SurfaceEvaluations": 807,
+        "SurfaceIntersections": 5
       }
     },
     {
@@ -154,12 +154,12 @@
       "counters": {
         "Classifications": 20,
         "CurveEvaluations": 1181,
-        "CurveSurfaceIntersections": 38,
+        "CurveSurfaceIntersections": 26,
         "LeafCopies": 8,
         "Projections": 60,
         "RootSteps": 8,
-        "SurfaceEvaluations": 977,
-        "SurfaceIntersections": 6
+        "SurfaceEvaluations": 961,
+        "SurfaceIntersections": 4
       }
     },
     {
@@ -169,7 +169,7 @@
         "CurveEvaluations": 16011,
         "CurveSurfaceIntersections": 232,
         "Fits": 24,
-        "LeafCopies": 35,
+        "LeafCopies": 34,
         "NewtonSolves": 39,
         "NewtonSteps": 24,
         "Projections": 1435,
@@ -184,20 +184,20 @@
       "feature": "Fillet 4",
       "counters": {
         "Classifications": 50,
-        "CurveEvaluations": 34228,
-        "CurveSurfaceIntersections": 78,
+        "CurveEvaluations": 34172,
+        "CurveSurfaceIntersections": 58,
         "Fits": 20,
         "LeafCopies": 41,
         "MarchingSteps": 994,
         "NewtonSolves": 3510,
         "NewtonSteps": 7678,
         "NotConverged": 22,
-        "Projections": 2075,
+        "Projections": 2031,
         "QuadratureIntervals": 1340,
-        "RootSteps": 5929,
-        "SubdivisionPairs": 812,
-        "SurfaceEvaluations": 58074,
-        "SurfaceIntersections": 18
+        "RootSteps": 5046,
+        "SubdivisionPairs": 392,
+        "SurfaceEvaluations": 57626,
+        "SurfaceIntersections": 6
       }
     },
     {
