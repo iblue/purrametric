@@ -64,7 +64,7 @@ pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 
-use pm_geometry::{Curve, CurveEval, Frame, Line, PCurve, Plane, Surface, Twist};
+use pm_geometry::{Carrier, Curve, CurveEval, Frame, Line, PCurve, Plane, Surface, Twist};
 use std::cmp::Ordering;
 
 use pm_numerics::{
@@ -458,6 +458,35 @@ pub trait GeometricAlgorithmsCurve {
         t1: f64,
         uv: Box2,
         tol: f64,
+    ) -> Result<CurveSurfaceIntersection, IntersectionError>;
+
+    /// [`GeometricAlgorithmsCurve::intersect_surface`], knowing besides the carriers of the curve itself
+    /// ([`Curve::carriers`]) the surfaces `known` it lies on with its curves there, e.g. the faces of the lanes of an
+    /// edge with the curves of the lanes. Where the general way would decide, a carrier whose surface is `surface`
+    /// with its parameters moved ([`Surface::parameter_shift_onto`]) gives the section of the whole range with its
+    /// curve moved onto `surface` (and by whole periods to where the fit of the general way starts), if the curve lies
+    /// within `tol` of that curve at the start values of the general way: the same section as the general way within
+    /// the tolerance, without the probes and the fit. The closed forms stay as they are.
+    ///
+    /// # Preconditions
+    /// Those of [`GeometricAlgorithmsCurve::intersect_surface`]; the curve of each carrier in `known` is defined over
+    /// [t0, t1] at the parameter of the curve.
+    ///
+    /// # Errors
+    /// Those of [`GeometricAlgorithmsCurve::intersect_surface`].
+    ///
+    /// # Cost
+    /// Per carrier a comparison of the surfaces; for the first one that `surface` shifts onto, one evaluation of the
+    /// curve, of the curve of the carrier and of the surface per start value. Otherwise that of
+    /// [`GeometricAlgorithmsCurve::intersect_surface`].
+    fn intersect_surface_knowing(
+        &self,
+        surface: &Surface,
+        t0: f64,
+        t1: f64,
+        uv: Box2,
+        tol: f64,
+        known: &[Carrier<'_>],
     ) -> Result<CurveSurfaceIntersection, IntersectionError>;
 
     /// The parameters of a polyline on the curve over [t0, t1], ascending, with t0 and t1: so dense that every chord
@@ -964,6 +993,18 @@ impl GeometricAlgorithmsCurve for Curve {
         tol: f64,
     ) -> Result<CurveSurfaceIntersection, IntersectionError> {
         curve_surface::intersect_surface(self, surface, t0, t1, uv, tol)
+    }
+
+    fn intersect_surface_knowing(
+        &self,
+        surface: &Surface,
+        t0: f64,
+        t1: f64,
+        uv: Box2,
+        tol: f64,
+        known: &[Carrier<'_>],
+    ) -> Result<CurveSurfaceIntersection, IntersectionError> {
+        curve_surface::intersect_surface_knowing(self, surface, t0, t1, uv, tol, known)
     }
 
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {

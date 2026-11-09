@@ -5,7 +5,10 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, Range, Transform, Vec2, Vec3, compare_exact, larger_exact, sin_cos};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, classify,
+    compare_exact, compare_with_tolerance, larger_exact, sin_cos,
+};
 
 use crate::analytic_box::{box3, conic_box, union3};
 use crate::circle::Circle;
@@ -78,6 +81,21 @@ impl Cone {
     /// The half opening angle α.
     pub fn half_angle(&self) -> f64 {
         self.half_angle
+    }
+
+    /// See [`Surface::parameter_shift_onto`]: (φ, h / cos α) where the frame lies on the axis of `other` turned by φ at
+    /// the height h ([`Frame::along_axis_of`]), the half angles agree within [`ANGULAR_RESOLUTION`] and the radius at
+    /// v = 0 is that of `other` at v = h / cos α, within [`LINEAR_RESOLUTION`]: the same cone with its origin moved
+    /// along the axis, where v, the arc length along the generator, grows by h / cos α.
+    pub(crate) fn parameter_shift_onto(&self, other: &Cone) -> Option<Vec2> {
+        let (turn, height) = self.frame.along_axis_of(&other.frame)?;
+        if compare_with_tolerance(self.half_angle, other.half_angle, ANGULAR_RESOLUTION) != Comparison::Within {
+            return None;
+        }
+        let (s, c) = sin_cos(other.half_angle);
+        let dv = height / c;
+        let same = classify(self.radius - (other.radius + dv * s), LINEAR_RESOLUTION) == Comparison::Within;
+        same.then_some(Vec2::new(turn, dv))
     }
 
     /// The parameter v of the apex, −radius / sin α.

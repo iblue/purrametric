@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3, compare_exact};
+use pm_numerics::{BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec2, Vec3, classify, compare_exact};
 
 use crate::analytic_box::{box3, conic_box, plus3, sweep3};
 use crate::circle::Circle;
@@ -53,6 +53,14 @@ impl Cylinder {
     /// The radius.
     pub fn radius(&self) -> f64 {
         self.radius
+    }
+
+    /// See [`Surface::parameter_shift_onto`]: (φ, h) where the frame lies on the axis of `other` turned by φ at the
+    /// height h ([`Frame::along_axis_of`]) and the radii agree within [`LINEAR_RESOLUTION`].
+    pub(crate) fn parameter_shift_onto(&self, other: &Cylinder) -> Option<Vec2> {
+        let (turn, height) = self.frame.along_axis_of(&other.frame)?;
+        let same = classify(self.radius - other.radius, LINEAR_RESOLUTION) == Comparison::Within;
+        same.then_some(Vec2::new(turn, height))
     }
 }
 

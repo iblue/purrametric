@@ -502,6 +502,41 @@ impl Surface {
         }
     }
 
+    /// The shift d of the parameter plane under which `other` is this surface: other(u + d.x, v + d.y) = self(u, v)
+    /// for every (u, v), within the resolutions ([`pm_numerics::LINEAR_RESOLUTION`] for lengths,
+    /// [`pm_numerics::ANGULAR_RESOLUTION`] for axes). Zero for equal surfaces of any type. For two analytic surfaces
+    /// of one type whose frames differ by a turn about their common axis and a move along it that keeps the surface:
+    /// a plane moved within itself, a cylinder moved along its axis, a cone moved along its axis with its radius at
+    /// v = 0 moved with it, a sphere or a torus turned about its axis ([`Frame::along_axis_of`]). Empty otherwise,
+    /// also where the two are one point set under another map of the parameters (an axis reversed, a plane turned
+    /// within itself) or of different types (a NURBS surface that is a cylinder).
+    ///
+    /// Addition: a curve known in the parameter plane of this surface is then known on `other`, moved by d
+    /// ([`crate::PCurveEval::shifted`]), e.g. the curve of an edge on its face carried onto the coincident face of
+    /// another body, where an intersection would fit one.
+    ///
+    /// Decision: a shift only, no general affine map of the parameter planes. A shift keeps every type of curve in
+    /// the parameter plane what it is ([`crate::PCurveEval::shifted`] exists for all of them); a reversed or turned
+    /// map would need the reflected and turned curves of every type. Coincident faces of different features usually
+    /// share the direction of their axis (a sketch extruded or revolved again, a tool cut at the wall it was built
+    /// on); where they do not, the caller takes the general way, which gives the same within the tolerance.
+    ///
+    /// # Cost
+    /// O(1): a comparison of the surfaces, and for two analytic ones an arc tangent.
+    pub fn parameter_shift_onto(&self, other: &Surface) -> Option<Vec2> {
+        if self == other {
+            return Some(Vec2::ZERO);
+        }
+        match (self, other) {
+            (Surface::Plane(a), Surface::Plane(b)) => a.parameter_shift_onto(b),
+            (Surface::Cylinder(a), Surface::Cylinder(b)) => a.parameter_shift_onto(b),
+            (Surface::Cone(a), Surface::Cone(b)) => a.parameter_shift_onto(b),
+            (Surface::Sphere(a), Surface::Sphere(b)) => a.parameter_shift_onto(b),
+            (Surface::Torus(a), Surface::Torus(b)) => a.parameter_shift_onto(b),
+            _ => None,
+        }
+    }
+
     /// True where every parameter line of the surface is a line or a conic: the analytic types
     /// ([`Surface::is_analytic`]) and an extrusion of a line, a circle or an ellipse. Their enclosures and the
     /// intersections of their parameter lines with the analytic surfaces have closed forms.
@@ -1194,7 +1229,7 @@ impl BitHash for Surface {
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-    use pm_numerics::cos;
+    use pm_numerics::{LINEAR_RESOLUTION, cos, sin_cos};
 
     use super::*;
     use crate::frame::Frame;
@@ -1202,6 +1237,86 @@ mod tests {
 
     fn axes() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    /// `frame` turned by `angle` about its z axis and moved by `along` along it and by `beside` along its x.
+    fn moved(frame: &Frame, angle: f64, along: f64, beside: f64) -> Frame {
+        let origin = frame.origin();
+        frame.transformed(
+            &Transform::from_translation(-origin)
+                .then(&Transform::from_rotation(frame.z(), angle))
+                .then(&Transform::from_translation(
+                    origin + frame.z() * along + frame.x() * beside,
+                )),
+        )
+    }
+
+    /// Asserts that `b` at (u, v) + the shift of `a` onto it is `a` at (u, v).
+    fn shifts_onto(a: &Surface, b: &Surface) {
+        let d = a
+            .parameter_shift_onto(b)
+            .expect("the same surface with its parameters moved");
+        for (u, v) in [(0.0, 0.0), (1.3, 0.4), (-2.0, 2.5), (4.0, -1.0)] {
+            let (p, q) = (a.eval(u, v), b.eval(u + d.x, v + d.y));
+            assert!(
+                p.dist(q) < 1e-9,
+                "{a} onto {b} by {d:?} at ({u}, {v}): {p:?} against {q:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn analytic_surfaces_moved_along_their_axes_and_turned_about_them_shift_onto_each_other() {
+        let f = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.2, 1.0, -0.4), Vec3::X).expect("not parallel");
+        let planes = |g: Frame| Surface::Plane(Plane::new(g));
+        shifts_onto(&planes(moved(&f, 0.0, 0.0, 3.0)), &planes(f));
+        let cylinders = |g: Frame| Surface::Cylinder(Cylinder::new(g, 2.5));
+        shifts_onto(&cylinders(moved(&f, 0.7, -70.0, 0.0)), &cylinders(f));
+        let cone = Cone::new(f, 2.0, 0.3);
+        let (s, c) = sin_cos(0.3);
+        // The cone moved up its axis by 4 has the radius 2 + 4 · tan α at its new origin.
+        let higher = Cone::new(moved(&f, -1.1, 4.0, 0.0), 2.0 + 4.0 / c * s, 0.3);
+        shifts_onto(&Surface::Cone(higher), &Surface::Cone(cone));
+        let spheres = |g: Frame| Surface::Sphere(Sphere::new(g, 1.5));
+        shifts_onto(&spheres(moved(&f, 2.9, 0.0, 0.0)), &spheres(f));
+        let tori = |g: Frame| Surface::Torus(Torus::new(g, 3.0, 0.5));
+        shifts_onto(&tori(moved(&f, -0.2, 0.0, 0.0)), &tori(f));
+        let nurbs = Surface::Nurbs(Arc::new(
+            NurbsSurface::new(
+                Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots")),
+                Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots")),
+                vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::new(1.0, 1.0, 0.3)],
+                vec![1.0; 4],
+            )
+            .expect("regular"),
+        ));
+        assert_eq!(nurbs.parameter_shift_onto(&nurbs.clone()), Some(Vec2::ZERO), "equal");
+    }
+
+    #[test]
+    fn surfaces_that_differ_beyond_a_shift_of_their_parameters_have_none() {
+        let f = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.2, 1.0, -0.4), Vec3::X).expect("not parallel");
+        let none = |a: Surface, b: Surface| assert_eq!(a.parameter_shift_onto(&b), None, "{a} onto {b}");
+        let planes = |g: Frame| Surface::Plane(Plane::new(g));
+        none(planes(moved(&f, 0.0, 2.0 * LINEAR_RESOLUTION, 0.0)), planes(f));
+        none(planes(moved(&f, 0.3, 0.0, 0.0)), planes(f));
+        let cylinders = |g: Frame, r: f64| Surface::Cylinder(Cylinder::new(g, r));
+        none(
+            cylinders(moved(&f, 0.0, 1.0, 2.0 * LINEAR_RESOLUTION), 2.5),
+            cylinders(f, 2.5),
+        );
+        none(cylinders(f, 2.5 + 2.0 * LINEAR_RESOLUTION), cylinders(f, 2.5));
+        let reversed = Frame::from_axes(f.origin(), f.x(), -f.y(), -f.z());
+        none(cylinders(reversed, 2.5), cylinders(f, 2.5));
+        none(
+            Surface::Cone(Cone::new(moved(&f, 0.0, 4.0, 0.0), 2.0, 0.3)),
+            Surface::Cone(Cone::new(f, 2.0, 0.3)),
+        );
+        let spheres = |g: Frame| Surface::Sphere(Sphere::new(g, 1.5));
+        none(spheres(moved(&f, 0.0, 1.0, 0.0)), spheres(f));
+        let tori = |g: Frame, minor: f64| Surface::Torus(Torus::new(g, 3.0, minor));
+        none(tori(f, 0.6), tori(f, 0.5));
+        none(cylinders(f, 1.5), Surface::Sphere(Sphere::new(f, 1.5)));
     }
 
     #[test]

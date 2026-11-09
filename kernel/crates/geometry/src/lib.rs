@@ -115,7 +115,7 @@ pub use chart::{CHART_PIECES, Chart, ChartAxis};
 pub use circle::Circle;
 pub use circle2::Circle2;
 pub use cone::Cone;
-pub use curve::Curve;
+pub use curve::{Carrier, Curve};
 pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, link_chains};
 pub use curve_support::CurveSupport;
 pub use cylinder::Cylinder;

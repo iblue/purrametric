@@ -8,7 +8,7 @@ use std::hash::Hasher;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box3, Comparison, LINEAR_RESOLUTION, Mat3, PARAMETER_RESOLUTION, Transform, Vec2,
-    Vec3, ball_half_angle, classify, compare_exact, compare_with_tolerance, cos_sin_derivative, larger_exact,
+    Vec3, atan2, ball_half_angle, classify, compare_exact, compare_with_tolerance, cos_sin_derivative, larger_exact,
     largest_exact, sin_cos,
 };
 
@@ -296,6 +296,40 @@ impl Frame {
             && self.z.coincides(other.z, ANGULAR_RESOLUTION)
             && self.mirrored == other.mirrored
     }
+
+    /// The angle φ by which the axes of this frame are those of `other` turned about their common z: x = r_o(φ) and
+    /// y = r_o′(φ), with r_o the radial direction of `other` ([`Frame::radial`]) and its derivative, each within
+    /// [`ANGULAR_RESOLUTION`], z within it of the z of `other`, and both frames mirrored or both not; the origins
+    /// anywhere. Then r(u) = r_o(u + φ) for every u: the angle about the axis of a surface of revolution placed by
+    /// this frame is the one about `other` less φ. Empty where the axes differ otherwise (another z, or y turned the
+    /// other way about it).
+    ///
+    /// # Cost
+    /// O(1), one arc tangent.
+    pub fn turn_onto(&self, other: &Frame) -> Option<f64> {
+        if self.mirrored != other.mirrored || !self.z.coincides(other.z, ANGULAR_RESOLUTION) {
+            return None;
+        }
+        let turn = atan2(self.x.dot(other.y), self.x.dot(other.x));
+        let turned = self.x.coincides(other.radial(turn), ANGULAR_RESOLUTION)
+            && self.y.coincides(other.radial_derivative(turn, 1), ANGULAR_RESOLUTION);
+        turned.then_some(turn)
+    }
+
+    /// How this frame lies on `other` along their common axis: (φ, h) with the axes turned by φ as
+    /// [`Frame::turn_onto`] gives it and the origin at the height h on the axis of `other`, off it within
+    /// [`LINEAR_RESOLUTION`]. Then a surface of revolution placed by this frame is the one placed by `other` with u
+    /// moved by φ and its origin moved by h along the axis. Empty where the axes are not turned about a common axis.
+    ///
+    /// # Cost
+    /// O(1), one arc tangent and one square root.
+    pub fn along_axis_of(&self, other: &Frame) -> Option<(f64, f64)> {
+        let turn = self.turn_onto(other)?;
+        let offset = self.origin - other.origin;
+        let height = offset.dot(other.z);
+        let on_axis = classify((offset - other.z * height).length(), LINEAR_RESOLUTION) == Comparison::Within;
+        on_axis.then_some((turn, height))
+    }
 }
 
 /// How a box lies about the axis of a frame (the line through its origin along z), seen along the axis: its
@@ -536,6 +570,51 @@ mod tests {
         assert!(!f.coincides(&f.transformed(&turn(1e-6))));
         let mirrored = Frame::from_axes(f.origin(), f.x(), f.y(), -f.z());
         assert!(!f.coincides(&mirrored));
+    }
+
+    #[test]
+    fn a_frame_turned_about_its_z_and_moved_is_the_other_turned_by_the_angle_of_its_radial() {
+        let f = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.3, -0.2, 1.0), Vec3::X).expect("not parallel");
+        let origin = f.origin();
+        let turn = |angle: f64| {
+            Transform::from_translation(-origin)
+                .then(&Transform::from_rotation(f.z(), angle))
+                .then(&Transform::from_translation(origin + f.z() * 7.0 + f.x() * 2.0))
+        };
+        for angle in [0.0, 0.4, -2.5, 3.0] {
+            let turned = f.transformed(&turn(angle));
+            let phi = turned.turn_onto(&f).expect("turned about the common z");
+            assert!((phi - angle).abs() < 1e-12, "{phi} against {angle}");
+            for u in [0.0, 1.0, -2.0] {
+                assert!((turned.radial(u) - f.radial(u + phi)).length() < 1e-12);
+            }
+        }
+        assert!(f.turn_onto(&f).is_some_and(|phi| phi.abs() < 1e-15), "itself, unturned");
+        let tilted = f.transformed(&Transform::from_rotation(f.x(), 1e-6));
+        assert_eq!(tilted.turn_onto(&f), None, "another z");
+        let flipped = Frame::from_axes(f.origin(), f.x(), -f.y(), -f.z());
+        assert_eq!(flipped.turn_onto(&f), None, "another z, mirrored");
+        let reversed = Frame::from_axes(f.origin(), f.x(), -f.y(), f.z());
+        assert_eq!(reversed.turn_onto(&f), None, "y turned the other way about the same z");
+    }
+
+    #[test]
+    fn a_frame_moved_along_the_axis_of_another_lies_at_its_height_and_one_beside_it_does_not() {
+        let f = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.3, -0.2, 1.0), Vec3::X).expect("not parallel");
+        let moved = |along: f64, beside: f64, angle: f64| {
+            let origin = f.origin();
+            f.transformed(
+                &Transform::from_translation(-origin)
+                    .then(&Transform::from_rotation(f.z(), angle))
+                    .then(&Transform::from_translation(origin + f.z() * along + f.x() * beside)),
+            )
+        };
+        let (phi, h) = moved(-70.0, 0.0, 0.5).along_axis_of(&f).expect("on the axis");
+        assert!((phi - 0.5).abs() < 1e-12 && (h + 70.0).abs() < 1e-12, "{phi} {h}");
+        assert!(moved(3.0, 0.5 * LINEAR_RESOLUTION, 0.0).along_axis_of(&f).is_some());
+        assert_eq!(moved(3.0, 2.0 * LINEAR_RESOLUTION, 0.0).along_axis_of(&f), None);
+        let tilted = f.transformed(&Transform::from_rotation(f.x(), 1e-6));
+        assert_eq!(tilted.along_axis_of(&f), None);
     }
 
     #[test]

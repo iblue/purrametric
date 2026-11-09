@@ -5,7 +5,7 @@
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Contact, CurveIntersection, CurveSurfacePoint, IntersectionError};
-use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
+use pm_geometry::{Carrier, CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SINGULAR_PIVOT, Vec2, Vec3, clamp_exact,
     classify as classify_value, compare_exact, compare_parameters, compare_with_tolerance, first_order_reach,
@@ -204,7 +204,16 @@ fn zone_reaches_boundary(edge: EdgeRef<'_>, face: FaceRef<'_>, p: &CurveSurfaceP
 pub(crate) fn intersect_face(edge: EdgeRef<'_>, face: FaceRef<'_>) -> Result<EdgeFaceIntersection, IntersectionError> {
     let curve = edge.curve();
     let tol = edge.tolerance() + LINEAR_RESOLUTION;
-    let x = curve.intersect_surface(face.surface(), edge.t0(), edge.t1(), face.uv_box(), tol)?;
+    // The faces of the edge carry it with the curves of its lanes: on a face of the other body on the same surface
+    // (a wall cut at the wall it was built on) the section is the curve of the lane, not a fit.
+    let lanes: Vec<Carrier<'_>> = edge
+        .lanes()
+        .map(|lane| Carrier {
+            surface: lane.face().surface(),
+            pcurve: lane.pcurve().clone(),
+        })
+        .collect();
+    let x = curve.intersect_surface_knowing(face.surface(), edge.t0(), edge.t1(), face.uv_box(), tol, &lanes)?;
     let points = x
         .points
         .iter()

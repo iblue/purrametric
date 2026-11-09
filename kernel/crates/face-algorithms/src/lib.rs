@@ -619,7 +619,9 @@ pub trait FaceAlgorithmsEdgeRef {
     /// The curve of the edge against the surface of `face` over its range, with the tolerance of the edge plus the
     /// linear resolution, trimmed with the face: points kept inside the face and away from the ends of the edge;
     /// sections split at their crossings with the boundary, the pieces along a lane marked with it, the pieces between
-    /// kept where they lie inside.
+    /// kept where they lie inside. The faces of the edge carry it with the curves of its lanes
+    /// ([`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_surface_knowing`]): where `face` lies on the
+    /// surface of one of them, the curve of that lane is the section.
     ///
     /// # Errors
     /// As for [`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_surface`] and

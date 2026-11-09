@@ -1377,7 +1377,7 @@ fn foot_on_continuation(surface: &Surface, p: Vec3, start: Vec2) -> Vec2 {
 ///
 /// # Preconditions
 /// The surface has an inverse ([`has_inverse`]).
-fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: Option<Vec2>) -> Vec2 {
+pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: Option<Vec2>) -> Vec2 {
     let p = curve.eval(t);
     let reference = near.unwrap_or(Vec2::ZERO);
     let uv = match (surface, near) {

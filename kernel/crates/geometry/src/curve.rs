@@ -15,10 +15,12 @@ use crate::domain::CurveDomain;
 use crate::ellipse::Ellipse;
 use crate::eval::CurveEval;
 use crate::frame::{Frame, assert_rigid};
-use crate::intersection_curve::IntersectionCurve;
+use crate::intersection_curve::{IntersectionCurve, Side};
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::NurbsCurve;
+use crate::pcurve::PCurve;
+use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
 
@@ -42,6 +44,20 @@ pub enum Curve {
     Intersection(Arc<IntersectionCurve>),
     /// A curve on a surface, given by a curve in its parameter plane, shared.
     Surface(Arc<SurfaceCurve>),
+}
+
+/// A surface that a curve lies on, with the curve in its parameter plane at the same parameter: surface(pcurve(t))
+/// is the point of the curve at t, within the deviation of their construction. E.g. the surface of a curve on a
+/// surface, a surface of an intersection curve, or the face of a lane of an edge with the curve of the lane.
+///
+/// # Cost
+/// A reference and a curve in the parameter plane (72 bytes, cheap to clone).
+#[derive(Clone, Debug)]
+pub struct Carrier<'s> {
+    /// The surface the curve lies on.
+    pub surface: &'s Surface,
+    /// The curve in the parameter plane of `surface`.
+    pub pcurve: PCurve,
 }
 
 /// Forwards a method to the variant.
@@ -136,6 +152,33 @@ impl CurveEval for Curve {
 /// A short description for developers (logs, traces, debuggers), e.g. `circle r=5`. Never shown to the user of the
 /// application.
 impl Curve {
+    /// The surfaces the curve lies on by its construction, each with its curve in the parameter plane
+    /// ([`Carrier`]): the surface of a curve on a surface, both surfaces of an intersection curve with the curves of
+    /// its sides; none for a line, a conic or a NURBS curve, which have no surface.
+    ///
+    /// # Cost
+    /// O(1), no allocation: a reference count per carrier.
+    pub fn carriers(&self) -> impl Iterator<Item = Carrier<'_>> {
+        let (first, second) = match self {
+            Curve::Surface(c) => (
+                Some(Carrier {
+                    surface: c.surface(),
+                    pcurve: c.pcurve().clone(),
+                }),
+                None,
+            ),
+            Curve::Intersection(c) => {
+                let side = |side: Side| Carrier {
+                    surface: c.surface(side),
+                    pcurve: PCurve::Intersection(c.pcurve(side)),
+                };
+                (Some(side(Side::A)), Some(side(Side::B)))
+            }
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => (None, None),
+        };
+        first.into_iter().chain(second)
+    }
+
     /// A polynomial piece of the curve over [t0, t1] with the same parametrization and a certified bound of its
     /// deviation: the cubic Taylor piece about the middle with the remainder from the bounds of the fourth derivative
     /// ([`CurveEval::derivative_bounds_to_fourth`]), the quadratic one where a third derivative may jump within the
@@ -422,6 +465,33 @@ mod tests {
     use pm_numerics::Quadrature;
 
     use super::*;
+
+    #[test]
+    fn a_curve_on_a_surface_and_an_intersection_curve_are_carried_by_their_surfaces_and_others_by_none() {
+        let frame = Frame::new(Vec3::new(1.0, 0.0, 2.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(crate::Cylinder::new(frame, 2.0));
+        let wave = PCurve::Line2(crate::Line2::new(
+            pm_numerics::Vec2::new(0.3, -1.0),
+            pm_numerics::Vec2::new(1.0, 0.5),
+        ));
+        let on = Curve::Surface(Arc::new(SurfaceCurve::new(cylinder.clone(), wave)));
+        let intersection = Curve::Intersection(Arc::new(crate::test_support::winding_ellipse()));
+        for curve in [&on, &intersection] {
+            let carriers: Vec<Carrier<'_>> = curve.carriers().collect();
+            assert_eq!(carriers.len(), if curve == &on { 1 } else { 2 });
+            for carrier in carriers {
+                for t in [0.0, 0.7, 1.9] {
+                    let uv = crate::PCurveEval::eval(&carrier.pcurve, t);
+                    let on_surface = crate::SurfaceEval::eval(carrier.surface, uv.x, uv.y);
+                    assert!(on_surface.dist(curve.eval(t)) < 1e-6, "{curve} at {t}");
+                }
+            }
+        }
+        assert_eq!(on.carriers().next().map(|c| c.surface == &cylinder), Some(true));
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        assert_eq!(line.carriers().count(), 0);
+        assert_eq!(Curve::Circle(Circle::new(frame, 1.0)).carriers().count(), 0);
+    }
 
     #[test]
     fn the_enum_forwards_to_the_variant() {

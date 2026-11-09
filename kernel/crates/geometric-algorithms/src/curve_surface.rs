@@ -57,8 +57,9 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_geometry::{
-    Approach, Circle, Curve, CurveApproximation, CurveEval, Cylinder, ExtrusionSurface, Frame, Line, Line2, PCurve,
-    PCurveEval, ParameterAxis, Plane, Surface, SurfaceEval, WaveZeros, representative_from, representative_in,
+    Approach, Carrier, Circle, Curve, CurveApproximation, CurveEval, Cylinder, ExtrusionSurface, Frame, Line, Line2,
+    PCurve, PCurveEval, ParameterAxis, Plane, Surface, SurfaceEval, WaveZeros, periods_between, representative_from,
+    representative_in,
 };
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MIN_FEATURE_FACTOR, MODEL_EXTENT, OrientedBox, Placement,
@@ -66,7 +67,7 @@ use pm_numerics::{
     largest_exact, part_bound, same_parameter, sqrt,
 };
 
-use crate::create::{distance_along, has_inverse, in_plane, on_cylinder};
+use crate::create::{distance_along, has_inverse, in_plane, inverse_at, on_cylinder};
 use crate::curve_curve::PROBE_GROWTH;
 use crate::curve_distance::{is_longer_than, project, samples};
 use crate::patch_tree::{NODE_APPROXIMATION_SHARE, RIM_PLACE_SHARE, Tree};
@@ -90,8 +91,25 @@ pub(crate) fn intersect_surface(
     uv: Box2,
     tol: f64,
 ) -> Result<CurveSurfaceIntersection, IntersectionError> {
+    intersect_surface_knowing(curve, surface, t0, t1, uv, tol, &[])
+}
+
+/// See [`crate::GeometricAlgorithmsCurve::intersect_surface_knowing`]: [`intersect_surface`] with the carriers
+/// `known` besides those of the curve ([`Job::carried`]).
+pub(crate) fn intersect_surface_knowing(
+    curve: &Curve,
+    surface: &Surface,
+    t0: f64,
+    t1: f64,
+    uv: Box2,
+    tol: f64,
+    known: &[Carrier<'_>],
+) -> Result<CurveSurfaceIntersection, IntersectionError> {
     pm_trace::Trace::count(pm_trace::Counter::CurveSurfaceIntersections, 1);
-    let job = Job::new(curve, surface, t0, t1, uv, tol);
+    let job = Job {
+        known,
+        ..Job::new(curve, surface, t0, t1, uv, tol)
+    };
     job.closed_form().unwrap_or_else(|| job.general())
 }
 
@@ -191,6 +209,9 @@ struct Job<'g> {
     /// on patches found them ([`Job::on_patches`]): beyond them the curve stays farther than the tolerance from the
     /// surface over `uv` ([`Job::beyond_places`]).
     near: OnceCell<Vec<(f64, f64)>>,
+    /// Surfaces the curve lies on with its curves there, given by the caller besides the carriers of the curve itself
+    /// ([`Job::carried`]).
+    known: &'g [Carrier<'g>],
 }
 
 /// The signed distance of the curve at t from the surface (positive on the side of its normal) with its foot, and
@@ -239,6 +260,7 @@ impl<'g> Job<'g> {
             prepared: None,
             general_position: true,
             near: OnceCell::new(),
+            known: &[],
         }
     }
 
@@ -1092,15 +1114,89 @@ impl<'g> Job<'g> {
         }
         let closed = self.curve.period().is_some_and(|p| same_parameter(t1 - t0, p));
         let (pcurve, _) = self.curve.pcurve_on(self.surface, t0, t1, closed)?;
-        let off_fit = largest_exact(
+        let off_fit = self.distance_from(&pcurve, t0, t1);
+        let deviation = larger_exact(
+            off_fit,
+            deviation,
+            "distances from the fit and of the curve, the larger of which is the deviation",
+        );
+        Ok(section(t0, t1, pcurve, deviation))
+    }
+
+    /// The largest distance of the curve from the image of `pcurve` on the surface at the same parameter, at the
+    /// start values of [t0, t1] ([`samples`]): the deviation of a section with that curve in the parameter plane.
+    ///
+    /// # Cost
+    /// One evaluation of the curve, of `pcurve` and of the surface per start value.
+    fn distance_from(&self, pcurve: &PCurve, t0: f64, t1: f64) -> f64 {
+        largest_exact(
             samples(self.curve, t0, t1).into_iter().map(|t| {
                 let uv = pcurve.eval(t);
                 self.curve.eval(t).dist(self.surface.eval(uv.x, uv.y))
             }),
-            deviation,
-            "distances from the fit and of the curve, the largest of which is the deviation",
-        );
-        Ok(section(t0, t1, pcurve, off_fit))
+            0.0,
+            "distances of the curve from the image of a curve in the parameter plane, the largest of which is the \
+             deviation",
+        )
+    }
+
+    /// The whole range as a section with the curve of a carrier, where the general way would decide: the first of the
+    /// carriers of the curve ([`Curve::carriers`]) and those the caller knows whose surface is the surface of the job
+    /// with its parameters moved ([`Surface::parameter_shift_onto`]) and whose curve, moved with it, lies within the
+    /// tolerance of the curve at its start values ([`Job::distance_from`]). The curve moved by whole periods of the
+    /// surface to where the fit of the general way starts, the inverse of the surface at t0 ([`Job::fitted`]), on a
+    /// surface with an inverse; empty where no carrier serves.
+    ///
+    /// Within the tolerance it is the section of the general way: the curve lies on the surface over the whole range,
+    /// and the curve of the carrier is a curve of it in the parameter plane with its deviation measured as that of a
+    /// fit ([`Job::fitted`]). On a surface without an inverse (a blend surface), where the general way fails as
+    /// unsupported for want of a fit, the curve of the carrier is the curve the fit lacks.
+    ///
+    /// Decision: the known curve, not a fit for comparison. The contact curve of a round on a cylinder is a curve on the
+    /// blend surface; its edge has its curve on the cylinder as the curve of its lane there, and a tool cut at the wall
+    /// of that cylinder asked for the edge against its own coincident cylinder: 2,600 probes and a fit of 330 spans,
+    /// 5 to 9 ms, for the curve the lane holds. Rejected: carrying the curve on the support in the contact curve, which
+    /// is a curve on the blend surface (a second carrier per curve on a surface for the one caller that has it in its
+    /// topology anyway); a cheaper fit, which still fits what is known.
+    ///
+    /// # Cost
+    /// Per carrier a comparison of the surfaces; for one whose surface shifts onto that of the job, an evaluation of
+    /// the curve, of the curve of the carrier and of the surface per start value, and on a periodic surface with an
+    /// inverse one inverse of the surface.
+    fn carried(&self) -> Option<CurveSurfaceSection> {
+        let mut carriers = self.curve.carriers().chain(self.known.iter().cloned());
+        carriers.find_map(|carrier| {
+            let shift = carrier.surface.parameter_shift_onto(self.surface)?;
+            let pcurve = self.unrolled_as_fitted(carrier.pcurve.shifted(shift));
+            let deviation = self.distance_from(&pcurve, self.t0, self.t1);
+            match classify(deviation, self.tol) {
+                Comparison::Less | Comparison::Within => Some(self.whole(pcurve, deviation)),
+                Comparison::Greater => None,
+            }
+        })
+    }
+
+    /// `pcurve` moved by whole periods of a periodic surface with an inverse so that it starts where the fit of the
+    /// general way starts: at the inverse of the surface at t0 ([`crate::create::inverse_at`]), the representative the
+    /// fit unrolls from. Unmoved on a surface without a period or without an inverse.
+    ///
+    /// # Cost
+    /// On a periodic surface with an inverse one inverse of the surface and one evaluation of `pcurve`.
+    fn unrolled_as_fitted(&self, pcurve: PCurve) -> PCurve {
+        let (pu, pv) = self.surface.periods();
+        if (pu.is_none() && pv.is_none()) || !has_inverse(self.surface) {
+            return pcurve;
+        }
+        let start = inverse_at(self.curve, self.surface, self.t0, self.t0, self.t1, None);
+        let at = pcurve.eval(self.t0);
+        let turns = |from: f64, to: f64, period: Option<f64>| period.map_or(0.0, |p| periods_between(from, to, p));
+        let (ku, kv) = (turns(at.x, start.x, pu), turns(at.y, start.y, pv));
+        let whole =
+            |k: f64| compare_exact(k, 0.0, "a whole number of periods, exactly zero where none") == Ordering::Equal;
+        if whole(ku) && whole(kv) {
+            return pcurve;
+        }
+        pcurve.shifted(Vec2::new(ku * pu.unwrap_or(0.0), kv * pv.unwrap_or(0.0)))
     }
 
     /// The general way (see the module): the signed distance at the start values; the whole range a section with a
@@ -1116,7 +1212,12 @@ impl<'g> Job<'g> {
     /// the segment of the classification of a point towards the inner point of a face of a fillet.
     ///
     /// The start values lie on the spans of [`Job::probed_runs`] only.
+    ///
+    /// Where a carrier of the curve lies on the surface ([`Job::carried`]), its curve is the section, without probes.
     fn general(&self) -> Result<CurveSurfaceIntersection, IntersectionError> {
+        if let Some(section) = self.carried() {
+            return Ok(self.finish(Vec::new(), vec![section]));
+        }
         if let Some(x) = self.on_patches() {
             return x;
         }
@@ -1901,6 +2002,7 @@ mod tests {
             prepared: None,
             general_position: true,
             near: OnceCell::new(),
+            known: &[],
         }
         .general()
         .expect("converges")
@@ -2042,6 +2144,7 @@ mod tests {
             prepared: None,
             general_position: true,
             near: OnceCell::new(),
+            known: &[],
         }
     }
 
@@ -2718,6 +2821,7 @@ mod tests {
             prepared: None,
             general_position: true,
             near: OnceCell::new(),
+            known: &[],
         };
         let Surface::Cylinder(c) = &surface else {
             unreachable!("a cylinder")

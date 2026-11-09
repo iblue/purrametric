@@ -83,6 +83,17 @@ impl Torus {
         self.minor
     }
 
+    /// See [`Surface::parameter_shift_onto`]: (φ, 0) where the frame lies on the axis of `other` turned by φ at its
+    /// centre ([`Frame::along_axis_of`]) and both radii agree, all within [`LINEAR_RESOLUTION`]. A torus moved along
+    /// its axis is another torus.
+    pub(crate) fn parameter_shift_onto(&self, other: &Torus) -> Option<Vec2> {
+        let (turn, height) = self.frame.along_axis_of(&other.frame)?;
+        let same = classify(height, LINEAR_RESOLUTION) == Comparison::Within
+            && classify(self.major - other.major, LINEAR_RESOLUTION) == Comparison::Within
+            && classify(self.minor - other.minor, LINEAR_RESOLUTION) == Comparison::Within;
+        same.then_some(Vec2::new(turn, 0.0))
+    }
+
     /// True for the spindle torus (apple or lemon) and the horn torus, |R| ≤ r: v is bounded by the poles on the axis
     /// (see [`Torus`]).
     ///

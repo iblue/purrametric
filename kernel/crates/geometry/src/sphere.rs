@@ -84,6 +84,16 @@ impl Sphere {
         self.radius
     }
 
+    /// See [`Surface::parameter_shift_onto`]: (φ, 0) where the frame lies on the axis of `other` turned by φ at its
+    /// centre ([`Frame::along_axis_of`]) and the radii agree, both within [`LINEAR_RESOLUTION`]. A sphere moved along
+    /// its axis is another sphere.
+    pub(crate) fn parameter_shift_onto(&self, other: &Sphere) -> Option<Vec2> {
+        let (turn, height) = self.frame.along_axis_of(&other.frame)?;
+        let same = classify(height, LINEAR_RESOLUTION) == Comparison::Within
+            && classify(self.radius - other.radius, LINEAR_RESOLUTION) == Comparison::Within;
+        same.then_some(Vec2::new(turn, 0.0))
+    }
+
     /// The same sphere, as a surface with its parameters turned so that its poles lie as far as they can from
     /// `rim`, the points of the boundary of a face around the direction `towards` from the centre: no curve in the
     /// parameter plane passes a pole, where u jumps. The axis is the one of the directions tried across `towards` whose

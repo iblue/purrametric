@@ -3,7 +3,10 @@
 use std::cmp::Ordering;
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, Transform, Vec2, Vec3, compare_exact};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec2, Vec3, classify,
+    compare_exact,
+};
 
 use crate::analytic_box::{box3, plus3, segment, sweep3};
 use crate::curve::Curve;
@@ -38,6 +41,18 @@ impl Plane {
     /// The frame: origin, the parameter axes x and y, the normal axis z.
     pub fn frame(&self) -> &Frame {
         &self.frame
+    }
+
+    /// See [`Surface::parameter_shift_onto`]: the offset of the origin from that of `other` along its x and y, where
+    /// the axes agree ([`Frame::turn_onto`] gives no turn, within [`ANGULAR_RESOLUTION`]) and the origin lies in
+    /// `other` within [`LINEAR_RESOLUTION`]. A plane turned within itself is the same point set, but its parameters
+    /// turn, which no shift is.
+    pub(crate) fn parameter_shift_onto(&self, other: &Plane) -> Option<Vec2> {
+        let turn = self.frame.turn_onto(&other.frame)?;
+        let offset = self.frame.origin() - other.frame.origin();
+        let same = classify(turn, ANGULAR_RESOLUTION) == Comparison::Within
+            && classify(offset.dot(other.frame.z()), LINEAR_RESOLUTION) == Comparison::Within;
+        same.then_some(Vec2::new(offset.dot(other.frame.x()), offset.dot(other.frame.y())))
     }
 
     /// The projection of `line` onto this plane in its coordinates, with the parameter of the line: exact for a line
