@@ -48,6 +48,60 @@ pub struct ParameterScales {
     pub curvatures: Vec2,
 }
 
+/// The enclosures of the first order of a surface over a region, as a search that encloses a piece once asks for all of
+/// them together ([`SurfaceEval::first_order_enclosures`]): each the value its own method gives.
+///
+/// Invariant: each field holds what its method gives over the region: `space` [`SurfaceEval::bounding_box`],
+/// `oriented` [`SurfaceEval::oriented_box`], `cone` [`SurfaceEval::normal_cone`], `derivatives`
+/// [`SurfaceEval::derivative_bounds`]. Established by [`SurfaceEval::first_order_enclosures`].
+///
+/// # Cost
+/// About 220 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FirstOrderEnclosures {
+    /// The axis-aligned box of the image.
+    pub space: Box3,
+    /// The oriented box of the image.
+    pub oriented: OrientedBox,
+    /// The cone of the normals.
+    pub cone: NormalCone,
+    /// Bounds of |S_u| and |S_v|; empty where the type proves none.
+    pub derivatives: Option<Vec2>,
+}
+
+/// The oriented box of [`SurfaceEval::oriented_box`] of `surface` over `region` with the extents along its axes from
+/// `extents_along` (one pair per axis, in their order), for a type that has them at hand from a box it already built.
+///
+/// # Preconditions
+/// Those of [`SurfaceEval::oriented_box`]; `extents_along` gives what [`SurfaceEval::extents_along`] gives.
+///
+/// # Cost
+/// Four evaluations and `extents_along` once.
+pub(crate) fn oriented_box_with<S: SurfaceEval + ?Sized>(
+    surface: &S,
+    region: Box2,
+    extents_along: impl FnOnce(&[Vec3]) -> Vec<(f64, f64)>,
+) -> OrientedBox {
+    assert!(
+        region.is_finite() && !region.is_empty(),
+        "an oriented box needs a finite region, got {region:?}"
+    );
+    let (lo, hi) = (region.min, region.max);
+    let corners = [lo, Vec2::new(hi.x, lo.y), Vec2::new(lo.x, hi.y), hi].map(|p| surface.eval(p.x, p.y));
+    let axes = OrientedBox::quad_axes(corners).unwrap_or([Vec3::X, Vec3::Y, Vec3::Z]);
+    let extents = extents_along(&axes);
+    // A piece that reaches to infinity (a ray of the extension of a NURBS) has no bounded extent along some
+    // direction: the box makes no statement there.
+    let range = |(lo, hi): (f64, f64)| {
+        if lo.is_finite() && hi.is_finite() {
+            Range::new(lo, hi)
+        } else {
+            Range::new(f64::NEG_INFINITY, f64::INFINITY)
+        }
+    };
+    OrientedBox::new(axes, [0, 1, 2].map(|k| range(extents[k])))
+}
+
 /// The points of the grid of [`SurfaceEval::parameter_scales`] along one direction: [`SCALE_SAMPLES`] per span between
 /// the boundaries `bounds` of the spans (ascending, at least two), the boundaries included.
 ///
@@ -227,24 +281,27 @@ pub trait SurfaceEval {
     /// # Cost
     /// Four evaluations and [`SurfaceEval::extents_along`] along three directions.
     fn oriented_box(&self, region: Box2) -> OrientedBox {
-        assert!(
-            region.is_finite() && !region.is_empty(),
-            "an oriented box needs a finite region, got {region:?}"
-        );
-        let (lo, hi) = (region.min, region.max);
-        let corners = [lo, Vec2::new(hi.x, lo.y), Vec2::new(lo.x, hi.y), hi].map(|p| self.eval(p.x, p.y));
-        let axes = OrientedBox::quad_axes(corners).unwrap_or([Vec3::X, Vec3::Y, Vec3::Z]);
-        let extents = self.extents_along(region, &axes);
-        // A piece that reaches to infinity (a ray of the extension of a NURBS) has no bounded extent along some
-        // direction: the box makes no statement there.
-        let range = |(lo, hi): (f64, f64)| {
-            if lo.is_finite() && hi.is_finite() {
-                Range::new(lo, hi)
-            } else {
-                Range::new(f64::NEG_INFINITY, f64::INFINITY)
-            }
-        };
-        OrientedBox::new(axes, [0, 1, 2].map(|k| range(extents[k])))
+        oriented_box_with(self, region, |axes| self.extents_along(region, axes))
+    }
+
+    /// The box, the oriented box, the normal cone and the bounds of the first derivatives over `region` together, each
+    /// the same value as its own method gives ([`FirstOrderEnclosures`]): for a search that encloses each piece of a
+    /// surface once with all of them (the nodes of a bounding volume hierarchy), where a type whose enclosures share
+    /// their work (a guided loft, whose box, cone and bounds come from the same interval arithmetic of its map) does it
+    /// once. By default each method on its own.
+    ///
+    /// # Preconditions
+    /// Those of each method: `region` is finite, not empty and lies in the domain.
+    ///
+    /// # Cost
+    /// At most that of the four methods; a type that shares their work less.
+    fn first_order_enclosures(&self, region: Box2) -> FirstOrderEnclosures {
+        FirstOrderEnclosures {
+            space: self.bounding_box(region),
+            oriented: self.oriented_box(region),
+            cone: self.normal_cone(region),
+            derivatives: self.derivative_bounds(region),
+        }
     }
 
     /// The boundaries of the spans in u and in v that meet `region`, ascending, with the edges of `region`.

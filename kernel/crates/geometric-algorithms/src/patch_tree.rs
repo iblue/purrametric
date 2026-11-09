@@ -11,7 +11,7 @@
 use std::cell::OnceCell;
 use std::cmp::Ordering;
 
-use pm_geometry::{Approximation, NormalCone, Surface, SurfaceEval};
+use pm_geometry::{Approximation, FirstOrderEnclosures, NormalCone, Surface, SurfaceEval};
 use pm_numerics::{Box2, Box3, OrientedBox, Vec2, compare_exact, larger_exact};
 
 use crate::surface_distance::OntoSurface;
@@ -148,15 +148,16 @@ impl NodeBounds {
     ///
     /// # Cost
     /// The exact enclosures: the box, the oriented box (four evaluations and the extents along three directions), the
-    /// cone and the derivative bounds of the surface; where built, one approximation (5 to 130 µs, see
-    /// [`Surface::approximate`]) and O(16) arithmetic per enclosure on a bicubic patch.
+    /// cone and the derivative bounds of the surface, in one call ([`SurfaceEval::first_order_enclosures`]); where
+    /// built, one approximation (5 to 130 µs, see [`Surface::approximate`]) and O(16) arithmetic per enclosure on a
+    /// bicubic patch.
     fn of(surface: &Surface, piece: Box2, predicted: Option<f64>, patch: bool) -> (NodeBounds, PatchState) {
-        let (space, cone, oriented) = (
-            surface.bounding_box(piece),
-            surface.normal_cone(piece),
-            surface.oriented_box(piece),
-        );
-        let derivatives = surface.derivative_bounds(piece);
+        let FirstOrderEnclosures {
+            space,
+            oriented,
+            cone,
+            derivatives,
+        } = surface.first_order_enclosures(piece);
         let exact = NodeBounds {
             space,
             core_space: space,

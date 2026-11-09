@@ -55,9 +55,9 @@ use std::sync::Arc;
 
 use pm_cache::KeyedCache;
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3,
-    VectorSpace, binomial, classify, compare_exact, compare_parameters, composed, cross_of_ranges, equal_exact,
-    is_sliver, larger_exact, product_of_bounds, same_parameter, smaller_exact, sqrt, total_order_key,
+    BitHash, Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, binomial,
+    classify, compare_exact, compare_parameters, composed, cross_of_ranges, equal_exact, is_sliver, larger_exact,
+    product_of_bounds, same_parameter, smaller_exact, sqrt, total_order_key,
 };
 
 use crate::analytic_box::box3;
@@ -67,18 +67,17 @@ use crate::curve::Curve;
 use crate::curve_chain::CurveChain;
 use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
-use crate::eval::SurfaceEval;
+use crate::eval::{FirstOrderEnclosures, SurfaceEval, oriented_box_with};
 use crate::line2::Line2;
-use crate::loft_surface::{LoftBlend, LoftSurface};
+use crate::loft_surface::{LoftBlend, LoftSurface, SectionRanges};
 use crate::normal_cone::NormalCone;
 use crate::nurbs::Nurbs;
 use crate::pcurve::PCurve;
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 
-/// The length of the jets of a point evaluation: the value and the derivatives up to [`MAX_DERIVATIVE_ORDER`].
-/// Follows from it.
-const POINT_JET: usize = MAX_DERIVATIVE_ORDER + 1;
+/// Enclosures of the coordinates of S, of S_u and of S_v over a region ([`GuidedLoftSurface::enclosures`]).
+type Enclosures = ([Range; 3], [Range; 3], [Range; 3]);
 
 /// The length of the jets of an enclosure over a region: the value and S_v, what the box, the normal cone and the
 /// bounds of the derivatives need. Follows from them.
@@ -103,6 +102,11 @@ const ENCLOSURE_HALVINGS: usize = 6;
 /// normal cone and the bounds of the derivatives are asked by callers that subdivide themselves, and halving inside
 /// them as well multiplied the work of the check of regularity of an elbow tenfold. Depends on nothing else.
 const ENCLOSURE_TURN: f64 = std::f64::consts::FRAC_PI_8 / 4.0;
+
+/// The most anchors of a stretch whose moves an evaluation keeps on the stack ([`GuidedLoftSurface::motion`]): eight,
+/// more than a stretch of the parts has (its guides and the sharp vertices at its ends, two to four); a stretch of more
+/// takes one allocation per evaluation. Depends on nothing else.
+const INLINE_ANCHORS: usize = 8;
 
 /// The most halvings of the search for the v at which a guide reaches a parameter ([`parameter_of`]): each halves the
 /// range of v, and 64 of them bring any range of finite numbers down to neighbouring ones, which the parameter
@@ -633,14 +637,18 @@ impl Deviation {
         }
     }
 
-    /// The deviation at v and its derivatives up to `order`, the places above it 0: G ∘ t by the rule of Faà di Bruno
-    /// ([`composed`]) less the weighted points.
-    fn jet(&self, blend: &LoftBlend, v: f64, order: usize) -> Jet3<f64, POINT_JET> {
-        let inner = cut(self.run.derivatives_at(v, order), order);
-        let c = self.chain.derivatives(inner[0], order);
-        let outer = std::array::from_fn(|k| if k <= order { c.at(k) } else { Vec3::ZERO });
-        let along = cut(composed(outer, inner), order);
-        let through = weighted(blend, &self.through, v, order);
+    /// The deviation at v and its derivatives up to the order N − 1: G ∘ t by the rule of Faà di Bruno
+    /// ([`composed`]) less the points weighted by `weights`, the derivatives of the weights at v
+    /// ([`LoftBlend::with_derivatives_at`]).
+    ///
+    /// # Preconditions
+    /// 1 ≤ N ≤ [`MAX_DERIVATIVE_ORDER`] + 1.
+    fn jet<const N: usize>(&self, weights: &[[f64; N]], v: f64) -> Jet3<f64, N> {
+        let run = self.run.derivatives_at(v, N - 1);
+        let inner: [f64; N] = std::array::from_fn(|k| run[k]);
+        let c = self.chain.derivatives(inner[0], N - 1);
+        let along = composed(std::array::from_fn(|k| c.at(k)), inner);
+        let through = weighted(weights, &self.through);
         Jet3::of(std::array::from_fn(|k| along[k] - through[k]))
     }
 
@@ -773,12 +781,12 @@ impl Deviation {
     }
 }
 
-/// Σⱼ Lⱼ⁽ᵏ⁾(v) · wⱼ for k up to `order`, the places above it 0.
-fn weighted(blend: &LoftBlend, values: &[Vec3], v: f64, order: usize) -> [Vec3; POINT_JET] {
-    let mut sum = [Vec3::ZERO; POINT_JET];
-    for (&w, weight) in values.iter().zip(blend.weights()) {
-        let l = weight.derivatives_at(v, order);
-        for k in 0..=order {
+/// Σⱼ Lⱼ⁽ᵏ⁾(v) · wⱼ for k < N, from the derivatives `weights` of the weights at v, entry j those of Lⱼ
+/// ([`LoftBlend::with_derivatives_at`]).
+fn weighted<const N: usize>(weights: &[[f64; N]], values: &[Vec3]) -> [Vec3; N] {
+    let mut sum = [Vec3::ZERO; N];
+    for (&w, l) in values.iter().zip(weights) {
+        for k in 0..N {
             sum[k] = sum[k] + w * l[k];
         }
     }
@@ -820,17 +828,19 @@ fn weighted_ranges<const N: usize>(weights: &[[Range; N]], values: &[Vec3]) -> J
     Jet3::of_ranges(sum)
 }
 
-/// The derivatives up to `order`, the places above it set to 0.
-fn cut<P: VectorSpace, const N: usize>(mut d: [P; N], order: usize) -> [P; N] {
-    for slot in d.iter_mut().skip(order + 1) {
-        *slot = P::ZERO;
-    }
-    d
-}
-
 /// The ranges of the coordinates of a box.
 fn ranges_of(b: &Box3) -> [Range; 3] {
     std::array::from_fn(|k| Range::new(b.min.component(k), b.max.component(k)))
+}
+
+/// The cone about the box of the cross products of vectors in the coordinate ranges `su` and `sv`
+/// ([`cross_of_ranges`]); the whole sphere where that box holds the origin or is unbounded.
+fn cone_of_ranges(su: [Range; 3], sv: [Range; 3]) -> NormalCone {
+    let normals = box3(cross_of_ranges(su, sv));
+    if !normals.is_finite() || normals.contains(Vec3::ZERO) {
+        return NormalCone::all();
+    }
+    cone_of(normals.corners().into_iter())
 }
 
 /// The length of the longest vector in coordinate ranges.
@@ -1263,10 +1273,20 @@ impl GuidedLoftSurface {
                 ..
             } => {
                 let still = Jet3::constant([T::constant(0.0); 3]);
-                let moves: Vec<Jet3<T, N>> = deviations
-                    .iter()
-                    .map(|d| d.as_ref().map_or(still, &deviation))
-                    .collect();
+                // The move of each anchor, on the stack up to INLINE_ANCHORS anchors.
+                let (mut inline, mut spilled) = ([still; INLINE_ANCHORS], Vec::new());
+                let moves: &mut [Jet3<T, N>] = if deviations.len() <= INLINE_ANCHORS {
+                    &mut inline[..deviations.len()]
+                } else {
+                    spilled.resize(deviations.len(), still);
+                    &mut spilled
+                };
+                for (slot, d) in moves.iter_mut().zip(deviations) {
+                    if let Some(d) = d {
+                        *slot = deviation(d);
+                    }
+                }
+                let moves = &*moves;
                 let per = Jet::constant(T::constant(1.0 / moves.len() as f64));
                 let moved = moves.iter().fold(still, |sum, &m| sum.plus(m)).times(per);
                 // The chord to anchor k before the move, and its change Eₖ − Dₖ = δₖ − δ̄.
@@ -1404,33 +1424,39 @@ impl GuidedLoftSurface {
     /// fit from the centroid of the anchors to its anchor and the same after the move; none where the map is the
     /// identity or a chord is zero.
     fn chord_at(&self, v: f64) -> Option<(Vec3, Vec3)> {
-        let blend = self.loft.blend();
-        let at = |values: &[Vec3]| weighted(blend, values, v, 0)[0];
-        let moved = |d: &Deviation| d.jet(blend, v, 0).at(0);
-        let (d, e) = match &self.moves {
-            Moves::Ring { deviation, chord, .. } => {
-                let d = at(chord);
-                (d, d - moved(deviation))
+        let (d, e) = self.loft.blend().with_derivatives_at::<1, _>(v, |weights| {
+            let at = |values: &[Vec3]| weighted(weights, values)[0];
+            let moved = |d: &Deviation| d.jet(weights, v).at(0);
+            match &self.moves {
+                Moves::Ring { deviation, chord, .. } => {
+                    let d = at(chord);
+                    Some((d, d - moved(deviation)))
+                }
+                Moves::Span {
+                    deviations,
+                    chords,
+                    fit,
+                    ..
+                } => {
+                    let j = match *fit {
+                        Fit::Identity => return None,
+                        Fit::Line(j) | Fit::Plane(j, _) => j,
+                    };
+                    // The sum of the moves and the move of anchor j, in one pass.
+                    let (mut sum, mut own) = (Vec3::ZERO, Vec3::ZERO);
+                    for (k, deviation) in deviations.iter().enumerate() {
+                        let m = deviation.as_ref().map_or(Vec3::ZERO, moved);
+                        sum = sum + m;
+                        if k == j {
+                            own = m;
+                        }
+                    }
+                    let mean = sum * (1.0 / deviations.len() as f64);
+                    let d = at(&chords[j]);
+                    Some((d, d + own - mean))
+                }
             }
-            Moves::Span {
-                deviations,
-                chords,
-                fit,
-                ..
-            } => {
-                let j = match *fit {
-                    Fit::Identity => return None,
-                    Fit::Line(j) | Fit::Plane(j, _) => j,
-                };
-                let moves: Vec<Vec3> = deviations
-                    .iter()
-                    .map(|d| d.as_ref().map_or(Vec3::ZERO, moved))
-                    .collect();
-                let mean = moves.iter().fold(Vec3::ZERO, |sum, &m| sum + m) * (1.0 / moves.len() as f64);
-                let d = at(&chords[j]);
-                (d, d + moves[j] - mean)
-            }
-        };
+        })?;
         Some((d.normalized()?, e.normalized()?))
     }
 
@@ -1446,8 +1472,9 @@ impl GuidedLoftSurface {
                     .expect("the value and the slope of a guide are enclosed without bounds of higher derivatives")
             },
         );
-        let x = Jet3::of_ranges(self.relative_ranges(region));
-        let (su, _) = self.loft.derivative_ranges(region);
+        let sections = self.loft.section_ranges(region.min.x, region.max.x);
+        let x = Jet3::of_ranges(self.relative_ranges(&sections, &weights));
+        let (su, _) = LoftSurface::derivative_ranges_of(&sections, &weights);
         let mut surface = x.mapped(&motion.map).plus(motion.anchor).plus(motion.moved);
         let mut along_u = Jet3::of_ranges([su, [Range::point(0.0); 3]]).mapped(&motion.map);
         if let Some((ra, rb)) = motion.rest {
@@ -1463,14 +1490,14 @@ impl GuidedLoftSurface {
         (surface.ranges(0), along_u.ranges(0), surface.ranges(1))
     }
 
-    /// Ranges of the coordinates of L − P = Σⱼ Lⱼ(v) · (Cⱼ(u) − Pⱼ) and of its derivative in v over `region`, summed
+    /// Ranges of the coordinates of L − P = Σⱼ Lⱼ(v) · (Cⱼ(u) − Pⱼ) and of its derivative in v over a region, summed
     /// about the middle r of the first relative box: r + Σⱼ Lⱼ · (bⱼ − r) and Σⱼ Lⱼ′ · (bⱼ − r) with bⱼ the box of
-    /// piece j over [u0, u1] less its anchor, the point of the first guide there, as the loft sums its boxes
-    /// ([`LoftSurface::bounding_box`]).
-    fn relative_ranges(&self, region: Box2) -> [[Range; 3]; 2] {
-        let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+    /// piece j over the range of u less its anchor, the point of the first guide there, as the loft sums its boxes
+    /// ([`LoftSurface::bounding_box`]). From the ranges of the sections over the range of u (`sections`,
+    /// [`LoftSurface::section_ranges`]) and those of the weights over the range of v (`weights`, [`weight_ranges`]).
+    fn relative_ranges(&self, sections: &[SectionRanges], weights: &[[Range; ENCLOSURE_JET]]) -> [[Range; 3]; 2] {
         let relative = |j: usize| {
-            let b = ranges_of(&self.loft.sections()[j].bounding_box(u0, u1));
+            let b = sections[j].value;
             std::array::from_fn::<Range, 3, _>(|k| {
                 let a = self.anchor[j].component(k);
                 Range::new(b[k].lo() - a, b[k].hi() - a)
@@ -1480,9 +1507,8 @@ impl GuidedLoftSurface {
         let reference: [f64; 3] = std::array::from_fn(|k| (first[k].lo() + first[k].hi()) / 2.0);
         let mut value = reference.map(Range::point);
         let mut slope = [Range::point(0.0); 3];
-        for (j, weight) in self.loft.blend().weights().iter().enumerate() {
+        for (j, &[l, dl]) in weights.iter().enumerate() {
             let b = relative(j);
-            let (l, dl) = (weight.value_range(v0, v1), weight.slope_range(v0, v1));
             for k in 0..3 {
                 let about = Range::new(b[k].lo() - reference[k], b[k].hi() - reference[k]);
                 value[k] = value[k].plus(l.times(about));
@@ -1503,28 +1529,59 @@ impl GuidedLoftSurface {
         }))
     }
 
+    /// The box of [`SurfaceEval::bounding_box`] over `region` ([`GuidedLoftSurface::box_and_enclosures`]).
+    fn box_of(&self, region: Box2) -> Box3 {
+        self.box_and_enclosures(region).0
+    }
+
+    /// The box of [`SurfaceEval::bounding_box`] over `region`, and the enclosures of [`GuidedLoftSurface::enclosures`]
+    /// over the whole region where the box was built from them in one piece (one span in v, no halving by the turn),
+    /// so that a caller who needs both ([`SurfaceEval::first_order_enclosures`]) does not compute them twice; the same
+    /// bits as computed again.
+    fn box_and_enclosures(&self, region: Box2) -> (Box3, Option<Enclosures>) {
+        let (v0, v1) = (region.min.y, region.max.y);
+        if !(v0.is_finite() && v1.is_finite()) || is_sliver(v0, v1) {
+            let (b, whole) = self.box_of_span(region);
+            return (b, Some(whole));
+        }
+        let (_, vs) = self.spans(region);
+        if let [_, _] = vs.as_slice() {
+            return self.box_of_turn(region, 0);
+        }
+        let b = vs.windows(2).fold(Box3::empty(), |b, w| {
+            let piece = Box2::new(Vec2::new(region.min.x, w[0]), Vec2::new(region.max.x, w[1]));
+            b.union(&self.box_of_turn(piece, 0).0)
+        });
+        (b, None)
+    }
+
     /// The box of [`SurfaceEval::bounding_box`] over `region`, halved in v from `depth` on down to
     /// [`ENCLOSURE_HALVINGS`] where the chord of the map turns by more than [`ENCLOSURE_TURN`] over it
-    /// ([`GuidedLoftSurface::turns_far`]), the halves united.
-    fn box_of_turn(&self, region: Box2, depth: usize) -> Box3 {
+    /// ([`GuidedLoftSurface::turns_far`]), the halves united; and the enclosures over `region` where it was not halved.
+    fn box_of_turn(&self, region: Box2, depth: usize) -> (Box3, Option<Enclosures>) {
         let (v0, v1) = (region.min.y, region.max.y);
         if depth == ENCLOSURE_HALVINGS || is_sliver(v0, v1) || !self.turns_far(v0, v1) {
-            return self.box_of_span(region);
+            let (b, whole) = self.box_of_span(region);
+            return (b, Some(whole));
         }
         let middle = (v0 + v1) / 2.0;
         let lower = Box2::new(region.min, Vec2::new(region.max.x, middle));
         let upper = Box2::new(Vec2::new(region.min.x, middle), region.max);
-        self.box_of_turn(lower, depth + 1)
-            .union(&self.box_of_turn(upper, depth + 1))
+        let b = self
+            .box_of_turn(lower, depth + 1)
+            .0
+            .union(&self.box_of_turn(upper, depth + 1).0);
+        (b, None)
     }
 
     /// The box of [`SurfaceEval::bounding_box`] over `region` in one piece: the common part of the enclosure and of the
-    /// centred form.
-    fn box_of_span(&self, region: Box2) -> Box3 {
-        let (value, su, sv) = self.enclosures(region);
+    /// centred form; and the enclosures over `region` it was built from.
+    fn box_of_span(&self, region: Box2) -> (Box3, Enclosures) {
+        let whole = self.enclosures(region);
+        let (value, su, sv) = whole;
         let half = (region.max - region.min) * 0.5;
         if !(half.x.is_finite() && half.y.is_finite()) {
-            return box3(value);
+            return (box3(value), whole);
         }
         let middle = (region.min + region.max) * 0.5;
         let centre = self.eval(middle.x, middle.y);
@@ -1535,7 +1592,7 @@ impl GuidedLoftSurface {
             let centred = Range::point(centre.component(k)).plus(spread);
             value[k].meet_exact(centred).unwrap_or(value[k])
         });
-        box3(ranges)
+        (box3(ranges), whole)
     }
 
     /// The bounds of the higher derivatives over `region` in one piece ([`SurfaceEval::higher_derivative_bounds`]), and
@@ -1624,60 +1681,27 @@ impl GuidedLoftSurface {
         bounds
     }
 
-    /// The deviations of the guides.
-    fn deviations(&self) -> Vec<&Deviation> {
-        match &self.moves {
-            Moves::Ring { deviation, .. } => vec![deviation],
-            Moves::Span { deviations, .. } => deviations.iter().flatten().collect(),
-        }
-    }
-}
-
-impl SurfaceEval for GuidedLoftSurface {
-    /// The section itself at a node, bit for bit as the loft gives it; otherwise P + δ + M (L − P) + c.
-    fn eval(&self, u: f64, v: f64) -> Vec3 {
-        let point = self.loft.eval(u, v);
-        let blend = self.loft.blend();
-        if blend.node_at(v).is_some() {
-            return point;
-        }
-        let motion = self.motion(
-            |values| Jet3::<f64, 1>::of([weighted(blend, values, v, 0)[0]]),
-            |d| Jet3::of([d.jet(blend, v, 0).at(0)]),
-        );
-        let moved = Jet3::of([point])
-            .minus(motion.anchor)
-            .mapped(&motion.map)
-            .plus(motion.anchor)
-            .plus(motion.moved)
-            .at(0);
-        match motion.rest {
-            Some((ra, rb)) => {
-                let (f, _) = self.fraction(u);
-                moved + ra.at(0) * (1.0 - f) + rb.at(0) * f
-            }
-            None => moved,
-        }
-    }
-
-    /// ∂u^i ∂v^k S by the rule of Leibniz on jets in v: for i > 0 the jet of M times that of ∂u^i L, for i = 0 that of
-    /// M times L − P plus those of P and δ; the rest where there is one, linear in u. At a node the derivatives along u
-    /// alone are those of the section, bit for bit. One evaluation of the loft and of each guide, no allocation.
-    fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
+    /// [`SurfaceEval::derivatives`] up to the order N − 1, on jets of length N.
+    ///
+    /// # Preconditions
+    /// 1 ≤ N ≤ [`MAX_DERIVATIVE_ORDER`] + 1.
+    fn derivatives_to<const N: usize>(&self, u: f64, v: f64) -> SurfaceDerivatives {
+        let order = N - 1;
         let blend = self.loft.blend();
         let node = blend.node_at(v).is_some();
-        let s = self.loft.derivatives(u, v, order);
-        let motion = self.motion(
-            |values| Jet3::of(weighted(blend, values, v, order)),
-            |d| d.jet(blend, v, order),
-        );
+        let (s, motion) = blend.with_derivatives_at::<N, _>(v, |weights| {
+            (
+                self.loft.derivatives_weighted(u, v, weights),
+                self.motion(|values| Jet3::of(weighted(weights, values)), |d| d.jet(weights, v)),
+            )
+        });
         let (p, m) = (motion.anchor, &motion.map);
         let (f, slope) = self.fraction(u);
         let mut d = SurfaceDerivatives::new(order);
         for i in 0..=order {
-            let along: [Vec3; POINT_JET] =
-                std::array::from_fn(|k| if k + i <= order { s.at(i, k) } else { Vec3::ZERO });
-            let x = Jet3::of(along);
+            let x = Jet3::of(std::array::from_fn(|k| {
+                if k + i <= order { s.at(i, k) } else { Vec3::ZERO }
+            }));
             // The rest c = (1 − f) r_a + f r_b, linear in u: c_u = (f₁ − f₀)(r_b − r_a), nothing beyond.
             let rest = motion.rest.map(|(ra, rb)| match i {
                 0 => ra.times(Jet::constant(1.0 - f)).plus(rb.times(Jet::constant(f))),
@@ -1700,6 +1724,60 @@ impl SurfaceEval for GuidedLoftSurface {
         d
     }
 
+    /// The deviations of the guides.
+    fn deviations(&self) -> Vec<&Deviation> {
+        match &self.moves {
+            Moves::Ring { deviation, .. } => vec![deviation],
+            Moves::Span { deviations, .. } => deviations.iter().flatten().collect(),
+        }
+    }
+}
+
+impl SurfaceEval for GuidedLoftSurface {
+    /// The section itself at a node, bit for bit as the loft gives it; otherwise P + δ + M (L − P) + c.
+    fn eval(&self, u: f64, v: f64) -> Vec3 {
+        let blend = self.loft.blend();
+        if blend.node_at(v).is_some() {
+            return self.loft.eval(u, v);
+        }
+        let (point, motion) = blend.with_derivatives_at::<1, _>(v, |weights| {
+            (
+                self.loft.eval_weighted(u, weights),
+                self.motion(|values| Jet3::of(weighted(weights, values)), |d| d.jet(weights, v)),
+            )
+        });
+        let moved = Jet3::of([point])
+            .minus(motion.anchor)
+            .mapped(&motion.map)
+            .plus(motion.anchor)
+            .plus(motion.moved)
+            .at(0);
+        match motion.rest {
+            Some((ra, rb)) => {
+                let (f, _) = self.fraction(u);
+                moved + ra.at(0) * (1.0 - f) + rb.at(0) * f
+            }
+            None => moved,
+        }
+    }
+
+    /// ∂u^i ∂v^k S by the rule of Leibniz on jets in v: for i > 0 the jet of M times that of ∂u^i L, for i = 0 that of
+    /// M times L − P plus those of P and δ; the rest where there is one, linear in u. At a node the derivatives along u
+    /// alone are those of the section, bit for bit. One evaluation of the loft, of each weight and of each guide, on
+    /// jets as long as the order asks ([`GuidedLoftSurface::derivatives_to`]), no allocation.
+    ///
+    /// Decision: jets of the length of the order asked, dispatched to a length known at compile time, not of the
+    /// longest always: a product of jets costs the square of their length, and most calls ask for the first
+    /// derivatives, for which jets of the third cost four times the work. The places up to the order are the same bits
+    /// in either.
+    fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
+        match order {
+            0 => self.derivatives_to::<1>(u, v),
+            1 => self.derivatives_to::<2>(u, v),
+            2 => self.derivatives_to::<3>(u, v),
+            _ => self.derivatives_to::<{ MAX_DERIVATIVE_ORDER + 1 }>(u, v),
+        }
+    }
     fn normal(&self, u: f64, v: f64) -> Vec3 {
         let d = self.derivatives(u, v, 1);
         d.at(1, 0)
@@ -1761,15 +1839,7 @@ impl SurfaceEval for GuidedLoftSurface {
     /// surface even over a small region; the centred form multiplies the overestimation only by the size of the region
     /// and closes in on the surface quadratically.
     fn bounding_box(&self, region: Box2) -> Box3 {
-        let (v0, v1) = (region.min.y, region.max.y);
-        if !(v0.is_finite() && v1.is_finite()) || is_sliver(v0, v1) {
-            return self.box_of_span(region);
-        }
-        let (_, vs) = self.spans(region);
-        vs.windows(2).fold(Box3::empty(), |b, w| {
-            let piece = Box2::new(Vec2::new(region.min.x, w[0]), Vec2::new(region.max.x, w[1]));
-            b.union(&self.box_of_turn(piece, 0))
-        })
+        self.box_of(region)
     }
 
     /// The extents of one box ([`SurfaceEval::bounding_box`]) along each of `ds`: the same values as one box per
@@ -1783,11 +1853,27 @@ impl SurfaceEval for GuidedLoftSurface {
     /// ([`cross_of_ranges`]); no statement where the box holds the origin or is unbounded.
     fn normal_cone(&self, region: Box2) -> NormalCone {
         let (_, su, sv) = self.enclosures(region);
-        let normals = box3(cross_of_ranges(su, sv));
-        if !normals.is_finite() || normals.contains(Vec3::ZERO) {
-            return NormalCone::all();
+        cone_of_ranges(su, sv)
+    }
+
+    /// The four from the work of two: the box with the enclosures of the region where it built them in one piece
+    /// ([`GuidedLoftSurface::box_and_enclosures`]), else the enclosures once more; the cone and the bounds from those
+    /// enclosures, and the extents of the oriented box from the box. The same bits as each method gives.
+    ///
+    /// Decision: shared here, not cached on the surface per region. A node of a search is enclosed once with all four,
+    /// and each of them computed the interval arithmetic of the map again (the oriented box through the box), four
+    /// times per node; a cache keyed by the region would keep every region ever asked for with the surface.
+    fn first_order_enclosures(&self, region: Box2) -> FirstOrderEnclosures {
+        let (space, whole) = self.box_and_enclosures(region);
+        let (_, su, sv) = whole.unwrap_or_else(|| self.enclosures(region));
+        FirstOrderEnclosures {
+            space,
+            oriented: oriented_box_with(self, region, |axes| {
+                axes.iter().map(|&d| space.extent_along(d)).collect()
+            }),
+            cone: cone_of_ranges(su, sv),
+            derivatives: Some(Vec2::new(longest(&su), longest(&sv))),
         }
-        cone_of(normals.corners().into_iter())
     }
 
     /// Those of the loft, and in v the boundaries of the spans of the guides mapped to v by their runs, merged and

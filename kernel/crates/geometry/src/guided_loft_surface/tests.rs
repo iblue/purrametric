@@ -1015,3 +1015,47 @@ fn the_cost_of_the_bounds_of_a_guided_loft() {
         );
     }
 }
+
+#[test]
+fn the_derivatives_of_each_order_are_those_of_the_highest_bit_for_bit() {
+    // The jets of a lower order are the special case; the places they compute are those of the jets of the highest.
+    for s in surfaces() {
+        for (u, v) in grid(&s) {
+            let all = s.derivatives(u, v, MAX_DERIVATIVE_ORDER);
+            for order in 0..MAX_DERIVATIVE_ORDER {
+                let d = s.derivatives(u, v, order);
+                for i in 0..=order {
+                    for j in 0..=order - i {
+                        assert_eq!(
+                            d.at(i, j),
+                            all.at(i, j),
+                            "{s} ({i}, {j}) of order {order} at ({u}, {v})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_enclosures_of_the_first_order_together_are_each_as_its_own_method_gives() {
+    for s in surfaces() {
+        let whole = s.defined_range();
+        let (lo, hi) = (whole.min, whole.max);
+        let level = lo.y + (hi.y - lo.y) * 0.3;
+        let regions = [
+            whole,
+            Box2::new(lo + (hi - lo) * 0.4, lo + (hi - lo) * 0.45),
+            Box2::new(lo, lo + (hi - lo) * 0.5),
+            Box2::new(Vec2::new(lo.x, level), Vec2::new(hi.x, level)),
+        ];
+        for region in regions {
+            let together = s.first_order_enclosures(region);
+            assert_eq!(together.space, s.bounding_box(region), "{s} over {region:?}");
+            assert_eq!(together.oriented, s.oriented_box(region), "{s} over {region:?}");
+            assert_eq!(together.cone, s.normal_cone(region), "{s} over {region:?}");
+            assert_eq!(together.derivatives, s.derivative_bounds(region), "{s} over {region:?}");
+        }
+    }
+}

@@ -29,6 +29,10 @@ pub trait JetScalar: Copy {
     /// The product.
     fn times(self, other: Self) -> Self;
 
+    /// The product with the number `factor`: the same as the product with the constant `factor`, for less work over
+    /// ranges (two products instead of four and their hull).
+    fn scaled(self, factor: f64) -> Self;
+
     /// The quotient. Over ranges every number where the range of the divisor holds 0.
     fn over(self, other: Self) -> Self;
 
@@ -38,36 +42,49 @@ pub trait JetScalar: Copy {
 }
 
 impl JetScalar for f64 {
+    #[inline]
     fn constant(value: f64) -> f64 {
         value
     }
 
+    #[inline]
     fn plus(self, other: f64) -> f64 {
         self + other
     }
 
+    #[inline]
     fn minus(self, other: f64) -> f64 {
         self - other
     }
 
+    #[inline]
     fn times(self, other: f64) -> f64 {
         self * other
     }
 
+    #[inline]
+    fn scaled(self, factor: f64) -> f64 {
+        self * factor
+    }
+
+    #[inline]
     fn over(self, other: f64) -> f64 {
         self / other
     }
 
+    #[inline]
     fn root(self) -> f64 {
         sqrt(self)
     }
 }
 
 impl JetScalar for Range {
+    #[inline]
     fn constant(value: f64) -> Range {
         Range::point(value)
     }
 
+    #[inline]
     fn plus(self, other: Range) -> Range {
         Range::plus(self, other)
     }
@@ -76,15 +93,24 @@ impl JetScalar for Range {
     ///
     /// # Preconditions
     /// No infinite ends of equal sign meet: ∞ − ∞ has no value.
+    #[inline]
     fn minus(self, other: Range) -> Range {
         Range::new(self.lo() - other.hi(), self.hi() - other.lo())
     }
 
+    #[inline]
     fn times(self, other: Range) -> Range {
         Range::times(self, other)
     }
 
+    /// {factor · s} ([`Range::scaled`]), the same ends as the product with the range of the one point `factor`.
+    #[inline]
+    fn scaled(self, factor: f64) -> Range {
+        Range::scaled(self, factor)
+    }
+
     /// The product with the range of the reciprocals of `other`, [1 / hi, 1 / lo] where `other` lies on one side of 0.
+    #[inline]
     fn over(self, other: Range) -> Range {
         let (lo, hi) = other.ends();
         let side = |end: f64| {
@@ -100,6 +126,7 @@ impl JetScalar for Range {
         }
     }
 
+    #[inline]
     fn root(self) -> Range {
         let at_least_zero = |x: f64| {
             larger_exact(
@@ -201,14 +228,18 @@ impl<T: JetScalar, const N: usize> Jet<T, N> {
     pub fn times(self, other: Jet<T, N>) -> Jet<T, N> {
         Jet::new(std::array::from_fn(|n| {
             (0..=n).fold(T::constant(0.0), |sum, k| {
-                sum.plus(T::constant(binomial(n, k)).times(self.derivatives[k].times(other.derivatives[n - k])))
+                sum.plus(
+                    self.derivatives[k]
+                        .times(other.derivatives[n - k])
+                        .scaled(binomial(n, k)),
+                )
             })
         }))
     }
 
     /// The jet of the product with the number `factor`.
     pub fn scaled(self, factor: f64) -> Jet<T, N> {
-        Jet::new(self.derivatives.map(|d| d.times(T::constant(factor))))
+        Jet::new(self.derivatives.map(|d| d.scaled(factor)))
     }
 
     /// The jet of the reciprocal: from r · g = 1, r⁽ⁿ⁾ = −Σₖ₍ₖ<ₙ₎ C(n, k) r⁽ᵏ⁾ g⁽ⁿ⁻ᵏ⁾ / g.
@@ -224,7 +255,7 @@ impl<T: JetScalar, const N: usize> Jet<T, N> {
         r[0] = T::constant(1.0).over(g[0]);
         for n in 1..N {
             let sum = (0..n).fold(T::constant(0.0), |sum, k| {
-                sum.plus(T::constant(binomial(n, k)).times(r[k].times(g[n - k])))
+                sum.plus(r[k].times(g[n - k]).scaled(binomial(n, k)))
             });
             r[n] = T::constant(0.0).minus(sum).over(g[0]);
         }
@@ -271,7 +302,7 @@ impl<T: JetScalar, const N: usize> Jet<T, N> {
         let twice = s[0].plus(s[0]);
         for n in 1..N {
             let sum = (1..n).fold(T::constant(0.0), |sum, k| {
-                sum.plus(T::constant(binomial(n, k)).times(s[k].times(s[n - k])))
+                sum.plus(s[k].times(s[n - k]).scaled(binomial(n, k)))
             });
             s[n] = f[n].minus(sum).over(twice);
         }
@@ -525,6 +556,21 @@ mod tests {
                     assert!(lo <= value && value <= hi, "{value} in [{lo}, {hi}]");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn scaling_is_the_product_with_the_constant() {
+        for factor in [2.5, -3.0, 0.0, 1.0] {
+            for r in [
+                Range::new(-1.0, 2.0),
+                Range::new(0.5, 4.0),
+                Range::new(-3.0, -1.0),
+                Range::ALL,
+            ] {
+                assert_eq!(JetScalar::scaled(r, factor), JetScalar::times(r, Range::point(factor)));
+            }
+            assert_eq!(JetScalar::scaled(1.5, factor), 1.5 * factor);
         }
     }
 

@@ -118,7 +118,10 @@ static BINOMIAL_TABLE: [[f64; BINOMIAL_TABLE_SIZE]; BINOMIAL_TABLE_SIZE] = {
 /// patch), where the product with its rounding took a third of the time of the normal.
 ///
 /// # Cost
-/// O(1) up to n = 51, O(min(k, n − k)) beyond.
+/// O(1) up to n = 51, O(min(k, n − k)) beyond. Inlined across crates: the rule of Leibniz on jets
+/// ([`crate::Jet::times`]) asks for it per product with n and k known at compile time, where the lookup folds to a
+/// constant; called, it took 6 % of the evaluation of a guided loft.
+#[inline]
 pub fn binomial(n: usize, k: usize) -> f64 {
     if n < BINOMIAL_TABLE_SIZE {
         return if k > n { 0.0 } else { BINOMIAL_TABLE[n][k] };

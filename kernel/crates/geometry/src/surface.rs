@@ -20,7 +20,7 @@ use crate::curve::Curve;
 use crate::cylinder::Cylinder;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, ParameterAxis, SurfaceSide};
-use crate::eval::{AnalyticSurface, SurfaceEval};
+use crate::eval::{AnalyticSurface, FirstOrderEnclosures, SurfaceEval};
 use crate::extrusion::ExtrusionSurface;
 use crate::frame::assert_rigid;
 use crate::guided_loft_surface::GuidedLoftSurface;
@@ -137,6 +137,10 @@ impl SurfaceEval for Surface {
 
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
         each!(self, s => s.derivative_bounds(region))
+    }
+
+    fn first_order_enclosures(&self, region: Box2) -> FirstOrderEnclosures {
+        each!(self, s => s.first_order_enclosures(region))
     }
 
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {

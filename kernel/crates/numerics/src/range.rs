@@ -286,13 +286,12 @@ impl Range {
     /// ```
     #[inline]
     pub fn times(self, other: Range) -> Range {
-        let corners = [
-            product_of_bounds(self.lo, other.lo),
-            product_of_bounds(self.lo, other.hi),
-            product_of_bounds(self.hi, other.lo),
-            product_of_bounds(self.hi, other.hi),
-        ];
-        Range::hull(corners).expect("four products are a value at least")
+        // The hull of the four products, in the order of [`Range::hull`] and so with its bits, written out: the fold of
+        // the hull was not inlined and took a tenth of the enclosures of a guided loft.
+        Range::point(product_of_bounds(self.lo, other.lo))
+            .union(Range::point(product_of_bounds(self.lo, other.hi)))
+            .union(Range::point(product_of_bounds(self.hi, other.lo)))
+            .union(Range::point(product_of_bounds(self.hi, other.hi)))
     }
 
     /// The inner ends of two ranges of one parameter: the later start and the earlier end. They may lie past each other,

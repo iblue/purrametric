@@ -827,3 +827,82 @@ fn the_spans_of_a_line_under_a_map_that_folds_end_where_it_folds() {
         "{width} against {regular:?}"
     );
 }
+
+#[test]
+fn the_derivatives_of_the_weights_at_once_are_those_of_each_weight_on_the_stack_and_beyond() {
+    // Ten sections spill beyond the stack: the special case of few is tested against the general one of many.
+    let nodes: Vec<f64> = (0..10).map(|j| f64::from(j) * 0.7).collect();
+    for blend in [LoftBlend::new(&nodes[..3]), LoftBlend::new(&nodes)] {
+        for v in [-0.5, 0.0, 0.3, 1.4, 2.0, 6.3, 7.0] {
+            let all = blend.with_derivatives_at::<4, _>(v, <[[f64; 4]]>::to_vec);
+            assert_eq!(all.len(), blend.weights().len());
+            for (l, w) in all.iter().zip(blend.weights()) {
+                assert_eq!(l[..], w.derivatives_at(v, 3)[..4], "at {v}");
+            }
+            let first = blend.with_derivatives_at::<2, _>(v, <[[f64; 2]]>::to_vec);
+            for (l, w) in first.iter().zip(blend.weights()) {
+                assert_eq!(l[..], w.derivatives_at(v, 1)[..2], "at {v}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_point_and_the_derivatives_from_given_weights_are_those_of_the_surface() {
+    for s in lofts() {
+        for (u, v) in [(0.2, 0.3), (0.7, 0.55), (0.5, top(&s) * 0.8)] {
+            let point = s.blend().with_derivatives_at::<1, _>(v, |w| s.eval_weighted(u, w));
+            assert_eq!(point, s.eval(u, v));
+            let given = s
+                .blend()
+                .with_derivatives_at::<3, _>(v, |w| s.derivatives_weighted(u, v, w));
+            let d = s.derivatives(u, v, 2);
+            for i in 0..=2 {
+                for j in 0..=2 - i {
+                    assert_eq!(given.at(i, j), d.at(i, j), "({i}, {j}) at ({u}, {v})");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_derivative_ranges_from_the_ranges_of_the_sections_hold_the_samples() {
+    for s in lofts() {
+        let (u0, u1, v0, v1) = (0.2, 0.6, 0.1, top(&s) * 0.7);
+        let sections = s.section_ranges(u0, u1);
+        assert_eq!(sections.len(), s.sections().len());
+        let weights: Vec<[Range; 2]> = s
+            .blend()
+            .weights()
+            .iter()
+            .map(|w| [w.value_range(v0, v1), w.slope_range(v0, v1)])
+            .collect();
+        let (su, sv) = LoftSurface::derivative_ranges_of(&sections, &weights);
+        let region = Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
+        assert_eq!((su, sv), s.derivative_ranges(region));
+        for i in 0..=4 {
+            for j in 0..=4 {
+                let (u, v) = (u0 + (u1 - u0) * f64::from(i) / 4.0, v0 + (v1 - v0) * f64::from(j) / 4.0);
+                let d = s.derivatives(u, v, 1);
+                for k in 0..3 {
+                    let (a, b) = (d.at(1, 0).component(k), d.at(0, 1).component(k));
+                    assert!(su[k].lo() - 1e-12 <= a && a <= su[k].hi() + 1e-12, "S_u at ({u}, {v})");
+                    assert!(sv[k].lo() - 1e-12 <= b && b <= sv[k].hi() + 1e-12, "S_v at ({u}, {v})");
+                }
+                let p = s.eval(u, v);
+                for (k, section) in sections.iter().enumerate() {
+                    let q = s.sections()[k].point(u);
+                    for c in 0..3 {
+                        let x = q.component(c);
+                        let r = section.value[c];
+                        assert!(
+                            r.lo() - 1e-12 <= x && x <= r.hi() + 1e-12,
+                            "{p:?}: {x} in {r:?} of section {k}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

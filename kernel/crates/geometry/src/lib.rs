@@ -125,7 +125,9 @@ pub use derivatives::{
 pub use domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SEARCH_WINDOW_SPANS, SurfaceSide};
 pub use ellipse::Ellipse;
 pub use ellipse2::Ellipse2;
-pub use eval::{AnalyticSurface, CurveEval, PCurveEval, ParameterScales, SCALE_SAMPLES, SurfaceEval};
+pub use eval::{
+    AnalyticSurface, CurveEval, FirstOrderEnclosures, PCurveEval, ParameterScales, SCALE_SAMPLES, SurfaceEval,
+};
 pub use extrusion::ExtrusionSurface;
 pub use fit::{
     FIT_ACCURACY, FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN, FIT_STALLED_HALVINGS,

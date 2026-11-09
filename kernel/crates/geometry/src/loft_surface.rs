@@ -58,6 +58,11 @@ const MONOTONE_SLOPE: f64 = 3.0;
 /// that is C2 across its nodes. Follows from the continuity every surface has within a face.
 const INTERPOLATION_DEGREE: usize = 3;
 
+/// The most weights whose derivatives at one v [`LoftBlend::with_derivatives_at`] keeps on the stack: eight, more
+/// sections than the lofts of the parts have (two to four); a loft of more takes one allocation per evaluation. Depends
+/// on nothing else.
+const INLINE_WEIGHTS: usize = 8;
+
 /// The map φ: [0, 1] → [t_start, t_end] from the parameter u of a loft surface to the parameter of the curve of one
 /// section, strictly monotone; t_start > t_end where the piece runs against its curve. Beyond [0, 1] it continues by
 /// the rule of the extension of a NURBS, of which a cubic over [0, 1] is one knot interval: an affine map as its line,
@@ -1292,6 +1297,45 @@ impl LoftBlend {
         &self.weights
     }
 
+    /// `f` of the derivatives of every weight at `v` up to the order N − 1, entry j those of Lⱼ, place k the k-th
+    /// ([`Nurbs::derivatives_at`], the same bits): for an evaluation that sums several values over the weights at one
+    /// v (a guided loft sums its anchors, chords, normals and the points of each guide), which so evaluates each weight
+    /// once instead of once per sum.
+    ///
+    /// # Parameters
+    /// - `v`: the parameter across the sections.
+    /// - `f`: what is computed from the derivatives of the weights.
+    ///
+    /// # Returns
+    /// What `f` returns.
+    ///
+    /// # Preconditions
+    /// 1 ≤ N ≤ [`MAX_DERIVATIVE_ORDER`] + 1.
+    ///
+    /// # Cost
+    /// One evaluation per weight; on the stack up to [`INLINE_WEIGHTS`] weights, one allocation beyond.
+    pub(crate) fn with_derivatives_at<const N: usize, R>(&self, v: f64, f: impl FnOnce(&[[f64; N]]) -> R) -> R {
+        assert!(
+            (1..=MAX_DERIVATIVE_ORDER + 1).contains(&N),
+            "derivatives of the weights up to the order {MAX_DERIVATIVE_ORDER}, asked for {}",
+            N - 1
+        );
+        let jet = |w: &Nurbs<f64>| {
+            let d = w.derivatives_at(v, N - 1);
+            std::array::from_fn(|k| d[k])
+        };
+        let count = self.weights.len();
+        if count <= INLINE_WEIGHTS {
+            let mut inline = [[0.0; N]; INLINE_WEIGHTS];
+            for (slot, w) in inline.iter_mut().zip(&self.weights) {
+                *slot = jet(w);
+            }
+            f(&inline[..count])
+        } else {
+            f(&self.weights.iter().map(jet).collect::<Vec<_>>())
+        }
+    }
+
     /// The index of the node that is exactly `v`, if one is: there the surface is the piece of that section, bit for
     /// bit, where the weights would give it only within their rounding.
     ///
@@ -1374,6 +1418,19 @@ fn middle_of(r: &[Range; 3]) -> Vec3 {
     } else {
         Vec3::ZERO
     }
+}
+
+/// The ranges of the coordinates of a piece of a section and of its derivative over a range of u
+/// ([`LoftSurface::section_ranges`]).
+///
+/// # Cost
+/// 96 bytes, `Copy`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SectionRanges {
+    /// Of the piece, its box ([`LoftSection::bounding_box`]).
+    pub(crate) value: [Range; 3],
+    /// Of its derivative ([`LoftSection::derivative_ranges`]).
+    pub(crate) slope: [Range; 3],
 }
 
 /// `sum` plus the ranges of `weight` times (`ranges` − `reference`), per coordinate by interval arithmetic.
@@ -1582,24 +1639,52 @@ impl LoftSurface {
     /// spread of the sections about it.
     pub(crate) fn derivative_ranges(&self, region: Box2) -> ([Range; 3], [Range; 3]) {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
-        let first = &self.sections[0];
-        let reference = middle_of(&ranges_of(&first.bounding_box(u0, u1)));
-        let slope_reference = middle_of(&first.derivative_ranges(u0, u1));
+        let weights: Vec<[Range; 2]> = self
+            .blend
+            .weights()
+            .iter()
+            .map(|w| [w.value_range(v0, v1), w.slope_range(v0, v1)])
+            .collect();
+        LoftSurface::derivative_ranges_of(&self.section_ranges(u0, u1), &weights)
+    }
+
+    /// Per section the ranges of the coordinates of its piece and of its derivative over [u0, u1]
+    /// ([`LoftSection::bounding_box`], [`LoftSection::derivative_ranges`]): what the enclosures of the loft over a
+    /// region with that range of u take from its sections, computed once for all of them.
+    ///
+    /// # Preconditions
+    /// u0 ≤ u1; [u0, u1] lies in the domain of every section.
+    ///
+    /// # Cost
+    /// A box and a derivative box per section; one allocation.
+    pub(crate) fn section_ranges(&self, u0: f64, u1: f64) -> Vec<SectionRanges> {
+        self.sections
+            .iter()
+            .map(|s| SectionRanges {
+                value: ranges_of(&s.bounding_box(u0, u1)),
+                slope: s.derivative_ranges(u0, u1),
+            })
+            .collect()
+    }
+
+    /// [`LoftSurface::derivative_ranges`] from the ranges of the sections over the range of u (`sections`,
+    /// [`LoftSurface::section_ranges`]) and per weight the ranges of its value and its slope over the range of v
+    /// (`weights`, [`Nurbs::value_range`] and [`Nurbs::slope_range`]): the same bits, for a caller that has them at
+    /// hand (a guided loft, which encloses its pieces about its anchors with them as well).
+    ///
+    /// # Preconditions
+    /// One entry per section in each.
+    ///
+    /// # Cost
+    /// O(sections) interval arithmetic, no allocation.
+    pub(crate) fn derivative_ranges_of(sections: &[SectionRanges], weights: &[[Range; 2]]) -> ([Range; 3], [Range; 3]) {
+        let reference = middle_of(&sections[0].value);
+        let slope_reference = middle_of(&sections[0].slope);
         let mut su = <[f64; 3]>::from(slope_reference).map(Range::point);
         let mut sv = [Range::point(0.0); 3];
-        for (section, weight) in self.sections.iter().zip(self.blend.weights()) {
-            add_weighted(
-                &mut su,
-                weight.value_range(v0, v1),
-                &section.derivative_ranges(u0, u1),
-                slope_reference,
-            );
-            add_weighted(
-                &mut sv,
-                weight.slope_range(v0, v1),
-                &ranges_of(&section.bounding_box(u0, u1)),
-                reference,
-            );
+        for (section, [value, slope]) in sections.iter().zip(weights) {
+            add_weighted(&mut su, *value, &section.slope, slope_reference);
+            add_weighted(&mut sv, *slope, &section.value, reference);
         }
         (su, sv)
     }
@@ -1644,30 +1729,43 @@ impl LoftSurface {
         let curve = NurbsCurve::wound(Arc::new(knots), n.points().to_vec(), n.weights().to_vec(), n.winding()).ok()?;
         Some(Curve::Nurbs(Arc::new(curve)))
     }
-}
 
-impl SurfaceEval for LoftSurface {
-    /// The section itself at a node, bit for bit; otherwise Σⱼ Lⱼ(v) · Pⱼ(u).
-    fn eval(&self, u: f64, v: f64) -> Vec3 {
-        if let Some(j) = self.blend.node_at(v) {
-            return self.sections[j].point(u);
-        }
+    /// Σⱼ Lⱼ(v) · Pⱼ(u) with the values `weights` of the weights at v ([`LoftBlend::with_derivatives_at`]), entry j
+    /// that of Lⱼ: [`SurfaceEval::eval`] away from a node, the same bits, for a caller that has the weights at hand (a
+    /// guided loft, which sums its anchors over them as well).
+    ///
+    /// # Preconditions
+    /// One entry per section; `weights` are those at a v that is no node.
+    ///
+    /// # Cost
+    /// One point per section, no allocation.
+    pub(crate) fn eval_weighted(&self, u: f64, weights: &[[f64; 1]]) -> Vec3 {
         self.sections
             .iter()
-            .zip(self.blend.weights())
-            .fold(Vec3::ZERO, |sum, (section, weight)| {
-                sum + section.point(u) * weight.eval(v)
-            })
+            .zip(weights)
+            .fold(Vec3::ZERO, |sum, (section, l)| sum + section.point(u) * l[0])
     }
 
-    /// ∂u^i ∂v^m S = Σⱼ Lⱼ^(m)(v) · Pⱼ^(i)(u) ([`LoftSection::derivatives`]); at a node the derivatives along u are
-    /// those of the section there, bit for bit. One evaluation per section and weight, no allocation.
-    fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
+    /// [`SurfaceEval::derivatives`] up to the order N − 1 at (u, v) with the derivatives `weights` of the weights at v
+    /// ([`LoftBlend::with_derivatives_at`]), entry j those of Lⱼ: the same bits, for a caller that has the weights at
+    /// hand (a guided loft, which sums its anchors over them as well).
+    ///
+    /// # Preconditions
+    /// One entry per section, those at v; 1 ≤ N ≤ [`MAX_DERIVATIVE_ORDER`] + 1.
+    ///
+    /// # Cost
+    /// One evaluation per section, no allocation.
+    pub(crate) fn derivatives_weighted<const N: usize>(
+        &self,
+        u: f64,
+        v: f64,
+        weights: &[[f64; N]],
+    ) -> SurfaceDerivatives {
+        let order = N - 1;
         let node = self.blend.node_at(v);
         let mut sum = [[Vec3::ZERO; MAX_DERIVATIVE_ORDER + 1]; MAX_DERIVATIVE_ORDER + 1];
-        for (j, (section, weight)) in self.sections.iter().zip(self.blend.weights()).enumerate() {
+        for (j, (section, l)) in self.sections.iter().zip(weights).enumerate() {
             let p = section.derivatives(u, order);
-            let l = weight.derivatives_at(v, order);
             for i in 0..=order {
                 for m in 0..=order - i {
                     match (m, node) {
@@ -1685,6 +1783,38 @@ impl SurfaceEval for LoftSurface {
             }
         }
         d
+    }
+}
+
+impl SurfaceEval for LoftSurface {
+    /// The section itself at a node, bit for bit; otherwise Σⱼ Lⱼ(v) · Pⱼ(u) ([`LoftSurface::eval_weighted`]).
+    fn eval(&self, u: f64, v: f64) -> Vec3 {
+        if let Some(j) = self.blend.node_at(v) {
+            return self.sections[j].point(u);
+        }
+        self.blend
+            .with_derivatives_at::<1, _>(v, |weights| self.eval_weighted(u, weights))
+    }
+
+    /// ∂u^i ∂v^m S = Σⱼ Lⱼ^(m)(v) · Pⱼ^(i)(u) ([`LoftSection::derivatives`]); at a node the derivatives along u are
+    /// those of the section there, bit for bit. One evaluation per section and weight, no allocation
+    /// ([`LoftSurface::derivatives_weighted`]).
+    fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
+        let with = |u, v| match order {
+            0 => self
+                .blend
+                .with_derivatives_at::<1, _>(v, |w| self.derivatives_weighted(u, v, w)),
+            1 => self
+                .blend
+                .with_derivatives_at::<2, _>(v, |w| self.derivatives_weighted(u, v, w)),
+            2 => self
+                .blend
+                .with_derivatives_at::<3, _>(v, |w| self.derivatives_weighted(u, v, w)),
+            _ => self
+                .blend
+                .with_derivatives_at::<{ MAX_DERIVATIVE_ORDER + 1 }, _>(v, |w| self.derivatives_weighted(u, v, w)),
+        };
+        with(u, v)
     }
 
     fn normal(&self, u: f64, v: f64) -> Vec3 {
