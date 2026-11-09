@@ -150,11 +150,29 @@ pub const BLEND_MARCH_HALVINGS: usize = 10;
 /// step: the polynomial of degree 4 through them, differentiated at the end, exact up to that degree.
 const RUN_OUT_END_RATE: [f64; 5] = [-25.0 / 12.0, 4.0, -3.0, 4.0 / 3.0, -1.0 / 4.0];
 
-/// The step of [`RUN_OUT_END_RATE`] as a fraction of the span of the edge at a run-out. Its error falls with the fifth
-/// power of the step and the system is conditioned like the inverse of the opening, which grows with the distance from
-/// the end, so the cross sections lie where the fit would place its nodes after a few halvings; 32 gives a step of
-/// about 3 % of the span, where the opening of a span that closes linearly still is 3 % of its largest.
+/// The step of [`RUN_OUT_END_RATE`] as a fraction of the stretch from a run-out to the last break of the edge before
+/// it at which the cross section is conditioned ([`RUN_OUT_CONDITIONED_OPENING_SQUARED`]). Its error falls with the
+/// fifth power of the step and the system is conditioned like the inverse of the opening, which grows with the
+/// distance from the end, so the cross sections lie where the fit would place its nodes after a few halvings; 32 gives
+/// a step of about 3 % of the stretch, where the opening of a stretch that closes linearly still is 3 % of its largest.
 const RUN_OUT_SPAN_DIVISOR: f64 = 32.0;
+
+/// The square of the least opening of the supports at a break of the edge beside a run-out up to which the stretch of
+/// [`RUN_OUT_SPAN_DIVISOR`] reaches: the opening is the sine of the angle between the normals of both supports at the
+/// contact points, which closes to 0 at the run-out. The system of the cross section is conditioned like the inverse
+/// of the opening there, so a solution carries what is left of its residual times 1 / opening in its point, and its
+/// derivatives by u, solved with its Jacobian off by that error of the point, carry it times 1 / opening². For those
+/// rates to stay within the accuracy of the fit, the opening² must be at least [`CONDITIONED_CORRECTOR_TARGET`] /
+/// [`crate::FIT_ACCURACY`], 10⁻⁵ (an opening of 3 · 10⁻³): where it is, the system resolves the motion of the circle
+/// that the differences at the end extrapolate.
+///
+/// Why: a trace of an edge that ends where its supports become tangent refines its spans towards that singular end,
+/// and its last span set the step of the rates at the end. On the rim rounded up to the tangent point of its wall with
+/// a boss that span was 2.4 · 10⁻⁵ long, with an opening of 2 · 10⁻⁶ at its break: the cross sections beside the end
+/// turned the plane of the circle by up to 30°, the limit at the run-out came out 12.6° off the cross sections before
+/// them, and the fitted circle left its radius (|Y| up to 1.8 for r = 1.5875) and folded beside the band, which only
+/// the band was measured against. Every intersection with the surface there subdivided down to its limit.
+const RUN_OUT_CONDITIONED_OPENING_SQUARED: f64 = CONDITIONED_CORRECTOR_TARGET / crate::FIT_ACCURACY;
 
 /// The residual a badly conditioned cross section is corrected to, as far as the rounding of the supports allows, in
 /// mm: a thousandth of [`CORRECTOR_TARGET`]. Two systems need it, in which that target leaves the exact cross sections
@@ -1007,6 +1025,31 @@ impl BlendSurface {
             .find_map(|(&end, limit)| limit.as_ref().filter(|_| same_parameter(u, end)))
     }
 
+    /// Whether the cross section of the solution `s` beside a run-out resolves the motion of its circle: the opening of the supports at its contact points, the sine of the angle between their normals, at
+    /// least √[`RUN_OUT_CONDITIONED_OPENING_SQUARED`]. A support with a pole at a contact point gives no opening, and
+    /// the cross section counts as not conditioned.
+    ///
+    /// # Cost
+    /// An evaluation of each support with its first derivatives.
+    fn is_conditioned(&self, s: &Solution) -> bool {
+        let (Some(a), Some(b)) = (
+            self.support_point(0, s.x[0], s.x[1]),
+            self.support_point(1, s.x[2], s.x[3]),
+        ) else {
+            return false;
+        };
+        // The opening is a sine measured from two normals, against a bound of conditioning: within the angular
+        // resolution of the bound either side serves, and the bound is the decision.
+        match compare_with_tolerance(
+            a.normal.cross(b.normal).length(),
+            sqrt(RUN_OUT_CONDITIONED_OPENING_SQUARED),
+            ANGULAR_RESOLUTION,
+        ) {
+            Comparison::Greater | Comparison::Within => true,
+            Comparison::Less => false,
+        }
+    }
+
     /// Whether the supports become tangent at the end `k` of [t0, t1] (0 at t0, 1 at t1), where the band between the
     /// contact curves closes in a point and the surface ends.
     pub fn runs_out(&self, k: usize) -> bool {
@@ -1017,8 +1060,20 @@ impl BlendSurface {
     /// parameters `seeds`: the system is singular there, its centre S + σ·r·n and contact points are known in closed
     /// form, and the motion of the centre, of the circle and of the contact points are the limits of those of the cross
     /// sections that come up to it. All of these are analytic in u across the end, though the Jacobian is not
-    /// invertible there, so they follow from [`RUN_OUT_END_RATE`] over cross sections beside the end, inside the span
-    /// of the edge that ends there.
+    /// invertible there, so they follow from [`RUN_OUT_END_RATE`] over cross sections beside the end, at a step of
+    /// [`RUN_OUT_SPAN_DIVISOR`] of the stretch from the end to the break of the edge nearest to it up to which every
+    /// break from `first` on is conditioned ([`RUN_OUT_CONDITIONED_OPENING_SQUARED`]), from `first` itself where the
+    /// first break is not.
+    ///
+    /// Decision: the stretch up to the last conditioned break, not the last span of the edge. A trace of an edge that
+    /// ends at the tangent point of its supports refines its spans towards that singular end, so the last span can lie
+    /// wholly where the system resolves no rate: 2.4 · 10⁻⁵ long on the rim rounded up to the tangent point of its wall
+    /// with a boss, whose rate at the end came out 12.6° off the cross sections before it. Over the stretch the edge
+    /// joins its pieces at least C2 (a trace) and the differences hold to the order of that join; their accuracy is
+    /// decided by the fit, which measures its last span at its middle. Rejected: the closed form of the second order
+    /// (below); leaving the breaks of the stretch out of the nodes of the fit, which smoothed the circles further but
+    /// stalled the fit of the round of r = 1 of a partly revolved region (a trace joins its pieces only C2, and the
+    /// contact points missed the accuracy beside such a join).
     ///
     /// Decision: rates from differences at the run-out alone, against the rule of closed forms for the nodes of the fit
     /// ([`Self::fit_over`]). The second order of the singular system would need the second fundamental forms of both
@@ -1037,10 +1092,8 @@ impl BlendSurface {
             if k == 0 { self.t0 } else { self.t1 },
             self.edge.spans(self.t0, self.t1),
         );
-        let inner = if k == 0 { breaks[1] } else { breaks[breaks.len() - 2] };
-        let step = (inner - end) / RUN_OUT_SPAN_DIVISOR;
-        // Through the breaks between the start and the end of the range, then the cross sections beside the end from
-        // the far one in.
+        // Through the breaks between the start of the march and the end of the range, then the cross sections beside the
+        // end from the far one in.
         let mut towards: Vec<f64> = breaks
             .iter()
             .copied()
@@ -1050,20 +1103,41 @@ impl BlendSurface {
                         && compare_exact(b, hi, "a break of the edge against the end of a march") == Ordering::Less
                 };
                 if k == 0 {
-                    between(end + step, first.u)
+                    between(end, first.u)
                 } else {
-                    between(first.u, end + step)
+                    between(first.u, end)
                 }
             })
             .collect();
         if k == 0 {
             towards.reverse();
         }
-        let mut at = first;
+        // The march goes on through the breaks that are not conditioned, as the path to the cross sections beside.
+        let mut path = vec![first];
+        let (mut inner, mut conditioned) = (first, true);
         for u in towards {
-            at = self.march(&at, u, 0)?;
+            let at = self.march(&path[path.len() - 1], u, 0)?;
+            conditioned = conditioned && self.is_conditioned(&at);
+            if conditioned {
+                inner = at;
+            }
+            path.push(at);
         }
+        let step = (inner.u - end) / RUN_OUT_SPAN_DIVISOR;
         let count = RUN_OUT_END_RATE.len() - 1;
+        let far = end + step * count as f64;
+        // From the last solution of the path before the far cross section beside the end, on the side away from it.
+        let mut at = *path
+            .iter()
+            .rev()
+            .find(|s| {
+                compare_exact(
+                    (s.u - far) * step,
+                    0.0,
+                    "a place of the march against the far cross section beside the end, of one parameter",
+                ) == Ordering::Greater
+            })
+            .unwrap_or(&first);
         let mut beside: Vec<Solution> = Vec::with_capacity(count);
         for j in (1..=count).rev() {
             at = self.march(&at, end + step * j as f64, 0)?;
@@ -4674,6 +4748,92 @@ mod tests {
             let d = b.derivatives(u, 0.0, 1);
             assert!(d.at(1, 0).length() > ANGULAR_RESOLUTION);
             assert!(d.at(0, 1).length() > ANGULAR_RESOLUTION);
+        }
+    }
+
+    /// The quarter of the ellipse of [`tubes_in_a_t`] from its middle to its end below, as a rational cubic NURBS over
+    /// [0, 1] (the rational quadratic arc raised by one degree), with the knots `extra` inserted: the same curve with
+    /// the same parameter and more spans.
+    fn quarter_ellipse_with_knots(tube: f64, extra: &[f64]) -> Curve {
+        let corner = std::f64::consts::FRAC_1_SQRT_2;
+        // The quadratic arc in homogeneous points (w · P, w), raised: Q₁ = (P₀ + 2 P₁) / 3, Q₂ = (2 P₁ + P₂) / 3.
+        let quadratic = [
+            (Vec3::new(tube, tube, 0.0), 1.0),
+            (Vec3::new(tube, tube, -tube) * corner, corner),
+            (Vec3::new(0.0, 0.0, -tube), 1.0),
+        ];
+        let between = |a: (Vec3, f64), b: (Vec3, f64)| ((a.0 + b.0 * 2.0) * (1.0 / 3.0), (a.1 + b.1 * 2.0) / 3.0);
+        let mut lines = vec![vec![
+            quadratic[0],
+            between(quadratic[0], quadratic[1]),
+            between(quadratic[2], quadratic[1]),
+            quadratic[2],
+        ]];
+        let mut knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        for &u in extra {
+            crate::insert_knot(3, &mut knots, &mut lines, u);
+        }
+        let (points, weights): (Vec<Vec3>, Vec<f64>) = lines[0].iter().map(|&(p, w)| (p * (1.0 / w), w)).unzip();
+        let knots = Arc::new(crate::KnotVector::new(3, knots, false).expect("clamped knots"));
+        Curve::Nurbs(Arc::new(Nurbs::new(knots, points, weights).expect("a regular arc")))
+    }
+
+    /// The blend of r = `r` between two tubes of radius `tube` in a T along `edge`, a quarter of their ellipse
+    /// ([`quarter_ellipse_with_knots`]), which runs out at its end 1, where the tubes touch.
+    fn tubes_in_a_t_along(tube: f64, edge: Curve, r: f64) -> BlendSurface {
+        let frame = |z: Vec3| Frame::new(Vec3::ZERO, z, z.any_perpendicular()).expect("an axis");
+        let along_x = Surface::Cylinder(Cylinder::new(frame(Vec3::new(1.0, 0.0, 0.0)), tube));
+        let along_y = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 1.0, 0.0)), tube));
+        let start = (0.5, seeds(&along_y, &along_x, &edge, 0.5));
+        let last = seeds(&along_y, &along_x, &edge, 1.0);
+        BlendSurface::new(
+            BlendSupport::Surface(along_y, NormalSide::Positive),
+            BlendSupport::Surface(along_x, NormalSide::Positive),
+            circular(Law::Constant(r)),
+            edge,
+            0.0,
+            1.0,
+            BlendStart::RunOuts(BlendRunOuts {
+                start,
+                ends: [None, Some(last)],
+            }),
+        )
+        .expect("a ball fits along the whole edge")
+    }
+
+    #[test]
+    fn a_fit_that_runs_out_keeps_its_circles_where_the_breaks_of_the_edge_crowd_at_the_end() {
+        // Breaks of the edge down to 4⁻¹² before the run-out at 1, as a trace refines towards the tangent point of its
+        // supports. With the rate at the end from cross sections beside it within the last of them, where the system
+        // resolves no rate, the fit did not converge at all; now its circles keep their radius and their plane follows
+        // that of the same edge without the breaks. Both are measured beside the band, where only the motion of the
+        // circle, not the band, decides them, and the band is what the fit is measured against near a run-out.
+        let (tube, r) = (7.25, 10.0);
+        let crowded: Vec<f64> = std::iter::successors(Some(0.25), |d| Some(d * 0.25))
+            .take(12)
+            .map(|d| 1.0 - d)
+            .collect();
+        let plain = tubes_in_a_t_along(tube, quarter_ellipse_with_knots(tube, &[]), r);
+        let refined = tubes_in_a_t_along(tube, quarter_ellipse_with_knots(tube, &crowded), r);
+        for d in std::iter::successors(Some(0.1), |d| Some(d * 0.1)).take(9) {
+            let u = 1.0 - d;
+            let (a, b) = (plain.circle(u), refined.circle(u));
+            for c in [a, b] {
+                assert!(
+                    (c.x.length() - r).abs() < LINEAR_RESOLUTION,
+                    "|X| = r at {u}: {}",
+                    c.x.length()
+                );
+                assert!(
+                    (c.y.length() - r).abs() < LINEAR_RESOLUTION,
+                    "|Y| = r at {u}: {}",
+                    c.y.length()
+                );
+            }
+            // A thousandth: the planes turned freely by tens of degrees before.
+            let axis = |c: SectionCircle| c.x.cross(c.y).normalized().expect("a circle");
+            let turn = axis(a).cross(axis(b)).length();
+            assert!(turn < 1e-3, "the planes of both circles at {u} agree: {turn}");
         }
     }
 

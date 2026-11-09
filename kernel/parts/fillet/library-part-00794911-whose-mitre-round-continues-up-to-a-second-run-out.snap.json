@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "64f86448c1aaea9e",
+  "hash": "283560c86231975a",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 216,
       "vertices": 124,
       "genus": 5,
-      "volume": 1821.0914310025198,
-      "area": 2685.310820533554,
+      "volume": 1821.0914310223561,
+      "area": 2685.3108205630137,
       "centroid": [
-        -1.1414811168783272,
-        -0.3610695602650887,
-        0.7917671977538664
+        -1.1414811166581695,
+        -0.3610695602595327,
+        0.7917671977589227
       ],
       "min": [
         -25.0,
@@ -28,7 +28,7 @@
       "max": [
         25.0,
         12.5,
-        1.717157371126579
+        1.7171573611656081
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right, Sketch 1 / Line 9 Right, Sketch 1 / Line 10 Left, Sketch 1 / Line 11 Left, Sketch 1 / Line 12 Right, Sketch 1 / Line 13 Right, Sketch 1 / Line 14 Left, Sketch 1 / Line 15 Left, Sketch 1 / Line 16 Right, Sketch 1 / Line 17 Right, Sketch 1 / Line 18 Left, Sketch 1 / Line 19 Left, Sketch 1 / Line 20 Right, Sketch 1 / Line 24 Right, Sketch 1 / Line 25 Left, Sketch 1 / Line 26 Left, Sketch 1 / Line 27 Right, Sketch 1 / Line 29 Right, Sketch 1 / Line 30 Left, Sketch 1 / Line 31 Left, Sketch 1 / Line 32 Right)›)",
@@ -164,19 +164,19 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 460,
-        "CurveEvaluations": 257014,
+        "CurveEvaluations": 253949,
         "CurveSurfaceIntersections": 480,
         "Fits": 100,
         "LeafCopies": 98,
         "MarchingSteps": 8300,
-        "NewtonSolves": 37177,
-        "NewtonSteps": 96704,
-        "NotConverged": 286,
-        "Projections": 14718,
+        "NewtonSolves": 40714,
+        "NewtonSteps": 104707,
+        "NotConverged": 244,
+        "Projections": 14475,
         "QuadratureIntervals": 2272,
-        "RootSteps": 32580,
+        "RootSteps": 33210,
         "SubdivisionPairs": 3720,
-        "SurfaceEvaluations": 500093,
+        "SurfaceEvaluations": 508945,
         "SurfaceIntersections": 40
       }
     },
