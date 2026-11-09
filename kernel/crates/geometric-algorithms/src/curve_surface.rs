@@ -63,19 +63,19 @@ use pm_geometry::{
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MIN_FEATURE_FACTOR, MODEL_EXTENT, Placement, Range, Roots,
     Transform, Vec2, Vec3, classify, compare_exact, is_finite_range, is_sliver, larger_exact, largest_exact,
-    same_parameter, sqrt,
+    part_bound, same_parameter, sqrt,
 };
 
 use crate::create::{distance_along, has_inverse, in_plane, on_cylinder};
 use crate::curve_curve::PROBE_GROWTH;
-use crate::curve_distance::{distance_samples, is_longer_than, project, samples};
+use crate::curve_distance::{is_longer_than, project, samples};
 use crate::patch_tree::{NODE_APPROXIMATION_SHARE, RIM_PLACE_SHARE, Tree};
 use crate::plane_crossing::{Height, is_parallel};
 use crate::surface_axial::Turn;
 use crate::surface_distance::{self, OntoSurface};
 use crate::{
-    CONTACT_PROBE_FACTOR, Contact, CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, DistanceCheck,
-    GeometricAlgorithmsCurve, IntersectionError, PROJECTION_TARGET,
+    CONTACT_PROBE_FACTOR, Contact, CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, DISTANCE_SAMPLES,
+    DistanceCheck, GeometricAlgorithmsCurve, IntersectionError, PROJECTION_TARGET,
 };
 
 mod monotone;
@@ -416,10 +416,10 @@ impl<'g> Job<'g> {
         (runs, pruned)
     }
 
-    /// The start values of the general way on the spans `spans` (neighbouring boundaries of the spans of the curve)
-    /// and their probes: [`distance_samples`] of the spans, with the gap between two neighbours halved while the
-    /// normals at their feet differ by more than [`FOOT_TURN`] and the curve between them is longer than the
-    /// tolerance.
+    /// The start values of the general way on the spans `spans` (neighbouring boundaries of the spans of the curve) and
+    /// their probes: [`crate::curve_distance::distance_samples`] of the spans, with the gap between two neighbours
+    /// halved while the normals at their feet differ by more than [`FOOT_TURN`] and the curve between them is longer
+    /// than the tolerance.
     ///
     /// The start values of the curve know nothing of the surface: a line through a torus dips into its tube and rises
     /// to the middle of its hole between two of them, two extrema of the signed distance whose rates at the start
@@ -437,17 +437,49 @@ impl<'g> Job<'g> {
     /// which finds nothing there.
     ///
     /// # Cost
-    /// [`distance_samples`] probes, and two more per halving: about log₂(gap / tolerance) where the foot jumps near
-    /// the surface; a bound of the speed of the curve per gap across which the normal turns.
+    /// [`crate::curve_distance::distance_samples`] probes, and two more per halving: about log₂(gap / tolerance) where
+    /// the foot jumps near the surface; a bound of the speed of the curve per gap across which the normal turns. Where
+    /// a gap away from the surface is kept whole, a span whose ends stay away by the bound of the speed over it
+    /// ([`Job::stays_away`]) is probed at its ends only.
+    ///
+    /// Decision: the spans away from the surface probed at their ends only, where the probes alone decide and are no
+    /// closed forms (a blend surface, an extrusion) or the patches found the places. The contact curve of one round of
+    /// a hundred and forty spans against the round beside it took eleven hundred projections per call at the eight
+    /// start values per span, and no span came near; the start values of the spans that may come near stay those of
+    /// [`crate::curve_distance::distance_samples`], each gap being halved by its own ends alone, so their points are
+    /// the same.
     fn start_values(&self, spans: &[f64]) -> (Vec<f64>, Vec<Probe>) {
-        let base = distance_samples(spans);
-        let mut ts = vec![base[0]];
-        let mut probes = vec![self.probe(base[0])];
         // Where the patches found the places, the start values serve the points only (a section is no question then,
         // see [`Job::on_patches`]), and a gap away from the surface needs no halving whatever the surface.
         let decide = self.probes_decide() || self.near.get().is_some();
-        for &b in &base[1..] {
-            let mut pending = vec![(b, self.probe(b))];
+        let bounds: Vec<Probe> = spans.iter().map(|&t| self.probe(t)).collect();
+        let mut ts = vec![spans[0]];
+        let mut probes = vec![bounds[0]];
+        // A probe of an analytic surface is a closed form, cheaper than the bound of the speed a whole span asks.
+        let whole_spans = decide && !self.probes_whole_surface();
+        let mut base = Vec::with_capacity(DISTANCE_SAMPLES);
+        for (k, w) in spans.windows(2).enumerate() {
+            // The start values of the span after its start, as the general way has them, none inside a span that stays
+            // away.
+            base.clear();
+            if !(whole_spans && self.stays_away((w[0], &bounds[k]), (w[1], &bounds[k + 1]))) {
+                base.extend((1..DISTANCE_SAMPLES).map(|j| {
+                    let t = part_bound(w[0], w[1], DISTANCE_SAMPLES, j);
+                    (t, self.probe(t))
+                }));
+            }
+            base.push((w[1], bounds[k + 1]));
+            self.halved_onto(&base, decide, &mut ts, &mut probes);
+        }
+        (ts, probes)
+    }
+
+    /// The start values `base` (each with its probe) appended to `ts` and their probes to `probes`, each gap from
+    /// the last start value to the next halved as [`Job::start_values`] describes; `decide` if a gap away from the
+    /// surface is kept whole.
+    fn halved_onto(&self, base: &[(f64, Probe)], decide: bool, ts: &mut Vec<f64>, probes: &mut Vec<Probe>) {
+        for &b in base {
+            let mut pending = vec![b];
             while let Some(&(t, p)) = pending.last() {
                 let (s, q) = (ts[ts.len() - 1], probes[probes.len() - 1]);
                 let turns = compare_exact(
@@ -467,7 +499,6 @@ impl<'g> Job<'g> {
                 }
             }
         }
-        (ts, probes)
     }
 
     /// The size of the piece of the curve: the diagonal of its box.
@@ -1764,6 +1795,7 @@ mod tests {
     use pm_numerics::LINEAR_RESOLUTION;
 
     use super::*;
+    use crate::curve_distance::distance_samples;
     use crate::surface_test_support::{frame, growing_blend};
 
     const TOL: f64 = LINEAR_RESOLUTION;
@@ -2992,20 +3024,47 @@ mod tests {
     fn a_gap_away_from_the_surface_is_not_halved_however_far_the_normal_turns() {
         // A line along x over [0, 8], one span, so nine start values a unit apart. A small sphere 0.6 beside the middle
         // of the gap [4, 5]: the normals at the feet of 4 and 5 turn by 2 · atan(0.5 / 0.6) ≈ 1.39, beyond the foot
-        // turn, but the line keeps about 0.77 from it, beyond its speed times half the gap, so the gap stays whole.
+        // turn, but the line keeps about 0.77 from it, beyond its speed times half the gap, so the gap stays whole. A
+        // probe of a sphere is a closed form: the span keeps its start values though it stays away as a whole.
         let l = line(Vec3::ZERO, Vec3::X);
-        let spans = l.spans(0.0, 8.0);
         let small = Surface::Sphere(Sphere::new(frame(Vec3::new(4.5, 0.6, 0.0), Vec3::Z), 0.01));
-        let (ts, probes) = job(&l, &small, (0.0, 8.0), region()).start_values(&spans);
+        // The gaps of the nine start values are kept whole.
+        let spans = l.spans(0.0, 8.0);
+        let halved = |surface: &Surface| {
+            let j = job(&l, surface, (0.0, 8.0), region());
+            let base: Vec<(f64, Probe)> = distance_samples(&spans).into_iter().map(|t| (t, j.probe(t))).collect();
+            let (mut ts, mut probes) = (vec![base[0].0], vec![base[0].1]);
+            j.halved_onto(&base[1..], true, &mut ts, &mut probes);
+            (ts, probes)
+        };
+        let (ts, probes) = halved(&small);
         assert_eq!(ts.len(), distance_samples(&spans).len(), "{ts:?}");
         assert!(probes[4].normal.angle(probes[5].normal) > FOOT_TURN);
         // A sphere of radius 0.3 there comes within half the gap of the line, which is halved where the normal turns.
         let near = Surface::Sphere(Sphere::new(frame(Vec3::new(4.5, 0.6, 0.0), Vec3::Z), 0.3));
-        let (ts, _) = job(&l, &near, (0.0, 8.0), region()).start_values(&spans);
+        let (ts, _) = halved(&near);
         assert!(ts.len() > distance_samples(&spans).len(), "{ts:?}");
         for surface in [&small, &near] {
             assert!(intersect(&l, surface, (0.0, 8.0), region()).points.is_empty());
         }
+        let (ts, _) = job(&l, &small, (0.0, 8.0), region()).start_values(&spans);
+        assert_eq!(ts.len(), distance_samples(&spans).len(), "{ts:?}");
+    }
+
+    #[test]
+    fn a_span_away_from_a_blend_surface_is_probed_at_its_ends_only() {
+        // A line beside the blend along x at height 10, 3 to 8 away from it over its spans: probed at the ends of each
+        // span, and the same points (none) as with every start value; across the blend it pierces it as before.
+        let blend = growing_blend();
+        let uv = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 3.0));
+        let beside = line(Vec3::new(0.0, 8.0, 15.0), Vec3::X);
+        let spans = beside.spans(0.0, 10.0);
+        let (ts, _) = job(&beside, &blend, (0.0, 10.0), uv).start_values(&spans);
+        assert_eq!(ts, spans, "the ends of the spans only");
+        assert!(general(&beside, &blend, (0.0, 10.0), uv).points.is_empty());
+        let across = line(Vec3::new(5.0, 6.0, 4.0), Vec3::new(0.0, -1.0, 1.0));
+        let x = general(&across, &blend, (0.0, 20.0), uv);
+        assert_eq!(x.points.len(), 1, "{x:?}");
     }
 
     #[test]
