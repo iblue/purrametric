@@ -544,8 +544,9 @@ impl BlendSurface {
         for level in 0..=halvings {
             let parts = centres_parts(&spans, level);
             let tree = BoxTree::new(parts.iter().map(|part| part.centres).collect());
+            let hulls = RunHulls::new(&parts);
             let asked = open.len();
-            open.retain(|&cell| !self.cell_on_tube(cell, (&parts, &tree), &of));
+            open.retain(|&cell| !self.cell_on_tube(cell, (&parts, &tree, &hulls), &of));
             if open.is_empty() {
                 return true;
             }
@@ -608,15 +609,31 @@ impl BlendSurface {
 
     /// True if no point of the surface over the cell `cell` (the index of its part of the centres in `parts` and its
     /// range of v) within the space of `of` lies within r of a centre over the range of `parts`, see
-    /// [`BlendSurface::on_its_tube`]; `tree` holds the boxes of the centres of `parts`.
+    /// [`BlendSurface::on_its_tube`]; `tree` holds the boxes of the centres of `parts`, `hulls` those of their
+    /// hodographs over runs.
+    ///
+    /// m₁ and K are first bounded from the boxes of the Bézier points of M′ and M″ over the whole run
+    /// ([`RunHulls::over`]): m₁ from below by a · c − h, K from above by its bound at c plus [`DOT_BOUND_LIPSCHITZ`] ·
+    /// h (c the centre of a box, h half its diagonal), less and plus a bound of their rounding. Both conditions only
+    /// grow harder as m₁ falls and K grows, so where they hold for these bounds they hold for the least and the
+    /// largest over the parts, and the cell is proven; only where they do not are the parts taken one by one.
+    ///
+    /// Decision: the bounds of the run before the pass over its parts. The parts within the radius of a cell are a run
+    /// of about 2r over the length of a part, and the pass over them dominated the proof where the parts are short: a
+    /// round r = 4 whose fit has 685 spans took 163 million instructions for the first level of its proof, 126 million
+    /// with the bounds of the run; the rest is the query of the near parts that bounds the interval. The boxes of a run
+    /// are found in O(1) from a table of the boxes of runs of 2ᵏ parts, and decide the same as the pass where they
+    /// decide. Rejected: the least and the largest found exactly from a tree of the boxes, which visited more
+    /// nodes than the pass saved on the rounds of crossed revolved arc segments.
     ///
     /// # Cost
-    /// An evaluation of the fit with its first derivative, a query of the tree (an allocation), and a pass over the
+    /// An evaluation of the fit with its first derivative, a query of the tree (an allocation), a pass over the near
+    /// parts for the interval, two unions of boxes per copy; where the bounds of the run do not decide, a pass over the
     /// parts, three times around a period.
     fn cell_on_tube(
         &self,
         (i, v0, v1): (usize, f64, f64),
-        (parts, tree): (&[CentresPart], &BoxTree),
+        (parts, tree, hulls): (&[CentresPart], &BoxTree, &RunHulls),
         of: &ProofOf,
     ) -> bool {
         let own = &parts[i];
@@ -700,14 +717,53 @@ impl BlendSurface {
             Comparison::Less | Comparison::Within => false,
         };
         // The parts ascend in u: those that reach into [lo, hi] are a run, per copy.
-        let run = |shift: f64| {
+        let indices = |shift: f64| {
             let first = parts.partition_point(|part| order(part.hi + shift, lo) != Ordering::Greater);
             let count = parts[first..]
                 .iter()
                 .take_while(|part| order(part.lo + shift, hi) == Ordering::Less)
                 .count();
-            &parts[first..first + count]
+            (first, first + count)
         };
+        let run = |shift: f64| {
+            let (first, end) = indices(shift);
+            &parts[first..end]
+        };
+        // r · K against m₁², both squares of a speed, with the angular resolution relative to m₁²: within it the
+        // margin of the proof is lost to the accuracy of the fit.
+        let holds_with = |least: f64, bend: f64| match compare_with_tolerance(
+            of.r * bend,
+            least * least,
+            ANGULAR_RESOLUTION * least * least,
+        ) {
+            Comparison::Less => true,
+            Comparison::Within | Comparison::Greater => false,
+        };
+        let bound = across.dot_bound();
+        // The bounds of the runs of all copies from their boxes, rounded towards failing.
+        let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &shift in shifts {
+            let (first, end) = indices(shift);
+            if first == end {
+                continue;
+            }
+            let (rates, bends) = hulls.over(first, end);
+            let (half, middle) = (rates.diagonal() / 2.0, rates.center());
+            low = smaller_exact(
+                a.dot(middle) - half - HULL_ROUNDING * f64::EPSILON * (middle.length() + half),
+                low,
+                "bounds of the runs of the copies, the least of which bounds them; a tie changes nothing",
+            );
+            let (half, middle) = (bends.diagonal() / 2.0, bends.center());
+            high = larger_exact(
+                bound(middle) + DOT_BOUND_LIPSCHITZ * half + HULL_ROUNDING * f64::EPSILON * (middle.length() + half),
+                high,
+                "bounds of the runs of the copies, the largest of which bounds them; a tie changes nothing",
+            );
+        }
+        if forward(low) && holds_with(low, high) {
+            return true;
+        }
         // The parts of a run from both ends inwards: M′ turns farthest from a at the ends of the interval, where the
         // bound fails first, and a cell that fails is left after a few parts, not after all.
         let outside_in = |n: usize| (0..n).map(move |k| if k % 2 == 0 { n - 1 - k / 2 } else { k / 2 });
@@ -725,15 +781,9 @@ impl BlendSurface {
                 }
             }
         }
-        // r · K against m₁², both squares of a speed, with the angular resolution relative to m₁²: within it the
-        // margin of the proof is lost to the accuracy of the fit. K grows with every part, so a bound that fails
-        // fails for all of them: the parts from both ends inwards again, where M″ turns most against the cell.
-        let holds =
-            |bend: f64| match compare_with_tolerance(of.r * bend, least * least, ANGULAR_RESOLUTION * least * least) {
-                Comparison::Less => true,
-                Comparison::Within | Comparison::Greater => false,
-            };
-        let bound = across.dot_bound();
+        // K grows with every part, so a bound that fails fails for all of them: the parts from both ends inwards again,
+        // where M″ turns most against the cell.
+        let holds = |bend: f64| holds_with(least, bend);
         let mut bend = f64::NEG_INFINITY;
         for &shift in shifts {
             let run = run(shift);
@@ -934,6 +984,77 @@ fn holds_no_foot(part: &Segment<Vec3>, toward: &Toward) -> bool {
     ) == Ordering::Greater
 }
 
+/// A Lipschitz constant of the bound of [`NormalCone::dot_bound`] in its vector q, max(q∥, q∥ · cos γ) + |q⊥| · sin γ:
+/// at most 1 for the part along the axis and 1 for the part across it. Depends on nothing else.
+const DOT_BOUND_LIPSCHITZ: f64 = 2.0;
+
+/// A bound of the rounding of a bound of the values over a box of [`RunHulls`], in units of ε · (|c| + h) (ε the
+/// spacing of `f64` at 1, c the centre of the box and h half its diagonal): the centre and the diagonal of the box, a
+/// scalar product and the bound of a cone, each a few roundings. The next power of two above their count.
+const HULL_ROUNDING: f64 = 16.0;
+
+/// The boxes of the Bézier points of M′ (`rates`) and of M″ (`bends`, as many as of M′) of the parts of a level of
+/// [`BlendSurface::on_its_tube`] over runs of 2ᵏ parts: entry i of level k holds the parts i to i + 2ᵏ − 1, so that
+/// the boxes of every run of parts are the union of two entries of one level ([`RunHulls::over`]).
+///
+/// Invariant: entry i of level k holds the points of the parts i to i + 2ᵏ − 1; level k has n − 2ᵏ + 1 entries.
+/// Established by [`RunHulls::new`].
+///
+/// # Cost
+/// Two boxes per part and level, about n · log₂ n entries of 96 bytes.
+struct RunHulls {
+    levels: Vec<Vec<(Box3, Box3)>>,
+}
+
+impl RunHulls {
+    /// The table over the parts `parts`.
+    ///
+    /// # Cost
+    /// A box of the points of each part and a union per entry; an allocation per level.
+    fn new(parts: &[CentresPart]) -> RunHulls {
+        let first: Vec<(Box3, Box3)> = parts
+            .iter()
+            .map(|part| {
+                (
+                    Box3::from_points(part.rates[..part.count].iter().copied()),
+                    Box3::from_points(part.bends[..part.count].iter().copied()),
+                )
+            })
+            .collect();
+        let mut levels = vec![first];
+        let mut width = 1;
+        while 2 * width <= parts.len() {
+            let below = levels.last().expect("the first level is there");
+            let next = (0..=parts.len() - 2 * width)
+                .map(|i| {
+                    let (x, y) = (below[i], below[i + width]);
+                    (x.0.union(&y.0), x.1.union(&y.1))
+                })
+                .collect();
+            levels.push(next);
+            width *= 2;
+        }
+        RunHulls { levels }
+    }
+
+    /// The boxes of M′ and of M″ over the parts [first, end).
+    ///
+    /// # Preconditions
+    /// first < end ≤ n.
+    ///
+    /// # Cost
+    /// Two unions of boxes.
+    fn over(&self, first: usize, end: usize) -> (Box3, Box3) {
+        assert!(
+            first < end && end <= self.levels[0].len(),
+            "a run of parts is not empty and lies in the level, got [{first}, {end})"
+        );
+        let level = (end - first).ilog2() as usize;
+        let (x, y) = (self.levels[level][first], self.levels[level][end - (1 << level)]);
+        (x.0.union(&y.0), x.1.union(&y.1))
+    }
+}
+
 /// The parts of the curve of the centres over the spans `spans` ([`BlendSurface::centre_spans`]) at the level `level`
 /// of [`BlendSurface::on_its_tube`]: each span halved `level` times at its middle (the halves of part i at index 2i and
 /// 2i + 1 of the next level), with the box of its centres, the Bézier points of M′ and M″, and the bounds of the
@@ -1118,6 +1239,31 @@ mod tests {
             &everywhere(),
             TUBE_PROOF_HALVINGS,
         ));
+    }
+
+    #[test]
+    fn the_boxes_of_a_run_of_parts_hold_the_points_of_its_parts_and_no_more() {
+        // The special case against the general one: the boxes from the table against those of the points of the run.
+        for (s, us, _) in tubes() {
+            let spans = s.centre_spans(us.lo(), us.hi());
+            for level in 0..=2 {
+                let parts = centres_parts(&spans, level);
+                let hulls = RunHulls::new(&parts);
+                let n = parts.len();
+                let runs = [(0, n), (0, 1), (n / 3, n / 3 + 3), (1, n), (n - 1, n)];
+                for (first, end) in runs.into_iter().filter(|&(first, end)| first < end && end <= n) {
+                    let points = |bends: bool| {
+                        Box3::from_points(parts[first..end].iter().flat_map(|p| {
+                            let all = if bends { &p.bends } else { &p.rates };
+                            all[..p.count].iter().copied()
+                        }))
+                    };
+                    let (rates, bends) = hulls.over(first, end);
+                    assert_eq!(rates, points(false), "{us:?} level {level} [{first}, {end})");
+                    assert_eq!(bends, points(true), "{us:?} level {level} [{first}, {end})");
+                }
+            }
+        }
     }
 
     #[test]
