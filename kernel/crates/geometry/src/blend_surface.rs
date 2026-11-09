@@ -3448,21 +3448,32 @@ impl BlendSurface {
         patch
     }
 
+    /// The span of the fit in u that holds u, [a, b] in the parameter of the surface: of a closed edge in the period of
+    /// u; beyond the range of the fit the span at its end, where the evaluation clamps.
+    ///
+    /// # Cost
+    /// A look at the chunk and a binary search in its breaks.
+    fn span_around(&self, u: f64) -> (f64, f64) {
+        let (chunk, reduced) = self.chunk_at(u);
+        let (a, b) = chunk.spline.span_at(clamp_exact(
+            reduced,
+            chunk.lo,
+            chunk.hi,
+            "a parameter clamped into the range of a chunk, whose ends are the ends of the fit",
+        ));
+        let shift = u - reduced;
+        (a + shift, b + shift)
+    }
+
     /// The value of `cache` for `region`, built by `build` on first use, where the region reaches beyond the span of
     /// the fit in u at its start ([`PlacedValues`]); otherwise `build` itself.
     ///
     /// # Cost
     /// The span at the start of the region (a binary search); for a region of several spans a lookup in the map.
     fn kept<V: Clone>(&self, region: Box2, cache: &KeyedCache<RegionKey, V>, build: impl FnOnce() -> V) -> V {
-        let (chunk, reduced) = self.chunk_at(region.min.x);
-        let (_, end) = chunk.spline.span_at(clamp_exact(
-            reduced,
-            chunk.lo,
-            chunk.hi,
-            "a parameter clamped into the range of a chunk, whose ends are the ends of the fit",
-        ));
+        let (_, end) = self.span_around(region.min.x);
         let beyond = compare_exact(
-            region.max.x - (region.min.x - reduced),
+            region.max.x,
             end,
             "the end of a region against the end of the span at its start, of the same parameter",
         ) == Ordering::Greater;
@@ -4073,8 +4084,9 @@ impl SurfaceEval for BlendSurface {
     /// |Y⁽ⁱ⁾|²) by the inequality of Cauchy and Schwarz (cos² + sin² = 1); on a chord S = M + v · X, so δⱼ₀ · (|M⁽ⁱ⁾| +
     /// |v| · |X⁽ⁱ⁾|) + δⱼ₁ · |X⁽ⁱ⁾|. The derivatives of M, X and Y from the hodographs of the control points of the fit
     /// over each span of `region` in u, whose hulls hold them; the placement is rigid and keeps every length. The fourth
-    /// ∞ where `region` holds more than one span of the fit, at whose joins a third derivative may jump. Empty where a
-    /// span lies outside the fit.
+    /// ∞ where `region` holds more than one span of the fit, at whose joins a third derivative may jump. A range of u
+    /// without width (a cross section) takes the bounds of the span that holds it. Empty where a span lies outside the
+    /// fit.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         let (us, _) = self.spans(region);
         let mut centre = [0.0_f64; 5];
@@ -4088,8 +4100,14 @@ impl SurfaceEval for BlendSurface {
             }
         };
         for w in us.windows(2) {
-            let hull = self.span_hull(w[0], w[1])?;
-            let mut segment = Segment::polynomial(w[0], w[1], &hull);
+            // A range without width (a cross section) has its derivatives in u from the span that holds it, whose
+            // bounds hold at every place of it; its own cut of the fit carries none.
+            let (a, b) = match compare_exact(w[0], w[1], "the ends of a span of the region, as given") {
+                Ordering::Equal => self.span_around(w[0]),
+                Ordering::Less | Ordering::Greater => (w[0], w[1]),
+            };
+            let hull = self.span_hull(a, b)?;
+            let mut segment = Segment::polynomial(a, b, &hull);
             for k in 0..=4 {
                 if k > 0 {
                     segment = segment.hodograph();
@@ -4163,13 +4181,7 @@ impl SurfaceEval for BlendSurface {
 
     /// The knot span of the fit at u; a quarter period in v.
     fn span_widths(&self, u: f64, _v: f64) -> Vec2 {
-        let (chunk, reduced) = self.chunk_at(u);
-        let (a, b) = chunk.spline.span_at(clamp_exact(
-            reduced,
-            chunk.lo,
-            chunk.hi,
-            "a parameter clamped into the range of a chunk, whose ends are the ends of the fit",
-        ));
+        let (a, b) = self.span_around(u);
         Vec2::new(
             b - a,
             if self.is_chord() {
@@ -4762,6 +4774,23 @@ mod tests {
             }
             assert_eq!(b.span_boxes(region), each, "over {region:?}");
         }
+    }
+
+    #[test]
+    fn a_cross_section_has_the_higher_derivative_bounds_of_the_span_that_holds_it() {
+        // The special case against the general one: a range of u without width against the span around it.
+        let s = growing();
+        let (t0, t1) = s.range();
+        let u = t0 + 0.37 * (t1 - t0);
+        let (a, b) = s.span_around(u);
+        let point = s
+            .higher_derivative_bounds(Box2::new(Vec2::new(u, -1.0), Vec2::new(u, 1.0)))
+            .expect("bounds of a cross section");
+        let span = s
+            .higher_derivative_bounds(Box2::new(Vec2::new(a, -1.0), Vec2::new(b, 1.0)))
+            .expect("bounds of its span");
+        assert_eq!(point, span);
+        assert!(a <= u && u < b, "{u} in [{a}, {b}]");
     }
 
     #[test]
