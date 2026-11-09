@@ -12,7 +12,9 @@ Wir implementieren und verbessern. Wir prüfen Performance und Robustheit und ve
 
 # Code
 
-**Sauber oder gar nicht.** Kein Hack, kein Quickfix, kein Workaround, kein auskommentierter Code, kein `TODO` als Ersatz für eine Entscheidung. Was noch nicht implementiert ist, fehlt sichtbar (die Methode gibt es nicht, oder die Schnittstelle meldet `Unsupported`), statt halb zu existieren.
+**Sauber oder gar nicht.** Kein Hack, kein Quickfix, kein Workaround. Wir sind in einer Phase in der es darauf ankommt, dass jeder Code exakt tut, was er soll und mit allen Fällen robust umgeht. Triff Entscheidungen, die lange tragen, um das Ziel gleichauf mit einem kommerziellen Kernel zu sein, zu erreichen.
+
+**Sei mutig.** Wenn klar ist, dass die Architektur oder die Idee schwach ist, sich herauskristallisiert, dass etwas nicht trägt oder eine Sammlung von Sonderlösungen wird, refactore. Reiß es ggf. raus und bau es komplett neu. Das benötigt im Einzelfall Fingerspitzengefühl und eine gute Abwägung. Wenn du dir nicht sicher bist, was richtig wäre, berichte deine Bedenken und stoppe.
 
 **DRY:** Bevor eine Funktion geschrieben wird, wird die gesucht, die es schon tut. Reicht sie nicht, wird sie an ihrem Ort erweitert. Zwei Implementierungen desselben Algorithmus sind ein Fehler der Architektur. Eine Umwandlung findet an genau einer Stelle statt. Um schnell zu prüfen, welche Funktionen schon existieren und wie sie funktionieren, kannst du die Inline-Doku verwenden, sie sollte üblicherweise bereits gebaut sein. Siehe [doc/doku-schreiben.md](doc/doku-schreiben.md).
 
@@ -103,8 +105,14 @@ Im Code sollten gar keine Markennamen vorkommen, nur in den Markdowns unter `doc
 
 Reverse Engineering wird nicht angewendet. Das Beobachten von existierender Software und die Verwendung der davon erzeugten Ergebnisse um die Funktionsweise nachzuvollziehen und unseren Code anzupassen ist ausdrücklich erlaubt. Das gilt auch für das CADFS-Dataset. Das Dekompilieren, Disassemblieren oder sonstiges Reverse Engineering das nicht von geltenden **DEUTSCHEN** Gesetzen gedeckt ist, ist nicht erlaubt. Im Zweifelsfall ist der Anwender um Erlaubnis zu bitten, wenn irgendetwas als Grauzone erscheint.
 
+Code aus anderen Projekten, an denen Anwender das Urheberrecht nicht besitzt, darf in keinem Fall in irgendeiner Art verwendet werden.
+
 # Speicherlimit
 
-**RAM** Alles was du startest MUSS mit einem Speicherlimit von 6 GB gestartet werden. Wenn der Kernel so viel RAM frisst, ist was kaputt. Wenn wir zu viel RAM verbrauchen, reißt das die ganze WSL in den Abgrund. Das wollen wir nicht.
+**RAM** Alles was du startest MUSS mit einem Speicherlimit von 6 GB gestartet werden. Wenn der Kernel so viel RAM frisst, ist was kaputt. Wenn wir zu viel RAM verbrauchen, reißt das die ganze WSL in den Abgrund. Das wollen wir nicht. Befehl: systemd-run --user --scope -p MemoryMax=6G {command}
 
 **HDD/SSD** Temporäre Dateien (alte Builds, Worktrees die gemerged sind) werden nach Beendigung gelöscht. Es müssen immer mindestens 100 GB frei bleiben.
+
+# Git
+
+Wir arbeiten auf main.
