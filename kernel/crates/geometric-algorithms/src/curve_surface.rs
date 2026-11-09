@@ -64,7 +64,7 @@ use pm_geometry::{
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MIN_FEATURE_FACTOR, MODEL_EXTENT, OrientedBox, Placement,
     Range, Roots, Transform, Vec2, Vec3, classify, compare_exact, is_finite_range, is_sliver, larger_exact,
-    largest_exact, part_bound, same_parameter, sqrt,
+    largest_exact, part_bound, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::create::{distance_along, has_inverse, in_plane, inverse_at, on_cylinder};
@@ -1263,6 +1263,18 @@ impl<'g> Job<'g> {
     /// from the whole surface (see [`Job::probed_runs`]).
     fn general_over(&self, runs: &[Vec<f64>], pruned: bool) -> Result<CurveSurfaceIntersection, IntersectionError> {
         let runs: Vec<(Vec<f64>, Vec<Probe>)> = runs.iter().map(|spans| self.start_values(spans)).collect();
+        self.decided(&runs, pruned)
+    }
+
+    /// [`Job::general_over`] from the runs of start values `runs`, each with its probes.
+    ///
+    /// # Preconditions
+    /// As for [`Job::general_over`], for the parts of the range between the runs.
+    fn decided(
+        &self,
+        runs: &[(Vec<f64>, Vec<Probe>)],
+        pruned: bool,
+    ) -> Result<CurveSurfaceIntersection, IntersectionError> {
         if has_inverse(self.surface) {
             // A span left out lies beyond the tolerance of the whole surface, so the curve does not lie on it; with
             // nothing left out the spans are one run.
@@ -1270,12 +1282,12 @@ impl<'g> Job<'g> {
                 return Ok(self.finish(Vec::new(), vec![section]));
             }
         } else if !pruned {
-            for (_, probes) in &runs {
+            for (_, probes) in runs {
                 self.check_whole(probes)?;
             }
         }
         let mut points: Vec<Found> = Vec::new();
-        for (ts, probes) in &runs {
+        for (ts, probes) in runs {
             self.run_points(ts, probes, &mut points)?;
         }
         let points = self
@@ -1339,7 +1351,8 @@ impl<'g> Job<'g> {
                         let p = self.probe(x);
                         (p.signed, p.rate)
                     };
-                    let t = Roots::find_in(signed, ta, tb, PROJECTION_TARGET).map_err(|_| fail(ta))?;
+                    let ends = ((ta, (a.signed, a.rate)), (tb, (b.signed, b.rate)));
+                    let t = Roots::find_in_from(signed, ends.0, ends.1, PROJECTION_TARGET).map_err(|_| fail(ta))?;
                     add(t, Some(Contact::Transversal));
                 }
             } else if Roots::sign(a.signed) != Ordering::Equal
@@ -1352,7 +1365,8 @@ impl<'g> Job<'g> {
                     let p = self.probe(x);
                     (p.rate, p.bend)
                 };
-                let m = Roots::find_in(rate, ta, tb, 0.0).map_err(|_| fail(ta))?;
+                let m = Roots::find_in_from(rate, (ta, (a.rate, a.bend)), (tb, (b.rate, b.bend)), 0.0)
+                    .map_err(|_| fail(ta))?;
                 let extremum = self.probe(m);
                 // Towards the surface: a minimum of the distance, below the farther end (a maximum lies above both).
                 let towards = compare_exact(
@@ -1365,12 +1379,13 @@ impl<'g> Job<'g> {
                     "the distance at an extremum against the farther end of its bracket: a maximum lies above both",
                 ) == Ordering::Less;
                 if Roots::brackets(extremum.signed, a.signed) {
-                    for (lo, hi) in [(ta, m), (m, tb)] {
+                    for ((lo, p), (hi, q)) in [((ta, a), (m, extremum)), ((m, extremum), (tb, b))] {
                         let signed = |x: f64| {
                             let p = self.probe(x);
                             (p.signed, p.rate)
                         };
-                        let t = Roots::find_in(signed, lo, hi, PROJECTION_TARGET).map_err(|_| fail(lo))?;
+                        let ends = ((lo, (p.signed, p.rate)), (hi, (q.signed, q.rate)));
+                        let t = Roots::find_in_from(signed, ends.0, ends.1, PROJECTION_TARGET).map_err(|_| fail(lo))?;
                         add(t, Some(Contact::Transversal));
                     }
                 } else if towards && classify(extremum.signed, self.tol) == Comparison::Within {
@@ -1469,8 +1484,8 @@ impl<'g> Job<'g> {
     /// Decision: the places decide the gaps the probes need not search, not only which spans the probes run on. On a
     /// line a thousand millimetres long across a sweep around a circle, the probes halved the gaps of its one span
     /// wherever the normal at the foot turned, far from the four places of its points, some 200 projections of 50 µs
-    /// each per call; the start values within the gaps that meet the places stay those of the general way, each gap
-    /// being halved by its own ends alone, so the points there are the same.
+    /// each per call. Where the probes run on the ranges of the places only ([`Job::start_values_about`]), a gap still meets
+    /// no place where it lies between two places of one range.
     ///
     /// # Cost
     /// O(places).
@@ -1842,8 +1857,8 @@ impl Job<'_> {
     /// its chord, [`oriented_piece`], also from the oriented box of the patch grown by its deviation); a node with a
     /// patch that is not coarse is clipped against a single piece with the reach of both deviations and the tolerance
     /// ([`pm_geometry::Patch::approaches`]); any other node is split. The places found, sorted by t, form runs where
-    /// they meet, and the probes of the general way decide the spans of the curve about the runs only
-    /// ([`Job::spans_about`], [`Job::general_over`]): outside them the curve stays farther than the tolerance from the
+    /// they meet, and the probes of the general way decide the runs only, on the ranges of the places themselves
+    /// ([`Job::start_values_about`], [`Job::general_over`]): outside them the curve stays farther than the tolerance from the
     /// surface over `uv`, where the probes find no point. No place at all: no point, and no section either, as the
     /// probes find a section only where one of them comes within the tolerance of the surface over `uv`.
     ///
@@ -2022,40 +2037,54 @@ impl Job<'_> {
         if ranges.is_empty() {
             return Some(Ok(self.finish(Vec::new(), Vec::new())));
         }
-        let spans = self.spans_about(&ranges);
         self.near.set(ranges).expect("the places are found once per job");
-        Some(self.general_over(&spans, true))
+        let runs = self.start_values_about(self.near.get().expect("set just now"));
+        Some(self.decided(&runs, true))
     }
 
-    /// The runs of spans of the probes ([`Job::probed_runs`]) that meet the ranges `ranges` of the curve, each as its
-    /// span boundaries: where the way on patches hands a run of places to the probes, they probe the spans about it as
-    /// the general way does, at the same start values, so that they decide it as it would.
+    /// The start values of the probes on the ranges `ranges` of the curve where the way on patches found its places,
+    /// one run per range, each start value with its probe: the ends of the range and the start values of the general
+    /// way that lie inside it ([`crate::curve_distance::distance_samples`] of the spans of the curve over the range of
+    /// the job), each gap halved as [`Job::start_values`] halves it. The root searches between them run in brackets
+    /// within the range.
+    ///
+    /// Decision: the start values on the ranges of the places, not on the whole spans that meet them. Outside the
+    /// places the curve stays farther than the tolerance from the surface over `uv` (the reach of the places holds
+    /// the deviations of the pieces and of the patches and the tolerance), so no point lies there, and the signed
+    /// distance has no root and no extremum within the tolerance there: the places certify what the probes would find
+    /// outside them. Inside, the start values are those of the general way, as dense as it puts them, with the ends of
+    /// the range besides, and the halving where the normal at the foot turns ([`FOOT_TURN`]) separates the extrema as
+    /// in the general way. On the whole spans, a line a thousand millimetres long across a twisted sweep (one span) was
+    /// probed at the start values of the whole line and halved near its four places, and its root searches started
+    /// from brackets as wide as the gaps between the start values: 96 probes of 0.7 million instructions each, 70
+    /// million per call. The points are the same within the tolerance; their last bits follow the brackets. Rejected:
+    /// the start values of the general way on the whole spans, so that the points kept the bits of the general way,
+    /// which paid for probes far from every place that decide nothing the places did not certify; the start values of
+    /// [`crate::curve_distance::distance_samples`] on each range as on a span of its own, which probed a place of a
+    /// hundredth of a millimetre as densely as a whole span.
     ///
     /// # Cost
-    /// Those of [`Job::probed_runs`]; one allocation per run.
-    fn spans_about(&self, ranges: &[(f64, f64)]) -> Vec<Vec<f64>> {
-        let meets = |w0: f64, w1: f64| {
-            ranges.iter().any(|&(lo, hi)| {
-                compare_exact(w0, hi, "a span against a run of places, ends of pieces") != Ordering::Greater
-                    && compare_exact(lo, w1, "a span against a run of places, ends of pieces") != Ordering::Greater
+    /// The spans of the curve; per range a probe per start value in it and per halving; one allocation per range.
+    fn start_values_about(&self, ranges: &[(f64, f64)]) -> Vec<(Vec<f64>, Vec<Probe>)> {
+        let spans = self.curve.spans(self.t0, self.t1);
+        let general = crate::curve_distance::distance_samples(&spans);
+        ranges
+            .iter()
+            .map(|&(lo, hi)| {
+                let lo = larger_exact(lo, self.t0, "a place against the start of the range, ends of pieces");
+                let hi = smaller_exact(hi, self.t1, "a place against the end of the range, ends of pieces");
+                let inside = general.iter().copied().filter(|&t| {
+                    compare_exact(t, lo, "a start value against the start of a place, ends of pieces")
+                        == Ordering::Greater
+                        && compare_exact(t, hi, "a start value against the end of a place, ends of pieces")
+                            == Ordering::Less
+                });
+                let base: Vec<(f64, Probe)> = inside.chain([hi]).map(|t| (t, self.probe(t))).collect();
+                let (mut ts, mut probes) = (vec![lo], vec![self.probe(lo)]);
+                self.halved_onto(&base, true, &mut ts, &mut probes);
+                (ts, probes)
             })
-        };
-        let mut runs: Vec<Vec<f64>> = Vec::new();
-        for spans in self.probed_runs().0 {
-            let mut open = false;
-            for w in spans.windows(2) {
-                if !meets(w[0], w[1]) {
-                    open = false;
-                    continue;
-                }
-                match runs.last_mut() {
-                    Some(run) if open => run.push(w[1]),
-                    _ => runs.push(vec![w[0], w[1]]),
-                }
-                open = true;
-            }
-        }
-        runs
+            .collect()
     }
 }
 
