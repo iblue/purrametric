@@ -121,6 +121,36 @@ fn a_parameter_condition_on_the_implicit_side_solves_with_four_unknowns() {
 }
 
 #[test]
+fn a_corrector_held_in_windows_finds_the_point_within_them_and_none_beyond() {
+    // Both ways (four unknowns, and reduced by the distance of a), against the plain corrector: the same point where
+    // the windows hold it, a failure where the condition puts it beyond them.
+    let (a, b) = crossed();
+    for implicit in [None, Some(Side::A)] {
+        let pair = SurfacePair::new(a.clone(), b.clone(), implicit);
+        let start = seed(&pair, crossed_start());
+        let moved = GuidePoint {
+            uv_a: start.uv_a + Vec2::new(0.01, 0.0),
+            ..start
+        };
+        let condition = Condition::Parameter {
+            side: Side::B,
+            axis: ParameterAxis::V,
+            value: start.uv_b.y + 0.05,
+        };
+        let plain = pair.correct_with(moved, condition).expect("the bound cuts the branch");
+        let around = |uv: Vec2, r: f64| Box2::new(uv - Vec2::new(r, r), uv + Vec2::new(r, r));
+        let wide = [around(moved.uv_a, 1.0), around(moved.uv_b, 1.0)];
+        let held = pair
+            .correct_with_within(moved, condition, wide)
+            .expect("the point lies in the windows");
+        assert!(held.position.dist(plain.position) < 1e-9, "{held:?} against {plain:?}");
+        // Windows that end before the line v = value on b: no point.
+        let narrow = [around(moved.uv_a, 1.0), around(moved.uv_b, 0.01)];
+        assert!(pair.correct_with_within(moved, condition, narrow).is_err());
+    }
+}
+
+#[test]
 fn an_open_branch_around_a_loop_ends_at_its_seed() {
     let (a, b) = crossed();
     let pair = SurfacePair::new(a, b, Some(Side::A));

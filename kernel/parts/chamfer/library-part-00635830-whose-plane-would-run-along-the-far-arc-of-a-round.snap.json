@@ -220,19 +220,19 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 43,
-        "CurveEvaluations": 48142,
+        "CurveEvaluations": 47542,
         "CurveSurfaceIntersections": 94,
-        "Fits": 44,
+        "Fits": 24,
         "LeafCopies": 26,
         "MarchingSteps": 706,
-        "NewtonSolves": 4046,
-        "NewtonSteps": 3351,
+        "NewtonSolves": 3956,
+        "NewtonSteps": 3363,
         "NotConverged": 10,
         "Projections": 3844,
         "QuadratureIntervals": 2072,
         "RootSteps": 3545,
         "SubdivisionPairs": 1222,
-        "SurfaceEvaluations": 74070,
+        "SurfaceEvaluations": 74072,
         "SurfaceIntersections": 12
       }
     }

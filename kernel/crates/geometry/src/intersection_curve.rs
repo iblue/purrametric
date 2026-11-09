@@ -639,12 +639,49 @@ impl SurfacePair {
     /// # Errors
     /// [`SolveError`] if Newton does not converge to [`CORRECTOR_TARGET`].
     pub fn correct_with(&self, start: GuidePoint, condition: Condition) -> Result<GuidePoint, SolveError> {
+        self.correct_in(start, condition, [Box2::unbounded(); 2])
+    }
+
+    /// [`SurfacePair::correct_with`] with Newton held per side (a, b) in `within` as well: for a caller that rejects
+    /// every point outside it, e.g. a start point on the rim of a piece of the parameters that must lie in the region of
+    /// its search.
+    ///
+    /// Decision: the window bounds the steps, not only the result. A corrector that wanders far from its start
+    /// evaluates the surfaces on the way, and on a blend surface that fits the chunks of its cross sections out to
+    /// where it went: a start on the rim of a leaf of a blend against a twisted sweep stepped to some 17 times the
+    /// length of the edge, whose chunk alone took 200 ms to fit, for a point the search then rejected. Rejected:
+    /// holding every corrector in a window, which would stop the tracing of a branch where its curve goes on (see
+    /// [`SurfacePair::critical_point`]).
+    ///
+    /// # Preconditions
+    /// `within` holds (u, v) of `start` on each side.
+    ///
+    /// # Errors
+    /// [`SolveError`] if Newton does not converge to [`CORRECTOR_TARGET`] within `within`.
+    ///
+    /// # Cost
+    /// As for [`SurfacePair::correct_with`].
+    pub fn correct_with_within(
+        &self,
+        start: GuidePoint,
+        condition: Condition,
+        within: [Box2; 2],
+    ) -> Result<GuidePoint, SolveError> {
+        assert!(
+            within[0].contains(start.uv_a) && within[1].contains(start.uv_b),
+            "the start of a corrector lies in its windows, got {start:?} and {within:?}"
+        );
+        self.correct_in(start, condition, within)
+    }
+
+    /// [`SurfacePair::correct_with`] with Newton held per side in `within`, unbounded for the plain corrector.
+    fn correct_in(&self, start: GuidePoint, condition: Condition, within: [Box2; 2]) -> Result<GuidePoint, SolveError> {
         match (self.implicit, condition) {
-            (Some(implicit), Condition::Plane { .. }) => self.reduced(implicit, start, condition),
+            (Some(implicit), Condition::Plane { .. }) => self.reduced(implicit, start, condition, within),
             (Some(implicit), Condition::Parameter { side, .. }) if side != implicit => {
-                self.reduced(implicit, start, condition)
+                self.reduced(implicit, start, condition, within)
             }
-            _ => self.full(start, condition),
+            _ => self.full(start, condition, within),
         }
     }
 
@@ -673,13 +710,13 @@ impl SurfacePair {
         )
     }
 
-    /// The corrector with four unknowns (u_a, v_a, u_b, v_b): a(u_a, v_a) − b(u_b, v_b) = 0 and the condition. The
-    /// point is that on a.
-    fn full(&self, start: GuidePoint, condition: Condition) -> Result<GuidePoint, SolveError> {
+    /// The corrector with four unknowns (u_a, v_a, u_b, v_b): a(u_a, v_a) − b(u_b, v_b) = 0 and the condition, held
+    /// per side in `within`. The point is that on a.
+    fn full(&self, start: GuidePoint, condition: Condition, within: [Box2; 2]) -> Result<GuidePoint, SolveError> {
         let target = self.target(start);
         let (ra, rb) = (
-            self.bounds_near(Side::A, start.uv_a),
-            self.bounds_near(Side::B, start.uv_b),
+            self.bounds_near(Side::A, start.uv_a).intersection(&within[0]),
+            self.bounds_near(Side::B, start.uv_b).intersection(&within[1]),
         );
         let lower = [ra.min.x, ra.min.y, rb.min.x, rb.min.y];
         let upper = [ra.max.x, ra.max.y, rb.max.x, rb.max.y];
@@ -729,9 +766,15 @@ impl SurfacePair {
     }
 
     /// The corrector with two unknowns, (u, v) on the parametric surface s: f(s(u, v)) = 0 with f the signed
-    /// distance of the implicit surface, and the condition. The point is that on s; (u, v) on the implicit surface
-    /// its inverse, unrolled to the start.
-    fn reduced(&self, implicit: Side, start: GuidePoint, condition: Condition) -> Result<GuidePoint, SolveError> {
+    /// distance of the implicit surface, and the condition, held in the window of s in `within`. The point is that on
+    /// s; (u, v) on the implicit surface its inverse, unrolled to the start.
+    fn reduced(
+        &self,
+        implicit: Side,
+        start: GuidePoint,
+        condition: Condition,
+        within: [Box2; 2],
+    ) -> Result<GuidePoint, SolveError> {
         let target = self.target(start);
         let distance = self
             .surface(implicit)
@@ -740,7 +783,11 @@ impl SurfacePair {
         let side = implicit.other();
         let s = self.surface(side);
         let uv = start.uv(side);
-        let r = self.bounds_near(side, uv);
+        let window = match side {
+            Side::A => within[0],
+            Side::B => within[1],
+        };
+        let r = self.bounds_near(side, uv).intersection(&window);
         let (lower, upper) = ([r.min.x, r.min.y], [r.max.x, r.max.y]);
         let x0 = [
             clamp_exact(

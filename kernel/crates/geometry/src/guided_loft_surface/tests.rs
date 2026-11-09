@@ -1061,9 +1061,10 @@ fn the_enclosures_of_the_first_order_together_are_each_as_its_own_method_gives()
 }
 
 #[test]
-fn the_rows_kept_per_range_of_v_give_the_bits_of_a_surface_that_kept_none() {
-    // The nodes of a subdivision share their ranges of v along u: asked across a row of regions, the kept motion,
-    // enclosures and turns are those a fresh surface computes for each region alone.
+fn the_rows_and_columns_kept_per_range_give_the_bits_of_a_surface_that_kept_none() {
+    // The nodes of a subdivision share their ranges of v along u and of u along v: asked across a grid of regions, the
+    // kept motion, enclosures, turns and ranges of the sections are those a fresh surface computes for each region
+    // alone.
     for s in surfaces() {
         let whole = s.defined_range();
         let (lo, hi) = (whole.min, whole.max);

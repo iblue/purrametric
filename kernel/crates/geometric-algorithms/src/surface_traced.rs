@@ -2310,7 +2310,16 @@ impl<'s> Search<'s> {
                 uv_b: best.uv.center(),
             };
             let start = if side == Side::A { start } else { swapped(start) };
-            let Ok(point) = self.pair.correct_with(start, condition) else {
+            // Held near the region: a point beyond it is rejected below, and the way far beyond evaluates the
+            // surfaces there. Decision: the region grown by its diagonal, not the region itself, whose rims bound
+            // the leaves: a point on such a rim lies there within the parameter resolution, and a Newton held at
+            // the rim stalled where the point lay beyond it by rounding (a plane through the end line of a ruled
+            // loft, whose start on that line failed and left the subdivision beyond its limit).
+            let near = |uv: Box2| uv.expanded(uv.diagonal());
+            let Ok(point) =
+                self.pair
+                    .correct_with_within(start, condition, [near(self.uv(Side::A)), near(self.uv(Side::B))])
+            else {
                 continue;
             };
             let (own_uv, other_uv) = (point.uv(side), point.uv(side.other()));

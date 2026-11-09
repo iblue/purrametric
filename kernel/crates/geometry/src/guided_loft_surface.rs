@@ -1101,6 +1101,8 @@ pub struct GuidedLoftSurface {
     /// What the bounds of the higher derivatives over a region take from its range of v alone, kept per range
     /// ([`Rows`]).
     rows: Rows,
+    /// What the enclosures over a region take from its range of u alone, kept per range ([`Columns`]).
+    columns: Columns,
 }
 
 /// What the enclosures and the bounds of the higher derivatives of a guided loft over a region take from its range of v
@@ -1152,6 +1154,32 @@ struct EnclosureRow {
 impl PartialEq for Rows {
     /// Always: the entries follow from the definition of the surface, which compares apart.
     fn eq(&self, _: &Rows) -> bool {
+        true
+    }
+}
+
+/// What the enclosures of a guided loft over a region take from its range of u alone, kept per range of u asked for:
+/// per section the ranges of its piece and of its derivative ([`LoftSurface::section_ranges`]), the counterpart of
+/// [`Rows`] across. The nodes of a subdivision of the parameter plane share their range of u with every node above and
+/// below them in v, and the boxes of the pieces of the sections were a third of an enclosure.
+///
+/// Decision: kept per range of u (the bits of its ends) as the rows are per range of v; every entry is the same bits
+/// as computed again, so the cache changes no result. Rejected: keeping them in the loft, which has no cache and whose
+/// own enclosures are asked for far less often.
+///
+/// Invariant: an entry holds what its key computes. Established by [`GuidedLoftSurface::enclosed`].
+///
+/// # Cost
+/// Per range of u asked two words and 96 bytes per section; a lookup per enclosure.
+#[derive(Clone, Debug, Default)]
+struct Columns {
+    /// Per range of u (the [`total_order_key`]s of its ends) the ranges of the sections over it.
+    sections: KeyedCache<(i64, i64), Arc<Vec<SectionRanges>>>,
+}
+
+impl PartialEq for Columns {
+    /// Always: the entries follow from the definition of the surface, which compares apart.
+    fn eq(&self, _: &Columns) -> bool {
         true
     }
 }
@@ -1285,6 +1313,7 @@ impl GuidedLoftSurface {
             anchor,
             moves,
             rows: Rows::default(),
+            columns: Columns::default(),
         }
     }
 
@@ -1571,7 +1600,13 @@ impl GuidedLoftSurface {
                 Arc::new(self.enclosure_row(v0, v1))
             });
         let (weights, motion) = (&row.weights, row.motion);
-        let sections = self.loft.section_ranges(region.min.x, region.max.x);
+        let (u0, u1) = (region.min.x, region.max.x);
+        let sections = self
+            .columns
+            .sections
+            .get_or_build((total_order_key(u0), total_order_key(u1)), || {
+                Arc::new(self.loft.section_ranges(u0, u1))
+            });
         let x = Jet3::of_ranges(self.relative_ranges(&sections, weights));
         let (su, _) = LoftSurface::derivative_ranges_of(&sections, weights);
         let mut surface = x.mapped(&motion.map).plus(motion.anchor).plus(motion.moved);

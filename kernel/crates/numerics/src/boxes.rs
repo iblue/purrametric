@@ -142,6 +142,22 @@ impl Box2 {
         (self.max - self.min).length()
     }
 
+    /// The box both boxes share, empty if they do not meet.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn intersection(&self, other: &Box2) -> Box2 {
+        let b = Box2 {
+            min: Vec2::new(self.min.x.max(other.min.x), self.min.y.max(other.min.y)),
+            max: Vec2::new(self.max.x.min(other.max.x), self.max.y.min(other.max.y)),
+        };
+        if b.min.x > b.max.x || b.min.y > b.max.y {
+            Box2::empty()
+        } else {
+            b
+        }
+    }
+
     /// The smallest box containing both.
     pub fn union(&self, other: &Box2) -> Box2 {
         Box2 {
@@ -832,6 +848,19 @@ mod tests {
         );
         assert_eq!(a.distance_to(Vec3::new(1.0, 1.0, 1.0)), 0.0);
         assert_eq!(a.distance_to(Vec3::new(5.0, 1.0, 6.0)), 5.0);
+    }
+
+    #[test]
+    fn plane_boxes_meet_in_a_box_or_not_at_all() {
+        let a = Box2::new(Vec2::ZERO, Vec2::new(2.0, 2.0));
+        let b = Box2::new(Vec2::new(1.0, -1.0), Vec2::new(3.0, 1.5));
+        assert_eq!(a.intersection(&b), Box2::new(Vec2::new(1.0, 0.0), Vec2::new(2.0, 1.5)));
+        assert_eq!(b.intersection(&a), a.intersection(&b));
+        assert_eq!(a.intersection(&Box2::unbounded()), a);
+        assert!(
+            a.intersection(&Box2::new(Vec2::new(5.0, 0.0), Vec2::new(6.0, 1.0)))
+                .is_empty()
+        );
     }
 
     #[test]

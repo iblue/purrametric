@@ -27,18 +27,18 @@
       "counters": {
         "CandidatePairs": 558,
         "Classifications": 457,
-        "CurveEvaluations": 427858,
+        "CurveEvaluations": 437160,
         "CurveSurfaceIntersections": 338,
         "FaceIntersections": 57,
         "Fits": 12,
         "MarchingSteps": 120,
-        "NewtonSolves": 23398,
-        "NewtonSteps": 49838,
-        "NotConverged": 583,
-        "Projections": 9742,
-        "RootSteps": 3732,
+        "NewtonSolves": 23395,
+        "NewtonSteps": 49757,
+        "NotConverged": 670,
+        "Projections": 9738,
+        "RootSteps": 3107,
         "SubdivisionPairs": 100,
-        "SurfaceEvaluations": 319299,
+        "SurfaceEvaluations": 325513,
         "SurfaceIntersections": 57
       }
     }
