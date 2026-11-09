@@ -1590,10 +1590,13 @@ impl Job<'_> {
 
     /// The general way on the patches of the surface, where it applies: on a surface whose probes are general
     /// projections (a NURBS, a sweep or a loft surface, guided or not: not analytic, with an inverse), with a curve
-    /// that has polynomial pieces ([`Curve::approximate`]), a curve on a surface among them. The pieces of the curve are paired with the nodes of
-    /// the tree of the surface over `uv` ([`Tree`]) from its root: a pair falls away where the box of the piece, grown
-    /// by its deviation and the tolerance, misses the box of the node; a node with a patch that is not coarse is
-    /// clipped against the piece with the reach of both deviations and the tolerance
+    /// that has polynomial pieces ([`Curve::approximate`]), a curve on a surface among them. Runs of neighbouring
+    /// pieces of the curve are paired with the nodes of the tree of the surface over `uv` ([`Tree`]) from the whole
+    /// curve and its root, the larger of the two halved (a run in the middle, a node into its children), a run always
+    /// where its node is a leaf or at the bottom: a pair falls away where the box of the run, grown by the deviations
+    /// and the tolerance, misses the box of the node or parts from its oriented box (for a single piece the box along
+    /// its chord, [`oriented_piece`], also from the oriented box of the patch grown by its deviation); a node with a
+    /// patch that is not coarse is clipped against a single piece with the reach of both deviations and the tolerance
     /// ([`pm_geometry::Patch::approaches`]); any other node is split. The places found, sorted by t, form runs where
     /// they meet, and the probes of the general way decide the spans of the curve about the runs only
     /// ([`Job::spans_about`], [`Job::general_over`]): outside them the curve stays farther than the tolerance from the
@@ -1625,10 +1628,16 @@ impl Job<'_> {
     /// # Errors
     /// Those of [`Job::general_over`] on the spans it decides.
     ///
+    /// Decision: runs of pieces against nodes, the larger halved, not every piece against the tree from its root. The
+    /// contact curve of a round against a guided loft, a hundred pieces, paid the top of the tree once per piece, ran
+    /// past [`PATCH_WAY_MAX_PAIRS`] and fell back to 800 probes of up to 300 µs; as runs, the pieces far from the
+    /// surface fall away together at the top.
+    ///
     /// # Cost
-    /// The pieces of the curve; per pair two boxes, per node visited its enclosures and, where it carries, its patch
-    /// ([`Tree`]); per clip [`pm_geometry::Patch::approaches`]; the probes on the spans about the runs, with the
-    /// preparation of the projection where there is one.
+    /// The pieces of the curve; per pair two boxes and up to two tests of oriented boxes, per node visited its
+    /// enclosures and, where a single piece reaches it, its patch ([`Tree`]); per clip
+    /// [`pm_geometry::Patch::approaches`]; the probes on the spans about the runs (see [`Job::beyond_places`]), with
+    /// the preparation of the projection where there is one; one allocation for the boxes of the pieces.
     fn on_patches(&self) -> Option<Result<CurveSurfaceIntersection, IntersectionError>> {
         if self.probes_whole_surface() || !has_inverse(self.surface) {
             return None;
