@@ -12,10 +12,11 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    BitHash, Box3, Comparison, Range, SolveError, Transform, Vec2, Vec3, compare_exact, compare_parameters,
+    BitHash, Box2, Box3, Comparison, Range, SolveError, Transform, Vec2, Vec3, compare_exact, compare_parameters,
     is_finite_range, is_sliver, part_at, part_bound, product_of_bounds, same_parameter, total_order_key,
 };
 
+use crate::approximation::{composed_surface_bounds, second_derivative_bounds};
 use crate::curve::Curve;
 use crate::derivatives::CurveDerivatives;
 use crate::domain::{CurveDomain, SurfaceSide};
@@ -375,6 +376,21 @@ impl SurfaceCurve {
     }
 }
 
+/// `region` with a direction without width widened about its middle to the width of the other direction, so that it
+/// has a width in both (the bounds of the higher derivatives of a [`SurfaceCurve`]); empty where it has none in
+/// either.
+fn with_width(region: Box2) -> Option<Box2> {
+    let size = region.max - region.min;
+    let flat = |w: f64| compare_exact(w, 0.0, "a width of a box as computed: only none is no width") == Ordering::Equal;
+    let grown = |d: Vec2| Box2::new(region.min - d, region.max + d);
+    match (flat(size.x), flat(size.y)) {
+        (false, false) => Some(region),
+        (true, true) => None,
+        (true, false) => Some(grown(Vec2::new(size.y / 2.0, 0.0))),
+        (false, true) => Some(grown(Vec2::new(0.0, size.x / 2.0))),
+    }
+}
+
 impl CurveEval for SurfaceCurve {
     fn eval(&self, t: f64) -> Vec3 {
         let uv = self.pcurve.eval(t);
@@ -469,6 +485,49 @@ impl CurveEval for SurfaceCurve {
         let surface = self.surface.derivative_bounds(self.pcurve.bounding_box(t0, t1))?;
         let pcurve = self.pcurve.derivative_bound(t0, t1)?;
         Some(product_of_bounds(surface.x, pcurve.x) + product_of_bounds(surface.y, pcurve.y))
+    }
+
+    /// By the chain rule in two variables ([`composed_surface_bounds`]) from the bounds of the curve in the parameter
+    /// plane per coordinate ([`PCurveEval::derivative_bounds_to_fourth`]) and those of the surface over the box of that
+    /// curve: of the first derivatives ([`SurfaceEval::derivative_bounds`]), of the second ones from their values at
+    /// the middle of the box and the bounds of the third ones ([`second_derivative_bounds`]), of the third and the
+    /// fourth ones ([`SurfaceEval::higher_derivative_bounds`]). A line in the parameter plane asks for the derivatives
+    /// of the surface along its direction only. Empty where the curve in the parameter plane or the surface has no
+    /// bounds over the box.
+    ///
+    /// Decision: the bounds of the surface over the box of the curve in the parameter plane, the region the chain rule
+    /// needs, not over its spans: the box of a span of the curve is all the bounds can know of where it runs. Rejected:
+    /// the bounds of the curve in space from its own Taylor pieces, which would need the bounds asked for here.
+    ///
+    /// Decision: a box without width in one direction (a line along u or v) widened in it to the width it has in the
+    /// other ([`with_width`]): the bounds of the higher derivatives of a surface are asked over a region with a width
+    /// in both directions (a blend surface takes the hodographs of its fit over the range of u, which divide by its
+    /// width), and the bounds over the wider region hold over the line. The partial derivatives across the line enter
+    /// the chain rule times a derivative of 0 and fall away; those along it are bounded over a region about as wide as
+    /// the piece is long, which shrinks with the piece. Rejected: a width of the parameter resolution, whose hodographs
+    /// would carry the rounding of the coefficients divided by it.
+    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[f64; 4]> {
+        let inner = self.pcurve.derivative_bounds_to_fourth(t0, t1)?;
+        let region = with_width(self.pcurve.bounding_box(t0, t1))?;
+        let first = self.surface.derivative_bounds(region)?;
+        let higher = self.surface.higher_derivative_bounds(region)?;
+        let middle = region.center();
+        let half = (region.max - region.min) * 0.5;
+        let second = second_derivative_bounds(
+            &self.surface.derivatives(middle.x, middle.y, 2),
+            higher.third,
+            half.x,
+            half.y,
+        );
+        let [uu, uv, vv] = second;
+        let [t0, t1, t2, t3] = higher.third;
+        let partials = [
+            [first.y, first.x, 0.0, 0.0, 0.0],
+            [vv, uv, uu, 0.0, 0.0],
+            [t0, t1, t2, t3, 0.0],
+            higher.fourth,
+        ];
+        Some(composed_surface_bounds(partials, inner))
     }
 
     /// The part of [t0, t1] in which the curve is defined: where the curve in the parameter plane is defined and lies
@@ -687,12 +746,60 @@ mod tests {
         check_curve_bounds, check_curve_derivative_bound, check_curve_derivative_box, check_curve_derivatives,
         check_curve_transform, motion,
     };
-    use crate::{Circle2, Cylinder, Frame, Frame2, KnotVector, Line2, NurbsCurve2, Plane, Sphere};
+    use crate::{Circle2, Cylinder, Frame, Frame2, KnotVector, Line2, NurbsCurve2, Plane, Sphere, Torus};
 
     fn helix() -> SurfaceCurve {
         let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
         let line = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(0.6, 0.8)));
         SurfaceCurve::new(Surface::Cylinder(Cylinder::new(frame, 2.0)), line)
+    }
+
+    #[test]
+    fn the_bounds_of_the_higher_derivatives_hold_by_the_chain_rule_and_give_a_piece() {
+        use crate::test_support::check_curve_bounds_to_fourth;
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let torus = Surface::Torus(Torus::new(frame, 3.0, 1.0));
+        let knots = std::sync::Arc::new(
+            KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots"),
+        );
+        let points = vec![
+            Vec2::new(0.1, -0.5),
+            Vec2::new(0.8, 0.2),
+            Vec2::new(1.5, -0.3),
+            Vec2::new(2.2, 0.4),
+        ];
+        let spline = PCurve::Nurbs2(std::sync::Arc::new(
+            NurbsCurve2::new(knots, points, Vec::new()).expect("a cubic"),
+        ));
+        let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, 0.2), Vec2::X, Vec2::Y), 0.5));
+        let along_u = PCurve::Line2(Line2::new(Vec2::new(0.3, 0.4), Vec2::new(1.0, 0.0)));
+        let along_v = PCurve::Line2(Line2::new(Vec2::new(0.3, -0.6), Vec2::new(0.0, 1.0)));
+        // The analytic surfaces without bounds of their higher derivatives give none.
+        assert_eq!(helix().derivative_bounds_to_fourth(0.0, 1.0), None);
+        let curves = [
+            SurfaceCurve::new(torus.clone(), spline),
+            SurfaceCurve::new(torus.clone(), circle),
+            SurfaceCurve::new(torus.clone(), along_u),
+            SurfaceCurve::new(torus, along_v),
+        ];
+        for c in &curves {
+            for (t0, t1) in [(0.1, 0.9), (0.4, 0.45)] {
+                check_curve_bounds_to_fourth(c, t0, t1);
+                // The Taylor piece of the curve holds it within its deviation.
+                let piece = Curve::Surface(Arc::new(c.clone()))
+                    .approximate(t0, t1)
+                    .expect("a piece");
+                for i in 0..=16 {
+                    let t = t0 + (t1 - t0) * f64::from(i) / 16.0;
+                    let gap = piece.segment.value(t).dist(c.eval(t));
+                    assert!(
+                        gap <= piece.deviation + 1e-12,
+                        "{c} at {t}: {gap} beyond {}",
+                        piece.deviation
+                    );
+                }
+            }
+        }
     }
 
     #[test]

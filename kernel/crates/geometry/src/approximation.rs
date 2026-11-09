@@ -45,6 +45,7 @@ use pm_numerics::{
 };
 
 use crate::bernstein::{Patch, Segment};
+use crate::derivatives::SurfaceDerivatives;
 use crate::eval::{CurveEval, SurfaceEval};
 use crate::normal_cone::NormalCone;
 
@@ -310,8 +311,6 @@ pub(crate) fn taylor_patch(s: &impl SurfaceEval, region: Box2) -> Option<Approxi
     let u_derivative = remainder(&order[1..], a, b);
     let v_derivative = remainder(&order[..n], a, b);
     let (normal_angle, least_normal) = normal_bounds(&patch, d.at(1, 0), d.at(0, 1), u_derivative, v_derivative);
-    // A second derivative at p differs from that at the middle by at most the bounds of the third ones times the
-    // half widths (the mean value theorem along the segment, the second derivatives being Lipschitz).
     // The normals of the patch lie in the cone of the coefficients of its normal; those of S within the angle of them.
     let patch_cone = patch.normal_coefficients([false; 4]).cone();
     let normal_cone = if patch_cone.is_all() {
@@ -319,12 +318,7 @@ pub(crate) fn taylor_patch(s: &impl SurfaceEval, region: Box2) -> Option<Approxi
     } else {
         NormalCone::new(patch_cone.axis(), patch_cone.half_angle() + normal_angle)
     };
-    let t = bounds.third;
-    let second_derivatives = [
-        d.at(2, 0).length() + t[3] * a + t[2] * b,
-        d.at(1, 1).length() + t[2] * a + t[1] * b,
-        d.at(0, 2).length() + t[1] * a + t[0] * b,
-    ];
+    let second_derivatives = second_derivative_bounds(&d, bounds.third, a, b);
     Some(Approximation {
         patch,
         deviation: DeviationBounds {
@@ -366,6 +360,79 @@ pub(crate) fn composed_bounds(outer: [f64; 4], inner: [f64; 4]) -> [f64; 4] {
         p(g3, f1 * f1 * f1) + 3.0 * p(g2, f1 * f2) + p(g1, f3),
         p(g4, f1 * f1 * f1 * f1) + 6.0 * p(g3, f1 * f1 * f2) + p(g2, 3.0 * f2 * f2 + 4.0 * f1 * f3) + p(g1, f4),
     ]
+}
+
+/// Bounds of |S_uu|, |S_uv| and |S_vv| over a region, in this order, from the derivatives `middle` at its middle (up to
+/// the second order at least) and the bounds `third` of the third ones over it (`third[i]` bounds |∂uⁱ ∂v³⁻ⁱ S|), with
+/// the half widths `a` in u and `b` in v: a second derivative at p differs from that at the middle by at most the
+/// bounds of its derivatives along u and along v times the half widths, by the mean value theorem along the segment
+/// from the middle to p, the second derivatives being Lipschitz with the bounds of the third ones
+/// ([`HigherDerivativeBounds`]). A direction without width adds nothing, also with a bound of ∞
+/// ([`product_of_bounds`]).
+///
+/// # Preconditions
+/// `middle` holds the second derivatives; `a` and `b` are not negative.
+///
+/// # Cost
+/// O(1).
+pub(crate) fn second_derivative_bounds(middle: &SurfaceDerivatives, third: [f64; 4], a: f64, b: f64) -> [f64; 3] {
+    let p = product_of_bounds;
+    [
+        middle.at(2, 0).length() + p(third[3], a) + p(third[2], b),
+        middle.at(1, 1).length() + p(third[2], a) + p(third[1], b),
+        middle.at(0, 2).length() + p(third[1], a) + p(third[0], b),
+    ]
+}
+
+/// Bounds of |(S ∘ c)⁽ᵏ⁾| for k = 1 … 4 (entry k − 1) of a curve c(t) = (u(t), v(t)) on a surface S, from the bounds
+/// `partials` of the partial derivatives of S over a region that holds the curve (`partials[m − 1][i]` bounds
+/// |∂uⁱ ∂vᵐ⁻ⁱ S|, i ≤ m) and the bounds `inner` per coordinate of the derivatives of c (`inner[k − 1]` bounds
+/// (|u⁽ᵏ⁾|, |v⁽ᵏ⁾|)), by the rule of Faà di Bruno in two variables: (S ∘ c)′ = DS[c′], (S ∘ c)″ = D²S[c′, c′] +
+/// DS[c″], (S ∘ c)‴ = D³S[c′, c′, c′] + 3 D²S[c′, c″] + DS[c‴], (S ∘ c)⁗ = D⁴S[c′⁴] + 6 D³S[c′, c′, c″] +
+/// 3 D²S[c″, c″] + 4 D²S[c′, c‴] + DS[c⁗], each form DᵐS[w₁, …, wₘ] bounded by the sum over the choices of the
+/// coordinate u or v of each wⱼ of the bound of the partial derivative with as many u ([`form_bound`]). A bound of ∞
+/// stays in the terms it enters and leaves those where its factor vanishes ([`product_of_bounds`]), so a coordinate in
+/// which the curve does not move asks nothing of the surface across it. The univariate rule ([`composed_bounds`]) is
+/// the special case of a curve along u.
+///
+/// # Cost
+/// O(1), some 200 operations.
+pub(crate) fn composed_surface_bounds(partials: [[f64; 5]; 4], inner: [Vec2; 4]) -> [f64; 4] {
+    let [g1, g2, g3, g4] = inner;
+    let form = |m: usize, w: &[Vec2]| form_bound(&partials[m - 1][..=m], w);
+    [
+        form(1, &[g1]),
+        form(2, &[g1, g1]) + form(1, &[g2]),
+        form(3, &[g1, g1, g1]) + 3.0 * form(2, &[g1, g2]) + form(1, &[g3]),
+        form(4, &[g1, g1, g1, g1])
+            + 6.0 * form(3, &[g1, g1, g2])
+            + 3.0 * form(2, &[g2, g2])
+            + 4.0 * form(2, &[g1, g3])
+            + form(1, &[g4]),
+    ]
+}
+
+/// A bound of |DᵐS[w₁, …, wₘ]| with m = `w.len()` from the bounds `partials` of the partial derivatives of the order m
+/// (`partials[i]` bounds |∂uⁱ ∂vᵐ⁻ⁱ S|) and the bounds `w` per coordinate of the vectors: the form expands into the sum
+/// over the choices of a coordinate of each vector, each term a partial derivative with as many u as choices of u
+/// times the product of the chosen coordinates.
+///
+/// # Preconditions
+/// 1 ≤ m ≤ 4; `partials` has m + 1 entries; every entry is not negative.
+fn form_bound(partials: &[f64], w: &[Vec2]) -> f64 {
+    let m = w.len();
+    (0..1_usize << m)
+        .map(|choice| {
+            let (product, us) = w.iter().enumerate().fold((1.0, 0), |(product, us), (j, v)| {
+                if choice >> j & 1 == 1 {
+                    (product_of_bounds(product, v.x), us + 1)
+                } else {
+                    (product_of_bounds(product, v.y), us)
+                }
+            });
+            product_of_bounds(partials[us], product)
+        })
+        .sum()
 }
 
 impl HigherDerivativeBounds {
@@ -473,6 +540,43 @@ pub(crate) fn taylor_segment(curve: &impl CurveEval, t0: f64, t1: f64) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chain_rule_in_two_variables_along_u_is_that_in_one() {
+        // A curve along u asks for the derivatives of the surface along u only, whatever those across it are: the
+        // univariate rule of Faà di Bruno with the outer bounds of the pure derivatives along u.
+        let outer = [2.0, 3.0, 5.0, 7.0];
+        let inner = [1.5, 0.5, 0.25, 0.125];
+        let partials = std::array::from_fn(|m| {
+            let mut row = [f64::INFINITY; 5];
+            row[m + 1] = outer[m];
+            row
+        });
+        let along = inner.map(|x| Vec2::new(x, 0.0));
+        assert_eq!(composed_surface_bounds(partials, along), composed_bounds(outer, inner));
+        // Along v the same with the derivatives across.
+        let partials = std::array::from_fn(|m| {
+            let mut row = [f64::INFINITY; 5];
+            row[0] = outer[m];
+            row
+        });
+        assert_eq!(
+            composed_surface_bounds(partials, inner.map(|x| Vec2::new(0.0, x))),
+            composed_bounds(outer, inner)
+        );
+    }
+
+    #[test]
+    fn a_form_is_bounded_by_every_choice_of_a_coordinate_of_each_vector() {
+        // D²S[a, b] with |S_vv| ≤ 1, |S_uv| ≤ 2, |S_uu| ≤ 3: 3 a_u b_u + 2 (a_u b_v + a_v b_u) + a_v b_v.
+        let (a, b) = (Vec2::new(1.0, 2.0), Vec2::new(3.0, 5.0));
+        assert_eq!(
+            form_bound(&[1.0, 2.0, 3.0], &[a, b]),
+            3.0 * 3.0 + 2.0 * (5.0 + 6.0) + 10.0
+        );
+        // A coordinate of 0 leaves out what an unbounded derivative across it would add.
+        assert_eq!(form_bound(&[f64::INFINITY, 2.0], &[Vec2::new(4.0, 0.0)]), 8.0);
+    }
 
     #[test]
     fn the_bernstein_form_of_a_polynomial_about_the_middle_has_its_values() {

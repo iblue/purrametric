@@ -537,6 +537,32 @@ pub(crate) fn check_curve_bounds_to_fourth(c: &impl CurveEval, t0: f64, t1: f64)
     }
 }
 
+/// The bounds per coordinate of |c⁽ᵏ⁾| of a curve in the parameter plane over [t0, t1] hold at samples: k ≤ 3 against
+/// the evaluated derivatives, k = 4 against central difference quotients of the third where finite.
+pub(crate) fn check_pcurve_bounds_to_fourth(c: &impl PCurveEval, t0: f64, t1: f64) {
+    let b = c.derivative_bounds_to_fourth(t0, t1).expect("bounds");
+    let h = STEP * (t1 - t0);
+    let holds = |x: f64, bound: f64, slack: f64| x.abs() <= bound * (1.0 + slack) + slack;
+    for t in bound_samples(t0 + h, t1 - h) {
+        let d = c.derivatives(t, 3);
+        for k in 1..=3 {
+            let (x, bound) = (d.at(k), b[k - 1]);
+            assert!(
+                holds(x.x, bound.x, BOUND_SLACK) && holds(x.y, bound.y, BOUND_SLACK),
+                "c^({k}) = {x:?} exceeds {bound:?} at {t}"
+            );
+        }
+        let fourth = (c.derivatives(t + h, 3).at(3) - c.derivatives(t - h, 3).at(3)) * (0.5 / h);
+        let bound = b[3];
+        let slack = DIFFERENCE_TOLERANCE * (1.0 + b[0].length());
+        assert!(
+            (!bound.x.is_finite() || holds(fourth.x, bound.x, slack))
+                && (!bound.y.is_finite() || holds(fourth.y, bound.y, slack)),
+            "c⁗ ≈ {fourth:?} exceeds {bound:?} at {t}"
+        );
+    }
+}
+
 /// How far the fall of a bound per halving may stay below its order: the rounding of the bounds.
 const ORDER_SLACK: f64 = 0.99;
 

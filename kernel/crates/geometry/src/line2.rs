@@ -85,6 +85,12 @@ impl PCurveEval for Line2 {
         Some(Vec2::ZERO)
     }
 
+    /// |direction| per coordinate in the first, nothing above.
+    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[Vec2; 4]> {
+        let first = self.derivative_bound(t0, t1)?;
+        Some([first, Vec2::ZERO, Vec2::ZERO, Vec2::ZERO])
+    }
+
     /// Unbounded.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)

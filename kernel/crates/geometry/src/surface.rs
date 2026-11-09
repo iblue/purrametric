@@ -20,7 +20,7 @@ use crate::curve::Curve;
 use crate::cylinder::Cylinder;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, ParameterAxis, SurfaceSide};
-use crate::eval::{AnalyticSurface, FirstOrderEnclosures, SurfaceEval};
+use crate::eval::{AnalyticSurface, FirstOrderEnclosures, SurfaceEval, each_enclosure};
 use crate::extrusion::ExtrusionSurface;
 use crate::frame::assert_rigid;
 use crate::guided_loft_surface::GuidedLoftSurface;
@@ -139,8 +139,27 @@ impl SurfaceEval for Surface {
         each!(self, s => s.derivative_bounds(region))
     }
 
+    /// The guided loft shares the work of its four enclosures; every other type takes the four methods through the
+    /// enum ([`each_enclosure`]), as a caller asking for them one by one did, so that the evaluations of its oriented
+    /// box are counted as before.
     fn first_order_enclosures(&self, region: Box2) -> FirstOrderEnclosures {
-        each!(self, s => s.first_order_enclosures(region))
+        match self {
+            Surface::GuidedLoft(s) => {
+                // The four corners of the oriented box, evaluated within the type.
+                Trace::count(Counter::SurfaceEvaluations, 4);
+                s.first_order_enclosures(region)
+            }
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Torus(_)
+            | Surface::Nurbs(_)
+            | Surface::Extrusion(_)
+            | Surface::Blend(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_) => each_enclosure(self, region),
+        }
     }
 
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {

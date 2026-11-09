@@ -69,6 +69,20 @@ pub struct FirstOrderEnclosures {
     pub derivatives: Option<Vec2>,
 }
 
+/// The enclosures of [`SurfaceEval::first_order_enclosures`] of `surface` over `region`, each by its own method: the
+/// default of the trait.
+///
+/// # Cost
+/// That of the four methods.
+pub(crate) fn each_enclosure<S: SurfaceEval + ?Sized>(surface: &S, region: Box2) -> FirstOrderEnclosures {
+    FirstOrderEnclosures {
+        space: surface.bounding_box(region),
+        oriented: surface.oriented_box(region),
+        cone: surface.normal_cone(region),
+        derivatives: surface.derivative_bounds(region),
+    }
+}
+
 /// The oriented box of [`SurfaceEval::oriented_box`] of `surface` over `region` with the extents along its axes from
 /// `extents_along` (one pair per axis, in their order), for a type that has them at hand from a box it already built.
 ///
@@ -296,12 +310,7 @@ pub trait SurfaceEval {
     /// # Cost
     /// At most that of the four methods; a type that shares their work less.
     fn first_order_enclosures(&self, region: Box2) -> FirstOrderEnclosures {
-        FirstOrderEnclosures {
-            space: self.bounding_box(region),
-            oriented: self.oriented_box(region),
-            cone: self.normal_cone(region),
-            derivatives: self.derivative_bounds(region),
-        }
+        each_enclosure(self, region)
     }
 
     /// The boundaries of the spans in u and in v that meet `region`, ascending, with the edges of `region`.
@@ -922,6 +931,23 @@ pub trait PCurveEval {
     /// # Cost
     /// O(1) for the analytic types; for the others one pass over the pieces of the range per coordinate.
     fn derivative_bound(&self, t0: f64, t1: f64) -> Option<Vec2>;
+
+    /// Bounds per coordinate of |c⁽ᵏ⁾| over [t0, t1] for k = 1 … 4 (entry k − 1, x bounding |u⁽ᵏ⁾| and y |v⁽ᵏ⁾|):
+    /// conservative and deterministic, as [`CurveEval::derivative_bounds_to_fourth`] in space. Entry 3 bounds the third
+    /// derivative wherever it exists; entry 4 is ∞ where the third derivative jumps within (t0, t1). In closed form for
+    /// the analytic types, from the hodographs of the pieces of a NURBS curve; empty where the type has no bound it can
+    /// prove (the default, a side of an intersection curve). For the bounds of the higher derivatives of a curve on a
+    /// surface by the chain rule ([`crate::SurfaceCurve`]), which weighs each coordinate with the derivatives of the
+    /// surface in its direction.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite, in the domain.
+    ///
+    /// # Cost
+    /// O(1) for the analytic types; for a NURBS curve two passes over the pieces of the range.
+    fn derivative_bounds_to_fourth(&self, _t0: f64, _t1: f64) -> Option<[Vec2; 4]> {
+        None
+    }
 
     /// A bound per coordinate of the second derivative |c″| over the whole curve: for an isolation of the places where
     /// a coordinate reaches a level ([`pm_numerics::Lipschitz::isolate_curved`]), which costs little at a touch with

@@ -142,7 +142,7 @@ impl Curve {
     /// range; exact (deviation 0) for a line. For the intersection of a curve with a surface by subdivision, which
     /// clips such pieces against the patches of the surface ([`crate::Surface::approximate`]). Empty where t0 < t1
     /// fails or an end is not finite, and where the type has no bounds of its higher derivatives (an intersection
-    /// curve, a curve on a surface).
+    /// curve, a curve on a surface whose curve in the parameter plane or whose surface has none over the range).
     ///
     /// Decision: the Taylor piece for every type with bounds, also for a NURBS curve, not the exact piece of a knot
     /// interval: one construction, whose bound falls with the fourth power of the range. Rejected: the exact rational

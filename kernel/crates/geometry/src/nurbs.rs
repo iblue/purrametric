@@ -1263,6 +1263,19 @@ impl PCurveEval for NurbsCurve2 {
         self.knots().period().map(|_| Nurbs::winding(self))
     }
 
+    /// From the hodographs of the pieces per coordinate ([`Nurbs::hodograph_bounds`]), by the rule of Leibniz on a
+    /// rational one.
+    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[Vec2; 4]> {
+        let [_, u1, u2, u3, u4] = self.hodograph_bounds(t0, t1, |p: Vec2| p.x.abs());
+        let [_, v1, v2, v3, v4] = self.hodograph_bounds(t0, t1, |p: Vec2| p.y.abs());
+        Some([
+            Vec2::new(u1, v1),
+            Vec2::new(u2, v2),
+            Vec2::new(u3, v3),
+            Vec2::new(u4, v4),
+        ])
+    }
+
     /// The largest bounds of the hodographs of its pieces per coordinate ([`Nurbs::speed_bound`]), one pass over
     /// the pieces each.
     fn derivative_bound(&self, t0: f64, t1: f64) -> Option<Vec2> {

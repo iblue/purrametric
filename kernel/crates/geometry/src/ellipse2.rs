@@ -95,6 +95,13 @@ impl PCurveEval for Ellipse2 {
         Some(Vec2::new(bound, bound))
     }
 
+    /// Every derivative a·cos⁽ᵏ⁾ t·x + b·sin⁽ᵏ⁾ t·y is a sinusoid in each coordinate with the amplitude |(a·x_c,
+    /// b·y_c)|.
+    fn derivative_bounds_to_fourth(&self, _t0: f64, _t1: f64) -> Option<[Vec2; 4]> {
+        let (x, y) = (self.frame.x() * self.major, self.frame.y() * self.minor);
+        Some([Vec2::new(Vec2::new(x.x, y.x).length(), Vec2::new(x.y, y.y).length()); 4])
+    }
+
     /// Periodic.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)

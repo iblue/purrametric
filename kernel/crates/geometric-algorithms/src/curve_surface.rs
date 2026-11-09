@@ -2194,9 +2194,68 @@ mod tests {
             (twice, 0.0, 3.0),
             (circle(Vec3::new(0.0, 0.0, 1.6), Vec3::Z, 1.2), 0.0, TAU),
         ];
+        patches_agree_with_probes(&surface, face, &cases);
+    }
+
+    /// The curve along v at u = ½ of the bilinear patch whose sides along v run from `origin` + t0 · `direction` to
+    /// `origin` + t1 · `direction` one unit to each side across it, and that curve as the same line, both over v in [0,
+    /// 1]: a curve on a surface that is the line, and the line over [0, length] with that length.
+    fn on_strip(origin: Vec3, direction: Vec3, (t0, t1): (f64, f64)) -> (Curve, Curve, f64) {
+        use pm_geometry::{KnotVector, NurbsSurface, SurfaceCurve};
+        let across = direction
+            .cross(Vec3::new(0.3, 0.5, 0.8))
+            .normalized()
+            .expect("not parallel");
+        let (a, b) = (origin + direction * t0, origin + direction * t1);
+        let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
+        let strip = NurbsSurface::new(
+            Arc::clone(&linear),
+            linear,
+            vec![a - across, b - across, a + across, b + across],
+            Vec::new(),
+        )
+        .expect("a strip");
+        let along = PCurve::Line2(Line2::new(Vec2::new(0.5, 0.0), Vec2::Y));
+        let on = Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Nurbs(Arc::new(strip)), along)));
+        (on, line(a, b - a), a.dist(b))
+    }
+
+    #[test]
+    fn the_way_on_patches_takes_curves_on_surfaces_and_finds_the_points_of_the_probes() {
+        // The lines of the test above as curves on strips: their pieces are the Taylor pieces from the bounds of the
+        // strip and of the line in its parameter plane, and the points are those of the lines.
+        let (surface, ..) = loft_of_three();
+        let Surface::Loft(s) = &surface else {
+            unreachable!("a loft")
+        };
+        let face = s.defined_range();
+        let at = |u: f64, v: f64| surface.eval(u, v);
+        let normal = |u: f64, v: f64| surface.normal(u, v);
+        let strips = [
+            on_strip(at(0.5, 0.7) - Vec3::Z * 0.5, Vec3::Z, (0.0, 1.0)),
+            on_strip(at(0.2, 1.5) - normal(0.2, 1.5), normal(0.2, 1.5), (0.0, 2.0)),
+            on_strip(at(0.5, 1.0) + normal(0.5, 1.0) * 0.3, Vec3::X, (-1.0, 1.0)),
+        ];
+        for (on, line, length) in &strips {
+            assert!(on.approximate(0.0, 1.0).is_some(), "{on} has a piece");
+            let x = intersect_surface(on, &surface, 0.0, 1.0, face, TOL).expect("converges");
+            let y = intersect_surface(line, &surface, 0.0, *length, face, TOL).expect("converges");
+            assert_eq!(x.points.len(), y.points.len(), "{on}: {x:?} against {y:?}");
+            for (p, q) in x.points.iter().zip(&y.points) {
+                assert!(p.position.dist(q.position) < 1e-6, "{on}: {p:?} against {q:?}");
+            }
+        }
+        let cases = strips.map(|(on, ..)| (on, 0.0, 1.0));
+        patches_agree_with_probes(&surface, face, &cases);
+    }
+
+    /// The way on patches gives the points of the probes for each of `cases` (a curve over a range) against `surface`
+    /// over `face`, with no more projections, and fewer over all.
+    fn patches_agree_with_probes(surface: &Surface, face: Box2, cases: &[(Curve, f64, f64)]) {
         let mut totals = (0, 0);
         for (curve, t0, t1) in cases {
-            let job = Job::new(&curve, &surface, t0, t1, face, TOL);
+            let (curve, t0, t1) = (curve, *t0, *t1);
+            let job = Job::new(curve, surface, t0, t1, face, TOL);
             let record = |f: &dyn Fn()| {
                 let ((), r) = pm_trace::Trace::record(
                     pm_trace::TraceLevel::Spans,
@@ -2212,7 +2271,7 @@ mod tests {
                 *probes.borrow_mut() = Some(job.general_over(&runs, pruned).expect("the probes"));
             });
             let probes = probes.into_inner().expect("set");
-            let patched = Job::new(&curve, &surface, t0, t1, face, TOL);
+            let patched = Job::new(curve, surface, t0, t1, face, TOL);
             let projected = record(&|| {
                 let x = patched.on_patches().expect("a way on patches").expect("no failure");
                 assert_eq!(x.points.len(), probes.points.len(), "{curve}: {x:?} against {probes:?}");

@@ -82,6 +82,10 @@ impl PCurveEval for PCurve {
         each!(self, c => c.second_derivative_bound())
     }
 
+    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[Vec2; 4]> {
+        each!(self, c => c.derivative_bounds_to_fourth(t0, t1))
+    }
+
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         each!(self, c => c.domain(t0, t1))
     }
@@ -200,6 +204,49 @@ mod tests {
         assert_eq!(c.derivative(1.1), c.derivatives(1.1, 3).at(1));
         let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(3.0, 4.0)));
         assert_eq!(line.derivative(-2.0), Vec2::new(3.0, 4.0));
+    }
+
+    #[test]
+    fn the_bounds_of_the_higher_derivatives_hold_per_coordinate() {
+        use crate::test_support::check_pcurve_bounds_to_fourth;
+        let frame = crate::Frame2::new(Vec2::new(1.0, 2.0), Vec2::new(0.6, 0.8), Vec2::new(-0.8, 0.6));
+        let line = Line2::new(Vec2::new(0.5, -1.0), Vec2::new(1.0, -2.0));
+        assert_eq!(
+            line.derivative_bounds_to_fourth(0.0, 3.0),
+            Some([Vec2::new(1.0, 2.0), Vec2::ZERO, Vec2::ZERO, Vec2::ZERO])
+        );
+        let knots = std::sync::Arc::new(
+            crate::KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("knots"),
+        );
+        let points = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 2.0),
+            Vec2::new(2.0, -1.0),
+            Vec2::new(3.0, 1.5),
+            Vec2::new(4.0, 0.0),
+        ];
+        let nurbs = NurbsCurve2::new(knots, points, Vec::new()).expect("a cubic");
+        let curves = [
+            PCurve::Line2(line),
+            PCurve::Circle2(Circle2::new(frame, 0.7)),
+            PCurve::Ellipse2(Ellipse2::new(frame, 2.0, 0.5)),
+            PCurve::Sinusoid2(Sinusoid2::new(Vec2::new(0.3, 1.0), 0.4, 1.5, -0.5)),
+            PCurve::Nurbs2(std::sync::Arc::new(nurbs.clone())),
+        ];
+        for c in &curves {
+            check_pcurve_bounds_to_fourth(c, -0.3, 0.9);
+            check_pcurve_bounds_to_fourth(c, 0.1, 0.4);
+        }
+        // Within one knot interval a cubic has no fourth derivative; across the knot its third may jump.
+        assert_eq!(
+            nurbs.derivative_bounds_to_fourth(0.1, 0.4).expect("bounds")[3],
+            Vec2::ZERO
+        );
+        assert!(
+            !nurbs.derivative_bounds_to_fourth(0.1, 0.9).expect("bounds")[3]
+                .x
+                .is_finite()
+        );
     }
 
     #[test]

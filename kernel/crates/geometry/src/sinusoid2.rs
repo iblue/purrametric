@@ -111,6 +111,14 @@ impl PCurveEval for Sinusoid2 {
         Some(Vec2::new(0.0, Vec2::new(self.cos, self.sin).length()))
     }
 
+    /// u is linear, |w| in the first and nothing above; every derivative of v is a sinusoid of the amplitude of the
+    /// wave.
+    fn derivative_bounds_to_fourth(&self, _t0: f64, _t1: f64) -> Option<[Vec2; 4]> {
+        let wave = Vec2::new(self.cos, self.sin).length();
+        let higher = Vec2::new(0.0, wave);
+        Some([Vec2::new(self.rate.abs(), wave), higher, higher, higher])
+    }
+
     /// Defined everywhere.
     fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         CurveDomain::unlimited(t0, t1)
