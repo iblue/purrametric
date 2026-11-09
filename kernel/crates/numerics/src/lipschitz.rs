@@ -304,12 +304,61 @@ impl Lipschitz {
     /// # Cost
     /// As for [`Lipschitz::isolate`], without the stretch about a double zero.
     pub fn isolate_curved(
-        mut f: impl FnMut(f64) -> (f64, f64),
+        f: impl FnMut(f64) -> (f64, f64),
         a: f64,
         b: f64,
         (constant, curvature): (f64, f64),
         width: f64,
         target: f64,
+    ) -> Result<Vec<Isolated>, SolveError> {
+        Lipschitz::isolate_parts(f, a, b, (constant, curvature), (width, target), |_, _| false)
+    }
+
+    /// [`Lipschitz::isolate`] with a proof of monotonicity: `monotone(c, d)` is true where f is proven strictly
+    /// monotone over the part [c, d], so that it holds at most one zero. Such a part falls away where f lies beyond
+    /// the target on one side at both its ends; otherwise it is halved down to the leaves as before, but of its halves
+    /// only those whose ends do not lie beyond the target on one side, without a test of the Lipschitz rule or a
+    /// further proof: one value of f per level, to the leaf that holds the zero, whose samples give its crossing as for
+    /// every leaf. The proof is asked of a part that is neither excluded nor narrow enough to be a leaf.
+    ///
+    /// Near a simple zero the Lipschitz rule visits about L / s parts per level down to the leaves (s the slope of f
+    /// there), where a proof of monotonicity holds as soon as a part is narrow enough for its bounds of the slope to
+    /// keep their sign, a width that depends on the angle of the crossing, not on the leaves: e.g. a curve that crosses
+    /// a surface at a shallow angle, where L / s is large, visits one part per level below that width.
+    ///
+    /// Decision: down to the leaves within a proven part, not a leaf of its own width. A root refined in a part far
+    /// wider than a leaf lies anywhere where |f| is below the target, which along a flat crossing is a stretch far longer
+    /// than a leaf; the start points of a search moved by that much, and a round beside a round of a revolved part
+    /// ended in an edge too short. In a leaf the root lies where the plain isolation puts it, within a leaf.
+    ///
+    /// # Preconditions
+    /// As for [`Lipschitz::isolate`]; `monotone` is true only where f is strictly monotone over the part.
+    ///
+    /// # Errors
+    /// As for [`Lipschitz::isolate`].
+    ///
+    /// # Cost
+    /// As for [`Lipschitz::isolate`] at most, with a call of `monotone` per part that is halved there; below a part
+    /// proven monotone one value of f per level.
+    pub fn isolate_monotone(
+        f: impl FnMut(f64) -> (f64, f64),
+        a: f64,
+        b: f64,
+        (constant, width, target): (f64, f64, f64),
+        monotone: impl FnMut(f64, f64) -> bool,
+    ) -> Result<Vec<Isolated>, SolveError> {
+        Lipschitz::isolate_parts(f, a, b, (constant, f64::INFINITY), (width, target), monotone)
+    }
+
+    /// The isolation of [`Lipschitz::isolate_curved`] and [`Lipschitz::isolate_monotone`]: the bounds (L, M) of |f′|
+    /// and |f″|, the width of the leaves and the target, and the proof of monotonicity of a part.
+    fn isolate_parts(
+        mut f: impl FnMut(f64) -> (f64, f64),
+        a: f64,
+        b: f64,
+        (constant, curvature): (f64, f64),
+        (width, target): (f64, f64),
+        mut monotone: impl FnMut(f64, f64) -> bool,
     ) -> Result<Vec<Isolated>, SolveError> {
         assert!(
             a < b && a.is_finite() && b.is_finite(),
@@ -334,10 +383,13 @@ impl Lipschitz {
         let mut run: Option<Run> = None;
         let recording = pm_trace::Trace::in_detail();
         let mut log: Vec<JudgedPart> = Vec::new();
-        // The parts still to judge, the leftmost on top, so that leaves are reached in ascending order.
-        let mut stack = vec![whole];
+        // A part over which f is monotone holds no zero where both ends lie beyond the target on one side.
+        let beside = |e: &Enclosure| (e.f0 > target && e.f1 > target) || (e.f0 < -target && e.f1 < -target);
+        // The parts still to judge, the leftmost on top, so that leaves are reached in ascending order; with whether
+        // f is proven monotone over them.
+        let mut stack = vec![(whole, false)];
         let mut visited = 0usize;
-        while let Some(part) = stack.pop() {
+        while let Some((part, mut proven)) = stack.pop() {
             visited += 1;
             if visited > ISOLATION_MAX_PARTS {
                 return Err(SolveError::NotConverged);
@@ -350,9 +402,13 @@ impl Lipschitz {
                 "the function of an isolation is finite, got f({tm}) = {fm} in {part:?}"
             );
             let local = constant.min(dm.abs() + curvature * half);
-            let excluded = Lipschitz::excludes(fm, local, half, target);
+            let mut excluded = Lipschitz::excludes(fm, local, half, target);
             // Within the target over the whole part, f has no side anywhere in it: halving it tells nothing.
             let halved = part.t1 - part.t0 > width && fm.abs() + local * half > target;
+            if !excluded && halved && !proven && monotone(part.t0, part.t1) {
+                proven = true;
+                excluded = beside(&part);
+            }
             if recording {
                 let depth = crate::log2((b - a) / (part.t1 - part.t0)).round() as u32;
                 let outcome = if excluded {
@@ -384,8 +440,12 @@ impl Lipschitz {
                 f1: part.f1,
             };
             if halved {
-                stack.push(right);
-                stack.push(left);
+                // Of a monotone part only the halves that may hold its zero, so that it costs one value per level.
+                for child in [right, left] {
+                    if !(proven && beside(&child)) {
+                        stack.push((child, proven));
+                    }
+                }
                 continue;
             }
             let r = match &mut run {
@@ -700,6 +760,66 @@ mod tests {
         assert_eq!(touch, Err(SolveError::NotConverged));
         assert!(matches!(same.expect("converges")[..], [Isolated::Touch(_)]));
         assert!(plain > 50 * curved, "{plain} against {curved} parts");
+    }
+
+    /// The roots and the number of touches of an isolation.
+    fn places(found: &[Isolated]) -> (Vec<f64>, usize) {
+        let roots = found
+            .iter()
+            .filter_map(|p| match p {
+                Isolated::Root { t, .. } => Some(*t),
+                Isolated::Touch(_) => None,
+            })
+            .collect();
+        (roots, found.iter().filter(|p| matches!(p, Isolated::Touch(_))).count())
+    }
+
+    #[test]
+    fn a_proof_of_monotonicity_ends_the_halving_at_a_shallow_crossing_and_finds_the_same_places() {
+        // A shallow crossing, slope 0.01 against the bound 1: the plain isolation visits about a hundred parts per
+        // level, the monotone one ends at the first level.
+        let visits = Cell::new(0);
+        let shallow = |x: f64| {
+            visits.set(visits.get() + 1);
+            (0.01 * (x - 0.3), 0.01)
+        };
+        let plain = Lipschitz::isolate(shallow, 0.0, 1.0, 1.0, 1e-6, 1e-12).expect("converges");
+        let plain_visits = visits.replace(0);
+        let proven =
+            Lipschitz::isolate_monotone(shallow, 0.0, 1.0, (1.0, 1e-6, 1e-12), |_, _| true).expect("converges");
+        let (a, b) = (places(&plain), places(&proven));
+        assert_eq!(
+            (a.0.len(), a.1, b.0.len(), b.1),
+            (1, 0, 1, 0),
+            "{plain:?} against {proven:?}"
+        );
+        assert!((a.0[0] - 0.3).abs() < 1e-9 && (b.0[0] - 0.3).abs() < 1e-9);
+        assert!(
+            plain_visits > 100 * visits.get(),
+            "{plain_visits} against {}",
+            visits.get()
+        );
+        // The special case against the general one: two crossings of a parabola, f monotone on the parts that leave
+        // out its vertex at 0.5, the same roots either way.
+        let parabola = |x: f64| ((x - 0.5) * (x - 0.5) - 0.01, 2.0 * (x - 0.5));
+        let beside = |c: f64, d: f64| d <= 0.5 || c >= 0.5;
+        let plain = Lipschitz::isolate(parabola, 0.0, 1.0, 1.0, 1e-6, 1e-12).expect("converges");
+        let proven = Lipschitz::isolate_monotone(parabola, 0.0, 1.0, (1.0, 1e-6, 1e-12), beside).expect("converges");
+        let (a, b) = (places(&plain), places(&proven));
+        assert_eq!(
+            (a.0.len(), a.1, b.0.len(), b.1),
+            (2, 0, 2, 0),
+            "{plain:?} against {proven:?}"
+        );
+        for (x, y) in a.0.iter().zip(&b.0) {
+            assert!((x - y).abs() < 1e-9, "{plain:?} against {proven:?}");
+        }
+        // A touch of zero at 0.5, (x − 0.5)², monotone on either side: a touch either way.
+        let touch = |x: f64| ((x - 0.5) * (x - 0.5), 2.0 * (x - 0.5));
+        let plain = Lipschitz::isolate_curved(touch, 0.0, 1.0, (1.0, 2.0), 1e-6, 1e-12).expect("converges");
+        let proven = Lipschitz::isolate_monotone(touch, 0.0, 1.0, (1.0, 1e-6, 1e-12), |c, d| d <= 0.5 || c >= 0.5);
+        assert_eq!(places(&plain).1, 1);
+        assert_eq!(places(&proven.expect("converges")), (Vec::new(), 1));
     }
 
     #[test]

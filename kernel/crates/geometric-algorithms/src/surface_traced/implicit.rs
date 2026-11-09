@@ -8,8 +8,8 @@
 //! [`Search::patch_rim_roots`], or per line [`Search::line_rim_starts`].
 
 use pm_geometry::{
-    ApproachBuffers, Approximation, Curve, CurveEval, DISTANCE_LIPSCHITZ, GuidePoint, Implicit, NormalCone, Segment,
-    Side, Surface, SurfaceEval, SurfaceSide,
+    ApproachBuffers, Approximation, Curve, CurveEval, DISTANCE_LIPSCHITZ, GuidePoint, Implicit, NormalCone,
+    ParameterAxis, Segment, Side, Surface, SurfaceEval, SurfaceSide,
 };
 use std::cmp::Ordering;
 
@@ -520,8 +520,9 @@ impl Search<'_> {
     /// Otherwise, of `exact`, the intervals merged (a rim that two leaves share, or that continues along the line, is
     /// searched once), and over each interval the zeros of f: by the closed form of C against the implicit surface or
     /// the roots of a polynomial where there is one ([`Search::closed_rim_roots`]), otherwise isolated by
-    /// [`Lipschitz::isolate`] ([`isolated_roots`]), span by span of C with the bound of the speed of C over the span as
-    /// the Lipschitz constant (d is 1-Lipschitz in space, [`isolation_spans`]). Of `patched`, the closed form or the
+    /// [`Lipschitz::isolate_monotone`] ([`isolated_roots`]), span by span of C with the bound of the speed of C over the
+    /// span as the Lipschitz constant (d is 1-Lipschitz in space, [`isolation_spans`]) and, on a line of a blend
+    /// surface, the proof that f is monotone over a part ([`Search::rim_monotone`]). Of `patched`, the closed form or the
     /// polynomial likewise, otherwise the zones of each rim on its patch, each resolved on the exact line
     /// ([`Search::patch_rim_roots`]). A root is a start point ([`Search::push_start`]); a place where f may touch zero
     /// gives those of [`touch_crossings`].
@@ -608,7 +609,8 @@ impl Search<'_> {
             // Where the isolation gives up (f near zero along a stretch, [`pm_numerics::ISOLATION_MAX_PARTS`]) or a
             // refinement fails, the interval takes the general way, which decides a stretch along the surface as a
             // whole.
-            let Ok(roots) = pm_trace::Trace::detail(|| isolated_roots(&f, &bend, &spans, self.tol)) else {
+            let monotone = self.rim_monotone(line, &curve, distance, (lo, hi));
+            let Ok(roots) = pm_trace::Trace::detail(|| isolated_roots(&f, &bend, (&spans, &monotone), self.tol)) else {
                 general.push(Rim {
                     t0: lo,
                     t1: hi,
@@ -660,6 +662,69 @@ impl Search<'_> {
             self.curve_starts(&curve, rim, None, &[rim], starts, touches)?;
         }
         Ok(())
+    }
+
+    /// The proof for [`Lipschitz::isolate_monotone`] that f = d ∘ C is strictly monotone over a part [t0, t1] of
+    /// [lo, hi] of the rim line `line` (the curve `curve`) of a blend surface: f′ = ∇d(C) · C′ keeps its sign where
+    /// the cone of the gradients of d over a box that holds C over the part ([`Level::gradient_cone`]) keeps the sign
+    /// of its scalar product with every C′ there ([`keeps_sign`]). On a line of constant v the quintic piece of the
+    /// span that holds the part ([`pm_geometry::BlendSurface::line_pieces`], the line exactly as the surface evaluates
+    /// it), cut to the part: its control points hold C and those of its hodograph C′ ([`monotone`]). On a cross
+    /// section, a circle, the point and the derivative at the middle m of the part with the bounds L₁ of |C′| and L₂ of
+    /// |C″| over it ([`CurveEval::derivative_bounds_to_fourth`]): C within L₁ · h of C(m) and C′ within L₂ · h of C′(m),
+    /// h half the width. No proof on a part across two spans, and none on the lines of other surfaces.
+    ///
+    /// Decision: the proof for the lines of a blend surface, whose rims the way along the cross sections searches
+    /// against a distance without a polynomial level (the tube of another blend, a torus). Where they cross that
+    /// surface at a shallow angle, the Lipschitz rule visits about L / s parts per level down to the leaves (s the slope
+    /// of f): on the rounds r = 29 and r = 11 of a partly revolved region about 1000 evaluations of the tube distance
+    /// per line for one crossing, 22,000 per pair, three quarters of its time. The cone of the gradients over a part
+    /// narrows with its size, so the halving ends at the width where the cones are narrower than that angle, some
+    /// levels above the leaves. Rejected: the proof for the lines of every surface, which the implicit way searches on
+    /// its patches; a bound of f″ ([`Lipschitz::isolate_curved`]), which the tube distance of a blend does not have
+    /// where two centres are nearest to a point.
+    ///
+    /// # Cost
+    /// Per line of constant v its pieces over [lo, hi] (an allocation); per part a cut of a piece or an evaluation of
+    /// the circle with its bounds, and the cone of the gradients over a box.
+    fn rim_monotone<'c>(
+        &self,
+        line: RimLine,
+        curve: &'c Curve,
+        distance: impl Level + 'c,
+        (lo, hi): (f64, f64),
+    ) -> impl Fn(f64, f64) -> bool + 'c {
+        let surface = self.pair.surface(line.side);
+        let pieces = match (surface, line.axis) {
+            (Surface::Blend(blend), ParameterAxis::U) => blend.line_pieces(line.at, lo, hi),
+            (_, ParameterAxis::U | ParameterAxis::V) => Vec::new(),
+        };
+        let circle = matches!((surface, line.axis), (Surface::Blend(_), ParameterAxis::V));
+        move |t0: f64, t1: f64| {
+            if circle {
+                let Some([speed, bend, ..]) = curve.derivative_bounds_to_fourth(t0, t1) else {
+                    return false;
+                };
+                let h = (t1 - t0) / 2.0;
+                let d = curve.derivatives(t0 + h, 1);
+                let cone = distance.gradient_cone(&Box3::from_point(d.at(0)).expanded(speed * h));
+                return keeps_sign(&cone, std::iter::once(d.at(1)), bend * h);
+            }
+            // The piece whose span holds the part: the first that ends after its start.
+            let order = |a: f64, b: f64| compare_exact(a, b, "a part of a halving against the spans it was cut from");
+            let k = pieces.partition_point(|piece| order(piece.1, t0) != Ordering::Greater);
+            match pieces.get(k) {
+                Some((a, b, points)) if order(*a, t0) != Ordering::Greater && order(t1, *b) != Ordering::Greater => {
+                    monotone(
+                        distance,
+                        &Segment::polynomial(*a, *b, points).subdivided(t0, t1),
+                        0.0,
+                        0.0,
+                    )
+                }
+                Some(_) | None => false,
+            }
+        }
     }
 
     /// The zeros of f = d ∘ C over [lo, hi] of the line `line` (the curve `curve`) without an isolation: by the
@@ -823,7 +888,7 @@ impl Search<'_> {
                      bound is the decision",
                 ) == Ordering::Greater;
             match (!long, isolation_spans(curve, (lo, hi), min_size)) {
-                (true, Some(spans)) => match isolated_roots(f, bend, &spans, self.tol) {
+                (true, Some(spans)) => match isolated_roots(f, bend, (&spans, &|_, _| false), self.tol) {
                     Ok(found) => roots.extend(found.into_iter().filter(|&t| !on_end(t, lo, hi) || crossing_at(t))),
                     Err(_) => general.push(Rim {
                         t0: lo,
@@ -1306,27 +1371,30 @@ fn isolation_spans(curve: &Curve, (lo, hi): (f64, f64), min_size: f64) -> Option
 }
 
 /// The zeros of f (with its slope; `bend` the slope of the slope or an approximation of it) over the spans `spans`,
-/// ascending, each isolated by [`Lipschitz::isolate`] with its own constant and leaves: the roots, and a place where f
+/// ascending, each isolated by [`Lipschitz::isolate_monotone`] with its own constant and leaves and the proof
+/// `monotone` that f is strictly monotone over a part (false where there is none): the roots, and a place where f
 /// may touch zero those of [`touch_crossings`], then those between which f stays within `tol` joined ([`joined`]), as
 /// a zero on the boundary of two spans, which both report. The general way of [`Search::isolated_starts`].
 ///
 /// # Preconditions
-/// The spans ascend and hold the invariants of [`IsolationSpan`] for f.
+/// The spans ascend and hold the invariants of [`IsolationSpan`] for f; `monotone` holds only where f is strictly
+/// monotone.
 ///
 /// # Errors
 /// [`SolveError`] if the isolation or a refinement fails.
 ///
 /// # Cost
-/// The evaluations of the isolation, about log₂((hi − lo) / width) per zero, and the refinements.
+/// The evaluations of the isolation, about log₂((hi − lo) / width) per zero, and the refinements; a proof per part
+/// that would be halved, and a part it proves ends its halving.
 fn isolated_roots(
     f: &impl Fn(f64) -> (f64, f64),
     bend: &impl Fn(f64) -> f64,
-    spans: &[IsolationSpan],
+    (spans, monotone): (&[IsolationSpan], &dyn Fn(f64, f64) -> bool),
     tol: f64,
 ) -> Result<Vec<f64>, SolveError> {
     let mut points = Vec::new();
     for s in spans {
-        for place in Lipschitz::isolate(f, s.lo, s.hi, s.constant, s.width, PROJECTION_TARGET)? {
+        for place in Lipschitz::isolate_monotone(f, s.lo, s.hi, (s.constant, s.width, PROJECTION_TARGET), monotone)? {
             match place {
                 Isolated::Root { t, .. } => points.push(t),
                 Isolated::Touch(e) => {
@@ -1581,7 +1649,7 @@ mod tests {
         let uv = region(surface, surface).uv_a;
         let closed = closed_roots(curve, (surface, uv), range, &f, &bend, TOL).map(|r| r.expect("closed form"));
         let spans = isolation_spans(curve, range, MIN_FEATURE_FACTOR * TOL).expect("a line or a conic has a bound");
-        let isolated = isolated_roots(&f, &bend, &spans, TOL).expect("the isolation converges");
+        let isolated = isolated_roots(&f, &bend, (&spans, &|_, _| false), TOL).expect("the isolation converges");
         (closed, isolated)
     }
 
@@ -1624,7 +1692,7 @@ mod tests {
         for x in [1.5, curve.eval(1.0).x, 50.0, curve.eval(3.0).x, 105.0] {
             let plane = Surface::Plane(Plane::new(frame(Vec3::new(x, 0.0, 0.0), Vec3::X)));
             let (f, bend) = distance_along(&curve, plane.implicit().expect("a plane is implicit"));
-            let roots = isolated_roots(&f, &bend, &spans, TOL).expect("the isolation converges");
+            let roots = isolated_roots(&f, &bend, (&spans, &|_, _| false), TOL).expect("the isolation converges");
             assert_eq!(roots.len(), 1, "{x}: {roots:?}");
             assert!((curve.eval(roots[0]).x - x).abs() < 1e-6, "{x}: {roots:?}");
         }
@@ -1811,7 +1879,7 @@ mod tests {
             roots.sort_by(f64::total_cmp);
             let roots = joined(&roots, &f, &bend, TOL).expect("converges");
             let exact = isolation_spans(&curve, (rim.t0, rim.t1), MIN_FEATURE_FACTOR * TOL)
-                .and_then(|spans| isolated_roots(&f, &bend, &spans, TOL).ok());
+                .and_then(|spans| isolated_roots(&f, &bend, (&spans, &|_, _| false), TOL).ok());
             (roots, general, exact)
         }
 
@@ -1999,5 +2067,72 @@ mod tests {
                 .hull_range(points.into_iter())
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_part_of_a_line_of_a_blend_proven_monotone_is_monotone_and_the_isolation_finds_the_same_roots() {
+        use crate::surface_test_support::{crossing_blend, rim_blend};
+        use crate::surface_traced::Way;
+        // The rim round, whose centres run on the circle of radius 4 at height 2, against the tube of a round across
+        // it, and against a torus about the x axis that crosses its band at the place u = π/2.
+        let (p, x) = (rim_blend(), crossing_blend(2.5));
+        let torus = Surface::Torus(Torus::new(frame(Vec3::new(0.0, 4.5, 2.5), Vec3::X), 1.0, 0.4));
+        for other in [x, torus] {
+            let search = Search::new(&p, &other, &region(&p, &other), &Hints::default(), TOL).expect("a search");
+            let Way::Sections(Side::A, distance) = search.way else {
+                panic!("the way along the cross sections with the rim round as P");
+            };
+            let own = search.uv(Side::A);
+            let mut proven = 0;
+            for (axis, at, lo, hi) in [
+                (ParameterAxis::U, 0.3, own.min.x, own.max.x),
+                (ParameterAxis::U, -1.2, own.min.x, own.max.x),
+                (ParameterAxis::V, 1.0, own.min.y, own.max.y),
+                (ParameterAxis::V, 1.7, own.min.y, own.max.y),
+            ] {
+                let line = RimLine {
+                    side: Side::A,
+                    axis,
+                    at,
+                };
+                let curve = p.parameter_line(axis, at).expect("a parameter line");
+                let (f, bend) = distance_along(&curve, distance);
+                let monotone = search.rim_monotone(line, &curve, distance, (lo, hi));
+                // The general case against the special one: f sampled over every part the proof holds for keeps the
+                // direction of its change.
+                for level in 1..8 {
+                    let parts = 1 << level;
+                    for k in 0..parts {
+                        let t0 = lo + (hi - lo) * f64::from(k) / f64::from(parts);
+                        let t1 = lo + (hi - lo) * f64::from(k + 1) / f64::from(parts);
+                        if !monotone(t0, t1) {
+                            continue;
+                        }
+                        proven += 1;
+                        let values: Vec<f64> = (0..=16).map(|j| f(t0 + (t1 - t0) * f64::from(j) / 16.0).0).collect();
+                        let rising = values.windows(2).all(|w| w[1] >= w[0] - 1e-12);
+                        let falling = values.windows(2).all(|w| w[1] <= w[0] + 1e-12);
+                        assert!(rising || falling, "{axis:?} at {at} over [{t0}, {t1}]: {values:?}");
+                    }
+                }
+                let Some(spans) = isolation_spans(&curve, (lo, hi), MIN_FEATURE_FACTOR * TOL) else {
+                    continue;
+                };
+                let plain = isolated_roots(&f, &bend, (&spans, &|_, _| false), TOL).expect("converges");
+                let proved = isolated_roots(&f, &bend, (&spans, &monotone), TOL).expect("converges");
+                assert_eq!(
+                    plain.len(),
+                    proved.len(),
+                    "{axis:?} at {at}: {plain:?} against {proved:?}"
+                );
+                for (a, b) in plain.iter().zip(&proved) {
+                    assert!(
+                        curve.eval(*a).dist(curve.eval(*b)) < 10.0 * TOL,
+                        "{plain:?} against {proved:?}"
+                    );
+                }
+            }
+            assert!(proven > 0, "the proof holds somewhere");
+        }
     }
 }

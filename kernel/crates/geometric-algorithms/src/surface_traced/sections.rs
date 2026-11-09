@@ -224,7 +224,8 @@ impl Search<'_> {
     /// the range (the circles at both ends of a bounded range of u, the one at its start for a range over a period, the
     /// lines at both ends of a bounded range of v), are searched per line as the implicit way searches the rims of its
     /// leaves ([`Search::isolated_starts`]: the closed form of the circle against X where there is one, otherwise the
-    /// isolation by a Lipschitz constant), and the bounds of the range of X near those cells
+    /// isolation by a Lipschitz constant with the proof that f is monotone over a part), and the bounds of the range of
+    /// X near those cells
     /// ([`Search::range_starts`]).
     ///
     /// The guarantee: let Γ be a piece of the intersection within the ranges that tracing follows from end to end (it
