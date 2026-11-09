@@ -101,4 +101,6 @@ Im Code sollten gar keine Markennamen vorkommen, nur in den Markdowns unter `doc
 
 # Speicherlimit
 
-Alles was du startest MUSS mit einem Speicherlimit von 8 GB gestartet werden. Wenn der Kernel so viel RAM frisst, ist was kaputt. Wenn wir zu viel RAM verbrauchen, reißt das die ganze VM in den Abgrund. Das wollen wir nicht.
+**RAM** Alles was du startest MUSS mit einem Speicherlimit von 6 GB gestartet werden. Wenn der Kernel so viel RAM frisst, ist was kaputt. Wenn wir zu viel RAM verbrauchen, reißt das die ganze WSL in den Abgrund. Das wollen wir nicht.
+
+**HDD/SSD** Temporäre Dateien (alte Builds, Worktrees die gemerged sind) werden nach Beendigung gelöscht. Es müssen immer mindestens 100 GB frei bleiben.
