@@ -1476,8 +1476,9 @@ impl Job<'_> {
         Some(pieces)
     }
 
-    /// The general way on the patches of the surface, where it applies: on a surface that is not analytic, with a
-    /// curve that has polynomial pieces ([`Curve::approximate`]). The pieces of the curve are paired with the nodes of
+    /// The general way on the patches of the surface, where it applies: on a surface whose probes are general
+    /// projections (a NURBS, a sweep or a loft surface, guided or not: not analytic, with an inverse), with a curve
+    /// that has polynomial pieces ([`Curve::approximate`]), a curve on a surface among them. The pieces of the curve are paired with the nodes of
     /// the tree of the surface over `uv` ([`Tree`]) from its root: a pair falls away where the box of the piece, grown
     /// by its deviation and the tolerance, misses the box of the node; a node with a patch that is not coarse is
     /// clipped against the piece with the reach of both deviations and the tolerance
@@ -1490,6 +1491,13 @@ impl Job<'_> {
     /// Empty (the probes decide the whole job) where the way does not apply, where the places cover the whole range
     /// (the curve may lie on the surface, a section, which the probes decide with the whole surface), where a node at
     /// the bottom has no patch, and beyond [`PATCH_WAY_MAX_PAIRS`].
+    ///
+    /// Decision: not on a blend surface or an extrusion. Their probes are no general projections (a blend projects
+    /// onto the bounds of its spans kept with its fit, an extrusion onto its profile) and cost little, while their
+    /// patches are approximations of procedural surfaces built per node: over all part tests the lines, circles and
+    /// curves on surfaces against blend surfaces took 8.7 s on patches and 2.0 s by the probes alone, and the
+    /// intersections of curves with surfaces over 5 ms fell from 658 to 141. Rejected: the patches for every surface
+    /// that is not analytic, as before, which paid the tree of a blend for every edge beside it.
     ///
     /// Decision: the patches decide where the curve comes near, the probes what it does there, at the start values
     /// they have there anyway. The probes projected every start value of the curve onto the exact surface, a Newton
@@ -1510,7 +1518,7 @@ impl Job<'_> {
     /// ([`Tree`]); per clip [`pm_geometry::Patch::approaches`]; the probes on the spans about the runs, with the
     /// preparation of the projection where there is one.
     fn on_patches(&self) -> Option<Result<CurveSurfaceIntersection, IntersectionError>> {
-        if self.probes_whole_surface() {
+        if self.probes_whole_surface() || !has_inverse(self.surface) {
             return None;
         }
         let pieces = self.curve_pieces()?;
