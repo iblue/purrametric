@@ -118,24 +118,35 @@ impl NormalCone {
     /// # Cost
     /// A sine and a cosine, and O(1) per vector.
     pub fn largest_dot(&self, qs: impl IntoIterator<Item = Vec3>) -> f64 {
+        largest_exact(
+            qs.into_iter().map(self.dot_bound()),
+            f64::NEG_INFINITY,
+            "bounds of the vectors, the largest of which bounds them; a tie changes nothing",
+        )
+    }
+
+    /// The bound of [`NormalCone::largest_dot`] for one vector q: max(q∥, q∥ · cos γ) + |q⊥| · sin(min(γ, π/2)), with
+    /// the sine and the cosine found once, for a caller that takes the largest over vectors it visits itself (e.g. to
+    /// stop as soon as the bound is too large). The largest of its values is [`NormalCone::largest_dot`].
+    ///
+    /// # Cost
+    /// A sine and a cosine; O(1) per vector.
+    pub fn dot_bound(&self) -> impl Fn(Vec3) -> f64 + use<> {
         let (_, c) = sin_cos(self.half_angle);
         let s = sin(smaller_exact(
             self.half_angle,
             FRAC_PI_2,
             "a stored half angle cut to the right angle, beyond which the sine of the turn across the axis is 1",
         ));
-        largest_exact(
-            qs.into_iter().map(|q| {
-                let along = q.dot(self.axis);
-                larger_exact(
-                    along,
-                    along * c,
-                    "two bounds of the part along the axis, the larger of which bounds it; a tie changes nothing",
-                ) + q.perpendicular_to(self.axis).length() * s
-            }),
-            f64::NEG_INFINITY,
-            "bounds of the vectors, the largest of which bounds them; a tie changes nothing",
-        )
+        let axis = self.axis;
+        move |q: Vec3| {
+            let along = q.dot(axis);
+            larger_exact(
+                along,
+                along * c,
+                "two bounds of the part along the axis, the larger of which bounds it; a tie changes nothing",
+            ) + q.perpendicular_to(axis).length() * s
+        }
     }
 
     /// The ranges of the coordinates x, y, z of the unit directions of the cone: the angle of a direction to axis k
@@ -388,6 +399,9 @@ mod tests {
                 .largest_dot([q])
                 .max(NormalCone::new(axis, 0.3).largest_dot([-q]))
         );
+        // The bound of one vector is the largest of one vector, the same bits.
+        let bound = NormalCone::new(axis, 0.3).dot_bound();
+        assert_eq!(bound(q).max(bound(-q)), both);
         // Every direction of a grid over the cone, narrow and wide, stays below the bound; the bound is reached by the
         // direction of the cone nearest to q where q lies outside it.
         for half in [0.1, 0.7, 1.4, 2.5, PI] {

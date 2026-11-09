@@ -682,32 +682,55 @@ impl BlendSurface {
             Comparison::Less | Comparison::Within => false,
         };
         // The parts ascend in u: those that reach into [lo, hi] are a run, per copy.
-        let within = || {
-            shifts.iter().flat_map(|&shift| {
-                let first = parts.partition_point(|part| order(part.hi + shift, lo) != Ordering::Greater);
-                parts[first..]
-                    .iter()
-                    .take_while(move |part| order(part.lo + shift, hi) == Ordering::Less)
-            })
+        let run = |shift: f64| {
+            let first = parts.partition_point(|part| order(part.hi + shift, lo) != Ordering::Greater);
+            let count = parts[first..]
+                .iter()
+                .take_while(|part| order(part.lo + shift, hi) == Ordering::Less)
+                .count();
+            &parts[first..first + count]
         };
+        // The parts of a run from both ends inwards: M′ turns farthest from a at the ends of the interval, where the
+        // bound fails first, and a cell that fails is left after a few parts, not after all.
+        let outside_in = |n: usize| (0..n).map(move |k| if k % 2 == 0 { n - 1 - k / 2 } else { k / 2 });
         let mut least = f64::INFINITY;
-        for part in within() {
-            least = smallest_exact(
-                part.rates[..part.count].iter().map(|q| a.dot(*q)),
-                least,
-                "bounds of one interval, the least of which bounds it; a tie changes nothing",
-            );
-            if !forward(least) {
-                return false;
+        for &shift in shifts {
+            let run = run(shift);
+            for part in outside_in(run.len()).map(|k| &run[k]) {
+                least = smallest_exact(
+                    part.rates[..part.count].iter().map(|q| a.dot(*q)),
+                    least,
+                    "bounds of one interval, the least of which bounds it; a tie changes nothing",
+                );
+                if !forward(least) {
+                    return false;
+                }
             }
         }
-        let bend = across.largest_dot(within().flat_map(|part| part.bends[..part.count].iter().copied()));
         // r · K against m₁², both squares of a speed, with the angular resolution relative to m₁²: within it the
-        // margin of the proof is lost to the accuracy of the fit.
-        match compare_with_tolerance(of.r * bend, least * least, ANGULAR_RESOLUTION * least * least) {
-            Comparison::Less => true,
-            Comparison::Within | Comparison::Greater => false,
+        // margin of the proof is lost to the accuracy of the fit. K grows with every part, so a bound that fails
+        // fails for all of them: the parts from both ends inwards again, where M″ turns most against the cell.
+        let holds =
+            |bend: f64| match compare_with_tolerance(of.r * bend, least * least, ANGULAR_RESOLUTION * least * least) {
+                Comparison::Less => true,
+                Comparison::Within | Comparison::Greater => false,
+            };
+        let bound = across.dot_bound();
+        let mut bend = f64::NEG_INFINITY;
+        for &shift in shifts {
+            let run = run(shift);
+            for part in outside_in(run.len()).map(|k| &run[k]) {
+                bend = largest_exact(
+                    part.bends[..part.count].iter().map(|&q| bound(q)),
+                    bend,
+                    "bounds of the vectors, the largest of which bounds them; a tie changes nothing",
+                );
+                if !holds(bend) {
+                    return false;
+                }
+            }
         }
+        holds(bend)
     }
 
     /// True if the curve M of the centres of the circles of this blend over the range `us` and that of `other` over
