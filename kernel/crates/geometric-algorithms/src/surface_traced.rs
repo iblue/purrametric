@@ -546,7 +546,10 @@ const BALL_MODEL_FRACTION: f64 = 0.5;
 /// of the inverse of the angle. As for the strip, the ball is checked at samples, not with the guarantee of the normal
 /// cones.
 ///
-/// Invariant: `radius` > 0. Established by [`Search::point_zones`].
+/// The centre is where the second order of the gradient of the distance vanishes, within the first circle of the check
+/// about the critical point the search found (see [`Search::verified_ball`]).
+///
+/// Invariant: `radius` > 0. Established by [`Search::verified_ball`].
 #[derive(Clone, Copy, Debug)]
 struct Ball {
     centre: Vec3,
@@ -2865,14 +2868,7 @@ impl<'s> Search<'s> {
                     return None;
                 }
                 if self.may_be_singular(&c) {
-                    let radius = self.verified_ball(&c, half);
-                    if compare_exact(radius, 0.0, "a radius, zero exactly where the ball is not verified")
-                        == Ordering::Greater
-                    {
-                        let ball = Ball {
-                            centre: c.position,
-                            radius,
-                        };
+                    if let Some(ball) = self.verified_ball(&c, half) {
                         return Some((c, KnownTouch::Ball(ball)));
                     }
                     let radius = self.verified_pole_ball(&c, half);
@@ -2984,24 +2980,35 @@ impl<'s> Search<'s> {
         0.0
     }
 
-    /// How far, up to `limit`, from the point `p` at which both surfaces touch the gradient of their distance follows
-    /// its second order: with the heights f_a and f_b of both surfaces over their common tangent plane at p (along the
-    /// normal of a, that of b turned by the sign σ of n_a · n_b), their difference g = f_b − f_a has the gradient Q · x
-    /// at x to second order (Q of [`Search::second_order`]); checked in [`BALL_DIRECTIONS`] directions on circles from
-    /// the larger of w₂ (of [`Search::reaches`]) and the zone of a crossing ([`Search::zone_radius`]) on,
+    /// The ball about the point `p` at which both surfaces touch, up to `limit`: its centre and how far from it the
+    /// gradient of their distance follows its second order; none where that is nowhere. With the heights f_a and f_b of both surfaces over their
+    /// common tangent plane at p (along the normal of a, that of b turned by the sign σ of n_a · n_b), their difference
+    /// g = f_b − f_a has the gradient g₀ + Q · x at x to second order (Q of [`Search::second_order`], g₀ the gradient
+    /// at p), which vanishes at x₀ = −Q⁻¹ · g₀, the centre. Checked in [`BALL_DIRECTIONS`] directions on circles about
+    /// the centre from the larger of w₂ (of [`Search::reaches`]) and the zone of a crossing ([`Search::zone_radius`]) on,
     /// [`MODEL_GROWTH`] times as far each time, at the feet of the points of the circle on both surfaces: the largest
-    /// radius at which every sample deviates from Q · x by at most [`BALL_MODEL_FRACTION`] · |λ₁| · |x|. The surfaces
-    /// are evaluated over their whole domains, not the ranges of the region: the ball concerns their shape about the
-    /// point, and a point of touch on the rim of a range (the contact curve of a blend that bounds its band) has its
-    /// ball on both sides. Zero where Q has an eigenvalue zero (a touch along a curve, see [`Strip`]), a foot is not
-    /// found, a normal turns away from that at p by a right angle or more, or the first circle fails already.
+    /// radius at which every sample deviates from Q · y (y the offset from the centre) by at most
+    /// [`BALL_MODEL_FRACTION`] · |λ₁| · |y|. The surfaces are evaluated over their whole domains, not the ranges of the
+    /// region: the ball concerns their shape about the point, and a point of touch on the rim of a range (the contact
+    /// curve of a blend that bounds its band) has its ball on both sides. None where Q has an eigenvalue zero (a touch
+    /// along a curve, see [`Strip`]), a foot is not found, a normal turns away from that at p by a right angle or more,
+    /// the centre lies beyond the first circle about p, or the first circle fails already.
+    ///
+    /// Decision: the centre where the second order vanishes, not p itself. The critical point p of a crossing is known
+    /// to its solver only up to where the distance of both surfaces falls below its target, and the gradient there
+    /// need not vanish: at the meeting of two rounds of a mitre beyond the faces (library part 00537991) g₀ was 7.7 ·
+    /// 10⁻⁴, the whole deviation of every sample of the first circle from Q · x, which failed the ball at its first
+    /// circle and left 273 leaves of 0.003 mm about the point to the subdivision. About x₀ the model is the one the
+    /// check asks for, and the argument of [`BALL_MODEL_FRACTION`] holds about it as it held about p: the gradient
+    /// vanishes nowhere else in the ball. Rejected: the deviation from g₀ + Q · x about p, the same samples, whose
+    /// argument would need the offset g₀ in it; a sharper critical point, which a solver of the gradient at a touch
+    /// does not give (it stops where the distance meets its target); a larger fraction, which weakens the argument.
     ///
     /// # Cost
-    /// Two feet and two normals per sample, at most [`BALL_DIRECTIONS`] · log₂(`limit` / w₂) samples.
-    fn verified_ball(&self, p: &GuidePoint, limit: f64) -> f64 {
-        let Some(([e1, e2], [q11, q12, q22])) = self.second_order(p) else {
-            return 0.0;
-        };
+    /// The gradient at p, then two feet and two normals per sample, at most [`BALL_DIRECTIONS`] · log₂(`limit` / w₂)
+    /// samples.
+    fn verified_ball(&self, p: &GuidePoint, limit: f64) -> Option<Ball> {
+        let ([e1, e2], [q11, q12, q22]) = self.second_order(p)?;
         let (l1, _) = self.separation(p);
         if compare_exact(
             l1,
@@ -3009,9 +3016,29 @@ impl<'s> Search<'s> {
             "an eigenvalue, whose zero alone leaves no second order to follow",
         ) == Ordering::Equal
         {
-            return 0.0;
+            return None;
         }
         let heights = self.heights(p);
+        let mut at_p = (p.uv_a, p.uv_b);
+        let g0 = self.height_gradient(heights, [e1, e2], p.position, &mut at_p)?;
+        // x₀ = −Q⁻¹ · g₀; det Q = λ₁ · λ₂ is not zero, as λ₁ is not and |λ₂| ≥ |λ₁|.
+        let det = q11 * q22 - q12 * q12;
+        let x0 = Vec2::new(-(q22 * g0.x - q12 * g0.y) / det, -(q11 * g0.y - q12 * g0.x) / det);
+        let first = larger_exact(
+            self.reaches(p).1,
+            self.zone_radius(p),
+            "the radii from which the check starts, the larger of which it needs; a tie changes nothing",
+        );
+        // The centre beyond the first circle: the second order at p says nothing about the place it puts it.
+        if compare_exact(
+            x0.length(),
+            first,
+            "the offset of the centre against the first circle, a bound of the check: the bound is the decision",
+        ) == Ordering::Greater
+        {
+            return None;
+        }
+        let centre = p.position + e1 * x0.x + e2 * x0.y;
         let directions: Vec<Vec3> = (0..BALL_DIRECTIONS)
             .map(|k| {
                 let (s, c) = sin_cos(std::f64::consts::TAU * k as f64 / BALL_DIRECTIONS as f64);
@@ -3019,13 +3046,13 @@ impl<'s> Search<'s> {
             })
             .collect();
         // Per direction the feet of the last circle: the start of the feet on the next one.
-        let mut near: Vec<(Vec2, Vec2)> = vec![(p.uv_a, p.uv_b); BALL_DIRECTIONS];
+        let mut near: Vec<(Vec2, Vec2)> = vec![at_p; BALL_DIRECTIONS];
         let mut verified = 0.0;
-        let mut circle = larger_exact(
-            self.reaches(p).1,
-            self.zone_radius(p),
-            "the radii from which the check starts, the larger of which it needs; a tie changes nothing",
-        );
+        let mut circle = first;
+        let ball = |radius: f64| {
+            (compare_exact(radius, 0.0, "a radius, zero exactly where no circle was verified") == Ordering::Greater)
+                .then_some(Ball { centre, radius })
+        };
         loop {
             let s = smaller_exact(
                 circle,
@@ -3033,8 +3060,8 @@ impl<'s> Search<'s> {
                 "a radius bounded by the limit of the check, a bound of the sampling",
             );
             for (d, last) in directions.iter().zip(near.iter_mut()) {
-                let Some(g) = self.height_gradient(heights, [e1, e2], p.position + *d * s, last) else {
-                    return verified;
+                let Some(g) = self.height_gradient(heights, [e1, e2], centre + *d * s, last) else {
+                    return ball(verified);
                 };
                 let (c, t) = (d.dot(e1) * s, d.dot(e2) * s);
                 let model = Vec2::new(q11 * c + q12 * t, q12 * c + q22 * t);
@@ -3045,7 +3072,7 @@ impl<'s> Search<'s> {
                     "a deviation from the model against its fraction, a margin: the fraction is the decision",
                 ) == Ordering::Greater
                 {
-                    return verified;
+                    return ball(verified);
                 }
             }
             verified = s;
@@ -3055,7 +3082,7 @@ impl<'s> Search<'s> {
                 "a radius bounded by the limit, which it equals once it reaches it",
             ) != Ordering::Less
             {
-                return verified;
+                return ball(verified);
             }
             circle *= MODEL_GROWTH;
         }
@@ -6976,6 +7003,47 @@ mod tests {
             ..hints
         };
         assert!(search.point_zones(&touching).is_empty());
+    }
+
+    #[test]
+    fn a_ball_from_beside_the_crossing_is_centred_where_its_second_order_vanishes() {
+        // The general case: the ball about the exact critical point of the crossing of two rounds at a kink. From a
+        // point beside it, inside the first circle (as a solver that stops at its target leaves it), the ball is
+        // centred back at the crossing, within the third order of the offset, and reaches as far.
+        let (a, b, region) = rounds_at_a_kink(15f64.to_radians());
+        let search = Search::new(&a, &b, &region, &Hints::default(), TOL).expect("the ranges overlap");
+        let exact = search.critical_near(Vec3::new(0.0, 0.0, 1e-3));
+        let ball = search.verified_ball(&exact, 10.0).expect("a ball about the crossing");
+        let first = search.reaches(&exact).1.max(search.zone_radius(&exact));
+        let beside = |offset: Vec3| {
+            let position = exact.position + offset;
+            GuidePoint {
+                position,
+                uv_a: surface_distance::project(&a, position, region.uv_a).0,
+                uv_b: surface_distance::project(&b, position, region.uv_b).0,
+            }
+        };
+        let off = beside(Vec3::new(0.3 * first, 0.2 * first, 0.0));
+        let moved = search
+            .verified_ball(&off, 10.0)
+            .expect("a ball from beside the crossing");
+        assert!(
+            moved.centre.dist(ball.centre) < 0.05 * first,
+            "{:?} against {:?}",
+            moved.centre,
+            ball.centre
+        );
+        // The circles about the moved centre are other circles, verified as far within a hundredth.
+        assert!(
+            (moved.radius - ball.radius).abs() < 0.01 * ball.radius,
+            "{moved:?} against {ball:?}"
+        );
+        // Beyond the first circle the second order at the point says nothing about the centre: no ball.
+        assert!(
+            search
+                .verified_ball(&beside(Vec3::new(5.0 * first, 0.0, 0.0)), 10.0)
+                .is_none()
+        );
     }
 
     /// A torus (R = 20, r = 3) about z and a cylinder of radius 60 below it whose axis runs along y through (20, 0,
