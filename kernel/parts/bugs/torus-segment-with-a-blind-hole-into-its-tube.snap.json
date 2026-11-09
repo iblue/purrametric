@@ -53,7 +53,7 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 145,
+        "CurveEvaluations": 147,
         "SurfaceEvaluations": 132
       }
     },
@@ -79,7 +79,7 @@
         "QuadratureIntervals": 68,
         "RootSteps": 628,
         "SubdivisionPairs": 115,
-        "SurfaceEvaluations": 3112,
+        "SurfaceEvaluations": 3156,
         "SurfaceIntersections": 2
       }
     }

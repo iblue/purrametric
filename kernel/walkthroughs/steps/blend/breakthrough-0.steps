@@ -39,14 +39,12 @@ ssi.assemble | 1 branches, points [Junction, Junction]
 ssi.no-closed-form | torus R=17.020815280171313 r=3.5 x plane: no closed form applies to this position
 ssi.region | a = torus R=17.020815280171313 r=3.5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.497787143782138, y: -2.356194490192345 }, max: Vec2 { x: 7.0685834705770345, y: 0.7853981633974483 } }
 ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | torus R=17.020815280171313 r=3.5 x plane: no closed form applies to this position
 ssi.region | a = torus R=17.020815280171313 r=3.5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.497787143782138, y: -2.356194490192345 }, max: Vec2 { x: 7.0685834705770345, y: 0.7853981633974483 } }
 ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
@@ -72,8 +70,8 @@ ssi.rim | circle r=3.5 along v over [-0.7854, 0.7854] at u = 6.8722, f = d ∘ C
 ssi.rim | circle r=3.5 along v over [-0.7854, -0.3927] at u = 6.9704, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=3.5 along v over [0.3927, 0.7854] at u = 6.9704, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=3.5 along v over [-2.3562, -0.7854] at u = 7.0686, f = d ∘ C by closed form, zeros at t = [-0.849032]
+ssi.roots | 28 rims of leaves, 7 zeros of the distance along them
 ssi.rim-general | line intersected with torus R=17.020815280171313 r=3.5 as a curve against a surface: 2 points, 0 sections
-ssi.roots | 28 rims of leaves, 9 zeros of the distance along them
 ssi.clean | 10 start points, 9 after merging those within the tolerance
 num.newton | 2 unknowns, target 4.33e-9
 0: |r| = 1.301e-15
@@ -101,14 +99,12 @@ ssi.assemble | 1 branches, points [Junction, Boundary(None)]
 ssi.no-closed-form | torus R=17.02081528017131 r=3.5 x plane: no closed form applies to this position
 ssi.region | a = torus R=17.02081528017131 r=3.5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.497787143782138, y: -2.356194490192345 }, max: Vec2 { x: 7.0685834705770345, y: 0.7853981633974483 } }
 ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | torus R=17.02081528017131 r=3.5 x plane: no closed form applies to this position
 ssi.region | a = torus R=17.02081528017131 r=3.5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.497787143782138, y: -2.356194490192345 }, max: Vec2 { x: 7.0685834705770345, y: 0.7853981633974483 } }
 ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
@@ -118,7 +114,6 @@ ssi.no-closed-form | torus R=17.02081528017131 r=3.5 x plane: no closed form app
 ssi.region | a = torus R=17.02081528017131 r=3.5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.497787143782138, y: -2.356194490192345 }, max: Vec2 { x: 7.0685834705770345, y: 0.7853981633974483 } }
 ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 1: 2 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []

@@ -97,14 +97,14 @@
         "Classifications": 2,
         "CurveEvaluations": 79,
         "FaceIntersections": 1,
-        "MarchingSteps": 46,
-        "NewtonSolves": 209,
-        "NewtonSteps": 215,
+        "MarchingSteps": 25,
+        "NewtonSolves": 99,
+        "NewtonSteps": 118,
         "Projections": 4,
         "QuadratureIntervals": 16,
         "RootSteps": 4,
         "SubdivisionPairs": 41,
-        "SurfaceEvaluations": 1946,
+        "SurfaceEvaluations": 985,
         "SurfaceIntersections": 1
       }
     }

@@ -110,11 +110,11 @@
         "CandidatePairs": 150,
         "Classifications": 359,
         "CurveEvaluations": 7566,
-        "CurveSurfaceIntersections": 68,
+        "CurveSurfaceIntersections": 67,
         "FaceIntersections": 24,
         "LeafCopies": 16,
         "Projections": 3067,
-        "SurfaceEvaluations": 1564,
+        "SurfaceEvaluations": 1580,
         "SurfaceIntersections": 24
       }
     }

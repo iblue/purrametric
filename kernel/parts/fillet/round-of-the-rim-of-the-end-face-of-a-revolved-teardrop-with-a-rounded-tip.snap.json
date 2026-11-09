@@ -75,7 +75,7 @@
         "Projections": 96,
         "QuadratureIntervals": 28,
         "RootSteps": 24,
-        "SurfaceEvaluations": 661,
+        "SurfaceEvaluations": 669,
         "SurfaceIntersections": 3
       }
     },
@@ -87,15 +87,15 @@
         "CurveSurfaceIntersections": 24,
         "Fits": 44,
         "LeafCopies": 17,
-        "MarchingSteps": 487,
-        "NewtonSolves": 3774,
-        "NewtonSteps": 4363,
+        "MarchingSteps": 277,
+        "NewtonSolves": 2693,
+        "NewtonSteps": 3264,
         "NotConverged": 117,
         "Projections": 6754,
         "QuadratureIntervals": 942,
         "RootSteps": 2896,
         "SubdivisionPairs": 2828,
-        "SurfaceEvaluations": 102890,
+        "SurfaceEvaluations": 95602,
         "SurfaceIntersections": 7
       }
     }

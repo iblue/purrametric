@@ -129,8 +129,8 @@ ssi.rim | line along v over [97.2500, 106.0000] at u = -1.5708, f = d ∘ C by c
 ssi.rim | line along v over [97.2500, 99.0000] at u = -1.7671, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line along v over [97.2500, 99.0000] at u = -1.9635, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line along v over [99.0000, 106.0000] at u = -2.3562, f = d ∘ C by closed form, zeros at t = []
+ssi.roots | 24 rims of leaves, 1 zeros of the distance along them
 ssi.rim-general | line intersected with cylinder r=10.395323306109827 as a curve against a surface: 2 points, 0 sections
-ssi.roots | 24 rims of leaves, 3 zeros of the distance along them
 ssi.clean | 3 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.15e-9
 0: |r| = 4.441e-15

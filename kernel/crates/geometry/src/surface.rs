@@ -467,6 +467,45 @@ impl Surface {
         }
     }
 
+    /// True for the analytic types, plane, cylinder, cone, sphere and torus: their evaluations, enclosures and
+    /// intersections with lines and circles have closed forms. False for the types defined by curves (NURBS,
+    /// extrusion, blend, sweep, loft, guided loft).
+    pub fn is_analytic(&self) -> bool {
+        match self {
+            Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => {
+                true
+            }
+            Surface::Nurbs(_)
+            | Surface::Extrusion(_)
+            | Surface::Blend(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_) => false,
+        }
+    }
+
+    /// True where every parameter line of the surface is a line or a conic: the analytic types
+    /// ([`Surface::is_analytic`]) and an extrusion of a line, a circle or an ellipse. Their enclosures and the
+    /// intersections of their parameter lines with the analytic surfaces have closed forms.
+    pub fn has_conic_parameter_lines(&self) -> bool {
+        match self {
+            Surface::Extrusion(e) => match e.profile() {
+                Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => true,
+                Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => false,
+            },
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Torus(_)
+            | Surface::Nurbs(_)
+            | Surface::Blend(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_) => self.is_analytic(),
+        }
+    }
+
     /// The number of the variant in the order of declaration: an order of the types, e.g. for choosing which of two
     /// surfaces enters an intersection by its distance.
     pub fn variant_index(&self) -> u32 {
@@ -970,6 +1009,21 @@ impl Implicit<'_> {
     /// See [`AnalyticSurface::gradient_cone`].
     pub fn gradient_cone(&self, bounds: &Box3) -> NormalCone {
         each_implicit!(self, s => s.gradient_cone(bounds))
+    }
+
+    /// The sign s (+1 or −1) for which s · d is a convex function of all space, d the signed distance: the sign of
+    /// the orientation of a plane (d is linear, so either sign holds), a cylinder (the distance from the axis less
+    /// the radius) or a sphere (the distance from the centre less the radius), whose distances from a line or a point
+    /// are norms of affine maps. Empty for a cone and a torus, whose signed distances are neither convex nor concave.
+    /// For bounds of d over a convex hull: a convex function lies above its tangent plane and below the largest of
+    /// its values at the points of the hull.
+    pub fn convex_sign(&self) -> Option<f64> {
+        match self {
+            Implicit::Plane(s) => Some(s.frame().sigma()),
+            Implicit::Cylinder(s) => Some(s.frame().sigma()),
+            Implicit::Sphere(s) => Some(s.frame().sigma()),
+            Implicit::Cone(_) | Implicit::Torus(_) => None,
+        }
     }
 
     /// True if every point of `bounds` lies farther than `accuracy` from the whole surface (its whole domain, not a
@@ -1572,6 +1626,60 @@ mod tests {
                 "a box about a point of {surface}"
             );
         }
+    }
+
+    #[test]
+    fn the_analytic_types_are_those_with_closed_forms() {
+        for surface in analytic_surfaces() {
+            assert!(surface.is_analytic(), "{surface}");
+        }
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let profile = crate::Curve::Circle(crate::Circle::new(frame, 3.0));
+        let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
+        assert!(!extrusion.is_analytic());
+        assert!(extrusion.has_conic_parameter_lines());
+        for surface in analytic_surfaces() {
+            assert!(surface.has_conic_parameter_lines(), "{surface}");
+        }
+    }
+
+    #[test]
+    fn the_signed_distance_is_convex_times_its_sign_where_it_has_one() {
+        let frame = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("not parallel");
+        let flipped = Frame::new(Vec3::new(1.0, -2.0, 0.5), -Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("a frame");
+        let mut surfaces = analytic_surfaces().to_vec();
+        surfaces.extend([
+            Surface::Cylinder(Cylinder::new(flipped, 3.0)),
+            Surface::Sphere(Sphere::new(flipped, 4.0)),
+        ]);
+        let points = [
+            Vec3::new(4.0, 1.0, -2.0),
+            Vec3::new(-3.0, 0.5, 6.0),
+            Vec3::new(1.2, -1.9, 0.4),
+            Vec3::new(7.0, -5.0, 1.0),
+        ];
+        for surface in surfaces {
+            let implicit = surface.implicit().expect("an analytic surface with a distance");
+            let Some(sign) = implicit.convex_sign() else {
+                assert!(matches!(surface, Surface::Cone(_) | Surface::Torus(_)), "{surface}");
+                continue;
+            };
+            let d = |p: Vec3| sign * implicit.signed_distance(p).0;
+            for &a in &points {
+                for &b in &points {
+                    for k in 1..4 {
+                        let s = f64::from(k) / 4.0;
+                        let between = d(a * (1.0 - s) + b * s);
+                        assert!(
+                            between <= d(a) * (1.0 - s) + d(b) * s + 1e-12,
+                            "{surface} between {a:?} and {b:?}"
+                        );
+                    }
+                }
+            }
+        }
+        let torus = Surface::Torus(Torus::new(frame, 6.0, 1.5));
+        assert_eq!(torus.implicit().expect("R > r").convex_sign(), None);
     }
 
     #[test]

@@ -52,7 +52,7 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 210,
+        "CurveEvaluations": 212,
         "SurfaceEvaluations": 132
       }
     },

@@ -60,7 +60,7 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 223,
+        "CurveEvaluations": 225,
         "Projections": 8,
         "SurfaceEvaluations": 164
       }
@@ -68,7 +68,7 @@
     {
       "feature": "Sweep 2",
       "counters": {
-        "CurveEvaluations": 360,
+        "CurveEvaluations": 362,
         "Projections": 8,
         "QuadratureIntervals": 24,
         "SurfaceEvaluations": 292
@@ -83,14 +83,14 @@
         "CurveSurfaceIntersections": 31,
         "FaceIntersections": 8,
         "LeafCopies": 15,
-        "MarchingSteps": 640,
-        "NewtonSolves": 1528,
-        "NewtonSteps": 1989,
+        "MarchingSteps": 208,
+        "NewtonSolves": 540,
+        "NewtonSteps": 675,
         "Projections": 2523,
         "QuadratureIntervals": 763,
         "RootSteps": 3954,
         "SubdivisionPairs": 217,
-        "SurfaceEvaluations": 14939,
+        "SurfaceEvaluations": 7977,
         "SurfaceIntersections": 8
       }
     }

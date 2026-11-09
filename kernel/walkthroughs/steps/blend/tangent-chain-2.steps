@@ -47,7 +47,6 @@ ssi.no-closed-form | torus R=0.9999999999999991 r=2 x cylinder r=3: no closed fo
 ssi.region | a = torus R=0.9999999999999991 r=2, b = cylinder r=3, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: -0.7853981633974483 }, max: Vec2 { x: 1.5707963267948972, y: 2.094395102393195 } }
 ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 1: 2 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
@@ -59,7 +58,6 @@ ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
@@ -69,7 +67,6 @@ ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
@@ -79,7 +76,6 @@ ssi.no-closed-form | torus R=0.9999999999999996 r=2 x cylinder r=3.0000000000000
 ssi.region | a = torus R=0.9999999999999996 r=2, b = cylinder r=3.0000000000000036, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: -0.7853981633974483 }, max: Vec2 { x: 1.5707963267948966, y: 2.0943951023931953 } }
 ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 1: 2 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
@@ -91,7 +87,6 @@ ssi.no-closed-form | torus R=1.0000000000000036 r=2 x cylinder r=3.0000000000000
 ssi.region | a = torus R=1.0000000000000036 r=2, b = cylinder r=3.0000000000000004, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: -0.7853981633974483 }, max: Vec2 { x: 1.5707963267948948, y: 2.0943951023931975 } }
 ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 1: 2 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
@@ -101,7 +96,6 @@ ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
@@ -111,7 +105,6 @@ ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
@@ -123,7 +116,6 @@ ssi.no-closed-form | torus R=1 r=2 x cylinder r=2.999999999999999: no closed for
 ssi.region | a = torus R=1 r=2, b = cylinder r=2.999999999999999, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: -0.7853981633974483 }, max: Vec2 { x: 1.5707963267948963, y: 2.0943951023931957 } }
 ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 1: 2 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []

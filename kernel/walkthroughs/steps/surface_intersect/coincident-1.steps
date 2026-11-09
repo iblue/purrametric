@@ -1,4 +1,4 @@
 ssi.no-closed-form | plane x nurbs surface degree (2, 1) with 3 × 2 points, rational: no closed form applies to this position
 ssi.region | a = plane, b = nurbs surface degree (2, 1) with 3 × 2 points, rational, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.49995, y: 0.49995 }, max: Vec2 { x: 0.50005, y: 0.50005 } }
-ssi.classify | λ₁ = 0.00000, λ₂ = 0.00000, λ₁·λ₂ > 0, w₁ = inf, w₂ = inf, gap 7.45e-16: Coincident, both eigenvalues flat across the region at the bottom: the surfaces lie on each other
-ssi.failed | Coincident(Vec3 { x: -0.0009687500000002958, y: -0.0009843749999996487, z: 0.0 })
+ssi.classify | λ₁ = 0.00000, λ₂ = 0.00000, λ₁·λ₂ > 0, w₁ = inf, w₂ = inf, gap 1.69e-15: Coincident, both eigenvalues flat across the region at the bottom: the surfaces lie on each other
+ssi.failed | Coincident(Vec3 { x: -0.0009687500000002959, y: -0.0009687500000002958, z: 0.0 })

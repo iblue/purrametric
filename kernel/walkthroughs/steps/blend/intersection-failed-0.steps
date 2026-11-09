@@ -16,7 +16,6 @@ blend.C1 | 16 corners became vertices, 8 edges of the body split at them, 16 cur
 ssi.no-closed-form | torus R=207.19951353072747 r=28.2 x plane: no closed form applies to this position
 ssi.region | a = torus R=207.19951353072747 r=28.2, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.8992689154675022, y: -2.53090243706501 }, max: Vec2 { x: 2.178657985490739, y: 1.3095220040154447 } }
 ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
@@ -752,8 +751,8 @@ num.isolate | depth 0: 1 parts of reach h = 1.22287, L·h + ε = 80.57213: 0 exc
 num.isolate | depth 1: 2 parts of reach h = 0.61143, L·h + ε = 40.28607: 2 excluded, 0 halved, 0 leaves (width 1.52e-6)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
+ssi.roots | 88 rims of leaves, 17 zeros of the distance along them
 ssi.rim-general | circle r=184.09659528532526 intersected with torus R=249.76314129215703 r=65.88792545139958 as a curve against a surface: 2 points, 0 sections
-ssi.roots | 88 rims of leaves, 19 zeros of the distance along them
 ssi.clean | 24 start points, 24 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.24e-9
 0: |r| = 1.009e-12

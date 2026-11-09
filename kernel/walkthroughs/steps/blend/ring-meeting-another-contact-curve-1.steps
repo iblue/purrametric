@@ -237,9 +237,9 @@ ssi.rim | line along v over [10.0000, 20.0000] at u = 5.2914, f = d ∘ C by clo
 ssi.rim | line along v over [12.5000, 17.5000] at u = 5.3630, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line along v over [-10.0000, 12.5000] at u = 5.4347, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line along v over [17.5000, 30.0000] at u = 5.4347, f = d ∘ C by closed form, zeros at t = [19.520580]
+ssi.roots | 152 rims of leaves, 14 zeros of the distance along them
 ssi.rim-general | circle r=5 intersected with cylinder r=30 as a curve against a surface: 0 points, 0 sections
 ssi.rim-general | line intersected with cylinder r=30 as a curve against a surface: 1 points, 0 sections
-ssi.roots | 152 rims of leaves, 15 zeros of the distance along them
 ssi.clean | 16 start points, 15 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.45e-9
 0: |r| = 1.685e-14
@@ -271,7 +271,6 @@ ssi.subdivide | level 2: 0 away, 2 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 3: 3 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 4: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 5: 2 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
@@ -333,9 +332,9 @@ ssi.rim | line along v over [17.5000, 20.0000] at u = -1.1781, f = d ∘ C by cl
 ssi.rim | line along v over [17.5000, 30.0000] at u = -1.5708, f = d ∘ C by closed form, zeros at t = [19.169535]
 ssi.rim | line along v over [15.0000, 20.0000] at u = -1.9635, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line along v over [15.0000, 20.0000] at u = -2.3562, f = d ∘ C by closed form, zeros at t = []
+ssi.roots | 16 rims of leaves, 1 zeros of the distance along them
 ssi.rim-general | circle r=5 intersected with cylinder r=7.5 as a curve against a surface: 1 points, 0 sections
 ssi.rim-general | line intersected with cylinder r=7.5 as a curve against a surface: 1 points, 0 sections
-ssi.roots | 16 rims of leaves, 3 zeros of the distance along them
 ssi.clean | 3 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 8.66e-9
 0: |r| = 5.974e-10
@@ -553,9 +552,9 @@ ssi.rim | line along v over [12.5000, 13.7500] at u = 1.3501, f = d ∘ C by clo
 ssi.rim | line along v over [16.2500, 17.5000] at u = 1.3501, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line along v over [-10.0000, 12.5000] at u = 1.4218, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line along v over [17.5000, 30.0000] at u = 1.4218, f = d ∘ C by closed form, zeros at t = []
+ssi.roots | 152 rims of leaves, 14 zeros of the distance along them
 ssi.rim-general | circle r=5 intersected with cylinder r=30 as a curve against a surface: 0 points, 0 sections
 ssi.rim-general | line intersected with cylinder r=30 as a curve against a surface: 1 points, 0 sections
-ssi.roots | 152 rims of leaves, 15 zeros of the distance along them
 ssi.clean | 16 start points, 15 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.24e-9
 0: |r| = 0.000e0
@@ -587,7 +586,6 @@ ssi.subdivide | level 2: 0 away, 2 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 3: 3 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 4: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 5: 2 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
@@ -649,9 +647,9 @@ ssi.rim | line along v over [15.0000, 20.0000] at u = -4.3197, f = d ∘ C by cl
 ssi.rim | line along v over [17.5000, 30.0000] at u = -4.7124, f = d ∘ C by closed form, zeros at t = [19.169535]
 ssi.rim | line along v over [17.5000, 20.0000] at u = -5.1051, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line along v over [20.0000, 30.0000] at u = -5.4978, f = d ∘ C by closed form, zeros at t = []
+ssi.roots | 16 rims of leaves, 1 zeros of the distance along them
 ssi.rim-general | circle r=5 intersected with cylinder r=7.5 as a curve against a surface: 1 points, 0 sections
 ssi.rim-general | line intersected with cylinder r=7.5 as a curve against a surface: 1 points, 0 sections
-ssi.roots | 16 rims of leaves, 3 zeros of the distance along them
 ssi.clean | 3 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.93e-9
 0: |r| = 1.776e-15
@@ -784,14 +782,12 @@ ssi.assemble | 0 branches, points []
 ssi.no-closed-form | torus R=20 r=5 x plane: no closed form applies to this position
 ssi.region | a = torus R=20 r=5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.7853981633974483 }, max: Vec2 { x: 6.283185307179586, y: 3.9269908169872414 } }
 ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | torus R=20 r=5 x plane: no closed form applies to this position
 ssi.region | a = torus R=20 r=5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.7853981633974483 }, max: Vec2 { x: 6.283185307179586, y: 3.9269908169872414 } }
 ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
@@ -808,8 +804,8 @@ ssi.rim | circle r=8.964466094067262 along u over [3.1416, 6.2832] at v = 2.3562
 ssi.rim | circle r=5 along v over [0.7854, 2.3562] at u = 3.1416, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=5 along v over [0.7854, 2.3562] at u = 4.7124, f = d ∘ C by closed form, zeros at t = [0.917848]
 ssi.rim | circle r=5 along v over [0.7854, 2.3562] at u = 6.2832, f = d ∘ C by closed form, zeros at t = []
-ssi.rim-general | line intersected with torus R=12.5 r=5 as a curve against a surface: 0 points, 0 sections
 ssi.roots | 8 rims of leaves, 3 zeros of the distance along them
+ssi.rim-general | line intersected with torus R=12.5 r=5 as a curve against a surface: 0 points, 0 sections
 ssi.clean | 3 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.50e-9
 0: |r| = 3.553e-15
@@ -834,8 +830,8 @@ ssi.rim | circle r=8.964466094067262 along u over [0.0000, 3.1416] at v = 2.3562
 ssi.rim | circle r=5 along v over [0.7854, 2.3562] at u = 0.0000, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=5 along v over [0.7854, 2.3562] at u = 1.5708, f = d ∘ C by closed form, zeros at t = [0.917848]
 ssi.rim | circle r=5 along v over [0.7854, 2.3562] at u = 3.1416, f = d ∘ C by closed form, zeros at t = []
-ssi.rim-general | line intersected with torus R=12.5 r=5 as a curve against a surface: 0 points, 0 sections
 ssi.roots | 8 rims of leaves, 3 zeros of the distance along them
+ssi.rim-general | line intersected with torus R=12.5 r=5 as a curve against a surface: 0 points, 0 sections
 ssi.clean | 3 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.50e-9
 0: |r| = 0.000e0

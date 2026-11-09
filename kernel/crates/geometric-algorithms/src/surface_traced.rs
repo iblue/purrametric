@@ -130,25 +130,27 @@
 //!   middle as a start point, as for every section.
 //! - **The implicit way.** Where a side enters by its signed distance d (step 2), the search for start points deviates
 //!   from steps 1 and 2 of the documentation of the start points, the subdivision of both surfaces into pairs and the
-//!   intersection of the rims of the leaves with the other surface: only the other side P is subdivided, and the
-//!   start points are the zeros of f = d ∘ S_P in its parameter plane, the reduction to one parameter plane of
-//!   Krishnan and Manocha (1997) for a pair with an implicit side. A piece of P falls away where its box lies farther
-//!   than the tolerance from the implicit surface over its range, by the distance at the centre of the box (d is
-//!   1-Lipschitz in space) or by the first order of d along its gradients over the box; it is a leaf where its normal
-//!   cone is separated from the cone of the gradients of d over its box ([`pm_geometry::Implicit::gradient_cone`]):
-//!   ∇f vanishes only where the normal of P is parallel to the gradient of d, so f has no critical point over a leaf,
-//!   the guarantee of Sederberg and Meyers with that cone for the other side. The rims of the leaves, merged per
-//!   line, are searched along f by its Lipschitz constant ([`pm_numerics::Lipschitz::isolate`], the bound of the speed
-//!   of the line) instead of intersecting them with the other surface, or where the line (a line, a circle or an
-//!   ellipse) has a closed form against the implicit surface and crosses it, by that closed form, the special case;
-//!   a line that may lie on the implicit surface, and the bounds of the range of the implicit side near a leaf, are
-//!   intersected as in the general way. Strips,
-//!   balls, suspicious leaves, tracing and singular points are those of the general way, which stays for pairs without
-//!   an implicit side and is the general case the implicit way is tested against. Cost: about log₂(size / piece)
-//!   levels of pieces in one parameter plane instead of 2 · log₂ levels of pairs in two, per piece a projection onto
-//!   the implicit side in closed form, and per merged interval of a rim the evaluations of the isolation, about
-//!   log₂(length / minimum size) per zero, where the general way intersected each line with a procedural surface by
-//!   sampling and projecting. See the module [`implicit`].
+//!   intersection of the rims of the leaves with the other surface: only the other side P is subdivided, and the start
+//!   points are the zeros of f = d ∘ S_P in its parameter plane, the reduction to one parameter plane of Krishnan and
+//!   Manocha (1997) for a pair with an implicit side. P is a tree enclosed by its patches, cut from the patch of the
+//!   parent and refreshed where the deviation leaves a test undecided ([`crate::patch_tree::Tree::patched`], exactly
+//!   where P has conic parameter lines). A node of P falls away where its box lies farther than the tolerance from the
+//!   implicit surface over its range, by the distance at the centre of the box (d is 1-Lipschitz in space), by the
+//!   first order of d along its gradients over the box, or by the range of a convex d over the hull of its patch; it is
+//!   a leaf where its normal cone is separated from the cone of the gradients of d over its box
+//!   ([`pm_geometry::Implicit::gradient_cone`]), or where f is monotone along u or v over it: ∇f vanishes only where
+//!   the normal of P is parallel to the gradient of d, so f has no critical point over a leaf, the guarantee of
+//!   Sederberg and Meyers with that cone for the other side. The rims of the leaves are searched along f instead of
+//!   intersecting them with the other surface: by the closed form where the line (a line, a circle or an ellipse) has
+//!   one against the implicit surface and crosses it, the special case; otherwise on the boundary of the patch of the
+//!   leaf, whose zones within its deviation are resolved on the exact line, or by the Lipschitz constant of the exact
+//!   line ([`pm_numerics::Lipschitz::isolate`]) where a leaf has no patch. A line that may lie on the implicit surface
+//!   is intersected as in the general way, the bounds of the range of the implicit side near a leaf on its patch.
+//!   Strips, balls, suspicious leaves, tracing and singular points are those of the general way, which stays for pairs
+//!   without an implicit side and is the general case the implicit way is tested against. Cost: about log₂(size / leaf)
+//!   levels of nodes in one parameter plane instead of 2 · log₂ levels of pairs in two, per node a cut patch and a
+//!   projection onto the implicit side in closed form, an approximation of P where a node needs its own, and per rim a
+//!   search on the polynomials and a Newton solve per zero. See the module [`implicit`].
 //! - **The way along the cross sections.** Where one side is a blend surface and the other enters by a signed distance
 //!   (an implicit surface, a spindle torus by the distance from its middle circle, or a blend surface of constant
 //!   radius by the distance from the curve of its centres where its tube is proven not to overlap itself within the
@@ -182,8 +184,8 @@ use std::sync::Arc;
 
 use pm_geometry::{
     Approach, Approximation, BlendSurface, Condition, Curve, CurveEval, Direction, DomainLimit, GUIDE_PIECE_POINTS,
-    GuideNode, GuidePoint, IntersectionCurve, Line2, PCurve, PCurveEval, ParameterAxis, Side, SupportSide, Surface,
-    SurfaceCurve, SurfaceEval, SurfacePair, SurfaceSide, TouchZone, WaveZeros, covers_period, unroll,
+    GuideNode, GuidePoint, IntersectionCurve, Line2, PCurve, PCurveEval, ParameterAxis, Segment, Side, SupportSide,
+    Surface, SurfaceCurve, SurfaceEval, SurfacePair, SurfaceSide, TouchZone, WaveZeros, covers_period, unroll,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
@@ -340,6 +342,20 @@ fn patch_rims_on(side: Side, own: Box2, other: Box2) -> impl Iterator<Item = (Ri
             bound,
         )
     })
+}
+
+/// A polynomial piece of a rim with the bound of its deviation from the rim and the size its places are measured by
+/// ([`Search::patch_rim_starts`]).
+///
+/// Invariant: `segment` lies within `deviation` of the rim at equal parameters over its range; `extent` > 0.
+/// Established by its creators.
+struct RimPiece {
+    /// The piece, in the parameter of the rim.
+    segment: Segment<Vec3>,
+    /// The bound of its deviation from the rim.
+    deviation: f64,
+    /// The size of the node or the piece of line the rim bounds, of which [`RIM_PLACE_SHARE`] bounds the places.
+    extent: f64,
 }
 
 /// The factor by which the distance of the surfaces across a curve along which they touch may differ from its second
@@ -2095,7 +2111,12 @@ impl<'s> Search<'s> {
             let (Some(own), Some(other)) = (own_tree.approximation(own), partner_tree.approximation(partner)) else {
                 unreachable!("the rims of a leaf with patches are those of nodes with an approximation")
             };
-            self.patch_rim_starts(rim, own, at, other, &mut starts);
+            let piece = RimPiece {
+                segment: own.patch.boundary(at),
+                deviation: own.deviation.position,
+                extent: Box3::from_points(own.patch.hull()).diagonal(),
+            };
+            self.patch_rim_starts(rim, &piece, other, &mut starts);
             searched.push(rim);
         }
         rims.sort_by(|(x, i), (y, j)| {
@@ -2130,8 +2151,9 @@ impl<'s> Search<'s> {
         Ok((starts, searched))
     }
 
-    /// The start points on the rim `rim` of a leaf whose nodes both have a patch, to `starts`: the boundary curve of
-    /// the patch of `own` at the side `at` (the rim within the deviation of `own`) is intersected with the patch of
+    /// The start points on the rim `rim` of a leaf whose nodes both have a patch, to `starts`: its polynomial piece
+    /// `piece` (the boundary curve of the patch of its node, the rim within the deviation of that patch; or the piece
+    /// of a parameter line of an analytic surface, see [`Search::range_starts`]) is intersected with the patch of
     /// `other` with the reach δ₁ + δ₂ + the tolerance ([`pm_geometry::Patch::approaches`]), the tolerant intersection:
     /// an exact branch crosses the rim where the patches may come apart by up to δ₁ + δ₂, most of all where it crosses
     /// flatly. The places that follow each other along the rim form a run; per run the corrector pulls the place where
@@ -2143,10 +2165,10 @@ impl<'s> Search<'s> {
     /// stretch of them that follows each other is a run again. A run without a point (the corrector fails, or ends off
     /// the rim) is a near miss.
     ///
-    /// The places are no finer than [`RIM_PLACE_SHARE`] of the diagonal of the node of the rim, at least the reach:
-    /// they are only start values, and two crossings that close fall into one run only where the rim stays within the
-    /// reach between them, where the band about the first explains the second only if they are one crossing as far as
-    /// the band can tell.
+    /// The places are no finer than [`RIM_PLACE_SHARE`] of the extent of the piece (the diagonal of the node of the
+    /// rim), at least the reach: they are only start values, and two crossings that close fall into one run only where
+    /// the rim stays within the reach between them, where the band about the first explains the second only if they are
+    /// one crossing as far as the band can tell.
     ///
     /// Decision: one solve per run and per stretch the band of its point leaves over, not per place. A run of a flat
     /// crossing has as many places as its band is wider than a place, all of which the corrector would pull to the
@@ -2155,14 +2177,7 @@ impl<'s> Search<'s> {
     /// # Cost
     /// The search of places on the polynomials; per run (and stretch left over) one Newton solve on the exact surfaces
     /// and, where it converges, their first derivatives at its point.
-    fn patch_rim_starts(
-        &self,
-        rim: Rim,
-        own: &Approximation,
-        at: SurfaceSide,
-        other: &Approximation,
-        starts: &mut Vec<GuidePoint>,
-    ) {
+    fn patch_rim_starts(&self, rim: Rim, piece: &RimPiece, other: &Approximation, starts: &mut Vec<GuidePoint>) {
         let Rim {
             line:
                 RimLine {
@@ -2175,10 +2190,10 @@ impl<'s> Search<'s> {
             ..
         } = rim;
         let (axis, across) = (line.index(), line.other().index());
-        let segment = own.patch.boundary(at);
-        let reach = own.deviation.position + other.deviation.position + self.tol;
+        let segment = piece.segment;
+        let reach = piece.deviation + other.deviation.position + self.tol;
         let size = larger_exact(
-            RIM_PLACE_SHARE * Box3::from_points(own.patch.hull()).diagonal(),
+            RIM_PLACE_SHARE * piece.extent,
             reach,
             "a size of the places and the reach, the larger of which bounds them; a tie changes nothing",
         );
@@ -5426,25 +5441,6 @@ fn swapped(p: GuidePoint) -> GuidePoint {
     }
 }
 
-/// The halves of a piece of `surface`, split in its longer direction: the one whose sides through its middle are
-/// longer in space (|S_u| · Δu against |S_v| · Δv).
-fn halves(surface: &Surface, piece: Box2) -> (Box2, Box2) {
-    let m = piece.center();
-    let d = surface.derivatives(m.x, m.y, 1);
-    let size = piece.max - piece.min;
-    let axis = if compare_exact(
-        d.at(1, 0).length() * size.x,
-        d.at(0, 1).length() * size.y,
-        "the lengths of the sides of a piece, the longer of which is halved; on a tie u",
-    ) != Ordering::Less
-    {
-        0
-    } else {
-        1
-    };
-    piece.split(axis, m.component(axis))
-}
-
 /// The branch of the curve over [t0, t1] with both sides as its curves in the parameter planes; its deviation that of
 /// its pieces, at least the linear resolution like that of a closed form. A branch of no length (the guide takes no
 /// step from its seed, which the caller drops or takes for a singular point) has no pieces to measure, possibly none
@@ -7834,7 +7830,12 @@ mod tests {
         };
         let crossings = |other: &Approximation| {
             let mut starts = Vec::new();
-            search.patch_rim_starts(rim, &own, SurfaceSide::UMin, other, &mut starts);
+            let piece = RimPiece {
+                segment: own.patch.boundary(SurfaceSide::UMin),
+                deviation: own.deviation.position,
+                extent: Box3::from_points(own.patch.hull()).diagonal(),
+            };
+            search.patch_rim_starts(rim, &piece, other, &mut starts);
             starts.sort_by(|p, q| p.uv_a.y.total_cmp(&q.uv_a.y));
             starts
         };

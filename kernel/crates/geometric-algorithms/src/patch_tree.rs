@@ -12,7 +12,7 @@ use std::cell::OnceCell;
 use std::cmp::Ordering;
 
 use pm_geometry::{Approximation, FirstOrderEnclosures, NormalCone, Surface, SurfaceEval};
-use pm_numerics::{Box2, Box3, OrientedBox, Vec2, compare_exact, larger_exact};
+use pm_numerics::{Box2, Box3, OrientedBox, Range, Vec2, Vec3, compare_exact, larger_exact};
 
 use crate::surface_distance::OntoSurface;
 
@@ -116,6 +116,18 @@ enum PatchState {
     Missing,
     /// The approximation of the surface over the piece.
     Built(Box<Approximation>),
+    /// The approximation of the parent cut to the piece ([`Approximation::restricted`]), with the bounds of the
+    /// parent: in a tree enclosed by its patches ([`Tree::patched`]).
+    Inherited(Box<Approximation>),
+}
+
+/// How a tree encloses its nodes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sources {
+    /// The exact enclosures on every node, met with those of its patch where it is worth one ([`NodeBounds::of`]).
+    Meet,
+    /// The patch alone where there is one, cut from the parent where it has one ([`Tree::patched`]).
+    Patches,
 }
 
 impl NodeBounds {
@@ -152,24 +164,8 @@ impl NodeBounds {
     /// built, one approximation (5 to 130 µs, see [`Surface::approximate`]) and O(16) arithmetic per enclosure on a
     /// bicubic patch.
     fn of(surface: &Surface, piece: Box2, predicted: Option<f64>, patch: bool) -> (NodeBounds, PatchState) {
-        let FirstOrderEnclosures {
-            space,
-            oriented,
-            cone,
-            derivatives,
-        } = surface.first_order_enclosures(piece);
-        let exact = NodeBounds {
-            space,
-            core_space: space,
-            exact: oriented,
-            oriented,
-            cone,
-            core_cone: cone,
-            derivatives,
-            deviation: 0.0,
-            angle: 0.0,
-            patched: false,
-        };
+        let exact = NodeBounds::exact_of(surface, piece);
+        let space = exact.space;
         let worth = patch
             || predicted.is_none_or(|d| {
                 compare_exact(
@@ -184,6 +180,97 @@ impl NodeBounds {
         let Some(a) = surface.approximate(piece) else {
             return (exact, PatchState::Missing);
         };
+        let alone = NodeBounds::of_patch(&a);
+        let narrower = |x: NormalCone, y: NormalCone| match compare_exact(
+            x.half_angle(),
+            y.half_angle(),
+            "half angles of two cones that both hold every normal, the narrower of which is kept; on a tie the first",
+        ) {
+            Ordering::Greater => y,
+            Ordering::Less | Ordering::Equal => x,
+        };
+        let bounds = NodeBounds {
+            space: space.intersection(&alone.space),
+            exact: exact.exact,
+            cone: narrower(exact.cone, alone.cone),
+            ..alone
+        };
+        (bounds, PatchState::Built(Box::new(a)))
+    }
+
+    /// The exact enclosures of `surface` over `piece` alone, of the first order: the box, the oriented box, the cone
+    /// of the normals and the bounds of the derivatives of the surface; no patch.
+    ///
+    /// # Preconditions
+    /// `piece` is finite, not empty and lies in the domain of `surface`.
+    ///
+    /// # Cost
+    /// The box, the oriented box (four evaluations and the extents along three directions), the cone and the derivative
+    /// bounds of the surface, in one call ([`SurfaceEval::first_order_enclosures`]).
+    fn exact_of(surface: &Surface, piece: Box2) -> NodeBounds {
+        let FirstOrderEnclosures {
+            space,
+            oriented,
+            cone,
+            derivatives,
+        } = surface.first_order_enclosures(piece);
+        NodeBounds {
+            space,
+            core_space: space,
+            exact: oriented,
+            oriented,
+            cone,
+            core_cone: cone,
+            derivatives,
+            deviation: 0.0,
+            angle: 0.0,
+            patched: false,
+        }
+    }
+
+    /// The exact box and cone of the normals of `surface` over `piece`, the enclosures a tree enclosed by its patches
+    /// reads where a node has no patch ([`Tree::patched`]): the oriented box is the box along the axes of space, and
+    /// there are no bounds of the derivatives (it halves by the speeds at the middle).
+    ///
+    /// Decision: not [`NodeBounds::exact_of`], whose oriented box and bounds of the derivatives that search never
+    /// reads cost four evaluations and a pass over the parts of the surface per node.
+    ///
+    /// # Preconditions
+    /// `piece` is finite, not empty and lies in the domain of `surface`.
+    ///
+    /// # Cost
+    /// The box and the cone of the surface.
+    fn box_and_cone(surface: &Surface, piece: Box2) -> NodeBounds {
+        let (space, cone) = (surface.bounding_box(piece), surface.normal_cone(piece));
+        let along = [Vec3::X, Vec3::Y, Vec3::Z];
+        let oriented = OrientedBox::new(
+            along,
+            [0, 1, 2].map(|k| Range::new(space.min.component(k), space.max.component(k))),
+        );
+        NodeBounds {
+            space,
+            core_space: space,
+            exact: oriented,
+            oriented,
+            cone,
+            core_cone: cone,
+            derivatives: None,
+            deviation: 0.0,
+            angle: 0.0,
+            patched: false,
+        }
+    }
+
+    /// The enclosures of the approximation `a` alone: the box of its control points grown by its deviation, its
+    /// oriented box and that box grown by the deviation (the box that holds the image), its cone of the normals, and
+    /// the bounds of its derivatives plus the deviations of them. Each holds what it encloses over the region of the
+    /// patch, as every enclosure of a patch widened by the bound of its deviation does. For a tree whose nodes are
+    /// enclosed by their patches alone ([`Tree::patched`]), and the part of the patch in the meet of
+    /// [`NodeBounds::of`].
+    ///
+    /// # Cost
+    /// O(16) arithmetic per enclosure on a bicubic patch, no evaluation of the surface.
+    fn of_patch(a: &Approximation) -> NodeBounds {
         let d = a.deviation;
         let core_space = Box3::from_points(a.patch.hull());
         let core_cone = if a.normal_cone.is_all() {
@@ -198,28 +285,20 @@ impl NodeBounds {
                 ),
             )
         };
-        let narrower = |x: NormalCone, y: NormalCone| match compare_exact(
-            x.half_angle(),
-            y.half_angle(),
-            "half angles of two cones that both hold every normal, the narrower of which is kept; on a tie the first",
-        ) {
-            Ordering::Greater => y,
-            Ordering::Less | Ordering::Equal => x,
-        };
-        let from_patch = a.patch.derivative_bounds() + Vec2::new(d.u_derivative, d.v_derivative);
-        let bounds = NodeBounds {
-            space: space.intersection(&core_space.expanded(d.position)),
+        let oriented = a.patch.oriented_box();
+        let grown = Range::new(-d.position, d.position);
+        NodeBounds {
+            space: core_space.expanded(d.position),
             core_space,
-            exact: oriented,
-            oriented: a.patch.oriented_box(),
-            cone: narrower(cone, a.normal_cone),
+            exact: OrientedBox::new(oriented.axes(), oriented.ranges().map(|r| r.plus(grown))),
+            oriented,
+            cone: a.normal_cone,
             core_cone,
-            derivatives: Some(from_patch),
+            derivatives: Some(a.patch.derivative_bounds() + Vec2::new(d.u_derivative, d.v_derivative)),
             deviation: d.position,
             angle: d.normal_angle,
             patched: true,
-        };
-        (bounds, PatchState::Built(Box::new(a)))
+        }
     }
 
     /// True if the image of this node and that of `other` part by more than `tol`: their exact oriented boxes, or an
@@ -249,6 +328,18 @@ impl NodeBounds {
         base.map(|d| d / DEVIATION_FALL_PER_SPLIT)
     }
 
+    /// True if the node has a patch whose deviation exceeds the diagonal of the box of the patch: the widened
+    /// enclosures are more deviation than node, and no test decides on them that would not decide on a box of the
+    /// deviation about a point. Never without a patch.
+    pub(crate) fn deviation_exceeds_node(&self) -> bool {
+        self.patched
+            && compare_exact(
+                self.deviation,
+                self.core_space.diagonal(),
+                "a certified bound against the size of the node, a choice of the search: the bound is the decision",
+            ) == Ordering::Greater
+    }
+
     /// True if the node has a patch whose deviation exceeds [`NODE_APPROXIMATION_SHARE`] of the diagonal of its box:
     /// the node is split before it may become a leaf. Never without a patch.
     pub(crate) fn is_coarse(&self) -> bool {
@@ -270,6 +361,8 @@ impl NodeBounds {
 /// what the node knows of its patch. Established by [`Tree`].
 struct Node {
     piece: Box2,
+    /// The parent, none for the root.
+    parent: Option<usize>,
     /// The deviation predicted for the patch of the node from its parent ([`NodeBounds::child_prediction`]).
     predicted: Option<f64>,
     bounds: OnceCell<NodeBounds>,
@@ -278,10 +371,11 @@ struct Node {
 }
 
 impl Node {
-    /// The node of `piece` with the predicted deviation `predicted`, nothing known of it yet.
-    fn new(piece: Box2, predicted: Option<f64>) -> Node {
+    /// The node of `piece` below `parent` with the predicted deviation `predicted`, nothing known of it yet.
+    fn new(piece: Box2, parent: Option<usize>, predicted: Option<f64>) -> Node {
         Node {
             piece,
+            parent,
             predicted,
             bounds: OnceCell::new(),
             patch: OnceCell::new(),
@@ -300,6 +394,7 @@ impl Node {
 /// prepared projection.
 pub(crate) struct Tree<'s> {
     surface: &'s Surface,
+    sources: Sources,
     nodes: Vec<Node>,
     /// The surface over the range of the root prepared for projections, made on first use ([`Tree::projection`]); only
     /// for the leaves whose rims are intersected with the exact surface.
@@ -315,13 +410,51 @@ impl<'s> Tree<'s> {
     /// # Preconditions
     /// `range` is finite, not empty and lies in the domain of `surface`.
     pub(crate) fn new(surface: &'s Surface, range: Box2) -> Tree<'s> {
+        Tree::with_sources(surface, range, Sources::Meet)
+    }
+
+    /// The tree of `surface` over `range` whose nodes are enclosed by their patches alone: a node whose parent has an
+    /// approximation takes it cut to its piece ([`Approximation::restricted`]), with the bounds of the parent; the
+    /// root, and a node whose parent has none, asks the surface for its own ([`Surface::approximate`]); a node for
+    /// which the surface has none, and every node of a surface whose parameter lines are lines and conics
+    /// ([`Surface::has_conic_parameter_lines`]: the analytic types, an extrusion of a conic), whose closed forms are
+    /// tighter than a patch and cost no more, is enclosed exactly. A node's own approximation, tighter by about
+    /// [`DEVIATION_FALL_PER_SPLIT`] per level it lies below the one it inherited, is built on demand
+    /// ([`Tree::refresh`]) where a test is undecided because of the deviations. Every node is halved across its longer
+    /// direction, not quartered.
+    ///
+    /// Decision: for a search in one tree against a signed distance (the implicit way of the intersection of two
+    /// surfaces), whose tests read only the box, the extent along a direction and the cone of the normals of a node.
+    /// The exact enclosures of a procedural surface come from interval arithmetic, which grows with the curvature of
+    /// its guides and sections: on the rounds of guided lofts the exact cone of a node of 8 mm had a half angle of 0.5
+    /// to 1.1 rad where the cone of its patch had 0.01 to 0.2, so the subdivision went on for levels after the patches
+    /// had separated, at some 25 µs per node for the exact box, cone and extent; a cut patch costs about a
+    /// microsecond. Rejected: the meet of [`Tree::new`] for that search, the exact enclosures on every node; a new
+    /// approximation on every node (about 20 µs on a guided loft), whose smaller deviation the tests mostly do not
+    /// need.
+    ///
+    /// Decision: halves, as that search halved its pieces before. One tree judges its nodes alone, so a half that
+    /// falls away costs one node where its two quarters cost two; and the candidates of the suspicious leaves, the
+    /// starts of the critical points about a degenerate place (a plane through the end line of a twisted ruled loft),
+    /// lie as before, where the classification of the singular points depends on them. Rejected: the quarters of the
+    /// general way, whose pairs split one node at a time anyway.
+    ///
+    /// # Preconditions
+    /// As for [`Tree::new`].
+    pub(crate) fn patched(surface: &'s Surface, range: Box2) -> Tree<'s> {
+        Tree::with_sources(surface, range, Sources::Patches)
+    }
+
+    /// The tree of `surface` over `range` enclosed from `sources`, only its root yet.
+    fn with_sources(surface: &'s Surface, range: Box2, sources: Sources) -> Tree<'s> {
         assert!(
             range.is_finite() && !range.is_empty(),
             "a tree of the pieces of a surface needs a finite range, got {range:?}"
         );
         Tree {
             surface,
-            nodes: vec![Node::new(range, None)],
+            sources,
+            nodes: vec![Node::new(range, None, None)],
             onto: OnceCell::new(),
         }
     }
@@ -338,10 +471,130 @@ impl<'s> Tree<'s> {
     pub(crate) fn bounds(&self, i: usize) -> &NodeBounds {
         let node = &self.nodes[i];
         node.bounds.get_or_init(|| {
-            let (bounds, patch) = NodeBounds::of(self.surface, node.piece, node.predicted, false);
+            let (bounds, patch) = match self.sources {
+                Sources::Meet => NodeBounds::of(self.surface, node.piece, node.predicted, false),
+                Sources::Patches => self.of_patches(node),
+            };
             node.patch.set(patch).expect("the patch is set with the bounds, once");
             bounds
         })
+    }
+
+    /// The enclosures of `node` in a tree enclosed by its patches ([`Tree::patched`]): from the approximation of the
+    /// parent cut to the piece where the parent has one, otherwise from its own approximation, or the exact ones where
+    /// the surface has none over the piece.
+    ///
+    /// # Cost
+    /// A cut patch ([`Approximation::restricted`]), or one approximation of the surface, or the exact enclosures.
+    fn of_patches(&self, node: &Node) -> (NodeBounds, PatchState) {
+        let from_parent = node.parent.and_then(|p| match self.nodes[p].patch.get() {
+            Some(PatchState::Built(a) | PatchState::Inherited(a)) => Some(a.restricted(node.piece)),
+            Some(PatchState::Skipped | PatchState::Missing) | None => None,
+        });
+        if let Some(a) = from_parent {
+            return (self.of_patch(&a, node.piece, false), PatchState::Inherited(Box::new(a)));
+        }
+        if self.surface.has_conic_parameter_lines() {
+            return (NodeBounds::box_and_cone(self.surface, node.piece), PatchState::Missing);
+        }
+        match self.surface.approximate(node.piece) {
+            Some(a) => (self.of_patch(&a, node.piece, true), PatchState::Built(Box::new(a))),
+            None => (NodeBounds::box_and_cone(self.surface, node.piece), PatchState::Missing),
+        }
+    }
+
+    /// [`NodeBounds::of_patch`] of the approximation `a` over `piece`, with the exact cone of the normals of the
+    /// surface ([`SurfaceEval::normal_cone`]) where that of the patch makes no statement: the coefficients of the
+    /// normal of a patch spread over every direction where the normal of the surface vanishes at a point of the piece
+    /// (a ruled loft whose rule degenerates, a pole), which the cone of the type knows. Where `a` is the node's own
+    /// (`own`, no refresh can tighten it) and its deviation exceeds the node ([`NodeBounds::deviation_exceeds_node`]),
+    /// met with the exact box and cone ([`NodeBounds::box_and_cone`]): where the bounds of the higher derivatives blow
+    /// up (a blend about the place where its cross section degenerates gave 4·10⁶ mm over a piece of 3 µm), the patch
+    /// alone decides nothing down to the minimum size, and the subdivision about such a place exceeded its limit.
+    fn of_patch(&self, a: &Approximation, piece: Box2, own: bool) -> NodeBounds {
+        let bounds = NodeBounds::of_patch(a);
+        if own && bounds.deviation_exceeds_node() {
+            let exact = NodeBounds::box_and_cone(self.surface, piece);
+            let narrower = match compare_exact(
+                exact.cone.half_angle(),
+                bounds.cone.half_angle(),
+                "half angles of two cones that both hold every normal, the narrower of which is kept; on a tie the \
+                 exact one",
+            ) {
+                Ordering::Less | Ordering::Equal => exact.cone,
+                Ordering::Greater => bounds.cone,
+            };
+            return NodeBounds {
+                space: exact.space.intersection(&bounds.space),
+                cone: narrower,
+                core_cone: narrower,
+                ..bounds
+            };
+        }
+        if !bounds.cone.is_all() {
+            return bounds;
+        }
+        let cone = self.surface.normal_cone(piece);
+        NodeBounds {
+            cone,
+            core_cone: cone,
+            ..bounds
+        }
+    }
+
+    /// True if the node `i` inherited its approximation ([`Tree::patched`]) and the surface gives one of its own over
+    /// its piece ([`Surface::approximate`]), which then replaces it with its enclosures: for a node whose test is
+    /// undecided because of the deviations of the inherited one. False otherwise, the node unchanged.
+    ///
+    /// Decision: the node's own bounds of the higher derivatives. Rejected: a first step with the bounds the inherited
+    /// patch was certified by (over the region of the ancestor), an evaluation of the third derivatives only, then its
+    /// own bounds where that still left the node undecided: measured on the rounds of radius 49 on guided lofts, it
+    /// refreshed 62,000 times for 36,000 nodes and took 15 % longer than one step (34,600 refreshes), the bounds of the
+    /// ancestor too loose to decide most nodes once the guided loft evaluated its bounds faster.
+    ///
+    /// # Cost
+    /// One approximation of the surface where the node inherited one.
+    pub(crate) fn refresh(&mut self, i: usize) -> bool {
+        if !self.inherited(i) {
+            return false;
+        }
+        let piece = self.nodes[i].piece;
+        let Some(a) = self.surface.approximate(piece) else {
+            return false;
+        };
+        let bounds = self.of_patch(&a, piece, true);
+        let node = &mut self.nodes[i];
+        node.bounds = OnceCell::from(bounds);
+        node.patch = OnceCell::from(PatchState::Built(Box::new(a)));
+        true
+    }
+
+    /// True if an approximation of the node `i` of its own is predicted to be fine for it: its predicted deviation
+    /// (that of the node whose patch it inherited over [`DEVIATION_FALL_PER_SPLIT`] per level below it) at most
+    /// [`NODE_APPROXIMATION_SHARE`] of the diagonal of its box, or unknown. For a node whose inherited patch is coarse
+    /// ([`NodeBounds::is_coarse`]): one of its own decides more only where it is fine, and otherwise its children,
+    /// smaller, are the better place for it.
+    ///
+    /// # Cost
+    /// Those of [`Tree::bounds`].
+    pub(crate) fn fine_on_refresh(&self, i: usize) -> bool {
+        let diagonal = self.bounds(i).core_space.diagonal();
+        self.nodes[i].predicted.is_none_or(|d| {
+            compare_exact(
+                d,
+                NODE_APPROXIMATION_SHARE * diagonal,
+                "a predicted deviation against a share of the size of the node, a choice of the search",
+            ) != Ordering::Greater
+        })
+    }
+
+    /// True if the node `i` inherited its approximation from its parent ([`Tree::patched`]).
+    ///
+    /// # Cost
+    /// Those of [`Tree::bounds`].
+    pub(crate) fn inherited(&self, i: usize) -> bool {
+        self.bounds(i);
+        matches!(self.nodes[i].patch.get(), Some(PatchState::Inherited(_)))
     }
 
     /// The enclosures of the node `i` with its patch built where it was skipped ([`NodeBounds::of`]): for a node that
@@ -368,7 +621,7 @@ impl<'s> Tree<'s> {
     pub(crate) fn approximation(&self, i: usize) -> Option<&Approximation> {
         self.bounds(i);
         match self.nodes[i].patch.get() {
-            Some(PatchState::Built(a)) => Some(a),
+            Some(PatchState::Built(a) | PatchState::Inherited(a)) => Some(a),
             Some(PatchState::Skipped | PatchState::Missing) | None => None,
         }
     }
@@ -420,12 +673,26 @@ impl<'s> Tree<'s> {
         }
         let piece = self.nodes[i].piece;
         let size = piece.max - piece.min;
-        let rates = match self.bounds(i).derivatives {
-            Some(b) if b.is_finite() => b,
-            _ => {
-                let m = piece.center();
-                let d = self.surface.derivatives(m.x, m.y, 1);
-                Vec2::new(d.at(1, 0).length(), d.at(0, 1).length())
+        let m = piece.center();
+        let at_middle = || {
+            let d = self.surface.derivatives(m.x, m.y, 1);
+            Vec2::new(d.at(1, 0).length(), d.at(0, 1).length())
+        };
+        // A tree enclosed by its patches halves by the bounds of the speeds of its patch where that fits the node, and
+        // by the speeds of the surface at the middle where it has none, as its search halved its pieces before.
+        let rates = if self.sources == Sources::Patches {
+            match self.approximation(i) {
+                Some(_) if !self.bounds(i).deviation_exceeds_node() => self
+                    .bounds(i)
+                    .derivatives
+                    .filter(|b| b.is_finite())
+                    .unwrap_or_else(at_middle),
+                Some(_) | None => at_middle(),
+            }
+        } else {
+            match self.bounds(i).derivatives {
+                Some(b) if b.is_finite() => b,
+                _ => at_middle(),
             }
         };
         let (lu, lv) = (rates.x * size.x, rates.y * size.y);
@@ -438,12 +705,38 @@ impl<'s> Tree<'s> {
             ) == Ordering::Greater
         };
         let (mut at_u, mut at_v) = (piece.center().x, piece.center().y);
-        if self.approximation(i).is_none() || self.bounds(i).is_coarse() {
+        // A tree enclosed by its patches moves the split only where a node has no patch on a surface that may have one:
+        // a coarse patch of such a tree is refreshed or inherited, not avoided, and a surface of conic parameter lines
+        // has no patch anywhere. Moved at a coarse node, the halves ran along the spans of the fit of a blend into the
+        // place where its cross section degenerates, beyond the limit of the nodes.
+        let patches = self.sources == Sources::Patches;
+        let missing = self.approximation(i).is_none();
+        let moved = if patches {
+            missing && !self.surface.has_conic_parameter_lines()
+        } else {
+            missing || self.bounds(i).is_coarse()
+        };
+        if moved {
             let [u, v] = self.breaks(piece);
             at_u = u.unwrap_or(at_u);
             at_v = v.unwrap_or(at_v);
         }
-        let pieces: Vec<Box2> = if longer(lu, lv) {
+        // A tree enclosed by its patches halves its nodes across the longer direction (see [`Tree::patched`]).
+        let halved_along_u = (self.sources == Sources::Patches).then(|| {
+            compare_exact(
+                lu,
+                lv,
+                "bounds of the lengths of the sides of a node, the longer of which is halved; on a tie u",
+            ) != Ordering::Less
+        });
+        let pieces: Vec<Box2> = if let Some(along_u) = halved_along_u {
+            let (x, y) = if along_u {
+                piece.split(0, at_u)
+            } else {
+                piece.split(1, at_v)
+            };
+            vec![x, y]
+        } else if longer(lu, lv) {
             let (x, y) = piece.split(0, at_u);
             vec![x, y]
         } else if longer(lv, lu) {
@@ -455,9 +748,16 @@ impl<'s> Tree<'s> {
             let (c, d) = high.split(1, at_v);
             vec![a, c, b, d]
         };
-        let predicted = self.bounds(i).child_prediction(self.nodes[i].predicted);
+        // An inherited patch carries the deviation of the node it was built for; the prediction of a node of its own
+        // falls level by level below that.
+        let predicted = if self.inherited(i) {
+            self.nodes[i].predicted.map(|d| d / DEVIATION_FALL_PER_SPLIT)
+        } else {
+            self.bounds(i).child_prediction(self.nodes[i].predicted)
+        };
         let first = self.nodes.len();
-        self.nodes.extend(pieces.into_iter().map(|p| Node::new(p, predicted)));
+        self.nodes
+            .extend(pieces.into_iter().map(|p| Node::new(p, Some(i), predicted)));
         let count = self.nodes.len() - first;
         self.nodes[i].children = Some((first, count));
         first..first + count
@@ -808,5 +1108,59 @@ mod tests {
             }
             open = next;
         }
+    }
+    #[test]
+    fn a_patched_tree_inherits_cut_patches_and_refreshes_them_with_their_own() {
+        let s = box_blend();
+        let range = s.domain(Box2::new(Vec2::new(0.0, -10.0), Vec2::new(10.0, 10.0))).range;
+        let mut tree = Tree::patched(&s, range);
+        let root = *tree.bounds(Tree::ROOT);
+        assert!(root.patched && !tree.inherited(Tree::ROOT) && !tree.refresh(Tree::ROOT));
+        let kids: Vec<usize> = tree.children(Tree::ROOT).collect();
+        assert_eq!(kids.len(), 2, "halved");
+        for &k in &kids {
+            // The patch of the root cut to the piece, with its deviation.
+            let piece = tree.piece(k);
+            assert!(tree.inherited(k));
+            let inherited = *tree.bounds(k);
+            assert_eq!(inherited.deviation, root.deviation);
+            let a = *tree.approximation(k).expect("cut from the root");
+            assert_eq!(a.patch.region(), piece);
+            for uv in grid(piece) {
+                let p = s.eval(uv.x, uv.y);
+                assert!(inherited.space.contains(p), "{p:?} at {uv:?}");
+                assert!(inherited.cone.contains(s.normal(uv.x, uv.y)), "the normal at {uv:?}");
+            }
+            // Its own Taylor patch, once.
+            assert!(tree.refresh(k));
+            assert!(!tree.inherited(k) && !tree.refresh(k));
+            let own = *tree.bounds(k);
+            assert!(own.deviation < inherited.deviation, "{own:?} against {inherited:?}");
+            // The general case: its own approximation from scratch.
+            let fresh = s.approximate(piece).expect("a Taylor patch");
+            assert_eq!(own.deviation, fresh.deviation.position);
+        }
+    }
+
+    #[test]
+    fn a_patched_tree_encloses_a_surface_of_conic_lines_exactly() {
+        let s = plane();
+        let piece = Box2::new(Vec2::new(-1.0, -2.0), Vec2::new(3.0, 1.0));
+        let mut tree = Tree::patched(&s, piece);
+        let root = *tree.bounds(Tree::ROOT);
+        assert!(!root.patched && tree.approximation(Tree::ROOT).is_none());
+        assert_eq!(root.space, s.bounding_box(piece));
+        assert_eq!(root.cone, s.normal_cone(piece));
+        assert!(!tree.refresh(Tree::ROOT));
+        // Halved at the middle across the longer side.
+        let kids = tree.children(Tree::ROOT);
+        let kids = pieces(&tree, kids);
+        assert_eq!(
+            kids,
+            vec![
+                Box2::new(Vec2::new(-1.0, -2.0), Vec2::new(1.0, 1.0)),
+                Box2::new(Vec2::new(1.0, -2.0), Vec2::new(3.0, 1.0)),
+            ]
+        );
     }
 }

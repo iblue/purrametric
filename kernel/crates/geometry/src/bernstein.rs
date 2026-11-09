@@ -382,6 +382,11 @@ impl<P: VectorSpace> Segment<P> {
         }
     }
 
+    /// True if the piece has weights other than 1.
+    pub fn is_rational(&self) -> bool {
+        self.rational
+    }
+
     /// The projected points P = H / w: the curve lies in their convex hull.
     pub fn hull(&self) -> impl Iterator<Item = P> + Clone + '_ {
         (0..=self.degree).map(|k| {
@@ -859,6 +864,35 @@ impl Patch {
             } else {
                 self.points[k]
             }
+        })
+    }
+
+    /// The Bernstein coefficients of the first derivative of a patch that is not rational along u (`along_u`) or v:
+    /// degree / width times the differences of neighbouring coefficients along the direction, row by row. The
+    /// derivative lies in their convex hull over the whole region.
+    ///
+    /// # Preconditions
+    /// The patch is not rational and has a width in the direction.
+    ///
+    /// # Cost
+    /// O(1) per coefficient, no allocation.
+    pub fn partial_coefficients(&self, along_u: bool) -> impl Iterator<Item = Vec3> + Clone + '_ {
+        assert!(
+            !self.rational,
+            "the partial coefficients are those of a patch that is not rational"
+        );
+        let (p, q) = (self.degree_u, self.degree_v);
+        let region = self.region;
+        let (scale, rows, columns) = if along_u {
+            (p as f64 / (region.max.x - region.min.x), p, q + 1)
+        } else {
+            (q as f64 / (region.max.y - region.min.y), p + 1, q)
+        };
+        (0..rows).flat_map(move |i| {
+            (0..columns).map(move |j| {
+                let next = if along_u { (i + 1, j) } else { (i, j + 1) };
+                (self.points[self.index(next.0, next.1)] - self.points[self.index(i, j)]) * scale
+            })
         })
     }
 
@@ -1498,5 +1532,28 @@ mod tests {
         let line = p.subdivided(Box2::new(Vec2::new(0.25, 1.0), Vec2::new(0.75, 1.0)));
         let across = line.derivative_bounds();
         assert!(across.x.is_finite() && across.y == f64::INFINITY, "{across:?}");
+    }
+
+    #[test]
+    fn the_partial_coefficients_of_a_patch_hold_its_partial_derivatives() {
+        let p = sample_patch(false);
+        let (along_u, along_v): (Vec<Vec3>, Vec<Vec3>) = (
+            p.partial_coefficients(true).collect(),
+            p.partial_coefficients(false).collect(),
+        );
+        // Degree 2 in u with 2 columns, degree 1 in v with 3 rows.
+        assert_eq!((along_u.len(), along_v.len()), (4, 3));
+        // The derivative is a convex combination of them: within their box, at the corners one of them.
+        let hull = |c: &[Vec3]| Box3::from_points(c.iter().copied());
+        for k in 0..=8 {
+            for l in 0..=8 {
+                let (u, v) = (k as f64 / 8.0, 2.0 * l as f64 / 8.0);
+                let (_, su, sv) = p.derivatives_at(u, v);
+                assert!(hull(&along_u).expanded(1e-12).contains(su), "{su:?} at ({u}, {v})");
+                assert!(hull(&along_v).expanded(1e-12).contains(sv), "{sv:?} at ({u}, {v})");
+            }
+        }
+        let (_, su, _) = p.derivatives_at(0.0, 0.0);
+        assert!(su.dist(along_u[0]) < 1e-12, "{su:?} against {:?}", along_u[0]);
     }
 }

@@ -131,6 +131,55 @@ pub struct Approximation {
     pub normal_cone: NormalCone,
 }
 
+impl Approximation {
+    /// The approximation over `part` ⊆ the region of the patch that this one gives without a new construction: the
+    /// patch cut to `part` ([`Patch::subdivided`]), with the same bounds of the deviation, of the second derivatives
+    /// and of the least normal, which hold over every part of the region they were proven for; and as the cone of the
+    /// normals the narrower of this cone and that of the coefficients of the normal of the cut patch widened by the
+    /// angle of the deviation of the normals, both of which hold every normal of the surface over `part`.
+    ///
+    /// Decision: the bounds of the whole region, not new ones over the part. A new approximation costs an evaluation of
+    /// the third derivatives and the bounds of the higher ones (a guided loft about 20 µs), the cut patch only its
+    /// coefficients; the deviation stays as it was where the part is smaller, so whoever needs it to fall with the
+    /// part asks [`crate::Surface::approximate`] over it. Rejected: scaling the deviation down with the size of the
+    /// part, which the remainder of the whole region does not prove.
+    ///
+    /// # Preconditions
+    /// `part` lies in the region of the patch and has a width in both directions.
+    ///
+    /// # Cost
+    /// De Casteljau on the coefficients in both directions and the cone of the coefficients of the normal of the cut
+    /// patch: O(degree⁴) arithmetic, no allocation.
+    pub fn restricted(&self, part: Box2) -> Approximation {
+        let region = self.patch.region();
+        assert!(
+            region.contains(part.min) && region.contains(part.max),
+            "a part of an approximation lies in its region, got {part:?} in {region:?}"
+        );
+        let patch = self.patch.subdivided(part);
+        let own = patch.normal_coefficients([false; 4]).cone();
+        let normal_cone = if own.is_all() {
+            self.normal_cone
+        } else {
+            let widened = NormalCone::new(own.axis(), own.half_angle() + self.deviation.normal_angle);
+            match compare_exact(
+                widened.half_angle(),
+                self.normal_cone.half_angle(),
+                "half angles of two cones that both hold every normal, the narrower of which is kept; on a tie the \
+                 cut one",
+            ) {
+                Ordering::Less | Ordering::Equal => widened,
+                Ordering::Greater => self.normal_cone,
+            }
+        };
+        Approximation {
+            patch,
+            normal_cone,
+            ..*self
+        }
+    }
+}
+
 /// Σᵢ `bounds[i]` · aⁱ · bᵏ⁻ⁱ / (i! (k − i)!) for k = bounds.len() − 1: the remainder of Lagrange of a Taylor polynomial
 /// of degree k − 1 over a rectangle of the half widths a and b, with `bounds[i]` the bound of |∂uⁱ ∂vᵏ⁻ⁱ| of the function.
 fn remainder(bounds: &[f64], a: f64, b: f64) -> f64 {
@@ -186,24 +235,6 @@ fn bernstein_of(c: &[[Vec3; 4]; 4], region: Box2) -> Patch {
     patch
 }
 
-/// The coefficients of the first derivative of a patch that is not rational along u (`along_u`) or v, in Bernstein
-/// form: degree / width times the differences of neighbouring coefficients, visited one by one.
-fn derivative_coefficients(patch: &Patch, along_u: bool, mut visit: impl FnMut(Vec3)) {
-    let (p, q) = patch.degrees();
-    let region = patch.region();
-    let (scale, rows, columns) = if along_u {
-        (p as f64 / (region.max.x - region.min.x), p, q + 1)
-    } else {
-        (q as f64 / (region.max.y - region.min.y), p + 1, q)
-    };
-    for i in 0..rows {
-        for j in 0..columns {
-            let next = if along_u { (i + 1, j) } else { (i, j + 1) };
-            visit((patch.points[patch.index(next.0, next.1)] - patch.points[patch.index(i, j)]) * scale);
-        }
-    }
-}
-
 /// The bound of the angle between the normals of S and of a patch F that is not rational over its region and a lower
 /// bound of |S_u × S_v| there, from the bounds `du` and `dv` of the deviation of the first derivatives and the
 /// derivatives `fu`, `fv` of F at the middle (see the module): N = |F_u × F_v|(c) − r_u · |F_v| − |F_u(c)| · r_v is a
@@ -214,7 +245,7 @@ fn derivative_coefficients(patch: &Patch, along_u: bool, mut visit: impl FnMut(V
 fn normal_bounds(patch: &Patch, fu: Vec3, fv: Vec3, du: f64, dv: f64) -> (f64, f64) {
     let spread = |along_u: bool, middle: Vec3| {
         let (mut largest, mut farthest) = (0.0_f64, 0.0_f64);
-        derivative_coefficients(patch, along_u, |c| {
+        for c in patch.partial_coefficients(along_u) {
             largest = larger_exact(
                 largest,
                 c.length(),
@@ -225,7 +256,7 @@ fn normal_bounds(patch: &Patch, fu: Vec3, fv: Vec3, du: f64, dv: f64) -> (f64, f
                 (c - middle).length(),
                 "distances of coefficients, the largest of which bounds the change; a tie changes nothing",
             );
-        });
+        }
         (largest, farthest)
     };
     let (u_length, u_change) = spread(true, fu);
@@ -722,6 +753,37 @@ mod tests {
                     a.deviation
                 );
                 last = a.deviation;
+            }
+        }
+    }
+
+    #[test]
+    fn a_restricted_approximation_is_the_patch_cut_with_the_bounds_of_the_whole() {
+        use crate::{Frame, Surface, Torus};
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let torus = Surface::Torus(Torus::new(frame, 5.0, 2.0));
+        let region = Box2::new(Vec2::new(0.2, 0.1), Vec2::new(0.8, 0.9));
+        let whole = torus.approximate(region).expect("a torus has a Taylor patch");
+        let part = Box2::new(Vec2::new(0.3, 0.4), Vec2::new(0.5, 0.6));
+        let cut = whole.restricted(part);
+        assert_eq!(cut.patch.region(), part);
+        assert_eq!(cut.deviation, whole.deviation);
+        assert_eq!(cut.second_derivatives, whole.second_derivatives);
+        assert!(
+            cut.normal_cone.half_angle() < whole.normal_cone.half_angle(),
+            "a smaller part has a narrower cone: {:?} against {:?}",
+            cut.normal_cone,
+            whole.normal_cone
+        );
+        // The general case: the same patch over the part, its bounds holding for the surface there.
+        for i in 0..=8 {
+            for j in 0..=8 {
+                let (u, v) = (0.3 + 0.2 * f64::from(i) / 8.0, 0.4 + 0.2 * f64::from(j) / 8.0);
+                let (p, ..) = cut.patch.derivatives_at(u, v);
+                let (q, ..) = whole.patch.derivatives_at(u, v);
+                assert!(p.dist(q) < 1e-12, "{p:?} against {q:?}");
+                assert!(p.dist(torus.eval(u, v)) <= cut.deviation.position + 1e-12);
+                assert!(cut.normal_cone.contains(torus.normal(u, v)));
             }
         }
     }

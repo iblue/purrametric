@@ -60,7 +60,7 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 380,
+        "CurveEvaluations": 412,
         "QuadratureIntervals": 8,
         "SurfaceEvaluations": 266
       }

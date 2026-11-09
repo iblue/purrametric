@@ -76,14 +76,14 @@
         "CurveSurfaceIntersections": 209,
         "Fits": 116,
         "LeafCopies": 22,
-        "MarchingSteps": 1024,
-        "NewtonSolves": 31487,
-        "NewtonSteps": 36363,
+        "MarchingSteps": 336,
+        "NewtonSolves": 29827,
+        "NewtonSteps": 34774,
         "Projections": 77779,
         "QuadratureIntervals": 232,
         "RootSteps": 25705,
         "SubdivisionPairs": 248,
-        "SurfaceEvaluations": 526334,
+        "SurfaceEvaluations": 514983,
         "SurfaceIntersections": 34
       }
     }

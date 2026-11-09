@@ -77,7 +77,7 @@
         "LeafCopies": 10,
         "Projections": 240,
         "RootSteps": 32,
-        "SurfaceEvaluations": 1288,
+        "SurfaceEvaluations": 1320,
         "SurfaceIntersections": 12
       }
     },
@@ -94,7 +94,7 @@
       "counters": {
         "CandidatePairs": 343,
         "Classifications": 179,
-        "CurveEvaluations": 22936,
+        "CurveEvaluations": 22960,
         "CurveSurfaceIntersections": 130,
         "FaceIntersections": 45,
         "Fits": 2,
@@ -105,7 +105,7 @@
         "QuadratureIntervals": 352,
         "RootSteps": 4931,
         "SubdivisionPairs": 287,
-        "SurfaceEvaluations": 7600,
+        "SurfaceEvaluations": 7920,
         "SurfaceIntersections": 45
       }
     }
