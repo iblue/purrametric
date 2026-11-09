@@ -99,6 +99,10 @@ Markdown: Zeilen werden nicht umgebrochen, nur am Ende eines Absatzes oder in Co
 
 Im Code sollten gar keine Markennamen vorkommen, nur in den Markdowns unter `doc/`, um Vergleiche zu ziehen.
 
+# Legal
+
+Reverse Engineering wird nicht angewendet. Das Beobachten von existierender Software und die Verwendung der davon erzeugten Ergebnisse um die Funktionsweise nachzuvollziehen und unseren Code anzupassen ist ausdrücklich erlaubt. Das gilt auch für das CADFS-Dataset. Das Dekompilieren, Disassemblieren oder sonstiges Reverse Engineering das nicht von geltenden **DEUTSCHEN** Gesetzen gedeckt ist, ist nicht erlaubt. Im Zweifelsfall ist der Anwender um Erlaubnis zu bitten, wenn irgendetwas als Grauzone erscheint.
+
 # Speicherlimit
 
 **RAM** Alles was du startest MUSS mit einem Speicherlimit von 6 GB gestartet werden. Wenn der Kernel so viel RAM frisst, ist was kaputt. Wenn wir zu viel RAM verbrauchen, reißt das die ganze WSL in den Abgrund. Das wollen wir nicht.
