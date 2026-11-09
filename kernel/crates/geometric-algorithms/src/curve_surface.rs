@@ -187,6 +187,10 @@ struct Job<'g> {
     /// Whether the closed form of the general position, the monotone pieces, applies (the intersection), or the
     /// position is left to the general way of the caller (see [`closed_form`]).
     general_position: bool,
+    /// The ranges of the curve where it comes within the reach of the patches of the surface over `uv`, once the way
+    /// on patches found them ([`Job::on_patches`]): beyond them the curve stays farther than the tolerance from the
+    /// surface over `uv` ([`Job::beyond_places`]).
+    near: OnceCell<Vec<(f64, f64)>>,
 }
 
 /// The signed distance of the curve at t from the surface (positive on the side of its normal) with its foot, and
@@ -234,6 +238,7 @@ impl<'g> Job<'g> {
             probing: OnceCell::new(),
             prepared: None,
             general_position: true,
+            near: OnceCell::new(),
         }
     }
 
@@ -423,7 +428,8 @@ impl<'g> Job<'g> {
     /// between its neighbours. Where the foot jumps (the curve crosses a point with two feet, e.g. the axis of a
     /// torus) the normal turns at once, and the halving stops at the tolerance. A gap across which the curve stays
     /// away from the surface ([`Job::stays_away`]) is not halved where the probes alone decide
-    /// ([`Job::probes_decide`]): no point lies in it, which is all the halving is for.
+    /// ([`Job::probes_decide`]) or the way on patches found where the curve comes near ([`Job::on_patches`]): no point
+    /// lies in it, which is all the halving is for.
     ///
     /// Decision: the gaps away from the surface kept whole. The parameter lines of the faces beside a round of a
     /// radius of 92 pass it at tens of millimetres, where the feet on the blend surface run around its circles and
@@ -437,7 +443,9 @@ impl<'g> Job<'g> {
         let base = distance_samples(spans);
         let mut ts = vec![base[0]];
         let mut probes = vec![self.probe(base[0])];
-        let decide = self.probes_decide();
+        // Where the patches found the places, the start values serve the points only (a section is no question then,
+        // see [`Job::on_patches`]), and a gap away from the surface needs no halving whatever the surface.
+        let decide = self.probes_decide() || self.near.get().is_some();
         for &b in &base[1..] {
             let mut pending = vec![(b, self.probe(b))];
             while let Some(&(t, p)) = pending.last() {
@@ -1256,9 +1264,15 @@ impl<'g> Job<'g> {
     /// of a radius of 92 that the subdivision of its cuts intersects with it pass it at tens of millimetres, each
     /// extremum a dozen general projections onto the blend surface, about a sixth of the round.
     ///
+    /// Also where the way on patches found where the curve comes near the surface and the gap meets none of those
+    /// places ([`Job::beyond_places`]): the patches certify the distance there.
+    ///
     /// # Cost
     /// A bound of the speed of the curve: O(1) for the analytic curves, a pass over the pieces of the range otherwise.
     fn stays_away(&self, (ta, a): (f64, &Probe), (tb, b): (f64, &Probe)) -> bool {
+        if self.beyond_places(ta, tb) {
+            return true;
+        }
         let Some(speed) = self.curve.derivative_bound(ta, tb).filter(|s| s.is_finite()) else {
             return false;
         };
@@ -1268,6 +1282,31 @@ impl<'g> Job<'g> {
             (tb - ta).abs() / 2.0,
             self.tol + PROJECTION_TARGET,
         )
+    }
+
+    /// True if the way on patches found the places where the curve comes within their reach of the surface over `uv`
+    /// ([`Job::on_patches`]) and [ta, tb] (in either order) meets none of them: there the curve stays farther than the
+    /// tolerance from the surface over `uv`, as the reach of the places holds the deviations of the pieces and of the
+    /// patches and the tolerance.
+    ///
+    /// Decision: the places decide the gaps the probes need not search, not only which spans the probes run on. On a
+    /// line a thousand millimetres long across a sweep around a circle, the probes halved the gaps of its one span
+    /// wherever the normal at the foot turned, far from the four places of its points, some 200 projections of 50 µs
+    /// each per call; the start values within the gaps that meet the places stay those of the general way, each gap
+    /// being halved by its own ends alone, so the points there are the same.
+    ///
+    /// # Cost
+    /// O(places).
+    fn beyond_places(&self, ta: f64, tb: f64) -> bool {
+        let Some(places) = self.near.get() else {
+            return false;
+        };
+        let gap = Range::spanning(ta, tb);
+        !places.iter().any(|&(lo, hi)| {
+            compare_exact(gap.lo(), hi, "a gap against a place, ends of pieces and start values") != Ordering::Greater
+                && compare_exact(lo, gap.hi(), "a gap against a place, ends of pieces and start values")
+                    != Ordering::Greater
+        })
     }
 
     /// The contact at a point t of the curve on the surface: the curve followed from it to each side until it lies
@@ -1526,43 +1565,71 @@ impl Job<'_> {
         let mut places: Vec<Approach> = Vec::new();
         let mut pairs = 0;
         let min_size = MIN_FEATURE_FACTOR * self.tol;
-        for piece in &pieces {
-            let curve_box = Box3::from_points(piece.approximation.segment.hull())
-                .expanded(piece.approximation.deviation + self.tol);
-            let mut nodes = vec![Tree::ROOT];
-            while let Some(node) = nodes.pop() {
-                pairs += 1;
-                if pairs > PATCH_WAY_MAX_PAIRS {
-                    return None;
-                }
-                if !curve_box.intersects(&tree.bounds(node).space) {
-                    continue;
-                }
-                let bounds = *tree.with_patch(node);
-                if !curve_box.intersects(&bounds.space) {
-                    continue;
-                }
-                if let (Some(patch), false) = (tree.approximation(node), bounds.is_coarse()) {
-                    let reach = piece.approximation.deviation + bounds.deviation + self.tol;
-                    let size = larger_exact(
-                        RIM_PLACE_SHARE * piece.size,
-                        reach,
-                        "a size of the places and the reach, the larger of which bounds them; a tie changes nothing",
-                    );
-                    places.extend(patch.patch.approaches(&piece.approximation.segment, reach, size));
-                    continue;
-                }
-                if compare_exact(
-                    bounds.space.diagonal(),
+        let boxes: Vec<Box3> = pieces
+            .iter()
+            .map(|p| Box3::from_points(p.approximation.segment.hull()).expanded(p.approximation.deviation + self.tol))
+            .collect();
+        let union = |lo: usize, hi: usize| boxes[lo..hi].iter().fold(Box3::empty(), |b, x| b.union(x));
+        let smaller = |a: &Box3, b: &Box3| {
+            compare_exact(
+                a.diagonal(),
+                b.diagonal(),
+                "the sizes of a run of pieces and of a node, the larger of which is split: a choice of the search",
+            ) == Ordering::Less
+        };
+        // Pairs of a run of neighbouring pieces [lo, hi) with its box and a node.
+        let mut stack = vec![(0, pieces.len(), union(0, pieces.len()), Tree::ROOT)];
+        while let Some((lo, hi, curve_box, node)) = stack.pop() {
+            pairs += 1;
+            if pairs > PATCH_WAY_MAX_PAIRS {
+                return None;
+            }
+            let exact = *tree.bounds(node);
+            if !curve_box.intersects(&exact.space) {
+                continue;
+            }
+            if hi - lo > 1 {
+                // A run: halved where its node is a leaf, is at the bottom or is the smaller of the two, else the node.
+                let leaf = tree.approximation(node).is_some() && !exact.is_coarse();
+                let bottom = compare_exact(
+                    exact.space.diagonal(),
                     min_size,
                     "the size of a node against the bound at which the subdivision stops, a bound of the search",
-                ) == Ordering::Less
-                {
-                    // A node at the bottom without a patch: the probes decide.
-                    return None;
+                ) == Ordering::Less;
+                if leaf || bottom || smaller(&exact.space, &curve_box) {
+                    let middle = (lo + hi) / 2;
+                    stack.push((middle, hi, union(middle, hi), node));
+                    stack.push((lo, middle, union(lo, middle), node));
+                } else {
+                    stack.extend(tree.children(node).map(|child| (lo, hi, curve_box, child)));
                 }
-                nodes.extend(tree.children(node));
+                continue;
             }
+            let piece = &pieces[lo];
+            let bounds = *tree.with_patch(node);
+            if !curve_box.intersects(&bounds.space) {
+                continue;
+            }
+            if let (Some(patch), false) = (tree.approximation(node), bounds.is_coarse()) {
+                let reach = piece.approximation.deviation + bounds.deviation + self.tol;
+                let size = larger_exact(
+                    RIM_PLACE_SHARE * piece.size,
+                    reach,
+                    "a size of the places and the reach, the larger of which bounds them; a tie changes nothing",
+                );
+                places.extend(patch.patch.approaches(&piece.approximation.segment, reach, size));
+                continue;
+            }
+            if compare_exact(
+                bounds.space.diagonal(),
+                min_size,
+                "the size of a node against the bound at which the subdivision stops, a bound of the search",
+            ) == Ordering::Less
+            {
+                // A node at the bottom without a patch: the probes decide.
+                return None;
+            }
+            stack.extend(tree.children(node).map(|child| (lo, hi, curve_box, child)));
         }
         places.sort_by(|x, y| {
             compare_exact(
@@ -1619,7 +1686,9 @@ impl Job<'_> {
         if ranges.is_empty() {
             return Some(Ok(self.finish(Vec::new(), Vec::new())));
         }
-        Some(self.general_over(&self.spans_about(&ranges), true))
+        let spans = self.spans_about(&ranges);
+        self.near.set(ranges).expect("the places are found once per job");
+        Some(self.general_over(&spans, true))
     }
 
     /// The runs of spans of the probes ([`Job::probed_runs`]) that meet the ranges `ranges` of the curve, each as its
@@ -1738,6 +1807,7 @@ mod tests {
             probing: OnceCell::new(),
             prepared: None,
             general_position: true,
+            near: OnceCell::new(),
         }
         .general()
         .expect("converges")
@@ -1878,6 +1948,7 @@ mod tests {
             probing: OnceCell::new(),
             prepared: None,
             general_position: true,
+            near: OnceCell::new(),
         }
     }
 
@@ -2553,6 +2624,7 @@ mod tests {
             probing: OnceCell::new(),
             prepared: None,
             general_position: true,
+            near: OnceCell::new(),
         };
         let Surface::Cylinder(c) = &surface else {
             unreachable!("a cylinder")
