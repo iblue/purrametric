@@ -438,7 +438,7 @@ impl BlendSurface {
 
     /// True if every point of the surface over `range` within `space` lies on the boundary of the union of the balls
     /// over the range of u of `range`, so that [`BlendSurface::tube_distance`] over that range vanishes there (within
-    /// the accuracy of the fit); false where that is not proven. Where the tube overlaps itself, a part of the surface
+    /// the accuracy of the fit); false where that is not proven with at most `halvings` quarterings of the cells. Where the tube overlaps itself, a part of the surface
     /// lies inside the union, the tube distance is negative there, and a search by its zeros misses what cuts the
     /// surface there.
     ///
@@ -461,7 +461,8 @@ impl BlendSurface {
     ///
     /// Over a period of a closed blend the curve of the centres closes: the proof runs over one period, and the parts
     /// count in their copy nearest to the cell. A cell for which the proof fails is quartered (halved in u and v) with
-    /// the parts of the centres halved alike, at most [`TUBE_PROOF_HALVINGS`] times; it declines once a level leaves
+    /// the parts of the centres halved alike, at most `halvings` times ([`TUBE_PROOF_HALVINGS`] for the whole proof,
+    /// fewer for a caller that asks first whether the tube is proven cheaply); it declines once a level leaves
     /// half of the quarters open, where the failure is no matter of the size of the balls. The condition r · K < m₁²
     /// over an interval that holds the parts within the radius is the condition of a band without a fold
     /// (r · κ · cos θ < 1 on the arc, θ between e and the normal of the curve) with the turn of the curve over I to
@@ -491,9 +492,10 @@ impl BlendSurface {
     /// # Cost
     /// Per level the parts of the centres over the range (an allocation, a cut of a piece and its hodographs each, and
     /// a tree of their boxes), and per open cell within `space` an evaluation of the fit with its first derivative, a
-    /// query of the tree and a pass over the parts; at most [`TUBE_PROOF_HALVINGS`] levels, each with four times the
-    /// cells left open, fewer than half of them.
-    pub fn on_its_tube(&self, range: Box2, space: &Box3) -> bool {
+    /// query of the tree and a pass over the parts, which holds the parts within the radius of the cell: their number
+    /// doubles with every level. At most `halvings` levels after the first, each with four times the cells left open,
+    /// fewer than half of them.
+    pub fn on_its_tube(&self, range: Box2, space: &Box3, halvings: u32) -> bool {
         let r = self.tube_radius().unwrap_or_else(|| {
             panic!(
                 "the proof of the tube needs a constant radius, the blend has {:?}",
@@ -523,7 +525,7 @@ impl BlendSurface {
         for i in 0..spans.len() {
             open.extend(vs.windows(2).map(|w| (i, w[0], w[1])));
         }
-        for level in 0..=TUBE_PROOF_HALVINGS {
+        for level in 0..=halvings {
             let parts = centres_parts(&spans, level);
             let tree = BoxTree::new(parts.iter().map(|part| part.centres).collect());
             let asked = open.len();
@@ -1049,7 +1051,10 @@ mod tests {
             let (v0, v1) = arc(&s, us);
             for (lo, hi) in [(v0, v1), (-PI, PI)] {
                 let range = Box2::new(Vec2::new(us.lo(), lo), Vec2::new(us.hi(), hi));
-                assert!(s.on_its_tube(range, &everywhere()), "{us:?} over [{lo}, {hi}]");
+                assert!(
+                    s.on_its_tube(range, &everywhere(), TUBE_PROOF_HALVINGS),
+                    "{us:?} over [{lo}, {hi}]"
+                );
                 assert!(deepest(&s, range) > -FIT_MATCH, "{us:?} over [{lo}, {hi}]");
             }
         }
@@ -1059,7 +1064,7 @@ mod tests {
         let us = Range::new(0.0, 2.0 * PI);
         let (v0, v1) = arc(&wide, us);
         let range = Box2::new(Vec2::new(0.0, v0), Vec2::new(2.0 * PI, v1));
-        assert!(wide.on_its_tube(range, &everywhere()));
+        assert!(wide.on_its_tube(range, &everywhere(), TUBE_PROOF_HALVINGS));
         assert!(deepest(&wide, range) > -FIT_MATCH);
     }
 
@@ -1069,14 +1074,43 @@ mod tests {
         let wide = wide_rim(3.0);
         let range = Box2::new(Vec2::new(0.0, -PI), Vec2::new(2.0 * PI, PI));
         assert!(deepest(&wide, range) < -0.5, "the tube overlaps itself");
-        assert!(!wide.on_its_tube(range, &everywhere()));
+        assert!(!wide.on_its_tube(range, &everywhere(), TUBE_PROOF_HALVINGS));
         // Within a space beside the rim, which the inner sides of the circles do not reach, it is proven: the overlap
         // lies beyond it.
         let beside = Box3::new(Vec3::new(4.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
-        assert!(wide.on_its_tube(range, &beside));
+        assert!(wide.on_its_tube(range, &beside, TUBE_PROOF_HALVINGS));
         // A part of the turn far from the overlap is proven again.
         let (v0, v1) = arc(&wide, Range::new(0.0, 1.0));
-        assert!(wide.on_its_tube(Box2::new(Vec2::new(0.0, v0), Vec2::new(1.0, v1)), &everywhere()));
+        assert!(wide.on_its_tube(
+            Box2::new(Vec2::new(0.0, v0), Vec2::new(1.0, v1)),
+            &everywhere(),
+            TUBE_PROOF_HALVINGS,
+        ));
+    }
+
+    #[test]
+    fn a_tube_proven_with_fewer_halvings_is_proven_with_more() {
+        for (s, us, _) in tubes() {
+            let (v0, v1) = arc(&s, us);
+            for (lo, hi) in [(v0, v1), (-PI, PI)] {
+                let range = Box2::new(Vec2::new(us.lo(), lo), Vec2::new(us.hi(), hi));
+                let proven: Vec<bool> = (0..=TUBE_PROOF_HALVINGS)
+                    .map(|h| s.on_its_tube(range, &everywhere(), h))
+                    .collect();
+                for w in proven.windows(2) {
+                    assert!(!w[0] || w[1], "{us:?} over [{lo}, {hi}]: {proven:?}");
+                }
+            }
+        }
+        // The whole turn of the band towards its fold needs finer cells than those of the spans.
+        let (s, us) = (folding(), Range::new(0.0, 3.5));
+        let range = Box2::new(Vec2::new(us.lo(), -PI), Vec2::new(us.hi(), PI));
+        assert!(!s.on_its_tube(range, &everywhere(), 0));
+        assert!(s.on_its_tube(range, &everywhere(), TUBE_PROOF_HALVINGS));
+        // A tube that overlaps itself is proven with no number of halvings.
+        let wide = wide_rim(3.0);
+        let range = Box2::new(Vec2::new(0.0, -PI), Vec2::new(2.0 * PI, PI));
+        assert!((0..=TUBE_PROOF_HALVINGS).all(|h| !wide.on_its_tube(range, &everywhere(), h)));
     }
 
     #[test]

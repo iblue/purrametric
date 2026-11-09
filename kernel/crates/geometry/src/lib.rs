@@ -109,7 +109,7 @@ pub use blend::{
 pub use blend_surface::{
     ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BLEND_MARCH_HALVINGS, BLEND_MAX_CHUNKS, BlendRunOuts,
     BlendStart, BlendSurface, BlendSurfaceError, CARRIED_CONTACT_ACCURACY, CHORD_PLACE_REACH, CrossSection,
-    SectionCircle, SectionFit, SectionPoint, TUBE_CONE_HALVINGS,
+    SectionCircle, SectionFit, SectionPoint, TUBE_CONE_HALVINGS, TUBE_PROOF_HALVINGS,
 };
 pub use chart::{CHART_PIECES, Chart, ChartAxis};
 pub use circle::Circle;

@@ -185,8 +185,8 @@ use std::sync::Arc;
 use pm_geometry::{
     Approach, ApproachBuffers, Approximation, BlendSurface, Condition, Curve, CurveEval, Direction, DomainLimit,
     GUIDE_PIECE_POINTS, GuideNode, GuidePoint, IntersectionCurve, Line2, PCurve, PCurveEval, ParameterAxis, Segment,
-    Side, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfacePair, SurfaceSide, TouchZone, WaveZeros,
-    covers_period, unroll,
+    Side, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfacePair, SurfaceSide, TUBE_PROOF_HALVINGS, TouchZone,
+    WaveZeros, covers_period, unroll,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
@@ -5323,7 +5323,9 @@ fn implicit_side(a: &Surface, b: &Surface) -> Option<Side> {
 /// the signed distance of the other side X ([`sections::Distance::of`] over its range in `region`): one side a blend
 /// surface, the other one with a signed distance for it. Of two blend surfaces, P is the one with fewer spans over its
 /// range, on a tie a, and X the other; where that one has no signed distance (a radius that varies, or a tube that is
-/// not proven, [`pm_geometry::BlendSurface::on_its_tube`]), the other way round; where neither has one, or where both
+/// not proven, [`pm_geometry::BlendSurface::on_its_tube`]), the other way round; where the tube of the other one is
+/// proven on the first level of the proof and that of X is not, the other way round as well (see below); where
+/// neither has one, or where both
 /// have one radius and share a ball ([`tubes_touch`]) while the caller reports no touch (`reported`, see
 /// [`Search::new`]), no side. The tube of X is proven within the space of the region grown by twice the tolerance
 /// `tol`: a cell of P counts within the tolerance of the space, and X within the tolerance of the cell.
@@ -5334,6 +5336,16 @@ fn implicit_side(a: &Surface, b: &Surface) -> Option<Side> {
 /// by spans took 233 ms for the pairs of blends where the order of the pair took 307 ms. Rejected: the side without a
 /// fold as P, since a fold of X is declined by its proof anyway; the order of the pair, which would make the cost
 /// depend on it.
+///
+/// Decision: the proofs of both tubes on their first level ([`pm_geometry::BlendSurface::on_its_tube`] without
+/// halvings) before either whole proof, so that a tube proven by the cells of its spans is X even where the other one
+/// has more spans. A tube that needs finer cells lies near a fold or near another part of itself, and its whole proof
+/// costs four levels whose cells ask ever more parts of its centres; where it fails, the other proof follows anyway.
+/// Measured: the corner of three rounds r = 16 of crossed revolved arc segments declined the first tube after 105 ms
+/// and proved the other in 0.7 ms; the rounds of four edges of a spindle proved the first in 48 ms and the other in
+/// 0.9 ms. Each first level costs a pass over the cells of the spans, which a pair repeats where neither tube is
+/// proven by it. Rejected: the order by spans alone with a faster proof (the least and the largest over the parts from
+/// a tree of their hulls), whose bounds of the hulls left out too few parts to pay for the tree.
 ///
 /// # Cost
 /// The spans of both blends over their ranges, and the proof of the tube of X ([`sections::Distance::of`]) for one or
@@ -5357,17 +5369,24 @@ fn sections_side<'s>(
             } else {
                 [Side::A, Side::B]
             };
-            order.into_iter().find_map(|p| {
-                let (x, range) = if p == Side::A {
-                    (b, region.uv_b)
-                } else {
-                    (a, region.uv_a)
-                };
-                sections::Distance::of(x, range, &space).map(|d| (p, d))
+            // The proofs on their first level for both sides first, then the whole proofs.
+            [0, TUBE_PROOF_HALVINGS].into_iter().find_map(|halvings| {
+                order.into_iter().find_map(|p| {
+                    let (x, range) = if p == Side::A {
+                        (b, region.uv_b)
+                    } else {
+                        (a, region.uv_a)
+                    };
+                    sections::Distance::of(x, range, &space, halvings).map(|d| (p, d))
+                })
             })
         }
-        (Surface::Blend(_), other) => sections::Distance::of(other, region.uv_b, &space).map(|d| (Side::A, d)),
-        (other, Surface::Blend(_)) => sections::Distance::of(other, region.uv_a, &space).map(|d| (Side::B, d)),
+        (Surface::Blend(_), other) => {
+            sections::Distance::of(other, region.uv_b, &space, TUBE_PROOF_HALVINGS).map(|d| (Side::A, d))
+        }
+        (other, Surface::Blend(_)) => {
+            sections::Distance::of(other, region.uv_a, &space, TUBE_PROOF_HALVINGS).map(|d| (Side::B, d))
+        }
         _ => None,
     }
 }
@@ -7659,7 +7678,11 @@ mod tests {
         let Surface::Blend(c) = &channel else {
             panic!("a blend surface");
         };
-        assert!(!c.on_its_tube(range_of(&channel), &test_region(&channel, &channel).space));
+        assert!(!c.on_its_tube(
+            range_of(&channel),
+            &test_region(&channel, &channel).space,
+            TUBE_PROOF_HALVINGS
+        ));
         assert_eq!(way(&channel, &rim), Some(Side::A));
         assert_eq!(way(&rim, &channel), Some(Side::B));
         assert_eq!(way(&channel, &growing), None);

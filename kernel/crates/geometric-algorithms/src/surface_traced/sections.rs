@@ -91,16 +91,18 @@ pub(super) enum Distance<'s> {
 impl<'s> Distance<'s> {
     /// The signed distance of `surface` over its range `range` for the way along the cross sections, which searches
     /// within the space `space`; empty where it has none. A blend surface has one where its radius is constant and it
-    /// lies on its tube over the range within the space ([`BlendSurface::on_its_tube`]).
+    /// lies on its tube over the range within the space, proven with at most `halvings` quarterings of the cells of
+    /// the proof ([`BlendSurface::on_its_tube`]).
     ///
     /// # Cost
     /// For a blend surface of constant radius the proof of its tube; O(1) otherwise.
-    pub(super) fn of(surface: &'s Surface, range: Box2, space: &Box3) -> Option<Distance<'s>> {
+    pub(super) fn of(surface: &'s Surface, range: Box2, space: &Box3, halvings: u32) -> Option<Distance<'s>> {
         match (surface.implicit(), surface) {
             (Some(implicit), _) => Some(Distance::Implicit(implicit)),
             (None, Surface::Torus(torus)) => Some(Distance::Tube(torus)),
-            (None, Surface::Blend(blend)) => (blend.tube_radius().is_some() && blend.on_its_tube(range, space))
-                .then(|| Distance::BlendTube(blend, Range::new(range.min.x, range.max.x))),
+            (None, Surface::Blend(blend)) => (blend.tube_radius().is_some()
+                && blend.on_its_tube(range, space, halvings))
+            .then(|| Distance::BlendTube(blend, Range::new(range.min.x, range.max.x))),
             (None, _) => None,
         }
     }

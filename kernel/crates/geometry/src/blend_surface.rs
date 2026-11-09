@@ -102,7 +102,7 @@ mod tube;
 
 pub use nearest::BLEND_FOOT_HALVINGS;
 use nearest::SpanIndex;
-pub use tube::TUBE_CONE_HALVINGS;
+pub use tube::{TUBE_CONE_HALVINGS, TUBE_PROOF_HALVINGS};
 
 /// The divisor of the length L of [t0, t1] for the first chunk of the fit of a blend surface beyond each end: chunk
 /// k ≥ 1 is 2ᵏ⁻¹ · L / 4 long and reaches (2ᵏ − 1) · L / 4 beyond the end.
