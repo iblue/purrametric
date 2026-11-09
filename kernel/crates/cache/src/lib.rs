@@ -152,6 +152,21 @@ impl<T> ChainCache<T> {
         self.slot(k).get().and_then(Option::as_ref)
     }
 
+    /// Link `k` if it is built, without building it; empty where it is not built yet or the chain ended before it.
+    ///
+    /// Only to inspect how far a chain was built, e.g. in a test of how far an owner asks, never to decide a result:
+    /// whether a link is built depends on who asked before.
+    ///
+    /// # Preconditions
+    /// `k` < [`CHAIN_CAPACITY`].
+    ///
+    /// # Cost
+    /// O(1); allocates the table and the chunk of the link on first use, as [`ChainCache::get`] does.
+    pub fn built(&self, k: usize) -> Option<&T> {
+        assert!(k < CHAIN_CAPACITY, "link {k} exceeds the capacity of a chain");
+        self.slot(k).get().and_then(Option::as_ref)
+    }
+
     /// The slot of link `k`, allocating the table and the chunk on first use.
     fn slot(&self, k: usize) -> &OnceLock<Option<T>> {
         let groups = k / FIRST_CHUNK + 1;
@@ -356,6 +371,20 @@ mod tests {
         assert_eq!(chain.get(2, |_| panic!("link 2 is built")), Some(&(2, 4)));
         assert_eq!(chain.get(3, |_| panic!("the chain ended")), None);
         assert_eq!(chain.get(20, |_| panic!("the chain ended")), None);
+    }
+
+    #[test]
+    fn built_links_are_seen_without_building_more() {
+        let chain = ChainCache::new();
+        assert_eq!(chain.built(0), None);
+        assert_eq!(chain.get(5, squares(100)), Some(&(5, 25)));
+        assert_eq!(chain.built(5), Some(&(5, 25)));
+        assert_eq!(chain.built(6), None);
+        // Asking whether a link is built built nothing: the next link is still built from its predecessor.
+        assert_eq!(chain.get(6, squares(100)), Some(&(6, 36)));
+        let ended = ChainCache::new();
+        assert_eq!(ended.get(5, squares(3)), None);
+        assert_eq!((ended.built(2), ended.built(3)), (Some(&(2, 4)), None));
     }
 
     #[test]

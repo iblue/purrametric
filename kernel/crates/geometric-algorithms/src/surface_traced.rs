@@ -1321,7 +1321,8 @@ impl Search<'_> {
                 let Some(chunk) = curve.guide_chunk(direction, k) else {
                     break;
                 };
-                nodes.extend(chunk.nodes().iter().copied());
+                // The first node of a chunk after the first is the last of the one before.
+                nodes.extend(chunk.nodes().iter().skip(usize::from(k > 0)).copied());
                 let past = end.is_some_and(|e| chunk.nodes().last().is_some_and(|n| n.t.abs() >= e));
                 if past || chunk.closes() || chunk.limit().is_some() {
                     break;
@@ -3641,17 +3642,20 @@ impl<'s> Search<'s> {
     }
 
     /// Reads the guide of `curve` in `direction` until it leaves the parameter ranges of the region or ends. The
-    /// curve reaches only as far as its pieces: where those of a chunk cannot be built (the corrector finds no exact
-    /// point between two of its nodes, e.g. on the rim of a surface that is not continued beyond it), the curve ends
-    /// at the first node of that chunk, where its domain ends as at a singular point, and so does the walk
-    /// ([`Search::cut`]).
+    /// curve reaches only as far as its pieces: where those of a span of the guide cannot be built (the corrector
+    /// finds no exact point between two of its nodes, e.g. on the rim of a surface that is not continued beyond it),
+    /// the curve ends at the last node before which every exact point was found, where its domain ends as at a
+    /// singular point, and so does the walk ([`Search::cut`]).
     ///
     /// Decision: the walk follows the domain of the curve, not the guide alone. The ends of the branch are parameters
     /// of the curve, which the caller evaluates and projects onto; an end beyond the pieces was a parameter the curve
-    /// does not have. The domain is asked only where the walk stops short of a loop, up to the chunk it stops in,
+    /// does not have. The domain is asked only where the walk stops short of a loop, up to the step it stops in,
     /// whose pieces the branch needs anyway; a closed branch is built anew as such, and the pieces of its open guide
-    /// would be built in vain. Rejected: building the pieces of such a chunk from its nodes without the exact points
-    /// between them, which would leave the deviation of the curve from the intersection unmeasured there.
+    /// would be built in vain. Not up to the end of the chunk of that step: a chunk of a branch that runs straight
+    /// reaches far beyond the ranges (a guided loft cut by a plane, from t = 10 to t = 294 in one chunk), where the
+    /// extended surfaces are wild, and refining its pieces out there took 220 ms of a search that needed none of them.
+    /// Rejected: building the pieces of such a chunk from its nodes without the exact points between them, which would
+    /// leave the deviation of the curve from the intersection unmeasured there.
     fn walk(&self, curve: &Arc<IntersectionCurve>, direction: Direction) -> Result<Stop, IntersectionError> {
         let whole = Curve::Intersection(Arc::clone(curve));
         // The end fixed for the zone of touch in this direction, with the length of the zone, if it lies within the
@@ -3681,13 +3685,13 @@ impl<'s> Search<'s> {
                     let (lo, hi) = if ascending { (w[0].t, w[1].t) } else { (w[1].t, w[0].t) };
                     let i = if side == Side::A { 0 } else { 1 };
                     let boundary = |t: f64| Stop::Boundary(t, self.limits[i][index]);
-                    let Some((end, at)) = self.cut(curve, direction, k) else {
+                    let Some((end, at)) = self.cut(curve, direction, k, w[1].t) else {
                         let t = self
                             .exit_at_hint(&whole, &q, side, index, (lo, hi))
                             .unwrap_or_else(|| project(&whole, q.position, lo, hi).0);
                         return Ok(boundary(t));
                     };
-                    // The curve ends before the end of the chunk: the exit counts where the step holds it before
+                    // The curve ends before the end of the step: the exit counts where the step holds it before
                     // that end, within the tolerance of the pieces up to there.
                     let exit = step_before_end(direction, (lo, hi), end).and_then(|(lo, hi)| {
                         self.exit_at_hint(&whole, &q, side, index, (lo, hi)).or_else(|| {
@@ -3710,7 +3714,7 @@ impl<'s> Search<'s> {
             match chunk.limit() {
                 None => {}
                 Some(limit) => {
-                    if let Some((end, at)) = self.cut(curve, direction, k) {
+                    if let Some((end, at)) = self.cut(curve, direction, k, last.t) {
                         return Ok(Stop::Singular(end, at));
                     }
                     return Ok(match limit {
@@ -3723,11 +3727,11 @@ impl<'s> Search<'s> {
         unreachable!("the loop over the chunks returns")
     }
 
-    /// Where `curve` ends in `direction` before the end of chunk `k` of its guide, t and the point, a singular end of
-    /// the walk: where its domain ends ([`CurveEval::domain`]), at the first node of a chunk up to `k` none of whose
-    /// pieces can be built, or within such a chunk at the end of the pieces before the first exact point that cannot
+    /// Where `curve` ends in `direction` before `until`, a node of chunk `k` of its guide, t and the point, a singular
+    /// end of the walk: where its domain ends ([`CurveEval::domain`]), at the first node of a chunk up to `k` none of
+    /// whose pieces can be built, or within a chunk at the end of the pieces before the first exact point that cannot
     /// be found. The point is the guide node at the first node of a chunk, else the curve at the end of its pieces.
-    /// Empty where the curve reaches the end of chunk `k`.
+    /// Empty where the curve reaches `until`.
     ///
     /// Decision: an end within a chunk ends the walk as one at the start of a chunk, unless the walk leaves the ranges
     /// before it. The pieces of a chunk end where the corrector gives out between two of its nodes, which may lie
@@ -3739,21 +3743,18 @@ impl<'s> Search<'s> {
     /// evaluate.
     ///
     /// # Cost
-    /// The pieces of the chunks up to `k`, built if they are not yet; on an end within a chunk one evaluation.
-    fn cut(&self, curve: &Arc<IntersectionCurve>, direction: Direction, k: usize) -> Option<(f64, Vec3)> {
+    /// The pieces up to `until`, built if they are not yet, none beyond the span of the guide that ends there; on an
+    /// end within a chunk one evaluation.
+    fn cut(&self, curve: &Arc<IntersectionCurve>, direction: Direction, k: usize, until: f64) -> Option<(f64, Vec3)> {
         let chunk = |j: usize| {
             curve
                 .guide_chunk(direction, j)
                 .expect("the chunks up to the one the walk reads exist")
         };
-        let end = {
-            let c = chunk(k);
-            c.nodes()[c.nodes().len() - 1].t
-        };
         let whole = Curve::Intersection(Arc::clone(curve));
         let domain = whole.domain(
-            smaller_exact(end, 0.0, "the end of a chunk and the seed at 0, in either order"),
-            larger_exact(end, 0.0, "the end of a chunk and the seed at 0, in either order"),
+            smaller_exact(until, 0.0, "a node of the guide and the seed at 0, in either order"),
+            larger_exact(until, 0.0, "a node of the guide and the seed at 0, in either order"),
         );
         let reach = domain
             .range

@@ -1,8 +1,9 @@
 //! The intersection curve of two surfaces: the branch of their intersection through a seed point, as far as it
 //! reaches. Its points are found by tracing, which belongs to its definition: the guide, the points of the branch,
 //! grows in chunks as far as someone evaluates the curve, each chunk only from its predecessor. The curve is evaluated
-//! on the pieces between the nodes of the guide, refined where needed, which grow in the same chunks. So the curve is
-//! continued as far as its branch reaches without anyone extending it, and stays the same immutable object.
+//! on the pieces between the nodes of the guide, refined where needed, which grow span by span of the guide, as far as
+//! someone evaluates the curve, each span only after its predecessor. So the curve is continued as far as its branch
+//! reaches without anyone extending it, and stays the same immutable object.
 //!
 //! **Tracing a branch.** A step from a node: the tangent T = n_a × n_b / |n_a × n_b| (with n_a, n_b the normals of a
 //! and b), the curvature vector κ = α · n_a + β · n_b with α + c · β = κ_a and c · α + β = κ_b (c = n_a · n_b, κ_a and
@@ -33,10 +34,10 @@
 //! after Hermite from the values and the first and second derivatives at both nodes: position, tangent and curvature
 //! vector; (u, v), their rates and their second derivatives. Neighbouring pieces share a node and so join C2, also
 //! across chunks and where a closed branch closes, and a piece depends only on its two nodes, so that every place has
-//! the same bits however far the curve was evaluated. A chunk is refined before it is evaluated: where the piece
-//! between two nodes deviates at its middle from the exact point there by more than [`FIT_ACCURACY`], the exact point
-//! becomes a node in between ([`SurfacePair::node`]), down to pieces of twice [`MARCH_MIN_STEP`]. The error of a
-//! piece is that of quintic interpolation, O(h⁶), so one check at the middle bounds it and refinement is rare.
+//! the same bits however far the curve was evaluated. A span of the guide is refined before it is evaluated: where the
+//! piece between two nodes deviates at its middle from the exact point there by more than [`FIT_ACCURACY`], the exact
+//! point becomes a node in between ([`SurfacePair::node`]), down to pieces of twice [`MARCH_MIN_STEP`]. The error of
+//! a piece is that of quintic interpolation, O(h⁶), so one check at the middle bounds it and refinement is rare.
 //!
 //! **Reduction.** A plane, a cylinder, a sphere, the half of a cone or a torus with R > r can enter by its signed
 //! distance instead of its parametrization (`implicit`): the corrector then solves two unknowns, (u, v) on the other
@@ -150,16 +151,31 @@ pub const MARCH_STEPS_PER_SPAN: f64 = 2.0;
 pub const MARCH_JUMP_SPANS: f64 = 2.0 / MARCH_STEPS_PER_SPAN;
 
 /// The most steps in a chunk of the guide. At the full turn per step a chunk is about a full circle (2π /
-/// [`MARCH_TARGET_ANGLE`] ≈ 63): an intersection of the size of a face needs one or two chunks, and tracing runs at
-/// most one chunk further than needed.
+/// [`MARCH_TARGET_ANGLE`] ≈ 63): an intersection of the size of a face needs a few chunks.
 pub const GUIDE_CHUNK_STEPS: usize = 64;
 
 /// The most chunks of the guide of a branch in each direction; the last one ends the branch with
-/// [`DomainLimit::Length`]. 2¹⁰ chunks of [`GUIDE_CHUNK_STEPS`] steps are some 65 000 nodes, a thousand turns of a
-/// helix at the full turn per step (see [`GUIDE_CHUNK_STEPS`]): longer than any edge of a body, and with the guide (176
-/// bytes per node) and the pieces (448 bytes per piece) some 40 MB per direction, which a branch that never ends costs
-/// at most.
+/// [`DomainLimit::Length`]. 2¹⁰ chunks, all but the first few ([`GUIDE_FIRST_CHUNK_STEPS`]) of [`GUIDE_CHUNK_STEPS`]
+/// steps, are some 65 000 nodes, a thousand turns of a helix at the full turn per step (see [`GUIDE_CHUNK_STEPS`]):
+/// longer than any edge of a body, and with the guide (176 bytes per node) and the pieces (464 bytes per piece) some
+/// 40 MB per direction, which a branch that never ends costs at most.
 pub const MAX_GUIDE_CHUNKS: usize = 1024;
+
+/// The steps in the first chunk of the guide each way; every further chunk has twice the steps of the one before, up
+/// to [`GUIDE_CHUNK_STEPS`]. So tracing runs at most as many steps further than needed as it needed, and never more
+/// than one chunk of the most steps.
+///
+/// Decision: chunks that grow from a few steps, not chunks of the most steps from the seed. A branch whose surfaces
+/// are smooth across it takes long steps, and the walk of a search often leaves the region within the first steps; a
+/// guided loft cut by a plane left it after one step of 67 mm, and the 63 steps after it, over the loft extended far
+/// beyond its guides, where the steps fail and are halved, cost 35 ms of a search of 62 ms. A node depends only on the
+/// node before it, so the nodes are the same however the chunks divide them; only the nodes that give way to the
+/// fixed end of a zone of touch ([`TouchZone::end`]) do so within the last chunk, as they did where that chunk began
+/// near the end. Four, since the walk reads the steps of a chunk only after the whole chunk is traced, and a branch
+/// that ends near its seed (at a crossing within a face) needs a few steps. Rejected: one node per link of the chain,
+/// which would cost the guide a lock per node and could not let nodes give way to the end of a zone, which a chunk
+/// does within itself; a smaller chunk of the most steps, which costs a long branch many chunks.
+const GUIDE_FIRST_CHUNK_STEPS: usize = 4;
 
 /// How many step widths a branch must have been away from its seed before a node near the seed counts as its return.
 /// Two: right after the seed the next node lies one step width away and would count as a return; at two the branch
@@ -1234,10 +1250,11 @@ fn parameter_index(side: Side, axis: ParameterAxis) -> usize {
     }
 }
 
-/// A chunk of the guide: the nodes of up to [`GUIDE_CHUNK_STEPS`] steps.
+/// A chunk of the guide: the nodes of up to `steps` steps, at most [`GUIDE_CHUNK_STEPS`].
 ///
 /// Invariant: at least one node; the first is the last of the predecessor (or the seed); t grows ahead and falls
-/// behind strictly from node to node; with `limit` or `closes` it is the last chunk; `closes` with a limit only on an
+/// behind strictly from node to node; `steps` + 1 nodes unless it is the last chunk or its last node lies in the zone
+/// of a fixed end ([`TracedBranch::in_fixed_zone`]), where it has more; with `limit` or `closes` it is the last chunk; `closes` with a limit only on an
 /// open branch, and then with [`DomainLimit::Loop`]. Established by the tracing of [`IntersectionCurve`].
 ///
 /// Decision: whether the guide came back to its seed is `closes` on every branch, not the reason of the end on an open
@@ -1249,6 +1266,10 @@ fn parameter_index(side: Side, axis: ParameterAxis) -> usize {
 #[derive(Clone, Debug, PartialEq)]
 pub struct GuideChunk {
     nodes: Vec<GuideNode>,
+    /// The most steps of this chunk: [`GUIDE_FIRST_CHUNK_STEPS`] in the first, twice those of the chunk before in
+    /// every further one, up to [`GUIDE_CHUNK_STEPS`]. Fewer where the branch ends in it, more where they end in the
+    /// zone of a fixed end.
+    steps: usize,
     limit: Option<DomainLimit>,
     closes: bool,
     /// The branch has been further than two step widths from its seed by the end of this chunk.
@@ -1278,6 +1299,7 @@ impl GuideChunk {
     fn placed(&self, placement: &Transform, swapped: bool) -> GuideChunk {
         GuideChunk {
             nodes: self.nodes.iter().map(|n| n.placed(placement, swapped)).collect(),
+            steps: self.steps,
             limit: self.limit,
             closes: self.closes,
             away: self.away,
@@ -1375,25 +1397,72 @@ struct TracedBranch {
     zone_ranges: Cache<[Option<(f64, f64)>; 2]>,
 }
 
-/// A chunk of the curve: the pieces over the range of chunk `index` of the guide and the deviation measured for each.
+/// The pieces of the curve over chunk `index` of the guide, built span by span: span i runs between nodes i and i + 1
+/// of the chunk, in the direction of tracing ([`TracedBranch::span_in`]).
 ///
-/// Decision: the deviation per piece, not the largest of the chunk. A guide runs on beyond the range asked of it, up to
-/// a crossing of the surfaces outside the region, where its last pieces deviate by what the crossing leaves of them
-/// (5 · 10⁻³ mm, 31 mm beyond the end of a cut of two cylinders of radii 41 and 46 that touch there), and a chunk took
-/// the range before it down with it. Rejected: ending the chunks at the region, which a curve does not know.
+/// Decision: the pieces are built per span of the guide, not per chunk. A chunk holds up to [`GUIDE_CHUNK_STEPS`]
+/// steps, and where a branch runs straight its steps grow to the edge of the model space: one chunk of a guided loft
+/// cut by a plane reached from the seed to t = 294 while the faces asked for t < 10, and refining its far spans, where
+/// the extended loft is wild and the corrector struggles, cost 220 ms of a search that needed the first few spans.
+/// Each piece depends only on its two nodes ([`TracedBranch::refine`]), so a span refined alone has the bits it has in
+/// the whole chunk, and the spans are a chain, built in the direction of travel: whether a span exists depends only on
+/// the spans before it, and the curve ends at the first span that cannot be built, wherever someone asks. Rejected:
+/// pieces per chunk built up to the parameter asked for, which would rebuild the chunk whenever someone asks further
+/// and give a point other bits after that; a chunk of fewer steps, which costs the same per node and only moves the
+/// waste.
 ///
-/// Invariant: `errors` holds one deviation per piece of `spline`; where `cut` is set, the pieces end short of the end of
-/// the chunk of the guide, at the last node before which every exact point was found, and no chunk of pieces follows.
-/// Established by [`TracedBranch::refine`].
+/// Invariant: `count` is the number of spans of chunk `index` of the guide, at least one, and span 0 has pieces;
+/// a chunk of pieces follows only where the last span of this one has pieces up to its end. Established by
+/// [`TracedBranch::piece_chunk`].
 ///
 /// # Cost
-/// 8 bytes per piece.
+/// Two words and a [`ChainCache`] inline; the spans as they are built.
 #[derive(Debug)]
 struct PieceChunk {
     index: usize,
+    count: usize,
+    spans: ChainCache<SpanPieces>,
+}
+
+/// The pieces of the curve over one span of the guide, between nodes `node` and `node` + 1 of chunk `chunk`, and the
+/// deviation measured for each.
+///
+/// Decision: the deviation per piece, not the largest of the span. A guide runs on beyond the range asked of it, up to
+/// a crossing of the surfaces outside the region, where its last pieces deviate by what the crossing leaves of them
+/// (5 · 10⁻³ mm, 31 mm beyond the end of a cut of two cylinders of radii 41 and 46 that touch there), and a larger unit
+/// took the range before it down with it. Rejected: ending the pieces at the region, which a curve does not know.
+///
+/// Invariant: `errors` holds one deviation per piece of `spline`, which starts at node `node`; where `cut` is set, the
+/// pieces end short of node `node` + 1, at the last node before which every exact point was found, and no span
+/// follows. Established by [`TracedBranch::refine`].
+///
+/// # Cost
+/// Four words and the spline: 448 bytes and 16 bytes for its break and its deviation per piece, three allocations.
+#[derive(Debug)]
+struct SpanPieces {
+    chunk: usize,
+    node: usize,
     spline: GuideSpline,
     errors: Vec<f64>,
     cut: bool,
+}
+
+impl SpanPieces {
+    /// The end of the pieces in `direction`, the far end of the span where they are not cut.
+    fn end(&self, direction: Direction) -> f64 {
+        let (a, b) = self.spline.pieces.range();
+        match direction {
+            Direction::Ahead => b,
+            Direction::Behind => a,
+        }
+    }
+
+    /// True if t lies in the range of the pieces, its ends included.
+    fn holds(&self, t: f64) -> bool {
+        let (a, b) = self.spline.pieces.range();
+        compare_exact(a, t, "a parameter against the range of pieces, whose ends are nodes") != Ordering::Greater
+            && compare_exact(t, b, "a parameter against the range of pieces, whose ends are nodes") != Ordering::Greater
+    }
 }
 
 impl PartialEq for TracedBranch {
@@ -1403,8 +1472,8 @@ impl PartialEq for TracedBranch {
     }
 }
 
-/// A piece of the curve within a range of it: the pieces of a chunk over [lo, hi] in its own parameter, which is the
-/// parameter of the curve minus `offset`; on a closed branch `turns` periods on.
+/// A piece of the curve within a range of it: the pieces of a span of the guide over [lo, hi] in its own parameter,
+/// which is the parameter of the curve minus `offset`; on a closed branch `turns` periods on.
 struct Piece<'b> {
     spline: &'b GuideSpline,
     errors: &'b [f64],
@@ -1489,6 +1558,19 @@ impl TracedBranch {
         })
     }
 
+    /// True if `node` lies in the zone of the end fixed for `direction` ([`TouchZone::holds`]), where the nodes may yet
+    /// give way to that end ([`TracedBranch::end_at`]).
+    ///
+    /// Decision: a chunk does not end on a node in such a zone, but runs on beyond its steps until it leaves the zone
+    /// or the branch ends. The nodes give way to the end only within the last chunk, and a branch that runs from its
+    /// seed into a crossing within less than the length of its zone (the cut of two blends of a corner, 0.003 long)
+    /// kept two nodes in the zone where a chunk of four steps ended, and its end moved. Rejected: letting the nodes give
+    /// way across chunks, which would change a chunk after it is built.
+    fn in_fixed_zone(&self, direction: Direction, node: &GuideNode) -> bool {
+        self.zones[direction.index()]
+            .is_some_and(|zone| zone.end.is_some_and(|end| zone.holds(node.position.dist(end.position))))
+    }
+
     /// Chunk `k` of the guide in `direction`, traced if it is not yet. Empty beyond the end of the branch.
     fn chunk(&self, direction: Direction, k: usize) -> Option<&GuideChunk> {
         let chain = match direction {
@@ -1503,17 +1585,25 @@ impl TracedBranch {
         if self.closed && direction == Direction::Behind {
             return None;
         }
-        let (start, mut away, index) = match previous {
-            None => (self.seed, false, 0),
+        let (start, mut away, index, steps) = match previous {
+            None => (self.seed, false, 0, GUIDE_FIRST_CHUNK_STEPS),
             Some(c) if c.limit.is_some() || c.closes => return None,
-            Some(c) => (*c.nodes.last().expect("a chunk has a node"), c.away, c.index + 1),
+            Some(c) => (
+                *c.nodes.last().expect("a chunk has a node"),
+                c.away,
+                c.index + 1,
+                (2 * c.steps).min(GUIDE_CHUNK_STEPS),
+            ),
         };
         let sign = direction.sign();
         let pair = &self.pair;
         let mut nodes = vec![start];
         let (mut limit, mut closes) = (None, false);
-        for _ in 0..GUIDE_CHUNK_STEPS {
+        for taken in 0.. {
             let node = *nodes.last().expect("a chunk has a node");
+            if taken >= steps && !self.in_fixed_zone(direction, &node) {
+                break;
+            }
             let next = match self.step(&node, direction, sign) {
                 Step::Node(next) => next,
                 Step::Bound(next, reason) => {
@@ -1639,6 +1729,7 @@ impl TracedBranch {
         }
         Some(GuideChunk {
             nodes,
+            steps,
             limit,
             closes,
             away,
@@ -1794,12 +1885,13 @@ impl TracedBranch {
         }
     }
 
-    /// Whether chunk `k` in `direction` has pieces: its guide has two nodes at least and they can be refined
-    /// ([`TracedBranch::refine`]). Where it has none the branch ends at the start of the chunk: the one question for
-    /// the reach of the branch ([`TracedBranch::reach`]) and for the side of the seed ([`TracedBranch::direction_of`]).
+    /// Whether chunk `k` in `direction` has pieces: its guide has two nodes at least and its first span can be refined
+    /// ([`TracedBranch::piece_chunk`]). Where it has none the branch ends at the start of the chunk: the one question
+    /// for the reach of the branch ([`TracedBranch::reach`], whose spans start with it) and for the side of the seed
+    /// ([`TracedBranch::direction_of`]).
     ///
     /// # Cost
-    /// The pieces of the chunk and those before it, built on first use.
+    /// The pieces of the chunks before it and of the first span of this one, built on first use.
     fn has_pieces(&self, direction: Direction, k: usize) -> bool {
         self.piece_chunk(direction, k).is_some()
     }
@@ -1930,22 +2022,69 @@ impl TracedBranch {
         )
     }
 
-    /// Chunk `k` of the curve in `direction`, built if it is not yet; empty beyond the end of the branch or where an
-    /// exact point cannot be found.
+    /// The pieces over chunk `k` of the guide in `direction`, with its first span built; empty beyond the end of the
+    /// branch, where the pieces of the chunk before end within it, or where not even the first span of this one has a
+    /// piece. The other spans are built as they are asked for ([`TracedBranch::span_in`]).
+    ///
+    /// # Cost
+    /// O(1) once built. Building chunk k builds every span of the chunks before it and the first span of chunk k.
     fn piece_chunk(&self, direction: Direction, k: usize) -> Option<&PieceChunk> {
         let chain = match direction {
             Direction::Ahead => &self.pieces_ahead,
             Direction::Behind => &self.pieces_behind,
         };
         chain.get(k, |previous| {
+            let index = match previous {
+                None => 0,
+                Some(p) => {
+                    // The pieces go on into the next chunk only where they reach the end of this one.
+                    let last = self.span_in(direction, p, p.count - 1)?;
+                    if last.cut {
+                        return None;
+                    }
+                    p.index + 1
+                }
+            };
+            let count = self
+                .chunk(direction, index)?
+                .nodes
+                .len()
+                .checked_sub(1)
+                .filter(|&c| c > 0)?;
+            let pieces = PieceChunk {
+                index,
+                count,
+                spans: ChainCache::new(),
+            };
+            let first = self.span_in(direction, &pieces, 0).is_some();
+            first.then_some(pieces)
+        })
+    }
+
+    /// Span i of the pieces of `chunk` in `direction`, built if it is not yet, with every span before it; empty where
+    /// the pieces end before it: where an exact point in it or in a span before it cannot be found.
+    ///
+    /// # Preconditions
+    /// i is below the number of spans of the chunk.
+    ///
+    /// # Cost
+    /// O(1) once built; otherwise the refinement of the spans up to i not yet built.
+    fn span_in<'s>(&'s self, direction: Direction, chunk: &'s PieceChunk, i: usize) -> Option<&'s SpanPieces> {
+        assert!(
+            i < chunk.count,
+            "span {i} of a chunk of {} spans of an intersection curve",
+            chunk.count
+        );
+        chunk.spans.get(i, |previous| {
             if previous.is_some_and(|p| p.cut) {
-                // The pieces ended within the chunk before: the curve ends there.
+                // The pieces ended within the span before: the curve ends there.
                 return None;
             }
-            let index = previous.map_or(0, |p| p.index + 1);
-            let (spline, errors, cut) = self.refine(direction, index)?;
-            Some(PieceChunk {
-                index,
+            let node = previous.map_or(0, |p| p.node + 1);
+            let (spline, errors, cut) = self.refine(direction, chunk.index, node)?;
+            Some(SpanPieces {
+                chunk: chunk.index,
+                node,
                 spline,
                 errors,
                 cut,
@@ -1953,12 +2092,63 @@ impl TracedBranch {
         })
     }
 
-    /// The pieces of chunk `k` of the guide in `direction`, see the module: its nodes, and wherever the piece between
-    /// two deviates at its middle from the exact point there by more than [`FIT_ACCURACY`], a node at the exact point
-    /// in between, down to pieces of twice [`MARCH_MIN_STEP`]; with the deviation measured per piece, the distance of
-    /// the exact points on a and b added (up to the tolerance within a zone of touch). Where an exact point between two
-    /// nodes cannot be found, the pieces end at the node before it in the direction of travel, and the flag says so;
-    /// empty where not even one piece is left (fewer than two nodes).
+    /// The spans of pieces in `direction` from span i of chunk k on, away from the seed, as far as the pieces reach;
+    /// each built as the iterator reaches it.
+    ///
+    /// # Preconditions
+    /// Chunk k of the guide has more than i spans.
+    ///
+    /// # Cost
+    /// O(1) per span once built; no allocation.
+    fn spans_from(&self, direction: Direction, k: usize, i: usize) -> impl Iterator<Item = &SpanPieces> + '_ {
+        let (mut k, mut i) = (k, i);
+        std::iter::from_fn(move || {
+            let mut chunk = self.piece_chunk(direction, k)?;
+            if i == chunk.count {
+                k += 1;
+                i = 0;
+                chunk = self.piece_chunk(direction, k)?;
+            }
+            let span = self.span_in(direction, chunk, i)?;
+            i += 1;
+            Some(span)
+        })
+    }
+
+    /// The chunk of the guide in `direction` and the span in it that hold t, by the nodes of the guide alone: on a
+    /// node the span nearer to the seed; before the seed the first span. Empty where t lies beyond the guide. Builds
+    /// no piece, so that whoever asks for the pieces up to t refines nothing beyond the span that holds it.
+    ///
+    /// # Cost
+    /// The guide up to t, traced if it is not yet; a binary search in the nodes of its chunk.
+    fn span_index(&self, direction: Direction, t: f64) -> Option<(usize, usize)> {
+        // The nodes run away from the seed: before t in the direction of travel, or not.
+        let before = |n: &GuideNode| {
+            let order = compare_exact(n.t, t, "t against the nodes of the guide, the ends of its spans");
+            match direction {
+                Direction::Ahead => order == Ordering::Less,
+                Direction::Behind => order == Ordering::Greater,
+            }
+        };
+        for k in 0.. {
+            let nodes = &self.chunk(direction, k)?.nodes;
+            if nodes.len() < 2 {
+                return None;
+            }
+            if !before(&nodes[nodes.len() - 1]) {
+                let i = nodes.partition_point(before).saturating_sub(1).min(nodes.len() - 2);
+                return Some((k, i));
+            }
+        }
+        unreachable!("the loop over the chunks returns")
+    }
+
+    /// The pieces of chunk `k` of the guide in `direction` over span i, between its nodes i and i + 1 (see the
+    /// module): the two nodes, and wherever the piece between two deviates at its middle from the exact point there by
+    /// more than [`FIT_ACCURACY`], a node at the exact point in between, down to pieces of twice [`MARCH_MIN_STEP`];
+    /// with the deviation measured per piece, the distance of the exact points on a and b added (up to the tolerance
+    /// within a zone of touch). Where an exact point between two nodes cannot be found, the pieces end at the node
+    /// before it in the direction of travel, and the flag says so; empty where not even one piece is left.
     ///
     /// Decision: the curve ends where its exact points end, not at the start of the chunk. A branch with a curvature
     /// that vanishes (on a sweep surface of a line twisted along a straight spine, running off from the spine) takes
@@ -1968,20 +2158,25 @@ impl TracedBranch {
     /// guide, so the curve stays deterministic however far it is evaluated. Rejected: bounding the range of the sweep
     /// surface, which is unbounded as its definition; tying the step width to the search region, which the curve, an
     /// immutable object, does not know.
-    fn refine(&self, direction: Direction, k: usize) -> Option<(GuideSpline, Vec<f64>, bool)> {
-        let chunk = self.chunk(direction, k)?;
-        if chunk.nodes.len() < 2 {
-            return None;
-        }
+    ///
+    /// # Preconditions
+    /// Chunk k exists and has more than i spans.
+    ///
+    /// # Cost
+    /// One exact point per piece and one per node added; five allocations.
+    fn refine(&self, direction: Direction, k: usize, i: usize) -> Option<(GuideSpline, Vec<f64>, bool)> {
+        let nodes = &self
+            .chunk(direction, k)
+            .expect("the pieces of a chunk are refined from its guide")
+            .nodes;
         let ahead = direction == Direction::Ahead;
-        // The nodes in the direction of travel, as the chunk holds them: those done, and on a stack those still to
-        // reach, the next on top. A node between two goes on the stack, so a refinement costs no shift of the nodes
-        // behind it. A piece depends only on its two nodes, so the order changes nothing of a chunk that is refined to
-        // its end; it only decides where the pieces end when an exact point cannot be found.
-        let mut done = Vec::with_capacity(chunk.nodes.len());
-        done.push(chunk.nodes[0]);
-        let mut pending: Vec<GuideNode> = chunk.nodes[1..].iter().rev().copied().collect();
-        let mut errors = Vec::with_capacity(chunk.nodes.len() - 1);
+        // The nodes in the direction of travel: those done, and on a stack those still to reach, the next on top. A
+        // node between two goes on the stack, so a refinement costs no shift of the nodes behind it. A piece depends
+        // only on its two nodes, so the order changes nothing of a span that is refined to its end; it only decides
+        // where the pieces end when an exact point cannot be found.
+        let mut done = vec![nodes[i]];
+        let mut pending = vec![nodes[i + 1]];
+        let mut errors = Vec::new();
         let mut cut = false;
         while let Some(&to) = pending.last() {
             let from = done[done.len() - 1];
@@ -2069,55 +2264,65 @@ impl TracedBranch {
     }
 
     /// How far the branch reaches in `direction` towards `until`: `until` itself if it reaches it, otherwise the end
-    /// of its guide (or of its pieces) with the reason. Traces and refines as far as needed.
+    /// of its guide (or of its pieces) with the reason. Traces and refines as far as needed: up to the span that holds
+    /// `until`, none beyond it.
+    ///
+    /// # Cost
+    /// O(1) per span up to `until` once built; otherwise the refinement of the spans up to there.
     fn reach(&self, direction: Direction, until: f64) -> (f64, Option<DomainLimit>) {
-        for k in 0.. {
-            let chunk = self
-                .chunk(direction, k)
-                .expect("an open branch ends with a reason in its last chunk");
-            let Some(pieces) = self.piece_chunk(direction, k) else {
-                return (chunk.nodes[0].t, Some(DomainLimit::Singular));
-            };
-            if pieces.cut {
-                // The exact points end within the chunk: so does the branch, at the end of its pieces.
-                let (a, b) = pieces.spline.pieces.range();
-                let end = if direction == Direction::Ahead { b } else { a };
-                if direction.reaches(end, until) {
-                    return (until, None);
-                }
-                return (end, Some(DomainLimit::Singular));
-            }
-            let end = chunk.nodes[chunk.nodes.len() - 1].t;
-            if direction.reaches(end, until) {
+        let mut last: Option<&SpanPieces> = None;
+        for span in self.spans_from(direction, 0, 0) {
+            if direction.reaches(span.end(direction), until) {
                 return (until, None);
             }
-            if let Some(limit) = chunk.limit {
-                return (end, Some(limit));
-            }
+            last = Some(span);
         }
-        unreachable!("the loop over the chunks returns")
+        let Some(last) = last else {
+            // Not even the first span has a piece: the branch ends at its seed.
+            return (self.seed.t, Some(DomainLimit::Singular));
+        };
+        // The guide ends with the last span of its chunk, and there the reason of the guide holds; every other end is
+        // one of the exact points, within a span or at the start of the next one.
+        let chunk = self
+            .chunk(direction, last.chunk)
+            .expect("the pieces of a chunk are refined from its guide");
+        let limit = if !last.cut && last.node + 2 == chunk.nodes.len() {
+            chunk.limit
+        } else {
+            None
+        };
+        (last.end(direction), Some(limit.unwrap_or(DomainLimit::Singular)))
     }
 
-    /// The pieces of the curve over [t0, t1], per chunk, in the order of the parameter. A range within one chunk (a
-    /// span, as the searches ask for its box) takes that chunk directly.
+    /// The pieces of the curve over [t0, t1], per span of the guide, in the order of the parameter. A range within
+    /// one span (a span of the curve, as the searches ask for its box) takes that span directly.
+    ///
+    /// Decision: a span takes part where it meets the range in more than a point. A span that only touches the range
+    /// at one of its nodes adds nothing of the curve over it, but its whole first piece to every box and every bound,
+    /// as [`Pieces::pieces_over`] decides for the pieces within a span; the spans join at the nodes of the guide as the
+    /// pieces within a span join at theirs. A range of one point lies within one span and takes the direct way.
     ///
     /// # Preconditions
     /// [t0, t1] lies in the domain of the branch and is finite.
+    ///
+    /// # Cost
+    /// The spans over the range, from the guide and its chunk that hold the end of each part nearer to the seed; one
+    /// allocation.
     fn pieces(&self, t0: f64, t1: f64) -> Vec<Piece<'_>> {
-        let (chunk, local, turns) = self.locate(t0);
+        let (span, local, turns) = self.locate(t0);
         let offset = t0 - local;
-        let (_, end) = chunk.spline.pieces.range();
-        // The special case of a range within one chunk, which the general one below answers alike: a tie changes
+        let (_, end) = span.spline.pieces.range();
+        // The special case of a range within one span, which the general one below answers alike: a tie changes
         // nothing.
         if compare_exact(
             t1 - offset,
             end,
-            "the end of a range against that of a chunk, the special case",
+            "the end of a range against that of a span, the special case",
         ) != Ordering::Greater
         {
             return vec![Piece {
-                spline: &chunk.spline,
-                errors: &chunk.errors,
+                spline: &span.spline,
+                errors: &span.errors,
                 lo: local,
                 hi: t1 - offset,
                 offset,
@@ -2126,17 +2331,24 @@ impl TracedBranch {
         }
         let mut out = Vec::new();
         let mut add = |direction: Direction, offset: f64, turns: f64, lo: f64, hi: f64| {
-            for k in 0.. {
-                let Some(chunk) = self.piece_chunk(direction, k) else {
-                    break;
-                };
-                let spline = &chunk.spline;
+            let near = match direction {
+                Direction::Ahead => lo,
+                Direction::Behind => hi,
+            };
+            let Some((k, i)) = self.span_index(direction, near) else {
+                return;
+            };
+            for span in self.spans_from(direction, k, i) {
+                let spline = &span.spline;
                 let (a, b) = spline.pieces.range();
-                // Ranges of the same parameter, intersected exactly: a touch is a piece of one point.
-                if let Some(part) = Range::new(a, b).meet_exact(Range::new(lo, hi)) {
+                // Ranges of the same parameter, intersected exactly: a touch is no part of the range.
+                if let Some(part) = Range::new(a, b).meet_exact(Range::new(lo, hi))
+                    && compare_exact(part.lo(), part.hi(), "the ends of an exact intersection of ranges")
+                        == Ordering::Less
+                {
                     out.push(Piece {
                         spline,
-                        errors: &chunk.errors,
+                        errors: &span.errors,
                         lo: part.lo(),
                         hi: part.hi(),
                         offset,
@@ -2148,14 +2360,14 @@ impl TracedBranch {
                         compare_exact(
                             b,
                             hi,
-                            "the end of a chunk against that of the range, of the same parameter",
+                            "the end of a span against that of the range, of the same parameter",
                         ) != Ordering::Less
                     }
                     Direction::Behind => {
                         compare_exact(
                             a,
                             lo,
-                            "the end of a chunk against that of the range, of the same parameter",
+                            "the end of a span against that of the range, of the same parameter",
                         ) != Ordering::Greater
                     }
                 };
@@ -2226,9 +2438,9 @@ impl TracedBranch {
         out
     }
 
-    /// The chunk of pieces that holds t, the parameter in it and the number of periods (on a closed branch); on the
-    /// boundary of two chunks the one nearer to the seed. A t beyond the end of the reach of an open branch by at most
-    /// the parameter resolution ([`same_parameter`]) is that end.
+    /// The span of pieces that holds t, the parameter in it and the number of periods (on a closed branch): on a node
+    /// of the guide the span of lower t, as [`Pieces::piece`] takes the piece before a node within a span. A t beyond
+    /// the end of the reach of an open branch by at most the parameter resolution ([`same_parameter`]) is that end.
     ///
     /// Decision: parameters within the resolution of each other are the same parameter (the tolerance model), so a t
     /// that rounding put beside the end of the branch stands for the end, and the branch answers for it instead of
@@ -2241,71 +2453,87 @@ impl TracedBranch {
     ///
     /// # Preconditions
     /// t lies in the domain of the branch, or beyond its end by at most the parameter resolution.
-    fn locate(&self, t: f64) -> (&PieceChunk, f64, f64) {
-        let (_, chunk, local, turns) = self.locate_along(t);
-        (chunk, local, turns)
+    ///
+    /// # Cost
+    /// O(chunks up to t) and a binary search once the spans up to t are built; otherwise their refinement, and none
+    /// beyond the span that holds t.
+    fn locate(&self, t: f64) -> (&SpanPieces, f64, f64) {
+        let (_, span, local, turns) = self.locate_along(t);
+        (span, local, turns)
     }
 
-    /// [`TracedBranch::locate`] with the direction of the chunk, for what the chunk of pieces is built from: the chunk
-    /// of the guide with its index in that direction.
+    /// [`TracedBranch::locate`] with the direction of the span, for what its pieces are built from: the chunk of the
+    /// guide in that direction with the index the span holds.
     ///
     /// # Preconditions
     /// As for [`TracedBranch::locate`].
-    fn locate_along(&self, t: f64) -> (Direction, &PieceChunk, f64, f64) {
+    fn locate_along(&self, t: f64) -> (Direction, &SpanPieces, f64, f64) {
         let (direction, local, turns) = if self.closed {
             let (local, turns) = self.first_turn(t);
             (Direction::Ahead, local, turns)
         } else {
             (self.direction_of(t), t, 0.0)
         };
-        let mut last: Option<&PieceChunk> = None;
-        for k in 0.. {
-            let Some(chunk) = self.piece_chunk(direction, k) else {
-                // Beyond the reach in this direction: its end is the far end of the last chunk, or the seed where the
-                // direction has no chunk, which the other direction holds.
-                match last {
-                    Some(end) => {
-                        let (a, b) = end.spline.pieces.range();
-                        let at = if direction == Direction::Ahead { b } else { a };
-                        if same_parameter(local, at) {
-                            return (direction, end, at, turns);
-                        }
-                    }
-                    None if compare_exact(local, 0.0, "the seed at exactly 0, which is located itself")
-                        != Ordering::Equal
-                        && same_parameter(local, 0.0) =>
-                    {
-                        return self.locate_along(0.0);
-                    }
-                    None => {}
-                }
-                panic!("t = {t} lies beyond the reach of the intersection curve");
-            };
-            let (a, b) = chunk.spline.pieces.range();
-            // On the boundary of two chunks the one nearer to the seed, the first met.
-            if compare_exact(
-                a,
-                local,
-                "a parameter against the range of a chunk, whose ends are nodes",
-            ) != Ordering::Greater
-                && compare_exact(
-                    local,
-                    b,
-                    "a parameter against the range of a chunk, whose ends are nodes",
-                ) != Ordering::Greater
-            {
-                return (direction, chunk, local, turns);
-            }
-            last = Some(chunk);
+        if let Some(span) = self.span_holding(direction, local) {
+            return (direction, span, local, turns);
         }
-        unreachable!("the loop over the chunks returns")
+        // Beyond the reach in this direction: its end is the far end of the last span, or the seed where the
+        // direction has no span, which the other direction holds.
+        match self.spans_from(direction, 0, 0).last() {
+            Some(end) => {
+                let at = end.end(direction);
+                if same_parameter(local, at) {
+                    return (direction, end, at, turns);
+                }
+            }
+            None if compare_exact(local, 0.0, "the seed at exactly 0, which is located itself") != Ordering::Equal
+                && same_parameter(local, 0.0) =>
+            {
+                return self.locate_along(0.0);
+            }
+            None => {}
+        }
+        panic!("t = {t} lies beyond the reach of the intersection curve");
+    }
+
+    /// The span of pieces in `direction` that holds t, see [`TracedBranch::locate`]; empty where the pieces end
+    /// before t.
+    ///
+    /// Decision: on every node the span of lower t, which behind is the span farther from the seed, also where it
+    /// lies in the next chunk: one rule for every node, so that the curve has the same bits at a node however the
+    /// chunks divide the guide. Where the span of lower t has no pieces (they end at the node), the other span holds
+    /// the node at its end. Rejected: the span nearer to the seed at the boundary of two chunks, as the pieces of whole
+    /// chunks had it, which made a node behind evaluate differently whether a chunk ended there or not.
+    fn span_holding(&self, direction: Direction, t: f64) -> Option<&SpanPieces> {
+        let (k, i) = self.span_index(direction, t)?;
+        let chunk = self.piece_chunk(direction, k)?;
+        let span = self.span_in(direction, chunk, i)?;
+        if direction == Direction::Behind {
+            let node = self
+                .chunk(direction, k)
+                .expect("the pieces of a chunk are refined from its guide")
+                .nodes[i + 1]
+                .t;
+            if compare_exact(t, node, "t against a node of the guide, the end of a span") == Ordering::Equal {
+                let lower = if i + 1 < chunk.count {
+                    self.span_in(direction, chunk, i + 1)
+                } else {
+                    self.piece_chunk(direction, k + 1)
+                        .and_then(|next| self.span_in(direction, next, 0))
+                };
+                if let Some(lower) = lower {
+                    return Some(lower);
+                }
+            }
+        }
+        span.holds(t).then_some(span)
     }
 
     /// The interpolated point and its derivatives up to `order` at t, in the space and order of the branch, (u, v)
     /// moved by the winding of the periods on a closed branch.
     fn joint(&self, t: f64, order: usize) -> [Joint; MAX_DERIVATIVE_ORDER + 1] {
-        let (chunk, local, turns) = self.locate(t);
-        let mut d = chunk.spline.pieces.derivatives_at(local, order);
+        let (span, local, turns) = self.locate(t);
+        let mut d = span.spline.pieces.derivatives_at(local, order);
         if compare_exact(turns, 0.0, "a whole number of periods") != Ordering::Equal {
             let c = self.closure();
             d[0].a = d[0].a + c.winding_a * turns;
@@ -2534,8 +2762,9 @@ impl GuideSpline {
 ///
 /// # Cost
 /// Two surfaces, a pointer to the shared branch, a flag and a transform. The branch holds the guide (176 bytes per
-/// node, about 64 nodes per chunk) and the pieces (448 bytes per piece with its boxes, about one per node); both are
-/// built once, on demand.
+/// node, about 64 nodes per chunk) and the pieces (464 bytes per piece with its boxes, its break and its deviation,
+/// about one per node, and three allocations per span of the guide); both are built once, on demand, the pieces up to
+/// the span someone asks for.
 #[derive(Clone, Debug)]
 pub struct IntersectionCurve {
     a: Surface,
@@ -2682,10 +2911,10 @@ impl IntersectionCurve {
     /// [`SolveError`] if the corrector does not converge.
     pub fn exact(&self, t: f64) -> Result<GuidePoint, SolveError> {
         let branch = &self.branch;
-        let (direction, piece, local, turns) = branch.locate_along(t);
+        let (direction, span, local, turns) = branch.locate_along(t);
         let chunk = branch
-            .chunk(direction, piece.index)
-            .expect("a chunk of pieces is built from the chunk of the guide with its index");
+            .chunk(direction, span.chunk)
+            .expect("the pieces of a span are built from the chunk of the guide with its index");
         let point = branch.exact_on(&chunk.nodes, local)?;
         Ok(self.winded(point, turns).placed(&self.placement, self.swapped))
     }
@@ -2906,8 +3135,8 @@ impl CurveEval for IntersectionCurve {
     /// polynomial, so that sampling, quadrature and the general ways meet it in smooth pieces.
     ///
     /// # Cost
-    /// The pieces over the range, a binary search per chunk and the nodes of the pieces over the range; the nodes of a
-    /// chunk outside the range, which cannot lie inside it, are not visited. One allocation.
+    /// The pieces over the range, a binary search per span and the nodes of the pieces over the range; the nodes of a
+    /// span outside the range, which cannot lie inside it, are not visited. One allocation.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         let mut spans = vec![t0];
         for piece in self.branch.pieces(t0, t1) {
@@ -2943,9 +3172,9 @@ impl CurveEval for IntersectionCurve {
 
     /// The piece of the curve that holds t.
     fn span_at(&self, t: f64) -> (f64, f64) {
-        let (chunk, local, _) = self.branch.locate(t);
-        let breaks = chunk.spline.pieces.breaks();
-        let i = chunk.spline.pieces.piece(local);
+        let (span, local, _) = self.branch.locate(t);
+        let breaks = span.spline.pieces.breaks();
+        let i = span.spline.pieces.piece(local);
         let offset = t - local;
         (breaks[i] + offset, breaks[i + 1] + offset)
     }
@@ -3141,12 +3370,18 @@ impl PCurveEval for IntersectionPCurve {
     }
 
     /// The boxes of [`PCurveEval::bounding_box`] per span, from one walk over the pieces of the range: each span lies
-    /// in one chunk, whose pieces it meets give its box; a span across the end of a chunk (where a node within the
-    /// parameter resolution of an end of the range fell away) takes the box of its own range.
+    /// in one span of the guide, whose pieces it meets give its box; a span that meets two of them (where a node within
+    /// the parameter resolution of an end of the range fell away, or where an end of the span lies beside a node of
+    /// the guide by the rounding of the period) takes the box of its own range.
+    ///
+    /// Decision: a span is compared with the pieces in their own parameter, the parameter of the curve minus their
+    /// offset, as [`TracedBranch::pieces`] cuts the range: in the parameter of the curve the end of the pieces before
+    /// a node of a closed branch rounded onto the start of a span one period on, which in their own parameter lies
+    /// before that node, and the span took the box of the pieces after it only, where its own range takes both.
     ///
     /// # Cost
-    /// The spans, the pieces of the range once and per span two binary searches in the nodes of its chunk; two
-    /// allocations.
+    /// The spans, the pieces of the range once and per span two binary searches in the nodes of its span of the
+    /// guide; two allocations.
     fn span_boxes(&self, t0: f64, t1: f64) -> (Vec<f64>, Vec<Box2>) {
         let spans = self.spans(t0, t1);
         let curve = &self.curve;
@@ -3156,12 +3391,12 @@ impl PCurveEval for IntersectionPCurve {
         let mut boxes = Vec::with_capacity(spans.len().saturating_sub(1));
         let mut k = 0;
         for w in spans.windows(2) {
-            // The ends of a chunk in the parameter of the curve against a span of it, of the same parameter.
+            // The end of the pieces against the start of a span, in their own parameter.
             let ends_before = |p: &Piece<'_>| {
                 compare_exact(
-                    p.hi + p.offset,
-                    w[0],
-                    "the end of a chunk against the start of a span, of the same parameter",
+                    p.hi,
+                    w[0] - p.offset,
+                    "the end of pieces against the start of a span, of the same parameter",
                 ) != Ordering::Greater
             };
             while k + 1 < pieces.len() && ends_before(&pieces[k]) {
@@ -3169,9 +3404,9 @@ impl PCurveEval for IntersectionPCurve {
             }
             let piece = &pieces[k];
             let within = compare_exact(
-                w[1],
-                piece.hi + piece.offset,
-                "the end of a span against that of its chunk, of the same parameter",
+                w[1] - piece.offset,
+                piece.hi,
+                "the end of a span against that of its pieces, of the same parameter",
             ) != Ordering::Greater;
             if !within {
                 boxes.push(self.bounding_box(w[0], w[1]));
@@ -3237,6 +3472,178 @@ mod tests {
             uv_b: uv(&cylinder),
         };
         IntersectionCurve::new(SurfacePair::new(plane, cylinder, Some(Side::A)), seed, false)
+    }
+
+    /// The loop where a cylinder of radius 50 about z meets one of radius 36 about x, 24.61 off the first axis in y, as
+    /// an open branch from its point at x = 0, y = −50 on top: a chunk of the guide of many spans each way.
+    fn crossed_cylinders() -> IntersectionCurve {
+        let cup = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let tool = Frame::new(Vec3::new(0.0, -24.61, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+        let pair = SurfacePair::new(
+            Surface::Cylinder(Cylinder::new(cup, 50.0)),
+            Surface::Cylinder(Cylinder::new(tool, 36.0)),
+            Some(Side::A),
+        );
+        let near = Vec3::new(0.0, -50.0, pm_numerics::sqrt(36.0 * 36.0 - 25.39 * 25.39));
+        let uv = |side: Side| pair.surface(side).implicit().expect("analytic").uv_of(near, Vec2::ZERO);
+        let (uv_a, uv_b) = (uv(Side::A), uv(Side::B));
+        let normal = |side: Side, uv: Vec2| pair.surface(side).normal(uv.x, uv.y);
+        let tangent = normal(Side::A, uv_a)
+            .cross(normal(Side::B, uv_b))
+            .normalized()
+            .expect("they cut across");
+        let seed = pair.correct(near, tangent, uv_a, uv_b).expect("the seed lies on both");
+        IntersectionCurve::new(pair, seed, false)
+    }
+
+    /// The chain of the pieces of the branch of `curve` in `direction`.
+    fn pieces_of(curve: &IntersectionCurve, direction: Direction) -> &ChainCache<PieceChunk> {
+        match direction {
+            Direction::Ahead => &curve.branch.pieces_ahead,
+            Direction::Behind => &curve.branch.pieces_behind,
+        }
+    }
+
+    /// t of the nodes of chunk 0 of the guide of `curve` in `direction`.
+    fn first_nodes(curve: &IntersectionCurve, direction: Direction) -> Vec<f64> {
+        let nodes = &curve.branch.chunk(direction, 0).expect("a chunk").nodes;
+        assert_eq!(
+            nodes.len(),
+            GUIDE_FIRST_CHUNK_STEPS + 1,
+            "a first chunk of its full steps"
+        );
+        nodes.iter().map(|n| n.t).collect()
+    }
+
+    #[test]
+    fn the_chunks_of_the_guide_double_their_steps_up_to_the_most_and_divide_the_same_nodes() {
+        // The loop of the crossed cylinders, open: each way the chunks of 4, 8, 16, 32 and 64 steps, the last up to
+        // where the guide comes back to its seed. Each chunk starts at the last node of the one before.
+        let curve = crossed_cylinders();
+        for direction in [Direction::Ahead, Direction::Behind] {
+            let mut steps = GUIDE_FIRST_CHUNK_STEPS;
+            let mut last: Option<GuideNode> = None;
+            for k in 0.. {
+                let Some(chunk) = curve.branch.chunk(direction, k) else {
+                    break;
+                };
+                assert_eq!(chunk.steps, steps, "{direction:?} chunk {k}");
+                let ends = chunk.limit.is_some() || chunk.closes;
+                assert!(ends || chunk.nodes.len() == steps + 1, "{direction:?} chunk {k}");
+                if let Some(last) = last {
+                    assert_eq!(chunk.nodes[0], last);
+                }
+                last = chunk.nodes.last().copied();
+                steps = (2 * steps).min(GUIDE_CHUNK_STEPS);
+            }
+            assert_eq!(
+                steps, GUIDE_CHUNK_STEPS,
+                "{direction:?}: a branch of many steps reaches the most"
+            );
+        }
+    }
+
+    #[test]
+    fn a_query_up_to_t_builds_no_pieces_beyond_the_span_that_holds_t() {
+        for direction in [Direction::Ahead, Direction::Behind] {
+            // Both ways to ask: the domain up to t, and the point at t.
+            for asks_point in [false, true] {
+                let curve = crossed_cylinders();
+                let nodes = first_nodes(&curve, direction);
+                let t = (nodes[2] + nodes[3]) / 2.0;
+                if asks_point {
+                    let _ = curve.eval(t);
+                } else {
+                    let d = curve.domain(t.min(0.0), t.max(0.0));
+                    assert_eq!((d.start, d.end), (None, None), "{direction:?}: {d:?}");
+                }
+                let chunk = pieces_of(&curve, direction)
+                    .built(0)
+                    .expect("the first chunk of pieces");
+                assert!(
+                    chunk.spans.built(2).is_some() && chunk.spans.built(3).is_none(),
+                    "{direction:?}, point {asks_point}: span 2 holds t, span 3 is not built"
+                );
+                assert!(pieces_of(&curve, direction).built(1).is_none());
+                assert!(pieces_of(&curve, direction.opposite()).built(0).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn pieces_built_span_by_span_are_those_built_in_one_go() {
+        // In one go: the whole reach first. Span by span: from the seed outwards each way, one point per span, and
+        // behind before ahead. Every point, derivative, box and deviation has the same bits.
+        let whole = crossed_cylinders();
+        let range = whole
+            .domain(f64::NEG_INFINITY, f64::INFINITY)
+            .range
+            .expect("the branch reaches beyond its seed");
+        let stepwise = crossed_cylinders();
+        let mut ts = Vec::new();
+        for direction in [Direction::Behind, Direction::Ahead] {
+            // The nodes of the first four chunks, the first of each but the first the last of the one before.
+            let mut nodes = vec![0.0];
+            for k in 0..4 {
+                let chunk = stepwise
+                    .branch
+                    .chunk(direction, k)
+                    .expect("a loop of more than four chunks");
+                nodes.extend(chunk.nodes[1..].iter().map(|n| n.t));
+            }
+            for w in nodes.windows(2) {
+                let t = (w[0] + w[1]) / 2.0;
+                assert_eq!(stepwise.derivatives(t, 2), whole.derivatives(t, 2), "at {t}");
+                ts.push(t);
+                ts.push(w[1]);
+            }
+        }
+        for &t in &ts {
+            assert_eq!(stepwise.derivatives(t, 2), whole.derivatives(t, 2), "at {t}");
+            assert_eq!(stepwise.uv(Side::B, t), whole.uv(Side::B, t), "at {t}");
+        }
+        let (lo, hi) = (range.lo(), range.hi());
+        assert_eq!(stepwise.domain(lo, hi).range, Some(range));
+        let spans = whole.spans(lo, hi);
+        assert_eq!(stepwise.spans(lo, hi), spans);
+        for w in spans.windows(2) {
+            assert_eq!(stepwise.part_box(w[0], w[1]), whole.part_box(w[0], w[1]), "over {w:?}");
+            assert_eq!(
+                stepwise.deviation(w[0], w[1]),
+                whole.deviation(w[0], w[1]),
+                "over {w:?}"
+            );
+        }
+        assert_eq!(stepwise.bounding_box(lo, hi), whole.bounding_box(lo, hi));
+    }
+
+    #[test]
+    fn a_node_of_the_guide_lies_in_the_span_of_lower_t_whatever_chunk_holds_it() {
+        // As the pieces of a span take the piece before a node: ahead the span nearer to the seed, behind the one
+        // farther from it. Its point is the node either way.
+        let curve = crossed_cylinders();
+        for (direction, span) in [(Direction::Ahead, 2), (Direction::Behind, 3)] {
+            let t = first_nodes(&curve, direction)[3];
+            let holding = curve
+                .branch
+                .span_holding(direction, t)
+                .expect("the node lies on the branch");
+            assert_eq!((holding.chunk, holding.node), (0, span), "{direction:?}");
+            let (_, span, local, _) = curve.branch.locate_along(t);
+            assert_eq!((span.node, local), (holding.node, t));
+        }
+        // The last node of a chunk: ahead in its last span, behind in the first span of the next chunk.
+        for (direction, chunk, span) in [
+            (Direction::Ahead, 0, GUIDE_FIRST_CHUNK_STEPS - 1),
+            (Direction::Behind, 1, 0),
+        ] {
+            let nodes = first_nodes(&curve, direction);
+            let holding = curve
+                .branch
+                .span_holding(direction, nodes[nodes.len() - 1])
+                .expect("the end of the chunk");
+            assert_eq!((holding.chunk, holding.node), (chunk, span), "{direction:?}");
+        }
     }
 
     #[test]

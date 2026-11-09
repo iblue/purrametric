@@ -6,7 +6,7 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Comparison, LINEAR_RESOLUTION, SolveError, StableHasher, Transform, Vec2, Vec3, cbrt,
+    BitHash, Box2, Comparison, LINEAR_RESOLUTION, Range, SolveError, StableHasher, Transform, Vec2, Vec3, cbrt,
     compare_parameters, sqrt, tan,
 };
 
@@ -1218,10 +1218,8 @@ fn twisted_side_and_plane() -> SurfacePair {
     )
 }
 
-#[test]
-fn a_branch_running_off_a_twisted_sweep_ends_where_its_exact_points_end_not_at_its_seed() {
-    // The branch through (1, 0, 0.5) runs off from the spine both ways: its curvature vanishes, the steps grow to the
-    // model extent, and far out the corrector gives out. Near the spine the curve is there and lies on both surfaces.
+/// The branch of [`twisted_side_and_plane`] through (1, 0, 0.5), which runs off from the spine both ways.
+fn branch_off_the_twisted_side() -> IntersectionCurve {
     let pair = twisted_side_and_plane();
     let near = Vec3::new(1.0, 0.0, 0.5);
     let (uv_a, uv_b) = (Vec2::new(1.0, 0.0), Vec2::new(1.5, 0.0));
@@ -1231,7 +1229,14 @@ fn a_branch_running_off_a_twisted_sweep_ends_where_its_exact_points_end_not_at_i
         .cross(pair.surface(Side::B).normal(uv_b.x, uv_b.y));
     let tangent = n.normalized().expect("the surfaces cut across");
     let start = pair.correct(near, tangent, uv_a, uv_b).expect("the seed lies on both");
-    let curve = IntersectionCurve::new(pair, start, false);
+    IntersectionCurve::new(pair, start, false)
+}
+
+#[test]
+fn a_branch_running_off_a_twisted_sweep_ends_where_its_exact_points_end_not_at_its_seed() {
+    // The branch through (1, 0, 0.5) runs off from the spine both ways: its curvature vanishes, the steps grow to the
+    // model extent, and far out the corrector gives out. Near the spine the curve is there and lies on both surfaces.
+    let curve = branch_off_the_twisted_side();
     let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
     let range = d.range.expect("the branch reaches beyond its seed");
     assert!(range.lo() < -5.0 && range.hi() > 5.0, "{d:?}");
@@ -1247,5 +1252,30 @@ fn a_branch_running_off_a_twisted_sweep_ends_where_its_exact_points_end_not_at_i
             let on = curve.surface(side).eval(uv.x, uv.y);
             assert!(on.dist(p) <= 2.0 * FIT_ACCURACY, "{side:?} at {t}: {}", on.dist(p));
         }
+    }
+}
+
+#[test]
+fn the_end_where_an_exact_point_fails_is_the_same_however_far_the_curve_was_asked_before() {
+    // In one go: the whole reach. Step by step: the reach asked out to ever farther t each way, every answer short of
+    // the end, before the whole reach is asked. Both end at the same parameter for the same reason, and the point at
+    // the end has the same bits.
+    let whole = branch_off_the_twisted_side();
+    let reach = whole.domain(f64::NEG_INFINITY, f64::INFINITY);
+    let range = reach.range.expect("the branch reaches beyond its seed");
+    let stepwise = branch_off_the_twisted_side();
+    let mut t = 0.25;
+    while t < range.hi() || -t > range.lo() {
+        let (lo, hi) = ((-t).max(range.lo()), t.min(range.hi()));
+        assert_eq!(stepwise.domain(lo, hi).range, Some(Range::new(lo, hi)), "up to ±{t}");
+        t *= 2.0;
+    }
+    let asked = stepwise.domain(f64::NEG_INFINITY, f64::INFINITY);
+    assert_eq!(
+        (asked.range, asked.start, asked.end),
+        (reach.range, reach.start, reach.end)
+    );
+    for end in [range.lo(), range.hi()] {
+        assert_eq!(stepwise.derivatives(end, 2), whole.derivatives(end, 2), "at {end}");
     }
 }
