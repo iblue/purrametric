@@ -337,15 +337,21 @@ impl<'g> Job<'g> {
         self.probes_whole_surface() || !has_inverse(self.surface)
     }
 
+    /// The surface over the range of the probes ([`Job::probed`]), prepared for them: the one of the caller where it
+    /// serves, otherwise the job's own, prepared on first use.
+    fn onto(&self) -> &OntoSurface<'g> {
+        match self.prepared {
+            Some(onto) if !self.probes_whole_surface() => onto,
+            _ => self
+                .probing
+                .get_or_init(|| OntoSurface::new(self.surface, self.probed())),
+        }
+    }
+
     /// The signed distance at t.
     fn probe(&self, t: f64) -> Probe {
         let d = self.curve.derivatives(t, 2);
-        let probed = self.probed();
-        let onto = match self.prepared {
-            Some(onto) if !self.probes_whole_surface() => onto,
-            _ => self.probing.get_or_init(|| OntoSurface::new(self.surface, probed)),
-        };
-        let (uv, distance) = onto.project(d.at(0));
+        let (uv, distance) = self.onto().project(d.at(0));
         let foot = self.surface.eval(uv.x, uv.y);
         let normal = self.surface.normal(uv.x, uv.y);
         let offset = d.at(0) - foot;
@@ -533,7 +539,7 @@ impl<'g> Job<'g> {
     fn located(&self, t: f64, contact: Contact) -> Option<CurveSurfacePoint> {
         let t = representative_in(t, self.t0, self.t1, self.curve.period())?;
         let position = self.curve.eval(t);
-        let (uv, distance) = surface_distance::project(self.surface, position, self.uv);
+        let (uv, distance) = self.projected(position);
         // A distance against the tolerance and the target of the projection: within it the point lies on the surface.
         let on = match classify(distance, self.tol + PROJECTION_TARGET) {
             Comparison::Less | Comparison::Within => true,
@@ -545,6 +551,30 @@ impl<'g> Job<'g> {
             position,
             contact,
         })
+    }
+
+    /// The projection of `position` onto the surface over `uv` ([`surface_distance::project`]): through the prepared
+    /// projection of the probes ([`Job::onto`]) where that is the same, the general projection over the same range (a
+    /// NURBS or a loft surface, guided or not, that no caller prepared), which builds its spans and boxes once per job.
+    ///
+    /// Decision: the points of the general way projected through the preparation of the probes. Each point and each
+    /// touch that joins a chain projects once ([`Job::located`]), and the general projection prepares the boxes of the
+    /// span areas of the range anew per call: where the contact curve of a round lay on a guided loft over a quarter
+    /// of its range, these projections cost about as much as the probes at the start values, and the call fell from
+    /// 67 to 43 million instructions with them prepared. The projection is the same, the same bits.
+    ///
+    /// # Cost
+    /// One projection; the preparation of the probes on first use where it serves.
+    fn projected(&self, position: Vec3) -> (Vec2, f64) {
+        let general = matches!(
+            self.surface,
+            Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_)
+        );
+        if general && self.prepared.is_none() {
+            self.onto().project(position)
+        } else {
+            surface_distance::project(self.surface, position, self.uv)
+        }
     }
 
     /// The point at t with (u, v) given by a closed form, if t, moved by periods, lies in the range and (u, v), moved
@@ -1244,54 +1274,60 @@ impl<'g> Job<'g> {
                 self.check_whole(probes)?;
             }
         }
-        let mut points: Vec<CurveSurfacePoint> = Vec::new();
+        let mut points: Vec<Found> = Vec::new();
         for (ts, probes) in &runs {
             self.run_points(ts, probes, &mut points)?;
         }
-        let points = self.join_shallow(points);
+        let points = self
+            .join_shallow(points)
+            .into_iter()
+            .map(|found| match found.contact {
+                Some(contact) => CurveSurfacePoint { contact, ..found.point },
+                None => CurveSurfacePoint {
+                    contact: self.contact(found.point.t, found.point.uv),
+                    ..found.point
+                },
+            })
+            .collect();
         Ok(self.finish(points, Vec::new()))
     }
 
     /// The points of the general way on one run of start values `ts` with their probes `probes` (see
-    /// [`Job::general`]), added to `points`.
+    /// [`Job::general`]), added to `points`; a start value on the surface without its contact yet ([`Found`]).
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] where a root search fails.
-    fn run_points(
-        &self,
-        ts: &[f64],
-        probes: &[Probe],
-        points: &mut Vec<CurveSurfacePoint>,
-    ) -> Result<(), IntersectionError> {
+    fn run_points(&self, ts: &[f64], probes: &[Probe], points: &mut Vec<Found>) -> Result<(), IntersectionError> {
         let n = ts.len();
         let fail = |t: f64| IntersectionError::NotConverged(self.curve.eval(t));
-        let mut add = |t: f64, contact: Contact| {
-            if let Some(p) = self.located(t, contact) {
-                points.push(p);
+        // The contact of a start value on the surface is decided after the joining, as `None` here.
+        let mut add = |t: f64, contact: Option<Contact>| {
+            if let Some(point) = self.located(t, Contact::Transversal) {
+                points.push(Found { point, contact });
             }
         };
         // A start value on the surface within the target of the root search.
         let on = |p: &Probe| classify(p.signed, PROJECTION_TARGET) == Comparison::Within;
         for i in 0..n {
             if on(&probes[i]) {
-                add(ts[i], self.contact(ts[i]));
+                add(ts[i], None);
             } else if Roots::sign(probes[i].rate) == Ordering::Equal
                 && classify(probes[i].signed, self.tol) == Comparison::Within
             {
                 // An extremum on the start value itself: the rate is zero there exactly; one beside zero is found by
                 // the search between the start values.
-                add(ts[i], Contact::Tangential);
+                add(ts[i], Some(Contact::Tangential));
             }
             if i + 1 == n {
                 continue;
             }
             let (ta, a) = if on(&probes[i]) {
-                self.off_surface(ts[i], ts[i + 1])
+                self.off_surface(ts[i], probes[i].foot, ts[i + 1])
             } else {
                 (ts[i], probes[i])
             };
             let (tb, b) = if on(&probes[i + 1]) {
-                self.off_surface(ts[i + 1], ts[i])
+                self.off_surface(ts[i + 1], probes[i + 1].foot, ts[i])
             } else {
                 (ts[i + 1], probes[i + 1])
             };
@@ -1304,7 +1340,7 @@ impl<'g> Job<'g> {
                         (p.signed, p.rate)
                     };
                     let t = Roots::find_in(signed, ta, tb, PROJECTION_TARGET).map_err(|_| fail(ta))?;
-                    add(t, Contact::Transversal);
+                    add(t, Some(Contact::Transversal));
                 }
             } else if Roots::sign(a.signed) != Ordering::Equal
                 && Roots::brackets(a.rate, b.rate)
@@ -1335,24 +1371,27 @@ impl<'g> Job<'g> {
                             (p.signed, p.rate)
                         };
                         let t = Roots::find_in(signed, lo, hi, PROJECTION_TARGET).map_err(|_| fail(lo))?;
-                        add(t, Contact::Transversal);
+                        add(t, Some(Contact::Transversal));
                     }
                 } else if towards && classify(extremum.signed, self.tol) == Comparison::Within {
-                    add(m, Contact::Tangential);
+                    add(m, Some(Contact::Tangential));
                 }
             }
         }
         Ok(())
     }
 
-    /// Where the curve, from the start value t on the surface towards the start value `toward`, has left the surface:
-    /// the first point at least [`CONTACT_PROBE_FACTOR`] tolerances from it, stepping as [`Job::contact`] does, with
-    /// its probe; the middle of the gap if the curve stays nearer up to there. Between t and that point the curve lies
-    /// in the zone of the point at t, where a piercing would be the same point.
+    /// Where the curve, from the start value t on the surface (its foot at `foot`) towards the start value `toward`,
+    /// has left the surface: the first point at least [`CONTACT_PROBE_FACTOR`] tolerances from it, stepping as
+    /// [`Job::contact`] does, with its probe; the middle of the gap if the curve stays nearer up to there. Between t
+    /// and that point the curve lies in the zone of the point at t, where a piercing would be the same point. A step
+    /// where a point of the surface near the last foot lies nearer than that ([`Job::nearer_than`]) has not left, and
+    /// needs no probe.
     ///
     /// # Cost
-    /// About log₂(gap / tolerance) probes at most, usually a few.
-    fn off_surface(&self, t: f64, toward: f64) -> (f64, Probe) {
+    /// About log₂(gap / tolerance) steps at most, usually a few: per step a few evaluations of the surface where the
+    /// curve stays near it, otherwise a probe.
+    fn off_surface(&self, t: f64, foot: Vec2, toward: f64) -> (f64, Probe) {
         let probe = CONTACT_PROBE_FACTOR * self.tol;
         let half = (toward - t) / 2.0;
         let speed = self.curve.derivative(t).length();
@@ -1366,6 +1405,7 @@ impl<'g> Job<'g> {
                 Ordering::Equal | Ordering::Greater => 1.0,
             };
             let mut step = self.tol / speed;
+            let mut near = foot;
             while compare_exact(
                 step,
                 half.abs(),
@@ -1373,11 +1413,16 @@ impl<'g> Job<'g> {
             ) == Ordering::Less
             {
                 let x = t + step * direction;
+                step *= PROBE_GROWTH;
+                if let Some(uv) = self.nearer_than(x, near, probe) {
+                    near = uv;
+                    continue;
+                }
                 let p = self.probe(x);
                 if has_left(p.signed, probe) {
                     return (x, p);
                 }
-                step *= PROBE_GROWTH;
+                near = p.foot;
             }
         }
         let middle = t + half;
@@ -1441,11 +1486,13 @@ impl<'g> Job<'g> {
         })
     }
 
-    /// The contact at a point t of the curve on the surface: the curve followed from it to each side until it lies
-    /// [`CONTACT_PROBE_FACTOR`] tolerances from the surface, along its whole extension. Touching if it lies on the
-    /// same side both times, otherwise piercing; also piercing if one side never leaves within the model space or
-    /// the curve ends first, e.g. a line of a surface at the pole it starts from, with no point before it.
-    fn contact(&self, t: f64) -> Contact {
+    /// The contact at a point t of the curve on the surface (its foot at `foot`): the curve followed from it to each
+    /// side until it lies [`CONTACT_PROBE_FACTOR`] tolerances from the surface, along its whole extension. Touching if
+    /// it lies on the same side both times, otherwise piercing; also piercing if one side never leaves within the
+    /// model space or the curve ends first, e.g. a line of a surface at the pole it starts from, with no point before
+    /// it. A step where a point of the surface near the last foot lies nearer than that ([`Job::nearer_than`]) has not
+    /// left, and needs no probe.
+    fn contact(&self, t: f64, foot: Vec2) -> Contact {
         let probe = CONTACT_PROBE_FACTOR * self.tol;
         let speed = self.curve.derivative(t).length();
         if compare_exact(speed, 0.0, "a speed, divided by where it is not zero") == Ordering::Equal {
@@ -1455,6 +1502,7 @@ impl<'g> Job<'g> {
         for (side, ahead) in sides.iter_mut().zip([false, true]) {
             let direction = if ahead { 1.0 } else { -1.0 };
             let mut step = self.tol / speed;
+            let mut near = foot;
             while compare_exact(
                 step * speed,
                 2.0 * MODEL_EXTENT,
@@ -1470,7 +1518,14 @@ impl<'g> Job<'g> {
                 if ended {
                     break;
                 }
-                let signed = self.probe(x).signed;
+                if let Some(uv) = self.nearer_than(x, near, probe) {
+                    near = uv;
+                    step *= PROBE_GROWTH;
+                    continue;
+                }
+                let p = self.probe(x);
+                near = p.foot;
+                let signed = p.signed;
                 if has_left(signed, probe) {
                     *side = signed;
                     break;
@@ -1552,39 +1607,127 @@ impl<'g> Job<'g> {
         Ok(())
     }
 
-    /// True if the curve stays within the tolerance of the surface at the start values of [lo, hi].
+    /// True if the curve stays within the tolerance of the surface at the start values of [lo, hi]. A start value
+    /// where a point of the surface near the foot of the one before lies nearer than that ([`Job::nearer_than`]) needs
+    /// no probe.
     fn stays_within(&self, lo: f64, hi: f64) -> bool {
-        samples(self.curve, lo, hi)
-            .into_iter()
-            .all(|t| classify(self.probe(t).signed, self.tol + PROJECTION_TARGET) == Comparison::Within)
+        let reach = self.tol + PROJECTION_TARGET;
+        let mut near: Option<Vec2> = None;
+        samples(self.curve, lo, hi).into_iter().all(|t| {
+            if let Some(uv) = near.and_then(|from| self.nearer_than(t, from, reach)) {
+                near = Some(uv);
+                return true;
+            }
+            let p = self.probe(t);
+            near = Some(p.foot);
+            classify(p.signed, reach) == Comparison::Within
+        })
+    }
+
+    /// The (u, v) of a point of the surface over the range of the probes ([`Job::probed`]) that lies nearer than
+    /// `reach` to the point of the curve at t, sought from `from` (the foot of a probe nearby) by up to
+    /// [`NEARER_STEPS`] Gauss–Newton steps on the distance in the tangent plane
+    /// ([`pm_geometry::SurfaceDerivatives::parameters_of`]), each kept in that range; empty where none comes that near,
+    /// and on an analytic surface, whose probe is a closed form. Every point of the surface over that range bounds the
+    /// distance of the probe from above, so where one lies nearer than `reach`, the probe at t would not reach it
+    /// either.
+    ///
+    /// Decision: the walks along the curve where it runs on the surface ([`Job::off_surface`], [`Job::contact`],
+    /// [`Job::stays_within`]) bound the distance from a nearby foot, and probe only where the bound does not decide.
+    /// A probe of a procedural surface is a general projection: where the contact curve of a round lay on a guided
+    /// loft over a quarter of its range, the walks between the start values on it took 470 of the 540 probes of the
+    /// call, 14 µs each, every one within the tolerance. Their decisions are those of the probes: a step has left the
+    /// surface, or a start value lies beyond the tolerance, only where the probe says so. Rejected: fewer steps of the
+    /// walks (the halving of their gaps is what finds a piercing beside a point on the surface); a cheaper
+    /// projection from the nearby foot alone, which may miss a nearer sheet of the surface and so is no bound.
+    ///
+    /// # Cost
+    /// One evaluation of the curve; per point of the surface tried one evaluation of the surface, and of its first
+    /// derivatives where a step follows: usually the derivatives at the start and the point after one step.
+    fn nearer_than(&self, t: f64, from: Vec2, reach: f64) -> Option<Vec2> {
+        if self.probes_whole_surface() {
+            return None;
+        }
+        let range = self.probed();
+        let point = self.curve.eval(t);
+        let nearer = |at: Vec3| {
+            compare_exact(
+                point.dist(at),
+                reach,
+                "a distance from a point of the surface, a bound of the probe, against the bound of the walk",
+            ) == Ordering::Less
+        };
+        let mut uv = range.held(from);
+        let mut d = self.surface.derivatives(uv.x, uv.y, 1);
+        if nearer(d.at(0, 0)) {
+            return Some(uv);
+        }
+        // Each step is checked by the point alone; the derivatives for the next step only where it fails.
+        for k in 1..NEARER_STEPS {
+            uv = range.held(uv + d.parameters_of(point - d.at(0, 0))?);
+            if nearer(self.surface.eval(uv.x, uv.y)) {
+                return Some(uv);
+            }
+            if k + 1 < NEARER_STEPS {
+                d = self.surface.derivatives(uv.x, uv.y, 1);
+            }
+        }
+        None
     }
 
     /// Joins points between which the curve stays within the tolerance into one touch in the middle of the chain: the
     /// curve cuts the surface less deeply than the tolerance there, the case the closed forms report as one touch.
-    fn join_shallow(&self, mut points: Vec<CurveSurfacePoint>) -> Vec<CurveSurfacePoint> {
+    ///
+    /// Decision: the points come with their contact still open where it is a start value on the surface ([`Found`]),
+    /// decided after the joining for the points that stay. A joined chain is a touch whatever its points were, and
+    /// following the curve from each of them ([`Job::contact`]) is a walk of up to the model space to each side: where a
+    /// contact curve of a round lay on a guided loft over a quarter of its range, twelve start values on the surface
+    /// took 490 of the 1,040 probes of the call, 14 µs each, for one touch. The points, their order and the joining
+    /// are the same.
+    fn join_shallow(&self, mut points: Vec<Found>) -> Vec<Found> {
         points.sort_by(|x, y| {
             compare_exact(
-                x.t,
-                y.t,
+                x.point.t,
+                y.point.t,
                 "parameters of points, sorted exactly: a tolerance would not be transitive",
             )
         });
-        let mut joined: Vec<CurveSurfacePoint> = Vec::with_capacity(points.len());
+        let mut joined: Vec<Found> = Vec::with_capacity(points.len());
         let mut chain_start = self.t0;
         for p in points {
-            let close = joined.last().is_some_and(|last| self.stays_within(last.t, p.t));
+            let close = joined
+                .last()
+                .is_some_and(|last| self.stays_within(last.point.t, p.point.t));
             if !close {
-                chain_start = p.t;
+                chain_start = p.point.t;
                 joined.push(p);
                 continue;
             }
-            let middle = (chain_start + p.t) / 2.0;
+            let middle = (chain_start + p.point.t) / 2.0;
             if let (Some(last), Some(touch)) = (joined.last_mut(), self.located(middle, Contact::Tangential)) {
-                *last = touch;
+                *last = Found {
+                    point: touch,
+                    contact: Some(Contact::Tangential),
+                };
             }
         }
         joined
     }
+}
+
+/// How many points of the surface [`Job::nearer_than`] tries from the foot of a nearby probe before it leaves the
+/// distance to the probe: 3, the start and two Gauss–Newton steps. From the foot of a point a step of a walk away the
+/// first step leaves an error of the second order in the step, the second one of the fourth; a point that still lies
+/// beyond the reach then has left it or lies near another sheet, which the probe decides.
+const NEARER_STEPS: usize = 3;
+
+/// A point of the general way with its contact, or without it yet where it is a start value on the surface, whose
+/// contact [`Job::contact`] decides once [`Job::join_shallow`] has kept it (see there).
+struct Found {
+    /// The point; its contact is that of `contact` where that is given.
+    point: CurveSurfacePoint,
+    /// The contact, empty while it is open.
+    contact: Option<Contact>,
 }
 
 /// The most pairs of a piece of the curve and a node of the surface the way on patches lays out ([`Job::on_patches`])
@@ -2324,17 +2467,86 @@ mod tests {
     #[test]
     fn a_section_on_an_extrusion_without_a_closed_form_is_unsupported() {
         // An oblique line in the parameter plane of an extruded ellipse: a curve on the surface no closed form has,
-        // and an extrusion has no inverse to fit on.
-        let profile = Curve::Ellipse(Ellipse::new(frame(Vec3::ZERO, Vec3::Z), 3.0, 1.5));
-        let surface = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
+        // and an extrusion has no inverse to fit on. The curve lies on the extrusion of the same ellipse turned by a
+        // half turn, the same point set with other parameters, which carries it in no way the job can use.
+        let profile = |x: Vec3| {
+            let f = Frame::new(Vec3::ZERO, Vec3::Z, x).expect("not parallel");
+            Curve::Ellipse(Ellipse::new(f, 3.0, 1.5))
+        };
+        let surface = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile(Vec3::X), Vec3::Z)));
+        let turned = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile(-Vec3::X), Vec3::Z)));
         let oblique = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(
-            surface.clone(),
+            turned,
             PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.5))),
         )));
         assert!(matches!(
             intersect_surface(&oblique, &surface, 0.0, 2.0, around(), TOL),
             Err(IntersectionError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn a_curve_on_a_surface_against_that_surface_is_the_section_of_its_own_curve() {
+        // The same oblique line on the extrusion itself: the curve knows the surface it lies on, and its curve in the
+        // parameter plane is the section the fit lacks, exact.
+        let profile = Curve::Ellipse(Ellipse::new(frame(Vec3::ZERO, Vec3::Z), 3.0, 1.5));
+        let surface = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
+        let line = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.5)));
+        let oblique = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(surface.clone(), line.clone())));
+        let x = intersect_surface(&oblique, &surface, 0.0, 2.0, around(), TOL).expect("its own curve");
+        assert!(x.points.is_empty());
+        assert_eq!(x.sections.len(), 1);
+        let s = &x.sections[0];
+        assert_eq!((s.t0, s.t1, &s.pcurve), (0.0, 2.0, &line));
+        assert_eq!(s.deviation, 0.0, "exactly on its own surface");
+    }
+
+    #[test]
+    fn an_edge_on_a_cylinder_against_the_cylinder_moved_along_its_axis_is_the_section_of_its_lane() {
+        // A wave on a cylinder (a curve on it no closed form has), given as a curve on the same cylinder with its axis
+        // reversed (S'(u, v) = S(-u, -v), whose parameters no shift maps), as an edge whose lane on the cylinder is
+        // known; against the cylinder with its origin moved by 70 along the axis and turned by 0.4 about it. The lane
+        // carries the section over, moved by the shift of the parameters; the general way fits one through the same
+        // points.
+        let axis = frame(Vec3::ZERO, Vec3::X);
+        let support = Surface::Cylinder(Cylinder::new(axis, 6.0));
+        let reversed = Frame::from_axes(axis.origin(), axis.x(), -axis.y(), -axis.z());
+        let wave = Line2::new(Vec2::new(0.3, -2.0), Vec2::new(0.2, 1.0));
+        let negated = Line2::new(Vec2::new(-0.3, 2.0), Vec2::new(-0.2, -1.0));
+        let curve = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(
+            Surface::Cylinder(Cylinder::new(reversed, 6.0)),
+            PCurve::Line2(negated),
+        )));
+        let lane = Carrier {
+            surface: &support,
+            pcurve: PCurve::Line2(wave),
+        };
+        let moved = axis.transformed(
+            &Transform::from_rotation(Vec3::X, 0.4).then(&Transform::from_translation(Vec3::new(70.0, 0.0, 0.0))),
+        );
+        let target = Surface::Cylinder(Cylinder::new(moved, 6.0));
+        let (t0, t1) = (0.0, 3.0);
+        let known = intersect_surface_knowing(&curve, &target, t0, t1, around(), TOL, &[lane]).expect("carried");
+        assert!(known.points.is_empty());
+        assert_eq!(known.sections.len(), 1);
+        let s = &known.sections[0];
+        assert!(matches!(s.pcurve, PCurve::Line2(_)), "the line of the lane, moved");
+        assert!(
+            s.deviation < 1e-9,
+            "the lane moved onto the cylinder is exact: {}",
+            s.deviation
+        );
+        on_both(&curve, &target, s);
+        let general = intersect_surface(&curve, &target, t0, t1, around(), TOL).expect("fitted");
+        assert_eq!(general.sections.len(), 1);
+        let fitted = &general.sections[0];
+        assert!(matches!(fitted.pcurve, PCurve::Nurbs2(_)), "the general way fits");
+        assert_eq!((fitted.t0, fitted.t1), (s.t0, s.t1));
+        for k in 0..=10 {
+            let t = t0 + (t1 - t0) * f64::from(k) / 10.0;
+            let (a, b) = (s.pcurve.eval(t), fitted.pcurve.eval(t));
+            assert!(target.eval(a.x, a.y).dist(target.eval(b.x, b.y)) < TOL, "at {t}");
+        }
     }
 
     #[test]
