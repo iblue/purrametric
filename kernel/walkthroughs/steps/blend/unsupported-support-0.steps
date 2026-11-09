@@ -69,7 +69,7 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along circle r=1.4999999999999998 x plane: no closed form applies to this position
 ssi.region | a = blend along circle r=1.4999999999999998, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.5782293676027459, y: -1.5707964483716648 }, max: Vec2 { x: 1.8652314722335228, y: 1.5707963661009727 } }
-ssi.subdivide | level 0: 73 away, 0 split, 23 leaf, 0 suspicious
+ssi.subdivide | level 0: 68 away, 0 split, 28 leaf, 0 suspicious
 ssi.rim | line2 on blend along circle r=1.4999999999999998 along u over [0.7643, 1.0745] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [0.884140]
 ssi.rim | line2 on blend along circle r=1.4999999999999998 along u over [1.3847, 1.6799] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [1.559321]
 ssi.roots | 10 rims of leaves, 2 zeros of the distance along them
@@ -144,7 +144,7 @@ ssi.rim | circle r=1 along v over [-1.5708, 1.5708] at u = 2.5157, f = d ∘ C b
 ssi.rim | circle r=0.9999999838673646 along v over [0.0000, 1.5708] at u = 2.5519, f = d ∘ C by closed form, zeros at t = [0.430588]
 ssi.rim | circle r=0.9999999999999999 along v over [0.0000, 1.5708] at u = 2.5880, f = d ∘ C by closed form, zeros at t = [0.811575]
 ssi.rim | circle r=0.9999999352573778 along v over [0.0000, 1.5708] at u = 2.6603, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 40 rims of leaves, 10 zeros of the distance along them
+ssi.roots | 37 rims of leaves, 10 zeros of the distance along them
 ssi.clean | 12 start points, 10 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.40e-9
 0: |r| = 5.828e-32

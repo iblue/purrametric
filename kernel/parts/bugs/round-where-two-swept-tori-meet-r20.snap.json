@@ -92,20 +92,20 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 23,
-        "CurveEvaluations": 80714,
-        "CurveSurfaceIntersections": 96,
+        "Classifications": 25,
+        "CurveEvaluations": 81304,
+        "CurveSurfaceIntersections": 92,
         "Fits": 11,
         "LeafCopies": 22,
         "MarchingSteps": 630,
-        "NewtonSolves": 4312,
-        "NewtonSteps": 9023,
-        "NotConverged": 321,
-        "Projections": 2332,
+        "NewtonSolves": 4329,
+        "NewtonSteps": 9190,
+        "NotConverged": 347,
+        "Projections": 2327,
         "QuadratureIntervals": 1842,
-        "RootSteps": 1325,
+        "RootSteps": 1299,
         "SubdivisionPairs": 2238,
-        "SurfaceEvaluations": 201214,
+        "SurfaceEvaluations": 204962,
         "SurfaceIntersections": 1
       }
     }

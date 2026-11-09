@@ -2954,6 +2954,59 @@ impl BlendSurface {
         chunk.spline.derivatives_at(u, order)
     }
 
+    /// A bound of |S_uv| over [u0, u1] and the whole turn of v: how fast the tangents of the circles turn along u.
+    /// S_uv = −sin v · X′(u) + cos v · Y′(u) (on a chord X′(u)), and X′, Y′ over a span [a, b] of the fit are convex
+    /// combinations of the differences of its control points times n / (b − a), n the degree of the pieces; the largest
+    /// length of −sin v · A + cos v · B over v is the largest singular value of (A, B) ([`SectionPoint::largest_radius`]),
+    /// convex in (A, B), so its largest value over the differences bounds it. The placement scales lengths by its
+    /// factor, which the placed points carry. Spans outside the fit count nothing, as for
+    /// [`SurfaceEval::derivative_bounds`].
+    ///
+    /// Why: |S_u| bounds |S_uv| as well (half the difference of S_u a quarter turn before and after), but carries the
+    /// motion of the centre, which does not turn the tangents: along a straight edge S_uv vanishes while |S_u| is the
+    /// speed of the ball.
+    ///
+    /// # Preconditions
+    /// u0 < u1, both finite.
+    ///
+    /// # Cost
+    /// Per span of the fit over [u0, u1] its control points ([`BlendSurface::span_hull`]) placed, and a singular value
+    /// per difference.
+    pub fn turn_rate_bound(&self, u0: f64, u1: f64) -> f64 {
+        assert!(
+            u0.is_finite() && u1.is_finite() && compare_exact(u0, u1, "the ends of a range as given") == Ordering::Less,
+            "the turn of the tangents of a blend surface is bounded over a range with width, got [{u0}, {u1}]"
+        );
+        let (us, _) = self.spans(Box2::new(Vec2::new(u0, 0.0), Vec2::new(u1, 0.0)));
+        let mut bound: f64 = 0.0;
+        for w in us.windows(2) {
+            let Some(hull) = self.span_hull(w[0], w[1]) else {
+                continue;
+            };
+            let per_u = PIECE_DEGREE as f64 / (w[1] - w[0]);
+            for pair in hull.windows(2) {
+                let (_, ax, ay) = self.placed(&pair[0]);
+                let (_, bx, by) = self.placed(&pair[1]);
+                let difference = SectionPoint {
+                    x: bx - ax,
+                    y: by - ay,
+                    ..SectionPoint::ZERO
+                };
+                let length = if self.is_chord() {
+                    difference.x.length()
+                } else {
+                    difference.largest_radius()
+                };
+                bound = larger_exact(
+                    bound,
+                    length * per_u,
+                    "bounds of the differences, the largest of which bounds all; a tie changes nothing",
+                );
+            }
+        }
+        bound
+    }
+
     /// The fitted cross section at u as a circle in the world, the line u = const of the surface: [`SurfaceEval::eval`]
     /// at (u, v) is its point at v. Outside the range of u the cross section at its nearest end, as for the
     /// evaluation.
@@ -4905,6 +4958,39 @@ mod tests {
             let turn = axis(a).cross(axis(b)).length();
             assert!(turn < 1e-3, "the planes of both circles at {u} agree: {turn}");
         }
+    }
+
+    #[test]
+    fn the_turn_of_the_tangents_of_a_blend_is_bounded_over_a_range_and_vanishes_along_a_straight_edge() {
+        // The T of two tubes: the circles turn along the ellipse, and the bound holds |S_uv| at samples over the turn.
+        let b = tubes_in_a_t(7.25, 10.0);
+        let (t0, t1) = b.range();
+        let (u0, u1) = (t0 + (t1 - t0) * 0.25, t0 + (t1 - t0) * 0.5);
+        let bound = b.turn_rate_bound(u0, u1);
+        assert!(bound.is_finite() && bound > 0.0);
+        for i in 0..=16 {
+            for j in 0..16 {
+                let (u, v) = (u0 + (u1 - u0) * f64::from(i) / 16.0, TAU * f64::from(j) / 16.0);
+                let suv = b.derivatives(u, v, 2).at(1, 1).length();
+                assert!(suv <= bound * (1.0 + 1e-9), "|S_uv| {suv} at ({u}, {v}) within {bound}");
+            }
+        }
+        // A straight round of constant radius: its circles do not turn.
+        let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+        let front = plane(Vec3::ZERO, -Vec3::Y);
+        let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+        let s = seeds(&front, &top, &edge, 0.0);
+        let straight = BlendSurface::new(
+            BlendSupport::Surface(front, NormalSide::Negative),
+            BlendSupport::Surface(top, NormalSide::Negative),
+            circular(Law::Constant(2.0)),
+            edge,
+            0.0,
+            5.0,
+            BlendStart::Edge(s),
+        )
+        .expect("a round along the edge");
+        assert!(straight.turn_rate_bound(1.0, 4.0) < LINEAR_RESOLUTION);
     }
 
     #[test]

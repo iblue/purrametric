@@ -29,7 +29,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, Lipschitz, MIN_FEATURE_FACTOR, Polynomial, Range, Vec2, Vec3, atan2,
-    classify, compare_exact, compare_with_tolerance, same_parameter, smaller_exact, sqrt,
+    classify, compare_exact, compare_with_tolerance, larger_exact, same_parameter, smaller_exact, sqrt,
 };
 
 use super::implicit::Level;
@@ -144,14 +144,16 @@ impl Level for Distance<'_> {
     }
 }
 
-/// Bounds of the derivatives of a blend surface over a range of u and the whole turn of v: `speed` bounds |S_u| (and
-/// so |S_uv|, see [`Search::section_start_points`]), `radius` bounds |S_v| and |S_vv|, the radius of the circles.
+/// Bounds of the derivatives of a blend surface over a range of u and the whole turn of v: `speed` bounds |S_u|,
+/// `radius` bounds |S_v| and |S_vv|, the radius of the circles, and `turn` bounds |S_uv|
+/// ([`BlendSurface::turn_rate_bound`]), see [`Search::section_start_points`].
 ///
-/// Invariant: both finite and ≥ 0. Established by [`turn_bounds`].
+/// Invariant: all finite and ≥ 0. Established by [`turn_bounds`].
 #[derive(Clone, Copy, Debug)]
 struct TurnBounds {
     speed: f64,
     radius: f64,
+    turn: f64,
 }
 
 /// A cell of the parameter plane of the blend surface, with the bounds of its range of u and its depth below the
@@ -175,8 +177,8 @@ enum CellOutcome {
     /// Below the minimum size without being a sweep or a leaf: with the box of S over the cell and the point of P at
     /// its centre with its foot on X.
     Bottom(Box3, GuidePoint),
-    /// To be halved.
-    Split,
+    /// To be halved along the axis ([`halving_axis`]).
+    Split(ParameterAxis),
 }
 
 impl Search<'_> {
@@ -192,17 +194,17 @@ impl Search<'_> {
     /// h_u and h_v, p = S(m) and t = S_v(m):
     ///
     /// - L bounds |S_u| over [u₀, u₁] and the whole turn ([`SurfaceEval::derivative_bounds`] over that range), R bounds
-    ///   |S_v| there, the radius of the circles. Then |S_vv| ≤ R, since S_vv = −(cos v · X + sin v · Y), and
-    ///   |S_uv| ≤ L, since S_uv(u, v) = −sin v · X′ + cos v · Y′ is half the difference of S_u at v + π/2 and at
-    ///   v + 3π/2. By the mean value theorem along the segments of the rectangle, every point of S(K) lies within
-    ///   r = L · h_u + R · h_v of p, and every S_v over K within r of t.
+    ///   |S_v| there, the radius of the circles, and T bounds |S_uv| = |−sin v · X′ + cos v · Y′| there
+    ///   ([`BlendSurface::turn_rate_bound`]). Then |S_vv| ≤ R, since S_vv = −(cos v · X + sin v · Y). By the mean value
+    ///   theorem along the segments of the rectangle, every point of S(K) lies within r = L · h_u + R · h_v of p, and
+    ///   every S_v over K within b = T · h_u + R · h_v of t.
     /// - It is away where that ball, grown by the tolerance, misses the space of the region, where p lies farther than
     ///   r and the tolerance from X over its range ([`Lipschitz::excludes`] with [`DISTANCE_LIPSCHITZ`]: no point of
     ///   S(K) comes within the tolerance of X), or where the ball lies in a zone `zones` (see [`KnownTouch`]) or in the
     ///   zone of a touch found at the bottom (below).
     /// - It is a sweep where ∂f/∂v = ∇d · S_v keeps its sign over K ([`keeps_sign`]): ∇d over a box that holds S(K)
     ///   lies in the cone of the gradients of d over it ([`Level::gradient_cone`], axis g, half angle γ), S_v within
-    ///   the angle β = asin(r / |t|) of t, so the angle between them lies within γ + β of the angle θ between g and t,
+    ///   the angle β = asin(b / |t|) of t, so the angle between them lies within γ + β of the angle θ between g and t,
     ///   and θ + γ + β < π/2 or θ − γ − β > π/2 fixes the sign. And P must be regular over K, its normal cone
     ///   ([`SurfaceEval::normal_cone`]) inside a half space ([`regular`]): no fold, where tracing stops. The box is
     ///   first the ball where the cone of the gradients is found in closed form ([`Distance::has_closed_cone`]), then,
@@ -217,8 +219,9 @@ impl Search<'_> {
     ///   a zone in which no cell is halved further, since the surfaces lie within the tolerance of each other there by
     ///   their second order and the classification of the candidate resolves what lies in it. Where it lies on a touch
     ///   along a curve, the strips about the touches found for it are zones too ([`Search::bottom_touch`]).
-    /// - Otherwise it is halved in the direction of the larger of L · h_u and R · h_v ([`halved`]); at most
-    ///   [`SUBDIVISION_MAX_PAIRS`] cells, beyond which the way declines.
+    /// - Otherwise it is halved ([`halved`]): where it comes nearer to a sweep than to being away, along the axis whose
+    ///   halves come nearer to a sweep ([`halving_axis`]), else along the larger of L · h_u and R · h_v
+    ///   ([`reach_axis`]); at most [`SUBDIVISION_MAX_PAIRS`] cells, beyond which the way declines.
     ///
     /// Then the rims of the leaves and of the cells at the bottom, and the rims of the sweeps that lie on the rim of
     /// the range (the circles at both ends of a bounded range of u, the one at its start for a range over a period, the
@@ -341,13 +344,13 @@ impl Search<'_> {
                         candidates.push(c);
                     }
                 }
-                CellOutcome::Split => {
+                CellOutcome::Split(axis) => {
                     note(PieceOutcome::Split);
                     if cells + stack.len() + 2 > SUBDIVISION_MAX_PAIRS {
                         self.step_declined(|| "more cells than the limit of the subdivision".to_string());
                         return Ok(Ok(None));
                     }
-                    let Some((first, second)) = halved(surface, &cell) else {
+                    let Some((first, second)) = halved(surface, &cell, axis) else {
                         self.step_declined(|| "the derivatives of the blend surface have no finite bound".to_string());
                         return Ok(Ok(None));
                     };
@@ -402,6 +405,8 @@ impl Search<'_> {
         let d = surface.derivatives(m.x, m.y, 1);
         let (p, tangent) = (d.at(0, 0), d.at(0, 1));
         let reach = cell.bounds.speed * hu + cell.bounds.radius * hv;
+        // The bound of the change of S_v over the cell, see [`Search::section_start_points`].
+        let bend = cell.bounds.turn * hu + cell.bounds.radius * hv;
         let space = Box3::from_point(p).expanded(reach);
         if !space.expanded(self.tol).intersects(&self.region.space) {
             return CellOutcome::Away;
@@ -417,8 +422,8 @@ impl Search<'_> {
         // The cone of the gradients over the ball only where it is found in closed form, and only where the change
         // of S_v leaves its sign to be decided ([`keeps_sign`]).
         if distance.has_closed_cone()
-            && turns_less(tangent, reach)
-            && keeps_sign(&distance.gradient_cone(&space), tangent, reach)
+            && turns_less(tangent, bend)
+            && keeps_sign(&distance.gradient_cone(&space), tangent, bend)
         {
             let normals = *cone.get_or_insert_with(|| surface.normal_cone(piece));
             if regular(&normals) {
@@ -437,7 +442,7 @@ impl Search<'_> {
             return CellOutcome::Away;
         }
         let gradients = distance.gradient_cone(&boxed);
-        if keeps_sign(&gradients, tangent, reach) && regular(cone.get_or_insert_with(|| surface.normal_cone(piece))) {
+        if keeps_sign(&gradients, tangent, bend) && regular(cone.get_or_insert_with(|| surface.normal_cone(piece))) {
             return CellOutcome::Sweep(boxed);
         }
         if self.beyond_tolerance(surface, piece, &boxed, at_centre, &gradients) {
@@ -458,7 +463,23 @@ impl Search<'_> {
             };
             return CellOutcome::Bottom(boxed, if side == Side::A { start } else { swapped(start) });
         }
-        CellOutcome::Split
+        // Which test the cell comes nearer to passing, by the fraction of its bound that it reaches: the distance at
+        // the centre of the half diagonal of the box (away), or the room to the right angle of the spread (a sweep).
+        let length = tangent.length();
+        let spread = gradients.half_angle() + atan2(bend, sqrt(length * length - bend * bend));
+        let room = (gradients.axis().angle(tangent) - FRAC_PI_2).abs();
+        let sweep_nearer = !gradients.is_all()
+            && turns_less(tangent, bend)
+            && compare_exact(
+                room * boxed.diagonal() / 2.0,
+                at_centre.abs() * spread,
+                "the fractions of their bounds that two tests reach, the nearer of which picks the axis; a tie the reach",
+            ) == Ordering::Greater;
+        CellOutcome::Split(if sweep_nearer {
+            halving_axis(surface, distance, cell, (spread, room), min_size)
+        } else {
+            reach_axis(cell)
+        })
     }
 
     /// True if every point within `reach` of `at` lies farther than the tolerance from the side `x_side`, X, over its
@@ -663,28 +684,148 @@ impl Search<'_> {
 /// # Cost
 /// [`SurfaceEval::derivative_bounds`] over that range: the patches of its spans over the four quarters of the turn.
 fn turn_bounds(surface: &Surface, u0: f64, u1: f64) -> Option<TurnBounds> {
+    let Surface::Blend(blend) = surface else {
+        return None;
+    };
     let b = surface.derivative_bounds(Box2::new(Vec2::new(u0, 0.0), Vec2::new(u1, TAU)))?;
-    (b.x.is_finite() && b.y.is_finite()).then_some(TurnBounds {
+    let turn = blend.turn_rate_bound(u0, u1);
+    (b.x.is_finite() && b.y.is_finite() && turn.is_finite()).then_some(TurnBounds {
         speed: b.x,
         radius: b.y,
+        turn,
     })
 }
 
-/// The halves of `cell`, the first one first: in u where L · (u₁ − u₀) is at least R · (v₁ − v₀), each with the
-/// bounds of its own range of u, otherwise in v with the bounds of the cell; empty where the bounds of a half are not
-/// finite.
-fn halved(surface: &Surface, cell: &Cell) -> Option<(Cell, Cell)> {
+/// The axis along which the open cell `cell` of the blend surface `surface` is halved, which comes nearer to a sweep
+/// than to being away, against the signed distance `distance` of the other side, with `spread` the spread γ + β of its test of a sweep ([`keeps_sign`]): γ the half angle of the cone of the gradients of
+/// d over its box, β that of the change of S_v over it (see [`Search::section_start_points`]); `room` the angle of
+/// the axis of that cone from the right angle with S_v. The axis of the larger share of the reach ([`reach_axis`]),
+/// unless its halves leave the spread where it is within the angular resolution while the halves along the other axis
+/// reduce it and keep at least half the room each (with the cone over the box of the half and S_v at its centre), and
+/// the share of the reach of the other side, L · h_u or R · h_v, is at least `min_size`; then the other axis.
+///
+/// Decision: the other axis only where the reach gains the sweep nothing. Along a blend whose circles barely turn
+/// beside a surface whose gradients do not change along them, as a round along a straight edge beside a cylinder whose
+/// axis is parallel to it, a branch runs along u, and halving u leaves both the cone of the gradients and the change of
+/// S_v as they were: library part 00925125, a round of r = 5.08 along 166 mm, halved its cells by their reach into
+/// squares of half a millimetre along both branches, 6,400 cells per intersection, where cells long in u and narrow in
+/// v are sweeps. The room tells a crossing from a touch: across a crossing the angle of the gradients to the right
+/// angle with S_v stays about that of the crossing in both halves, while along a touch it closes in proportion to the
+/// distance from it, and the half towards it loses at least half of it. Halved across, the cells along a touch left
+/// strips that reached the minimum size nowhere before the limit of the subdivision, where the halving by the reach
+/// finds the touch at its first candidate. Rejected: the reach alone (that); the axis whose halves leave the smaller spread, which also halved
+/// cells against their reach where both axes gain, and the intersections of blends with planes and of the ends of
+/// sweeps took up to five times the cells; the shares of the change of S_v alone, which leave out the cone of the
+/// gradients, there as wide as the normals of the blend and driven by v alone.
+///
+/// Termination: the other axis is taken only while its side's share of the reach is at least the minimum size, so at
+/// most log₂ of its first share over the minimum size times; every other halving is that of the reach, as before,
+/// which ends at the minimum size or at [`SUBDIVISION_MAX_PAIRS`].
+///
+/// # Cost
+/// The box of the patches, the cone of the gradients and S_v of both halves along the reach, and where they gain
+/// nothing of both halves along the other axis.
+fn halving_axis(
+    surface: &Surface,
+    distance: Distance<'_>,
+    cell: &Cell,
+    (spread, room): (f64, f64),
+    min_size: f64,
+) -> ParameterAxis {
     let piece = cell.piece;
-    let size = piece.max - piece.min;
-    let mid = piece.center();
-    let depth = cell.depth + 1;
-    // Bounds of the extents of the image along both directions, the larger of which is halved; a tie halves u.
-    let along_u = compare_exact(
+    let (hu, hv) = ((piece.max.x - piece.min.x) / 2.0, (piece.max.y - piece.min.y) / 2.0);
+    let reach = reach_axis(cell);
+    let other = match reach {
+        ParameterAxis::U => ParameterAxis::V,
+        ParameterAxis::V => ParameterAxis::U,
+    };
+    let share = match other {
+        ParameterAxis::U => cell.bounds.speed * hu,
+        ParameterAxis::V => cell.bounds.radius * hv,
+    };
+    if compare_exact(
+        share,
+        min_size,
+        "a share of the reach of a cell against the minimum size, a bound",
+    ) == Ordering::Less
+    {
+        return reach;
+    }
+    // The larger spread of both halves along `axis` and the smaller of their rooms, each with the cone of the
+    // gradients over the box of the half and S_v at its centre; an infinite spread where a cone makes no statement or
+    // the change of S_v reaches the length of S_v ([`turns_less`]).
+    let halves = |axis: ParameterAxis| {
+        let mid = piece.center();
+        let (halves, (hu, hv)) = match axis {
+            ParameterAxis::U => (
+                [
+                    Box2::new(piece.min, Vec2::new(mid.x, piece.max.y)),
+                    Box2::new(Vec2::new(mid.x, piece.min.y), piece.max),
+                ],
+                (hu / 2.0, hv),
+            ),
+            ParameterAxis::V => (
+                [
+                    Box2::new(piece.min, Vec2::new(piece.max.x, mid.y)),
+                    Box2::new(Vec2::new(piece.min.x, mid.y), piece.max),
+                ],
+                (hu, hv / 2.0),
+            ),
+        };
+        let bend = cell.bounds.turn * hu + cell.bounds.radius * hv;
+        halves.into_iter().fold((0.0, f64::INFINITY), |(worst, least), half| {
+            let gradients = distance.gradient_cone(&surface.bounding_box(half));
+            let centre = half.center();
+            let tangent = surface.derivatives(centre.x, centre.y, 1).at(0, 1);
+            let length = tangent.length();
+            let (spread, room) = if gradients.is_all() || !turns_less(tangent, bend) {
+                (f64::INFINITY, 0.0)
+            } else {
+                (
+                    gradients.half_angle() + atan2(bend, sqrt(length * length - bend * bend)),
+                    (gradients.axis().angle(tangent) - FRAC_PI_2).abs(),
+                )
+            };
+            (
+                larger_exact(worst, spread, "spreads of two halves, the larger of which bounds both"),
+                smaller_exact(least, room, "rooms of two halves, the smaller of which bounds both"),
+            )
+        })
+    };
+    // Below a bound beyond the angular resolution; within it the halves are as far from a sweep as the cell.
+    let below = |halves: f64, bound: f64| compare_with_tolerance(halves, bound, ANGULAR_RESOLUTION) == Comparison::Less;
+    if below(halves(reach).0, spread) {
+        return reach;
+    }
+    let (worse, least) = halves(other);
+    if below(worse, spread) && !below(least, room / 2.0) {
+        other
+    } else {
+        reach
+    }
+}
+
+/// The axis of the larger share of the reach of `cell`, L · h_u or R · h_v, u on a tie: the halving of a cell that
+/// comes nearer to being away than to being a sweep, and wherever [`halving_axis`] does not decide.
+fn reach_axis(cell: &Cell) -> ParameterAxis {
+    let size = cell.piece.max - cell.piece.min;
+    match compare_exact(
         cell.bounds.speed * size.x,
         cell.bounds.radius * size.y,
         "bounds of the extents of a cell, the larger of which is halved; a tie halves u",
-    ) != Ordering::Less;
-    if along_u {
+    ) {
+        Ordering::Less => ParameterAxis::V,
+        Ordering::Equal | Ordering::Greater => ParameterAxis::U,
+    }
+}
+
+/// The halves of `cell` along `axis`, the first one first: in u each with the bounds of its own range of u, in v with
+/// the bounds of the cell; empty where the bounds of a half are not finite.
+fn halved(surface: &Surface, cell: &Cell, axis: ParameterAxis) -> Option<(Cell, Cell)> {
+    let piece = cell.piece;
+    let mid = piece.center();
+    let depth = cell.depth + 1;
+    if axis == ParameterAxis::U {
         let (lo, hi) = (
             Box2::new(piece.min, Vec2::new(mid.x, piece.max.y)),
             Box2::new(Vec2::new(mid.x, piece.min.y), piece.max),
@@ -774,7 +915,8 @@ mod tests {
     use pm_numerics::sin_cos;
 
     use super::*;
-    use crate::surface_test_support::{channel_blend, growing_blend, rim_blend};
+    use crate::surface_test_support::{box_blend, channel_blend, growing_blend, rim_blend};
+    use pm_geometry::{Cylinder, Frame};
 
     /// Samples per direction of the checks of the bounds.
     const SAMPLES: u32 = 12;
@@ -795,7 +937,7 @@ mod tests {
                         let d = blend.derivatives(u, v, 2);
                         let slack = 1.0 + 1e-9;
                         assert!(d.at(1, 0).length() <= bounds.speed * slack, "S_u at ({u}, {v})");
-                        assert!(d.at(1, 1).length() <= bounds.speed * slack, "S_uv at ({u}, {v})");
+                        assert!(d.at(1, 1).length() <= bounds.turn * slack, "S_uv at ({u}, {v})");
                         assert!(d.at(0, 1).length() <= bounds.radius * slack, "S_v at ({u}, {v})");
                         assert!(d.at(0, 2).length() <= bounds.radius * slack, "S_vv at ({u}, {v})");
                     }
@@ -857,7 +999,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cell_is_halved_in_the_direction_of_its_larger_extent_and_keeps_its_area() {
+    fn a_cell_is_halved_along_its_axis_and_keeps_its_area() {
         let blend = growing_blend();
         let bounds = turn_bounds(&blend, 2.0, 4.0).expect("finite");
         let cell = |v1: f64| Cell {
@@ -865,19 +1007,92 @@ mod tests {
             bounds,
             depth: 3,
         };
-        // Narrow in v: halved in u, each half with the bounds of its own range, no larger than those of the cell.
-        let (first, second) = halved(&blend, &cell(0.01)).expect("finite");
+        // In u: each half with the bounds of its own range, no larger than those of the cell.
+        let (first, second) = halved(&blend, &cell(0.01), ParameterAxis::U).expect("finite");
         assert_eq!((first.piece.max.x, second.piece.min.x), (3.0, 3.0));
         assert_eq!((first.depth, second.depth), (4, 4));
         for half in [first, second] {
             assert!(half.bounds.speed <= bounds.speed * (1.0 + 1e-12));
+            assert!(half.bounds.turn <= bounds.turn * (1.0 + 1e-12));
             assert_eq!(half.piece.min.y, 0.0);
             assert_eq!(half.piece.max.y, 0.01);
         }
-        // Wide in v: halved in v with the bounds of the cell.
-        let (first, second) = halved(&blend, &cell(3.0)).expect("finite");
+        // In v: with the bounds of the cell.
+        let (first, second) = halved(&blend, &cell(3.0), ParameterAxis::V).expect("finite");
         assert_eq!((first.piece.max.y, second.piece.min.y), (1.5, 1.5));
         assert_eq!(first.bounds.speed, bounds.speed);
         assert_eq!((first.piece.min.x, first.piece.max.x), (2.0, 4.0));
+    }
+
+    #[test]
+    fn a_straight_round_beside_a_cylinder_along_its_edge_is_halved_across_and_the_halving_ends() {
+        // The round of r = 2 along x, its balls about the line y = 2, z = 8. A cylinder about a line parallel to x
+        // crosses its band: its gradients do not change along x, and halving u leaves the spread of each half as it
+        // was. A cylinder about the line of the balls touches nothing and stands at a right angle to S_v everywhere:
+        // no room, the reach decides.
+        let blend = box_blend();
+        let bounds = turn_bounds(&blend, 0.0, 10.0).expect("finite");
+        assert!(
+            bounds.turn < 1e-6,
+            "the circles of a straight round do not turn: {}",
+            bounds.turn
+        );
+        let min_size = 1e-4;
+        let axis_of = |axis: Vec3, radius: f64, c: &Cell| {
+            let cylinder = Surface::Cylinder(Cylinder::new(
+                Frame::new(axis, Vec3::X, Vec3::Y).expect("a frame"),
+                radius,
+            ));
+            let distance = Distance::Implicit(cylinder.implicit().expect("a cylinder is implicit"));
+            let m = c.piece.center();
+            let tangent = blend.derivatives(m.x, m.y, 1).at(0, 1);
+            let (hu, hv) = (
+                (c.piece.max.x - c.piece.min.x) / 2.0,
+                (c.piece.max.y - c.piece.min.y) / 2.0,
+            );
+            let bend = c.bounds.turn * hu + c.bounds.radius * hv;
+            let length = tangent.length();
+            let gradients = distance.gradient_cone(&blend.bounding_box(c.piece));
+            let spread = gradients.half_angle() + atan2(bend, sqrt(length * length - bend * bend));
+            let room = (gradients.axis().angle(tangent) - FRAC_PI_2).abs();
+            halving_axis(&blend, distance, c, (spread, room), min_size)
+        };
+        let cell = |v0: f64, v1: f64| Cell {
+            piece: Box2::new(Vec2::new(0.0, v0), Vec2::new(10.0, v1)),
+            bounds,
+            depth: 0,
+        };
+        let crossing = Vec3::new(0.0, 1.0, 9.0);
+        let across = (-8..8)
+            .map(|k| cell(f64::from(k) * 0.1, f64::from(k) * 0.1 + 0.2))
+            .find(|c| axis_of(crossing, 1.2, c) == ParameterAxis::V)
+            .expect("a cell beside the crossing is halved across");
+        assert_eq!(
+            axis_of(Vec3::new(0.0, 2.0, 8.0), 1.5, &across),
+            ParameterAxis::U,
+            "no room"
+        );
+        // A side whose share of the reach is below the minimum size is not halved by the spread.
+        let narrow = Cell {
+            piece: Box2::new(across.piece.min, Vec2::new(10.0, across.piece.min.y + 1e-5)),
+            ..across
+        };
+        assert_eq!(axis_of(crossing, 1.2, &narrow), ParameterAxis::U);
+        // Termination: halving the first half by the rule reaches a cell with both shares below the minimum size
+        // within the logarithmic count of halvings of both sides.
+        let mut c = across;
+        let mut halvings = 0usize;
+        loop {
+            let (hu, hv) = (
+                (c.piece.max.x - c.piece.min.x) / 2.0,
+                (c.piece.max.y - c.piece.min.y) / 2.0,
+            );
+            if c.bounds.speed * hu < min_size && c.bounds.radius * hv < min_size {
+                break;
+            }
+            halvings += 1;
+            assert!(halvings < 64, "the halving ends");
+            c = halved(&blend, &c, axis_of(crossing, 1.2, &c)).expect("finite").0;
+        }
     }
 }

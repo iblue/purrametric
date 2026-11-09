@@ -80,17 +80,18 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.05700487330160758, y: -1.6120043240580415 }, max: Vec2 { x: 3.0567987428641783, y: 1.6086174400309492 } }
-ssi.subdivide | level 0: 442 away, 0 split, 6 leaf, 0 suspicious
+ssi.subdivide | level 0: 440 away, 0 split, 8 leaf, 0 suspicious
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0117, 0.0625] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [-0.001514]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0059, 0.0625] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [-0.001653]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0059, 0.0000] at v = 1.6086, f = d ∘ C by closed form, zeros at t = [-0.001787]
+ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0059, 0.0625] at v = 1.6086, f = d ∘ C by closed form, zeros at t = [-0.001787]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0117, 0.0000] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [-0.008320]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0117, -0.0059] at v = -1.6120, f = d ∘ C by closed form, zeros at t = [-0.008460]
-ssi.rim | circle r=0.9999999999999999 along v over [-1.5708, 1.6086] at u = 0.0000, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [0.0000, 0.0625] at v = -1.6120, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=0.9999999999999999 along v over [-1.5708, 1.5708] at u = 0.0000, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=1.0000000037789536 along v over [0.0000, 1.5708] at u = 0.0625, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=1.0000000000758047 along v over [-1.6120, 1.6086] at u = -0.0059, f = d ∘ C by closed form, zeros at t = [-0.987883]
-ssi.rim | circle r=0.9999999999999998 along v over [-1.6120, 0.0000] at u = -0.0117, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 24 rims of leaves, 6 zeros of the distance along them
+ssi.rim | circle r=1.0000000000758047 along v over [-1.5708, 1.5708] at u = -0.0059, f = d ∘ C by closed form, zeros at t = [-0.987883]
+ssi.rim | circle r=0.9999999999999998 along v over [-1.5708, 0.0000] at u = -0.0117, f = d ∘ C by closed form, zeros at t = []
+ssi.roots | 20 rims of leaves, 6 zeros of the distance along them
 ssi.clean | 9 start points, 9 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.92e-9
 0: |r| = 1.712e-13
@@ -167,16 +168,16 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.06226962370813718, y: -1.7171361122624065 }, max: Vec2 { x: 3.0567895321612912, y: 1.7216966859955445 } }
-ssi.subdivide | level 0: 583 away, 0 split, 5 leaf, 0 suspicious
+ssi.subdivide | level 0: 582 away, 0 split, 6 leaf, 0 suspicious
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0029, 0.0625] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [0.000923]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [0.0000, 0.0625] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [0.004883]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [0.0000, 0.0625] at v = 1.7217, f = d ∘ C by closed form, zeros at t = [0.005176]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0029, 0.0625] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [0.001159]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [0.0000, 0.0625] at v = -1.7171, f = d ∘ C by closed form, zeros at t = [0.001486]
+ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0029, 0.0625] at v = -1.7171, f = d ∘ C by closed form, zeros at t = [0.001486]
 ssi.rim | circle r=1 along v over [-1.7171, 1.7217] at u = 0.0000, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=1.0000000303205718 along v over [-1.7171, 1.7217] at u = 0.0625, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=1.0000000001079599 along v over [-1.5708, 0.0000] at u = -0.0029, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 20 rims of leaves, 5 zeros of the distance along them
+ssi.roots | 21 rims of leaves, 5 zeros of the distance along them
 ssi.clean | 8 start points, 8 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.95e-9
 0: |r| = 2.775e-12
@@ -226,16 +227,16 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.051046049891234666, y: -1.6917774113639337 }, max: Vec2 { x: 3.06209521205566, y: 1.6949284827487818 } }
-ssi.subdivide | level 0: 607 away, 0 split, 5 leaf, 0 suspicious
+ssi.subdivide | level 0: 606 away, 0 split, 6 leaf, 0 suspicious
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9688, 3.0029] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [2.998874]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9688, 3.0000] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [2.993944]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9688, 3.0000] at v = 1.6949, f = d ∘ C by closed form, zeros at t = [2.993644]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9688, 3.0029] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [2.998640]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9688, 3.0000] at v = -1.6918, f = d ∘ C by closed form, zeros at t = [2.998310]
-ssi.rim | circle r=1.0000000010089038 along v over [-1.6918, 1.6949] at u = 2.9688, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=0.9999999999999998 along v over [-1.6918, 1.6949] at u = 3.0000, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9688, 3.0029] at v = -1.6918, f = d ∘ C by closed form, zeros at t = [2.998310]
+ssi.rim | circle r=1.0000000010089038 along v over [-1.5708, 1.5708] at u = 2.9688, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=0.9999999999999998 along v over [-1.5708, 1.5708] at u = 3.0000, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=1.000000000099531 along v over [-1.5708, 0.0000] at u = 3.0029, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 20 rims of leaves, 5 zeros of the distance along them
+ssi.roots | 15 rims of leaves, 5 zeros of the distance along them
 ssi.clean | 7 start points, 7 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.95e-9
 0: |r| = 1.627e-12

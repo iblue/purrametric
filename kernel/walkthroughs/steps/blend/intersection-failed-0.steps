@@ -764,25 +764,25 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 6 branches, points [Junction, Junction, Junction, Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 x plane: no closed form applies to this position
 ssi.region | a = blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -285.7104162443566, y: -2.6048100981213533 }, max: Vec2 { x: 125.13421509102822, y: 2.3956520852235137 } }
-ssi.subdivide | level 0: 877 away, 55 split, 312 leaf, 0 suspicious
+ssi.subdivide | level 0: 876 away, 55 split, 313 leaf, 0 suspicious
 ssi.subdivide | level 1: 55 away, 0 split, 55 leaf, 0 suspicious
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-285.7104, -277.9923] at v = 0.0000, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-211.1575, -123.3248] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [-174.029374]
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-56.4849, 48.2025] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [-0.376081]
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [117.5501, 125.1342] at v = 0.0000, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-174.6076, -123.3248] at v = 1.5708, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-113.3190, -98.5194] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [-111.828341]
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-76.1618, -59.7847] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [-59.790729]
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-56.4849, 0.0000] at v = 1.5708, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-285.7104, -278.5972] at v = 0.0000, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-209.5663, -128.2480] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [-174.029374]
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-46.6758, 44.7321] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [-0.376081]
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [122.7021, 125.1342] at v = 0.0000, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-174.6076, -128.2480] at v = 1.5708, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-113.3190, -108.3373] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [-111.828341]
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-63.0887, -59.7847] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [-59.790729]
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-46.6758, 0.0000] at v = 1.5708, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-113.3190, -59.7847] at v = 2.3957, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-285.7104, -277.9923] at v = -1.5708, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-285.7104, -278.5972] at v = -1.5708, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-273.7578, -264.2918] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [-273.358174]
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-211.1575, -173.9150] at v = -1.5708, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-1.3778, 48.2025] at v = -1.5708, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-209.5663, -173.9150] at v = -1.5708, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-1.3778, 44.7321] at v = -1.5708, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [114.1177, 115.8339] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [114.286334]
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [117.5501, 125.1342] at v = -1.5708, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [122.7021, 125.1342] at v = -1.5708, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-273.7578, -264.2918] at v = -2.6048, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-31.1468, -25.2375] at v = -2.6048, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-31.1468, -22.3242] at v = -2.6048, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [114.1177, 115.8339] at v = -2.6048, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=28.2 along v over [-1.5708, 1.5708] at u = 0.0000, f = d ∘ C by closed form, zeros at t = [-0.012502]
 ssi.rim | circle r=28.200000032130973 along v over [-1.5708, 0.0000] at u = 0.6889, f = d ∘ C by closed form, zeros at t = [-0.035408]
@@ -809,15 +809,8 @@ ssi.rim | circle r=28.19999990043202 along v over [-1.5708, 0.0000] at u = 41.57
 ssi.rim | circle r=28.200000000000003 along v over [-1.5708, 0.0000] at u = 42.8680, f = d ∘ C by closed form, zeros at t = [-1.317397]
 ssi.rim | circle r=28.199999950450973 along v over [-1.5708, 0.0000] at u = 43.8000, f = d ∘ C by closed form, zeros at t = [-1.337930]
 ssi.rim | circle r=28.199999999999996 along v over [-1.5708, 0.0000] at u = 44.7321, f = d ∘ C by closed form, zeros at t = [-1.357937]
-ssi.rim | circle r=28.199999991181272 along v over [-1.5708, 0.0000] at u = 45.6642, f = d ∘ C by closed form, zeros at t = [-1.377415]
-ssi.rim | circle r=28.200000000000003 along v over [-1.5708, 0.0000] at u = 46.5962, f = d ∘ C by closed form, zeros at t = [-1.396365]
-ssi.rim | circle r=28.19999999326259 along v over [-1.5708, 0.0000] at u = 48.2025, f = d ∘ C by closed form, zeros at t = [-1.427782]
 ssi.rim | circle r=28.2 along v over [-2.6048, -1.5708] at u = 114.1177, f = d ∘ C by closed form, zeros at t = [-1.573299]
 ssi.rim | circle r=28.199999993392613 along v over [-2.6048, -1.5708] at u = 115.8339, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=28.200000000000003 along v over [-1.5708, 0.0000] at u = 117.5501, f = d ∘ C by closed form, zeros at t = [-1.518603]
-ssi.rim | circle r=28.19999998866176 along v over [-1.5708, 0.0000] at u = 119.2674, f = d ∘ C by closed form, zeros at t = [-1.488223]
-ssi.rim | circle r=28.200000000000003 along v over [-1.5708, 0.0000] at u = 120.9847, f = d ∘ C by closed form, zeros at t = [-1.455805]
-ssi.rim | circle r=28.19999999852253 along v over [-1.5708, 0.0000] at u = 121.8434, f = d ∘ C by closed form, zeros at t = [-1.438832]
 ssi.rim | circle r=28.200000000000003 along v over [-1.5708, 0.0000] at u = 122.7021, f = d ∘ C by closed form, zeros at t = [-1.421352]
 ssi.rim | circle r=28.19999999674107 along v over [-1.5708, 0.0000] at u = 123.5607, f = d ∘ C by closed form, zeros at t = [-1.403369]
 ssi.rim | circle r=28.200000000000003 along v over [-1.5708, 0.0000] at u = 124.4194, f = d ∘ C by closed form, zeros at t = [-1.384889]
@@ -842,24 +835,11 @@ ssi.rim | circle r=28.19999990260094 along v over [0.0000, 1.5708] at u = -37.23
 ssi.rim | circle r=28.199999999999996 along v over [0.0000, 1.5708] at u = -40.3184, f = d ∘ C by closed form, zeros at t = [1.223438]
 ssi.rim | circle r=28.199999852471453 along v over [0.0000, 1.5708] at u = -43.4971, f = d ∘ C by closed form, zeros at t = [1.295423]
 ssi.rim | circle r=28.200000000000003 along v over [0.0000, 1.5708] at u = -46.6758, f = d ∘ C by closed form, zeros at t = [1.361405]
-ssi.rim | circle r=28.19999987386127 along v over [0.0000, 1.5708] at u = -49.9305, f = d ∘ C by closed form, zeros at t = [1.422700]
-ssi.rim | circle r=28.199999999999996 along v over [0.0000, 1.5708] at u = -53.1852, f = d ∘ C by closed form, zeros at t = [1.477726]
-ssi.rim | circle r=28.199999970969863 along v over [0.0000, 1.5708] at u = -56.4849, f = d ∘ C by closed form, zeros at t = [1.527267]
 ssi.rim | circle r=28.200000000000003 along v over [1.5708, 2.3957] at u = -59.7847, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=28.20000007094393 along v over [1.5708, 2.3957] at u = -63.0887, f = d ∘ C by closed form, zeros at t = [1.608365]
-ssi.rim | circle r=28.199999999999996 along v over [1.5708, 2.3957] at u = -66.3928, f = d ∘ C by closed form, zeros at t = [1.640366]
-ssi.rim | circle r=28.20000008767494 along v over [1.5708, 2.3957] at u = -69.6650, f = d ∘ C by closed form, zeros at t = [1.666711]
-ssi.rim | circle r=28.199999999999996 along v over [1.5708, 2.3957] at u = -72.9372, f = d ∘ C by closed form, zeros at t = [1.687925]
-ssi.rim | circle r=28.20000002308076 along v over [1.5708, 2.3957] at u = -76.1618, f = d ∘ C by closed form, zeros at t = [1.703967]
-ssi.rim | circle r=28.200000000000003 along v over [1.5708, 2.3957] at u = -98.5194, f = d ∘ C by closed form, zeros at t = [1.688698]
-ssi.rim | circle r=28.20000002270525 along v over [1.5708, 2.3957] at u = -101.7732, f = d ∘ C by closed form, zeros at t = [1.667877]
-ssi.rim | circle r=28.200000000000003 along v over [1.5708, 2.3957] at u = -105.0270, f = d ∘ C by closed form, zeros at t = [1.642009]
 ssi.rim | circle r=28.2000000298418 along v over [1.5708, 2.3957] at u = -108.3373, f = d ∘ C by closed form, zeros at t = [1.610319]
 ssi.rim | circle r=28.200000000000003 along v over [1.5708, 2.3957] at u = -111.6476, f = d ∘ C by closed form, zeros at t = [1.573001]
 ssi.rim | circle r=28.199999999085037 along v over [1.5708, 2.3957] at u = -113.3190, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=28.199999992305912 along v over [0.0000, 1.5708] at u = -123.3248, f = d ∘ C by closed form, zeros at t = [1.393677]
-ssi.rim | circle r=28.2 along v over [0.0000, 1.5708] at u = -124.9886, f = d ∘ C by closed form, zeros at t = [1.361910]
-ssi.rim | circle r=28.19999999232627 along v over [0.0000, 1.5708] at u = -126.6183, f = d ∘ C by closed form, zeros at t = [1.329307]
 ssi.rim | circle r=28.200000000000003 along v over [0.0000, 1.5708] at u = -128.2480, f = d ∘ C by closed form, zeros at t = [1.295259]
 ssi.rim | circle r=28.199999992929303 along v over [0.0000, 1.5708] at u = -129.8777, f = d ∘ C by closed form, zeros at t = [1.259803]
 ssi.rim | circle r=28.199999999999996 along v over [0.0000, 1.5708] at u = -131.5074, f = d ∘ C by closed form, zeros at t = [1.222986]
@@ -928,7 +908,6 @@ ssi.rim | circle r=28.2 along v over [-1.5708, 0.0000] at u = -204.7052, f = d �
 ssi.rim | circle r=28.199999996489193 along v over [-1.5708, 0.0000] at u = -206.3401, f = d ∘ C by closed form, zeros at t = [-1.103260]
 ssi.rim | circle r=28.2 along v over [-1.5708, 0.0000] at u = -207.9750, f = d ∘ C by closed form, zeros at t = [-1.149438]
 ssi.rim | circle r=28.199999998158678 along v over [-1.5708, 0.0000] at u = -209.5663, f = d ∘ C by closed form, zeros at t = [-1.192510]
-ssi.rim | circle r=28.199999999999996 along v over [-1.5708, 0.0000] at u = -211.1575, f = d ∘ C by closed form, zeros at t = [-1.233700]
 ssi.rim | circle r=28.199999999999996 along v over [-2.6048, -1.5708] at u = -264.2918, f = d ∘ C by closed form, zeros at t = [-1.693002]
 ssi.rim | circle r=28.1999999841428 along v over [-2.6048, -1.5708] at u = -265.2646, f = d ∘ C by closed form, zeros at t = [-1.684204]
 ssi.rim | circle r=28.200000000000003 along v over [-2.6048, -1.5708] at u = -266.2373, f = d ∘ C by closed form, zeros at t = [-1.674520]
@@ -942,8 +921,6 @@ ssi.rim | circle r=28.199999991337958 along v over [-2.6048, -1.5708] at u = -27
 ssi.rim | circle r=28.199999999999996 along v over [-2.6048, -1.5708] at u = -272.5480, f = d ∘ C by closed form, zeros at t = [-1.586162]
 ssi.rim | circle r=28.199999987396815 along v over [-2.6048, -1.5708] at u = -273.1529, f = d ∘ C by closed form, zeros at t = [-1.574799]
 ssi.rim | circle r=28.2 along v over [-2.6048, -1.5708] at u = -273.7578, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=28.199999999999996 along v over [-1.5708, 0.0000] at u = -277.9923, f = d ∘ C by closed form, zeros at t = [-1.453275]
-ssi.rim | circle r=28.199999996973567 along v over [-1.5708, 0.0000] at u = -278.2948, f = d ∘ C by closed form, zeros at t = [-1.443057]
 ssi.rim | circle r=28.2 along v over [-1.5708, 0.0000] at u = -278.5972, f = d ∘ C by closed form, zeros at t = [-1.432380]
 ssi.rim | circle r=28.199999995127076 along v over [-1.5708, 0.0000] at u = -278.8997, f = d ∘ C by closed form, zeros at t = [-1.421202]
 ssi.rim | circle r=28.200000000000003 along v over [-1.5708, 0.0000] at u = -279.2022, f = d ∘ C by closed form, zeros at t = [-1.409475]
@@ -989,8 +966,8 @@ ssi.rim | circle r=28.199999995296753 along v over [-1.5708, 0.0000] at u = -285
 ssi.rim | circle r=28.199999999999996 along v over [-1.5708, 0.0000] at u = -285.6547, f = d ∘ C by closed form, zeros at t = [-0.649426]
 ssi.rim | circle r=28.199999991298306 along v over [-1.5708, 0.0000] at u = -285.7060, f = d ∘ C by closed form, zeros at t = [-0.628343]
 ssi.rim | circle r=28.19999999127974 along v over [-1.5708, 0.0000] at u = -285.7104, f = d ∘ C by closed form, zeros at t = [-0.626499]
-ssi.roots | 809 rims of leaves, 207 zeros of the distance along them
-ssi.clean | 214 start points, 213 after merging those within the tolerance
+ssi.roots | 725 rims of leaves, 184 zeros of the distance along them
+ssi.clean | 191 start points, 190 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.95e-9
 0: |r| = 2.665e-9
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.078e-9, sin θ = 0.9950
@@ -1042,8 +1019,6 @@ ssi.skip | start at [-73.54481624707422, -75.56530943501838, 1.7763568394002505e
 ssi.skip | start at [-73.26190566168921, -75.13707064295897, 1.7763568394002505e-15] lies on a branch already traced
 ssi.skip | start at [-72.9864319886586, -74.72779983054482, -5.329070518200751e-15] lies on a branch already traced
 ssi.skip | start at [-72.71791988658252, -74.33562515682524, -3.552713678800501e-15] lies on a branch already traced
-ssi.skip | start at [-72.45593326322957, -73.95892096980315, -1.7763568394002505e-15] lies on a branch already traced
-ssi.skip | start at [-72.20007295858731, -73.59626860050446, 3.552713678800501e-15] lies on a branch already traced
 ssi.skip | start at [-68.84819556142695, -69.17409271137947, 0.0] lies on a branch already traced
 ssi.skip | start at [-68.71867262728126, -69.01097043347293, 3.552713678800501e-15] lies on a branch already traced
 ssi.skip | start at [-68.34436500068824, -68.54111073847498, 0.0] lies on a branch already traced
@@ -1057,7 +1032,6 @@ ssi.skip | start at [-65.44989991076994, -64.91333214623202, -3.552713678800501e
 ssi.skip | start at [-64.99163588579285, -64.32573566334577, 0.0] lies on a branch already traced
 ssi.skip | start at [-64.5527423345071, -63.75513902497761, 3.552713678800501e-15] lies on a branch already traced
 ssi.skip | start at [-64.13274575902136, -63.20007155902691, -3.552713678800501e-15] lies on a branch already traced
-ssi.skip | start at [-59.98253902531104, -38.426548308908814, 1.7763568394002505e-15] lies on a branch already traced
 ssi.skip | start at [-60.10343460444161, -37.2429615260761, -1.7763568394002505e-15] lies on a branch already traced
 ssi.skip | start at [-60.206882221784525, -36.00088072947208, -3.552713678800501e-15] lies on a branch already traced
 ssi.skip | start at [-60.288519785055314, -34.664640441330704, 0.0] lies on a branch already traced
@@ -1129,24 +1103,11 @@ ssi.skip | start at [-18.30348264519813, 6.262440833780371, 1.7763568394002505e-
 ssi.skip | start at [-17.10457254958683, 6.135185918332354, 0.0] lies on a branch already traced
 ssi.skip | start at [-15.898351572103525, 5.9766003539110315, 0.0] lies on a branch already traced
 ssi.skip | start at [-14.727786462001227, 5.7944569363560845, 5.329070518200751e-15] lies on a branch already traced
-ssi.skip | start at [-13.594453143419411, 5.592751288947415, 3.552713678800501e-15] lies on a branch already traced
-ssi.skip | start at [-12.499368638496273, 5.375407020176603, 0.0] lies on a branch already traced
-ssi.skip | start at [-11.421324178003472, 5.141304881476849, -1.7763568394002505e-15] lies on a branch already traced
 ssi.skip | start at [-5.027031160870689, 3.4590090266352966, 6.394884621840902e-13] lies on a branch already traced
 ssi.skip | start at [-4.939829078369342, 3.4343604124849207, 7.105427357601002e-15] lies on a branch already traced
 ssi.skip | start at [-3.404565254884229, 3.0046225278499783, 0.0] lies on a branch already traced
-ssi.skip | start at [-1.9746409189785714, 2.621857347623571, 0.0] lies on a branch already traced
-ssi.skip | start at [-0.6556412856943119, 2.2974520903075373, 7.105427357601002e-15] lies on a branch already traced
-ssi.skip | start at [0.5933124413202995, 2.027893174667742, -7.105427357601002e-15] lies on a branch already traced
-ssi.skip | start at [8.456278865978536, 1.7079740335695526, 0.0] lies on a branch already traced
-ssi.skip | start at [9.648222773086621, 1.8789041505289639, 3.552713678800501e-15] lies on a branch already traced
-ssi.skip | start at [10.91410662105265, 2.105526395491861, 3.552713678800501e-15] lies on a branch already traced
-ssi.skip | start at [12.251569677544449, 2.3829540885728306, 0.0] lies on a branch already traced
 ssi.skip | start at [13.690433148890834, 2.710068147378376, 3.552713678800501e-15] lies on a branch already traced
 ssi.skip | start at [15.23163733591756, 3.076663742353201, 1.7763568394002505e-15] lies on a branch already traced
-ssi.skip | start at [16.898504229039435, 3.4740667991417062, -1.0658141036401503e-14] lies on a branch already traced
-ssi.skip | start at [18.700614092627774, 3.8864328720768526, -1.7763568394002505e-15] lies on a branch already traced
-ssi.skip | start at [20.628172214500808, 4.290062717649203, 0.0] lies on a branch already traced
 ssi.skip | start at [22.71668421747091, 4.667312468754773, 3.552713678800501e-15] lies on a branch already traced
 ssi.skip | start at [24.918947728016686, 4.983149459065849, -3.552713678800501e-15] lies on a branch already traced
 ssi.skip | start at [27.28280284496602, 5.216042745117761, -1.7763568394002505e-15] lies on a branch already traced
@@ -1196,15 +1157,8 @@ ssi.skip | start at [63.782474654426814, -45.29528705995239, 5.329070518200751e-
 ssi.skip | start at [63.422041175112994, -46.14152617451151, 3.552713678800501e-15] lies on a branch already traced
 ssi.skip | start at [63.15877973409613, -46.73404785174513, -1.7763568394002505e-15] lies on a branch already traced
 ssi.skip | start at [62.89412125166357, -47.31078624216439, 1.7763568394002505e-15] lies on a branch already traced
-ssi.skip | start at [62.62883142084388, -47.872000526137406, 0.0] lies on a branch already traced
-ssi.skip | start at [62.36363171793059, -48.41798937314875, 0.0] lies on a branch already traced
-ssi.skip | start at [61.90873670736205, -49.324210141915145, -5.329070518200751e-15] lies on a branch already traced
 ssi.skip | start at [55.67128078588252, -74.44061047411424, 7.105427357601002e-15] lies on a branch already traced
 ssi.skip | start at [55.680486023909225, -74.5352725288305, 1.7763568394002505e-15] lies on a branch already traced
-ssi.skip | start at [55.85099151172943, -76.46441292542313, -7.105427357601002e-15] lies on a branch already traced
-ssi.skip | start at [55.92871139760929, -77.55609857665952, 0.0] lies on a branch already traced
-ssi.skip | start at [55.99192693547475, -78.70196635258237, 3.552713678800501e-15] lies on a branch already traced
-ssi.skip | start at [56.01642190570645, -79.29524094321467, -1.7763568394002505e-15] lies on a branch already traced
 ssi.skip | start at [56.03522862822311, -79.90195205926177, -3.552713678800501e-15] lies on a branch already traced
 ssi.skip | start at [56.04761080020547, -80.52190931251502, -1.7763568394002505e-15] lies on a branch already traced
 ssi.skip | start at [56.052817385901726, -81.15483516494518, -3.552713678800501e-15] lies on a branch already traced
@@ -1222,7 +1176,7 @@ ssi.no-closed-form | torus R=207.19951353072747 r=28.2 x blend along intersectio
 ssi.region | a = torus R=207.19951353072747 r=28.2, b = blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958, way: along the cross sections of the blend surface b, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -285.7104162443566, y: -2.6048100981213533 }, max: Vec2 { x: 125.13421509102822, y: 2.3956520852235137 } }
 ssi.subdivide | level 0: 766 away, 343 split, 135 leaf, 0 suspicious
 ssi.subdivide | level 1: 360 away, 126 split, 200 leaf, 0 suspicious
-ssi.subdivide | level 2: 172 away, 18 split, 62 leaf, 0 suspicious
+ssi.subdivide | level 2: 147 away, 18 split, 87 leaf, 0 suspicious
 ssi.subdivide | level 3: 0 away, 0 split, 36 leaf, 0 suspicious
 ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-235.6369, -220.9269] at v = 0.0000, f = d ∘ C by Lipschitz, L = 1.1701 (bound of |C′|), leaf width 8.55e-5
 num.isolate | depth 0: 1 parts of reach h = 7.35499, L·h + ε = 8.60592: 1 excluded, 0 halved, 0 leaves (width 8.55e-5)
@@ -1286,11 +1240,8 @@ ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.6
 num.isolate | depth 0: 1 parts of reach h = 1.65514, L·h + ε = 1.55029: 1 excluded, 0 halved, 0 leaves (width 1.07e-4)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-63.0887, -53.1852] at v = 0.3927, f = d ∘ C by Lipschitz, L = 0.9371 (bound of |C′|), leaf width 1.07e-4
-num.isolate | depth 0: 1 parts of reach h = 4.95180, L·h + ε = 4.64042: 0 excluded, 1 halved, 0 leaves (width 1.07e-4)
-num.isolate | depth 1: 2 parts of reach h = 2.47590, L·h + ε = 2.32021: 0 excluded, 2 halved, 0 leaves (width 1.07e-4)
-num.isolate | depth 2: 4 parts of reach h = 1.23795, L·h + ε = 1.16010: 2 excluded, 2 halved, 0 leaves (width 1.07e-4)
-num.isolate | depth 3: 4 parts of reach h = 0.61897, L·h + ε = 0.58005: 4 excluded, 0 halved, 0 leaves (width 1.07e-4)
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-63.0887, -59.7847] at v = 0.3927, f = d ∘ C by Lipschitz, L = 0.9371 (bound of |C′|), leaf width 1.07e-4
+num.isolate | depth 0: 1 parts of reach h = 1.65202, L·h + ε = 1.54814: 1 excluded, 0 halved, 0 leaves (width 1.07e-4)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
 ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-165.0038, -137.8142] at v = 0.7854, f = d ∘ C by Lipschitz, L = 0.6729 (bound of |C′|), leaf width 1.49e-4
@@ -1301,9 +1252,8 @@ ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.6
 num.isolate | depth 0: 1 parts of reach h = 1.65514, L·h + ε = 1.30172: 1 excluded, 0 halved, 0 leaves (width 1.27e-4)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-63.0887, -53.1852] at v = 0.7854, f = d ∘ C by Lipschitz, L = 0.7859 (bound of |C′|), leaf width 1.27e-4
-num.isolate | depth 0: 1 parts of reach h = 4.95180, L·h + ε = 3.89143: 0 excluded, 1 halved, 0 leaves (width 1.27e-4)
-num.isolate | depth 1: 2 parts of reach h = 2.47590, L·h + ε = 1.94571: 2 excluded, 0 halved, 0 leaves (width 1.27e-4)
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-63.0887, -59.7847] at v = 0.7854, f = d ∘ C by Lipschitz, L = 0.7859 (bound of |C′|), leaf width 1.27e-4
+num.isolate | depth 0: 1 parts of reach h = 1.65202, L·h + ε = 1.29826: 1 excluded, 0 halved, 0 leaves (width 1.27e-4)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
 ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-31.1468, -6.8940] at v = 0.7854, f = d ∘ C by Lipschitz, L = 0.6713 (bound of |C′|), leaf width 1.49e-4
@@ -1447,17 +1397,15 @@ num.isolate | depth 17: 1 parts of reach h = 0.00014, L·h + ε = 0.00006: 0 exc
 num.isolate | depth 18: 1 parts of reach h = 0.00007, L·h + ε = 0.00003: 0 excluded, 0 halved, 1 leaves (width 2.47e-4)
 num.places | Root t = -27.321146 in [-27.321158, -27.321090]
 ssi.rim-done | zeros at t = [-27.321146]
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-229.2067, -111.6476] at v = -2.6048, f = d ∘ C by Lipschitz, L = 0.3454 (bound of |C′|), leaf width 2.90e-4
-num.isolate | depth 0: 1 parts of reach h = 58.77956, L·h + ε = 20.30317: 0 excluded, 1 halved, 0 leaves (width 2.90e-4)
-num.isolate | depth 1: 2 parts of reach h = 29.38978, L·h + ε = 10.15158: 0 excluded, 2 halved, 0 leaves (width 2.90e-4)
-num.isolate | depth 2: 4 parts of reach h = 14.69489, L·h + ε = 5.07579: 3 excluded, 1 halved, 0 leaves (width 2.90e-4)
-num.isolate | depth 3: 2 parts of reach h = 7.34745, L·h + ε = 2.53790: 2 excluded, 0 halved, 0 leaves (width 2.90e-4)
+ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-229.2067, 59.4981] at v = -2.6048, f = d ∘ C by Lipschitz, L = 0.4248 (bound of |C′|), leaf width 2.35e-4
+num.isolate | depth 0: 1 parts of reach h = 93.54681, L·h + ε = 39.74165: 0 excluded, 1 halved, 0 leaves (width 2.35e-4)
+num.isolate | depth 1: 2 parts of reach h = 46.77341, L·h + ε = 19.87082: 0 excluded, 2 halved, 0 leaves (width 2.35e-4)
+num.isolate | depth 2: 4 parts of reach h = 23.38670, L·h + ε = 9.93541: 0 excluded, 4 halved, 0 leaves (width 2.35e-4)
+num.isolate | depth 3: 8 parts of reach h = 11.69335, L·h + ε = 4.96771: 4 excluded, 4 halved, 0 leaves (width 2.35e-4)
+num.isolate | depth 4: 8 parts of reach h = 5.84668, L·h + ε = 2.48385: 8 excluded, 0 halved, 0 leaves (width 2.35e-4)
 num.places | no place: every part excluded
-ssi.rim-done | zeros at t = []
-ssi.rim | line2 on blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 along u over [-46.6758, 59.4981] at v = -2.6048, f = d ∘ C by Lipschitz, L = 0.2316 (bound of |C′|), leaf width 4.32e-4
-num.isolate | depth 0: 1 parts of reach h = 53.08697, L·h + ε = 12.29722: 0 excluded, 1 halved, 0 leaves (width 4.32e-4)
-num.isolate | depth 1: 2 parts of reach h = 26.54349, L·h + ε = 6.14861: 1 excluded, 1 halved, 0 leaves (width 4.32e-4)
-num.isolate | depth 2: 2 parts of reach h = 13.27174, L·h + ε = 3.07431: 2 excluded, 0 halved, 0 leaves (width 4.32e-4)
+num.isolate | depth 0: 1 parts of reach h = 50.80560, L·h + ε = 10.68456: 0 excluded, 1 halved, 0 leaves (width 4.76e-4)
+num.isolate | depth 1: 2 parts of reach h = 25.40280, L·h + ε = 5.34228: 2 excluded, 0 halved, 0 leaves (width 4.76e-4)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=28.2 along v over [-2.6048, -1.5708] at u = 0.0000, f = d ∘ C by Lipschitz, L = 28.2000 (bound of |C′|), leaf width 3.55e-6
@@ -2836,54 +2784,6 @@ num.isolate | depth 17: 1 parts of reach h = 0.00000, L·h + ε = 0.00006: 0 exc
 num.isolate | depth 18: 1 parts of reach h = 0.00000, L·h + ε = 0.00003: 0 excluded, 0 halved, 1 leaves (width 3.55e-6)
 num.places | Root t = -2.150597 in [-2.150597, -2.150596]
 ssi.rim-done | zeros at t = [-2.150597]
-ssi.rim | circle r=28.199999999999996 along v over [0.3927, 0.7854] at u = -53.1852, f = d ∘ C by Lipschitz, L = 28.2000 (bound of |C′|), leaf width 3.55e-6
-num.find-in | 0: t = 0.43313685, f = -1.208e-5
-1: t = 0.43313835, f = 9.759e-6
-2: t = 0.43313768, f = -2.021e-12
-num.isolate | depth 0: 1 parts of reach h = 0.19635, L·h + ε = 5.53706: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 1: 1 parts of reach h = 0.09817, L·h + ε = 2.76853: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 2: 1 parts of reach h = 0.04909, L·h + ε = 1.38426: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 3: 1 parts of reach h = 0.02454, L·h + ε = 0.69213: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 4: 1 parts of reach h = 0.01227, L·h + ε = 0.34607: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 5: 1 parts of reach h = 0.00614, L·h + ε = 0.17303: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 6: 1 parts of reach h = 0.00307, L·h + ε = 0.08652: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 7: 1 parts of reach h = 0.00153, L·h + ε = 0.04326: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 8: 1 parts of reach h = 0.00077, L·h + ε = 0.02163: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 9: 1 parts of reach h = 0.00038, L·h + ε = 0.01081: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 10: 1 parts of reach h = 0.00019, L·h + ε = 0.00541: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 11: 1 parts of reach h = 0.00010, L·h + ε = 0.00270: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 12: 1 parts of reach h = 0.00005, L·h + ε = 0.00135: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 13: 1 parts of reach h = 0.00002, L·h + ε = 0.00068: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 14: 1 parts of reach h = 0.00001, L·h + ε = 0.00034: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 15: 1 parts of reach h = 0.00001, L·h + ε = 0.00017: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 16: 1 parts of reach h = 0.00000, L·h + ε = 0.00008: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 17: 1 parts of reach h = 0.00000, L·h + ε = 0.00004: 0 excluded, 0 halved, 1 leaves (width 3.55e-6)
-num.places | Root t = 0.433138 in [0.433137, 0.433138]
-ssi.rim-done | zeros at t = [0.433138]
-ssi.rim | circle r=28.199999970969863 along v over [0.3927, 0.7854] at u = -56.4849, f = d ∘ C by Lipschitz, L = 28.2000 (bound of |C′|), leaf width 3.55e-6
-num.find-in | 0: t = 0.45977179, f = -9.187e-6
-1: t = 0.45977329, f = 1.119e-5
-2: t = 0.45977247, f = -1.794e-12
-num.isolate | depth 0: 1 parts of reach h = 0.19635, L·h + ε = 5.53706: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 1: 1 parts of reach h = 0.09817, L·h + ε = 2.76853: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 2: 1 parts of reach h = 0.04909, L·h + ε = 1.38426: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 3: 1 parts of reach h = 0.02454, L·h + ε = 0.69213: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 4: 1 parts of reach h = 0.01227, L·h + ε = 0.34607: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 5: 1 parts of reach h = 0.00614, L·h + ε = 0.17303: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 6: 1 parts of reach h = 0.00307, L·h + ε = 0.08652: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 7: 1 parts of reach h = 0.00153, L·h + ε = 0.04326: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 8: 1 parts of reach h = 0.00077, L·h + ε = 0.02163: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 9: 1 parts of reach h = 0.00038, L·h + ε = 0.01081: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 10: 1 parts of reach h = 0.00019, L·h + ε = 0.00541: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 11: 1 parts of reach h = 0.00010, L·h + ε = 0.00270: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 12: 1 parts of reach h = 0.00005, L·h + ε = 0.00135: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 13: 1 parts of reach h = 0.00002, L·h + ε = 0.00068: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 14: 1 parts of reach h = 0.00001, L·h + ε = 0.00034: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 15: 1 parts of reach h = 0.00001, L·h + ε = 0.00017: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 16: 1 parts of reach h = 0.00000, L·h + ε = 0.00008: 0 excluded, 1 halved, 0 leaves (width 3.55e-6)
-num.isolate | depth 17: 1 parts of reach h = 0.00000, L·h + ε = 0.00004: 0 excluded, 0 halved, 1 leaves (width 3.55e-6)
-num.places | Root t = 0.459772 in [0.459772, 0.459773]
-ssi.rim-done | zeros at t = [0.459772]
 ssi.rim | circle r=28.200000000000003 along v over [0.3927, 0.7854] at u = -59.7847, f = d ∘ C by Lipschitz, L = 28.2000 (bound of |C′|), leaf width 3.55e-6
 num.find-in | 0: t = 0.48360842, f = -1.747e-5
 1: t = 0.48360991, f = 1.516e-6
@@ -6115,8 +6015,8 @@ num.isolate | depth 0: 1 parts of reach h = 0.78540, L·h + ε = 22.14823: 1 exc
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
 ssi.rim-general | circle r=184.09659528532526 intersected with blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 as a curve against a surface: 2 points, 0 sections
-ssi.roots | 1020 rims of leaves, 66 zeros of the distance along them
-ssi.clean | 68 start points, 68 after merging those within the tolerance
+ssi.roots | 1036 rims of leaves, 64 zeros of the distance along them
+ssi.clean | 66 start points, 66 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.36e-9
 0: |r| = 9.998e-8
 1: |r| = 1.066e-14
@@ -6144,8 +6044,6 @@ ssi.skip | start at [54.164942907667985, -4.302106491796604, 11.707797369433363]
 ssi.skip | start at [52.65434460242493, -3.152151189230544, 12.829851733631184] lies on a branch already traced
 ssi.skip | start at [51.042443971646136, -2.0507157662600797, 13.984794637089887] lies on a branch already traced
 ssi.skip | start at [49.278398659284676, -0.9738849291928204, 15.199988526911717] lies on a branch already traced
-ssi.skip | start at [33.3836231570872, 4.790683350838314, 23.984165007199337] lies on a branch already traced
-ssi.skip | start at [30.674478765517954, 5.31097164366053, 25.103927576856037] lies on a branch already traced
 ssi.skip | start at [27.91474072339924, 5.752597649412298, 26.132236366208453] lies on a branch already traced
 ssi.skip | start at [25.11181136389797, 6.123588671032142, 27.060001722022783] lies on a branch already traced
 ssi.skip | start at [-14.286385138431298, 7.040572788886237, 27.26467187327478] lies on a branch already traced
