@@ -253,6 +253,40 @@ fn speed_bound(degree: usize, t0: f64, t1: f64, centred: f64, weight_change: f64
     degree as f64 / (t1 - t0) * (centred + radius * weight_change) / lightest
 }
 
+/// Replaces the Bernstein coefficients `points` and `weights` of a piece over `range` = [t0, t1] by those of the same
+/// piece over `part` = [a, b] ⊆ [t0, t1], with de Casteljau on both alike: split at a, keep the right part, split it at
+/// b, keep the left part. An end of the part that is an end of the piece needs no split; one a rounding inside it
+/// splits off a sliver exactly, de Casteljau at a local parameter near 0 or 1. For the pieces of curves
+/// ([`Segment::subdivided`]) and the rows and columns of patches ([`Patch::subdivided`]) alike.
+///
+/// # Preconditions
+/// `points` and `weights` have the same length, at least one; t0 < t1.
+///
+/// # Cost
+/// Two steps of de Casteljau on each, O(degree²), no allocation.
+fn cut_coefficients<P: VectorSpace>(points: &mut [P], weights: &mut [f64], (t0, t1): (f64, f64), (a, b): (f64, f64)) {
+    if compare_exact(
+        a,
+        t0,
+        "a subrange given within the piece: an equal end is the end of the piece",
+    ) == Ordering::Greater
+    {
+        let x = (a - t0) / (t1 - t0);
+        bernstein_split_right(points, x);
+        bernstein_split_right(weights, x);
+    }
+    if compare_exact(
+        b,
+        t1,
+        "a subrange given within the piece: an equal end is the end of the piece",
+    ) == Ordering::Less
+    {
+        let x = (b - a) / (t1 - a);
+        bernstein_split_left(points, x);
+        bernstein_split_left(weights, x);
+    }
+}
+
 /// A piece of a curve in Bernstein form over [t0, t1]; P is `Vec3` or `Vec2`.
 ///
 /// Invariant: `degree` + 1 places are used, `degree` < [`SEGMENT_CAPACITY`]; all weights are positive (1 for a piece
@@ -344,42 +378,12 @@ impl<P: VectorSpace> Segment<P> {
     /// The same piece over [a, b] ⊆ [t0, t1], with de Casteljau: split at a, keep the right part, split it at b, keep
     /// the left part.
     pub fn subdivided(&self, a: f64, b: f64) -> Segment<P> {
-        let width = self.t1 - self.t0;
         let mut s = *self;
-        // An end of the subrange that is an end of the piece needs no split; one a rounding inside it splits off a
-        // sliver exactly, de Casteljau at a local parameter near 0 or 1.
-        if compare_exact(
-            a,
-            self.t0,
-            "a subrange given within the piece: an equal end is the end of the piece",
-        ) == Ordering::Greater
-        {
-            s.split((a - self.t0) / width, false);
-        }
-        if compare_exact(
-            b,
-            self.t1,
-            "a subrange given within the piece: an equal end is the end of the piece",
-        ) == Ordering::Less
-        {
-            s.split((b - a) / (self.t1 - a), true);
-        }
+        let n = self.degree;
+        cut_coefficients(&mut s.points[..=n], &mut s.weights[..=n], (self.t0, self.t1), (a, b));
         s.t0 = a;
         s.t1 = b;
         s
-    }
-
-    /// De Casteljau at the local parameter x in [0, 1], on the points and the weights alike: keeps the left part if
-    /// `left`, else the right part.
-    fn split(&mut self, x: f64, left: bool) {
-        let n = self.degree;
-        if left {
-            bernstein_split_left(&mut self.points[..=n], x);
-            bernstein_split_left(&mut self.weights[..=n], x);
-        } else {
-            bernstein_split_right(&mut self.points[..=n], x);
-            bernstein_split_right(&mut self.weights[..=n], x);
-        }
     }
 
     /// True if the piece has weights other than 1.
@@ -827,28 +831,43 @@ impl Patch {
     /// Decision (the region was set to `part` before the step in v): a row takes its range in v from the region of
     /// the patch, so the step in v saw a row already over `part` and kept it whole; the box of a NURBS surface over a
     /// thin band in v was that of the whole knot interval, and an intersection with it subdivided without end.
+    ///
+    /// Decision: each column and row cut in a buffer on the stack ([`cut_coefficients`]), not as a [`Segment`]. A
+    /// segment holds the places of the largest piece of a curve, and the cut of a bicubic patch copied eight of them
+    /// three times each: the copies were 15 % of the time of the rounds of a library part that mitre through a wall,
+    /// whose pairs of rounds take the general way, and the part took 9 % fewer instructions without them.
+    ///
+    /// # Cost
+    /// Per column and row two steps of de Casteljau, O(degree³) for the patch; one copy of the patch.
     pub fn subdivided(&self, part: Box2) -> Patch {
         let mut out = *self;
-        for j in 0..=self.degree_v {
-            let c = self.column(j).subdivided(part.min.x, part.max.x);
-            for i in 0..=self.degree_u {
+        let mut points = [Vec3::ZERO; SEGMENT_CAPACITY];
+        let mut weights = [1.0; SEGMENT_CAPACITY];
+        let (nu, nv) = (self.degree_u + 1, self.degree_v + 1);
+        let along_u = (self.region.min.x, self.region.max.x);
+        for j in 0..nv {
+            for i in 0..nu {
                 let k = out.index(i, j);
-                out.points[k] = c.points[i];
-                out.weights[k] = c.weights[i];
+                (points[i], weights[i]) = (out.points[k], out.weights[k]);
+            }
+            cut_coefficients(&mut points[..nu], &mut weights[..nu], along_u, (part.min.x, part.max.x));
+            for i in 0..nu {
+                let k = out.index(i, j);
+                (out.points[k], out.weights[k]) = (points[i], weights[i]);
             }
         }
-        // Subdivided in u; in v still over the region of the patch. Each row is read before it is written, and no
-        // other row is read for it, so the step in v works in place.
-        out.region = Box2::new(
-            Vec2::new(part.min.x, self.region.min.y),
-            Vec2::new(part.max.x, self.region.max.y),
-        );
-        for i in 0..=self.degree_u {
-            let r = out.row(i).subdivided(part.min.y, part.max.y);
-            for j in 0..=self.degree_v {
+        // Cut in u; in v still over the range of the patch. Each row is read before it is written, and no other row is
+        // read for it.
+        let along_v = (self.region.min.y, self.region.max.y);
+        for i in 0..nu {
+            for j in 0..nv {
                 let k = out.index(i, j);
-                out.points[k] = r.points[j];
-                out.weights[k] = r.weights[j];
+                (points[j], weights[j]) = (out.points[k], out.weights[k]);
+            }
+            cut_coefficients(&mut points[..nv], &mut weights[..nv], along_v, (part.min.y, part.max.y));
+            for j in 0..nv {
+                let k = out.index(i, j);
+                (out.points[k], out.weights[k]) = (points[j], weights[j]);
             }
         }
         out.region = part;
