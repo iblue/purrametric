@@ -18,13 +18,19 @@ use crate::linalg::max_abs;
 use crate::math::sqrt;
 use crate::solve::SolveError;
 
-/// Most steps of [`Roots::find_in`]. Every second step at least halves the bracket (see there), and about 60 halvings
-/// bring an interval as wide as the model space down to the parameter resolution; 128 steps cover that twice over.
-pub const ROOT_MAX_STEPS: usize = 128;
+/// Most steps of [`Roots::find_in`]. At least every ([`NEWTON_STEPS_UNHALVED`] + 1)-th step halves the bracket (see
+/// there), and about 60 halvings bring an interval as wide as the model space down to the parameter resolution; 256
+/// steps cover that.
+pub const ROOT_MAX_STEPS: usize = 256;
 
-/// Factor by which the bracket of [`Roots::find_in`] must shrink per step; a step that shrinks it less is followed by
-/// a bisection. One half: bisection alone would achieve it.
+/// Factor by which the bracket of [`Roots::find_in`] shrinks for a halving. One half: bisection alone achieves it.
 const BRACKET_SHRINK: f64 = 0.5;
+
+/// How many Newton steps in a row [`Roots::find_in`] takes while the bracket does not halve: 3. Newton that approaches
+/// the root from one side leaves the far end of the bracket where it is while it converges quadratically, from a
+/// start a tenth of the bracket away to the last bits in three or four steps; where it has not halved the bracket by
+/// then, it does not converge there, and the next step bisects.
+const NEWTON_STEPS_UNHALVED: usize = 3;
 
 /// Roots of a function of one variable.
 pub enum Roots {}
@@ -58,10 +64,20 @@ impl Roots {
 
     /// A root of `f` in [a, b], where f(a) and f(b) have different signs. `f` returns value and derivative.
     ///
-    /// Newton, safeguarded by bisection: a Newton step that leaves the bracket, or a step after which the bracket did
-    /// not shrink by half, is replaced by halving. Done when |f(x)| < `target` or when the bracket is within the
-    /// parameter resolution; it thereby converges for every continuous `f`. The search starts at the end with the
-    /// smaller |f|, whose value it has from the ends.
+    /// Newton, safeguarded by bisection: a Newton step that leaves the bracket, or one after
+    /// [`NEWTON_STEPS_UNHALVED`] steps in a row that did not halve the bracket, is replaced by halving. Done when
+    /// |f(x)| < `target` or when the bracket is within the parameter resolution; it thereby converges for every
+    /// continuous `f`. The search starts at the end with the smaller |f|.
+    ///
+    /// Decision: a few Newton steps without a halving of the bracket, not one. Newton that approaches a root from one
+    /// side leaves the far end of the bracket where it is, so the bracket shrinks by little while the steps converge
+    /// quadratically; the rule that every step halve it bisected each other step and took the next Newton step from
+    /// the middle, far from the root again: a crossing of a line with a twisted sweep took sixteen steps to the target
+    /// of the projection, each a projection onto the sweep, and with the ends known the four crossings of the line
+    /// took 31 million instructions instead of 57. The halving at least every ([`NEWTON_STEPS_UNHALVED`] + 1)-th step keeps the
+    /// convergence of bisection where Newton does not converge. Rejected: a bracket halved over two steps, which
+    /// bisects one step later in the same way; comparing each Newton step with the one before (the safeguard of
+    /// the step alone), which may creep towards a point that is no root while the bracket stays wide.
     ///
     /// # Parameters
     /// - `f`: the function; returns f(t) and f'(t) at t. The derivative only proposes Newton steps, so a rough one
@@ -181,7 +197,8 @@ impl Roots {
         } else {
             (b, Some((fb, dfb)))
         };
-        let mut previous_width = f64::INFINITY;
+        // The width of the bracket at its last halving, and the steps since.
+        let (mut halved_width, mut unhalved) = (f64::INFINITY, 0);
         for _ in 0..ROOT_MAX_STEPS {
             Trace::count(Counter::RootSteps, 1);
             let (fx, dfx) = known.take().unwrap_or_else(|| f(x));
@@ -202,12 +219,16 @@ impl Roots {
             let width = (hi - lo).abs();
             let newton = x - fx / dfx;
             let inside = newton > lo.min(hi) && newton < lo.max(hi);
-            x = if inside && width <= BRACKET_SHRINK * previous_width {
+            if width <= BRACKET_SHRINK * halved_width {
+                (halved_width, unhalved) = (width, 0);
+            } else {
+                unhalved += 1;
+            }
+            x = if inside && unhalved < NEWTON_STEPS_UNHALVED {
                 newton
             } else {
                 lo + (hi - lo) * 0.5
             };
-            previous_width = width;
         }
         Trace::count(Counter::NotConverged, 1);
         Err(SolveError::NotConverged)
@@ -698,6 +719,21 @@ mod tests {
         // The derivative 0 makes every Newton step leave the bracket; bisection alone converges.
         let x = Roots::find_in(|x| (x * x * x - 0.001, 0.0), -1.0, 1.0, 0.0).expect("converges");
         assert!((x - 0.1).abs() <= 1e-11);
+    }
+
+    #[test]
+    fn newton_approaching_a_root_from_one_side_is_not_bisected_away() {
+        // A convex function over a wide bracket whose root lies near one end: Newton from that end approaches the root
+        // from one side, and the far end of the bracket stays. Each step evaluates f once; three to four Newton steps
+        // reach the target where bisecting every second step took a dozen.
+        let calls = std::cell::Cell::new(0);
+        let f = |x: f64| {
+            calls.set(calls.get() + 1);
+            (x * x + x - 2.0, 2.0 * x + 1.0)
+        };
+        let x = Roots::find_in(f, 0.9, 10.0, 1e-12).expect("converges");
+        assert!((x - 1.0).abs() <= 1e-12);
+        assert!(calls.get() <= 8, "{} evaluations", calls.get());
     }
 
     #[test]
