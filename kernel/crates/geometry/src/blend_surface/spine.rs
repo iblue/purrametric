@@ -55,9 +55,8 @@ impl BlendSurface {
     /// The place u over the range `us` where the centre M(u) of the circle of the cross section lies nearest to `p`,
     /// and that distance, exact on the fit (see the module).
     ///
-    /// The spans of the fit over the range are taken by the distance of the box of their centres from the point,
-    /// nearest first ([`pm_numerics::BoxTree::nearest_first`]), until a box lies beyond the best candidate plus
-    /// `accuracy`. A span (cut to the range where the range ends inside it) is searched on the Bernstein coefficients
+    /// The spans of the fit over the range are taken from the tree of the boxes of their centres, the nearer first,
+    /// while their box lies within the best candidate plus `accuracy` ([`pm_numerics::BoxTree::visit_near`]). A span (cut to the range where the range ends inside it) is searched on the Bernstein coefficients
     /// of the squared distance over it ([`squared_distance`]): left out where their least lies beyond the best plus
     /// `accuracy` (and the bound of their rounding, [`SQUARED_ROUNDING`]); its ends are candidates; where the
     /// coefficients of s′ change their sign once from below zero to above, the root of s′ found by Newton, safeguarded
@@ -83,8 +82,8 @@ impl BlendSurface {
     /// `us` is finite; `accuracy` > 0.
     ///
     /// # Cost
-    /// The chunks over the range (an allocation) and a walk over the tree of the boxes of the centres of their spans (a
-    /// queue each), typically the spans within about a radius of the point; per span searched 21 scalar products, and
+    /// The chunks over the range (an allocation) and a walk over the tree of the boxes of the centres of their spans,
+    /// typically the spans within about a radius of the point; per span searched 21 scalar products, and
     /// per halving two steps of de Casteljau on eleven numbers; a root search of a few evaluations of the degree-nine
     /// slope per minimum; one evaluation of the fit at the foot. The first search over a chunk builds its spans
     /// ([`SpanIndex::new`]).
@@ -123,13 +122,10 @@ impl BlendSurface {
         };
         for (fit, shift) in self.chunks_over(u0, u1) {
             let index = fit.spans.get_or_build(|| SpanIndex::new(fit, self.is_chord()));
-            for k in index.centre_tree.nearest_first(q) {
-                let span = &index.spans[k];
-                if foot.excludes_distance(span.centres.distance_to(q)) {
-                    break;
-                }
+            index.centre_tree.visit_near(q, f64::INFINITY, |k| {
                 foot.span(index, k, shift, us);
-            }
+                foot.reach()
+            });
         }
         if foot.best.is_none() {
             // The range of u lies wholly beyond the fit, whose evaluation clamps to the cross section at its end.
@@ -238,17 +234,10 @@ impl Foot {
         }
     }
 
-    /// True if a lower bound `reach` of the distance over a part lies beyond the best candidate plus the accuracy, so
-    /// that the part holds no candidate that could win.
-    fn excludes_distance(&self, reach: f64) -> bool {
-        self.best.is_some_and(|(_, bs)| {
-            compare_exact(
-                reach,
-                sqrt(bs) + self.accuracy,
-                "a bound of the distance against the best candidate with the accuracy as margin for the rounding of \
-                 the bound: only a part beyond it holds no better candidate",
-            ) == Ordering::Greater
-        })
+    /// The distance within which a part may hold a candidate that wins: the best candidate plus the accuracy, the
+    /// margin for the rounding of the bounds; unbounded before the first candidate.
+    fn reach(&self) -> f64 {
+        self.best.map_or(f64::INFINITY, |(_, bs)| sqrt(bs) + self.accuracy)
     }
 
     /// True if a lower bound `least` of the squared distance over a part, rounded by at most `rounding`, lies beyond

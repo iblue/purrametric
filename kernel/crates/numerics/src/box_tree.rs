@@ -148,6 +148,61 @@ impl BoxTree {
         &self.boxes[index]
     }
 
+    /// Visits the boxes within a reach of `p` that shrinks as the visits find nearer answers: every box whose distance
+    /// from `p` ([`Box3::distance_to`]) is at most the current reach, which starts at `reach` and is what the last
+    /// visit returned. A depth-first walk that enters the nearer child of a node first (the left one on equal
+    /// distances) and leaves out every node beyond the current reach, so that a search for the nearest of something
+    /// held by the boxes finds a near answer early and visits few boxes after it. Each box is visited at most once;
+    /// which boxes are visited depends on the answers, the order on the tree alone.
+    ///
+    /// Decision: a walk on a stack beside the best-first walk of [`BoxTree::nearest_first`], which visits the boxes in
+    /// the exact order of their distances but keeps them in a queue on the heap: a search asked a hundred thousand
+    /// times per intersection (the foot of a point on a curve of centres) spent a fifth of its time in the queue.
+    ///
+    /// # Preconditions
+    /// `reach` is not NaN; `visit` returns no NaN.
+    ///
+    /// # Cost
+    /// O(log n) per box visited while the boxes within the reach lie in few leaves; no allocation.
+    pub fn visit_near(&self, p: Vec3, reach: f64, mut visit: impl FnMut(usize) -> f64) {
+        assert!(!reach.is_nan(), "the reach of a walk is a number");
+        if self.nodes.is_empty() {
+            return;
+        }
+        let mut reach = reach;
+        let mut stack = [0u32; QUERY_STACK];
+        let mut pending = 1;
+        while pending > 0 {
+            pending -= 1;
+            let node = &self.nodes[stack[pending] as usize];
+            if node.bounds.distance_to(p) > reach {
+                continue;
+            }
+            match node.kind {
+                NodeKind::Leaf { start, count } => {
+                    for &i in &self.order[start as usize..(start + count) as usize] {
+                        if self.boxes[i as usize].distance_to(p) <= reach {
+                            reach = visit(i as usize);
+                            assert!(!reach.is_nan(), "the reach of a walk is a number");
+                        }
+                    }
+                }
+                NodeKind::Inner { left, right } => {
+                    let near = |n: u32| self.nodes[n as usize].bounds.distance_to(p);
+                    // The nearer child last on the stack, entered first; the left one on a tie.
+                    let (first, second) = if near(right) < near(left) {
+                        (right, left)
+                    } else {
+                        (left, right)
+                    };
+                    stack[pending] = second;
+                    stack[pending + 1] = first;
+                    pending += 2;
+                }
+            }
+        }
+    }
+
     /// The indices of all boxes in the order of their distance from `p` ([`Box3::distance_to`]), on equal distances
     /// ascending, produced lazily: a best-first walk that opens a node only when no box waits that is nearer than
     /// it. A search that stops at the first box that answers (e.g. the face nearest to a point that decides whether
@@ -358,6 +413,37 @@ mod tests {
             (0..20).collect::<Vec<_>>()
         );
         assert_eq!(BoxTree::new(Vec::new()).nearest_first(inside).next(), None);
+    }
+
+    #[test]
+    fn a_walk_with_a_shrinking_reach_finds_the_nearest_box_and_visits_every_box_within_a_fixed_reach() {
+        // The special case against the general one: the nearest box of a walk that shrinks its reach to the nearest
+        // distance found against the first of the best-first walk; a walk with a fixed reach against the query.
+        let boxes = random_boxes(500);
+        let tree = BoxTree::new(boxes.clone());
+        for q in random_boxes(30) {
+            let p = q.min * 1.2 - Vec3::new(10.0, 10.0, 10.0);
+            let mut nearest = f64::INFINITY;
+            let mut visits = 0;
+            tree.visit_near(p, f64::INFINITY, |k| {
+                visits += 1;
+                nearest = nearest.min(boxes[k].distance_to(p));
+                nearest
+            });
+            let first = tree.nearest_first(p).next().expect("boxes");
+            assert_eq!(nearest, boxes[first].distance_to(p));
+            assert!(visits < boxes.len() / 4, "{visits} visits");
+            let reach = 20.0;
+            let mut seen = Vec::new();
+            tree.visit_near(p, reach, |k| {
+                seen.push(k);
+                reach
+            });
+            seen.sort_unstable();
+            let expected: Vec<usize> = (0..boxes.len()).filter(|&i| boxes[i].distance_to(p) <= reach).collect();
+            assert_eq!(seen, expected);
+        }
+        BoxTree::new(Vec::new()).visit_near(Vec3::ZERO, 1.0, |_| panic!("no box to visit"));
     }
 
     #[test]

@@ -106,6 +106,24 @@ impl<'s> Distance<'s> {
     }
 }
 
+impl Distance<'_> {
+    /// True if the cone of the gradients over a box is found in closed form, false where it is a search: for a blend
+    /// surface, over the parts of its curve of centres ([`BlendSurface::tube_gradient_cone`]).
+    ///
+    /// Decision: a cell asks the closed cone over its ball first and over the box of its patches only where that does
+    /// not decide, the searched cone over that box alone. The search costs a few microseconds against the box of the
+    /// patches below one, and over the tighter box its cone decides at least as often: on the rounds of a partly
+    /// revolved region, whose blends meet each other, the two cones were half the time of the cells. Rejected: the
+    /// ball for every distance, for that; the box for every distance, which costs the cells against a plane or a
+    /// cylinder their box where the ball decides.
+    fn has_closed_cone(&self) -> bool {
+        match self {
+            Distance::Implicit(_) | Distance::Tube(_) => true,
+            Distance::BlendTube(..) => false,
+        }
+    }
+}
+
 impl Level for Distance<'_> {
     fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
         match self {
@@ -393,8 +411,12 @@ impl Search<'_> {
             return CellOutcome::Away;
         }
         let mut cone = None;
-        // The cone of the gradients only where the change of S_v leaves its sign to be decided ([`keeps_sign`]).
-        if turns_less(tangent, reach) && keeps_sign(&distance.gradient_cone(&space), tangent, reach) {
+        // The cone of the gradients over the ball only where it is found in closed form, and only where the change
+        // of S_v leaves its sign to be decided ([`keeps_sign`]).
+        if distance.has_closed_cone()
+            && turns_less(tangent, reach)
+            && keeps_sign(&distance.gradient_cone(&space), tangent, reach)
+        {
             let normals = *cone.get_or_insert_with(|| surface.normal_cone(piece));
             if regular(&normals) {
                 return CellOutcome::Sweep(space);
