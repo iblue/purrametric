@@ -504,9 +504,14 @@ impl Search<'_> {
     /// ([`BlendSurface::tube_distance_and_place`]), the place an arc tangent more where |d| decides. Rejected: the place
     /// by a foot of its own, which took a twentieth of the cells of the rounds of a square ring.
     ///
+    /// Decision: the distance from X over its range as a decision against the reach ([`surface_distance::within`]),
+    /// not a projection: a blend surface as X stops at its first point within the reach. Measured on the round r = 4
+    /// of a block with crossed cylinders, whose other round has 685 spans: four fifths of its projections found X
+    /// within the reach, and went on to the nearest point.
+    ///
     /// # Cost
-    /// The signed distance; for a cell that |d| does not decide a projection onto X, for a blend surface as X its place
-    /// on the tube first.
+    /// The signed distance; for a cell that |d| does not decide the decision of the distance from X, for a blend
+    /// surface as X its place on the tube first.
     fn apart(&self, distance: Distance<'_>, x_side: Side, at: Vec3, reach: f64) -> (bool, f64) {
         let (value, place) = match distance {
             Distance::BlendTube(blend, us) => {
@@ -522,11 +527,13 @@ impl Search<'_> {
         if place.is_some_and(|place| range.contains(place)) {
             return (false, value);
         }
-        let away = Lipschitz::excludes(
-            surface_distance::project(self.pair.surface(x_side), at, range).1,
-            DISTANCE_LIPSCHITZ,
-            reach,
-            self.tol,
+        // The rule of [`Lipschitz::excludes`] as a decision against its bound: away where no point of X over its range
+        // lies within the reach grown by the tolerance.
+        let away = !surface_distance::within(
+            self.pair.surface(x_side),
+            at,
+            range,
+            DISTANCE_LIPSCHITZ * reach + self.tol,
         );
         (away, value)
     }

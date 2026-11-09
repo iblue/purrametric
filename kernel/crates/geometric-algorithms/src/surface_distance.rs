@@ -47,6 +47,32 @@ pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
     }
 }
 
+/// True if a point of the surface over `uv` lies within `distance` of `point`: for a blend surface its decision
+/// ([`pm_geometry::BlendSurface::within`], to the target of a projection), which stops at the first point within it;
+/// otherwise the distance of the projection ([`project`]) against it.
+///
+/// # Preconditions
+/// As for [`project`]; `distance` is not NaN.
+///
+/// # Cost
+/// At most that of [`project`].
+pub(crate) fn within(surface: &Surface, point: Vec3, uv: Box2, distance: f64) -> bool {
+    match surface {
+        Surface::Blend(b) => {
+            assert!(!uv.is_empty(), "a projection needs a range, got the empty box");
+            Trace::count(Counter::Projections, 1);
+            b.within(point, uv, distance, PROJECTION_TARGET)
+        }
+        _ => {
+            compare_exact(
+                project(surface, point, uv).1,
+                distance,
+                "a distance against the bound as given: within it, a point within",
+            ) != Ordering::Greater
+        }
+    }
+}
+
 /// See [`crate::GeometricAlgorithmsSurface::max_distance`]: at [`DISTANCE_SAMPLES`]² start values per span area of
 /// `uv` (the ends of the spans included), those for which `inside` holds, the distance of the point from `other` over
 /// `other_uv`; the largest, or the first beyond `tol`.

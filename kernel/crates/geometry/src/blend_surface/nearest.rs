@@ -174,7 +174,8 @@ struct Screened {
 }
 
 /// The search of [`BlendSurface::nearest`] for one point: the point in the world and in the space of the definition,
-/// the region, the accuracy and the best candidate so far.
+/// the region, the accuracy and the best candidate so far; for [`BlendSurface::within`] the distance `cap` the search
+/// only decides against.
 struct Search<'b> {
     blend: &'b BlendSurface,
     p: Vec3,
@@ -182,6 +183,7 @@ struct Search<'b> {
     region: Box2,
     accuracy: f64,
     best: Option<(Vec2, f64)>,
+    cap: Option<f64>,
 }
 
 impl BlendSurface {
@@ -257,32 +259,84 @@ impl BlendSurface {
             "the accuracy of the nearest point is positive, got {accuracy}"
         );
         // A chord ends at its reach: the bounds of its spans hold up to there.
-        let region = if self.is_chord() {
-            let held = |v: f64| {
-                clamp_exact(
-                    v,
-                    -CHORD_PLACE_REACH,
-                    CHORD_PLACE_REACH,
-                    "a place held to the fixed ends of a chord, whose ends are the bounds",
-                )
-            };
-            Box2::new(
-                Vec2::new(region.min.x, held(region.min.y)),
-                Vec2::new(region.max.x, held(region.max.y)),
-            )
-        } else {
-            region
-        };
         let mut search = Search {
             blend: self,
             p,
             q: self.placement.inverse().apply_point(p),
-            region,
+            region: self.held_region(region),
             accuracy,
             best: None,
+            cap: None,
         };
         let at = search.run();
         (at, p.dist(self.eval(at.x, at.y)))
+    }
+
+    /// True if a point of the surface over `region` lies within `distance` of `p`: the decision of
+    /// [`BlendSurface::nearest`] against a distance, by the same search, which leaves out every part whose bound lies
+    /// beyond the distance and stops at the first candidate within it. A candidate is a point of the fit; where none
+    /// lies within the distance, every part was bounded beyond it or searched to its minima as the nearest point is.
+    /// So it agrees with the distance of [`BlendSurface::nearest`] against `distance` up to the `accuracy` of the
+    /// foot.
+    ///
+    /// Decision: a decision of its own for a caller that asks whether a point lies within a reach, not how far. The
+    /// way along the cross sections asks this of every cell near the tube of a blend beyond its range, and the search
+    /// for the nearest point went on to the best candidate and refined it on the surface after the first candidate
+    /// within the reach had decided; on a blend with 685 spans its projections were most of the cells. Rejected: a
+    /// bound from the boxes of the patches of the blend alone, which are too coarse near its tube to decide.
+    ///
+    /// # Preconditions
+    /// As for [`BlendSurface::nearest`]; `distance` is not NaN.
+    ///
+    /// # Cost
+    /// At most that of [`BlendSurface::nearest`] without its refinement; where a candidate within the distance comes
+    /// early, the spans up to it.
+    pub fn within(&self, p: Vec3, region: Box2, distance: f64, accuracy: f64) -> bool {
+        assert!(
+            region.is_finite() && !region.is_empty(),
+            "a blend surface is searched in a finite region, got {region:?}"
+        );
+        assert!(
+            compare_exact(accuracy, 0.0, "an accuracy as given, checked as the precondition") == Ordering::Greater,
+            "the accuracy of the search is positive, got {accuracy}"
+        );
+        assert!(!distance.is_nan(), "a distance to decide against is a number");
+        let mut search = Search {
+            blend: self,
+            p,
+            q: self.placement.inverse().apply_point(p),
+            region: self.held_region(region),
+            accuracy,
+            best: None,
+            cap: Some(distance),
+        };
+        search.scan();
+        if search.best.is_none() {
+            // The range of u lies wholly beyond the fit, whose evaluation clamps to the cross section at its end.
+            for u in [region.min.x, region.max.x] {
+                search.point(u);
+            }
+        }
+        search.reached()
+    }
+
+    /// `region` with the range of v of a chord held to its reach, where the bounds of its spans hold.
+    fn held_region(&self, region: Box2) -> Box2 {
+        if !self.is_chord() {
+            return region;
+        }
+        let held = |v: f64| {
+            clamp_exact(
+                v,
+                -CHORD_PLACE_REACH,
+                CHORD_PLACE_REACH,
+                "a place held to the fixed ends of a chord, whose ends are the bounds",
+            )
+        };
+        Box2::new(
+            Vec2::new(region.min.x, held(region.min.y)),
+            Vec2::new(region.max.x, held(region.max.y)),
+        )
     }
 }
 
@@ -290,6 +344,25 @@ impl Search<'_> {
     /// The search over the spans of the chunks over the range of u (see [`BlendSurface::nearest`]): the place of the
     /// best candidate, refined on the surface.
     fn run(&mut self) -> Vec2 {
+        let (u0, u1) = (self.region.min.x, self.region.max.x);
+        self.scan();
+        if self.best.is_none() {
+            // The range of u lies wholly beyond the fit, whose evaluation clamps to the cross section at its end.
+            for u in [u0, u1] {
+                self.point(u);
+            }
+        }
+        self.refine_best();
+        let (at, _) = self
+            .best
+            .expect("a finite range of u meets a span of the fit or lies beyond it");
+        at
+    }
+
+    /// The spans of the chunks over the range of u, screened nearest bound first and decided (see
+    /// [`BlendSurface::nearest`]), until the bounds leave out the rest or a candidate reaches the cap
+    /// ([`Search::reached`]).
+    fn scan(&mut self) {
         let blend = self.blend;
         let (u0, u1) = (self.region.min.x, self.region.max.x);
         let search = self;
@@ -330,6 +403,9 @@ impl Search<'_> {
                 break;
             }
             screened.extend(search.screen(&indices[e].spans[k], chunks[e].1));
+            if search.reached() {
+                return;
+            }
         }
         screened.sort_by(|x: &Screened, y: &Screened| {
             compare_exact(
@@ -348,30 +424,33 @@ impl Search<'_> {
                 break;
             }
             search.decide(part);
-        }
-        if search.best.is_none() {
-            // The range of u lies wholly beyond the fit, whose evaluation clamps to the cross section at its end.
-            for u in [u0, u1] {
-                search.point(u);
+            if search.reached() {
+                return;
             }
         }
-        search.refine_best();
-        let (at, _) = search
-            .best
-            .expect("a finite range of u meets a span of the fit or lies beyond it");
-        at
     }
 
     /// True if a bound `reach` of the distance over a part of the surface lies beyond the best candidate plus the
-    /// accuracy, so that the part holds no candidate that could win.
+    /// accuracy, so that the part holds no candidate that could win, or beyond the cap, so that it holds none within
+    /// it.
     fn excludes(&self, reach: f64) -> bool {
-        self.best.is_some_and(|(_, best)| {
+        let beyond = |limit: f64| {
             compare_exact(
                 reach,
-                best + self.accuracy,
+                limit,
                 "a bound of the distance against the best candidate with the accuracy as margin for the rounding of \
-                 the bound: only a part beyond it holds no better candidate",
+                 the bound, or against the cap: only a part beyond it holds no better candidate",
             ) == Ordering::Greater
+        };
+        self.best.is_some_and(|(_, best)| beyond(best + self.accuracy)) || self.cap.is_some_and(beyond)
+    }
+
+    /// True if the best candidate lies within the cap of [`BlendSurface::within`]; false without a cap.
+    fn reached(&self) -> bool {
+        self.cap.is_some_and(|cap| {
+            self.best.is_some_and(|(_, best)| {
+                compare_exact(best, cap, "the distance of a candidate against the cap as given") != Ordering::Greater
+            })
         })
     }
 
@@ -651,6 +730,39 @@ mod tests {
                     d <= dg + MATCH,
                     "{p:?} over {region:?}: {d} at {uv:?} against {dg} at {uvg:?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_lies_within_a_distance_of_a_blend_where_its_nearest_point_does() {
+        // The special case against the general one: the decision against distances below, at and beyond that of the
+        // nearest point, beyond the accuracy of the foot.
+        let cases = [
+            (
+                growing(),
+                vec![b(0.0, 10.0, -PI, PI), b(2.0, 6.0, -0.5, 0.8)],
+                vec![-2.0, 3.3, 10.0, 12.5],
+            ),
+            (
+                rim_round(),
+                vec![b(0.5, 2.0, -PI, PI), b(0.9, 1.4, -1.5, -0.2)],
+                vec![0.2, 1.1, 2.4],
+            ),
+            (closed_rim(), vec![b(-1.0, 7.0, -PI, PI)], vec![0.0, 3.0]),
+        ];
+        let margin = 1e-6;
+        for (s, regions, us) in cases {
+            for region in regions {
+                for p in points_about(&s, &us) {
+                    let (_, d) = s.nearest(p, region, ACCURACY);
+                    assert!(s.within(p, region, d + margin, ACCURACY), "{p:?} in {region:?} at {d}");
+                    assert!(!s.within(p, region, d - margin, ACCURACY), "{p:?} in {region:?} at {d}");
+                    assert!(s.within(p, region, d + 10.0, ACCURACY));
+                    if d > 1.0 {
+                        assert!(!s.within(p, region, d / 2.0, ACCURACY));
+                    }
+                }
             }
         }
     }
