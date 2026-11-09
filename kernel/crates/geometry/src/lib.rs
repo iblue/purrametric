@@ -99,7 +99,7 @@ mod wave;
 #[cfg(test)]
 mod test_support;
 
-pub use approach::{APPROACH_MAX_PAIRS, Approach};
+pub use approach::{APPROACH_MAX_PAIRS, Approach, ApproachBuffers};
 pub use approximation::{Approximation, CurveApproximation, DeviationBounds, HigherDerivativeBounds};
 pub use bernstein::{NORMAL_CAPACITY, PATCH_CAPACITY, Patch, SEGMENT_CAPACITY, Segment};
 pub use blend::{

@@ -485,6 +485,23 @@ impl Surface {
         }
     }
 
+    /// True for the types built by a construction along curves, blend, sweep, loft and guided loft: their evaluations
+    /// run the construction, their enclosures come from interval arithmetic, and they have no exact polynomial pieces,
+    /// only certified Taylor patches ([`Surface::approximate`]). False for the analytic types, NURBS surfaces and
+    /// extrusions.
+    pub fn is_procedural(&self) -> bool {
+        match self {
+            Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) => true,
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Torus(_)
+            | Surface::Nurbs(_)
+            | Surface::Extrusion(_) => false,
+        }
+    }
+
     /// True where every parameter line of the surface is a line or a conic: the analytic types
     /// ([`Surface::is_analytic`]) and an extrusion of a line, a circle or an ellipse. Their enclosures and the
     /// intersections of their parameter lines with the analytic surfaces have closed forms.
@@ -1799,6 +1816,24 @@ mod tests {
         let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
         assert!(!extrusion.is_analytic());
         assert!(extrusion.has_conic_parameter_lines());
+        assert!(!extrusion.is_procedural());
+        assert!(analytic_surfaces().iter().all(|s| !s.is_procedural()));
+        // A loft between two half circles: evaluated along its sections, procedural.
+        let half = |z: f64| {
+            let frame = Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+            crate::loft_surface::LoftSection::new(
+                crate::Curve::Circle(crate::Circle::new(frame, 3.0)),
+                crate::loft_surface::SectionMap::Affine {
+                    t_start: 0.0,
+                    t_end: PI,
+                },
+            )
+        };
+        let loft = Surface::Loft(Arc::new(crate::loft_surface::LoftSurface::new(
+            vec![half(0.0), half(2.0)],
+            crate::loft_surface::LoftBlend::new(&[0.0, 2.0]),
+        )));
+        assert!(loft.is_procedural() && !loft.is_analytic());
         for surface in analytic_surfaces() {
             assert!(surface.has_conic_parameter_lines(), "{surface}");
         }

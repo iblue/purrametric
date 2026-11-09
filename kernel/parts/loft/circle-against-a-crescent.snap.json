@@ -65,12 +65,12 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 1047,
+        "CurveEvaluations": 787,
         "FaceIntersections": 2,
         "Projections": 23,
         "QuadratureIntervals": 21,
-        "SubdivisionPairs": 44,
-        "SurfaceEvaluations": 482,
+        "SubdivisionPairs": 48,
+        "SurfaceEvaluations": 346,
         "SurfaceIntersections": 2
       }
     }

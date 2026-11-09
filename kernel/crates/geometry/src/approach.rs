@@ -32,7 +32,6 @@
 //! the patch where the patch is small and the curve passes it.
 
 use std::cmp::Ordering;
-use std::rc::Rc;
 
 use pm_numerics::{Box2, Box3, Range, Vec3, compare_exact, larger_exact, smaller_exact};
 
@@ -192,10 +191,110 @@ fn clipped(mut segment: Segment<Vec3>, patch: &Patch, patch_box: &Box3, reach: f
     }
 }
 
-/// A pair of the search: a piece of the curve and a piece of the patch, shared by the halves of a curve piece.
+/// A pair of the search: a piece of the curve and a piece of the patch ([`Piece`]), shared by the halves of a curve
+/// piece.
 struct Pair {
     segment: Segment<Vec3>,
-    patch: Rc<Patch>,
+    patch: Piece,
+}
+
+/// A piece of the patch of a search: the patch itself, or the index of a cut of it in the [`Pieces`] of the search.
+#[derive(Clone, Copy)]
+enum Piece {
+    Whole,
+    Cut(usize),
+}
+
+/// Buffers for the pieces of patches that the search of places cuts ([`Patch::approaches_in`]), reused once no pair
+/// holds them and kept by the caller over many searches: a cut writes only the places in use ([`Patch::cut_into`]), so
+/// that a split copies a few coefficients, not the capacity of a patch, and a buffer is made once per caller.
+///
+/// Decision: buffers counted by the pairs that hold them and kept over the searches, not a shared pointer per piece. A
+/// piece made by a pointer copied the whole patch twice (the cut and the move to the heap), 4.6 KB of which a bicubic
+/// uses 16 places, and buffers made per search copied a patch into each: on the rounds of a library part that mitre
+/// through a wall the copies were a fifth of the start points of the general way. Rejected: a patch whose capacity
+/// follows its degree, which changes every holder of a patch (every approximation) for this one search.
+///
+/// Invariant: `holders[k]` counts the pairs of the running search that hold the buffer k; a buffer with none is in
+/// `free`. Established by [`Patch::approaches_in`], which frees every buffer when it starts.
+///
+/// # Cost
+/// A patch of about 4.6 KB per piece held at once by one search, made once.
+#[derive(Default)]
+pub struct ApproachBuffers {
+    patches: Vec<Patch>,
+    holders: Vec<usize>,
+    free: Vec<usize>,
+}
+
+/// The pieces of the patch `whole` of one search in the buffers `buffers`.
+struct Pieces<'p, 'b> {
+    whole: &'p Patch,
+    buffers: &'b mut ApproachBuffers,
+}
+
+impl<'p, 'b> Pieces<'p, 'b> {
+    /// The pieces of a search of `whole`, every buffer free.
+    fn of(whole: &'p Patch, buffers: &'b mut ApproachBuffers) -> Pieces<'p, 'b> {
+        buffers.free.clear();
+        buffers.free.extend((0..buffers.patches.len()).rev());
+        buffers.holders.iter_mut().for_each(|h| *h = 0);
+        Pieces { whole, buffers }
+    }
+
+    /// The patch of the piece `k`.
+    fn get(&self, k: Piece) -> &Patch {
+        match k {
+            Piece::Whole => self.whole,
+            Piece::Cut(i) => &self.buffers.patches[i],
+        }
+    }
+
+    /// The piece `k` cut to `part`, a new piece held by one pair.
+    ///
+    /// # Cost
+    /// The cut; a copy of a patch only where no buffer is free.
+    fn cut(&mut self, k: Piece, part: Box2) -> Piece {
+        let b = &mut *self.buffers;
+        let slot = match b.free.pop() {
+            Some(slot) => slot,
+            None => {
+                b.patches.push(*self.whole);
+                b.holders.push(0);
+                b.patches.len() - 1
+            }
+        };
+        match k {
+            Piece::Whole => self.whole.cut_into(part, &mut b.patches[slot]),
+            Piece::Cut(i) if i < slot => {
+                let (low, high) = b.patches.split_at_mut(slot);
+                low[i].cut_into(part, &mut high[0]);
+            }
+            Piece::Cut(i) => {
+                let (low, high) = b.patches.split_at_mut(i);
+                high[0].cut_into(part, &mut low[slot]);
+            }
+        }
+        b.holders[slot] = 1;
+        Piece::Cut(slot)
+    }
+
+    /// One more pair holds the piece `k`.
+    fn hold(&mut self, k: Piece) {
+        if let Piece::Cut(i) = k {
+            self.buffers.holders[i] += 1;
+        }
+    }
+
+    /// One pair fewer holds the piece `k`.
+    fn release(&mut self, k: Piece) {
+        if let Piece::Cut(i) = k {
+            self.buffers.holders[i] -= 1;
+            if self.buffers.holders[i] == 0 {
+                self.buffers.free.push(i);
+            }
+        }
+    }
 }
 
 impl Patch {
@@ -214,9 +313,28 @@ impl Patch {
     ///
     /// # Cost
     /// Per pair two boxes of points, an oriented box of the patch piece and six clips, O(degree²) each; a split of the
-    /// patch allocates a patch (about 4.6 KB) per quarter, the halves of a curve piece share theirs. About
+    /// patch cuts the coefficients in use into a buffer freed by an earlier pair ([`ApproachBuffers`], made for the one
+    /// search), the halves of a curve piece share theirs. About
     /// log₂(length / size) levels per place; at most [`APPROACH_MAX_PAIRS`] pairs. No evaluation of a surface.
     pub fn approaches(&self, segment: &Segment<Vec3>, reach: f64, size: f64) -> Vec<Approach> {
+        self.approaches_in(segment, reach, size, &mut ApproachBuffers::default())
+    }
+
+    /// [`Patch::approaches`] with the buffers `buffers` for the pieces of the patch, which a caller of many searches
+    /// keeps over them ([`ApproachBuffers`]).
+    ///
+    /// # Preconditions
+    /// As for [`Patch::approaches`].
+    ///
+    /// # Cost
+    /// As for [`Patch::approaches`], without making a buffer where one is free.
+    pub fn approaches_in(
+        &self,
+        segment: &Segment<Vec3>,
+        reach: f64,
+        size: f64,
+        buffers: &mut ApproachBuffers,
+    ) -> Vec<Approach> {
         assert!(
             reach.is_finite()
                 && size.is_finite()
@@ -225,9 +343,10 @@ impl Patch {
             "a search for places needs a finite reach ≥ 0 and size > 0, got {reach} and {size}"
         );
         let mut found = Vec::new();
+        let mut pieces = Pieces::of(self, buffers);
         let mut pairs = vec![Pair {
             segment: *segment,
-            patch: Rc::new(*self),
+            patch: Piece::Whole,
         }];
         let mut made = 1;
         let fits = |b: &Box3| {
@@ -237,9 +356,11 @@ impl Patch {
                 "the size of a piece against the size asked, a bound of the search",
             ) != Ordering::Greater
         };
-        while let Some(Pair { segment, patch }) = pairs.pop() {
+        while let Some(Pair { segment, patch: k }) = pairs.pop() {
+            let patch = pieces.get(k);
             let patch_box = Box3::from_points(patch.hull());
-            let Some(segment) = clipped(segment, &patch, &patch_box, reach) else {
+            let Some(segment) = clipped(segment, patch, &patch_box, reach) else {
+                pieces.release(k);
                 continue;
             };
             let curve_box = Box3::from_points(segment.hull());
@@ -253,6 +374,7 @@ impl Patch {
                     uv: patch.region(),
                     gap: on_curve.dist(on_patch),
                 });
+                pieces.release(k);
                 continue;
             }
             let split_curve = compare_exact(
@@ -262,22 +384,22 @@ impl Patch {
             ) == Ordering::Greater;
             if split_curve {
                 let middle = (segment.t0 + segment.t1) / 2.0;
+                pieces.hold(k);
                 pairs.push(Pair {
                     segment: segment.subdivided(middle, segment.t1),
-                    patch: Rc::clone(&patch),
+                    patch: k,
                 });
                 pairs.push(Pair {
                     segment: segment.subdivided(segment.t0, middle),
-                    patch,
+                    patch: k,
                 });
                 made += 2;
             } else {
                 for quarter in patch.region().quarters().into_iter().rev() {
-                    pairs.push(Pair {
-                        segment,
-                        patch: Rc::new(patch.subdivided(quarter)),
-                    });
+                    let cut = pieces.cut(k, quarter);
+                    pairs.push(Pair { segment, patch: cut });
                 }
+                pieces.release(k);
                 made += 4;
             }
         }
@@ -439,6 +561,20 @@ mod tests {
         assert_eq!(r.len(), 3, "{r:?}");
         for ((lo, hi), root) in r.iter().zip([0.2, 0.5, 0.8]) {
             assert!(*lo <= root + 1e-9 && *hi >= root - 1e-9, "{r:?}");
+        }
+    }
+
+    #[test]
+    fn searches_that_share_their_buffers_find_what_each_finds_alone() {
+        // The general case: each search with buffers of its own. Kept buffers, reused by the next search, change
+        // nothing, also where a later search splits the patch more often than an earlier one.
+        let cross = Segment::polynomial(2.0, 4.0, &[Vec3::new(0.3, 0.4, -1.0), Vec3::new(0.5, 0.6, 1.0)]);
+        let flat = Segment::polynomial(0.0, 1.0, &[Vec3::new(0.0, 0.5, -5e-5), Vec3::new(1.0, 0.5, 5e-5)]);
+        let mut buffers = ApproachBuffers::default();
+        for (segment, reach, size) in [(&cross, 1e-6, 1e-3), (&flat, 1e-5, 0.05), (&cross, 1e-6, 1e-4)] {
+            let alone = square().approaches(segment, reach, size);
+            assert!(!alone.is_empty());
+            assert_eq!(square().approaches_in(segment, reach, size, &mut buffers), alone);
         }
     }
 

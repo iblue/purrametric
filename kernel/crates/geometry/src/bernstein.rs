@@ -841,14 +841,32 @@ impl Patch {
     /// Per column and row two steps of de Casteljau, O(degree³) for the patch; one copy of the patch.
     pub fn subdivided(&self, part: Box2) -> Patch {
         let mut out = *self;
+        self.cut_into(part, &mut out);
+        out
+    }
+
+    /// [`Patch::subdivided`] into `out`, whose places beyond those of this patch are left as they are: only the places
+    /// in use are written, so that a search that cuts many patches reuses its buffers without copying their capacity.
+    ///
+    /// Decision: a buffer of the caller, not a patch whose capacity follows its degree. A patch is `Copy` and is held
+    /// by value by every approximation; the copies of its 144 places, not the arithmetic, were most of the search of
+    /// places of a curve near a patch ([`Patch::approaches`]), which cuts a patch per split. Rejected: a capacity per
+    /// degree, which changes every holder of a patch for the one search that copies them.
+    ///
+    /// # Cost
+    /// As [`Patch::subdivided`], without the copy of the patch.
+    pub fn cut_into(&self, part: Box2, out: &mut Patch) {
+        out.degree_u = self.degree_u;
+        out.degree_v = self.degree_v;
+        out.rational = self.rational;
         let mut points = [Vec3::ZERO; SEGMENT_CAPACITY];
         let mut weights = [1.0; SEGMENT_CAPACITY];
         let (nu, nv) = (self.degree_u + 1, self.degree_v + 1);
         let along_u = (self.region.min.x, self.region.max.x);
         for j in 0..nv {
             for i in 0..nu {
-                let k = out.index(i, j);
-                (points[i], weights[i]) = (out.points[k], out.weights[k]);
+                let k = self.index(i, j);
+                (points[i], weights[i]) = (self.points[k], self.weights[k]);
             }
             cut_coefficients(&mut points[..nu], &mut weights[..nu], along_u, (part.min.x, part.max.x));
             for i in 0..nu {
@@ -871,7 +889,6 @@ impl Patch {
             }
         }
         out.region = part;
-        out
     }
 
     /// The projected points H / w: the piece lies in their convex hull.
@@ -1305,6 +1322,46 @@ mod tests {
         let (lo, hi) = (eval_patch(&p, 0.25, 0.5), eval_patch(&p, 0.75, 0.6));
         let b = Box3::from_points(q.hull());
         assert!(b.max.z - b.min.z <= (hi.z - lo.z).abs() + 1e-12, "{b:?}");
+    }
+
+    #[test]
+    fn a_patch_cut_into_a_used_buffer_is_the_subdivided_patch() {
+        // A rational patch of degree 2 × 1 cut into a buffer that held a patch of higher degree: the places in use are
+        // those of the general case, the patch subdivided anew.
+        let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 2.0));
+        let mut p = Patch::new(2, 1, region, true);
+        for i in 0..=2 {
+            for j in 0..=1 {
+                let k = p.index(i, j);
+                p.points[k] = Vec3::new(i as f64, (i * j) as f64 + 0.5 * j as f64, (i + 3 * j) as f64 * 0.7);
+                p.weights[k] = 1.0 + 0.25 * (i + j) as f64;
+            }
+        }
+        let mut out = Patch::new(3, 3, Box2::new(Vec2::new(5.0, 5.0), Vec2::new(6.0, 6.0)), false);
+        out.points.fill(Vec3::new(9.0, 9.0, 9.0));
+        let part = Box2::new(Vec2::new(0.25, 0.5), Vec2::new(0.75, 0.6));
+        p.cut_into(part, &mut out);
+        let fresh = p.subdivided(part);
+        assert_eq!(
+            (out.degree_u, out.degree_v, out.rational, out.region),
+            (2, 1, true, part)
+        );
+        for i in 0..=2 {
+            for j in 0..=1 {
+                let k = fresh.index(i, j);
+                assert_eq!(
+                    (out.points[k], out.weights[k]),
+                    (fresh.points[k], fresh.weights[k]),
+                    "({i}, {j})"
+                );
+            }
+        }
+        for (u, v) in [(0.25, 0.5), (0.5, 0.55), (0.75, 0.6)] {
+            assert!(
+                (eval_patch(&out, u, v) - eval_patch(&p, u, v)).length() < 1e-14,
+                "at ({u}, {v})"
+            );
+        }
     }
 
     #[test]

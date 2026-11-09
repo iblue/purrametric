@@ -8,8 +8,8 @@
 //! [`Search::patch_rim_roots`], or per line [`Search::line_rim_starts`].
 
 use pm_geometry::{
-    Approximation, Curve, CurveEval, DISTANCE_LIPSCHITZ, GuidePoint, Implicit, NormalCone, Segment, Side, Surface,
-    SurfaceEval, SurfaceSide,
+    ApproachBuffers, Approximation, Curve, CurveEval, DISTANCE_LIPSCHITZ, GuidePoint, Implicit, NormalCone, Segment,
+    Side, Surface, SurfaceEval, SurfaceSide,
 };
 use std::cmp::Ordering;
 
@@ -981,6 +981,7 @@ impl Search<'_> {
             let (patched, exact): (Vec<usize>, Vec<usize>) =
                 meeting.iter().partition(|&&i| tree.approximation(i).is_some());
             let mut general = exact;
+            let mut buffers = ApproachBuffers::default();
             let mut open = if patched.is_empty() { Vec::new() } else { vec![(t0, t1)] };
             while let Some((s0, s1)) = open.pop() {
                 let Some(piece) = curve.approximate(s0, s1) else {
@@ -1019,7 +1020,7 @@ impl Search<'_> {
                             t1: s1,
                             other: tree.piece(i),
                         };
-                        self.patch_rim_starts(rim, &rim_piece, approximation, starts);
+                        self.patch_rim_starts(rim, &rim_piece, approximation, &mut buffers, starts);
                     }
                 }
             }

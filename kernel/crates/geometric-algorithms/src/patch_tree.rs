@@ -44,18 +44,28 @@ pub(crate) const NODE_APPROXIMATION_SHARE: f64 = 1.0 / 64.0;
 /// remainder.
 const DEVIATION_FALL_PER_SPLIT: f64 = 16.0;
 
-/// The share of the diagonal of a piece of a curve (a rim of a node, a piece of an edge) below which the places where
+/// The share of the diagonal of a piece of a curve (a piece of an edge against a surface) below which the places where
 /// it comes near the patch of a node of a surface need not be told apart: 1/8. A place is a start value of Newton, and
-/// the places that follow each other along the rim form one run with one solve. Where the rim crosses the other patch,
+/// the places that follow each other along the piece form one run with one solve. Where the piece crosses the patch,
 /// the clip converges to the band of the crossing whatever this share is, so it bounds only the places where the clip
-/// does not converge: a rim that runs within the reach of the other patch for a long way (two surfaces at a small angle
-/// over the leaf), whose places along the rim and across the patch number about the square of the inverse share. Two
-/// crossings of a rim closer than this lie in one run only where the rim stays within the reach between them, and the
-/// band about the point of the first then explains the second as well (see the search of the start points of two
-/// surfaces on patches, and of the points of a curve and a surface). Measured: 1/64 made some 500 places per rim of the
-/// leaves at the bottom of a mitre of two rounds (library part 00537991), about a thousand pairs of pieces each and
-/// three times the time of the whole fillet; 1/8 makes at most about 64 and found the same start points.
+/// does not converge: a piece that runs within the reach of the patch for a long way, whose places along the piece and
+/// across the patch number about the square of the inverse share. Two crossings closer than this lie in one run only
+/// where the piece stays within the reach between them, and the band about the point of the first then explains the
+/// second as well (see the search of the points of a curve and a surface). Measured: 1/64 made some 500 places per rim
+/// of the leaves at the bottom of a mitre of two rounds (library part 00537991), about a thousand pairs of pieces each;
+/// 1/8 makes at most about 64 and found the same points. For the rims of the leaves of two surfaces see
+/// [`LEAF_RIM_PLACE_SHARE`].
 pub(crate) const RIM_PLACE_SHARE: f64 = 1.0 / 8.0;
+
+/// [`RIM_PLACE_SHARE`] for the rims of the leaves of two surfaces, each searched against the patch of the other node of
+/// its leaf (see the search of the start points of two surfaces on patches): 1/4. A run of places has one solve, and
+/// the places beyond the band about its point form runs of their own, so a coarser place loses no crossing. Decision:
+/// coarser than for the pieces of a curve, whose intersections with a surface are points of the result and not start
+/// points of tracing. Measured in instructions of whole parts against 1/8: the mitre of two rounds (library part
+/// 00537991), whose rims run within the reach of the other patch for long stretches, 14.5 · 10⁹ against 21.2 · 10⁹
+/// (1/8 made 6.6 places and 18 pairs of pieces per rim, 48 ms for the rims of one intersection); the fillet of bug
+/// report 224052 11.9 · 10⁹ against 12.7 · 10⁹. Rejected: 1/2, 12.4 · 10⁹ on the mitre but 13.3 · 10⁹ on that fillet.
+pub(crate) const LEAF_RIM_PLACE_SHARE: f64 = 1.0 / 4.0;
 
 /// The factor on the width of the band about a crossing of a rim with the other surface in which the rim stays within
 /// the reach of it, reach / (|S_t| · sin θ) to first order: two, for the second order of both surfaces across the band,
@@ -126,8 +136,9 @@ enum PatchState {
 enum Sources {
     /// The exact enclosures on every node, met with those of its patch where it is worth one ([`NodeBounds::of`]).
     Meet,
-    /// The patch alone where there is one, cut from the parent where it has one ([`Tree::patched`]).
-    Patches,
+    /// The patch alone where there is one, cut from the parent where it has one ([`Tree::patched`]), each node halved
+    /// (`halves`) or quartered like the nodes of [`Tree::new`].
+    Patches { halves: bool },
 }
 
 impl NodeBounds {
@@ -442,7 +453,18 @@ impl<'s> Tree<'s> {
     /// # Preconditions
     /// As for [`Tree::new`].
     pub(crate) fn patched(surface: &'s Surface, range: Box2) -> Tree<'s> {
-        Tree::with_sources(surface, range, Sources::Patches)
+        Tree::with_sources(surface, range, Sources::Patches { halves: true })
+    }
+
+    /// [`Tree::patched`] with its nodes quartered (or halved where long and narrow) as those of [`Tree::new`]: for the
+    /// pairs of two trees, which split one node at a time, where a half of a node splits the other node of its pair as
+    /// often as a quarter would. Measured with blends enclosed by their patches: the halves made about a third more
+    /// pairs on the blend bands of the intersection tests.
+    ///
+    /// # Preconditions
+    /// As for [`Tree::new`].
+    pub(crate) fn patched_in_quarters(surface: &'s Surface, range: Box2) -> Tree<'s> {
+        Tree::with_sources(surface, range, Sources::Patches { halves: false })
     }
 
     /// The tree of `surface` over `range` enclosed from `sources`, only its root yet.
@@ -473,7 +495,7 @@ impl<'s> Tree<'s> {
         node.bounds.get_or_init(|| {
             let (bounds, patch) = match self.sources {
                 Sources::Meet => NodeBounds::of(self.surface, node.piece, node.predicted, false),
-                Sources::Patches => self.of_patches(node),
+                Sources::Patches { .. } => self.of_patches(node),
             };
             node.patch.set(patch).expect("the patch is set with the bounds, once");
             bounds
@@ -680,7 +702,7 @@ impl<'s> Tree<'s> {
         };
         // A tree enclosed by its patches halves by the bounds of the speeds of its patch where that fits the node, and
         // by the speeds of the surface at the middle where it has none, as its search halved its pieces before.
-        let rates = if self.sources == Sources::Patches {
+        let rates = if matches!(self.sources, Sources::Patches { .. }) {
             match self.approximation(i) {
                 Some(_) if !self.bounds(i).deviation_exceeds_node() => self
                     .bounds(i)
@@ -709,7 +731,7 @@ impl<'s> Tree<'s> {
         // a coarse patch of such a tree is refreshed or inherited, not avoided, and a surface of conic parameter lines
         // has no patch anywhere. Moved at a coarse node, the halves ran along the spans of the fit of a blend into the
         // place where its cross section degenerates, beyond the limit of the nodes.
-        let patches = self.sources == Sources::Patches;
+        let patches = matches!(self.sources, Sources::Patches { .. });
         let missing = self.approximation(i).is_none();
         let moved = if patches {
             missing && !self.surface.has_conic_parameter_lines()
@@ -722,7 +744,7 @@ impl<'s> Tree<'s> {
             at_v = v.unwrap_or(at_v);
         }
         // A tree enclosed by its patches halves its nodes across the longer direction (see [`Tree::patched`]).
-        let halved_along_u = (self.sources == Sources::Patches).then(|| {
+        let halved_along_u = (self.sources == Sources::Patches { halves: true }).then(|| {
             compare_exact(
                 lu,
                 lv,
@@ -1139,6 +1161,34 @@ mod tests {
             // The general case: its own approximation from scratch.
             let fresh = s.approximate(piece).expect("a Taylor patch");
             assert_eq!(own.deviation, fresh.deviation.position);
+        }
+    }
+
+    #[test]
+    fn a_tree_patched_in_quarters_quarters_its_nodes_where_a_tree_of_halves_halves_them() {
+        let s = box_blend();
+        let range = s.domain(Box2::new(Vec2::new(0.0, -10.0), Vec2::new(10.0, 10.0))).range;
+        // A square of the parameters within the range.
+        let side = (range.max.x - range.min.x).min(range.max.y - range.min.y);
+        let range = Box2::new(range.min, range.min + Vec2::new(side, side));
+        let mut halves = Tree::patched(&s, range);
+        assert_eq!(halves.children(Tree::ROOT).len(), 2);
+        let mut tree = Tree::patched_in_quarters(&s, range);
+        assert!(tree.bounds(Tree::ROOT).patched);
+        let kids = tree.children(Tree::ROOT);
+        let mid = range.center();
+        let quarters = [
+            Box2::new(range.min, mid),
+            Box2::new(Vec2::new(mid.x, range.min.y), Vec2::new(range.max.x, mid.y)),
+            Box2::new(Vec2::new(range.min.x, mid.y), Vec2::new(mid.x, range.max.y)),
+            Box2::new(mid, range.max),
+        ];
+        assert_eq!(pieces(&tree, kids.clone()), quarters);
+        let kids: Vec<usize> = kids.collect();
+        for &k in &kids {
+            // Cut from the patch of the root, refreshed with its own, as in a tree of halves.
+            assert!(tree.inherited(k) && tree.approximation(k).is_some());
+            assert!(tree.refresh(k) && !tree.inherited(k));
         }
     }
 

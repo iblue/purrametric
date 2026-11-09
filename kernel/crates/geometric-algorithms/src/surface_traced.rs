@@ -183,9 +183,10 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Approach, Approximation, BlendSurface, Condition, Curve, CurveEval, Direction, DomainLimit, GUIDE_PIECE_POINTS,
-    GuideNode, GuidePoint, IntersectionCurve, Line2, PCurve, PCurveEval, ParameterAxis, Segment, Side, SupportSide,
-    Surface, SurfaceCurve, SurfaceEval, SurfacePair, SurfaceSide, TouchZone, WaveZeros, covers_period, unroll,
+    Approach, ApproachBuffers, Approximation, BlendSurface, Condition, Curve, CurveEval, Direction, DomainLimit,
+    GUIDE_PIECE_POINTS, GuideNode, GuidePoint, IntersectionCurve, Line2, PCurve, PCurveEval, ParameterAxis, Segment,
+    Side, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfacePair, SurfaceSide, TouchZone, WaveZeros,
+    covers_period, unroll,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
@@ -200,7 +201,7 @@ mod sections;
 mod tubes;
 
 use crate::curve_distance::{is_longer_than, project, project_from, samples};
-use crate::patch_tree::{NodeBounds, RIM_BAND_FACTOR, RIM_PLACE_SHARE, Tree};
+use crate::patch_tree::{LEAF_RIM_PLACE_SHARE, NodeBounds, RIM_BAND_FACTOR, Tree};
 use crate::surface_distance::{self, OntoSurface};
 use crate::surface_lift::{Lift, Lifted, Pair, emit};
 use crate::surface_surface::{Geometry, Raw, Unclosed};
@@ -354,7 +355,7 @@ struct RimPiece {
     segment: Segment<Vec3>,
     /// The bound of its deviation from the rim.
     deviation: f64,
-    /// The size of the node or the piece of line the rim bounds, of which [`RIM_PLACE_SHARE`] bounds the places.
+    /// The size of the node or the piece of line the rim bounds, of which [`LEAF_RIM_PLACE_SHARE`] bounds the places.
     extent: f64,
 }
 
@@ -1895,7 +1896,24 @@ impl<'s> Search<'s> {
         found: &mut FoundTouches,
     ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
         let min_size = MIN_FEATURE_FACTOR * self.tol;
-        let mut trees = [Tree::new(self.a, self.region.uv_a), Tree::new(self.b, self.region.uv_b)];
+        // A sweep, a loft or a guided loft is enclosed by its patches, cut from the parent and refreshed where they
+        // decide nothing; every other surface meets its exact enclosures (closed forms, the hulls of a NURBS, the fit
+        // of a blend) with a patch where one is worth it. Decision: the patches alone for those types, whose exact
+        // enclosures (interval arithmetic along their curves) cost about as much as a patch and enclose less;
+        // measured in instructions of whole parts, the fillet of bug report 224626 (a blend against a guided loft)
+        // 15.8 · 10⁹ against 17.1 · 10⁹. Rejected: the same for a blend, whose pairs about the place where two of its
+        // bands touch doubled (a rounded foot of a boss cut off at the cylinder it stands on: 10,133 to 19,607 pairs,
+        // one intersection beyond the limit of the pairs); and for a NURBS surface, which splits at its knots only
+        // where a node has no patch, so that its nodes kept the Taylor patch of the root across the knots instead of
+        // its exact pieces (689 pairs against 90 on a patch of 3 × 3 spans).
+        let tree = |s: &'s Surface, range: Box2| {
+            if s.is_procedural() && !matches!(s, Surface::Blend(_)) {
+                Tree::patched_in_quarters(s, range)
+            } else {
+                Tree::new(s, range)
+            }
+        };
+        let mut trees = [tree(self.a, self.region.uv_a), tree(self.b, self.region.uv_b)];
         let mut pairs: Vec<[usize; 2]> = vec![[Tree::ROOT, Tree::ROOT]];
         let mut leaves: Vec<[usize; 2]> = Vec::new();
         let mut candidates = Vec::new();
@@ -1904,7 +1922,7 @@ impl<'s> Search<'s> {
         let mut log: Vec<(u32, PieceOutcome, Box2)> = Vec::new();
         let mut level_ends: Vec<Option<u64>> = Vec::new();
         let (mut level, mut level_end) = (0u32, 1usize);
-        while next < pairs.len() {
+        'pairs: while next < pairs.len() {
             if next == level_end {
                 if recording {
                     level_ends.push(pm_trace::Trace::now());
@@ -1930,98 +1948,122 @@ impl<'s> Search<'s> {
                         || found.holds(&[a.space, b.space]))
                     || a.parts_from(b, self.tol)
             };
-            let mut bounds = [*trees[0].bounds(pair[0]), *trees[1].bounds(pair[1])];
-            if apart(&bounds) {
-                note(PieceOutcome::Away);
-                continue;
-            }
-            // A pair the exact enclosures leave undecided is decided on the patches of its nodes, built now where
-            // they were skipped (see [`NodeBounds::of`]), and its rims are searched on them where it is a leaf.
-            if !bounds[0].patched || !bounds[1].patched {
-                bounds = [*trees[0].with_patch(pair[0]), *trees[1].with_patch(pair[1])];
+            'judge: loop {
+                let mut bounds = [*trees[0].bounds(pair[0]), *trees[1].bounds(pair[1])];
                 if apart(&bounds) {
                     note(PieceOutcome::Away);
-                    continue;
+                    continue 'pairs;
                 }
-            }
-            let [bounds_a, bounds_b] = bounds;
-            let (box_a, box_b) = (bounds_a.space, bounds_b.space);
-            // Which node to split before any other rule: the one whose deviation decides a test.
-            let splittable = |k: usize| !below_minimum_size(bounds[k].core_space.diagonal(), min_size);
-            let larger = |of: fn(&NodeBounds) -> f64| {
-                let k = match compare_exact(
-                    of(&bounds_a),
-                    of(&bounds_b),
-                    "bounds of deviations of the patches of a pair, the larger of which is split; on a tie that of a",
-                ) {
-                    Ordering::Less => 1,
-                    Ordering::Equal | Ordering::Greater => 0,
+                // A pair the exact enclosures leave undecided is decided on the patches of its nodes, built now where
+                // they were skipped (see [`NodeBounds::of`]), and its rims are searched on them where it is a leaf.
+                if !bounds[0].patched || !bounds[1].patched {
+                    bounds = [*trees[0].with_patch(pair[0]), *trees[1].with_patch(pair[1])];
+                    if apart(&bounds) {
+                        note(PieceOutcome::Away);
+                        continue 'pairs;
+                    }
+                }
+                let [bounds_a, bounds_b] = bounds;
+                let (box_a, box_b) = (bounds_a.space, bounds_b.space);
+                // Which node to split before any other rule: the one whose deviation decides a test.
+                let splittable = |k: usize| !below_minimum_size(bounds[k].core_space.diagonal(), min_size);
+                let larger = |of: fn(&NodeBounds) -> f64| {
+                    let k = match compare_exact(
+                        of(&bounds_a),
+                        of(&bounds_b),
+                        "bounds of deviations of the patches of a pair, the larger of which is split; a tie takes a",
+                    ) {
+                        Ordering::Less => 1,
+                        Ordering::Equal | Ordering::Greater => 0,
+                    };
+                    [k, 1 - k].into_iter().find(|&k| splittable(k))
                 };
-                [k, 1 - k].into_iter().find(|&k| splittable(k))
-            };
-            let core_apart = bounds_a.patched
-                && bounds_b.patched
-                && (!bounds_a
-                    .core_space
-                    .expanded(self.tol)
-                    .intersects(&bounds_b.core_space.expanded(self.tol))
-                    || bounds_a.oriented.parts_from(&bounds_b.oriented, self.tol));
-            // Apart without the widening, together with it: undecided only for the deviations.
-            let undecided = if core_apart { larger(|b| b.deviation) } else { None };
-            let refine = if undecided.is_some() {
-                undecided
-            } else if bounds_a.cone.is_separated(&bounds_b.cone) {
-                let coarse = [bounds_a.is_coarse(), bounds_b.is_coarse()];
-                let refine = larger(|b| b.deviation)
-                    .filter(|&k| coarse[k])
-                    .or_else(|| (0..2).find(|&k| coarse[k] && splittable(k)));
-                if refine.is_none() {
-                    note(PieceOutcome::Leaf);
-                    leaves.push(pair);
-                    continue;
+                let core_apart = bounds_a.patched
+                    && bounds_b.patched
+                    && (!bounds_a
+                        .core_space
+                        .expanded(self.tol)
+                        .intersects(&bounds_b.core_space.expanded(self.tol))
+                        || bounds_a.oriented.parts_from(&bounds_b.oriented, self.tol));
+                // Apart without the widening, together with it: undecided only for the deviations.
+                let undecided = if core_apart { larger(|b| b.deviation) } else { None };
+                let refine = if undecided.is_some() {
+                    undecided
+                } else if bounds_a.cone.is_separated(&bounds_b.cone) {
+                    let coarse = [bounds_a.is_coarse(), bounds_b.is_coarse()];
+                    let refine = larger(|b| b.deviation)
+                        .filter(|&k| coarse[k])
+                        .or_else(|| (0..2).find(|&k| coarse[k] && splittable(k)));
+                    if refine.is_none() {
+                        note(PieceOutcome::Leaf);
+                        leaves.push(pair);
+                        continue 'pairs;
+                    }
+                    refine
+                } else if bounds_a.core_cone.is_separated(&bounds_b.core_cone) {
+                    // Separated without the widening of the cones, not with it: undecided only for the angles.
+                    larger(|b| b.angle)
+                } else {
+                    None
+                };
+                // The size of a node: the box of its patch, or the exact box where that is smaller (a patch met with
+                // the exact enclosures, see [`Tree::patched`]).
+                let size = |b: &NodeBounds| {
+                    smaller_exact(
+                        b.core_space.diagonal(),
+                        b.space.diagonal(),
+                        "two boxes that both hold the node, the smaller of which measures it; a tie changes nothing",
+                    )
+                };
+                if refine.is_none()
+                    && below_minimum_size(size(&bounds_a), min_size)
+                    && below_minimum_size(size(&bounds_b), min_size)
+                {
+                    note(PieceOutcome::Suspicious);
+                    if let Some(c) = self.suspicious(GuidePoint {
+                        position: (box_a.center() + box_b.center()) * 0.5,
+                        uv_a: piece_a.center(),
+                        uv_b: piece_b.center(),
+                    }) {
+                        self.bottom_touch(&c.point, hints, zones, touches, found)?;
+                        candidates.push(c);
+                    }
+                    continue 'pairs;
                 }
-                refine
-            } else if bounds_a.core_cone.is_separated(&bounds_b.core_cone) {
-                // Separated without the widening of the cones, not with it: undecided only for the angles.
-                larger(|b| b.angle)
-            } else {
-                None
-            };
-            if refine.is_none()
-                && below_minimum_size(bounds_a.core_space.diagonal(), min_size)
-                && below_minimum_size(bounds_b.core_space.diagonal(), min_size)
-            {
-                note(PieceOutcome::Suspicious);
-                if let Some(c) = self.suspicious(GuidePoint {
-                    position: (box_a.center() + box_b.center()) * 0.5,
-                    uv_a: piece_a.center(),
-                    uv_b: piece_b.center(),
-                }) {
-                    self.bottom_touch(&c.point, hints, zones, touches, found)?;
-                    candidates.push(c);
+                let split = refine.unwrap_or_else(|| {
+                    match compare_exact(
+                        bounds_a.core_space.diagonal(),
+                        bounds_b.core_space.diagonal(),
+                        "the sizes of the pieces of a pair, the larger of which is split; on a tie that of a",
+                    ) {
+                        Ordering::Less => 1,
+                        Ordering::Equal | Ordering::Greater => 0,
+                    }
+                });
+                // A node with an inherited patch takes its own before it is split where its deviation leaves the pair
+                // undecided or exceeds the node; the pair is judged again at once, not queued as a pair of its own,
+                // which counted it twice against the limit of the pairs. Decision: not also where the patch is only
+                // coarse for the node, as the implicit way refreshes it: there the pair is split anyway, and the
+                // children take their own patches where they need them. Measured in user cycles of
+                // whole parts, with blends among the patched types: the fillets of bug reports 224052 and 224626 5.7
+                // and 5.4 · 10⁹ against 7.4 and 7.4 · 10⁹ with the coarse ones refreshed.
+                let node = pair[split];
+                let worth = refine.is_some() || bounds[split].deviation_exceeds_node();
+                if worth && trees[split].refresh(node) {
+                    continue 'judge;
                 }
-                continue;
+                let children = trees[split].children(pair[split]);
+                if pairs.len() + children.len() > SUBDIVISION_MAX_PAIRS {
+                    return Err(IntersectionError::NotConverged(box_a.center()));
+                }
+                note(PieceOutcome::Split);
+                pairs.extend(children.map(|k| {
+                    let mut child = pair;
+                    child[split] = k;
+                    child
+                }));
+                break;
             }
-            let split = refine.unwrap_or_else(|| {
-                match compare_exact(
-                    bounds_a.core_space.diagonal(),
-                    bounds_b.core_space.diagonal(),
-                    "the sizes of the pieces of a pair, the larger of which is split; on a tie that of a",
-                ) {
-                    Ordering::Less => 1,
-                    Ordering::Equal | Ordering::Greater => 0,
-                }
-            });
-            let children = trees[split].children(pair[split]);
-            if pairs.len() + children.len() > SUBDIVISION_MAX_PAIRS {
-                return Err(IntersectionError::NotConverged(box_a.center()));
-            }
-            note(PieceOutcome::Split);
-            pairs.extend(children.map(|k| {
-                let mut child = pair;
-                child[split] = k;
-                child
-            }));
         }
         if recording {
             level_ends.push(pm_trace::Trace::now());
@@ -2103,6 +2145,7 @@ impl<'s> Search<'s> {
             )
         });
         patch_rims.dedup_by(|(x, _, _, i), (y, _, _, j)| key(x, *i) == key(y, *j));
+        let mut buffers = ApproachBuffers::default();
         for &(rim, at, own, partner) in &patch_rims {
             let (own_tree, partner_tree) = match rim.line.side {
                 Side::A => (&trees[0], &trees[1]),
@@ -2116,7 +2159,7 @@ impl<'s> Search<'s> {
                 deviation: own.deviation.position,
                 extent: Box3::from_points(own.patch.hull()).diagonal(),
             };
-            self.patch_rim_starts(rim, &piece, other, &mut starts);
+            self.patch_rim_starts(rim, &piece, other, &mut buffers, &mut starts);
             searched.push(rim);
         }
         rims.sort_by(|(x, i), (y, j)| {
@@ -2165,10 +2208,10 @@ impl<'s> Search<'s> {
     /// stretch of them that follows each other is a run again. A run without a point (the corrector fails, or ends off
     /// the rim) is a near miss.
     ///
-    /// The places are no finer than [`RIM_PLACE_SHARE`] of the extent of the piece (the diagonal of the node of the
-    /// rim), at least the reach: they are only start values, and two crossings that close fall into one run only where
-    /// the rim stays within the reach between them, where the band about the first explains the second only if they are
-    /// one crossing as far as the band can tell.
+    /// The places are no finer than [`LEAF_RIM_PLACE_SHARE`] of the extent of the piece (the diagonal of the node of
+    /// the rim), at least the reach: they are only start values, and two crossings that close fall into one run only
+    /// where the rim stays within the reach between them, where the band about the first explains the second only if
+    /// they are one crossing as far as the band can tell.
     ///
     /// Decision: one solve per run and per stretch the band of its point leaves over, not per place. A run of a flat
     /// crossing has as many places as its band is wider than a place, all of which the corrector would pull to the
@@ -2177,7 +2220,14 @@ impl<'s> Search<'s> {
     /// # Cost
     /// The search of places on the polynomials; per run (and stretch left over) one Newton solve on the exact surfaces
     /// and, where it converges, their first derivatives at its point.
-    fn patch_rim_starts(&self, rim: Rim, piece: &RimPiece, other: &Approximation, starts: &mut Vec<GuidePoint>) {
+    fn patch_rim_starts(
+        &self,
+        rim: Rim,
+        piece: &RimPiece,
+        other: &Approximation,
+        buffers: &mut ApproachBuffers,
+        starts: &mut Vec<GuidePoint>,
+    ) {
         let Rim {
             line:
                 RimLine {
@@ -2193,11 +2243,11 @@ impl<'s> Search<'s> {
         let segment = piece.segment;
         let reach = piece.deviation + other.deviation.position + self.tol;
         let size = larger_exact(
-            RIM_PLACE_SHARE * piece.extent,
+            LEAF_RIM_PLACE_SHARE * piece.extent,
             reach,
             "a size of the places and the reach, the larger of which bounds them; a tie changes nothing",
         );
-        let places = other.patch.approaches(&segment, reach, size);
+        let places = other.patch.approaches_in(&segment, reach, size, buffers);
         let uv_at = |t: f64| Vec2::ZERO.with_component(axis, t).with_component(across, across_at);
         let condition = Condition::Parameter {
             side,
@@ -7835,7 +7885,7 @@ mod tests {
                 deviation: own.deviation.position,
                 extent: Box3::from_points(own.patch.hull()).diagonal(),
             };
-            search.patch_rim_starts(rim, &piece, other, &mut starts);
+            search.patch_rim_starts(rim, &piece, other, &mut ApproachBuffers::default(), &mut starts);
             starts.sort_by(|p, q| p.uv_a.y.total_cmp(&q.uv_a.y));
             starts
         };
