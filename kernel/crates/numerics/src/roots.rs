@@ -60,7 +60,8 @@ impl Roots {
     ///
     /// Newton, safeguarded by bisection: a Newton step that leaves the bracket, or a step after which the bracket did
     /// not shrink by half, is replaced by halving. Done when |f(x)| < `target` or when the bracket is within the
-    /// parameter resolution; it thereby converges for every continuous `f`.
+    /// parameter resolution; it thereby converges for every continuous `f`. The search starts at the end with the
+    /// smaller |f|, whose value it has from the ends.
     ///
     /// # Parameters
     /// - `f`: the function; returns f(t) and f'(t) at t. The derivative only proposes Newton steps, so a rough one
@@ -92,6 +93,28 @@ impl Roots {
     /// assert!((root - 1.414_213_562_373).abs() < 1e-9);
     /// ```
     pub fn find_in(mut f: impl FnMut(f64) -> (f64, f64), a: f64, b: f64, target: f64) -> Result<f64, SolveError> {
+        let (fa, fb) = (f(a), f(b));
+        Self::find_in_from(f, (a, fa), (b, fb), target)
+    }
+
+    /// [`Roots::find_in`] with the values and derivatives of `f` at the ends of the bracket known, `a` = (a, (f(a),
+    /// f'(a))) and `b` alike: for a caller that has them from the values that showed the change of sign, which the
+    /// search then does not evaluate again.
+    ///
+    /// # Preconditions
+    /// As for [`Roots::find_in`]; the values at the ends are those of `f`.
+    ///
+    /// # Errors
+    /// As for [`Roots::find_in`].
+    ///
+    /// # Cost
+    /// One evaluation of `f` per step after the first, no allocation.
+    pub fn find_in_from(
+        mut f: impl FnMut(f64) -> (f64, f64),
+        a: (f64, (f64, f64)),
+        b: (f64, (f64, f64)),
+        target: f64,
+    ) -> Result<f64, SolveError> {
         if !Trace::in_detail() {
             return Self::find_in_quietly(f, a, b, target);
         }
@@ -106,6 +129,8 @@ impl Roots {
             b,
             target,
         );
+        log.insert(0, (b.0, b.1.0));
+        log.insert(0, (a.0, a.1.0));
         Trace::step(pm_trace::Module::Numerics, "num.find-in", || {
             let steps: Vec<String> = log
                 .iter()
@@ -124,8 +149,13 @@ impl Roots {
         result
     }
 
-    /// [`Roots::find_in`] without a step.
-    fn find_in_quietly(mut f: impl FnMut(f64) -> (f64, f64), a: f64, b: f64, target: f64) -> Result<f64, SolveError> {
+    /// [`Roots::find_in_from`] without a step.
+    fn find_in_quietly(
+        mut f: impl FnMut(f64) -> (f64, f64),
+        (a, (fa, dfa)): (f64, (f64, f64)),
+        (b, (fb, dfb)): (f64, (f64, f64)),
+        target: f64,
+    ) -> Result<f64, SolveError> {
         assert!(
             a < b && a.is_finite() && b.is_finite(),
             "a root is sought in a finite interval a < b, got [{a}, {b}]"
@@ -134,8 +164,6 @@ impl Roots {
             target >= 0.0,
             "the target of a root search is not negative, got {target}"
         );
-        let (fa, _) = f(a);
-        let (fb, _) = f(b);
         if fa == 0.0 {
             return Ok(a);
         }
@@ -148,11 +176,15 @@ impl Roots {
         );
         let (mut lo, mut hi) = (a, b);
         let lo_negative = fa < 0.0;
-        let mut x = if fa.abs() < fb.abs() { a } else { b };
+        let (mut x, mut known) = if fa.abs() < fb.abs() {
+            (a, Some((fa, dfa)))
+        } else {
+            (b, Some((fb, dfb)))
+        };
         let mut previous_width = f64::INFINITY;
         for _ in 0..ROOT_MAX_STEPS {
             Trace::count(Counter::RootSteps, 1);
-            let (fx, dfx) = f(x);
+            let (fx, dfx) = known.take().unwrap_or_else(|| f(x));
             if fx.is_nan() {
                 break;
             }
@@ -666,6 +698,21 @@ mod tests {
         // The derivative 0 makes every Newton step leave the bracket; bisection alone converges.
         let x = Roots::find_in(|x| (x * x * x - 0.001, 0.0), -1.0, 1.0, 0.0).expect("converges");
         assert!((x - 0.1).abs() <= 1e-11);
+    }
+
+    #[test]
+    fn find_in_from_known_ends_finds_the_root_of_find_in_without_evaluating_the_ends_again() {
+        let calls = std::cell::Cell::new(0);
+        let f = |x: f64| {
+            calls.set(calls.get() + 1);
+            (cos(x), -sin(x))
+        };
+        let x = Roots::find_in(f, 1.0, 2.0, 1e-15).expect("converges");
+        let all = calls.replace(0);
+        let ends = ((1.0, (cos(1.0), -sin(1.0))), (2.0, (cos(2.0), -sin(2.0))));
+        let y = Roots::find_in_from(f, ends.0, ends.1, 1e-15).expect("converges");
+        assert_eq!(x, y, "the same steps");
+        assert_eq!(calls.get() + 2, all, "the two ends known");
     }
 
     #[test]
