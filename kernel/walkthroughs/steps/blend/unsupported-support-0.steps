@@ -118,46 +118,38 @@ ssi.rim | circle r=0.9999999999999998 along v over [-1.5708, 0.0000] at u = 2.44
 num.isolate | depth 0: 1 parts of reach h = 0.78540, L·h + ε = 0.78540: 0 excluded, 1 halved, 0 leaves (width 1.00e-4)
 num.isolate | depth 1: 2 parts of reach h = 0.39270, L·h + ε = 0.39270: 0 excluded, 2 halved, 0 leaves (width 1.00e-4)
 num.isolate | depth 2: 4 parts of reach h = 0.19635, L·h + ε = 0.19635: 0 excluded, 4 halved, 0 leaves (width 1.00e-4)
-num.isolate | depth 3: 8 parts of reach h = 0.09817, L·h + ε = 0.09817: 0 excluded, 8 halved, 0 leaves (width 1.00e-4)
-num.isolate | depth 4: 16 parts of reach h = 0.04909, L·h + ε = 0.04909: 4 excluded, 12 halved, 0 leaves (width 1.00e-4)
-num.isolate | depth 5: 24 parts of reach h = 0.02454, L·h + ε = 0.02454: 8 excluded, 16 halved, 0 leaves (width 1.00e-4)
-num.isolate | depth 6: 32 parts of reach h = 0.01227, L·h + ε = 0.01227: 10 excluded, 22 halved, 0 leaves (width 1.00e-4)
-num.isolate | depth 7: 44 parts of reach h = 0.00614, L·h + ε = 0.00614: 14 excluded, 30 halved, 0 leaves (width 1.00e-4)
-num.isolate | depth 8: 60 parts of reach h = 0.00307, L·h + ε = 0.00307: 16 excluded, 44 halved, 0 leaves (width 1.00e-4)
-num.isolate | depth 9: 88 parts of reach h = 0.00153, L·h + ε = 0.00153: 26 excluded, 62 halved, 0 leaves (width 1.00e-4)
-num.isolate | depth 10: 124 parts of reach h = 0.00077, L·h + ε = 0.00077: 36 excluded, 88 halved, 0 leaves (width 1.00e-4)
-num.isolate | depth 11: 176 parts of reach h = 0.00038, L·h + ε = 0.00038: 52 excluded, 124 halved, 0 leaves (width 1.00e-4)
-num.isolate | depth 12: 248 parts of reach h = 0.00019, L·h + ε = 0.00019: 74 excluded, 174 halved, 0 leaves (width 1.00e-4)
-num.isolate | depth 13: 348 parts of reach h = 0.00010, L·h + ε = 0.00010: 102 excluded, 246 halved, 0 leaves (width 1.00e-4)
-num.isolate | depth 14: 492 parts of reach h = 0.00005, L·h + ε = 0.00005: 142 excluded, 0 halved, 350 leaves (width 1.00e-4)
-num.places | Touch in [-0.802176, -0.768620]
-num.find-in | 0: t = -0.80217608, f = 5.738e-3
-1: t = -0.76862025, f = -5.738e-3
-2: t = -0.80217608, f = 5.738e-3
-3: t = -0.78539659, f = -5.385e-7
-4: t = -0.79378633, f = 2.869e-3
-5: t = -0.78539797, f = -6.729e-8
-6: t = -0.78959215, f = 1.434e-3
-7: t = -0.78749506, f = 7.172e-4
-8: t = -0.78539816, f = -1.051e-9
-9: t = -0.78644661, f = 3.586e-4
-10: t = -0.78592238, f = 1.793e-4
-11: t = -0.78539816, f = -1.642e-11
-12: t = -0.78566027, f = 8.965e-5
-13: t = -0.78539816, f = -2.053e-12
-14: t = -0.78552922, f = 4.482e-5
-15: t = -0.78539816, f = -2.566e-13
-16: t = -0.78546369, f = 2.241e-5
-17: t = -0.78543093, f = 1.121e-5
-18: t = -0.78539816, f = -4.025e-15
-19: t = -0.78541455, f = 5.603e-6
-20: t = -0.78539816, f = -4.996e-16
-21: t = -0.78540635, f = 2.801e-6
-22: t = -0.78540226, f = 1.401e-6
-23: t = -0.78539816, f = -2.776e-17
-24: t = -0.78540021, f = 7.004e-7
-25: t = -0.78539816, f = 0.000e0
-ssi.touch | touch over [-0.802176, -0.768620], f -4.814e-5 .. -4.814e-5: 0 crossings
+num.isolate | depth 3: 8 parts of reach h = 0.09817, L·h + ε = 0.09817: 6 excluded, 2 halved, 0 leaves (width 1.00e-4)
+num.isolate | depth 4: 4 parts of reach h = 0.04909, L·h + ε = 0.04909: 2 excluded, 2 halved, 0 leaves (width 1.00e-4)
+num.isolate | depth 5: 4 parts of reach h = 0.02454, L·h + ε = 0.02454: 2 excluded, 2 halved, 0 leaves (width 1.00e-4)
+num.isolate | depth 6: 4 parts of reach h = 0.01227, L·h + ε = 0.01227: 2 excluded, 2 halved, 0 leaves (width 1.00e-4)
+num.isolate | depth 7: 4 parts of reach h = 0.00614, L·h + ε = 0.00614: 2 excluded, 2 halved, 0 leaves (width 1.00e-4)
+num.isolate | depth 8: 4 parts of reach h = 0.00307, L·h + ε = 0.00307: 2 excluded, 2 halved, 0 leaves (width 1.00e-4)
+num.isolate | depth 9: 4 parts of reach h = 0.00153, L·h + ε = 0.00153: 2 excluded, 2 halved, 0 leaves (width 1.00e-4)
+num.isolate | depth 10: 4 parts of reach h = 0.00077, L·h + ε = 0.00077: 2 excluded, 2 halved, 0 leaves (width 1.00e-4)
+num.isolate | depth 11: 4 parts of reach h = 0.00038, L·h + ε = 0.00038: 2 excluded, 2 halved, 0 leaves (width 1.00e-4)
+num.isolate | depth 12: 4 parts of reach h = 0.00019, L·h + ε = 0.00019: 2 excluded, 2 halved, 0 leaves (width 1.00e-4)
+num.isolate | depth 13: 4 parts of reach h = 0.00010, L·h + ε = 0.00010: 0 excluded, 4 halved, 0 leaves (width 1.00e-4)
+num.isolate | depth 14: 6 parts of reach h = 0.00005, L·h + ε = 0.00005: 0 excluded, 0 halved, 6 leaves (width 1.00e-4)
+num.places | Touch in [-0.785686, -0.785111]
+num.find-in | 0: t = -0.78568578, f = 9.837e-5
+1: t = -0.78511054, f = -9.837e-5
+2: t = -0.78568578, f = 9.837e-5
+3: t = -0.78539816, f = -2.713e-12
+4: t = -0.78554197, f = 4.919e-5
+5: t = -0.78539816, f = -3.391e-13
+6: t = -0.78547007, f = 2.459e-5
+7: t = -0.78539816, f = -4.236e-14
+8: t = -0.78543412, f = 1.230e-5
+9: t = -0.78539816, f = -5.274e-15
+10: t = -0.78541614, f = 6.148e-6
+11: t = -0.78539816, f = -6.661e-16
+12: t = -0.78540715, f = 3.074e-6
+13: t = -0.78539816, f = -5.551e-17
+14: t = -0.78540266, f = 1.537e-6
+15: t = -0.78539816, f = -2.776e-17
+16: t = -0.78540041, f = 7.685e-7
+17: t = -0.78539816, f = 0.000e0
+ssi.touch | touch over [-0.785686, -0.785111], f -1.415e-8 .. -1.415e-8: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=0.9999999669662694 along v over [-1.5708, 1.5708] at u = 2.4796, f = d ∘ C by closed form, zeros at t = [-1.370827, -0.199969]
 ssi.rim | circle r=1 along v over [-1.5708, 1.5708] at u = 2.5157, f = d ∘ C by closed form, zeros at t = [0.113336]
