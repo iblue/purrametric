@@ -58,7 +58,7 @@ use std::hash::Hasher;
 use std::ops::{Add, Mul, Sub};
 use std::sync::Arc;
 
-use pm_cache::{Cache, ChainCache};
+use pm_cache::{Cache, ChainCache, KeyedCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton,
     Placement, Range, SolveError, SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2, clamp_exact, classify,
@@ -96,6 +96,7 @@ use crate::wave::Wave;
 #[cfg(test)]
 mod chord_tests;
 mod nearest;
+mod spine;
 mod tube;
 
 pub use nearest::BLEND_FOOT_HALVINGS;
@@ -581,10 +582,39 @@ pub struct BlendSurface {
     run_outs: [Option<RunOutSection>; 2],
     fits: Arc<BlendFits>,
     placement: Transform,
+    /// The enclosures of regions of several spans, with the placement; empty for a new placement.
+    regions: Arc<RegionBounds>,
     /// Per side the distance of the centre from that support as a fraction of the larger one: 1 on both for a circle,
     /// the offsets over their larger one for a chord, whose `radius` is the larger one. Derived from `section` by
     /// [`BlendSurface::new`].
     offset_scale: [f64; 2],
+}
+
+/// The bits of a region of the parameters, ([`total_order_key`] of u₀, v₀, u₁, v₁), the key of [`RegionBounds`].
+type RegionKey = [i64; 4];
+
+/// The enclosures of the surface, with its placement, over regions of more than one span of the fit in u
+/// ([`BlendSurface::kept`]): its box, the cone of its normals and the bounds of its derivatives.
+///
+/// Decision: kept for regions of several spans, built on first use. The trees of patches of the curve × surface
+/// intersections are built per curve, and their nodes near the root cover a face of a blend over a hundred spans; every
+/// intersection with the same face asked again for their box, cone and bounds, each a pass over all spans and quarters
+/// (the cone 270 cross products per span and quarter): the rounds of a ring revolved by 324 degrees asked for 127,000
+/// cones of quarters, nearly all of them over such regions. A region within one span is a leaf of a subdivision, of
+/// which there are many, rarely asked twice, and it is not kept. Rejected: the cone per span and quarter, whose lookup
+/// costs about as much as a cone of a region of a few spans and whose merge over a hundred spans stays; the trees
+/// kept per face, which their searches own.
+///
+/// Invariant: every value is the enclosure of its key's region as computed without the cache; an entry never changes.
+/// Established by [`BlendSurface::kept`], which builds a value only from the surface and the region.
+///
+/// # Cost
+/// Per region kept its key and value in a map node, about a hundred bytes; three maps per placed surface.
+#[derive(Default)]
+struct RegionBounds {
+    boxes: KeyedCache<RegionKey, Box3>,
+    cones: KeyedCache<RegionKey, NormalCone>,
+    derivatives: KeyedCache<RegionKey, Option<Vec2>>,
 }
 
 /// The limit of the cross section at a run-out, where the system of the cross section is singular.
@@ -906,6 +936,7 @@ impl BlendSurface {
             run_outs: [None, None],
             fits: Arc::new(BlendFits::default()),
             placement: Transform::IDENTITY,
+            regions: Arc::new(RegionBounds::default()),
             offset_scale,
         };
         if let BlendStart::RunOuts(r) = start {
@@ -3415,6 +3446,31 @@ impl BlendSurface {
         patch
     }
 
+    /// The value of `cache` for `region`, built by `build` on first use, where the region reaches beyond the span of
+    /// the fit in u at its start ([`RegionBounds`]); otherwise `build` itself.
+    ///
+    /// # Cost
+    /// The span at the start of the region (a binary search); for a region of several spans a lookup in the map.
+    fn kept<V: Clone>(&self, region: Box2, cache: &KeyedCache<RegionKey, V>, build: impl FnOnce() -> V) -> V {
+        let (chunk, reduced) = self.chunk_at(region.min.x);
+        let (_, end) = chunk.spline.span_at(clamp_exact(
+            reduced,
+            chunk.lo,
+            chunk.hi,
+            "a parameter clamped into the range of a chunk, whose ends are the ends of the fit",
+        ));
+        let beyond = compare_exact(
+            region.max.x - (region.min.x - reduced),
+            end,
+            "the end of a region against the end of the span at its start, of the same parameter",
+        ) == Ordering::Greater;
+        if !beyond {
+            return build();
+        }
+        let key = [region.min.x, region.min.y, region.max.x, region.max.y].map(total_order_key);
+        cache.get_or_build(key, build)
+    }
+
     /// The cone of the normals over `net` × `arc`: the numerator of the normal in Bernstein form of the degree (9, 4)
     /// in u and the parameter t of the arc.
     ///
@@ -3460,7 +3516,7 @@ impl BlendSurface {
             0.0,
             "squared lengths of one net, the largest of which bounds them; a tie changes nothing",
         ));
-        cross_product_cone(
+        cross_product_cone::<QUARTER_NORMAL_POINTS>(
             (PIECE_DEGREE - 1, ARC_DEGREE),
             (PIECE_DEGREE, ARC_DEGREE),
             |i1, j1, i2, j2| along[i1][j1].cross(across[i2][j2]),
@@ -3474,6 +3530,10 @@ const ARC_DEGREE: usize = 2;
 
 /// The number of coefficients of [`ARC_DEGREE`].
 const ARC_POINTS: usize = ARC_DEGREE + 1;
+
+/// The number of Bernstein coefficients of the numerator of the normal over a span and a quarter
+/// ([`BlendSurface::quarter_cone`]): of the degree (2 · [`PIECE_DEGREE`] − 1, 2 · [`ARC_DEGREE`]).
+const QUARTER_NORMAL_POINTS: usize = 2 * PIECE_DEGREE * (2 * ARC_DEGREE + 1);
 
 /// A bound of the rounding of a Bernstein coefficient of the derivative of a piece, in units of the rounding of the
 /// largest coordinate of the piece: the conversion to Bézier points and the difference of two of them round the
@@ -3874,10 +3934,14 @@ impl SurfaceEval for BlendSurface {
     /// to the domain themselves; the box of the cross section at the end of the range, where the evaluation clamps,
     /// which would give points to a part of the surface that does not exist. A question that needs a point there (a
     /// distance) asks beyond the domain of its curve or surface, which its own precondition forbids.
+    ///
+    /// Kept for a region of several spans ([`RegionBounds`]).
     fn bounding_box(&self, region: Box2) -> Box3 {
-        let mut out = Box3::empty();
-        self.control_points(region, |p| out = out.union(&Box3::from_point(p)));
-        out
+        self.kept(region, &self.regions.boxes, || {
+            let mut out = Box3::empty();
+            self.control_points(region, |p| out = out.union(&Box3::from_point(p)));
+            out
+        })
     }
 
     /// The range of the control points of the patches over `region` along d.
@@ -3923,24 +3987,31 @@ impl SurfaceEval for BlendSurface {
     }
 
     /// The union of the cones of the normals over the spans of the fit in u and the quarters of the turn in v
-    /// ([`BlendSurface::quarter_cone`]).
+    /// ([`BlendSurface::quarter_cone`]), up to the first union that makes no statement, which no further cone changes.
+    /// Kept for a region of several spans ([`RegionBounds`]).
     ///
     /// # Cost
     /// 270 cross products per span and quarter, no allocation per span.
     fn normal_cone(&self, region: Box2) -> NormalCone {
-        let (us, _) = self.spans(region);
-        let arcs = self.arcs_within_a_turn(region);
-        let mut cone: Option<NormalCone> = None;
-        for w in us.windows(2) {
-            let Some(net) = self.span_net(w[0], w[1]) else {
-                continue;
-            };
-            for arc in &arcs {
-                let next = self.quarter_cone(&net, arc);
-                cone = Some(cone.map_or(next, |c| c.merged(&next)));
+        self.kept(region, &self.regions.cones, || {
+            let (us, _) = self.spans(region);
+            let arcs = self.arcs_within_a_turn(region);
+            let mut cone: Option<NormalCone> = None;
+            for w in us.windows(2) {
+                let Some(net) = self.span_net(w[0], w[1]) else {
+                    continue;
+                };
+                for arc in &arcs {
+                    let next = self.quarter_cone(&net, arc);
+                    let union = cone.map_or(next, |c| c.merged(&next));
+                    if union.is_all() {
+                        return union;
+                    }
+                    cone = Some(union);
+                }
             }
-        }
-        cone.unwrap_or_else(NormalCone::all)
+            cone.unwrap_or_else(NormalCone::all)
+        })
     }
 
     /// The largest bounds of the patches over `region` ([`Patch::derivative_bounds`]), walked like the normal cone; in
@@ -3951,45 +4022,49 @@ impl SurfaceEval for BlendSurface {
     /// the patches bound the rational quarter arcs only within a factor of up to about two. Over a range of u without
     /// width (a cross section) the patches carry no derivative in u: ∞ there.
     ///
+    /// Kept for a region of several spans ([`RegionBounds`]).
+    ///
     /// # Cost
     /// One pass over the patches of `region`, and a singular value per control point of the fit and patch.
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
-        let mut patches = Vec2::ZERO;
-        let mut circle: f64 = 0.0;
-        self.patches(region, |p, hull| {
-            let b = p.derivative_bounds();
-            patches = Vec2::new(
-                larger_exact(
-                    patches.x,
-                    b.x,
+        self.kept(region, &self.regions.derivatives, || {
+            let mut patches = Vec2::ZERO;
+            let mut circle: f64 = 0.0;
+            self.patches(region, |p, hull| {
+                let b = p.derivative_bounds();
+                patches = Vec2::new(
+                    larger_exact(
+                        patches.x,
+                        b.x,
+                        "bounds of the patches, the largest of which bounds all; a tie changes nothing",
+                    ),
+                    larger_exact(
+                        patches.y,
+                        b.y,
+                        "bounds of the patches, the largest of which bounds all; a tie changes nothing",
+                    ),
+                );
+                circle = largest_exact(
+                    hull.iter().map(|q| {
+                        if self.is_chord() {
+                            q.x.length()
+                        } else {
+                            q.largest_radius()
+                        }
+                    }),
+                    circle,
                     "bounds of the patches, the largest of which bounds all; a tie changes nothing",
-                ),
-                larger_exact(
+                );
+            });
+            Some(Vec2::new(
+                patches.x,
+                smaller_exact(
                     patches.y,
-                    b.y,
-                    "bounds of the patches, the largest of which bounds all; a tie changes nothing",
+                    circle,
+                    "two bounds of the same speed, both of which hold: the smaller; a tie changes nothing",
                 ),
-            );
-            circle = largest_exact(
-                hull.iter().map(|q| {
-                    if self.is_chord() {
-                        q.x.length()
-                    } else {
-                        q.largest_radius()
-                    }
-                }),
-                circle,
-                "bounds of the patches, the largest of which bounds all; a tie changes nothing",
-            );
-        });
-        Some(Vec2::new(
-            patches.x,
-            smaller_exact(
-                patches.y,
-                circle,
-                "two bounds of the same speed, both of which hold: the smaller; a tie changes nothing",
-            ),
-        ))
+            ))
+        })
     }
 
     /// ∂uⁱ ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + cos⁽ʲ⁾ v · X⁽ⁱ⁾ + sin⁽ʲ⁾ v · Y⁽ⁱ⁾ on a circle, at most δⱼ₀ · |M⁽ⁱ⁾| + √(|X⁽ⁱ⁾|² +
@@ -4122,6 +4197,7 @@ impl SurfaceEval for BlendSurface {
     fn transformed(&self, t: &Transform) -> Surface {
         Surface::Blend(Arc::new(BlendSurface {
             placement: self.placement.then(t),
+            regions: Arc::new(RegionBounds::default()),
             ..self.clone()
         }))
     }
@@ -4683,6 +4759,48 @@ mod tests {
                 }
             }
             assert_eq!(b.span_boxes(region), each, "over {region:?}");
+        }
+    }
+
+    #[test]
+    fn the_enclosures_of_a_region_of_several_spans_are_kept_and_hold_the_surface() {
+        // The special case against the general one: the kept enclosures against those of a surface that has kept
+        // none, and against the surface itself at samples; a placed surface keeps its own.
+        let s = growing();
+        let (t0, t1) = s.range();
+        let fresh = || growing();
+        for region in [
+            Box2::new(Vec2::new(t0, -PI), Vec2::new(t1, PI)),
+            Box2::new(Vec2::new(t0 + 0.1, -0.4), Vec2::new(t1 - 0.3, 1.2)),
+        ] {
+            let (us, _) = s.spans(region);
+            assert!(us.len() > 2, "a region of several spans: {us:?}");
+            let (cone, space, bounds) = (
+                s.normal_cone(region),
+                s.bounding_box(region),
+                s.derivative_bounds(region),
+            );
+            assert_eq!(s.normal_cone(region), cone);
+            assert_eq!(s.bounding_box(region), space);
+            assert_eq!(s.derivative_bounds(region), bounds);
+            let other = fresh();
+            assert_eq!(other.normal_cone(region), cone);
+            assert_eq!(other.bounding_box(region), space);
+            assert_eq!(other.derivative_bounds(region), bounds);
+            for i in 0..=8 {
+                for j in 0..=8 {
+                    let u = region.min.x + (region.max.x - region.min.x) * f64::from(i) / 8.0;
+                    let v = region.min.y + (region.max.y - region.min.y) * f64::from(j) / 8.0;
+                    assert!(space.expanded(1e-9).contains(s.eval(u, v)), "({u}, {v})");
+                    assert!(cone.is_all() || cone.contains(s.normal(u, v)), "({u}, {v})");
+                }
+            }
+            let Surface::Blend(placed) = s.transformed(&motion()) else {
+                unreachable!("a transformed blend stays a blend")
+            };
+            let moved = placed.normal_cone(region);
+            assert!(moved.is_all() || moved.contains(placed.normal(region.min.x, region.min.y)));
+            assert_eq!(moved.is_all(), cone.is_all());
         }
     }
 

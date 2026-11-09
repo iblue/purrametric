@@ -16,6 +16,7 @@ use pm_numerics::{
 
 use super::{BlendSurface, CHORD_PLACE_REACH, SectionCircle, SectionFit, SectionPoint, section_derivatives};
 use crate::eval::SurfaceEval;
+use crate::pieces::PIECE_POINTS;
 use crate::surface::foot;
 use crate::wave::Wave;
 
@@ -34,17 +35,22 @@ pub const BLEND_FOOT_HALVINGS: usize = 3;
 /// chunk, and a tree of their boxes to visit them nearest to a point first.
 ///
 /// Invariant: `spans` ascend in u, share their ends and cover the range of the spline of the chunk; `boxes` holds the
-/// box of the surface over each span and every v, at its index, and `tree` is built over `boxes`. Established by
+/// box of the surface over each span and every v, at its index, and `tree` is built over `boxes`; `centre_points`
+/// holds the Bézier points of the centres M over each span, at its index, and `centre_tree` is built over the boxes of
+/// the centres of the spans ([`BlendSurface::spine_foot`]). Established by
 /// [`SpanIndex::new`]; it depends only on the chunk, as the cache that holds it needs.
 ///
 /// # Cost
-/// Per span 104 bytes and its box (48 bytes) twice, in `boxes` and in the tree, which adds about two nodes of 64
-/// bytes per leaf of boxes; four allocations.
+/// Per span 104 bytes, its box (48 bytes) twice, in `boxes` and in the tree, which adds about two nodes of 64 bytes
+/// per leaf of boxes, the 144 bytes of the Bézier points of its centres and their box in a second tree; eight
+/// allocations.
 #[derive(Debug)]
 pub(super) struct SpanIndex {
     pub(super) spans: Vec<SpanBound>,
     boxes: Vec<Box3>,
     pub(super) tree: BoxTree,
+    pub(super) centre_points: Vec<[Vec3; PIECE_POINTS]>,
+    pub(super) centre_tree: BoxTree,
 }
 
 /// A span of the fit with its bounds: [lo, hi] in the parameter of the chunk, a bound of the speed |S_u| over the span
@@ -72,18 +78,24 @@ impl SpanIndex {
     /// amplitude of its x and y along the axis ([`Wave::amplitude`]), so the surface lies in the slab of their union:
     /// thin where the circles of the span stand across the axis as the cross sections do, its width the length of the
     /// span along the spine and the tilt of the circles. The centres M of the span lie in the box of the centres of
-    /// those points.
+    /// those points, which are the Bézier points of the centres.
     ///
     /// # Cost
-    /// Per span a cut of its piece to it, a box and a slab of six circles, a bound of the speed and an evaluation of the
-    /// fit; the tree O(n log n).
+    /// Per span a cut of its piece to it, a box and a slab of six circles, a bound of the speed and an evaluation of
+    /// the fit; the tree O(n log n).
     pub(super) fn new(fit: &SectionFit, chord: bool) -> SpanIndex {
         let (lo, hi) = fit.spline.range();
         let ends = fit.spline.spans(lo, hi);
         let mut spans = Vec::with_capacity(ends.len() - 1);
         let mut boxes = Vec::with_capacity(ends.len() - 1);
+        let mut centre_points = Vec::with_capacity(ends.len() - 1);
         for w in ends.windows(2) {
             let segment = fit.spline.segment_over(w[0], w[1]);
+            let mut centres = [Vec3::ZERO; PIECE_POINTS];
+            for (slot, p) in centres.iter_mut().zip(segment.hull()) {
+                *slot = p.centre;
+            }
+            centre_points.push(centres);
             boxes.push(segment.hull().fold(Box3::empty(), |b, p| {
                 b.union(&if chord {
                     Box3::from_points([p.centre - p.x * CHORD_PLACE_REACH, p.centre + p.x * CHORD_PLACE_REACH])
@@ -131,8 +143,10 @@ impl SpanIndex {
         }
         SpanIndex {
             tree: BoxTree::new(boxes.clone()),
+            centre_tree: BoxTree::new(spans.iter().map(|s| s.centres).collect()),
             spans,
             boxes,
+            centre_points,
         }
     }
 }
@@ -159,26 +173,12 @@ struct Screened {
     reach: f64,
 }
 
-/// What a search over the spans measures the distance of the point from at each u: the arc of the circle over the
-/// range of v ([`BlendSurface::nearest`]), or the centre M(u) of the circle ([`BlendSurface::spine_foot`]).
-///
-/// Every bound of a span holds for both: the box and the slab of a span hold its circles and so their centres, and
-/// the bound of the speed |S_u| = |M′ + cos v · X′ + sin v · Y′| over every v holds |M′|, its value at the centre of
-/// the circle of X′ and Y′; a distance from a point that moves at most that fast changes at most that fast. So the
-/// centre is the same search with another distance and its slope, not a second one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Measure {
-    Arc,
-    Spine,
-}
-
 /// The search of [`BlendSurface::nearest`] for one point: the point in the world and in the space of the definition,
-/// what it measures, the region, the accuracy and the best candidate so far.
+/// the region, the accuracy and the best candidate so far.
 struct Search<'b> {
     blend: &'b BlendSurface,
     p: Vec3,
     q: Vec3,
-    measure: Measure,
     region: Box2,
     accuracy: f64,
     best: Option<(Vec2, f64)>,
@@ -277,7 +277,6 @@ impl BlendSurface {
             blend: self,
             p,
             q: self.placement.inverse().apply_point(p),
-            measure: Measure::Arc,
             region,
             accuracy,
             best: None,
@@ -285,44 +284,11 @@ impl BlendSurface {
         let at = search.run();
         (at, p.dist(self.eval(at.x, at.y)))
     }
-
-    /// The place u over the range `us` where the centre M(u) of the circle of the cross section lies nearest to `p`,
-    /// and that distance: the search of [`BlendSurface::nearest`] with the distance from the centre instead of that
-    /// from the arc ([`Measure`]), its slope (M − p) · M′ and, for Newton, its derivative |M′|² + (M − p) · M″. The
-    /// distance is exact on the fit; no refinement on the surface follows.
-    ///
-    /// # Preconditions
-    /// `us` is finite; `accuracy` > 0.
-    ///
-    /// # Cost
-    /// As for [`BlendSurface::nearest`], without the arc tangents and the Newton in (u, v).
-    pub fn spine_foot(&self, p: Vec3, us: Range, accuracy: f64) -> (f64, f64) {
-        let (u0, u1) = us.ends();
-        assert!(
-            u0.is_finite() && u1.is_finite(),
-            "the foot on the centres of a blend surface is sought in a finite range, got {us:?}"
-        );
-        assert!(
-            compare_exact(accuracy, 0.0, "an accuracy as given, checked as the precondition") == Ordering::Greater,
-            "the accuracy of the foot on the centres is positive, got {accuracy}"
-        );
-        let mut search = Search {
-            blend: self,
-            p,
-            q: self.placement.inverse().apply_point(p),
-            measure: Measure::Spine,
-            region: Box2::new(Vec2::new(u0, 0.0), Vec2::new(u1, 0.0)),
-            accuracy,
-            best: None,
-        };
-        let at = search.run();
-        (at.x, search.q.dist(self.local_circle(at.x).centre))
-    }
 }
 
 impl Search<'_> {
     /// The search over the spans of the chunks over the range of u (see [`BlendSurface::nearest`]): the place of the
-    /// best candidate, refined on the surface for an arc.
+    /// best candidate, refined on the surface.
     fn run(&mut self) -> Vec2 {
         let blend = self.blend;
         let (u0, u1) = (self.region.min.x, self.region.max.x);
@@ -444,21 +410,9 @@ impl Search<'_> {
         (v, self.q.dist(circle.at(v)))
     }
 
-    /// The station at u: the nearest place on the arc at u from the fit with its derivatives, see [`Station`]; for the
-    /// centre the distance from M(u), the slope (M − p) · M′ and the speed |M′|, at v = 0.
+    /// The station at u: the nearest place on the arc at u from the fit with its derivatives, see [`Station`].
     fn station(&self, u: f64) -> Station {
         let fitted = self.blend.fitted(u, 1);
-        if self.measure == Measure::Spine {
-            let offset = fitted[0].centre - self.q;
-            return Station {
-                u,
-                v: 0.0,
-                free: false,
-                distance: offset.length(),
-                slope: offset.dot(fitted[1].centre),
-                speed: fitted[1].centre.length(),
-            };
-        }
         let circle = self.blend.section_line(&fitted[0]);
         let (v, free) = circle.nearest_in(self.q, self.region.min.y, self.region.max.y);
         let d = section_derivatives(&fitted, v, 1, circle.chord, |p| p, |d| d);
@@ -478,11 +432,6 @@ impl Search<'_> {
     /// of the range of v.
     fn slope(&self, u: f64) -> (f64, f64) {
         let fitted = self.blend.fitted(u, 2);
-        if self.measure == Measure::Spine {
-            let offset = fitted[0].centre - self.q;
-            let rate = fitted[1].centre;
-            return (offset.dot(rate), rate.dot(rate) + offset.dot(fitted[2].centre));
-        }
         let circle = self.blend.section_line(&fitted[0]);
         let (v, free) = circle.nearest_in(self.q, self.region.min.y, self.region.max.y);
         let ([slope, _], h) =
@@ -542,10 +491,7 @@ impl Search<'_> {
         } else {
             self.blend.local_circle(m)
         };
-        let (v, d) = match self.measure {
-            Measure::Arc => self.on_circle(&middle),
-            Measure::Spine => (0.0, self.q.dist(middle.centre)),
-        };
+        let (v, d) = self.on_circle(&middle);
         self.consider(Vec2::new(m, v), d);
         Some(Screened {
             a,
@@ -616,9 +562,6 @@ impl Search<'_> {
         let Some((at, _)) = self.best else {
             return;
         };
-        if self.measure == Measure::Spine {
-            return;
-        }
         if !self.station(at.x).free {
             return;
         }

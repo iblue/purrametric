@@ -52,6 +52,11 @@ pub const NORMAL_CAPACITY: usize = {
 /// along the side.
 const PAIR_CAPACITY: usize = (2 * MAX_NURBS_DEGREE + 1) * (2 * MAX_NURBS_DEGREE + 1);
 
+/// A bound of the rounding of the cosine of the angle between a unit axis and a coefficient, (axis · c) / |c|, in units
+/// of the spacing of `f64` at 1: the scalar product rounds about three times, the square root of the length and the
+/// division once each, the unit axis itself a few times; twice that for two of them compared, a power of two above.
+pub const COSINE_ROUNDING: f64 = 16.0;
+
 /// The cone of directions around coefficients: the axis is the normalized sum of the normalized coefficients in their
 /// order, the half angle the largest angle between the axis and a coefficient, grown by the angular resolution;
 /// coefficients of length 0 fall away. Empty if all are 0 or the half angle reaches π/2 within the angular resolution:
@@ -64,6 +69,12 @@ pub fn coefficient_cone<P: InnerProductSpace>(coefficients: impl Iterator<Item =
 /// non-negative weights summing to 1 moves by at most `noise`, and its length is at least cos(half) times the shortest
 /// coefficient, so its direction turns by at most noise / (cos(half) · shortest) to first order, which grows the half
 /// angle. Empty as well if the half angle so grown reaches π/2.
+///
+/// Decision: the largest angle among the coefficients whose cosine to the axis lies within twice its rounding of the
+/// least cosine ([`COSINE_ROUNDING`]), not the angle of every coefficient. A cosine is monotone in the angle, so every
+/// other coefficient lies nearer to the axis, and an angle takes an arc tangent, which over the fifty coefficients of
+/// a quarter of a blend surface was a sixth of the time of its cone. Rejected: the arc cosine of the least cosine,
+/// which loses half the digits of a small angle.
 ///
 /// Decision: the rounding of the coefficients as a bound of its own. The half angle is grown by the angular resolution
 /// for directions evaluated with rounding, but a sum of products of nearly parallel factors loses digits without limit
@@ -82,7 +93,8 @@ pub fn coefficient_cone<P: InnerProductSpace>(coefficients: impl Iterator<Item =
 /// `noise` ≥ 0.
 ///
 /// # Cost
-/// A square root and an angle per coefficient, a cosine, no allocation.
+/// Two square roots and a scalar product per coefficient, an angle per coefficient near the largest angle, a cosine, no
+/// allocation.
 pub fn coefficient_cone_within<P: InnerProductSpace>(
     coefficients: impl Iterator<Item = P> + Clone,
     noise: f64,
@@ -122,8 +134,32 @@ pub fn coefficient_cone_within<P: InnerProductSpace>(
         return None;
     }
     let axis = sum * (1.0 / length);
+    // The largest angle from the axis: the smallest cosine, and the angle of every coefficient whose cosine lies
+    // within the rounding of that one, of which the largest bounds the cone.
+    let cosine = |c: P| {
+        let l = sqrt(c.dot(c));
+        // Only a coefficient of length 0 has no direction; it adds no angle.
+        (compare_exact(l, 0.0, "a length as computed: only 0 has no direction") == Ordering::Greater)
+            .then(|| axis.dot(c) / l)
+    };
+    let least = smallest_exact(
+        coefficients.clone().filter_map(cosine),
+        1.0,
+        "cosines of angles to one axis, the least of which belongs to the largest angle; a tie changes nothing",
+    );
+    let reach = least + COSINE_ROUNDING * f64::EPSILON;
     let half = largest_exact(
-        coefficients.map(|c| axis.angle(c)),
+        coefficients
+            .filter(|&c| {
+                cosine(c).is_some_and(|x| {
+                    compare_exact(
+                        x,
+                        reach,
+                        "a cosine against the least with its rounding: only one beyond holds a smaller angle",
+                    ) != Ordering::Greater
+                })
+            })
+            .map(|c| axis.angle(c)),
         0.0,
         "angles to one axis, the largest of which bounds the cone; a tie changes nothing",
     ) + ANGULAR_RESOLUTION;
@@ -167,19 +203,19 @@ fn cone_within(coefficients: impl Iterator<Item = Vec3> + Clone, noise: f64) -> 
 /// The cone; no statement where the coefficients do not lie within π/2 of their axis.
 ///
 /// # Preconditions
-/// f + g is at most ([`MAX_NURBS_DEGREE`], [`MAX_NURBS_DEGREE`]) times 2 per direction, the places of a [`Grid`];
-/// `noise` ≥ 0.
+/// (f.0 + g.0 + 1)(f.1 + g.1 + 1) ≤ N, the places of the product; f.1 and g.1 at most [`MAX_NURBS_DEGREE`]; `noise` ≥
+/// 0.
 ///
 /// # Cost
 /// A cross product per pair of coefficients, O((f.0 + 1)(f.1 + 1)(g.0 + 1)(g.1 + 1)); the cone over the coefficients of
-/// the product. No allocation, the grid on the stack.
-pub fn cross_product_cone(
+/// the product. No allocation, the grid of N vectors on the stack.
+pub fn cross_product_cone<const N: usize>(
     f: (usize, usize),
     g: (usize, usize),
     pair: impl Fn(usize, usize, usize, usize) -> Vec3,
     noise: f64,
 ) -> NormalCone {
-    cone_within(Grid::product(f, g, pair).coefficients(), noise)
+    cone_within(Grid::<N>::product(f, g, pair).coefficients(), noise)
 }
 
 /// A bound of the speed of a rational Bernstein piece of `degree` over [t0, t1] (a polynomial one has all weights 1),
@@ -918,13 +954,14 @@ impl Patch {
             let wu = |i: usize, j: usize| w(i + 1, j) - w(i, j);
             let wv = |i: usize, j: usize| w(i, j + 1) - w(i, j);
             // H_u × H_v: degree (2a − 1, 2b − 1), then times w.
-            let pair = Grid::product((a - 1, b), (a, b - 1), |i1, j1, i2, j2| du(i1, j1).cross(dv(i2, j2)));
+            let pair =
+                Grid::<PAIR_CAPACITY>::product((a - 1, b), (a, b - 1), |i1, j1, i2, j2| du(i1, j1).cross(dv(i2, j2)));
             out.accumulate(&pair, (a, b), w, 1.0);
             // H_u × H: degree (2a − 1, 2b), times w_v of degree (a, b − 1).
-            let pair = Grid::product((a - 1, b), (a, b), |i1, j1, i2, j2| du(i1, j1).cross(h(i2, j2)));
+            let pair = Grid::<PAIR_CAPACITY>::product((a - 1, b), (a, b), |i1, j1, i2, j2| du(i1, j1).cross(h(i2, j2)));
             out.accumulate(&pair, (a, b - 1), wv, -1.0);
             // H × H_v: degree (2a, 2b − 1), times w_u of degree (a − 1, b).
-            let pair = Grid::product((a, b), (a, b - 1), |i1, j1, i2, j2| h(i1, j1).cross(dv(i2, j2)));
+            let pair = Grid::<PAIR_CAPACITY>::product((a, b), (a, b - 1), |i1, j1, i2, j2| h(i1, j1).cross(dv(i2, j2)));
             out.accumulate(&pair, (a - 1, b), wu, -1.0);
         }
         for side in SurfaceSide::ALL {
@@ -936,29 +973,54 @@ impl Patch {
     }
 }
 
-/// A grid of Bernstein coefficients in two directions, the intermediate product of two factors of a rational normal.
-struct Grid {
+/// The most coefficients a factor of a product of Bernstein polynomials has in one direction ([`Grid::product`]): one
+/// more than the largest degree of a patch.
+const FACTOR_POINTS: usize = MAX_NURBS_DEGREE + 1;
+
+/// A grid of Bernstein coefficients in two directions, the product of two factors: of a rational normal, or of the
+/// normal of a quarter of a blend surface; N places, of which (degree_u + 1)(degree_v + 1) are used.
+///
+/// Decision: the capacity as a parameter, not the largest product of two factors of a NURBS patch for every grid. That
+/// one has 529 places, 12 KB set to zero per grid, where a quarter of a blend surface uses 50: a tenth of the time of
+/// its normal cone.
+struct Grid<const N: usize> {
     degree_u: usize,
     degree_v: usize,
-    values: [Vec3; PAIR_CAPACITY],
+    values: [Vec3; N],
 }
 
-impl Grid {
+impl<const N: usize> Grid<N> {
     /// The product of two Bernstein polynomials of the degrees `f` and `g` whose coefficients combine by `pair`
-    /// (coefficient (i1, j1) of the first with (i2, j2) of the second): degree f + g.
-    fn product(f: (usize, usize), g: (usize, usize), pair: impl Fn(usize, usize, usize, usize) -> Vec3) -> Grid {
+    /// (coefficient (i1, j1) of the first with (i2, j2) of the second): degree f + g. The weights of the pairs in v
+    /// are found once, not per pair in u.
+    ///
+    /// # Preconditions
+    /// (f.0 + g.0 + 1)(f.1 + g.1 + 1) ≤ N; f.1 and g.1 below [`FACTOR_POINTS`].
+    ///
+    /// # Cost
+    /// A call of `pair` and a weighted sum per pair of coefficients; the grid and the weights on the stack.
+    fn product(f: (usize, usize), g: (usize, usize), pair: impl Fn(usize, usize, usize, usize) -> Vec3) -> Grid<N> {
         let (nu, nv) = (f.0 + g.0, f.1 + g.1);
+        assert!(
+            (nu + 1) * (nv + 1) <= N && f.1 < FACTOR_POINTS && g.1 < FACTOR_POINTS,
+            "a product of degree ({nu}, {nv}) fits a grid of {N} places"
+        );
         let mut grid = Grid {
             degree_u: nu,
             degree_v: nv,
-            values: [Vec3::ZERO; PAIR_CAPACITY],
+            values: [Vec3::ZERO; N],
         };
+        let mut weights_v = [[0.0; FACTOR_POINTS]; FACTOR_POINTS];
+        for (j1, row) in weights_v.iter_mut().enumerate().take(f.1 + 1) {
+            for (j2, w) in row.iter_mut().enumerate().take(g.1 + 1) {
+                *w = binomial(f.1, j1) * binomial(g.1, j2) / binomial(nv, j1 + j2);
+            }
+        }
         for i1 in 0..=f.0 {
             for i2 in 0..=g.0 {
                 let fu = binomial(f.0, i1) * binomial(g.0, i2) / binomial(nu, i1 + i2);
-                for j1 in 0..=f.1 {
-                    for j2 in 0..=g.1 {
-                        let fv = binomial(f.1, j1) * binomial(g.1, j2) / binomial(nv, j1 + j2);
+                for (j1, row) in weights_v.iter().enumerate().take(f.1 + 1) {
+                    for (j2, &fv) in row.iter().enumerate().take(g.1 + 1) {
                         let k = (i1 + i2) * (nv + 1) + j1 + j2;
                         grid.values[k] = grid.values[k] + pair(i1, j1, i2, j2) * (fu * fv);
                     }
@@ -1010,7 +1072,13 @@ impl NormalBuffer {
     ///
     /// # Preconditions
     /// The degrees of the grid plus `s` are those of the buffer.
-    fn accumulate(&mut self, grid: &Grid, s: (usize, usize), scalar: impl Fn(usize, usize) -> f64, sign: f64) {
+    fn accumulate<const N: usize>(
+        &mut self,
+        grid: &Grid<N>,
+        s: (usize, usize),
+        scalar: impl Fn(usize, usize) -> f64,
+        sign: f64,
+    ) {
         assert!(
             grid.degree_u + s.0 == self.degree_u && grid.degree_v + s.1 == self.degree_v,
             "a product of degree ({}, {}) accumulates into a buffer of the same degree",
@@ -1267,13 +1335,45 @@ mod tests {
         let (a, b) = (p.degree_u, p.degree_v);
         let du = |i: usize, j: usize| p.points[p.index(i + 1, j)] - p.points[p.index(i, j)];
         let dv = |i: usize, j: usize| p.points[p.index(i, j + 1)] - p.points[p.index(i, j)];
-        let cone = cross_product_cone(
+        let cone = cross_product_cone::<PAIR_CAPACITY>(
             (a - 1, b),
             (a, b - 1),
             |i1, j1, i2, j2| du(i1, j1).cross(dv(i2, j2)),
             0.0,
         );
         assert_eq!(cone, p.normal_coefficients([false; 4]).cone());
+    }
+
+    #[test]
+    fn the_half_angle_of_a_cone_is_the_largest_angle_of_every_coefficient() {
+        // The special case against the general one: the angle of the coefficients near the least cosine against the
+        // angle of every coefficient, also for coefficients nearly along the axis and of equal angles.
+        let sets: [Vec<Vec3>; 4] = [
+            (0..40)
+                .map(|k| {
+                    let t = f64::from(k) * 0.37;
+                    let (s, c) = pm_numerics::sin_cos(t);
+                    Vec3::new(c * 0.3, s * 0.2, 1.0) * (1.0 + f64::from(k % 7))
+                })
+                .collect(),
+            vec![
+                Vec3::new(1e-9, 0.0, 1.0),
+                Vec3::new(0.0, 2e-9, 3.0),
+                Vec3::new(-1e-9, -1e-9, 0.5),
+            ],
+            vec![
+                Vec3::new(1.0, 0.0, 1.0),
+                Vec3::new(-1.0, 0.0, 1.0),
+                Vec3::new(0.0, 1.0, 1.0),
+                Vec3::ZERO,
+            ],
+            vec![Vec3::new(0.0, 0.0, 1.0); 5],
+        ];
+        for set in &sets {
+            let (axis, half) = coefficient_cone(set.iter().copied()).expect("within a right angle");
+            let every = set.iter().map(|&c| axis.angle(c)).fold(0.0, f64::max) + ANGULAR_RESOLUTION;
+            assert_eq!(half, every, "{set:?}");
+        }
     }
 
     #[test]

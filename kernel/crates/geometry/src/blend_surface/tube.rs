@@ -316,7 +316,7 @@ impl BlendSurface {
                 if !meets || beyond_reach(&span.centres, &toward) {
                     continue;
                 }
-                let part = fit.spline.segment_over(span.lo, span.hi);
+                let part = Segment::polynomial(span.lo, span.hi, &index.centre_points[k]);
                 match self.centres_cone(&part, span.centres, &toward, TUBE_CONE_HALVINGS) {
                     Some(next) if next.is_all() => return next,
                     Some(next) => cone = Some(cone.map_or(next, |c| c.merged(&next))),
@@ -327,19 +327,25 @@ impl BlendSurface {
         cone.unwrap_or_else(NormalCone::all)
     }
 
-    /// The cone of the directions from the centres M of the part `part` of the fit (over [t0, t1] in the parameter of
-    /// the chunk, its centres in `centres`) that may hold a foot of a point of the box of `toward`, to that box, times
-    /// σ (see [`BlendSurface::tube_gradient_cone`]): empty where the part lies outside the range, beyond the reach, or
-    /// holds no foot by the change of g; the cone from the box of the centres where it lies apart from the box of
-    /// `toward` and is no wider; otherwise the union of the cones of both halves, while `halvings` remain; where none
-    /// remain, the cone of the part where it lies apart, every direction where it does not.
+    /// The cone of the directions from the centres M of the part `part` of the curve of the centres of the fit (over
+    /// [t0, t1] in the parameter of the chunk, its points in `centres`) that may hold a foot of a point of the box of
+    /// `toward`, to that box, times σ (see [`BlendSurface::tube_gradient_cone`]): empty where the part lies outside the
+    /// range, beyond the reach, or holds no foot by the change of g; the cone from the box of the centres where it lies
+    /// apart from the box of `toward` and is no wider; otherwise the union of the cones of both halves, while
+    /// `halvings` remain; where none remain, the cone of the part where it lies apart, every direction where it does
+    /// not.
+    ///
+    /// Decision: the parts are those of the Bézier points of the centres ([`SpanIndex`]), not of the whole fit: the
+    /// cone asks only of M, and every cut and bound of the thirteen coordinates of a cross section moved four times
+    /// the numbers for the same three. The centres of a cut of the fit are the cut of its centres, the same convex
+    /// combinations, so the cones keep their bits.
     ///
     /// # Cost
-    /// An evaluation of the fit with its first derivative and an arc sine per part, and per halving two cuts of the
-    /// part ([`Segment::subdivided`]).
+    /// The point and derivative of the centres and an arc sine per part, and per halving two cuts of the part
+    /// ([`Segment::subdivided`]), no allocation.
     fn centres_cone(
         &self,
-        part: &Segment<SectionPoint>,
+        part: &Segment<Vec3>,
         centres: Box3,
         toward: &Toward,
         halvings: usize,
@@ -386,7 +392,7 @@ impl BlendSurface {
             let piece = part.subdivided(a, b);
             let half = piece
                 .hull()
-                .fold(Box3::empty(), |bounds, p| bounds.union(&Box3::from_point(p.centre)));
+                .fold(Box3::empty(), |bounds, p| bounds.union(&Box3::from_point(p)));
             match self.centres_cone(&piece, half, toward, halvings - 1) {
                 Some(next) if next.is_all() => return Some(next),
                 Some(next) => cone = Some(cone.map_or(next, |c| c.merged(&next))),
@@ -812,19 +818,18 @@ fn beyond_reach(centres: &Box3, toward: &Toward) -> bool {
     ) == Ordering::Greater
 }
 
-/// True if no point of the box of `toward` has its foot on M inside the part `part` of the fit: g(u, p) =
+/// True if no point of the box of `toward` has its foot on M inside the part `part` of the centres: g(u, p) =
 /// (p − M(u)) · M′(u) keeps its sign there, |g(m, c)| beyond the bound of its change over the part and the box (see
 /// [`BlendSurface::tube_gradient_cone`]).
 ///
 /// # Cost
 /// The point and the derivative of the part at its middle and the bounds of its Bézier points and of those of its
 /// hodograph, no allocation.
-fn holds_no_foot(part: &Segment<SectionPoint>, toward: &Toward) -> bool {
+fn holds_no_foot(part: &Segment<Vec3>, toward: &Toward) -> bool {
     let w = (part.t1 - part.t0) / 2.0;
-    let (at, slope) = part.value_and_derivative(part.t0 + w);
-    let (centre, rate) = (at.centre, slope.centre);
-    let speed = part.derivative_bound(|q: SectionPoint| q.centre.length());
-    let bend = part.hodograph().derivative_bound(|q: SectionPoint| q.centre.length());
+    let (centre, rate) = part.value_and_derivative(part.t0 + w);
+    let speed = part.derivative_bound(Vec3::length);
+    let bend = part.hodograph().derivative_bound(Vec3::length);
     let off = toward.c - centre;
     let far = off.length() + speed * w;
     let change = toward.h * speed + w * (speed * speed + far * bend);
