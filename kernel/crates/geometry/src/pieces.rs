@@ -19,8 +19,8 @@ use std::cmp::Ordering;
 use std::ops::RangeInclusive;
 
 use pm_numerics::{
-    SolveError, SymmetricEnvelope, Vector, VectorSpace, bernstein_to_power, compare_exact, largest_exact,
-    power_derivatives, power_to_bernstein,
+    InnerProductSpace, SolveError, SymmetricEnvelope, Vector, VectorSpace, bernstein_to_power, compare_exact,
+    largest_exact, power_derivatives, power_to_bernstein,
 };
 
 use crate::bernstein::Segment;
@@ -34,6 +34,61 @@ pub const PIECE_DEGREE: usize = 5;
 
 /// The number of coefficients of a piece: one more than its degree.
 pub const PIECE_POINTS: usize = PIECE_DEGREE + 1;
+
+/// The degree of the square of a piece (its squared length, or the product of two of its coordinates): twice that of
+/// the piece.
+pub const SQUARED_DEGREE: usize = 2 * PIECE_DEGREE;
+
+/// The number of Bernstein coefficients of [`SQUARED_DEGREE`].
+pub const SQUARED_POINTS: usize = SQUARED_DEGREE + 1;
+
+/// The binomial coefficient n over k, for the weights of [`PAIR_WEIGHTS`] at compile time.
+const fn choose(n: usize, k: usize) -> u64 {
+    let mut out: u64 = 1;
+    let mut i = 0;
+    while i < k {
+        // Exact: the product of i + 1 consecutive numbers is divisible by (i + 1)!.
+        out = out * (n - i) as u64 / (i + 1) as u64;
+        i += 1;
+    }
+    out
+}
+
+/// The weights of the products Pᵢ · Pⱼ in the coefficient i + j of the squared length of a piece
+/// ([`squared_norm_coefficients`]): binom(5, i) · binom(5, j) / binom(10, i + j), twice for i ≠ j, where (i, j) and
+/// (j, i) give the same term, zero below the diagonal.
+const PAIR_WEIGHTS: [[f64; PIECE_POINTS]; PIECE_POINTS] = {
+    let mut w = [[0.0; PIECE_POINTS]; PIECE_POINTS];
+    let mut i = 0;
+    while i < PIECE_POINTS {
+        let mut j = i;
+        while j < PIECE_POINTS {
+            let pairs = if i == j { 1 } else { 2 };
+            w[i][j] = (pairs * choose(PIECE_DEGREE, i) * choose(PIECE_DEGREE, j)) as f64
+                / choose(SQUARED_DEGREE, i + j) as f64;
+            j += 1;
+        }
+        i += 1;
+    }
+    w
+};
+
+/// The Bernstein coefficients over [0, 1] of the squared length |P(t)|² of the piece with the Bernstein coefficients
+/// `points`: the product of the polynomial with itself, c_k = Σ_{i+j=k} binom(5, i) · binom(5, j) / binom(10, k) ·
+/// Pᵢ · Pⱼ ([`PAIR_WEIGHTS`]). For the distance of a point from a piece (its points less the point) and the distance of
+/// a piece from an axis (its points across the axis).
+///
+/// # Cost
+/// 21 scalar products and weighted sums, no allocation.
+pub fn squared_norm_coefficients<P: InnerProductSpace>(points: &[P; PIECE_POINTS]) -> [f64; SQUARED_POINTS] {
+    let mut c = [0.0; SQUARED_POINTS];
+    for i in 0..PIECE_POINTS {
+        for j in i..PIECE_POINTS {
+            c[i + j] += points[i].dot(points[j]) * PAIR_WEIGHTS[i][j];
+        }
+    }
+    c
+}
 
 /// The six coefficients of a piece over s ∈ [0, 1], as Bézier points or in the power basis (`c[j]` belongs to sʲ).
 pub type Coefficients<P> = [P; PIECE_POINTS];
@@ -552,6 +607,29 @@ mod tests {
     use super::*;
 
     /// x to the power k, multiplied out.
+    #[test]
+    fn the_squared_norm_of_a_piece_is_that_of_its_values() {
+        // The special case against the general one: the Bernstein form of the square against the square of the value.
+        let points = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 2.0, 0.5),
+            Vec3::new(2.0, -1.0, 1.0),
+            Vec3::new(3.0, 0.5, -1.0),
+            Vec3::new(4.0, 1.0, 0.0),
+            Vec3::new(5.0, 0.0, 2.0),
+        ];
+        let c = squared_norm_coefficients(&points);
+        let flat = squared_norm_coefficients(&points.map(|p| p.xy()));
+        for i in 0..=20 {
+            let t = f64::from(i) / 20.0;
+            let (p, _) = pm_numerics::bernstein_value_and_slope(&points, t);
+            let (value, _) = pm_numerics::bernstein_value_and_slope(&c, t);
+            let (across, _) = pm_numerics::bernstein_value_and_slope(&flat, t);
+            assert!((value - p.dot(p)).abs() < 1e-12, "{t}");
+            assert!((across - p.xy().dot(p.xy())).abs() < 1e-12, "{t}");
+        }
+    }
+
     fn power(x: f64, k: usize) -> f64 {
         (0..k).fold(1.0, |p, _| p * x)
     }

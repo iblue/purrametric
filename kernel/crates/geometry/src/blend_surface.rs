@@ -61,9 +61,10 @@ use std::sync::Arc;
 use pm_cache::{Cache, ChainCache, KeyedCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton,
-    Placement, Range, SolveError, SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2, clamp_exact, classify,
-    compare_exact, compare_parameters, compare_with_tolerance, cos, cos_sin_derivative, equal_exact, is_sliver,
-    larger_exact, largest_exact, same_parameter, sin, sin_cos, smaller_exact, solve_small, sqrt, total_order_key,
+    Placement, Range, SolveError, SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2,
+    bernstein_value_and_slope, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, cos,
+    cos_sin_derivative, equal_exact, is_sliver, larger_exact, largest_exact, same_parameter, sin, sin_cos,
+    smaller_exact, solve_small, sqrt, total_order_key,
 };
 use pm_trace::{Counter, Module, Trace, TraceValue};
 
@@ -3366,6 +3367,72 @@ impl BlendSurface {
         }
     }
 
+    /// The line of constant v = `v` over [u0, u1] as quintic pieces, one per span of the fit in u: each with its range
+    /// [a, b] of u and its Bézier points in the world. S(u, v) = M(u) + cos v · X(u) + sin v · Y(u) (on a chord M(u) +
+    /// v · X(u)) has constant factors at a fixed v, so its Bézier points over a span are M + cos v · X + sin v · Y of
+    /// the control points of the fit, placed: the line exactly as the surface evaluates it. Spans outside the fit have
+    /// none.
+    ///
+    /// # Preconditions
+    /// u0 < u1, both finite; `v` is finite.
+    ///
+    /// # Cost
+    /// Per span the control points of the fit over it ([`BlendSurface::span_hull`]), a sine and a cosine; one
+    /// allocation.
+    pub fn line_pieces(&self, v: f64, u0: f64, u1: f64) -> Vec<(f64, f64, [Vec3; PIECE_POINTS])> {
+        assert!(
+            u0.is_finite() && u1.is_finite() && v.is_finite(),
+            "the pieces of a line of a blend surface are asked over a finite range, got [{u0}, {u1}] at {v}"
+        );
+        let (s, c) = sin_cos(v);
+        let point = |p: &SectionPoint| {
+            if self.is_chord() {
+                p.centre + p.x * v
+            } else {
+                p.centre + p.x * c + p.y * s
+            }
+        };
+        let (us, _) = self.spans(Box2::new(Vec2::new(u0, v), Vec2::new(u1, v)));
+        us.windows(2)
+            .filter_map(|w| {
+                let hull = self.span_hull(w[0], w[1])?;
+                Some((w[0], w[1], hull.map(|p| self.placement.apply_point(point(&p)))))
+            })
+            .collect()
+    }
+
+    /// The cross section at u = `u` over [v0, v1] as rational pieces of degree two, its quarters within a turn (on a
+    /// chord the line, raised to that degree): each with its Bernstein points in the world and its weights
+    /// ([`ArcPiece`]), from the fitted circle at u ([`BlendSurface::circle`]), the line of constant u exactly as the
+    /// surface evaluates it.
+    ///
+    /// # Preconditions
+    /// v0 < v1, both finite; u is finite.
+    ///
+    /// # Cost
+    /// An evaluation of the fit; per quarter three sines and four cosines; one allocation.
+    pub fn cross_pieces(&self, u: f64, v0: f64, v1: f64) -> Vec<ArcPiece> {
+        assert!(
+            u.is_finite() && v0.is_finite() && v1.is_finite(),
+            "the pieces of a cross section are asked over a finite range, got [{v0}, {v1}] at {u}"
+        );
+        let c = self.local_circle(u);
+        let section = (
+            self.placement.apply_point(c.centre),
+            self.placement.apply_vector(c.x),
+            self.placement.apply_vector(c.y),
+        );
+        let region = Box2::new(Vec2::new(u, v0), Vec2::new(u, v1));
+        self.arcs_within_a_turn(region)
+            .into_iter()
+            .map(|arc| ArcPiece {
+                points: std::array::from_fn(|k| arc.numerator(section, k) * (1.0 / arc.weights[k])),
+                weights: arc.weights,
+                arc,
+            })
+            .collect()
+    }
+
     /// The pieces of the cross section over the range of v of `region`: of a circle its quarters within a turn, of a
     /// chord the line over the whole range.
     ///
@@ -3685,6 +3752,47 @@ impl QuarterArc {
     /// k < [`ARC_POINTS`].
     fn numerator(&self, (centre, x, y): PlacedSection, k: usize) -> Vec3 {
         centre * self.weights[k] + x * self.cosines[k] + y * self.sines[k]
+    }
+}
+
+/// A piece of the cross section of a blend surface ([`BlendSurface::cross_pieces`]): a rational piece of degree two
+/// in a parameter t ∈ [0, 1] with its Bernstein points `points` and its positive `weights`, the arc of the circle (or
+/// the line of a chord) over a range of the place v, which [`ArcPiece::place`] gives at t.
+///
+/// Invariant: the points and weights are those of the arc of the fitted circle at its u. Established by
+/// [`BlendSurface::cross_pieces`].
+///
+/// # Cost
+/// 160 bytes, `Copy`.
+#[derive(Clone, Copy, Debug)]
+pub struct ArcPiece {
+    /// The Bernstein points, projected.
+    pub points: [Vec3; ARC_POINTS],
+    /// The weights.
+    pub weights: [f64; ARC_POINTS],
+    arc: QuarterArc,
+}
+
+impl ArcPiece {
+    /// The range [start, end] of the place v the piece covers.
+    pub fn range(&self) -> (f64, f64) {
+        (self.arc.start, self.arc.end)
+    }
+
+    /// The place v at the parameter t ∈ [0, 1] of the piece: on an arc the angle of (C(t), S(t)) from the start of the
+    /// arc, its numerators of the cosine and the sine; on a chord the place itself, which its numerator holds.
+    ///
+    /// # Cost
+    /// Two evaluations of a quadratic Bernstein form, an arc tangent on an arc.
+    pub fn place(&self, t: f64) -> f64 {
+        let (c, _) = bernstein_value_and_slope(&self.arc.cosines, t);
+        if self.arc.straight {
+            return c;
+        }
+        let (s, _) = bernstein_value_and_slope(&self.arc.sines, t);
+        let (s0, c0) = sin_cos(self.arc.start);
+        // The angle from the start of the arc, at most a quarter, of the direction (c, s) of length W(t).
+        self.arc.start + atan2(c0 * s - s0 * c, c0 * c + s0 * s)
     }
 }
 
@@ -4773,6 +4881,61 @@ mod tests {
                 }
             }
             assert_eq!(b.span_boxes(region), each, "over {region:?}");
+        }
+    }
+
+    #[test]
+    fn the_pieces_of_a_line_of_constant_v_are_the_line() {
+        // The special case against the general one: the Bézier pieces against the evaluation of the surface, for a
+        // placed blend.
+        let placed = growing().transformed(&motion());
+        let Surface::Blend(placed) = &placed else {
+            unreachable!("a transformed blend stays a blend")
+        };
+        for s in [placed.as_ref(), &growing(), &rim_round()] {
+            let (t0, t1) = s.range();
+            let (u0, u1) = (t0 + 0.13 * (t1 - t0), t0 + 0.77 * (t1 - t0));
+            for v in [-0.4, 0.3, 1.1] {
+                let pieces = s.line_pieces(v, u0, u1);
+                assert_eq!((pieces[0].0, pieces[pieces.len() - 1].1), (u0, u1));
+                for (a, b, points) in pieces {
+                    for i in 0..=8 {
+                        let t = f64::from(i) / 8.0;
+                        let (p, _) = pm_numerics::bernstein_value_and_slope(&points, t);
+                        let u = a + (b - a) * t;
+                        assert!(p.dist(s.eval(u, v)) < 1e-9, "({u}, {v})");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_pieces_of_a_cross_section_are_the_circle_at_their_places() {
+        // The special case against the general one: the rational pieces at their parameters against the evaluation of
+        // the surface at the place they give, over a range across quarters, for a placed blend.
+        let placed = rim_round().transformed(&motion());
+        let Surface::Blend(placed) = &placed else {
+            unreachable!("a transformed blend stays a blend")
+        };
+        for s in [placed.as_ref(), &growing()] {
+            let (t0, t1) = s.range();
+            let u = t0 + 0.4 * (t1 - t0);
+            let pieces = s.cross_pieces(u, -2.0, 1.0);
+            assert_eq!((pieces[0].range().0, pieces[pieces.len() - 1].range().1), (-2.0, 1.0));
+            for piece in pieces {
+                let (a, b) = piece.range();
+                assert_eq!((piece.place(0.0), piece.place(1.0)), (a, b));
+                for i in 0..=8 {
+                    let t = f64::from(i) / 8.0;
+                    let homogeneous: Vec<Vec3> = piece.points.iter().zip(piece.weights).map(|(&p, w)| p * w).collect();
+                    let (h, _) = pm_numerics::bernstein_value_and_slope(&homogeneous, t);
+                    let (w, _) = pm_numerics::bernstein_value_and_slope(&piece.weights, t);
+                    let v = piece.place(t);
+                    assert!(a - 1e-12 <= v && v <= b + 1e-12, "{v} in [{a}, {b}]");
+                    assert!((h * (1.0 / w)).dist(s.eval(u, v)) < 1e-9, "({u}, {v})");
+                }
+            }
         }
     }
 

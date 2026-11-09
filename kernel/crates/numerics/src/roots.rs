@@ -234,6 +234,31 @@ impl Polynomial {
         Polynomial { coefficients, a, b }
     }
 
+    /// The polynomial with the Bernstein coefficients `bernstein` over [a, b], as they are: for a polynomial formed in
+    /// the Bernstein basis (e.g. from the control points of a curve), which the power basis would round twice.
+    ///
+    /// # Preconditions
+    /// `bernstein` has 1 to [`BERNSTEIN_CAPACITY`] coefficients; a < b, both finite.
+    ///
+    /// # Cost
+    /// O(n), one allocation.
+    pub fn from_bernstein(bernstein: &[f64], a: f64, b: f64) -> Polynomial {
+        assert!(
+            !bernstein.is_empty() && bernstein.len() <= BERNSTEIN_CAPACITY,
+            "a polynomial has 1 to {BERNSTEIN_CAPACITY} coefficients, got {}",
+            bernstein.len()
+        );
+        assert!(
+            a < b && a.is_finite() && b.is_finite(),
+            "a polynomial lives on a finite interval a < b"
+        );
+        Polynomial {
+            coefficients: bernstein.to_vec(),
+            a,
+            b,
+        }
+    }
+
     /// The Bernstein coefficients over [a, b].
     pub fn coefficients(&self) -> &[f64] {
         &self.coefficients
@@ -619,6 +644,15 @@ mod tests {
 
     fn close(a: &[f64], b: &[f64], tol: f64) -> bool {
         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= tol)
+    }
+
+    #[test]
+    fn a_polynomial_from_its_bernstein_coefficients_is_that_from_its_power_form() {
+        // (x − 1)(x − 3) over [0, 4]: the Bernstein form of the power form, given back as Bernstein coefficients.
+        let p = Polynomial::new(&[3.0, -4.0, 1.0], 0.0, 4.0);
+        let q = Polynomial::from_bernstein(p.coefficients(), 0.0, 4.0);
+        assert_eq!(q, p);
+        assert!(close(&q.sign_changes(), &[1.0, 3.0], 1e-12));
     }
 
     #[test]

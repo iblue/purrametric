@@ -20,7 +20,7 @@ use pm_numerics::{
 };
 
 use super::{
-    Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimPiece, RimWay, SUBDIVISION_MAX_PAIRS,
+    Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimLine, RimPiece, RimWay, SUBDIVISION_MAX_PAIRS,
     SUBDIVISION_MAX_WITH_TOUCHES, Search, below_minimum_size, patch_rims_on, rims_on, swapped,
 };
 use crate::curve_surface::closed_form;
@@ -518,12 +518,13 @@ impl Search<'_> {
     /// only a section, which the general way decides over the whole line, yields a touch along the rim.
     ///
     /// Otherwise, of `exact`, the intervals merged (a rim that two leaves share, or that continues along the line, is
-    /// searched once), and over each interval the zeros of f: by the closed form of C against the implicit surface
-    /// where it has one ([`closed_roots`]), otherwise isolated by [`Lipschitz::isolate`] ([`isolated_roots`]), span by
-    /// span of C with the bound of the speed of C over the span as the Lipschitz constant (d is 1-Lipschitz in space,
-    /// [`isolation_spans`]). Of `patched`, the closed form likewise where C has one, otherwise the zones of each rim on
-    /// its patch, each resolved on the exact line ([`Search::patch_rim_roots`]). A root is a start point
-    /// ([`Search::push_start`]); a place where f may touch zero gives those of [`touch_crossings`].
+    /// searched once), and over each interval the zeros of f: by the closed form of C against the implicit surface or
+    /// the roots of a polynomial where there is one ([`Search::closed_rim_roots`]), otherwise isolated by
+    /// [`Lipschitz::isolate`] ([`isolated_roots`]), span by span of C with the bound of the speed of C over the span as
+    /// the Lipschitz constant (d is 1-Lipschitz in space, [`isolation_spans`]). Of `patched`, the closed form or the
+    /// polynomial likewise, otherwise the zones of each rim on its patch, each resolved on the exact line
+    /// ([`Search::patch_rim_roots`]). A root is a start point ([`Search::push_start`]); a place where f may touch zero
+    /// gives those of [`touch_crossings`].
     ///
     /// The leaves of the isolation are at most the minimum size long in space: their width in t is the minimum size
     /// over the bound of the speed. Decision: from that bound, not from the lengths of a unit step of the surface
@@ -578,7 +579,7 @@ impl Search<'_> {
         let min_size = MIN_FEATURE_FACTOR * self.tol;
         let mut general: Vec<Rim> = Vec::new();
         for (lo, hi) in merged(exact) {
-            if let Some(roots) = closed_roots(&curve, implicit, (lo, hi), &f, &bend, self.tol) {
+            if let Some(roots) = self.closed_rim_roots(&curve, line, implicit, (lo, hi), (&f, &bend)) {
                 let roots = roots?;
                 self.step_rim(&curve, line, (lo, hi), &f, RimWay::ClosedForm, Some(&roots));
                 for t in roots {
@@ -627,7 +628,7 @@ impl Search<'_> {
             let mut roots = Vec::new();
             let rims: Vec<Rim> = patched.iter().map(|r| r.rim).collect();
             for (lo, hi) in merged(&rims) {
-                if let Some(closed) = closed_roots(&curve, implicit, (lo, hi), &f, &bend, self.tol) {
+                if let Some(closed) = self.closed_rim_roots(&curve, line, implicit, (lo, hi), (&f, &bend)) {
                     let closed = closed?;
                     self.step_rim(&curve, line, (lo, hi), &f, RimWay::ClosedForm, Some(&closed));
                     roots.extend(closed);
@@ -659,6 +660,35 @@ impl Search<'_> {
             self.curve_starts(&curve, rim, None, &[rim], starts, touches)?;
         }
         Ok(())
+    }
+
+    /// The zeros of f = d ∘ C over [lo, hi] of the line `line` (the curve `curve`) without an isolation: by the
+    /// closed form of the line against the implicit surface (`implicit`, [`closed_roots`]), otherwise by the roots of
+    /// the level of the implicit surface along the pieces of a line of a blend surface ([`Search::level_roots`]),
+    /// joined as the closed form joins its points ([`joined`]). Empty where neither applies: the isolation or the
+    /// patch decides.
+    ///
+    /// Decision: one place for both lists of rims of [`Search::line_rim_starts`], the exact rims and those on a patch,
+    /// so that a line with an exact answer never takes a zone of a patch; the lines of a blend are rims on a patch.
+    ///
+    /// # Errors
+    /// Those of [`closed_roots`]; [`IntersectionError::NotConverged`] where the join of the roots of the level fails.
+    ///
+    /// # Cost
+    /// That of [`closed_roots`], else of [`Search::level_roots`] and two evaluations of f per pair of roots.
+    fn closed_rim_roots(
+        &self,
+        curve: &Curve,
+        line: RimLine,
+        implicit: (&Surface, Box2),
+        (lo, hi): (f64, f64),
+        (f, bend): (&impl Fn(f64) -> (f64, f64), &impl Fn(f64) -> f64),
+    ) -> Option<Result<Vec<f64>, IntersectionError>> {
+        closed_roots(curve, implicit, (lo, hi), f, bend, self.tol).or_else(|| {
+            self.level_roots(line, (lo, hi), f).map(|points| {
+                joined(&points, f, bend, self.tol).map_err(|_| IntersectionError::NotConverged(curve.eval(lo)))
+            })
+        })
     }
 
     /// The zeros of f = d ∘ C on the rim `r` of a leaf with a patch, to `roots` (unsorted), with what `f` gives (value

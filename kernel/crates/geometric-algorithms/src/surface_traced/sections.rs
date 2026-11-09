@@ -28,8 +28,8 @@ use pm_geometry::{
     Torus,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, Lipschitz, MIN_FEATURE_FACTOR, Range, Vec2, Vec3, atan2, compare_exact,
-    compare_with_tolerance, smaller_exact, sqrt,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, Lipschitz, MIN_FEATURE_FACTOR, Polynomial, Range, Vec2, Vec3, atan2,
+    classify, compare_exact, compare_with_tolerance, same_parameter, smaller_exact, sqrt,
 };
 
 use super::implicit::Level;
@@ -37,9 +37,9 @@ use super::{
     Ball, Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimLine, SUBDIVISION_MAX_PAIRS, Search,
     below_minimum_size, rims_on, swapped,
 };
-use crate::surface_distance;
 use crate::surface_surface::Raw;
 use crate::{Hints, IntersectionError};
+use crate::{PROJECTION_TARGET, surface_distance};
 
 /// What the way along the cross sections finds: the start points, the candidates for singular points and the touches
 /// along rims.
@@ -542,6 +542,93 @@ impl Search<'_> {
             }
         }
         out
+    }
+
+    /// The places in [lo, hi] (`range`) where the rim line `line` crosses the other side, X, as the roots of a
+    /// polynomial, where the line is a parameter line of a blend surface and X a plane, a sphere or a cylinder: a line
+    /// of constant v per span of the fit over the range ([`BlendSurface::line_pieces`]), a cross section per quarter of
+    /// the turn ([`BlendSurface::cross_pieces`], the place v of a root from its parameter on the arc), both exact on
+    /// the fit, and the level of X along each piece ([`Implicit::level_along`]), whose changes of sign
+    /// ([`Polynomial::sign_changes`]) are those of f = d ∘ C, the signed distance along the line (`f`, value and
+    /// slope); and an end of the range where f vanishes within [`PROJECTION_TARGET`], a root on the end. These are the
+    /// roots the isolation finds ([`Search::isolated_starts`]): its crossings, and where f may touch zero its crossings
+    /// of a touch, the changes of sign beside an extremum beyond zero and an end within the target. The roots ascend,
+    /// those on the boundary of two pieces, which both report, once; their join where f stays within the tolerance
+    /// between them is left to the caller, as for the closed forms. Empty where the line is no such line, and where an
+    /// extremum of the level inside a piece (a change of sign of its derivative) has f within the tolerance: there the
+    /// line may run along X, a section the isolation hands to the general way of the line.
+    ///
+    /// Decision: the roots of the polynomial before the isolation by a Lipschitz constant. The isolation evaluates f,
+    /// a point of the surface and the distance of X, down to leaves of the minimum size about every zero and wherever
+    /// f comes near zero: the lines of constant v of the rounds of a revolved part against the cylinder of its cut took
+    /// up to 5 ms each, and the cross sections of a round over a hole near its axis, whose circles have no closed form
+    /// against the cylinder in their position, 34 ms for one pair. The level along a piece is a polynomial of degree
+    /// five or ten (two or four along an arc), whose Bernstein form isolates its roots exactly. Rejected: the torus,
+    /// whose level of degree twenty with its derivative cost more than the isolation along the rounds of a partly
+    /// revolved region (50 ms against 1 ms for the lines of one pair); the touch decided by the polynomial, which needs
+    /// the side of zero on which an extremum lies within the tolerance, the decision of the isolation.
+    ///
+    /// # Cost
+    /// Per span of the range its pieces, the level (O(1), three products of degree five), the changes of sign of the
+    /// level and of its derivative by subdivision, and an evaluation of f per extremum; allocations per piece.
+    pub(super) fn level_roots(
+        &self,
+        line: RimLine,
+        (lo, hi): (f64, f64),
+        f: &impl Fn(f64) -> (f64, f64),
+    ) -> Option<Vec<f64>> {
+        let (Surface::Blend(blend), Some(level)) = (
+            self.pair.surface(line.side),
+            self.pair.surface(line.side.other()).implicit(),
+        ) else {
+            return None;
+        };
+        if matches!(level, Implicit::Torus(_)) {
+            return None;
+        }
+        // f at an extremum against the tolerance: within it the line may run along X.
+        let along = |t: f64| classify(f(t).0, self.tol) == Comparison::Within;
+        let mut roots: Vec<f64> = Vec::new();
+        // The roots of the level over a piece, in the parameter of the line by `place`; none where it may run along X.
+        let mut scan = |polynomial: Polynomial, place: &dyn Fn(f64) -> f64| -> Option<()> {
+            if polynomial.is_zero() {
+                return None;
+            }
+            let slope = polynomial.derivative();
+            if !slope.is_zero() && slope.sign_changes().into_iter().any(|t| along(place(t))) {
+                return None;
+            }
+            for t in polynomial.sign_changes().into_iter().map(place) {
+                // A root on the boundary of two pieces, which both report, once.
+                if roots.last().is_none_or(|&last| !same_parameter(last, t)) {
+                    roots.push(t);
+                }
+            }
+            Some(())
+        };
+        match line.axis {
+            ParameterAxis::U => {
+                for (a, b, points) in blend.line_pieces(line.at, lo, hi) {
+                    let coefficients = level.level_along(&points, &points.map(|_| 1.0))?;
+                    scan(Polynomial::from_bernstein(&coefficients, a, b), &|u| u)?;
+                }
+            }
+            ParameterAxis::V => {
+                for piece in blend.cross_pieces(line.at, lo, hi) {
+                    let coefficients = level.level_along(&piece.points, &piece.weights)?;
+                    scan(Polynomial::from_bernstein(&coefficients, 0.0, 1.0), &|t| piece.place(t))?;
+                }
+            }
+        }
+        // An end where f vanishes within the target of a root: the root on the end, as the isolation counts it.
+        let on_end = |t: f64| classify(f(t).0, PROJECTION_TARGET) == Comparison::Within;
+        if on_end(lo) && roots.first().is_none_or(|&first| !same_parameter(first, lo)) {
+            roots.insert(0, lo);
+        }
+        if on_end(hi) && roots.last().is_none_or(|&last| !same_parameter(last, hi)) {
+            roots.push(hi);
+        }
+        Some(roots)
     }
 
     /// The step of a walkthrough where the way along the cross sections declines, with the reason `why`, built only

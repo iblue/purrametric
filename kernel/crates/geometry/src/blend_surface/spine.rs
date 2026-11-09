@@ -19,13 +19,7 @@ use pm_numerics::{
 
 use super::BlendSurface;
 use super::nearest::SpanIndex;
-use crate::pieces::{PIECE_DEGREE, PIECE_POINTS};
-
-/// The degree of the squared distance of a point from a piece of the centres: twice that of the piece.
-const SQUARED_DEGREE: usize = 2 * PIECE_DEGREE;
-
-/// The number of Bernstein coefficients of [`SQUARED_DEGREE`].
-const SQUARED_POINTS: usize = SQUARED_DEGREE + 1;
+use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, SQUARED_DEGREE, SQUARED_POINTS, squared_norm_coefficients};
 
 /// A bound of the rounding of a Bernstein coefficient of the squared distance over a part of a span, in units of
 /// ε · max |Dᵢ|² (ε the spacing of `f64` at 1): each coefficient sums up to six scalar products of three products each
@@ -157,51 +151,14 @@ fn cut(lo: f64, hi: f64, us: Range) -> Option<(f64, f64)> {
         .then_some((a, b))
 }
 
-/// The binomial coefficient n over k, for the weights of [`PAIR_WEIGHTS`] at compile time.
-const fn choose(n: usize, k: usize) -> u64 {
-    let mut out: u64 = 1;
-    let mut i = 0;
-    while i < k {
-        // Exact: the product of i + 1 consecutive numbers is divisible by (i + 1)!.
-        out = out * (n - i) as u64 / (i + 1) as u64;
-        i += 1;
-    }
-    out
-}
-
-/// The weights of the products Dᵢ · Dⱼ in the coefficient i + j of the squared distance ([`squared_distance`]):
-/// binom(5, i) · binom(5, j) / binom(10, i + j), twice for i ≠ j, where (i, j) and (j, i) give the same term, zero below
-/// the diagonal.
-const PAIR_WEIGHTS: [[f64; PIECE_POINTS]; PIECE_POINTS] = {
-    let mut w = [[0.0; PIECE_POINTS]; PIECE_POINTS];
-    let mut i = 0;
-    while i < PIECE_POINTS {
-        let mut j = i;
-        while j < PIECE_POINTS {
-            let pairs = if i == j { 1 } else { 2 };
-            w[i][j] = (pairs * choose(PIECE_DEGREE, i) * choose(PIECE_DEGREE, j)) as f64
-                / choose(SQUARED_DEGREE, i + j) as f64;
-            j += 1;
-        }
-        i += 1;
-    }
-    w
-};
-
 /// The Bernstein coefficients over [0, 1] of the squared distance |B(τ) − q|² of the point `q` from the quintic with
-/// the Bézier points `points`, and the largest |Bᵢ − q|²: with Dᵢ = Bᵢ − q, the product of the polynomial with itself
-/// has the coefficients c_k = Σ_{i+j=k} binom(5, i) · binom(5, j) / binom(10, k) · Dᵢ · Dⱼ ([`PAIR_WEIGHTS`]).
+/// the Bézier points `points` ([`squared_norm_coefficients`] of Dᵢ = Bᵢ − q), and the largest |Bᵢ − q|².
 ///
 /// # Cost
 /// 21 scalar products and weighted sums, no allocation.
 fn squared_distance(points: &[Vec3; PIECE_POINTS], q: Vec3) -> ([f64; SQUARED_POINTS], f64) {
     let d = points.map(|b| b - q);
-    let mut c = [0.0; SQUARED_POINTS];
-    for i in 0..PIECE_POINTS {
-        for j in i..PIECE_POINTS {
-            c[i + j] += d[i].dot(d[j]) * PAIR_WEIGHTS[i][j];
-        }
-    }
+    let c = squared_norm_coefficients(&d);
     let largest = largest_exact(
         d.iter().map(|x| x.dot(*x)),
         0.0,

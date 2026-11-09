@@ -7,8 +7,8 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, Lipschitz, Newton, SolveError, Transform, Vec2, Vec3, classify, compare_exact,
-    compare_parameters, larger_exact, parameter_step, same_parameter, smaller_exact,
+    BitHash, Box2, Box3, Comparison, Lipschitz, Newton, SolveError, Transform, Vec2, Vec3, bernstein_product, classify,
+    compare_exact, compare_parameters, larger_exact, parameter_step, same_parameter, smaller_exact,
 };
 use pm_trace::{Counter, Trace};
 
@@ -22,7 +22,7 @@ use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, ParameterAxis, SurfaceSide};
 use crate::eval::{AnalyticSurface, FirstOrderEnclosures, SurfaceEval, each_enclosure};
 use crate::extrusion::ExtrusionSurface;
-use crate::frame::assert_rigid;
+use crate::frame::{Frame, assert_rigid};
 use crate::guided_loft_surface::GuidedLoftSurface;
 use crate::loft_surface::LoftSurface;
 use crate::normal_cone::NormalCone;
@@ -30,6 +30,7 @@ use crate::nurbs::Nurbs;
 use crate::nurbs_surface::NurbsSurface;
 use crate::pcurve::PCurve;
 use crate::periodic::{covers_period, periods_between, representative_from};
+use crate::pieces::{PIECE_POINTS, SQUARED_DEGREE, SQUARED_POINTS};
 use crate::plane::Plane;
 use crate::sphere::Sphere;
 use crate::sweep_surface::SweepSurface;
@@ -959,6 +960,10 @@ pub(crate) fn foot<S: SurfaceEval + ?Sized>(
 /// it is smooth. Mathematics; depends on nothing else.
 pub const DISTANCE_LIPSCHITZ: f64 = 1.0;
 
+/// The number of Bernstein coefficients of the level of a torus along a piece of at most the degree of a quintic
+/// ([`Implicit::level_along`]): a quartic of a quintic, degree twenty.
+const QUARTIC_POINTS: usize = 2 * SQUARED_DEGREE + 1;
+
 /// An analytic surface with a signed distance, borrowed from a [`Surface`]: what tracing an intersection uses to let
 /// a surface enter by its distance instead of its parametrization.
 ///
@@ -1023,6 +1028,94 @@ impl Implicit<'_> {
             Implicit::Cylinder(s) => Some(s.frame().sigma()),
             Implicit::Sphere(s) => Some(s.frame().sigma()),
             Implicit::Cone(_) | Implicit::Torus(_) => None,
+        }
+    }
+
+    /// The Bernstein coefficients over [0, 1] of a polynomial q(C(t)) along the rational piece C with the Bernstein
+    /// points `points` and the positive weights `weights` (all one for a polynomial piece) that has the zeros and the
+    /// signs of the signed distance along it ([`Implicit::signed_distance`]), times a positive factor. With L = w ·
+    /// ℓ(C) the homogeneous coordinates (a, b, h, w) in the frame of the surface (ℓ affine, so the coefficients of w ·
+    /// ℓ(C) are wᵢ · ℓ(Pᵢ)), of degree n: σ · h for a plane (the distance times w, degree n); σ · (|L|² − r² · w²) for
+    /// a sphere and σ · (a² + b² − r² · w²) for a cylinder (degree 2n: the distance times w² · (ρ + r)); for a torus
+    /// with R > r, σ · ((|L|² + (R² − r²) · w²)² − 4R² · w² · (a² + b²)) (degree 4n), which is w⁴ times ((ρ − R)² + h²
+    /// − r²) · ((ρ + R)² + h² − r²), the second factor at least R² − r² > 0. Empty for a cone, whose quadric holds both
+    /// of its halves.
+    ///
+    /// For intersecting a parameter line of a fitted surface that is a polynomial or a rational piece per span (the
+    /// lines of a blend surface) with the implicit surface as the roots of a polynomial, exactly on the fit, where a
+    /// sampled signed distance needs the isolation by a Lipschitz constant.
+    ///
+    /// # Preconditions
+    /// `points` and `weights` have the same length, 1 to [`PIECE_POINTS`]; the weights are positive.
+    ///
+    /// # Cost
+    /// n + 1 local coordinates and up to nine products of polynomials of degree up to 2n ([`bernstein_product`]); one
+    /// allocation.
+    pub fn level_along(&self, points: &[Vec3], weights: &[f64]) -> Option<Vec<f64>> {
+        assert!(
+            !points.is_empty() && points.len() == weights.len() && points.len() <= PIECE_POINTS,
+            "a level is asked along a piece of 1 to {PIECE_POINTS} points with their weights, got {} and {}",
+            points.len(),
+            weights.len()
+        );
+        let n = points.len() - 1;
+        // The homogeneous local coordinates and the weights as polynomials of degree n, and products of degree 2n.
+        let local = |frame: &Frame| {
+            let mut out = [[0.0; PIECE_POINTS]; 3];
+            for (k, (&p, &w)) in points.iter().zip(weights).enumerate() {
+                let l = frame.local(p) * w;
+                out[0][k] = l.x;
+                out[1][k] = l.y;
+                out[2][k] = l.z;
+            }
+            out
+        };
+        let square = |x: &[f64]| {
+            let mut out = [0.0; SQUARED_POINTS];
+            bernstein_product(x, x, &mut out[..2 * x.len() - 1]);
+            out
+        };
+        let quadric = |frame: &Frame, coordinates: usize, r2: f64| {
+            let l = local(frame);
+            let mut sum = square(&weights[..=n]).map(|x| -r2 * x);
+            for c in l.iter().take(coordinates) {
+                for (s, x) in sum.iter_mut().zip(square(&c[..=n])) {
+                    *s += x;
+                }
+            }
+            sum
+        };
+        let degree_two = 2 * n + 1;
+        match self {
+            Implicit::Plane(plane) => {
+                let f = plane.frame();
+                Some(local(f)[2][..=n].iter().map(|&h| f.sigma() * h).collect())
+            }
+            Implicit::Sphere(sphere) => {
+                let f = sphere.frame();
+                let q = quadric(f, 3, sphere.radius() * sphere.radius());
+                Some(q[..degree_two].iter().map(|&x| f.sigma() * x).collect())
+            }
+            Implicit::Cylinder(cylinder) => {
+                let f = cylinder.frame();
+                let q = quadric(f, 2, cylinder.radius() * cylinder.radius());
+                Some(q[..degree_two].iter().map(|&x| f.sigma() * x).collect())
+            }
+            Implicit::Torus(torus) => {
+                let f = torus.frame();
+                let (major, minor) = (torus.major(), torus.minor());
+                // |L|² + (R² − r²) · w²: the quadric of the sphere of radius √(r² − R²), a negative r² for R > r.
+                let s = quadric(f, 3, minor * minor - major * major);
+                let across = quadric(f, 2, 0.0);
+                let w2 = square(&weights[..=n]);
+                let (mut ss, mut aw) = ([0.0; QUARTIC_POINTS], [0.0; QUARTIC_POINTS]);
+                let degree_four = 4 * n + 1;
+                bernstein_product(&s[..degree_two], &s[..degree_two], &mut ss[..degree_four]);
+                bernstein_product(&w2[..degree_two], &across[..degree_two], &mut aw[..degree_four]);
+                let factor = 4.0 * major * major;
+                Some((0..degree_four).map(|k| f.sigma() * (ss[k] - factor * aw[k])).collect())
+            }
+            Implicit::Cone(_) => None,
         }
     }
 
@@ -1092,6 +1185,74 @@ mod tests {
 
     fn axes() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    #[test]
+    fn the_level_along_a_quintic_has_the_sign_and_the_zeros_of_the_signed_distance() {
+        // The special case against the general one: the level at samples of the quintic against the signed distance
+        // there, of the same sign, and zero where the distance is; none for a cone.
+        let tilted = Frame::new(Vec3::new(0.5, -1.0, 0.3), Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("a frame");
+        let surfaces = [
+            Surface::Plane(Plane::new(tilted)),
+            Surface::Sphere(Sphere::new(tilted, 2.0)),
+            Surface::Cylinder(Cylinder::new(tilted, 1.5)),
+            Surface::Torus(Torus::new(tilted, 3.0, 1.0)),
+        ];
+        let points = [
+            Vec3::new(-4.0, 0.0, 0.0),
+            Vec3::new(-2.0, 2.0, 1.0),
+            Vec3::new(0.0, -1.0, 0.5),
+            Vec3::new(1.0, 1.5, -0.5),
+            Vec3::new(2.5, -0.5, 0.2),
+            Vec3::new(4.0, 0.5, 0.1),
+        ];
+        for s in &surfaces {
+            let implicit = s.implicit().expect("implicit");
+            let level = implicit.level_along(&points, &[1.0; 6]).expect("a level");
+            let mut changes = 0;
+            let mut last = 0.0;
+            for i in 0..=400 {
+                let t = f64::from(i) / 400.0;
+                let (p, _) = pm_numerics::bernstein_value_and_slope(&points, t);
+                let (value, _) = pm_numerics::bernstein_value_and_slope(&level, t);
+                let (d, _) = implicit.signed_distance(p);
+                if d.abs() > 1e-6 {
+                    assert_eq!(value > 0.0, d > 0.0, "{s} at {t}: {value} against {d}");
+                    if last != 0.0 && (d > 0.0) != (last > 0.0) {
+                        changes += 1;
+                    }
+                    last = d;
+                }
+            }
+            assert!(changes > 0, "{s}: the quintic crosses the surface");
+        }
+        // A rational piece: a quarter of a circle of radius 3 about the origin of the frame, which crosses the sphere,
+        // the cylinder and the torus.
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let arc = [
+            Vec3::new(3.0, 0.0, 0.1),
+            Vec3::new(3.0, 3.0, 0.1),
+            Vec3::new(0.0, 3.0, 0.1),
+        ]
+        .map(|p| tilted.to_world().apply_point(p));
+        let weights = [1.0, w, 1.0];
+        for s in &surfaces[1..] {
+            let implicit = s.implicit().expect("implicit");
+            let level = implicit.level_along(&arc, &weights).expect("a level");
+            for i in 0..=100 {
+                let t = f64::from(i) / 100.0;
+                let homogeneous: Vec<Vec3> = arc.iter().zip(weights).map(|(&p, w)| p * w).collect();
+                let (h, _) = pm_numerics::bernstein_value_and_slope(&homogeneous, t);
+                let (wt, _) = pm_numerics::bernstein_value_and_slope(&weights, t);
+                let (value, _) = pm_numerics::bernstein_value_and_slope(&level, t);
+                let (d, _) = implicit.signed_distance(h * (1.0 / wt));
+                if d.abs() > 1e-6 {
+                    assert_eq!(value > 0.0, d > 0.0, "{s} along the arc at {t}: {value} against {d}");
+                }
+            }
+        }
+        let cone = Surface::Cone(Cone::new(tilted, 1.0, 0.3));
+        assert_eq!(cone.implicit().expect("implicit").level_along(&points, &[1.0; 6]), None);
     }
 
     /// The cone with its apex at v = 0: the step in u has the length 0 there, exactly.
