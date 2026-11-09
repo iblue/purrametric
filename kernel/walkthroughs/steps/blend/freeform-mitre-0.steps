@@ -117,10 +117,10 @@ ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u ov
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9375, 3.0000] at v = 1.6086, f = d ∘ C by closed form, zeros at t = [2.999797]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9375, 3.0000] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [2.998945]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9375, 3.0000] at v = -1.6120, f = d ∘ C by closed form, zeros at t = [2.998928]
-ssi.rim | circle r=1.000000002155583 along v over [-1.6120, 1.6086] at u = 2.9375, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=1 along v over [-1.6120, 1.6086] at u = 3.0000, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=1.000000002155583 along v over [-1.5708, 1.5708] at u = 2.9375, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=1 along v over [-1.5708, 1.5708] at u = 3.0000, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=1.0000000000451272 along v over [0.0000, 1.5708] at u = 3.0059, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 20 rims of leaves, 5 zeros of the distance along them
+ssi.roots | 14 rims of leaves, 5 zeros of the distance along them
 ssi.clean | 7 start points, 7 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
 0: |r| = 2.949e-12
@@ -145,9 +145,9 @@ ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u ov
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9375, 3.0029] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [3.000238]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [3.0000, 3.0029] at v = -1.7171, f = d ∘ C by closed form, zeros at t = [3.000333]
 ssi.rim | circle r=1.0000000159936797 along v over [-1.5708, 0.0000] at u = 2.9375, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=0.9999999999999998 along v over [-1.7171, 1.7217] at u = 3.0000, f = d ∘ C by closed form, zeros at t = [-0.975868, -0.572536]
-ssi.rim | circle r=1.0000000000758478 along v over [-1.7171, 1.7217] at u = 3.0029, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 20 rims of leaves, 7 zeros of the distance along them
+ssi.rim | circle r=0.9999999999999998 along v over [-1.5708, 1.5708] at u = 3.0000, f = d ∘ C by closed form, zeros at t = [-0.975868, -0.572536]
+ssi.rim | circle r=1.0000000000758478 along v over [-1.5708, 1.5708] at u = 3.0029, f = d ∘ C by closed form, zeros at t = []
+ssi.roots | 14 rims of leaves, 7 zeros of the distance along them
 ssi.clean | 10 start points, 10 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
 0: |r| = 1.421e-14
@@ -174,10 +174,10 @@ ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u ov
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [0.0000, 0.0625] at v = 1.7217, f = d ∘ C by closed form, zeros at t = [0.005176]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0029, 0.0625] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [0.001159]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0029, 0.0625] at v = -1.7171, f = d ∘ C by closed form, zeros at t = [0.001486]
-ssi.rim | circle r=1 along v over [-1.7171, 1.7217] at u = 0.0000, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=1.0000000303205718 along v over [-1.7171, 1.7217] at u = 0.0625, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=1 along v over [-1.5708, 1.5708] at u = 0.0000, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=1.0000000303205718 along v over [-1.5708, 1.5708] at u = 0.0625, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=1.0000000001079599 along v over [-1.5708, 0.0000] at u = -0.0029, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 21 rims of leaves, 5 zeros of the distance along them
+ssi.roots | 15 rims of leaves, 5 zeros of the distance along them
 ssi.clean | 8 start points, 8 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.95e-9
 0: |r| = 2.775e-12
@@ -202,11 +202,11 @@ ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u ov
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0059, -0.0029] at v = 1.6949, f = d ∘ C by closed form, zeros at t = [-0.004039]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0029, 0.0625] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [-0.000326]
 ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0029, 0.0000] at v = -1.6918, f = d ∘ C by closed form, zeros at t = [-0.000522]
-ssi.rim | circle r=1 along v over [-1.6918, 1.5708] at u = 0.0000, f = d ∘ C by closed form, zeros at t = [-1.315907, -0.399625]
+ssi.rim | circle r=1 along v over [-1.5708, 1.5708] at u = 0.0000, f = d ∘ C by closed form, zeros at t = [-1.315907, -0.399625]
 ssi.rim | circle r=1.0000000107729887 along v over [-1.5708, 0.0000] at u = 0.0625, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=1.000000000089761 along v over [-1.6918, 1.6949] at u = -0.0029, f = d ∘ C by closed form, zeros at t = [1.080600]
-ssi.rim | circle r=1 along v over [0.0000, 1.6949] at u = -0.0059, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 24 rims of leaves, 8 zeros of the distance along them
+ssi.rim | circle r=1.000000000089761 along v over [-1.5708, 1.5708] at u = -0.0029, f = d ∘ C by closed form, zeros at t = [1.080600]
+ssi.rim | circle r=1 along v over [0.0000, 1.5708] at u = -0.0059, f = d ∘ C by closed form, zeros at t = []
+ssi.roots | 18 rims of leaves, 8 zeros of the distance along them
 ssi.clean | 10 start points, 10 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.98e-9
 0: |r| = 1.446e-13

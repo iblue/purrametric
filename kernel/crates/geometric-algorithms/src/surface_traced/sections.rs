@@ -146,7 +146,9 @@ impl Level for Distance<'_> {
 
 /// Bounds of the derivatives of a blend surface over a range of u and the whole turn of v: `speed` bounds |S_u|,
 /// `radius` bounds |S_v| and |S_vv|, the radius of the circles, and `turn` bounds |S_uv|
-/// ([`BlendSurface::turn_rate_bound`]), see [`Search::section_start_points`].
+/// ([`BlendSurface::turn_rate_bound`]), see [`Search::section_start_points`]; `second`, where the cross sections are
+/// circles, bounds |S_uu| and |S_uuv| ([`BlendSurface::acceleration_bounds`]), for the test of a sweep by its second
+/// order ([`keeps_sign_to_second_order`]).
 ///
 /// Invariant: all finite and ≥ 0. Established by [`turn_bounds`].
 #[derive(Clone, Copy, Debug)]
@@ -154,6 +156,7 @@ struct TurnBounds {
     speed: f64,
     radius: f64,
     turn: f64,
+    second: Option<(f64, f64)>,
 }
 
 /// A cell of the parameter plane of the blend surface, with the bounds of its range of u and its depth below the
@@ -208,7 +211,9 @@ impl Search<'_> {
     ///   and θ + γ + β < π/2 or θ − γ − β > π/2 fixes the sign. And P must be regular over K, its normal cone
     ///   ([`SurfaceEval::normal_cone`]) inside a half space ([`regular`]): no fold, where tracing stops. The box is
     ///   first the ball where the cone of the gradients is found in closed form ([`Distance::has_closed_cone`]), then,
-    ///   where that does not decide, the box of the patches over K ([`SurfaceEval::bounding_box`]).
+    ///   where that does not decide, the box of the patches over K ([`SurfaceEval::bounding_box`]). Where neither
+    ///   decides and X is a plane, a cylinder or a sphere, the sign of ∂f/∂v by its second order at m
+    ///   ([`SecondOrder`]), which keeps the turning of ∇d and S_v together.
     /// - Otherwise the tests of a piece of the implicit way follow on the box of the patches: away by the distance from
     ///   X over its range at its centre, by a zone, or by the first order of d along its gradients
     ///   ([`Search::beyond_tolerance`]); a leaf where the normal cone of P is separated from the gradients of d (∇f
@@ -442,7 +447,14 @@ impl Search<'_> {
             return CellOutcome::Away;
         }
         let gradients = distance.gradient_cone(&boxed);
-        if keeps_sign(&gradients, tangent, bend) && regular(cone.get_or_insert_with(|| surface.normal_cone(piece))) {
+        // The test by the second order only where the first one does not decide: a special case of it.
+        let first = keeps_sign(&gradients, tangent, bend);
+        let second = match distance {
+            Distance::Implicit(implicit) if !first => SecondOrder::of(surface, implicit, cell, &boxed),
+            Distance::Implicit(_) | Distance::Tube(_) | Distance::BlendTube(..) => None,
+        };
+        let keeps = first || second.is_some_and(|s| s.keeps(tangent));
+        if keeps && regular(cone.get_or_insert_with(|| surface.normal_cone(piece))) {
             return CellOutcome::Sweep(boxed);
         }
         if self.beyond_tolerance(surface, piece, &boxed, at_centre, &gradients) {
@@ -696,10 +708,14 @@ fn turn_bounds(surface: &Surface, u0: f64, u1: f64) -> Option<TurnBounds> {
     };
     let b = surface.derivative_bounds(Box2::new(Vec2::new(u0, 0.0), Vec2::new(u1, TAU)))?;
     let turn = blend.turn_rate_bound(u0, u1);
+    let second = (!blend.is_chord())
+        .then(|| blend.acceleration_bounds(u0, u1))
+        .filter(|(along, turning)| along.is_finite() && turning.is_finite());
     (b.x.is_finite() && b.y.is_finite() && turn.is_finite()).then_some(TurnBounds {
         speed: b.x,
         radius: b.y,
         turn,
+        second,
     })
 }
 
@@ -868,6 +884,125 @@ fn halved(surface: &Surface, cell: &Cell, axis: ParameterAxis) -> Option<(Cell, 
     ))
 }
 
+/// The second order of ∂f/∂v = ∇d · S_v over a cell of a blend surface, f = d ∘ S with d the signed distance of an
+/// implicit surface (a plane, a cylinder or a sphere): |g(m)| at the centre and the terms of the bound E of its change
+/// over the cell (below). It keeps its sign where |g(m)| > E ([`SecondOrder::keeps`]): the test of a sweep where the
+/// cone of the gradients and the change of S_v, bounded apart ([`keeps_sign`]), do not decide.
+///
+/// The proof: let g = f_v, m the centre of K = [u₀, u₁] × [v₀, v₁] with half widths h_u and h_v. K lies within one
+/// span of the fit (its cells start as the spans and are only halved), so S is a polynomial in u and trigonometric in
+/// v over K, and d is smooth over the box (it holds no point of the axis or the centre), so g ∈ C² over K. By Taylor
+/// along the segment from m to a point m + δ of K (K is convex), for some η on it:
+///
+/// g(m + δ) = g(m) + g_u(m) · δ_u + g_v(m) · δ_v + ½ · (g_uu(η) · δ_u² + 2 · g_uv(η) · δ_u · δ_v + g_vv(η) · δ_v²),
+///
+/// so |g − g(m)| ≤ E = |g_u(m)| · h_u + |g_v(m)| · h_v + ½ · (M_uu · h_u² + 2 · M_uv · h_u · h_v + M_vv · h_v²) over
+/// K, with M bounds of the third derivatives of f. Where |g(m)| > E, g keeps its sign. The terms in order are the
+/// fields `along_u`, `along_v`, `curve_u`, `mixed`, `curve_v`. At m in closed form, with the
+/// second derivative H of d ([`Implicit::second_derivative`]):
+///
+/// g = ∇d · S_v, g_u = H[S_u, S_v] + ∇d · S_uv, g_v = H[S_v, S_v] + ∇d · S_vv.
+///
+/// The third derivatives, with |∇d| = 1, |H| ≤ K₂, |D³d| ≤ K₃ over the box ([`Implicit::higher_derivative_bounds`])
+/// and the bounds of the cell: L ≥ |S_u|, R ≥ |S_v|, |S_vv|, |S_vvv| (S_vvv = −S_v on a circle), T ≥ |S_uv|, |S_uvv|
+/// (S_uvv = −cos v · X′ − sin v · Y′, the same lengths over the turn as S_uv), A ≥ |S_uu| and B ≥ |S_uuv|
+/// ([`BlendSurface::acceleration_bounds`]):
+///
+/// - f_vvv = D³d[S_v, S_v, S_v] + 3 · H[S_v, S_vv] + ∇d · S_vvv, M_vv = K₃ · R³ + 3 · K₂ · R² + R;
+/// - f_uvv = D³d[S_u, S_v, S_v] + 2 · H[S_uv, S_v] + H[S_u, S_vv] + ∇d · S_uvv, so
+///   M_uv = K₃ · L · R² + K₂ · (2 · T · R + L · R) + T;
+/// - f_uuv = D³d[S_u, S_u, S_v] + H[S_uu, S_v] + 2 · H[S_u, S_uv] + ∇d · S_uuv, so
+///   M_uu = K₃ · L² · R + K₂ · (A · R + 2 · L · T) + B.
+///
+/// |g(m)| is compared with E with the angular resolution times |S_v(m)|, as the angles of [`keeps_sign`]: within it ∇d
+/// may stand perpendicular to S_v.
+///
+/// Decision: the second order at the centre, the third bounded term by term. Where the circles of the blend run
+/// nearly about the axis of a cylinder of their radius, ∇d and S_v turn together along v and along the turning of
+/// the circles in u: H[S_v, S_v] ≈ R and ∇d · S_vv ≈ −R cancel up to the offset of the axes, as do H[S_u, S_v] and
+/// ∇d · S_uv, while the cone of the gradients and the change of S_v, bounded apart, each grow with h_v. The round of
+/// r = 18 beside the cylinder of r = 18 of a round at a vertex (bugs/round-of-a-revolved-part-with-a-cut-r18), whose
+/// circles lie within 0.1 mm of the cylinder over 6 mm, took sweeps of 0.003 in v there, 11,000 cells per intersection.
+/// Rejected: bounding g_u and g_v over the cell term by term (the first order of the same Taylor model), which loses
+/// that cancellation as the cone does; a known zone along the band, which holds real crossings at angles of 10⁻⁴ to
+/// 5 · 10⁻³.
+///
+/// Invariant: all fields finite and ≥ 0. Established by [`SecondOrder::of`].
+#[derive(Clone, Copy, Debug)]
+struct SecondOrder {
+    /// |g(m)|.
+    value: f64,
+    /// |g_u(m)| · h_u.
+    along_u: f64,
+    /// |g_v(m)| · h_v.
+    along_v: f64,
+    /// ½ · M_uu · h_u².
+    curve_u: f64,
+    /// M_uv · h_u · h_v.
+    mixed: f64,
+    /// ½ · M_vv · h_v².
+    curve_v: f64,
+}
+
+impl SecondOrder {
+    /// The second order of ∂f/∂v over the cell `cell` of the blend surface `surface` against the implicit surface
+    /// `implicit`, with `boxed` a box that holds S(K). Empty where it does not apply: on a cone or a torus, a blend of
+    /// chords, a box that may reach the axis or the centre of the distance, or bounds that are not finite.
+    ///
+    /// # Cost
+    /// The derivatives of S at m up to the second order, the distance, its second derivative and the bounds of its
+    /// derivatives over the box, O(1).
+    fn of(surface: &Surface, implicit: Implicit<'_>, cell: &Cell, boxed: &Box3) -> Option<SecondOrder> {
+        let (along, turning) = cell.bounds.second?;
+        let (k2, k3) = implicit.higher_derivative_bounds(boxed)?;
+        let piece = cell.piece;
+        let m = piece.center();
+        let (hu, hv) = ((piece.max.x - piece.min.x) / 2.0, (piece.max.y - piece.min.y) / 2.0);
+        let d = surface.derivatives(m.x, m.y, 2);
+        let (p, su, sv, suv, svv) = (d.at(0, 0), d.at(1, 0), d.at(0, 1), d.at(1, 1), d.at(0, 2));
+        let hessian = implicit.second_derivative(p)?;
+        let gradient = implicit.signed_distance(p).1;
+        let form = |a: Vec3, b: Vec3| a.dot(hessian * b);
+        let TurnBounds {
+            speed: l,
+            radius: r,
+            turn: t,
+            ..
+        } = cell.bounds;
+        let m_vv = k3 * r * r * r + 3.0 * k2 * r * r + r;
+        let m_uv = k3 * l * r * r + k2 * (2.0 * t * r + l * r) + t;
+        let m_uu = k3 * l * l * r + k2 * (along * r + 2.0 * l * t) + turning;
+        let second = SecondOrder {
+            value: gradient.dot(sv).abs(),
+            along_u: (form(su, sv) + gradient.dot(suv)).abs() * hu,
+            along_v: (form(sv, sv) + gradient.dot(svv)).abs() * hv,
+            curve_u: m_uu * hu * hu / 2.0,
+            mixed: m_uv * hu * hv,
+            curve_v: m_vv * hv * hv / 2.0,
+        };
+        let terms = [
+            second.value,
+            second.along_u,
+            second.along_v,
+            second.curve_u,
+            second.mixed,
+            second.curve_v,
+        ];
+        terms.iter().all(|x| x.is_finite()).then_some(second)
+    }
+
+    /// E, the bound of the change of g over the cell.
+    fn change(&self) -> f64 {
+        self.along_u + self.along_v + self.curve_u + self.mixed + self.curve_v
+    }
+
+    /// True if g keeps its sign over the cell: |g(m)| > E, with the angular resolution times |S_v(m)| (`tangent`), as
+    /// the angles of [`keeps_sign`]: within it ∇d may stand perpendicular to S_v.
+    fn keeps(&self, tangent: Vec3) -> bool {
+        compare_with_tolerance(self.value, self.change(), ANGULAR_RESOLUTION * tangent.length()) == Comparison::Greater
+    }
+}
+
 /// True if the change `reach` of S_v over a cell stays below the length of S_v at its centre, `tangent`: the
 /// directions of S_v over the cell lie within a cone about `tangent` narrower than a half space. Where it does not,
 /// S_v may vanish over the cell and [`keeps_sign`] decides nothing, whatever the gradients.
@@ -1029,6 +1164,83 @@ mod tests {
         assert_eq!((first.piece.max.y, second.piece.min.y), (1.5, 1.5));
         assert_eq!(first.bounds.speed, bounds.speed);
         assert_eq!((first.piece.min.x, first.piece.max.x), (2.0, 4.0));
+    }
+
+    #[test]
+    fn the_second_order_keeps_the_sign_where_it_says_so_and_decides_where_the_first_order_does_not() {
+        // The round of r = 2 along x, its balls about the line y = 2, z = 8, beside a cylinder of the same radius about
+        // a line 0.1 off it and turned by 0.01: the circles of the round run nearly about the axis of the cylinder,
+        // where ∇d and S_v turn together. Over a grid of cells: where either test keeps the sign, ∂f/∂v keeps it at
+        // samples over the cell (the first order is the general case, the second a special case of it), and the
+        // second order decides cells that the first does not.
+        let blend = box_blend();
+        let axis = Vec3::new(1.0, 0.0, 0.01).normalized().expect("a direction");
+        let cylinder = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::new(0.0, 2.1, 8.0), axis, Vec3::Y).expect("a frame"),
+            2.0,
+        ));
+        let implicit = cylinder.implicit().expect("a cylinder is implicit");
+        let distance = Distance::Implicit(implicit);
+        let g = |u: f64, v: f64| {
+            let d = blend.derivatives(u, v, 1);
+            implicit.signed_distance(d.at(0, 0)).1.dot(d.at(0, 1))
+        };
+        const SAMPLES: u32 = 6;
+        let (mut first_only, mut second_only, mut both) = (0, 0, 0);
+        for i in 0..16 {
+            for j in 0..126 {
+                let (u0, v0) = (1.0 + 0.5 * f64::from(i), 0.05 * f64::from(j));
+                let piece = Box2::new(Vec2::new(u0, v0), Vec2::new(u0 + 0.5, v0 + 0.05));
+                let cell = Cell {
+                    piece,
+                    bounds: turn_bounds(&blend, u0, u0 + 0.5).expect("finite"),
+                    depth: 0,
+                };
+                let m = piece.center();
+                let tangent = blend.derivatives(m.x, m.y, 1).at(0, 1);
+                let (hu, hv) = (0.25, 0.025);
+                let bend = cell.bounds.turn * hu + cell.bounds.radius * hv;
+                let boxed = blend.bounding_box(piece);
+                let first = keeps_sign(&distance.gradient_cone(&boxed), tangent, bend);
+                let second = SecondOrder::of(&blend, implicit, &cell, &boxed)
+                    .expect("the second order applies off the axis")
+                    .keeps(tangent);
+                match (first, second) {
+                    (true, true) => both += 1,
+                    (true, false) => first_only += 1,
+                    (false, true) => second_only += 1,
+                    (false, false) => continue,
+                }
+                let sign = g(m.x, m.y);
+                for a in 0..=SAMPLES {
+                    for b in 0..=SAMPLES {
+                        let (s, t) = (f64::from(a) / f64::from(SAMPLES), f64::from(b) / f64::from(SAMPLES));
+                        let at = g(u0 + 0.5 * s, v0 + 0.05 * t);
+                        assert!(
+                            at * sign > 0.0,
+                            "the sign of ∂f/∂v changes over {piece:?}: {sign} and {at}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            second_only > 100,
+            "the second order decides where the first does not: {second_only}"
+        );
+        assert!(both + first_only > 0, "both decide somewhere: {both}, {first_only}");
+        // Not applicable where the box reaches the axis of the cylinder.
+        let coaxial = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::new(0.0, 2.0, 8.0), Vec3::X, Vec3::Y).expect("a frame"),
+            2.0,
+        ));
+        let whole = Cell {
+            piece: Box2::new(Vec2::new(1.0, 0.0), Vec2::new(9.0, TAU)),
+            bounds: turn_bounds(&blend, 1.0, 9.0).expect("finite"),
+            depth: 0,
+        };
+        let boxed = blend.bounding_box(whole.piece);
+        assert!(SecondOrder::of(&blend, coaxial.implicit().expect("a cylinder"), &whole, &boxed).is_none());
     }
 
     #[test]

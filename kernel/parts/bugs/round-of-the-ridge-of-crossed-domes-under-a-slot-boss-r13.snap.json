@@ -127,19 +127,19 @@
       "feature": "Fillet 18",
       "counters": {
         "Classifications": 24,
-        "CurveEvaluations": 18208,
-        "CurveSurfaceIntersections": 54,
+        "CurveEvaluations": 18135,
+        "CurveSurfaceIntersections": 45,
         "Fits": 6,
         "LeafCopies": 26,
         "MarchingSteps": 168,
-        "NewtonSolves": 1043,
-        "NewtonSteps": 1258,
+        "NewtonSolves": 1035,
+        "NewtonSteps": 1250,
         "NotConverged": 2,
-        "Projections": 1354,
+        "Projections": 1338,
         "QuadratureIntervals": 571,
         "RootSteps": 1589,
         "SubdivisionPairs": 504,
-        "SurfaceEvaluations": 24134,
+        "SurfaceEvaluations": 24201,
         "SurfaceIntersections": 4
       }
     }

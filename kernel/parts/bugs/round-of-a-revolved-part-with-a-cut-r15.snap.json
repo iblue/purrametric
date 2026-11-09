@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "5b63c73af0502cfa",
+  "hash": "e5cdda421e671e47",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 25,
       "vertices": 16,
       "genus": 0,
-      "volume": 471167.0994961564,
-      "area": 39915.92042299391,
+      "volume": 471167.0994961264,
+      "area": 39915.92042299369,
       "centroid": [
-        -4.897470499099989e-9,
-        145.00329415006408,
-        3.732508209570896
+        -4.895762934030674e-9,
+        145.00329415006837,
+        3.7325082095750846
       ],
       "min": [
         -116.03750223746756,
@@ -123,13 +123,13 @@
         "LeafCopies": 12,
         "MarchingSteps": 456,
         "NewtonSolves": 1244,
-        "NewtonSteps": 1620,
+        "NewtonSteps": 1613,
         "NotConverged": 1,
         "Projections": 1229,
         "QuadratureIntervals": 2579,
         "RootSteps": 1125,
         "SubdivisionPairs": 240,
-        "SurfaceEvaluations": 16281,
+        "SurfaceEvaluations": 16167,
         "SurfaceIntersections": 10
       }
     },
@@ -137,19 +137,19 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 121,
-        "CurveEvaluations": 150625,
-        "CurveSurfaceIntersections": 84,
+        "CurveEvaluations": 150256,
+        "CurveSurfaceIntersections": 65,
         "Fits": 35,
         "LeafCopies": 25,
-        "MarchingSteps": 4015,
-        "NewtonSolves": 16988,
-        "NewtonSteps": 20834,
-        "NotConverged": 152,
-        "Projections": 21061,
-        "QuadratureIntervals": 2409,
-        "RootSteps": 11000,
-        "SubdivisionPairs": 7490,
-        "SurfaceEvaluations": 271113,
+        "MarchingSteps": 3868,
+        "NewtonSolves": 16540,
+        "NewtonSteps": 20364,
+        "NotConverged": 155,
+        "Projections": 20164,
+        "QuadratureIntervals": 2401,
+        "RootSteps": 10367,
+        "SubdivisionPairs": 6934,
+        "SurfaceEvaluations": 268066,
         "SurfaceIntersections": 11
       }
     }

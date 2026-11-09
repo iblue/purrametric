@@ -3007,6 +3007,64 @@ impl BlendSurface {
         bound
     }
 
+    /// Bounds (A, B) of |S_uu| and |S_uuv| over [u0, u1] and the whole turn of v, for the second order of a distance
+    /// along the surface: S_uu = M″ + cos v · X″ + sin v · Y″ and S_uuv = −sin v · X″ + cos v · Y″. Over a span [a, b]
+    /// of the fit M″, X″ and Y″ are convex combinations of the second differences of its control points times the
+    /// factor n · (n − 1) / (b − a)², n the degree of the pieces. The largest length of cos v · A + sin v · B over v,
+    /// and so of −sin v · A + cos v · B, is the largest singular value of (A, B) ([`SectionPoint::largest_radius`]),
+    /// and the largest length of the sum of C and cos v · A + sin v · B is at most |C| plus it; both are convex in the
+    /// differences, so their largest values over the second differences bound them. As for [`BlendSurface::turn_rate_bound`], the placement scales lengths and
+    /// spans outside the fit count nothing.
+    ///
+    /// # Preconditions
+    /// u0 < u1, both finite; the cross sections are circles, not chords ([`BlendSurface::is_chord`]).
+    ///
+    /// # Cost
+    /// Per span of the fit over [u0, u1] its control points placed, and a singular value per second difference.
+    pub fn acceleration_bounds(&self, u0: f64, u1: f64) -> (f64, f64) {
+        assert!(
+            u0.is_finite() && u1.is_finite() && compare_exact(u0, u1, "the ends of a range as given") == Ordering::Less,
+            "the second order of a blend surface is bounded over a range with width, got [{u0}, {u1}]"
+        );
+        assert!(
+            !self.is_chord(),
+            "the second order is bounded for circles, the cross sections are chords"
+        );
+        let (us, _) = self.spans(Box2::new(Vec2::new(u0, 0.0), Vec2::new(u1, 0.0)));
+        let (mut along, mut turn): (f64, f64) = (0.0, 0.0);
+        for w in us.windows(2) {
+            let Some(hull) = self.span_hull(w[0], w[1]) else {
+                continue;
+            };
+            let per_u2 = (PIECE_DEGREE * (PIECE_DEGREE - 1)) as f64 / ((w[1] - w[0]) * (w[1] - w[0]));
+            for triple in hull.windows(3) {
+                let [p0, p1, p2] = [0, 1, 2].map(|i| self.placed(&triple[i]));
+                let second = |i: usize| match i {
+                    0 => p2.0 - p1.0 * 2.0 + p0.0,
+                    1 => p2.1 - p1.1 * 2.0 + p0.1,
+                    _ => p2.2 - p1.2 * 2.0 + p0.2,
+                };
+                let rotating = SectionPoint {
+                    x: second(1),
+                    y: second(2),
+                    ..SectionPoint::ZERO
+                }
+                .largest_radius();
+                turn = larger_exact(
+                    turn,
+                    rotating * per_u2,
+                    "bounds of the second differences, the largest of which bounds all; a tie changes nothing",
+                );
+                along = larger_exact(
+                    along,
+                    (second(0).length() + rotating) * per_u2,
+                    "bounds of the second differences, the largest of which bounds all; a tie changes nothing",
+                );
+            }
+        }
+        (along, turn)
+    }
+
     /// The fitted cross section at u as a circle in the world, the line u = const of the surface: [`SurfaceEval::eval`]
     /// at (u, v) is its point at v. Outside the range of u the cross section at its nearest end, as for the
     /// evaluation.
@@ -4957,6 +5015,29 @@ mod tests {
             let axis = |c: SectionCircle| c.x.cross(c.y).normalized().expect("a circle");
             let turn = axis(a).cross(axis(b)).length();
             assert!(turn < 1e-3, "the planes of both circles at {u} agree: {turn}");
+        }
+    }
+
+    #[test]
+    fn the_second_order_of_a_blend_is_bounded_over_a_range() {
+        // The T of two tubes: the circles move and turn along the ellipse; the bounds hold |S_uu| and |S_uuv| at
+        // samples over the turn.
+        let b = tubes_in_a_t(7.25, 10.0);
+        let (t0, t1) = b.range();
+        let (u0, u1) = (t0 + (t1 - t0) * 0.25, t0 + (t1 - t0) * 0.5);
+        let (along, turning) = b.acceleration_bounds(u0, u1);
+        assert!(along.is_finite() && turning.is_finite() && along > 0.0);
+        for i in 0..=16 {
+            for j in 0..16 {
+                let (u, v) = (u0 + (u1 - u0) * f64::from(i) / 16.0, TAU * f64::from(j) / 16.0);
+                let d = b.derivatives(u, v, 3);
+                let (suu, suuv) = (d.at(2, 0).length(), d.at(2, 1).length());
+                assert!(suu <= along * (1.0 + 1e-9), "|S_uu| {suu} at ({u}, {v}) within {along}");
+                assert!(
+                    suuv <= turning * (1.0 + 1e-9),
+                    "|S_uuv| {suuv} at ({u}, {v}) within {turning}"
+                );
+            }
         }
     }
 

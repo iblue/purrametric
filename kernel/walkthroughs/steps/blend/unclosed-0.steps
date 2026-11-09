@@ -2119,19 +2119,17 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x plane: no closed form applies to this position
 ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -7.523048843152528, y: -1.6578347291293731 }, max: Vec2 { x: 4.848615725044347, y: 1.643077215009603 } }
-ssi.subdivide | level 0: 274 away, 30 split, 52 leaf, 0 suspicious
+ssi.subdivide | level 0: 272 away, 30 split, 54 leaf, 0 suspicious
 ssi.subdivide | level 1: 0 away, 10 split, 50 leaf, 0 suspicious
 ssi.subdivide | level 2: 10 away, 0 split, 10 leaf, 0 suspicious
-ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [-3.6055, -0.3005] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [-2.092806]
-ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [0.3005, 3.6055] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [2.089099]
+ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [-2.1035, -0.3005] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [-2.092806]
+ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [0.3005, 2.1035] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [2.089099]
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [-2.1035, -0.3005] at v = 0.7854, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [0.3005, 2.1035] at v = 0.7854, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [-2.1035, -0.4508] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [-2.042819]
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [0.4508, 2.1035] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [2.041722]
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [-2.5541, -1.6527] at v = 1.6431, f = d ∘ C by closed form, zeros at t = [-2.186454]
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [1.6527, 2.5541] at v = 1.6431, f = d ∘ C by closed form, zeros at t = [2.185361]
-ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [-3.6055, -1.9532] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [-3.601074]
-ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [1.9532, 3.6055] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [3.598690]
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [-3.7712, -3.4553] at v = -1.6578, f = d ∘ C by closed form, zeros at t = [-3.627382]
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [3.4553, 3.7557] at v = -1.6578, f = d ∘ C by closed form, zeros at t = [3.624871]
 ssi.rim | circle r=2.9999999999999996 along v over [0.0000, 0.7854] at u = 0.3005, f = d ∘ C by closed form, zeros at t = [0.693433]
@@ -2145,18 +2143,8 @@ ssi.rim | circle r=2.999999999816634 along v over [0.0000, 1.5708] at u = 1.3523
 ssi.rim | circle r=3 along v over [0.0000, 1.5708] at u = 1.5025, f = d ∘ C by closed form, zeros at t = [0.262127, 1.331786]
 ssi.rim | circle r=2.999999999960248 along v over [0.0000, 1.5708] at u = 1.6527, f = d ∘ C by closed form, zeros at t = [0.200153, 1.394230]
 ssi.rim | circle r=3 along v over [0.0000, 1.5708] at u = 1.8030, f = d ∘ C by closed form, zeros at t = [0.135034, 1.459586]
-ssi.rim | circle r=3.000000000020487 along v over [-1.5708, 1.5708] at u = 1.9532, f = d ∘ C by closed form, zeros at t = [0.066158, 1.528388]
-ssi.rim | circle r=3.000000000000001 along v over [-1.5708, 1.5708] at u = 2.1035, f = d ∘ C by closed form, zeros at t = [-0.007229]
-ssi.rim | circle r=3.0000000000469442 along v over [-1.5708, 0.0000] at u = 2.2537, f = d ∘ C by closed form, zeros at t = [-0.086056]
-ssi.rim | circle r=2.9999999999999996 along v over [-1.5708, 0.0000] at u = 2.4039, f = d ∘ C by closed form, zeros at t = [-0.171515]
-ssi.rim | circle r=3.0000000000507643 along v over [-1.5708, 0.0000] at u = 2.5541, f = d ∘ C by closed form, zeros at t = [-0.265145]
-ssi.rim | circle r=3 along v over [-1.5708, 0.0000] at u = 2.7043, f = d ∘ C by closed form, zeros at t = [-0.369029]
-ssi.rim | circle r=3.000000000038349 along v over [-1.5708, 0.0000] at u = 2.8545, f = d ∘ C by closed form, zeros at t = [-0.486049]
-ssi.rim | circle r=2.999999999999999 along v over [-1.5708, 0.0000] at u = 3.0047, f = d ∘ C by closed form, zeros at t = [-0.620428]
-ssi.rim | circle r=3.0000000000159837 along v over [-1.5708, 0.0000] at u = 3.1549, f = d ∘ C by closed form, zeros at t = [-0.778717]
-ssi.rim | circle r=3 along v over [-1.5708, 0.0000] at u = 3.3051, f = d ∘ C by closed form, zeros at t = [-0.972116]
-ssi.rim | circle r=2.9999999999897615 along v over [-1.5708, 0.0000] at u = 3.4553, f = d ∘ C by closed form, zeros at t = [-1.222933]
-ssi.rim | circle r=3 along v over [-1.5708, 0.0000] at u = 3.6055, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=3.000000000020487 along v over [0.0000, 1.5708] at u = 1.9532, f = d ∘ C by closed form, zeros at t = [0.066158, 1.528388]
+ssi.rim | circle r=3.000000000000001 along v over [0.0000, 1.5708] at u = 2.1035, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=3 along v over [0.0000, 0.7854] at u = -0.3005, f = d ∘ C by closed form, zeros at t = [0.694163]
 ssi.rim | circle r=2.9999999811895757 along v over [0.0000, 1.5708] at u = -0.4508, f = d ∘ C by closed form, zeros at t = [0.643694, 0.945043]
 ssi.rim | circle r=3 along v over [0.0000, 1.5708] at u = -0.6010, f = d ∘ C by closed form, zeros at t = [0.592742, 0.996547]
@@ -2170,44 +2158,23 @@ ssi.rim | circle r=2.9999999998689653 along v over [0.0000, 1.5708] at u = -1.35
 ssi.rim | circle r=3 along v over [0.0000, 1.5708] at u = -1.5025, f = d ∘ C by closed form, zeros at t = [0.263277, 1.331081]
 ssi.rim | circle r=2.999999999967294 along v over [0.0000, 1.5708] at u = -1.6527, f = d ∘ C by closed form, zeros at t = [0.201462, 1.393595]
 ssi.rim | circle r=3 along v over [0.0000, 1.5708] at u = -1.8030, f = d ∘ C by closed form, zeros at t = [0.136520, 1.459011]
-ssi.rim | circle r=3.0000000000491296 along v over [-1.5708, 1.5708] at u = -1.9532, f = d ∘ C by closed form, zeros at t = [0.067835, 1.527850]
-ssi.rim | circle r=3 along v over [-1.5708, 1.5708] at u = -2.1035, f = d ∘ C by closed form, zeros at t = [-0.005355]
-ssi.rim | circle r=3.000000000117327 along v over [-1.5708, 0.0000] at u = -2.2537, f = d ∘ C by closed form, zeros at t = [-0.083985]
-ssi.rim | circle r=2.9999999999999996 along v over [-1.5708, 0.0000] at u = -2.4039, f = d ∘ C by closed form, zeros at t = [-0.169255]
-ssi.rim | circle r=3.000000000147165 along v over [-1.5708, 0.0000] at u = -2.5541, f = d ∘ C by closed form, zeros at t = [-0.262713]
-ssi.rim | circle r=3 along v over [-1.5708, 0.0000] at u = -2.7043, f = d ∘ C by closed form, zeros at t = [-0.366445]
-ssi.rim | circle r=3.000000000125973 along v over [-1.5708, 0.0000] at u = -2.8545, f = d ∘ C by closed form, zeros at t = [-0.483336]
-ssi.rim | circle r=3 along v over [-1.5708, 0.0000] at u = -3.0047, f = d ∘ C by closed form, zeros at t = [-0.617596]
-ssi.rim | circle r=3.000000000031747 along v over [-1.5708, 0.0000] at u = -3.1549, f = d ∘ C by closed form, zeros at t = [-0.775734]
-ssi.rim | circle r=2.9999999999999996 along v over [-1.5708, 0.0000] at u = -3.3051, f = d ∘ C by closed form, zeros at t = [-0.968824]
-ssi.rim | circle r=2.9999999997482547 along v over [-1.5708, 0.0000] at u = -3.4553, f = d ∘ C by closed form, zeros at t = [-1.218757]
-ssi.rim | circle r=2.9999999999999996 along v over [-1.5708, 0.0000] at u = -3.6055, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 306 rims of leaves, 80 zeros of the distance along them
-ssi.clean | 85 start points, 83 after merging those within the tolerance
+ssi.rim | circle r=3.0000000000491296 along v over [0.0000, 1.5708] at u = -1.9532, f = d ∘ C by closed form, zeros at t = [0.067835, 1.527850]
+ssi.rim | circle r=3 along v over [0.0000, 1.5708] at u = -2.1035, f = d ∘ C by closed form, zeros at t = []
+ssi.roots | 218 rims of leaves, 58 zeros of the distance along them
+ssi.clean | 63 start points, 61 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.62e-9
 0: |r| = 5.940e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9623
 ssi.guide | ahead: 59 nodes, step width 0.001 .. 0.364, ended by Singular(9.029131849275151, Vec3 { x: -1.0136254105414482, y: 20.523496836552244, z: 0.0 })
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [0.0000, 9.0291], closed: false, seed 0 from its start
-ssi.skip | start at [6.5255403894023045, 18.346815257808412, 4.440892098500626e-16] lies on a branch already traced
-ssi.skip | start at [5.587601405526799, 17.746319979025127, 1.1102230246251565e-16] lies on a branch already traced
-ssi.skip | start at [4.795893088266425, 17.520442754406652, 2.498001805406602e-16] lies on a branch already traced
 ssi.skip | start at [4.18236115388045, 17.47133366037847, -3.6637359812630166e-15] lies on a branch already traced
-ssi.skip | start at [4.139885786649411, 17.471560826200996, -4.718447854656915e-16] lies on a branch already traced
-ssi.skip | start at [3.587182730012768, 17.515020233984743, -2.220446049250313e-16] lies on a branch already traced
-ssi.skip | start at [3.114147453140556, 17.610299029495803, -3.3306690738754696e-16] lies on a branch already traced
-ssi.skip | start at [2.7034919376487436, 17.735619277808723, -2.220446049250313e-16] lies on a branch already traced
-ssi.skip | start at [2.342311788023685, 17.878484879637334, -1.1102230246251565e-16] lies on a branch already traced
-ssi.skip | start at [2.02088757619975, 18.031399976451766, -4.440892098500626e-16] lies on a branch already traced
-ssi.skip | start at [1.731698422156537, 18.18977843598059, 2.220446049250313e-16] lies on a branch already traced
 num.newton | 2 unknowns, target 8.68e-9
 0: |r| = 2.220e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8682
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.guide | behind: 38 nodes, step width 0.000 .. 0.153, ended by Singular(-3.5093913004531143, Vec3 { x: -1.0136926672784345, y: 20.52368681605217, z: 8.881784197001252e-16 })
 ssi.branch | branch 1: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [-3.5094, 0.0000], closed: false, seed 0 from its start
-ssi.skip | start at [1.4689069423604826, 18.350749480679045, 2.220446049250313e-16] lies on a branch already traced
 ssi.skip | start at [1.4511508728839644, 18.362208172417123, 2.220446049250313e-16] lies on a branch already traced
 ssi.skip | start at [1.437709277484473, 22.60521294832404, -2.220446049250313e-16] lies on a branch already traced
 ssi.skip | start at [1.2278480182187814, 18.512546206744126, 2.220446049250313e-16] lies on a branch already traced
@@ -2368,19 +2335,8 @@ ssi.skip | start at [-3.2614109770181563, 18.506264010508104, 0.0] lies on a bra
 ssi.skip | start at [-3.3219365553375413, 22.512007970045616, -6.661338147750939e-16] lies on a branch already traced
 ssi.skip | start at [-3.4645622506402054, 22.602859197638647, 0.0] lies on a branch already traced
 ssi.skip | start at [-3.4795135438773794, 18.359876784447035, -1.41886502547095e-13] lies on a branch already traced
-ssi.skip | start at [-3.503518671983628, 18.34443835533148, -2.220446049250313e-16] lies on a branch already traced
 ssi.skip | start at [-3.7101159237485355, 22.748931631754985, 0.0] lies on a branch already traced
-ssi.skip | start at [-3.7674073708629123, 18.18360247554889, -4.440892098500626e-16] lies on a branch already traced
-ssi.skip | start at [-4.057701366704066, 18.025559743502324, 0.0] lies on a branch already traced
-ssi.skip | start at [-4.380192907768928, 17.873213230541484, -5.551115123125783e-16] lies on a branch already traced
-ssi.skip | start at [-4.742348555203488, 17.731178854024368, -2.220446049250313e-16] lies on a branch already traced
-ssi.skip | start at [-5.15384054817382, 17.60697410790284, 5.551115123125783e-16] lies on a branch already traced
-ssi.skip | start at [-5.627541279526407, 17.51311805594963, -1.1102230246251565e-16] lies on a branch already traced
-ssi.skip | start at [-6.18077500674375, 17.47144073237386, -7.632783294297951e-17] lies on a branch already traced
 ssi.skip | start at [-6.209947140569335, 17.471333660321033, -1.1018446821609018e-8] lies on a branch already traced
-ssi.skip | start at [-6.837384999782153, 17.522681843575455, -1.942890293094024e-16] lies on a branch already traced
-ssi.skip | start at [-7.6304372062802335, 17.752505412788473, -1.1102230246251565e-16] lies on a branch already traced
-ssi.skip | start at [-8.555245749592913, 18.348180090562867, -3.9546144137148076e-13] lies on a branch already traced
 ssi.skip | start at [-8.745204501193646, 18.54056397541872, -3.8125058665627876e-13] lies on a branch already traced
 ssi.classify | λ₁ = 0.33333, λ₂ = -0.33345, λ₁·λ₂ < 0, w₁ = 0.0077, w₂ = 0.0077, gap 2.39e-10: Junction, Q indefinite: two branches cross, four half directions
 ssi.singular | 8 candidates, classified as [Junction]
@@ -3488,19 +3444,17 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x plane: no closed form applies to this position
 ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.65783472978666 }, max: Vec2 { x: 9.23279081005763, y: 1.6430772141877104 } }
-ssi.subdivide | level 0: 277 away, 33 split, 50 leaf, 0 suspicious
+ssi.subdivide | level 0: 273 away, 33 split, 54 leaf, 0 suspicious
 ssi.subdivide | level 1: 1 away, 13 split, 52 leaf, 0 suspicious
 ssi.subdivide | level 2: 13 away, 0 split, 13 leaf, 0 suspicious
-ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [-1.9528, 1.5025] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [-0.379357]
-ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [1.9532, 5.3462] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [3.802548]
+ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [-0.4507, 1.5025] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [-0.379357]
+ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [1.9532, 3.9064] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [3.802548]
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [-0.4507, 1.5025] at v = 0.7854, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [1.9532, 3.9064] at v = 0.7854, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [-0.4507, 1.2020] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [-0.331980]
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [2.1035, 3.7562] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [3.752561]
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [-0.9014, 0.1502] at v = 1.6431, f = d ∘ C by closed form, zeros at t = [-0.475619]
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [3.3055, 4.2068] at v = 1.6431, f = d ∘ C by closed form, zeros at t = [3.896196]
-ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [-1.9528, -0.3005] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [-1.888948]
-ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [3.7562, 5.3462] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [5.310816]
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [-2.1030, -1.8026] at v = -1.6578, f = d ∘ C by closed form, zeros at t = [-1.915129]
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [5.2271, 5.5587] at v = -1.6578, f = d ∘ C by closed form, zeros at t = [5.337124]
 ssi.rim | circle r=3 along v over [0.0000, 1.5708] at u = 0.0000, f = d ∘ C by closed form, zeros at t = [0.175848, 1.418656]
@@ -3528,57 +3482,26 @@ ssi.rim | circle r=2.9999999860758852 along v over [0.0000, 1.5708] at u = 3.155
 ssi.rim | circle r=3 along v over [0.0000, 1.5708] at u = 3.3055, f = d ∘ C by closed form, zeros at t = [0.225264, 1.369550]
 ssi.rim | circle r=2.999999997568606 along v over [0.0000, 1.5708] at u = 3.4557, f = d ∘ C by closed form, zeros at t = [0.161576, 1.433807]
 ssi.rim | circle r=3 along v over [0.0000, 1.5708] at u = 3.6059, f = d ∘ C by closed form, zeros at t = [0.094391, 1.501280]
-ssi.rim | circle r=2.9999999996473425 along v over [-1.5708, 1.5708] at u = 3.7562, f = d ∘ C by closed form, zeros at t = [0.023012]
-ssi.rim | circle r=2.9999999999999996 along v over [-1.5708, 0.7854] at u = 3.9064, f = d ∘ C by closed form, zeros at t = [-0.053430]
-ssi.rim | circle r=3.000000000022945 along v over [-1.5708, 0.0000] at u = 4.0566, f = d ∘ C by closed form, zeros at t = [-0.136017]
-ssi.rim | circle r=3 along v over [-1.5708, 0.0000] at u = 4.2068, f = d ∘ C by closed form, zeros at t = [-0.226156]
-ssi.rim | circle r=2.9999999999110285 along v over [-1.5708, 0.0000] at u = 4.3571, f = d ∘ C by closed form, zeros at t = [-0.325698]
-ssi.rim | circle r=3 along v over [-1.5708, 0.0000] at u = 4.5073, f = d ∘ C by closed form, zeros at t = [-0.437187]
-ssi.rim | circle r=2.9999999987530663 along v over [-1.5708, 0.0000] at u = 4.6575, f = d ∘ C by closed form, zeros at t = [-0.564241]
-ssi.rim | circle r=3.0000000000000004 along v over [-1.5708, 0.0000] at u = 4.8077, f = d ∘ C by closed form, zeros at t = [-0.712334]
-ssi.rim | circle r=2.9999999918862272 along v over [-1.5708, 0.0000] at u = 4.9579, f = d ∘ C by closed form, zeros at t = [-0.890390]
-ssi.rim | circle r=3 along v over [-1.5708, 0.0000] at u = 5.1081, f = d ∘ C by closed form, zeros at t = [-1.114908]
-ssi.rim | circle r=2.999999972266542 along v over [-1.5708, 0.0000] at u = 5.2271, f = d ∘ C by closed form, zeros at t = [-1.349378]
-ssi.rim | circle r=3 along v over [-1.5708, 0.0000] at u = 5.3462, f = d ∘ C by closed form, zeros at t = []
+ssi.rim | circle r=2.9999999996473425 along v over [0.0000, 1.5708] at u = 3.7562, f = d ∘ C by closed form, zeros at t = [0.023012]
+ssi.rim | circle r=2.9999999999999996 along v over [0.0000, 0.7854] at u = 3.9064, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=3.000000000008993 along v over [0.0000, 1.5708] at u = -0.1502, f = d ∘ C by closed form, zeros at t = [0.109383, 1.485249]
-ssi.rim | circle r=3.0000000000000004 along v over [-1.5708, 1.5708] at u = -0.3005, f = d ∘ C by closed form, zeros at t = [0.038892, 1.555527]
-ssi.rim | circle r=3.00000000004191 along v over [-1.5708, 1.5708] at u = -0.4507, f = d ∘ C by closed form, zeros at t = [-0.036436]
-ssi.rim | circle r=3 along v over [-1.5708, 0.0000] at u = -0.6009, f = d ∘ C by closed form, zeros at t = [-0.117624]
-ssi.rim | circle r=3.000000000051661 along v over [-1.5708, 0.0000] at u = -0.7511, f = d ∘ C by closed form, zeros at t = [-0.205975]
-ssi.rim | circle r=3 along v over [-1.5708, 0.0000] at u = -0.9014, f = d ∘ C by closed form, zeros at t = [-0.303217]
-ssi.rim | circle r=3.0000000000435127 along v over [-1.5708, 0.0000] at u = -1.0516, f = d ∘ C by closed form, zeros at t = [-0.411685]
-ssi.rim | circle r=3 along v over [-1.5708, 0.0000] at u = -1.2018, f = d ∘ C by closed form, zeros at t = [-0.534700]
-ssi.rim | circle r=3.000000000023233 along v over [-1.5708, 0.0000] at u = -1.3520, f = d ∘ C by closed form, zeros at t = [-0.677198]
-ssi.rim | circle r=3.0000000000000004 along v over [-1.5708, 0.0000] at u = -1.5022, f = d ∘ C by closed form, zeros at t = [-0.847109]
-ssi.rim | circle r=2.9999999999956355 along v over [-1.5708, 0.0000] at u = -1.6524, f = d ∘ C by closed form, zeros at t = [-1.058639]
-ssi.rim | circle r=3.000000000000001 along v over [-1.5708, 0.0000] at u = -1.8026, f = d ∘ C by closed form, zeros at t = [-1.342773]
-ssi.rim | circle r=2.999999999957658 along v over [-1.5708, 0.0000] at u = -1.9528, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 315 rims of leaves, 82 zeros of the distance along them
-ssi.clean | 87 start points, 85 after merging those within the tolerance
+ssi.rim | circle r=3.0000000000000004 along v over [0.0000, 1.5708] at u = -0.3005, f = d ∘ C by closed form, zeros at t = [0.038892, 1.555527]
+ssi.rim | circle r=3.00000000004191 along v over [0.0000, 1.5708] at u = -0.4507, f = d ∘ C by closed form, zeros at t = []
+ssi.roots | 227 rims of leaves, 60 zeros of the distance along them
+ssi.clean | 65 start points, 63 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.62e-9
 0: |r| = 6.661e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9620
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.guide | behind: 55 nodes, step width 0.000 .. 0.356, ended by Singular(-9.032469150076965, Vec3 { x: 6.85208913480938, y: 26.379670064071036, z: 30.18123630030531 })
 ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [-9.0325, 0.0000], closed: false, seed 0 from its start
-ssi.skip | start at [0.4363415323692337, 25.04235979338435, 34.500363485191336] lies on a branch already traced
-ssi.skip | start at [0.9833113933515205, 24.593864290838663, 34.37619381554528] lies on a branch already traced
-ssi.skip | start at [1.7653244620658866, 24.19666585302065, 34.092791645073106] lies on a branch already traced
-ssi.skip | start at [2.392301535120387, 24.034590878030492, 33.79772710784253] lies on a branch already traced
 ssi.skip | start at [2.5736730307566873, 24.01068316642268, 33.70240193425793] lies on a branch already traced
-ssi.skip | start at [2.907952134448882, 23.992600120646884, 33.51543954706365] lies on a branch already traced
-ssi.skip | start at [3.3407766735817397, 24.018804116039032, 33.2518329914984] lies on a branch already traced
-ssi.skip | start at [3.7104256738421197, 24.085900579436043, 33.0073013105123] lies on a branch already traced
-ssi.skip | start at [4.030887635639151, 24.178250628584113, 32.78047764357944] lies on a branch already traced
-ssi.skip | start at [4.312455714665622, 24.28641211750101, 32.56946009649055] lies on a branch already traced
-ssi.skip | start at [4.562822532826433, 24.404458480227895, 32.37233698842762] lies on a branch already traced
 num.newton | 2 unknowns, target 8.69e-9
 0: |r| = 2.212e-13
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8685
 ssi.guide | ahead: 34 nodes, step width 0.000 .. 0.153, ended by Singular(3.5070355122130614, Vec3 { x: 6.852120649296407, y: 26.37977763295948, z: 30.181171263771823 })
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.branch | branch 1: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [0.0000, 3.5070], closed: false, seed 0 from its start
-ssi.skip | start at [4.787910344725153, 24.528596630330128, 32.18730270594163] lies on a branch already traced
 ssi.skip | start at [4.8873166538640636, 24.588928798851803, 32.10319536099716] lies on a branch already traced
 ssi.skip | start at [4.512280188081728, 28.54156779412627, 30.606827785151452] lies on a branch already traced
 ssi.skip | start at [4.992308039258814, 24.656340390156306, 32.012761654719306] lies on a branch already traced
@@ -3710,18 +3633,7 @@ ssi.skip | start at [8.811963524954649, 28.095298465679864, 28.294720852149716] 
 ssi.skip | start at [9.140599642824919, 24.19353338113779, 29.796056573737346] lies on a branch already traced
 ssi.skip | start at [9.21190612625954, 24.140041230465513, 29.777709835733837] lies on a branch already traced
 ssi.skip | start at [9.014267232115548, 28.208772888412923, 28.127591139494655] lies on a branch already traced
-ssi.skip | start at [9.378207796790868, 24.019834917744944, 29.73294789958915] lies on a branch already traced
-ssi.skip | start at [9.637129816541485, 23.845598883240495, 29.657651364803446] lies on a branch already traced
-ssi.skip | start at [9.921864177228258, 23.67254926938438, 29.566797403230098] lies on a branch already traced
-ssi.skip | start at [10.238016230899557, 23.50364999121643, 29.455833428944672] lies on a branch already traced
-ssi.skip | start at [10.592763951576533, 23.34386779585678, 29.31842141113528] lies on a branch already traced
-ssi.skip | start at [10.995287789079907, 23.201708466578125, 29.145520856451274] lies on a branch already traced
-ssi.skip | start at [11.457550735293072, 23.092088177046648, 28.923688417439685] lies on a branch already traced
 ssi.skip | start at [11.689013182122276, 23.059988503462193, 28.802725944978757] lies on a branch already traced
-ssi.skip | start at [11.995022776532844, 23.042625068713594, 28.63192598206575] lies on a branch already traced
-ssi.skip | start at [12.62719225559628, 23.10922113363271, 28.23462216978555] lies on a branch already traced
-ssi.skip | start at [13.209523532320224, 23.327410013752566, 27.80059116588772] lies on a branch already traced
-ssi.skip | start at [13.664181652240984, 23.66148847078372, 27.39068343099013] lies on a branch already traced
 ssi.skip | start at [13.813384689237662, 23.823299205769057, 27.233527600962187] lies on a branch already traced
 ssi.classify | λ₁ = 0.33333, λ₂ = -0.33339, λ₁·λ₂ < 0, w₁ = 0.0077, w₂ = 0.0077, gap 2.13e-10: Junction, Q indefinite: two branches cross, four half directions
 ssi.singular | 8 candidates, classified as [Junction]

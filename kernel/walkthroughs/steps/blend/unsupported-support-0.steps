@@ -106,7 +106,7 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along circle r=1.4999999999999998 x plane: no closed form applies to this position
 ssi.region | a = blend along circle r=1.4999999999999998, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 1.8652314722335228, y: -1.570796326802264 }, max: Vec2 { x: 2.6827545101023706, y: 1.570796326802264 } }
-ssi.subdivide | level 0: 43 away, 0 split, 13 leaf, 0 suspicious
+ssi.subdivide | level 0: 40 away, 0 split, 16 leaf, 0 suspicious
 ssi.rim | line2 on blend along circle r=1.4999999999999998 along u over [2.2989, 2.6603] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [2.502324]
 ssi.rim | line2 on blend along circle r=1.4999999999999998 along u over [2.4796, 2.6603] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [2.631870]
 ssi.rim | line2 on blend along circle r=1.4999999999999998 along u over [2.5880, 2.6603] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [2.631870]

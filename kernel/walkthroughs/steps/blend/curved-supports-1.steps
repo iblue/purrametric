@@ -10,32 +10,31 @@ blend.B6 | 1 pieces, 8 curves, 8 corners, supports [FaceId(4), FaceId(20)]
 blend.C1 | 8 corners became vertices, 4 edges of the body split at them, 8 curves became edges
 ssi.no-closed-form | blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 x plane: no closed form applies to this position
 ssi.region | a = blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -1.0023214603118247, y: -2.572785868876654 }, max: Vec2 { x: 119.48176766317548, y: 2.5774716969020766 } }
-ssi.subdivide | level 0: 599 away, 0 split, 21 leaf, 0 suspicious
+ssi.subdivide | level 0: 594 away, 0 split, 26 leaf, 0 suspicious
 ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 along u over [-1.0023, 1.2612] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [-0.006333]
 ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 along u over [107.5063, 108.2294] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [107.677435]
 ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 along u over [-1.0023, 0.0000] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [-0.776913]
 ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 along u over [107.5063, 108.4019] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [108.156692]
 ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 along u over [-1.0023, 0.0000] at v = 2.5775, f = d ∘ C by closed form, zeros at t = [-0.621815]
+ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 along u over [107.6899, 107.8734] at v = 2.5775, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 along u over [108.0569, 108.4019] at v = 2.5775, f = d ∘ C by closed form, zeros at t = [108.319213]
 ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 along u over [-0.6306, 1.2612] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [0.413530]
-ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 along u over [107.5063, 108.4019] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [107.998859]
-ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 along u over [-0.6306, 0.6306] at v = -2.5728, f = d ∘ C by closed form, zeros at t = [-0.025454]
-ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 along u over [107.8734, 108.4019] at v = -2.5728, f = d ∘ C by closed form, zeros at t = [108.251187]
+ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 along u over [107.5063, 108.0569] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [107.998859]
+ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 along u over [-0.6306, 1.2612] at v = -2.5728, f = d ∘ C by closed form, zeros at t = [-0.025454]
+ssi.rim | line2 on blend along intersection of torus R=8447.756149336525 r=25.412901790083932 and torus R=782.1925542760533 r=22.841663326390677 along u over [107.5063, 108.5744] at v = -2.5728, f = d ∘ C by closed form, zeros at t = [108.251187]
 ssi.rim | circle r=2 along v over [-2.5728, 2.5775] at u = 0.0000, f = d ∘ C by closed form, zeros at t = [-2.527957, -0.009758]
 ssi.rim | circle r=1.9999999981860626 along v over [-2.5728, 0.0000] at u = 0.6306, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=1.9999999999999996 along v over [-1.5708, 0.0000] at u = 1.2612, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=2.0000000254744417 along v over [-1.5708, 1.5708] at u = 107.5063, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=1.9999999999999998 along v over [-1.5708, 1.5708] at u = 107.6899, f = d ∘ C by closed form, zeros at t = [-0.502285, 0.093211]
-ssi.rim | circle r=2.000000013701155 along v over [-2.5728, 1.5708] at u = 107.8734, f = d ∘ C by closed form, zeros at t = [-1.193218, 0.742788]
-ssi.rim | circle r=2 along v over [-2.5728, 2.5775] at u = 108.0569, f = d ∘ C by closed form, zeros at t = [-1.755739, 1.249329]
-ssi.rim | circle r=2.0000000005734515 along v over [-2.5728, -1.5708] at u = 108.2294, f = d ∘ C by closed form, zeros at t = [-2.449742]
+ssi.rim | circle r=2.000000013701155 along v over [-1.5708, 1.5708] at u = 107.8734, f = d ∘ C by closed form, zeros at t = [-1.193218, 0.742788]
+ssi.rim | circle r=2 along v over [-1.5708, 2.5775] at u = 108.0569, f = d ∘ C by closed form, zeros at t = [1.249329]
 ssi.rim | circle r=2.0000000005734515 along v over [0.0000, 2.5775] at u = 108.2294, f = d ∘ C by closed form, zeros at t = [1.870228]
-ssi.rim | circle r=2 along v over [-2.5728, -1.5708] at u = 108.4019, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=2 along v over [1.5708, 2.5775] at u = 108.4019, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=1.9999999982157641 along v over [-2.5728, 2.5775] at u = -0.6306, f = d ∘ C by closed form, zeros at t = [1.042138, 2.554911]
 ssi.rim | circle r=1.9999999995505218 along v over [0.0000, 2.5775] at u = -1.0023, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 84 rims of leaves, 22 zeros of the distance along them
-ssi.clean | 26 start points, 26 after merging those within the tolerance
+ssi.roots | 80 rims of leaves, 20 zeros of the distance along them
+ssi.clean | 24 start points, 24 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.54e-9
 0: |r| = 5.520e-13
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9540
@@ -64,11 +63,9 @@ ssi.skip | start at [-469.73620500009696, -86.23636928192822, 3.813815929731845e
 ssi.skip | start at [-470.1457603518294, -82.96690118258896, 3.813838134192338e-11] lies on a branch already traced
 ssi.skip | start at [-469.86336770284333, -86.33517063199007, -6.856711032288132e-10] lies on a branch already traced
 ssi.skip | start at [-470.42221260357275, -86.6258632999981, 3.755956656803505e-11] lies on a branch already traced
-ssi.skip | start at [-470.79881617315476, -86.72132491401743, 3.81380621528038e-11] lies on a branch already traced
 ssi.skip | start at [-471.17735560497823, -82.7486347328583, 3.813863114210392e-11] lies on a branch already traced
 ssi.skip | start at [-471.2349930600008, -82.75111456247075, 7.513231703448753e-11] lies on a branch already traced
 ssi.skip | start at [-471.8360045108815, -82.87018234270683, 3.85090570542701e-11] lies on a branch already traced
-ssi.skip | start at [-472.1932593073506, -86.47611165634642, 3.8138270319620915e-11] lies on a branch already traced
 ssi.skip | start at [-472.3822894147883, -83.15592050317898, 3.813843685307461e-11] lies on a branch already traced
 ssi.skip | start at [-472.4042759273639, -86.33887420650863, 3.814774884869365e-11] lies on a branch already traced
 ssi.skip | start at [-473.15906566168815, -84.32220573709954, 3.8126085621925654e-11] lies on a branch already traced

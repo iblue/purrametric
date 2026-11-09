@@ -7,8 +7,8 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, Lipschitz, Newton, SolveError, Transform, Vec2, Vec3, bernstein_product, classify,
-    compare_exact, compare_parameters, larger_exact, parameter_step, same_parameter, smaller_exact,
+    BitHash, Box2, Box3, Comparison, Lipschitz, Mat3, Newton, SolveError, Transform, Vec2, Vec3, bernstein_product,
+    classify, compare_exact, compare_parameters, larger_exact, parameter_step, same_parameter, smaller_exact, sqrt,
 };
 use pm_trace::{Counter, Trace};
 
@@ -1171,6 +1171,81 @@ impl Implicit<'_> {
         }
     }
 
+    /// The radial part of the signed distance of a cylinder or a sphere at `p`: d = σ · (ρ − r) with ρ = |Π(p − o)|,
+    /// Π the projection along the axis for a cylinder and the identity for a sphere; (σ, ρ, the unit direction n of
+    /// Π(p − o), the axis of a cylinder). Empty for a plane (d is affine), a cone and a torus.
+    fn radial_part(&self, p: Vec3) -> Option<(f64, f64, Vec3, Option<Vec3>)> {
+        match self {
+            Implicit::Cylinder(s) => {
+                let frame = s.frame();
+                let (rho, n) = frame.radial_of(frame.local(p));
+                Some((frame.sigma(), rho, n, Some(frame.z())))
+            }
+            Implicit::Sphere(s) => {
+                let frame = s.frame();
+                let d = p - frame.origin();
+                let rho = d.length();
+                Some((frame.sigma(), rho, d.normalized().unwrap_or(frame.z()), None))
+            }
+            Implicit::Plane(_) | Implicit::Cone(_) | Implicit::Torus(_) => None,
+        }
+    }
+
+    /// The second derivative D²d of the signed distance at `p` ([`Implicit::signed_distance`]) in closed form, for
+    /// the second order of a distance along a surface (d ∘ S): zero for a plane, whose distance is affine; σ · (Π − n ·
+    /// nᵀ) / ρ for a cylinder and a sphere, d = σ · (ρ − r) with ρ = |Π(p − o)|, Π the projection along the axis (I − a ·
+    /// aᵀ) or the identity, n the unit direction of Π(p − o): the Hessian of a norm, |x|″ = (I − n · nᵀ) / |x|, taken
+    /// through the orthogonal projection Π. Empty for a cone and a torus, and where `p` lies on the axis or in the
+    /// centre (ρ = 0), where d is not smooth.
+    ///
+    /// # Cost
+    /// One signed distance and a 3 × 3 matrix, O(1).
+    pub fn second_derivative(&self, p: Vec3) -> Option<Mat3> {
+        if let Implicit::Plane(_) = self {
+            return Some(Mat3 { values: [0.0; 9] });
+        }
+        let (sigma, rho, n, axis) = self.radial_part(p)?;
+        if compare_exact(rho, 0.0, "a length as computed: only 0 is the axis or the centre") != Ordering::Greater {
+            return None;
+        }
+        let column = |e: Vec3| {
+            let along = axis.map_or(Vec3::ZERO, |a| a * a.dot(e));
+            (e - along - n * n.dot(e)) * (sigma / rho)
+        };
+        Some(Mat3::from_columns(column(Vec3::X), column(Vec3::Y), column(Vec3::Z)))
+    }
+
+    /// Bounds (K₂, K₃) of the norms of the second and third derivatives of the signed distance over `bounds`: |D²d[a,
+    /// b]| ≤ K₂ · |a| · |b| and |D³d[a, b, c]| ≤ K₃ · |a| · |b| · |c| at every point of the box. Zero for a plane. For
+    /// a cylinder and a sphere, d = σ · (|Π(p − o)| − r) (see [`Implicit::second_derivative`]): the derivatives of the
+    /// norm φ = |x| at ρ = |x| are φ″[h, h] = (1 − s²) / ρ and φ‴[h, h, h] = −3s · (1 − s²) / ρ² for a unit h with
+    /// s = n · h, at most 1 / ρ and 2 / (√3 · ρ²) (at s = 1 / √3); the norm of a symmetric form is its largest value on
+    /// the diagonal, and the orthogonal projection Π does not lengthen h. ρ changes by at most as much as the point
+    /// moves, so over the box it is at least ρ at its centre less half its diagonal. Empty for a cone and a torus, and
+    /// where the box may reach the axis or the centre.
+    ///
+    /// # Preconditions
+    /// `bounds` is finite and not empty.
+    ///
+    /// # Cost
+    /// One distance from the axis or the centre, O(1).
+    pub fn higher_derivative_bounds(&self, bounds: &Box3) -> Option<(f64, f64)> {
+        if let Implicit::Plane(_) = self {
+            return Some((0.0, 0.0));
+        }
+        let (_, rho, _, _) = self.radial_part(bounds.center())?;
+        let least = rho - bounds.diagonal() / 2.0;
+        if compare_exact(
+            least,
+            0.0,
+            "a lower bound of the distance from the axis or the centre, against 0: a bound",
+        ) != Ordering::Greater
+        {
+            return None;
+        }
+        Some((1.0 / least, 2.0 / (sqrt(3.0) * least * least)))
+    }
+
     /// True if every point of `bounds` lies farther than `accuracy` from the whole surface (its whole domain, not a
     /// face): the signed distance at the centre of the box beyond [`DISTANCE_LIPSCHITZ`] times half its diagonal and
     /// `accuracy` ([`Lipschitz::excludes`]). |d| is nowhere above the distance from the surface: it is that distance
@@ -1991,6 +2066,69 @@ mod tests {
         }
         let torus = Surface::Torus(Torus::new(frame, 6.0, 1.5));
         assert_eq!(torus.implicit().expect("R > r").convex_sign(), None);
+    }
+
+    #[test]
+    fn the_second_derivative_of_the_distance_is_that_of_its_gradient_and_its_bounds_hold_over_a_box() {
+        let flipped = Frame::new(Vec3::new(1.0, -2.0, 0.5), -Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("a frame");
+        let mut surfaces = analytic_surfaces().to_vec();
+        surfaces.extend([
+            Surface::Cylinder(Cylinder::new(flipped, 3.0)),
+            Surface::Sphere(Sphere::new(flipped, 4.0)),
+        ]);
+        let points = [
+            Vec3::new(4.0, 1.0, -2.0),
+            Vec3::new(-3.0, 0.5, 6.0),
+            Vec3::new(7.0, -5.0, 1.0),
+        ];
+        let directions = [Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(0.6, -0.48, 0.64)];
+        const STEP: f64 = 1e-5;
+        for surface in surfaces {
+            let implicit = surface.implicit().expect("an analytic surface with a distance");
+            for &p in &points {
+                let Some(hessian) = implicit.second_derivative(p) else {
+                    assert!(matches!(surface, Surface::Cone(_) | Surface::Torus(_)), "{surface}");
+                    continue;
+                };
+                // H · h is the change of the gradient along h, by central differences.
+                for &h in &directions {
+                    let change = (implicit.signed_distance(p + h * STEP).1 - implicit.signed_distance(p - h * STEP).1)
+                        * (1.0 / (2.0 * STEP));
+                    assert!((hessian * h).dist(change) < 1e-6, "{surface} at {p:?} along {h:?}");
+                }
+                // The bounds over a box about p hold at its points: |H h| for the second derivative, and the change
+                // of H h · h along h for the third.
+                let boxed = Box3::from_point(p).expanded(0.5);
+                let (k2, k3) = implicit
+                    .higher_derivative_bounds(&boxed)
+                    .expect("the box is off the axis");
+                for &q in &[p, p + Vec3::new(0.4, -0.3, 0.2), p - Vec3::new(0.1, 0.45, -0.3)] {
+                    let at = implicit.second_derivative(q).expect("off the axis");
+                    for &h in &directions {
+                        let h = h.normalized().expect("a direction");
+                        assert!((at * h).length() <= k2 * (1.0 + 1e-12), "{surface} |H h| at {q:?}");
+                        let third = |q: Vec3| implicit.second_derivative(q).expect("off the axis") * h;
+                        let change = (third(q + h * STEP) - third(q - h * STEP)).dot(h) / (2.0 * STEP);
+                        assert!(
+                            change.abs() <= k3 * (1.0 + 1e-6),
+                            "{surface} D³d at {q:?}: {change} > {k3}"
+                        );
+                    }
+                }
+            }
+        }
+        // No bound over a box that reaches the axis or the centre; zero for a plane.
+        let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let cylinder = Surface::Cylinder(Cylinder::new(axis, 2.0));
+        let across = Box3::new(Vec3::new(-0.5, -0.5, 0.0), Vec3::new(0.5, 0.5, 1.0));
+        let implicit = cylinder.implicit().expect("a cylinder");
+        assert_eq!(implicit.higher_derivative_bounds(&across), None);
+        assert_eq!(implicit.second_derivative(Vec3::new(0.0, 0.0, 3.0)), None);
+        let plane = Surface::Plane(Plane::new(axis));
+        assert_eq!(
+            plane.implicit().expect("a plane").higher_derivative_bounds(&across),
+            Some((0.0, 0.0))
+        );
     }
 
     #[test]
