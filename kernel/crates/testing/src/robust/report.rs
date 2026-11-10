@@ -217,3 +217,73 @@ pub fn text(report: &RobustReport) -> String {
 
 /// How many of the slowest pairs of a class above three times its target the text names.
 const SLOWEST: usize = 10;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::robust::{Change, Checked, Disturbance, Finding, RobustOptions};
+
+    /// A pair of the families `families` with the time `nanos`, the surfaces `surfaces` and the findings `findings`.
+    fn pair(index: usize, families: [Family; 2], nanos: u64, surfaces: Outcome, findings: Vec<Finding>) -> PairResult {
+        PairResult {
+            index,
+            families,
+            class: Class::of(families),
+            nanos,
+            outcome: "pieces: 1 open; points: 2 on a rim".to_string(),
+            faces: Outcome::Intersected(Vec::new()),
+            surfaces,
+            checked: Checked {
+                symmetry: true,
+                ..Checked::default()
+            },
+            findings,
+            changes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_text_counts_regions_findings_and_slow_pairs_by_their_pairs() {
+        let region = Outcome::Intersected(vec!["MinimumSize".to_string(), "Tracing".to_string()]);
+        let symmetry = Finding {
+            check: Check::Symmetry,
+            detail: "b with a differs".to_string(),
+        };
+        let mut changed = pair(2, [Family::Nurbs, Family::Plane], 1_000, Outcome::NotAsked, Vec::new());
+        changed.checked.disturbances = 4;
+        changed.changes.push(Change {
+            disturbance: Disturbance::UlpUp,
+            from: "nothing".to_string(),
+            to: "points: 1 touching".to_string(),
+        });
+        let report = RobustReport {
+            options: RobustOptions {
+                pairs: 3,
+                ..RobustOptions::default()
+            },
+            seconds: 1.0,
+            pairs: vec![
+                pair(0, [Family::Plane, Family::Sphere], 1_000_000, region, Vec::new()),
+                pair(
+                    1,
+                    [Family::Blend, Family::Nurbs],
+                    1_000,
+                    Outcome::Failed("Tangential".to_string()),
+                    vec![symmetry],
+                ),
+                changed,
+            ],
+        };
+        let text = text(&report);
+        let has = |part: &str| assert!(text.contains(part), "no `{part}` in\n{text}");
+        has("pairs with an undecided region of the surfaces: 1 (33.3 %); by reason: MinimumSize 1");
+        has("surfaces: Tangential 1 (33.3 %), intersected 1 (33.3 %), not asked 1 (33.3 %)");
+        has("S13 symmetry: 3, 1 (33.3 %)");
+        has("pair 1 (Blend × Nurbs) Symmetry: b with a differs");
+        // 1 ms against three times 0.2 ms.
+        has("ClosedForm: 1 pairs, median 1.00 ms, max 1.00 ms");
+        has("(slowest pairs: 0 1.0 ms)");
+        has("pair 2 (Nurbs × Plane) UlpUp: nothing → points: 1 touching");
+        has("changed 1 (100.0 %)");
+    }
+}
