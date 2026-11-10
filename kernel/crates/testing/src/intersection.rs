@@ -119,13 +119,13 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, ChainPiece, Circle, Cone, Curve, CurveChain, CurveEval,
-    Cylinder, Ellipse, ExtrusionSurface, Frame, GuidedLoftSurface, KnotVector, Law, Line, Line2, LoftAnchor, LoftBlend,
-    LoftGuidance, LoftGuide, LoftSection, LoftSurface, NormalSide, NurbsCurve, NurbsCurve2, NurbsSurface, PCurve,
-    Plane, Sample, SectionMap, Sphere, Surface, SurfaceEval, SweepSurface, Torus, Twist,
+    Cylinder, Ellipse, ExtrusionSurface, Frame, GuidedLoftSurface, Implicit, KnotVector, Law, Line, Line2, LoftAnchor,
+    LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NormalSide, NurbsCurve, NurbsCurve2, NurbsSurface,
+    PCurve, PCurveEval, Plane, Sample, SectionMap, Sphere, Surface, SurfaceEval, SweepSurface, Torus, Twist,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    BitHash, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, StableHasher, Vec2, Vec3, classify,
+    BitHash, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, StableHasher, Transform, Vec2, Vec3, classify,
     compare_exact, equal_exact, larger_tolerance, part_bounds,
 };
 use pm_operations::prelude::*;
@@ -136,7 +136,7 @@ use pm_protocol::testing::{
 };
 use pm_topology::{FaceId, FaceRef, Facing, World};
 use pm_trace::{Trace, TraceLevel, TraceRecord, monotonic_clock};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::budget::{Budget, RELEASE, median};
 use crate::runner::{NANOS_PER_MILLI, TestRunner, compare_counters, counters, failure, verdict};
@@ -223,6 +223,27 @@ impl IntersectionTest {
         })
     }
 
+    /// The test of the file `file`, made in memory under the name `name` instead of read from a file: e.g. a pair of
+    /// the robust run. Its budget is empty: such a test is measured, not judged by counters.
+    pub(crate) fn generated(name: String, file: IntersectionFile) -> IntersectionTest {
+        IntersectionTest {
+            path: PathBuf::from(format!("{name}{INTERSECTION_EXTENSION}")),
+            description: file.description.clone(),
+            budget: Budget::default(),
+            name,
+            file,
+        }
+    }
+
+    /// The text of the file of the test in the format of the module: a test made in memory written out, to be read
+    /// back as the same test or kept as a new one in the directory of the parts.
+    ///
+    /// # Errors
+    /// A text for the developer if the file has a value the format cannot write (a number that is not finite).
+    pub fn text(&self) -> Result<String, String> {
+        toml::to_string(&self.file).map_err(|e| format!("the file of {}: {e}", self.name))
+    }
+
     /// True if `filters` is empty or one of them is the name of the test or a directory above it, as for
     /// [`crate::PartTest::matches`].
     pub fn matches(&self, filters: &[String]) -> bool {
@@ -305,10 +326,10 @@ impl Split {
 
 /// One intersection of the faces of a test: its result, or the bug it aborted with; the recording of the trace; the
 /// time of the call.
-struct Intersected {
-    result: Result<Result<FaceIntersection, IntersectionError>, BugPayload>,
-    record: Option<TraceRecord>,
-    nanos: u64,
+pub(crate) struct Intersected {
+    pub(crate) result: Result<Result<FaceIntersection, IntersectionError>, BugPayload>,
+    pub(crate) record: Option<TraceRecord>,
+    pub(crate) nanos: u64,
 }
 
 impl TestRunner {
@@ -425,15 +446,35 @@ fn intersect(test: &IntersectionTest, level: TraceLevel) -> Result<Intersected, 
 }
 
 /// Builds the sheets of `test` and intersects a with b, or b with a where `swapped`, once with the trace at `level`,
-/// inside the boundary of bugs; the result of b with a read back with the roles swapped (the known branches swapped on
-/// the way in).
+/// inside the boundary of bugs ([`ask_in`]).
 ///
 /// # Errors
 /// A text for the developer if the sheets cannot be built, or their building aborts.
-fn ask(test: &IntersectionTest, level: TraceLevel, swapped: bool) -> Result<Intersected, String> {
-    let (world, [a, b]) = Bug::guard(|| test.sheets())
-        .map_err(|bug| format!("building the sheets aborts with the bug {:?}: {}", bug.kind, bug.detail))??;
-    let mut hints = test.hints()?;
+pub(crate) fn ask(test: &IntersectionTest, level: TraceLevel, swapped: bool) -> Result<Intersected, String> {
+    let (world, faces) = built(test)?;
+    Ok(ask_in(&world, faces, &test.hints()?, level, swapped))
+}
+
+/// The sheets of `test` in a new world and their faces, inside the boundary of bugs.
+///
+/// # Errors
+/// A text for the developer if the sheets cannot be built, or their building aborts.
+pub(crate) fn built(test: &IntersectionTest) -> Result<(World, [FaceId; 2]), String> {
+    Bug::guard(|| test.sheets())
+        .map_err(|bug| format!("building the sheets aborts with the bug {:?}: {}", bug.kind, bug.detail))?
+}
+
+/// Intersects the faces `[a, b]` of `world` with `hints`, a with b, or b with a where `swapped`, once with the trace
+/// at `level`, inside the boundary of bugs; the result of b with a read back with the roles swapped (the known
+/// branches swapped on the way in). The time is that of the call alone.
+pub(crate) fn ask_in(
+    world: &World,
+    [a, b]: [FaceId; 2],
+    hints: &Hints,
+    level: TraceLevel,
+    swapped: bool,
+) -> Intersected {
+    let mut hints = hints.clone();
     let (first, second) = if swapped { (b, a) } else { (a, b) };
     if swapped {
         hints.known = hints.known.iter().map(IntersectionBranch::swapped).collect();
@@ -448,7 +489,7 @@ fn ask(test: &IntersectionTest, level: TraceLevel, swapped: bool) -> Result<Inte
     } else {
         result
     };
-    Ok(Intersected { result, record, nanos })
+    Intersected { result, record, nanos }
 }
 
 /// The intersection `x` of two faces with the roles of both swapped: the curves of each piece in the parameter planes
@@ -494,15 +535,305 @@ fn uncertain(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
 
 /// The points per direction of the grid over the face whose signs of the distance [`proven_empty`] compares: 128, a
 /// cell of a face 100 mm across under 1 mm, at the cost of 16 641 evaluations of a surface, which only a result
-/// without anything takes, in the run of every test. The robust run of the plan of the intersections takes 512 over
-/// random pairs, outside the gate.
+/// without anything takes, in the run of every test. The robust run takes 512 over random pairs, outside the gate, and
+/// compares every result with its grid ([`SignGrid::missed`]).
 const SIGN_GRID: usize = 128;
 
+/// How much longer than its chord the arc of a surface between two neighbouring points of a grid may be, for the
+/// reach within which a change of sign between them finds its piece: the arc exceeds the chord by a term of second
+/// order in the size of a cell over the radius of curvature, under a few percent on any grid the checks take; twice
+/// the chord holds that with room for the zero lying anywhere between the points.
+const ARC_OVER_CHORD: f64 = 2.0;
+
+/// The samples of a piece per point of the grid along a side, for [`SignGrid::unseen`]: two, so that a piece across
+/// the face visits every cell it crosses at least once.
+const SAMPLES_PER_GRID_POINT: usize = 2;
+
+/// The longest run of a piece, in cells of the grid, that the grid may not see without a failure: two, since a
+/// branch shorter than that may cross a cell and leave it between the same neighbours, with no change of sign at all.
+const UNSEEN_CELLS: usize = 2;
+
+/// What a point of a [`SignGrid`] says of the distance from the implicit surface there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    /// The point lies outside the face of the grid.
+    Outside,
+    /// The distance is within the tolerance: the point may lie on the surface.
+    Within,
+    /// The distance is beyond the tolerance, positive (true) or negative.
+    Side(bool),
+}
+
+/// The signs of the signed distance from the surface of one face (the implicit one, where one has a signed distance)
+/// over a grid on the other face: the reference by sampling of the intersection of two faces. Between two points of
+/// a row or a column of the grid of different signs, with only points within the tolerance between them, the surfaces
+/// cross; a cell without a change may still hold a branch that enters and leaves it between the same neighbours.
+///
+/// Invariant: `marks` holds `points`² entries, row-major in u. Established by [`SignGrid::of`].
+pub(crate) struct SignGrid<'w> {
+    implicit: Implicit<'w>,
+    implicit_face: FaceRef<'w>,
+    other: FaceRef<'w>,
+    /// True if the implicit face is a, so that the grid lies on b.
+    implicit_is_a: bool,
+    points: usize,
+    range: Box2,
+    tol: f64,
+    marks: Vec<Mark>,
+}
+
+impl<'w> SignGrid<'w> {
+    /// The grid of `points` per direction over the box of the face without a signed distance in its parameter plane
+    /// (b where both have one), the signs those of the distance from the surface of the other face, against the
+    /// larger tolerance of the edges of both plus the linear resolution. Empty where neither surface has a signed
+    /// distance.
+    ///
+    /// # Preconditions
+    /// `points` ≥ 2.
+    ///
+    /// # Cost
+    /// `points`² evaluations of a surface, signed distances and classifications against the face; two bytes per
+    /// point.
+    pub(crate) fn of(a: FaceRef<'w>, b: FaceRef<'w>, points: usize) -> Option<SignGrid<'w>> {
+        assert!(points >= 2, "a grid has two points per direction, got {points}");
+        let tol = larger_tolerance(a.largest_edge_tolerance(), b.largest_edge_tolerance()) + LINEAR_RESOLUTION;
+        let (implicit, implicit_face, other, implicit_is_a) = [(a, b, true), (b, a, false)]
+            .into_iter()
+            .find_map(|(i, o, is_a)| i.surface().implicit().map(|d| (d, i, o, is_a)))?;
+        let mut grid = SignGrid {
+            implicit,
+            implicit_face,
+            other,
+            implicit_is_a,
+            points,
+            range: other.uv_box(),
+            tol,
+            marks: Vec::with_capacity(points * points),
+        };
+        for i in 0..points {
+            for j in 0..points {
+                let mark = grid.mark_at(grid.uv(i, j));
+                grid.marks.push(mark);
+            }
+        }
+        Some(grid)
+    }
+
+    /// The point (i, j) of the grid in the parameter plane of its face: the corners of the box at 0 and `points` − 1.
+    fn uv(&self, i: usize, j: usize) -> Vec2 {
+        let f = |k: usize, lo: f64, hi: f64| lo + (hi - lo) * k as f64 / (self.points - 1) as f64;
+        Vec2::new(
+            f(i, self.range.min.x, self.range.max.x),
+            f(j, self.range.min.y, self.range.max.y),
+        )
+    }
+
+    /// The point (i, j) of the grid in space.
+    fn point(&self, i: usize, j: usize) -> Vec3 {
+        let uv = self.uv(i, j);
+        self.other.surface().eval(uv.x, uv.y)
+    }
+
+    /// What the point `uv` says: outside the face, or the side of the implicit surface on which it lies, against the
+    /// tolerance.
+    fn mark_at(&self, uv: Vec2) -> Mark {
+        if self.other.classify(uv) != Containment::Inside {
+            return Mark::Outside;
+        }
+        let d = self.implicit.signed_distance(self.other.surface().eval(uv.x, uv.y)).0;
+        match classify(d, self.tol) {
+            Comparison::Less => Mark::Side(false),
+            Comparison::Greater => Mark::Side(true),
+            Comparison::Within => Mark::Within,
+        }
+    }
+
+    /// What the point (i, j) says.
+    fn mark(&self, i: usize, j: usize) -> Mark {
+        self.marks[i * self.points + j]
+    }
+
+    /// True if the foot of `p` on the implicit surface lies inside its face: the surfaces crossing near `p` cross on
+    /// both faces, not beside the implicit one.
+    fn foot_inside(&self, p: Vec3) -> bool {
+        let uv = self.implicit.uv_of(p, self.implicit_face.uv_box().center());
+        self.implicit_face.classify(uv) == Containment::Inside
+    }
+
+    /// Every pair of points of a row or a column of the grid of different signs with only points within the
+    /// tolerance between them (the second further in u or in v), whose feet on the implicit surface both lie inside
+    /// its face: a place where the faces cross, between the two.
+    ///
+    /// # Cost
+    /// One pass over the grid in each direction; two closed-form feet and classifications per change of sign.
+    pub(crate) fn changes(&self) -> Vec<[(usize, usize); 2]> {
+        let mut changes = Vec::new();
+        let n = self.points;
+        let lines = (0..n)
+            .map(|i| (0..n).map(move |j| (i, j)).collect::<Vec<_>>())
+            .chain((0..n).map(|j| (0..n).map(move |i| (i, j)).collect()));
+        for line in lines {
+            // The last point of the line beyond the tolerance, while no point outside the face followed it.
+            let mut last: Option<((usize, usize), bool)> = None;
+            for (i, j) in line {
+                match self.mark(i, j) {
+                    Mark::Outside => last = None,
+                    Mark::Within => {}
+                    Mark::Side(here) => {
+                        if let Some(((k, l), before)) = last
+                            && before != here
+                            && self.foot_inside(self.point(k, l))
+                            && self.foot_inside(self.point(i, j))
+                        {
+                            changes.push([(k, l), (i, j)]);
+                        }
+                        last = Some(((i, j), here));
+                    }
+                }
+            }
+        }
+        changes
+    }
+
+    /// R2 of the robust run, both ways, against the intersection `found` of the faces of the grid: every change of
+    /// sign ([`SignGrid::changes`]) lies within the tolerance plus the reach of its cells (the chord between its two
+    /// points times [`ARC_OVER_CHORD`]) of a piece or a point of `found`; and every transversal piece is seen by
+    /// the grid ([`SignGrid::unseen`]). One failure per way that does not hold, with the first place.
+    ///
+    /// # Cost
+    /// Per change of sign one projection on every piece; per piece `points` · [`SAMPLES_PER_GRID_POINT`] evaluations
+    /// of its curve in the parameter plane of the grid.
+    pub(crate) fn missed(&self, found: &FaceIntersection) -> Vec<TestFailure> {
+        let near = |p: Vec3, reach: f64| {
+            let tol = self.tol + reach;
+            found
+                .pieces
+                .iter()
+                .any(|piece| within(piece.curve.project(p, piece.t0, piece.t1).1, tol))
+                || found.points.iter().any(|q| q.position.coincides(p, tol))
+        };
+        let mut failures = Vec::new();
+        let missed: Vec<Vec3> = self
+            .changes()
+            .into_iter()
+            .filter_map(|[(i, j), (k, l)]| {
+                let (p, q) = (self.point(i, j), self.point(k, l));
+                let reach = ARC_OVER_CHORD * (p - q).length();
+                (!near(p, reach) && !near(q, reach)).then_some(p)
+            })
+            .collect();
+        if let Some(p) = missed.first() {
+            failures.push(failure(format!(
+                "{} changes of the sign of the distance on a grid of {} without a piece within the tolerance and a \
+                 cell, the first near {p:?}",
+                missed.len(),
+                self.points
+            )));
+        }
+        failures.extend(self.unseen(found));
+        failures
+    }
+
+    /// The converse of [`SignGrid::changes`]: every transversal piece of `found`, sampled in the parameter plane of
+    /// the grid, passes cells whose corners change their sign or say nothing (within the tolerance, or outside the
+    /// face), except over runs of at most [`UNSEEN_CELLS`] cells. A failure per piece with a longer run; the pieces
+    /// along which the faces touch have no change of sign and are left out, as are samples beyond the box of the grid.
+    fn unseen(&self, found: &FaceIntersection) -> Vec<TestFailure> {
+        let mut failures = Vec::new();
+        for (index, piece) in found.pieces.iter().enumerate() {
+            if piece.contact == Contact::Tangential {
+                continue;
+            }
+            let pcurve = if self.implicit_is_a {
+                &piece.pcurve_b
+            } else {
+                &piece.pcurve_a
+            };
+            // The run of samples the grid does not see, by its first and its last cell, and the longest such run.
+            let mut run: Option<[(usize, usize); 2]> = None;
+            let mut longest: Option<[(usize, usize); 2]> = None;
+            for t in part_bounds(piece.t0, piece.t1, self.points * SAMPLES_PER_GRID_POINT) {
+                let cell = self.cell(pcurve.eval(t));
+                match cell.filter(|&(i, j)| !self.sees(i, j)) {
+                    Some(here) => {
+                        let first = run.map_or(here, |[first, _]| first);
+                        run = Some([first, here]);
+                        if cells_apart(run) > cells_apart(longest) {
+                            longest = run;
+                        }
+                    }
+                    None => run = None,
+                }
+            }
+            if let Some([f, l]) = longest.filter(|_| cells_apart(longest) > UNSEEN_CELLS) {
+                failures.push(failure(format!(
+                    "the piece {index} runs from {:?} to {:?} where the sign of the distance does not change",
+                    self.point(f.0, f.1),
+                    self.point(l.0, l.1)
+                )));
+            }
+        }
+        failures
+    }
+
+    /// The cell of the grid whose lower corner is nearest below `uv`: empty beyond the box of the grid.
+    fn cell(&self, uv: Vec2) -> Option<(usize, usize)> {
+        let cells = (self.points - 1) as f64;
+        let at = |x: f64, lo: f64, hi: f64| {
+            let c = (x - lo) / (hi - lo) * cells;
+            match (
+                compare_exact(
+                    c,
+                    0.0,
+                    "a sample against the box of the grid: one on its rim lies in the grid",
+                ),
+                compare_exact(
+                    c,
+                    cells,
+                    "a sample against the box of the grid: one on its rim lies in the grid",
+                ),
+            ) {
+                (Ordering::Less, _) | (_, Ordering::Greater) => None,
+                _ => Some((c as usize).min(self.points - 2)),
+            }
+        };
+        Some((
+            at(uv.x, self.range.min.x, self.range.max.x)?,
+            at(uv.y, self.range.min.y, self.range.max.y)?,
+        ))
+    }
+
+    /// True if the grid sees a crossing at the cell (i, j) or a neighbour of it: among the corners of these cells a
+    /// point says nothing, or two have different signs.
+    fn sees(&self, i: usize, j: usize) -> bool {
+        let span = |k: usize| k.saturating_sub(1)..=(k + 2).min(self.points - 1);
+        let mut signs = [false; 2];
+        for k in span(i) {
+            for l in span(j) {
+                match self.mark(k, l) {
+                    Mark::Outside | Mark::Within => return true,
+                    Mark::Side(s) => signs[usize::from(s)] = true,
+                }
+            }
+        }
+        signs == [true; 2]
+    }
+}
+
+/// How many cells of a grid the run from its first to its last cell spans, the larger of both directions; 0 without a
+/// run.
+fn cells_apart(run: Option<[(usize, usize); 2]>) -> usize {
+    run.map_or(0, |[f, l]| f.0.abs_diff(l.0).max(f.1.abs_diff(l.1)))
+}
+
 /// U4: an intersection of the faces of `test` without a piece, a point and an undecided region says that the faces have
-/// no common point. Where one surface has a signed distance, its sign over a grid of [`SIGN_GRID`] points per
-/// direction over the box of the other face in its parameter plane, at the points inside that face, changes nowhere
-/// between neighbours that are both farther than the tolerance of the intersection from it; a change is a branch the
-/// intersection missed. A pair without a signed distance on either side is not checked, nor a result with anything.
+/// no common point: the grid of the signs of the distance ([`SignGrid`], [`SIGN_GRID`] points per direction) changes
+/// its sign nowhere inside both faces; a change is a branch the intersection missed. A pair without a signed distance
+/// on either side is not checked, nor a result with anything.
+///
+/// Decision: a change of sign counts only where the surfaces cross inside the implicit face as well (the feet of both
+/// neighbours on the implicit surface lie in its face): the signed distance is that of the whole surface, which may
+/// cross the other face beside the implicit one, where the faces have no common point.
 ///
 /// # Cost
 /// Only for an empty result with a signed distance: [`SIGN_GRID`]² evaluations and classifications.
@@ -513,57 +844,19 @@ fn proven_empty(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure>
     if !(found.pieces.is_empty() && found.points.is_empty() && found.uncertain.is_empty()) {
         return Vec::new();
     }
-    let Ok((world, faces)) = test.sheets() else {
+    let Ok((world, [a, b])) = test.sheets() else {
         return Vec::new();
     };
-    let [a, b] = faces.map(|f| world.face(f));
-    let tol = larger_tolerance(a.largest_edge_tolerance(), b.largest_edge_tolerance()) + LINEAR_RESOLUTION;
-    let Some((implicit, other)) = [(a, b), (b, a)]
-        .into_iter()
-        .find_map(|(i, o)| i.surface().implicit().map(|d| (d, o)))
-    else {
+    let Some(grid) = SignGrid::of(world.face(a), world.face(b), SIGN_GRID) else {
         return Vec::new();
     };
-    let range = other.uv_box();
-    let at = |i: usize, j: usize| {
-        let f = |k: usize, lo: f64, hi: f64| lo + (hi - lo) * k as f64 / (SIGN_GRID - 1) as f64;
-        Vec2::new(f(i, range.min.x, range.max.x), f(j, range.min.y, range.max.y))
-    };
-    // Per grid point the sign of the distance where it lies inside the face and beyond the tolerance.
-    let side = |uv: Vec2| -> Option<bool> {
-        if other.classify(uv) != Containment::Inside {
-            return None;
-        }
-        let d = implicit.signed_distance(other.surface().eval(uv.x, uv.y)).0;
-        // A distance against the tolerance: within it the point may lie on the surface, and says nothing.
-        match classify(d, tol) {
-            Comparison::Less => Some(false),
-            Comparison::Greater => Some(true),
-            Comparison::Within => None,
-        }
-    };
-    let signs: Vec<Vec<Option<bool>>> = (0..SIGN_GRID)
-        .map(|i| (0..SIGN_GRID).map(|j| side(at(i, j))).collect())
-        .collect();
-    for i in 0..SIGN_GRID {
-        for j in 0..SIGN_GRID {
-            let Some(here) = signs[i][j] else {
-                continue;
-            };
-            let beside = [(i + 1, j), (i, j + 1)];
-            if let Some(&(k, l)) = beside
-                .iter()
-                .find(|&&(k, l)| k < SIGN_GRID && l < SIGN_GRID && signs[k][l].is_some_and(|s| s != here))
-            {
-                let p = other.surface().eval(at(k, l).x, at(k, l).y);
-                return vec![failure(format!(
-                    "no piece, point or region, but the distance from the surface with one changes its sign near \
-                     {p:?}"
-                ))];
-            }
-        }
+    match grid.changes().first() {
+        Some(&[_, (k, l)]) => vec![failure(format!(
+            "no piece, point or region, but the distance from the surface with one changes its sign near {:?}",
+            grid.point(k, l)
+        ))],
+        None => Vec::new(),
     }
-    Vec::new()
 }
 
 /// The comparison of the intersection `main` with the curves of the closed form the test expects
@@ -594,7 +887,7 @@ fn closed_form(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> 
 /// the bits of every intersection asked the other way round, and the cost of the search depends on the order: the
 /// round touching its support took 939 Newton solves instead of 167 with the plane first. Which order the search takes
 /// and how its cost is made independent of it is open; until then the check holds what both orders must share.
-fn symmetry(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
+pub(crate) fn symmetry(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
     let Ok(Ok(given)) = &main.result else {
         return Vec::new();
     };
@@ -623,7 +916,7 @@ fn symmetry(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
 /// tolerance `tol` of the intersection and are one place on each surface (within the minimum size, as the intersection
 /// tells places apart, [`pm_geometry::SurfaceEval::is_same_place`]). A surface that runs on beyond a closed curve
 /// reaches one point at two places, a turn apart, and points there are two.
-struct Places<'s> {
+pub(crate) struct Places<'s> {
     surfaces: [&'s Surface; 2],
     tol: f64,
 }
@@ -631,7 +924,7 @@ struct Places<'s> {
 impl<'s> Places<'s> {
     /// The places of the intersection of the faces `a` and `b`, with its tolerance
     /// ([`pm_face_algorithms::FaceAlgorithmsFaceRef::intersection_tolerance`]).
-    fn of(a: FaceRef<'s>, b: FaceRef<'s>) -> Places<'s> {
+    pub(crate) fn of(a: FaceRef<'s>, b: FaceRef<'s>) -> Places<'s> {
         Places {
             surfaces: [a.surface(), b.surface()],
             tol: a.intersection_tolerance(b),
@@ -663,7 +956,7 @@ impl<'s> Places<'s> {
 /// result does not carry, and a touch on the line of the split is found by both halves: a torus touching a plane on
 /// that line gave a point in each half, 9·10⁻⁵ apart within a zone of 4.5·10⁻³, against one of the whole. Where the
 /// result carries the band in which the surfaces touch, the points become comparable.
-fn divisibility(test: &IntersectionTest) -> Vec<TestFailure> {
+pub(crate) fn divisibility(test: &IntersectionTest) -> Vec<TestFailure> {
     let checked = || -> Result<(), String> {
         let (world, [a, b]) = test.sheets()?;
         let (a, b) = (world.face(a), world.face(b));
@@ -675,8 +968,7 @@ fn divisibility(test: &IntersectionTest) -> Vec<TestFailure> {
         let tol = places.tol;
         let split = Split::of(region.uv_a);
         let intersect = |uv_a: Box2| {
-            let region = SearchRegion { uv_a, ..region };
-            Bug::guard(|| a.surface().intersect(b.surface(), &region, &hints, tol))
+            surfaces(a, b, &SearchRegion { uv_a, ..region }, &hints)
                 .map_err(|bug| format!("aborts with the bug {:?}", bug.kind))?
                 .map_err(|e| format!("fails with {e:?}"))
         };
@@ -695,12 +987,28 @@ fn divisibility(test: &IntersectionTest) -> Vec<TestFailure> {
     checked().err().map(failure).into_iter().collect()
 }
 
+/// The intersection of the surfaces of the faces `a` and `b` over `region` with `hints` and the tolerance of the
+/// intersection of the faces, inside the boundary of bugs: what the intersection of the faces trims to them, with the
+/// undecided regions and their reasons, which it drops beside the faces or fails at inside them.
+///
+/// # Errors
+/// The payload of the bug the intersection aborts with.
+pub(crate) fn surfaces(
+    a: FaceRef<'_>,
+    b: FaceRef<'_>,
+    region: &SearchRegion,
+    hints: &Hints,
+) -> Result<Result<SurfaceIntersection, IntersectionError>, BugPayload> {
+    let tol = a.intersection_tolerance(b);
+    Bug::guard(|| a.surface().intersect(b.surface(), region, hints, tol))
+}
+
 /// The topology of an intersection for the checks of symmetry and divisibility: the pieces as edges between their end
 /// points, a point at which one piece of each half of a divided region ends (and that is no point of the
 /// hints: the end of a piece at the line of the split) dissolved into the edge through it; the closed pieces and the
 /// cycles of edges counted; the points that end no piece kept, the points `Touching` apart.
 #[derive(Debug, Default)]
-struct Topology {
+pub(crate) struct Topology {
     closed: usize,
     edges: Vec<[Vec3; 2]>,
     isolated: Vec<Vec3>,
@@ -708,7 +1016,7 @@ struct Topology {
 }
 
 /// What a [`Topology`] reads of an intersection of faces or of surfaces: the ends of its pieces and its points.
-struct Ends<'x> {
+pub(crate) struct Ends<'x> {
     /// Per piece its ends and its point at the middle of its range.
     pieces: Vec<(BranchEnds, Vec3)>,
     points: &'x [IntersectionPoint],
@@ -767,7 +1075,7 @@ impl Topology {
     ///
     /// # Errors
     /// A text for the developer where a chain of joined pieces does not have two ends or none.
-    fn of(parts: &[Ends<'_>], places: &Places<'_>) -> Result<Topology, String> {
+    pub(crate) fn of(parts: &[Ends<'_>], places: &Places<'_>) -> Result<Topology, String> {
         assert!(
             (1..=2).contains(&parts.len()),
             "a topology of one whole or two halves, got {} parts",
@@ -875,12 +1183,24 @@ impl Topology {
         Ok(topology)
     }
 
+    /// The topology with every point moved by `motion`: the topology of an intersection of the moved faces, read
+    /// back where `motion` undoes their move.
+    pub(crate) fn moved(&self, motion: &Transform) -> Topology {
+        let at = |p: &Vec3| motion.apply_point(*p);
+        Topology {
+            closed: self.closed,
+            edges: self.edges.iter().map(|e| e.each_ref().map(at)).collect(),
+            isolated: self.isolated.iter().map(at).collect(),
+            touches: self.touches.iter().map(at).collect(),
+        }
+    }
+
     /// Ok where `other` has as many closed pieces as this one, and its edges and the points that end no piece are
     /// those of this one, each within `tol`; the points `Touching` among them only where `touches`.
     ///
     /// # Errors
     /// A text for the developer naming the first difference.
-    fn matches(&self, other: &Topology, tol: f64, touches: bool) -> Result<(), String> {
+    pub(crate) fn matches(&self, other: &Topology, tol: f64, touches: bool) -> Result<(), String> {
         if self.closed != other.closed {
             return Err(format!("{} closed pieces instead of {}", other.closed, self.closed));
         }
@@ -922,7 +1242,7 @@ impl Topology {
 }
 
 /// The result of an intersection as the snapshot keeps it.
-fn outcome(x: &Intersected) -> IntersectionOutcome {
+pub(crate) fn outcome(x: &Intersected) -> IntersectionOutcome {
     match &x.result {
         Ok(Ok(found)) => IntersectionOutcome::Intersected {
             pieces: found
@@ -1046,7 +1366,7 @@ fn hash(x: &Intersected) -> String {
 }
 
 /// The outcome `o` in a few words: the counts of pieces and points, or the failure.
-fn summary(o: &IntersectionOutcome) -> String {
+pub(crate) fn summary(o: &IntersectionOutcome) -> String {
     match o {
         IntersectionOutcome::Intersected { pieces, points } => {
             format!("{} pieces, {} points", pieces.len(), points.len())
@@ -1092,20 +1412,22 @@ fn compare(new: &IntersectionSnapshot, approved: Option<&IntersectionSnapshot>) 
 }
 
 /// The file of a test of an intersection as written; see the module.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct IntersectionFile {
-    description: String,
+pub(crate) struct IntersectionFile {
+    pub(crate) description: String,
     #[serde(default)]
-    through: Vec<[f64; 3]>,
+    pub(crate) through: Vec<[f64; 3]>,
     #[serde(default)]
-    touching: Vec<usize>,
+    pub(crate) touching: Vec<usize>,
     #[serde(default)]
-    known: Vec<KnownFile>,
-    a: FaceFile,
-    b: FaceFile,
-    expect: Option<ExpectFile>,
-    budget: Option<toml::Table>,
+    pub(crate) known: Vec<KnownFile>,
+    pub(crate) a: FaceFile,
+    pub(crate) b: FaceFile,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) expect: Option<ExpectFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) budget: Option<toml::Table>,
 }
 
 impl IntersectionFile {
@@ -1142,18 +1464,19 @@ impl IntersectionFile {
 
 /// A known branch as written: its curve in space, its curves in both parameter planes over the same parameter, its
 /// range, the indices of its ends in `through` (none: closed), its contact and its deviation.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct KnownFile {
-    curve: CurveFile,
-    pcurve_a: Curve2File,
-    pcurve_b: Curve2File,
-    range: [f64; 2],
-    ends: Option<[usize; 2]>,
+pub(crate) struct KnownFile {
+    pub(crate) curve: CurveFile,
+    pub(crate) pcurve_a: Curve2File,
+    pub(crate) pcurve_b: Curve2File,
+    pub(crate) range: [f64; 2],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) ends: Option<[usize; 2]>,
     #[serde(default)]
-    contact: ContactFile,
+    pub(crate) contact: ContactFile,
     #[serde(default)]
-    deviation: f64,
+    pub(crate) deviation: f64,
 }
 
 impl KnownFile {
@@ -1182,29 +1505,29 @@ impl KnownFile {
 }
 
 /// The contact of a known branch as written.
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum ContactFile {
+pub(crate) enum ContactFile {
     #[default]
     Transversal,
     Tangential,
 }
 
 /// One face as written: its surface, the polygon in its parameter plane with the holes, the facing.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct FaceFile {
-    surface: SurfaceFile,
-    facing: FacingFile,
-    polygon: Vec<[f64; 2]>,
+pub(crate) struct FaceFile {
+    pub(crate) surface: SurfaceFile,
+    pub(crate) facing: FacingFile,
+    pub(crate) polygon: Vec<[f64; 2]>,
     #[serde(default)]
-    holes: Vec<Vec<[f64; 2]>>,
+    pub(crate) holes: Vec<Vec<[f64; 2]>>,
 }
 
 /// The facing as written.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum FacingFile {
+pub(crate) enum FacingFile {
     Outward,
     Inward,
 }
@@ -1219,23 +1542,26 @@ impl From<FacingFile> for Facing {
 }
 
 /// A surface as written; see the module.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
-enum SurfaceFile {
+pub(crate) enum SurfaceFile {
     Plane {
         origin: [f64; 3],
         axis: [f64; 3],
+        #[serde(skip_serializing_if = "Option::is_none")]
         x: Option<[f64; 3]>,
     },
     Cylinder {
         origin: [f64; 3],
         axis: [f64; 3],
+        #[serde(skip_serializing_if = "Option::is_none")]
         x: Option<[f64; 3]>,
         radius: f64,
     },
     Cone {
         origin: [f64; 3],
         axis: [f64; 3],
+        #[serde(skip_serializing_if = "Option::is_none")]
         x: Option<[f64; 3]>,
         radius: f64,
         half_angle: f64,
@@ -1243,12 +1569,14 @@ enum SurfaceFile {
     Sphere {
         origin: [f64; 3],
         axis: [f64; 3],
+        #[serde(skip_serializing_if = "Option::is_none")]
         x: Option<[f64; 3]>,
         radius: f64,
     },
     Torus {
         origin: [f64; 3],
         axis: [f64; 3],
+        #[serde(skip_serializing_if = "Option::is_none")]
         x: Option<[f64; 3]>,
         major: f64,
         minor: f64,
@@ -1294,33 +1622,33 @@ enum SurfaceFile {
 }
 
 /// A support of a blend as written: the side of its normal on which the centre lies, and its surface.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct SupportFile {
-    side: SideFile,
-    surface: SurfaceFile,
+pub(crate) struct SupportFile {
+    pub(crate) side: SideFile,
+    pub(crate) surface: SurfaceFile,
 }
 
 /// The side of the normal of a support as written.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum SideFile {
+pub(crate) enum SideFile {
     Positive,
     Negative,
 }
 
 /// A section of a loft as written: its curve and the map from the parameter of the loft across onto it.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct SectionFile {
-    curve: CurveFile,
-    map: MapFile,
+pub(crate) struct SectionFile {
+    pub(crate) curve: CurveFile,
+    pub(crate) map: MapFile,
 }
 
 /// The map of a section as written: affine between the parameters of its ends, or the cubic of its ends and slopes.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(untagged)]
-enum MapFile {
+pub(crate) enum MapFile {
     Affine([f64; 2]),
     Hermite {
         t_start: f64,
@@ -1350,9 +1678,9 @@ impl From<MapFile> for SectionMap {
 }
 
 /// What a guided loft follows, as written.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
-enum GuidanceFile {
+pub(crate) enum GuidanceFile {
     Ring {
         guide: GuideFile,
         centres: Vec<[f64; 3]>,
@@ -1367,9 +1695,9 @@ enum GuidanceFile {
 }
 
 /// An anchor of a stretch of a guided loft as written: a guide, or the points of a vertex that stays.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
-enum AnchorFile {
+pub(crate) enum AnchorFile {
     Guide {
         chain: Vec<ChainPieceFile>,
         #[serde(default)]
@@ -1383,29 +1711,29 @@ enum AnchorFile {
 
 /// The guide of a ring of a guided loft as written: the pieces of its chain, whether it is closed, and per section the
 /// parameter of the chain where it meets the section.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct GuideFile {
-    chain: Vec<ChainPieceFile>,
+pub(crate) struct GuideFile {
+    pub(crate) chain: Vec<ChainPieceFile>,
     #[serde(default)]
-    closed: bool,
-    parameters: Vec<f64>,
+    pub(crate) closed: bool,
+    pub(crate) parameters: Vec<f64>,
 }
 
 /// A piece of the chain of a guide as written.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct ChainPieceFile {
-    curve: CurveFile,
-    range: [f64; 2],
+pub(crate) struct ChainPieceFile {
+    pub(crate) curve: CurveFile,
+    pub(crate) range: [f64; 2],
     #[serde(default)]
-    reversed: bool,
+    pub(crate) reversed: bool,
 }
 
 /// A curve in space as written; see the module.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
-enum CurveFile {
+pub(crate) enum CurveFile {
     Line {
         origin: [f64; 3],
         direction: [f64; 3],
@@ -1413,12 +1741,14 @@ enum CurveFile {
     Circle {
         origin: [f64; 3],
         axis: [f64; 3],
+        #[serde(skip_serializing_if = "Option::is_none")]
         x: Option<[f64; 3]>,
         radius: f64,
     },
     Ellipse {
         origin: [f64; 3],
         axis: [f64; 3],
+        #[serde(skip_serializing_if = "Option::is_none")]
         x: Option<[f64; 3]>,
         major: f64,
         minor: f64,
@@ -1433,9 +1763,9 @@ enum CurveFile {
 }
 
 /// A curve in a parameter plane as written: a line or a NURBS curve.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
-enum Curve2File {
+pub(crate) enum Curve2File {
     Line {
         origin: [f64; 2],
         direction: [f64; 2],
@@ -1451,37 +1781,42 @@ enum Curve2File {
 
 /// The radius of a blend as written: constant, or growing linearly from the first value at the start of the edge to
 /// the second at its end, along the arc length.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(untagged)]
-enum RadiusFile {
+pub(crate) enum RadiusFile {
     Constant(f64),
     Linear([f64; 2]),
 }
 
 /// The hard expectations as written: the counts of the pieces, of the closed ones among them and of the points, and
 /// the curves of the closed form.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct ExpectFile {
-    pieces: Option<usize>,
-    closed: Option<usize>,
-    points: Option<usize>,
+pub(crate) struct ExpectFile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) pieces: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) closed: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) points: Option<usize>,
     /// The regions the intersection of the surfaces leaves undecided, which the intersection of the faces drops beside
     /// them; without it none.
-    uncertain: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) uncertain: Option<usize>,
     /// The error the intersection of the faces must fail with (e.g. `NotConverged` at an undecided region inside a
     /// face), instead of the counts; without it the intersection must not fail.
-    error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) error: Option<String>,
     #[serde(default)]
-    curves: Vec<ExpectedCurveFile>,
+    pub(crate) curves: Vec<ExpectedCurveFile>,
 }
 
 /// A curve of the closed form of an intersection as written: the curve over its range.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct ExpectedCurveFile {
-    curve: CurveFile,
-    range: [f64; 2],
+pub(crate) struct ExpectedCurveFile {
+    pub(crate) curve: CurveFile,
+    pub(crate) range: [f64; 2],
 }
 
 /// The number of equal steps of the parameter at which a piece is compared with the curves of the closed form and a
@@ -1624,7 +1959,7 @@ impl SurfaceFile {
     /// NURBS that do not fit, a blend without a cross section, a support of a blend that is not analytic, a direction
     /// that is zero, counts of a loft that differ. Data that break a precondition of a procedural surface (a guide
     /// that misses its sections) abort its constructor, which the test reports as a bug of building its sheets.
-    fn build(&self) -> Result<Surface, String> {
+    pub(crate) fn build(&self) -> Result<Surface, String> {
         Ok(match *self {
             SurfaceFile::Plane { origin, axis, x } => Surface::Plane(Plane::new(frame(origin, axis, x)?)),
             SurfaceFile::Cylinder {
@@ -1904,6 +2239,341 @@ impl Curve2File {
     }
 }
 
+/// How [`IntersectionFile::mapped`] changes the data of a file: its points in space and its directions. A rigid motion
+/// moves both; a disturbance of the points leaves the directions. Scalars (radii, angles, knots, weights, ranges) and
+/// everything in a parameter plane stay.
+pub(crate) trait FileMap {
+    /// The new place of the point `p`.
+    fn point(&mut self, p: [f64; 3]) -> [f64; 3];
+
+    /// The new direction of `d`.
+    fn direction(&mut self, d: [f64; 3]) -> [f64; 3];
+}
+
+impl FileMap for Transform {
+    fn point(&mut self, p: [f64; 3]) -> [f64; 3] {
+        self.apply_point(Vec3::from(p)).into()
+    }
+
+    fn direction(&mut self, d: [f64; 3]) -> [f64; 3] {
+        self.apply_vector(Vec3::from(d)).into()
+    }
+}
+
+impl IntersectionFile {
+    /// The file with every point and direction in space changed by `map`, in the order the file lists them: the
+    /// points of `through`, the curves of the known branches, the surfaces of a and b and the curves of the closed
+    /// form. A hint of the x axis of a frame that the file leaves out becomes the axis the frame takes, changed, so
+    /// that a rigid motion moves the frame with the surface.
+    pub(crate) fn mapped(&self, map: &mut impl FileMap) -> IntersectionFile {
+        IntersectionFile {
+            description: self.description.clone(),
+            through: self.through.iter().map(|&p| map.point(p)).collect(),
+            touching: self.touching.clone(),
+            known: self
+                .known
+                .iter()
+                .map(|k| KnownFile {
+                    curve: k.curve.mapped(map),
+                    ..k.clone()
+                })
+                .collect(),
+            a: self.a.mapped(map),
+            b: self.b.mapped(map),
+            expect: self.expect.as_ref().map(|e| ExpectFile {
+                curves: e
+                    .curves
+                    .iter()
+                    .map(|c| ExpectedCurveFile {
+                        curve: c.curve.mapped(map),
+                        range: c.range,
+                    })
+                    .collect(),
+                ..e.clone()
+            }),
+            budget: self.budget.clone(),
+        }
+    }
+}
+
+impl FaceFile {
+    /// The face on its surface changed by `map` ([`IntersectionFile::mapped`]); the polygon in the parameter plane
+    /// stays.
+    pub(crate) fn mapped(&self, map: &mut impl FileMap) -> FaceFile {
+        FaceFile {
+            surface: self.surface.mapped(map),
+            ..self.clone()
+        }
+    }
+}
+
+/// The hint of the x axis of the frame at `origin` about `axis` changed by `map`: `x`, or without it the axis the
+/// frame takes ([`frame`]); empty where the frame cannot be built, which building the surface reports.
+fn mapped_x(map: &mut impl FileMap, origin: [f64; 3], axis: [f64; 3], x: Option<[f64; 3]>) -> Option<[f64; 3]> {
+    let x = x.or_else(|| frame(origin, axis, None).ok().map(|f| f.x().into()))?;
+    Some(map.direction(x))
+}
+
+impl SurfaceFile {
+    /// The surface changed by `map` ([`IntersectionFile::mapped`]).
+    pub(crate) fn mapped(&self, map: &mut impl FileMap) -> SurfaceFile {
+        match *self {
+            SurfaceFile::Plane { origin, axis, x } => SurfaceFile::Plane {
+                x: mapped_x(map, origin, axis, x),
+                origin: map.point(origin),
+                axis: map.direction(axis),
+            },
+            SurfaceFile::Cylinder {
+                origin,
+                axis,
+                x,
+                radius,
+            } => SurfaceFile::Cylinder {
+                x: mapped_x(map, origin, axis, x),
+                origin: map.point(origin),
+                axis: map.direction(axis),
+                radius,
+            },
+            SurfaceFile::Cone {
+                origin,
+                axis,
+                x,
+                radius,
+                half_angle,
+            } => SurfaceFile::Cone {
+                x: mapped_x(map, origin, axis, x),
+                origin: map.point(origin),
+                axis: map.direction(axis),
+                radius,
+                half_angle,
+            },
+            SurfaceFile::Sphere {
+                origin,
+                axis,
+                x,
+                radius,
+            } => SurfaceFile::Sphere {
+                x: mapped_x(map, origin, axis, x),
+                origin: map.point(origin),
+                axis: map.direction(axis),
+                radius,
+            },
+            SurfaceFile::Torus {
+                origin,
+                axis,
+                x,
+                major,
+                minor,
+            } => SurfaceFile::Torus {
+                x: mapped_x(map, origin, axis, x),
+                origin: map.point(origin),
+                axis: map.direction(axis),
+                major,
+                minor,
+            },
+            SurfaceFile::Nurbs {
+                degree,
+                ref u_knots,
+                ref v_knots,
+                ref points,
+                ref weights,
+            } => SurfaceFile::Nurbs {
+                degree,
+                u_knots: u_knots.clone(),
+                v_knots: v_knots.clone(),
+                points: points
+                    .iter()
+                    .map(|row| row.iter().map(|&p| map.point(p)).collect())
+                    .collect(),
+                weights: weights.clone(),
+            },
+            SurfaceFile::Blend {
+                ref left,
+                ref right,
+                ref edge,
+                ref radius,
+                range,
+            } => SurfaceFile::Blend {
+                left: Box::new(left.mapped(map)),
+                right: Box::new(right.mapped(map)),
+                edge: edge.mapped(map),
+                radius: radius.clone(),
+                range,
+            },
+            SurfaceFile::Extrusion { ref profile, direction } => SurfaceFile::Extrusion {
+                profile: profile.mapped(map),
+                direction: map.direction(direction),
+            },
+            SurfaceFile::Sweep {
+                ref profile,
+                ref spine,
+                binormal,
+                at,
+                twist,
+            } => SurfaceFile::Sweep {
+                profile: profile.mapped(map),
+                spine: spine.mapped(map),
+                binormal: map.direction(binormal),
+                at,
+                twist,
+            },
+            SurfaceFile::Loft {
+                ref sections,
+                ref nodes,
+            } => SurfaceFile::Loft {
+                sections: sections.iter().map(|s| s.mapped(map)).collect(),
+                nodes: nodes.clone(),
+            },
+            SurfaceFile::GuidedLoft {
+                ref sections,
+                ref nodes,
+                ref guidance,
+            } => SurfaceFile::GuidedLoft {
+                sections: sections.iter().map(|s| s.mapped(map)).collect(),
+                nodes: nodes.clone(),
+                guidance: guidance.mapped(map),
+            },
+        }
+    }
+}
+
+impl SupportFile {
+    /// The support changed by `map` ([`IntersectionFile::mapped`]).
+    fn mapped(&self, map: &mut impl FileMap) -> SupportFile {
+        SupportFile {
+            side: self.side,
+            surface: self.surface.mapped(map),
+        }
+    }
+}
+
+impl SectionFile {
+    /// The section changed by `map` ([`IntersectionFile::mapped`]).
+    fn mapped(&self, map: &mut impl FileMap) -> SectionFile {
+        SectionFile {
+            curve: self.curve.mapped(map),
+            map: self.map,
+        }
+    }
+}
+
+impl GuidanceFile {
+    /// The guidance changed by `map` ([`IntersectionFile::mapped`]).
+    fn mapped(&self, map: &mut impl FileMap) -> GuidanceFile {
+        match self {
+            GuidanceFile::Ring {
+                guide,
+                centres,
+                normals,
+            } => GuidanceFile::Ring {
+                guide: guide.mapped(map),
+                centres: centres.iter().map(|&c| map.point(c)).collect(),
+                normals: normals.iter().map(|&n| map.direction(n)).collect(),
+            },
+            GuidanceFile::Span {
+                anchors,
+                normals,
+                between,
+                fractions,
+            } => GuidanceFile::Span {
+                anchors: anchors.iter().map(|a| a.mapped(map)).collect(),
+                normals: normals.iter().map(|&n| map.direction(n)).collect(),
+                between: *between,
+                fractions: *fractions,
+            },
+        }
+    }
+}
+
+impl AnchorFile {
+    /// The anchor changed by `map` ([`IntersectionFile::mapped`]).
+    fn mapped(&self, map: &mut impl FileMap) -> AnchorFile {
+        match self {
+            AnchorFile::Guide {
+                chain,
+                closed,
+                parameters,
+            } => AnchorFile::Guide {
+                chain: chain.iter().map(|p| p.mapped(map)).collect(),
+                closed: *closed,
+                parameters: parameters.clone(),
+            },
+            AnchorFile::Kept { points } => AnchorFile::Kept {
+                points: points.iter().map(|&p| map.point(p)).collect(),
+            },
+        }
+    }
+}
+
+impl GuideFile {
+    /// The guide changed by `map` ([`IntersectionFile::mapped`]).
+    fn mapped(&self, map: &mut impl FileMap) -> GuideFile {
+        GuideFile {
+            chain: self.chain.iter().map(|p| p.mapped(map)).collect(),
+            closed: self.closed,
+            parameters: self.parameters.clone(),
+        }
+    }
+}
+
+impl ChainPieceFile {
+    /// The piece of the chain changed by `map` ([`IntersectionFile::mapped`]).
+    fn mapped(&self, map: &mut impl FileMap) -> ChainPieceFile {
+        ChainPieceFile {
+            curve: self.curve.mapped(map),
+            range: self.range,
+            reversed: self.reversed,
+        }
+    }
+}
+
+impl CurveFile {
+    /// The curve changed by `map` ([`IntersectionFile::mapped`]).
+    pub(crate) fn mapped(&self, map: &mut impl FileMap) -> CurveFile {
+        match *self {
+            CurveFile::Line { origin, direction } => CurveFile::Line {
+                origin: map.point(origin),
+                direction: map.direction(direction),
+            },
+            CurveFile::Circle {
+                origin,
+                axis,
+                x,
+                radius,
+            } => CurveFile::Circle {
+                x: mapped_x(map, origin, axis, x),
+                origin: map.point(origin),
+                axis: map.direction(axis),
+                radius,
+            },
+            CurveFile::Ellipse {
+                origin,
+                axis,
+                x,
+                major,
+                minor,
+            } => CurveFile::Ellipse {
+                x: mapped_x(map, origin, axis, x),
+                origin: map.point(origin),
+                axis: map.direction(axis),
+                major,
+                minor,
+            },
+            CurveFile::Nurbs {
+                degree,
+                ref knots,
+                ref points,
+                ref weights,
+            } => CurveFile::Nurbs {
+                degree,
+                knots: knots.clone(),
+                points: points.iter().map(|&p| map.point(p)).collect(),
+                weights: weights.clone(),
+            },
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::f64::consts::PI;
@@ -1945,6 +2615,81 @@ mod tests {
     fn written(dir: &Path, name: &str, text: &str) -> Vec<IntersectionTest> {
         fs::write(dir.join(format!("ssi/{name}{INTERSECTION_EXTENSION}")), text).expect("writes");
         IntersectionTest::discover(dir).expect("reads")
+    }
+
+    #[test]
+    fn the_grid_finds_a_missed_branch_and_a_piece_where_the_surfaces_do_not_cross() {
+        let dir = directory("grid");
+        let tests = written(&dir, "cross", &crossing(1.0, ""));
+        let (world, [a, b]) = tests[0].sheets().expect("sheets");
+        let (a, b) = (world.face(a), world.face(b));
+        let found = a.intersect(b, &Hints::default()).expect("intersects");
+        let grid = SignGrid::of(a, b, 33).expect("a plane has a signed distance");
+        assert!(!grid.changes().is_empty());
+        assert!(grid.missed(&found).is_empty(), "{:?}", grid.missed(&found));
+        // Nothing where the squares cross: every change of sign is missed.
+        let nothing = grid.missed(&FaceIntersection::default());
+        assert_eq!(nothing.len(), 1, "{nothing:?}");
+        assert!(nothing[0].reason.contains("changes of the sign"));
+        // A piece half a unit off the line where they cross, along the parameter u of b: missed both ways.
+        let (start, end) = (Vec2::new(-1.0, 0.5), Vec2::new(1.0, 0.5));
+        let (p, q) = (b.surface().eval(start.x, start.y), b.surface().eval(end.x, end.y));
+        // Both of unit speed, over the length 2 of the side of the square.
+        let line = Line2::new(start, (end - start) * 0.5);
+        let off = FaceIntersection {
+            pieces: vec![FacePiece {
+                curve: Curve::Line(Line::new(p, (q - p) * 0.5)),
+                pcurve_a: PCurve::Line2(line),
+                pcurve_b: PCurve::Line2(line),
+                t0: 0.0,
+                t1: 2.0,
+                ends: BranchEnds::Closed,
+                contact: Contact::Transversal,
+                deviation: 0.0,
+                known: None,
+            }],
+            ..FaceIntersection::default()
+        };
+        let missed = grid.missed(&off);
+        assert_eq!(missed.len(), 2, "{missed:?}");
+        assert!(missed[1].reason.contains("the piece 0 runs"));
+        // Touching along it, the piece says nothing the signs could see.
+        let touching = FaceIntersection {
+            pieces: vec![FacePiece {
+                contact: Contact::Tangential,
+                ..off.pieces[0].clone()
+            }],
+            ..FaceIntersection::default()
+        };
+        assert_eq!(grid.missed(&touching).len(), 1);
+        fs::remove_dir_all(&dir).expect("removes");
+    }
+
+    #[test]
+    fn a_moved_pair_is_the_same_test_moved() {
+        let dir = directory("moved");
+        let tests = written(&dir, "cross", &crossing(1.0, ""));
+        let motion = Transform::from_rotation(Vec3::new(1.0, 2.0, 3.0), 0.7)
+            .then(&Transform::from_translation(Vec3::new(5.0, -2.0, 1.0)));
+        let moved = IntersectionTest::generated("moved".to_string(), tests[0].file.mapped(&mut motion.clone()));
+        let [(w, [a, b]), (v, [c, d])] = [&tests[0], &moved].map(|t| t.sheets().expect("sheets"));
+        let x = w.face(a).intersect(w.face(b), &Hints::default()).expect("intersects");
+        let y = v.face(c).intersect(v.face(d), &Hints::default()).expect("intersects");
+        let places = Places::of(w.face(a), w.face(b));
+        let given = Topology::of(&[(&x).into()], &places).expect("a topology");
+        let other = Topology::of(&[(&y).into()], &Places::of(v.face(c), v.face(d))).expect("a topology");
+        given
+            .matches(&other.moved(&motion.inverse()), places.tol, true)
+            .expect("the same moved back");
+        assert!(
+            given.matches(&other, places.tol, true).is_err(),
+            "not without moving back"
+        );
+        // A frame without a hint of its x axis moves with its surface.
+        let p = Vec2::new(0.3, -0.4);
+        let [e, f] = [(&w, b), (&v, d)].map(|(w, f)| w.face(f).surface().eval(p.x, p.y));
+        assert!(motion.apply_point(e).coincides(f, 1e-12));
+        fs::remove_dir_all(&dir).expect("removes");
     }
 
     #[test]

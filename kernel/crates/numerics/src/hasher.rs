@@ -6,6 +6,9 @@
 //! It must be deterministic all the same: a snapshot stores it, and the layout of a hashed container, which follows
 //! from it, should cost the same on every platform.
 //!
+//! The same mix drives the one generator of pseudo-random numbers of the kernel, [`SplitMix64`], for runs that draw
+//! their inputs from a seed (tests of the arithmetic, the robust run of the intersections): deterministic as the hash.
+//!
 //! Rejected: the hashers of the standard library (`DefaultHasher`, `RandomState`, forbidden by a lint), which are
 //! randomly seeded or whose algorithm is unspecified and may change with any release of Rust; FNV-1a byte by byte,
 //! which multiplies once per byte instead of twice per word and leaves the low bits, which a hash trie uses first,
@@ -169,6 +172,71 @@ impl Hasher for StableHasher {
     }
 }
 
+/// The bits of the significand of an `f64` with its hidden bit: a number of [0, 1) drawn from the high bits of a word
+/// has this many. Follows from the format.
+const UNIT_BITS: u32 = f64::MANTISSA_DIGITS;
+
+/// The generator of pseudo-random numbers SplitMix64 (Steele, Lea, Flood 2014): per number one step of the golden
+/// gamma and the mix of [`StableHasher`]. The same seed gives the same sequence on every platform and in every release,
+/// so a run drawn from a seed is reproduced from the seed alone. Never used for a result of the kernel; for inputs of
+/// tests and of the robust run of the intersections.
+///
+/// Invariant: none beyond the state, any `u64` is a valid one.
+///
+/// # Cost
+/// 8 bytes; two multiplications per number.
+#[derive(Clone, Copy, Debug)]
+pub struct SplitMix64(u64);
+
+impl SplitMix64 {
+    /// The generator whose sequence the seed `seed` determines.
+    pub const fn new(seed: u64) -> SplitMix64 {
+        SplitMix64(seed)
+    }
+
+    /// The next 64 bits.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(GOLDEN_GAMMA);
+        mix(self.0)
+    }
+
+    /// A number of `0..n`, by the high word of the product of the next 64 bits with `n` (Lemire): its bias is below
+    /// n / 2⁶⁴, nothing for the counts a run draws.
+    ///
+    /// # Preconditions
+    /// `n` > 0.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn below(&mut self, n: u64) -> u64 {
+        assert!(n > 0, "a number below 0 does not exist");
+        ((u128::from(self.next_u64()) * u128::from(n)) >> u64::BITS) as u64
+    }
+
+    /// A number of [0, 1): the high [`UNIT_BITS`] bits of the next word as a fraction, every value a multiple of
+    /// 2⁻⁵³ with the same chance.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn unit(&mut self) -> f64 {
+        (self.next_u64() >> (u64::BITS - UNIT_BITS)) as f64 / (1_u64 << UNIT_BITS) as f64
+    }
+
+    /// A number of [`low`, `high`): `low` plus [`SplitMix64::unit`] of the width.
+    ///
+    /// # Preconditions
+    /// Both are finite; `low` ≤ `high` (not checked: a reversed pair gives a number of (`high`, `low`]).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn between(&mut self, low: f64, high: f64) -> f64 {
+        low + (high - low) * self.unit()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +310,37 @@ mod tests {
         let mut empty = StableHasher::new();
         empty.write(&[]);
         assert_eq!(empty.finish(), StableHasher::new().finish());
+    }
+
+    #[test]
+    fn the_generator_repeats_its_sequence_from_its_seed() {
+        let (mut a, mut b) = (SplitMix64::new(7), SplitMix64::new(7));
+        let first: Vec<u64> = (0..4).map(|_| a.next_u64()).collect();
+        assert_eq!(first, (0..4).map(|_| b.next_u64()).collect::<Vec<_>>());
+        // The reference value of SplitMix64 from the seed 0.
+        assert_eq!(SplitMix64::new(0).next_u64(), 0xe220_a839_7b1d_cdaf);
+        assert_ne!(SplitMix64::new(8).next_u64(), first[0]);
+    }
+
+    #[test]
+    fn numbers_of_the_generator_lie_in_their_ranges() {
+        let mut g = SplitMix64::new(1);
+        let mut seen = [false; 3];
+        for _ in 0..1000 {
+            let k = g.below(3) as usize;
+            assert!(k < 3);
+            seen[k] = true;
+            let u = g.unit();
+            assert!((0.0..1.0).contains(&u));
+            let x = g.between(-2.0, 5.0);
+            assert!((-2.0..5.0).contains(&x));
+        }
+        assert_eq!(seen, [true; 3]);
+    }
+
+    #[test]
+    #[should_panic(expected = "below 0")]
+    fn no_number_lies_below_zero() {
+        SplitMix64::new(1).below(0);
     }
 }

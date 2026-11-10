@@ -9,6 +9,8 @@
 //! pm-testing new <name> --description <text> [--parts <dir>]    a new test from the part file on standard input
 //! pm-testing translate [--sketches <source.json>]              the part file of the FeatureScript program on standard
 //!                                                             input, on standard output, preserving source directions
+//! pm-testing robust [--seed <n>] [--pairs <n>] [--threads <n>] [--grid <n>] [--placements <n>] [--corner <n>]
+//!                   [--pair <k> [--toml]] [--json]               the robust run of the intersection of two faces
 //!
 //! pm-testing library fetch --data <directory>                    download the archives of the library and check them
 //! pm-testing library verify --data <directory>                   check the archives of the library
@@ -49,6 +51,12 @@
 //! intersections are not part of it; they have times of their own, and a filter that names only such tests names none
 //! for `calls`.
 //!
+//! `robust` intersects random pairs of faces drawn from the seed and checks every result against what holds for every
+//! pair (see [`pm_testing::robust`]): `--pairs` of them (by default [`robust::DEFAULT_PAIRS`]) on `--threads` (by
+//! default one per processor), or with `--pair` the one pair of that index, whose file of a test of an intersection
+//! `--toml` writes instead, to reproduce a finding. It writes the report as text, or with `--json` every pair as JSON,
+//! and ends with status 1 if a pair has a finding. It runs outside the gate: the default run takes many minutes.
+//!
 //! `library` works on the archives of the library in the directory `--data` (the directory of the data set, as the
 //! manifest of the repository names its files). `fetch` downloads the files of the manifest that are not there yet
 //! with the command line tool `hf` of Hugging Face and then checks them like `verify`. `run` builds the given parts,
@@ -67,6 +75,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use pm_protocol::testing::{PartTestReport, TimeCheck, Verdict};
+use pm_testing::robust::{self, RobustOptions};
 use pm_testing::{
     BugFiles, CallKind, CallSummary, DEFAULT_WORST, FeatureScriptTranslator, IntersectionCall, IntersectionTest,
     Library, LibraryAudit, LibraryManifest, LibraryResult, MANIFEST_FILE, PERF_MIN_TIME, PartTest, SketchSources,
@@ -348,6 +357,55 @@ fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     }
 }
 
+/// The command `robust`, after its name: runs the pairs and writes the report, or the file of one pair.
+///
+/// # Errors
+/// A text for the developer if an option is unknown, its value missing or the file of a pair cannot be written.
+fn robust_run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
+    let usage = "usage: pm-testing robust [--seed <n>] [--pairs <n>] [--threads <n>] [--grid <n>] [--placements <n>] \
+                 [--corner <n>] [--pair <k> [--toml]] [--json]";
+    let mut options = RobustOptions::default();
+    let (mut json, mut toml) = (false, false);
+    while let Some(arg) = args.next() {
+        let mut number = || -> Result<usize, String> {
+            args.next()
+                .and_then(|n| n.parse().ok())
+                .ok_or(format!("{arg} needs a number; {usage}"))
+        };
+        match arg.as_str() {
+            "--seed" => options.seed = number()? as u64,
+            "--pairs" => options.pairs = number()?,
+            "--threads" => options.threads = number()?,
+            "--grid" => options.grid = number()?,
+            "--placements" => options.placements = number()?,
+            "--corner" => options.corner = number()?,
+            "--pair" => options.only = Some(number()?),
+            "--json" => json = true,
+            "--toml" => toml = true,
+            _ => return Err(format!("unknown option {arg}; {usage}")),
+        }
+    }
+    if options.grid < 2 {
+        return Err(format!("--grid needs at least 2 points; {usage}"));
+    }
+    if toml {
+        let index = options
+            .only
+            .ok_or(format!("--toml writes the file of one pair, named by --pair; {usage}"))?;
+        print!("{}", robust::pair_test(options.seed, index).text()?);
+        return Ok(true);
+    }
+    // A bug of a pair is a finding of the report; the messages of the aborts would only drown it.
+    std::panic::set_hook(Box::new(|_| {}));
+    let report = robust::run(&options);
+    if json {
+        println!("{}", serde_json::to_string(&report).expect("a report serializes"));
+    } else {
+        print!("{}", robust::text(&report));
+    }
+    Ok(report.pairs.iter().all(|p| p.findings.is_empty()))
+}
+
 /// The directory in the temporary directory where `translate` writes the reproduction files of bugs.
 const TRANSLATE_BUG_DIRECTORY: &str = "purrametric-translate-bugs";
 
@@ -409,6 +467,17 @@ fn main() -> ExitCode {
             Err(message) => {
                 eprintln!("{message}");
                 ExitCode::FAILURE
+            }
+        };
+    }
+    if args.peek().map(String::as_str) == Some("robust") {
+        args.next();
+        return match robust_run(args) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::from(NOT_RUN)
             }
         };
     }

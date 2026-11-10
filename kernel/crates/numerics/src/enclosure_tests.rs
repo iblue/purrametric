@@ -8,6 +8,7 @@
 use std::cmp::Ordering;
 
 use crate::bernstein::binomial;
+use crate::hasher::SplitMix64;
 use crate::jet::Jet;
 use crate::predicates::Large;
 use crate::range::Range;
@@ -32,17 +33,13 @@ const FRACTION_BITS: u32 = f64::MANTISSA_DIGITS - 1;
 /// The places of the jets: the value and three derivatives, the order the surfaces use.
 const PLACES: usize = 4;
 
-/// The generator of the inputs: SplitMix64.
-struct Numbers(u64);
+/// The generator of the inputs.
+struct Numbers(SplitMix64);
 
 impl Numbers {
     /// The next 64 random bits.
     fn bits(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
+        self.0.next_u64()
     }
 
     /// A number below `n`.
@@ -200,7 +197,7 @@ fn corners(a: Range, b: Range) -> [Exact; 4] {
 
 #[test]
 fn range_arithmetic_encloses_the_exact_result() {
-    let mut n = Numbers(SEED);
+    let mut n = Numbers(SplitMix64::new(SEED));
     for _ in 0..INPUTS {
         let (a, b) = (n.range(), n.range());
         let ends = |r: Range| [Exact::of(r.lo()), Exact::of(r.hi())];
@@ -221,7 +218,7 @@ fn range_arithmetic_encloses_the_exact_result() {
 
 #[test]
 fn a_quotient_of_ranges_encloses_the_exact_quotients() {
-    let mut n = Numbers(SEED ^ 1);
+    let mut n = Numbers(SplitMix64::new(SEED ^ 1));
     for _ in 0..INPUTS {
         let (a, d) = (n.range(), n.divisor());
         let q = a.over(d);
@@ -253,7 +250,7 @@ fn a_quotient_of_ranges_encloses_the_exact_quotients() {
 
 #[test]
 fn a_root_of_a_range_encloses_the_exact_roots() {
-    let mut n = Numbers(SEED ^ 2);
+    let mut n = Numbers(SplitMix64::new(SEED ^ 2));
     for _ in 0..INPUTS {
         let a = if n.bits().is_multiple_of(8) {
             n.range()
@@ -326,7 +323,7 @@ fn powers(g: &Exact) -> Vec<Exact> {
 
 #[test]
 fn jets_of_ranges_enclose_the_exact_jets_of_their_points() {
-    let mut n = Numbers(SEED ^ 3);
+    let mut n = Numbers(SplitMix64::new(SEED ^ 3));
     for _ in 0..INPUTS {
         let (f, x) = jets(&mut n, Numbers::range);
         let (g, y) = jets(&mut n, Numbers::range);
@@ -356,7 +353,7 @@ fn jets_of_ranges_enclose_the_exact_jets_of_their_points() {
 
 #[test]
 fn reciprocals_quotients_and_roots_of_jets_of_ranges_enclose_the_exact_ones() {
-    let mut n = Numbers(SEED ^ 4);
+    let mut n = Numbers(SplitMix64::new(SEED ^ 4));
     for _ in 0..INPUTS {
         let (g, y) = jets(&mut n, Numbers::divisor);
         let (f, x) = jets(&mut n, Numbers::range);

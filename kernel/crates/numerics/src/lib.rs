@@ -85,7 +85,7 @@ pub use compare::{
     larger_exact, largest_exact, least_ordered_assignment, smaller_exact, smallest_exact,
 };
 pub use graphs::bridges;
-pub use hasher::StableHasher;
+pub use hasher::{SplitMix64, StableHasher};
 pub use jet::{Jet, Jet3, JetScalar, composed};
 pub use linalg::{
     Cholesky, Matrix, MatrixBlock, QR, SINGULAR_PIVOT, SymmetricEigen2, SymmetricEnvelope, Vector, max_abs,
