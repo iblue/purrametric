@@ -180,12 +180,12 @@
         "CurveEvaluations": 2030,
         "FaceIntersections": 1,
         "MarchingSteps": 10,
-        "NewtonSolves": 126,
-        "NewtonSteps": 109,
+        "NewtonSolves": 120,
+        "NewtonSteps": 103,
         "Projections": 627,
         "RootSteps": 639,
         "SubdivisionPairs": 367,
-        "SurfaceEvaluations": 699,
+        "SurfaceEvaluations": 639,
         "SurfaceIntersections": 1
       }
     }

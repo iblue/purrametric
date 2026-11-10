@@ -260,7 +260,7 @@ num.isolate | depth 1: 2 parts of reach h = 0.79617, L·h + ε = 2.38852: 0 excl
 num.isolate | depth 2: 4 parts of reach h = 0.39809, L·h + ε = 1.19426: 4 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-general | circle r=82.52659806409079 intersected with blend along line as a curve against a surface: 0 points, 0 sections
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.0977639897211384e0: 0 places, 0 points
 ssi.roots | 21 rims of leaves, 7 zeros of the distance along them
 ssi.clean | 9 start points, 8 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
@@ -486,7 +486,7 @@ num.isolate | depth 1: 2 parts of reach h = 0.78540, L·h + ε = 2.35619: 0 excl
 num.isolate | depth 2: 4 parts of reach h = 0.39270, L·h + ε = 1.17810: 4 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-general | circle r=95.46141832549065 intersected with blend along line as a curve against a surface: 0 points, 0 sections
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.2297625021277092e0: 0 places, 0 points
 ssi.roots | 24 rims of leaves, 7 zeros of the distance along them
 ssi.clean | 9 start points, 8 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
@@ -747,9 +747,8 @@ num.isolate | depth 1: 2 parts of reach h = 0.79617, L·h + ε = 2.38852: 0 excl
 num.isolate | depth 2: 4 parts of reach h = 0.39809, L·h + ε = 1.19426: 4 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-general | circle r=42.779687297773584 intersected with blend along line as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=82.52659806409082 intersected with blend along line as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with blend along line as a curve against a surface: 0 points, 0 sections
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 6.01478888537514e-1: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 6.732614484381234e-2: 0 places, 0 points
 ssi.roots | 25 rims of leaves, 7 zeros of the distance along them
 ssi.clean | 9 start points, 8 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
@@ -976,9 +975,8 @@ num.isolate | depth 1: 2 parts of reach h = 0.79617, L·h + ε = 2.38852: 0 excl
 num.isolate | depth 2: 4 parts of reach h = 0.39809, L·h + ε = 1.19426: 4 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-general | circle r=50.563564740942134 intersected with blend along line as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=95.46141832549068 intersected with blend along line as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with blend along line as a curve against a surface: 0 points, 0 sections
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 6.830332810499837e-1: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 6.731167832848779e-2: 0 places, 0 points
 ssi.roots | 28 rims of leaves, 7 zeros of the distance along them
 ssi.clean | 9 start points, 8 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
@@ -1481,8 +1479,7 @@ num.isolate | depth 0: 1 parts of reach h = 0.78540, L·h + ε = 2.35619: 0 excl
 num.isolate | depth 1: 2 parts of reach h = 0.39270, L·h + ε = 1.17810: 2 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-general | circle r=97.67050622745427 intersected with blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=36.61771631453519 intersected with blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 as a curve against a surface: 0 points, 0 sections
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 8.633647835806438e-1: 4 places, 0 points
 ssi.roots | 63 rims of leaves, 15 zeros of the distance along them
 ssi.clean | 17 start points, 17 after merging those within the tolerance
 num.newton | 2 unknowns, target 8.09e-9
@@ -1635,17 +1632,15 @@ num.isolate | depth 0: 1 parts of reach h = 0.39270, L·h + ε = 1.17810: 0 excl
 num.isolate | depth 1: 2 parts of reach h = 0.19635, L·h + ε = 0.58905: 2 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-general | circle r=27.461480859107667 intersected with blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 as a curve against a surface: 2 points, 0 sections
-ssi.rim-general | line intersected with blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 as a curve against a surface: 0 points, 0 sections
-ssi.roots | 15 rims of leaves, 5 zeros of the distance along them
-ssi.clean | 6 start points, 6 after merging those within the tolerance
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 3.7904153354360676e-1: 6 places, 1 points
+ssi.roots | 15 rims of leaves, 4 zeros of the distance along them
+ssi.clean | 5 start points, 5 after merging those within the tolerance
 num.newton | 2 unknowns, target 6.31e-9
-0: |r| = 9.024e-10
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.245e-9, sin θ = 0.6308
-ssi.guide | ahead: 20 nodes, step width 0.114 .. 0.218, ended by Boundary(3.0472335276213918, None)
+0: |r| = 8.527e-14
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.6308
+ssi.guide | ahead: 20 nodes, step width 0.114 .. 0.218, ended by Boundary(3.047233526762084, None)
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 and cone r=53.09253207933743 half angle=0.47306616332456414 over [0.0000, 3.0472], closed: false, seed 0.000000001245261677706602 from its start
-ssi.skip | start at [21.59785020856578, 30.223225574899367, 1.5472705993915816] lies on a branch already traced
+ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 and cone r=53.09253207933743 half angle=0.47306616332456414 over [0.0000, 3.0472], closed: false, seed 0 from its start
 ssi.skip | start at [21.140567575261468, 30.493397964511644, 2.217397936076706] lies on a branch already traced
 ssi.skip | start at [21.07847216650526, 30.540888439371685, 2.4218763906471095] lies on a branch already traced
 ssi.skip | start at [21.07833273887728, 30.597119742699412, 2.99982663428904] lies on a branch already traced
@@ -1854,9 +1849,9 @@ ssi.rim | circle r=2.9999999999999996 along v over [0.7854, 1.1781] at u = 13.03
 num.isolate | depth 0: 1 parts of reach h = 0.19635, L·h + ε = 0.58905: 1 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-general | circle r=51.6119073202109 intersected with blend along line as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=52.48141734451872 intersected with blend along line as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=3 intersected with blend along line as a curve against a surface: 0 points, 0 sections
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8869619769815953e-1: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.9692469264126693e-1: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.783666310317744e-2: 5 places, 0 points
 ssi.roots | 48 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
@@ -2052,9 +2047,8 @@ ssi.rim | circle r=3 along v over [-0.7854, -0.3927] at u = 13.0346, f = d ∘ C
 num.isolate | depth 0: 1 parts of reach h = 0.19635, L·h + ε = 0.58905: 1 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-general | circle r=51.6119073202109 intersected with blend along line as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=52.48141734451872 intersected with blend along line as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=3 intersected with blend along line as a curve against a surface: 0 points, 0 sections
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 5.234391216379553e-1: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.7836179192869394e-2: 8 places, 0 points
 ssi.roots | 57 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
@@ -3322,16 +3316,16 @@ num.find-in | 0: t = 0.76760568, f = -5.404e-2
 4: t = 0.78562403, f = 2.012e-16
 5: t = 0.78562403, f = -1.336e-16
 ssi.rim-done | zeros at t = [0.767606, 0.803642]
-ssi.rim-general | circle r=59.34106119235365 intersected with blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 as a curve against a surface: 1 points, 0 sections
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 6.889397935263633e-1: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 5.045850647667222e-3: 2 places, 1 points
 ssi.roots | 192 rims of leaves, 47 zeros of the distance along them
 ssi.clean | 49 start points, 48 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.72e-9
-0: |r| = 3.339e-13
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.628e-13, sin θ = 0.9722
-ssi.guide | ahead: 52 nodes, step width 0.014 .. 0.359, ended by Boundary(8.20064485701683, None)
+0: |r| = 1.041e-11
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9722
+ssi.guide | ahead: 52 nodes, step width 0.014 .. 0.359, ended by Boundary(8.200644856361317, None)
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and cone r=55.63268601928905 half angle=0.6399677252663631 over [0.0000, 8.2006], closed: false, seed 0.00000000000036278691030407756 from its start
+ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and cone r=55.63268601928905 half angle=0.6399677252663631 over [0.0000, 8.2006], closed: false, seed 0 from its start
 ssi.skip | start at [-3.965305129919799, 17.99421267245272, 4.045271803891353] lies on a branch already traced
 ssi.skip | start at [-4.00677243162507, 17.657067638088474, 3.269060327677334] lies on a branch already traced
 ssi.skip | start at [-4.035031732046623, 17.522660964465153, 2.6049892341907324] lies on a branch already traced
@@ -4587,8 +4581,8 @@ num.find-in | 0: t = 0.76760568, f = -5.404e-2
 21: t = 0.78562403, f = -4.463e-11
 22: t = 0.78562403, f = -4.441e-16
 ssi.rim-done | zeros at t = [0.767606, 0.803642]
-ssi.rim-general | circle r=59.341061183169714 intersected with blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 as a curve against a surface: 1 points, 0 sections
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 7.575178768924543e-1: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 7.362393442270239e-2: 1 places, 1 points
 ssi.roots | 193 rims of leaves, 46 zeros of the distance along them
 ssi.clean | 48 start points, 47 after merging those within the tolerance
 num.newton | 2 unknowns, target 2.52e-10
@@ -4647,7 +4641,7 @@ ssi.skip | start at [3.40792130837957, 23.04901160575105, 30.854508555588843] li
 ssi.skip | start at [3.350177725471834, 23.00795607348668, 30.745877614834825] lies on a branch already traced
 ssi.skip | start at [3.068017430068319, 22.864887141750216, 30.1969085189084] lies on a branch already traced
 ssi.skip | start at [2.7325891793872072, 22.832228802668087, 29.503187662224686] lies on a branch already traced
-ssi.skip | start at [2.580560256144052, 22.875549903196184, 29.17270250681642] lies on a branch already traced
+ssi.skip | start at [2.5805602561440493, 22.875549903196177, 29.172702506816425] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x torus R=71.7979174964218 r=3: no closed form applies to this position
@@ -5216,9 +5210,7 @@ num.isolate | depth 0: 1 parts of reach h = 0.78540, L·h + ε = 2.35619: 0 excl
 num.isolate | depth 1: 2 parts of reach h = 0.39270, L·h + ε = 1.17810: 2 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-general | circle r=97.67050622743375 intersected with blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=36.61771631453519 intersected with blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=36.61771631453519 intersected with blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 as a curve against a surface: 0 points, 0 sections
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 9.308309671924161e-1: 4 places, 0 points
 ssi.roots | 71 rims of leaves, 16 zeros of the distance along them
 ssi.clean | 18 start points, 18 after merging those within the tolerance
 num.newton | 2 unknowns, target 5.53e-9
@@ -5343,10 +5335,10 @@ num.isolate | depth 0: 1 parts of reach h = 0.39270, L·h + ε = 1.17810: 0 excl
 num.isolate | depth 1: 2 parts of reach h = 0.19635, L·h + ε = 0.58905: 2 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-general | circle r=27.461480859138366 intersected with blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 as a curve against a surface: 2 points, 0 sections
-ssi.rim-general | line intersected with blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 as a curve against a surface: 0 points, 0 sections
-ssi.roots | 15 rims of leaves, 4 zeros of the distance along them
-ssi.clean | 5 start points, 5 after merging those within the tolerance
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 3.7906791698921255e-1: 6 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.280856887506263e-3: 0 places, 0 points
+ssi.roots | 15 rims of leaves, 3 zeros of the distance along them
+ssi.clean | 4 start points, 4 after merging those within the tolerance
 num.newton | 2 unknowns, target 4.42e-9
 0: |r| = 3.352e-9
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.610e-9, sin θ = 0.4419
@@ -5354,9 +5346,8 @@ ssi.guide | ahead: 9 nodes, step width 0.123 .. 0.257, ended by Boundary(1.56447
 ssi.guide | behind: 10 nodes, step width 0.122 .. 0.228, ended by Boundary(-1.4827586319022845, None)
 ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 and cone r=53.09253207933743 half angle=0.47306616332456414 over [-1.4828, 1.5645], closed: false, seed 0.000000007610276617990726 from its start
 ssi.skip | start at [24.326752379405516, 32.86549234314538, 14.442662557540897] lies on a branch already traced
-ssi.skip | start at [25.06850722622455, 32.80710771142126, 14.864043808563451] lies on a branch already traced
 ssi.skip | start at [24.0110575525068, 32.06149931916107, 12.667765004310377] lies on a branch already traced
-ssi.skip | start at [24.02947124584051, 32.03355201427801, 12.62691917697604] lies on a branch already traced
+ssi.skip | start at [24.029471246931298, 32.033552015089995, 12.6269191796024] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 x cone r=77.4574767857439 half angle=1.0977301634703325: no closed form applies to this position

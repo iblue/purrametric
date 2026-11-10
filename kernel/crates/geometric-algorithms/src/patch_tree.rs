@@ -120,7 +120,8 @@ pub(crate) struct NodeBounds {
 /// What a node knows of its patch.
 #[derive(Debug)]
 enum PatchState {
-    /// Not built: the node was not worth one ([`NodeBounds::of`]).
+    /// Not built: the node was not worth one ([`NodeBounds::of`]), or its surface has conic parameter lines, whose
+    /// closed forms enclose it ([`Tree::patched`]).
     Skipped,
     /// Asked for, and the surface has none over the piece ([`Surface::approximate`]).
     Missing,
@@ -531,7 +532,7 @@ impl<'s> Tree<'s> {
             return (self.of_patch(&a, node.piece, false), PatchState::Inherited(Box::new(a)));
         }
         if self.surface.has_conic_parameter_lines() {
-            return (NodeBounds::box_and_cone(self.surface, node.piece), PatchState::Missing);
+            return (NodeBounds::box_and_cone(self.surface, node.piece), PatchState::Skipped);
         }
         match self.surface.approximate(node.piece) {
             Some(a) => (self.of_patch(&a, node.piece, true), PatchState::Built(Box::new(a))),
@@ -603,6 +604,41 @@ impl<'s> Tree<'s> {
         node.bounds = OnceCell::from(bounds);
         node.patch = OnceCell::from(PatchState::Built(Box::new(a)));
         true
+    }
+
+    /// True if the node `i` of a tree enclosed by its patches ([`Tree::patched`]) had no approximation of its own and
+    /// now has one: where it inherited one ([`Tree::refresh`]), or where the tree enclosed it by the closed forms of a
+    /// surface with conic parameter lines and the surface gives one ([`Surface::approximate`]), whose patch then
+    /// encloses the node. False otherwise, the node unchanged: where it has its own already, or the surface has none
+    /// over its piece. For a search that needs the patches of nodes the subdivision left without one of their own,
+    /// e.g. the bounds of the range of the other side of the implicit way against the leaves.
+    ///
+    /// # Preconditions
+    /// The tree is enclosed by its patches ([`Tree::patched`], [`Tree::patched_in_quarters`]).
+    ///
+    /// # Cost
+    /// One approximation of the surface where the node has none of its own.
+    pub(crate) fn own_approximation(&mut self, i: usize) -> bool {
+        assert!(
+            matches!(self.sources, Sources::Patches { .. }),
+            "only a tree enclosed by its patches builds a node's own approximation on demand"
+        );
+        self.bounds(i);
+        match self.nodes[i].patch.get() {
+            Some(PatchState::Inherited(_)) => self.refresh(i),
+            Some(PatchState::Skipped) => {
+                let piece = self.nodes[i].piece;
+                let Some(a) = self.surface.approximate(piece) else {
+                    return false;
+                };
+                let bounds = self.of_patch(&a, piece, true);
+                let node = &mut self.nodes[i];
+                node.bounds = OnceCell::from(bounds);
+                node.patch = OnceCell::from(PatchState::Built(Box::new(a)));
+                true
+            }
+            Some(PatchState::Built(_) | PatchState::Missing) | None => false,
+        }
     }
 
     /// True if an approximation of the node `i` of its own is predicted to be fine for it: its predicted deviation
@@ -1238,6 +1274,39 @@ mod tests {
             let fresh = s.approximate(piece).expect("a Taylor patch");
             assert_eq!(own.deviation, fresh.deviation.position);
         }
+    }
+
+    #[test]
+    fn a_node_takes_its_own_approximation_on_demand_where_it_inherited_one_or_was_enclosed_by_closed_forms() {
+        // Inherited: the same as a refresh, then nothing more to build.
+        let s = box_blend();
+        let range = s.domain(Box2::new(Vec2::new(0.0, -10.0), Vec2::new(10.0, 10.0))).range;
+        let mut tree = Tree::patched(&s, range);
+        assert!(!tree.own_approximation(Tree::ROOT), "the root has its own");
+        let kid = tree.children(Tree::ROOT).start;
+        assert!(tree.inherited(kid));
+        assert!(tree.own_approximation(kid));
+        assert!(!tree.inherited(kid) && !tree.own_approximation(kid));
+        let own = s.approximate(tree.piece(kid)).expect("a Taylor patch");
+        assert_eq!(tree.bounds(kid).deviation, own.deviation.position);
+        // An extrusion of a circle has conic parameter lines: enclosed by its closed forms, its patch built on demand.
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            2.0,
+        ));
+        let extrusion = Surface::Extrusion(Arc::new(pm_geometry::ExtrusionSurface::new(circle, Vec3::Z)));
+        assert!(extrusion.has_conic_parameter_lines());
+        let piece = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+        let mut tree = Tree::patched(&extrusion, piece);
+        assert!(tree.approximation(Tree::ROOT).is_none() && !tree.bounds(Tree::ROOT).patched);
+        assert!(tree.own_approximation(Tree::ROOT));
+        let built = *tree.approximation(Tree::ROOT).expect("built on demand");
+        assert_eq!(built.patch.region(), piece);
+        assert!(tree.bounds(Tree::ROOT).patched && !tree.own_approximation(Tree::ROOT));
+        // A plane has no patch: nothing to build.
+        let p = plane();
+        let mut tree = Tree::patched(&p, piece);
+        assert!(!tree.own_approximation(Tree::ROOT) && tree.approximation(Tree::ROOT).is_none());
     }
 
     #[test]

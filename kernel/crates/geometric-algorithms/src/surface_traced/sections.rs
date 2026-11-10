@@ -37,6 +37,7 @@ use super::{
     Ball, Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimLine, SUBDIVISION_MAX_PAIRS, Search,
     below_minimum_size, rims_on, swapped,
 };
+use crate::patch_tree::Tree;
 use crate::surface_surface::Raw;
 use crate::{Hints, IntersectionError};
 use crate::{PROJECTION_TARGET, surface_distance};
@@ -375,11 +376,19 @@ impl Search<'_> {
                 "the starts of rims on one line, ends of cells of one subdivision, sorted exactly",
             ))
         });
+        // The cells near X whose boxes a bound of the range of X comes near, each the root of a tree of its patches,
+        // in which the bounds are searched as on the leaves of the implicit way.
+        let bounds = self.range_bounds(x_side);
+        let mut trees: Vec<(Tree<'_>, Vec<usize>)> = near
+            .iter()
+            .filter(|(_, space)| bounds.iter().any(|(.., reach)| space.intersects(reach)))
+            .map(|&(piece, _)| (Tree::patched(surface, piece), vec![Tree::ROOT]))
+            .collect();
         let mut starts = Vec::new();
         let searched = rims
             .chunk_by(|x, y| x.line.key() == y.line.key())
             .try_for_each(|group| self.isolated_starts(distance, group, &mut starts, &mut touches))
-            .and_then(|()| self.range_starts(x_side, &near, &mut starts, &mut touches));
+            .and_then(|()| self.range_starts(x_side, &mut trees, &mut starts, &mut touches));
         if let Err(e) = searched {
             return Ok(Err(e));
         }

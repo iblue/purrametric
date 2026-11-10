@@ -587,16 +587,15 @@
       "feature": "Intersect",
       "counters": {
         "Classifications": 14,
-        "CurveEvaluations": 21212,
-        "CurveSurfaceIntersections": 1,
+        "CurveEvaluations": 21165,
         "FaceIntersections": 1,
         "MarchingSteps": 56,
         "NewtonSolves": 252,
         "NewtonSteps": 200,
-        "Projections": 305,
+        "Projections": 296,
         "RootSteps": 772,
         "SubdivisionPairs": 119,
-        "SurfaceEvaluations": 6972,
+        "SurfaceEvaluations": 6958,
         "SurfaceIntersections": 1
       }
     }

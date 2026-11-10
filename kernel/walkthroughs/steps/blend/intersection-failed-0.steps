@@ -5790,7 +5790,7 @@ ssi.rim | circle r=28.199999999999996 along v over [-1.5708, 0.0000] at u = -235
 num.isolate | depth 0: 1 parts of reach h = 0.78540, L·h + ε = 22.14823: 1 excluded, 0 halved, 0 leaves (width 3.55e-6)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-general | circle r=184.09659528532526 intersected with blend along intersection of torus R=172.93787354455233 r=64.66512380798976 and torus R=249.76314129215703 r=65.88792545139958 as a curve against a surface: 2 points, 0 sections
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4194163486069584e0: 66 places, 2 points
 ssi.roots | 1036 rims of leaves, 64 zeros of the distance along them
 ssi.clean | 66 start points, 66 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.36e-9
@@ -5813,7 +5813,7 @@ ssi.skip | start at [52.332268663794615, -49.434232381209156, 9.61576966546528] 
 ssi.skip | start at [50.153231795218005, -49.72094529983271, 10.667535016831824] lies on a branch already traced
 ssi.skip | start at [48.43184587384692, -49.845215310091376, 11.422603102122654] lies on a branch already traced
 ssi.skip | start at [46.959958450983095, -49.89420605236829, 12.017096815897844] lies on a branch already traced
-ssi.skip | start at [46.928792723433034, -49.89474455075498, 12.02918775861081] lies on a branch already traced
+ssi.skip | start at [46.92879272343398, -49.894744550755235, 12.02918775861081] lies on a branch already traced
 ssi.skip | start at [56.44677404397541, -6.298382406148622, 9.937179449635465] lies on a branch already traced
 ssi.skip | start at [55.54481794601543, -5.467983044410765, 10.648216868954755] lies on a branch already traced
 ssi.skip | start at [54.164942907667985, -4.302106491796604, 11.707797369433363] lies on a branch already traced
@@ -5837,7 +5837,7 @@ ssi.skip | start at [-44.43992701951966, -1.9298857030807604, 12.036859486725277
 ssi.skip | start at [-45.10700624443102, -2.4046358872872666, 11.566949278163028] lies on a branch already traced
 ssi.skip | start at [-45.75448517579749, -2.886247555764786, 11.105791356669716] lies on a branch already traced
 ssi.skip | start at [-46.29080661419112, -3.3015469272732005, 10.720069620354199] lies on a branch already traced
-ssi.skip | start at [-40.767456346743856, -48.38351492256612, 12.02918775861081] lies on a branch already traced
+ssi.skip | start at [-40.76745634290141, -48.3835149216936, 12.02918775861081] lies on a branch already traced
 ssi.skip | start at [-41.459924291906276, -48.364594209402775, 11.784774155380898] lies on a branch already traced
 ssi.skip | start at [-42.3381354489661, -48.32944317462466, 11.463016586154529] lies on a branch already traced
 ssi.skip | start at [-43.295415963704556, -48.27522829953921, 11.096742342706506] lies on a branch already traced

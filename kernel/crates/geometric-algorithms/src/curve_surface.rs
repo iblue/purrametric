@@ -2014,25 +2014,7 @@ impl Job<'_> {
                 "ends of places, ends of pieces of subdivisions, sorted exactly",
             ))
         });
-        // Runs: the places that follow each other with no gap to the farthest end before them.
-        let mut runs: Vec<&[Approach]> = Vec::new();
-        let (mut from, mut end) = (0, f64::NEG_INFINITY);
-        for (k, p) in places.iter().enumerate() {
-            if k > from
-                && compare_exact(
-                    p.t0,
-                    end,
-                    "the start of a place against the end of the run before, ends of pieces",
-                ) == Ordering::Greater
-            {
-                runs.push(&places[from..k]);
-                from = k;
-            }
-            end = larger_exact(end, p.t1, "ends of the places of a run, the last of which ends it");
-        }
-        if from < places.len() {
-            runs.push(&places[from..]);
-        }
+        let runs = Approach::runs(&places);
         if let [run] = runs.as_slice()
             && compare_exact(run[0].t0, self.t0, "the start of a place against that of the range") != Ordering::Greater
             && compare_exact(

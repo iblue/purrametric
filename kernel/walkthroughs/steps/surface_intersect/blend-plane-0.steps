@@ -5,10 +5,8 @@ ssi.rim | line2 on blend along line along u over [0.0000, 10.0000] at v = 0.7854
 ssi.rim | line2 on blend along line along u over [0.0000, 10.0000] at v = -0.7854, f = d ∘ C by closed form, zeros at t = [6.000000]
 ssi.rim | circle r=1.9999999999999998 along v over [-0.7854, 0.7854] at u = 0.0000, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=1.9999999999999998 along v over [-0.7854, 0.7854] at u = 10.0000, f = d ∘ C by closed form, zeros at t = []
-ssi.rim-general | line intersected with blend along line as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with blend along line as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with blend along line as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with blend along line as a curve against a surface: 0 points, 0 sections
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2.8226785815169634e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2.8226785815169634e-3: 0 places, 0 points
 ssi.roots | 8 rims of leaves, 2 zeros of the distance along them
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.13e-9

@@ -17,16 +17,14 @@ use pm_geometry::{
     periods_meeting, representative_from, unroll,
 };
 use pm_numerics::{
-    Isolated, LINEAR_RESOLUTION, Lipschitz, Range, Roots, SolveError, Vec2, clamp_exact, compare_exact, is_sliver,
-    larger_exact, parameter_resolution_at, smaller_exact,
+    Box2, Isolated, LINEAR_RESOLUTION, Lipschitz, Range, Roots, SolveError, Vec2, clamp_exact, compare_exact,
+    is_sliver, larger_exact, parameter_resolution_at, smaller_exact,
 };
-
-use crate::IntersectionError;
 
 use crate::curve_distance::is_longer_than;
 
 use crate::surface_surface::{Geometry, Raw, Unclosed};
-use crate::{Contact, GeometricAlgorithmsCurve, SearchRegion};
+use crate::{Contact, GeometricAlgorithmsCurve, SearchRegion, UncertainReason, UncertainRegion};
 
 /// The curve of a curve of a closed form in the parameter plane of one of the surfaces, as known before its pieces are.
 #[derive(Clone, Debug)]
@@ -125,6 +123,13 @@ pub(crate) struct Lifted<'c> {
 /// first), its curves in the parameter planes from its lifts (exact, or fitted over each piece), cut to the parameter
 /// ranges of the region; each end at a stop ends there, the others where the range cuts.
 ///
+/// Where the isolation of the place at which a part leaves a range gives up ([`within`]), that part is an undecided
+/// region of the geometry with the reason [`UncertainReason::Tracing`]: over the rectangles of its curves in both
+/// parameter planes ([`within_box`]) and the box of the curve over it grown by the tolerance; none where a rectangle
+/// lies outside its range, so that the part lies outside the region. A part kept that ends where such a part begins or
+/// ends runs into its region. Decision: a region, not the failure of the whole intersection, which a part that may as
+/// well lie beside the faces would otherwise make (a circle on a sphere passing near its pole beside the face).
+///
 /// # Errors
 /// [`Unclosed::Failed`] if a fit fails.
 pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry) -> Result<(), Unclosed> {
@@ -206,6 +211,8 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
         let pcurve_b = curves.pop().expect("two curves");
         let pcurve_a = curves.pop().expect("two curves");
         let mut kept = vec![(p0, p1)];
+        // The parts over which the isolation gives up, where the piece leaves a range is unknown.
+        let mut unknown: Vec<(f64, f64)> = Vec::new();
         for (c, uv, s) in [(&pcurve_a, region.uv_a, a), (&pcurve_b, region.uv_b, b)] {
             let (pu, pv) = s.periods();
             for (axis, period) in [(0, pu), (1, pv)] {
@@ -215,8 +222,10 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
                 }
                 let mut next = Vec::with_capacity(kept.len());
                 for (x, y) in kept {
-                    let parts = within(c, x, y, axis, (lo, hi), period, 0.0);
-                    let parts = parts.map_err(|_| IntersectionError::NotConverged(curve.eval(x)))?;
+                    let Ok(parts) = within(c, x, y, axis, (lo, hi), period, 0.0) else {
+                        unknown.push((x, y));
+                        continue;
+                    };
                     next.extend(bridged(parts, (x, y), |t| {
                         shallow(c, s, t, axis, (lo, hi), period, tol)
                     }));
@@ -224,6 +233,35 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
                 kept = next;
             }
         }
+        // Each part of unknown extent an undecided region where it may lie in both ranges; the ends of the parts kept
+        // that lie at it run into it.
+        let mut regions: Vec<(f64, f64, usize)> = Vec::with_capacity(unknown.len());
+        for &(x, y) in &unknown {
+            let (Some(uv_a), Some(uv_b)) = (
+                within_box(&pcurve_a, (x, y), a, region.uv_a),
+                within_box(&pcurve_b, (x, y), b, region.uv_b),
+            ) else {
+                continue;
+            };
+            regions.push((x, y, geometry.uncertain.len()));
+            geometry.uncertain.push(UncertainRegion {
+                uv_a,
+                uv_b,
+                space: curve.bounding_box(x, y).expanded(tol),
+                reason: UncertainReason::Tracing,
+            });
+        }
+        let into = |t: f64| {
+            regions.iter().find_map(|&(x, y, k)| {
+                [x, y]
+                    .iter()
+                    .any(|&e| {
+                        compare_exact(t, e, "an end of a part against an end of a part it was cut from")
+                            == Ordering::Equal
+                    })
+                    .then_some(k)
+            })
+        };
         // On a whole closed curve the part at the end of the period continues into the part at its start: one piece
         // across the seam of the parameter, not two that end where the parameter begins again.
         if let Some(period) = period.filter(|_| whole)
@@ -292,6 +330,7 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
             geometry.branches.push(Raw {
                 limits: [limit(s), limit(e)],
                 ends: [shared(s), shared(e)],
+                uncertain: [into(x), into(y)],
                 deviation,
                 ..Raw::exact(
                     curve.clone(),
@@ -305,6 +344,24 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
         }
     }
     Ok(())
+}
+
+/// The rectangle of the curve `pcurve` in the parameter plane of `surface` over [x, y] ([`PCurveEval::bounding_box`])
+/// cut to the range `uv`, each periodic coordinate first moved by whole periods so that the rectangle starts at or
+/// above the start of the range; empty where it misses the range, so that the curve lies outside it over [x, y]. The
+/// rectangle of an undecided part of a closed form ([`emit`]).
+///
+/// # Cost
+/// The box of the curve over [x, y].
+fn within_box(pcurve: &PCurve, (x, y): (f64, f64), surface: &Surface, uv: Box2) -> Option<Box2> {
+    let b = pcurve.bounding_box(x, y);
+    let (pu, pv) = surface.periods();
+    let shift = Vec2::new(
+        pu.map_or(0.0, |p| representative_from(b.min.x, uv.min.x, p) - b.min.x),
+        pv.map_or(0.0, |p| representative_from(b.min.y, uv.min.y, p) - b.min.y),
+    );
+    let within = Box2::new(b.min + shift, b.max + shift).intersection(&uv);
+    (!within.is_empty()).then_some(within)
 }
 
 /// The parts of [x, y] with the gaps between them and at both ends closed where `shallow` holds at the middle of the
@@ -649,7 +706,8 @@ fn clear_middle((x, y): (f64, f64), touches: &[(f64, f64)]) -> Option<f64> {
 mod tests {
     use super::*;
 
-    use pm_geometry::{Circle2, Frame2};
+    use pm_geometry::{Circle2, Frame, Frame2};
+    use pm_numerics::{Box3, Vec3};
 
     #[test]
     fn within_finds_where_a_line_leaves_a_range_also_periodic() {
@@ -798,5 +856,101 @@ mod tests {
         assert_eq!(parts, vec![(t, t + 1e-14)]);
         let parts = within(&line, t, t + 1e-14, 0, (3.0, 4.0), None, 0.0).unwrap();
         assert!(parts.is_empty());
+    }
+
+    /// The quintic (t, 10⁶ · t⁵) over [0, 1] in Bézier form: it leaves v = 0 at t = 0 so flatly that it stays within
+    /// the parameter resolution of the level over some 2.5 · 10⁻⁴ of t, while the bound of its second derivative,
+    /// 2 · 10⁷, keeps the parts the isolation can clear there below 10⁻⁹: more parts than the isolation visits.
+    fn flat_crossing() -> PCurve {
+        let knots =
+            pm_geometry::KnotVector::new(5, [[0.0; 6], [1.0; 6]].concat(), false).expect("a Bézier knot vector");
+        let mut points: Vec<Vec2> = (0..5).map(|k| Vec2::new(k as f64 / 5.0, 0.0)).collect();
+        points.push(Vec2::new(1.0, 1e6));
+        PCurve::Nurbs2(std::sync::Arc::new(
+            pm_geometry::Nurbs::new(std::sync::Arc::new(knots), points, Vec::new()).expect("a cubic"),
+        ))
+    }
+
+    #[test]
+    fn a_piece_whose_exit_the_isolation_cannot_find_is_an_undecided_region() {
+        let pcurve = flat_crossing();
+        assert!(
+            within(&pcurve, 0.0, 1.0, 1, (0.0, 1.0), None, 0.0).is_err(),
+            "the case needs a failing isolation"
+        );
+        let a = crate::surface_test_support::plane(Vec3::ZERO, Vec3::Z);
+        let b = crate::surface_test_support::plane(Vec3::ZERO, Vec3::Y);
+        let curve = Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::X));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-1.0, 0.0), Vec2::new(2.0, 1.0)),
+            uv_b: Box2::new(Vec2::new(-10.0, -10.0), Vec2::new(10.0, 10.0)),
+            space: Box3::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0)),
+        };
+        let lift_a = Lift::Exact(pcurve);
+        let lift_b = Lift::Exact(PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)));
+        let lifted = Lifted {
+            curve: &curve,
+            range: (0.0, 1.0, false),
+            lifts: [&lift_a, &lift_b],
+            stops: &[],
+            contact: Contact::Transversal,
+            deviation: 0.0,
+        };
+        let pair = Pair {
+            a: &a,
+            b: &b,
+            region: &region,
+            tol: 1e-5,
+        };
+        let mut geometry = Geometry::default();
+        assert!(
+            emit(pair, &lifted, &mut geometry).is_ok(),
+            "no failure of the whole call"
+        );
+        // The whole piece is undecided where it may leave the range of a: no branch, one region over it.
+        assert!(geometry.branches.is_empty(), "{:?}", geometry.branches.len());
+        assert_eq!(geometry.uncertain.len(), 1);
+        let r = geometry.uncertain[0];
+        assert_eq!(r.reason, UncertainReason::Tracing);
+        assert!(
+            r.uv_a.contains(Vec2::new(0.5, 0.0)) && r.uv_b.contains(Vec2::new(0.5, 0.0)),
+            "{r:?}"
+        );
+        assert!(r.space.contains(Vec3::new(0.5, 0.0, 0.0)), "{r:?}");
+        // The same part beside the range of a (v in [−6, −5]) is no region: there the isolation decides at once.
+        let beside = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-1.0, -6.0), Vec2::new(2.0, -5.0)),
+            ..region
+        };
+        let mut geometry = Geometry::default();
+        let pair = Pair {
+            region: &beside,
+            ..pair
+        };
+        assert!(emit(pair, &lifted, &mut geometry).is_ok());
+        assert!(geometry.branches.is_empty() && geometry.uncertain.is_empty());
+    }
+
+    #[test]
+    fn the_rectangle_of_an_undecided_part_is_cut_to_the_range_moved_by_periods() {
+        let line = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.5), Vec2::new(1.0, 0.25)));
+        let plane = crate::surface_test_support::plane(Vec3::ZERO, Vec3::Z);
+        let range = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(4.0, 1.0));
+        // Over [1, 3]: u in [1, 3], v in [0.75, 1.25], cut to v ≤ 1.
+        let cut = within_box(&line, (1.0, 3.0), &plane, range).expect("meets the range");
+        assert_eq!(cut, Box2::new(Vec2::new(1.0, 0.75), Vec2::new(3.0, 1.0)));
+        // Beyond the range: none.
+        assert!(within_box(&line, (5.0, 6.0), &plane, range).is_none());
+        // On a cylinder, periodic in u, a rectangle one turn on lies in the range again.
+        let cylinder = Surface::Cylinder(pm_geometry::Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            1.0,
+        ));
+        let along = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.5), Vec2::X));
+        let turned = within_box(&along, (1.0 + TAU, 3.0 + TAU), &cylinder, range).expect("one turn on");
+        assert!(
+            (turned.min.x - 1.0).abs() < 1e-12 && (turned.max.x - 3.0).abs() < 1e-12,
+            "{turned:?}"
+        );
     }
 }

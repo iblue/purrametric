@@ -328,6 +328,17 @@ impl RimLine {
         };
         (side, self.axis.index(), self.at.to_bits())
     }
+
+    /// The rectangle in the parameter plane of its surface that the piece [t0, t1] of the line covers: [t0, t1] along
+    /// its axis, its value across, a rectangle without a width there.
+    fn piece(&self, t0: f64, t1: f64) -> Box2 {
+        let at = |t: f64| {
+            Vec2::ZERO
+                .with_component(self.axis.index(), t)
+                .with_component(self.axis.other().index(), self.at)
+        };
+        Box2::from_points([at(t0), at(t1)])
+    }
 }
 
 /// A rim of a leaf: the piece [t0, t1] of a parameter line of one surface, and the piece of the other surface that it
@@ -1992,25 +2003,28 @@ impl<'s> Search<'s> {
     }
 
     /// Records the undecided region over the piece [lo, hi] of the rim line `line`, whose curve is `curve`, against
-    /// the range `other` of the other surface, where the zeros along it cannot be found (reason
-    /// [`UncertainReason::Tracing`]: the start points there cannot be found): the piece of the line in its parameter
-    /// plane, `other` in the other, the box of the curve over the piece grown by the tolerance. Its index.
+    /// the range `other` of the other surface, with the reason `reason` (where the zeros along it cannot be found,
+    /// [`UncertainReason::Tracing`]: the start points there cannot be found; where the line or the other surface has
+    /// no bound there, [`UncertainReason::NoBound`]): the piece of the line in its parameter plane, `other` in the
+    /// other, the box of the curve over the piece grown by the tolerance. Its index.
     ///
     /// # Cost
     /// The box of the curve over the piece.
-    fn undecided_rim(&self, line: RimLine, curve: &Curve, (lo, hi): (f64, f64), other: Box2) -> usize {
-        let at = |t: f64| {
-            Vec2::ZERO
-                .with_component(line.axis.index(), t)
-                .with_component(line.axis.other().index(), line.at)
-        };
-        let own = Box2::from_points([at(lo), at(hi)]);
+    fn undecided_rim(
+        &self,
+        line: RimLine,
+        curve: &Curve,
+        (lo, hi): (f64, f64),
+        other: Box2,
+        reason: UncertainReason,
+    ) -> usize {
+        let own = line.piece(lo, hi);
         let (uv_a, uv_b) = match line.side {
             Side::A => (own, other),
             Side::B => (other, own),
         };
         let space = curve.bounding_box(lo, hi).expanded(self.tol);
-        self.undecided(uv_a, uv_b, space, UncertainReason::Tracing)
+        self.undecided(uv_a, uv_b, space, reason)
     }
 
     /// True if the rectangles `uv_a` and `uv_b` lie inside one undecided region found so far, each in its rectangle on
@@ -2585,6 +2599,49 @@ impl<'s> Search<'s> {
         buffers: &mut ApproachBuffers,
         starts: &mut Vec<GuidePoint>,
     ) {
+        let (places, reach) = self.rim_places(piece, other, buffers);
+        self.place_starts(rim, &piece.segment, (&places, reach), starts);
+    }
+
+    /// The places where the polynomial piece `piece` of a rim comes within the reach δ₁ + δ₂ + the tolerance of the
+    /// patch of `other` ([`pm_geometry::Patch::approaches`]), no finer than [`LEAF_RIM_PLACE_SHARE`] of the extent of
+    /// the piece and at least the reach, sorted along the rim, with that reach: the tolerant intersection of
+    /// [`Search::patch_rim_starts`].
+    ///
+    /// # Cost
+    /// The search of places on the polynomials.
+    fn rim_places(
+        &self,
+        piece: &RimPiece,
+        other: &Approximation,
+        buffers: &mut ApproachBuffers,
+    ) -> (Vec<Approach>, f64) {
+        let reach = piece.deviation + other.deviation.position + self.tol;
+        let size = larger_exact(
+            LEAF_RIM_PLACE_SHARE * piece.extent,
+            reach,
+            "a size of the places and the reach, the larger of which bounds them; a tie changes nothing",
+        );
+        (other.patch.approaches_in(&piece.segment, reach, size, buffers), reach)
+    }
+
+    /// The start points on the rim `rim` from the places `places` (sorted along the rim, each a range of the
+    /// polynomial piece `segment` of the rim and a rectangle of the other surface, see [`Search::rim_places`]) found
+    /// with the reach `reach`, to `starts`: per run of places ([`Approach::runs`]) the corrector from the place where
+    /// they come nearest, the band about each point found, and the stretches beyond it as runs again, see
+    /// [`Search::patch_rim_starts`]. The places may come from the patches of several pieces of the other surface along
+    /// the rim; the reach is then the largest of theirs.
+    ///
+    /// # Cost
+    /// Per run (and stretch left over) one Newton solve on the exact surfaces and, where it converges, their first
+    /// derivatives at its point.
+    fn place_starts(
+        &self,
+        rim: Rim,
+        segment: &Segment<Vec3>,
+        (places, reach): (&[Approach], f64),
+        starts: &mut Vec<GuidePoint>,
+    ) {
         let Rim {
             line:
                 RimLine {
@@ -2597,14 +2654,6 @@ impl<'s> Search<'s> {
             ..
         } = rim;
         let (axis, across) = (line.index(), line.other().index());
-        let segment = piece.segment;
-        let reach = piece.deviation + other.deviation.position + self.tol;
-        let size = larger_exact(
-            LEAF_RIM_PLACE_SHARE * piece.extent,
-            reach,
-            "a size of the places and the reach, the larger of which bounds them; a tie changes nothing",
-        );
-        let places = other.patch.approaches_in(&segment, reach, size, buffers);
         let uv_at = |t: f64| Vec2::ZERO.with_component(axis, t).with_component(across, across_at);
         let condition = Condition::Parameter {
             side,
@@ -2614,14 +2663,7 @@ impl<'s> Search<'s> {
         let surface = self.pair.surface(side);
         let other_surface = self.pair.surface(side.other());
         let other_range = self.uv(side.other());
-        let meets = |x: &Approach, y: &Approach| {
-            compare_exact(
-                y.t0,
-                x.t1,
-                "the start of a place against the end of the one before, ends of pieces of one subdivision",
-            ) != Ordering::Greater
-        };
-        let mut runs: Vec<&[Approach]> = places.chunk_by(meets).collect();
+        let mut runs = Approach::runs(places);
         let mut found = 0;
         while let Some(run) = runs.pop() {
             let best = run
@@ -3681,7 +3723,7 @@ impl<'s> Search<'s> {
             }
             // The intersection of the line gives up: its start points cannot be found, and the rim is undecided.
             Err(IntersectionError::NotConverged(_)) => {
-                self.undecided_rim(rim.line, curve, (t0, t1), other_range);
+                self.undecided_rim(rim.line, curve, (t0, t1), other_range, UncertainReason::Tracing);
                 return Ok(());
             }
             x => x?,

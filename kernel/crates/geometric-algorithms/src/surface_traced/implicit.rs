@@ -4,11 +4,21 @@
 //! leaves of P: in closed form where a rim line has one against the implicit surface, otherwise in the zones where the
 //! boundary of the patch of the leaf comes within its deviation of the implicit surface, each resolved on the exact
 //! line ([`Search::patch_rim_roots`]), or isolated along the exact line by a Lipschitz constant where a leaf has no
-//! patch. The helper for a rim on a patch, also for the way along the cross sections: [`PatchRim`] and
-//! [`Search::patch_rim_roots`], or per line [`Search::line_rim_starts`].
+//! patch. The bounds of the range of the implicit side are searched on the patches of the leaves near them and of
+//! their descendants ([`Search::range_starts`]). The helper for a rim on a patch, also for the way along the cross
+//! sections: [`PatchRim`] and [`Search::patch_rim_roots`], or per line [`Search::line_rim_starts`].
+//!
+//! The search intersects no curve with the exact surface P, and projects onto P nowhere: the signed distance of the
+//! implicit side is in closed form, P is evaluated along the exact lines of the rims and at the points that Newton
+//! pulls onto both surfaces. Two exceptions remain, each with its reason at its place: where P is analytic (it has no
+//! patches), the bounds of the implicit range are intersected with it in closed form ([`Search::range_starts`]); and
+//! where a rim may run along the implicit surface within the tolerance (the whole line, or a stretch the isolation
+//! cannot resolve), the general intersection of the line decides that run of the band as a whole
+//! ([`Search::line_rim_starts`]). Where P has no patch and its line no bound, the rim is an undecided region with the
+//! reason [`crate::UncertainReason::NoBound`].
 
 use pm_geometry::{
-    ApproachBuffers, Approximation, Curve, CurveEval, DISTANCE_LIPSCHITZ, GuidePoint, Implicit, NormalCone,
+    Approach, ApproachBuffers, Approximation, Curve, CurveEval, DISTANCE_LIPSCHITZ, GuidePoint, Implicit, NormalCone,
     ParameterAxis, Segment, Side, Surface, SurfaceEval, SurfaceSide,
 };
 use std::cmp::Ordering;
@@ -25,7 +35,7 @@ use super::{
 use crate::curve_surface::closed_form;
 use crate::patch_tree::{NODE_APPROXIMATION_SHARE, NodeBounds, Tree};
 use crate::surface_surface::Raw;
-use crate::{Contact, Hints, IntersectionError, PROJECTION_TARGET, surface_distance};
+use crate::{Contact, Hints, IntersectionError, PROJECTION_TARGET, UncertainReason, surface_distance};
 
 /// A signed distance d by which a side enters the search for start points: a function of space that vanishes on the
 /// surface of the side and changes by at most [`DISTANCE_LIPSCHITZ`] times as much as the point moves, with its
@@ -288,21 +298,27 @@ impl Search<'_> {
         }
         self.trace_subdivision(side, &log, &level_ends);
         let other = self.uv(implicit);
+        // A leaf inside an undecided region gives only start points there, which start nothing.
+        let inside = |piece: Box2| match side {
+            Side::A => self.inside_undecided(piece, other),
+            Side::B => self.inside_undecided(other, piece),
+        };
+        leaves.retain(|&i| !inside(tree.piece(i)));
+        // A leaf whose inherited patch deviates by more than the leaf (its cones decided it, see
+        // [`Search::judge`]) takes its own before its rims are searched on it: the deviation of the inherited one says
+        // nothing about the rims, and each zone of a rim would cover it.
+        for &i in &leaves {
+            if tree.inherited(i) && tree.bounds(i).deviation_exceeds_node() {
+                tree.refresh(i);
+            }
+        }
         let mut exact: Vec<Rim> = Vec::new();
         let mut patched: Vec<PatchRim<'_>> = Vec::new();
         for &i in &leaves {
             let piece = tree.piece(i);
-            // A leaf inside an undecided region gives only start points there, which start nothing.
-            let (uv_a, uv_b) = match side {
-                Side::A => (piece, other),
-                Side::B => (other, piece),
-            };
-            if self.inside_undecided(uv_a, uv_b) {
-                continue;
-            }
-            // A leaf whose own patch deviates by more than the leaf (met with the exact enclosures, see
+            // A leaf whose patch still deviates by more than the leaf (its own, met with the exact enclosures, see
             // [`Tree::patched`]) is searched along the exact lines: its patch says nothing about its rims.
-            let useless = tree.bounds(i).deviation_exceeds_node() && !tree.inherited(i);
+            let useless = tree.bounds(i).deviation_exceeds_node();
             match tree.approximation(i).filter(|_| !useless) {
                 Some(approximation) => patched.extend(patch_rims_on(side, piece, other).map(|(rim, at)| PatchRim {
                     rim,
@@ -313,7 +329,7 @@ impl Search<'_> {
             }
         }
         let mut starts = self.rim_starts(distance, exact, patched, touches)?;
-        self.patched_range_starts(implicit, &tree, &near, &mut starts, touches)?;
+        self.range_starts(implicit, &mut [(tree, near)], &mut starts, touches)?;
         Ok((starts, candidates))
     }
 
@@ -541,11 +557,19 @@ impl Search<'_> {
     /// closer than that within one leaf are a cut below the minimum size, which [`touch_crossings`] still finds where
     /// f changes its sign twice.
     ///
-    /// The general way of the line also for an interval over which the speed of C has no finite bound, over which the
-    /// leaves would fall below the parameter resolution, or over which the isolation gives up
-    /// ([`pm_numerics::ISOLATION_MAX_PARTS`] parts: C runs along the implicit surface within the tolerance over a
-    /// stretch of millions of leaves, which only the general way decides as a whole) or a refinement fails; and for a
-    /// zone of a patch that stays long ([`Search::patch_rim_roots`]).
+    /// An interval of `exact` over which the speed of C has no finite bound, or over which the leaves would fall below
+    /// the parameter resolution, is an undecided region with the reason [`UncertainReason::NoBound`]: the leaf has
+    /// neither a patch nor a proof along its exact line. The general way of the line also for an interval over which
+    /// the isolation gives up ([`pm_numerics::ISOLATION_MAX_PARTS`] parts: C runs along the implicit surface within the
+    /// tolerance over a stretch of millions of leaves, which only the general way decides as a whole) or a refinement
+    /// fails, and for a zone of a patch that stays long below the minimum size ([`Search::patch_rim_roots`]).
+    ///
+    /// Decision: the general way of the line where C may run along the implicit surface within the tolerance (the
+    /// whole line, a stretch on which the isolation gives up, a zone that stays long), and only there. Such a run of a
+    /// rim belongs to the band, where the surfaces lie within the tolerance of each other, whose result is a section
+    /// of the line: a touch along it, or a branch that runs along it; no patch decides that, and the general intersection of the line is today the one way that reports a
+    /// section. Everywhere else the exact surface is evaluated only along the line, by the isolation and the
+    /// refinements of its roots.
     ///
     /// # Preconditions
     /// The rims lie on one line of P, at least one of them, each list sorted by its start.
@@ -592,7 +616,7 @@ impl Search<'_> {
             if let Some(roots) = self.closed_rim_roots(&curve, line, implicit, (lo, hi), (&f, &bend)) {
                 // Where the zeros of the closed form cannot be joined, the interval is undecided.
                 let Ok(roots) = roots else {
-                    self.undecided_rim(line, &curve, (lo, hi), other);
+                    self.undecided_rim(line, &curve, (lo, hi), other, UncertainReason::Tracing);
                     continue;
                 };
                 self.step_rim(&curve, line, (lo, hi), &f, RimWay::ClosedForm, Some(&roots));
@@ -601,12 +625,10 @@ impl Search<'_> {
                 }
                 continue;
             }
+            // Without a bound of the speed of the line (or with leaves below the parameter resolution) the leaf has
+            // neither a patch nor a proof along its exact line: undecided, not intersected with the exact surface.
             let Some(spans) = isolation_spans(&curve, (lo, hi), min_size) else {
-                general.push(Rim {
-                    t0: lo,
-                    t1: hi,
-                    ..first
-                });
+                self.undecided_rim(line, &curve, (lo, hi), other, UncertainReason::NoBound);
                 continue;
             };
             let constant = largest_exact(
@@ -645,7 +667,7 @@ impl Search<'_> {
             for (lo, hi) in merged(&rims) {
                 if let Some(closed) = self.closed_rim_roots(&curve, line, implicit, (lo, hi), (&f, &bend)) {
                     let Ok(closed) = closed else {
-                        self.undecided_rim(line, &curve, (lo, hi), other);
+                        self.undecided_rim(line, &curve, (lo, hi), other, UncertainReason::Tracing);
                         continue;
                     };
                     self.step_rim(&curve, line, (lo, hi), &f, RimWay::ClosedForm, Some(&closed));
@@ -671,7 +693,7 @@ impl Search<'_> {
                 }
                 Err(_) => {
                     for (lo, hi) in merged(&rims) {
-                        self.undecided_rim(line, &curve, (lo, hi), other);
+                        self.undecided_rim(line, &curve, (lo, hi), other, UncertainReason::Tracing);
                     }
                 }
             }
@@ -790,12 +812,15 @@ impl Search<'_> {
     ///   over the zone), it has at most one zero there: the root between the ends where f changes its sign over the
     ///   zone, refined on C ([`Roots::find_in`]), or an end where f lies within the target;
     /// - otherwise the zone takes an approximation of its own ([`Surface::approximate`] over the band of the leaf along
-    ///   the zone, its width across in proportion), whose deviation falls with the fourth power of the size, and its
-    ///   zones are resolved alike, at most [`ZONE_REFINEMENTS`] times;
-    /// - a zone still undecided then is isolated on the exact line ([`isolated_roots`]) where it is at most
-    ///   [`ZONE_ISOLATION_LEAVES`] leaves of the minimum size long in space, a touch or a crossing too flat for the
-    ///   patches; a longer one is a stretch along the implicit surface within the deviations, which goes to `general`,
-    ///   as an interval where the isolation fails does.
+    ///   the zone, its width across in proportion; per span of the line within the zone, a zone longer than
+    ///   [`ZONE_ISOLATION_LEAVES`] leaves of the minimum size in halves where it lies within one span), whose deviation
+    ///   falls with the fourth power of the size, and its zones are resolved alike: a long zone until it is short or
+    ///   the deviation falls below the minimum size, unless f lies within the tolerance at both its ends and its middle
+    ///   (it may run along the implicit surface); every zone at most [`ZONE_REFINEMENTS`] times otherwise;
+    /// - a zone still undecided then is isolated on the exact line ([`isolated_roots`]) where it is short, a touch or a
+    ///   crossing too flat for the patches; a long one, which may run along the implicit surface or has a deviation
+    ///   below the minimum size, is a stretch within the tolerance, the case of the band, which goes to `general`, as
+    ///   an interval where the isolation fails does.
     ///
     /// Decision: the exact surface only in the zones, and there by the monotonicity first. The isolation along the
     /// exact line visits about L / s parts per level near every zero (L the bound of the speed, s the slope of f) and
@@ -803,6 +828,12 @@ impl Search<'_> {
     /// polynomials, and a monotone zone needs one Newton solve. Rejected: the exact isolation over the zones alone,
     /// which still halves each zone down to the minimum size; Newton from the middle of a zone without the proof of
     /// monotonicity, which can miss a second zero in it.
+    ///
+    /// Decision: a long zone in halves. A zone that covers a whole span of the line gave the band of that span back
+    /// as its approximation, with the same zone, at every refinement; on the rims of guided lofts and twisted sweeps
+    /// whole rims of 5 to 100 mm stayed zones with deviations of millimetres while f changed its sign or stayed tens of
+    /// millimetres from the implicit surface, and went to the general way of the line (870 of them over the part
+    /// tests). Rejected: halving every zone, which the short ones about a touch, narrow already, do not need.
     ///
     /// # Errors
     /// None in fact: where the refinement of a root fails, the zone is an undecided region of the rim.
@@ -859,7 +890,13 @@ impl Search<'_> {
                     match Roots::find_in(f, lo, hi, PROJECTION_TARGET) {
                         Ok(t) => roots.push(t),
                         Err(_) => {
-                            self.undecided_rim(line, curve, (lo, hi), self.uv(line.side.other()));
+                            self.undecided_rim(
+                                line,
+                                curve,
+                                (lo, hi),
+                                self.uv(line.side.other()),
+                                UncertainReason::Tracing,
+                            );
                         }
                     }
                 } else {
@@ -881,10 +918,31 @@ impl Search<'_> {
                 min_size,
                 "a certified bound against the minimum size, a choice of the search: the bound is the decision",
             ) == Ordering::Greater;
-            if !rational && deviating && depth < ZONE_REFINEMENTS {
+            let length = segment.derivative_bound(Vec3::length) * (hi - lo);
+            let long = !rational
+                && compare_exact(
+                    length,
+                    ZONE_ISOLATION_LEAVES * min_size,
+                    "a bound of the length of a zone against a multiple of the minimum size, a choice of the way: the \
+                     bound is the decision",
+                ) == Ordering::Greater;
+            // A long zone over which f lies within the tolerance at both ends and the middle may run along the implicit
+            // surface, as the whole line in [`Search::line_rim_starts`]: halved, its parts would be isolated along a
+            // stretch of f near zero, whose touches give roots of the rounding; it is a run of the band.
+            let along = long
+                && [lo, (lo + hi) / 2.0, hi]
+                    .iter()
+                    .all(|&t| classify(f(t).0, self.tol) == Comparison::Within);
+            let halved = long && !along;
+            if !rational && deviating && (halved || depth < ZONE_REFINEMENTS) && !is_sliver(lo, hi) {
                 // Per span of the line within the zone, so that the approximations of the bands lie within one piece of
-                // the surface, where it is smooth (exact on a NURBS surface).
-                let bounds = curve.spans(lo, hi);
+                // the surface, where it is smooth (exact on a NURBS surface); a long zone within one span in halves,
+                // whose bands are smaller in both directions, so that the zones narrow where the band of the whole
+                // span would only give itself back.
+                let mut bounds = curve.spans(lo, hi);
+                if halved && bounds.len() <= 2 {
+                    bounds = vec![lo, (lo + hi) / 2.0, hi];
+                }
                 let finer: Option<Vec<Approximation>> = bounds
                     .windows(2)
                     .filter(|w| compare_exact(w[0], w[1], "boundaries of spans, ascending") == Ordering::Less)
@@ -905,17 +963,11 @@ impl Search<'_> {
                     continue;
                 }
             }
-            // A zone still undecided after the refinements that is longer than the isolation affords runs along the
-            // implicit surface within the deviations, or crosses it too flatly for the leaves: the general way of the
-            // interval decides it as a whole (a rational one, exact, is isolated whatever its length).
-            let length = segment.derivative_bound(Vec3::length) * (hi - lo);
-            let long = !rational
-                && compare_exact(
-                    length,
-                    ZONE_ISOLATION_LEAVES * min_size,
-                    "a bound of the length of a zone against a multiple of the minimum size, a choice of the way: the \
-                     bound is the decision",
-                ) == Ordering::Greater;
+            // A zone still undecided that is longer than the isolation affords runs along the implicit surface within
+            // the deviations, which no longer fall (below the minimum size) or no longer have a patch: a stretch within
+            // the tolerance is the case of the band, whose general way of the interval decides it as a whole (a
+            // rational one, exact, is isolated whatever its length). A shorter one is isolated on the exact line, a
+            // touch or a crossing too flat for the patches; where that gives up, likewise the general way.
             match (!long, isolation_spans(curve, (lo, hi), min_size)) {
                 (true, Some(spans)) => match isolated_roots(f, bend, (&spans, &|_, _| false), self.tol) {
                     Ok(found) => roots.extend(found.into_iter().filter(|&t| !on_end(t, lo, hi) || crossing_at(t))),
@@ -976,129 +1028,107 @@ impl Search<'_> {
         starts.push(if line.side == Side::A { start } else { swapped(start) });
     }
 
-    /// The start points where branches cross the bounds of the range of the implicit side: its parameter lines there
-    /// ([`Search::range_rims`]), each intersected the general way ([`Search::line_starts`]) with P over the smallest
-    /// range that holds the pieces of the leaves `near` (pieces with their boxes) whose boxes it comes within the
-    /// tolerance of; none where it comes near no leaf. Every point where a branch crosses the bound lies in a leaf.
-    ///
-    /// Decision: the bounds of the implicit range, though the implicit side has no pieces. Over a leaf of P the zeros
-    /// of f are the intersection with the whole implicit surface; a branch that enters its range and leaves it again
-    /// within one leaf crosses the rims of the leaf only outside that range, where its points fall away
-    /// ([`Search::push_start`]): a plane face small against a sheet of P that it cuts. The general way finds such a
-    /// branch on the rims of the pieces of the implicit side at its bounds. Rejected: relying on the points of the
-    /// hints, which a caller may not give; keeping start points outside the range, from which nothing is traced
-    /// (see [`Search::within_ranges`]).
-    ///
-    /// # Errors
-    /// Those of [`Search::line_starts`].
+    /// The bounds of the range of the side `level` that bound a branch ([`Search::range_rims`]), each with its
+    /// parameter line, the range of the line along the bound and the box of the line over it grown by the tolerance:
+    /// a piece of the other side in which a branch crosses the bound comes within that box. None for a line the surface
+    /// does not have (beyond its domain).
     ///
     /// # Cost
-    /// At most four general intersections of a line of the implicit side with P, each over the leaves near it only, so
-    /// that it probes only near them.
-    pub(super) fn range_starts(
-        &self,
-        implicit: Side,
-        near: &[(Box2, Box3)],
-        starts: &mut Vec<GuidePoint>,
-        touches: &mut Vec<Raw>,
-    ) -> Result<(), IntersectionError> {
-        let range = self.uv(implicit);
-        let surface = self.pair.surface(implicit);
-        for line in self.range_rims(implicit) {
-            let axis = line.axis.index();
-            let (t0, t1) = (range.min.component(axis), range.max.component(axis));
-            let Some(curve) = surface.parameter_line(line.axis, line.at) else {
-                continue;
-            };
-            let reach = curve.bounding_box(t0, t1).expanded(self.tol);
-            let against = near
-                .iter()
-                .filter(|(_, b)| b.intersects(&reach))
-                .fold(Box2::empty(), |all, (piece, _)| all.union(piece));
-            if !against.is_empty() {
-                let rim = Rim {
-                    line,
-                    t0,
-                    t1,
-                    other: against,
-                };
-                self.line_starts(line, &[rim], against, starts, touches)?;
-            }
-        }
-        Ok(())
+    /// Per bound, at most four, the parameter line and its box.
+    pub(super) fn range_bounds(&self, level: Side) -> Vec<(RimLine, Curve, (f64, f64), Box3)> {
+        let range = self.uv(level);
+        let surface = self.pair.surface(level);
+        self.range_rims(level)
+            .filter_map(|line| {
+                let axis = line.axis.index();
+                let (t0, t1) = (range.min.component(axis), range.max.component(axis));
+                let curve = surface.parameter_line(line.axis, line.at)?;
+                let reach = curve.bounding_box(t0, t1).expanded(self.tol);
+                Some((line, curve, (t0, t1), reach))
+            })
+            .collect()
     }
 
-    /// The start points where branches cross the bounds of the range of the implicit side, as [`Search::range_starts`]
-    /// finds them, over the nodes `near` of the tree `tree` of P (its leaves and suspicious leaves): each parameter
-    /// line C of the implicit side at a bound ([`Search::range_rims`]) is cut into pieces whose cubic Taylor pieces
-    /// ([`Curve::approximate`], exact for a line) deviate by at most [`NODE_APPROXIMATION_SHARE`] of their size, and
-    /// each piece whose box (grown by its deviation and the tolerance) meets the box of a node with a patch is
-    /// intersected with that patch as the rims of the general way are ([`Search::patch_rim_starts`]): the places within
-    /// the reach of both deviations and the tolerance, pulled onto both exact surfaces with the condition of the line.
-    /// The nodes without a patch or with one whose deviation exceeds the node ([`NodeBounds::deviation_exceeds_node`]),
-    /// and a line without bounds of its higher derivatives, take the general intersection of [`Search::range_starts`]
-    /// over their pieces.
+    /// The start points where branches cross the bounds of the range of the side `level`, which enters by its signed
+    /// distance, over the nodes `near` of trees of the other side P (per tree the nodes where P comes near the surface
+    /// of `level`: the leaves and the suspicious leaves of the implicit way, or the cells near X of the way along the
+    /// cross sections, each the root of a tree of its own). Every point where a branch crosses such a bound lies in one
+    /// of those nodes. Each parameter line C of `level` at a bound ([`Search::range_rims`]) is met with the nodes whose
+    /// boxes it comes within the tolerance of:
     ///
-    /// Decision: a patch whose deviation exceeds the node takes the general intersection, as a node without one, and as
-    /// the subdivision does not decide on it ([`Search::implicit_start_points`]). The places on a patch are no finer
-    /// than the reach of its deviation, and the band about a crossing that explains the places beside it grows with
-    /// that reach: beyond the size of the node one place covers the rim, one solve finds one crossing, and the others
-    /// fall away (a plane crossing the line of a split of a NURBS patch three times against a leaf whose patch claimed
-    /// a deviation of 2.3 · 10² mm over 10 mm), so that the start points depended on the accuracy of the patch.
-    /// Rejected: a narrower band about a crossing, which cannot split a run of one place; every coarse patch (above
-    /// [`NODE_APPROXIMATION_SHARE`] of the node), which the leaves of the implicit way have where the exact enclosures
-    /// alone decide them, and which took the general intersection on guided lofts 30 % more Newton solves for the same
-    /// start points, beyond the budgets of the fillets of bug report 021225.
+    /// - Where P is analytic ([`Surface::is_analytic`]: it has no patches, and the implicit way encloses it by its
+    ///   closed forms), C, a line or a conic, is intersected with P over the smallest range that holds those nodes
+    ///   ([`Search::line_starts`]): the closed form of the pair, or its monotone pieces with the projections onto P in
+    ///   closed form.
+    /// - Otherwise C is cut into pieces whose cubic Taylor pieces ([`Curve::approximate`], exact for a line) deviate by
+    ///   at most [`NODE_APPROXIMATION_SHARE`] of their size, and each piece is met with the nodes whose boxes it comes
+    ///   within its deviation and the tolerance of, each searched by [`Search::range_piece_starts`]: on the patch of
+    ///   the node where it has one that does not deviate by more than the node, otherwise on those of its descendants.
+    ///   A piece of C without a Taylor piece (no bounds of its higher derivatives) is an undecided region with the
+    ///   reason [`UncertainReason::NoBound`] against the pieces of the nodes the line meets.
     ///
-    /// Decision: the patches of the nodes, not the general intersection of the line with P over the leaves near it.
-    /// That intersection probes the exact surface along the line (some 5 µs per evaluation of a guided loft): on the
-    /// rounds of radius 49 on guided lofts it took up to 200 ms for one bound of a cylinder, more than the whole search
-    /// of the nodes; the patches decide where the line comes near with polynomials, and the exact surfaces are
-    /// evaluated only for the points. Rejected: the isolation of d along the line on P, which has no signed distance.
+    /// Decision: the patches of the nodes and their descendants, not the general intersection of the line with P over
+    /// the nodes near it. That intersection probes the exact surface along the line (some 5 µs per evaluation of a
+    /// guided loft): on the rounds of radius 49 on guided lofts it took up to 200 ms for one bound of a cylinder, more
+    /// than the whole search of the nodes; the patches decide where the line comes near with polynomials, and the
+    /// exact surfaces are evaluated only for the points. Rejected: the isolation of d along the line on P, which has
+    /// no signed distance.
     ///
     /// # Errors
-    /// Those of [`Search::line_starts`].
+    /// Those of [`Search::line_starts`] where P is analytic.
     ///
     /// # Cost
-    /// Per bound a few Taylor pieces of an analytic curve, and per piece and node whose boxes meet the search of places
-    /// on the polynomials and a Newton solve per run of places.
-    fn patched_range_starts(
+    /// Per bound a few Taylor pieces of an analytic curve, and per piece and node whose boxes meet those of
+    /// [`Search::range_piece_starts`]. Where P is analytic, at most four closed forms.
+    pub(super) fn range_starts(
         &self,
-        implicit: Side,
-        tree: &Tree<'_>,
-        near: &[usize],
+        level: Side,
+        near: &mut [(Tree<'_>, Vec<usize>)],
         starts: &mut Vec<GuidePoint>,
         touches: &mut Vec<Raw>,
     ) -> Result<(), IntersectionError> {
-        let range = self.uv(implicit);
-        let surface = self.pair.surface(implicit);
-        for line in self.range_rims(implicit) {
-            let axis = line.axis.index();
-            let (t0, t1) = (range.min.component(axis), range.max.component(axis));
-            let Some(curve) = surface.parameter_line(line.axis, line.at) else {
+        let analytic = self.pair.surface(level.other()).is_analytic();
+        let mut buffers = ApproachBuffers::default();
+        for (line, curve, (t0, t1), reach) in self.range_bounds(level) {
+            // The nodes the line comes near, by their tree and index.
+            let mut meeting: Vec<(usize, usize)> = Vec::new();
+            for (k, (tree, nodes)) in near.iter().enumerate() {
+                meeting.extend(
+                    nodes
+                        .iter()
+                        .filter(|&&i| tree.bounds(i).space.intersects(&reach))
+                        .map(|&i| (k, i)),
+                );
+            }
+            let against = meeting
+                .iter()
+                .fold(Box2::empty(), |all, &(k, i)| all.union(&near[k].0.piece(i)));
+            if against.is_empty() {
                 continue;
+            }
+            let whole = Rim {
+                line,
+                t0,
+                t1,
+                other: against,
             };
-            let reach = curve.bounding_box(t0, t1).expanded(self.tol);
-            let meeting: Vec<usize> = near
-                .iter()
-                .copied()
-                .filter(|&i| tree.bounds(i).space.intersects(&reach))
-                .collect();
-            let (patched, exact): (Vec<usize>, Vec<usize>) = meeting
-                .iter()
-                .partition(|&&i| tree.approximation(i).is_some() && !tree.bounds(i).deviation_exceeds_node());
-            let mut general = exact;
-            let mut buffers = ApproachBuffers::default();
-            let mut open = if patched.is_empty() { Vec::new() } else { vec![(t0, t1)] };
+            if analytic {
+                self.line_starts(line, &[whole], against, starts, touches)?;
+                continue;
+            }
+            let mut open = vec![(t0, t1)];
             while let Some((s0, s1)) = open.pop() {
                 let Some(piece) = curve.approximate(s0, s1) else {
-                    general.extend(patched.iter().copied());
-                    break;
+                    self.undecided_rim(line, &curve, (s0, s1), against, UncertainReason::NoBound);
+                    continue;
                 };
                 let hull = Box3::from_points(piece.segment.hull());
                 let extent = hull.diagonal();
                 let around = hull.expanded(piece.deviation + self.tol);
-                if !patched.iter().any(|&i| tree.bounds(i).space.intersects(&around)) {
+                if !meeting
+                    .iter()
+                    .any(|&(k, i)| near[k].0.bounds(i).space.intersects(&around))
+                {
                     continue;
                 }
                 let coarse = compare_exact(
@@ -1117,32 +1147,111 @@ impl Search<'_> {
                     deviation: piece.deviation,
                     extent,
                 };
-                for &i in &patched {
-                    let bounds = tree.bounds(i);
-                    let approximation = tree.approximation(i).expect("partitioned by the approximation");
-                    if bounds.space.intersects(&around) {
-                        let rim = Rim {
-                            line,
-                            t0: s0,
-                            t1: s1,
-                            other: tree.piece(i),
-                        };
-                        self.patch_rim_starts(rim, &rim_piece, approximation, &mut buffers, starts);
-                    }
-                }
-            }
-            let against = general.iter().fold(Box2::empty(), |all, &i| all.union(&tree.piece(i)));
-            if !against.is_empty() {
                 let rim = Rim {
-                    line,
-                    t0,
-                    t1,
-                    other: against,
+                    t0: s0,
+                    t1: s1,
+                    ..whole
                 };
-                self.line_starts(line, &[rim], against, starts, touches)?;
+                // The places of the piece on all nodes it meets, one list along the piece: the places of neighbouring
+                // nodes about a crossing on their common rim form one run, which one solve resolves.
+                let (mut places, mut reach) = (Vec::new(), 0.0);
+                for &(k, i) in &meeting {
+                    let tree = &mut near[k].0;
+                    self.range_piece_places(
+                        tree,
+                        i,
+                        (rim, &rim_piece, around),
+                        &mut buffers,
+                        (&mut places, &mut reach),
+                    );
+                }
+                places.sort_by(|x, y| {
+                    compare_exact(
+                        x.t0,
+                        y.t0,
+                        "starts of places, ends of pieces of subdivisions, sorted exactly",
+                    )
+                    .then(compare_exact(
+                        x.t1,
+                        y.t1,
+                        "ends of places, ends of pieces of subdivisions, sorted exactly",
+                    ))
+                });
+                self.place_starts(rim, &rim_piece.segment, (&places, reach), starts);
             }
         }
         Ok(())
+    }
+
+    /// The places where the piece `rim_piece` of a bound of the range of the side that enters by its signed distance
+    /// (its piece of the line in `rim`, its box grown by its deviation and the tolerance `around`) comes near the node
+    /// `node` of the tree `tree` of P or its descendants, see [`Search::range_starts`], to `places` with the largest
+    /// reach of theirs in `reach`. A node whose box misses `around` falls away. A node with a fine patch (not coarse,
+    /// [`NodeBounds::is_coarse`]), or at the minimum size of a node ([`Search::min_size`]) with one that does not
+    /// deviate by more than the node ([`NodeBounds::deviation_exceeds_node`]), gives the places where the piece comes
+    /// within the reach of both deviations and the tolerance of its patch, as the rims of the general way do
+    /// ([`Search::rim_places`]). Any other node takes an approximation of its own ([`Tree::own_approximation`]) where it
+    /// inherited one or was enclosed by closed forms, and is judged again; otherwise it is split ([`Tree::children`])
+    /// and its children are judged alike, down to the minimum size, where it is an undecided region with the reason
+    /// [`UncertainReason::NoBound`] over the piece of the line and the piece of the node.
+    ///
+    /// Decision: a node whose patch is coarse is split, neither searched on that patch nor intersected with the exact
+    /// surface, as the general way splits a coarse node before its pair becomes a leaf. The places on a patch are no
+    /// finer than the reach of its deviation, and the band about a crossing that explains the places beside it grows
+    /// with that reach: where the reach is a large share of the node, one place covers the rim, one solve finds one
+    /// crossing, and the others fall away (a plane crossing the line of a split of a NURBS patch three times against a
+    /// leaf whose patch claimed a deviation of 2.3 · 10² mm over 10 mm, and its children of 5 mm over 9 mm), so that the
+    /// start points depended on the accuracy of the patch. The leaves of the implicit way have such patches where the
+    /// cones of an inherited one decide them (a twisted sweep, whose patch over its whole range deviates by 10¹³³ mm
+    /// while the cone of its normals stays narrow); two or three levels of halving bring them below the share. Rejected:
+    /// the general intersection of the line over such nodes (the state before), which evaluates the exact surface along
+    /// the whole line; the patches of nodes whose deviation does not exceed the node, which lost two of three crossings
+    /// in the case above, the reach of 5 mm merging the places of neighbouring nodes into one run.
+    ///
+    /// # Cost
+    /// Per node visited its enclosures and a box test; per node without a fine patch an approximation (about 20 µs on a
+    /// guided loft) or a split; per node with one the search of places on the polynomials.
+    fn range_piece_places(
+        &self,
+        tree: &mut Tree<'_>,
+        node: usize,
+        (rim, rim_piece, around): (Rim, &RimPiece, Box3),
+        buffers: &mut ApproachBuffers,
+        (places, reach): (&mut Vec<Approach>, &mut f64),
+    ) {
+        let min_size = self.min_size();
+        let mut stack = vec![node];
+        while let Some(i) = stack.pop() {
+            let bounds = *tree.bounds(i);
+            if !bounds.space.intersects(&around) {
+                continue;
+            }
+            // A fine patch, or at the bottom one that does not deviate by more than the node: no finer than the
+            // minimum size, and below it the search decides nothing anyway.
+            let bottom = below_minimum_size(bounds.size(), min_size);
+            if let Some(approximation) = tree.approximation(i)
+                && (!bounds.is_coarse() || (bottom && !bounds.deviation_exceeds_node()))
+            {
+                let (found, its) = self.rim_places(rim_piece, approximation, buffers);
+                places.extend(found);
+                *reach = larger_exact(*reach, its, "reaches of places, the largest of which holds for all");
+                continue;
+            }
+            if tree.own_approximation(i) {
+                stack.push(i);
+                continue;
+            }
+            if bottom {
+                let own = rim.line.piece(rim.t0, rim.t1);
+                let (uv_a, uv_b) = match rim.line.side {
+                    Side::A => (own, tree.piece(i)),
+                    Side::B => (tree.piece(i), own),
+                };
+                self.undecided(uv_a, uv_b, around.intersection(&bounds.space), UncertainReason::NoBound);
+                continue;
+            }
+            stack.extend(tree.children(i));
+        }
     }
 }
 
@@ -1161,8 +1270,10 @@ pub(super) struct PatchRim<'a> {
     pub(super) approximation: &'a Approximation,
 }
 
-/// How many times a zone of a rim that its patch leaves undecided (f not proven monotone over it) takes an
-/// approximation of its own over the band of the leaf along it ([`Search::patch_rim_roots`]): four. The deviation of an
+/// How many times a zone of a rim that its patch leaves undecided (f not proven monotone over it) and that the
+/// isolation on the exact line affords ([`ZONE_ISOLATION_LEAVES`]) takes an approximation of its own over the band of
+/// the leaf along it ([`Search::patch_rim_roots`]): four; a longer zone is halved until it is short, whatever the
+/// count, unless f lies within the tolerance at its ends and its middle. The deviation of an
 /// approximation falls with the fourth power of the size of its region, and a zone about a simple crossing is some δ /
 /// s wide (s the slope of f), so one level brings a zone from a leaf of millimetres to micrometres, where its patch
 /// decides. Once the deviation is below the minimum size, the zone is as narrow as the leaves of its search make it,
@@ -1171,13 +1282,13 @@ pub(super) struct PatchRim<'a> {
 const ZONE_REFINEMENTS: usize = 4;
 
 /// The length of a zone, in leaves of the minimum size, up to which a zone the patches leave undecided is isolated on
-/// the exact line, and beyond which it takes the general way of the interval: 4,096. A zone about a touch of a rim
-/// with the implicit surface is √(8 · m / κ) long (m the minimum size, κ the curvature of f), some 1,300 leaves at a
-/// curvature of 0.5 / mm, which the isolation resolves in a few hundred evaluations, the leaves about a double zero
-/// shrinking like the square root of their width; the value takes curvatures down to 0.05 / mm. A longer zone runs
-/// along the implicit surface within the deviations of the patches, or crosses it too flatly for the leaves (the
-/// isolation of such a zone on a round of radius 49 on a guided loft took 1.3 s), which the general way decides as a
-/// whole.
+/// the exact line, and beyond which it is halved ([`Search::patch_rim_roots`]) or, with a deviation below the minimum
+/// size, takes the general way of the interval: 4,096. A zone about a touch of a rim with the implicit surface is
+/// √(8 · m / κ) long (m the minimum size, κ the curvature of f), some 1,300 leaves at a curvature of 0.5 / mm, which
+/// the isolation resolves in a few hundred evaluations, the leaves about a double zero shrinking like the square root
+/// of their width; the value takes curvatures down to 0.05 / mm. A longer zone runs along the implicit surface within
+/// the deviations of the patches, or crosses it too flatly for the leaves (the isolation of such a zone on a round of
+/// radius 49 on a guided loft took 1.3 s).
 const ZONE_ISOLATION_LEAVES: f64 = 4096.0;
 
 /// The zones of [lo, hi] (within the range of the boundary at `at` of the patch of `approximation`) where the boundary
@@ -2175,6 +2286,55 @@ mod tests {
                 }
             }
             assert!(proven > 0, "the proof holds somewhere");
+        }
+    }
+
+    #[test]
+    fn the_bounds_of_the_implicit_range_on_the_patches_find_what_their_general_intersection_finds() {
+        use crate::GeometricAlgorithmsCurve;
+        use crate::SearchRegion;
+        use crate::surface_test_support::{box_blend, plane};
+        // The plane z = 9 cuts the round of the box blend along x; its range, 6 wide about (5, 1), has two bounds
+        // across the tube of the blend, at x = 2 and x = 8 (or y = −2 and y = 4, which miss it, whichever way its axes
+        // run), each crossing it twice over the range of the blend.
+        let blend = box_blend();
+        let level = plane(Vec3::new(5.0, 1.0, 9.0), Vec3::Z);
+        let blend_range = blend
+            .domain(Box2::new(Vec2::new(0.0, -10.0), Vec2::new(10.0, 10.0)))
+            .range;
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-3.0, -3.0), Vec2::new(3.0, 3.0)),
+            uv_b: blend_range,
+            space: Box3::new(Vec3::new(-20.0, -20.0, -20.0), Vec3::new(20.0, 20.0, 20.0)),
+        };
+        let search = Search::new(&level, &blend, &region, &Hints::default(), TOL).expect("a search");
+        // The range of the blend in the search (one period of its circles) as the one node near the plane: its patch is
+        // coarse, and the bounds are searched on the patches of its descendants.
+        let tree = Tree::patched(&blend, search.uv(Side::B));
+        assert!(tree.bounds(Tree::ROOT).is_coarse(), "the case needs a coarse root");
+        let mut near = [(tree, vec![Tree::ROOT])];
+        let (mut starts, mut touches) = (Vec::new(), Vec::new());
+        search
+            .range_starts(Side::A, &mut near, &mut starts, &mut touches)
+            .expect("the blend is no analytic surface");
+        assert!(search.uncertain.borrow().is_empty() && touches.is_empty());
+        // The general case: each bound intersected with the whole blend.
+        let mut general = Vec::new();
+        for (_, curve, (t0, t1), _) in search.range_bounds(Side::A) {
+            let x = curve
+                .intersect_surface(&blend, t0, t1, search.uv(Side::B), TOL)
+                .expect("intersects");
+            general.extend(x.points.iter().map(|p| p.position));
+        }
+        assert!(general.len() >= 2, "{general:?}");
+        assert_eq!(starts.len(), general.len(), "{starts:?}");
+        for p in &general {
+            let start = starts
+                .iter()
+                .find(|s| s.position.coincides(*p, 10.0 * TOL))
+                .unwrap_or_else(|| panic!("{p:?} not among {starts:?}"));
+            assert!(blend.eval(start.uv_b.x, start.uv_b.y).coincides(start.position, TOL));
+            assert!(level.eval(start.uv_a.x, start.uv_a.y).coincides(start.position, TOL));
         }
     }
 }

@@ -98,14 +98,14 @@
         "CurveEvaluations": 143,
         "FaceIntersections": 1,
         "MarchingSteps": 30,
-        "NewtonSolves": 88,
-        "NewtonSteps": 149,
+        "NewtonSolves": 87,
+        "NewtonSteps": 145,
         "NotConverged": 1,
         "Projections": 90,
         "QuadratureIntervals": 8,
         "RootSteps": 32,
         "SubdivisionPairs": 45,
-        "SurfaceEvaluations": 757,
+        "SurfaceEvaluations": 741,
         "SurfaceIntersections": 1
       }
     }

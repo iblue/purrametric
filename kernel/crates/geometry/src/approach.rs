@@ -71,6 +71,41 @@ pub struct Approach {
     pub gap: f64,
 }
 
+impl Approach {
+    /// The runs of the places `places`: each the places that follow each other along the curve with no gap to the
+    /// farthest end of those before them in the run, so that a run covers one connected range of the curve and two
+    /// runs are apart. One place a run where it touches none before it. For the places of one curve against several
+    /// patches (the pieces of a surface along a curve), whose places at a crossing overlap from both sides, as for
+    /// those against one.
+    ///
+    /// # Preconditions
+    /// `places` is sorted by the start of its ranges.
+    ///
+    /// # Cost
+    /// O(n), one allocation for the runs.
+    pub fn runs(places: &[Approach]) -> Vec<&[Approach]> {
+        let mut runs: Vec<&[Approach]> = Vec::new();
+        let (mut from, mut end) = (0, f64::NEG_INFINITY);
+        for (k, p) in places.iter().enumerate() {
+            if k > from
+                && compare_exact(
+                    p.t0,
+                    end,
+                    "the start of a place against the end of the run before, ends of pieces of subdivisions",
+                ) == Ordering::Greater
+            {
+                runs.push(&places[from..k]);
+                from = k;
+            }
+            end = larger_exact(end, p.t1, "ends of the places of a run, the last of which ends it");
+        }
+        if from < places.len() {
+            runs.push(&places[from..]);
+        }
+        runs
+    }
+}
+
 /// The range of the local parameter s ∈ [0, 1] of a Bernstein polynomial with the coefficients `values` where it may
 /// be at least 0: the polynomial lies in the convex hull of the points (k / n, values[k]), so it is negative wherever
 /// that hull is, and the hull reaches 0 between the first and the last place where a segment of two of its points
@@ -475,6 +510,33 @@ mod tests {
             }
         }
         out
+    }
+
+    /// A place over [t0, t1] with no rectangle of its own.
+    fn place(t0: f64, t1: f64) -> Approach {
+        Approach {
+            t0,
+            t1,
+            uv: Box2::new(Vec2::ZERO, Vec2::ZERO),
+            gap: 0.0,
+        }
+    }
+
+    #[test]
+    fn runs_join_the_places_that_meet_the_farthest_end_before_them() {
+        // A long place, one inside it, one that starts where the long one ends, then a gap, then one alone.
+        let places = [place(0.0, 3.0), place(1.0, 1.5), place(3.0, 4.0), place(5.0, 6.0)];
+        let runs = Approach::runs(&places);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0], &places[..3]);
+        assert_eq!(runs[1], &places[3..]);
+        // The second place ends before the third starts: still one run, by the end of the first.
+        let places = [place(0.0, 3.0), place(1.0, 1.5), place(2.0, 2.5)];
+        assert_eq!(Approach::runs(&places).len(), 1);
+        // Places that only follow each other with gaps are runs each; none, none.
+        let places = [place(0.0, 1.0), place(2.0, 3.0)];
+        assert_eq!(Approach::runs(&places).len(), 2);
+        assert!(Approach::runs(&[]).is_empty());
     }
 
     #[test]

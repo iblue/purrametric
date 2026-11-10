@@ -96,7 +96,7 @@
       "counters": {
         "Classifications": 2,
         "CurveEvaluations": 3944,
-        "CurveSurfaceIntersections": 15,
+        "CurveSurfaceIntersections": 14,
         "FaceIntersections": 1,
         "Fits": 11,
         "NewtonSolves": 167,
