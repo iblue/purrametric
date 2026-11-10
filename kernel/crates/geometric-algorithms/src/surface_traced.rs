@@ -4474,9 +4474,14 @@ impl<'s> Search<'s> {
     /// # Cost
     /// O(regions), without an evaluation.
     fn region_entry(&self, from: &GuideNode, to: &GuideNode) -> Option<(f64, Side, ParameterAxis, f64, usize)> {
-        let reason = "fractions of a step against the rectangle of an undecided region, a choice of the march: the \
-                      rectangle is the decision";
-        let order = |x: f64, y: f64| compare_exact(x, y, reason);
+        let order = |x: f64, y: f64| {
+            compare_exact(
+                x,
+                y,
+                "fractions of a step against the rectangle of an undecided region, a choice of the march: the \
+                 rectangle is the decision",
+            )
+        };
         // The fractions over which the straight way in one plane lies in `rect`, with the parameter and the value of
         // the side through which it enters (none where it starts inside).
         let slab = |x0: Vec2, x1: Vec2, rect: Box2| -> Option<Slab> {
@@ -4498,7 +4503,9 @@ impl<'s> Search<'s> {
                             enter = t_in;
                             crossed = Some((line, into));
                         }
-                        leave = smaller_exact(leave, t_out, reason);
+                        if order(t_out, leave) == Ordering::Less {
+                            leave = t_out;
+                        }
                     }
                 }
             }
@@ -4520,7 +4527,7 @@ impl<'s> Search<'s> {
             let Some((side, axis, value)) = crossed else {
                 continue;
             };
-            if order(f, smaller_exact(out_a, out_b, reason)) == Ordering::Greater {
+            if order(f, out_a) == Ordering::Greater || order(f, out_b) == Ordering::Greater {
                 continue;
             }
             if first.is_none_or(|x| order(f, x.0) == Ordering::Less) {
