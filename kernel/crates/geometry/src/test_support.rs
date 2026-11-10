@@ -407,10 +407,14 @@ const APPROXIMATION_SLACK: f64 = 1e-12;
 /// derivatives and the angle between the normals, and the bounds of the exact surface: its second derivatives, the
 /// least length of its normal and the cone of its normals; the patch spans `region`. Returns the approximation.
 pub(crate) fn check_approximation(s: &Surface, region: Box2) -> crate::Approximation {
+    check_approximation_at(s, region, APPROXIMATION_SAMPLES)
+}
+
+/// [`check_approximation`] at a grid of `n` + 1 samples per direction.
+pub(crate) fn check_approximation_at(s: &Surface, region: Box2, n: usize) -> crate::Approximation {
     let a = s.approximate(region).expect("an approximation");
     assert_eq!(a.patch.region(), region);
     let bounds = a.deviation;
-    let n = APPROXIMATION_SAMPLES;
     for i in 0..=n {
         for j in 0..=n {
             let u = region.min.x + (region.max.x - region.min.x) * i as f64 / n as f64;
@@ -576,6 +580,12 @@ pub(crate) fn scaled(r: Box2, factor: f64) -> Box2 {
 /// 2^`order` per halving (by more where the bounds of the derivatives tighten with the region, as interval bounds do).
 /// Returns the factors per halving.
 pub(crate) fn shrinking(s: &Surface, r: Box2, halvings: usize, order: i32) -> Vec<f64> {
+    falling_by(s, r, halvings, f64::from(1_i32 << order) * ORDER_SLACK)
+}
+
+/// The position bounds over `r` shrunk by half `halvings` times, each over the one before, checked to fall at least by
+/// `factor` per halving. Returns the factors per halving.
+pub(crate) fn falling_by(s: &Surface, r: Box2, halvings: usize, factor: f64) -> Vec<f64> {
     let mut ratios = Vec::new();
     let mut before = check_approximation(s, r).deviation.position;
     for k in 1..=halvings {
@@ -584,8 +594,8 @@ pub(crate) fn shrinking(s: &Surface, r: Box2, halvings: usize, order: i32) -> Ve
             .position;
         let ratio = before / now;
         assert!(
-            ratio >= f64::from(1_i32 << order) * ORDER_SLACK,
-            "the bound fell by {ratio} per halving, less than 2^{order}"
+            ratio >= factor,
+            "the bound fell by {ratio} per halving, less than {factor}"
         );
         ratios.push(ratio);
         before = now;
