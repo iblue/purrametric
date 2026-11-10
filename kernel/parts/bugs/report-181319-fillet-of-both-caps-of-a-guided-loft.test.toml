@@ -1,0 +1,25 @@
+description = "Bug report 2026-11-08-181319: a loft from a circle of radius 31.364 on Top to one of radius 29.888 on a plane 80 to the side of Right, along two guides drawn on Front, each a line, an arc and a line; the rims of both caps rounded with r = 21 (Fillet 1), then a cylinder of radius 33.387 extruded 63 from Right into it (Extrude 2). Reported: the check of Extrude 2 found an edge 5.1e-5 off its surfaces (tolerance 1e-5), an intersection curve checked only in the middle of its pieces. Since then the loft names its side faces by the parts of its guides, so the edges of the report are lost; the test rounds the rim of each cap from one of its edges (the side face of Line 1 and Line 3 at the end, that of Line 2 and Line 4 at the start), which propagates around the rim as in the report."
+
+# Checked: the loft alone has the volume 449 728 of bugs/elbow-of-two-circles-along-two-guides-of-a-line-an-arc-and-a-line (the same loft).
+# Fillet 1 fails in the intersection of its blend with the twin face of its support on the same surface
+# (NotConverged, a touch along the contact curve without a hint); the state is the loft.
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.IntersectionFailed"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 12
+edges = 22
+vertices = 12
+genus = 0
+volume = 449728.0528536592
+area = 33854.78925006743
+centroid = [-20.100335824205338, -0.0000000000000016374675146176541, 56.18936096301846]
+
+[budget]
+surface_evaluations = 330000
+subdivision_pairs = 17500
+newton_solves = 4700

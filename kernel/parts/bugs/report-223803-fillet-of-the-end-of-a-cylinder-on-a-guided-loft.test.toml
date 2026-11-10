@@ -1,0 +1,25 @@
+description = "Bug report 2026-11-08-223803: a loft from a circle of radius 31.364 on Top to one of radius 29.888 on a plane 80 to the side of Right, along two guides drawn on Front, each a line, an arc and a line; a cylinder of radius 26.074 extruded 74 from Right into the loft (Extrude 2), the rim of its free end rounded with r = 25 (Fillet 3). Reported: Fillet 3 took 3 s."
+
+# Checked: the cylinder adds 535 553 - 449 728 = 85 825 to the loft. Its round of r = 25 on the rim of radius
+# 26.074 removes (1 - pi/4) r^2 = 134.1 mm^2 about the axis at 26.074 - 0.2234 r = 20.49 (Pappus), 17 266;
+# so 103 091 of the cylinder lie outside the loft, 48.3 of its 74 at 2 136 per mm: the loft is about 26 wide there.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 16
+edges = 31
+vertices = 17
+genus = 0
+volume = 535553.0090653073
+area = 40133.64995006409
+centroid = [-9.53721661442703, -0.9905838443932812, 56.93746699829952]
+
+[budget]
+surface_evaluations = 29000
+subdivision_pairs = 4000
+marching_steps = 210
+newton_solves = 1100
+
+[budget.time_ms]
+"Fillet 3" = 40

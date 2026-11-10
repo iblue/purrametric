@@ -1,0 +1,26 @@
+description = "Bug report 2026-11-09-021225: the part of report 224412 without its fillet; the rim of the end cap of the loft rounded with r = 3 (Fillet 6), then the edge between the side of Line 1 and the top of the extrusion with r = 33 (Fillet 7). Reported: Fillet 7 took 1.2 s though it touches only the faces of the extrusion."
+
+# Checked: from 635 706 after Extrude 3, the round of r = 3 on the rim of the end cap (radius 29.9) removes about
+# 0.2146 * 9 * 2 pi 29.9 = 363 and the round of r = 33 the rest, 14 409 = 0.2146 * 33^2 * 61.7: an edge of 61.7.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 22
+edges = 48
+vertices = 28
+genus = 0
+volume = 620934.6868186472
+area = 47598.46978746619
+centroid = [-16.17781932777533, -16.786331224886364, 58.22737812168972]
+
+[budget]
+surface_evaluations = 115000
+subdivision_pairs = 3300
+marching_steps = 180
+newton_solves = 2100
+
+[budget.time_ms]
+"Extrude 3" = 60
+"Fillet 6" = 50
+"Fillet 7" = 50

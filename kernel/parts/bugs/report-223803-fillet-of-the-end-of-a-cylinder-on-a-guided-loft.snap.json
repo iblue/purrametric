@@ -1,0 +1,138 @@
+{
+  "test": "bugs/report-223803-fillet-of-the-end-of-a-cylinder-on-a-guided-loft",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "fe3deffee5e8bbc1",
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 16,
+      "edges": 31,
+      "vertices": 17,
+      "genus": 0,
+      "volume": 535553.0090653073,
+      "area": 40133.64995006409,
+      "centroid": [
+        -9.53721661442703,
+        -0.9905838443932812,
+        56.93746699829952
+      ],
+      "min": [
+        -140.50409015695004,
+        -32.535768121890705,
+        -56.62269029259326
+      ],
+      "max": [
+        102.0872053701488,
+        32.55997708197113,
+        176.23015835832987
+      ],
+      "faceNames": [
+        "Extrude 2 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Circle 2 Left)›)",
+        "Extrude 2 · Side(Sketch 4 / Circle 2)",
+        "Extrude 2 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Circle 2 Left)›)",
+        "Fillet 3 · Blend(Edge(Extrude 2 · Side(Sketch 4 / Circle 2), Extrude 2 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Circle 2 Left)›)))",
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Arc 1, Sketch 3 / Arc 2) ‹Loft 1: Twin, Rank 1›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Arc 1, Sketch 3 / Arc 2) ‹Loft 1: Twin, Rank 2›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 1, Sketch 3 / Line 3) ‹Loft 1: Twin, Rank 1›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 1, Sketch 3 / Line 3) ‹Loft 1: Twin, Rank 2›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 2, Sketch 3 / Line 4) ‹Loft 1: Twin, Rank 1›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 2, Sketch 3 / Line 4) ‹Loft 1: Twin, Rank 2›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 3, Sketch 3 / Arc 1) ‹Loft 1: Twin, Rank 1›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 3, Sketch 3 / Arc 1) ‹Loft 1: Twin, Rank 2›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 4, Sketch 3 / Arc 1) ‹Loft 1: Twin, Rank 1›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 4, Sketch 3 / Arc 1) ‹Loft 1: Twin, Rank 2›",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 16,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 4,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 16514,
+        "FaceIntersections": 32,
+        "Projections": 366,
+        "QuadratureIntervals": 56,
+        "SubdivisionPairs": 1376,
+        "SurfaceEvaluations": 1996,
+        "SurfaceIntersections": 32
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 39,
+        "Classifications": 30,
+        "CurveEvaluations": 72574,
+        "CurveSurfaceIntersections": 19,
+        "FaceIntersections": 18,
+        "LeafCopies": 15,
+        "MarchingSteps": 160,
+        "NewtonSolves": 892,
+        "NewtonSteps": 1505,
+        "NotConverged": 7,
+        "Projections": 1430,
+        "QuadratureIntervals": 96,
+        "RootSteps": 540,
+        "SubdivisionPairs": 362,
+        "SurfaceEvaluations": 19332,
+        "SurfaceIntersections": 18
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "Classifications": 5,
+        "CurveEvaluations": 24792,
+        "CurveSurfaceIntersections": 1,
+        "LeafCopies": 5,
+        "MarchingSteps": 32,
+        "NewtonSolves": 140,
+        "NewtonSteps": 216,
+        "NotConverged": 2,
+        "Projections": 103,
+        "QuadratureIntervals": 96,
+        "RootSteps": 24,
+        "SubdivisionPairs": 1906,
+        "SurfaceEvaluations": 5465,
+        "SurfaceIntersections": 9
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+description = "Bug report 2026-11-08-224626: the part of report 224412 without its fillet; the edge where the side of Line 1 of the extrusion meets the side face of the loft along the arcs of both guides rounded with r = 6 (Fillet 5). Reported: Fillet 5 does not build and is slow."
+
+# Checked: the state is that after Extrude 3, the volume of bugs/edge-of-a-block-rounded-against-a-side-that-
+# cuts-a-guided-loft-in-a-loop before its fillet. Fillet 5 fails in the intersection of its blend with the twin
+# face of its support on the same surface (NotConverged, a touch along the contact curve without a hint).
+
+[fails]
+feature = "Fillet 5"
+error = "Operation.Blend.IntersectionFailed"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 19
+edges = 41
+vertices = 24
+genus = 0
+volume = 635706.0219586578
+area = 49182.531337478846
+centroid = [-15.9942692895017, -18.474923309374724, 58.01982935027752]
+
+[budget]
+surface_evaluations = 105000
+subdivision_pairs = 15500
+marching_steps = 250
+newton_solves = 3900
+
+[budget.time_ms]
+"Extrude 3" = 60
+"Fillet 5" = 100

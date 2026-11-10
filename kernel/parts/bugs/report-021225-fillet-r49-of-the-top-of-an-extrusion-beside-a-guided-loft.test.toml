@@ -1,0 +1,25 @@
+description = "Bug report 2026-11-09-021225 with Fillet 7 at r = 49 instead of 33: a parameter line of the round runs a long way within the tolerance along the side face of the loft. It took 4 to 6.6 s."
+
+# Checked: as for r = 33, the round of r = 49 removes 31 716 = 0.2146 * 49^2 * 61.6, the same edge of 61.6.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 21
+edges = 45
+vertices = 26
+genus = 0
+volume = 603627.9254543489
+area = 46582.711239277814
+centroid = [-16.453751436414866, -14.829564701248799, 58.31767026644979]
+
+[budget]
+surface_evaluations = 145000
+subdivision_pairs = 5000
+marching_steps = 560
+newton_solves = 3200
+
+[budget.time_ms]
+"Extrude 3" = 60
+"Fillet 6" = 50
+"Fillet 7" = 120
