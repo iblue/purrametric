@@ -4763,7 +4763,7 @@ fn split_region(
             .iter()
             .position(|r| holds(world, surface, &r.loops[0], probe))
             .unwrap_or(0);
-        let ring = oriented_on_chord(world, traced, (piece, facing), &regions[holder], ring);
+        let ring = oriented_ring(world, traced, (piece, facing), &regions[holder], ring);
         regions[holder].loops.push(vec![ring.reversed()]);
         regions.push(Region {
             piece,
@@ -4885,27 +4885,60 @@ fn rings_of_open_cuts(
     rings
 }
 
-/// The closed cut `ring` on a piece, in the direction in which it bounds the region inside it, as the rim of the region
-/// `holder` around it shows. On a blend of a circle the direction of a closed cut is that of a traced intersection, the
-/// cross product of the normals, which is this one. A chord folds to a plane or a cone, whose cuts with an analytic
-/// surface come in closed form with a direction of their own: a hole through the band of a chamfer is an ellipse in the
-/// sense of its parameter.
+/// The closed cut `ring` on a piece, in the direction in which it bounds the region inside it: with that region on its
+/// left seen from the normal of the face, counterclockwise in the parameter plane of a face that faces outward and
+/// clockwise in that of one that faces inward, which is seen mirrored there
+/// ([`pm_oriented_geometry::OrientedFaceRef::is_uv_mirrored`]).
 ///
-/// Decision: only on a chord. Rejected: asking on every piece, a classification per ring that a circle does not need.
+/// The sense of the ring is that of its polygon through [`WINDING_SAMPLES`] points in the parameter plane, the sign
+/// of the area of that polygon, exactly: the polygon stands in for the ring as in [`winds_around`]. Where the ring
+/// closes no polygon there (it runs around a periodic surface) or its polygon has no area, the rim of the region
+/// `holder` around it decides by a classification: it lies outside the ring.
+///
+/// Decision: every ring is asked. The direction of a closed cut says nothing by itself: a traced intersection runs
+/// along the cross product of the normals of the two surfaces, which bounds the inside of the ring only where the
+/// normal of the other surface points out of it, as that of a cylinder in a right-handed frame does; the wall of a
+/// hole in the mirror image of a body has it turned around ([`pm_geometry::SurfaceEval::transformed`]), and a cut in
+/// closed form (a hole through the band of a chamfer, an ellipse on its plane or cone) runs in the sense of its own
+/// parameter. Rejected: asking only on a chord and taking the direction of the trace on a circle, which ran the ring
+/// of such a hole the wrong way round, both lanes of its edge in one direction; and the classification for every
+/// ring, a projection per lane of the ring where the sign of an area tells the same.
 ///
 /// # Cost
-/// A classification of a point against the ring on a chord; O(pieces) otherwise.
-fn oriented_on_chord(
+/// [`WINDING_SAMPLES`] evaluations of the curve of the ring in the parameter plane; a classification of a point
+/// against the ring only where its polygon does not tell.
+fn oriented_ring(
     world: &World,
     traced: &Traced,
     (piece, facing): (usize, Facing),
     holder: &Region,
     ring: PlannedLane,
 ) -> PlannedLane {
-    if traced.pieces.get(piece).is_none_or(|p| p.blended.contacts_tangential()) {
-        return ring;
-    }
     let surface = &traced.sheet.pieces[piece].surface;
+    if !is_around(surface, loop_drift(world, std::slice::from_ref(&ring))) {
+        let e = world.edge(ring.edge);
+        let polygon = (0..WINDING_SAMPLES).map(|k| {
+            let t = match ring.direction {
+                Direction::Along => part_bound(e.t0(), e.t1(), WINDING_SAMPLES, k),
+                Direction::Against => part_bound(e.t1(), e.t0(), WINDING_SAMPLES, k),
+            };
+            ring.pcurve.eval(t)
+        });
+        let sense = compare_exact(
+            Vec2::signed_area(polygon),
+            0.0,
+            "the area of the polygon that stands in for a ring, exactly: its sign is the sense of that polygon",
+        );
+        let outward = match facing {
+            Facing::Outward => true,
+            Facing::Inward => false,
+        };
+        match sense {
+            Ordering::Greater => return if outward { ring } else { ring.reversed() },
+            Ordering::Less => return if outward { ring.reversed() } else { ring },
+            Ordering::Equal => {}
+        }
+    }
     let Some(rim) = holder.loops[0].first() else {
         return ring;
     };

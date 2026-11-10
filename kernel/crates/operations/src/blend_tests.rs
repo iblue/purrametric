@@ -73,6 +73,9 @@ fn fillet_with(
 }
 
 /// Blends the chains of their cross sections on `body`, naming every face after its edge or vertex as the feature does.
+/// The same blend of the mirror image of the body, in a copy of the world, must end the same way
+/// ([`assert_mirrored_alike`]): a reflection reverses the handedness of every frame and the facing of every face,
+/// which no result may depend on.
 fn blend_sections(
     world: &mut World,
     body: BodyId,
@@ -88,7 +91,7 @@ fn blend_sections(
             skip_unblendable: false,
         })
         .collect();
-    blend(world, body, &specs, options, |w: &World, cell| {
+    let name = |w: &World, cell: BlendCell| {
         let source: Vec<Name> = match cell {
             BlendCell::Blend(e) => w.edge(e).name().cloned().into_iter().collect(),
             BlendCell::Corner(v) => w.vertex(v).name().cloned().into_iter().collect(),
@@ -104,7 +107,71 @@ fn blend_sections(
             BlendCell::End(..) => Token::End,
         };
         Some(Name::created(feature.clone(), token, source))
-    })
+    };
+    // The sides of a chamfer are those of the direction of its chain seen from outside the material, which a
+    // reflection exchanges: the image of the body takes the offsets the other way round.
+    let swapped: Vec<BlendChainSpec> = specs
+        .iter()
+        .map(|spec| BlendChainSpec {
+            section: BlendSection::swapped(&spec.section),
+            ..spec.clone()
+        })
+        .collect();
+    let mut mirrored = world.clone();
+    mirrored.transform_body(body, &boolean_tests::mirror());
+    let image = blend(&mut mirrored, body, &swapped, options.clone(), name);
+    let result = blend(world, body, &specs, options, name);
+    assert_mirrored_alike(world, &result, &mut mirrored, &image, body);
+    result
+}
+
+/// Asserts that the blend of the mirror image of `body` (`image`, in `mirrored`) ended as the blend of the body
+/// (`result`, in `world`): with an error of the same kind, or with a body of as many faces, edges and vertices, that
+/// passes the full check if the body does, and has its volume.
+fn assert_mirrored_alike(
+    world: &World,
+    result: &Result<BlendResult, BlendError>,
+    mirrored: &mut World,
+    image: &Result<BlendResult, BlendError>,
+    body: BodyId,
+) {
+    let (Ok(_), Ok(_)) = (result, image) else {
+        let kind = |r: &Result<BlendResult, BlendError>| r.as_ref().err().map(std::mem::discriminant);
+        assert_eq!(
+            kind(image),
+            kind(result),
+            "the blend of the mirror image ends with {image:?}, that of the body with {result:?}"
+        );
+        return;
+    };
+    let counts = |w: &World| {
+        let b = w.body(body);
+        (b.faces().count(), b.edges().count(), b.vertices().count())
+    };
+    assert_eq!(
+        counts(mirrored),
+        counts(world),
+        "the faces, edges and vertices of the mirror image"
+    );
+    // A world whose names another test of the blend reads stays as it is: the names go to a copy.
+    let mut named = world.clone();
+    name_all(&mut named);
+    name_all(mirrored);
+    let valid = named.deep_check(Some(body));
+    if valid.is_empty() {
+        assert_eq!(
+            mirrored.deep_check(Some(body)),
+            vec![],
+            "the full check of the mirror image"
+        );
+    }
+    let volume = |w: &World| w.body(body).mass_properties(VOLUME_TARGET * 1000.0).map(|m| m.volume);
+    if let (Ok(v), Ok(m)) = (volume(&named), volume(mirrored)) {
+        assert!(
+            (m - v).abs() <= 1e-6 * v.abs(),
+            "the volume {m} of the mirror image against {v}"
+        );
+    }
 }
 
 /// Checks the body after a blend: valid topology and geometry, and its volume against `volume`.

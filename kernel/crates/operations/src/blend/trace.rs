@@ -1926,6 +1926,41 @@ fn cross_circle_about(surface: &Surface, centre: Vec3, radius: f64) -> Option<Ve
     }
 }
 
+/// Whether `face`, a round of `radius`, is convex: its ball lies in the material, so that its normal out of the
+/// material points away from the path of the centre of its ball ([`spine_of_round`]). Read at one place of the face,
+/// where its first lane starts: a round bends one way everywhere. Empty for a face that is no such round.
+///
+/// Decision: from the normal of the face against its path, not from its facing. The facing says which way the normal
+/// of the surface points, and that normal points away from the path only for a surface as a blend builds it: the
+/// image of a round under a reflection keeps its parameters and turns the normal of its surface around
+/// ([`pm_geometry::SurfaceEval::transformed`]), so a convex round of a mirrored body faces `Inward`. Rejected: the
+/// facing, which took such rounds for those of the other convexity.
+///
+/// # Cost
+/// O(1): one evaluation of the surface and its normal, a foot on a line or a circle.
+fn round_is_convex(face: FaceRef<'_>, radius: f64) -> Option<bool> {
+    let spine = spine_of_round(face.surface(), radius)?;
+    let lane = face.lanes().next()?;
+    let uv = lane.start_uv();
+    let point = face.surface().eval(uv.x, uv.y);
+    let foot = match &spine {
+        Curve::Line(line) => line.eval((point - line.eval(0.0)).dot(line.direction())),
+        Curve::Circle(circle) => {
+            let frame = circle.frame();
+            let radial = (point - frame.origin()).perpendicular_to(frame.z()).normalized()?;
+            frame.origin() + radial * circle.radius()
+        }
+        _ => unreachable!("the path of the ball of a round is a line or a circle"),
+    };
+    let away = compare_exact(
+        (point - foot).dot(face.normal(uv)),
+        0.0,
+        "a point of a round against the path of its ball, a radius away along its normal or against it: ±r, far \
+         from the rounding",
+    );
+    Some(away == Ordering::Greater)
+}
+
 /// The path of the centre of the ball of a face that is a round of `radius` ([`cross_circle_about`]): the axis of a
 /// cylinder, the middle circle of a torus, the line of the centres of a blend surface over a line.
 /// Empty for every other surface or where the radius differs, within the linear resolution. A ball of that radius
@@ -2045,13 +2080,14 @@ fn inherited_corner(
     let e = world.edge(edges[i].1);
     let u = if end == 0 { e.t0() } else { e.t1() };
     let centre = blends[i].blended.centre_at(u);
-    let expected_facing = if chain.convex { Facing::Outward } else { Facing::Inward };
     let old: Vec<_> = mitre.faces().collect();
     // Rounds of the other convexity at the mitre leave no corner for a sphere: the ball of the new round lies on the
     // other side of the faces and touches both tangentially, with no curve to cap it at; the corner needs a patch of
     // its own, a three-sided surface between the three rounds.
     for face in &old {
-        if face.facing() != expected_facing || cross_circle_about(face.surface(), centre, radius).is_none() {
+        if round_is_convex(*face, radius) != Some(chain.convex)
+            || cross_circle_about(face.surface(), centre, radius).is_none()
+        {
             return Err(unsupported());
         }
     }
@@ -2116,9 +2152,10 @@ fn inherited_corner(
 }
 
 /// The earlier rounds among the faces of `edge` on which the ball of `chain` stands still: rounds of its section,
-/// facing as the chain is convex. On such a round the offset of the support by the radius is the path of the centre of
-/// its ball ([`spine_of_round`]), and every ball of the chain that touches the round lies on that path; if the other
-/// support meets it in a point, no ball rolls along the edge, which has no cross section ([`surface_failure`]).
+/// convex as the chain is ([`round_is_convex`]). On such a round the offset of the support by the radius is the path
+/// of the centre of its ball ([`spine_of_round`]), and every ball of the chain that touches the round lies on that
+/// path; if the other support meets it in a point, no ball rolls along the edge, which has no cross section
+/// ([`surface_failure`]).
 ///
 /// # Cost
 /// O(1), the two faces of the edge.
@@ -2126,14 +2163,12 @@ fn rounds_under_a_standing_ball(world: &World, edge: EdgeId, chain: &Chain) -> V
     let Some(radius) = chain.section.constant_size() else {
         return Vec::new();
     };
-    let facing = if chain.convex { Facing::Outward } else { Facing::Inward };
     world
         .edge(edge)
         .faces()
         .filter(|f| {
-            f.facing() == facing
-                && matches!(f.blend(), Some(BlendKind::Section(section)) if section == &chain.section)
-                && spine_of_round(f.surface(), radius).is_some()
+            matches!(f.blend(), Some(BlendKind::Section(section)) if section == &chain.section)
+                && round_is_convex(*f, radius) == Some(chain.convex)
         })
         .map(|f| f.id())
         .collect()

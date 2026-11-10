@@ -101,20 +101,20 @@
       "feature": "Fillet 7",
       "counters": {
         "BlendSections": 553,
-        "Classifications": 26,
-        "CurveEvaluations": 48571,
+        "Classifications": 27,
+        "CurveEvaluations": 48717,
         "CurveSurfaceIntersections": 13,
         "Fits": 6,
         "LeafCopies": 9,
         "MarchingSteps": 532,
-        "NewtonSolves": 2185,
-        "NewtonSteps": 3963,
+        "NewtonSolves": 2199,
+        "NewtonSteps": 3967,
         "NotConverged": 121,
-        "Projections": 2486,
+        "Projections": 2515,
         "QuadratureIntervals": 429,
-        "RootSteps": 4864,
+        "RootSteps": 4872,
         "SubdivisionPairs": 2298,
-        "SurfaceEvaluations": 86806,
+        "SurfaceEvaluations": 86918,
         "SurfaceIntersections": 2
       }
     }

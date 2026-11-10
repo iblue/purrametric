@@ -11,7 +11,7 @@ use pm_geometry::{
     Circle, Curve, CurveEval, ExtrusionSurface, Frame, KnotVector, Line, Line2, Nurbs, PCurve, Plane, Surface,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Quadrature, Vec3, asin, sin_cos, sqrt};
+use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Quadrature, Transform, Vec3, asin, sin_cos, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckError, CheckScope, Direction, Facing, LaneSpec, LoopSpec, World};
 
@@ -121,11 +121,35 @@ fn assert_no_slits(world: &World, result: &BooleanResult) {
     }
 }
 
+/// The reflection of the cross-check of [`run`], in the plane x = 0: it negates one coordinate exactly, so the images
+/// of the operands meet exactly as the operands do, also where a test places them at the limit of a tolerance, and
+/// only the handedness differs.
+pub(crate) fn mirror() -> Transform {
+    Transform::from_reflection(Vec3::ZERO, Vec3::X)
+}
+
 /// Runs the boolean and checks the result: valid topology and geometry without slits, and the volumes of the bodies.
+/// The same boolean of the mirror images of the operands, in a copy of the world, must give bodies of the same
+/// volumes: a reflection reverses the handedness of every frame and the facing of every face, which no result may
+/// depend on.
 fn run(world: &mut World, target: BodyId, tools: &[BodyId], op: BoolOp, volumes: &[f64]) -> BooleanResult {
+    let mut mirrored = world.clone();
+    for &body in std::iter::once(&target).chain(tools) {
+        mirrored.transform_body(body, &mirror());
+    }
+    let image = mirrored
+        .boolean(target, tools, op)
+        .expect("the boolean of the mirror images succeeds");
+    checked(&mut mirrored, &image, volumes);
     let result = world.boolean(target, tools, op).expect("the boolean succeeds");
+    checked(world, &result, volumes);
+    result
+}
+
+/// Checks the result of a boolean: valid topology and geometry without slits, and the volumes of the bodies.
+fn checked(world: &mut World, result: &BooleanResult, volumes: &[f64]) {
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
-    assert_no_slits(world, &result);
+    assert_no_slits(world, result);
     name_all(world);
     for &b in &result.bodies {
         assert_eq!(world.deep_check(Some(b)), vec![], "the full check of {b:?}");
@@ -148,7 +172,6 @@ fn run(world: &mut World, target: BodyId, tools: &[BodyId], op: BoolOp, volumes:
     for (g, w) in got.iter().zip(&want) {
         assert!((g - w).abs() <= 1e-6 * w.max(1.0), "volume {g} against {w}");
     }
-    result
 }
 
 #[test]
