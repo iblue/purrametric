@@ -14,9 +14,7 @@ use pm_numerics::{
     Box2, Box3, BoxTree, Range, Roots, UpperBound, Vec2, Vec3, clamp_exact, compare_exact, larger_exact, smaller_exact,
 };
 
-use super::{
-    BlendSurface, CHORD_PLACE_REACH, SHAPE_COORDINATES, SectionCircle, SectionFit, SectionPoint, section_derivatives,
-};
+use super::{BlendSurface, CHORD_PLACE_REACH, SectionCircle, SectionFit, SectionPoint, section_derivatives};
 use crate::bernstein::derivative_coefficient_ranges;
 use crate::eval::SurfaceEval;
 use crate::pieces::PIECE_POINTS;
@@ -169,12 +167,10 @@ impl SpanIndex {
 /// # Cost
 /// A conversion of the piece to Bézier points with the sums of their magnitudes and a cut on midpoints, no allocation.
 pub(super) fn centre_rounding_of(fit: &SectionFit, centres: &[Vec3; PIECE_POINTS], span: (f64, f64)) -> UpperBound {
-    let piece = fit.shape.piece((span.0 + span.1) / 2.0);
-    let breaks = fit.shape.breaks();
-    let shape = fit.shape.bezier_ranges::<SHAPE_COORDINATES>(piece);
-    let ranges: [[Range; 3]; PIECE_POINTS] = shape.map(|p| [p[0], p[1], p[2]]);
+    let piece = fit.piece_ranges((span.0 + span.1) / 2.0);
+    let ranges: [[Range; 3]; PIECE_POINTS] = piece.points.map(|p| [p[0], p[1], p[2]]);
     let mut rounding = UpperBound::ZERO;
-    derivative_coefficient_ranges::<3, 1>(&ranges, (breaks[piece], breaks[piece + 1]), span, |_, cut| {
+    derivative_coefficient_ranges::<3, 1>(&ranges, piece.range, span, |_, cut| {
         for (point, range) in centres.iter().zip(cut) {
             rounding = rounding.larger(reach_length(range, *point));
         }

@@ -610,6 +610,49 @@ pub struct SectionFit {
     /// chunk; an entry costs a conversion to Bézier points and two steps of de Casteljau once, each question afterwards
     /// an atomic load and the copy of the 624 bytes.
     hulls: Cache<Box<[Cache<SpanHull>]>>,
+    /// Per piece of `shape` its Bézier points and those of its hodograph as ranges that hold those of the datum
+    /// ([`PieceRanges`]): the table on first use, an entry when its piece is first asked for. Used through
+    /// [`SectionFit::piece_ranges`].
+    ///
+    /// Decision: kept, not formed per question. The cone of a span and quarter and the bounds of the higher
+    /// derivatives ask for them per region, and the conversion with its sums of magnitudes and the hodograph on ranges
+    /// cost about as much as the rest of a cone (measured: the cone of a blend over a region ×2.6 without the table).
+    ///
+    /// # Cost
+    /// 1.6 KB per piece, about 28 KB for a chunk of 35 spans (18 pieces), allocated with the first question; an entry
+    /// costs one conversion and one hodograph on ranges once, each question afterwards an atomic load.
+    pieces: Cache<Box<[Cache<PieceRanges>]>>,
+    /// Per span of `shape` the bounds of the derivatives up to the fourth of the centre and the axes over it
+    /// ([`SectionFit::higher_bounds_over`]), in the order of [`Pieces::span_numbered`]: the table on first use, an entry
+    /// when its span is first asked for whole.
+    ///
+    /// Decision: kept for whole spans. A region of the search that covers spans asks for them whole, and a span is half
+    /// a piece, whose cuts on ranges in five orders cost more than the rest of the bounds.
+    ///
+    /// # Cost
+    /// 80 bytes per span; an entry costs the cuts once, each question afterwards an atomic load.
+    span_bounds: Cache<Box<[Cache<HigherShapeBounds>]>>,
+}
+
+/// Bounds of the derivatives of the centre and the axes of a fit over a range of u: per order k ≤ 4 of |M⁽ᵏ⁾| and of
+/// √(|X⁽ᵏ⁾|² + |Y⁽ᵏ⁾|²), or |X⁽ᵏ⁾| on a chord.
+type HigherShapeBounds = [[UpperBound; 5]; 2];
+
+/// The Bézier points of a piece of the centre and the axes of a fit ([`SectionFit::shape`]) and those of its hodograph,
+/// as ranges that hold those of the datum, the coefficients of the piece ([`Pieces::bezier_ranges`]; the hodograph
+/// the differences times the degree over the width of the piece on ranges rounded outward), with the range of the
+/// piece.
+///
+/// Invariant: `points` hold the Bézier points of the exact piece over `range`, `rates` those of its derivative.
+/// Established by [`SectionFit::piece_ranges`].
+///
+/// # Cost
+/// 1.6 KB, `Copy`.
+#[derive(Clone, Copy, Debug)]
+struct PieceRanges {
+    range: (f64, f64),
+    points: [[Range; SHAPE_COORDINATES]; PIECE_POINTS],
+    rates: [[Range; SHAPE_COORDINATES]; PIECE_DEGREE],
 }
 
 impl SectionFit {
@@ -629,6 +672,8 @@ impl SectionFit {
             limit,
             spans: Cache::new(),
             hulls: Cache::new(),
+            pieces: Cache::new(),
+            span_bounds: Cache::new(),
         }
     }
 
@@ -660,6 +705,81 @@ impl SectionFit {
             .hulls
             .get_or_build(|| (0..self.spline.span_count()).map(|_| Cache::new()).collect());
         *table[k].get_or_build(|| hull_of(x, y))
+    }
+
+    /// The ranges of the piece of `shape` that holds t ([`PieceRanges`]), kept.
+    ///
+    /// # Preconditions
+    /// t lies within the range of the spline.
+    ///
+    /// # Cost
+    /// A binary search in the breaks; a conversion with the sums of magnitudes and a hodograph on ranges the first
+    /// time.
+    fn piece_ranges(&self, t: f64) -> &PieceRanges {
+        let piece = self.shape.piece(t);
+        let table = self
+            .pieces
+            .get_or_build(|| (0..self.shape.breaks().len() - 1).map(|_| Cache::new()).collect());
+        table[piece].get_or_build(|| {
+            let breaks = self.shape.breaks();
+            let range = (breaks[piece], breaks[piece + 1]);
+            let points = self.shape.bezier_ranges::<SHAPE_COORDINATES>(piece);
+            let mut rates = [[Range::point(0.0); SHAPE_COORDINATES]; PIECE_DEGREE];
+            // The hodograph with the cut to the whole piece, which keeps the ranges as derived.
+            derivative_coefficient_ranges::<SHAPE_COORDINATES, 2>(&points, range, range, |k, c| {
+                if k == 1 {
+                    rates.copy_from_slice(c);
+                }
+            });
+            PieceRanges { range, points, rates }
+        })
+    }
+
+    /// The bounds of the derivatives up to the fourth of the centre and the axes over [a, b] within one span
+    /// ([`HigherShapeBounds`]): the piece that holds it as ranges ([`SectionFit::piece_ranges`]), derived whole and cut
+    /// to [a, b] on ranges rounded outward ([`derivative_coefficient_ranges`]), the largest lengths of the
+    /// coefficients, rounded up; kept where [a, b] is a whole span. `chord` says whether the axes are a chord's.
+    ///
+    /// # Preconditions
+    /// a ≤ b within one span of the spline; `chord` is the same for every question to this fit.
+    ///
+    /// # Cost
+    /// A binary search; the hodographs and cuts of five orders on ranges where [a, b] is no whole span, or the first
+    /// time.
+    fn higher_bounds_over(&self, a: f64, b: f64, chord: bool) -> HigherShapeBounds {
+        let bounds = |a: f64, b: f64| {
+            let piece = self.piece_ranges((a + b) / 2.0);
+            let (x, y) = piece.range;
+            let part = (
+                larger_exact(a, x, "a part within its piece; a tie changes nothing"),
+                smaller_exact(b, y, "a part within its piece; a tie changes nothing"),
+            );
+            let mut out = [[UpperBound::ZERO; 5]; 2];
+            derivative_coefficient_ranges::<SHAPE_COORDINATES, 5>(&piece.points, (x, y), part, |k, coefficients| {
+                for c in coefficients {
+                    out[0][k] = out[0][k].larger(UpperBound::length_over([c[0], c[1], c[2]]));
+                    let along = if chord {
+                        UpperBound::length_over([c[3], c[4], c[5]])
+                    } else {
+                        UpperBound::length_over([c[3], c[4], c[5], c[6], c[7], c[8]])
+                    };
+                    out[1][k] = out[1][k].larger(along);
+                }
+            });
+            out
+        };
+        let (k, x, y) = self.shape.span_numbered((a + b) / 2.0);
+        if !equal_exact(
+            &[a, b],
+            &[x, y],
+            "a range against the boundaries of the span that holds it: only the same bits are the whole span",
+        ) {
+            return bounds(a, b);
+        }
+        let table = self
+            .span_bounds
+            .get_or_build(|| (0..self.shape.span_count()).map(|_| Cache::new()).collect());
+        *table[k].get_or_build(|| bounds(x, y))
     }
 }
 
@@ -3950,14 +4070,7 @@ impl BlendSurface {
     /// A conversion to Bézier points and four steps of de Casteljau, no allocation.
     fn span_net(&self, a: f64, b: f64) -> Option<SpanNet> {
         let (chunk, ra, rb) = self.span_in_chunk(a, b)?;
-        let piece = chunk.shape.piece((ra + rb) / 2.0);
-        let breaks = chunk.shape.breaks();
-        Some(SpanNet::of(
-            &chunk.shape.bezier_ranges(piece),
-            (breaks[piece], breaks[piece + 1]),
-            ra,
-            rb,
-        ))
+        Some(SpanNet::of(chunk.piece_ranges((ra + rb) / 2.0), ra, rb))
     }
 
     /// The patch over [a, b] × `arc` from the control points `hull` of the span [a, b] ([`BlendSurface::span_hull`]).
@@ -4055,16 +4168,7 @@ impl BlendSurface {
         // error, and the roundings of the cone itself ([`NET_ROUNDINGS`]), with A and B of the net (the placement keeps
         // lengths up to the rounding counted there).
         let up = UpperBound::new;
-        let along_size = net
-            .rates
-            .iter()
-            .map(|r| UpperBound::length(r.centre) + UpperBound::length(r.x) + UpperBound::length(r.y))
-            .fold(UpperBound::ZERO, UpperBound::larger);
-        let across_size = net
-            .points
-            .iter()
-            .map(|p| UpperBound::length(p.x) + UpperBound::length(p.y))
-            .fold(UpperBound::ZERO, UpperBound::larger);
+        let (along_size, across_size) = (net.along_size, net.across_size);
         let noise = net.rate_rounding * (across_size + net.point_rounding)
             + along_size * net.point_rounding
             + up(NET_ROUNDINGS * f64::EPSILON / 2.0) * (along_size * across_size);
@@ -4119,34 +4223,34 @@ struct SpanNet {
     point_rounding: UpperBound,
     /// A bound of |ΔM′| + |ΔX′| + |ΔY′| of a rate of `rates` from the exact one, in mm per unit of u.
     rate_rounding: UpperBound,
+    /// The largest |M′| + |X′| + |Y′| of a rate of `rates`.
+    along_size: UpperBound,
+    /// The largest |X| + |Y| of a point of `points`.
+    across_size: UpperBound,
 }
 
 impl SpanNet {
-    /// The net over [a, b] of the piece over `range` with the Bézier points `points`, as ranges that hold those of the
-    /// datum ([`Pieces::bezier_ranges`]): the piece and its hodograph cut to [a, b] on ranges rounded outward
-    /// ([`derivative_coefficient_ranges`]), their midpoints as the net and the reach of the ranges from them as its
-    /// rounding. So the bound of the rounding comes from the data, the coefficients of the piece, however the
-    /// conversion and the cut are conditioned.
+    /// The net over [a, b] of the piece `piece` ([`PieceRanges`]): its points and its rates cut to [a, b] on ranges
+    /// rounded outward ([`derivative_coefficient_ranges`]), their midpoints as the net and the reach of the ranges from
+    /// them as its rounding. So the bound of the rounding comes from the data, the coefficients of the piece, however
+    /// the conversion and the cut are conditioned.
     ///
     /// # Preconditions
-    /// [a, b] ⊆ `range`, which has a positive width.
+    /// [a, b] ⊆ the range of the piece, which has a positive width.
     ///
     /// # Cost
-    /// A hodograph on ranges and two cuts on midpoints of the piece and of its hodograph, no allocation.
-    fn of(points: &[[Range; SHAPE_COORDINATES]; PIECE_POINTS], range: (f64, f64), a: f64, b: f64) -> SpanNet {
+    /// Two cuts on midpoints, of the points and of the rates, and a length per vector; no allocation.
+    fn of(piece: &PieceRanges, a: f64, b: f64) -> SpanNet {
         let mut net = SpanNet {
             points: [SectionShape::ZERO; PIECE_POINTS],
             rates: [SectionShape::ZERO; PIECE_DEGREE],
             point_rounding: UpperBound::ZERO,
             rate_rounding: UpperBound::ZERO,
+            along_size: UpperBound::ZERO,
+            across_size: UpperBound::ZERO,
         };
-        derivative_coefficient_ranges::<SHAPE_COORDINATES, 2>(points, range, (a, b), |k, coefficients| {
-            let (slots, rounding) = if k == 0 {
-                (&mut net.points[..], &mut net.point_rounding)
-            } else {
-                (&mut net.rates[..], &mut net.rate_rounding)
-            };
-            for (slot, ranges) in slots.iter_mut().zip(coefficients) {
+        let middles = |slots: &mut [SectionShape], rounding: &mut UpperBound, cut: &[[Range; SHAPE_COORDINATES]]| {
+            for (slot, ranges) in slots.iter_mut().zip(cut) {
                 let middles = ranges.map(|r| (r.lo() + r.hi()) / 2.0);
                 let reach: [UpperBound; SHAPE_COORDINATES] = std::array::from_fn(|d| ranges[d].reach_from(middles[d]));
                 // The sum of the lengths of the reaches of M, X and Y.
@@ -4159,7 +4263,24 @@ impl SpanNet {
                 *rounding = rounding.larger(off);
                 *slot = SectionShape::of_coordinates(middles);
             }
+        };
+        derivative_coefficient_ranges::<SHAPE_COORDINATES, 1>(&piece.points, piece.range, (a, b), |_, cut| {
+            middles(&mut net.points, &mut net.point_rounding, cut)
         });
+        derivative_coefficient_ranges::<SHAPE_COORDINATES, 1>(&piece.rates, piece.range, (a, b), |_, cut| {
+            middles(&mut net.rates, &mut net.rate_rounding, cut)
+        });
+        let length = UpperBound::length;
+        net.along_size = net
+            .rates
+            .iter()
+            .map(|r| length(r.centre) + length(r.x) + length(r.y))
+            .fold(UpperBound::ZERO, UpperBound::larger);
+        net.across_size = net
+            .points
+            .iter()
+            .map(|p| length(p.x) + length(p.y))
+            .fold(UpperBound::ZERO, UpperBound::larger);
         net
     }
 }
@@ -4692,25 +4813,11 @@ impl SurfaceEval for BlendSurface {
                 Ordering::Less | Ordering::Greater => (w[0], w[1]),
             };
             let (chunk, ra, rb) = self.span_in_chunk(a, b)?;
-            // The whole piece of the fit that holds the part: derived whole, then cut.
-            let piece = chunk.shape.piece((ra + rb) / 2.0);
-            let (x, y) = (chunk.shape.breaks()[piece], chunk.shape.breaks()[piece + 1]);
-            let points = chunk.shape.bezier_ranges::<SHAPE_COORDINATES>(piece);
-            let part = (
-                larger_exact(ra, x, "a part within its span; a tie changes nothing"),
-                smaller_exact(rb, y, "a part within its span; a tie changes nothing"),
-            );
-            derivative_coefficient_ranges::<SHAPE_COORDINATES, 5>(&points, (x, y), part, |k, coefficients| {
-                for c in coefficients {
-                    centre[k] = centre[k].larger(UpperBound::length_over([c[0], c[1], c[2]]));
-                    let along = if chord {
-                        UpperBound::length_over([c[3], c[4], c[5]])
-                    } else {
-                        UpperBound::length_over([c[3], c[4], c[5], c[6], c[7], c[8]])
-                    };
-                    axes[k] = axes[k].larger(along);
-                }
-            });
+            let [c, x] = chunk.higher_bounds_over(ra, rb, chord);
+            for k in 0..5 {
+                centre[k] = centre[k].larger(c[k]);
+                axes[k] = axes[k].larger(x[k]);
+            }
         }
         let (mut third, mut fourth) = ([UpperBound::ZERO; 4], [UpperBound::ZERO; 5]);
         if chord {
@@ -7264,13 +7371,16 @@ mod tests {
             .collect();
         let piece = Segment::polynomial(0.0, 1.0, &points);
         let (a, e) = (0.4, 0.4 + 1e-7);
-        let exact: [[Range; SHAPE_COORDINATES]; PIECE_POINTS] =
-            std::array::from_fn(|k| points[k].shape().coordinates().map(Range::point));
-        let net = SpanNet::of(&exact, (0.0, 1.0), a, e);
+        let rates = piece.hodograph();
+        let exact = PieceRanges {
+            range: (0.0, 1.0),
+            points: std::array::from_fn(|k| points[k].shape().coordinates().map(Range::point)),
+            rates: std::array::from_fn(|k| rates.points[k].shape().coordinates().map(Range::point)),
+        };
+        let net = SpanNet::of(&exact, a, e);
         let arc = QuarterArc::new(-1e-7, 1e-7);
         let cone = box_round().quarter_cone(&net, &arc);
         assert!(cone.half_angle() < 0.2, "the cone says something: {cone:?}");
-        let rates = piece.hodograph();
         for i in 0..=SAMPLES {
             for j in 0..=SAMPLES {
                 let u = a + (e - a) * f64::from(i) / f64::from(SAMPLES);
