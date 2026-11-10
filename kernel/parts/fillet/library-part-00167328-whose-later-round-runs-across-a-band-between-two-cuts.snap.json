@@ -21,9 +21,9 @@
         -1.1229613455147813
       ],
       "min": [
-        -85.5,
+        -85.50000000000001,
         -47.856327530351535,
-        -27.964980985754018
+        -27.96498098575402
       ],
       "max": [
         85.5,
@@ -117,7 +117,7 @@
       "counters": {
         "CandidatePairs": 109,
         "Classifications": 164,
-        "CurveEvaluations": 2989,
+        "CurveEvaluations": 3049,
         "CurveSurfaceIntersections": 52,
         "FaceIntersections": 25,
         "LeafCopies": 7,

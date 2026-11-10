@@ -23,7 +23,7 @@
       "min": [
         -116.03750223746756,
         92.73771953821917,
-        -35.0532745621621
+        -35.05327456216211
       ],
       "max": [
         116.03750223746759,
@@ -62,12 +62,12 @@
       "min": [
         -128.88330995074892,
         -73.01910703759582,
-        -39.37370680248655
+        -39.373706802486566
       ],
       "max": [
         128.88330995074892,
         93.96241142596035,
-        31.032354208093306
+        31.03235420809331
       ],
       "faceNames": [
         "Extrude 1 · Side(Sketch 2 / Line 1) ‹Extrude 1: Twin, Rank 1›",
@@ -117,7 +117,7 @@
       "counters": {
         "CandidatePairs": 20,
         "Classifications": 53,
-        "CurveEvaluations": 11181,
+        "CurveEvaluations": 11191,
         "CurveSurfaceIntersections": 104,
         "FaceIntersections": 10,
         "LeafCopies": 12,
@@ -125,9 +125,9 @@
         "NewtonSolves": 1244,
         "NewtonSteps": 1613,
         "NotConverged": 1,
-        "Projections": 1229,
+        "Projections": 1228,
         "QuadratureIntervals": 2579,
-        "RootSteps": 1125,
+        "RootSteps": 1050,
         "SubdivisionPairs": 240,
         "SurfaceEvaluations": 16167,
         "SurfaceIntersections": 10
@@ -137,7 +137,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 121,
-        "CurveEvaluations": 150256,
+        "CurveEvaluations": 150356,
         "CurveSurfaceIntersections": 65,
         "Fits": 35,
         "LeafCopies": 25,
@@ -145,9 +145,9 @@
         "NewtonSolves": 16544,
         "NewtonSteps": 20364,
         "NotConverged": 155,
-        "Projections": 20164,
+        "Projections": 20198,
         "QuadratureIntervals": 2401,
-        "RootSteps": 10367,
+        "RootSteps": 10433,
         "SubdivisionPairs": 6934,
         "SurfaceEvaluations": 268070,
         "SurfaceIntersections": 11

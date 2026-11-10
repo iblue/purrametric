@@ -79,13 +79,13 @@
       ],
       "min": [
         16.0,
-        -83.61506307836441,
+        -83.61506307836443,
         1.9585693563722089
       ],
       "max": [
-        20.0,
+        20.000000000000004,
         -76.60199696485367,
-        10.041430643627798
+        10.0414306436278
       ],
       "faceNames": [
         "Extrude 5 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Right, Sketch 5 / Line 2 Right, Sketch 5 / Line 3 Right, Sketch 5 / Line 4 Right, Sketch 5 / Line 5 Right, Sketch 5 / Line 6 Right, Sketch 5 / Circle 2 Right)›)",
@@ -231,11 +231,11 @@
       "counters": {
         "CandidatePairs": 111,
         "Classifications": 2760,
-        "CurveEvaluations": 22579,
+        "CurveEvaluations": 22589,
         "CurveSurfaceIntersections": 53,
         "FaceIntersections": 29,
         "LeafCopies": 34,
-        "Projections": 9933,
+        "Projections": 9943,
         "RootSteps": 3729,
         "SurfaceEvaluations": 5415,
         "SurfaceIntersections": 29

@@ -27,8 +27,8 @@
       ],
       "max": [
         78.12709814413807,
-        89.59970759499149,
-        119.36927888339284
+        89.5997075949915,
+        119.36927888339285
       ],
       "faceNames": [
         "Fillet 7 · Blend(Edge(Revolve 3 · Side(Sketch 2 / Arc 1), Revolve 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Arc 1 Left)›)))",

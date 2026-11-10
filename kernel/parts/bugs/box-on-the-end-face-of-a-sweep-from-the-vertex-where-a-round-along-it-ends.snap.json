@@ -23,11 +23,11 @@
       "min": [
         -37.0,
         -230.0,
-        -86.67327735251513
+        -86.67327735251514
       ],
       "max": [
         73.64328047142061,
-        167.61307272195322,
+        167.61307272195327,
         86.67327735251514
       ],
       "faceNames": [
@@ -151,7 +151,7 @@
         "LeafCopies": 19,
         "MarchingSteps": 24,
         "NewtonSolves": 666,
-        "NewtonSteps": 690,
+        "NewtonSteps": 733,
         "NotConverged": 71,
         "Projections": 7908,
         "QuadratureIntervals": 2651,

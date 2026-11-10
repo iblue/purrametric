@@ -6,7 +6,7 @@
     "name": "Fillet 21",
     "error": "Operation.Blend.TooBig"
   },
-  "hash": "1f1d4a04080dd8e2",
+  "hash": "063153f388890fe2",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -24,14 +24,14 @@
         40.307938083331685
       ],
       "min": [
-        -124.7914664703947,
+        -124.79146647039472,
         -189.85468467235705,
         -4.194750330029805
       ],
       "max": [
-        70.07561944646825,
-        13.674104627100604,
-        106.00000000000006
+        70.07561944646828,
+        13.674104627100661,
+        106.00000000000009
       ],
       "faceNames": [
         "Extrude 2 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Right, Sketch 5 / Line 2 Right, Sketch 5 / Arc 1 Right, Sketch 5 / Arc 2 Right)›)",
@@ -78,7 +78,7 @@
       "counters": {
         "CandidatePairs": 56,
         "Classifications": 217,
-        "CurveEvaluations": 46395,
+        "CurveEvaluations": 46361,
         "CurveSurfaceIntersections": 79,
         "FaceIntersections": 9,
         "Fits": 8,
@@ -86,9 +86,9 @@
         "MarchingSteps": 184,
         "NewtonSolves": 620,
         "NewtonSteps": 594,
-        "Projections": 2273,
+        "Projections": 2256,
         "QuadratureIntervals": 706,
-        "RootSteps": 2740,
+        "RootSteps": 2698,
         "SubdivisionPairs": 177,
         "SurfaceEvaluations": 21693,
         "SurfaceIntersections": 9
@@ -127,16 +127,16 @@
       "feature": "Fillet 21",
       "counters": {
         "Classifications": 31,
-        "CurveEvaluations": 267092,
+        "CurveEvaluations": 266963,
         "Fits": 38,
         "MarchingSteps": 220,
-        "NewtonSolves": 18073,
-        "NewtonSteps": 28383,
+        "NewtonSolves": 18079,
+        "NewtonSteps": 28394,
         "NotConverged": 1,
-        "Projections": 13918,
+        "Projections": 13861,
         "QuadratureIntervals": 202,
-        "RootSteps": 835,
-        "SurfaceEvaluations": 74672
+        "RootSteps": 714,
+        "SurfaceEvaluations": 74529
       }
     }
   ]

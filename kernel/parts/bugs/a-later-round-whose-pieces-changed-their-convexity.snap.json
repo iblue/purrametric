@@ -6,7 +6,7 @@
     "name": "Fillet 2",
     "error": "Operation.Blend.Unclosed"
   },
-  "hash": "c00b39563f3e310e",
+  "hash": "492ac5aba0c8fd2b",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -19,19 +19,19 @@
       "volume": 5511.04560752381,
       "area": 7026.825796665072,
       "centroid": [
-        -4.995113837971023e-15,
-        4.288857356774954e-15,
-        4.796513207837521
+        -5.3353258784395414e-15,
+        4.969281437711991e-15,
+        4.796513207837522
       ],
       "min": [
-        -34.0,
-        -29.44486372867089,
+        -34.00000000000001,
+        -29.444863728670892,
         0.0
       ],
       "max": [
         34.000000000000014,
-        29.444863728670928,
-        15.000000000000014
+        29.44486372867093,
+        15.000000000000018
       ],
       "faceNames": [
         "Chamfer 1 · Blend(Edge(Extrude 2 · Side(Sketch 1 / Line 13), Extrude 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left, Sketch 1 / Line 9 Left, Sketch 1 / Line 10 Left, Sketch 1 / Line 11 Left, Sketch 1 / Line 12 Left, Sketch 1 / Line 13 Right, Sketch 1 / Line 14 Right, Sketch 1 / Line 15 Right, Sketch 1 / Line 16 Right, Sketch 1 / Line 17 Right, Sketch 1 / Line 18 Right, Sketch 1 / Line 19 Right, Sketch 1 / Line 20 Right, Sketch 1 / Line 21 Right, Sketch 1 / Line 22 Right, Sketch 1 / Line 23 Right, Sketch 1 / Line 24 Right)›)))",
@@ -133,11 +133,11 @@
       "counters": {
         "CandidatePairs": 1189,
         "Classifications": 2130,
-        "CurveEvaluations": 20108,
+        "CurveEvaluations": 20112,
         "CurveSurfaceIntersections": 486,
         "FaceIntersections": 157,
         "LeafCopies": 25,
-        "Projections": 8377,
+        "Projections": 8381,
         "SurfaceEvaluations": 5890,
         "SurfaceIntersections": 157
       }
@@ -146,12 +146,12 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 374,
-        "CurveEvaluations": 18356,
+        "CurveEvaluations": 18354,
         "CurveSurfaceIntersections": 988,
         "LeafCopies": 27,
         "NewtonSolves": 247,
         "NewtonSteps": 25,
-        "Projections": 2702,
+        "Projections": 2700,
         "RootSteps": 159,
         "SurfaceEvaluations": 10944,
         "SurfaceIntersections": 156
@@ -179,7 +179,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 1032,
-        "CurveEvaluations": 138455,
+        "CurveEvaluations": 138453,
         "CurveSurfaceIntersections": 1354,
         "Fits": 5,
         "LeafCopies": 420,
@@ -187,7 +187,7 @@
         "NewtonSolves": 65284,
         "NewtonSteps": 60294,
         "NotConverged": 30,
-        "Projections": 13346,
+        "Projections": 13344,
         "RootSteps": 31899,
         "SubdivisionPairs": 372,
         "SurfaceEvaluations": 548307,

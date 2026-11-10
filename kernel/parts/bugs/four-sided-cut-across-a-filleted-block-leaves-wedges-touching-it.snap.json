@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "5e9016a16cc356a7",
+  "hash": "2f35e615cdda3f7a",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -21,12 +21,12 @@
         11.85530730683044
       ],
       "min": [
-        -43.518510445085155,
+        -43.51851044508516,
         -39.16996748989852,
         0.0
       ],
       "max": [
-        68.5791540398169,
+        68.57915403981693,
         44.25153782758763,
         26.41105296923394
       ],
@@ -51,18 +51,18 @@
       "area": 14188.137434833186,
       "centroid": [
         64.50960599697743,
-        2.810041834402631,
+        2.810041834402633,
         75.31783141486225
       ],
       "min": [
-        56.33243630939526,
+        56.33243630939525,
         -39.16996748989852,
         26.411052969233936
       ],
       "max": [
-        68.57915403981688,
-        44.25153782758766,
-        100.00000000059384
+        68.5791540398169,
+        44.25153782758769,
+        100.00000000059386
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
@@ -91,12 +91,12 @@
       "min": [
         -43.51851044508517,
         -39.16996748989852,
-        20.786772376256465
+        20.786772376256437
       ],
       "max": [
-        -33.518510445085155,
+        -33.51851044508515,
         44.25153782758763,
-        100.0
+        100.00000000000001
       ],
       "faceNames": [
         "Extrude 1 · Side(Sketch 1 / Line 1) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 2 / Line 1), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))))›",
@@ -153,13 +153,13 @@
       "counters": {
         "CandidatePairs": 126,
         "Classifications": 440,
-        "CurveEvaluations": 5471,
+        "CurveEvaluations": 5481,
         "CurveSurfaceIntersections": 61,
         "FaceIntersections": 22,
         "LeafCopies": 27,
         "NewtonSolves": 120,
         "NewtonSteps": 81,
-        "Projections": 1243,
+        "Projections": 1252,
         "QuadratureIntervals": 5,
         "RootSteps": 143,
         "SurfaceEvaluations": 2154,

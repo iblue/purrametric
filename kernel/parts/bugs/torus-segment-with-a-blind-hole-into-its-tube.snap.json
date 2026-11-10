@@ -28,7 +28,7 @@
       "max": [
         60.0,
         10.0,
-        50.0
+        50.00000000000001
       ],
       "faceNames": [
         "Extrude 1 · Side(Sketch 3 / Circle 1)",

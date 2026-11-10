@@ -26,7 +26,7 @@
         -29.99999999857547
       ],
       "max": [
-        92.00000000095896,
+        92.00000000095898,
         45.000000000000014,
         30.000000009385186
       ],
@@ -120,11 +120,11 @@
       "counters": {
         "CandidatePairs": 79,
         "Classifications": 530,
-        "CurveEvaluations": 6548,
+        "CurveEvaluations": 6550,
         "CurveSurfaceIntersections": 42,
         "FaceIntersections": 14,
         "LeafCopies": 22,
-        "Projections": 2351,
+        "Projections": 2353,
         "RootSteps": 388,
         "SurfaceEvaluations": 2426,
         "SurfaceIntersections": 14

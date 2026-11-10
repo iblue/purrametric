@@ -6,7 +6,7 @@
     "name": "Fillet 2",
     "error": "Operation.Blend.Breakthrough"
   },
-  "hash": "d2d79dda66ad2dcf",
+  "hash": "162fd0cc333fdf19",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -19,7 +19,7 @@
       "volume": 356833.9210147523,
       "area": 50543.85288791936,
       "centroid": [
-        12.840746534360473,
+        12.84074653436047,
         13.458951042632936,
         16.002949672111356
       ],
@@ -94,11 +94,11 @@
       "counters": {
         "CandidatePairs": 39,
         "Classifications": 354,
-        "CurveEvaluations": 3344,
+        "CurveEvaluations": 3348,
         "CurveSurfaceIntersections": 17,
         "FaceIntersections": 8,
         "LeafCopies": 14,
-        "Projections": 1333,
+        "Projections": 1337,
         "RootSteps": 8,
         "SurfaceEvaluations": 1414,
         "SurfaceIntersections": 8
@@ -162,11 +162,11 @@
       "counters": {
         "CandidatePairs": 189,
         "Classifications": 769,
-        "CurveEvaluations": 9774,
+        "CurveEvaluations": 9772,
         "CurveSurfaceIntersections": 79,
         "FaceIntersections": 26,
         "LeafCopies": 45,
-        "Projections": 3934,
+        "Projections": 3932,
         "RootSteps": 89,
         "SurfaceEvaluations": 2973,
         "SurfaceIntersections": 26
@@ -195,14 +195,14 @@
       "feature": "Extrude 6",
       "counters": {
         "CandidatePairs": 43,
-        "Classifications": 184,
-        "CurveEvaluations": 3485,
+        "Classifications": 188,
+        "CurveEvaluations": 3522,
         "CurveSurfaceIntersections": 20,
         "FaceIntersections": 10,
         "LeafCopies": 7,
-        "Projections": 698,
+        "Projections": 719,
         "RootSteps": 2,
-        "SurfaceEvaluations": 2417,
+        "SurfaceEvaluations": 2421,
         "SurfaceIntersections": 10
       }
     },

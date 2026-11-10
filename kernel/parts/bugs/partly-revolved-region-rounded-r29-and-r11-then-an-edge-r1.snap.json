@@ -25,13 +25,13 @@
       ],
       "min": [
         -196.3670635300903,
-        -100.4019743960241,
-        -83.57925507575091
+        -100.40197439602412,
+        -83.57925507575092
       ],
       "max": [
         0.7152407021007532,
-        198.34615548692182,
-        72.6123850881383
+        198.34615548692187,
+        72.61238508813831
       ],
       "faceNames": [
         "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Arc 2), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Left)›)))",

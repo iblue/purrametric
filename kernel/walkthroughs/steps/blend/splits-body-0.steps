@@ -90,16 +90,16 @@ num.find-in | 0: t = 3.75842248, f = -5.261e1
 24: t = 4.56086919, f = -1.147e-8
 25: t = 4.56086919, f = 4.633e-9
 26: t = 4.56086919, f = -1.871e-9
-27: t = 4.56086919, f = 7.558e-10
+27: t = 4.56086919, f = 7.559e-10
 28: t = 4.56086919, f = -3.053e-10
 29: t = 4.56086919, f = 1.233e-10
 30: t = 4.56086919, f = -4.983e-11
-31: t = 4.56086919, f = 2.013e-11
+31: t = 4.56086919, f = 2.014e-11
 ssi.rim-done | zeros at t = [3.758422, 5.618048]
 ssi.rim | circle r=69.1393937648537 along u over [5.4208, 5.7949] at v = -0.2731, f = d ∘ C by Lipschitz, L = 69.1394 (bound of |C′|), leaf width 1.45e-6
 num.find-in | 0: t = 5.67635878, f = -4.625e-6
 1: t = 5.67635949, f = 3.574e-5
-2: t = 5.67635886, f = 1.350e-13
+2: t = 5.67635886, f = 1.279e-13
 num.isolate | depth 0: 1 parts of reach h = 0.18704, L·h + ε = 12.93167: 0 excluded, 1 halved, 0 leaves (width 1.45e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.09352, L·h + ε = 6.46583: 1 excluded, 1 halved, 0 leaves (width 1.45e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.04676, L·h + ε = 3.23292: 1 excluded, 1 halved, 0 leaves (width 1.45e-6)
@@ -124,7 +124,7 @@ ssi.rim-done | zeros at t = [5.676359]
 ssi.rim | circle r=64.38471884372072 along u over [3.1763, 6.1690] at v = -0.4585, f = d ∘ C by Lipschitz, L = 64.3847 (bound of |C′|), leaf width 1.55e-6
 num.find-in | 0: t = 3.81238441, f = 1.259e-5
 1: t = 3.81238512, f = -2.190e-5
-2: t = 3.81238467, f = 1.450e-12
+2: t = 3.81238467, f = 1.471e-12
 num.find-in | 0: t = 5.61903469, f = -2.648e-5
 1: t = 5.61903540, f = 8.938e-6
 2: t = 5.61903522, f = 6.821e-13
@@ -196,7 +196,7 @@ num.find-in | 0: t = -0.56520530, f = 3.238e-6
 2: t = -0.56520524, f = 1.208e-13
 num.find-in | 0: t = 0.08213453, f = -8.490e-6
 1: t = 0.08213488, f = 1.143e-5
-2: t = 0.08213468, f = 9.805e-13
+2: t = 0.08213468, f = 9.734e-13
 num.isolate | depth 0: 1 parts of reach h = 0.74152, L·h + ε = 53.24180: 0 excluded, 1 halved, 0 leaves (width 1.39e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.37076, L·h + ε = 26.62090: 0 excluded, 2 halved, 0 leaves (width 1.39e-6)
 num.isolate | depth 2: 4 parts of reach h = 0.18538, L·h + ε = 13.31045: 1 excluded, 3 halved, 0 leaves (width 1.39e-6)
@@ -261,11 +261,11 @@ num.find-in | 0: t = -0.56520524, f = -5.238e1
 38: t = -0.23568311, f = -2.184e-9
 39: t = -0.23568311, f = 8.160e-9
 40: t = -0.23568311, f = 2.988e-9
-41: t = -0.23568311, f = 4.017e-10
+41: t = -0.23568311, f = 4.018e-10
 42: t = -0.23568311, f = -1.501e-9
 43: t = -0.23568311, f = -5.495e-10
-44: t = -0.23568311, f = -7.389e-11
-45: t = -0.23568311, f = 2.760e-10
+44: t = -0.23568311, f = -7.390e-11
+45: t = -0.23568311, f = 2.761e-10
 46: t = -0.23568311, f = 1.011e-10
 ssi.rim-done | zeros at t = [-0.565205, 0.082135]
 ssi.rim | circle r=71.80119538446195 along v over [-1.2000, -0.4585] at u = 4.6726, f = d ∘ C by Lipschitz, L = 71.8012 (bound of |C′|), leaf width 1.39e-6
@@ -298,7 +298,7 @@ ssi.rim-done | zeros at t = [-0.773875]
 ssi.rim | circle r=71.80119538446195 along v over [-0.0878, 0.6538] at u = 4.6726, f = d ∘ C by Lipschitz, L = 71.8012 (bound of |C′|), leaf width 1.39e-6
 num.find-in | 0: t = 0.18264363, f = -1.393e-5
 1: t = 0.18264399, f = 1.139e-5
-2: t = 0.18264383, f = -5.684e-14
+2: t = 0.18264383, f = -4.974e-14
 num.isolate | depth 0: 1 parts of reach h = 0.37076, L·h + ε = 26.62090: 0 excluded, 1 halved, 0 leaves (width 1.39e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.18538, L·h + ε = 13.31045: 1 excluded, 1 halved, 0 leaves (width 1.39e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.09269, L·h + ε = 6.65523: 1 excluded, 1 halved, 0 leaves (width 1.39e-6)
@@ -397,7 +397,7 @@ num.find-in | 0: t = -0.63413397, f = -5.763e1
 42: t = -0.27697110, f = -2.630e-10
 43: t = -0.27697110, f = 1.053e-9
 44: t = -0.27697110, f = 3.951e-10
-45: t = -0.27697110, f = 6.607e-11
+45: t = -0.27697110, f = 6.608e-11
 ssi.rim-done | zeros at t = [-0.634134, 0.070699]
 ssi.rim | circle r=71.80119538446195 along v over [-0.4585, -0.0878] at u = 5.7949, f = d ∘ C by Lipschitz, L = 71.8012 (bound of |C′|), leaf width 1.39e-6
 num.isolate | depth 0: 1 parts of reach h = 0.18538, L·h + ε = 13.31045: 0 excluded, 1 halved, 0 leaves (width 1.39e-6)
@@ -413,19 +413,19 @@ ssi.roots | 60 rims of leaves, 11 zeros of the distance along them
 ssi.rim-general | line intersected with sphere r=71.80119538446195 as a curve against a surface: 0 points, 0 sections
 ssi.clean | 13 start points, 13 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.98e-9
-0: |r| = 5.684e-14
+0: |r| = 4.974e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9978
 ssi.guide | ahead: 74 nodes, step width 2.154 .. 7.189, ended by Loop
 ssi.branch | branch 0: intersection of cylinder r=36 and sphere r=71.80119538446195 over [0.0000, 314.0380], closed: true, seed 0 from its start
-ssi.skip | start at [-54.38939867435837, -46.599131364963604, 5.0720731964599475] lies on a branch already traced
+ssi.skip | start at [-54.38939867435837, -46.599131364963604, 5.0720731964599555] lies on a branch already traced
 ssi.skip | start at [-50.47367460524137, 50.72592056315299, 5.890739639687474] lies on a branch already traced
 ssi.skip | start at [-44.14282139162951, -56.27802967755368, -6.2933579142428036] lies on a branch already traced
 ssi.skip | start at [-41.373705122371696, 58.343995657204964, -6.2933579142428036] lies on a branch already traced
 ssi.skip | start at [-39.42766469401709, -56.795378570334826, -19.368941335710414] lies on a branch already traced
-ssi.skip | start at [-39.446431338253724, -51.68109069187901, -30.470569049689413] lies on a branch already traced
-ssi.skip | start at [-38.833594597147226, 54.166931496618474, -26.70781012256037] lies on a branch already traced
+ssi.skip | start at [-39.446431338253724, -51.681090691879014, -30.47056904968941] lies on a branch already traced
+ssi.skip | start at [-38.833594597147226, 54.166931496618474, -26.707810122560367] lies on a branch already traced
 ssi.skip | start at [-39.68610321416325, -50.6991640193381, -31.78080612653987] lies on a branch already traced
-ssi.skip | start at [-40.02196553568177, 50.434455437187644, -31.78080612653987] lies on a branch already traced
+ssi.skip | start at [-40.02196553568175, 50.43445543718766, -31.78080612653987] lies on a branch already traced
 ssi.skip | start at [-42.76812091861809, 42.98185779657617, -38.455940920526764] lies on a branch already traced
 ssi.skip | start at [-43.9250212515265, -37.633580907260296, -42.54077755268842] lies on a branch already traced
 ssi.skip | start at [-51.31222641529024, 2.0402273462726668, -50.18271167762052] lies on a branch already traced
@@ -449,7 +449,7 @@ num.find-in | 0: t = 4.18840143, f = 8.669e-6
 2: t = 4.18840199, f = 2.345e-13
 num.find-in | 0: t = 5.38783622, f = -1.471e-7
 1: t = 5.38783687, f = 1.416e-5
-2: t = 5.38783622, f = -7.105e-15
+2: t = 5.38783622, f = 0.000e0
 num.isolate | depth 0: 1 parts of reach h = 1.37194, L·h + ε = 98.41395: 0 excluded, 1 halved, 0 leaves (width 1.39e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.68597, L·h + ε = 49.20697: 0 excluded, 2 halved, 0 leaves (width 1.39e-6)
 num.isolate | depth 2: 4 parts of reach h = 0.34298, L·h + ε = 24.60349: 0 excluded, 4 halved, 0 leaves (width 1.39e-6)
@@ -524,7 +524,7 @@ num.find-in | 0: t = 4.18840199, f = -1.552e1
 48: t = 4.93146754, f = -2.100e-10
 49: t = 4.93146754, f = 1.307e-10
 50: t = 4.93146754, f = -8.137e-11
-51: t = 4.93146754, f = 5.064e-11
+51: t = 4.93146754, f = 5.065e-11
 52: t = 4.93146754, f = -3.154e-11
 ssi.rim-done | zeros at t = [4.188402, 5.387836]
 ssi.rim | circle r=66.49061343733769 along u over [4.0251, 4.6131] at v = 0.5528, f = d ∘ C by Lipschitz, L = 66.4906 (bound of |C′|), leaf width 1.50e-6
@@ -588,7 +588,7 @@ ssi.rim-done | zeros at t = [3.932031]
 ssi.rim | circle r=59.8439364266627 along u over [5.0050, 5.7890] at v = 0.6982, f = d ∘ C by Lipschitz, L = 59.8439 (bound of |C′|), leaf width 1.67e-6
 num.find-in | 0: t = 5.53150756, f = -2.966e-6
 1: t = 5.53150831, f = 2.755e-5
-2: t = 5.53150763, f = 1.208e-13
+2: t = 5.53150763, f = 1.279e-13
 num.isolate | depth 0: 1 parts of reach h = 0.39198, L·h + ε = 23.45776: 0 excluded, 1 halved, 0 leaves (width 1.67e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.19599, L·h + ε = 11.72888: 0 excluded, 2 halved, 0 leaves (width 1.67e-6)
 num.isolate | depth 2: 4 parts of reach h = 0.09800, L·h + ε = 5.86444: 3 excluded, 1 halved, 0 leaves (width 1.67e-6)
@@ -620,10 +620,10 @@ ssi.rim-done | zeros at t = []
 ssi.rim | circle r=42.927302138457215 along u over [3.0451, 6.1810] at v = 0.9891, f = d ∘ C by Lipschitz, L = 42.9273 (bound of |C′|), leaf width 2.33e-6
 num.find-in | 0: t = 4.30550001, f = 8.777e-6
 1: t = 4.30550076, f = -4.038e-6
-2: t = 4.30550052, f = 1.094e-12
+2: t = 4.30550052, f = 1.087e-12
 num.find-in | 0: t = 5.12656714, f = -1.260e-5
 1: t = 5.12656789, f = 1.841e-7
-2: t = 5.12656788, f = 2.132e-14
+2: t = 5.12656788, f = 0.000e0
 num.isolate | depth 0: 1 parts of reach h = 1.56793, L·h + ε = 67.30695: 0 excluded, 1 halved, 0 leaves (width 2.33e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.78396, L·h + ε = 33.65348: 0 excluded, 2 halved, 0 leaves (width 2.33e-6)
 num.isolate | depth 2: 4 parts of reach h = 0.39198, L·h + ε = 16.82674: 2 excluded, 2 halved, 0 leaves (width 2.33e-6)
@@ -654,7 +654,7 @@ num.find-in | 0: t = 4.30550052, f = -1.714e1
 4: t = 4.71579845, f = -3.517e-6
 5: t = 4.71579854, f = 5.914e-9
 6: t = 4.71579854, f = -9.959e-12
-7: t = 4.71579854, f = 2.423e-14
+7: t = 4.71579854, f = 2.454e-14
 ssi.rim-done | zeros at t = [4.305501, 5.126568]
 ssi.rim | circle r=76.94281401323153 along u over [3.8291, 5.7890] at v = -0.1743, f = d ∘ C by Lipschitz, L = 76.9428 (bound of |C′|), leaf width 1.30e-6
 num.isolate | depth 0: 1 parts of reach h = 0.97996, L·h + ε = 75.40054: 0 excluded, 1 halved, 0 leaves (width 1.30e-6)
@@ -680,7 +680,7 @@ ssi.rim-done | zeros at t = []
 ssi.rim | circle r=78.12709814413807 along v over [0.4074, 0.6982] at u = 4.0251, f = d ∘ C by Lipschitz, L = 78.1271 (bound of |C′|), leaf width 1.28e-6
 num.find-in | 0: t = 0.48146869, f = 1.158e-5
 1: t = 0.48146924, f = -9.708e-6
-2: t = 0.48146899, f = 5.656e-12
+2: t = 0.48146899, f = 5.670e-12
 num.isolate | depth 0: 1 parts of reach h = 0.14543, L·h + ε = 11.36186: 0 excluded, 1 halved, 0 leaves (width 1.28e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.07271, L·h + ε = 5.68093: 0 excluded, 2 halved, 0 leaves (width 1.28e-6)
 num.isolate | depth 2: 4 parts of reach h = 0.03636, L·h + ε = 2.84046: 2 excluded, 2 halved, 0 leaves (width 1.28e-6)
@@ -735,7 +735,7 @@ ssi.rim-done | zeros at t = []
 ssi.rim | circle r=78.12709814413807 along v over [-0.1743, 0.5528] at u = 4.6131, f = d ∘ C by Lipschitz, L = 78.1271 (bound of |C′|), leaf width 1.28e-6
 num.find-in | 0: t = 0.35893126, f = 2.116e-5
 1: t = 0.35893160, f = -3.490e-6
-2: t = 0.35893155, f = 7.105e-14
+2: t = 0.35893155, f = 6.395e-14
 num.isolate | depth 0: 1 parts of reach h = 0.36357, L·h + ε = 28.40464: 0 excluded, 1 halved, 0 leaves (width 1.28e-6)
 num.isolate | depth 1: 2 parts of reach h = 0.18178, L·h + ε = 14.20232: 1 excluded, 1 halved, 0 leaves (width 1.28e-6)
 num.isolate | depth 2: 2 parts of reach h = 0.09089, L·h + ε = 7.10116: 0 excluded, 2 halved, 0 leaves (width 1.28e-6)
@@ -807,7 +807,7 @@ ssi.rim-done | zeros at t = []
 ssi.rim | circle r=78.12709814413807 along v over [-0.1743, 0.9891] at u = 5.3970, f = d ∘ C by Lipschitz, L = 78.1271 (bound of |C′|), leaf width 1.28e-6
 num.find-in | 0: t = 0.41175159, f = 2.033e-5
 1: t = 0.41175214, f = -5.332e-6
-2: t = 0.41175203, f = 1.023e-12
+2: t = 0.41175203, f = 1.016e-12
 num.find-in | 0: t = 0.86649216, f = -1.180e-5
 1: t = 0.86649272, f = 1.200e-5
 2: t = 0.86649244, f = 4.505e-12
@@ -868,7 +868,7 @@ num.find-in | 0: t = 0.41175203, f = -4.625e1
 32: t = 0.63484498, f = 4.536e-10
 33: t = 0.63484498, f = -1.149e-9
 34: t = 0.63484498, f = -3.479e-10
-35: t = 0.63484498, f = 5.285e-11
+35: t = 0.63484498, f = 5.286e-11
 36: t = 0.63484498, f = -1.340e-10
 ssi.rim-done | zeros at t = [0.411752, 0.866492]
 ssi.rim | circle r=78.12709814413807 along v over [0.4074, 0.6982] at u = 5.5930, f = d ∘ C by Lipschitz, L = 78.1271 (bound of |C′|), leaf width 1.28e-6
@@ -892,21 +892,21 @@ ssi.rim-done | zeros at t = []
 ssi.roots | 96 rims of leaves, 13 zeros of the distance along them
 ssi.clean | 13 start points, 13 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.11e-9
-0: |r| = 7.105e-14
+0: |r| = 6.395e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9109
 ssi.guide | ahead: 69 nodes, step width 1.557 .. 7.172, ended by Loop
 ssi.branch | branch 0: intersection of cylinder r=36 and sphere r=78.12709814413807 over [0.0000, 243.4059], closed: true, seed 0 from its start
 ssi.skip | start at [-62.10913880886888, -141.5875942440317, 5.561676315705345] lies on a branch already traced
 ssi.skip | start at [-55.98281923504409, -60.845571313956974, 5.561676315705345] lies on a branch already traced
 ssi.skip | start at [-55.46282735387855, -60.41922625058258, 5.247879325670503] lies on a branch already traced
-ssi.skip | start at [-53.523857766711544, -149.62965528839078, 0.33633110592250404] lies on a branch already traced
+ssi.skip | start at [-53.523857766711544, -149.6296552883908, 0.33633110592252535] lies on a branch already traced
 ssi.skip | start at [-45.3109730879685, -57.03545857335448, -4.506897022536116] lies on a branch already traced
 ssi.skip | start at [-42.528809385648586, -147.79893205065906, -13.709403626179693] lies on a branch already traced
 ssi.skip | start at [-40.86534967003138, -61.978064996182134, -13.709403626179693] lies on a branch already traced
 ssi.skip | start at [-39.18763717294114, -73.70559650148532, -23.022171648201933] lies on a branch already traced
 ssi.skip | start at [-39.413123773815215, -126.78562036303425, -27.56023338594757] lies on a branch already traced
 ssi.skip | start at [-39.422574282439726, -122.68535052154353, -28.76146888069455] lies on a branch already traced
-ssi.skip | start at [-39.29767305227284, -88.42111563659537, -28.76146888069455] lies on a branch already traced
+ssi.skip | start at [-39.297673052272856, -88.4211156365954, -28.76146888069455] lies on a branch already traced
 ssi.skip | start at [-39.53771207174361, -109.63690986148862, -30.753213788829868] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 1 branches, points []

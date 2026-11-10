@@ -26,9 +26,9 @@
         0.0
       ],
       "max": [
-        -57.85088487178853,
+        -57.85088487178852,
         11.7,
-        80.4346665274927
+        80.43466652749271
       ],
       "faceNames": [
         "Chamfer 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 1), Revolve 1 · Side(Sketch 1 / Line 2)))",
@@ -64,10 +64,10 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 17,
-        "CurveEvaluations": 1100,
+        "CurveEvaluations": 1098,
         "CurveSurfaceIntersections": 30,
         "LeafCopies": 9,
-        "Projections": 112,
+        "Projections": 110,
         "RootSteps": 12,
         "SurfaceEvaluations": 813,
         "SurfaceIntersections": 5

@@ -28,7 +28,7 @@
       "max": [
         35.5122492606938,
         51.13972186267376,
-        4.318000000000001
+        4.318000000000003
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Left, Sketch 1 / Line 9 Right, Sketch 1 / Line 10 Right, Sketch 1 / Line 11 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Right, Sketch 1 / Line 5 Right, Sketch 1 / Line 8 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Right, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›)",
@@ -93,14 +93,14 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 871,
+        "CurveEvaluations": 872,
         "Projections": 172
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 1986,
+        "CurveEvaluations": 1987,
         "CurveSurfaceIntersections": 7,
         "Projections": 192,
         "SurfaceEvaluations": 1056
@@ -111,11 +111,11 @@
       "counters": {
         "CandidatePairs": 1428,
         "Classifications": 3212,
-        "CurveEvaluations": 28245,
+        "CurveEvaluations": 28260,
         "CurveSurfaceIntersections": 582,
         "FaceIntersections": 198,
         "LeafCopies": 33,
-        "Projections": 12126,
+        "Projections": 12140,
         "RootSteps": 20,
         "SurfaceEvaluations": 7980,
         "SurfaceIntersections": 198

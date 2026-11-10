@@ -25,23 +25,27 @@ ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 3: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 4: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 5: 0 away, 2 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 6: 3 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 5: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 6: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 7: 0 away, 2 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 8: 1 away, 1 split, 2 leaf, 0 suspicious
-ssi.subdivide | level 9: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 10: 2 away, 0 split, 0 leaf, 0 suspicious
-ssi.rim-zones | rim over [-0.111064, 0.000000] on its patch, deviation 0e0: 0 zones, 0 approximations of zones
-ssi.touch | touch over [0.056859, 0.057468], f 2.676e-5 .. 2.676e-5: 0 crossings
-ssi.rim-zones | rim over [0.000000, 0.166702] on its patch, deviation 0e0: 1 zones, 0 approximations of zones
-ssi.rim-zones | rim over [-0.111064, 0.000000] on its patch, deviation 0e0: 0 zones, 0 approximations of zones
-ssi.rim-zones | rim over [0.000000, 0.166702] on its patch, deviation 0e0: 0 zones, 0 approximations of zones
-ssi.rim-zones | rim over [-0.111082, 0.000000] on its patch, deviation 0e0: 0 zones, 0 approximations of zones
-ssi.touch | touch over [0.056860, 0.057466], f 2.661e-5 .. 2.650e-5: 0 crossings
-ssi.rim-zones | rim over [0.000000, 0.166689] on its patch, deviation 0e0: 1 zones, 0 approximations of zones
-ssi.rim-zones | rim over [-0.111082, 0.000000] on its patch, deviation 0e0: 0 zones, 0 approximations of zones
-ssi.rim-zones | rim over [0.000000, 0.166689] on its patch, deviation 0e0: 0 zones, 0 approximations of zones
-ssi.roots | 8 rims of leaves, 0 zeros of the distance along them
+ssi.subdivide | level 9: 0 away, 1 split, 1 leaf, 0 suspicious
+ssi.subdivide | level 10: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 11: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 12: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.rim-zones | rim over [-0.111064, 0.090319] on its patch, deviation 1.96294188825081e-2: 1 zones, 0 approximations of zones
+ssi.rim-zones | rim over [-0.111064, -0.010372] on its patch, deviation 2.0709308771446545e-2: 0 zones, 0 approximations of zones
+ssi.rim-zones | rim over [0.090319, 0.291702] on its patch, deviation 1.8679998805005205e-2: 1 zones, 0 approximations of zones
+ssi.rim-zones | rim over [-0.111064, 0.090319] on its patch, deviation 1.96294188825081e-2: 0 zones, 0 approximations of zones
+ssi.rim-zones | rim over [-0.111064, -0.010372] on its patch, deviation 2.0709308771446545e-2: 0 zones, 0 approximations of zones
+ssi.rim-zones | rim over [0.090319, 0.291702] on its patch, deviation 1.8679998805005205e-2: 0 zones, 0 approximations of zones
+ssi.rim-zones | rim over [-0.111082, 0.090304] on its patch, deviation 1.8679998805005205e-2: 1 zones, 0 approximations of zones
+ssi.rim-zones | rim over [0.090304, 0.291689] on its patch, deviation 1.96294188825081e-2: 1 zones, 0 approximations of zones
+ssi.rim-zones | rim over [-0.111082, 0.090304] on its patch, deviation 1.8679998805005205e-2: 0 zones, 0 approximations of zones
+ssi.rim-zones | rim over [-0.111082, 0.090304] on its patch, deviation 2.0709308771446545e-2: 0 zones, 0 approximations of zones
+ssi.rim-zones | rim over [-0.111082, 0.090304] on its patch, deviation 2.0709308771446545e-2: 0 zones, 0 approximations of zones
+ssi.rim-zones | rim over [0.090304, 0.291689] on its patch, deviation 1.96294188825081e-2: 0 zones, 0 approximations of zones
+ssi.roots | 12 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []

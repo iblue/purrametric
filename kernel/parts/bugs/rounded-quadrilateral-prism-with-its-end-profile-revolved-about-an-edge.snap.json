@@ -22,8 +22,8 @@
       ],
       "min": [
         0.0,
-        -61.578260911830554,
-        -18.639316142232932
+        -61.57826091183056,
+        -18.639316142232936
       ],
       "max": [
         247.9300652829673,
@@ -102,7 +102,7 @@
         "NewtonSteps": 360,
         "Projections": 5290,
         "QuadratureIntervals": 82,
-        "RootSteps": 1967,
+        "RootSteps": 1989,
         "SubdivisionPairs": 472,
         "SurfaceEvaluations": 15125,
         "SurfaceIntersections": 33

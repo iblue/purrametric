@@ -21,14 +21,14 @@
         9.91097251147057e-6
       ],
       "min": [
-        -205.2471947606157,
-        -355.13230956342306,
-        -55.362079957808334
+        -205.24719476061577,
+        -355.1323095634232,
+        -55.36207995780834
       ],
       "max": [
-        205.2471947606157,
-        55.36207995780834,
-        55.362079957808334
+        205.24719476061577,
+        55.36207995780835,
+        55.36207995780834
       ],
       "faceNames": [
         "Fillet 1 · Blend(Merged(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1))))",

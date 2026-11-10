@@ -21,13 +21,13 @@
         2.5
       ],
       "min": [
-        -46.57762538947674,
-        -45.20613230022313,
-        -2.6645352591003753e-15
+        -46.577625389476744,
+        -45.20613230022314,
+        -2.6645352591003757e-15
       ],
       "max": [
-        39.40954801177933,
-        43.66104732834839,
+        39.409548011779336,
+        43.661047328348396,
         5.0000000000000036
       ],
       "faceNames": [
@@ -161,12 +161,12 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 1108,
-        "CurveEvaluations": 101972,
-        "CurveSurfaceIntersections": 5323,
+        "CurveEvaluations": 102010,
+        "CurveSurfaceIntersections": 5331,
         "LeafCopies": 168,
-        "Projections": 29541,
-        "RootSteps": 8236,
-        "SurfaceEvaluations": 33260,
+        "Projections": 29554,
+        "RootSteps": 8243,
+        "SurfaceEvaluations": 33268,
         "SurfaceIntersections": 811
       }
     }

@@ -21,14 +21,14 @@
         4.994070580516008
       ],
       "min": [
-        -0.3472963553338815,
+        -0.3472963553338886,
         0.0,
         0.0
       ],
       "max": [
         100.0,
         39.770537929561925,
-        10.000000000000004
+        10.000000000000007
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)",

@@ -21,14 +21,14 @@
         56.22081449575318
       ],
       "min": [
-        -140.50409523963572,
-        -32.75672882887754,
-        -56.62269495103627
+        -140.50409523963611,
+        -32.75672882887755,
+        -56.622694951036664
       ],
       "max": [
-        102.08720903359979,
-        32.756728828877506,
-        176.23016204129397
+        102.0872090336002,
+        32.75672882887751,
+        176.2301620412944
       ],
       "faceNames": [
         "Fillet 1 · Blend(Edge(Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 1, Sketch 3 / Line 3) ‹Loft 1: Twin, Rank 1›))",
@@ -91,7 +91,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 28,
-        "CurveEvaluations": 120437,
+        "CurveEvaluations": 120435,
         "CurveSurfaceIntersections": 32,
         "Fits": 20,
         "LeafCopies": 21,
@@ -100,9 +100,9 @@
         "NotConverged": 28,
         "Projections": 680,
         "QuadratureIntervals": 944,
-        "RootSteps": 203,
+        "RootSteps": 201,
         "SubdivisionPairs": 1232,
-        "SurfaceEvaluations": 69653,
+        "SurfaceEvaluations": 69651,
         "SurfaceIntersections": 16
       }
     }

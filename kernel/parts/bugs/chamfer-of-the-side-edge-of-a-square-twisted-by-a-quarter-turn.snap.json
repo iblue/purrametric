@@ -21,14 +21,14 @@
         -1.3745897635745151e-11
       ],
       "min": [
-        -247.40842091176586,
-        -430.32878815093886,
-        -64.48805367259284
+        -247.4084209117659,
+        -430.3287881509389,
+        -64.48805367259286
       ],
       "max": [
-        247.40842091176586,
-        64.48805367259284,
-        64.48805367259284
+        247.4084209117659,
+        64.48805367259287,
+        64.48805367259286
       ],
       "faceNames": [
         "Chamfer 1 · Blend(Merged(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1))))",

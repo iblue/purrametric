@@ -22,13 +22,13 @@
       ],
       "min": [
         -113.04562684720156,
-        -90.20612605665096,
+        -90.20612605665097,
         -1.0141140569455587
       ],
       "max": [
         113.04562684720156,
         135.88512763775216,
-        63.92195363524099
+        63.921953635240996
       ],
       "faceNames": [
         "Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Arc 1 Right)›)",

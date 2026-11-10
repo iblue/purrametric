@@ -21,14 +21,14 @@
         5.0
       ],
       "min": [
-        -57.39612490303358,
-        -1.4210854715202004e-14,
+        -57.39612490303359,
+        -2.842170943040401e-14,
         0.0
       ],
       "max": [
         57.39612490303358,
         92.23809108254154,
-        10.000000000000004
+        10.000000000000007
       ],
       "faceNames": [
         "Extrude 5 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Circle 1 Right)›, Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
@@ -55,14 +55,14 @@
         60.0
       ],
       "min": [
-        -57.39612490303358,
-        0.0,
+        -57.39612490303359,
+        -1.4210854715202004e-14,
         10.0
       ],
       "max": [
-        2.5904510487576486e-9,
+        2.590451048757649e-9,
         92.2380911003214,
-        110.00000000000006
+        110.00000000000009
       ],
       "faceNames": [
         "Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›)",
@@ -161,7 +161,7 @@
         110.0
       ],
       "max": [
-        -24.159603142679362,
+        -24.15960314267936,
         30.071737836468646,
         120.0
       ],

@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "d24382f549891ca5",
+  "hash": "3ef602d796263444",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -23,12 +23,12 @@
       "min": [
         -48.500000000000014,
         -61.73684348165989,
-        -5.329070518200751e-15
+        -7.105427357601002e-15
       ],
       "max": [
         48.500000000000014,
         71.39928388595584,
-        10.0
+        10.000000000000002
       ],
       "faceNames": [
         "Chamfer 1 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Line 2), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Left)›)))",
@@ -134,7 +134,7 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 67,
-        "CurveEvaluations": 4770,
+        "CurveEvaluations": 4772,
         "CurveSurfaceIntersections": 92,
         "LeafCopies": 25,
         "MarchingSteps": 64,
@@ -152,14 +152,14 @@
       "feature": "Chamfer 2",
       "counters": {
         "Classifications": 77,
-        "CurveEvaluations": 12646,
-        "CurveSurfaceIntersections": 73,
+        "CurveEvaluations": 12652,
+        "CurveSurfaceIntersections": 75,
         "LeafCopies": 44,
         "NewtonSolves": 311,
         "NewtonSteps": 211,
-        "Projections": 1609,
+        "Projections": 1610,
         "QuadratureIntervals": 82,
-        "RootSteps": 400,
+        "RootSteps": 402,
         "SurfaceEvaluations": 9346,
         "SurfaceIntersections": 15
       }

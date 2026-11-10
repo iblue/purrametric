@@ -6,7 +6,7 @@
     "name": "Chamfer 2",
     "error": "Operation.Blend.Unclosed"
   },
-  "hash": "a5199f1c6dec1a92",
+  "hash": "cfebf1b05c6f8bd5",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -20,18 +20,18 @@
       "area": 1716402.6942417168,
       "centroid": [
         -473.16896939375624,
-        -0.42686640918399843,
+        -0.4268664091840013,
         108.14681768843232
       ],
       "min": [
-        -1098.9515829086304,
+        -1098.9515829086306,
         -300.99000000000007,
         -2.842170943040401e-14
       ],
       "max": [
-        57.350873230042055,
-        300.99,
-        233.68000000000004
+        57.35087323004208,
+        300.9900000000001,
+        233.68000000000006
       ],
       "faceNames": [
         "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Right, Sketch 1 / Line 7 Left, Sketch 1 / Line 10 Right, Sketch 1 / Line 11 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Right, Sketch 1 / Arc 3 Right, Sketch 1 / Arc 4 Left, Sketch 1 / Arc 5 Left)›)))",
@@ -142,17 +142,17 @@
       "feature": "Extrude 3",
       "counters": {
         "CandidatePairs": 187,
-        "Classifications": 312,
-        "CurveEvaluations": 10598,
+        "Classifications": 315,
+        "CurveEvaluations": 11152,
         "CurveSurfaceIntersections": 73,
         "FaceIntersections": 26,
         "LeafCopies": 33,
-        "NewtonSolves": 143,
+        "NewtonSolves": 161,
         "NewtonSteps": 34,
-        "Projections": 2030,
+        "Projections": 2141,
         "QuadratureIntervals": 632,
-        "RootSteps": 162,
-        "SurfaceEvaluations": 5302,
+        "RootSteps": 244,
+        "SurfaceEvaluations": 5305,
         "SurfaceIntersections": 26
       }
     },
@@ -201,7 +201,7 @@
       "feature": "Chamfer 2",
       "counters": {
         "Classifications": 81,
-        "CurveEvaluations": 45616,
+        "CurveEvaluations": 45582,
         "CurveSurfaceIntersections": 114,
         "Fits": 13,
         "LeafCopies": 32,
@@ -209,11 +209,11 @@
         "NewtonSolves": 4317,
         "NewtonSteps": 3602,
         "NotConverged": 1,
-        "Projections": 12593,
+        "Projections": 12574,
         "QuadratureIntervals": 1362,
-        "RootSteps": 768,
+        "RootSteps": 750,
         "SubdivisionPairs": 4390,
-        "SurfaceEvaluations": 90846,
+        "SurfaceEvaluations": 90829,
         "SurfaceIntersections": 24
       }
     }

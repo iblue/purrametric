@@ -21,12 +21,12 @@
         20.04713777710476
       ],
       "min": [
-        -121.14036888659011,
+        -121.14036888659012,
         -226.01365688751198,
         -1.063492816215099
       ],
       "max": [
-        69.55982051538753,
+        69.55982051538754,
         9.693520801399274,
         49.906812953673715
       ],
@@ -71,7 +71,7 @@
       "counters": {
         "CandidatePairs": 56,
         "Classifications": 217,
-        "CurveEvaluations": 46395,
+        "CurveEvaluations": 46361,
         "CurveSurfaceIntersections": 79,
         "FaceIntersections": 9,
         "Fits": 8,
@@ -79,9 +79,9 @@
         "MarchingSteps": 184,
         "NewtonSolves": 620,
         "NewtonSteps": 594,
-        "Projections": 2273,
+        "Projections": 2256,
         "QuadratureIntervals": 706,
-        "RootSteps": 2740,
+        "RootSteps": 2698,
         "SubdivisionPairs": 177,
         "SurfaceEvaluations": 21693,
         "SurfaceIntersections": 9

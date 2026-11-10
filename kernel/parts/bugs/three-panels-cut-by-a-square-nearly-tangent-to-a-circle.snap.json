@@ -21,14 +21,14 @@
         6.35
       ],
       "min": [
-        50.79999999999999,
+        50.79999999999998,
         -25.4,
         0.0
       ],
       "max": [
         101.6,
         0.0,
-        12.70000000000001
+        12.700000000000017
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 7 Left)›)",
@@ -64,7 +64,7 @@
         0.0
       ],
       "max": [
-        25.40000000000002,
+        25.400000000000034,
         0.0,
         12.7
       ],
@@ -164,8 +164,8 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 424,
-        "Projections": 70
+        "CurveEvaluations": 436,
+        "Projections": 76
       }
     },
     {
@@ -173,11 +173,11 @@
       "counters": {
         "CandidatePairs": 1511,
         "Classifications": 4767,
-        "CurveEvaluations": 53964,
+        "CurveEvaluations": 53999,
         "CurveSurfaceIntersections": 590,
         "FaceIntersections": 212,
         "LeafCopies": 50,
-        "Projections": 24852,
+        "Projections": 24882,
         "RootSteps": 162,
         "SurfaceEvaluations": 10192,
         "SurfaceIntersections": 212

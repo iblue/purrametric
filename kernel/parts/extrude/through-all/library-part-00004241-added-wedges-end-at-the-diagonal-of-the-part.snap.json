@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "3c78c78f92a76d3a",
+  "hash": "55201074008ebfc7",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -22,13 +22,13 @@
       ],
       "min": [
         -114.47266747268294,
-        -19.3,
-        -13.2
+        -19.300000000000004,
+        -13.200000000000003
       ],
       "max": [
         206.39046092097948,
-        0.0,
-        0.0
+        5.551115123125783e-17,
+        8.881784197001252e-16
       ],
       "faceNames": [
         "Extrude 1 · Side(Sketch 1 / Circle 1)",
@@ -117,11 +117,11 @@
       "counters": {
         "CandidatePairs": 258,
         "Classifications": 899,
-        "CurveEvaluations": 10715,
+        "CurveEvaluations": 10725,
         "CurveSurfaceIntersections": 108,
         "FaceIntersections": 30,
         "LeafCopies": 13,
-        "Projections": 4510,
+        "Projections": 4520,
         "RootSteps": 8,
         "SurfaceEvaluations": 2919,
         "SurfaceIntersections": 30

@@ -64,7 +64,7 @@
       "max": [
         20.0,
         7.0,
-        4.0
+        4.000000000000001
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Right, Sketch 3 / Line 2 Left, Sketch 3 / Line 4 Right, Sketch 3 / Line 6 Left, Sketch 3 / Line 7 Right, Sketch 3 / Line 8 Right, Sketch 3 / Line 9 Right, Sketch 3 / Line 10 Left)›)",

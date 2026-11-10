@@ -22,13 +22,13 @@
       ],
       "min": [
         -101.77747703524295,
-        -212.87334175575938,
+        -212.8733417557594,
         -71.80119538446195
       ],
       "max": [
         78.12709814413807,
-        170.32618685018977,
-        298.6765721222581
+        170.3261868501898,
+        298.6765721222582
       ],
       "faceNames": [
         "Fillet 10 · Blend(Edge(Revolve 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Arc 1 Left)›), Revolve 3 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Arc 1 Left)›))) ‹Fillet 10: Twin, Around(Merged(Fillet 9 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Circle 2), Revolve 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Arc 1 Left)›)) ‹Revolve 3: Twin, Around(Revolve 1 · Side(Sketch 1 / Circle 1))›), Fillet 9 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Circle 2), Revolve 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Arc 1 Left)›)) ‹Revolve 3: Twin, Around(Revolve 3 · Side(Sketch 2 / Arc 1))›)))›",
@@ -118,7 +118,7 @@
         "NotConverged": 5,
         "Projections": 2871,
         "QuadratureIntervals": 1305,
-        "RootSteps": 3114,
+        "RootSteps": 3146,
         "SubdivisionPairs": 358,
         "SurfaceEvaluations": 115468,
         "SurfaceIntersections": 11

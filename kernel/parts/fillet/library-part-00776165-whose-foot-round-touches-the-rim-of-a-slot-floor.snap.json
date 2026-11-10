@@ -67,11 +67,11 @@
       "counters": {
         "CandidatePairs": 60,
         "Classifications": 205,
-        "CurveEvaluations": 1891,
+        "CurveEvaluations": 1889,
         "CurveSurfaceIntersections": 25,
         "FaceIntersections": 10,
         "LeafCopies": 6,
-        "Projections": 705,
+        "Projections": 703,
         "RootSteps": 12,
         "SurfaceEvaluations": 811,
         "SurfaceIntersections": 10

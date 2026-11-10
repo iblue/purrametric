@@ -21,14 +21,14 @@
         0.09845875962683898
       ],
       "min": [
-        -121.3502834848204,
-        -126.61147736647098,
-        -20.81739625041927
+        -121.35028348482041,
+        -126.611477366471,
+        -20.81739625041928
       ],
       "max": [
-        126.61147736647098,
-        126.61147736647098,
-        20.817398527977765
+        126.611477366471,
+        126.611477366471,
+        20.81739852797777
       ],
       "faceNames": [
         "Sweep 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›) ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2))›",
@@ -69,19 +69,19 @@
       "feature": "Sweep 1",
       "counters": {
         "CandidatePairs": 257,
-        "Classifications": 384,
-        "CurveEvaluations": 232356,
+        "Classifications": 386,
+        "CurveEvaluations": 232458,
         "CurveSurfaceIntersections": 183,
         "FaceIntersections": 30,
         "Fits": 8,
         "NewtonSolves": 12227,
-        "NewtonSteps": 23733,
+        "NewtonSteps": 23734,
         "NotConverged": 333,
-        "Projections": 6469,
+        "Projections": 6381,
         "QuadratureIntervals": 16,
-        "RootSteps": 729,
+        "RootSteps": 662,
         "SubdivisionPairs": 60,
-        "SurfaceEvaluations": 174513,
+        "SurfaceEvaluations": 174696,
         "SurfaceIntersections": 30
       }
     }
