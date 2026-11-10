@@ -3873,7 +3873,8 @@ const QUARTER_NORMAL_POINTS: usize = 2 * PIECE_DEGREE * (2 * ARC_DEGREE + 1);
 /// A bound of the rounding of a Bernstein coefficient of the derivative of a piece, in units of the rounding of the
 /// largest coordinate of the piece: the conversion to Bézier points and the difference of two of them round the
 /// position some twenty times, the steps of de Casteljau and the sum over M′, X′ and Y′ add about as much to the rate.
-/// The next power of two above that count.
+/// The next power of two above that count. It bounds the rounding of the data (the coefficients as computed in a long
+/// chain), not of a bound, so the bounds rounded outward do not replace it.
 const RATE_ROUNDING: f64 = 64.0;
 
 /// The control net of the fit of the cross section over a span of u.

@@ -990,7 +990,9 @@ const DOT_BOUND_LIPSCHITZ: f64 = 2.0;
 
 /// A bound of the rounding of a bound of the values over a box of [`RunHulls`], in units of ε · (|c| + h) (ε the
 /// spacing of `f64` at 1, c the centre of the box and h half its diagonal): the centre and the diagonal of the box, a
-/// scalar product and the bound of a cone, each a few roundings. The next power of two above their count.
+/// scalar product and the bound of a cone, each a few roundings. The next power of two above their count. It stays
+/// beside the bounds rounded outward ([`pm_numerics::UpperBound`]) because the bound of the cone takes a sine and a
+/// cosine, whose error bound is not derived yet; with one, the bound becomes a bound rounded outward.
 const HULL_ROUNDING: f64 = 16.0;
 
 /// The boxes of the Bézier points of M′ (`rates`) and of M″ (`bends`, as many as of M′) of the parts of a level of

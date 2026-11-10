@@ -33,15 +33,21 @@
 //! bound falls only with the width of the region, so that its ratio to the size of the region, which the search
 //! compares with its target, never shrinks.
 //!
-//! The bounds are those of the exact arithmetic: the rounding of the coefficients, about the spacing of the numbers at
-//! the size of the coordinates, lies below every tolerance and is not added.
+//! Rounding: every bound is computed with its operations rounded outward ([`UpperBound`], [`LowerBound`], ranges of
+//! [`pm_numerics::Range`]): the half widths about the middle as computed, the remainders, Δ and δ_u, δ_v up, N down,
+//! the arcsine of Δ / N up by the error bound of the arctangent; the bounds of the higher derivatives the types give
+//! are taken as they stand. So a bound holds for the quantities as the formula names them, not only in exact
+//! arithmetic; at a pole, where N loses its digits by cancellation, it says nothing rather than something wrong. Not
+//! added: the rounding of the Taylor coefficients into the Bernstein form of the patch and the error of the evaluation
+//! of the derivatives at the middle, which belongs to the evaluator of each type, both about the spacing of the
+//! numbers at the size of the coordinates.
 
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 
 use pm_numerics::{
-    Box2, Vec2, Vec3, atan2, binomial, compare_exact, is_sliver, larger_exact, largest_exact, power_to_bernstein,
-    product_of_bounds, sqrt,
+    Box2, LowerBound, Range, UpperBound, Vec2, Vec3, binomial, compare_exact, cross_of_ranges, is_sliver, larger_exact,
+    largest_exact, power_to_bernstein,
 };
 
 use crate::bernstein::{Patch, Segment};
@@ -161,7 +167,7 @@ impl Approximation {
         let normal_cone = if own.is_all() {
             self.normal_cone
         } else {
-            let widened = NormalCone::new(own.axis(), own.half_angle() + self.deviation.normal_angle);
+            let widened = NormalCone::new(own.axis(), widened_angle(own.half_angle(), self.deviation.normal_angle));
             match compare_exact(
                 widened.half_angle(),
                 self.normal_cone.half_angle(),
@@ -180,19 +186,31 @@ impl Approximation {
     }
 }
 
-/// Σᵢ `bounds[i]` · aⁱ · bᵏ⁻ⁱ / (i! (k − i)!) for k = bounds.len() − 1: the remainder of Lagrange of a Taylor polynomial
-/// of degree k − 1 over a rectangle of the half widths a and b, with `bounds[i]` the bound of |∂uⁱ ∂vᵏ⁻ⁱ| of the function.
-fn remainder(bounds: &[f64], a: f64, b: f64) -> f64 {
+/// Σᵢ `bounds[i]` · aⁱ · bᵏ⁻ⁱ / (i! (k − i)!) for k = bounds.len() − 1, rounded up: the remainder of Lagrange of a
+/// Taylor polynomial of degree k − 1 over a rectangle of the half widths a and b, with `bounds[i]` the bound of
+/// |∂uⁱ ∂vᵏ⁻ⁱ| of the function. A half width 0 leaves out the terms it enters, also with a bound of ∞.
+fn remainder(bounds: &[f64], a: UpperBound, b: UpperBound) -> UpperBound {
     let k = bounds.len() - 1;
     (0..=k)
         .map(|i| {
-            let power = |x: f64, n: usize| (0..n).fold(1.0, |p, _| p * x);
-            product_of_bounds(
-                bounds[i],
-                power(a, i) * power(b, k - i) / (FACTORIALS[i] * FACTORIALS[k - i]),
-            )
+            (UpperBound::new(bounds[i]) * (a.power(i) * b.power(k - i)))
+                .over(LowerBound::new(FACTORIALS[i] * FACTORIALS[k - i]))
         })
         .sum()
+}
+
+/// The half widths of `region` about its middle as computed, rounded up: the reach of the Taylor polynomial about it.
+pub(crate) fn half_widths(region: Box2, middle: Vec2) -> (UpperBound, UpperBound) {
+    (
+        Range::new(region.min.x, region.max.x).reach_from(middle.x),
+        Range::new(region.min.y, region.max.y).reach_from(middle.y),
+    )
+}
+
+/// The half angle `half` of a cone widened by `angle`, rounded up: the cone that holds every direction within `angle`
+/// of one in the cone.
+pub(crate) fn widened_angle(half: f64, angle: f64) -> f64 {
+    (UpperBound::new(half) + UpperBound::new(angle)).value()
 }
 
 /// The bicubic patch in Bernstein form over `region` of the polynomial Σ `c[i][j]` · duⁱ · dvʲ about the middle of
@@ -241,43 +259,66 @@ fn bernstein_of(c: &[[Vec3; 4]; 4], region: Box2) -> Patch {
 }
 
 /// The bound of the angle between the normals of S and of a patch F that is not rational over its region and a lower
-/// bound of |S_u × S_v| there, from the bounds `du` and `dv` of the deviation of the first derivatives and the
-/// derivatives `fu`, `fv` of F at the middle (see the module): N = |F_u × F_v|(c) − r_u · |F_v| − |F_u(c)| · r_v is a
-/// lower bound of |F_u × F_v| over the region (r the largest distance of the coefficients of a derivative from its
-/// value at the middle, |F_u|, |F_v| the largest lengths of the coefficients), Δ = δ_u (|F_v| + δ_v) + |F_u| δ_v bounds
-/// |S_u × S_v − F_u × F_v|; the angle is arcsin(Δ / N), π where N ≤ Δ (no bound), and |S_u × S_v| ≥ N − Δ, 0 where
-/// that is not positive.
-fn normal_bounds(patch: &Patch, fu: Vec3, fv: Vec3, du: f64, dv: f64) -> (f64, f64) {
+/// bound of |S_u × S_v| there, from the bounds `du` and `dv` of the deviation of the first derivatives and two vectors
+/// `fu`, `fv` near the derivatives of F (those at the middle; see the module): with r_u the largest distance of a
+/// coefficient of F_u from `fu` and |F_u| the largest length of one (F_u lies in their convex hull), likewise for v,
+/// N = |fu × fv| − r_u · |F_v| − |fu| · r_v is a lower bound of |F_u × F_v| over the region, and Δ = δ_u (|F_v| + δ_v) +
+/// |F_u| δ_v bounds |S_u × S_v − F_u × F_v|; the angle is arcsin(Δ / N) = atan2(Δ, √(N² − Δ²)), π where N does not
+/// exceed Δ (no bound), and |S_u × S_v| ≥ N − Δ. Every quantity rounded outward: the coefficients of F_u and F_v as the
+/// exact differences of the control points times the degree over the width ([`derivative_coefficients`]), N and its
+/// parts down, Δ and the angle up.
+fn normal_bounds(patch: &Patch, fu: Vec3, fv: Vec3, du: UpperBound, dv: UpperBound) -> (f64, f64) {
     let spread = |along_u: bool, middle: Vec3| {
-        let (mut largest, mut farthest) = (0.0_f64, 0.0_f64);
-        for c in patch.partial_coefficients(along_u) {
-            largest = larger_exact(
-                largest,
-                c.length(),
-                "lengths of coefficients, the largest of which bounds the derivative; a tie changes nothing",
-            );
-            farthest = larger_exact(
-                farthest,
-                (c - middle).length(),
-                "distances of coefficients, the largest of which bounds the change; a tie changes nothing",
-            );
-        }
+        let middle = Range::coordinates_of(middle);
+        let (mut largest, mut farthest) = (UpperBound::ZERO, UpperBound::ZERO);
+        derivative_coefficients(patch, along_u, |c| {
+            largest = largest.larger(UpperBound::length_over(c));
+            let off = std::array::from_fn(|k| c[k].minus(middle[k]));
+            farthest = farthest.larger(UpperBound::length_over(off));
+        });
         (largest, farthest)
     };
     let (u_length, u_change) = spread(true, fu);
     let (v_length, v_change) = spread(false, fv);
-    let least = fu.cross(fv).length() - u_change * v_length - fu.length() * v_change;
+    let least = LowerBound::length_over(cross_of_ranges(Range::coordinates_of(fu), Range::coordinates_of(fv)))
+        .minus(u_change * v_length)
+        .minus(UpperBound::length(fu) * v_change);
     let off = du * (v_length + dv) + u_length * dv;
-    // Two bounds: a statement exists only where the least length exceeds the largest change; a tie gives none.
-    if compare_exact(
-        least,
-        off,
-        "two bounds: the least length of the normal against the largest change of it, a statement only above",
-    ) != Ordering::Greater
-    {
+    if !least.exceeds(off) {
         return (PI, 0.0);
     }
-    (atan2(off, sqrt(least * least - off * off)), least - off)
+    // √(N² − Δ²) from below, as √((N − Δ)(N + Δ)) with N + Δ ≥ N.
+    let across = least.minus(off).times(least).root();
+    (UpperBound::angle(off, across).value(), least.minus(off).value())
+}
+
+/// Calls `visit` with the ranges of the coordinates of each Bernstein coefficient of the first derivative of a patch
+/// that is not rational along u (`along_u`) or v, as [`Patch::partial_coefficients`] gives them, rounded outward: the
+/// difference of neighbouring control points times the degree over the width of the region, each operation on
+/// ranges, so that the exact coefficient lies in them.
+///
+/// # Preconditions
+/// The patch is not rational and has a width in the direction.
+fn derivative_coefficients(patch: &Patch, along_u: bool, mut visit: impl FnMut([Range; 3])) {
+    let (p, q) = (patch.degree_u, patch.degree_v);
+    let region = patch.region();
+    let (degree, lo, hi, rows, columns) = if along_u {
+        (p, region.min.x, region.max.x, p, q + 1)
+    } else {
+        (q, region.min.y, region.max.y, p + 1, q)
+    };
+    let scale = Range::point(degree as f64).over(Range::point(hi).minus(Range::point(lo)));
+    for i in 0..rows {
+        for j in 0..columns {
+            let next = if along_u { (i + 1, j) } else { (i, j + 1) };
+            let (a, b) = (
+                patch.points[patch.index(next.0, next.1)],
+                patch.points[patch.index(i, j)],
+            );
+            let (a, b) = (Range::coordinates_of(a), Range::coordinates_of(b));
+            visit(std::array::from_fn(|k| a[k].minus(b[k]).times(scale)));
+        }
+    }
 }
 
 /// The approximation by an exact piece of the surface with the cone `normal_cone` of its normals: no deviation; the
@@ -301,7 +342,10 @@ pub(crate) fn exact_approximation(patch: Patch, normal_cone: NormalCone) -> Appr
             patch.mixed_derivative_bound(1, 1),
             patch.mixed_derivative_bound(0, 2),
         ];
-        (second, normal_bounds(&patch, fu, fv, 0.0, 0.0).1)
+        (
+            second,
+            normal_bounds(&patch, fu, fv, UpperBound::ZERO, UpperBound::ZERO).1,
+        )
     };
     Approximation {
         patch,
@@ -342,7 +386,7 @@ pub(crate) fn taylor_patch(s: &impl SurfaceEval, region: Box2) -> Option<Approxi
         }
     }
     let patch = bernstein_of(&c, region);
-    let (a, b) = ((region.max.x - region.min.x) / 2.0, (region.max.y - region.min.y) / 2.0);
+    let (a, b) = half_widths(region, middle);
     let position = remainder(order, a, b);
     let u_derivative = remainder(&order[1..], a, b);
     let v_derivative = remainder(&order[..n], a, b);
@@ -352,15 +396,15 @@ pub(crate) fn taylor_patch(s: &impl SurfaceEval, region: Box2) -> Option<Approxi
     let normal_cone = if patch_cone.is_all() {
         NormalCone::all()
     } else {
-        NormalCone::new(patch_cone.axis(), patch_cone.half_angle() + normal_angle)
+        NormalCone::new(patch_cone.axis(), widened_angle(patch_cone.half_angle(), normal_angle))
     };
     let second_derivatives = second_derivative_bounds(&d, bounds.third, a, b);
     Some(Approximation {
         patch,
         deviation: DeviationBounds {
-            position,
-            u_derivative,
-            v_derivative,
+            position: position.value(),
+            u_derivative: u_derivative.value(),
+            v_derivative: v_derivative.value(),
             normal_angle,
         },
         second_derivatives,
@@ -381,21 +425,25 @@ pub(crate) fn largest_bound(bounds: impl Iterator<Item = f64>, floor: f64) -> f6
 /// Bounds of |(g ∘ f)⁽ᵏ⁾| for k = 1 … 4 (entry k − 1) from bounds gₖ of |g⁽ᵏ⁾| over the image (`outer`) and fₖ of
 /// |f⁽ᵏ⁾| (`inner`), by the rule of Faà di Bruno with every term by its magnitude: g₁f₁; g₂f₁² + g₁f₂; g₃f₁³ +
 /// 3g₂f₁f₂ + g₁f₃; g₄f₁⁴ + 6g₃f₁²f₂ + g₂(3f₂² + 4f₁f₃) + g₁f₄. A bound of ∞ stays in the terms it enters and leaves
-/// those where its factor vanishes ([`product_of_bounds`]). E.g. a curve under the map of its parameter, or a guide
-/// along the run of its parameter.
+/// those where its factor vanishes ([`pm_numerics::product_of_bounds`]); every operation rounded up ([`UpperBound`]). E.g. a curve
+/// under the map of its parameter, or a guide along the run of its parameter.
 ///
 /// # Cost
 /// O(1), some twenty operations.
 pub(crate) fn composed_bounds(outer: [f64; 4], inner: [f64; 4]) -> [f64; 4] {
-    let [g1, g2, g3, g4] = outer;
-    let [f1, f2, f3, f4] = inner;
-    let p = product_of_bounds;
+    let [g1, g2, g3, g4] = outer.map(UpperBound::new);
+    let [f1, f2, f3, f4] = inner.map(UpperBound::new);
+    let n = UpperBound::new;
     [
-        p(g1, f1),
-        p(g2, f1 * f1) + p(g1, f2),
-        p(g3, f1 * f1 * f1) + 3.0 * p(g2, f1 * f2) + p(g1, f3),
-        p(g4, f1 * f1 * f1 * f1) + 6.0 * p(g3, f1 * f1 * f2) + p(g2, 3.0 * f2 * f2 + 4.0 * f1 * f3) + p(g1, f4),
+        g1 * f1,
+        g2 * (f1 * f1) + g1 * f2,
+        g3 * (f1 * f1 * f1) + n(3.0) * (g2 * (f1 * f2)) + g1 * f3,
+        g4 * (f1 * f1 * f1 * f1)
+            + n(6.0) * (g3 * (f1 * f1 * f2))
+            + g2 * (n(3.0) * (f2 * f2) + n(4.0) * (f1 * f3))
+            + g1 * f4,
     ]
+    .map(UpperBound::value)
 }
 
 /// Bounds of |S_uu|, |S_uv| and |S_vv| over a region, in this order, from the derivatives `middle` at its middle (up to
@@ -404,20 +452,27 @@ pub(crate) fn composed_bounds(outer: [f64; 4], inner: [f64; 4]) -> [f64; 4] {
 /// bounds of its derivatives along u and along v times the half widths, by the mean value theorem along the segment
 /// from the middle to p, the second derivatives being Lipschitz with the bounds of the third ones
 /// ([`HigherDerivativeBounds`]). A direction without width adds nothing, also with a bound of ∞
-/// ([`product_of_bounds`]).
+/// ([`pm_numerics::product_of_bounds`]). Rounded up: the lengths at the middle and every operation ([`UpperBound`]).
 ///
 /// # Preconditions
-/// `middle` holds the second derivatives; `a` and `b` are not negative.
+/// `middle` holds the second derivatives.
 ///
 /// # Cost
 /// O(1).
-pub(crate) fn second_derivative_bounds(middle: &SurfaceDerivatives, third: [f64; 4], a: f64, b: f64) -> [f64; 3] {
-    let p = product_of_bounds;
+pub(crate) fn second_derivative_bounds(
+    middle: &SurfaceDerivatives,
+    third: [f64; 4],
+    a: UpperBound,
+    b: UpperBound,
+) -> [f64; 3] {
+    let t = third.map(UpperBound::new);
+    let at = |i: usize, j: usize| UpperBound::length(middle.at(i, j));
     [
-        middle.at(2, 0).length() + p(third[3], a) + p(third[2], b),
-        middle.at(1, 1).length() + p(third[2], a) + p(third[1], b),
-        middle.at(0, 2).length() + p(third[1], a) + p(third[0], b),
+        at(2, 0) + t[3] * a + t[2] * b,
+        at(1, 1) + t[2] * a + t[1] * b,
+        at(0, 2) + t[1] * a + t[0] * b,
     ]
+    .map(UpperBound::value)
 }
 
 /// Bounds of |(S ∘ c)⁽ᵏ⁾| for k = 1 … 4 (entry k − 1) of a curve c(t) = (u(t), v(t)) on a surface S, from the bounds
@@ -427,8 +482,8 @@ pub(crate) fn second_derivative_bounds(middle: &SurfaceDerivatives, third: [f64;
 /// DS[c″], (S ∘ c)‴ = D³S[c′, c′, c′] + 3 D²S[c′, c″] + DS[c‴], (S ∘ c)⁗ = D⁴S[c′⁴] + 6 D³S[c′, c′, c″] +
 /// 3 D²S[c″, c″] + 4 D²S[c′, c‴] + DS[c⁗], each form DᵐS[w₁, …, wₘ] bounded by the sum over the choices of the
 /// coordinate u or v of each wⱼ of the bound of the partial derivative with as many u ([`form_bound`]). A bound of ∞
-/// stays in the terms it enters and leaves those where its factor vanishes ([`product_of_bounds`]), so a coordinate in
-/// which the curve does not move asks nothing of the surface across it. The univariate rule ([`composed_bounds`]) is
+/// stays in the terms it enters and leaves those where its factor vanishes ([`pm_numerics::product_of_bounds`]), so a coordinate in
+/// which the curve does not move asks nothing of the surface across it; every operation rounded up. The univariate rule ([`composed_bounds`]) is
 /// the special case of a curve along u.
 ///
 /// # Cost
@@ -436,37 +491,42 @@ pub(crate) fn second_derivative_bounds(middle: &SurfaceDerivatives, third: [f64;
 pub(crate) fn composed_surface_bounds(partials: [[f64; 5]; 4], inner: [Vec2; 4]) -> [f64; 4] {
     let [g1, g2, g3, g4] = inner;
     let form = |m: usize, w: &[Vec2]| form_bound(&partials[m - 1][..=m], w);
+    let n = UpperBound::new;
     [
         form(1, &[g1]),
         form(2, &[g1, g1]) + form(1, &[g2]),
-        form(3, &[g1, g1, g1]) + 3.0 * form(2, &[g1, g2]) + form(1, &[g3]),
+        form(3, &[g1, g1, g1]) + n(3.0) * form(2, &[g1, g2]) + form(1, &[g3]),
         form(4, &[g1, g1, g1, g1])
-            + 6.0 * form(3, &[g1, g1, g2])
-            + 3.0 * form(2, &[g2, g2])
-            + 4.0 * form(2, &[g1, g3])
+            + n(6.0) * form(3, &[g1, g1, g2])
+            + n(3.0) * form(2, &[g2, g2])
+            + n(4.0) * form(2, &[g1, g3])
             + form(1, &[g4]),
     ]
+    .map(UpperBound::value)
 }
 
 /// A bound of |DᵐS[w₁, …, wₘ]| with m = `w.len()` from the bounds `partials` of the partial derivatives of the order m
 /// (`partials[i]` bounds |∂uⁱ ∂vᵐ⁻ⁱ S|) and the bounds `w` per coordinate of the vectors: the form expands into the sum
 /// over the choices of a coordinate of each vector, each term a partial derivative with as many u as choices of u
-/// times the product of the chosen coordinates.
+/// times the product of the chosen coordinates; rounded up.
 ///
 /// # Preconditions
 /// 1 ≤ m ≤ 4; `partials` has m + 1 entries; every entry is not negative.
-fn form_bound(partials: &[f64], w: &[Vec2]) -> f64 {
+fn form_bound(partials: &[f64], w: &[Vec2]) -> UpperBound {
     let m = w.len();
     (0..1_usize << m)
         .map(|choice| {
-            let (product, us) = w.iter().enumerate().fold((1.0, 0), |(product, us), (j, v)| {
-                if choice >> j & 1 == 1 {
-                    (product_of_bounds(product, v.x), us + 1)
-                } else {
-                    (product_of_bounds(product, v.y), us)
-                }
-            });
-            product_of_bounds(partials[us], product)
+            let (product, us) = w
+                .iter()
+                .enumerate()
+                .fold((UpperBound::new(1.0), 0), |(product, us), (j, v)| {
+                    if choice >> j & 1 == 1 {
+                        (product * UpperBound::new(v.x), us + 1)
+                    } else {
+                        (product * UpperBound::new(v.y), us)
+                    }
+                });
+            UpperBound::new(partials[us]) * product
         })
         .sum()
 }
@@ -533,7 +593,7 @@ pub struct CurveApproximation {
 /// The cubic Taylor piece of `curve` over [t0, t1] about its middle with the certified bound of its deviation: the
 /// remainder of Lagrange M₄ · a⁴ / 4! with a the half width and M₄ the bound of |C⁗| over the range
 /// ([`CurveEval::derivative_bounds_to_fourth`]); where that is not finite (a knot within the range), the quadratic
-/// piece with M₃ · a³ / 3!. The argument of [`taylor_patch`] in one variable. Empty where the curve has no bounds of
+/// piece with M₃ · a³ / 3!; with a the reach of the middle as computed and every operation rounded up. The argument of [`taylor_patch`] in one variable. Empty where the curve has no bounds of
 /// its higher derivatives or neither order is finite.
 ///
 /// # Preconditions
@@ -545,6 +605,8 @@ pub struct CurveApproximation {
 pub(crate) fn taylor_segment(curve: &impl CurveEval, t0: f64, t1: f64) -> Option<CurveApproximation> {
     let [_, _, third, fourth] = curve.derivative_bounds_to_fourth(t0, t1)?;
     let a = (t1 - t0) / 2.0;
+    let middle = t0 + a;
+    let reach = Range::new(t0, t1).reach_from(middle);
     let (order, bound) = if fourth.is_finite() {
         (4, fourth)
     } else if third.is_finite() {
@@ -552,7 +614,6 @@ pub(crate) fn taylor_segment(curve: &impl CurveEval, t0: f64, t1: f64) -> Option
     } else {
         return None;
     };
-    let middle = t0 + a;
     let d = curve.derivatives(middle, order - 1);
     // The Taylor coefficients dₖ = C⁽ᵏ⁾(m) / k! in t − m = (t1 − t0)(s − ½), expanded in powers of s ∈ [0, 1]:
     // (s − ½)ᵏ = Σⱼ C(k, j) sʲ (−½)ᵏ⁻ʲ.
@@ -569,7 +630,9 @@ pub(crate) fn taylor_segment(curve: &impl CurveEval, t0: f64, t1: f64) -> Option
     power_to_bernstein(&power, &mut points);
     Some(CurveApproximation {
         segment: Segment::polynomial(t0, t1, &points),
-        deviation: product_of_bounds(bound, power_of(a, order) / FACTORIALS[order]),
+        deviation: (UpperBound::new(bound) * reach.power(order))
+            .over(LowerBound::new(FACTORIALS[order]))
+            .value(),
     })
 }
 
@@ -577,10 +640,16 @@ pub(crate) fn taylor_segment(curve: &impl CurveEval, t0: f64, t1: f64) -> Option
 mod tests {
     use super::*;
 
+    /// True if the bound `bound` lies at or above `exact` and within the rounding upward of a few operations of it.
+    fn rounded_up_from(bound: f64, exact: f64) -> bool {
+        exact <= bound && bound <= exact * (1.0 + 16.0 * f64::EPSILON)
+    }
+
     #[test]
     fn the_chain_rule_in_two_variables_along_u_is_that_in_one() {
         // A curve along u asks for the derivatives of the surface along u only, whatever those across it are: the
-        // univariate rule of Faà di Bruno with the outer bounds of the pure derivatives along u.
+        // univariate rule of Faà di Bruno with the outer bounds of the pure derivatives along u, up to the rounding
+        // upward, which the two rules apply to differently grouped terms.
         let outer = [2.0, 3.0, 5.0, 7.0];
         let inner = [1.5, 0.5, 0.25, 0.125];
         let partials = std::array::from_fn(|m| {
@@ -589,29 +658,58 @@ mod tests {
             row
         });
         let along = inner.map(|x| Vec2::new(x, 0.0));
-        assert_eq!(composed_surface_bounds(partials, along), composed_bounds(outer, inner));
+        let univariate = composed_bounds(outer, inner);
+        for (two, one) in composed_surface_bounds(partials, along).into_iter().zip(univariate) {
+            assert!(
+                rounded_up_from(two, one) || rounded_up_from(one, two),
+                "{two} against {one}"
+            );
+        }
         // Along v the same with the derivatives across.
         let partials = std::array::from_fn(|m| {
             let mut row = [f64::INFINITY; 5];
             row[0] = outer[m];
             row
         });
-        assert_eq!(
-            composed_surface_bounds(partials, inner.map(|x| Vec2::new(0.0, x))),
-            composed_bounds(outer, inner)
-        );
+        let across = composed_surface_bounds(partials, inner.map(|x| Vec2::new(0.0, x)));
+        for (two, one) in across.into_iter().zip(univariate) {
+            assert!(
+                rounded_up_from(two, one) || rounded_up_from(one, two),
+                "{two} against {one}"
+            );
+        }
+        // The exact values of the rule, which the rounded bounds hold: g₁f₁ = 3, g₂f₁² + g₁f₂ = 7.75.
+        assert!(rounded_up_from(univariate[0], 3.0) && rounded_up_from(univariate[1], 7.75));
     }
 
     #[test]
     fn a_form_is_bounded_by_every_choice_of_a_coordinate_of_each_vector() {
         // D²S[a, b] with |S_vv| ≤ 1, |S_uv| ≤ 2, |S_uu| ≤ 3: 3 a_u b_u + 2 (a_u b_v + a_v b_u) + a_v b_v.
         let (a, b) = (Vec2::new(1.0, 2.0), Vec2::new(3.0, 5.0));
-        assert_eq!(
-            form_bound(&[1.0, 2.0, 3.0], &[a, b]),
+        assert!(rounded_up_from(
+            form_bound(&[1.0, 2.0, 3.0], &[a, b]).value(),
             3.0 * 3.0 + 2.0 * (5.0 + 6.0) + 10.0
-        );
+        ));
         // A coordinate of 0 leaves out what an unbounded derivative across it would add.
-        assert_eq!(form_bound(&[f64::INFINITY, 2.0], &[Vec2::new(4.0, 0.0)]), 8.0);
+        assert!(rounded_up_from(
+            form_bound(&[f64::INFINITY, 2.0], &[Vec2::new(4.0, 0.0)]).value(),
+            8.0
+        ));
+    }
+
+    #[test]
+    fn a_bound_from_the_middle_holds_the_half_widths_as_computed() {
+        // The middle of [0.1, 0.7] rounds; the reach about it covers both ends.
+        let region = Box2::new(Vec2::new(0.1, -3.0), Vec2::new(0.7, 1e-300));
+        let middle = region.center();
+        let (a, b) = half_widths(region, middle);
+        assert!(a.value() >= middle.x - 0.1 && a.value() >= 0.7 - middle.x);
+        assert!(b.value() >= middle.y + 3.0 && b.value() >= 1e-300 - middle.y);
+        // The remainder of a constant bound over a square: M · (a² / 2 + a b + b² / 2) = 2 M a² at a = b.
+        let r = remainder(&[1.0, 1.0, 1.0], UpperBound::new(0.5), UpperBound::new(0.5));
+        assert!(rounded_up_from(r.value(), 0.5));
+        assert_eq!(widened_angle(0.25, 0.0), 0.25);
+        assert!(widened_angle(0.1, 0.2) >= 0.1 + 0.2);
     }
 
     #[test]
@@ -645,9 +743,13 @@ mod tests {
     #[test]
     fn the_remainder_sums_the_terms_of_the_order() {
         // k = 2: M₀ b² / 2 + M₁ a b + M₂ a² / 2.
-        let r = remainder(&[1.0, 2.0, 3.0], 0.5, 0.25);
-        assert!((r - (0.0625 / 2.0 + 2.0 * 0.125 + 3.0 * 0.25 / 2.0)).abs() < 1e-15);
-        assert_eq!(remainder(&[0.0, f64::INFINITY, 0.0], 0.5, 0.0), 0.0);
+        let r = remainder(&[1.0, 2.0, 3.0], UpperBound::new(0.5), UpperBound::new(0.25));
+        assert!(rounded_up_from(
+            r.value(),
+            0.0625 / 2.0 + 2.0 * 0.125 + 3.0 * 0.25 / 2.0
+        ));
+        let zero = remainder(&[0.0, f64::INFINITY, 0.0], UpperBound::new(0.5), UpperBound::ZERO);
+        assert_eq!(zero, UpperBound::ZERO);
     }
 
     #[test]

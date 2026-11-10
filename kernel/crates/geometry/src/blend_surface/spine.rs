@@ -25,7 +25,8 @@ use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, SQUARED_DEGREE, SQUARED_POINTS, 
 /// ε · max |Dᵢ|² (ε the spacing of `f64` at 1): each coefficient sums up to six scalar products of three products each
 /// with their binomial weights, about twenty roundings, and every halving of a part adds the rounding of the convex
 /// combinations of de Casteljau, ten levels each, which never amplify; a part found after some forty halvings has
-/// gathered about four hundred. The next power of two above that count.
+/// gathered about four hundred. The next power of two above that count. It bounds the rounding of the data (the
+/// coefficients through the halvings), not of a bound, so the bounds rounded outward do not replace it.
 const SQUARED_ROUNDING: f64 = 512.0;
 
 /// A part of a span of the centres in the search for the foot: the Bernstein coefficients `c` of the squared distance

@@ -13,9 +13,10 @@ use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_2;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Comparison, InnerProductSpace, OrientedBox, Range, Vec2, Vec3,
-    VectorSpace, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope, binomial, compare_exact,
-    compare_with_tolerance, cos, larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
+    ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Comparison, InnerProductSpace, LowerBound, OrientedBox, Range,
+    UpperBound, Vec2, Vec3, VectorSpace, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope,
+    binomial, compare_exact, compare_with_tolerance, cos, larger_exact, largest_exact, same_parameter, smaller_exact,
+    smallest_exact, sqrt,
 };
 
 use crate::domain::SurfaceSide;
@@ -53,8 +54,13 @@ pub const NORMAL_CAPACITY: usize = {
 const PAIR_CAPACITY: usize = (2 * MAX_NURBS_DEGREE + 1) * (2 * MAX_NURBS_DEGREE + 1);
 
 /// A bound of the rounding of the cosine of the angle between a unit axis and a coefficient, (axis · c) / |c|, in units
-/// of the spacing of `f64` at 1: the scalar product rounds about three times, the square root of the length and the
-/// division once each, the unit axis itself a few times; twice that for two of them compared, a power of two above.
+/// of the spacing ε = 2u of `f64` at 1, for the choice of the coefficients whose angle [`coefficient_cone_within`]
+/// computes: the scalar product of three products and two sums errs by at most γ₃ |axis| |c| ≈ 3u |c|, the length
+/// √(c · c) by about 2u relative, the division by u, and the axis, normalized from a rounded sum, has |axis| within
+/// 3u of 1: below 10u for one cosine and 20u for the difference of two, against the 32u of this bound. It chooses
+/// candidates only (a coefficient with a larger true angle has a computed cosine below the least plus this), and the
+/// angle of each candidate bounds the cone; so it is a threshold, not a widening, and outward rounding of the angles
+/// does not replace it.
 pub const COSINE_ROUNDING: f64 = 16.0;
 
 /// The cone of directions around coefficients: the axis is the normalized sum of the normalized coefficients in their
@@ -601,6 +607,9 @@ impl<P: VectorSpace> Segment<P> {
     }
 }
 
+/// The orders of the derivatives [`Patch::derivative_bounds_to_fourth`] bounds, 0 to 4: five.
+const ORDERS: usize = 5;
+
 /// A piece of a surface in Bernstein form over a rectangle of (u, v).
 ///
 /// Invariant: (degree_u + 1)(degree_v + 1) ≤ [`PATCH_CAPACITY`] places are used, row by row as the control points of
@@ -734,7 +743,9 @@ impl Patch {
 
     /// A bound of |∂uⁱ ∂vʲ S| over the patch, not rational: the largest length of the coefficients of that derivative,
     /// p!/(p − i)! · q!/(q − j)! / (Δuⁱ Δvʲ) times the mixed forward differences Δⁱ,ʲ of the control points, in whose
-    /// convex hull the derivative lies; 0 where i or j exceeds the degree.
+    /// convex hull the derivative lies; 0 where i or j exceeds the degree. Rounded up: the differences and the factor
+    /// on ranges rounded outward, the length and the product as an [`UpperBound`], so that it bounds the derivative of
+    /// the patch of the control points as stored.
     ///
     /// # Preconditions
     /// The patch is not rational; its region has a width in every direction in which a derivative is taken.
@@ -746,33 +757,124 @@ impl Patch {
             !self.rational,
             "the derivatives in Bernstein form are those of a patch that is not rational"
         );
+        self.coefficient_derivative_bound(i, j, |k| Range::coordinates_of(self.points[k]))
+            .value()
+    }
+
+    /// The bound of [`Patch::mixed_derivative_bound`] for the polynomial patch with the coefficients `coefficient(k)`
+    /// (place k as in the patch, each given by the ranges of its coordinates, which hold the exact one) over the
+    /// degrees and the region of this patch.
+    fn coefficient_derivative_bound(
+        &self,
+        i: usize,
+        j: usize,
+        coefficient: impl Fn(usize) -> [Range; 3],
+    ) -> UpperBound {
         let (p, q) = (self.degree_u, self.degree_v);
         if i > p || j > q {
-            return 0.0;
+            return UpperBound::ZERO;
         }
         let r = self.region;
-        // n!/(n − k)! / widthᵏ, multiplied out factor by factor.
-        let factor = |n: usize, k: usize, width: f64| ((n - k + 1)..=n).fold(1.0, |f, m| f * m as f64 / width);
-        let scale = factor(p, i, r.max.x - r.min.x) * factor(q, j, r.max.y - r.min.y);
+        // n!/(n − k)! / widthᵏ, multiplied out factor by factor, on ranges rounded outward.
+        let factor = |n: usize, k: usize, lo: f64, hi: f64| {
+            let width = Range::point(hi).minus(Range::point(lo));
+            ((n - k + 1)..=n).fold(Range::point(1.0), |f, m| f.times(Range::point(m as f64).over(width)))
+        };
+        let scale = UpperBound::new(
+            factor(p, i, r.min.x, r.max.x)
+                .times(factor(q, j, r.min.y, r.max.y))
+                .largest_magnitude(),
+        );
         let sign = |k: usize| if k.is_multiple_of(2) { 1.0 } else { -1.0 };
-        let mut bound: f64 = 0.0;
+        let mut bound = UpperBound::ZERO;
         for k in 0..=p - i {
             for l in 0..=q - j {
-                let mut difference = Vec3::ZERO;
+                // The mixed difference per coordinate on ranges, so that the exact one lies in them.
+                let mut difference = [Range::point(0.0); 3];
                 for a in 0..=i {
                     for b in 0..=j {
                         let c = sign(i - a + j - b) * binomial(i, a) * binomial(j, b);
-                        difference = difference + self.points[self.index(k + a, l + b)] * c;
+                        let point = coefficient(self.index(k + a, l + b));
+                        for (slot, x) in difference.iter_mut().zip(point) {
+                            *slot = slot.plus(x.scaled(c));
+                        }
                     }
                 }
-                bound = larger_exact(
-                    bound,
-                    difference.length() * scale,
-                    "lengths of coefficients of a derivative, the largest of which bounds it; a tie changes nothing",
-                );
+                bound = bound.larger(UpperBound::length_over(difference) * scale);
             }
         }
         bound
+    }
+
+    /// Bounds of the partial derivatives of the third and the fourth order over the patch: `third[i]` bounds
+    /// |∂uⁱ ∂v³⁻ⁱ S|, `fourth[i]` bounds |∂uⁱ ∂v⁴⁻ⁱ S|. Not rational: [`Patch::mixed_derivative_bound`]. Rational, S =
+    /// H / w with positive weights: by the rule of Leibniz in two variables about the centroid c of the projected
+    /// points, the extension of that of a rational piece of a curve ([`Segment::derivative_bounds_to`]): w (S − c) = G
+    /// with G = H − c w polynomial, so for every multi-index α ≠ 0
+    ///
+    /// ∂^α S = (∂^α G − Σ_{0 ≠ β ≤ α} C(α, β) ∂^β w · ∂^{α−β} (S − c)) / w,
+    ///
+    /// with C(α, β) the product of the binomials per direction, and |∂^α (S − c)| ≤ A_α by induction over |α|: A_0 the
+    /// largest distance of a projected point from c (S is their convex combination, the weights being positive), and
+    /// A_α = (|∂^α G| + Σ C(α, β) |∂^β w| A_{α−β}) / w_min, the derivatives of the polynomials G and w bounded by their
+    /// coefficients ([`Patch::mixed_derivative_bound`]) and w_min the lightest weight. Every quantity on ranges rounded
+    /// outward or as an [`UpperBound`].
+    ///
+    /// # Preconditions
+    /// The region has a width in both directions.
+    ///
+    /// # Cost
+    /// Not rational: nine bounds of mixed differences. Rational: thirty of them (of G and of w for each order up to
+    /// the fourth) and the induction over fifteen multi-indices; no allocation.
+    pub(crate) fn derivative_bounds_to_fourth(&self) -> ([f64; 4], [f64; 5]) {
+        if !self.rational {
+            return (
+                std::array::from_fn(|i| self.mixed_derivative_bound(i, 3 - i)),
+                std::array::from_fn(|i| self.mixed_derivative_bound(i, 4 - i)),
+            );
+        }
+        let count = (self.degree_u + 1) * (self.degree_v + 1);
+        let projected = |k: usize| Range::coordinates_of(self.points[k]).map(|h| h.over(Range::point(self.weights[k])));
+        let centre = self.hull().fold(Vec3::ZERO, |sum, p| sum + p) * (1.0 / count as f64);
+        let centre = Range::coordinates_of(centre);
+        // G = H − c w, the coefficients on ranges.
+        let centred = |k: usize| {
+            let (h, w) = (Range::coordinates_of(self.points[k]), Range::point(self.weights[k]));
+            std::array::from_fn(|d| h[d].minus(centre[d].times(w)))
+        };
+        let weight = |k: usize| [Range::point(self.weights[k]), Range::point(0.0), Range::point(0.0)];
+        let lightest = LowerBound::new(smallest_exact(
+            self.weights[..count].iter().copied(),
+            f64::INFINITY,
+            "weights of one patch, the lightest of which bounds it; a tie changes nothing",
+        ));
+        // A_α at place a · ORDERS + b for α = (a, b), a in u, b in v.
+        let mut about = [UpperBound::ZERO; ORDERS * ORDERS];
+        about[0] = (0..count).fold(UpperBound::ZERO, |largest, k| {
+            let p = projected(k);
+            largest.larger(UpperBound::length_over(std::array::from_fn(|d| p[d].minus(centre[d]))))
+        });
+        for order in 1..ORDERS {
+            for a in 0..=order {
+                let b = order - a;
+                let mut sum = self.coefficient_derivative_bound(a, b, centred);
+                for c in 0..=a {
+                    for d in 0..=b {
+                        if c + d == 0 {
+                            continue;
+                        }
+                        let w = self.coefficient_derivative_bound(c, d, weight);
+                        let binomials = UpperBound::new(binomial(a, c) * binomial(b, d));
+                        sum = sum + binomials * (w * about[(a - c) * ORDERS + (b - d)]);
+                    }
+                }
+                about[a * ORDERS + b] = sum.over(lightest);
+            }
+        }
+        (
+            std::array::from_fn(|i| about[i * ORDERS + 3 - i].value()),
+            std::array::from_fn(|i| about[i * ORDERS + 4 - i].value()),
+        )
     }
 
     /// The column j (all i) as a segment in u.

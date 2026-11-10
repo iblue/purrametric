@@ -495,12 +495,15 @@ fn a_nurbs_surface_is_its_own_piece_within_one_and_approximated_across() {
         assert!(p.dist(w.eval(u, v)) < 1e-14);
     }
     shrinking(&s, region(0.3, 0.7, 0.2, 0.9), 3, 3);
-    // Rational: exact within one piece, nothing across pieces, which has no bounds.
+    // Rational: exact within one piece; across pieces a Taylor patch with the bounds of the rule of Leibniz on the
+    // weights, which hold on the samples and fall with the region.
     let q = Surface::Nurbs(Arc::new(rational_quarter()));
     let exact = check_approximation(&q, region(0.2, 0.7, 0.1, 0.4));
     assert!(exact.patch.is_rational());
     assert_eq!(exact.second_derivatives, [f64::INFINITY; 3]);
-    assert!(q.approximate(region(0.2, 0.7, 0.3, 0.7)).is_none());
+    let across = check_approximation(&q, region(0.2, 0.7, 0.3, 0.7));
+    assert!(!across.patch.is_rational() && across.deviation.position > 0.0);
+    shrinking(&q, region(0.2, 0.7, 0.3, 0.7), 3, 3);
 }
 
 #[test]

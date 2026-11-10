@@ -1028,7 +1028,8 @@ mod tests {
 
     #[test]
     fn a_node_across_a_knot_of_a_rational_surface_is_split_at_the_knot() {
-        // A rational cubic in u over two pieces with the knot at 0.4, linear in v: no patch across the knot.
+        // A rational cubic in u over two pieces with the knot at 0.4, linear in v: across the knot a Taylor patch of
+        // degree 2 (the third derivatives may jump there), coarse, split at the knot into the exact pieces.
         let u = Arc::new(
             KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots"),
         );
@@ -1043,7 +1044,12 @@ mod tests {
         }
         let s = Surface::Nurbs(Arc::new(NurbsSurface::new(u, v, points, weights).expect("regular")));
         let mut tree = Tree::new(&s, Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)));
-        assert!(tree.approximation(Tree::ROOT).is_none(), "no patch across the knot");
+        let root = tree.approximation(Tree::ROOT).expect("a Taylor patch across the knot");
+        assert!(
+            !root.patch.is_rational() && root.deviation.position > 0.0,
+            "{:?}",
+            root.deviation
+        );
         let kids = tree.children(Tree::ROOT);
         let cut: Vec<f64> = pieces(&tree, kids.clone()).iter().map(|p| p.max.x).collect();
         assert!(

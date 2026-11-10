@@ -12,11 +12,11 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, Range, SolveError, Transform, Vec2, Vec3, compare_exact, compare_parameters,
-    is_finite_range, is_sliver, part_at, part_bound, product_of_bounds, same_parameter, total_order_key,
+    BitHash, Box2, Box3, Comparison, Range, SolveError, Transform, UpperBound, Vec2, Vec3, compare_exact,
+    compare_parameters, is_finite_range, is_sliver, part_at, part_bound, same_parameter, total_order_key,
 };
 
-use crate::approximation::{composed_surface_bounds, second_derivative_bounds};
+use crate::approximation::{composed_surface_bounds, half_widths, second_derivative_bounds};
 use crate::curve::Curve;
 use crate::derivatives::CurveDerivatives;
 use crate::domain::{CurveDomain, SurfaceSide};
@@ -484,7 +484,8 @@ impl CurveEval for SurfaceCurve {
     fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
         let surface = self.surface.derivative_bounds(self.pcurve.bounding_box(t0, t1))?;
         let pcurve = self.pcurve.derivative_bound(t0, t1)?;
-        Some(product_of_bounds(surface.x, pcurve.x) + product_of_bounds(surface.y, pcurve.y))
+        let bound = |a: f64, b: f64| UpperBound::new(a) * UpperBound::new(b);
+        Some((bound(surface.x, pcurve.x) + bound(surface.y, pcurve.y)).value())
     }
 
     /// By the chain rule in two variables ([`composed_surface_bounds`]) from the bounds of the curve in the parameter
@@ -512,13 +513,8 @@ impl CurveEval for SurfaceCurve {
         let first = self.surface.derivative_bounds(region)?;
         let higher = self.surface.higher_derivative_bounds(region)?;
         let middle = region.center();
-        let half = (region.max - region.min) * 0.5;
-        let second = second_derivative_bounds(
-            &self.surface.derivatives(middle.x, middle.y, 2),
-            higher.third,
-            half.x,
-            half.y,
-        );
+        let (a, b) = half_widths(region, middle);
+        let second = second_derivative_bounds(&self.surface.derivatives(middle.x, middle.y, 2), higher.third, a, b);
         let [uu, uv, vv] = second;
         let [t0, t1, t2, t3] = higher.third;
         let partials = [

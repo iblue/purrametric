@@ -4,6 +4,9 @@
 //! Every cone a type gives is grown by [`ANGULAR_RESOLUTION`] beyond the half angle its formula yields
 //! ([`NormalCone::rounded`]): the directions it must contain are evaluated with rounding, and so are its axis and
 //! half angle. [`NormalCone::contains`] and [`NormalCone::is_separated`] then decide without a tolerance of their own.
+//! The growth stays beside the bounds rounded outward ([`pm_numerics::UpperBound`]): it is the tolerance of the
+//! directions a caller evaluates and asks about, which no rounding of the cone itself covers, and it covers the
+//! rounding of the closed forms of the types (a few units of an angle, far below it) at once.
 
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI};

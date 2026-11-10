@@ -97,6 +97,8 @@ mod torus;
 mod wave;
 
 #[cfg(test)]
+mod rounding_tests;
+#[cfg(test)]
 mod test_support;
 
 pub use approach::{APPROACH_MAX_PAIRS, Approach, ApproachBuffers};

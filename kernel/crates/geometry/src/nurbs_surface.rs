@@ -1277,13 +1277,11 @@ impl SurfaceEval for NurbsSurface {
         Some(bound)
     }
 
-    /// Not rational: the largest bounds of the mixed derivatives of the pieces over `region`
-    /// ([`Patch::mixed_derivative_bound`]); the fourth ∞ where `region` holds more than one piece in a direction, at
-    /// whose joins a third derivative may jump. Empty for a rational surface and where a ray reaches to infinity.
+    /// The largest bounds of the mixed derivatives of the pieces over `region` ([`Patch::derivative_bounds_to_fourth`]:
+    /// the coefficients of their derivatives, by the rule of Leibniz on the weights of a rational one); the fourth ∞
+    /// where `region` holds more than one piece in a direction, at whose joins a third derivative may jump. Empty where
+    /// a ray reaches to infinity.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
-        if self.is_rational() {
-            return None;
-        }
         let [au, av] = self.axes();
         let mut third = [0.0; 4];
         let mut fourth = [0.0; 5];
@@ -1310,12 +1308,12 @@ impl SurfaceEval for NurbsSurface {
                 if !wide(&pv) {
                     return;
                 }
-                let patch = self.patch(&pu, &pv);
-                for (i, slot) in third.iter_mut().enumerate() {
-                    *slot = largest_bound([patch.mixed_derivative_bound(i, 3 - i)].into_iter(), *slot);
+                let (patch_third, patch_fourth) = self.patch(&pu, &pv).derivative_bounds_to_fourth();
+                for (slot, bound) in third.iter_mut().zip(patch_third) {
+                    *slot = largest_bound([bound].into_iter(), *slot);
                 }
-                for (i, slot) in fourth.iter_mut().enumerate() {
-                    *slot = largest_bound([patch.mixed_derivative_bound(i, 4 - i)].into_iter(), *slot);
+                for (slot, bound) in fourth.iter_mut().zip(patch_fourth) {
+                    *slot = largest_bound([bound].into_iter(), *slot);
                 }
             });
         });
