@@ -418,6 +418,20 @@ pub(crate) fn name_matches(name: &str, filters: &[String]) -> bool {
         })
 }
 
+/// The filters among `filters` that match none of the tests named `names` ([`PartTest::matches`]), in their order: a
+/// filter that names no test is a mistake of whoever wrote it, e.g. a misspelt name, and must not pass for a run
+/// without tests.
+///
+/// # Cost
+/// O(filters × names), one allocation for the result.
+pub fn unmatched_filters<'f, 'n>(filters: &'f [String], names: impl Iterator<Item = &'n str> + Clone) -> Vec<&'f str> {
+    filters
+        .iter()
+        .filter(|f| !names.clone().any(|name| name_matches(name, std::slice::from_ref(*f))))
+        .map(String::as_str)
+        .collect()
+}
+
 /// The name of the test of the file `file` below `parts` with the extension `extension`: its path below `parts`
 /// without the extension, with `/` as separator.
 ///
@@ -523,6 +537,28 @@ mod tests {
         assert!(t.matches(&[]) && only("extrude/") && only("extrude") && only("extrude/blind/box"));
         assert!(!only("sketch") && !only("extrude/blind/b") && !only("extrude/blind/box/x"));
         fs::remove_dir_all(&dir).expect("removes");
+    }
+
+    #[test]
+    fn the_filters_without_a_test_are_named_in_their_order() {
+        let names = ["extrude/blind/box", "ssi/plane-and-cylinder"];
+        let filters: Vec<String> = ["extrud", "extrude", "ssi/", "extrude/blind/b", "fillet"]
+            .map(str::to_string)
+            .to_vec();
+        assert_eq!(
+            unmatched_filters(&filters, names.into_iter()),
+            vec!["extrud", "extrude/blind/b", "fillet"]
+        );
+        assert!(
+            unmatched_filters(&[], names.into_iter()).is_empty(),
+            "no filter, nothing unmatched"
+        );
+        let any: Vec<String> = vec!["extrude".to_string()];
+        assert_eq!(
+            unmatched_filters(&any, std::iter::empty()),
+            vec!["extrude"],
+            "no test matches nothing"
+        );
     }
 
     #[test]

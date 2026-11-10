@@ -1,13 +1,11 @@
 //! The command line of the part tests:
 //!
 //! ```text
-//! pm-testing [run] [--json] [--perf] [--parts <dir>] [<prefix>…]  run the tests whose names begin with a prefix
-//! pm-testing approve [--parts <directory>] [<prefix>…]          run them and write the snapshots that changed
-//! pm-testing list [--parts <directory>]                         the names of the tests
-//! pm-testing calls [--json] [--worst <n>] [--parts <dir>] [<prefix>…]
+//! pm-testing [run] [--json] [--perf] [--parts <dir>] [<test>…]    run the tests named or below the directories named
+//! pm-testing approve [--parts <directory>] [<test>…]            run them and write the snapshots that changed
+//! pm-testing list [--parts <directory>] [<test>…]               the names of the tests
+//! pm-testing calls [--json] [--worst <n>] [--parts <dir>] [<test>…]
 //!                                                                 time and counters of every call of an intersection
-//! pm-testing pieces [--json] [--worst <n>] [--feature <prefix>] [--parts <dir>] [<prefix>…]
-//!                                                                 how many patches of surfaces repeat earlier calls
 //! pm-testing new <name> --description <text> [--parts <dir>]    a new test from the part file on standard input
 //! pm-testing translate [--sketches <source.json>]              the part file of the FeatureScript program on standard
 //!                                                             input, on standard output, preserving source directions
@@ -23,12 +21,18 @@
 //! ```
 //!
 //! The tests are the part tests and the tests of intersections below the directory of the parts; every command but
-//! `new` takes both. A prefix is the name of a test or a directory of tests. `new` writes the part and the expectations proposed from
-//! its result, which the author checks; the new test is changed until it is approved. `approve` with prefixes also
-//! writes the snapshots of the tests they name that failed only by counters above their tolerance, more work that the
-//! author approves as intended. `translate` builds the part of a program as the library does, to start a test with
-//! `new` from a program written by hand; a feature that fails ends the part, and the failure goes to standard error. `run` writes one line per test with its verdict, name and time, and below it every
-//! time and counter the test has a budget for, with the budget, what failed and what changed; with `--json` it writes the report as JSON instead, for the development server of the UI.
+//! `new` takes both. A filter `<test>` is the whole name of a test or a directory of tests (`extrude` or `extrude/`
+//! for every test below it), never the beginning of a name; without one every test counts. A filter that names no
+//! test the command takes is a mistake on the command line, e.g. a misspelt name: the command ends with [`NOT_RUN`]
+//! and names it, instead of reporting a run without tests.
+//!
+//! `new` writes the part and the expectations proposed from its result, which the author checks; the new test is
+//! changed until it is approved. `approve` with filters also writes the snapshots of the tests they name that failed
+//! only by counters above their tolerance, more work that the author approves as intended. `translate` builds the part
+//! of a program as the library does, to start a test with `new` from a program written by hand; a feature that fails
+//! ends the part, and the failure goes to standard error. `run` writes one line per test with its verdict, name and
+//! time, and below it every time and counter the test has a budget for, with the budget, what failed and what changed;
+//! with `--json` it writes the report as JSON instead, for the development server of the UI.
 //! Counters above their budget fail a test in every run; times fail it only with `--perf`, on a machine kept quiet
 //! for the measurement (see [`Timing`]): without it each time is measured once and a time above its budget is only
 //! reported, so that a run before a commit does not depend on the load of the machine. The last line of `run` sums the
@@ -38,19 +42,12 @@
 //!
 //! `calls` regenerates the part of every part test once with the trace at `Calls` (see [`IntersectionCall`]) and
 //! writes, per kind (two surfaces, a curve and a surface), the number of calls, their total, median, 95th percentile
-//! and longest CPU time, the calls above the target of one call of the kind ([`SURFACE_SURFACE_TARGET`],
+//! and longest time, the calls above the target of one call of the kind ([`SURFACE_SURFACE_TARGET`],
 //! [`CURVE_SURFACE_TARGET`]) grouped by the kinds of the objects and the way, and the `--worst` slowest (by default
 //! [`DEFAULT_WORST`]) with test, feature and counters; with `--json` every call as JSON instead, to compare two runs.
 //! It judges nothing: it ends with status 0 once every part was read, [`NOT_RUN`] otherwise. The tests of
-//! intersections are not part of it; they have times of their own.
-//!
-//! `pieces` regenerates the part of every part test once with the trace at `Pieces` (see [`PieceRepetition`]) and
-//! writes, over the features with patches of surfaces, the lower quartile, the median, the upper quartile and the
-//! maximum of the share of patches that repeat those of earlier calls of intersections on the same surface; the
-//! number and the CPU time of all patches and of the repeated ones, in all and by kind of surface, against the time of
-//! the features; and the `--worst` features (by default [`DEFAULT_WORST`]) by share and by repeated time. With
-//! `--feature` only the features whose names begin with its prefix count (e.g. `Fillet`). With `--json` it writes
-//! every feature as JSON instead. Like `calls` it judges nothing.
+//! intersections are not part of it; they have times of their own, and a filter that names only such tests names none
+//! for `calls`.
 //!
 //! `library` works on the archives of the library in the directory `--data` (the directory of the data set, as the
 //! manifest of the repository names its files). `fetch` downloads the files of the manifest that are not there yet
@@ -72,8 +69,8 @@ use std::process::ExitCode;
 use pm_protocol::testing::{PartTestReport, TimeCheck, Verdict};
 use pm_testing::{
     BugFiles, CallKind, CallSummary, DEFAULT_WORST, FeatureScriptTranslator, IntersectionCall, IntersectionTest,
-    Library, LibraryAudit, LibraryManifest, LibraryResult, MANIFEST_FILE, PERF_MIN_TIME, PartTest, PieceRepetition,
-    RepetitionSummary, SketchSources, TestRunner, Timing, audit_report, repository_library, repository_parts,
+    Library, LibraryAudit, LibraryManifest, LibraryResult, MANIFEST_FILE, PERF_MIN_TIME, PartTest, SketchSources,
+    TestRunner, Timing, audit_report, repository_library, repository_parts, unmatched_filters,
 };
 #[cfg(doc)]
 use pm_testing::{CURVE_SURFACE_TARGET, SURFACE_SURFACE_TARGET};
@@ -92,7 +89,6 @@ enum Command {
     List,
     New,
     Calls,
-    Pieces,
 }
 
 /// The command line.
@@ -103,10 +99,8 @@ struct Options {
     parts: PathBuf,
     filters: Vec<String>,
     description: String,
-    /// How many of the slowest calls `calls` lists per kind, and of the features `pieces` lists per order.
+    /// How many of the slowest calls `calls` lists per kind.
     worst: usize,
-    /// The prefix of the names of the features `pieces` counts; empty for all.
-    feature: String,
 }
 
 /// Reads the command line.
@@ -122,7 +116,6 @@ fn options() -> Result<Options, String> {
         filters: Vec::new(),
         description: String::new(),
         worst: DEFAULT_WORST,
-        feature: String::new(),
     };
     let mut args = std::env::args().skip(1).peekable();
     match args.peek().map(String::as_str) {
@@ -145,10 +138,6 @@ fn options() -> Result<Options, String> {
             options.command = Command::Calls;
             args.next();
         }
-        Some("pieces") => {
-            options.command = Command::Pieces;
-            args.next();
-        }
         _ => {}
     }
     while let Some(arg) = args.next() {
@@ -157,7 +146,6 @@ fn options() -> Result<Options, String> {
             "--perf" => options.timing = Timing::Checked,
             "--parts" => options.parts = PathBuf::from(args.next().ok_or("--parts needs a directory")?),
             "--description" => options.description = args.next().ok_or("--description needs a text")?,
-            "--feature" => options.feature = args.next().ok_or("--feature needs a prefix")?,
             "--worst" => {
                 options.worst = args
                     .next()
@@ -166,8 +154,8 @@ fn options() -> Result<Options, String> {
             }
             other if other.starts_with("--") => {
                 return Err(format!(
-                    "unknown option {other}; usage: pm-testing [run|approve|list|new|calls|pieces] [--json] [--perf] \
-                     [--parts <directory>] [--description <text>] [--worst <n>] [--feature <prefix>] [<prefix>…]"
+                    "unknown option {other}; usage: pm-testing [run|approve|list|new|calls] [--json] [--perf] \
+                     [--parts <directory>] [--description <text>] [--worst <n>] [<test or directory>…]"
                 ));
             }
             _ => options.filters.push(arg),
@@ -269,28 +257,6 @@ fn calls(runner: &TestRunner, tests: &[PartTest], filters: &[String], json: bool
         for kind in [CallKind::SurfaceSurface, CallKind::CurveSurface] {
             print!("{}", CallSummary::of(&calls, kind, worst).text());
         }
-    }
-    Ok(())
-}
-
-/// Measures how many patches of surfaces repeat those of earlier calls in the part tests that match the filters of
-/// `options` (see [`TestRunner::pieces`]), in the features whose names begin with its prefix of features, and writes
-/// the summary over the features, or with `json` every feature as JSON.
-///
-/// # Errors
-/// A text for the developer naming the first test whose part cannot be read.
-fn pieces(runner: &TestRunner, tests: &[PartTest], options: &Options) -> Result<(), String> {
-    let mut features: Vec<PieceRepetition> = Vec::new();
-    for test in tests.iter().filter(|t| t.matches(&options.filters)) {
-        let measured = runner
-            .pieces(test)
-            .map_err(|reason| format!("{}: {reason}", test.name))?;
-        features.extend(measured.into_iter().filter(|f| f.feature.starts_with(&options.feature)));
-    }
-    if options.json {
-        println!("{}", serde_json::to_string(&features).expect("the features serialize"));
-    } else {
-        print!("{}", RepetitionSummary::of(&features).text(options.worst));
     }
     Ok(())
 }
@@ -499,6 +465,23 @@ fn main() -> ExitCode {
             return ExitCode::from(NOT_RUN);
         }
     };
+    // `calls` measures only the part tests; every other command takes the tests of intersections too.
+    let names = tests.iter().map(|t| t.name.as_str());
+    let unmatched = match options.command {
+        Command::Calls => unmatched_filters(&options.filters, names),
+        Command::Run | Command::Approve | Command::List | Command::New => unmatched_filters(
+            &options.filters,
+            names.chain(intersections.iter().map(|t| t.name.as_str())),
+        ),
+    };
+    if !unmatched.is_empty() {
+        eprintln!(
+            "no test in {} is named or lies below: {}",
+            options.parts.display(),
+            unmatched.join(", ")
+        );
+        return ExitCode::from(NOT_RUN);
+    }
     if let Command::List = options.command {
         for t in tests.iter().filter(|t| t.matches(&options.filters)) {
             println!("{}", t.name);
@@ -509,13 +492,8 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let runner = TestRunner::new(options.parts.clone(), options.timing);
-    let measured = match options.command {
-        Command::Calls => Some(calls(&runner, &tests, &options.filters, options.json, options.worst)),
-        Command::Pieces => Some(pieces(&runner, &tests, &options)),
-        Command::Run | Command::Approve | Command::List | Command::New => None,
-    };
-    if let Some(measured) = measured {
-        return match measured {
+    if let Command::Calls = options.command {
+        return match calls(&runner, &tests, &options.filters, options.json, options.worst) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("{message}");

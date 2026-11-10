@@ -9,7 +9,6 @@
 //! - [`Budget`]: the bounds of the counters and the times of a test, written in its file.
 //! - [`TestRunner`]: runs a test (validity, determinism, expectations, snapshot, comparison) and approves changes.
 //! - [`IntersectionCall`] and [`CallSummary`]: the time and the counters of every call of an intersection in a run.
-//! - [`PieceRepetition`] and [`RepetitionSummary`]: how many patches of surfaces repeat those of earlier calls.
 //! - [`FeatureScriptTranslator`]: a FeatureScript program of the library as a part ([`read_program`] reads it).
 //! - [`Library`] with its [`LibraryManifest`]: the archives of the library; [`build`] builds and judges one part.
 //! - The binary `pm-testing` runs and approves from the command line and writes the report as JSON for the debug
@@ -25,7 +24,6 @@ mod calls;
 mod featurescript;
 mod intersection;
 mod library;
-mod pieces;
 mod runner;
 mod sketch_sources;
 mod test;
@@ -35,21 +33,18 @@ use std::path::PathBuf;
 
 pub use audit::{AUDIT_DISTANCE, DirectedDistance, LibraryAudit, ShapeAudit, SurfaceKind, audit, audit_report};
 pub use budget::{Budget, PERF_MIN_TIME, PERF_RUNS, PERF_TOLERANCE, RELEASE, Timing, median, median_times};
-pub use calls::{
-    CURVE_SURFACE_TARGET, CallKind, CallSummary, DEFAULT_WORST, IntersectionCall, SURFACE_SURFACE_TARGET,
-    thread_cpu_clock,
-};
+pub use calls::{CURVE_SURFACE_TARGET, CallKind, CallSummary, DEFAULT_WORST, IntersectionCall, SURFACE_SURFACE_TARGET};
 pub use featurescript::{Call, Expr, ProgramError, read_program};
 pub use intersection::{INTERSECT, INTERSECTION_EXTENSION, IntersectionTest, PIECE_SAMPLES};
 pub use library::{
     BuildStage, FEATURE_TIMEOUT_SECONDS, Library, LibraryFile, LibraryManifest, LibraryOutcome, LibraryResult,
     MANIFEST_FILE, build, chunk, panic_text, report, repository_library,
 };
-pub use pieces::{KindRepetition, PieceRepetition, RepetitionSummary};
 pub use runner::{AREA_TOLERANCE, BugFiles, COUNTER_TOLERANCE, MASS_TARGET, SHAPE_DISTANCE, SweepPoint, TestRunner};
 pub use sketch_sources::SketchSources;
 pub use test::{
     CountedKind, DiscoveryError, Expectation, PART_EXTENSION, PartSource, PartTest, SNAPSHOT_EXTENSION, TEST_EXTENSION,
+    unmatched_filters,
 };
 pub use translator::{FeatureScriptTranslator, Translation, TranslationError};
 

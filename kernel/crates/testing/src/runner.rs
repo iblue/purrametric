@@ -34,9 +34,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::budget::{Budget, RELEASE, Timing, median_times};
-use crate::calls::{IntersectionCall, thread_cpu_clock};
+use crate::calls::IntersectionCall;
 use crate::intersection::IntersectionTest;
-use crate::pieces::PieceRepetition;
 use crate::test::{Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENSION, proposed_expectations};
 
 /// The largest distance of two shapes that should be the same: each may deviate from the ideal shape by up to the
@@ -439,7 +438,7 @@ impl TestRunner {
         (regenerated, times)
     }
 
-    /// Regenerates the part of `test` once with the trace at [`TraceLevel::Calls`] on the CPU time of the thread, and
+    /// Regenerates the part of `test` once with the trace at [`TraceLevel::Calls`] on the monotonic clock, and
     /// returns every call of an intersection in it with its time and counters (see [`crate::IntersectionCall`]), in
     /// the order of the features. Neither expectations nor snapshots are checked: the run of the test does that.
     ///
@@ -458,32 +457,12 @@ impl TestRunner {
             .collect())
     }
 
-    /// Regenerates the part of `test` once with the trace at [`TraceLevel::Pieces`] on the CPU time of the thread, and
-    /// returns per feature how many of its patches of surfaces repeat those of earlier calls of intersections (see
-    /// [`crate::PieceRepetition`]), in the order of the features. Neither expectations nor snapshots are checked.
-    ///
-    /// # Errors
-    /// A text for the developer if the part file cannot be read or is refused.
-    ///
-    /// # Cost
-    /// One regeneration of the part at the cost of the trace at `Pieces`: per patch the hash of its surface, two
-    /// readings of the clock and two entries, which the recording holds until it is read; then the comparison of the
-    /// patches of each feature ([`crate::PieceRepetition::of`]).
-    pub fn pieces(&self, test: &PartTest) -> Result<Vec<PieceRepetition>, String> {
-        let regenerated = self.regenerate_measured(test, TraceLevel::Pieces)?;
-        Ok(regenerated
-            .records
-            .iter()
-            .map(|record| PieceRepetition::of(&test.name, record))
-            .collect())
-    }
-
-    /// Reads the part of `test` and regenerates it once with the trace at `level` on the CPU time of the thread.
+    /// Reads the part of `test` and regenerates it once with the trace at `level` on the monotonic clock.
     fn regenerate_measured(&self, test: &PartTest, level: TraceLevel) -> Result<Regenerated, String> {
         let PartSource::File(path) = &test.source;
         let content = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let opened = read_part(&content).map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
-        Ok(self.regenerate_opened(test, opened, level, thread_cpu_clock))
+        Ok(self.regenerate_opened(test, opened, level, monotonic_clock))
     }
 
     /// Regenerates the part `opened` from the start with the trace at `level` on the clock `clock`.

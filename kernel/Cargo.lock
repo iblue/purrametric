@@ -408,7 +408,6 @@ dependencies = [
 name = "pm-testing"
 version = "0.1.0"
 dependencies = [
- "libc",
  "pm-analysis",
  "pm-api",
  "pm-errors",

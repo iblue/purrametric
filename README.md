@@ -141,30 +141,25 @@ cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown
 
 ```sh
 cargo run -p pm-testing                     # alle Part-Tests: Urteil, Laufzeit, Fehlschläge und Änderungen
-cargo run -p pm-testing -- extrude/blind    # nur die Tests, deren Name so beginnt
+cargo run -p pm-testing -- extrude/blind    # nur die Tests in extrude/blind/ (oder der Test dieses Namens)
 cargo run -p pm-testing -- approve          # schreibt die Snapshots der geänderten Tests (nie die gescheiterten)
 cargo run -p pm-testing -- approve <name>…  # auch die genannten, die nur an Zählern über der Toleranz scheitern
 ```
 
 Neben den Teilen laufen die Tests des Schnitts zweier Faces (SSI-Tests) unter `kernel/parts/ssi/`: Jede `<name>.ssi.toml` beschreibt zwei Sheets aus je einer Face (Fläche, Polygon in (u, v), Facing) und optional Punkte `through`; der Runner schneidet die Faces einzeln und hält Ergebnis, Hash und Zähler in `<name>.snap.json` fest. Das Format steht im Modulkommentar von `crates/testing/src/intersection.rs`. `run`, `approve` und die Filter gelten für beide Arten.
 
+Ein Filter ist der ganze Name eines Tests oder ein Verzeichnis von Tests (`extrude` oder `extrude/` für alle darunter), nie nur der Anfang eines Namens: `extrude/blind/b` trifft `extrude/blind/box` nicht. Trifft ein Filter keinen Test, den der Befehl nimmt, endet der Befehl mit Status 2 und nennt den Filter, statt einen leeren Lauf zu melden.
+
 Ein Test kann ein Budget haben: `[budget]` mit Obergrenzen für Zähler (`surface_evaluations = 20000`, Name des Zählers in snake_case, Summe über den Test) und Zeiten (`[budget.time_ms]` mit `"Fillet 1" = 30` je Feature eines Part-Tests, `time_ms = 12.0` für den Schnitt eines SSI-Tests). Ein Zähler über seiner Grenze lässt den Test überall scheitern. Eine Zeit wird nur auf Wunsch geprüft, mit `--perf` im Release-Build (`cargo run --release -p pm-testing -- run --perf`, auf einer Maschine, auf der sonst nichts läuft), als Median von 5 Läufen ohne Trace, und scheitert erst 15 % über dem Budget; Zeiten unter 10 ms werden nicht geprüft. Ohne `--perf` wird jede Zeit einmal gemessen und gegen ihr Budget gemeldet (`over budget`), ohne dass der Test scheitert: Das Urteil vor einem Commit hängt nicht von der Last der Maschine ab. `run` nennt je Test Zeit und Budget. Ein Budget wird nie freigegeben, sondern in der Datei des Tests geändert.
 
 Die letzte Zeile von `run` nennt die Summe der Feature-Zeiten aller Part-Tests des Laufs (ohne Trace, einmal gemessen), das Maß eines ganzen Laufs.
 
-Die Zeit und die Zähler jedes einzelnen Schnitts misst `calls`: Es baut das Teil jedes Part-Tests einmal mit dem Trace auf der Stufe `Calls`, auf der jeder Aufruf eines Schnitts zweier Flächen und einer Kurve mit einer Fläche ein Span mit den Arten beider Objekte und dem Weg der Suche ist, und misst ihn in CPU-Zeit des Threads (die Last anderer Prozesse geht kaum ein). Je Art nennt es Anzahl, Summe, Median, p95 und Maximum, die Aufrufe über dem Ziel eines Aufrufs (20 ms für zwei Flächen, 5 ms für Kurve × Fläche) nach Arten und Weg gruppiert und die langsamsten Aufrufe mit Test, Feature und Zählern. Es urteilt nicht; alle Part-Tests dauern etwa 20 s.
+Die Zeit und die Zähler jedes einzelnen Schnitts misst `calls`: Es baut das Teil jedes Part-Tests einmal mit dem Trace auf der Stufe `Calls`, auf der jeder Aufruf eines Schnitts zweier Flächen und einer Kurve mit einer Fläche ein Span mit den Arten beider Objekte und dem Weg der Suche ist, und misst ihn auf der monotonen Uhr des Trace (die Last anderer Prozesse geht ein; Zeiten mit der Last berichten). Je Art nennt es Anzahl, Summe, Median, p95 und Maximum, die Aufrufe über dem Ziel eines Aufrufs (20 ms für zwei Flächen, 5 ms für Kurve × Fläche) nach Arten und Weg gruppiert und die langsamsten Aufrufe mit Test, Feature und Zählern. Es urteilt nicht; alle Part-Tests dauern etwa 20 s. SSI-Tests nimmt `calls` nicht; ein Filter, der nur solche trifft, trifft für `calls` keinen Test.
 
 ```sh
 cargo run --release -p pm-testing -- calls                 # alle Part-Tests, die 10 langsamsten Aufrufe je Art
 cargo run --release -p pm-testing -- calls --worst 30 bugs # die Tests unter bugs/, die 30 langsamsten
 cargo run --release -p pm-testing -- calls --json > a.json # jeder Aufruf als JSON, um zwei Läufe zu vergleichen
-```
-
-Wie oft die Suche eines Schnitts ein Knotenstück einer Fläche baut, das ein früherer Aufruf schon gebaut hatte, misst `pieces`: Es baut das Teil jedes Part-Tests einmal mit dem Trace auf der Stufe `Pieces`, auf der jede Näherung einer Fläche durch ein Stück ein Span mit der Art der Fläche, dem Hash ihrer Bits und dem Rechteck ist. Ein Stück ist wiederholt, wenn auf derselben Fläche (gleicher Wert) die Rechtecke von Stücken anderer, früherer Aufrufe sein Rechteck zusammen überdecken. Über die Features mit Stücken nennt es Quartile, Median und Maximum des Anteils, Anzahl und CPU-Zeit aller und der wiederholten Stücke gegen die Zeit der Features, nach Art der Fläche, und die Features mit dem höchsten Anteil und der meisten wiederholten Zeit; `--feature` zählt nur Features, deren Name so beginnt. Es urteilt nicht.
-
-```sh
-cargo run --release -p pm-testing -- pieces                  # alle Part-Tests
-cargo run --release -p pm-testing -- pieces --feature Fillet # nur die Fillets
 ```
 
 Ein Zähler mehr als 10 % über dem Snapshot lässt einen Test scheitern. Ist die Mehrarbeit gewollt (z. B. ein billiger Schritt öfter statt eines teuren), gibt `approve` mit den Namen der Tests sie frei; jeder andere Fehlschlag bleibt einer.

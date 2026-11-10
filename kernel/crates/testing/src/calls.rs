@@ -3,20 +3,19 @@
 //! against the target of one call of each kind.
 //!
 //! The kernel brackets each such call in a span of the trace from [`pm_trace::TraceLevel::Calls`] (the kinds of its
-//! objects)
-//! and the way of a call without a closed form in a span inside it. A regeneration at that level with the clock of
-//! [`thread_cpu_clock`] gives the calls of every feature ([`IntersectionCall::of`]); [`CallSummary`] judges them.
-//! Below that level a call costs one comparison more, nothing in an inner loop, and the trace never decides a result,
-//! so the measured regeneration builds the same bits as every other.
+//! objects) and the way of a call without a closed form in a span inside it. A regeneration at that level on
+//! [`pm_trace::monotonic_clock`] gives the calls of every feature ([`IntersectionCall::of`]); [`CallSummary`] judges
+//! them. Below that level a call costs one comparison more, nothing in an inner loop, and the trace never decides a
+//! result, so the measured regeneration builds the same bits as every other.
 //!
-//! Decision: the time of a call is the CPU time of its thread, not the time on the wall. The machine the tests are
-//! developed on is shared with builds and other runs: a thread that waits for a core is charged nothing, so the
-//! times scatter far less with the load (the caches and the clock of the cores still do), and a call of an
-//! intersection runs on one thread and waits for nothing. Rejected: the monotonic clock of the other runs, which
-//! charges a call with every time the system takes its core away; the CPU time of the process, which also counts the
-//! threads of parallel phases. A call in a slot of a parallel phase on another thread than the feature's has no time
-//! then: the clock of each thread starts on its own, and the recording measures the times of a slot from the start of
-//! the feature. Such a call keeps its counters and is counted as not timed.
+//! Decision: the time of a call is the time on the monotonic clock of the trace, the clock of every other run. A slot
+//! of a parallel phase records on the clock and from the origin of the feature that forked it, whichever thread runs
+//! it, and a call begins and ends on one thread, so the time of a call in a slot is measured like any other. Calls in
+//! the slots of one phase run at the same time; their times overlap, and their sum may exceed the time of the feature.
+//! Rejected: the CPU time of the thread (a call of the system per reading through a dependency and `unsafe` code). It
+//! should scatter less with the load of a shared machine, but under the load of builds and other runs on most of its
+//! cores it gave the same figures as the monotonic clock (the sum of all calls and the number above the targets agreed
+//! within the scatter of repeated runs), at a higher cost per reading.
 //!
 //! Decision: the counters are those of the same regeneration, at the cost of counting (one addition per count,
 //! as in the run at `Spans` of every test) inside the time of the calls. Rejected: a second regeneration without
@@ -42,11 +41,11 @@ pub enum CallKind {
 /// Nanoseconds per millisecond, for the times of the report. A unit conversion.
 const NANOS_PER_MILLI: u64 = 1_000_000;
 
-/// The target of one intersection of two surfaces in CPU time, in ns: 20 ms, the target of the most general class of
+/// The target of one intersection of two surfaces, in ns: 20 ms, the target of the most general class of
 /// pairs (two surfaces without a closed form, each subdivided), so that no call of a part exceeds the slowest class.
 pub const SURFACE_SURFACE_TARGET: u64 = 20 * NANOS_PER_MILLI;
 
-/// The target of one intersection of a curve and a surface in CPU time, in ns: 5 ms for every kind of pair, the time
+/// The target of one intersection of a curve and a surface, in ns: 5 ms for every kind of pair, the time
 /// all calls of the part tests stayed below once the search ran on the pieces of the surfaces.
 pub const CURVE_SURFACE_TARGET: u64 = 5 * NANOS_PER_MILLI;
 
@@ -67,7 +66,7 @@ const SHOWN_COUNTERS: [Counter; 5] = [
 ];
 
 impl CallKind {
-    /// The target of one call of this kind, in ns of CPU time.
+    /// The target of one call of this kind, in ns.
     pub fn target(self) -> u64 {
         match self {
             CallKind::SurfaceSurface => SURFACE_SURFACE_TARGET,
@@ -95,8 +94,8 @@ impl CallKind {
 
 /// One call of an intersection in a regeneration.
 ///
-/// Invariant: `objects` and `way` are the identifiers the kernel recorded; `time` is present exactly if the call ran
-/// on the thread of its feature. Established by [`IntersectionCall::of`].
+/// Invariant: `objects` and `way` are the identifiers the kernel recorded; `time` is the difference of the readings of
+/// the clock at the end and at the begin of the call. Established by [`IntersectionCall::of`].
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IntersectionCall {
@@ -110,9 +109,8 @@ pub struct IntersectionCall {
     pub objects: [&'static str; 2],
     /// The way of a call without a closed form (e.g. `Implicit`), `None` for a closed form.
     pub way: Option<&'static str>,
-    /// The CPU time of the call in ns, including the calls inside it; `None` for a call on another thread than its
-    /// feature's (see the module).
-    pub time: Option<u64>,
+    /// The time of the call in ns, including the calls inside it.
+    pub time: u64,
     /// The counters of the call, including those of the calls inside it.
     #[serde(serialize_with = "nonzero_counters")]
     pub counters: CounterSet,
@@ -131,7 +129,6 @@ fn nonzero_counters<S: Serializer>(counters: &CounterSet, serializer: S) -> Resu
 struct Open {
     span: Span,
     time: u64,
-    thread: u32,
     way: Option<&'static str>,
 }
 
@@ -146,7 +143,7 @@ impl IntersectionCall {
     pub fn of(test: &str, record: &TraceRecord) -> Vec<IntersectionCall> {
         let mut open: Vec<Open> = Vec::new();
         let mut calls = Vec::new();
-        for TraceEntry { time, thread, item, .. } in &record.entries {
+        for TraceEntry { time, item, .. } in &record.entries {
             match item {
                 TraceItem::Begin(span) => {
                     if let (Span::IntersectionWay(way), Some(parent)) = (span, open.last_mut())
@@ -158,7 +155,6 @@ impl IntersectionCall {
                     open.push(Open {
                         span: *span,
                         time: *time,
-                        thread: *thread,
                         way: None,
                     });
                 }
@@ -174,7 +170,7 @@ impl IntersectionCall {
                             kind,
                             objects,
                             way: begun.way,
-                            time: (begun.thread == 0 && *thread == 0).then(|| time.saturating_sub(begun.time)),
+                            time: time.saturating_sub(begun.time),
                             counters: *counters,
                         });
                     }
@@ -188,23 +184,21 @@ impl IntersectionCall {
 
 /// The summary of the calls of one kind.
 ///
-/// Invariant: the times are those of the timed calls of the kind; `worst` is sorted by falling time, ties in the order
-/// of the calls. Established by [`CallSummary::of`].
+/// Invariant: the times are those of the calls of the kind; `worst` is sorted by falling time, ties in the order of the
+/// calls. Established by [`CallSummary::of`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct CallSummary<'c> {
     /// The kind of the calls.
     pub kind: CallKind,
     /// The number of calls.
     pub calls: usize,
-    /// The number of calls without a time (see [`IntersectionCall::time`]).
-    pub untimed: usize,
     /// The sum of the times, in ns.
     pub total: u64,
-    /// The median of the times, in ns; 0 without a timed call.
+    /// The median of the times, in ns; 0 without a call.
     pub median: u64,
-    /// The time at most which [`PERCENTILE`] percent of the calls take (nearest rank), in ns; 0 without a timed call.
+    /// The time at most which [`PERCENTILE`] percent of the calls take (nearest rank), in ns; 0 without a call.
     pub percentile: u64,
-    /// The longest time, in ns; 0 without a timed call.
+    /// The longest time, in ns; 0 without a call.
     pub max: u64,
     /// The calls above the target of the kind.
     pub over: usize,
@@ -223,17 +217,16 @@ impl<'c> CallSummary<'c> {
     /// # Cost
     /// O(n log n) for the n calls of the kind; one allocation for their times and one for the order.
     pub fn of(calls: &'c [IntersectionCall], kind: CallKind, worst: usize) -> CallSummary<'c> {
-        let of_kind: Vec<&IntersectionCall> = calls.iter().filter(|c| c.kind == kind).collect();
-        let mut timed: Vec<&IntersectionCall> = of_kind.iter().copied().filter(|c| c.time.is_some()).collect();
+        let mut of_kind: Vec<&IntersectionCall> = calls.iter().filter(|c| c.kind == kind).collect();
         // Stable: calls of the same time stay in the order of the run.
-        timed.sort_by_key(|c| std::cmp::Reverse(c.time));
-        let times: Vec<u64> = timed.iter().rev().filter_map(|c| c.time).collect();
+        of_kind.sort_by_key(|c| std::cmp::Reverse(c.time));
+        let times: Vec<u64> = of_kind.iter().rev().map(|c| c.time).collect();
         let rank = |percent: usize| match times.len() {
             0 => 0,
             n => times[(n * percent).div_ceil(100).max(1) - 1],
         };
         let target = kind.target();
-        let over: Vec<&IntersectionCall> = timed.iter().copied().filter(|c| c.time > Some(target)).collect();
+        let over: Vec<&IntersectionCall> = of_kind.iter().copied().filter(|c| c.time > target).collect();
         let mut groups: Vec<(String, usize, u64, u64)> = Vec::new();
         for call in &over {
             let key = format!(
@@ -242,7 +235,7 @@ impl<'c> CallSummary<'c> {
                 call.objects[1],
                 call.way.unwrap_or("closed form")
             );
-            let time = call.time.unwrap_or(0);
+            let time = call.time;
             match groups.iter_mut().find(|g| g.0 == key) {
                 Some(g) => {
                     g.1 += 1;
@@ -256,15 +249,14 @@ impl<'c> CallSummary<'c> {
         CallSummary {
             kind,
             calls: of_kind.len(),
-            untimed: of_kind.len() - timed.len(),
             total: times.iter().sum(),
             median: rank(50),
             percentile: rank(PERCENTILE),
             max: times.last().copied().unwrap_or(0),
             over: over.len(),
-            over_total: over.iter().filter_map(|c| c.time).sum(),
+            over_total: over.iter().map(|c| c.time).sum(),
             over_by_pair: groups,
-            worst: timed.into_iter().take(worst).collect(),
+            worst: of_kind.into_iter().take(worst).collect(),
         }
     }
 
@@ -273,11 +265,10 @@ impl<'c> CallSummary<'c> {
     pub fn text(&self) -> String {
         let ms = |ns: u64| ns as f64 / NANOS_PER_MILLI as f64;
         let mut out = format!(
-            "{}: {} calls ({} not timed), total {:.1} ms, median {:.3} ms, p{PERCENTILE} {:.3} ms, max {:.2} ms; {} over \
-             {} ms, together {:.1} ms\n",
+            "{}: {} calls, total {:.1} ms, median {:.3} ms, p{PERCENTILE} {:.3} ms, max {:.2} ms; {} over {} ms, \
+             together {:.1} ms\n",
             self.kind.name(),
             self.calls,
-            self.untimed,
             ms(self.total),
             ms(self.median),
             ms(self.percentile),
@@ -302,7 +293,7 @@ impl<'c> CallSummary<'c> {
                 .collect();
             out.push_str(&format!(
                 "    {:8.2} ms  {}  {}  {} x {}  {}  {}\n",
-                ms(call.time.unwrap_or(0)),
+                ms(call.time),
                 call.test,
                 call.feature,
                 call.objects[0],
@@ -313,33 +304,6 @@ impl<'c> CallSummary<'c> {
         }
         out
     }
-}
-
-/// The CPU time of the calling thread in ns, the clock of the measurement of calls (see the module). Where the
-/// platform has no such clock, the monotonic clock of the trace.
-///
-/// # Cost
-/// One call of the system.
-#[cfg(unix)]
-pub fn thread_cpu_clock() -> u64 {
-    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    // SAFETY: `clock_gettime` writes one `timespec` through a pointer to a live one, and nothing else.
-    #[allow(unsafe_code, reason = "the call of the clock of the system, see its comment")]
-    let status = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut now) };
-    assert_eq!(status, 0, "the CPU time of the thread is readable on every unix system");
-    let seconds = u64::try_from(now.tv_sec).expect("the CPU time of a thread is not negative");
-    let nanos = u64::try_from(now.tv_nsec).expect("the fraction of a second is not negative");
-    seconds * NANOS_PER_SECOND + nanos
-}
-
-/// Nanoseconds per second. A unit conversion.
-#[cfg(unix)]
-const NANOS_PER_SECOND: u64 = 1_000_000_000;
-
-/// See the unix version; elsewhere the monotonic clock of the trace.
-#[cfg(not(unix))]
-pub fn thread_cpu_clock() -> u64 {
-    pm_trace::monotonic_clock()
 }
 
 #[cfg(test)]
@@ -379,13 +343,13 @@ mod tests {
             kind,
             objects,
             way,
-            time: Some(ms * NANOS_PER_MILLI),
+            time: ms * NANOS_PER_MILLI,
             counters: CounterSet::default(),
         }
     }
 
     #[test]
-    fn the_calls_of_a_record_carry_their_kinds_way_time_and_counters() {
+    fn the_calls_of_a_record_carry_their_kinds_way_time_and_counters_on_every_thread() {
         let ssi = Span::SurfaceIntersection("Plane", "Blend");
         let csi = Span::CurveSurfaceIntersection("Line", "Blend");
         let way = Span::IntersectionWay("Implicit");
@@ -413,10 +377,11 @@ mod tests {
         assert_eq!(
             summary,
             vec![
-                (CallKind::CurveSurface, ["Line", "Blend"], Some("General"), Some(7)),
-                (CallKind::SurfaceSurface, ["Plane", "Blend"], Some("Implicit"), Some(30)),
-                (CallKind::CurveSurface, ["Line", "Blend"], None, Some(1)),
-                (CallKind::SurfaceSurface, ["Plane", "Blend"], None, None),
+                (CallKind::CurveSurface, ["Line", "Blend"], Some("General"), 7),
+                (CallKind::SurfaceSurface, ["Plane", "Blend"], Some("Implicit"), 30),
+                (CallKind::CurveSurface, ["Line", "Blend"], None, 1),
+                // In a slot on another thread, on the clock and from the origin of the feature.
+                (CallKind::SurfaceSurface, ["Plane", "Blend"], None, 1),
             ]
         );
         assert_eq!(calls[1].counters.get(Counter::SubdivisionPairs), 3);
@@ -443,15 +408,13 @@ mod tests {
         calls.push(call(ssi, ["Blend", "Sweep"], Some("General"), 30));
         calls.push(call(ssi, ["Blend", "Torus"], Some("Sections"), 25));
         calls.push(call(CallKind::CurveSurface, ["Line", "Sweep"], Some("General"), 9));
-        let mut untimed = call(ssi, ["Plane", "Plane"], None, 0);
-        untimed.time = None;
-        calls.push(untimed);
+        calls.push(call(ssi, ["Plane", "Plane"], None, 0));
         let s = CallSummary::of(&calls, ssi, 2);
-        assert_eq!((s.calls, s.untimed), (24, 1));
+        assert_eq!(s.calls, 24);
         assert_eq!(s.max, 159 * NANOS_PER_MILLI);
         assert_eq!(s.total, (210 + 159 + 30 + 25) * NANOS_PER_MILLI);
-        // 23 timed calls: the median is the 12th (12 ms), the 95th percentile the 22nd (30 ms).
-        assert_eq!(s.median, 12 * NANOS_PER_MILLI);
+        // 24 calls: the median is the 12th (11 ms), the 95th percentile the 23rd (30 ms).
+        assert_eq!(s.median, 11 * NANOS_PER_MILLI);
         assert_eq!(s.percentile, 30 * NANOS_PER_MILLI);
         assert_eq!((s.over, s.over_total), (3, (159 + 30 + 25) * NANOS_PER_MILLI));
         assert_eq!(
@@ -471,10 +434,10 @@ mod tests {
                 ),
             ]
         );
-        let worst: Vec<Option<u64>> = s.worst.iter().map(|c| c.time).collect();
-        assert_eq!(worst, vec![Some(159 * NANOS_PER_MILLI), Some(30 * NANOS_PER_MILLI)]);
+        let worst: Vec<u64> = s.worst.iter().map(|c| c.time).collect();
+        assert_eq!(worst, vec![159 * NANOS_PER_MILLI, 30 * NANOS_PER_MILLI]);
         let text = s.text();
-        assert!(text.starts_with("surface x surface: 24 calls (1 not timed)"), "{text}");
+        assert!(text.starts_with("surface x surface: 24 calls, total"), "{text}");
         assert!(text.contains("3 over 20 ms"), "{text}");
         let curves = CallSummary::of(&calls, CallKind::CurveSurface, 2);
         assert_eq!((curves.calls, curves.over), (1, 1));
@@ -485,16 +448,5 @@ mod tests {
         let s = CallSummary::of(&[], CallKind::CurveSurface, DEFAULT_WORST);
         assert_eq!((s.calls, s.max, s.percentile, s.median, s.over), (0, 0, 0, 0, 0));
         assert!(s.worst.is_empty());
-    }
-
-    #[test]
-    fn the_cpu_time_of_the_thread_grows_with_work() {
-        let start = thread_cpu_clock();
-        let mut x = 0u64;
-        // Busy work the optimizer cannot remove, long enough for any resolution of the clock.
-        for i in 0..2_000_000u64 {
-            x = std::hint::black_box(x.wrapping_mul(31).wrapping_add(i));
-        }
-        assert!(thread_cpu_clock() > start, "{x}");
     }
 }
