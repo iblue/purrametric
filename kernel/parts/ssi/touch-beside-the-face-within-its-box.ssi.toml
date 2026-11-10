@@ -1,0 +1,54 @@
+description = """
+U1. The plane z = 0 as a bilinear NURBS patch over x, y in [−12, 12] (u, v in [0, 1]), against the cubic patch
+z = x² (x − 5) / 250 over x in [−10, 10], y in [−10, 8], which touches the plane along the line x = 0 and crosses it
+along x = 5. The face on the plane is a C about the touch: its box holds the line, the face does not (1.6 mm beside the
+inner edges of its bar and its arms). The intersection of the surfaces cannot decide the touch without a hint: the
+subdivision reaches its limit of pairs along it, and the pairs left open are undecided regions beside the C, which the
+intersection of the faces drops. What remains is the branch along x = 5 in the right arm of the C: 1 piece with its
+ends on the rims of the cubic patch. After Phase 8a the band decides the touch: the same piece, no region.
+"""
+
+[a]
+facing = "outward"
+polygon = [[0.1, 0.05], [0.4, 0.05], [0.4, 0.9], [0.6, 0.9], [0.6, 0.05], [0.9, 0.05], [0.9, 0.95], [0.1, 0.95]]
+
+[a.surface]
+type = "nurbs"
+degree = [1, 1]
+u_knots = [0.0, 0.0, 1.0, 1.0]
+v_knots = [0.0, 0.0, 1.0, 1.0]
+points = [
+  [[-12.0, -12.0, 0.0], [-12.0, 12.0, 0.0]],
+  [[12.0, -12.0, 0.0], [12.0, 12.0, 0.0]],
+]
+
+[b]
+facing = "outward"
+polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+
+[b.surface]
+type = "nurbs"
+degree = [3, 1]
+u_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+v_knots = [0.0, 0.0, 1.0, 1.0]
+points = [
+  [[-10.0, -10.0, -6.0], [-10.0, 8.0, -6.0]],
+  [[-3.3333333333333335, -10.0, 4.666666666666667], [-3.3333333333333335, 8.0, 4.666666666666667]],
+  [[3.3333333333333335, -10.0, -3.3333333333333335], [3.3333333333333335, 8.0, -3.3333333333333335]],
+  [[10.0, -10.0, 2.0], [10.0, 8.0, 2.0]],
+]
+
+[expect]
+pieces = 1
+closed = 0
+points = 2
+uncertain = 1
+
+# The first measurement (release): 70 to 83 ms, above the target of 20 ms of its class, the subdivision along the
+# touch up to the limit of the pairs (Phase 8a); the time budget is the target.
+[budget]
+surface_evaluations = 15000
+subdivision_pairs = 12500
+newton_solves = 1150
+marching_steps = 10
+time_ms = 20.0

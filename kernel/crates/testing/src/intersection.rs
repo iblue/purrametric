@@ -59,6 +59,7 @@
 //!   points = 2
 //!   uncertain = 0                         # regions left undecided beside the faces (without it none, also without
 //!                                         # [expect])
+//!   error = "NotConverged"                # instead of the counts: the error the intersection must fail with
 //!   [[expect.curves]]                     # the closed form: every piece lies within the tolerance of one of these
 //!   curve = { type = "line", origin = [6.0, 0.0, 0.0], direction = [0.0, 0.0, 1.0] }   # curves, and each curve
 //!   range = [-1.0, 1.0]                   # within the tolerance of the pieces
@@ -84,7 +85,10 @@
 //! **divisibility**, the intersection of the surfaces over the region of the faces and over its two halves, divided at
 //! the middle of the longer side of the range of a, gives the same pieces once those of the halves are joined at the
 //! line of the split. Both compare the topology of the results with their points within the tolerance of the
-//! intersection (see the functions `symmetry` and `divisibility` for what they leave out).
+//! intersection (see the functions `symmetry` and `divisibility` for what they leave out). Two more: the undecided
+//! regions the intersection of the surfaces dropped beside the faces are as many as `uncertain` in `[expect]` says,
+//! none without it; and a result without a piece, a point and such a region is empty indeed: where one surface has a
+//! signed distance, its sign over a grid on the other face changes nowhere (see the function `proven_empty`).
 //!
 //! **Budgets.** The budgets of the tests of the repository are the measurements of their first version: a counter
 //! rounded up to a round number at most 10 % above it, a time rounded up and at least [`crate::PERF_MIN_TIME`]. The
@@ -107,7 +111,7 @@ use std::sync::Arc;
 
 use pm_errors::{Bug, BugPayload};
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{FaceIntersection, FacePiece};
+use pm_face_algorithms::{Containment, FaceIntersection, FacePiece};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, Contact, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, PointKind, SearchRegion,
@@ -121,10 +125,11 @@ use pm_geometry::{
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    BitHash, Box2, Comparison, MIN_FEATURE_FACTOR, StableHasher, Vec2, Vec3, classify, compare_exact, equal_exact,
-    part_bounds,
+    BitHash, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, StableHasher, Vec2, Vec3, classify,
+    compare_exact, equal_exact, larger_tolerance, part_bounds,
 };
 use pm_operations::prelude::*;
+use pm_oriented_geometry::prelude::*;
 use pm_protocol::testing::{
     FeatureTime, IntersectionOutcome, IntersectionSnapshot, IntersectionTestResult, PieceContact, PieceEnds,
     PieceSnapshot, PointKindSnapshot, PointSnapshot, TestFailure, TimeCheck,
@@ -352,7 +357,10 @@ impl TestRunner {
         };
         let mut failures = Vec::new();
         let (outcome, hash) = (outcome(&main), hash(&main));
-        if let IntersectionOutcome::Failed { error, near } = &outcome {
+        let expected_error = test.file.expect.as_ref().and_then(|e| e.error.as_deref());
+        if let IntersectionOutcome::Failed { error, near } = &outcome
+            && expected_error != Some(error.as_str())
+        {
             failures.push(failure(format!("the intersection fails with {error} near {near:?}")));
         }
         if let Err(bug) = &main.result {
@@ -366,6 +374,7 @@ impl TestRunner {
         }
         failures.extend(test.file.expect.iter().flat_map(|e| e.violations(&outcome)));
         failures.extend(uncertain(test, &main));
+        failures.extend(proven_empty(test, &main));
         failures.extend(closed_form(test, &main));
         failures.extend(symmetry(test, &main));
         failures.extend(divisibility(test));
@@ -481,6 +490,80 @@ fn uncertain(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
         return Vec::new();
     }
     vec![failure(format!("{got} undecided regions instead of {expected}"))]
+}
+
+/// The points per direction of the grid over the face whose signs of the distance [`proven_empty`] compares: 128, a
+/// cell of a face 100 mm across under 1 mm, at the cost of 16 641 evaluations of a surface, which only a result
+/// without anything takes, in the run of every test. The robust run of the plan of the intersections takes 512 over
+/// random pairs, outside the gate.
+const SIGN_GRID: usize = 128;
+
+/// U4: an intersection of the faces of `test` without a piece, a point and an undecided region says that the faces have
+/// no common point. Where one surface has a signed distance, its sign over a grid of [`SIGN_GRID`] points per
+/// direction over the box of the other face in its parameter plane, at the points inside that face, changes nowhere
+/// between neighbours that are both farther than the tolerance of the intersection from it; a change is a branch the
+/// intersection missed. A pair without a signed distance on either side is not checked, nor a result with anything.
+///
+/// # Cost
+/// Only for an empty result with a signed distance: [`SIGN_GRID`]² evaluations and classifications.
+fn proven_empty(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
+    let Ok(Ok(found)) = &main.result else {
+        return Vec::new();
+    };
+    if !(found.pieces.is_empty() && found.points.is_empty() && found.uncertain.is_empty()) {
+        return Vec::new();
+    }
+    let Ok((world, faces)) = test.sheets() else {
+        return Vec::new();
+    };
+    let [a, b] = faces.map(|f| world.face(f));
+    let tol = larger_tolerance(a.largest_edge_tolerance(), b.largest_edge_tolerance()) + LINEAR_RESOLUTION;
+    let Some((implicit, other)) = [(a, b), (b, a)]
+        .into_iter()
+        .find_map(|(i, o)| i.surface().implicit().map(|d| (d, o)))
+    else {
+        return Vec::new();
+    };
+    let range = other.uv_box();
+    let at = |i: usize, j: usize| {
+        let f = |k: usize, lo: f64, hi: f64| lo + (hi - lo) * k as f64 / (SIGN_GRID - 1) as f64;
+        Vec2::new(f(i, range.min.x, range.max.x), f(j, range.min.y, range.max.y))
+    };
+    // Per grid point the sign of the distance where it lies inside the face and beyond the tolerance.
+    let side = |uv: Vec2| -> Option<bool> {
+        if other.classify(uv) != Containment::Inside {
+            return None;
+        }
+        let d = implicit.signed_distance(other.surface().eval(uv.x, uv.y)).0;
+        // A distance against the tolerance: within it the point may lie on the surface, and says nothing.
+        match classify(d, tol) {
+            Comparison::Less => Some(false),
+            Comparison::Greater => Some(true),
+            Comparison::Within => None,
+        }
+    };
+    let signs: Vec<Vec<Option<bool>>> = (0..SIGN_GRID)
+        .map(|i| (0..SIGN_GRID).map(|j| side(at(i, j))).collect())
+        .collect();
+    for i in 0..SIGN_GRID {
+        for j in 0..SIGN_GRID {
+            let Some(here) = signs[i][j] else {
+                continue;
+            };
+            let beside = [(i + 1, j), (i, j + 1)];
+            if let Some(&(k, l)) = beside
+                .iter()
+                .find(|&&(k, l)| k < SIGN_GRID && l < SIGN_GRID && signs[k][l].is_some_and(|s| s != here))
+            {
+                let p = other.surface().eval(at(k, l).x, at(k, l).y);
+                return vec![failure(format!(
+                    "no piece, point or region, but the distance from the surface with one changes its sign near \
+                     {p:?}"
+                ))];
+            }
+        }
+    }
+    Vec::new()
 }
 
 /// The comparison of the intersection `main` with the curves of the closed form the test expects
@@ -1386,6 +1469,9 @@ struct ExpectFile {
     /// The regions the intersection of the surfaces leaves undecided, which the intersection of the faces drops beside
     /// them; without it none.
     uncertain: Option<usize>,
+    /// The error the intersection of the faces must fail with (e.g. `NotConverged` at an undecided region inside a
+    /// face), instead of the counts; without it the intersection must not fail.
+    error: Option<String>,
     #[serde(default)]
     curves: Vec<ExpectedCurveFile>,
 }
@@ -1406,6 +1492,15 @@ const CLOSED_FORM_SAMPLES: usize = 64;
 impl ExpectFile {
     /// The failures of the expectations against `outcome`: a count that differs, or no result at all.
     fn violations(&self, outcome: &IntersectionOutcome) -> Vec<TestFailure> {
+        if let Some(expected) = &self.error {
+            return match outcome {
+                IntersectionOutcome::Failed { error, .. } if error == expected => Vec::new(),
+                other => vec![failure(format!(
+                    "{} instead of failing with {expected}",
+                    summary(other)
+                ))],
+            };
+        }
         let IntersectionOutcome::Intersected { pieces, points } = outcome else {
             return vec![failure("there is no intersection to count".to_string())];
         };
@@ -1850,6 +1945,31 @@ mod tests {
     fn written(dir: &Path, name: &str, text: &str) -> Vec<IntersectionTest> {
         fs::write(dir.join(format!("ssi/{name}{INTERSECTION_EXTENSION}")), text).expect("writes");
         IntersectionTest::discover(dir).expect("reads")
+    }
+
+    #[test]
+    fn an_empty_intersection_is_one_where_the_sign_of_the_distance_does_not_change() {
+        let dir = directory("empty");
+        let apart = format!(
+            "description = \"two parallel squares apart\"\n[a]\n{}[b]\n{}",
+            square("[0.0, 0.0, 0.0]", "[0.0, 0.0, 1.0]", 1.0),
+            square("[0.0, 0.0, 1.0]", "[0.0, 0.0, 1.0]", 1.0)
+        );
+        let tests = written(&dir, "apart", &apart);
+        let runner = TestRunner::new(dir.clone(), Timing::Reported);
+        let result = runner.run_intersection(&tests[0]);
+        assert!(result.failures.is_empty(), "{:?}", result.failures);
+        // The crossing squares taken for empty: the sign changes across their line.
+        let crossing = written(&dir, "cross", &crossing(1.0, ""));
+        let cross = crossing.iter().find(|t| t.name.ends_with("cross")).expect("the test");
+        let nothing = Intersected {
+            result: Ok(Ok(FaceIntersection::default())),
+            record: None,
+            nanos: 0,
+        };
+        assert_eq!(proven_empty(cross, &nothing).len(), 1);
+        assert!(proven_empty(&tests[0], &nothing).is_empty());
+        fs::remove_dir_all(&dir).expect("removes");
     }
 
     #[test]

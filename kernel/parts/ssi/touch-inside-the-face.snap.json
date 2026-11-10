@@ -1,0 +1,31 @@
+{
+  "test": "ssi/touch-inside-the-face",
+  "outcome": {
+    "type": "failed",
+    "error": "NotConverged",
+    "near": [
+      -2.220446049250313e-16,
+      -1.0,
+      0.0
+    ]
+  },
+  "hash": "ef0d31dff8f6aa9c",
+  "counters": [
+    {
+      "feature": "Intersect",
+      "counters": {
+        "Classifications": 3,
+        "CurveEvaluations": 136,
+        "FaceIntersections": 1,
+        "MarchingSteps": 8,
+        "NewtonSolves": 1064,
+        "NewtonSteps": 1056,
+        "Projections": 25,
+        "SubdivisionPairs": 11538,
+        "SurfaceEvaluations": 13645,
+        "SurfaceIntersections": 1,
+        "UncertainRegions": 1
+      }
+    }
+  ]
+}
