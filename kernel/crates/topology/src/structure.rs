@@ -146,7 +146,19 @@ impl World {
     /// O(faces of the world) to find the faces, O(lanes of the shell) to reverse them.
     pub fn reverse_shell(&mut self, shell: ShellId) {
         let faces: Vec<FaceId> = self.shell(shell).faces().map(|f| f.id()).collect();
-        for face in faces {
+        self.reverse_faces(&faces);
+    }
+
+    /// Reverses the faces `faces` as [`World::reverse_shell`] does those of a shell.
+    ///
+    /// # Preconditions
+    /// `faces` are all faces of one or more shells: a single reversed face would run its lanes in the same direction
+    /// as those of its neighbours.
+    ///
+    /// # Cost
+    /// O(lanes of the faces).
+    pub(crate) fn reverse_faces(&mut self, faces: &[FaceId]) {
+        for &face in faces {
             let f = self.faces.get_mut(face);
             f.facing = f.facing.reversed();
             let loops = f.loops.clone();

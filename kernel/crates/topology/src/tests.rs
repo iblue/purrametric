@@ -3235,3 +3235,257 @@ fn edges_join_into_chains_at_their_vertices_in_the_order_given() {
         Err(pm_geometry::ChainBranch { items: vec![0, 1, 2] })
     );
 }
+
+/// A cylinder of radius 1 and height 1 about z as a solid with the geometry of every face: the mantle between its two
+/// rings, the bottom on the plane z = 0 seen from below and the top on the plane z = 1.
+fn solid_cylinder(world: &mut World, n: u32) -> BodyId {
+    let body = world.add_body(BodyKind::Solid, name(n));
+    let shell = world.add_shell(body);
+    let frame = |z: f64| Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+    let ring = |world: &mut World, z: f64| {
+        let circle = Curve::Circle(Circle::new(frame(z), 1.0));
+        world.add_edge(circle, 0.0, TAU, None, None, None, None)
+    };
+    let (bottom, top) = (ring(world, 0.0), ring(world, 1.0));
+    let rim = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0)));
+    let disc = || {
+        PCurve::Circle2(Circle2::new(
+            Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
+            1.0,
+        ))
+    };
+    let lane = |edge, direction, pcurve| LoopSpec {
+        lanes: vec![LaneSpec {
+            edge,
+            direction,
+            pcurve,
+        }],
+    };
+    world.add_face(
+        shell,
+        Surface::Cylinder(Cylinder::new(frame(0.0), 1.0)),
+        Facing::Outward,
+        name(10 * n + 1),
+        None,
+        vec![
+            lane(bottom, Direction::Along, rim(0.0)),
+            lane(top, Direction::Against, rim(1.0)),
+        ],
+    );
+    world.add_face(
+        shell,
+        Surface::Plane(Plane::new(frame(0.0))),
+        Facing::Inward,
+        name(10 * n + 2),
+        None,
+        vec![lane(bottom, Direction::Against, disc())],
+    );
+    world.add_face(
+        shell,
+        Surface::Plane(Plane::new(frame(1.0))),
+        Facing::Outward,
+        name(10 * n + 3),
+        None,
+        vec![lane(top, Direction::Along, disc())],
+    );
+    body
+}
+
+/// What a body is in space, read at fixed parameters: per face a point of its surface and its normal out of the
+/// material where its first lane starts, per edge the point at its start, per vertex its point.
+fn shape(world: &World, body: BodyId) -> (Vec<(Vec3, Vec3)>, Vec<Vec3>, Vec<Vec3>) {
+    let faces = world
+        .body(body)
+        .faces()
+        .map(|face| {
+            let lane = face.lanes().next().expect("a lane");
+            let uv = lane.pcurve().eval(lane.edge().t0());
+            let outward = match face.facing() {
+                Facing::Outward => 1.0,
+                Facing::Inward => -1.0,
+            };
+            (
+                face.surface().eval(uv.x, uv.y),
+                face.surface().normal(uv.x, uv.y) * outward,
+            )
+        })
+        .collect();
+    let edges = world.body(body).edges().map(|e| e.curve().eval(e.t0())).collect();
+    let vertices = world.body(body).vertices().map(|v| v.point()).collect();
+    (faces, edges, vertices)
+}
+
+/// Asserts that `after` is the image of `before` under `t`: points as points, the normals out of the material as
+/// directions.
+fn assert_image(
+    before: &(Vec<(Vec3, Vec3)>, Vec<Vec3>, Vec<Vec3>),
+    after: &(Vec<(Vec3, Vec3)>, Vec<Vec3>, Vec<Vec3>),
+    t: &pm_numerics::Transform,
+) {
+    let near = |a: Vec3, b: Vec3| a.dist(b) < 1e-12 * (1.0 + b.length());
+    assert_eq!(before.0.len(), after.0.len());
+    for ((p, n), (q, m)) in before.0.iter().zip(&after.0) {
+        assert!(near(*q, t.apply_point(*p)), "a point of a face: {q:?} for {p:?}");
+        assert!(
+            near(*m, t.apply_vector(*n)),
+            "the normal out of the material: {m:?} for {n:?}"
+        );
+    }
+    for (points, images) in [(&before.1, &after.1), (&before.2, &after.2)] {
+        assert_eq!(points.len(), images.len());
+        for (p, q) in points.iter().zip(images) {
+            assert!(
+                near(*q, t.apply_point(*p)),
+                "a point of an edge or a vertex: {q:?} for {p:?}"
+            );
+        }
+    }
+}
+
+/// The edge and the direction of every lane of every loop of the faces of `body`, in their order.
+fn lanes_of(world: &World, body: BodyId) -> Vec<Vec<(EdgeId, Direction)>> {
+    world
+        .body(body)
+        .faces()
+        .flat_map(|f| f.loops())
+        .map(|l| l.lanes().map(|x| (x.edge().id(), x.direction())).collect())
+        .collect()
+}
+
+#[test]
+fn a_rotation_moves_a_body_and_keeps_its_orientation() {
+    let mut world = World::new();
+    let body = solid_cylinder(&mut world, 1);
+    let other = solid_cylinder(&mut world, 2);
+    name_all(&mut world);
+    let untouched = shape(&world, other);
+    let before = shape(&world, body);
+    let (lanes, facing) = (lanes_of(&world, body), facings(&world, body));
+    let names: Vec<Name> = world.body(body).faces().map(|f| f.name().clone()).collect();
+    let t = pm_numerics::Transform::from_rotation(Vec3::new(1.0, -2.0, 0.5), 0.7)
+        .then(&pm_numerics::Transform::from_translation(Vec3::new(3.0, -1.0, 2.0)));
+    world.transform_body(body, &t);
+    assert_image(&before, &shape(&world, body), &t);
+    assert_eq!(lanes_of(&world, body), lanes, "the loops run as before");
+    assert_eq!(facings(&world, body), facing);
+    assert_eq!(
+        world.body(body).faces().map(|f| f.name().clone()).collect::<Vec<_>>(),
+        names
+    );
+    assert_eq!(shape(&world, other), untouched, "another body stays where it is");
+    assert_eq!(world.check_topology(CheckScope::Feature), vec![]);
+}
+
+/// The facing of every face of `body`, in the order of their IDs.
+fn facings(world: &World, body: BodyId) -> Vec<Facing> {
+    world.body(body).faces().map(|f| f.facing()).collect()
+}
+
+#[test]
+fn a_reflection_moves_a_body_and_reverses_every_face() {
+    let mut world = World::new();
+    let body = solid_cylinder(&mut world, 1);
+    name_all(&mut world);
+    let before = shape(&world, body);
+    let (lanes, facing) = (lanes_of(&world, body), facings(&world, body));
+    // A mirror plane in no special position: it cuts the cylinder at an angle.
+    let t = pm_numerics::Transform::from_reflection(Vec3::new(0.2, 0.1, 0.4), Vec3::new(1.0, 2.0, -0.5));
+    world.transform_body(body, &t);
+    // The points are the images and the normals still point out of the material, although every surface kept its
+    // parametrization and with it turned its own normal around.
+    assert_image(&before, &shape(&world, body), &t);
+    let reversed: Vec<Vec<(EdgeId, Direction)>> = lanes
+        .iter()
+        .map(|l| l.iter().rev().map(|&(e, d)| (e, d.reversed())).collect())
+        .collect();
+    assert_eq!(lanes_of(&world, body), reversed);
+    let flipped: Vec<Facing> = facing.iter().map(|f| f.reversed()).collect();
+    assert_eq!(facings(&world, body), flipped);
+    assert_eq!(world.check_topology(CheckScope::Feature), vec![]);
+    // Mirrored again, the body is back: the special case of the motion that is the identity.
+    world.transform_body(body, &t);
+    assert_image(&before, &shape(&world, body), &pm_numerics::Transform::IDENTITY);
+    assert_eq!(lanes_of(&world, body), lanes);
+    assert_eq!(facings(&world, body), facing);
+}
+
+#[test]
+fn a_reflection_exchanges_the_offsets_of_a_chamfer_and_keeps_a_round() {
+    use pm_geometry::{BlendSection, Law};
+    let mut world = World::new();
+    let body = solid_cylinder(&mut world, 1);
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let chamfer = Arc::new(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0)));
+    let round = Arc::new(BlendSection::Circular(Law::Constant(3.0)));
+    world
+        .face_mut(faces[0])
+        .set_blend(Some(BlendKind::Section(chamfer.clone())));
+    world
+        .face_mut(faces[1])
+        .set_blend(Some(BlendKind::Section(round.clone())));
+    world.face_mut(faces[2]).set_blend(Some(BlendKind::Corner));
+    let offsets = |world: &World, f: FaceId| match world.face(f).blend() {
+        Some(BlendKind::Section(section)) => section.constant_offsets(),
+        _ => None,
+    };
+    // A rotation keeps left and right.
+    world.transform_body(body, &pm_numerics::Transform::from_rotation(Vec3::X, 1.0));
+    assert_eq!(offsets(&world, faces[0]), Some([1.0, 2.0]));
+    world.transform_body(body, &pm_numerics::Transform::from_reflection(Vec3::ZERO, Vec3::X));
+    assert_eq!(offsets(&world, faces[0]), Some([2.0, 1.0]));
+    let Some(BlendKind::Section(kept)) = world.face(faces[1]).blend() else {
+        panic!("the round stays a round");
+    };
+    assert!(
+        Arc::ptr_eq(kept, &round),
+        "a circle has no sides: the shared section stays"
+    );
+    assert_eq!(world.face(faces[2]).blend(), Some(&BlendKind::Corner));
+    // Mirrored again, the offsets are back.
+    world.transform_body(body, &pm_numerics::Transform::from_reflection(Vec3::ZERO, Vec3::Y));
+    assert_eq!(offsets(&world, faces[0]), Some([1.0, 2.0]));
+}
+
+#[test]
+fn a_reflection_of_a_body_is_its_rotation_mirrored_in_a_plane_of_the_axes() {
+    // The general case against the special one: the reflection in an oblique plane through the origin is the
+    // reflection in the plane x = 0 between a rotation that turns the normal onto x and that rotation back.
+    let normal = Vec3::new(1.0, 1.0, 0.0);
+    let turn = pm_numerics::Transform::from_rotation(Vec3::Z, -FRAC_PI_4);
+    let direct = pm_numerics::Transform::from_reflection(Vec3::ZERO, normal);
+    let mut world = World::new();
+    let (a, b) = (solid_cylinder(&mut world, 1), solid_cylinder(&mut world, 2));
+    world.transform_body(a, &direct);
+    world.transform_body(b, &turn);
+    world.transform_body(b, &pm_numerics::Transform::from_reflection(Vec3::ZERO, Vec3::X));
+    world.transform_body(b, &turn.inverse());
+    assert_image(&shape(&world, b), &shape(&world, a), &pm_numerics::Transform::IDENTITY);
+    assert_eq!(facings(&world, a), facings(&world, b));
+}
+
+#[test]
+#[should_panic(expected = "rigid motions only")]
+fn a_scaling_of_a_body_is_a_bug() {
+    let mut world = World::new();
+    let body = solid_cylinder(&mut world, 1);
+    world.transform_body(body, &pm_numerics::Transform::from_scale(2.0));
+}
+
+#[test]
+fn a_cleared_name_leaves_an_edge_and_a_vertex_unnamed() {
+    let mut world = World::new();
+    let _ = cube(&mut world, 1);
+    name_all(&mut world);
+    let edge = world.edges().iter().next().expect("an edge").0;
+    let vertex = world.vertices().iter().next().expect("a vertex").0;
+    world.edge_mut(edge).clear_name();
+    world.vertex_mut(vertex).clear_name();
+    assert_eq!(world.edge(edge).name(), None);
+    assert_eq!(world.vertex(vertex).name(), None);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_eq!(
+        world.check_topology(CheckScope::Feature).len(),
+        2,
+        "both are reported unnamed"
+    );
+}

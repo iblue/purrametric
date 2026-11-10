@@ -419,6 +419,42 @@ impl Name {
         })
     }
 
+    /// True if the name follows from the names around its object and from nothing else: the name of an edge from its
+    /// faces ([`Name::edge`]), the name of a vertex from the faces and boundary edges around it ([`Name::vertex`]), or
+    /// a merge of such names; with any links. False for a name a feature prescribes, e.g. that of a face, of the
+    /// boundary edge of a sheet or of an imported edge.
+    ///
+    /// Whoever gives the surroundings of an object new names (a copy whose faces are named after their originals)
+    /// leaves an implicit name to be formed again from them, and carries a prescribed one over himself.
+    ///
+    /// # Returns
+    /// Whether the feature layer forms this name from the names around the object.
+    ///
+    /// # Cost
+    /// O(links) down to the stem, plus O(parts) for a merged name.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let extrude = Name::numbered(None, Token::Extrude, 1);
+    /// let side = Name::created(extrude.clone(), Token::Side, vec![]);
+    /// let cap = Name::created(extrude.clone(), Token::End, vec![]);
+    /// // The edge between two faces is named after them; a boundary edge of a sheet by its feature.
+    /// assert!(Name::edge(vec![side.clone(), cap.clone()]).is_implicit());
+    /// assert!(Name::vertex(vec![side.clone(), cap]).is_implicit());
+    /// assert!(!side.is_implicit());
+    /// assert!(!Name::created(extrude, Token::StartEdge, vec![]).is_implicit());
+    /// ```
+    pub fn is_implicit(&self) -> bool {
+        match self.body() {
+            NameBody::Edge { .. } | NameBody::Vertex { .. } => true,
+            NameBody::Merged { parts } => parts.iter().all(Name::is_implicit),
+            NameBody::Linked { base, .. } => base.is_implicit(),
+            NameBody::Numbered { .. } | NameBody::Created { .. } => false,
+        }
+    }
+
     /// Visits every name in this name once, this one included, through bodies, links and evidence (not split groups).
     fn walk(&self, mut visit: impl FnMut(&Name)) {
         let mut seen = BTreeSet::new();
@@ -766,6 +802,28 @@ mod tests {
         };
         let group = Arc::new(SplitGroup::new(vec![key.clone()], vec![Box3::empty()]));
         Name::linked(base.clone(), Link::new(LinkKind::Piece, by, key, Some(group)))
+    }
+
+    #[test]
+    fn a_name_is_implicit_if_it_follows_from_the_names_around_its_object() {
+        let (a, b) = (side(entity(1, Token::Line, 1)), side(entity(1, Token::Line, 2)));
+        let rim = Name::created(
+            feature(Token::Extrude, 1),
+            Token::StartEdge,
+            vec![entity(1, Token::Line, 1)],
+        );
+        let edge = Name::edge(vec![a.clone(), b.clone()]);
+        let vertex = Name::vertex(vec![a.clone(), b.clone(), rim.clone()]);
+        assert!(edge.is_implicit() && vertex.is_implicit());
+        assert!(!a.is_implicit() && !rim.is_implicit() && !feature(Token::Extrude, 1).is_implicit());
+        // Links do not change what the stem is.
+        let split = feature(Token::Extrude, 2);
+        assert!(piece(&edge, split.clone(), 1, false).is_implicit());
+        assert!(!piece(&rim, split.clone(), 1, false).is_implicit());
+        // A merge is implicit only if every part is.
+        let other = Name::edge(vec![a.clone()]);
+        assert!(Name::merged(vec![edge.clone(), piece(&other, split, 2, false)]).is_implicit());
+        assert!(!Name::merged(vec![edge, rim]).is_implicit());
     }
 
     #[test]

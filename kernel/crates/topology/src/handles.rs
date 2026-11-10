@@ -1276,6 +1276,13 @@ impl<'w> EdgeMut<'w> {
     pub fn set_name(&mut self, name: Name) {
         self.world.edges.get_mut(self.id).name = Some(name);
     }
+
+    /// Clears the name, for an edge the feature layer names again at the end of the feature from the names of its
+    /// faces: the edge of a copy ([`World::copy_body`]) whose faces got names of their own, where the name taken
+    /// over with the copy would be that of the edge between the original faces.
+    pub fn clear_name(&mut self) {
+        self.world.edges.get_mut(self.id).name = None;
+    }
 }
 
 /// Writing handle of a vertex.
@@ -1328,5 +1335,11 @@ impl<'w> VertexMut<'w> {
     /// vertices at the end of the feature and to tell apart vertices with the same name.
     pub fn set_name(&mut self, name: Name) {
         self.world.vertices.get_mut(self.id).name = Some(name);
+    }
+
+    /// Clears the name, for a vertex the feature layer names again at the end of the feature from the names around
+    /// it, as [`EdgeMut::clear_name`] does for an edge.
+    pub fn clear_name(&mut self) {
+        self.world.vertices.get_mut(self.id).name = None;
     }
 }

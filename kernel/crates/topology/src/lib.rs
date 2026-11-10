@@ -50,6 +50,7 @@ mod small;
 mod spec;
 mod split;
 mod structure;
+mod transform;
 mod world;
 
 pub use chains::EdgeChain;
