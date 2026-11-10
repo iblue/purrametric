@@ -619,7 +619,7 @@ impl Chain {
     /// Asked of the domain over the window from the box of the chain open on that side only, in which the surface
     /// ends where its whole domain does (the domain is canonical): along the seam the window spans the chain, which
     /// the band spans as well, and the side away from the band stays closed. A blend surface whose seam runs around
-    /// its cross section thus fits the chunks of its extension on the side of the band only.
+    /// its cross section ends there at the end of its data on the side of the band.
     ///
     /// # Preconditions
     /// The chain has points on `surface`.
@@ -3654,19 +3654,24 @@ mod tests {
     }
 
     #[test]
-    fn a_band_open_on_one_side_fits_the_chunks_of_a_blend_on_that_side_only() {
-        // A strip around the cross section of the round of a box edge over [0, 10]: the end below the chain at
-        // u = 5 is that of the whole domain, built from the chunks before the edge, and the end above from those after
-        // it; each a part of the chunks of the whole domain, which reach the extent of the model on both sides.
+    fn a_band_open_on_one_side_ends_at_the_end_of_the_data_of_a_blend_on_that_side_and_fits_nothing() {
+        // A strip around the cross section of the round of a box edge over [0, 10], extended over [−3, 14]: the end
+        // below the chain at u = 5 is that of the data before the edge, the end above that of the data after it; the
+        // fit is data, so asking for either fits nothing.
         use crate::tests::{box_round, fits_of};
-        let (whole, all) = fits_of(|| box_round().domain(Box2::unbounded()).range);
+        let Surface::Blend(round) = box_round() else {
+            unreachable!("the round of a box edge is a blend surface")
+        };
+        let round = Surface::Blend(Arc::new(round.extended(-3.0, 14.0)));
+        let whole = round.domain(Box2::unbounded()).range;
+        assert_eq!((whole.min.x, whole.max.x), (-3.0, 14.0));
         let chain = winding_chain(1, 5.0);
-        let (below, before) = fits_of(|| chain.surface_end_across(&box_round(), 0, true));
-        let (above, after) = fits_of(|| chain.surface_end_across(&box_round(), 0, false));
-        assert_eq!((below, above), (whole.min.x, whole.max.x));
-        assert!(
-            0 < before && before < all && 0 < after && after < all,
-            "{before} before the edge and {after} after it of {all}"
-        );
+        let ((below, above), fits) = fits_of(|| {
+            (
+                chain.surface_end_across(&round, 0, true),
+                chain.surface_end_across(&round, 0, false),
+            )
+        });
+        assert_eq!((below, above, fits), (whole.min.x, whole.max.x, 0));
     }
 }

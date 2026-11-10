@@ -329,7 +329,7 @@ fn jumps_along_a_pole(l: LoopRef<'_>) -> bool {
 pub(crate) fn uv_layout(face: FaceRef<'_>) -> UvLayout {
     let layout = placed(face);
     UvLayout {
-        range: face.surface().held_at_poles(layout.range),
+        range: face.surface().held_at_ends(layout.range),
         ..layout
     }
 }

@@ -2188,8 +2188,7 @@ pub(crate) fn fits_of<T>(f: impl FnOnce() -> T) -> (T, u64) {
 #[test]
 fn a_face_inside_its_loop_meshes_without_the_ends_of_its_surface() {
     // The face [2, 8] × [−0.5, 0.5] on the round of a box edge over [0, 10] lies inside its loop and has no seam: its
-    // mesh needs no end of the surface, so the chunks of the fit beyond the edge, which end only at the extent of the
-    // model, are not built.
+    // mesh needs no end of the surface.
     let round = box_round();
     let line = |axis: ParameterAxis| {
         let round = round.clone();

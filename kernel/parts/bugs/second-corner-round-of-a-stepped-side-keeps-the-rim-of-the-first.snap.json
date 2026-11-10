@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "89917181f1febe89",
+  "hash": "7a877ff056db28ab",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -85,7 +85,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 46,
-        "CurveEvaluations": 3810,
+        "CurveEvaluations": 3812,
         "CurveSurfaceIntersections": 74,
         "LeafCopies": 23,
         "NewtonSolves": 84,
@@ -98,19 +98,20 @@
     {
       "feature": "Fillet 2",
       "counters": {
+        "BlendSections": 109,
         "Classifications": 43,
-        "CurveEvaluations": 12621,
+        "CurveEvaluations": 12579,
         "CurveSurfaceIntersections": 63,
-        "Fits": 18,
+        "Fits": 17,
         "LeafCopies": 20,
-        "MarchingSteps": 136,
-        "NewtonSolves": 920,
+        "MarchingSteps": 124,
+        "NewtonSolves": 902,
         "NewtonSteps": 353,
         "Projections": 2784,
         "QuadratureIntervals": 30,
         "RootSteps": 487,
         "SubdivisionPairs": 76,
-        "SurfaceEvaluations": 12494,
+        "SurfaceEvaluations": 12404,
         "SurfaceIntersections": 7
       }
     }

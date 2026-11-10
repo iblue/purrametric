@@ -241,7 +241,7 @@ impl NurbsSurface {
     }
 
     /// The box `b` cut at the sides of the range of the knots that are poles, which the surface does not continue
-    /// ([`crate::Surface::held_at_poles`]).
+    /// ([`crate::Surface::held_at_ends`]).
     ///
     /// # Cost
     /// O(1).

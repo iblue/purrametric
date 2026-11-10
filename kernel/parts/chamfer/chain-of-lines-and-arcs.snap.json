@@ -70,7 +70,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 84,
-        "CurveEvaluations": 2403,
+        "CurveEvaluations": 2411,
         "CurveSurfaceIntersections": 72,
         "LeafCopies": 10,
         "Projections": 252,
@@ -83,7 +83,7 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 29,
-        "CurveEvaluations": 2009,
+        "CurveEvaluations": 2025,
         "LeafCopies": 24,
         "Projections": 222,
         "SurfaceEvaluations": 1329

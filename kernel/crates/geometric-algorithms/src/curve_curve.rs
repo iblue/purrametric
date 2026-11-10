@@ -346,9 +346,9 @@ struct Pair<'c> {
 /// a repeat to each side, otherwise the domain of the curve over [t − reach, t + reach]; the ends where it stops: an
 /// end at half a repeat or at an end of the domain is excluded, an end at the reach is not.
 ///
-/// Decision: the domain within the reach of the probe, never over the whole parameter line. A curve on a blend surface
-/// is defined as far as the chunks of the fit of its surface reach, and its domain over the whole line fitted them up
-/// to the end of the model space; the probe needs only the part it steps over.
+/// Decision: the domain within the reach of the probe, never over the whole parameter line. A curve on a surface built
+/// on demand (the guide of an intersection curve) is defined as far as its chunks reach, and its domain over the whole
+/// line traced them up to the end of the model space; the probe needs only the part it steps over.
 ///
 /// # Preconditions
 /// `reach` is finite and positive; t lies in the domain of the curve.

@@ -115,7 +115,14 @@ pub(crate) fn plane(origin: Vec3, normal: Vec3) -> Surface {
     Surface::Plane(Plane::new(frame(origin, normal)))
 }
 
-/// The blend surface between `left` and `right` along `edge` over [t0, t1], started at the edge.
+/// How far the window of the blend surfaces of the tests reaches beyond [t0, t1], in lengths of that range: far
+/// enough that the searches of the tests beyond the edge stay within the data, and that a blend on a periodic edge
+/// reaches the end after a period ([`pm_geometry::DomainLimit::Loop`]) on the shortest edge of the tests, a fifth of a
+/// turn.
+const WINDOW_LENGTHS: f64 = 8.0;
+
+/// The blend surface between `left` and `right` along `edge` over [t0, t1], started at the edge, its data over the
+/// window of [`WINDOW_LENGTHS`] lengths of the range beyond each end, as an operation names it.
 fn blend(left: &Surface, right: &Surface, law: Law, edge: &Curve, (t0, t1): (f64, f64)) -> Surface {
     let at = |s: &Surface| s.uv_of(edge.eval(t0), Vec2::ZERO).expect("an analytic support");
     let blend = BlendSurface::new(
@@ -128,7 +135,8 @@ fn blend(left: &Surface, right: &Surface, law: Law, edge: &Curve, (t0, t1): (f64
         BlendStart::Edge([at(left), at(right)]),
     )
     .expect("a cross section everywhere");
-    Surface::Blend(Arc::new(blend))
+    let reach = WINDOW_LENGTHS * (t1 - t0);
+    Surface::Blend(Arc::new(blend.extended(t0 - reach, t1 + reach)))
 }
 
 /// A blend surface between a front and a top plane along the edge x in [0, 10] at height 10, its radius growing
@@ -214,5 +222,6 @@ pub(crate) fn channel_blend() -> Surface {
         BlendStart::Section(0.0, [upper_uv, lower_uv]),
     )
     .expect("the ball fits between the cones");
-    Surface::Blend(Arc::new(blend))
+    let reach = WINDOW_LENGTHS * FRAC_PI_2;
+    Surface::Blend(Arc::new(blend.extended(-reach, FRAC_PI_2 + reach)))
 }

@@ -128,7 +128,7 @@ use pm_geometry::{
 use pm_naming::{Name, Token};
 use pm_numerics::{
     BitHash, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, StableHasher, Transform, Vec2, Vec3, classify,
-    compare_exact, equal_exact, larger_tolerance, part_bounds,
+    compare_exact, equal_exact, larger_tolerance, largest_exact, part_bounds, smallest_exact,
 };
 use pm_operations::prelude::*;
 use pm_oriented_geometry::prelude::*;
@@ -272,6 +272,25 @@ impl IntersectionTest {
                 .map_err(|e| format!("the surface of {label}: {e}"))?;
             let mut loops = vec![face.polygon.iter().map(|&p| Vec2::from(p)).collect::<Vec<_>>()];
             loops.extend(face.holes.iter().map(|h| h.iter().map(|&p| Vec2::from(p)).collect()));
+            // The sheet is the creator of its blend surface and names its window, as the operation of a blend does: the
+            // range of u of its loops, which may reach beyond the edge, as a round does before the faces at its ends
+            // cut it, and beyond it the largest size of the cross section along the edge, the scale of the strip, so
+            // that the face does not end at the end of the data, where the search finds the end as well.
+            let surface = match surface {
+                Surface::Blend(blend) => {
+                    let us = || loops.iter().flatten().map(|p| p.x);
+                    let (t0, t1) = blend.range();
+                    let lo = smallest_exact(us(), t0, "places of a polygon, the least of which bounds the window");
+                    let hi = largest_exact(us(), t1, "places of a polygon, the greatest of which bounds the window");
+                    let size = blend.section().max_size();
+                    let (before, beyond) = (
+                        blend.edge().parameter_reach(t0, size),
+                        blend.edge().parameter_reach(t1, size),
+                    );
+                    Surface::Blend(Arc::new(blend.extended(lo - before, hi + beyond)))
+                }
+                other => other,
+            };
             let number = i as u32 + 1;
             let body = world
                 .surface_sheet(

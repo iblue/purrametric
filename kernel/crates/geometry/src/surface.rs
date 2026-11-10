@@ -738,25 +738,27 @@ impl Surface {
             .map(|s| s.axis)
     }
 
-    /// The box `b` cut at the sides of a NURBS surface that are poles, which the surface does not continue. The box of
-    /// a curve in the parameter plane is conservative by the parameter resolution; a range taken from it stays on the
-    /// surface. Any other surface evaluates beyond every end of a range.
+    /// The box `b` cut at the sides beyond which the surface is not evaluated: the sides of a NURBS surface that are
+    /// poles, which it does not continue, and the ends of the data of a blend surface in u
+    /// ([`BlendSurface::data_range`]), beyond which it has no points. The box of a curve in the parameter plane is
+    /// conservative by the parameter resolution; a range taken from it stays on the surface. Any other surface
+    /// evaluates beyond every end of a range.
     ///
     /// # Preconditions
-    /// `b` meets the range of the knots of a NURBS surface.
+    /// `b` meets the range of the knots of a NURBS surface and the data of a blend surface.
     ///
     /// # Cost
     /// O(1).
-    pub fn held_at_poles(&self, b: Box2) -> Box2 {
+    pub fn held_at_ends(&self, b: Box2) -> Box2 {
         match self {
             Surface::Nurbs(n) => n.held_at_poles(b),
+            Surface::Blend(blend) => blend.held_at_ends(b),
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Extrusion(_)
-            | Surface::Blend(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
             | Surface::GuidedLoft(_) => b,

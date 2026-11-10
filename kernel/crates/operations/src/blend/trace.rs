@@ -2383,6 +2383,43 @@ const RIM_PROBES: usize = 4;
 /// [`BLEND_EXTENSION_LIMIT`] for oblique caps.
 const EXTENSION_CLEARANCE: f64 = 0.25;
 
+/// The window of u over which the blend surface of a piece over `range` of its edge `curve` (over `edge_range`) holds
+/// its data ([`Blended::extended`]): the range; beyond each end of the edge the share [`EXTENSION_CLEARANCE`] of the
+/// extension more, by which [`clear_free_end`] may move the end on; and beyond both one width of the strip, `width`,
+/// along the edge at the speed of its ends. Phases B and C ask the surface of a piece only within it: the range of the piece holds its extension
+/// beyond the vertices (the reach of its caps, [`cap_reach`]), every later range of the piece lies within that range or
+/// within its clearance, and whatever meets the sheet lies within a width of the strip from it, as every curve on the
+/// sheet does within its tolerance, which a cut along an end of the range leaves beyond the range by up to that
+/// tolerance.
+///
+/// Decision: the window is fixed before anything asks the surface beyond the edge, so that the surface is data and
+/// the same for every question. Rejected: a surface that grows its fit with the questions asked of it; the range of
+/// the piece alone, beyond whose ends the pieces of the curves of the cuts along an end of the range reach by their
+/// tolerance (a few parameter resolutions up to 10⁻⁵ of u on the part tests).
+///
+/// # Cost
+/// Two evaluations of the first derivative of the edge.
+fn sheet_window(curve: &Curve, edge_range: (f64, f64), range: (f64, f64), width: f64) -> (f64, f64) {
+    let beyond = |extension: f64| {
+        EXTENSION_CLEARANCE
+            * larger_exact(
+                extension,
+                0.0,
+                "an extension beyond the end of the edge, none where the range ends inside it; a tie changes nothing",
+            )
+    };
+    let (lo, hi) = (
+        range.0 - beyond(edge_range.0 - range.0),
+        range.1 + beyond(range.1 - edge_range.1),
+    );
+    // The width as a change of the parameter from the speed of the edge at its ends, where the curve of an edge is
+    // defined; beyond them it may not be (a branch of an intersection curve ends at its reach).
+    (
+        lo - curve.parameter_reach(edge_range.0, width),
+        hi + curve.parameter_reach(edge_range.1, width),
+    )
+}
+
 /// The fewest chains that end at a corner face: three, the corner of a box. Two chains of the same convexity that end
 /// at a vertex without continuing each other meet in a mitre; with only two faces between them no sphere touches more
 /// than their common faces.
@@ -3767,6 +3804,10 @@ fn walk_beyond(
         // The side away from the old support, as the comparison of parameters answers it: a place within the
         // parameter resolution of another lies at it, not beyond it.
         let ahead = if upper { Comparison::Greater } else { Comparison::Less };
+        // Every piece of the walk lies within the range of the piece from the change to its end, which its window
+        // holds.
+        let range_end = if upper { piece.range.1 } else { piece.range.0 };
+        let window = sheet_window(e.curve(), edge_range, toward(range_end), piece.width);
         let blend = |(lo, hi): (f64, f64)| {
             Surface::blend(
                 &support(0),
@@ -3778,11 +3819,11 @@ fn walk_beyond(
                 false,
                 BlendStart::Section(at.t, seeds),
             )
+            .map(|b| b.extended(window.0, window.1))
         };
         // The blend lies over the edge up to the end of the piece on it: the end of the edge, or a joint inside the
         // edge where an earlier change of support split the piece; or over the extension where the change lies beyond
         // the end of the edge.
-        let range_end = if upper { piece.range.1 } else { piece.range.0 };
         let edge_end = if upper { edge_range.1 } else { edge_range.0 };
         let on_edge = compare_parameters(edge_end, at.t) == ahead;
         // Within the parameter resolution of the end of the edge, the end of the piece is that end: never past it.
@@ -4253,6 +4294,8 @@ fn cliff_from_start(
             reaches_towards(a, b, piece.width).try_fold(None, |_, end| blend((a, end), a, start).ok().map(Some))
         });
         if let Some(Some(blended)) = whole {
+            let window = sheet_window(e.curve(), piece.edge_range(world), piece.range, piece.width);
+            let blended = blended.extended(window.0, window.1);
             let Ok(mut part) = rolled_part(piece, blended, piece.range, supports, rolls_on) else {
                 return Ok(None);
             };
@@ -5508,7 +5551,14 @@ impl<'w> Builder<'w> {
                 }
             }
         }
-        let domain = blend.blended.surface.domain(section_box(&blend.blended, range));
+        let width = larger_exact(
+            widths[0],
+            widths[1],
+            "widths of the strip at both ends of the edge, the larger of which measures it; a tie changes nothing",
+        );
+        let window = sheet_window(e.curve(), (t0, t1), range, width);
+        let blended = blend.blended.extended(window.0, window.1);
+        let domain = blended.surface.domain(section_box(&blended, range));
         // Where the range of the surface ends before the reach, the sheet reaches as far as it does: whether the
         // contact curves are ended before is decided with the segments, and only then is the end a failure.
         for (k, side) in [SurfaceSide::UMin, SurfaceSide::UMax].into_iter().enumerate() {
@@ -5526,11 +5576,10 @@ impl<'w> Builder<'w> {
             // piece meet, also at an end that reaches on beyond a vertex: the faces that cap the blend there cut the
             // sphere as any other surface (the round of the rim of a bar of width 2 r whose end a wall absorbs up to
             // the pole, library part 00690153).
-            if blend.blended.pole(side).is_some() {
+            if blended.pole(side).is_some() {
                 return Ok(None);
             }
-            blend
-                .blended
+            blended
                 .contact(side, u0, u1)
                 .map(Some)
                 .map_err(|_| BlendError::CannotExtend(ExtendTarget::Edge(edge), DomainLimit::NoSection))
@@ -5574,16 +5623,12 @@ impl<'w> Builder<'w> {
         Ok(TracedPiece {
             edge,
             chain: c,
-            blended: blend.blended.clone(),
+            blended,
             range,
             rolls_on: [None; 2],
             passed: [None; 2],
             supports: blend.faces,
-            width: larger_exact(
-                widths[0],
-                widths[1],
-                "widths of the strip at both ends of the edge, the larger of which measures it; a tie changes nothing",
-            ),
+            width,
             radius: self.chains[c].radius,
             convex: self.chains[c].convex,
             contacts,
@@ -8284,9 +8329,17 @@ impl<'w> Builder<'w> {
         if flush_faces == 0 {
             return Ok(None);
         }
-        // A plain cap: the face meets both supports along edges towards their contact points. Most ends stop here.
+        // A plain cap: the face meets both supports along edges towards their contact points. Most ends stop here. The
+        // contact points at the end of the sheet: at the vertex, or where the piece ends before it (its cross sections
+        // end there), beyond which its contact curves have no points.
+        let at = clamp_exact(
+            u,
+            piece.range.0,
+            piece.range.1,
+            "the end of the edge held to the range of the piece, whose ends are those of its contact curves",
+        );
         let plain_cap = (0..2).all(|side| {
-            let contact = piece.contact(side).curve.eval(u);
+            let contact = piece.contact(side).curve.eval(at);
             self.rim_along_an_edge(piece, side, v, contact)
         });
         if plain_cap {

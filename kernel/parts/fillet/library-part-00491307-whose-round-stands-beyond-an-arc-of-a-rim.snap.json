@@ -71,19 +71,21 @@
     {
       "feature": "Fillet 1",
       "counters": {
+        "BlendSections": 2728,
         "Classifications": 306,
-        "CurveEvaluations": 520730,
+        "CurveEvaluations": 530110,
         "CurveSurfaceIntersections": 209,
-        "Fits": 116,
+        "Fits": 148,
         "LeafCopies": 22,
         "MarchingSteps": 336,
-        "NewtonSolves": 28977,
-        "NewtonSteps": 33751,
-        "Projections": 76514,
+        "NewtonSolves": 29738,
+        "NewtonSteps": 34978,
+        "NotConverged": 9,
+        "Projections": 76561,
         "QuadratureIntervals": 232,
-        "RootSteps": 23598,
+        "RootSteps": 23614,
         "SubdivisionPairs": 248,
-        "SurfaceEvaluations": 500102,
+        "SurfaceEvaluations": 503979,
         "SurfaceIntersections": 34
       }
     }

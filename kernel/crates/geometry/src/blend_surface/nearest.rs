@@ -235,10 +235,11 @@ impl BlendSurface {
     ///   target of a projection.
     ///
     /// # Returns
-    /// (u, v) in `region` and the distance of `p` from the surface there.
+    /// (u, v) in `region`, cut to the data of the fit ([`BlendSurface::data_range`]), and the distance of `p` from the
+    /// surface there.
     ///
     /// # Preconditions
-    /// `region` is finite and not empty; `accuracy` > 0.
+    /// `region` is finite and not empty and meets the data of the fit in u; `accuracy` > 0.
     ///
     /// # Cost
     /// The chunks over the range of u (an allocation) and a walk over the tree of the boxes of their spans (a queue
@@ -312,16 +313,31 @@ impl BlendSurface {
         };
         search.scan();
         if search.best.is_none() {
-            // The range of u lies wholly beyond the fit, whose evaluation clamps to the cross section at its end.
-            for u in [region.min.x, region.max.x] {
+            // A range of u without width at the end of the data, which no span meets but at its end.
+            let (u0, u1) = (search.region.min.x, search.region.max.x);
+            for u in [u0, u1] {
                 search.point(u);
             }
         }
         search.reached()
     }
 
-    /// `region` with the range of v of a chord held to its reach, where the bounds of its spans hold.
+    /// `region` cut in u to the data of the fit ([`BlendSurface::held_at_ends`]), beyond which the surface has no
+    /// points, and with the range of v of a chord held to its reach, where the bounds of its spans hold.
+    ///
+    /// # Preconditions
+    /// `region` meets the data of the fit in u.
     fn held_region(&self, region: Box2) -> Box2 {
+        let region = self.held_at_ends(region);
+        assert!(
+            compare_exact(
+                region.min.x,
+                region.max.x,
+                "the ends of a range cut to the data, as given"
+            ) != Ordering::Greater,
+            "the region of a search on a blend surface meets its data {:?}, got {region:?}",
+            self.data_range()
+        );
         if !self.is_chord() {
             return region;
         }
@@ -347,7 +363,7 @@ impl Search<'_> {
         let (u0, u1) = (self.region.min.x, self.region.max.x);
         self.scan();
         if self.best.is_none() {
-            // The range of u lies wholly beyond the fit, whose evaluation clamps to the cross section at its end.
+            // A range of u without width at the end of the data, which no span meets but at its end.
             for u in [u0, u1] {
                 self.point(u);
             }
@@ -355,7 +371,7 @@ impl Search<'_> {
         self.refine_best();
         let (at, _) = self
             .best
-            .expect("a finite range of u meets a span of the fit or lies beyond it");
+            .expect("a finite range of u within the data meets a span of the fit or ends on one");
         at
     }
 
@@ -740,12 +756,12 @@ mod tests {
         // nearest point, beyond the accuracy of the foot.
         let cases = [
             (
-                growing(),
+                growing().extended(-2.0, 12.5),
                 vec![b(0.0, 10.0, -PI, PI), b(2.0, 6.0, -0.5, 0.8)],
                 vec![-2.0, 3.3, 10.0, 12.5],
             ),
             (
-                rim_round(),
+                rim_round().extended(0.0, 2.4),
                 vec![b(0.5, 2.0, -PI, PI), b(0.9, 1.4, -1.5, -0.2)],
                 vec![0.2, 1.1, 2.4],
             ),
@@ -772,7 +788,7 @@ mod tests {
         // The band, beyond the edge into the continuation, a part of the turn (the foot often at its rim) and a
         // little patch.
         check(
-            &growing(),
+            &growing().extended(-3.0, 13.0),
             &[
                 b(0.0, 10.0, -PI, PI),
                 b(-3.0, 13.0, -PI, PI),
@@ -788,7 +804,7 @@ mod tests {
         // Along a curved edge of several knots: the band, beyond the end and more than a turn in v, and a patch whose
         // foot lies on its rim.
         check(
-            &rim_round(),
+            &rim_round().extended(0.0, 2.6),
             &[b(0.5, 2.0, -PI, PI), b(0.0, 2.6, -4.0, 4.0), b(0.9, 1.4, -1.5, -0.2)],
             &[0.2, 0.5, 1.1, 2.0, 2.4],
         );
@@ -806,11 +822,13 @@ mod tests {
 
     #[test]
     fn the_nearest_point_near_a_fold_is_that_of_the_general_way() {
-        // The cross sections of `folding` fold at u = ±4, where the fit ends: over the edge, towards the fold and
-        // beyond the end of the fit, where the evaluation clamps to its last cross section.
+        // The cross sections of `folding` fold at u = ±4, where the fit of a window up to 6 ends: over the edge,
+        // towards the fold and up to the end of the fit.
+        let s = folding().extended(0.0, 6.0);
+        let end = s.data_range().1;
         check(
-            &folding(),
-            &[b(0.0, 1.0, -PI, PI), b(2.0, 3.9, -PI, PI), b(3.0, 6.0, -PI, PI)],
+            &s,
+            &[b(0.0, 1.0, -PI, PI), b(2.0, 3.9, -PI, PI), b(3.0, end, -PI, PI)],
             &[0.5, 2.5, 3.5, 3.9],
         );
     }
@@ -847,7 +865,7 @@ mod tests {
     fn the_nearest_point_has_the_same_bits_however_often_and_on_whichever_copy_it_is_sought() {
         // A blend built anew builds its fit and the bounds of its spans anew: the same bits as the first, and as a
         // second search on the first.
-        let (first, second) = (rim_round(), rim_round());
+        let (first, second) = (rim_round().extended(0.0, 2.6), rim_round().extended(0.0, 2.6));
         let region = b(0.0, 2.6, -4.0, 4.0);
         for p in points_about(&first, &[0.2, 1.1, 2.4]) {
             let once = first.nearest(p, region, ACCURACY);

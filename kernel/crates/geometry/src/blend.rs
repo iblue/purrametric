@@ -1867,6 +1867,26 @@ impl Blended {
         })
     }
 
+    /// The blend over the window [w0, w1] of u: a blend surface extended to it ([`BlendSurface::extended`]), as far as
+    /// its cross sections reach, with the same bits wherever it had data before; a folded blend as it is, whose
+    /// analytic surface reaches along the whole edge. Everything else stays: the reference and the contact points there
+    /// lie on the core of the fit, which the extension keeps.
+    ///
+    /// # Preconditions
+    /// w0 ≤ w1, both finite.
+    ///
+    /// # Cost
+    /// That of [`BlendSurface::extended`]; O(1) folded.
+    pub fn extended(&self, w0: f64, w1: f64) -> Blended {
+        match &self.surface {
+            Surface::Blend(b) => Blended {
+                surface: Surface::Blend(Arc::new(b.extended(w0, w1))),
+                ..self.clone()
+            },
+            _ => self.clone(),
+        }
+    }
+
     /// The blend surface of a blend that does not fold.
     fn procedural(&self) -> Option<&BlendSurface> {
         match &self.surface {
@@ -3791,6 +3811,43 @@ mod tests {
             c.ball.dist(Vec3::new(0.5, R, -R)) < 1e-9,
             "the ball between the front and the top"
         );
+    }
+
+    #[test]
+    fn a_procedural_blend_extends_its_surface_and_a_folded_one_stays() {
+        let top = plane(Vec3::ZERO, Vec3::Z);
+        let front = plane(Vec3::ZERO, -Vec3::Y);
+        let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let blend = |on_supports: bool| {
+            Surface::blend(
+                &support(&front, NormalSide::Negative),
+                &support(&top, NormalSide::Negative),
+                &section(R),
+                &edge,
+                0.0,
+                1.0,
+                on_supports,
+                BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
+            )
+            .expect("builds")
+        };
+        let procedural = blend(false);
+        let extended = procedural.extended(-1.0, 3.0);
+        let window = Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(3.0, 1.0));
+        assert_eq!(
+            procedural
+                .surface
+                .domain(window)
+                .limit(crate::domain::SurfaceSide::UMax),
+            Some(crate::domain::DomainLimit::EndOfData)
+        );
+        let domain = extended.surface.domain(window);
+        assert_eq!(domain.limits, [None; 4], "the extension holds the window");
+        assert_eq!(extended.contact_ref, procedural.contact_ref);
+        assert_eq!(extended.surface.eval(0.5, 0.2), procedural.surface.eval(0.5, 0.2));
+        let folded = blend(true);
+        assert!(folded.symmetry.is_some());
+        assert_eq!(folded.extended(-1.0, 3.0), folded);
     }
 
     #[test]

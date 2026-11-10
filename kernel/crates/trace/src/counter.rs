@@ -40,6 +40,10 @@ pub enum Counter {
     CurveEvaluations,
     /// Geometry: fits of a spline to procedural geometry, e.g. a chunk of a blend surface or a contact curve of a blend.
     Fits,
+    /// Geometry: exact cross sections of a blend surface, each a solution of its system: where the surface is built
+    /// and extended, and where an exact contact point is asked for; none while it is evaluated or cut, whose answers
+    /// come from its fit.
+    BlendSections,
     /// Numerics: calls of Newton.
     NewtonSolves,
     /// Numerics: steps of Newton, over all calls.
@@ -72,6 +76,7 @@ impl Counter {
         Counter::SurfaceEvaluations,
         Counter::CurveEvaluations,
         Counter::Fits,
+        Counter::BlendSections,
         Counter::NewtonSolves,
         Counter::NewtonSteps,
         Counter::NotConverged,
@@ -108,6 +113,7 @@ impl Counter {
             Counter::SurfaceEvaluations => "SurfaceEvaluations",
             Counter::CurveEvaluations => "CurveEvaluations",
             Counter::Fits => "Fits",
+            Counter::BlendSections => "BlendSections",
             Counter::NewtonSolves => "NewtonSolves",
             Counter::NewtonSteps => "NewtonSteps",
             Counter::NotConverged => "NotConverged",

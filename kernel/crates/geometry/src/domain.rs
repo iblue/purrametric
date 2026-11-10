@@ -19,14 +19,14 @@ use crate::surface::Surface;
 /// of tracing moves the parameters of each surface at most, 1 / [`MARCH_STEPS_PER_SPAN`] of a span. The corrector of a
 /// step moves its point by at most [`crate::MARCH_TARGET_ANGLE`] times the step from its start, the predictor, so the
 /// solution lies within a tenth of the window; the rest is room for the path of Newton to it. A larger window would
-/// see no other end for such a search, but on a blend surface fitted in one span over its edge it reaches the chunks of
-/// the fit beyond the edge two edge lengths away. Depends on [`MARCH_STEPS_PER_SPAN`].
+/// see no other end for such a search, but on a blend surface fitted in one span over its edge it would reach two edge
+/// lengths beyond the edge. Depends on [`MARCH_STEPS_PER_SPAN`].
 pub const SEARCH_WINDOW_SPANS: f64 = 1.0 / MARCH_STEPS_PER_SPAN;
 
 /// Why the range of a surface or a curve ends at a side.
 ///
 /// Only the reasons of the types that exist are variants; the reasons of further types (the focal distance of an
-/// offset, the end of the cross sections of a blend) join with those types.
+/// offset) join with those types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DomainLimit {
     /// The surface contracts to a point: the apex of a cone, the poles of a sphere, the points of a spindle torus on
@@ -55,6 +55,10 @@ pub enum DomainLimit {
     /// A blend surface has no cross section beyond: the edge is more tightly curved than the radius, the radius changes
     /// faster than the centre moves, or the radius no longer fits between the supports.
     NoSection,
+    /// The data end here: their creator built them over a window (a blend surface over the window of u its operation
+    /// names), and the object goes on beyond it, but has no data there. Extending is an operation of the creator,
+    /// which builds a new object over a larger window; the object itself never grows.
+    EndOfData,
 }
 
 /// A direction of the parameter plane of a surface: u or v. Names the parameter lines and the bounds of a range, so
@@ -268,9 +272,10 @@ impl Surface {
     /// Within the window its ends and their reasons are those of the whole domain (see the module: canonical); it
     /// lacks only the ends beyond the window, which bind no search that stays within it.
     ///
-    /// Decision: a search asks for the domain over its window, not for the whole domain. The whole domain of a blend
-    /// surface costs the fits of all its chunks up to the extent of the model in both directions: 40 fits for the round
-    /// of a straight edge, where a search near the edge needs one or none. Rejected: the window itself as the bounds of
+    /// Decision: a search asks for the domain over its window, not for the whole domain. The whole domain of a surface
+    /// built on demand costs what the window does not need: the guide of an intersection curve up to its last chunk, and
+    /// formerly the fit of a blend surface up to the extent of the model (40 fits for the round of a straight edge,
+    /// where a search near the edge needed one or none). Rejected: the window itself as the bounds of
     /// the search, which would stop it at a side where the surface goes on (a foot followed on a circle growing about a
     /// point) and give another result than the bounds of the whole domain; the window only finds the ends near the
     /// start.
@@ -279,8 +284,7 @@ impl Surface {
     /// `window` is not empty.
     ///
     /// # Cost
-    /// The domain over the window; for a blend surface the chunks of its fit that the window reaches, built on first
-    /// use. Over the whole plane only for a window beyond an end.
+    /// The domain over the window, for a blend surface O(1); over the whole plane only for a window beyond an end.
     pub fn domain_around(&self, window: Box2) -> Domain {
         assert!(
             !window.is_empty(),
@@ -294,10 +298,11 @@ impl Surface {
     }
 
     /// The bounds of a search that starts at `uv`, e.g. a Newton on the surface: where the surface ends within the
-    /// window of the search ([`Surface::search_window`], [`Domain::bounds`]) and at every pole of a NURBS surface
-    /// ([`Surface::held_at_poles`]); unbounded elsewhere.
+    /// window of the search ([`Surface::search_window`], [`Domain::bounds`]), at every pole of a NURBS surface and at
+    /// the ends of the data of a blend surface ([`Surface::held_at_ends`]); unbounded elsewhere.
     ///
-    /// Decision: the poles bind wherever they lie. An end beyond the window binds no search that converges near its
+    /// Decision: the ends beyond which a surface is not evaluated bind wherever they lie, the poles of a NURBS surface
+    /// and the ends of the data of a blend surface, beyond which its evaluation is a violated precondition. An end beyond the window binds no search that converges near its
     /// start, and one that wanders off finds a point its caller rejects by the way it moved; but it evaluates the
     /// surface on that way. A NURBS surface is continued beyond every side but a pole, so the first long step of a
     /// Newton across a pole aborted (a corrector of the intersection that replaces an edge on import, from a file whose
@@ -309,7 +314,20 @@ impl Surface {
     /// # Cost
     /// [`Surface::search_window`], the domain over it and O(1).
     pub fn search_bounds(&self, uv: Vec2) -> Box2 {
-        self.held_at_poles(self.domain_around(self.search_window(uv)).bounds())
+        self.bounds_within(self.search_window(uv))
+    }
+
+    /// The bounds of a search that starts in `window` and converges in it: where the surface ends within the window
+    /// ([`Surface::domain_around`], [`Domain::bounds`]) and at the ends beyond which it is not evaluated wherever they
+    /// lie ([`Surface::held_at_ends`]); unbounded elsewhere. See [`Surface::search_bounds`] for the decision.
+    ///
+    /// # Preconditions
+    /// `window` is not empty.
+    ///
+    /// # Cost
+    /// The domain over the window and O(1).
+    pub fn bounds_within(&self, window: Box2) -> Box2 {
+        self.held_at_ends(self.domain_around(window).bounds())
     }
 }
 

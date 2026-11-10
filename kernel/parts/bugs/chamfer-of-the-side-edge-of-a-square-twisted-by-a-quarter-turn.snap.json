@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "38861e5281ee72cb",
+  "hash": "f3bc54d70783a576",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -62,15 +62,16 @@
     {
       "feature": "Chamfer 1",
       "counters": {
+        "BlendSections": 751,
         "Classifications": 3,
-        "CurveEvaluations": 143524,
+        "CurveEvaluations": 143526,
         "Fits": 3,
         "LeafCopies": 4,
         "NewtonSolves": 2406,
         "NewtonSteps": 4988,
         "Projections": 997,
         "QuadratureIntervals": 1892,
-        "SurfaceEvaluations": 140915
+        "SurfaceEvaluations": 140917
       }
     }
   ]

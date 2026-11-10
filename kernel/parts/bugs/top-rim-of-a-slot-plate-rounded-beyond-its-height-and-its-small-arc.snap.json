@@ -62,14 +62,15 @@
     {
       "feature": "Fillet 1",
       "counters": {
+        "BlendSections": 372,
         "Classifications": 76,
-        "CurveEvaluations": 17896,
-        "Fits": 30,
+        "CurveEvaluations": 17830,
+        "Fits": 34,
         "NewtonSolves": 1085,
-        "NewtonSteps": 337,
+        "NewtonSteps": 325,
         "Projections": 5163,
         "RootSteps": 182,
-        "SurfaceEvaluations": 13364
+        "SurfaceEvaluations": 13332
       }
     }
   ]

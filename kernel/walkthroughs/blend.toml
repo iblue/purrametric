@@ -239,9 +239,9 @@ stops = [[12.0, "Operation.Blend.Overflow"]]
 id = "cannot-extend"
 title = "Sheet cannot reach its cap"
 group = "error"
-why = "Beyond the vertex the ball of r = 166 stops moving forward along the edge, 7.7 on, before anything ends the contact curve on the round it rolls on."
+why = "Beyond the vertex the cross sections of the ball of r = 150 end before anything ends the contact curve on the round it rolls on."
 part = "fillet/spindle/large-round-of-an-edge-of-a-rounded-block-on-a-rounded-spindle-r166"
-stops = [[166.0, "Operation.Blend.CannotExtend"]]
+stops = [[150.0, "Operation.Blend.CannotExtend"]]
 
 [[case]]
 id = "unclosed"

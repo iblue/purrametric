@@ -5990,6 +5990,11 @@ const FOLD_SEARCH_HALVINGS: usize = 20;
 /// resolution, with the slope of the bracket as its rough derivative. Empty where the blend does not fold at u, no
 /// bracket is found within the span, or the fold places vanish inside it. A bracket across the place opposite to v,
 /// where g jumps by a turn, gives a u whose fold point lies far from the point at v; the caller compares the distance.
+/// The bracket stays within the data of the fit ([`BlendSurface::held_at_ends`]), beyond which the surface has no fold
+/// places.
+///
+/// # Preconditions
+/// u lies within the data of the fit.
 ///
 /// # Cost
 /// The fold places at u, at most 2 · [`FOLD_SEARCH_HALVINGS`] more for the bracket, and those of the refinement, three
@@ -6010,6 +6015,8 @@ fn fold_crossing(blend: &BlendSurface, u: f64, v: f64, span: f64) -> Option<f64>
         Ordering::Less | Ordering::Equal => 0,
         Ordering::Greater => 1,
     };
+    let data = blend.held_at_ends(Box2::unbounded());
+    let within = |w: f64| Range::new(data.min.x, data.max.x).holds(w) == Placement::Within;
     let g = |w: f64| places(w).map(|b| offset(b[branch]));
     let g0 = g(u)?;
     let mut step = span;
@@ -6023,6 +6030,9 @@ fn fold_crossing(blend: &BlendSurface, u: f64, v: f64, span: f64) -> Option<f64>
     ) != Ordering::Greater
     {
         for w in [u - step, u + step] {
+            if !within(w) {
+                continue;
+            }
             let Some(gw) = g(w) else {
                 continue;
             };

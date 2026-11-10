@@ -735,6 +735,17 @@ impl SurfacePair {
         }
     }
 
+    /// `start` with its places on both surfaces held at the ends beyond which they are not evaluated
+    /// ([`Surface::held_at_ends`]): where a predictor stepped past such an end, the place the bounded Newton starts from.
+    fn held_at_ends(&self, start: GuidePoint) -> GuidePoint {
+        let held = |s: &Surface, uv: Vec2| s.held_at_ends(Box2::unbounded()).held(uv);
+        GuidePoint {
+            uv_a: held(&self.a, start.uv_a),
+            uv_b: held(&self.b, start.uv_b),
+            ..start
+        }
+    }
+
     /// The target of the corrector from `start`: [`CORRECTOR_TARGET`] times the sine of the angle between the normals
     /// of both surfaces there, at least the rounding at the size of the coordinates ([`CORRECTOR_ROUNDING`]).
     ///
@@ -768,7 +779,7 @@ impl SurfacePair {
         condition: Condition,
         (within, budget): ([Box2; 2], (usize, usize)),
     ) -> Result<GuidePoint, SolveError> {
-        let target = self.target(start);
+        let target = self.target(self.held_at_ends(start));
         let (ra, rb) = (
             self.bounds_near(Side::A, start.uv_a).intersection(&within[0]),
             self.bounds_near(Side::B, start.uv_b).intersection(&within[1]),
@@ -831,7 +842,7 @@ impl SurfacePair {
         condition: Condition,
         (within, budget): ([Box2; 2], (usize, usize)),
     ) -> Result<GuidePoint, SolveError> {
-        let target = self.target(start);
+        let target = self.target(self.held_at_ends(start));
         let distance = self
             .surface(implicit)
             .implicit()
@@ -924,8 +935,8 @@ impl SurfacePair {
             within[0].contains(start.uv_a) && within[1].contains(start.uv_b),
             "the start of a critical point lies in its windows, got {start:?} and {within:?}"
         );
-        let [ra, rb] = [(Side::A, within[0]), (Side::B, within[1])]
-            .map(|(side, window)| self.surface(side).domain_around(window).bounds());
+        let [ra, rb] =
+            [(Side::A, within[0]), (Side::B, within[1])].map(|(side, window)| self.surface(side).bounds_within(window));
         let lower = [ra.min.x, ra.min.y, rb.min.x, rb.min.y];
         let upper = [ra.max.x, ra.max.y, rb.max.x, rb.max.y];
         let x0: [f64; 4] = std::array::from_fn(|i| {

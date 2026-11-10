@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "cd355ecb3141d7b1",
+  "hash": "66f7ef7284266aab",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -91,20 +91,21 @@
     {
       "feature": "Fillet 16",
       "counters": {
+        "BlendSections": 170,
         "Classifications": 57,
-        "CurveEvaluations": 25743,
+        "CurveEvaluations": 25814,
         "CurveSurfaceIntersections": 49,
         "Fits": 8,
         "LeafCopies": 22,
         "MarchingSteps": 1017,
-        "NewtonSolves": 3595,
-        "NewtonSteps": 4890,
-        "NotConverged": 62,
-        "Projections": 2498,
+        "NewtonSolves": 3574,
+        "NewtonSteps": 4831,
+        "NotConverged": 63,
+        "Projections": 2565,
         "QuadratureIntervals": 1525,
-        "RootSteps": 4590,
-        "SubdivisionPairs": 499,
-        "SurfaceEvaluations": 47145,
+        "RootSteps": 4630,
+        "SubdivisionPairs": 533,
+        "SurfaceEvaluations": 46982,
         "SurfaceIntersections": 6
       }
     }

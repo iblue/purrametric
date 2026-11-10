@@ -1162,7 +1162,7 @@ mod tests {
             (box_round(), Range::new(0.0, 10.0), vec![0.5, 3.3, 9.5]),
             (rim_round(), Range::new(0.0, 2.0), vec![0.3, 1.1, 1.8]),
             (closed_rim(), Range::new(-1.0, 7.0), vec![0.0, 1.5, 3.0, 6.0]),
-            (folding(), Range::new(0.0, 3.5), vec![0.5, 2.5, 3.2]),
+            (folding().extended(0.0, 3.5), Range::new(0.0, 3.5), vec![0.5, 2.5, 3.2]),
         ]
     }
 
@@ -1307,7 +1307,7 @@ mod tests {
             }
         }
         // The whole turn of the band towards its fold needs finer cells than those of the spans.
-        let (s, us) = (folding(), Range::new(0.0, 3.5));
+        let (s, us) = (folding().extended(0.0, 3.5), Range::new(0.0, 3.5));
         let range = Box2::new(Vec2::new(us.lo(), -PI), Vec2::new(us.hi(), PI));
         assert!(!s.on_its_tube(range, &everywhere(), 0));
         assert!(s.on_its_tube(range, &everywhere(), TUBE_PROOF_HALVINGS));
@@ -1461,11 +1461,15 @@ mod tests {
                     for offset in [0.3 * r, -0.4 * r, 2.0 * r] {
                         let p = s.eval(u, v) + s.normal(u, v) * offset;
                         let place = s.tube_place(p, us).expect("a foot inside the range");
+                        // The normal of the fit is off the radius of the exact ball by up to the accuracy of the fit
+                        // over the radius, and the offset moves the point by that angle times its lever, which the
+                        // place carries along the centres (of speed at least 1 here) and around the circle.
+                        let tolerance = (1.0 + offset.abs() / r) * FIT_MATCH;
                         // The closed tube goes around once per turn of u.
                         let shift = (place.x - u).rem_euclid(TAU);
-                        assert!(shift.min(TAU - shift) < 1e-6, "u {} against {u}", place.x);
+                        assert!(shift.min(TAU - shift) < tolerance, "u {} against {u}", place.x);
                         let turn = (place.y - v).rem_euclid(TAU);
-                        assert!(turn.min(TAU - turn) < 1e-6, "v {} against {v}", place.y);
+                        assert!(turn.min(TAU - turn) < tolerance, "v {} against {v}", place.y);
                         let region = Box2::new(Vec2::new(us.lo(), v - 0.5), Vec2::new(us.hi(), v + 0.5));
                         let (_, distance) = s.nearest(p, region, ACCURACY);
                         assert!((s.tube_distance(p, us).0.abs() - distance).abs() < FIT_MATCH);

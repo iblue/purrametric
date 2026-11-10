@@ -86,7 +86,7 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 128,
-        "CurveEvaluations": 66448,
+        "CurveEvaluations": 66456,
         "CurveSurfaceIntersections": 255,
         "LeafCopies": 18,
         "MarchingSteps": 704,
@@ -104,14 +104,15 @@
     {
       "feature": "Fillet 4",
       "counters": {
+        "BlendSections": 804,
         "Classifications": 84,
-        "CurveEvaluations": 24806,
-        "Fits": 30,
-        "NewtonSolves": 1409,
-        "NewtonSteps": 1770,
+        "CurveEvaluations": 26691,
+        "Fits": 50,
+        "NewtonSolves": 1631,
+        "NewtonSteps": 2164,
         "Projections": 1811,
         "RootSteps": 768,
-        "SurfaceEvaluations": 24677
+        "SurfaceEvaluations": 27993
       }
     }
   ]

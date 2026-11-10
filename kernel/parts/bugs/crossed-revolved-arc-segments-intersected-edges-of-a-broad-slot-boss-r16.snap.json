@@ -128,17 +128,18 @@
     {
       "feature": "Fillet 22",
       "counters": {
+        "BlendSections": 2572,
         "Classifications": 109,
-        "CurveEvaluations": 470918,
-        "Fits": 31,
+        "CurveEvaluations": 562272,
+        "Fits": 37,
         "MarchingSteps": 135,
-        "NewtonSolves": 10089,
-        "NewtonSteps": 22203,
-        "NotConverged": 748,
+        "NewtonSolves": 10917,
+        "NewtonSteps": 25299,
+        "NotConverged": 924,
         "Projections": 10429,
         "QuadratureIntervals": 50,
         "RootSteps": 2716,
-        "SurfaceEvaluations": 206335
+        "SurfaceEvaluations": 251453
       }
     }
   ]

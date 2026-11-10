@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "63dd5eb35ffae87c",
+  "hash": "5cf400fc79f14807",
   "bodies": [
     {
       "name": "Sweep 2 · Body()",
@@ -92,20 +92,21 @@
     {
       "feature": "Fillet 2",
       "counters": {
+        "BlendSections": 1058,
         "Classifications": 25,
-        "CurveEvaluations": 42119,
+        "CurveEvaluations": 43629,
         "CurveSurfaceIntersections": 70,
-        "Fits": 7,
+        "Fits": 8,
         "LeafCopies": 22,
         "MarchingSteps": 496,
-        "NewtonSolves": 2647,
-        "NewtonSteps": 3947,
+        "NewtonSolves": 2837,
+        "NewtonSteps": 4326,
         "NotConverged": 226,
         "Projections": 2277,
         "QuadratureIntervals": 1834,
         "RootSteps": 1116,
         "SubdivisionPairs": 2238,
-        "SurfaceEvaluations": 103077,
+        "SurfaceEvaluations": 105651,
         "SurfaceIntersections": 1
       }
     }

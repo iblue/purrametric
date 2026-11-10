@@ -2112,7 +2112,7 @@ ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x plane: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -7.523048843152528, y: -1.6578347291293731 }, max: Vec2 { x: 4.848615725044347, y: 1.643077215009603 } }
+ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -7.523048845833234, y: -1.6578347292136701 }, max: Vec2 { x: 4.848615725044347, y: 1.643077215079127 } }
 ssi.subdivide | level 0: 272 away, 30 split, 54 leaf, 0 suspicious
 ssi.subdivide | level 1: 0 away, 10 split, 50 leaf, 0 suspicious
 ssi.subdivide | level 2: 10 away, 0 split, 10 leaf, 0 suspicious
@@ -2157,9 +2157,9 @@ ssi.rim | circle r=3 along v over [0.0000, 1.5708] at u = -2.1035, f = d ∘ C b
 ssi.roots | 218 rims of leaves, 58 zeros of the distance along them
 ssi.clean | 63 start points, 61 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.62e-9
-0: |r| = 5.940e-14
+0: |r| = 3.653e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9623
-ssi.guide | ahead: 59 nodes, step width 0.001 .. 0.364, ended by Singular(9.029131849275151, Vec3 { x: -1.0136254105414482, y: 20.523496836552244, z: 0.0 })
+ssi.guide | ahead: 59 nodes, step width 0.001 .. 0.364, ended by Singular(9.029131845423798, Vec3 { x: -1.0136254076063307, y: 20.523496833671928, z: 0.0 })
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [0.0000, 9.0291], closed: false, seed 0 from its start
 ssi.skip | start at [4.18236115388045, 17.47133366037847, -3.6637359812630166e-15] lies on a branch already traced
@@ -2167,7 +2167,7 @@ num.newton | 2 unknowns, target 8.68e-9
 0: |r| = 2.220e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8682
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 38 nodes, step width 0.000 .. 0.153, ended by Singular(-3.5093913004531143, Vec3 { x: -1.0136926672784345, y: 20.52368681605217, z: 8.881784197001252e-16 })
+ssi.guide | behind: 38 nodes, step width 0.000 .. 0.153, ended by Singular(-3.5093913021297003, Vec3 { x: -1.0136926683119578, y: 20.523686815104455, z: 1.1102230246251565e-15 })
 ssi.branch | branch 1: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [-3.5094, 0.0000], closed: false, seed 0 from its start
 ssi.skip | start at [1.4511508728839644, 18.362208172417123, 2.220446049250313e-16] lies on a branch already traced
 ssi.skip | start at [1.437709277484473, 22.60521294832404, -2.220446049250313e-16] lies on a branch already traced
@@ -2296,7 +2296,7 @@ ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the 
 num.newton | 2 unknowns, target 1.42e-9
 0: |r| = 4.441e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.560e-15, sin θ = 0.1418
-ssi.guide | ahead: 48 nodes, step width 0.107 .. 0.361, ended by Boundary(8.60577010938732, None)
+ssi.guide | ahead: 48 nodes, step width 0.107 .. 0.361, ended by Boundary(8.60577010964825, None)
 ssi.guide | behind: 8 nodes, step width 0.000 .. 0.107, ended by Singular(-0.4267135106968709, Vec3 { x: -1.0138225860560854, y: 20.523548549880214, z: 0.0 })
 ssi.branch | branch 2: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [-0.4267, 8.6058], closed: false, seed 0.0000000000000035596458096434965 from its start
 ssi.skip | start at [-1.4664236097550123, 20.070490337475718, 0.0] lies on a branch already traced
@@ -2305,7 +2305,7 @@ num.newton | 2 unknowns, target 2.12e-9
 1: |r| = 4.441e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 6.014e-8, sin θ = 0.2116
 ssi.guide | ahead: 9 nodes, step width 0.000 .. 0.108, ended by Singular(0.6435634902414441, Vec3 { x: -1.0138209553692872, y: 20.52369795929045, z: 2.220446049250313e-16 })
-ssi.guide | behind: 24 nodes, step width 0.108 .. 0.148, ended by Boundary(-2.863420492183971, None)
+ssi.guide | behind: 24 nodes, step width 0.108 .. 0.148, ended by Boundary(-2.8634204924572626, None)
 ssi.branch | branch 3: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [-2.8634, 0.6436], closed: false, seed 0.00000006013553312349285 from its start
 ssi.skip | start at [-1.6195098038008044, 19.918987851358697, 0.0] lies on a branch already traced
 ssi.skip | start at [-1.6284540469427609, 21.126944970549495, 0.0] lies on a branch already traced
@@ -2329,42 +2329,42 @@ ssi.skip | start at [-3.2614109770181563, 18.506264010508104, 0.0] lies on a bra
 ssi.skip | start at [-3.3219365553375413, 22.512007970045616, -6.661338147750939e-16] lies on a branch already traced
 ssi.skip | start at [-3.4645622506402054, 22.602859197638647, 0.0] lies on a branch already traced
 ssi.skip | start at [-3.4795135438773794, 18.359876784447035, -1.41886502547095e-13] lies on a branch already traced
-ssi.skip | start at [-3.7101159237485355, 22.748931631754985, 0.0] lies on a branch already traced
+ssi.skip | start at [-3.710115923986163, 22.748931631889977, -2.220446049250313e-16] lies on a branch already traced
 ssi.skip | start at [-6.209947140569335, 17.471333660321033, -1.1018446821609018e-8] lies on a branch already traced
-ssi.skip | start at [-8.745204501193646, 18.54056397541872, -3.8125058665627876e-13] lies on a branch already traced
+ssi.skip | start at [-8.74520450136853, 18.540563975612372, -3.814726312612038e-13] lies on a branch already traced
 ssi.classify | λ₁ = 0.33333, λ₂ = -0.33345, λ₁·λ₂ < 0, w₁ = 0.0077, w₂ = 0.0077, gap 2.39e-10: Junction, Q indefinite: two branches cross, four half directions
 ssi.singular | 8 candidates, classified as [Junction]
 ssi.assemble | 6 branches, points [Junction, Junction, Junction, Touching, Touching, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x cone r=118.2849181858366 half angle=0.47306616332456397: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=118.2849181858366 half angle=0.47306616332456397, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -7.523048843152528, y: -1.6578347291293731 }, max: Vec2 { x: 4.848615725044347, y: 1.643077215009603 } }
+ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=118.2849181858366 half angle=0.47306616332456397, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -7.523048845833234, y: -1.6578347292136701 }, max: Vec2 { x: 4.848615725044347, y: 1.643077215079127 } }
 ssi.subdivide | level 0: 356 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x torus R=62.79020747232717 r=36.61771631453519: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = torus R=62.79020747232717 r=36.61771631453519, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -7.523048843152528, y: -1.6578347291293731 }, max: Vec2 { x: 4.848615725044347, y: 1.643077215009603 } }
+ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = torus R=62.79020747232717 r=36.61771631453519, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -7.523048845833234, y: -1.6578347292136701 }, max: Vec2 { x: 4.848615725044347, y: 1.643077215079127 } }
 ssi.subdivide | level 0: 356 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x cone r=118.28491818583663 half angle=1.0977301634703325: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=118.28491818583663 half angle=1.0977301634703325, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -7.523048843152528, y: -1.6578347291293731 }, max: Vec2 { x: 4.848615725044347, y: 1.643077215009603 } }
+ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=118.28491818583663 half angle=1.0977301634703325, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -7.523048845833234, y: -1.6578347292136701 }, max: Vec2 { x: 4.848615725044347, y: 1.643077215079127 } }
 ssi.subdivide | level 0: 356 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x plane: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -7.523048843152528, y: -1.6578347291293731 }, max: Vec2 { x: 4.848615725044347, y: 1.643077215009603 } }
+ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -7.523048845833234, y: -1.6578347292136701 }, max: Vec2 { x: 4.848615725044347, y: 1.643077215079127 } }
 ssi.subdivide | level 0: 356 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x cone r=55.63268601928905 half angle=0.6399677252663631: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=55.63268601928905 half angle=0.6399677252663631, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -7.523048843152528, y: -1.6578347291293731 }, max: Vec2 { x: 4.848615725044347, y: 1.643077215009603 } }
+ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=55.63268601928905 half angle=0.6399677252663631, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -7.523048845833234, y: -1.6578347292136701 }, max: Vec2 { x: 4.848615725044347, y: 1.643077215079127 } }
 ssi.subdivide | level 0: 315 away, 17 split, 24 leaf, 0 suspicious
 ssi.subdivide | level 1: 2 away, 10 split, 22 leaf, 0 suspicious
 ssi.subdivide | level 2: 0 away, 6 split, 14 leaf, 0 suspicious
@@ -2459,7 +2459,7 @@ ssi.rim-done | zeros at t = [2.739651]
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [2.2537, 3.1549] at v = 1.6431, f = d ∘ C by Lipschitz, L = 1.3148 (bound of |C′|), leaf width 7.61e-5
 num.find-in | 0: t = 2.59005496, f = -2.018e-5
 1: t = 2.59008247, f = 3.461e-6
-2: t = 2.59007844, f = -2.631e-12
+2: t = 2.59007844, f = -2.639e-12
 num.isolate | depth 0: 1 parts of reach h = 0.45063, L·h + ε = 0.59251: 0 excluded, 1 halved, 0 leaves (width 7.61e-5)
 num.isolate | depth 1: 2 parts of reach h = 0.22532, L·h + ε = 0.29626: 0 excluded, 2 halved, 0 leaves (width 7.61e-5)
 num.isolate | depth 2: 4 parts of reach h = 0.11266, L·h + ε = 0.14813: 3 excluded, 1 halved, 0 leaves (width 7.61e-5)
@@ -3338,10 +3338,10 @@ ssi.skip | start at [-4.083125592114542, 17.861567015098572, 0.3448753186949831]
 ssi.skip | start at [-4.083981749898709, 17.999983326610568, 0.025959023603571163] lies on a branch already traced
 ssi.skip | start at [-4.083477150198103, 18.14561879206253, -0.26488037509620765] lies on a branch already traced
 num.newton | 2 unknowns, target 8.72e-9
-0: |r| = 2.631e-12
+0: |r| = 2.639e-12
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8721
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 30 nodes, step width 0.103 .. 0.149, ended by Boundary(-3.475255692626458, None)
+ssi.guide | behind: 30 nodes, step width 0.103 .. 0.149, ended by Boundary(-3.475255692902798, None)
 ssi.branch | branch 1: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and cone r=55.63268601928905 half angle=0.6399677252663631 over [-3.4753, 0.0000], closed: false, seed 0 from its start
 ssi.skip | start at [-4.081927936455422, 18.295788290375437, -0.5320180982169302] lies on a branch already traced
 ssi.skip | start at [-4.081015468265803, 22.59629425686918, -0.6240741148720967] lies on a branch already traced
@@ -3416,28 +3416,28 @@ ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x cone r=118.2849181858366 half angle=0.47306616332456397: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=118.2849181858366 half angle=0.47306616332456397, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.65783472978666 }, max: Vec2 { x: 9.23279081005763, y: 1.6430772141877104 } }
+ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=118.2849181858366 half angle=0.47306616332456397, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.6578347298562437 }, max: Vec2 { x: 9.23279081227051, y: 1.6430772142450976 } }
 ssi.subdivide | level 0: 360 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x torus R=62.79020747232717 r=36.61771631453519: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = torus R=62.79020747232717 r=36.61771631453519, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.65783472978666 }, max: Vec2 { x: 9.23279081005763, y: 1.6430772141877104 } }
+ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = torus R=62.79020747232717 r=36.61771631453519, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.6578347298562437 }, max: Vec2 { x: 9.23279081227051, y: 1.6430772142450976 } }
 ssi.subdivide | level 0: 360 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x cone r=118.28491818583663 half angle=1.0977301634703325: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=118.28491818583663 half angle=1.0977301634703325, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.65783472978666 }, max: Vec2 { x: 9.23279081005763, y: 1.6430772141877104 } }
+ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=118.28491818583663 half angle=1.0977301634703325, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.6578347298562437 }, max: Vec2 { x: 9.23279081227051, y: 1.6430772142450976 } }
 ssi.subdivide | level 0: 360 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x plane: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.65783472978666 }, max: Vec2 { x: 9.23279081005763, y: 1.6430772141877104 } }
+ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.6578347298562437 }, max: Vec2 { x: 9.23279081227051, y: 1.6430772142450976 } }
 ssi.subdivide | level 0: 273 away, 33 split, 54 leaf, 0 suspicious
 ssi.subdivide | level 1: 1 away, 13 split, 52 leaf, 0 suspicious
 ssi.subdivide | level 2: 13 away, 0 split, 13 leaf, 0 suspicious
@@ -3484,16 +3484,16 @@ ssi.rim | circle r=3.00000000004191 along v over [0.0000, 1.5708] at u = -0.4507
 ssi.roots | 227 rims of leaves, 60 zeros of the distance along them
 ssi.clean | 65 start points, 63 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.62e-9
-0: |r| = 6.661e-16
+0: |r| = 3.169e-13
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9620
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 55 nodes, step width 0.000 .. 0.356, ended by Singular(-9.032469150076965, Vec3 { x: 6.85208913480938, y: 26.379670064071036, z: 30.18123630030531 })
+ssi.guide | behind: 55 nodes, step width 0.000 .. 0.356, ended by Singular(-9.032469150241383, Vec3 { x: 6.852089134805389, y: 26.379670064014924, z: 30.181236300331978 })
 ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [-9.0325, 0.0000], closed: false, seed 0 from its start
 ssi.skip | start at [2.5736730307566873, 24.01068316642268, 33.70240193425793] lies on a branch already traced
 num.newton | 2 unknowns, target 8.69e-9
-0: |r| = 2.212e-13
+0: |r| = 1.572e-13
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8685
-ssi.guide | ahead: 34 nodes, step width 0.000 .. 0.153, ended by Singular(3.5070355122130614, Vec3 { x: 6.852120649296407, y: 26.37977763295948, z: 30.181171263771823 })
+ssi.guide | ahead: 34 nodes, step width 0.000 .. 0.153, ended by Singular(3.507035538253398, Vec3 { x: 6.852120667153324, y: 26.379777614469912, z: 30.181171261387384 })
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.branch | branch 1: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [0.0000, 3.5070], closed: false, seed 0 from its start
 ssi.skip | start at [4.8873166538640636, 24.588928798851803, 32.10319536099716] lies on a branch already traced
@@ -3590,13 +3590,13 @@ num.newton | 2 unknowns, target 1.14e-9
 1: |r| = 2.681e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.313e-7, sin θ = 0.1140
 ssi.guide | ahead: 11 nodes, step width 0.000 .. 0.106, ended by Singular(0.34245142520516464, Vec3 { x: 6.8522476442200055, y: 26.37964292544022, z: 30.18115570028053 })
-ssi.guide | behind: 52 nodes, step width 0.032 .. 0.361, ended by Boundary(-8.68672351846748, None)
+ssi.guide | behind: 52 nodes, step width 0.032 .. 0.361, ended by Boundary(-8.686723518682932, None)
 ssi.branch | branch 2: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [-8.6867, 0.3425], closed: false, seed 0.00000013125936987531208 from its start
 ssi.skip | start at [7.233012357067404, 25.97779611002942, 30.133606095485113] lies on a branch already traced
 num.newton | 2 unknowns, target 1.84e-9
 0: |r| = 1.776e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.1841
-ssi.guide | ahead: 28 nodes, step width 0.033 .. 0.146, ended by Boundary(2.951180223839474, None)
+ssi.guide | ahead: 28 nodes, step width 0.033 .. 0.146, ended by Boundary(2.951180224065197, None)
 ssi.guide | behind: 13 nodes, step width 0.001 .. 0.108, ended by Singular(-0.558175944799935, Vec3 { x: 6.852221618255228, y: 26.379812613185244, z: 30.181097245184468 })
 ssi.branch | branch 3: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [-0.5582, 2.9512], closed: false, seed 0 from its start
 ssi.skip | start at [7.380507033118415, 25.823145830395227, 30.114748496495704] lies on a branch already traced
@@ -3626,21 +3626,21 @@ ssi.skip | start at [8.620939975854993, 27.976218138652506, 28.45770904791062] l
 ssi.skip | start at [8.811963524954649, 28.095298465679864, 28.294720852149716] lies on a branch already traced
 ssi.skip | start at [9.140599642824919, 24.19353338113779, 29.796056573737346] lies on a branch already traced
 ssi.skip | start at [9.21190612625954, 24.140041230465513, 29.777709835733837] lies on a branch already traced
-ssi.skip | start at [9.014267232115548, 28.208772888412923, 28.127591139494655] lies on a branch already traced
+ssi.skip | start at [9.01426723227763, 28.208772888498657, 28.127591139363005] lies on a branch already traced
 ssi.skip | start at [11.689013182122276, 23.059988503462193, 28.802725944978757] lies on a branch already traced
-ssi.skip | start at [13.813384689237662, 23.823299205769057, 27.233527600962187] lies on a branch already traced
+ssi.skip | start at [13.813384689350054, 23.82329920590484, 27.23352760083814] lies on a branch already traced
 ssi.classify | λ₁ = 0.33333, λ₂ = -0.33339, λ₁·λ₂ < 0, w₁ = 0.0077, w₂ = 0.0077, gap 2.13e-10: Junction, Q indefinite: two branches cross, four half directions
 ssi.singular | 8 candidates, classified as [Junction]
 ssi.assemble | 6 branches, points [Junction, Junction, Junction, Touching, Touching, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x cone r=77.45747678574389 half angle=0.9308286015285332: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=77.45747678574389 half angle=0.9308286015285332, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.65783472978666 }, max: Vec2 { x: 9.23279081005763, y: 1.6430772141877104 } }
+ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=77.45747678574389 half angle=0.9308286015285332, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.6578347298562437 }, max: Vec2 { x: 9.23279081227051, y: 1.6430772142450976 } }
 ssi.subdivide | level 0: 360 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x cone r=55.63268601928905 half angle=0.6399677252663631: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=55.63268601928905 half angle=0.6399677252663631, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.65783472978666 }, max: Vec2 { x: 9.23279081005763, y: 1.6430772141877104 } }
+ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = cone r=55.63268601928905 half angle=0.6399677252663631, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.6578347298562437 }, max: Vec2 { x: 9.23279081227051, y: 1.6430772142450976 } }
 ssi.subdivide | level 0: 318 away, 16 split, 26 leaf, 0 suspicious
 ssi.subdivide | level 1: 0 away, 8 split, 24 leaf, 0 suspicious
 ssi.subdivide | level 2: 0 away, 4 split, 12 leaf, 0 suspicious
@@ -3729,9 +3729,9 @@ num.isolate | depth 15: 1 parts of reach h = 0.00003, L·h + ε = 0.00003: 0 exc
 num.places | Root t = -1.029909 in [-1.029922, -1.029895]
 ssi.rim-done | zeros at t = [-1.029909]
 ssi.rim | line2 on blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 along u over [-1.5022, -0.4507] at v = 1.6431, f = d ∘ C by Lipschitz, L = 1.3178 (bound of |C′|), leaf width 7.59e-5
-num.find-in | 0: t = -0.88033684, f = 3.304e-7
+num.find-in | 0: t = -0.88033684, f = 3.305e-7
 1: t = -0.88030475, f = -2.726e-5
-2: t = -0.88033645, f = -2.709e-14
+2: t = -0.88033645, f = -2.665e-14
 num.isolate | depth 0: 1 parts of reach h = 0.52574, L·h + ε = 0.69282: 0 excluded, 1 halved, 0 leaves (width 7.59e-5)
 num.isolate | depth 1: 2 parts of reach h = 0.26287, L·h + ε = 0.34641: 0 excluded, 2 halved, 0 leaves (width 7.59e-5)
 num.isolate | depth 2: 4 parts of reach h = 0.13144, L·h + ε = 0.17320: 3 excluded, 1 halved, 0 leaves (width 7.59e-5)
@@ -4595,7 +4595,7 @@ num.newton | 2 unknowns, target 2.52e-10
 0: |r| = 2.672e-11
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.105e-15, sin θ = 0.0252
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 33 nodes, step width 0.046 .. 0.143, ended by Boundary(-3.475255687708258, None)
+ssi.guide | behind: 33 nodes, step width 0.046 .. 0.143, ended by Boundary(-3.4752556879360927, None)
 ssi.branch | branch 1: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and cone r=55.63268601928905 half angle=0.6399677252663631 over [-3.4753, 0.0000], closed: false, seed 0.000000000000007105427357601002 from its start
 ssi.skip | start at [5.655026958860869, 27.603264255825373, 34.08437414825134] lies on a branch already traced
 ssi.skip | start at [5.629579319002169, 27.82158305102473, 33.99502202164257] lies on a branch already traced
@@ -4630,7 +4630,7 @@ ssi.skip | start at [4.656260691958041, 24.85846296836363, 32.89705413110204] li
 ssi.skip | start at [4.284817551349366, 28.802784737592503, 31.43977313248544] lies on a branch already traced
 ssi.skip | start at [4.266408096013739, 28.810898153897462, 31.4046587493634] lies on a branch already traced
 ssi.skip | start at [4.546298403972273, 24.626630907134757, 32.74145364275417] lies on a branch already traced
-ssi.skip | start at [4.134595042265378, 28.862640655599904, 31.15339504918292] lies on a branch already traced
+ssi.skip | start at [4.134595042160854, 28.8626406556364, 31.15339504898379] lies on a branch already traced
 ssi.skip | start at [4.426318226779475, 24.39037911998261, 32.5660621068913] lies on a branch already traced
 ssi.skip | start at [4.294461145369264, 24.150452048357977, 32.36668149368523] lies on a branch already traced
 ssi.skip | start at [4.148403239810632, 23.908258042105395, 32.13789685086256] lies on a branch already traced
@@ -4645,7 +4645,7 @@ ssi.skip | start at [2.5805602561440493, 22.875549903196177, 29.172702506816425]
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x torus R=71.7979174964218 r=3: no closed form applies to this position
-ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = torus R=71.7979174964218 r=3, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.65783472978666 }, max: Vec2 { x: 9.23279081005763, y: 1.6430772141877104 } }
+ssi.region | a = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, b = torus R=71.7979174964218 r=3, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.6578347298562437 }, max: Vec2 { x: 9.23279081227051, y: 1.6430772142450976 } }
 ssi.subdivide | level 0: 360 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
@@ -5442,7 +5442,7 @@ ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | torus R=52.04666233236481 r=3 x blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332: no closed form applies to this position
-ssi.region | a = torus R=52.04666233236481 r=3, b = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, way: along the cross sections of the blend surface b, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.65783472978666 }, max: Vec2 { x: 9.23279081005763, y: 1.6430772141877104 } }
+ssi.region | a = torus R=52.04666233236481 r=3, b = blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332, way: along the cross sections of the blend surface b, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740344301, y: -1.6578347298562437 }, max: Vec2 { x: 9.23279081227051, y: 1.6430772142450976 } }
 ssi.subdivide | level 0: 360 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance

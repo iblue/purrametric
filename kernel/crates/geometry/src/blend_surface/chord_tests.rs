@@ -81,6 +81,11 @@ fn check_row(folded: &Blended, general: &Blended, section: &Arc<BlendSection>, u
     let Surface::Blend(procedural) = &general.surface else {
         panic!("a blend surface, got {:?}", general.surface)
     };
+    let (t0, t1) = procedural.range();
+    let procedural = procedural.extended(
+        us.iter().fold(t0, |a, &u| a.min(u)),
+        us.iter().fold(t1, |a, &u| a.max(u)),
+    );
     assert!(procedural.is_chord());
     assert_eq!(general.contact_places(), (-1.0, 1.0));
     assert_eq!(general.radius(), None);
