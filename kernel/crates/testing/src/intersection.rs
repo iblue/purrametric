@@ -55,7 +55,11 @@
 //!
 //!   [expect]                              # hard expectations, optional
 //!   pieces = 1
+//!   closed = 0                            # of the pieces the closed ones
 //!   points = 2
+//!   [[expect.curves]]                     # the closed form: every piece lies within the tolerance of one of these
+//!   curve = { type = "line", origin = [6.0, 0.0, 0.0], direction = [0.0, 0.0, 1.0] }   # curves, and each curve
+//!   range = [-1.0, 1.0]                   # within the tolerance of the pieces
 //!
 //!   [budget]                              # the bounds of the counters and of the time of the intersection, optional
 //!   surface_evaluations = 20000
@@ -111,16 +115,19 @@ use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, ChainPiece, Circle, Cone, Curve, CurveChain, CurveEval,
     Cylinder, Ellipse, ExtrusionSurface, Frame, GuidedLoftSurface, KnotVector, Law, Line, Line2, LoftAnchor, LoftBlend,
     LoftGuidance, LoftGuide, LoftSection, LoftSurface, NormalSide, NurbsCurve, NurbsCurve2, NurbsSurface, PCurve,
-    Plane, Sample, SectionMap, Sphere, Surface, SweepSurface, Torus, Twist,
+    Plane, Sample, SectionMap, Sphere, Surface, SurfaceEval, SweepSurface, Torus, Twist,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{BitHash, Box2, StableHasher, Vec2, Vec3, compare_exact, equal_exact, part_bounds};
+use pm_numerics::{
+    BitHash, Box2, Comparison, MIN_FEATURE_FACTOR, StableHasher, Vec2, Vec3, classify, compare_exact, equal_exact,
+    part_bounds,
+};
 use pm_operations::prelude::*;
 use pm_protocol::testing::{
     FeatureTime, IntersectionOutcome, IntersectionSnapshot, IntersectionTestResult, PieceContact, PieceEnds,
     PieceSnapshot, PointKindSnapshot, PointSnapshot, TestFailure, TimeCheck,
 };
-use pm_topology::{FaceId, Facing, World};
+use pm_topology::{FaceId, FaceRef, Facing, World};
 use pm_trace::{Trace, TraceLevel, TraceRecord, monotonic_clock};
 use serde::Deserialize;
 
@@ -356,6 +363,7 @@ impl TestRunner {
             }
         }
         failures.extend(test.file.expect.iter().flat_map(|e| e.violations(&outcome)));
+        failures.extend(closed_form(test, &main));
         failures.extend(symmetry(test, &main));
         failures.extend(divisibility(test));
         let snapshot = IntersectionSnapshot {
@@ -456,6 +464,23 @@ fn swapped_roles(x: FaceIntersection) -> FaceIntersection {
     }
 }
 
+/// The comparison of the intersection `main` with the curves of the closed form the test expects
+/// ([`ExpectFile::closed_form`]), with the tolerance of the intersection. Nothing to compare where it fails, which the
+/// test reports already.
+fn closed_form(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
+    let (Some(expect), Ok(Ok(found))) = (&test.file.expect, &main.result) else {
+        return Vec::new();
+    };
+    let (world, [a, b]) = match test.sheets() {
+        Ok(sheets) => sheets,
+        Err(reason) => return vec![failure(reason)],
+    };
+    match expect.closed_form(found, world.face(a).intersection_tolerance(world.face(b))) {
+        Ok(failures) => failures,
+        Err(reason) => vec![failure(reason)],
+    }
+}
+
 /// The check of symmetry: b with a gives the topology of a with b (`main`, the result read back with the roles
 /// swapped), its points within the tolerance of the intersection ([`Topology`]). Nothing to check where a with b fails,
 /// which the test reports already; b with a must not fail where it does not.
@@ -479,26 +504,45 @@ fn symmetry(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
         Ok(other) => return vec![failure(format!("b with a: {}", summary(&outcome(&other))))],
         Err(reason) => return vec![failure(format!("b with a: {reason}"))],
     };
-    let tol = match tolerance(test) {
-        Ok(tol) => tol,
+    let (world, [a, b]) = match test.sheets() {
+        Ok(sheets) => sheets,
         Err(reason) => return vec![failure(reason)],
     };
-    let same = Topology::of(&[given.into()], tol)
-        .and_then(|given| given.matches(&Topology::of(&[(&swapped).into()], tol)?, tol, true));
+    let places = Places::of(world.face(a), world.face(b));
+    let same = Topology::of(&[given.into()], &places)
+        .and_then(|given| given.matches(&Topology::of(&[(&swapped).into()], &places)?, places.tol, true));
     match same {
         Ok(()) => Vec::new(),
         Err(reason) => vec![failure(format!("b with a differs from a with b: {reason}"))],
     }
 }
 
-/// The tolerance with which the faces of `test` are intersected
-/// ([`pm_face_algorithms::FaceAlgorithmsFaceRef::intersection_tolerance`]).
-///
-/// # Errors
-/// A text for the developer if the sheets cannot be built.
-fn tolerance(test: &IntersectionTest) -> Result<f64, String> {
-    let (world, [a, b]) = test.sheets()?;
-    Ok(world.face(a).intersection_tolerance(world.face(b)))
+/// How the checks of a test tell the points of an intersection apart: points are one where they coincide within the
+/// tolerance `tol` of the intersection and are one place on each surface (within the minimum size, as the intersection
+/// tells places apart, [`pm_geometry::SurfaceEval::is_same_place`]). A surface that runs on beyond a closed curve
+/// reaches one point at two places, a turn apart, and points there are two.
+struct Places<'s> {
+    surfaces: [&'s Surface; 2],
+    tol: f64,
+}
+
+impl<'s> Places<'s> {
+    /// The places of the intersection of the faces `a` and `b`, with its tolerance
+    /// ([`pm_face_algorithms::FaceAlgorithmsFaceRef::intersection_tolerance`]).
+    fn of(a: FaceRef<'s>, b: FaceRef<'s>) -> Places<'s> {
+        Places {
+            surfaces: [a.surface(), b.surface()],
+            tol: a.intersection_tolerance(b),
+        }
+    }
+
+    /// True if `p` and `q` are one point.
+    fn same(&self, p: &IntersectionPoint, q: &IntersectionPoint) -> bool {
+        let reach = MIN_FEATURE_FACTOR * self.tol;
+        p.position.coincides(q.position, self.tol)
+            && self.surfaces[0].is_same_place(p.uv_a, q.uv_a, reach)
+            && self.surfaces[1].is_same_place(p.uv_b, q.uv_b, reach)
+    }
 }
 
 /// The check of divisibility: the intersection of the surfaces of the faces over the region of the intersection of
@@ -525,7 +569,8 @@ fn divisibility(test: &IntersectionTest) -> Vec<TestFailure> {
         let Some(region) = a.search_region(b, &hints) else {
             return Ok(());
         };
-        let tol = a.intersection_tolerance(b);
+        let places = Places::of(a, b);
+        let tol = places.tol;
         let split = Split::of(region.uv_a);
         let intersect = |uv_a: Box2| {
             let region = SearchRegion { uv_a, ..region };
@@ -539,8 +584,8 @@ fn divisibility(test: &IntersectionTest) -> Vec<TestFailure> {
             low.map_err(|e| format!("the surfaces over the lower half: {e}"))?,
             high.map_err(|e| format!("the surfaces over the upper half: {e}"))?,
         );
-        let whole = Topology::of(&[(&whole).into()], tol)?;
-        let halves = Topology::of(&[(&low).into(), (&high).into()], tol)?;
+        let whole = Topology::of(&[(&whole).into()], &places)?;
+        let halves = Topology::of(&[(&low).into(), (&high).into()], &places)?;
         whole
             .matches(&halves, tol, false)
             .map_err(|e| format!("divided at {} = {}: {e}", ["u", "v"][split.axis], split.at))
@@ -593,11 +638,11 @@ impl<'x> From<&'x SurfaceIntersection> for Ends<'x> {
     }
 }
 
-/// A point of a [`Topology`] while it is formed: its position, whether it is a point of the hints or a point
-/// `Touching`, and per part of the intersection how many pieces end there.
+/// A point of a [`Topology`] while it is formed: the point, whether it is a point of the hints or a point `Touching`,
+/// and per part of the intersection how many pieces end there.
 #[derive(Debug)]
 struct TopologyNode {
-    position: Vec3,
+    point: IntersectionPoint,
     hint: bool,
     touching: bool,
     ends: [usize; 2],
@@ -613,14 +658,14 @@ impl TopologyNode {
 
 impl Topology {
     /// The topology of the intersections `parts`: one whole, or the two halves of a divided region, joined where a
-    /// piece of each ends at the same point; points within `tol` of each other are one.
+    /// piece of each ends at the same point; points one as `places` tells them apart.
     ///
     /// # Preconditions
     /// One or two parts.
     ///
     /// # Errors
     /// A text for the developer where a chain of joined pieces does not have two ends or none.
-    fn of(parts: &[Ends<'_>], tol: f64) -> Result<Topology, String> {
+    fn of(parts: &[Ends<'_>], places: &Places<'_>) -> Result<Topology, String> {
         assert!(
             (1..=2).contains(&parts.len()),
             "a topology of one whole or two halves, got {} parts",
@@ -633,11 +678,11 @@ impl Topology {
         let mut from: Vec<(usize, Vec3)> = Vec::new();
         for (k, x) in parts.iter().enumerate() {
             let mut node = |p: &IntersectionPoint, end: usize| {
-                let i = match nodes.iter().position(|q| p.position.coincides(q.position, tol)) {
+                let i = match nodes.iter().position(|q| places.same(p, &q.point)) {
                     Some(i) => i,
                     None => {
                         nodes.push(TopologyNode {
-                            position: p.position,
+                            point: *p,
                             hint: false,
                             touching: false,
                             ends: [0, 0],
@@ -671,7 +716,7 @@ impl Topology {
         for f in (0..edges.len()).filter(|&f| from[f].0 == 1) {
             let same = |e: &usize| {
                 let [(p, q), (r, t)] = [edges[*e], edges[f]].map(|[x, y]| (x.min(y), x.max(y)));
-                from[*e].0 == 0 && !taken[*e] && (p, q) == (r, t) && from[*e].1.coincides(from[f].1, tol)
+                from[*e].0 == 0 && !taken[*e] && (p, q) == (r, t) && from[*e].1.coincides(from[f].1, places.tol)
             };
             if let Some(e) = (0..edges.len()).find(same) {
                 (taken[e], kept[f]) = (true, false);
@@ -711,18 +756,18 @@ impl Topology {
                 .collect();
             match ends[..] {
                 [] => topology.closed += 1,
-                [s, e] => topology.edges.push([nodes[s].position, nodes[e].position]),
+                [s, e] => topology.edges.push([nodes[s].point.position, nodes[e].point.position]),
                 _ => {
-                    let at: Vec<Vec3> = ends.iter().map(|&n| nodes[n].position).collect();
+                    let at: Vec<Vec3> = ends.iter().map(|&n| nodes[n].point.position).collect();
                     return Err(format!("a chain of pieces with the ends {at:?}"));
                 }
             }
         }
         for n in nodes.iter().filter(|n| n.ends == [0, 0]) {
             if n.touching && !n.hint {
-                topology.touches.push(n.position);
+                topology.touches.push(n.point.position);
             } else {
-                topology.isolated.push(n.position);
+                topology.isolated.push(n.point.position);
             }
         }
         Ok(topology)
@@ -1306,13 +1351,30 @@ enum RadiusFile {
     Linear([f64; 2]),
 }
 
-/// The hard expectations as written.
+/// The hard expectations as written: the counts of the pieces, of the closed ones among them and of the points, and
+/// the curves of the closed form.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExpectFile {
     pieces: Option<usize>,
+    closed: Option<usize>,
     points: Option<usize>,
+    #[serde(default)]
+    curves: Vec<ExpectedCurveFile>,
 }
+
+/// A curve of the closed form of an intersection as written: the curve over its range.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExpectedCurveFile {
+    curve: CurveFile,
+    range: [f64; 2],
+}
+
+/// The number of equal steps of the parameter at which a piece is compared with the curves of the closed form and a
+/// curve of the closed form with the pieces, its ends included: dense enough that a piece missing a part of a curve
+/// longer than a sixty-fourth of it is seen, few enough for a check in every run.
+const CLOSED_FORM_SAMPLES: usize = 64;
 
 impl ExpectFile {
     /// The failures of the expectations against `outcome`: a count that differs, or no result at all.
@@ -1320,8 +1382,10 @@ impl ExpectFile {
         let IntersectionOutcome::Intersected { pieces, points } = outcome else {
             return vec![failure("there is no intersection to count".to_string())];
         };
+        let closed = pieces.iter().filter(|p| p.ends == PieceEnds::Closed).count();
         [
             ("pieces", self.pieces, pieces.len()),
+            ("closed pieces", self.closed, closed),
             ("points", self.points, points.len()),
         ]
         .into_iter()
@@ -1331,6 +1395,57 @@ impl ExpectFile {
                 .map(|n| failure(format!("{got} {what} instead of {n}")))
         })
         .collect()
+    }
+
+    /// The failures of the curves of the closed form against the intersection `found` with the tolerance `tol`: every
+    /// piece lies within the tolerance of one of the curves, and every curve within the tolerance of the pieces, both
+    /// at [`CLOSED_FORM_SAMPLES`] steps. None without curves.
+    ///
+    /// # Errors
+    /// A text for the developer if a curve cannot be built.
+    fn closed_form(&self, found: &FaceIntersection, tol: f64) -> Result<Vec<TestFailure>, String> {
+        if self.curves.is_empty() {
+            return Ok(Vec::new());
+        }
+        let curves = self
+            .curves
+            .iter()
+            .map(|c| Ok((c.curve.build()?, c.range)))
+            .collect::<Result<Vec<_>, String>>()?;
+        let mut failures = Vec::new();
+        for (i, piece) in found.pieces.iter().enumerate() {
+            let off = part_bounds(piece.t0, piece.t1, CLOSED_FORM_SAMPLES)
+                .map(|t| piece.curve.eval(t))
+                .find(|&p| !curves.iter().any(|(c, [t0, t1])| within(c.project(p, *t0, *t1).1, tol)));
+            if let Some(p) = off {
+                failures.push(failure(format!("the piece {i} leaves the closed form at {p:?}")));
+            }
+        }
+        for (k, (curve, [t0, t1])) in curves.iter().enumerate() {
+            let missed = part_bounds(*t0, *t1, CLOSED_FORM_SAMPLES)
+                .map(|t| curve.eval(t))
+                .find(|&p| {
+                    !found
+                        .pieces
+                        .iter()
+                        .any(|piece| within(piece.curve.project(p, piece.t0, piece.t1).1, tol))
+                });
+            if let Some(p) = missed {
+                failures.push(failure(format!(
+                    "no piece passes the curve {k} of the closed form at {p:?}"
+                )));
+            }
+        }
+        Ok(failures)
+    }
+}
+
+/// True if the distance `d` of a point from a curve is within the tolerance `tol`, a value at it included: a measured
+/// distance against the tolerance of the intersection.
+fn within(d: f64, tol: f64) -> bool {
+    match classify(d, tol) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
     }
 }
 
@@ -1972,9 +2087,17 @@ mod tests {
     #[test]
     fn the_pieces_of_two_halves_joined_at_the_split_have_the_topology_of_the_whole() {
         const TOL: f64 = 1e-5;
+        // The points of the fixture have no parameters: one place on a plane.
+        let plane = Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+        ));
+        let places = Places {
+            surfaces: [&plane, &plane],
+            tol: TOL,
+        };
         let topology = |parts: &[&FaceIntersection]| {
             let ends: Vec<Ends<'_>> = parts.iter().map(|&x| x.into()).collect();
-            Topology::of(&ends, TOL).expect("a topology")
+            Topology::of(&ends, &places).expect("a topology")
         };
         let at = |x: f64, y: f64| Vec3::new(x, y, 0.0);
         let (p, q, r) = (at(0.0, 0.0), at(1.0, 0.0), at(2.0, 0.0));
@@ -2010,6 +2133,53 @@ mod tests {
         let touched = topology(&[&pieces(&[(p, q, r)], &[s])]);
         assert!(touched.matches(&halves, TOL, false).is_ok());
         assert!(touched.matches(&halves, TOL, true).is_err());
+    }
+
+    #[test]
+    fn the_pieces_are_compared_with_the_closed_form_both_ways() {
+        let dir = directory("closed-form");
+        let line = |x: f64, from: f64, length: f64| {
+            format!(
+                "[[expect.curves]]\ncurve = {{ type = \"line\", origin = [{x:?}, {from:?}, 0.0], \
+                 direction = [0.0, 1.0, 0.0] }}\n\
+                 range = [0.0, {length:?}]\n"
+            )
+        };
+        let expect = |curves: &str| format!("[expect]\npieces = 1\nclosed = 0\npoints = 2\n{curves}");
+        // The line x = z = 0 from y = −1 to 1, the closed form of the crossing.
+        let tests = written(&dir, "cross", &crossing(1.0, &expect(&line(0.0, -1.0, 2.0))));
+        let runner = TestRunner::new(dir.clone(), Timing::Reported);
+        assert!(runner.run_intersection(&tests[0]).failures.is_empty());
+        // A closed form beside the piece: the piece leaves it, and no piece passes it.
+        let tests = written(&dir, "cross", &crossing(1.0, &expect(&line(0.01, -1.0, 2.0))));
+        let reasons: Vec<String> = runner
+            .run_intersection(&tests[0])
+            .failures
+            .into_iter()
+            .map(|f| f.reason)
+            .collect();
+        assert_eq!(reasons.len(), 2, "{reasons:?}");
+        assert!(
+            reasons[0].starts_with("the piece 0 leaves the closed form"),
+            "{reasons:?}"
+        );
+        assert!(reasons[1].starts_with("no piece passes the curve 0"), "{reasons:?}");
+        // A closed form longer than the piece: the piece lies on it, but does not cover it.
+        let tests = written(&dir, "cross", &crossing(1.0, &expect(&line(0.0, -1.0, 3.0))));
+        let reasons: Vec<String> = runner
+            .run_intersection(&tests[0])
+            .failures
+            .into_iter()
+            .map(|f| f.reason)
+            .collect();
+        assert_eq!(reasons.len(), 1, "{reasons:?}");
+        assert!(reasons[0].starts_with("no piece passes the curve 0"), "{reasons:?}");
+        let tests = written(&dir, "cross", &crossing(1.0, "[expect]\nclosed = 1\n"));
+        assert_eq!(
+            runner.run_intersection(&tests[0]).failures[0].reason,
+            "0 closed pieces instead of 1"
+        );
+        fs::remove_dir_all(&dir).expect("removes");
     }
 
     #[test]

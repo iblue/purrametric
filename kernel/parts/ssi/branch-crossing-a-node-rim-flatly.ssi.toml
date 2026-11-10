@@ -1,0 +1,54 @@
+description = """
+The plane z = 0 as a bicubic NURBS patch over [0, 1]² with x = u, y = v, against an upright wall through the line
+y = 0.5 + 0.001 · (x − 0.5), a bicubic NURBS patch too (the general way): the branch, the line on z = 0, crosses the line v = 0.5 of the patch, the rim of its first quarters, at 0.06° (a slope of 10⁻³ in the plane).
+Where both patches are leaves, their rims are intersected with the other patch with the reach of the tolerance: the
+branch must not fall between the rims. 1 transversal piece over the whole patch, its ends on the sides x = 0 and x = 1.
+"""
+
+[a]
+facing = "outward"
+polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+
+[a.surface]
+type = "nurbs"
+degree = [3, 3]
+u_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+v_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+points = [
+  [[0.0, 0.0, 0.0], [0.0, 0.3333333333333333, 0.0], [0.0, 0.6666666666666666, 0.0], [0.0, 1.0, 0.0]],
+  [[0.3333333333333333, 0.0, 0.0], [0.3333333333333333, 0.3333333333333333, 0.0], [0.3333333333333333, 0.6666666666666666, 0.0], [0.3333333333333333, 1.0, 0.0]],
+  [[0.6666666666666666, 0.0, 0.0], [0.6666666666666666, 0.3333333333333333, 0.0], [0.6666666666666666, 0.6666666666666666, 0.0], [0.6666666666666666, 1.0, 0.0]],
+  [[1.0, 0.0, 0.0], [1.0, 0.3333333333333333, 0.0], [1.0, 0.6666666666666666, 0.0], [1.0, 1.0, 0.0]],
+]
+
+[b]
+facing = "outward"
+polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+
+[b.surface]
+type = "nurbs"
+degree = [3, 3]
+u_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+v_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+points = [
+  [[-0.25, 0.49925, -0.5], [-0.25, 0.49925, -0.16666666666666669], [-0.25, 0.49925, 0.16666666666666663], [-0.25, 0.49925, 0.5]],
+  [[0.25, 0.49975, -0.5], [0.25, 0.49975, -0.16666666666666669], [0.25, 0.49975, 0.16666666666666663], [0.25, 0.49975, 0.5]],
+  [[0.75, 0.50025, -0.5], [0.75, 0.50025, -0.16666666666666669], [0.75, 0.50025, 0.16666666666666663], [0.75, 0.50025, 0.5]],
+  [[1.25, 0.50075, -0.5], [1.25, 0.50075, -0.16666666666666669], [1.25, 0.50075, 0.16666666666666663], [1.25, 0.50075, 0.5]],
+]
+
+[expect]
+pieces = 1
+closed = 0
+points = 2
+
+[[expect.curves]]
+curve = { type = "line", origin = [0.0, 0.4995, 0.0], direction = [1.0, 0.001, 0.0] }
+range = [0.0, 1.000000499999875]
+
+# The first measurement; the roots of both patches are a leaf.
+[budget]
+surface_evaluations = 360
+subdivision_pairs = 1
+newton_solves = 33
+time_ms = 10.0

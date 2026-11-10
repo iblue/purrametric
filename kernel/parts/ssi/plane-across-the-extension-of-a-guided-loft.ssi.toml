@@ -1,0 +1,60 @@
+description = """
+The guided loft of two half circles of radius 10 about z at z = 0 and z = 20 (u from 0 to 1 the half from (10, 0) to
+(−10, 0)), its start guided along the line x = 10, y = 0 and its end kept, against the plane z = 10 + x/5: the pair of the
+round of r = 14 that hung in bug report 2026-11-08-224412 (a plane across the extension of a guided loft of half
+circles of about 30 mm), as a single pair. Beyond u in [0, 1] the loft runs on around the circle without a period, u
+growing by 2 per turn, and the plane cuts it in an ellipse that the branch winds around without coming back to its seed
+in the parameters. The face is that of the loft grown by the diameter of the ball, 28 mm, in both directions (0.8912676813146139 in
+u, 1.4 turns in all): the branch ends at the range of the face, and the steps of its tracing are bounded by its length
+in the range. 1 piece with 2 points on the sides of the face in u.
+"""
+
+[a]
+facing = "outward"
+polygon = [[-0.8912676813146139, -28.0], [1.8912676813146139, -28.0], [1.8912676813146139, 48.0], [-0.8912676813146139, 48.0]]
+
+[a.surface]
+type = "guided_loft"
+sections = [
+  { curve = { type = "circle", origin = [0.0, 0.0, 0.0], axis = [0.0, 0.0, 1.0], radius = 10.0 }, map = [0.0, 3.141592653589793] },
+  { curve = { type = "circle", origin = [0.0, 0.0, 20.0], axis = [0.0, 0.0, 1.0], radius = 10.0 }, map = [0.0, 3.141592653589793] },
+]
+nodes = [0.0, 20.0]
+
+[a.surface.guidance]
+type = "span"
+normals = [[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]]
+between = [0, 1]
+fractions = [0.0, 1.0]
+
+[[a.surface.guidance.anchors]]
+type = "guide"
+parameters = [0.0, 20.0]
+chain = [{ curve = { type = "line", origin = [10.0, 0.0, 0.0], direction = [0.0, 0.0, 1.0] }, range = [0.0, 20.0] }]
+
+[[a.surface.guidance.anchors]]
+type = "kept"
+points = [[-10.0, 0.0, 0.0], [-10.0, 0.0, 20.0]]
+
+[b]
+facing = "outward"
+polygon = [[-40.0, -40.0], [40.0, -40.0], [40.0, 40.0], [-40.0, 40.0]]
+
+[b.surface]
+type = "plane"
+origin = [0.0, 0.0, 10.0]
+axis = [-0.2, 0.0, 1.0]
+
+[expect]
+pieces = 1
+closed = 0
+points = 2
+
+# The first measurement (release, under load), the class of 20 ms. The steps of the march are bounded by the length
+# of the branch in the range of the face, 1.4 turns of the ellipse.
+[budget]
+surface_evaluations = 3000
+subdivision_pairs = 65
+newton_solves = 250
+marching_steps = 140
+time_ms = 20.0

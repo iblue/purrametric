@@ -1,0 +1,53 @@
+description = """
+The paraboloid z = (x² + y²)/(2r), r = 0.008, as a biquadratic NURBS patch over x, y in ±0.01, against the plane z = 0.001
+as a bicubic NURBS patch (the general way): they cross in the circle of radius √(2rd) = 0.004 about the axis at a slope
+of 0.5, twenty times the minimum size of the intersection (ten times the tolerance 2·10⁻⁵ of the sheets). The
+subdivision must not lose a loop that small: 1 closed piece, the circle within the tolerance.
+"""
+
+[a]
+facing = "outward"
+polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+
+[a.surface]
+type = "nurbs"
+degree = [2, 2]
+u_knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+v_knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+points = [
+  [[-0.01, -0.01, 0.0125], [-0.01, 0.0, 0.0], [-0.01, 0.01, 0.0125]],
+  [[0.0, -0.01, 0.0], [0.0, 0.0, -0.0125], [0.0, 0.01, 0.0]],
+  [[0.01, -0.01, 0.0125], [0.01, 0.0, 0.0], [0.01, 0.01, 0.0125]],
+]
+
+[b]
+facing = "outward"
+polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+
+[b.surface]
+type = "nurbs"
+degree = [3, 3]
+u_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+v_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+points = [
+  [[-0.02, -0.02, 0.001], [-0.02, -0.006666666666666666, 0.001], [-0.02, 0.006666666666666668, 0.001], [-0.02, 0.02, 0.001]],
+  [[-0.006666666666666666, -0.02, 0.001], [-0.006666666666666666, -0.006666666666666666, 0.001], [-0.006666666666666666, 0.006666666666666668, 0.001], [-0.006666666666666666, 0.02, 0.001]],
+  [[0.006666666666666668, -0.02, 0.001], [0.006666666666666668, -0.006666666666666666, 0.001], [0.006666666666666668, 0.006666666666666668, 0.001], [0.006666666666666668, 0.02, 0.001]],
+  [[0.02, -0.02, 0.001], [0.02, -0.006666666666666666, 0.001], [0.02, 0.006666666666666668, 0.001], [0.02, 0.02, 0.001]],
+]
+
+[expect]
+pieces = 1
+closed = 1
+points = 0
+
+[[expect.curves]]
+curve = { type = "circle", origin = [0.0, 0.0, 0.001], axis = [0.0, 0.0, 1.0], radius = 0.004 }
+range = [0.0, 6.283185307179586]
+
+# The first measurement (release, under load), the class of 5 ms; one loop of 124 steps.
+[budget]
+surface_evaluations = 2500
+subdivision_pairs = 350
+newton_solves = 250
+time_ms = 10.0

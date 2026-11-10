@@ -1,0 +1,50 @@
+description = """
+The cylinder of radius 2 about z, its face from u = −3 to 3 (the seam of the parameter at u = 0 inside, the face a
+little less than a whole turn, as a sheet of a polygon has to be), against the plane through the origin with the normal
+(0, sin 30°, cos 30°) as a bicubic NURBS patch (the implicit way): they meet in the ellipse with the half axes
+2 / cos 30° and 2. 1 piece, the ellipse but the gap between u = 3 and u = 2π − 3 within the tolerance, its curve on the
+cylinder running on across the seam; 2 points at the sides u = ±3.
+"""
+
+[a]
+facing = "outward"
+polygon = [[-3.0, -3.0], [3.0, -3.0], [3.0, 3.0], [-3.0, 3.0]]
+
+[a.surface]
+type = "cylinder"
+origin = [0.0, 0.0, 0.0]
+axis = [0.0, 0.0, 1.0]
+radius = 2.0
+
+[b]
+facing = "outward"
+polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+
+[b.surface]
+type = "nurbs"
+degree = [3, 3]
+u_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+v_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+points = [
+  [[-3.0, -2.598076211353316, 1.4999999999999998], [-3.0, -0.8660254037844387, 0.49999999999999994], [-3.0, 0.8660254037844387, -0.49999999999999994], [-3.0, 2.598076211353316, -1.4999999999999998]],
+  [[-1.0, -2.598076211353316, 1.4999999999999998], [-1.0, -0.8660254037844387, 0.49999999999999994], [-1.0, 0.8660254037844387, -0.49999999999999994], [-1.0, 2.598076211353316, -1.4999999999999998]],
+  [[1.0, -2.598076211353316, 1.4999999999999998], [1.0, -0.8660254037844387, 0.49999999999999994], [1.0, 0.8660254037844387, -0.49999999999999994], [1.0, 2.598076211353316, -1.4999999999999998]],
+  [[3.0, -2.598076211353316, 1.4999999999999998], [3.0, -0.8660254037844387, 0.49999999999999994], [3.0, 0.8660254037844387, -0.49999999999999994], [3.0, 2.598076211353316, -1.4999999999999998]],
+]
+
+[expect]
+pieces = 1
+closed = 0
+points = 2
+
+# The ellipse at t lies at u = t + π/2 of the cylinder.
+[[expect.curves]]
+curve = { type = "ellipse", origin = [0.0, 0.0, 0.0], axis = [0.0, 0.49999999999999994, 0.8660254037844387], x = [0.0, 0.8660254037844387, -0.49999999999999994], major = 2.309401076758503, minor = 2.0 }
+range = [-4.570796326794897, 1.4292036732051034]
+
+# The first measurement (release, under load), the class of 5 ms.
+[budget]
+surface_evaluations = 1100
+subdivision_pairs = 25
+newton_solves = 160
+time_ms = 10.0
