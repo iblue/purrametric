@@ -30,6 +30,12 @@ use crate::surface::Surface;
 /// finer grid would gain little. Depends on nothing else.
 pub const SCALE_SAMPLES: usize = 3;
 
+/// The fraction of the way between two parameters of one point at which [`SurfaceEval::is_same_place`] asks whether
+/// the surface stays at that point: the golden ratio less one, (√5 − 1) / 2, the number worst approximated by
+/// fractions, so that a surface that winds k turns between two places, coming back at every multiple of 1/k of the
+/// way, lies there at least 1/(√5 · k) of a turn from the point (Hurwitz). Depends on nothing else.
+pub const SAME_PLACE_FRACTION: f64 = 0.618_033_988_749_894_9;
+
 /// How a surface measures along its parameter lines over a region, the largest values over it: in u and in v the
 /// length in space of a unit step (|S_u|, |S_v|) and the normal curvature along the line (|L|/E, |N|/G, 0 on a
 /// straight line). E.g. on a cylinder of radius r a unit of u is r long with the curvature 1/r, a unit of v 1 long
@@ -216,28 +222,36 @@ pub trait SurfaceEval {
     }
 
     /// True if the parameters `a` and `b`, whose points coincide, are one place of the surface and not two: the point
-    /// halfway between them in the parameter plane (`b` unrolled next to `a`, [`SurfaceEval::unrolled`]) lies within
-    /// `reach` of the point at `a`. A surface may reach one point from two places that are no period apart, e.g. the
-    /// side of a profile twisted around a closed path onto the side of its neighbour, which meets itself along its
-    /// rims, or a closed spline that is not periodic, and so does a surface that runs on beyond a closed curve it
-    /// does not take for periodic (a blend along a closed curve of an intersection over more than one turn of it).
-    /// Between two such places it leaves the point by the width of what lies between them; at a pole, where one point
-    /// has many parameters, it stays there, and next to a point the halfway point lies within half the distance.
+    /// at the fraction [`SAME_PLACE_FRACTION`] of the way from `a` to `b` in the parameter plane (`b` unrolled next to
+    /// `a`, [`SurfaceEval::unrolled`]) lies within `reach` of the point at `a`. A surface may reach one point from two
+    /// places that are no period apart, e.g. the side of a profile twisted around a closed path onto the side of its
+    /// neighbour, which meets itself along its rims, or a closed spline that is not periodic, and so does a surface that
+    /// runs on beyond a closed curve it does not take for periodic (a blend along a closed curve of an intersection, a
+    /// guided loft of half circles, over more than one turn of it). Between two such places it leaves the point by the
+    /// width of what lies between them; at a pole, where one point has many parameters, it stays there, and next to a
+    /// point the point on the way lies within the distance.
     ///
-    /// Decision: halfway in the parameter plane, not the first derivatives at `a` times the step. At a pole and
-    /// beside it a step in u is a step along a small circle, whose length the derivatives at `a` overrate by up to π
-    /// over its chord; the halfway point stays within the chord.
+    /// Decision: the golden fraction of the way, not its middle. A surface that winds k turns between the two places
+    /// comes back to the point at every multiple of 1/k of the way, and at the middle wherever k is even: the plane
+    /// x = 1 against a guided loft of half circles over 3.5 turns gave 4 of its 7 branches, the starts two turns apart
+    /// counting as one. The golden fraction is a multiple of 1/k for no k, and by Hurwitz lies at least 1/(√5 · k) of a
+    /// turn from every multiple of it, so two places count as one only beyond (turn / reach) / √5 turns, millions of
+    /// turns at the lengths and tolerances of a model. Rejected: a walk along the way with steps from the bounds of the
+    /// derivatives, which cost thousands of evaluations per question on a blend, where those bounds are loose over a
+    /// large range; and the first derivatives at `a` times the step, which at a pole and beside it overrate a step along
+    /// a small circle by up to π over its chord, where a point on the way stays within the chord.
     ///
     /// # Preconditions
     /// `a` and `b` are finite and lie in the domain; their points coincide within `reach`; and the surface does not
-    /// come back to that point halfway between them, as between two places of the boundary of a face, whose interior
-    /// the surface reaches once. Otherwise two places count as one.
+    /// come back to that point at the fraction of the way between them, as between two places of the boundary of a
+    /// face, whose interior the surface reaches once. Otherwise two places count as one.
     ///
     /// # Cost
     /// Two evaluations.
     fn is_same_place(&self, a: Vec2, b: Vec2, reach: f64) -> bool {
-        let half = (a + self.unrolled(b, a)) * 0.5;
-        self.eval(half.x, half.y).coincides(self.eval(a.x, a.y), reach)
+        let on_the_way = a + (self.unrolled(b, a) - a) * SAME_PLACE_FRACTION;
+        self.eval(on_the_way.x, on_the_way.y)
+            .coincides(self.eval(a.x, a.y), reach)
     }
 
     /// The part of `within` in which the surface is defined and regular, with the reason at each side where it ends.
@@ -1200,6 +1214,23 @@ mod tests {
         assert!(wall.eval(start.x, start.y).coincides(wall.eval(end.x, end.y), reach));
         assert!(!wall.is_same_place(start, end, reach));
         assert!(wall.is_same_place(end, Vec2::new(2.0, 0.5 + 1e-6), reach));
+        // A cubic spline about the unit square four times around, not periodic, uniform over [2, 12], where it comes
+        // back to a point every 4: two turns apart, the middle of the way is the same point again one turn on, but the
+        // two places are two.
+        let square = [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y];
+        let turns: Vec<Vec3> = (0..17).map(|k| square[k % 4]).collect();
+        let mut knots = vec![0.0; 4];
+        knots.extend((1..14).map(f64::from));
+        knots.extend([14.0; 4]);
+        let knots = KnotVector::new(3, knots, false).expect("fourteen spans");
+        let around = NurbsCurve::new(Arc::new(knots), turns, Vec::new()).expect("regular");
+        let wound = Surface::Extrusion(Arc::new(ExtrusionSurface::new(Curve::Nurbs(Arc::new(around)), Vec3::Z)));
+        for (a, b) in [(2.5, 6.5), (2.5, 10.5), (3.0, 11.0), (2.25, 10.25)] {
+            let (a, b) = (Vec2::new(a, 0.5), Vec2::new(b, 0.5));
+            assert!(wound.eval(a.x, a.y).coincides(wound.eval(b.x, b.y), reach));
+            assert!(!wound.is_same_place(a, b, reach), "{a:?} and {b:?}");
+        }
+        assert!(wound.is_same_place(Vec2::new(8.5, 0.5), Vec2::new(8.5 + 1e-6, 0.5), reach));
     }
 
     #[test]

@@ -1,0 +1,57 @@
+description = """
+The guided loft of S12 with half circles of radius 3 (u from 0 to 1 the half from (3, 0) to (−3, 0), u growing by 2 per
+turn beyond), over u in [0, 7], 3.5 turns, against the plane x = 1, which crosses every turn twice (at u = 0.392 and
+1.608 modulo 2): 7 branches along the loft. Start points two turns apart lie on the same point of the loft, and the
+middle of the way between them in the parameter plane is the same point again, one turn on: the test of the same place
+at the middle took them for one, and 4 of the 7 branches were found. The test at the golden fraction of the way finds
+all.
+"""
+
+[a]
+facing = "outward"
+polygon = [[0.0, 0.0], [7.0, 0.0], [7.0, 20.0], [0.0, 20.0]]
+
+[a.surface]
+type = "guided_loft"
+sections = [
+  { curve = { type = "circle", origin = [0.0, 0.0, 0.0], axis = [0.0, 0.0, 1.0], radius = 3.0 }, map = [0.0, 3.141592653589793] },
+  { curve = { type = "circle", origin = [0.0, 0.0, 20.0], axis = [0.0, 0.0, 1.0], radius = 3.0 }, map = [0.0, 3.141592653589793] },
+]
+nodes = [0.0, 20.0]
+
+[a.surface.guidance]
+type = "span"
+normals = [[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]]
+between = [0, 1]
+fractions = [0.0, 1.0]
+
+[[a.surface.guidance.anchors]]
+type = "guide"
+parameters = [0.0, 20.0]
+chain = [{ curve = { type = "line", origin = [3.0, 0.0, 0.0], direction = [0.0, 0.0, 1.0] }, range = [0.0, 20.0] }]
+
+[[a.surface.guidance.anchors]]
+type = "kept"
+points = [[-3.0, 0.0, 0.0], [-3.0, 0.0, 20.0]]
+
+[b]
+facing = "outward"
+polygon = [[-40.0, -40.0], [40.0, -40.0], [40.0, 40.0], [-40.0, 40.0]]
+
+[b.surface]
+type = "plane"
+origin = [1.0, 0.0, 10.0]
+axis = [1.0, 0.0, 0.0]
+
+[expect]
+pieces = 7
+closed = 0
+points = 14
+
+# The first measurement (release), the class of 20 ms; 4.9 ms.
+[budget]
+surface_evaluations = 7500
+subdivision_pairs = 130
+newton_solves = 290
+marching_steps = 60
+time_ms = 20.0
