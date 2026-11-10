@@ -119,6 +119,7 @@ export const en = {
     'Drill holes at points of sketches: with a counterbore or a countersink, blind or through all, with a cosmetic thread.',
   'tip.xray': 'See inside the kernel: name, geometry and mesh of a face, an edge or a vertex.',
   'tip.boolean': 'Unite, subtract or intersect bodies.',
+  'tip.mirror': 'Mirror bodies in a plane, as bodies of their own or united with their originals.',
   'tip.finishSketch': 'Close the sketch; the part is rebuilt with it.',
   'tip.cancelSketch': 'Close the sketch and drop the changes made since it was opened.',
   'tip.construction': 'New entities are construction geometry: solved, but part of no region.',
@@ -438,6 +439,11 @@ export const en = {
   'boolean.tools': 'Tools',
   'boolean.bodiesHint': 'Pick a face of each body.',
   'boolean.keepTools': 'Keep the tools',
+  'mirror.section': 'Mirror',
+  'mirror.plane': 'Mirror plane',
+  'mirror.bodies': 'Bodies',
+  'mirror.bodiesHint': 'Pick a face of each body.',
+  'mirror.merge': 'Unite with the original',
 
   'unit.mm': 'mm',
   'unit.deg': '°',
@@ -778,6 +784,8 @@ export const en = {
   'error.Parameter.TooFewBodies': 'Too few bodies ({n0}).',
   'error.Parameter.BodyInBothRoles': '{o0} is both target and tool.',
   'error.Parameter.NothingMerged': 'No body touches another; nothing was united.',
+  'error.Parameter.ImageApart':
+    '{objects} do not touch their mirror images, so there is nothing to unite. Choose another plane, or do not unite.',
   'error.Parameter.EdgeInTwoSets': '{o0} is in two sets with different measures.',
   'error.Parameter.NothingToBlend': 'No edge to round or chamfer: the chosen faces have only smooth or open edges.',
   'error.Reference.Ambiguous': 'The chosen object cannot be found again reliably. Choose another one.',

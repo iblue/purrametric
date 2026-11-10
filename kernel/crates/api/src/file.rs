@@ -32,9 +32,9 @@ use pm_arena::PersistentMap;
 use pm_features::{
     AngleFrom, BasePlane, BooleanFeature, BooleanSpec, BugFile, ChamferFeature, ChamferMeasure, ChamferSet,
     EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead,
-    HoleShape, HoleStart, LoftConnection, LoftFeature, Overflow, Part, PlaneChoice, PlaneDefinition, PlaneFeature,
-    PlaneMiddle, PointChoice, ProfilePoint, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, Thread,
-    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    HoleShape, HoleStart, LoftConnection, LoftFeature, MirrorFeature, Overflow, Part, PlaneChoice, PlaneDefinition,
+    PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature,
+    Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -279,6 +279,13 @@ enum FeatureFile {
         hidden: bool,
         definition: PlaneDefinitionFile,
         flip: bool,
+    },
+    Mirror {
+        name: NameIndex,
+        suppressed: bool,
+        plane: PlaneChoiceFile,
+        bodies: Vec<ReferenceFile>,
+        merge: bool,
     },
     Hole {
         name: NameIndex,
@@ -1290,6 +1297,13 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             definition: definition_file(f.definition(), table),
             flip: f.flip(),
         },
+        Feature::Mirror(f) => FeatureFile::Mirror {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            plane: choice_file(f.plane(), table),
+            bodies: f.bodies().iter().map(|r| reference(r, table)).collect(),
+            merge: f.merge(),
+        },
         Feature::Hole(f) => FeatureFile::Hole {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -2201,6 +2215,20 @@ impl NameReader<'_> {
                 feature.set_hidden(*hidden);
                 Feature::Plane(feature)
             }
+            FeatureFile::Mirror {
+                name,
+                plane,
+                bodies,
+                merge,
+                ..
+            } => {
+                let plane = self.choice(plane)?;
+                let bodies = bodies
+                    .iter()
+                    .map(|r| self.reference(r))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Feature::Mirror(MirrorFeature::new(self.at(*name)?, plane, bodies, *merge))
+            }
             FeatureFile::Hole {
                 name,
                 locations,
@@ -2255,6 +2283,7 @@ impl NameReader<'_> {
         | FeatureFile::Fillet { suppressed, .. }
         | FeatureFile::Chamfer { suppressed, .. }
         | FeatureFile::Plane { suppressed, .. }
+        | FeatureFile::Mirror { suppressed, .. }
         | FeatureFile::Hole { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)

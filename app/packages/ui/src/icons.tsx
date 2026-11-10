@@ -186,6 +186,22 @@ const BODIES = {
     `<path d="M10.67 8.43C10.67 9.83 12.64 10.97 15.07 10.97C17.51 10.97 19.48 9.83 19.48 8.43L19.48 17.93` +
     `C19.48 19.33 17.51 20.47 15.07 20.47C12.64 20.47 10.67 19.33 10.67 17.93Z" stroke="${INK}"` +
     ` stroke-width="${OUTLINE}"/>`,
+  mirror:
+    `<path d="M7.54 2.91L12.79 5.94L6.75 9.42L1.5 6.39Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M1.5 6.39L6.75 9.42L6.75 15.49L1.5 12.45Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M12.79 5.94L6.75 9.42L6.75 15.49L12.79 12Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M7.54 2.91L12.79 5.94L12.79 12L6.75 15.49L1.5 12.45L1.5 6.39Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M1.5 6.39L6.75 9.42L12.79 5.94M6.75 9.42L6.75 15.49" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M16.99 14.42L7.01 20.18L7.01 9.58L16.99 3.82Z" fill="${GREY_LIGHT}" fill-opacity="0.7"` +
+    ` stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M17.25 8.51L22.5 11.55L16.46 15.03L11.21 12Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M11.21 12L16.46 15.03L16.46 21.09L11.21 18.06Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M22.5 11.55L16.46 15.03L16.46 21.09L22.5 17.61Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M17.25 8.51L22.5 11.55L22.5 17.61L16.46 21.09L11.21 18.06L11.21 12Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M11.21 12L16.46 15.03L22.5 11.55M16.46 15.03L16.46 21.09" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>`,
   xray:
     `<path d="M10 2.6L16.41 6.3L10 10L3.59 6.3Z" fill="${GREY_LIGHT}" stroke="none"/>` +
     `<path d="M3.59 6.3L10 10L10 17.4L3.59 13.7Z" fill="${GREY_MID}" stroke="none"/>` +

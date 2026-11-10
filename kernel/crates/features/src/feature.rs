@@ -11,6 +11,7 @@ use crate::extrude::ExtrudeFeature;
 use crate::fillet::FilletFeature;
 use crate::hole::HoleFeature;
 use crate::loft_feature::{LoftConnectors, LoftFeature};
+use crate::mirror::MirrorFeature;
 use crate::parameter::ParameterLocation;
 use crate::plane_feature::PlaneFeature;
 use crate::regeneration::Regeneration;
@@ -90,6 +91,8 @@ pub enum Feature {
     Hole(HoleFeature),
     /// A construction plane.
     Plane(PlaneFeature),
+    /// Bodies mirrored in a plane.
+    Mirror(MirrorFeature),
 }
 
 impl Feature {
@@ -106,6 +109,7 @@ impl Feature {
             Feature::Chamfer(f) => f.header(),
             Feature::Hole(f) => f.header(),
             Feature::Plane(f) => f.header(),
+            Feature::Mirror(f) => f.header(),
         }
     }
 
@@ -127,6 +131,7 @@ impl Feature {
             Feature::Chamfer(_) => Token::Chamfer,
             Feature::Hole(_) => Token::Hole,
             Feature::Plane(_) => Token::Plane,
+            Feature::Mirror(_) => Token::Mirror,
         }
     }
 
@@ -148,6 +153,7 @@ impl Feature {
             Feature::Chamfer(f) => f.header_mut(),
             Feature::Hole(f) => f.header_mut(),
             Feature::Plane(f) => f.header_mut(),
+            Feature::Mirror(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
     }
@@ -171,7 +177,8 @@ impl Feature {
             | Feature::Boolean(_)
             | Feature::Fillet(_)
             | Feature::Chamfer(_)
-            | Feature::Hole(_) => false,
+            | Feature::Hole(_)
+            | Feature::Mirror(_) => false,
         }
     }
 
@@ -219,6 +226,7 @@ impl Feature {
             Feature::Chamfer(f) => f.references(),
             Feature::Hole(f) => f.references(),
             Feature::Plane(f) => f.references(),
+            Feature::Mirror(f) => f.references(),
         }
     }
 
@@ -239,6 +247,7 @@ impl Feature {
             Feature::Chamfer(f) => f.set_reference(index, reference),
             Feature::Hole(f) => f.set_reference(index, reference),
             Feature::Plane(f) => f.set_reference(index, reference),
+            Feature::Mirror(f) => f.set_reference(index, reference),
         }
     }
 
@@ -271,6 +280,7 @@ impl Feature {
             Feature::Chamfer(f) => f.regenerate(ctx),
             Feature::Hole(f) => f.regenerate(ctx),
             Feature::Plane(f) => f.regenerate(ctx),
+            Feature::Mirror(f) => f.regenerate(ctx),
         }
     }
 
@@ -300,7 +310,7 @@ impl Feature {
             Feature::Hole(f) => f.parameter_locations(&mut ctx),
             Feature::Plane(f) => f.parameter_locations(&mut ctx),
             Feature::Sweep(f) => f.parameter_locations(&mut ctx),
-            Feature::Sketch(_) | Feature::Loft(_) | Feature::Boolean(_) => Ok(Vec::new()),
+            Feature::Sketch(_) | Feature::Loft(_) | Feature::Boolean(_) | Feature::Mirror(_) => Ok(Vec::new()),
         }
     }
 

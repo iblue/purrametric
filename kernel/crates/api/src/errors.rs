@@ -247,6 +247,9 @@ impl Coded for ParameterError {
             ParameterError::NothingMerged(bodies) => {
                 data.segment("NothingMerged").objects(bodies);
             }
+            ParameterError::ImageApart(bodies) => {
+                data.segment("ImageApart").objects(bodies);
+            }
             ParameterError::HoleMeasureNotPositive { measure, value } => {
                 data.segment("HoleMeasureNotPositive")
                     .segment(hole_measure(*measure))

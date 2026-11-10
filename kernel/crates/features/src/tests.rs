@@ -1082,7 +1082,7 @@ fn the_neighbourhood_of_a_side_face_is_its_neighbours() {
 
 /// The edit that adds a derivation of kind `Convert` from `sources`, yielding nothing yet: the sketch feature brings
 /// it up to date with the model when it regenerates.
-fn convert(sources: Vec<Reference>, construction: bool) -> SketchEdit {
+pub(crate) fn convert(sources: Vec<Reference>, construction: bool) -> SketchEdit {
     SketchEdit::AddDerivation {
         kind: DerivationKind::Convert,
         sources,
@@ -1092,7 +1092,7 @@ fn convert(sources: Vec<Reference>, construction: bool) -> SketchEdit {
 }
 
 /// The solved sketch of the sketch feature at `at`.
-fn solved_sketch(part: &Part, at: usize) -> Sketch {
+pub(crate) fn solved_sketch(part: &Part, at: usize) -> Sketch {
     let state = part.state_after(at).expect("computed");
     let name = part.features()[at].name();
     state.sketch(name).expect("the sketch").sketch.clone()
@@ -1697,7 +1697,7 @@ fn a_boss_is_added_and_two_profiles_intersect_into_two_bodies() {
 
 /// A part with one box per rectangle (x, y, width, depth), each 5 high from a sketch of its own on Top, as new bodies;
 /// the names of the bodies in their order.
-fn boxes(rects: &[(f64, f64, f64, f64)]) -> (Part, Vec<Name>) {
+pub(crate) fn boxes(rects: &[(f64, f64, f64, f64)]) -> (Part, Vec<Name>) {
     let mut part = Part::new(Arc::new(Collect::default()));
     let mut names = Vec::new();
     for &(x, y, w, d) in rects {

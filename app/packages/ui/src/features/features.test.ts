@@ -22,6 +22,7 @@ import {
 } from './extrude-feature';
 import { nameListField, optionalNameField, type PickedObject, type SpecOf } from './feature-module';
 import { MIN_LOFT_REGIONS, newLoft } from './loft-feature';
+import { complete as mirrorComplete, newMirror } from './mirror-feature';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
 import { DEFAULT_FILLET_RADIUS, newFillet, overflowAtFault, overflowOptions } from './fillet-feature';
 import { FEATURE_TOOLBAR, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES } from './registry';
@@ -753,6 +754,8 @@ describe('the registry of features', () => {
       'chamfer',
       SEPARATOR,
       'hole',
+      SEPARATOR,
+      'mirror',
     ]);
   });
 
@@ -1115,5 +1118,51 @@ describe('startingChoice', () => {
     expect(startingChoice(stateWithFaces([1]), null)).toEqual({ type: 'on', reference: 1 });
     expect(startingChoice(stateWithFaces([1]), { kind: 'edge', name: 7 })).toEqual({ type: 'on', reference: 1 });
     expect(startingChoice(stateWithFaces([]), null)).toEqual(DEFAULT_PLANE_CHOICE);
+  });
+});
+
+describe('the mirror feature', () => {
+  const mirror = { type: 'mirror' as const, plane: { type: 'on' as const, reference: 1 }, bodies: [9], merge: true };
+
+  it('starts in the selected planar face with the body of that face, united with its image', () => {
+    expect(newMirror(stateWithFaces([1]))).toEqual(mirror);
+  });
+
+  it('starts in the default plane with the one body of the part where nothing is selected', () => {
+    expect(newMirror(stateWithFaces([]))).toEqual({ ...mirror, plane: DEFAULT_PLANE_CHOICE });
+  });
+
+  it('starts in a selected construction plane, which is no body', () => {
+    expect(newMirror(stateWithFaces([PLANE]))).toEqual({ ...mirror, plane: { type: 'on', reference: PLANE } });
+  });
+
+  it('is complete with a body', () => {
+    expect(mirrorComplete(mirror)).toBe(true);
+    expect(mirrorComplete({ ...mirror, bodies: [] })).toBe(false);
+    expect(FEATURES.mirror.previewable({ ...mirror, bodies: [] })).toBe(false);
+  });
+
+  it('takes a plane and the bodies of picked faces, and falls back to the default plane', () => {
+    const state = stateWithFaces([]);
+    const [plane, bodies] = FEATURES.mirror.fields(mirror);
+    expect([plane?.id, bodies?.id]).toEqual(['plane', 'bodies']);
+    const onBase = plane?.pick(mirror, { kind: 'basePlane', plane: 'Right' }, state);
+    expect(onBase).toEqual({ ...mirror, plane: { type: 'base', plane: 'Right' } });
+    expect(fieldBasePlanes(onBase ?? mirror)).toEqual(['Right']);
+    expect(plane?.remove(mirror, { kind: 'name', name: 1 })).toEqual({ ...mirror, plane: DEFAULT_PLANE_CHOICE });
+    // A face stands for its body: picked again, the body leaves the list.
+    expect(bodies?.pick(mirror, { kind: 'face', name: 2 }, state)).toEqual({ ...mirror, bodies: [] });
+    expect(bodies?.pick({ ...mirror, bodies: [] }, { kind: 'face', name: 2 }, state)).toEqual(mirror);
+    expect(bodies?.pick(mirror, { kind: 'edge', name: 5 }, state)).toBeNull();
+  });
+
+  it('reads and replaces the names of its plane and its bodies', () => {
+    expect(SPEC_NAMES.names(mirror)).toEqual([1, 9]);
+    expect(SPEC_NAMES.renamed(mirror, (name) => name + 100)).toEqual({
+      ...mirror,
+      plane: { type: 'on', reference: 101 },
+      bodies: [109],
+    });
+    expect(SPEC_NAMES.names({ ...mirror, plane: DEFAULT_PLANE_CHOICE })).toEqual([9]);
   });
 });

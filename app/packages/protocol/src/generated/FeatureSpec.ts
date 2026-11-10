@@ -166,4 +166,17 @@ definition: PlaneDefinition,
  * Turn the normal: sketches on the plane look at it from the other side, planes offset from it go the
  * other way.
  */
-flip: boolean, };
+flip: boolean, } | { "type": "mirror", 
+/**
+ * The mirror plane: a base plane, a planar face or a construction plane.
+ */
+plane: PlaneChoice, 
+/**
+ * The bodies to mirror.
+ */
+bodies: Array<NameId>, 
+/**
+ * Unite every body with its image instead of leaving the image a body of its own; the bodies then are
+ * solids that touch or overlap their images.
+ */
+merge: boolean, };

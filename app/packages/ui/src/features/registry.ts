@@ -21,6 +21,7 @@ import {
 import { FILLET_FEATURE } from './fillet-feature';
 import { HOLE_FEATURE } from './hole-feature';
 import { LOFT_FEATURE } from './loft-feature';
+import { MIRROR_FEATURE } from './mirror-feature';
 import { PLANE_FEATURE } from './plane-feature';
 import { REVOLVE_FEATURE } from './revolve-feature';
 import { SKETCH_FEATURE } from './sketch-feature';
@@ -38,6 +39,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   chamfer: CHAMFER_FEATURE,
   hole: HOLE_FEATURE,
   plane: PLANE_FEATURE,
+  mirror: MIRROR_FEATURE,
 };
 
 /** Works with parameters of any kind and the module of their kind. */
@@ -71,6 +73,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.hole, spec);
     case 'plane':
       return apply(FEATURES.plane, spec);
+    case 'mirror':
+      return apply(FEATURES.mirror, spec);
   }
 }
 
@@ -110,6 +114,7 @@ const MODULES: readonly AnyFeatureModule[] = [
   FEATURES.fillet,
   FEATURES.chamfer,
   FEATURES.hole,
+  FEATURES.mirror,
 ];
 
 /** The commands of every feature. */

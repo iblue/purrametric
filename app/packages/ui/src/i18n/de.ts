@@ -124,6 +124,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Bohrungen an Punkten von Skizzen: mit Flach- oder Kegelsenkung, blind oder durch alles, mit kosmetischem Gewinde.',
   'tip.xray': 'In den Kernel schauen: Name, Geometrie und Netz einer Fläche, Kante oder eines Punkts.',
   'tip.boolean': 'Körper vereinigen, voneinander abziehen oder schneiden.',
+  'tip.mirror': 'Körper an einer Ebene spiegeln, als eigene Körper oder mit ihren Originalen vereinigt.',
   'tip.finishSketch': 'Die Skizze schließen; das Bauteil wird mit ihr neu aufgebaut.',
   'tip.cancelSketch': 'Die Skizze schließen und die Änderungen seit dem Öffnen verwerfen.',
   'tip.construction': 'Neue Elemente sind Konstruktionsgeometrie: gelöst, aber Teil keines Bereichs.',
@@ -450,6 +451,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'boolean.tools': 'Werkzeuge',
   'boolean.bodiesHint': 'Eine Fläche jedes Körpers wählen.',
   'boolean.keepTools': 'Werkzeuge behalten',
+  'mirror.section': 'Spiegelung',
+  'mirror.plane': 'Spiegelebene',
+  'mirror.bodies': 'Körper',
+  'mirror.bodiesHint': 'Eine Fläche jedes Körpers wählen.',
+  'mirror.merge': 'Mit dem Original vereinigen',
 
   'unit.mm': 'mm',
   'unit.deg': '°',
@@ -812,6 +818,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.TooFewBodies': 'Zu wenige Körper ({n0}).',
   'error.Parameter.BodyInBothRoles': '{o0} ist zugleich Ziel und Werkzeug.',
   'error.Parameter.NothingMerged': 'Kein Körper berührt einen anderen; nichts wurde vereinigt.',
+  'error.Parameter.ImageApart':
+    '{objects} berühren ihre Spiegelbilder nicht; es gibt nichts zu vereinigen. Eine andere Ebene wählen oder nicht vereinigen.',
   'error.Parameter.EdgeInTwoSets': '{o0} gehört zu zwei Sätzen mit verschiedenen Maßen.',
   'error.Parameter.NothingToBlend':
     'Keine Kante zum Verrunden oder Fasen: Die gewählten Flächen haben nur glatte oder offene Kanten.',

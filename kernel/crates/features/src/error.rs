@@ -185,7 +185,7 @@ pub enum ParameterError {
     },
     /// Extrude with `Add`, `Remove` or `Intersect`: no reference in the scope.
     EmptyScope,
-    /// Extrude with a scope: a resolved body is a sheet, and the boolean only takes solids.
+    /// Extrude with a scope, mirror with merging: a resolved body is a sheet, and the boolean only takes solids.
     NotSolid {
         /// The body.
         body: Name,
@@ -200,6 +200,7 @@ pub enum ParameterError {
     /// with `Intersect`: the bodies share no volume, all would be removed; the bodies.
     NoOverlap(Vec<Name>),
     /// Boolean: a union or an intersection with fewer than two bodies, a subtraction without a target or a tool.
+    /// Mirror: no body.
     TooFewBodies {
         /// The bodies the short list resolved to.
         count: usize,
@@ -211,6 +212,9 @@ pub enum ParameterError {
     },
     /// Boolean with `Unite`: no two bodies touch or overlap, nothing merged; the bodies.
     NothingMerged(Vec<Name>),
+    /// Mirror with merging: these bodies neither touch nor overlap their mirror images, so that each image would stay
+    /// a body of its own instead of becoming part of its original; the bodies, sorted.
+    ImageApart(Vec<Name>),
     /// Sketch: the silhouette of a face whose surface the kernel cannot outline yet (every curved surface but a
     /// cylinder).
     SilhouetteUnsupported {

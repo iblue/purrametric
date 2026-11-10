@@ -22,7 +22,7 @@
 //!
 //! Present are the features Sketch, Extrude, Revolve, Sweep and Loft, with every result kind (a new body, or added to,
 //! removed from or intersected with the bodies of a scope), the boolean feature, the fillet, the chamfer, the hole
-//! with its cosmetic thread and the construction plane.
+//! with its cosmetic thread, the construction plane and the mirror of bodies.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod blend_targets;
@@ -36,6 +36,7 @@ mod fillet;
 mod hole;
 mod index;
 mod loft_feature;
+mod mirror;
 mod namer;
 mod parameter;
 mod part;
@@ -62,6 +63,7 @@ pub use fillet::{FilletFeature, FilletSet, Overflow};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};
 pub use index::{IndexEntry, NameIndex};
 pub use loft_feature::{LoftConnection, LoftConnector, LoftConnectors, LoftFeature, OutlinePoint, ProfilePoint};
+pub use mirror::MirrorFeature;
 pub use namer::Namer;
 pub use parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 pub use part::{Part, ReorderError};
@@ -97,6 +99,8 @@ mod fillet_tests;
 mod hole_tests;
 #[cfg(test)]
 mod loft_tests;
+#[cfg(test)]
+mod mirror_tests;
 #[cfg(test)]
 mod plane_tests;
 #[cfg(test)]

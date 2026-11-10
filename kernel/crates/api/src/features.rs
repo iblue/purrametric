@@ -8,10 +8,10 @@ use pm_features::{
     ExtrudeExtent as KernelExtent, ExtrudeFeature, Feature, FeatureFailure, FeatureParameter as KernelParameter,
     FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
     HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, LoftConnection, LoftConnectors, LoftFeature,
-    OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PlaneChoice as KernelChoice,
-    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
-    ProfilePoint, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature, State,
-    SweepFeature, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
+    MirrorFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part,
+    PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle,
+    PointChoice as KernelPoint, ProfilePoint, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
+    SketchFeature, State, SweepFeature, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
     ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
 };
 use pm_naming::{Reference, Token};
@@ -257,6 +257,11 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
         Feature::Plane(f) => FeatureSpec::Plane {
             definition: definition_view(f.definition(), names),
             flip: f.flip(),
+        },
+        Feature::Mirror(f) => FeatureSpec::Mirror {
+            plane: choice_view(f.plane(), names),
+            bodies: f.bodies().iter().map(|r| names.id(r.name())).collect(),
+            merge: f.merge(),
         },
         Feature::Hole(f) => FeatureSpec::Hole {
             locations: f.locations().iter().map(|r| names.id(r.name())).collect(),
@@ -516,6 +521,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Chamfer { .. } => Token::Chamfer,
         FeatureSpec::Plane { .. } => Token::Plane,
         FeatureSpec::Hole { .. } => Token::Hole,
+        FeatureSpec::Mirror { .. } => Token::Mirror,
     }
 }
 
@@ -707,6 +713,14 @@ pub fn build_feature(
         FeatureSpec::Plane { definition, flip } => {
             let definition = kernel_definition(definition, input, names)?;
             Ok(Feature::Plane(PlaneFeature::new(name, definition, *flip)))
+        }
+        FeatureSpec::Mirror { plane, bodies, merge } => {
+            let plane = kernel_choice(plane, input, names)?;
+            let bodies = bodies
+                .iter()
+                .map(|&id| reference(id, input, names))
+                .collect::<Result<Vec<_>, Refusal>>()?;
+            Ok(Feature::Mirror(MirrorFeature::new(name, plane, bodies, *merge)))
         }
         FeatureSpec::Hole {
             locations,
@@ -980,6 +994,10 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         Some(FeatureSpec::Fillet { sets, .. }) => found.extend(sets.iter().flat_map(|s| s.targets.iter().copied())),
         Some(FeatureSpec::Chamfer { sets, .. }) => found.extend(sets.iter().flat_map(|s| s.targets.iter().copied())),
         Some(FeatureSpec::Hole { locations, scope, .. }) => found.extend(locations.iter().chain(scope)),
+        Some(FeatureSpec::Mirror { plane, bodies, .. }) => {
+            found.extend(plane.reference());
+            found.extend(bodies);
+        }
         None => {}
     }
     let mut seen = std::collections::BTreeSet::new();

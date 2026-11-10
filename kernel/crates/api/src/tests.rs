@@ -2649,6 +2649,148 @@ fn a_boolean_feature_unites_bodies_and_survives_the_file() {
     assert_eq!(views[0].bodies.len(), 1);
 }
 
+#[test]
+fn a_mirror_feature_mirrors_a_body_unites_it_and_survives_the_file() {
+    // The block 20 × 10 × 10 in the corner of the axes, mirrored in Right (x = 0): a second body, then, united, one
+    // block twice as long.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let body = views[0].bodies[0].name;
+    let mirror = |merge: bool| FeatureSpec::Mirror {
+        plane: PlaneChoice::Base {
+            plane: BasePlane::Right,
+        },
+        bodies: vec![body],
+        merge,
+    };
+    let (mirrored, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: mirror(false) },
+        quality: None,
+    }));
+    assert_eq!(mirrored.features.len(), 3);
+    assert_eq!(mirrored.features[2].status, FeatureStatus::Ok);
+    assert_eq!(
+        mirrored.features[2].spec,
+        mirror(false),
+        "the parameters come back as they were set"
+    );
+    assert_eq!(views[0].bodies.len(), 2);
+    assert_eq!(views[0].bodies[0].name, body, "the body stays the first");
+    assert_eq!(views[0].bodies[1].faces.len(), 6);
+    assert_eq!(views[0].faces.len(), 6, "only the faces of the image are new");
+
+    let feature = mirrored.features[2].name;
+    let (united, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature,
+            spec: mirror(true),
+        },
+        quality: None,
+    }));
+    assert_eq!(united.features[2].status, FeatureStatus::Ok);
+    assert_eq!(views[0].bodies.len(), 1);
+    assert_eq!(views[0].bodies[0].name, body, "the body keeps its name");
+    assert_eq!(views[0].bodies[0].faces.len(), 6, "one block");
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features.len(), 3);
+    assert_eq!(opened.features[2].status, FeatureStatus::Ok);
+    assert!(matches!(
+        opened.features[2].spec,
+        FeatureSpec::Mirror {
+            plane: PlaneChoice::Base {
+                plane: BasePlane::Right
+            },
+            ref bodies,
+            merge: true
+        } if bodies.len() == 1
+    ));
+    assert_eq!(views[0].bodies.len(), 1);
+    assert_eq!(views[0].bodies[0].faces.len(), 6);
+}
+
+#[test]
+fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_from_its_image() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let body = views[0].bodies[0].name;
+    // A construction plane 30 beyond Right leaves a gap between the block and its image: united, the feature fails
+    // and names the body.
+    let (with_plane, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Plane {
+                definition: PlaneDefinition::Offset {
+                    base: PlaneChoice::Base {
+                        plane: BasePlane::Right,
+                    },
+                    distance: 30.0,
+                    reverse: false,
+                },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    let plane = with_plane.features[2].name;
+    let mirror = |merge: bool| FeatureSpec::Mirror {
+        plane: PlaneChoice::On { reference: plane },
+        bodies: vec![body],
+        merge,
+    };
+    let (apart, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert { spec: mirror(true) },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &apart.features[3].status else {
+        panic!(
+            "a body apart from its image is not united: {:?}",
+            apart.features[3].status
+        );
+    };
+    assert_eq!(error.code, "Parameter.ImageApart");
+    assert_eq!(error.objects, vec![body]);
+    // Without a body the mirror has nothing to do.
+    let (empty, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Mirror {
+                plane: PlaneChoice::On { reference: plane },
+                bodies: Vec::new(),
+                merge: false,
+            },
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &empty.features[3].status else {
+        panic!("a mirror without a body fails: {:?}", empty.features[3].status);
+    };
+    assert_eq!(error.code, "Parameter.TooFewBodies");
+
+    let (mirrored, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: mirror(false) },
+        quality: None,
+    }));
+    assert_eq!(mirrored.features[3].status, FeatureStatus::Ok);
+    assert_eq!(views[0].bodies.len(), 2);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features[3].status, FeatureStatus::Ok);
+    let FeatureSpec::Mirror {
+        plane: PlaneChoice::On { reference },
+        merge: false,
+        ..
+    } = opened.features[3].spec
+    else {
+        panic!("a mirror in a construction plane, got {:?}", opened.features[3].spec);
+    };
+    assert_eq!(reference, opened.features[2].name, "the plane feature");
+    assert_eq!(views[0].bodies.len(), 2);
+}
+
 /// The line of `drawn` whose ends both lie at `x` in the sketch's coordinates.
 fn line_at_x(drawn: &SketchView, x: f64) -> NameId {
     let at_x = |point: NameId| drawn.points.iter().any(|p| p.name == point && p.position[0] == x);
@@ -3104,6 +3246,22 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
         },
     };
     assert_eq!(names_in_edit(&subtract), [7, 8, 9].map(n));
+    let mirror = |plane: PlaneChoice| FeatureEdit::Insert {
+        spec: FeatureSpec::Mirror {
+            plane,
+            bodies: vec![n(7), n(8)],
+            merge: true,
+        },
+    };
+    assert_eq!(
+        names_in_edit(&mirror(PlaneChoice::On { reference: n(5) })),
+        [5, 7, 8].map(n),
+        "the plane, then the bodies"
+    );
+    let on_base = mirror(PlaneChoice::Base {
+        plane: BasePlane::Front,
+    });
+    assert_eq!(names_in_edit(&on_base), [7, 8].map(n), "a base plane is no name");
     assert!(names_in_edit(&FeatureEdit::SetRollback { position: 0 }).is_empty());
 }
 

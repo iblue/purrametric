@@ -1,0 +1,19 @@
+description = "A block 20 × 10 × 5 united with its mirror image in a plane 30 beyond Right, which leaves a gap of 20 between them: the image would stay a body of its own, and the feature fails."
+
+# Checked by hand: the plane lies at x = 30, the image of the block from x = 40 to 60; the state before the mirror
+# stays, the block 20 · 10 · 5 = 1000 with the area 2 · (200 + 100 + 50) = 700.
+
+[fails]
+feature = "Mirror 1"
+error = "Parameter.ImageApart"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 999.9999999999992
+area = 700.0000000000006
+centroid = [10.0, 5.0, 2.5]

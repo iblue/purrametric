@@ -1,0 +1,50 @@
+description = "A block 20 × 10 × 5 and a rod of radius 4 and height 12 whose top rim is rounded with r = 1.5, both mirrored in a plane 30 beyond Front as bodies of their own; then a long top edge of the image of the block rounded with r = 1."
+
+# Checked by hand: the block 20 · 10 · 5 = 1000; the rod π · 4² · 12 = 603.186 less the round of its rim, the spandrel
+# (1 − π/4) · 1.5² turned about the axis with its centroid at the radius 4 − 1.5 · (10 − 3π)/(12 − 3π), 11.119:
+# 592.067. The plane lies at y = −30, so an image lies at y′ = −60 − y: the centroids at y = 5 land at −65. The image
+# of the block loses the spandrel (1 − π/4) · 1² over 20: 995.708; its original and both rods stay as they were.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 999.9999999999992
+area = 700.0000000000006
+centroid = [10.0, 5.0, 2.5]
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 592.0668427791303
+area = 384.94240288915466
+centroid = [30.0, 5.0, 5.893851397857521]
+
+[[bodies]]
+name = "Mirror 1 · Copy(Extrude 1 · Body())"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 995.7079632679483
+area = 690.9867228626931
+centroid = [10.0, -65.02058985266548, 2.490186491630197]
+
+[[bodies]]
+name = "Mirror 1 · Copy(Extrude 2 · Body())"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 592.0668427791303
+area = 384.94240288915466
+centroid = [30.0, -65.0, 5.893851397857521]

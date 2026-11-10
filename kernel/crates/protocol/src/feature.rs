@@ -123,6 +123,16 @@ pub enum FeatureSpec {
         /// other way.
         flip: bool,
     },
+    /// The mirror images of bodies in a plane.
+    Mirror {
+        /// The mirror plane: a base plane, a planar face or a construction plane.
+        plane: PlaneChoice,
+        /// The bodies to mirror.
+        bodies: Vec<NameId>,
+        /// Unite every body with its image instead of leaving the image a body of its own; the bodies then are
+        /// solids that touch or overlap their images.
+        merge: bool,
+    },
 }
 
 /// The plane something stands on: the plane a sketch lies on, or the plane a construction plane is offset from.

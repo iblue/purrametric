@@ -1,0 +1,18 @@
+description = "A block 20 × 10 × 10 with a pocket of radius 2, 4 deep, at (6, 5), whose rim is rounded with r = 1, united with its mirror image in its side at x = 0; then the edge 40 long at the top of the front, merged from the edge of the block and that of its image, rounded with r = 1 across the mirror plane."
+
+# Checked by hand: the block 40 × 10 × 10 less two pockets of π · 2² · 4, less the round of each rim, the spandrel
+# (1 − π/4) · 1² turned about the axis of its pocket with its centroid at the radius 2 + (10 − 3π)/(12 − 3π), 2.998
+# each, less the round of the long edge, the spandrel over 40: 4000 − 100.531 − 5.996 − 8.584 = 3884.889. 13 faces:
+# the top, the bottom, the front and the back, each merged across the mirror plane, the two ends, a wall, a floor
+# and a round per pocket, and the round of the long edge. The centroid lies in the mirror plane, x = 0.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 21
+vertices = 10
+genus = 0
+volume = 3884.88905808361
+area = 1873.0362023410255
+centroid = [0.00000000000000012433098104494107, 5.010554473991414, 4.904426650839575]
