@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "4c76f2e1097f946a",
+  "hash": "ff96f3944070d148",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -14,11 +14,11 @@
       "vertices": 12,
       "genus": 0,
       "volume": 3978021.2168056103,
-      "area": 207402.6891790179,
+      "area": 207402.68917901797,
       "centroid": [
-        2.219585255931278,
+        2.219585255931268,
         -120.68765014752194,
-        37.446594753783465
+        37.44659475378346
       ],
       "min": [
         -237.61662682764126,
@@ -71,19 +71,19 @@
       "counters": {
         "CandidatePairs": 56,
         "Classifications": 217,
-        "CurveEvaluations": 46519,
+        "CurveEvaluations": 46352,
         "CurveSurfaceIntersections": 79,
         "FaceIntersections": 9,
         "Fits": 8,
         "LeafCopies": 9,
-        "MarchingSteps": 184,
-        "NewtonSolves": 620,
-        "NewtonSteps": 594,
-        "Projections": 2256,
+        "MarchingSteps": 192,
+        "NewtonSolves": 610,
+        "NewtonSteps": 596,
+        "Projections": 2255,
         "QuadratureIntervals": 653,
-        "RootSteps": 2698,
+        "RootSteps": 2388,
         "SubdivisionPairs": 177,
-        "SurfaceEvaluations": 21581,
+        "SurfaceEvaluations": 21654,
         "SurfaceIntersections": 9
       }
     },
@@ -91,18 +91,18 @@
       "feature": "Fillet 6",
       "counters": {
         "Classifications": 23,
-        "CurveEvaluations": 15455,
+        "CurveEvaluations": 15677,
         "CurveSurfaceIntersections": 18,
         "Fits": 7,
         "LeafCopies": 13,
         "MarchingSteps": 104,
-        "NewtonSolves": 804,
-        "NewtonSteps": 772,
-        "Projections": 1253,
+        "NewtonSolves": 815,
+        "NewtonSteps": 799,
+        "Projections": 1241,
         "QuadratureIntervals": 632,
-        "RootSteps": 769,
+        "RootSteps": 778,
         "SubdivisionPairs": 168,
-        "SurfaceEvaluations": 19293,
+        "SurfaceEvaluations": 19567,
         "SurfaceIntersections": 2
       }
     }

@@ -6,7 +6,7 @@
     "name": "Fillet 12",
     "error": "Operation.Blend.TooBig"
   },
-  "hash": "a83704f0d62cad73",
+  "hash": "947824441e7b55d1",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -49,7 +49,7 @@
       "volume": 1474425.3771065632,
       "area": 85055.58753948138,
       "centroid": [
-        -2.3536327146579663e-9,
+        -2.3536332105468577e-9,
         -34.627033908683046,
         -16.82066520843322
       ],
@@ -165,19 +165,19 @@
       "counters": {
         "CandidatePairs": 12,
         "Classifications": 39,
-        "CurveEvaluations": 16869,
+        "CurveEvaluations": 16827,
         "CurveSurfaceIntersections": 19,
         "FaceIntersections": 7,
         "Fits": 4,
         "LeafCopies": 8,
         "MarchingSteps": 32,
-        "NewtonSolves": 339,
-        "NewtonSteps": 184,
-        "Projections": 899,
+        "NewtonSolves": 335,
+        "NewtonSteps": 178,
+        "Projections": 895,
         "QuadratureIntervals": 4738,
-        "RootSteps": 553,
+        "RootSteps": 561,
         "SubdivisionPairs": 16,
-        "SurfaceEvaluations": 14326,
+        "SurfaceEvaluations": 14314,
         "SurfaceIntersections": 7
       }
     },

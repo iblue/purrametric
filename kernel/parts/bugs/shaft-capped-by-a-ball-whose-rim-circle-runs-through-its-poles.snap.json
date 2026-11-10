@@ -85,7 +85,7 @@
         "Projections": 909,
         "QuadratureIntervals": 14,
         "RootSteps": 539,
-        "SurfaceEvaluations": 655,
+        "SurfaceEvaluations": 667,
         "SurfaceIntersections": 2
       }
     },
@@ -94,13 +94,13 @@
       "counters": {
         "CandidatePairs": 92,
         "Classifications": 146,
-        "CurveEvaluations": 1647,
+        "CurveEvaluations": 1679,
         "CurveSurfaceIntersections": 65,
         "FaceIntersections": 18,
         "LeafCopies": 3,
-        "Projections": 616,
+        "Projections": 612,
         "QuadratureIntervals": 2,
-        "SubdivisionPairs": 4,
+        "RootSteps": 364,
         "SurfaceEvaluations": 867,
         "SurfaceIntersections": 18
       }

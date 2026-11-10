@@ -1,0 +1,39 @@
+description = "Pair 5827 of the robust run (seed 1, symmetry S13): a torus face cut by a plane face, in random rigid placements. Their loop dips beyond the rim v = 6.8196 of the torus face by 7.7 · 10⁻⁴ over 0.056 in u, within one step of the march. Before phase 2e the walk of b with a went over that stretch, the corrector on the rim found its far end, and the walk took the foot of that point on the step without asking whether it lay there: the branch ended beside the rim, inside the stretch. The result has 1 piece from the near end of the stretch around to its far end, as the sign of the distance from the plane sampled on 1 200 u-lines of the torus face has."
+through = []
+touching = []
+known = []
+
+[a]
+facing = "inward"
+polygon = [[4.32049806485969, 5.211969154966508], [7.83321582379725, 5.211969154966508], [7.83321582379725, 6.819631801855638], [4.32049806485969, 6.819631801855638]]
+holes = []
+
+[a.surface]
+type = "torus"
+origin = [-5.046211433722238, 2.2933417175879005, -1.7348922284896853]
+axis = [-0.4525371219607922, 0.043546696185557864, 0.8906816706875503]
+x = [0.8590892095508958, -0.2465329726851379, 0.4485389876167355]
+major = 4.306459318999147
+minor = 1.3784533173310227
+
+[b]
+facing = "inward"
+polygon = [[-6.44073513686138, -6.44073513686138], [6.44073513686138, -6.44073513686138], [6.44073513686138, 6.44073513686138], [-6.44073513686138, 6.44073513686138]]
+holes = []
+
+[b.surface]
+type = "plane"
+origin = [-0.18817968002895324, -0.4171297300796395, -0.9146478557618158]
+axis = [0.9615675464723539, -0.11991302973494755, 0.2469994309121445]
+x = [0.2655802088538175, 0.17790918876667128, -0.9475312518421477]
+
+[expect]
+pieces = 1
+points = 2
+
+[budget]
+marching_steps = 95
+newton_solves = 220
+subdivision_pairs = 58
+surface_evaluations = 1500
+time_ms = 10.0

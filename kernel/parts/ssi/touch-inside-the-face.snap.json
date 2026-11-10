@@ -15,14 +15,15 @@
       "feature": "Intersect",
       "counters": {
         "Classifications": 3,
-        "CurveEvaluations": 136,
+        "CurveEvaluations": 108,
         "FaceIntersections": 1,
         "MarchingSteps": 8,
-        "NewtonSolves": 1064,
-        "NewtonSteps": 1056,
-        "Projections": 25,
+        "NewtonSolves": 1060,
+        "NewtonSteps": 1054,
+        "Projections": 23,
+        "RootSteps": 12,
         "SubdivisionPairs": 11538,
-        "SurfaceEvaluations": 13645,
+        "SurfaceEvaluations": 13639,
         "SurfaceIntersections": 1,
         "UncertainRegions": 1
       }

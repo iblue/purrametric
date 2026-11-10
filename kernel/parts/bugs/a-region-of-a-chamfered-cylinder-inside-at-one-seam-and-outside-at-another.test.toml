@@ -1,5 +1,17 @@
-description = "A region whose seams contradict each other: the boolean fails instead of raising a bug."
+description = "A ring (circles of radius 33.5 and 11.55, extruded 9.5 symmetric), its inner top edge chamfered, and a slot cut into its outer wall along a direction 5.7° off its axis. The traced intersections of the side cylinders of the slot (radius 3.7) with the wall touch a rim of the range of their faces: until phase 2e of the plan of the intersections, a walk from a start on such a rim left the range at once and the branch was covered by overlapping pieces from the starts beyond it, its first part missing; the seams of a region of the wall then contradicted each other, and the cut failed with Operation.Boolean.Unresolved instead of raising a bug. Now each piece is traced once, and the cut builds the slot."
 
-[fails]
-feature = "Extrude 2"
-error = "Operation.Boolean.Unresolved"
+# Checked by hand: the profile of the slot in the plane of its sketch (lines from (32, ±0.3) to (32.5, ±0.415), arcs of
+# radius 3.7 about (31.669, ±4.021) to (33.491, ±0.8)) up to the wall, the ellipse of the cylinder of radius 33.5 in
+# that plane with the half axes 33.5 and 33.665 (the sketch's construction ellipse), has the area 1.5170 by the
+# shoelace formula; times the length of the slot between the planes z = ±4.75 along its axis, 9.5 / cos 5.66° =
+# 9.5465, the slot takes 14.482 of the ring's 29 498.993: 29 484.511, the kernel 29 484.506.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 27
+vertices = 16
+volume = 29484.506046679995
+area = 8894.856687017318
+centroid = [-0.000000000022959391282820006, 0.016149057673547077, -0.002051110230994603]

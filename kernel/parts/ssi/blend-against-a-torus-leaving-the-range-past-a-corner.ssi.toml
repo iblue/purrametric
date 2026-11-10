@@ -1,0 +1,61 @@
+description = "Pair 3003 of the robust run (seed 1, symmetry S13): a blend band between two planes with a radius growing from 1.58 to 2.08 against a torus, in random rigid placements. Two branches cross the faces; each ends where it leaves the ranges, one of them past a corner of the ranges, curved, so that the straight way between its last two nodes crosses the other bound first. Before phase 2e the walk corrected onto that bound and ended on its line beyond the bound the curve crosses, and b with a gave another piece than a with b. The result has 2 pieces with their 4 ends on the rims of the faces; R2 of the robust run (the sign of the distance from the torus on a grid of 512 × 512 over the blend) finds the same."
+through = []
+touching = []
+known = []
+
+[a]
+facing = "inward"
+polygon = [[0.0, -0.8967136575287271], [8.003690712356082, -0.8967136575287271], [8.003690712356082, 0.8967136575287271], [0.0, 0.8967136575287271]]
+holes = []
+
+[a.surface]
+type = "blend"
+radius = [1.5760597242032919, 2.083666676716741]
+range = [0.0, 8.003690712356082]
+
+[a.surface.left]
+side = "negative"
+
+[a.surface.left.surface]
+type = "plane"
+origin = [-0.745995369386592, -0.8294382876031777, 1.4713019417960465]
+axis = [0.01128118470762017, -0.9778229971187509, -0.20912895824657074]
+x = [0.9999142553844506, 0.009640665748216815, 0.008862248184911017]
+
+[a.surface.right]
+side = "negative"
+
+[a.surface.right.surface]
+type = "plane"
+origin = [-0.745995369386592, -0.8294382876031777, 1.4713019417960465]
+axis = [-0.008976301203331406, 0.011852178856147751, 0.999889469828075]
+x = [0.9999142553844506, 0.009640665748216815, 0.008862248184911017]
+
+[a.surface.edge]
+type = "line"
+origin = [-4.747497588873081, -0.8680187410581439, 1.435836595051963]
+direction = [0.9999142553844506, 0.009640665748216815, 0.008862248184911017]
+
+[b]
+facing = "inward"
+polygon = [[6.267978621018979, 6.063110220961429], [7.84996562814442, 6.063110220961429], [7.84996562814442, 10.653094832298772], [6.267978621018979, 10.653094832298772]]
+holes = []
+
+[b.surface]
+type = "torus"
+origin = [0.7999894597290311, -3.701901840979203, -1.3641520319721798]
+axis = [-0.46741789201467904, -0.30415430134491017, 0.8300666691284161]
+x = [0.4358476594487516, 0.7376185086608598, 0.515708981339257]
+major = 4.929257986059524
+minor = 1.6880976178467029
+
+[expect]
+pieces = 2
+points = 4
+
+[budget]
+marching_steps = 50
+newton_solves = 150
+subdivision_pairs = 115
+surface_evaluations = 1400
+time_ms = 10.0

@@ -1,0 +1,38 @@
+description = "Pair 1319 of the robust run (seed 1, divisibility S14): a plane face against a cone face (half angle 38°), in random rigid placements: a conic of the closed form, traced from its vertex. Over the lower half of the range of the plane (u ≤ 0) the conic leaves the half and comes back, and before phase 2e the trace from the vertex found its first piece only. Since then the rims of both ranges are intersected with the other surface in closed form for start points. The result over the whole range has 1 piece with its 2 ends on the rims of the faces, as the conic has (each generator of the cone meets the plane once: the arc inside both faces sampled at 400 000 generators ends at (−0.4469, −1.7756, 1.6185) and (1.1584, 2.4809, −0.7422))."
+through = []
+touching = []
+known = []
+
+[a]
+facing = "outward"
+polygon = [[-3.171391751697202, -3.171391751697202], [3.171391751697202, -3.171391751697202], [3.171391751697202, 3.171391751697202], [-3.171391751697202, 3.171391751697202]]
+holes = []
+
+[a.surface]
+type = "plane"
+origin = [0.6178535428489591, 0.42003159798326006, -0.42048606611196004]
+axis = [-0.9406028975547508, 0.20438279009508192, -0.2710975179240069]
+x = [-0.08065516289743632, 0.6411216263180444, 0.7631892327367403]
+
+[b]
+facing = "outward"
+polygon = [[3.1922687992029415, -3.2094105501231187], [6.27440884660796, -3.2094105501231187], [6.27440884660796, 2.976392001737391], [3.1922687992029415, 2.976392001737391]]
+holes = []
+
+[b.surface]
+type = "cone"
+origin = [-1.181035886533434, 2.339741408749789, 0.00036024637714701657]
+axis = [0.06853756018416408, -0.0035816717756409857, 0.9976421074069066]
+x = [0.9954248398894957, 0.06697519268881467, -0.06814478479875148]
+radius = 2.8430781968658323
+half_angle = 0.6635557212200862
+
+[expect]
+pieces = 1
+points = 2
+
+[budget]
+marching_steps = 35
+newton_solves = 68
+surface_evaluations = 540
+time_ms = 10.0

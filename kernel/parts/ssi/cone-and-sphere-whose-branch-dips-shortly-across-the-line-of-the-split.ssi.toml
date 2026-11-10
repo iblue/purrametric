@@ -1,0 +1,40 @@
+description = "Pair 4089 of the robust run (seed 1, divisibility S14): a cone face against a sphere face in random rigid placements. Their one branch dips across the line where the check of divisibility splits the range of the cone (v = 2.17) and comes back 0.096 mm on, within one step of the march. Before phase 2e the lower half lost that piece: from its start on the line, the next node lay beyond the line again, the straight way between them left at the start, and the branch took no step. The result over the whole range has 1 piece with its 2 ends on the rims of the faces, as the curve sampled on the u-lines of the cone face against the sphere has."
+through = []
+touching = []
+known = []
+
+[a]
+facing = "inward"
+polygon = [[4.820250811653406, -0.29546578179261734], [8.9022018974932, -0.29546578179261734], [8.9022018974932, 4.6389506141167605], [4.820250811653406, 4.6389506141167605]]
+holes = []
+
+[a.surface]
+type = "cone"
+origin = [-2.9192162145193303, -0.8525799446287541, -1.6215259471979948]
+axis = [0.0020678564584415545, -0.0023380749123513163, 0.9999951286758209]
+x = [0.9999978508660893, 0.00015394163293080962, -0.0020675021587444513]
+radius = 1.5365683045265635
+half_angle = 0.6022887868515971
+
+[b]
+facing = "inward"
+polygon = [[4.514086693871115, -1.0650041667792056], [7.1770586204373, -1.0650041667792056], [7.1770586204373, 0.38738947287672265], [4.514086693871115, 0.38738947287672265]]
+holes = []
+
+[b.surface]
+type = "sphere"
+origin = [-0.0679240160690433, -0.5944997021359264, 1.2187861836752492]
+axis = [-0.5910940084127724, 0.02721460574867246, 0.8061434354086532]
+x = [-0.624571787983252, -0.6478717327384034, -0.4360874907331585]
+radius = 1.0610022711900546
+
+[expect]
+pieces = 1
+points = 2
+
+[budget]
+marching_steps = 35
+newton_solves = 68
+subdivision_pairs = 12
+surface_evaluations = 480
+time_ms = 10.0

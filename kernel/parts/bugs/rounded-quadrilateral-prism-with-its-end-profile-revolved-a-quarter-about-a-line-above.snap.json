@@ -95,17 +95,17 @@
         "CandidatePairs": 343,
         "Classifications": 179,
         "CurveEvaluations": 22398,
-        "CurveSurfaceIntersections": 130,
+        "CurveSurfaceIntersections": 131,
         "FaceIntersections": 45,
         "Fits": 2,
         "LeafCopies": 16,
         "NewtonSolves": 84,
         "NewtonSteps": 24,
-        "Projections": 7784,
+        "Projections": 7783,
         "QuadratureIntervals": 352,
-        "RootSteps": 4417,
-        "SubdivisionPairs": 287,
-        "SurfaceEvaluations": 7800,
+        "RootSteps": 4414,
+        "SubdivisionPairs": 286,
+        "SurfaceEvaluations": 7812,
         "SurfaceIntersections": 45
       }
     }

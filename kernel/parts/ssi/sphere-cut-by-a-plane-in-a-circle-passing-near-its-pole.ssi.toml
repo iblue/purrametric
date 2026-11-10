@@ -1,0 +1,39 @@
+description = "Pair 5989 of the robust run (seed 1, R1): a sphere face (v in [−0.35, 0.36]) cut by a plane face, in random rigid placements, a closed form: the circle of the plane on the sphere passes its south pole at 4.4 · 10⁻³ mm, far from the face. Its curve in the parameter plane of the sphere, fitted, turns in u at 246 per unit of its parameter there and below 1 elsewhere, and the isolation of where it leaves the range in u with one bound over the whole circle gave up: the whole intersection failed with NotConverged. Since phase 2e the curve is isolated span by span with the bounds of each. The result is 1 piece of the circle (centre 0.1972 from that of the sphere along the normal of the plane, radius 1.0557), its arc inside both faces from 1.9076 to 2.6491 about the axis of the plane, found by bisection on the circle in closed form."
+through = []
+touching = []
+known = []
+
+[a]
+facing = "outward"
+polygon = [[2.535564874548068, -0.35100523159297636], [4.3496196061211805, -0.35100523159297636], [4.3496196061211805, 0.3642543822740575], [2.535564874548068, 0.3642543822740575]]
+holes = []
+
+[a.surface]
+type = "sphere"
+origin = [0.5669499778119341, -0.5054408328971634, 0.5645224976827207]
+axis = [0.7226311517169213, 0.6855362285136132, 0.08856804143486241]
+x = [0.08081077979983042, -0.21103676487103984, 0.974131973472234]
+radius = 1.073929383751246
+
+[b]
+facing = "inward"
+polygon = [[-7.913376924641164, -7.913376924641164], [7.913376924641164, -7.913376924641164], [7.913376924641164, 7.913376924641164], [-7.913376924641164, 7.913376924641164]]
+holes = []
+
+[b.surface]
+type = "plane"
+origin = [0.4529770118919567, 0.43275986514681675, 0.2626478776765728]
+axis = [0.02051001916027213, 0.1119553220797619, 0.9935015576092783]
+x = [0.95478520709437, -0.29697812738975304, 0.013755005119467412]
+
+[expect]
+pieces = 1
+points = 2
+
+[[expect.curves]]
+curve = { type = "circle", origin = [0.5629051162967892, -0.527519982124544, 0.36859014948704966], axis = [0.02051001916027213, 0.1119553220797619, 0.9935015576092783], x = [1.0, 0.0, 0.0], radius = 1.0556661340024032 }
+range = [1.9075852719633817, 2.6491167988999944]
+
+[budget]
+surface_evaluations = 12000
+time_ms = 10.0

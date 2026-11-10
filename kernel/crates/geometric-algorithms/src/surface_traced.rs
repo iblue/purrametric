@@ -30,8 +30,8 @@
 //!    not depend on the subdivision.
 //! 4. **Tracing** from every start point that lies on no branch yet: the corrector pulls it onto both surfaces (the
 //!    seed); the guide of the intersection curve is read in both directions until it leaves a parameter range (the
-//!    point of exit by the corrector with the equation of the bound, or a point of the hints there; also between two
-//!    nodes, along the piece of the guide) or the branch ends. A branch that comes back to its seed either way is
+//!    first place along the curve where a coordinate of its curves in the parameter planes reaches a bound, or a point
+//!    of the hints there, see [`Search::exit`]) or the branch ends. A branch that comes back to its seed either way is
 //!    built again as closed (see [`Search::branch`]). Every start point within the tolerance of the branch then lies
 //!    on it. A seed beyond the ranges (from a point of the hints) starts nothing: the piece of its branch within them
 //!    crosses a rim of a leaf. A branch that leaves a range both ways within the minimum size of its seed touches or
@@ -218,15 +218,15 @@ use std::sync::Arc;
 
 use pm_geometry::{
     Approach, ApproachBuffers, Approximation, BlendSurface, Condition, Curve, CurveEval, Direction, DomainLimit,
-    GUIDE_PIECE_POINTS, GuideNode, GuidePoint, IntersectionCurve, Line2, PCurve, PCurveEval, ParameterAxis, Segment,
-    Side, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfacePair, SurfaceSide, TUBE_PROOF_HALVINGS, TouchZone,
-    WaveZeros, covers_period, unroll,
+    GuideNode, GuidePoint, IntersectionCurve, Line2, PCurve, PCurveEval, ParameterAxis, Segment, Side, SupportSide,
+    Surface, SurfaceCurve, SurfaceEval, SurfacePair, SurfaceSide, TUBE_PROOF_HALVINGS, TouchZone, WaveZeros,
+    covers_period, representative_from, unroll,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
-    Range, Roots, SymmetricEigen2, Vec2, Vec3, acos, bernstein_to_power, clamp_exact, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, is_sliver, larger_exact,
-    largest_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt, touch_zone,
+    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Range,
+    Roots, SolveError, SymmetricEigen2, Vec2, Vec3, acos, clamp_exact, classify, compare_exact, compare_parameters,
+    compare_with_tolerance, consecutive_stops, floored_tolerance, is_sliver, larger_exact, largest_exact,
+    same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt, touch_zone,
 };
 
 mod implicit;
@@ -236,7 +236,7 @@ mod tubes;
 use crate::curve_distance::{is_longer_than, project, project_from, samples};
 use crate::patch_tree::{LEAF_RIM_PLACE_SHARE, NodeBounds, RIM_BAND_FACTOR, Tree};
 use crate::surface_distance::{self, OntoSurface};
-use crate::surface_lift::{Lift, Lifted, Pair, emit};
+use crate::surface_lift::{Lift, Lifted, Pair, emit, shallow, within};
 use crate::surface_surface::{Geometry, Raw, Unclosed};
 use crate::{
     Contact, CurveSurfaceSection, GeometricAlgorithmsCurve, Hints, IntersectionError, IntersectionPoint, PointKind,
@@ -1020,17 +1020,28 @@ pub(crate) fn traced(
     search.on_its_way(|| search.traced(hints))
 }
 
-/// The same from the given start points instead of the search for them: for a pair whose closed form knows a point
-/// on every branch (the vertex of a parabola or a hyperbola of a plane and a cone). The start points are pulled onto
-/// both surfaces like those of the hints `through`. A branch can cross the region without its start point lying in it
-/// (a hyperbola of a plane near the axis of a nearly flat cone, with its vertex next to the apex and the face far
-/// out), where it is pulled to the rim of the range and meets nothing: then the search for start points takes over.
+/// The same from the given start points and those on the rims of the parameter ranges instead of the search for
+/// them: for a pair whose closed form knows a point on its branches (the vertex of a parabola or a hyperbola of a
+/// plane and a cone) and whose parameter lines meet the other surface in closed form. The start points are pulled
+/// onto both surfaces like those of the hints `through`; one that meets nothing there (a hyperbola of a plane near
+/// the axis of a nearly flat cone, with its vertex next to the apex and the face far out, pulled to the rim of the
+/// range) starts nothing. Every branch within the ranges holds a given start point or crosses a rim of a range
+/// ([`Search::range_rim_starts`]).
+///
+/// Decision: the rims of the ranges as well, not the given points alone. A branch that leaves the ranges and comes
+/// back into them (a hyperbola across a face whose range it leaves past a corner) has a piece in them that holds
+/// no given point, and that piece was lost. Rejected: the search for start points once a given point meets nothing,
+/// which subdivides where the rims of the ranges, a handful of lines and circles in closed form, decide.
 ///
 /// # Preconditions
-/// As for [`traced`]; every branch runs through one of `starts`.
+/// As for [`traced`]; every branch that crosses no rim of the ranges runs through one of `starts`.
 ///
 /// # Errors
-/// As for [`traced`].
+/// As for [`traced`] and [`Search::range_rim_starts`].
+///
+/// # Cost
+/// One intersection of a parameter line with the other surface per bounded rim of both ranges, at most eight, then
+/// tracing.
 pub(crate) fn traced_from(
     a: &Surface,
     b: &Surface,
@@ -1043,11 +1054,14 @@ pub(crate) fn traced_from(
         return Ok(Geometry::default());
     };
     search.on_its_way(|| {
-        let starts: Vec<GuidePoint> = starts.iter().map(|&p| search.through(p)).collect();
-        if !starts.iter().all(|s| search.meets(s)) {
-            return search.traced(hints);
-        }
-        search.trace(starts, Vec::new(), Vec::new(), hints, &[], false)
+        let mut starts: Vec<GuidePoint> = starts
+            .iter()
+            .map(|&p| search.through(p))
+            .filter(|s| search.meets(s))
+            .collect();
+        let mut touches = Vec::new();
+        search.range_rim_starts(&mut starts, &mut touches)?;
+        search.trace(starts, Vec::new(), touches, hints, &[], false)
     })
 }
 
@@ -1085,43 +1099,10 @@ impl Way<'_> {
     }
 }
 
-/// Whether and where a branch leaves the parameter ranges, or runs into an undecided region, between two nodes of its
-/// guide ([`Search::exit`]).
-#[derive(Debug)]
-enum Exit {
-    /// It stays within them.
-    Inside,
-    /// It leaves them, or enters the region, at the point.
-    At(GuidePoint, Leaving),
-    /// It enters the undecided region with the index, but the corrector finds no point on its rim: the branch ends at
-    /// the node before the step.
-    Before(usize),
-    /// It leaves them, but the corrector finds no point on the bound.
-    Undecided,
-}
-
 /// The fractions of a straight step over which it lies in a rectangle of an undecided region, and the side of the
 /// rectangle (the parameter and its value) through which it enters, none where it starts inside
 /// ([`Search::region_entry`]).
 type Slab = (f64, f64, Option<(ParameterAxis, f64)>);
-
-/// Through what a branch leaves (see [`Exit::At`]).
-#[derive(Clone, Copy, Debug)]
-enum Leaving {
-    /// The bound of the range of the side with the index (as in the limits of the search).
-    Bound(Side, usize),
-    /// The rim of the undecided region with the index.
-    Region(usize),
-}
-
-/// How the point is found where a branch leaves the parameter range of a surface between two nodes of its guide
-/// ([`Search::exit`]): by the corrector with the bound `value` of the parameter `axis` as condition, from the point at
-/// the fraction of the step along the straight way between the nodes (`straight`) or along the piece of the guide.
-struct ExitAt {
-    straight: bool,
-    axis: ParameterAxis,
-    value: f64,
-}
 
 /// The search of one call: the pair with its form, the region cut to the domains with the reasons at its sides, and
 /// the tolerance.
@@ -2966,6 +2947,32 @@ impl<'s> Search<'s> {
             })
     }
 
+    /// The start points where branches cross the rims of the parameter ranges of both surfaces, and the touches along
+    /// them: each parameter line at a bound of a range ([`Search::range_rims`]) intersected with the other surface
+    /// over its range ([`Search::line_starts`]), its points over the whole line.
+    ///
+    /// # Errors
+    /// Those of [`Search::line_starts`].
+    ///
+    /// # Cost
+    /// One intersection of a parameter line with the other surface per bounded rim, at most eight.
+    fn range_rim_starts(&self, starts: &mut Vec<GuidePoint>, touches: &mut Vec<Raw>) -> Result<(), IntersectionError> {
+        for side in [Side::A, Side::B] {
+            let (own, other) = (self.uv(side), self.uv(side.other()));
+            for line in self.range_rims(side) {
+                let axis = line.axis.index();
+                let rim = Rim {
+                    line,
+                    t0: own.min.component(axis),
+                    t1: own.max.component(axis),
+                    other,
+                };
+                self.line_starts(line, &[rim], other, starts, touches)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The touches along the rims of the region itself (see [`Search::line_starts`]) and along the contact curves of a
     /// blend surface ([`Search::contact_touches`]): the subdivision never makes them rims of a leaf (the normal cones
     /// of pieces on both sides of a touch never separate), while a touch along a rim of the region is the common case,
@@ -3972,15 +3979,14 @@ impl<'s> Search<'s> {
     /// its walk comes back to the seed either way: ahead first, and behind only if ahead it ends.
     ///
     /// Decision: a walk behind that comes back to the seed closes the branch as one ahead does, though ahead it left
-    /// the ranges. Both walks follow the same guide around the same loop, and only the ranges tell them apart: a
-    /// walk leaves them at a node beyond a bound, or a piece beyond it by more than the tolerance ([`Search::exit`]).
-    /// So the walk that comes back shows the whole loop within the ranges up to the tolerance, and the other one left
-    /// them where the loop lies beyond a bound within the tolerance only: at a seed on a bound, pulled there by the
-    /// corrector, with the copy of the seed one period on within the range (a range short of a period by less than the
-    /// tolerance), or where the loop grazes a bound, which a node of the one walk lies beyond and the nodes of the
-    /// other do not. Which walk comes back depends on the direction n_a × n_b alone, and with a and b swapped the walk
-    /// ahead came back and the branch was closed. Rejected: an open branch from the exit ahead around to the seed,
-    /// which as the end of the walk behind is no point of exit, and which ends at a bound the loop does not cross.
+    /// the ranges. Both walks follow the same guide around the same loop, and only the ranges tell them apart: a walk
+    /// leaves them where a stretch beyond a bound reaches a node, or lies beyond it by more than the tolerance
+    /// ([`Search::exit`]). So the walk that comes back shows the whole loop within the ranges up to the tolerance, and
+    /// the other one left them where the loop lies beyond a bound within the tolerance only: where the loop grazes a
+    /// bound, which a node of the one walk lies beyond and the nodes of the other do not. Which walk comes back depends
+    /// on the direction n_a × n_b alone, and with a and b swapped the walk ahead came back and the branch was closed.
+    /// Rejected: an open branch from the exit ahead around to the seed, which as the end of the walk behind is no point
+    /// of exit, and which ends at a bound the loop does not cross.
     fn branch(&self, seed: GuidePoint) -> Result<(Raw, Vec<(usize, Vec3)>), IntersectionError> {
         self.branch_with(seed, [None, None])
     }
@@ -4100,11 +4106,11 @@ impl<'s> Search<'s> {
     /// Rejected: building the pieces of such a chunk from its nodes without the exact points between them, which would
     /// leave the deviation of the curve from the intersection unmeasured there.
     ///
-    /// Where the corrector finds no point at which a step leaves a range ([`Exit::Undecided`]), tracing gives up: the
-    /// step becomes an undecided region ([`UncertainReason::Tracing`], over both of its nodes), and the branch ends at
-    /// the node before it, on the rim of the region. Before, the whole intersection failed there.
+    /// Where the place at which a step leaves a range cannot be found, tracing gives up: the step becomes an undecided
+    /// region ([`UncertainReason::Tracing`], over both of its nodes), and the branch ends at the node before it, on the
+    /// rim of the region ([`Search::exit`]). Before, the whole intersection failed there.
     fn walk(&self, curve: &Arc<IntersectionCurve>, direction: Direction) -> Stop {
-        let whole = Curve::Intersection(Arc::clone(curve));
+        let pcurves = [Side::A, Side::B].map(|side| PCurve::Intersection(curve.pcurve(side)));
         // The end fixed for the zone of touch in this direction, with the length of the zone, if it lies within the
         // ranges: a crossing on their rim.
         let end = match direction {
@@ -4123,62 +4129,9 @@ impl<'s> Search<'s> {
                     // crossing, which lies on it within the tolerance, and is one with it.
                     continue;
                 }
-                // Tracing ends at the node before the step in the undecided region `region`, on its rim, unless the
-                // pieces end before that node.
-                let before = |region: usize| match self.cut(curve, direction, k, w[0].t) {
-                    Some((end, at)) => Stop::Singular(end, at),
-                    None => Stop::Uncertain(w[0].t, region),
-                };
-                let (q, leaving) = match self.exit(&w[0], &w[1]) {
-                    Exit::Inside => continue,
-                    Exit::At(q, leaving) => (q, leaving),
-                    Exit::Before(region) => return before(region),
-                    Exit::Undecided => {
-                        // The corrector finds no point where the step leaves a range: tracing gives up, and the step
-                        // is an undecided region.
-                        if let Some((end, at)) = self.cut(curve, direction, k, w[0].t) {
-                            return Stop::Singular(end, at);
-                        }
-                        let step = [w[0].point(), w[1].point()];
-                        return before(self.undecided_over(&step, UncertainReason::Tracing));
-                    }
-                };
-                let ascending = compare_exact(
-                    w[0].t,
-                    w[1].t,
-                    "parameters of neighbouring nodes of the guide, ordered by the walk",
-                ) != Ordering::Greater;
-                let (lo, hi) = if ascending { (w[0].t, w[1].t) } else { (w[1].t, w[0].t) };
-                let stop = |t: f64| match leaving {
-                    Leaving::Bound(side, index) => {
-                        let i = if side == Side::A { 0 } else { 1 };
-                        Stop::Boundary(t, self.limits[i][index])
-                    }
-                    Leaving::Region(region) => Stop::Uncertain(t, region),
-                };
-                // The parameter of the exit on the curve over (lo, hi): at a point of the hints on a bound, otherwise
-                // the foot of the exit, within the tolerance only where `close` asks for it.
-                let at_exit = |(lo, hi): (f64, f64), close: bool| {
-                    let hint = match leaving {
-                        Leaving::Bound(side, index) => self.exit_at_hint(&whole, &q, side, index, (lo, hi)),
-                        Leaving::Region(_) => None,
-                    };
-                    hint.or_else(|| {
-                        let (t, distance) = project(&whole, q.position, lo, hi);
-                        match classify(distance, self.tol) {
-                            Comparison::Less | Comparison::Within => Some(t),
-                            Comparison::Greater => (!close).then_some(t),
-                        }
-                    })
-                };
-                let Some((end, at)) = self.cut(curve, direction, k, w[1].t) else {
-                    let t = at_exit((lo, hi), false).expect("the foot is taken where the exit need not be close");
-                    return stop(t);
-                };
-                // The curve ends before the end of the step: the exit counts where the step holds it before that end,
-                // within the tolerance of the pieces up to there.
-                let exit = step_before_end(direction, (lo, hi), end).and_then(|range| at_exit(range, true));
-                return exit.map_or(Stop::Singular(end, at), stop);
+                if let Some(stop) = self.exit(curve, &pcurves, direction, k, (&w[0], &w[1])) {
+                    return stop;
+                }
             }
             let last = chunk.nodes()[chunk.nodes().len() - 1];
             // Back at the seed, which the chunk says: the reason Loop alone is also the end of the range of a surface
@@ -4249,135 +4202,244 @@ impl<'s> Search<'s> {
         Some((t, first.map_or_else(|| whole.eval(t), |f| f.position)))
     }
 
-    /// Where the branch leaves the parameter ranges between two nodes of its guide, if it does: the first bound the
-    /// straight way between them crosses, or else the first bound the piece of the guide between them crosses while
-    /// both nodes lie within it ([`Search::excursion`]), and the point there by the corrector with the bound as
-    /// condition, with the side and the index of the bound (as in `limits`).
+    /// How the walk of `curve` in `direction` ends in its step from the node `from` to the node `to` of chunk `k` of
+    /// its guide, if it does (`pcurves` its curves in both parameter planes): where it first leaves the parameter
+    /// ranges ([`Search::leaving`]), runs into an undecided region found so far ([`Search::region_entry`]), or where
+    /// its pieces end ([`Search::cut`]), whichever comes first. Empty where the step stays within the ranges and the
+    /// pieces.
     ///
-    /// Decision: the piece between the nodes too, not the nodes alone. A step is bounded by the turn of its tangent
-    /// in space, and where a surface is curved across the branch (u, v) can run out of the range and back within
-    /// one step: a plane cutting a torus near the circle on top of its tube crossed the circle twice within one step
-    /// of 20 mm, beyond it by 0.07 in v, and the branch ran on over the part beyond the range of the face, which then
-    /// had its other part twice. The convex hull of the piece decides almost every step without the roots.
+    /// The point where the branch leaves a range is a parameter of the curve: where a coordinate of one of its curves
+    /// in the parameter planes reaches a bound, the first such place along the walk over all bounds of both ranges, on
+    /// the curve itself, whose pieces are built over the step for that. Where a point of the hints `through` lies there
+    /// the branch ends at it instead ([`Search::exit_at_hint`]); where the isolation of that place gives up, tracing
+    /// gives up: the step becomes an undecided region ([`UncertainReason::Tracing`], over both of its nodes), and the
+    /// branch ends at the node before it, on the rim of the region. A branch that runs into an undecided region ends
+    /// on its rim, at the foot of the point of the corrector with the side of its rectangle as condition, or at the
+    /// node before the step where the corrector finds none.
     ///
-    /// Where the corrector finds no point on the bound the exit is [`Exit::Undecided`]: no failure of the search, the
-    /// walk makes the step an undecided region ([`Search::walk`]).
+    /// Decision: the first place on the curve over all bounds, not the bound the straight way between the nodes crosses
+    /// first, corrected onto that bound. A step is bounded by the turn of its tangent in space, not by the bend of
+    /// (u, v), so the order of the crossings of the straight way can differ from that of the curve: where a branch ran
+    /// curved through a corner of the ranges, the straight way crossed one bound first and the curve the other, and
+    /// the corrector put the end on the line of the first bound up to 0.69 beyond the other. Where a step went over a
+    /// stretch beyond a bound and back, the corrector on the bound found either end of the stretch, and the walk took
+    /// the foot of the later one without asking whether it lay on the step; from a seed on a bound whose next node lay
+    /// beyond it again, the straight way left at its start, and the branch inside fell away. The curve decides all
+    /// three alike, and the same way as the curves of the closed forms are cut to the ranges ([`within`]): a stretch
+    /// beyond a bound that lies within the tolerance of it in space ([`shallow`] at its middle) does not leave the
+    /// range, at the start of the step (a seed beyond a bound up to the tolerance) or between its nodes, as before; a
+    /// stretch that reaches the end of the step does, however shallow, as a node beyond a bound by any amount did.
+    /// Rejected: correcting onto the bound of the straight way and moving on to another bound where the point of the
+    /// corrector lies beyond it, which still takes the wrong one of two ends of a stretch beyond the same bound.
+    ///
+    /// Addition: the bound at a pole. Where the range of a surface ends at a pole ([`DomainLimit::Pole`]), the bound is
+    /// one point in space, which a branch cannot pass beyond: it runs through the pole or by it, and beyond the pole it
+    /// comes back into the range at another u. The bound is no exit, however the curve lies in (u, v): near the pole u
+    /// turns fast, and the piece of the guide between two nodes, a curve in (u, v), cuts across the pole where the
+    /// branch goes around it. A branch that runs through the pole ends there by its march, whose step reaches the pole
+    /// as a node (a step onto a pole of [`pm_geometry::IntersectionCurve`]). The round of r = 96 of an edge beside a
+    /// sphere crossed the plane of its poles 0.08 mm from the lower one; the piece between nodes 0.4 mm and 0.03 mm
+    /// from the pole dipped beyond v = −π/2, and the corrector on that bound did not converge. Rejected: the corrector
+    /// with the bound as condition at the pole, which is singular there; ending the branch at every pole it passes
+    /// near, which cuts a branch in two that goes on; the pole as the exit of a step whose nodes lie within its length
+    /// of it, the rule before the march reached poles, which cut a step before the one that ends at the pole.
     ///
     /// # Cost
-    /// The Bézier points of the piece per side; the roots of one component only where its hull reaches over a bound
-    /// that both nodes lie within.
-    ///
-    /// Addition: the bound at a pole. Where the range of a surface ends at a pole ([`DomainLimit::Pole`]), the bound
-    /// is one point in space, which a branch cannot pass beyond: it runs through the pole or by it, and beyond the pole
-    /// it comes back into the range at another u. The bound is no exit, however the nodes and the piece between them
-    /// lie in (u, v): near the pole u turns fast, and the piece of the guide between two nodes, a curve in (u, v), cuts
-    /// across the pole where the branch goes around it. A branch that runs through the pole ends there by its march,
-    /// whose step reaches the pole as a node (a step onto a pole of [`pm_geometry::IntersectionCurve`]). The round of
-    /// r = 96 of an edge beside a sphere crossed the plane of its poles 0.08 mm from the lower one; the piece between
-    /// nodes 0.4 mm and 0.03 mm from the pole dipped beyond v = −π/2, and the corrector on that bound did not converge.
-    /// Rejected: the corrector with the bound as condition at the pole, which is singular there; ending the branch at
-    /// every pole it passes near, which cuts a branch in two that goes on; the pole as the exit of a step whose nodes
-    /// lie within its length of it, the rule before the march reached poles, which cut a step before the one that
-    /// ends at the pole.
-    fn exit(&self, from: &GuideNode, to: &GuideNode) -> Exit {
-        // The fraction of the step, the side, the index of the bound and how the point there is found.
-        let mut first: Option<(f64, Side, usize, ExitAt)> = None;
-        let earlier = |f: f64, than: f64| {
-            compare_exact(
-                f,
-                than,
-                "fractions of the step, the first of which is the exit; on a tie the bound found first",
-            ) == Ordering::Less
+    /// The Bézier points of the piece of the guide per side ([`Search::reaches_over`]), which decide almost every step;
+    /// only where they reach over a bound or the step enters a region, the pieces of the curve over the step (which
+    /// the branch needs anyway, as far as it reaches) and per bound of a bounded direction the isolation of its places.
+    fn exit(
+        &self,
+        curve: &Arc<IntersectionCurve>,
+        pcurves: &[PCurve; 2],
+        direction: Direction,
+        k: usize,
+        (from, to): (&GuideNode, &GuideNode),
+    ) -> Option<Stop> {
+        let entry = self.region_entry(from, to);
+        if entry.is_none() && !self.reaches_over(from, to) {
+            return None;
+        }
+        let cut = self.cut(curve, direction, k, to.t);
+        let ascending = compare_exact(
+            from.t,
+            to.t,
+            "parameters of neighbouring nodes of the guide, ordered by the walk",
+        ) != Ordering::Greater;
+        let step = if ascending { (from.t, to.t) } else { (to.t, from.t) };
+        // The part of the step the pieces reach; none where they end at its start.
+        let Some(reach) = step_before_end(direction, step, cut.map_or(to.t, |(end, _)| end)) else {
+            return cut.map(|(end, at)| Stop::Singular(end, at));
         };
-        for (i, side) in [Side::A, Side::B].into_iter().enumerate() {
-            let uv = self.uv(side);
-            let (x0, x1) = (from.point().uv(side), to.point().uv(side));
+        let Ok(bound) = self.leaving(pcurves, direction, reach) else {
+            // The isolation of the places where the curve reaches a bound gives up: tracing gives up, and the step is
+            // an undecided region.
+            let step = [from.point(), to.point()];
+            return Some(Stop::Uncertain(
+                from.t,
+                self.undecided_over(&step, UncertainReason::Tracing),
+            ));
+        };
+        let whole = Curve::Intersection(Arc::clone(curve));
+        let earlier = |t: f64, than: f64| {
+            let order = compare_exact(
+                t,
+                than,
+                "parameters of one curve, the earlier of which along the walk ends it; on a tie the bound",
+            );
+            match direction {
+                Direction::Ahead => order == Ordering::Less,
+                Direction::Behind => order == Ordering::Greater,
+            }
+        };
+        if let Some((f, side, axis, value, region)) = entry {
+            let t = from.t + (to.t - from.t) * f;
+            // The entry lies within the step; the pieces reach it unless they end before it.
+            let reached = match direction {
+                Direction::Ahead => compare_exact(
+                    t,
+                    reach.1,
+                    "the entry of a region and the end of the pieces, of one curve",
+                ),
+                Direction::Behind => compare_exact(
+                    reach.0,
+                    t,
+                    "the entry of a region and the end of the pieces, of one curve",
+                ),
+            } != Ordering::Greater;
+            if reached && bound.is_none_or(|(at, ..)| earlier(t, at)) {
+                let start = GuidePoint {
+                    position: from.position + (to.position - from.position) * f,
+                    uv_a: from.uv_a + (to.uv_a - from.uv_a) * f,
+                    uv_b: from.uv_b + (to.uv_b - from.uv_b) * f,
+                };
+                let condition = Condition::Parameter { side, axis, value };
+                return Some(match self.pair.correct_with(start, condition) {
+                    Ok(q) => Stop::Uncertain(project(&whole, q.position, reach.0, reach.1).0, region),
+                    Err(_) => Stop::Uncertain(from.t, region),
+                });
+            }
+        }
+        if let Some((t, side, index)) = bound {
+            let q = GuidePoint {
+                position: whole.eval(t),
+                uv_a: pcurves[0].eval(t),
+                uv_b: pcurves[1].eval(t),
+            };
+            let t = self.exit_at_hint(&whole, &q, side, index, reach).unwrap_or(t);
+            let i = if side == Side::A { 0 } else { 1 };
+            return Some(Stop::Boundary(t, self.limits[i][index]));
+        }
+        cut.map(|(end, at)| Stop::Singular(end, at))
+    }
+
+    /// True if the piece of the guide from `from` to `to` may leave a parameter range of the region: the convex hull
+    /// of its Bézier points in the parameter plane of a side ([`GuideNode::uv_piece`]) reaches over a bound that bounds
+    /// a branch there, compared exactly, a bound at a pole aside (see [`Search::exit`]). Where it does not, the branch
+    /// stays within the ranges over the step, as far as the guide tells; its pieces are not built for that.
+    ///
+    /// # Cost
+    /// O(degree) per side and bound, no evaluation.
+    fn reaches_over(&self, from: &GuideNode, to: &GuideNode) -> bool {
+        [Side::A, Side::B].into_iter().enumerate().any(|(i, side)| {
+            let range = self.uv(side);
             let piece = from.uv_piece(to, side);
-            for line in ParameterAxis::ALL {
-                let axis = line.index();
-                if !self.bounded[i][axis] {
+            (0..2).filter(|&axis| self.bounded[i][axis]).any(|axis| {
+                [
+                    (range.min.component(axis), 2 * axis, Ordering::Less),
+                    (range.max.component(axis), 2 * axis + 1, Ordering::Greater),
+                ]
+                .into_iter()
+                .filter(|&(_, index, _)| self.limits[i][index] != Some(DomainLimit::Pole))
+                .any(|(bound, _, beyond)| {
+                    piece.iter().any(|p| {
+                        compare_exact(
+                            p.component(axis),
+                            bound,
+                            "a Bézier point of the piece against a bound, whose hull bounds the piece: the bound is \
+                             the decision",
+                        ) == beyond
+                    })
+                })
+            })
+        })
+    }
+
+    /// Where the branch with the curves `pcurves` in both parameter planes first leaves the parameter ranges over `(lo,
+    /// hi)` read in `direction`: the parameter, the side and the index of the bound (as in `limits`). Per side and
+    /// direction that bounds a branch, the parts in which the coordinate lies within its bounds ([`within`], a bound at
+    /// a pole none, the curve resolved to the tolerance along it), and the first stretch beyond them along the walk
+    /// that leaves ([`first_exit`]); the earliest of all. Empty where the curve stays within.
+    ///
+    /// # Errors
+    /// [`SolveError`] where the isolation of a place does not converge ([`within`]).
+    ///
+    /// # Cost
+    /// Per bounded direction of each side the isolation of the places of its coordinate at its bounds over the
+    /// pieces of the step, and an evaluation of the surface per stretch beyond them.
+    fn leaving(
+        &self,
+        pcurves: &[PCurve; 2],
+        direction: Direction,
+        (lo, hi): (f64, f64),
+    ) -> Result<Option<(f64, Side, usize)>, SolveError> {
+        let ahead = matches!(direction, Direction::Ahead);
+        let mut first: Option<(f64, Side, usize)> = None;
+        for (i, side) in [Side::A, Side::B].into_iter().enumerate() {
+            let (surface, range, pcurve) = (self.pair.surface(side), self.uv(side), &pcurves[i]);
+            let (pu, pv) = surface.periods();
+            for (axis, period) in [(0, pu), (1, pv)] {
+                let (lower, upper) = (2 * axis, 2 * axis + 1);
+                let pole = |index: usize| self.limits[i][index] == Some(DomainLimit::Pole);
+                if !self.bounded[i][axis] || (pole(lower) && pole(upper)) {
                     continue;
                 }
-                let (c0, c1) = (x0.component(axis), x1.component(axis));
-                for (bound, index) in [
-                    (uv.min.component(axis), 2 * axis),
-                    (uv.max.component(axis), 2 * axis + 1),
-                ] {
-                    if self.limits[i][index] == Some(DomainLimit::Pole) {
-                        continue;
-                    }
-                    let below = index % 2 == 0;
-                    // The end of the step against the bound exactly, as the excursion of its piece takes it (its
-                    // precondition): a node beyond it by any amount leaves through the corrector on the bound, one
-                    // within it by the depth of its piece beyond the bound in space, with the tolerance.
+                // A bound at a pole bounds nothing (see `exit`); the coordinate across a pole cannot pass it, so its
+                // period does not matter there.
+                let bounds = (
+                    if pole(lower) {
+                        f64::NEG_INFINITY
+                    } else {
+                        range.min.component(axis)
+                    },
+                    if pole(upper) {
+                        f64::INFINITY
+                    } else {
+                        range.max.component(axis)
+                    },
+                );
+                let period = period.filter(|_| !pole(lower) && !pole(upper));
+                // The parameter of the curve is its length in space: resolved to the tolerance, with which the exit is
+                // decided.
+                let parts = within(pcurve, lo, hi, axis, bounds, period, self.tol)?;
+                let shallow = |t: f64| shallow(pcurve, surface, t, axis, bounds, period, self.tol);
+                let Some((t, beyond)) = first_exit(&parts, (lo, hi), ahead, shallow) else {
+                    continue;
+                };
+                let index = if beyond_upper(pcurve.eval(beyond).component(axis), bounds, period) {
+                    upper
+                } else {
+                    lower
+                };
+                let earlier = |at: f64| {
                     let order = compare_exact(
-                        c1,
-                        bound,
-                        "the end of a step against a bound, as its excursion takes it",
+                        t,
+                        at,
+                        "places of one curve at two bounds, the earlier of which along the walk is the exit; on a tie \
+                         the bound found first",
                     );
-                    let outside = if below {
+                    if ahead {
                         order == Ordering::Less
                     } else {
                         order == Ordering::Greater
-                    };
-                    let crossing = if outside {
-                        let fraction = clamp_exact(
-                            (bound - c0) / (c1 - c0),
-                            0.0,
-                            1.0,
-                            "a fraction of the step, between its ends",
-                        );
-                        Some((fraction, true))
-                    } else {
-                        self.excursion(from, to, side, axis, bound, below, piece.map(|p| p.component(axis)))
-                            .map(|s| (s, false))
-                    };
-                    if let Some((f, straight)) = crossing
-                        && first.as_ref().is_none_or(|x| earlier(f, x.0))
-                    {
-                        let at = ExitAt {
-                            straight,
-                            axis: line,
-                            value: bound,
-                        };
-                        first = Some((f, side, index, at));
                     }
+                };
+                if first.is_none_or(|(at, ..)| earlier(at)) {
+                    first = Some((t, side, index));
                 }
             }
         }
-        let straight_at = |f: f64| GuidePoint {
-            position: from.position + (to.position - from.position) * f,
-            uv_a: from.uv_a + (to.uv_a - from.uv_a) * f,
-            uv_b: from.uv_b + (to.uv_b - from.uv_b) * f,
-        };
-        // An undecided region the step enters before it leaves the ranges ends the branch on the rim of the region.
-        if let Some((f, side, axis, value, region)) = self.region_entry(from, to)
-            && first.as_ref().is_none_or(|x| earlier(f, x.0))
-        {
-            return match self
-                .pair
-                .correct_with(straight_at(f), Condition::Parameter { side, axis, value })
-            {
-                Ok(q) => Exit::At(q, Leaving::Region(region)),
-                Err(_) => Exit::Before(region),
-            };
-        }
-        let Some((f, side, index, at)) = first else {
-            return Exit::Inside;
-        };
-        let ExitAt { straight, axis, value } = at;
-        let start = if straight {
-            straight_at(f)
-        } else {
-            from.interpolate(to, f)
-        };
-        match self
-            .pair
-            .correct_with(start, Condition::Parameter { side, axis, value })
-        {
-            Ok(q) => Exit::At(q, Leaving::Bound(side, index)),
-            Err(_) => Exit::Undecided,
-        }
+        Ok(first)
     }
 
     /// Where the straight way from `from` to `to` in both parameter planes first enters an undecided region found so
@@ -4385,8 +4447,8 @@ impl<'s> Search<'s> {
     /// rectangle it crosses there (the later of its entries into both rectangles of the region), and the index of the
     /// region. Empty where it enters none, or `from` lies in one already.
     ///
-    /// Decision: the straight way, as the first test of the bounds of the ranges takes it, not the piece of the guide:
-    /// a branch that clips a corner of a region between two nodes passes it. The region says that the search decided
+    /// Decision: the straight way, not the curve, which [`Search::exit`] asks of the bounds of the ranges: a branch
+    /// that clips a corner of a region between two nodes passes it. The region says that the search decided
     /// nothing there; a branch traced through its corner is still a branch.
     ///
     /// # Cost
@@ -4471,50 +4533,6 @@ impl<'s> Search<'s> {
                     self.limits[i][index] == Some(DomainLimit::Pole)
                         && surface.eval(pole.x, pole.y).coincides(p.position, self.tol)
                 })
-            })
-    }
-
-    /// Where the piece of the guide from `from` to `to`, whose end lies within the bound `bound` of the range of
-    /// `side` along `axis` (`below`: a lower bound; `points` the Bézier points of that component of the piece), first
-    /// leaves the range: the start of the first of its [`excursions`] beyond the bound that reaches farther beyond it
-    /// in space than the tolerance, measured from its deepest point to that point moved onto the bound. Empty if it
-    /// stays within, or lies beyond it only within the tolerance: the branch then stays on the face, as at a node
-    /// within the tolerance outside. A piece starting beyond (a seed) and running back in has its deepest point at the
-    /// seed, within the tolerance.
-    ///
-    /// Decision: the depth in space, not only the sign in (u, v). A plane through the vertex of a revolved profile
-    /// runs beyond the circle of that vertex on the torus by 10⁻⁹ over 5 μm and back; ended there, the branch left a
-    /// gap that a second branch from a start point in it covered twice, both imprinted.
-    ///
-    /// # Cost
-    /// See [`excursions`]; an interpolation and two evaluations of the surface per stretch beyond the bound.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the piece, its bound and its Bézier points, which the caller has at hand"
-    )]
-    fn excursion(
-        &self,
-        from: &GuideNode,
-        to: &GuideNode,
-        side: Side,
-        axis: usize,
-        bound: f64,
-        below: bool,
-        points: [f64; GUIDE_PIECE_POINTS],
-    ) -> Option<f64> {
-        let surface = match side {
-            Side::A => self.a,
-            Side::B => self.b,
-        };
-        excursions(points, bound, below)
-            .into_iter()
-            .find_map(|(start, deepest)| {
-                let uv = from.interpolate(to, deepest).uv(side);
-                let on = uv.with_component(axis, bound);
-                // Deeper than the tolerance; within it the branch stays on the face, as at a node within the
-                // tolerance outside.
-                let depth = surface.eval(uv.x, uv.y).dist(surface.eval(on.x, on.y));
-                (classify(depth, self.tol) == Comparison::Greater).then_some(start)
             })
     }
 
@@ -5609,85 +5627,80 @@ impl<'s> Search<'s> {
     }
 }
 
-/// The stretches over which a piece of a guide whose end lies within a bound of a parameter range lies beyond it:
-/// `points` are the Bézier points of its component along the axis of the bound over s ∈ [0, 1], `below` whether the
-/// range lies above the bound (a lower bound). Per stretch where it starts (a root of the component minus the bound,
-/// or 0 where the piece starts beyond, as a seed may up to the tolerance) and where it lies farthest beyond; in
-/// order. Empty, without roots, if the convex hull of the points stays within the bound.
+/// Where a walk over the step [lo, hi] of a curve (`ahead`: from lo to hi, otherwise from hi to lo) leaves a range,
+/// given the parts of the step in which a coordinate of the curve lies within its bounds (ascending, as [`within`]
+/// gives them): the place where it enters the first stretch beyond them that leaves, and the middle of that stretch,
+/// where it lies beyond. A stretch leaves if it reaches the end of the step, or if `shallow` does not hold at its
+/// middle: a stretch beyond a bound within the tolerance of it in space, at the start of the step or between its
+/// parts, does not leave. Empty where none leaves.
+///
+/// Decision: a stretch at the end of the step leaves however shallow it is, as a node of the guide beyond a bound by
+/// any amount does: the walk goes on from that node, which would start the next step beyond the bound, where the
+/// curve may go on away from it. A stretch at the start of the step lies beyond only from a seed beyond a bound within
+/// the tolerance, from which the branch starts.
 ///
 /// # Preconditions
-/// The end of the piece lies within the bound.
+/// lo ≤ hi; the parts are sorted, disjoint and lie in [lo, hi].
 ///
 /// # Cost
-/// O(degree) for the hull; where it reaches over the bound, the roots of a quintic and of its derivative in the
-/// Bernstein basis, a few allocations.
-fn excursions(points: [f64; GUIDE_PIECE_POINTS], bound: f64, below: bool) -> Vec<(f64, f64)> {
-    // The signed distance beyond the bound, positive outside.
-    let beyond = points.map(|c| if below { bound - c } else { c - bound });
-    assert!(
+/// One allocation for the stretches, and `shallow` once per stretch up to the first that leaves.
+fn first_exit(
+    parts: &[(f64, f64)],
+    (lo, hi): (f64, f64),
+    ahead: bool,
+    shallow: impl Fn(f64) -> bool,
+) -> Option<(f64, f64)> {
+    let before = |x: f64, y: f64| {
         compare_exact(
-            beyond[GUIDE_PIECE_POINTS - 1],
-            0.0,
-            "the end of a piece against the bound, as the caller found it within, checked as the precondition",
-        ) != Ordering::Greater,
-        "the end of a piece lies within the bound, got {beyond:?}"
-    );
-    // The convex hull of the Bézier points bounds the piece: within the bound exactly, the piece is too. How far a
-    // piece beyond it reaches decides the caller, in space with the tolerance.
-    if beyond.iter().all(|&d| {
-        compare_exact(d, 0.0, "a Bézier point against the bound, whose hull bounds the piece") != Ordering::Greater
-    }) {
-        return Vec::new();
-    }
-    let mut power = [0.0; GUIDE_PIECE_POINTS];
-    bernstein_to_power(&beyond, &mut power);
-    let polynomial = Polynomial::new(&power, 0.0, 1.0);
-    let slope: Vec<f64> = (1..GUIDE_PIECE_POINTS).map(|j| power[j] * j as f64).collect();
-    let extremes = if slope
-        .iter()
-        .any(|&c| compare_exact(c, 0.0, "coefficients, whose zero alone leaves no polynomial") != Ordering::Equal)
-    {
-        Polynomial::new(&slope, 0.0, 1.0).real_roots()
-    } else {
-        Vec::new()
+            x,
+            y,
+            "the ends of the parts of a step and of the step, which the parts keep exactly",
+        ) == Ordering::Less
     };
-    let mut breaks = vec![0.0];
-    breaks.extend(polynomial.real_roots().into_iter().filter(|&r| {
-        compare_exact(r, 0.0, "roots in [0, 1], whose ends are breaks already") == Ordering::Greater
-            && compare_exact(r, 1.0, "roots in [0, 1], whose ends are breaks already") == Ordering::Less
-    }));
-    breaks.push(1.0);
-    breaks
-        .windows(2)
-        .filter(|w| {
+    let mut stretches: Vec<(f64, f64)> = Vec::with_capacity(parts.len() + 1);
+    let mut from = lo;
+    for &(x, y) in parts {
+        if before(from, x) {
+            stretches.push((from, x));
+        }
+        from = y;
+    }
+    if before(from, hi) {
+        stretches.push((from, hi));
+    }
+    if !ahead {
+        stretches.reverse();
+    }
+    stretches.into_iter().find_map(|(x, y)| {
+        let middle = (x + y) / 2.0;
+        // Where the walk enters the stretch and where it leaves it again.
+        let (enter, leave) = if ahead { (x, y) } else { (y, x) };
+        let at_end = compare_exact(
+            leave,
+            if ahead { hi } else { lo },
+            "the end of a stretch and of the step, which the parts keep exactly",
+        ) == Ordering::Equal;
+        (at_end || !shallow(middle)).then_some((enter, middle))
+    })
+}
+
+/// True if the coordinate `c` beyond the bounds `(lo, hi)` lies beyond the upper one, false beyond the lower one;
+/// with a period the nearer of hi and lo one period on, as [`shallow`] takes it.
+///
+/// # Preconditions
+/// `c` lies beyond the bounds (modulo the period); with a period both bounds are finite.
+fn beyond_upper(c: f64, (lo, hi): (f64, f64), period: Option<f64>) -> bool {
+    match period {
+        None => compare_exact(c, hi, "a coordinate beyond a bound against the upper bound") == Ordering::Greater,
+        Some(p) => {
+            let c = representative_from(c, lo, p);
             compare_exact(
-                polynomial.eval((w[0] + w[1]) / 2.0),
-                0.0,
-                "the sign between neighbouring roots, beyond or within; how deep decides the caller in space with the \
-                 tolerance",
-            ) == Ordering::Greater
-        })
-        .map(|w| {
-            let deepest = extremes
-                .iter()
-                .copied()
-                .filter(|&x| {
-                    compare_exact(w[0], x, "roots of a polynomial and its derivative, ordered") == Ordering::Less
-                        && compare_exact(x, w[1], "roots of a polynomial and its derivative, ordered") == Ordering::Less
-                })
-                .chain([w[0], (w[0] + w[1]) / 2.0])
-                .map(|x| (polynomial.eval(x), x))
-                .max_by(|x, y| {
-                    compare_exact(
-                        x.0,
-                        y.0,
-                        "depths beyond the bound, the deepest of which is taken; on a tie the last",
-                    )
-                })
-                .map_or(w[0], |(_, x)| x);
-            (w[0], deepest)
-        })
-        .collect()
+                c - hi,
+                lo + p - c,
+                "the ways to the two bounds, the nearer of which is the one crossed; on a tie either is as near",
+            ) != Ordering::Greater
+        }
+    }
 }
 
 /// The parameter of the foot of `p` on the branch `r` if `p` lies on it within the tolerance `tol` and the deviation
@@ -6847,7 +6860,7 @@ mod tests {
                 lowest < -FRAC_PI_2,
                 "the piece dips below the pole at {offset}: {lowest}"
             );
-            assert!(matches!(search.exit(&a, &b), Exit::Inside), "at {offset}");
+            assert!(!search.reaches_over(&a, &b), "at {offset}");
         }
     }
 
@@ -6915,7 +6928,7 @@ mod tests {
         let search = Search::new(&plane, &sphere, &region(&plane, &sphere), &Hints::default(), TOL).expect("a search");
         let from = node_by_the_pole(&plane, 0.0, -0.04);
         let to = node_by_the_pole(&plane, 0.0, 0.003);
-        assert!(matches!(search.exit(&from, &to), Exit::Inside));
+        assert!(!search.reaches_over(&from, &to));
         let x = traced(&plane, &sphere, &region(&plane, &sphere), &Hints::default(), TOL).expect("traced");
         assert_eq!(x.branches.len(), 2);
         for b in &x.branches {
@@ -6975,14 +6988,59 @@ mod tests {
     }
 
     #[test]
-    fn a_loop_whose_walk_comes_back_behind_is_closed_as_one_that_comes_back_ahead() {
+    fn the_exit_of_a_step_is_the_first_stretch_beyond_the_parts_that_leaves() {
+        let (deep, shallow) = (|_: f64| false, |_: f64| true);
+        assert_eq!(
+            first_exit(&[(0.0, 1.0)], (0.0, 1.0), true, deep),
+            None,
+            "inside throughout"
+        );
+        // A stretch beyond at the end of the step leaves however shallow; one between parts only where it is deep.
+        assert_eq!(first_exit(&[(0.0, 0.6)], (0.0, 1.0), true, shallow), Some((0.6, 0.8)));
+        assert_eq!(
+            first_exit(&[(0.0, 0.3), (0.5, 1.0)], (0.0, 1.0), true, deep),
+            Some((0.3, 0.4))
+        );
+        assert_eq!(first_exit(&[(0.0, 0.3), (0.5, 1.0)], (0.0, 1.0), true, shallow), None);
+        // At the start (from a seed beyond a bound up to the tolerance) likewise: it leaves at the start where deep.
+        assert_eq!(first_exit(&[(0.2, 1.0)], (0.0, 1.0), true, shallow), None);
+        assert_eq!(first_exit(&[(0.2, 1.0)], (0.0, 1.0), true, deep), Some((0.0, 0.1)));
+        assert_eq!(
+            first_exit(&[], (0.0, 1.0), true, shallow),
+            Some((0.0, 0.5)),
+            "beyond throughout"
+        );
+        // Behind, the walk starts at the upper end.
+        assert_eq!(first_exit(&[(0.4, 1.0)], (0.0, 1.0), false, shallow), Some((0.4, 0.2)));
+        assert_eq!(
+            first_exit(&[(0.0, 0.3), (0.5, 1.0)], (0.0, 1.0), false, deep),
+            Some((0.5, 0.4))
+        );
+        assert_eq!(first_exit(&[(0.0, 0.3), (0.5, 1.0)], (0.0, 1.0), false, shallow), None);
+    }
+
+    #[test]
+    fn a_coordinate_beyond_the_bounds_is_beyond_the_nearer_one_modulo_the_period() {
+        assert!(beyond_upper(3.5, (1.0, 3.0), None));
+        assert!(!beyond_upper(0.5, (1.0, 3.0), None));
+        assert!(beyond_upper(5.0, (f64::NEG_INFINITY, 3.0), None), "a pole below");
+        assert!(!beyond_upper(-5.0, (1.0, f64::INFINITY), None), "a pole above");
+        // [1, 3] modulo 2π: 3.5 lies nearer to 3, 6.5 and 0.5 (6.78 one period on) nearer to 1 + 2π.
+        assert!(beyond_upper(3.5, (1.0, 3.0), Some(TAU)));
+        assert!(!beyond_upper(6.5, (1.0, 3.0), Some(TAU)));
+        assert!(!beyond_upper(0.5, (1.0, 3.0), Some(TAU)));
+    }
+
+    #[test]
+    fn a_loop_over_a_range_short_of_a_period_comes_back_either_way_round() {
         // The range of the sphere falls short of a period by 10⁻⁹, more than the parameter resolution, and the seed
-        // lies 10⁻⁸ below it on the loop, 10⁻⁷ from the range in space, within the tolerance: one walk leaves the
-        // range at once, the other comes back to the seed one period on, within the range. Either way round the
-        // branch is the loop over the whole period, its general case.
+        // lies 10⁻⁸ below it on the loop, 10⁻⁷ from the range in space, within the tolerance. The bound of a periodic
+        // coordinate is read modulo the period, so the seed lies within the range one period on, and the gap of 10⁻⁹
+        // between both ends of the range is a stretch beyond a bound within the tolerance: no walk leaves the range,
+        // and either way round the branch is the loop over the whole period. Before, the walk that went below u = 0
+        // left the range at once, and only the other one came back.
         const SHORT: f64 = 1e-9;
         const BELOW: f64 = 1e-8;
-        let mut behind = 0;
         for at in [55.0, -45.0] {
             let (sphere, cylinder, whole) = cap_around_the_pole(0.0, TAU, at);
             let (_, _, short) = cap_around_the_pole(0.0, TAU - SHORT, at);
@@ -7013,9 +7071,10 @@ mod tests {
                     "the seed lies within the tolerance of the range"
                 );
                 let open = Arc::new(IntersectionCurve::new(search.pair.clone(), seed, false));
-                if search.walk(&open, Direction::Ahead).end().is_some() {
-                    behind += 1;
-                }
+                assert!(
+                    search.walk(&open, Direction::Ahead).end().is_none(),
+                    "at {at}, {side:?}: the walk ahead comes back"
+                );
                 let (raw, singular) = search.branch(seed).expect("a transversal loop");
                 assert!(raw.closed, "at {at}, {side:?}: the loop is closed");
                 assert!(singular.is_empty());
@@ -7027,7 +7086,6 @@ mod tests {
                 );
             }
         }
-        assert_eq!(behind, 2, "half of the walks come back behind, the case of the test");
     }
 
     #[test]

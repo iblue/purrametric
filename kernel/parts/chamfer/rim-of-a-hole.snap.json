@@ -80,10 +80,11 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 4,
-        "CurveEvaluations": 495,
+        "CurveEvaluations": 663,
+        "CurveSurfaceIntersections": 24,
         "LeafCopies": 7,
-        "Projections": 17,
-        "SubdivisionPairs": 4,
+        "Projections": 53,
+        "RootSteps": 56,
         "SurfaceEvaluations": 498,
         "SurfaceIntersections": 4
       }

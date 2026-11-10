@@ -22,7 +22,7 @@ ssi.clean | 7 start points, 7 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
 0: |r| = 3.219e-12
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9995
-ssi.guide | ahead: 31 nodes, step width 0.200 .. 0.201, ended by Boundary(6.116728417738869, None)
+ssi.guide | ahead: 31 nodes, step width 0.200 .. 0.201, ended by Boundary(6.11672841334634, None)
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.branch | branch 0: intersection of blend along nurbs degree 3 with 6 points, rational and plane over [0.0000, 6.1167], closed: false, seed 0 from its start
 ssi.skip | start at [60.000000000083006, -1.1009404499162656e-10, 19.997040428717657] lies on a branch already traced
@@ -52,7 +52,7 @@ num.newton | 2 unknowns, target 9.95e-9
 0: |r| = 2.536e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9949
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 31 nodes, step width 0.198 .. 0.204, ended by Boundary(-6.146749671704223, None)
+ssi.guide | behind: 31 nodes, step width 0.198 .. 0.204, ended by Boundary(-6.146749664212027, None)
 ssi.branch | branch 0: intersection of blend along nurbs degree 3 with 6 points, rational and plane over [-6.1467, 0.0000], closed: false, seed 0 from its start
 ssi.skip | start at [5.551115123125783e-17, 0.2905788966349938, 22.256366280585933] lies on a branch already traced
 ssi.skip | start at [6.938893903907228e-18, 0.02276053396680444, 23.001312228717506] lies on a branch already traced

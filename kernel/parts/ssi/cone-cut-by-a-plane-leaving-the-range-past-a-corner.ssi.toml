@@ -1,0 +1,38 @@
+description = "Pair 7711 of the robust run (seed 1, divisibility S14): a cone face (half angle 68°) cut by a plane face in random rigid placements, in a conic traced from its vertex. Its piece leaves the range of the cone past a corner, curved, so that the straight way between the last two nodes crosses the bound v = 2.585 first while the curve crosses u = 2.236; before phase 2e the branch ended on the line v = 2.585 at u = 2.252, beyond the range of the cone, and the upper half ended elsewhere. The result has 1 piece with its 2 ends on the rims of the faces, as the conic in closed form has (each generator of the cone meets the plane once, at a v linear in the plane: the arc inside both faces sampled at 400 000 generators ends at (0.6002, −1.3676, 0.4061) and (−1.1548, 2.2402, 1.2289))."
+through = []
+touching = []
+known = []
+
+[a]
+facing = "outward"
+polygon = [[0.9278615600232032, -0.40172194962499164], [2.2361808945381565, -0.40172194962499164], [2.2361808945381565, 2.58455441483603], [0.9278615600232032, 2.58455441483603]]
+holes = []
+
+[a.surface]
+type = "cone"
+origin = [-1.1598839993050047, -1.6531412140257837, 2.2002369247128017]
+axis = [0.726561016162279, 0.37654134108003884, 0.5747396873810635]
+x = [0.6279108264562496, -0.7035076278371024, -0.33287386739430713]
+radius = 1.6082479298476522
+half_angle = 1.1934443939893618
+
+[b]
+facing = "outward"
+polygon = [[-3.621379413474748, -3.621379413474748], [3.621379413474748, -3.621379413474748], [3.621379413474748, 3.621379413474748], [-3.621379413474748, 3.621379413474748]]
+holes = []
+
+[b.surface]
+type = "plane"
+origin = [0.4336072541219935, -0.2636530607197012, 0.6824245181976769]
+axis = [0.06399521509301515, 0.2513869711214624, -0.9657687110253551]
+x = [-0.6426659780476978, -0.7299852027641125, -0.2325984617434812]
+
+[expect]
+pieces = 1
+points = 2
+
+[budget]
+marching_steps = 17
+newton_solves = 54
+surface_evaluations = 430
+time_ms = 10.0

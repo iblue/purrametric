@@ -86,9 +86,9 @@
         "NewtonSolves": 4,
         "NewtonSteps": 1,
         "Projections": 211,
-        "RootSteps": 250,
+        "RootSteps": 248,
         "SubdivisionPairs": 16,
-        "SurfaceEvaluations": 466,
+        "SurfaceEvaluations": 468,
         "SurfaceIntersections": 11
       }
     }

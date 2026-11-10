@@ -73,7 +73,7 @@ num.newton | 4 unknowns, target 1.00e-8
 0: |r| = 1.623e-9
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 1.0000
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 15 nodes, step width 0.143 .. 0.379, ended by Boundary(-3.4077991048393668, None)
+ssi.guide | behind: 15 nodes, step width 0.143 .. 0.379, ended by Boundary(-3.4077991046473346, None)
 ssi.branch | branch 0: intersection of blend along line and blend along line over [-3.4078, 0.0000], closed: false, seed 0 from its start
 ssi.skip | start at [0.5857864374903251, 0.5857864376269051, 9.414213562373096] lies on a branch already traced
 ssi.skip | start at [1.2346331352651503, 1.2346331352698205, 9.847759065022572] lies on a branch already traced

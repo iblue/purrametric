@@ -8,26 +8,42 @@ blend.B4 | edge over [0.000, 6.283], piece over [0.000, 6.283]
 blend.B2 | piece 0 side 0 on FaceId(2): []; piece 0 side 1 on FaceId(11): []
 blend.B6 | 1 pieces, 2 curves, 0 corners, supports [FaceId(2), FaceId(11)]
 blend.C1 | 0 corners became vertices, 0 edges of the body split at them, 2 curves became edges
-ssi.region | a = plane, b = cone r=3.5 half angle=0.7853981633974483, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: -1.4142135623730951 }, max: Vec2 { x: 6.283185307179586, y: 1.4142135623730951 } }
-ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=2.5 intersected with plane as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=4.5 intersected with plane as a curve against a surface: 0 points, 0 sections
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.closed-form | cone r=3.5 half angle=0.7853981633974483 x plane: a closed form applies, 0 branches
 ssi.assemble | 0 branches, points []
-ssi.region | a = plane, b = cone r=3.5 half angle=0.7853981633974483, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: -1.4142135623730951 }, max: Vec2 { x: 6.283185307179586, y: 1.4142135623730951 } }
-ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=2.5 intersected with plane as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=4.5 intersected with plane as a curve against a surface: 0 points, 0 sections
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.closed-form | cone r=3.5 half angle=0.7853981633974483 x plane: a closed form applies, 0 branches
 ssi.assemble | 0 branches, points []
-ssi.region | a = plane, b = cone r=3.5 half angle=0.7853981633974483, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: -1.4142135623730951 }, max: Vec2 { x: 6.283185307179586, y: 1.4142135623730951 } }
-ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=2.5 intersected with plane as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=4.5 intersected with plane as a curve against a surface: 0 points, 0 sections
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.closed-form | cone r=3.5 half angle=0.7853981633974483 x plane: a closed form applies, 0 branches
 ssi.assemble | 0 branches, points []
-ssi.region | a = plane, b = cone r=3.5 half angle=0.7853981633974483, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: -1.4142135623730951 }, max: Vec2 { x: 6.283185307179586, y: 1.4142135623730951 } }
-ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=2.5 intersected with plane as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=4.5 intersected with plane as a curve against a surface: 0 points, 0 sections
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.closed-form | cone r=3.5 half angle=0.7853981633974483 x plane: a closed form applies, 0 branches

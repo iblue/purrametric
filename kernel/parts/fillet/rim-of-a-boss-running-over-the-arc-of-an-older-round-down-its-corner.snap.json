@@ -101,8 +101,8 @@
         "LeafCopies": 19,
         "Projections": 155,
         "QuadratureIntervals": 6,
-        "RootSteps": 21,
-        "SurfaceEvaluations": 1127,
+        "RootSteps": 20,
+        "SurfaceEvaluations": 1135,
         "SurfaceIntersections": 8
       }
     }

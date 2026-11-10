@@ -1,0 +1,113 @@
+{
+  "test": "ssi/torus-cut-by-a-plane-whose-loop-dips-shortly-beyond-the-rim",
+  "outcome": {
+    "type": "intersected",
+    "pieces": [
+      {
+        "contact": "transversal",
+        "t0": -7.12725381928469,
+        "t1": 2.421357395936948,
+        "ends": {
+          "type": "open",
+          "start": 0,
+          "end": 1
+        },
+        "deviation": 0.00001,
+        "samples": [
+          [
+            -0.4965399523048151,
+            1.8554494857534765,
+            1.3890865591569292
+          ],
+          [
+            -0.30027814222322224,
+            3.0089068375885266,
+            1.1850196056249385
+          ],
+          [
+            -0.004793161047729913,
+            3.7295329098395658,
+            0.3845468590570639
+          ],
+          [
+            0.06335627660621,
+            2.8466076149333346,
+            -0.309400223919794
+          ],
+          [
+            -0.04670934786669014,
+            1.6698950996839617,
+            -0.4521844945289867
+          ],
+          [
+            -0.22183046896560446,
+            0.49780974630828834,
+            -0.3394616269245122
+          ],
+          [
+            -0.5013823891732883,
+            -0.3603760444157354,
+            0.3322014417527108
+          ],
+          [
+            -0.6183103535224358,
+            0.3895935393529564,
+            1.1514958834538955
+          ],
+          [
+            -0.5335079092562505,
+            1.5509813972570399,
+            1.385189775793232
+          ]
+        ]
+      }
+    ],
+    "points": [
+      {
+        "kind": {
+          "type": "boundary",
+          "limit": null
+        },
+        "position": [
+          -0.4965399523048151,
+          1.8554494857534765,
+          1.3890865591569292
+        ],
+        "hint": null
+      },
+      {
+        "kind": {
+          "type": "boundary",
+          "limit": null
+        },
+        "position": [
+          -0.5335079092562505,
+          1.5509813972570399,
+          1.385189775793232
+        ],
+        "hint": null
+      }
+    ]
+  },
+  "hash": "f21a4c19cae98d17",
+  "counters": [
+    {
+      "feature": "Intersect",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 310,
+        "CurveSurfaceIntersections": 19,
+        "FaceIntersections": 1,
+        "MarchingSteps": 88,
+        "NewtonSolves": 202,
+        "NewtonSteps": 225,
+        "Projections": 89,
+        "QuadratureIntervals": 8,
+        "RootSteps": 79,
+        "SubdivisionPairs": 53,
+        "SurfaceEvaluations": 1425,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

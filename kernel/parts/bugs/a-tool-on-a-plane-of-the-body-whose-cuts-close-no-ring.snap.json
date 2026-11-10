@@ -6,7 +6,7 @@
     "name": "Extrude 4",
     "error": "Operation.Boolean.Unresolved"
   },
-  "hash": "8d38ad64cf592b65",
+  "hash": "7656ef2987f29ecd",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -90,7 +90,7 @@
         "CurveSurfaceIntersections": 48,
         "LeafCopies": 16,
         "Projections": 114,
-        "RootSteps": 19,
+        "RootSteps": 17,
         "SurfaceEvaluations": 1039,
         "SurfaceIntersections": 8
       }
@@ -126,18 +126,18 @@
       "counters": {
         "CandidatePairs": 25,
         "Classifications": 171,
-        "CurveEvaluations": 5992,
+        "CurveEvaluations": 5978,
         "CurveSurfaceIntersections": 23,
         "FaceIntersections": 9,
         "LeafCopies": 14,
         "MarchingSteps": 158,
         "NewtonSolves": 400,
         "NewtonSteps": 404,
-        "Projections": 724,
+        "Projections": 723,
         "QuadratureIntervals": 84,
-        "RootSteps": 254,
+        "RootSteps": 241,
         "SubdivisionPairs": 63,
-        "SurfaceEvaluations": 5693,
+        "SurfaceEvaluations": 5680,
         "SurfaceIntersections": 9
       }
     },

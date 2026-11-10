@@ -1035,8 +1035,20 @@ impl Search<'_> {
     /// each piece whose box (grown by its deviation and the tolerance) meets the box of a node with a patch is
     /// intersected with that patch as the rims of the general way are ([`Search::patch_rim_starts`]): the places within
     /// the reach of both deviations and the tolerance, pulled onto both exact surfaces with the condition of the line.
-    /// The nodes without a patch, and a line without bounds of its higher derivatives, take the general intersection of
-    /// [`Search::range_starts`] over their pieces.
+    /// The nodes without a patch or with one whose deviation exceeds the node ([`NodeBounds::deviation_exceeds_node`]),
+    /// and a line without bounds of its higher derivatives, take the general intersection of [`Search::range_starts`]
+    /// over their pieces.
+    ///
+    /// Decision: a patch whose deviation exceeds the node takes the general intersection, as a node without one, and as
+    /// the subdivision does not decide on it ([`Search::implicit_start_points`]). The places on a patch are no finer
+    /// than the reach of its deviation, and the band about a crossing that explains the places beside it grows with
+    /// that reach: beyond the size of the node one place covers the rim, one solve finds one crossing, and the others
+    /// fall away (a plane crossing the line of a split of a NURBS patch three times against a leaf whose patch claimed
+    /// a deviation of 2.3 · 10² mm over 10 mm), so that the start points depended on the accuracy of the patch.
+    /// Rejected: a narrower band about a crossing, which cannot split a run of one place; every coarse patch (above
+    /// [`NODE_APPROXIMATION_SHARE`] of the node), which the leaves of the implicit way have where the exact enclosures
+    /// alone decide them, and which took the general intersection on guided lofts 30 % more Newton solves for the same
+    /// start points, beyond the budgets of the fillets of bug report 021225.
     ///
     /// Decision: the patches of the nodes, not the general intersection of the line with P over the leaves near it.
     /// That intersection probes the exact surface along the line (some 5 µs per evaluation of a guided loft): on the
@@ -1072,8 +1084,9 @@ impl Search<'_> {
                 .copied()
                 .filter(|&i| tree.bounds(i).space.intersects(&reach))
                 .collect();
-            let (patched, exact): (Vec<usize>, Vec<usize>) =
-                meeting.iter().partition(|&&i| tree.approximation(i).is_some());
+            let (patched, exact): (Vec<usize>, Vec<usize>) = meeting
+                .iter()
+                .partition(|&&i| tree.approximation(i).is_some() && !tree.bounds(i).deviation_exceeds_node());
             let mut general = exact;
             let mut buffers = ApproachBuffers::default();
             let mut open = if patched.is_empty() { Vec::new() } else { vec![(t0, t1)] };

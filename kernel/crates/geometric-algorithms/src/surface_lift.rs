@@ -17,7 +17,7 @@ use pm_geometry::{
     periods_meeting, representative_from, unroll,
 };
 use pm_numerics::{
-    Isolated, LINEAR_RESOLUTION, Lipschitz, Range, SolveError, Vec2, clamp_exact, compare_exact, is_sliver,
+    Isolated, LINEAR_RESOLUTION, Lipschitz, Range, Roots, SolveError, Vec2, clamp_exact, compare_exact, is_sliver,
     larger_exact, parameter_resolution_at, smaller_exact,
 };
 
@@ -215,8 +215,8 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
                 }
                 let mut next = Vec::with_capacity(kept.len());
                 for (x, y) in kept {
-                    let parts = within(c, x, y, axis, (lo, hi), period)
-                        .map_err(|_| IntersectionError::NotConverged(curve.eval(x)))?;
+                    let parts = within(c, x, y, axis, (lo, hi), period, 0.0);
+                    let parts = parts.map_err(|_| IntersectionError::NotConverged(curve.eval(x)))?;
                     next.extend(bridged(parts, (x, y), |t| {
                         shallow(c, s, t, axis, (lo, hi), period, tol)
                     }));
@@ -340,8 +340,11 @@ fn bridged(parts: Vec<(f64, f64)>, (x, y): (f64, f64), shallow: impl Fn(f64) -> 
 }
 
 /// True if the point of `pcurve` at t on `surface` lies within `tol` of the surface at the same point with coordinate
-/// `axis` clamped to [lo, hi] (modulo the period, where the coordinate is periodic).
-fn shallow(
+/// `axis` clamped to [lo, hi] (modulo the period, where the coordinate is periodic; an infinite bound clamps nothing).
+///
+/// # Preconditions
+/// lo ≤ hi; with a period both are finite.
+pub(crate) fn shallow(
     pcurve: &PCurve,
     surface: &Surface,
     t: f64,
@@ -383,56 +386,70 @@ fn shallow(
 
 /// The parts of [t0, t1] in which coordinate `axis` of `pcurve` lies in [lo, hi] (modulo the period, where the
 /// coordinate is periodic), ascending. The coordinate c crosses a bound where c(t) − level vanishes, for the levels
-/// lo + k · p and hi + k · p that the box of the coordinate over the range reaches (lo and hi without a period); the
-/// zeros are isolated with the bound of |c′| as the Lipschitz constant and refined by Newton ([`Lipschitz::isolate`]).
-/// Between two crossings the coordinate stays on one side, the bounds included, read off the middle of the longest
-/// run of the stretch that the isolation cleared of every level ([`clear_middle`]); a stretch without such a run lies
-/// on a level, which is inside. A touch of a level without a crossing changes no side (a coordinate within the
-/// resolution of a level is on it to the isolation, so the noise about a touch is no crossing). The parts keep t0 and
-/// t1 exactly where the curve is inside there, their other ends are the crossings, and a stretch not longer than the
-/// parameter resolution is a sliver and none. A range that is a sliver itself has no crossing to find: it is in or out
-/// by its start.
+/// lo + k · p and hi + k · p that the box of the coordinate over a span reaches (lo and hi without a period); the zeros
+/// are isolated span by span ([`PCurveEval::spans`]) with the bound of |c′| over the span as the Lipschitz constant and
+/// that of |c″| where the curve has one, and refined by Newton ([`Lipschitz::isolate_curved`]). Between two crossings
+/// the coordinate stays on one side, the bounds included, read off the middle of the longest run of the stretch that
+/// the isolation cleared of every level ([`clear_middle`]); a stretch without such a run lies on a level within its
+/// resolution: inside (the bounds included) where a neighbouring stretch is or where none has a side, outside between
+/// two outside. A touch of a level without a crossing changes no side (a coordinate within the resolution of a level is
+/// on it to the isolation, so the noise about a touch is no crossing), but the stretches on both sides of it are read
+/// apart: where a steep crossing showed as a touch, because its run of leaves ended within the resolution on one side,
+/// the side changes at the touch. The parts keep t0 and t1 exactly where the curve is inside there, their other ends
+/// are the crossings, and a stretch not longer than the parameter resolution is a sliver and none. A range that is a
+/// sliver itself has no crossing to find: it is in or out by its start.
 ///
 /// Decision: the isolation of numerics with the derivative bound of the curve, as every search for the zeros of a
 /// function of a curve parameter in this crate, and the side of a stretch from a place the isolation cleared, far from
-/// the levels. Rejected: toggling the side from the start of the range at every crossing, because a crossing within a
-/// rounding of an end of the range escapes the isolation where the curve meets the Lipschitz bound there (the rule of
-/// exclusion is strict in exact arithmetic only; a sinusoid touching a bound at the end of a piece did), and the side
-/// of the start then stood for the whole stretch. Rejected: the middle of the stretch, which is the touch itself
-/// where a stretch lies symmetrically about it: a circle of radius 25.4 in the plane of a rectangle 50.8 wide touches
-/// the far side at the middle of the arc between the other two sides, the rounding of the width of the rectangle (its
-/// side lay at 50.79999999999999) put that one point beyond the bound, and the whole arc fell out of the intersection
-/// of the plane and a tube. The leaves of the isolation are
-/// as wide as the parameter width over which c moves by at most the parameter resolution of the level (that
+/// the levels. Span by span, with the bounds of each: a fitted curve in the parameter plane of a sphere for a circle
+/// that passes its pole at 4.4 · 10⁻³ mm turns in u at 246 per unit of its parameter there and below 1 elsewhere, and
+/// one isolation over the whole circle with that bound gave up, and the whole intersection with it. Rejected: toggling
+/// the side from the start of the range at every crossing, because a crossing within a rounding of an end of the range
+/// escapes the isolation where the curve meets the Lipschitz bound there (the rule of exclusion is strict in exact
+/// arithmetic only; a sinusoid touching a bound at the end of a piece did), and the side of the start then stood for
+/// the whole stretch. Rejected: the middle of the stretch, which is the touch itself where a stretch lies symmetrically
+/// about it: a circle of radius 25.4 in the plane of a rectangle 50.8 wide touches the far side at the middle of the
+/// arc between the other two sides, the rounding of the width of the rectangle (its side lay at 50.79999999999999) put
+/// that one point beyond the bound, and the whole arc fell out of the intersection of the plane and a tube. The leaves
+/// of the isolation are as wide as the parameter width over which c moves by at most the resolution of the level (that
 /// resolution over the bound of |c′|, plus the resolution of t so that a leaf is wider than it): a dip across a level
-/// narrower than that moves the coordinate by less than its resolution and is no crossing. Rejected: halving the
-/// range with the conservative boxes of the curve down to the parameter resolution, where the middle of the last
-/// piece decided (a second isolation beside that of numerics, about forty boxes per crossing instead of a few Newton
-/// steps, without a floor for the width of a piece, so that a curve running along a bound within the rounding was
-/// halved along its whole length, and with a decision at the bound by the middle of a piece); and a closed form per
-/// kind of curve.
+/// narrower than that moves the coordinate by less than its resolution and is no crossing. The resolution of a level is
+/// its parameter resolution, or what the coordinate moves by over `min_width` of t where that is larger: a caller whose
+/// t measures the length of the curve in space and that decides in space with a tolerance passes the tolerance, so that
+/// a curve that runs along a level within it (a side of an intersection along the rim of a face) takes leaves of that
+/// length, not leaves down to the rounding, millions over a stretch of a tenth of a millimetre, at which the isolation
+/// gives up. Its crossings are then refined to the parameter resolution of their level in the bracket the isolation
+/// found, so that where they are does not depend on it. Rejected: halving the range with the conservative boxes of the
+/// curve down to the parameter resolution, where the middle of the last piece decided (a second isolation beside that
+/// of numerics, about forty boxes per crossing instead of a few Newton steps, without a floor for the width of a piece,
+/// so that a curve running along a bound within the rounding was halved along its whole length, and with a decision at
+/// the bound by the middle of a piece); and a closed form per kind of curve.
 ///
 /// # Preconditions
-/// t0 ≤ t1, both finite; lo ≤ hi, both finite; a period, if given, is positive and [lo, hi] does not cover it; the
-/// curve bounds its derivative over the range (the curves of closed forms in the parameter plane do: lines, conics,
-/// sinusoids and fitted splines).
+/// t0 ≤ t1, both finite; lo ≤ hi, an infinite one no bound (a range bounded on one side: no level there); a period,
+/// if given, is positive, both bounds are finite and [lo, hi] does not cover it; the curve bounds its derivative over
+/// the range (the curves of closed forms in the parameter plane do: lines, conics, sinusoids and fitted splines; so
+/// does a side of a traced intersection curve, by its pieces); `min_width` ≥ 0.
 ///
 /// # Errors
-/// [`SolveError::NotConverged`] where the refinement of a crossing does not converge ([`Roots::find_in`], which needs
-/// the coordinate to be NaN).
+/// [`SolveError::NotConverged`] where the isolation of a span gives up (the coordinate stays near a level over more
+/// leaves than it visits, [`pm_numerics::ISOLATION_MAX_PARTS`]) or the refinement of a crossing does not converge
+/// ([`Roots::find_in`], which needs the coordinate to be NaN).
 ///
 /// # Cost
-/// Per level about log₂((t1 − t0) / width) evaluations of the curve and the refinement per crossing; one allocation
-/// for the crossings and one for the parts.
+/// Per span its bounds, and per level that its box reaches about log₂((s1 − s0) / width) evaluations of the curve and
+/// the refinement per crossing (twice with a coarser resolution); one allocation each for the spans, the crossings and
+/// the parts.
 ///
 /// [`Roots::find_in`]: pm_numerics::Roots::find_in
-fn within(
+pub(crate) fn within(
     pcurve: &PCurve,
     t0: f64,
     t1: f64,
     axis: usize,
     (lo, hi): (f64, f64),
     period: Option<f64>,
+    min_width: f64,
 ) -> Result<Vec<(f64, f64)>, SolveError> {
     // The side of the coordinate c, the bounds included.
     let inside_at = |c: f64| {
@@ -452,49 +469,81 @@ fn within(
         let inside = inside_at(pcurve.eval(t0).component(axis));
         return Ok(if inside { vec![(t0, t1)] } else { Vec::new() });
     }
-    let bound = pcurve
-        .derivative_bound(t0, t1)
-        .expect("the curves of closed forms in the parameter plane bound their derivative")
-        .component(axis);
-    assert!(
-        bound.is_finite(),
-        "the curves of closed forms in the parameter plane have a finite bound of their derivative, got {bound}"
-    );
-    let levels: Vec<f64> = match period {
-        None => vec![lo, hi],
-        Some(p) => {
-            // The copies of lo and hi that the box of the coordinate over the range reaches, from the first at or
-            // above its minimum to the last at or below its maximum; a level outside the box has no zero.
-            let range = pcurve.bounding_box(t0, t1);
-            let reach = Range::new(range.min.component(axis), range.max.component(axis));
-            let mut levels = Vec::new();
-            for level in [lo, hi] {
-                levels.extend(periods_meeting(Range::point(level), reach, Some(p)).map(|k| level + k as f64 * p));
-            }
-            levels
-        }
-    };
-    let curvature = pcurve
-        .second_derivative_bound()
-        .map_or(f64::INFINITY, |b| b.component(axis));
     let mut crossings: Vec<f64> = Vec::new();
     let mut touches: Vec<(f64, f64)> = Vec::new();
-    for level in levels {
-        let resolution = parameter_resolution_at(level);
-        let width = resolution / bound
-            + parameter_resolution_at(larger_exact(
-                t0.abs(),
-                t1.abs(),
-                "magnitudes of the ends of one range, of which the larger gives the resolution; a tie changes nothing",
-            ));
-        let f = |t: f64| {
-            let d = pcurve.derivatives(t, 1);
-            (d.at(0).component(axis) - level, d.at(1).component(axis))
+    // The inner bounds of the spans, where each stretch between crossings is read again.
+    let mut joins: Vec<f64> = Vec::new();
+    for span in pcurve.spans(t0, t1).windows(2) {
+        let (s0, s1) = (span[0], span[1]);
+        if is_sliver(s0, s1) {
+            continue;
+        }
+        if compare_exact(
+            s0,
+            t0,
+            "the start of a span and of the range, the same number at the first",
+        ) == Ordering::Greater
+        {
+            joins.push(s0);
+        }
+        let bound = pcurve
+            .derivative_bound(s0, s1)
+            .expect("the curves of closed forms in the parameter plane bound their derivative")
+            .component(axis);
+        assert!(
+            bound.is_finite(),
+            "the curves of closed forms in the parameter plane have a finite bound of their derivative, got {bound}"
+        );
+        let curvature = pcurve
+            .derivative_bounds_to_fourth(s0, s1)
+            .map(|b| b[1])
+            .or_else(|| pcurve.second_derivative_bound())
+            .map_or(f64::INFINITY, |b| b.component(axis));
+        let levels: Vec<f64> = match period {
+            None => [lo, hi].into_iter().filter(|level| level.is_finite()).collect(),
+            Some(p) => {
+                // The copies of lo and hi that the box of the coordinate over the span reaches, from the first at or
+                // above its minimum to the last at or below its maximum; a level outside the box has no zero.
+                let range = pcurve.bounding_box(s0, s1);
+                let reach = Range::new(range.min.component(axis), range.max.component(axis));
+                let mut levels = Vec::new();
+                for level in [lo, hi] {
+                    levels.extend(periods_meeting(Range::point(level), reach, Some(p)).map(|k| level + k as f64 * p));
+                }
+                levels
+            }
         };
-        for place in Lipschitz::isolate_curved(f, t0, t1, (bound, curvature), width, resolution)? {
-            match place {
-                Isolated::Root { t, .. } => crossings.push(t),
-                Isolated::Touch(place) => touches.push((place.t0, place.t1)),
+        for level in levels {
+            let fine = parameter_resolution_at(level);
+            // What the coordinate moves by over `min_width` at most; a tie changes nothing.
+            let resolution = larger_exact(
+                fine,
+                min_width * bound,
+                "resolutions of a level, the coarser of which holds",
+            );
+            let width = resolution / bound
+                + parameter_resolution_at(larger_exact(
+                    s0.abs(),
+                    s1.abs(),
+                    "magnitudes of the ends of one span, of which the larger gives the resolution; a tie changes \
+                     nothing",
+                ));
+            let f = |t: f64| {
+                let d = pcurve.derivatives(t, 1);
+                (d.at(0).component(axis) - level, d.at(1).component(axis))
+            };
+            // The isolation to a coarser resolution than that of the level found its crossings only to that: each is
+            // refined in the bracket of its run.
+            let coarse =
+                compare_exact(resolution, fine, "a resolution and the one it is at least") == Ordering::Greater;
+            for place in Lipschitz::isolate_curved(f, s0, s1, (bound, curvature), width, resolution)? {
+                match place {
+                    Isolated::Root { enclosure, .. } if coarse => {
+                        crossings.push(Roots::find_in(f, enclosure.t0, enclosure.t1, fine)?);
+                    }
+                    Isolated::Root { t, .. } => crossings.push(t),
+                    Isolated::Touch(place) => touches.push((place.t0, place.t1)),
+                }
             }
         }
     }
@@ -505,27 +554,52 @@ fn within(
             "starts of the touches of several levels, put in order; a tie keeps their order",
         )
     });
+    // The side of each stretch between crossings is read where the isolation cleared it of every level, off them by
+    // more than a rounding; where it cleared nothing the curve runs along a level (inside then, the bounds included,
+    // and within the tolerance in space either way). A crossing within a rounding of an end of the range or of a span
+    // may escape the isolation (its rule of exclusion is strict in exact arithmetic only); the place cleared still
+    // tells the side, and the inner bounds of the spans part the stretches as the crossings do. So does the middle of
+    // each touch: a touch changes no side, and the stretches on both sides of it are one part again; but a steep
+    // crossing whose run of leaves ends within the resolution of the level on one side shows as a touch (one value
+    // beyond the resolution, the other within it), and the side changes there.
+    crossings.extend(joins);
+    crossings.extend(touches.iter().map(|&(a, b)| (a + b) / 2.0));
     crossings.sort_by(|a, b| {
         compare_exact(
             *a,
             *b,
-            "crossings of one curve with the levels, in the order of the parameter; two at one parameter are two \
-             levels met at once, which toggle twice",
+            "crossings and inner bounds of spans, in the order of the parameter; two at one parameter (two levels met \
+             at once, or a crossing at a bound of a span) leave a sliver between them",
         )
     });
-    // The side of each stretch between crossings is read where the isolation cleared it of every level, off them by
-    // more than a rounding; where it cleared nothing the curve runs along a level (inside then, the bounds included,
-    // and within the tolerance in space either way). A crossing within a rounding of an end of the range may escape
-    // the isolation (its rule of exclusion is strict in exact arithmetic only); the place cleared still tells the side.
     let mut ends = Vec::with_capacity(crossings.len() + 2);
     ends.push(t0);
     ends.extend(crossings);
     ends.push(t1);
+    // The side of each stretch that is no sliver where a place cleared of every level tells it; none where the
+    // touches cover the stretch.
+    let stretches: Vec<(f64, f64, Option<bool>)> = ends
+        .windows(2)
+        .filter(|w| !is_sliver(w[0], w[1]))
+        .map(|w| {
+            let side = clear_middle((w[0], w[1]), &touches).map(|t| inside_at(pcurve.eval(t).component(axis)));
+            (w[0], w[1], side)
+        })
+        .collect();
     let mut parts: Vec<(f64, f64)> = Vec::new();
-    for w in ends.windows(2) {
-        let (x, y) = (w[0], w[1]);
-        let inside = clear_middle((x, y), &touches).is_none_or(|t| inside_at(pcurve.eval(t).component(axis)));
-        if is_sliver(x, y) || !inside {
+    for (k, &(x, y, side)) in stretches.iter().enumerate() {
+        // A stretch that the touches cover lies on a level within its resolution: inside, the bounds included, where a
+        // neighbour is or where none has a side (the curve runs along a level over the whole range); outside between
+        // two outside, where the curve touches a bound from beyond it.
+        let inside = side.unwrap_or_else(|| {
+            let before = stretches[..k].iter().rev().find_map(|s| s.2);
+            let after = stretches[k + 1..].iter().find_map(|s| s.2);
+            match (before, after) {
+                (None, None) => true,
+                (before, after) => before == Some(true) || after == Some(true),
+            }
+        });
+        if !inside {
             continue;
         }
         match parts.last_mut() {
@@ -580,18 +654,18 @@ mod tests {
     #[test]
     fn within_finds_where_a_line_leaves_a_range_also_periodic() {
         let line = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)));
-        let parts = within(&line, -1.0, 10.0, 0, (2.0, 3.0), None).unwrap();
+        let parts = within(&line, -1.0, 10.0, 0, (2.0, 3.0), None, 0.0).unwrap();
         assert_eq!(parts.len(), 1, "{parts:?}");
         assert!((parts[0].0 - 2.0).abs() < 1e-10 && (parts[0].1 - 3.0).abs() < 1e-10);
         // Periodic with 2π: [2, 3] again at [2 + 2π, 3 + 2π].
-        let parts = within(&line, -1.0, 10.0, 0, (2.0, 3.0), Some(TAU)).unwrap();
+        let parts = within(&line, -1.0, 10.0, 0, (2.0, 3.0), Some(TAU), 0.0).unwrap();
         assert_eq!(parts.len(), 2, "{parts:?}");
         assert!((parts[1].0 - 2.0 - TAU).abs() < 1e-10);
         // A visit shorter than any sampling would see.
-        let parts = within(&line, -100.0, 100.0, 0, (2.0, 2.0 + 1e-6), None).unwrap();
+        let parts = within(&line, -100.0, 100.0, 0, (2.0, 2.0 + 1e-6), None, 0.0).unwrap();
         assert_eq!(parts.len(), 1);
         // Inside from the start.
-        let parts = within(&line, 2.5, 10.0, 0, (2.0, 3.0), None).unwrap();
+        let parts = within(&line, 2.5, 10.0, 0, (2.0, 3.0), None, 0.0).unwrap();
         assert_eq!(parts[0].0, 2.5);
     }
 
@@ -599,10 +673,45 @@ mod tests {
     fn a_crossing_at_the_middle_of_a_halving_is_found() {
         // u = t over [0, 2π] against [−π/2, π/2] modulo 2π: the crossings π/2 and 3π/2 are middles of the halving.
         let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
-        let parts = within(&line, 0.0, TAU, 0, (-FRAC_PI_2, FRAC_PI_2), Some(TAU)).unwrap();
+        let parts = within(&line, 0.0, TAU, 0, (-FRAC_PI_2, FRAC_PI_2), Some(TAU), 0.0).unwrap();
         assert_eq!(parts.len(), 2, "{parts:?}");
         assert!(
             (parts[0].1 - FRAC_PI_2).abs() < 1e-12 && (parts[1].0 - 1.5 * PI).abs() < 1e-12,
+            "{parts:?}"
+        );
+    }
+
+    #[test]
+    fn a_crossing_at_a_bound_of_a_span_parts_the_stretches_there() {
+        // v = sin t against v ≤ 0 over [−1, 1]: the crossing at t = 0 is a bound of the quarter turns, the spans of a
+        // circle; the stretches on both sides of it are read apart, inside before it.
+        let parts = within(&unit_circle(), -1.0, 1.0, 1, (-2.0, 0.0), None, 0.0).unwrap();
+        assert_eq!(parts.len(), 1, "{parts:?}");
+        assert!(parts[0].0 == -1.0 && parts[0].1.abs() < 1e-12, "{parts:?}");
+        // The whole circle, inside over the lower half turn, both of whose ends are bounds of spans: to the parameter
+        // resolution of the level 0.
+        let parts = within(&unit_circle(), 0.0, TAU, 1, (-2.0, 0.0), None, 0.0).unwrap();
+        assert_eq!(parts.len(), 1, "{parts:?}");
+        assert!(
+            (parts[0].0 - PI).abs() < 1e-11 && (parts[0].1 - TAU).abs() < 1e-11,
+            "{parts:?}"
+        );
+    }
+
+    #[test]
+    fn a_resolution_of_the_caller_isolates_coarser_and_refines_the_crossings_to_the_level() {
+        // u = t against [2, 3] with leaves of 0.1: the crossings still at 2 and 3 to the parameter resolution.
+        let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+        let parts = within(&line, 0.0, 10.0, 0, (2.0, 3.0), None, 0.1).unwrap();
+        assert_eq!(parts.len(), 1, "{parts:?}");
+        assert!(
+            (parts[0].0 - 2.0).abs() < 1e-14 && (parts[0].1 - 3.0).abs() < 1e-14,
+            "{parts:?}"
+        );
+        // A bound at infinity is none: u ≤ 3 over the whole line before 3.
+        let parts = within(&line, 0.0, 10.0, 0, (f64::NEG_INFINITY, 3.0), None, 0.1).unwrap();
+        assert!(
+            parts.len() == 1 && parts[0].0 == 0.0 && (parts[0].1 - 3.0).abs() < 1e-14,
             "{parts:?}"
         );
     }
@@ -615,7 +724,7 @@ mod tests {
     #[test]
     fn within_toggles_the_side_at_every_crossing_of_either_bound() {
         // v = sin t in [−0.5, 0.5]: inside at t = 0, out at π/6, in at 5π/6, out at 7π/6, in at 11π/6.
-        let parts = within(&unit_circle(), 0.0, TAU, 1, (-0.5, 0.5), None).unwrap();
+        let parts = within(&unit_circle(), 0.0, TAU, 1, (-0.5, 0.5), None, 0.0).unwrap();
         assert_eq!(parts.len(), 3, "{parts:?}");
         let expected = [
             (0.0, PI / 6.0),
@@ -630,10 +739,10 @@ mod tests {
     #[test]
     fn a_touch_of_a_bound_toggles_nothing() {
         // v = sin t reaches 1 at π/2 from inside: no crossing, the whole range.
-        let parts = within(&unit_circle(), 0.0, TAU, 1, (-2.0, 1.0), None).unwrap();
+        let parts = within(&unit_circle(), 0.0, TAU, 1, (-2.0, 1.0), None, 0.0).unwrap();
         assert_eq!(parts, vec![(0.0, TAU)], "from inside: the whole range");
         // It touches −1 at 3π/2 from outside: no crossing either, and the side of the stretch is that beside the touch.
-        let parts = within(&unit_circle(), 0.0, TAU, 1, (-2.0, -1.0), None).unwrap();
+        let parts = within(&unit_circle(), 0.0, TAU, 1, (-2.0, -1.0), None, 0.0).unwrap();
         assert!(parts.is_empty(), "from outside: nothing, {parts:?}");
     }
 
@@ -650,10 +759,10 @@ mod tests {
         let hi = 50.79999999999999;
         let top = circle_in_a_rectangle().eval((t0 + t1) / 2.0).y;
         assert!(top > hi, "the case needs the middle beyond the bound, got {top}");
-        let parts = within(&circle_in_a_rectangle(), t0, t1, 1, (0.0, hi), None).unwrap();
+        let parts = within(&circle_in_a_rectangle(), t0, t1, 1, (0.0, hi), None, 0.0).unwrap();
         assert_eq!(parts, vec![(t0, t1)], "from inside: the whole arc");
         // The same touch from outside: the middle lies on the bound, which is included, the arc does not.
-        let parts = within(&circle_in_a_rectangle(), t0, t1, 1, (50.8, 60.0), None).unwrap();
+        let parts = within(&circle_in_a_rectangle(), t0, t1, 1, (50.8, 60.0), None, 0.0).unwrap();
         assert!(parts.is_empty(), "from outside: nothing, {parts:?}");
     }
 
@@ -675,9 +784,9 @@ mod tests {
     fn a_curve_on_a_bound_lies_inside() {
         // u = t, v = 3 exactly on the bound hi = 3: a constant coordinate, no crossing, inside by its start.
         let line = PCurve::Line2(Line2::new(Vec2::new(0.0, 3.0), Vec2::X));
-        let parts = within(&line, -1.0, 1.0, 1, (2.0, 3.0), None).unwrap();
+        let parts = within(&line, -1.0, 1.0, 1, (2.0, 3.0), None, 0.0).unwrap();
         assert_eq!(parts, vec![(-1.0, 1.0)]);
-        let parts = within(&line, -1.0, 1.0, 1, (3.5, 4.0), None).unwrap();
+        let parts = within(&line, -1.0, 1.0, 1, (3.5, 4.0), None, 0.0).unwrap();
         assert!(parts.is_empty(), "{parts:?}");
     }
 
@@ -685,9 +794,9 @@ mod tests {
     fn a_range_that_is_a_sliver_is_in_or_out_by_its_start() {
         let line = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::X));
         let t = 2.5;
-        let parts = within(&line, t, t + 1e-14, 0, (2.0, 3.0), None).unwrap();
+        let parts = within(&line, t, t + 1e-14, 0, (2.0, 3.0), None, 0.0).unwrap();
         assert_eq!(parts, vec![(t, t + 1e-14)]);
-        let parts = within(&line, t, t + 1e-14, 0, (3.0, 4.0), None).unwrap();
+        let parts = within(&line, t, t + 1e-14, 0, (3.0, 4.0), None, 0.0).unwrap();
         assert!(parts.is_empty());
     }
 }

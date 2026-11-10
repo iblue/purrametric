@@ -266,8 +266,8 @@ ssi.clean | 9 start points, 8 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
 0: |r| = 1.101e-13
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 9.948e-14, sin θ = 1.0000
-ssi.guide | ahead: 25 nodes, step width 0.300 .. 0.301, ended by Boundary(7.328508570545827, None)
-ssi.guide | behind: 9 nodes, step width 0.300 .. 0.300, ended by Boundary(-2.446307799445977, None)
+ssi.guide | ahead: 25 nodes, step width 0.300 .. 0.301, ended by Boundary(7.328508570614629, None)
+ssi.guide | behind: 9 nodes, step width 0.300 .. 0.300, ended by Boundary(-2.446307795088267, None)
 ssi.branch | branch 0: intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 over [-2.4463, 7.3285], closed: false, seed 0.00000000000009947647864045814 from its start
 ssi.skip | start at [-2.7029148155888585, 30.507726840892097, -0.5270482649192081] lies on a branch already traced
 ssi.skip | start at [-3.153388896195967, 30.511162276951037, -0.9065834919649198] lies on a branch already traced
@@ -492,8 +492,8 @@ ssi.clean | 9 start points, 8 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
 0: |r| = 1.421e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.777e-14, sin θ = 1.0000
-ssi.guide | ahead: 25 nodes, step width 0.300 .. 0.301, ended by Boundary(7.321852430109954, None)
-ssi.guide | behind: 9 nodes, step width 0.300 .. 0.300, ended by Boundary(-2.451973939018164, None)
+ssi.guide | ahead: 25 nodes, step width 0.300 .. 0.301, ended by Boundary(7.321852437870762, None)
+ssi.guide | behind: 9 nodes, step width 0.300 .. 0.300, ended by Boundary(-2.4519739390095294, None)
 ssi.branch | branch 0: intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 over [-2.4520, 7.3219], closed: false, seed 0.000000000000017770505933182835 from its start
 ssi.skip | start at [-2.6348347141106743, 17.47256605801742, -0.4741575827363844] lies on a branch already traced
 ssi.skip | start at [-3.1610541185206227, 17.475764287100553, -0.9025245669591042] lies on a branch already traced
@@ -755,8 +755,8 @@ ssi.clean | 9 start points, 8 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
 0: |r| = 6.608e-13
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.161e-15, sin θ = 1.0000
-ssi.guide | ahead: 15 nodes, step width 0.300 .. 0.300, ended by Boundary(4.251712563108752, None)
-ssi.guide | behind: 19 nodes, step width 0.300 .. 0.301, ended by Boundary(-5.523103801722053, None)
+ssi.guide | ahead: 15 nodes, step width 0.300 .. 0.300, ended by Boundary(4.2517125630968735, None)
+ssi.guide | behind: 19 nodes, step width 0.300 .. 0.301, ended by Boundary(-5.523103802604936, None)
 ssi.branch | branch 0: intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 over [-5.5231, 4.2517], closed: false, seed 0.000000000000007160723346098895 from its start
 ssi.skip | start at [5.947051938968031, 35.68136201049303, 26.672948944401952] lies on a branch already traced
 ssi.skip | start at [4.489189528787164, 36.20101344006914, 28.41768655399169] lies on a branch already traced
@@ -984,8 +984,8 @@ ssi.clean | 9 start points, 8 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
 0: |r| = 3.268e-13
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.105e-15, sin θ = 1.0000
-ssi.guide | ahead: 14 nodes, step width 0.300 .. 0.300, ended by Boundary(4.161715926351938, None)
-ssi.guide | behind: 19 nodes, step width 0.300 .. 0.301, ended by Boundary(-5.612110450544588, None)
+ssi.guide | ahead: 14 nodes, step width 0.300 .. 0.300, ended by Boundary(4.16171592634343, None)
+ssi.guide | behind: 19 nodes, step width 0.300 .. 0.301, ended by Boundary(-5.6121104505968304, None)
 ssi.branch | branch 0: intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 over [-5.6121, 4.1617], closed: false, seed 0.000000000000007105427357601002 from its start
 ssi.skip | start at [7.1292698674036785, 23.53555206414432, 31.25367834737142] lies on a branch already traced
 ssi.skip | start at [5.673038625601633, 24.05269030557748, 32.993538640941935] lies on a branch already traced
@@ -1489,7 +1489,7 @@ num.newton | 2 unknowns, target 8.09e-9
 0: |r| = 4.547e-13
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8095
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 43 nodes, step width 0.153 .. 0.644, ended by Boundary(-13.884014353777193, None)
+ssi.guide | behind: 43 nodes, step width 0.153 .. 0.644, ended by Boundary(-13.88401435726632, None)
 ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 and torus R=62.79020747232717 r=36.61771631453519 over [-13.8840, 0.0000], closed: false, seed 0 from its start
 ssi.skip | start at [26.81576563071658, 24.999911642744536, 1.5279770282745864] lies on a branch already traced
 ssi.skip | start at [26.540809071511372, 25.262936819926384, 1.1352675787520012] lies on a branch already traced
@@ -1642,7 +1642,7 @@ ssi.clean | 6 start points, 6 after merging those within the tolerance
 num.newton | 2 unknowns, target 6.31e-9
 0: |r| = 9.024e-10
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.245e-9, sin θ = 0.6308
-ssi.guide | ahead: 20 nodes, step width 0.114 .. 0.218, ended by Boundary(3.0472335263851607, None)
+ssi.guide | ahead: 20 nodes, step width 0.114 .. 0.218, ended by Boundary(3.0472335276213918, None)
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 and cone r=53.09253207933743 half angle=0.47306616332456414 over [0.0000, 3.0472], closed: false, seed 0.000000001245261677706602 from its start
 ssi.skip | start at [21.59785020856578, 30.223225574899367, 1.5472705993915816] lies on a branch already traced
@@ -2302,7 +2302,7 @@ ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the 
 num.newton | 2 unknowns, target 1.42e-9
 0: |r| = 4.441e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.560e-15, sin θ = 0.1418
-ssi.guide | ahead: 48 nodes, step width 0.107 .. 0.361, ended by Boundary(8.605770109337538, None)
+ssi.guide | ahead: 48 nodes, step width 0.107 .. 0.361, ended by Boundary(8.60577010938732, None)
 ssi.guide | behind: 8 nodes, step width 0.000 .. 0.107, ended by Singular(-0.4267135106968709, Vec3 { x: -1.0138225860560854, y: 20.523548549880214, z: 0.0 })
 ssi.branch | branch 2: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [-0.4267, 8.6058], closed: false, seed 0.0000000000000035596458096434965 from its start
 ssi.skip | start at [-1.4664236097550123, 20.070490337475718, 0.0] lies on a branch already traced
@@ -2311,7 +2311,7 @@ num.newton | 2 unknowns, target 2.12e-9
 1: |r| = 4.441e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 6.014e-8, sin θ = 0.2116
 ssi.guide | ahead: 9 nodes, step width 0.000 .. 0.108, ended by Singular(0.6435634902414441, Vec3 { x: -1.0138209553692872, y: 20.52369795929045, z: 2.220446049250313e-16 })
-ssi.guide | behind: 24 nodes, step width 0.108 .. 0.148, ended by Boundary(-2.8634204922008157, None)
+ssi.guide | behind: 24 nodes, step width 0.108 .. 0.148, ended by Boundary(-2.863420492183971, None)
 ssi.branch | branch 3: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [-2.8634, 0.6436], closed: false, seed 0.00000006013553312349285 from its start
 ssi.skip | start at [-1.6195098038008044, 19.918987851358697, 0.0] lies on a branch already traced
 ssi.skip | start at [-1.6284540469427609, 21.126944970549495, 0.0] lies on a branch already traced
@@ -3329,7 +3329,7 @@ ssi.clean | 49 start points, 48 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.72e-9
 0: |r| = 3.339e-13
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.628e-13, sin θ = 0.9722
-ssi.guide | ahead: 52 nodes, step width 0.014 .. 0.359, ended by Boundary(8.20064485699875, None)
+ssi.guide | ahead: 52 nodes, step width 0.014 .. 0.359, ended by Boundary(8.20064485701683, None)
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and cone r=55.63268601928905 half angle=0.6399677252663631 over [0.0000, 8.2006], closed: false, seed 0.00000000000036278691030407756 from its start
 ssi.skip | start at [-3.965305129919799, 17.99421267245272, 4.045271803891353] lies on a branch already traced
@@ -3347,7 +3347,7 @@ num.newton | 2 unknowns, target 8.72e-9
 0: |r| = 2.631e-12
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8721
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 30 nodes, step width 0.103 .. 0.149, ended by Boundary(-3.4752556920554905, None)
+ssi.guide | behind: 30 nodes, step width 0.103 .. 0.149, ended by Boundary(-3.475255692626458, None)
 ssi.branch | branch 1: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and cone r=55.63268601928905 half angle=0.6399677252663631 over [-3.4753, 0.0000], closed: false, seed 0 from its start
 ssi.skip | start at [-4.081927936455422, 18.295788290375437, -0.5320180982169302] lies on a branch already traced
 ssi.skip | start at [-4.081015468265803, 22.59629425686918, -0.6240741148720967] lies on a branch already traced
@@ -3596,13 +3596,13 @@ num.newton | 2 unknowns, target 1.14e-9
 1: |r| = 2.681e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.313e-7, sin θ = 0.1140
 ssi.guide | ahead: 11 nodes, step width 0.000 .. 0.106, ended by Singular(0.34245142520516464, Vec3 { x: 6.8522476442200055, y: 26.37964292544022, z: 30.18115570028053 })
-ssi.guide | behind: 52 nodes, step width 0.032 .. 0.361, ended by Boundary(-8.686723518362214, None)
+ssi.guide | behind: 52 nodes, step width 0.032 .. 0.361, ended by Boundary(-8.68672351846748, None)
 ssi.branch | branch 2: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [-8.6867, 0.3425], closed: false, seed 0.00000013125936987531208 from its start
 ssi.skip | start at [7.233012357067404, 25.97779611002942, 30.133606095485113] lies on a branch already traced
 num.newton | 2 unknowns, target 1.84e-9
 0: |r| = 1.776e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.1841
-ssi.guide | ahead: 28 nodes, step width 0.033 .. 0.146, ended by Boundary(2.9511802318149156, None)
+ssi.guide | ahead: 28 nodes, step width 0.033 .. 0.146, ended by Boundary(2.951180223839474, None)
 ssi.guide | behind: 13 nodes, step width 0.001 .. 0.108, ended by Singular(-0.558175944799935, Vec3 { x: 6.852221618255228, y: 26.379812613185244, z: 30.181097245184468 })
 ssi.branch | branch 3: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and plane over [-0.5582, 2.9512], closed: false, seed 0 from its start
 ssi.skip | start at [7.380507033118415, 25.823145830395227, 30.114748496495704] lies on a branch already traced
@@ -4594,14 +4594,14 @@ ssi.clean | 48 start points, 47 after merging those within the tolerance
 num.newton | 2 unknowns, target 2.52e-10
 0: |r| = 4.641e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 8.882e-16, sin θ = 0.0252
-ssi.guide | ahead: 53 nodes, step width 0.046 .. 0.366, ended by Boundary(8.200644843316548, None)
+ssi.guide | ahead: 53 nodes, step width 0.046 .. 0.366, ended by Boundary(8.20064484350454, None)
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and cone r=55.63268601928905 half angle=0.6399677252663631 over [0.0000, 8.2006], closed: false, seed 0.0000000000000008881784197001252 from its start
 num.newton | 2 unknowns, target 2.52e-10
 0: |r| = 2.672e-11
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.105e-15, sin θ = 0.0252
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 33 nodes, step width 0.046 .. 0.143, ended by Boundary(-3.4752556860111943, None)
+ssi.guide | behind: 33 nodes, step width 0.046 .. 0.143, ended by Boundary(-3.475255687708258, None)
 ssi.branch | branch 1: intersection of blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 and cone r=55.63268601928905 half angle=0.6399677252663631 over [-3.4753, 0.0000], closed: false, seed 0.000000000000007105427357601002 from its start
 ssi.skip | start at [5.655026958860869, 27.603264255825373, 34.08437414825134] lies on a branch already traced
 ssi.skip | start at [5.629579319002169, 27.82158305102473, 33.99502202164257] lies on a branch already traced
@@ -5224,8 +5224,8 @@ ssi.clean | 18 start points, 18 after merging those within the tolerance
 num.newton | 2 unknowns, target 5.53e-9
 0: |r| = 2.406e-10
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 4.253e-10, sin θ = 0.5531
-ssi.guide | ahead: 12 nodes, step width 0.154 .. 0.536, ended by Boundary(3.3414729202273916, None)
-ssi.guide | behind: 29 nodes, step width 0.153 .. 0.645, ended by Boundary(-10.542569656631422, None)
+ssi.guide | ahead: 12 nodes, step width 0.154 .. 0.536, ended by Boundary(3.3414729352915087, None)
+ssi.guide | behind: 29 nodes, step width 0.153 .. 0.645, ended by Boundary(-10.542569657658126, None)
 ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 and torus R=62.79020747232717 r=36.61771631453519 over [-10.5426, 3.3415], closed: false, seed 0.00000000042527475448328065 from its start
 ssi.skip | start at [23.694638033332332, 32.92906391739457, 14.777437585455658] lies on a branch already traced
 ssi.skip | start at [24.71667548437739, 32.7840910668712, 15.464202194216261] lies on a branch already traced
@@ -5350,8 +5350,8 @@ ssi.clean | 5 start points, 5 after merging those within the tolerance
 num.newton | 2 unknowns, target 4.42e-9
 0: |r| = 3.352e-9
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.610e-9, sin θ = 0.4419
-ssi.guide | ahead: 9 nodes, step width 0.123 .. 0.257, ended by Boundary(1.5644751538196393, None)
-ssi.guide | behind: 10 nodes, step width 0.122 .. 0.228, ended by Boundary(-1.4827586273407012, None)
+ssi.guide | ahead: 9 nodes, step width 0.123 .. 0.257, ended by Boundary(1.5644751567510173, None)
+ssi.guide | behind: 10 nodes, step width 0.122 .. 0.228, ended by Boundary(-1.4827586319022845, None)
 ssi.branch | branch 0: intersection of blend along intersection of blend along line and cone r=77.45747678574389 half angle=0.9308286015285332 and cone r=53.09253207933743 half angle=0.47306616332456414 over [-1.4828, 1.5645], closed: false, seed 0.000000007610276617990726 from its start
 ssi.skip | start at [24.326752379405516, 32.86549234314538, 14.442662557540897] lies on a branch already traced
 ssi.skip | start at [25.06850722622455, 32.80710771142126, 14.864043808563451] lies on a branch already traced
