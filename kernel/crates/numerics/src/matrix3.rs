@@ -1,10 +1,20 @@
-//! The dense 3×3 matrix of fixed size, for transforms.
+//! The dense 3×3 matrix of fixed size, for transforms and tensors.
 //!
-//! Comparisons with operators: a determinant against exactly 0, the matrix that has no inverse.
+//! Comparisons with operators: a determinant against exactly 0, the matrix that has no inverse; in the eigenvalues of
+//! a symmetric matrix an entry off the diagonal against the rounding of the entries beside it, the order of the
+//! eigenvalues, the component of an axis that gives it its sense, and the handedness of the axes.
 
+use std::cmp::Ordering;
 use std::ops::Mul;
 
+use crate::math::sqrt;
 use crate::vector::Vec3;
+
+/// The most sweeps of the Jacobi iteration over the three entries off the diagonal of a symmetric 3×3 matrix
+/// ([`Mat3::symmetric_eigen`]). The iteration converges quadratically once those entries are small, and a matrix of
+/// doubles is diagonal to rounding after five or six sweeps; sixteen is a bound that only a matrix with an entry that
+/// is no number reaches. Depends on the size of the matrix alone.
+const JACOBI_SWEEPS: usize = 16;
 
 /// A dense 3×3 matrix, row by row.
 ///
@@ -89,6 +99,123 @@ impl Mat3 {
         ];
         Some(Mat3 { values: adjugate } * (1.0 / det))
     }
+
+    /// The eigenvalues and the eigenvectors of a symmetric matrix, e.g. the principal moments and axes of an inertia
+    /// tensor: A = V · diag(λ) · Vᵀ with the axes as the columns of V.
+    ///
+    /// By the cyclic Jacobi iteration: plane rotations that each make one entry off the diagonal zero, until all
+    /// three are zero against the rounding of the diagonal entries beside them. The iteration starts from the axes of
+    /// the coordinate system and turns only as far as the matrix asks: a diagonal matrix keeps them, and so does every
+    /// plane in which the matrix has two equal eigenvalues and no entry off the diagonal.
+    ///
+    /// Decision: the Jacobi iteration, not the roots of the characteristic polynomial. The cubic loses half the
+    /// digits where two eigenvalues lie close together, the usual case of a symmetric part, and gives no axes; the
+    /// rotations keep the axes orthogonal to rounding whatever the eigenvalues are.
+    ///
+    /// # Returns
+    /// The eigenvalues in ascending order and, in the same order, their unit eigenvectors, pairwise perpendicular
+    /// and right-handed (the third is the first × the second). Equal eigenvalues keep the order of the axes they
+    /// started from. The first two eigenvectors have their component of the largest magnitude positive (the first
+    /// such on a tie); the third has the sense that makes the three right-handed.
+    ///
+    /// # Preconditions
+    /// All entries are finite; the upper triangle defines the symmetric matrix. Its eigenvalues are representable
+    /// as finite doubles.
+    ///
+    /// # Cost
+    /// O(1): at most [`JACOBI_SWEEPS`] sweeps of three rotations, a square root each; no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Mat3, Vec3};
+    ///
+    /// // 2 on the diagonal and 1 beside it in the plane of x and y: the eigenvalues 1 and 3 along the diagonals of
+    /// // that plane, and 5 along z.
+    /// let a = Mat3::from_rows(Vec3::new(2.0, 1.0, 0.0), Vec3::new(1.0, 2.0, 0.0), Vec3::new(0.0, 0.0, 5.0));
+    /// let (values, axes) = a.symmetric_eigen();
+    /// for (value, expected) in values.iter().zip([1.0, 3.0, 5.0]) {
+    ///     assert!((value - expected).abs() < 1e-12);
+    /// }
+    /// let diagonal = Vec3::new(1.0, -1.0, 0.0) * 0.5_f64.sqrt();
+    /// assert!(axes[0].dist(diagonal) < 1e-12);
+    /// assert!(axes[2].dist(Vec3::Z) < 1e-12);
+    /// ```
+    pub fn symmetric_eigen(&self) -> ([f64; 3], [Vec3; 3]) {
+        let v = &self.values;
+        assert!(
+            v.iter().all(|x| x.is_finite()),
+            "the eigenvalues of a matrix need finite entries, got {self:?}"
+        );
+        // Normalize before squaring or subtracting: finite entries alone do not keep Jacobi's intermediate
+        // products finite, or above underflow for small tensors. A zero matrix keeps the coordinate axes.
+        let scale = v.iter().fold(0.0_f64, |largest, entry| largest.max(entry.abs()));
+        let scale = if scale == 0.0 { 1.0 } else { scale };
+        let v = v.map(|entry| entry / scale);
+        // The symmetric matrix by its upper triangle, and the axes as the rows of `axes`.
+        let mut a = [[v[0], v[1], v[2]], [v[1], v[4], v[5]], [v[2], v[5], v[8]]];
+        let mut axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        for _ in 0..JACOBI_SWEEPS {
+            let mut turned = false;
+            for (p, q) in [(0, 1), (0, 2), (1, 2)] {
+                let off = a[p][q];
+                // An entry that no longer changes the entries of the diagonal beside it is zero.
+                if off.abs() <= f64::EPSILON * (a[p][p].abs() + a[q][q].abs()) {
+                    a[p][q] = 0.0;
+                    a[q][p] = 0.0;
+                    continue;
+                }
+                turned = true;
+                // The rotation by the angle φ with tan 2φ = 2·a_pq / (a_qq − a_pp), by its tangent t: the smaller
+                // root of t² + 2θt − 1 = 0, so that the rotation is at most an eighth of a turn.
+                let theta = (a[q][q] - a[p][p]) / (2.0 * off);
+                let sense = if theta >= 0.0 { 1.0 } else { -1.0 };
+                let t = sense / (theta.abs() + sqrt(theta * theta + 1.0));
+                let c = 1.0 / sqrt(t * t + 1.0);
+                let s = t * c;
+                let r = 3 - p - q;
+                a[p][p] -= t * off;
+                a[q][q] += t * off;
+                a[p][q] = 0.0;
+                a[q][p] = 0.0;
+                let (arp, arq) = (a[r][p], a[r][q]);
+                a[r][p] = c * arp - s * arq;
+                a[p][r] = a[r][p];
+                a[r][q] = s * arp + c * arq;
+                a[q][r] = a[r][q];
+                let (xp, xq) = (axes[p], axes[q]);
+                axes[p] = xp * c - xq * s;
+                axes[q] = xp * s + xq * c;
+            }
+            if !turned {
+                break;
+            }
+        }
+        let mut order = [0, 1, 2];
+        order.sort_by(|&i, &j| a[i][i].partial_cmp(&a[j][j]).unwrap_or(Ordering::Equal));
+        let values = order.map(|i| a[i][i] * scale);
+        assert!(
+            values.iter().all(|value| value.is_finite()),
+            "the eigenvalues must be representable"
+        );
+        let sensed = |axis: Vec3| {
+            let parts = [axis.x, axis.y, axis.z];
+            let mut largest = parts[0];
+            for part in parts {
+                if part.abs() > largest.abs() {
+                    largest = part;
+                }
+            }
+            if largest < 0.0 { -axis } else { axis }
+        };
+        let (first, second) = (sensed(axes[order[0]]), sensed(axes[order[1]]));
+        let third = axes[order[2]];
+        let third = if first.cross(second).dot(third) < 0.0 {
+            -third
+        } else {
+            third
+        };
+        (values, [first, second, third])
+    }
 }
 
 impl Mul<Vec3> for Mat3 {
@@ -159,6 +286,102 @@ mod tests {
         for (a, b) in product.values.iter().zip(Mat3::IDENTITY.values) {
             assert!((a - b).abs() <= 4.0 * f64::EPSILON);
         }
+    }
+
+    /// Asserts that `values` and `axes` are the eigenvalues and unit eigenvectors of the symmetric `a`, ascending,
+    /// perpendicular and right-handed.
+    fn assert_eigen(a: &Mat3, values: [f64; 3], axes: [Vec3; 3]) {
+        let scale = a.values.iter().fold(1.0_f64, |m, x| m.max(x.abs()));
+        assert!(values[0] <= values[1] && values[1] <= values[2], "{values:?}");
+        for (value, axis) in values.iter().zip(axes) {
+            assert!((axis.length() - 1.0).abs() < 1e-14);
+            assert!(
+                (*a * axis).dist(axis * *value) < 1e-13 * scale,
+                "{value} along {axis:?}"
+            );
+        }
+        assert!(axes[0].dot(axes[1]).abs() < 1e-14 && axes[1].dot(axes[2]).abs() < 1e-14);
+        assert!(axes[0].cross(axes[1]).dist(axes[2]) < 1e-14, "right-handed");
+    }
+
+    #[test]
+    fn a_diagonal_matrix_has_its_entries_as_eigenvalues_along_the_axes() {
+        let a = Mat3::from_rows(Vec3::X * 7.0, Vec3::Y * 2.0, Vec3::Z * 5.0);
+        let (values, axes) = a.symmetric_eigen();
+        assert_eq!(values, [2.0, 5.0, 7.0]);
+        assert_eq!(axes, [Vec3::Y, Vec3::Z, Vec3::X]);
+        // Equal eigenvalues keep the axes in their order: a multiple of the identity has the axes of the world.
+        let (values, axes) = (Mat3::IDENTITY * 3.0).symmetric_eigen();
+        assert_eq!(values, [3.0; 3]);
+        assert_eq!(axes, [Vec3::X, Vec3::Y, Vec3::Z]);
+        // Two equal eigenvalues in the plane of x and z, the third below them.
+        let a = Mat3::from_rows(Vec3::X * 4.0, Vec3::Y, Vec3::Z * 4.0);
+        assert_eq!(a.symmetric_eigen(), ([1.0, 4.0, 4.0], [Vec3::Y, Vec3::X, -Vec3::Z]));
+    }
+
+    #[test]
+    fn a_turned_diagonal_matrix_gives_back_its_eigenvalues_and_axes() {
+        // The general case against the special one: R · diag(1, 4, 9) · Rᵀ for a rotation R about an oblique axis.
+        let diagonal = Mat3::from_rows(Vec3::X, Vec3::Y * 4.0, Vec3::Z * 9.0);
+        let turn = crate::Transform::from_rotation(Vec3::new(1.0, -2.0, 0.5), 0.7).linear();
+        let a = turn * diagonal * turn.transposed();
+        let (values, axes) = a.symmetric_eigen();
+        assert_eigen(&a, values, axes);
+        for (value, expected) in values.iter().zip([1.0, 4.0, 9.0]) {
+            assert!((value - expected).abs() < 1e-13, "{values:?}");
+        }
+        for (k, axis) in axes.iter().enumerate() {
+            assert!(
+                axis.cross(turn.column(k)).length() < 1e-13,
+                "axis {k} lies along the turned axis"
+            );
+        }
+    }
+
+    #[test]
+    fn symmetric_matrices_of_every_kind_have_their_eigenvalues() {
+        let matrices = [
+            // Full, with eigenvalues apart.
+            [4.0, 1.0, -2.0, 3.0, 0.5, -1.0],
+            // Two eigenvalues close together: a part nearly symmetric about an axis.
+            [5.0, 1e-9, 0.0, 5.0, 2e-9, 1.0],
+            // Negative and zero eigenvalues, which an inertia tensor does not have but a symmetric matrix may.
+            [0.0, 2.0, 0.0, 0.0, 0.0, -3.0],
+            // Entries of very different sizes.
+            [1e9, 3.0, 1e-3, 2.0, 5e-4, 1e-6],
+        ];
+        for [xx, xy, xz, yy, yz, zz] in matrices {
+            let a = Mat3::from_rows(Vec3::new(xx, xy, xz), Vec3::new(xy, yy, yz), Vec3::new(xz, yz, zz));
+            let (values, axes) = a.symmetric_eigen();
+            assert_eigen(&a, values, axes);
+            let trace: f64 = values.iter().sum();
+            assert!((trace - (xx + yy + zz)).abs() <= 1e-13 * (xx.abs() + yy.abs() + zz.abs()).max(1.0));
+        }
+    }
+
+    #[test]
+    fn symmetric_eigen_is_independent_of_the_scale_of_the_tensor() {
+        let a = Mat3::from_rows(
+            Vec3::new(4.0, 1.0, -2.0),
+            Vec3::new(1.0, 3.0, 0.5),
+            Vec3::new(-2.0, 0.5, 2.0),
+        );
+        let (expected, expected_axes) = a.symmetric_eigen();
+        for scale in [1e-300, 1e300] {
+            let (values, axes) = (a * scale).symmetric_eigen();
+            for i in 0..3 {
+                assert!((values[i] / scale - expected[i]).abs() < 1e-13);
+                assert!(axes[i].dist(expected_axes[i]) < 1e-13);
+            }
+        }
+        let zero = Mat3::IDENTITY * 0.0;
+        assert_eq!(zero.symmetric_eigen(), ([0.0; 3], [Vec3::X, Vec3::Y, Vec3::Z]));
+    }
+
+    #[test]
+    #[should_panic(expected = "finite entries")]
+    fn the_eigenvalues_of_a_matrix_with_an_entry_that_is_no_number_are_a_bug() {
+        Mat3::from_rows(Vec3::new(f64::NAN, 0.0, 0.0), Vec3::Y, Vec3::Z).symmetric_eigen();
     }
 
     #[test]

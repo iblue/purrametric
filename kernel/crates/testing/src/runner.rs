@@ -14,6 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use pm_analysis::MeasureError;
 use pm_analysis::prelude::*;
 use pm_api::errors::error_view;
 use pm_api::file::{OpenedPart, read_part, write_bug};
@@ -21,7 +22,7 @@ use pm_api::names::NameTable;
 use pm_api::{BugFile, BugId, BugSink, Clock, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 use pm_errors::Bug;
 use pm_features::{Feature, FeatureError, FeatureFailure, Part, State};
-use pm_numerics::{MAX_LOCAL_TOL, StableHasher, Transform, Vec3, compare_exact};
+use pm_numerics::{MAX_LOCAL_TOL, MEASURE_ACCURACY, StableHasher, Transform, Vec3, compare_exact};
 use pm_operations::OperationsWorld;
 use pm_oriented_geometry::prelude::*;
 use pm_protocol::testing::{
@@ -42,11 +43,11 @@ use crate::test::{Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENS
 /// upper bound of the local tolerances, in opposite directions together twice that.
 pub const SHAPE_DISTANCE: f64 = 2.0 * MAX_LOCAL_TOL;
 
-/// The accuracy of the mass properties and the area of a test, relative to the box of the body: a volume to
-/// `MASS_TARGET` · L³, an area to `MASS_TARGET` · L², L the diagonal of the box. Small against A · `SHAPE_DISTANCE`, so
-/// that the quadrature uses up hardly any of the tolerance of the volume. Deviation: relative to the diagonal instead
-/// of the volume of the box, so that a flat sheet, whose box has no volume, has a target too.
-pub const MASS_TARGET: f64 = 1e-9;
+/// The accuracy of the mass properties and the area of a test, relative to the box of the body: that of every
+/// measurement of the kernel ([`MEASURE_ACCURACY`]), a volume to `MASS_TARGET` · L³, an area to `MASS_TARGET` · L², L
+/// the diagonal of the box. Small against A · `SHAPE_DISTANCE`, so that the quadrature uses up hardly any of the
+/// tolerance of the volume.
+pub const MASS_TARGET: f64 = MEASURE_ACCURACY;
 
 /// The allowed relative deviation of an area. Provisional until the part tests calibrate it: an area has no bound
 /// from the distance of the shapes (it grows with the curvature), so it is set well above the quadrature (a thousand
@@ -666,25 +667,18 @@ fn hash(state: &State) -> String {
 pub(crate) fn figures(body: BodyRef<'_>) -> Result<BodySnapshot, TestFailure> {
     let name = body.name().to_text();
     let bounds = body.bounding_box(&Transform::IDENTITY);
-    let size = bounds.diagonal();
-    let unconverged = |what: &str| failure(format!("{name}: the {what} does not converge"));
-    let (area_target, mass_target) = (MASS_TARGET * size * size, MASS_TARGET * size * size * size);
     let solid = body.kind() == BodyKind::Solid;
-    // A solid is measured in one pass; only if that fails are the area and the mass properties taken apart, to tell
-    // which of them does not converge.
-    let (area, volume, centroid) = if solid {
-        match body.area_and_mass_properties(area_target, mass_target) {
-            Ok((area, m)) => (area, m.volume, m.centroid),
-            Err(_) => {
-                body.area(area_target).map_err(|_| unconverged("area"))?;
-                body.mass_properties(mass_target)
-                    .map_err(|_| unconverged("mass properties"))?;
-                unreachable!("the area and the mass properties together fail exactly when one of them fails");
-            }
-        }
-    } else {
-        let area = body.area(area_target).map_err(|_| unconverged("area"))?;
-        (area, 0.0, bounds.center())
+    let measured = body.measure().map_err(|error| {
+        let what = match error {
+            MeasureError::Area => "area",
+            MeasureError::MassProperties => "mass properties",
+        };
+        failure(format!("{name}: the {what} does not converge"))
+    })?;
+    // A sheet has no volume; its place is the centre of its box.
+    let (area, volume, centroid) = match measured.mass {
+        Some(mass) => (measured.area, mass.volume, mass.centroid),
+        None => (measured.area, 0.0, bounds.center()),
     };
     let mut genus = 0;
     for shell in body.shells() {

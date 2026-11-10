@@ -113,7 +113,16 @@ anchor: [number, number, number] | null, } | { "type": "inspect",
 /**
  * The object.
  */
-object: NameId, } | { "type": "resync", 
+object: NameId, } | { "type": "massProperties", 
+/**
+ * The bodies; empty for every body of the part.
+ */
+bodies: Array<NameId>, 
+/**
+ * The density of every solid: a mass per mm³, above 0, in a unit of mass of the UI's choice, in which the
+ * masses and the moments of inertia of the reply come (e.g. 0.001 g/mm³ for water, and grams back).
+ */
+density: number, } | { "type": "resync", 
 /**
  * The nodes of the names and of every name they embed, by the numbers of the session that sent them.
  */

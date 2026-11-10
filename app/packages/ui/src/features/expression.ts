@@ -1,13 +1,20 @@
 // What the user types as the value of a dimension: a number or an expression with units, e.g. `25,4`, `1in`,
 // `2*(10+5)`, `sqrt(2)*10mm` or `90-30deg`. It knows + − * / ^ (power), parentheses, a leading minus, `pi`, `sqrt`,
 // `sin`, `cos` and `tan` (of degrees), a decimal comma or point, and the units mm, cm, m and in for lengths, deg and °
-// for angles; a length comes out in millimetres, an angle in degrees.
+// for angles; a length comes out in millimetres, an angle in degrees. A density is a plain number of grams per cubic
+// centimetre and takes no unit; its wire value is in grams per cubic millimetre.
 
-/** Whether an expression is a length or an angle: the units it may use and the unit its result is in. */
-export type ExpressionUnit = 'length' | 'angle';
+/**
+ * Whether an expression is a length, an angle or a density: the units it may use and the unit its result is in. A
+ * density has none to use; it is entered and shown in g/cm³, sent in g/mm³.
+ */
+export type ExpressionUnit = 'length' | 'angle' | 'density';
 
 /** Millimetres per centimetre. */
 const MM_PER_CM = 10;
+
+/** Cubic millimetres per cubic centimetre, for densities entered in g/cm³ and sent in g/mm³. */
+const MM3_PER_CM3 = MM_PER_CM ** 3;
 
 /** Millimetres per metre. */
 const MM_PER_M = 1000;
@@ -192,23 +199,23 @@ export function evaluateExpression(text: string, unit: ExpressionUnit): number |
 }
 
 /**
- * A value on the wire in the unit it is entered in: degrees for angles (radians on the wire), millimetres for lengths.
+ * A wire value in its input unit: degrees for angles, millimetres for lengths, g/cm³ for densities (g/mm³ on the wire).
  *
  * # Preconditions
  * None.
  */
 export function displayValue(unit: ExpressionUnit, value: number): number {
-  return unit === 'angle' ? value / RADIANS_PER_DEGREE : value;
+  return unit === 'density' ? value * MM3_PER_CM3 : unit === 'angle' ? value / RADIANS_PER_DEGREE : value;
 }
 
 /**
- * The value on the wire of an entered value: radians for angles (entered in degrees), millimetres for lengths.
+ * The wire value of an entered value: radians for angles, millimetres for lengths, g/mm³ for densities.
  *
  * # Preconditions
  * None.
  */
 export function wireValue(unit: ExpressionUnit, entered: number): number {
-  return unit === 'angle' ? entered * RADIANS_PER_DEGREE : entered;
+  return unit === 'density' ? entered / MM3_PER_CM3 : unit === 'angle' ? entered * RADIANS_PER_DEGREE : entered;
 }
 
 /**

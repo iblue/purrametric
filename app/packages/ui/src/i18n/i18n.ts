@@ -57,6 +57,36 @@ export function formatNumber(locale: Locale, value: number): string {
 }
 
 /**
+ * The significant digits a measured value is shown with: six, what a mass or a moment of inertia is read to, where
+ * the kernel computes about nine. Numbers of very different sizes (a mass in grams beside moments in g·mm²) keep
+ * their leading digits that way, which a fixed number of digits after the point does not give.
+ */
+export const MEASURE_SIGNIFICANT_DIGITS = 6;
+
+/**
+ * The most digits after the point of a measured value: nine, the accuracy of a measurement relative to a body a
+ * millimetre across, below which the digits are those of the quadrature.
+ */
+export const MEASURE_MAX_FRACTION_DIGITS = 9;
+
+/**
+ * Formats measured values that belong together (the coordinates of a point, the entries of a tensor, or one value
+ * alone) with one number of digits after the point: as many as show the largest of them with
+ * `MEASURE_SIGNIFICANT_DIGITS` significant digits, at most `MEASURE_MAX_FRACTION_DIGITS`. So the values of a group
+ * line up, and one that is zero up to the rounding of the others shows as 0 instead of its noise, without a sign.
+ *
+ * # Preconditions
+ * The values are finite.
+ */
+export function formatMeasures(locale: Locale, values: readonly number[]): string[] {
+  const largest = values.reduce((scale, value) => Math.max(scale, Math.abs(value)), 0);
+  const leading = largest > 0 ? Math.floor(Math.log10(largest)) : 0;
+  const digits = Math.min(Math.max(MEASURE_SIGNIFICANT_DIGITS - 1 - leading, 0), MEASURE_MAX_FRACTION_DIGITS);
+  const format = new Intl.NumberFormat(locale, { maximumFractionDigits: digits, signDisplay: 'negative' });
+  return values.map((value) => format.format(value));
+}
+
+/**
  * A list of texts as the language writes it, e.g. `A, B and C`.
  *
  * # Preconditions

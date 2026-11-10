@@ -38,12 +38,12 @@ export function Section({ title, icon, children }: SectionProps) {
   );
 }
 
-/** Properties of a field of a length or an angle. */
+/** Properties of a field of a length, an angle or a density. */
 export interface MeasureFieldProps {
   readonly label: MessageKey;
-  /** Whether the value is a length (millimetres) or an angle (degrees on the page, radians in the value). */
+  /** The quantity and its input unit: mm, degrees or g/cm³; angles and densities are converted for the wire. */
   readonly unit: ExpressionUnit;
-  /** The value on the wire: millimetres or radians. */
+  /** The value on the wire: millimetres, radians or g/mm³. */
   readonly value: number;
   /** Called with every valid value the user types: one of `range`, on the wire. */
   readonly change: (value: number) => void;
@@ -56,7 +56,11 @@ export interface MeasureFieldProps {
 }
 
 /** The unit shown in a field of each kind of value. */
-export const UNIT_LABELS: Readonly<Record<ExpressionUnit, MessageKey>> = { length: 'unit.mm', angle: 'unit.deg' };
+export const UNIT_LABELS: Readonly<Record<ExpressionUnit, MessageKey>> = {
+  length: 'unit.mm',
+  angle: 'unit.deg',
+  density: 'unit.gPerCm3',
+};
 
 /**
  * Steps the value by the wheel turned over the input (see `WheelSteps` and `stepped`): a millimetre or a degree per

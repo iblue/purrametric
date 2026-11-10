@@ -25,7 +25,7 @@ mod tessellate;
 mod traced;
 
 pub use check::DeepCheckError;
-pub use mass::MassProperties;
+pub use mass::{BodyMeasure, MassProperties, MeasureError};
 pub use mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
 pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
 
@@ -181,6 +181,59 @@ pub trait AnalysisBodyRef {
     /// As for both, but one triangulation of every face and one pass of parallel threads.
     fn area_and_mass_properties(self, area_target: f64, mass_target: f64) -> Result<(f64, MassProperties), SolveError>;
 
+    /// The area of the body and, for a solid, its mass properties, each to the accuracy of a measurement relative to
+    /// the box of the body ([`pm_numerics::MEASURE_ACCURACY`]: the area to that times L², the volume to that times L³,
+    /// L the diagonal of the box): what an application shows as the measures of a body, and what a test compares.
+    /// The values are those of [`AnalysisBodyRef::area`] and [`AnalysisBodyRef::mass_properties`] with these targets,
+    /// bit for bit.
+    ///
+    /// # Returns
+    /// The area, and the mass properties for density 1 of a solid; a sheet has an area only.
+    ///
+    /// # Preconditions
+    /// The body is valid (its full check is empty).
+    ///
+    /// # Errors
+    /// [`MeasureError::Area`] if the area does not converge to its target, [`MeasureError::MassProperties`] if the
+    /// area does and the mass properties do not.
+    ///
+    /// # Cost
+    /// As [`AnalysisBodyRef::area_and_mass_properties`] for a solid and [`AnalysisBodyRef::area`] for a sheet; a
+    /// second pass for the area alone only where the first does not converge.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::TAU;
+    ///
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Cylinder, Frame, Line2, PCurve, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_topology::{BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
+    ///
+    /// // A sheet of one face, the mantle of a cylinder of radius 1 between its rings at z = 0 and z = 2: an area
+    /// // of 2π · 1 · 2, and no mass.
+    /// let name = |n| Name::numbered(None, Token::Extrude, n);
+    /// let frame = |z: f64| Frame::new(Vec3::Z * z, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let mut world = World::new();
+    /// let body = world.add_body(BodyKind::Sheet, name(1));
+    /// let shell = world.add_shell(body);
+    /// let ring = |world: &mut World, z: f64, direction, n| {
+    ///     let circle = Curve::Circle(Circle::new(frame(z), 1.0));
+    ///     let edge = world.add_edge(circle, 0.0, TAU, None, None, None, Some(name(n)));
+    ///     let pcurve = PCurve::Line2(Line2::new(Vec2::new(0.0, z), Vec2::new(1.0, 0.0)));
+    ///     LoopSpec { lanes: vec![LaneSpec { edge, direction, pcurve }] }
+    /// };
+    /// let loops = vec![ring(&mut world, 0.0, Direction::Along, 3), ring(&mut world, 2.0, Direction::Against, 4)];
+    /// let mantle = Surface::Cylinder(Cylinder::new(frame(0.0), 1.0));
+    /// world.add_face(shell, mantle, Facing::Outward, name(2), None, loops);
+    ///
+    /// let measured = world.body(body).measure().expect("converges");
+    /// assert!((measured.area - 2.0 * TAU).abs() < 1e-8);
+    /// assert_eq!(measured.mass, None);
+    /// ```
+    fn measure(self) -> Result<BodyMeasure, MeasureError>;
+
     /// The area sensitivity S = ∫ √(2·(κ₁² + κ₂²)) dA over the faces + ∫ θ ds along the edges, in mm: κ₁, κ₂ the
     /// principal curvatures of a face, θ the angle between the normals of the two faces of an edge. It bounds how fast
     /// the area changes when the boundary moves: a shape whose boundary lies along the normals within d of this one's
@@ -309,6 +362,10 @@ impl AnalysisBodyRef for BodyRef<'_> {
 
     fn area_and_mass_properties(self, area_target: f64, mass_target: f64) -> Result<(f64, MassProperties), SolveError> {
         mass::area_and_mass_properties(self, area_target, mass_target)
+    }
+
+    fn measure(self) -> Result<BodyMeasure, MeasureError> {
+        mass::measure(self)
     }
 
     fn area_sensitivity(self, target: f64) -> Result<f64, SolveError> {

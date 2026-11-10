@@ -281,6 +281,14 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'dimensionCandidates', candidates: [] } };
     case 'snapPoints':
       return { kind: 'ok', body: { type: 'snapPoints', points: [] } };
+    case 'massProperties':
+      return {
+        kind: 'ok',
+        body: {
+          type: 'massProperties',
+          properties: { bodies: [14], density: body.density, area: 600, solids: null },
+        },
+      };
     case 'inspect':
       return {
         kind: 'ok',

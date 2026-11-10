@@ -25,6 +25,7 @@ use crate::features::{
     sketch_feature,
 };
 use crate::file::{read_part, write_part};
+use crate::measure::mass_properties_view;
 use crate::names::NameTable;
 use crate::sketch::{
     SketchScope, SketchViewParts, dimension_candidates, inexpressible, known, sketch_edits, sketch_view,
@@ -508,6 +509,11 @@ impl SessionState {
                 self.finish_sketch(quality, writer)
             }
             RequestBody::Inspect { object } => self.inspect(*object, writer),
+            RequestBody::MassProperties { bodies, density } => {
+                let state = self.history.current().part.current();
+                let properties = mass_properties_view(state, bodies, *density, &mut self.names)?;
+                Ok(ReplyBody::MassProperties { properties })
+            }
             RequestBody::DimensionCandidates { picks } => {
                 let open = self.sketch.as_ref().ok_or(Refusal::WrongState("SketchOpen"))?;
                 let scope = SketchScope {

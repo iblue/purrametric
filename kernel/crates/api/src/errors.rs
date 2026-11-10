@@ -14,6 +14,7 @@
 //! angles) to `numbers`, a point in space to `position`. Every enum describes itself in [`Coded::describe`], so the
 //! convention is written once and every error follows it.
 
+use pm_analysis::MeasureError;
 use pm_errors::{BugKind, BugPayload};
 use pm_face_algorithms::LineCrossingError;
 use pm_features::{
@@ -749,6 +750,14 @@ pub enum Refusal {
     /// An object chosen for a sketch does not fit it, e.g. a face whose silhouette the kernel cannot outline. Its code
     /// is `Parameter.<variant>`, as the feature would report it.
     Parameter(ParameterError),
+    /// A body could not be measured: an integral over its faces does not converge to the accuracy of a measurement.
+    /// Its code is `Measure.Area` or `Measure.MassProperties`, with the body.
+    Measure {
+        /// The body.
+        body: Name,
+        /// Which integral did not converge.
+        error: MeasureError,
+    },
 }
 
 /// Names from a message or a file that do not form a name are a request that does not decode.
@@ -785,6 +794,22 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         Refusal::Parameter(error) => RequestError::Refused {
             error: error_view(&FeatureError::Parameter(error.clone()), names),
         },
+        Refusal::Measure { body, error } => RequestError::Refused {
+            error: error_view(&Unmeasured(body, *error), names),
+        },
+    }
+}
+
+/// A body that could not be measured: `Measure.<integral>` with the body.
+struct Unmeasured<'a>(&'a Name, MeasureError);
+
+impl Coded for Unmeasured<'_> {
+    fn describe(&self, data: &mut ErrorData) {
+        let integral = match self.1 {
+            MeasureError::Area => "Area",
+            MeasureError::MassProperties => "MassProperties",
+        };
+        data.segment("Measure").segment(integral).objects([self.0]);
     }
 }
 
@@ -1095,6 +1120,28 @@ mod tests {
         assert_eq!(view.code, "Sweep.SelfIntersecting");
         assert_eq!(view.objects.len(), 1);
         assert!(view.numbers.is_empty() && view.position.is_none());
+    }
+
+    #[test]
+    fn a_body_that_cannot_be_measured_is_refused_with_the_integral_and_the_body() {
+        let mut names = NameTable::new();
+        let refusal = Refusal::Measure {
+            body: face(),
+            error: MeasureError::MassProperties,
+        };
+        let RequestError::Refused { error } = request_error(&refusal, &mut names) else {
+            panic!("a refusal for a reason of the model");
+        };
+        assert_eq!(error.code, "Measure.MassProperties");
+        assert_eq!(error.objects, vec![names.id(&face())]);
+        let area = Refusal::Measure {
+            body: face(),
+            error: MeasureError::Area,
+        };
+        let RequestError::Refused { error } = request_error(&area, &mut names) else {
+            panic!("a refusal for a reason of the model");
+        };
+        assert_eq!(error.code, "Measure.Area");
     }
 
     #[test]

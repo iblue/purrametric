@@ -24,7 +24,7 @@ const VIEW: ViewMemory = {
   displayStyle: 'wireframe',
   commandTab: 'debug',
   debugColumn: 'tests',
-  xrayOpen: true,
+  evaluateTool: 'xray',
   activeField: 'regions',
   held: {
     mode: { kind: 'sketch', feature: 4 },

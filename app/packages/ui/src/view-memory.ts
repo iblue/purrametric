@@ -85,12 +85,27 @@ export function recallView(storage: Preferences | null): ViewMemory | null {
   const view = parsed.view;
   if (
     !('camera' in view && 'basePlanesShown' in view && 'originShown' in view && 'displayStyle' in view) ||
-    !('commandTab' in view && 'debugColumn' in view && 'xrayOpen' in view && 'activeField' in view && 'held' in view)
+    !(
+      'commandTab' in view &&
+      'debugColumn' in view &&
+      'evaluateTool' in view &&
+      'activeField' in view &&
+      'held' in view
+    )
   ) {
     return null;
   }
-  const { camera, basePlanesShown, originShown, displayStyle, commandTab, debugColumn, xrayOpen, activeField, held } =
-    view;
+  const {
+    camera,
+    basePlanesShown,
+    originShown,
+    displayStyle,
+    commandTab,
+    debugColumn,
+    evaluateTool,
+    activeField,
+    held,
+  } = view;
   const valid =
     (camera === null || isCamera(camera)) &&
     typeof basePlanesShown === 'boolean' &&
@@ -101,11 +116,11 @@ export function recallView(storage: Preferences | null): ViewMemory | null {
       displayStyle === 'wireframe') &&
     (commandTab === 'features' || commandTab === 'sketch' || commandTab === 'evaluate' || commandTab === 'debug') &&
     (debugColumn === 'debugger' || debugColumn === 'tests') &&
-    typeof xrayOpen === 'boolean' &&
+    (evaluateTool === null || evaluateTool === 'xray' || evaluateTool === 'massProperties') &&
     (activeField === null || typeof activeField === 'string') &&
     (held === null || isHeld(held));
   return valid
-    ? { camera, basePlanesShown, originShown, displayStyle, commandTab, debugColumn, xrayOpen, activeField, held }
+    ? { camera, basePlanesShown, originShown, displayStyle, commandTab, debugColumn, evaluateTool, activeField, held }
     : null;
 }
 
@@ -118,7 +133,7 @@ export function currentView(ui: UiState, app: App): ViewMemory {
     displayStyle: ui.displayStyle,
     commandTab: ui.commandTab,
     debugColumn: ui.debugColumn,
-    xrayOpen: ui.xrayOpen,
+    evaluateTool: ui.evaluateTool,
     activeField: ui.activeField,
     held: app.actions.held(),
   };

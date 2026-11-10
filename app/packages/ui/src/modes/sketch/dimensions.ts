@@ -7,7 +7,6 @@ import type { DimensionCandidate, NameId, Revived, SketchDerivationView } from '
 import { named, type Op, type SketchPosition } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
-import type { ExpressionUnit } from '../../features/expression';
 import { inSector, onPlane, scale, sub } from './planar';
 import type { OpConstraint, ViewConstraint } from './sketch-model';
 
@@ -48,7 +47,7 @@ export const DEFAULT_OFFSET = 5;
 /** A dimension about to be added or changed, with its current value. */
 export interface DimensionDraft {
   readonly target: DimensionTarget;
-  readonly unit: ExpressionUnit;
+  readonly unit: 'length' | 'angle';
   /** The current value on the wire: millimetres or radians. */
   readonly value: number;
 }
@@ -59,7 +58,7 @@ export function isDimension(constraint: ViewConstraint): constraint is ValueCons
 }
 
 /** The unit a kind of dimension is entered in. */
-export function unitOf(type: ValueConstraint['type']): ExpressionUnit {
+export function unitOf(type: ValueConstraint['type']): DimensionDraft['unit'] {
   return type === 'angle' || type === 'arcAngle' ? 'angle' : 'length';
 }
 

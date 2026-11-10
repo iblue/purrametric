@@ -3,10 +3,27 @@
 // field accepts (`ValueRange`): a positive value above 0, a value that is not negative at 0 or above, and an angle of
 // either at most a full turn; an acute angle and one below a half turn a step from either end; a value of any sign as
 // it is.
-import { type ExpressionUnit, HALF_TURN, RADIANS_PER_DEGREE, RIGHT_ANGLE, type ValueRange } from './expression';
+import {
+  type ExpressionUnit,
+  HALF_TURN,
+  RADIANS_PER_DEGREE,
+  RIGHT_ANGLE,
+  type ValueRange,
+  wireValue,
+} from './expression';
 
-/** The step of each kind of value, on the wire: one millimetre, one degree (in radians). */
-export const VALUE_STEPS: Readonly<Record<ExpressionUnit, number>> = { length: 1, angle: RADIANS_PER_DEGREE };
+/** A density step in g/cm³: one decimal place across common material densities. */
+const DENSITY_STEP = 0.1;
+
+/**
+ * The step of each kind of value, on the wire: one millimetre, one degree (in radians), a tenth of a gram per cubic
+ * centimetre (the densities of the usual materials lie between 1 and 20, a digit apart after the point).
+ */
+export const VALUE_STEPS: Readonly<Record<ExpressionUnit, number>> = {
+  length: 1,
+  angle: RADIANS_PER_DEGREE,
+  density: wireValue('density', DENSITY_STEP),
+};
 
 /** The largest positive angle on the wire: a full turn, as far as a revolution can turn. */
 export const FULL_TURN = 2 * Math.PI;

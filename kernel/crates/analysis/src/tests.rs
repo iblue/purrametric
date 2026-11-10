@@ -21,7 +21,9 @@ use pm_trace::{
 };
 
 use crate::prelude::*;
-use crate::{DeepCheckError, FaceMesh, MeshQuality, Tessellation, TracedSurface, TracedTessellation, TracedWorld};
+use crate::{
+    DeepCheckError, FaceMesh, MassProperties, MeshQuality, Tessellation, TracedSurface, TracedTessellation, TracedWorld,
+};
 
 fn name(n: u32) -> Name {
     Name::numbered(None, Token::Extrude, n)
@@ -2018,6 +2020,129 @@ fn the_area_of_sheets_with_holes_and_seams() {
     let body = world.face(face).body().id();
     let area = world.body(body).area(1e-10).expect("converges");
     assert!((area - TAU * 2.0 * 3.0).abs() <= 1e-10, "area {area}");
+}
+
+#[test]
+fn measuring_a_body_gives_its_area_and_its_mass_properties_at_the_accuracy_of_its_box() {
+    // The special case (one call at the accuracy of a measurement) against the general one (each integral with its
+    // target), bit for bit; a sheet has an area only.
+    let mut world = World::new();
+    let (cube, _) = solid_box(&mut world, Vec3::new(1.0, -2.0, 3.0), Vec3::new(2.0, 3.0, 4.0));
+    let cylinder = solid_cylinder(&mut world, 1.5, 2.0);
+    for body in [cube, cylinder] {
+        let b = world.body(body);
+        let size = b.bounding_box(&Transform::IDENTITY).diagonal();
+        let (area_target, mass_target) = (
+            pm_numerics::MEASURE_ACCURACY * size * size,
+            pm_numerics::MEASURE_ACCURACY * size * size * size,
+        );
+        let measured = b.measure().expect("converges");
+        assert_eq!(measured.area, b.area(area_target).expect("converges"));
+        assert_eq!(measured.mass, Some(b.mass_properties(mass_target).expect("converges")));
+    }
+    let face = square(&mut world, 3.0, Facing::Outward);
+    let sheet = world.face(face).body();
+    let measured = sheet.measure().expect("converges");
+    assert_eq!(measured.mass, None);
+    assert_eq!(measured.area, sheet.area(measured_target(sheet)).expect("converges"));
+}
+
+/// The target of the area of a measurement of `body`.
+fn measured_target(body: pm_topology::BodyRef<'_>) -> f64 {
+    let size = body.bounding_box(&Transform::IDENTITY).diagonal();
+    pm_numerics::MEASURE_ACCURACY * size * size
+}
+
+#[test]
+fn the_inertia_about_a_point_adds_the_distance_of_the_centroid_by_the_parallel_axis_theorem() {
+    // A box a × b × c with a corner at the origin: about its centre V · (b² + c²) / 12 about x, about the corner
+    // V · (b² + c²) / 3, and the products V · a b / 4 negated beside the diagonal.
+    let mut world = World::new();
+    let (a, b, c) = (2.0, 3.0, 4.0);
+    let (body, _) = solid_box(&mut world, Vec3::ZERO, Vec3::new(a, b, c));
+    let mass = world.body(body).measure().expect("converges").mass.expect("a solid");
+    let v = a * b * c;
+    let about = mass.inertia_about(Vec3::ZERO);
+    let expected = pm_numerics::Mat3::from_rows(
+        Vec3::new(v * (b * b + c * c) / 3.0, -v * a * b / 4.0, -v * a * c / 4.0),
+        Vec3::new(-v * a * b / 4.0, v * (a * a + c * c) / 3.0, -v * b * c / 4.0),
+        Vec3::new(-v * a * c / 4.0, -v * b * c / 4.0, v * (a * a + b * b) / 3.0),
+    );
+    for (got, want) in about.values.iter().zip(expected.values) {
+        assert!((got - want).abs() < 1e-6, "{about:?} instead of {expected:?}");
+    }
+    // About the centroid itself nothing is added.
+    assert_eq!(mass.inertia_about(mass.centroid), mass.inertia);
+}
+
+#[test]
+fn shifting_inertia_keeps_small_perpendicular_distances_beside_a_large_axial_distance() {
+    let mass = MassProperties {
+        volume: 1.0,
+        centroid: Vec3::new(1e12, 1.0, 2.0),
+        inertia: pm_numerics::Mat3::IDENTITY,
+    };
+    assert_eq!(mass.inertia_about(Vec3::ZERO).values[0], 6.0);
+}
+
+#[test]
+fn combining_properties_does_not_form_overflowing_absolute_first_moments() {
+    let mass = |x| MassProperties {
+        volume: 1e300,
+        centroid: Vec3::new(x, 0.0, 0.0),
+        inertia: pm_numerics::Mat3::IDENTITY,
+    };
+    let together = MassProperties::combined(&[mass(1e12), mass(1e12 + 1.0)]).expect("two solids");
+    assert_eq!(together.centroid, Vec3::new(1e12 + 0.5, 0.0, 0.0));
+    assert!(together.inertia.values.iter().all(|entry| entry.is_finite()));
+}
+
+#[test]
+fn the_principal_axes_of_a_box_are_its_edges_the_longest_first() {
+    // The smallest moment is the one about the longest edge, here z: V · (a² + b²) / 12.
+    let mut world = World::new();
+    let (a, b, c) = (2.0, 3.0, 4.0);
+    let (body, _) = solid_box(&mut world, Vec3::new(5.0, -1.0, 2.0), Vec3::new(a, b, c));
+    let mass = world.body(body).measure().expect("converges").mass.expect("a solid");
+    let (moments, axes) = mass.principal();
+    let v = a * b * c;
+    let expected = [
+        v * (a * a + b * b) / 12.0,
+        v * (a * a + c * c) / 12.0,
+        v * (b * b + c * c) / 12.0,
+    ];
+    for (got, want) in moments.iter().zip(expected) {
+        assert!((got - want).abs() < 1e-6, "{moments:?} instead of {expected:?}");
+    }
+    for (axis, along) in axes.iter().zip([Vec3::Z, Vec3::Y, Vec3::X]) {
+        assert!(axis.cross(along).length() < 1e-9, "{axis:?} along {along:?}");
+    }
+    assert!(axes[0].cross(axes[1]).dist(axes[2]) < 1e-12, "right-handed");
+}
+
+#[test]
+fn bodies_taken_together_have_the_mass_properties_of_the_body_they_form() {
+    // The general case against the special one: two boxes side by side along x against the one box of both.
+    let mut world = World::new();
+    let (left, _) = solid_box(&mut world, Vec3::new(1.0, 2.0, 3.0), Vec3::new(2.0, 3.0, 4.0));
+    let (right, _) = solid_box(&mut world, Vec3::new(3.0, 2.0, 3.0), Vec3::new(5.0, 3.0, 4.0));
+    let (whole, _) = solid_box(&mut world, Vec3::new(1.0, 2.0, 3.0), Vec3::new(7.0, 3.0, 4.0));
+    let mass = |body: BodyId| world.body(body).measure().expect("converges").mass.expect("a solid");
+    let together = MassProperties::combined(&[mass(left), mass(right)]).expect("two solids");
+    let one = mass(whole);
+    assert!((together.volume - one.volume).abs() < 1e-7);
+    assert!(together.centroid.dist(one.centroid) < 1e-9);
+    for (got, want) in together.inertia.values.iter().zip(one.inertia.values) {
+        assert!(
+            (got - want).abs() < 1e-5,
+            "{:?} instead of {:?}",
+            together.inertia,
+            one.inertia
+        );
+    }
+    // One solid alone is itself, and none has no centroid.
+    assert_eq!(MassProperties::combined(&[one]), Some(one));
+    assert_eq!(MassProperties::combined(&[]), None);
 }
 
 #[test]

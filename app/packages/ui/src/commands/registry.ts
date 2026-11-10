@@ -606,8 +606,8 @@ const DEBUG_COMMANDS: readonly Command[] = [
     icon: 'xray',
     label: 'command.xray',
     tip: 'tip.xray',
-    active: ({ uiState }) => uiState.xrayOpen,
-    run: ({ ui, uiState }) => ui.setState({ xrayOpen: !uiState.xrayOpen }),
+    active: ({ uiState }) => uiState.evaluateTool === 'xray',
+    run: ({ ui, uiState }) => ui.setState({ evaluateTool: uiState.evaluateTool === 'xray' ? null : 'xray' }),
   }),
   command({
     id: 'debug.hideModel',
@@ -623,6 +623,22 @@ const DEBUG_COMMANDS: readonly Command[] = [
     label: 'command.debugDocs',
     tip: 'tip.debugDocs',
     run: ({ environment }) => environment.openPage(`${DOCS_PATH}/`),
+  }),
+];
+
+/**
+ * The commands of the tools that measure the part, on the Evaluate tab: each opens its tool in the left column, or
+ * closes it; one tool is open at a time.
+ */
+const EVALUATE_COMMANDS: readonly Command[] = [
+  command({
+    id: 'massProperties',
+    icon: 'massProperties',
+    label: 'command.massProperties',
+    tip: 'tip.massProperties',
+    active: ({ uiState }) => uiState.evaluateTool === 'massProperties',
+    run: ({ ui, uiState }) =>
+      ui.setState({ evaluateTool: uiState.evaluateTool === 'massProperties' ? null : 'massProperties' }),
   }),
 ];
 
@@ -680,6 +696,7 @@ export const COMMANDS: readonly Command[] = [
   ...SKETCH_COMMANDS,
   ...FEATURE_TREE_COMMANDS,
   ...VIEW_COMMANDS,
+  ...EVALUATE_COMMANDS,
   ...DEBUG_COMMANDS,
   ...PART_TEST_COMMANDS,
 ];
@@ -718,7 +735,7 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     SEPARATOR,
     'debug.docs',
   ],
-  evaluate: ['xray'],
+  evaluate: ['massProperties', SEPARATOR, 'xray'],
   features: FEATURE_TOOLBAR,
   sketch: [
     'finishSketch',

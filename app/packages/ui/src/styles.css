@@ -1231,6 +1231,39 @@ button {
   display: flex;
   flex-direction: column;
 }
+.mass-panel {
+  overflow: auto;
+}
+.mass-content {
+  padding: 12px 10px;
+}
+.mass-scope {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.mass-table {
+  width: 100%;
+  margin-block: 16px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.mass-table caption {
+  text-align: left;
+  font-weight: 600;
+  padding-block: 4px;
+}
+.mass-table th {
+  text-align: left;
+  font-weight: 400;
+}
+.mass-table td {
+  text-align: right;
+  white-space: nowrap;
+}
+.mass-table th,
+.mass-table td {
+  padding-block: 3px;
+}
 .debug-panel {
   display: flex;
   flex-direction: column;

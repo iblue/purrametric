@@ -66,11 +66,11 @@ mod trig;
 mod vector;
 
 pub use accuracy::{
-    ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_EXTENT, MODEL_SPACING,
-    PARAMETER_RESOLUTION, SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, ball_half_angle, compare_parameters,
-    exceeds_local_tolerance, first_order_reach, floored_tolerance, is_sliver, is_tangent_within, larger_tolerance,
-    largest_tolerance, parameter_resolution_at, parameter_step, same_parameter, second_order_angle, second_order_reach,
-    total_order_key, touch_zone,
+    ANGULAR_RESOLUTION, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MEASURE_ACCURACY, MIN_FEATURE_FACTOR, MODEL_EXTENT,
+    MODEL_SPACING, PARAMETER_RESOLUTION, SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, ball_half_angle,
+    compare_parameters, exceeds_local_tolerance, first_order_reach, floored_tolerance, is_sliver, is_tangent_within,
+    larger_tolerance, largest_tolerance, parameter_resolution_at, parameter_step, same_parameter, second_order_angle,
+    second_order_reach, total_order_key, touch_zone,
 };
 pub use bernstein::{
     BERNSTEIN_CAPACITY, InnerProductSpace, VectorSpace, bernstein_product, bernstein_split_left, bernstein_split_right,

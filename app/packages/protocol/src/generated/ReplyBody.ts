@@ -5,6 +5,7 @@ import type { CapturedObject } from "./CapturedObject";
 import type { DebugInspection } from "./DebugInspection";
 import type { DimensionCandidate } from "./DimensionCandidate";
 import type { LoftConnectorsView } from "./LoftConnectorsView";
+import type { MassPropertiesView } from "./MassPropertiesView";
 import type { ModelView } from "./ModelView";
 import type { NameId } from "./NameId";
 import type { ParameterView } from "./ParameterView";
@@ -117,7 +118,11 @@ points: Array<SnapPointView>, } | { "type": "inspection",
 /**
  * What the kernel knows about the object.
  */
-inspection: DebugInspection, } | { "type": "sketchClosed", 
+inspection: DebugInspection, } | { "type": "massProperties", 
+/**
+ * What the bodies measure.
+ */
+properties: MassPropertiesView, } | { "type": "sketchClosed", 
 /**
  * The part, if it changed.
  */

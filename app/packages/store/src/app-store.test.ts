@@ -72,6 +72,8 @@ class FakeKernel {
   meshes: FaceMesh[] = [];
   /** Whether an object is inspected; if not, the kernel refuses it as an object of no kind it inspects. */
   inspects = false;
+  /** Whether bodies are measured; if not, the kernel refuses a measurement as one that does not converge. */
+  measures = true;
 
   /** A view of the kind that resets it to the meshes of the double. */
   view(kind: ModelView['kind']): ModelView {
@@ -246,6 +248,23 @@ class FakeKernel {
             },
           },
         };
+      case 'massProperties':
+        if (!this.measures) {
+          return {
+            kind: 'failed',
+            error: {
+              type: 'refused',
+              error: { code: 'Measure.MassProperties', objects: [9], numbers: [], position: null },
+            },
+          };
+        }
+        return {
+          kind: 'ok',
+          body: {
+            type: 'massProperties',
+            properties: { bodies: [...body.bodies], density: body.density, area: 600, solids: null },
+          },
+        };
       case 'dimensionCandidates':
         return { kind: 'ok', body: { type: 'dimensionCandidates', candidates: [] } };
       case 'snapPoints':
@@ -348,6 +367,69 @@ describe('createApp', () => {
     await app.actions.inspect(null);
     expect(transport.requestsOf('inspect')).toEqual([]);
     expect(app.store.getState().inspection).toBeNull();
+  });
+
+  it('measures the mass properties of bodies and keeps the answer with what was asked', async () => {
+    const { app, transport } = await started();
+    const query = { bodies: [9], density: 0.001 };
+    const measured = app.actions.measureMass(query);
+    expect(app.store.getState().massProperties).toEqual({ query, pending: true, value: null, error: null });
+    await measured;
+    expect(transport.requestsOf('massProperties')).toEqual([{ type: 'massProperties', bodies: [9], density: 0.001 }]);
+    expect(app.store.getState().massProperties).toEqual({
+      query,
+      pending: false,
+      value: { bodies: [9], density: 0.001, area: 600, solids: null },
+      error: null,
+    });
+    // None ends the measurement without a request.
+    await app.actions.measureMass(null);
+    expect(app.store.getState().massProperties).toBeNull();
+    expect(transport.requestsOf('massProperties')).toHaveLength(1);
+  });
+
+  it('keeps the refusal of a measurement for whoever shows it, without a notice', async () => {
+    const kernel = new FakeKernel();
+    kernel.measures = false;
+    const { app } = await started(kernel);
+    const query = { bodies: [], density: 0.001 };
+    await app.actions.measureMass(query);
+    const measurement = app.store.getState().massProperties;
+    expect(measurement?.pending).toBe(false);
+    expect(measurement?.value).toBeNull();
+    expect(measurement?.error).toEqual({
+      type: 'refused',
+      error: { code: 'Measure.MassProperties', objects: [9], numbers: [], position: null },
+    });
+    expect(app.store.getState().notices).toEqual([]);
+  });
+
+  it('lets the answer to an earlier measurement not replace a later one', async () => {
+    const { app } = await started();
+    const first = app.actions.measureMass({ bodies: [1], density: 1 });
+    const second = app.actions.measureMass({ bodies: [2], density: 2 });
+    await Promise.all([first, second]);
+    expect(app.store.getState().massProperties?.query).toEqual({ bodies: [2], density: 2 });
+    expect(app.store.getState().massProperties?.value?.bodies).toEqual([2]);
+  });
+
+  it('integrates only the newest queued measurement and ignores the running answer after closing', async () => {
+    const { app, transport, kernel } = await started();
+    transport.setScript((request) =>
+      request.body.type === 'massProperties'
+        ? { kind: 'hold', answer: kernel.answer(request) }
+        : kernel.answer(request),
+    );
+    const first = app.actions.measureMass({ bodies: [1], density: 1 });
+    await settle();
+    const second = app.actions.measureMass({ bodies: [2], density: 2 });
+    const third = app.actions.measureMass({ bodies: [3], density: 3 });
+    await second;
+    await app.actions.measureMass(null);
+    transport.release();
+    await Promise.all([first, third]);
+    expect(transport.requestsOf('massProperties')).toEqual([{ type: 'massProperties', bodies: [1], density: 1 }]);
+    expect(app.store.getState().massProperties).toBeNull();
   });
 
   it('composes the views of every reply', async () => {

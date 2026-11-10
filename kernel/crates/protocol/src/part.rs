@@ -10,6 +10,7 @@ use ts_rs::TS;
 use crate::debug::{DebugField, DebugInspection};
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{BasePlane, FeatureSpec, LoftConnectorsView, ParameterView};
+use crate::measure::MassPropertiesView;
 use crate::model::{MeshQualityView, ModelView};
 use crate::name::{NameId, NameNode};
 use crate::sketch::{DimensionCandidate, FrameView, SketchOp, SketchView, SnapPointView};
@@ -160,6 +161,16 @@ pub enum RequestBody {
     Inspect {
         /// The object.
         object: NameId,
+    },
+    /// Measure bodies of the part in the state the main view shows, taken together: their area and, of the solids
+    /// among them, the volume, the mass, the centre of mass and the moments of inertia. Changes nothing. The reply is
+    /// [`ReplyBody::MassProperties`].
+    MassProperties {
+        /// The bodies; empty for every body of the part.
+        bodies: Vec<NameId>,
+        /// The density of every solid: a mass per mm³, above 0, in a unit of mass of the UI's choice, in which the
+        /// masses and the moments of inertia of the reply come (e.g. 0.001 g/mm³ for water, and grams back).
+        density: f64,
     },
     /// The numbers in this session of names the UI held in a session that ended (after a reload of the page or a
     /// restart of the kernel), given in their wire form: the numbers of a session mean nothing in another one, the
@@ -380,6 +391,11 @@ pub enum ReplyBody {
     Inspection {
         /// What the kernel knows about the object.
         inspection: DebugInspection,
+    },
+    /// The answer to [`RequestBody::MassProperties`].
+    MassProperties {
+        /// What the bodies measure.
+        properties: MassPropertiesView,
     },
     /// The open sketch was closed. After [`RequestBody::FinishSketch`] the part changed as well.
     SketchClosed {

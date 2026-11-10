@@ -202,6 +202,21 @@ const BODIES = {
     ` stroke-width="${OUTLINE}"/>` +
     `<path d="M11.21 12L16.46 15.03L22.5 11.55M16.46 15.03L16.46 21.09" stroke="${INK}"` +
     ` stroke-width="${OUTLINE}"/>`,
+  massProperties:
+    `<path d="M12.00 4.00L18.93 8.00L12.00 12.00L5.07 8.00Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M5.07 8.00L12.00 12.00L12.00 20.00L5.07 16.00Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M18.93 8.00L12.00 12.00L12.00 20.00L18.93 16.00Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12.00 4.00L18.93 8.00L18.93 16.00L12.00 20.00L5.07 16.00L5.07 8.00Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.07 8.00L12.00 12.00L18.93 8.00M12.00 12.00L12.00 20.00" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 12L19.36 16.25" stroke="${A}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M21.53 17.50L18.66 17.46L20.06 15.04Z" fill="${A}" stroke="none"/>` +
+    `<path d="M12 12L4.64 16.25" stroke="${A}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M2.47 17.50L3.94 15.04L5.34 17.46Z" fill="${A}" stroke="none"/>` +
+    `<path d="M12 12L12.00 4.50" stroke="${A}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M12.00 2.00L13.40 4.50L10.60 4.50Z" fill="${A}" stroke="none"/>` +
+    `<circle cx="12" cy="12" r="2" fill="${A}" stroke="${PAPER}" stroke-width="${OUTLINE}"/>`,
   xray:
     `<path d="M10 2.6L16.41 6.3L10 10L3.59 6.3Z" fill="${GREY_LIGHT}" stroke="none"/>` +
     `<path d="M3.59 6.3L10 10L10 17.4L3.59 13.7Z" fill="${GREY_MID}" stroke="none"/>` +

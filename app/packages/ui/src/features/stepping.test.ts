@@ -8,6 +8,11 @@ const PIXELS = 0;
 const LINES = 1;
 
 describe('stepped', () => {
+  it('steps densities by a tenth of g/cm³ while keeping wire values in g/mm³', () => {
+    expect(stepped('density', 0.00785, 1, 'positive')).toBeCloseTo(0.0079);
+    expect(stepped('density', 0.00785, -1, 'positive')).toBeCloseTo(0.0078);
+    expect(stepped('density', 0.0001, -1, 'positive')).toBeCloseTo(0.0001);
+  });
   it('steps a length on the grid by whole millimetres either way', () => {
     expect(stepped('length', 10, 1, 'positive')).toBe(11);
     expect(stepped('length', 10, -1, 'positive')).toBe(9);

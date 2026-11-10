@@ -20,6 +20,8 @@ export {
   createApp,
   DRAG_TAG,
   type Inspected,
+  type MassMeasurement,
+  type MassQuery,
   PREVIEW_TAG,
   REFRESH_DELAY_MS,
   REFRESH_TAG,

@@ -40,6 +40,14 @@ describe('evaluateExpression', () => {
 });
 
 describe('the value on the wire', () => {
+  it('converts density from g/cm³ to g/mm³ once and accepts only positive unitless expressions', () => {
+    expect(wireValue('density', 7.85)).toBeCloseTo(0.00785);
+    expect(displayValue('density', 0.00785)).toBeCloseTo(7.85);
+    expect(positiveWireValue('2*3,925', 'density')).toBeCloseTo(0.00785);
+    for (const text of ['0', '-1', '2mm', '3deg', '1/0']) {
+      expect(positiveWireValue(text, 'density')).toBeNull();
+    }
+  });
   it('is an angle in radians, entered and shown in degrees', () => {
     expect(wireValue('angle', 180)).toBeCloseTo(Math.PI);
     expect(displayValue('angle', Math.PI / 2)).toBeCloseTo(90);

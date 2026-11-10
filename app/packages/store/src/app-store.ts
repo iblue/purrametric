@@ -21,6 +21,7 @@ import {
   type DimensionCandidate,
   type FeatureEdit,
   type FeatureView,
+  type MassPropertiesView,
   composeView,
   EMPTY_VIEWS,
   type MeshQualityView,
@@ -59,6 +60,9 @@ export const SKETCH_PREVIEW_TAG = 'sketchPreview';
 
 /** The replace tag of questions about the points to snap to: only the newest question waiting is sent. */
 const SNAP_POINTS_TAG = 'snapPoints';
+
+/** The replace tag of measurements: only the newest waiting density or body selection needs integrating. */
+const MASS_PROPERTIES_TAG = 'massProperties';
 
 /** The replace tag of drag steps in the sketch: only the newest pointer position waiting is sent. */
 export const DRAG_TAG = 'drag';
@@ -126,6 +130,32 @@ export interface AppState {
   readonly requestLog: readonly RequestLogEntry[];
   /** What the kernel told about the object the inspector of the debug tools shows, or none. */
   readonly inspection: Inspected | null;
+  /** The mass properties as last asked of the kernel, with their answer once it is there, or none. */
+  readonly massProperties: MassMeasurement | null;
+}
+
+/** What a measurement of mass properties asks: of which bodies, at which density. */
+export interface MassQuery {
+  /** The bodies; none for every body of the part. */
+  readonly bodies: readonly NameId[];
+  /** The density of every solid in g/mm³, above 0; the kernel answers in grams. */
+  readonly density: number;
+}
+
+/**
+ * A measurement of mass properties: what was asked, and how it ended.
+ *
+ * Invariant: `value` and `error` are both none while `pending`, and not both set afterwards; both none after a
+ * request that got no answer (cancelled, or no kernel).
+ */
+export interface MassMeasurement {
+  readonly query: MassQuery;
+  /** Whether the answer is still awaited. */
+  readonly pending: boolean;
+  /** What the kernel measured, of the applied part as it was when asked. */
+  readonly value: Revived<MassPropertiesView> | null;
+  /** Why the kernel refused to measure, e.g. a body whose integrals do not converge. */
+  readonly error: Revived<RequestError> | null;
 }
 
 /** An object of the main view and what the kernel knows about it. */
@@ -166,6 +196,13 @@ export interface AppActions {
    * request. A later call replaces an answer still awaited.
    */
   inspect(object: NameId | null): Promise<void>;
+  /**
+   * Asks the kernel for the mass properties of bodies of the applied part and keeps the measurement in
+   * `massProperties`: pending at once, with its answer or the kernel's refusal when it is there. None ends the
+   * measurement without a request. A later call replaces an answer still awaited. A refusal is kept for whoever shows
+   * the measurement and not reported as a notice.
+   */
+  measureMass(query: MassQuery | null): Promise<void>;
   /** Replaces the selection. */
   select(names: readonly NameId[]): void;
   /** Adds an object to the selection, or removes it if it is selected. */
@@ -309,6 +346,7 @@ const INITIAL_STATE: AppState = {
   notices: [],
   requestLog: [],
   inspection: null,
+  massProperties: null,
   unopened: null,
 };
 
@@ -366,6 +404,7 @@ export function createApp(dependencies: AppDependencies): App {
 
   /** Drops everything of the dead session: names and views are invalid in the new one. */
   const resetSession = () => {
+    measurements += 1;
     store.setState({
       names: EMPTY_NAMES,
       views: EMPTY_VIEWS,
@@ -376,6 +415,7 @@ export function createApp(dependencies: AppDependencies): App {
       sketch: null,
       part: null,
       inspection: null,
+      massProperties: null,
     });
   };
 
@@ -506,6 +546,31 @@ export function createApp(dependencies: AppDependencies): App {
     if (asked === inspections) {
       const value = outcome.kind === 'ok' && outcome.body.type === 'inspection' ? outcome.body.inspection : null;
       store.setState({ inspection: value === null ? null : { object, value } });
+    }
+  };
+
+  /** Counts the measurements, so that the answer to an earlier one does not replace a later one. */
+  let measurements = 0;
+
+  /** See `AppActions.measureMass`. */
+  const measureMass = async (query: MassQuery | null): Promise<void> => {
+    measurements += 1;
+    const asked = measurements;
+    if (query === null) {
+      client.discardPending(MASS_PROPERTIES_TAG);
+      store.setState({ massProperties: null });
+      return;
+    }
+    store.setState({ massProperties: { query, pending: true, value: null, error: null } });
+    const outcome = await send(
+      { type: 'massProperties', bodies: [...query.bodies], density: query.density },
+      { replace: MASS_PROPERTIES_TAG },
+      false,
+    );
+    if (asked === measurements) {
+      const value = outcome.kind === 'ok' && outcome.body.type === 'massProperties' ? outcome.body.properties : null;
+      const error = outcome.kind === 'failed' ? outcome.error : null;
+      store.setState({ massProperties: { query, pending: false, value, error } });
     }
   };
 
@@ -781,6 +846,8 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     inspect,
+
+    measureMass,
 
     select(names) {
       store.setState({ selection: names });

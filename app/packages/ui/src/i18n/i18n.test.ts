@@ -5,6 +5,7 @@ import { errorText, noticeText, requestErrorText, warningText } from './errors';
 import {
   DICTIONARIES,
   formatNumber,
+  formatMeasures,
   isMessageKey,
   listText,
   LOCALES,
@@ -15,6 +16,21 @@ import {
 import { nameVocabulary } from './vocabulary';
 
 const ENGLISH = Object.keys(DICTIONARIES.en).toSorted();
+
+describe('formatMeasures', () => {
+  it('keeps significant digits across differently sized measurements and translates separators', () => {
+    expect(formatMeasures('en', [1234.5678])).toEqual(['1,234.57']);
+    expect(formatMeasures('de', [0.0012345678])).toEqual(['0,00123457']);
+    expect(formatMeasures('en', [12345678])).toEqual(['12,345,678']);
+  });
+
+  it('rounds a group together and suppresses negative zero and quadrature noise', () => {
+    expect(formatMeasures('en', [12.345678, -0.00000001, 0.25])).toEqual(['12.3457', '0', '0.25']);
+    expect(formatMeasures('de', [0, -0])).toEqual(['0', '0']);
+    expect(formatMeasures('en', [])).toEqual([]);
+    expect(formatMeasures('en', [1e-12])).toEqual(['0']);
+  });
+});
 
 describe('the dictionaries', () => {
   it('have the same keys in every language', () => {

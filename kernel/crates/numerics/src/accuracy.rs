@@ -54,6 +54,17 @@ pub const SKETCH_RESOLUTION: f64 = LINEAR_RESOLUTION / TENTH;
 /// "solved"; the two orders of magnitude leave room for the residuals of a later regeneration.
 pub const SKETCH_TARGET: f64 = SKETCH_RESOLUTION / TARGET_DIVISOR;
 
+/// The accuracy of a measured volume or area relative to the box of what is measured: a volume is integrated to
+/// `MEASURE_ACCURACY` · L³ and an area to `MEASURE_ACCURACY` · L², L the diagonal of the box.
+///
+/// Nine digits of a body the size of its box: more than a user reads and than a manufactured part keeps, and small
+/// against the area times the largest local tolerance, the volume that the tolerances of the model leave open, so
+/// that the quadrature uses up hardly any of it. Relative to the diagonal and not to the volume of the box, so that
+/// a flat sheet, whose box has no volume, has a target too. Finer, and the quadrature of a curved face nears the
+/// rounding of its coordinates and stops converging; coarser, and the last digits a measurement shows would be those
+/// of the quadrature.
+pub const MEASURE_ACCURACY: f64 = 1e-9;
+
 /// Angles below this count as 0, in rad.
 ///
 /// The lower bound for deciding that two directions are equal; above it a direction is compared by the deviation it

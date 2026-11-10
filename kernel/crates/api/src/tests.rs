@@ -13,6 +13,7 @@ use pm_protocol::feature::{
     ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec,
     RevolveExtent, Thread, ThreadExtent, ToolOperation,
 };
+use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
 use pm_protocol::name::NameBody;
 use pm_protocol::part::{FeatureEdit, FeatureStatus, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
@@ -4495,4 +4496,120 @@ fn the_views_tell_the_threads_of_the_state_they_show_on_the_faces_of_its_bores()
         quality: None,
     }));
     assert!(views[0].threads.is_empty());
+}
+
+/// The mass properties the session answers for `bodies` at the density `density`.
+fn mass_properties(ui: &mut Ui, bodies: Vec<NameId>, density: f64) -> MassPropertiesView {
+    match ui.send(RequestBody::MassProperties { bodies, density }) {
+        ReplyBody::MassProperties { properties } => properties,
+        other => panic!("not mass properties: {other:?}"),
+    }
+}
+
+/// Asserts that the numbers of `got` are those of `want` within a millionth of their size.
+fn assert_numbers(got: &[f64], want: &[f64]) {
+    let scale = want.iter().fold(1.0_f64, |m, x| m.max(x.abs()));
+    assert_eq!(got.len(), want.len());
+    for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() <= 1e-6 * scale, "{got:?} instead of {want:?}");
+    }
+}
+
+#[test]
+fn the_mass_properties_of_a_block_are_those_of_its_closed_form() {
+    // The block 20 × 10 × 10 in the corner of the axes at 0.001 g/mm³: 2000 mm³ weigh 2 g. About an axis through
+    // its centre a block has m · (b² + c²) / 12, about an edge through a corner m · (b² + c²) / 3, and the product of
+    // two coordinates at a corner is m · a b / 4.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let body = views[0].bodies[0].name;
+    let measured = mass_properties(&mut ui, Vec::new(), 0.001);
+    assert_eq!(measured.bodies, vec![body]);
+    assert_eq!(measured.density, 0.001);
+    assert_numbers(&[measured.area], &[1000.0]);
+    let solids = measured.solids.expect("a solid");
+    assert_numbers(&[solids.volume, solids.mass], &[2000.0, 2.0]);
+    assert_numbers(&solids.center, &[10.0, 5.0, 5.0]);
+    let (about_x, about_y) = (2.0 * 200.0 / 12.0, 2.0 * 500.0 / 12.0);
+    assert_numbers(&solids.principal_moments, &[about_x, about_y, about_y]);
+    assert_numbers(&solids.principal_axes[0], &[1.0, 0.0, 0.0]);
+    assert_numbers(&solids.center_moments, &[about_x, about_y, about_y]);
+    assert_numbers(&solids.center_products, &[0.0, 0.0, 0.0]);
+    assert_numbers(
+        &solids.origin_moments,
+        &[2.0 * 200.0 / 3.0, 2.0 * 500.0 / 3.0, 2.0 * 500.0 / 3.0],
+    );
+    assert_numbers(&solids.origin_products, &[100.0, 50.0, 100.0]);
+    // Named, the body measures the same; twice as dense, it weighs twice as much and its volume stays.
+    let named = mass_properties(&mut ui, vec![body, body], 0.002);
+    assert_eq!(named.bodies, vec![body]);
+    let heavier = named.solids.expect("a solid");
+    assert_numbers(&[heavier.volume, heavier.mass], &[2000.0, 4.0]);
+    assert_numbers(&heavier.origin_products, &[200.0, 100.0, 200.0]);
+}
+
+#[test]
+fn the_mass_properties_of_several_bodies_are_those_of_all_together_or_of_the_ones_asked_for() {
+    // The block and its mirror image in Right, two bodies: together they are a block 40 long about the plane x = 0.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let body = views[0].bodies[0].name;
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Mirror {
+                plane: PlaneChoice::Base {
+                    plane: BasePlane::Right,
+                },
+                bodies: vec![body],
+                merge: false,
+            },
+        },
+        quality: None,
+    }));
+    let image = views[0].bodies[1].name;
+    let both = mass_properties(&mut ui, Vec::new(), 0.001);
+    assert_eq!(both.bodies, vec![body, image]);
+    assert_numbers(&[both.area], &[2000.0]);
+    let solids = both.solids.expect("two solids");
+    assert_numbers(&[solids.volume, solids.mass], &[4000.0, 4.0]);
+    assert_numbers(&solids.center, &[0.0, 5.0, 5.0]);
+    // A block 40 × 10 × 10 of 4 g about its centre.
+    assert_numbers(
+        &solids.center_moments,
+        &[4.0 * 200.0 / 12.0, 4.0 * 1700.0 / 12.0, 4.0 * 1700.0 / 12.0],
+    );
+    let one = mass_properties(&mut ui, vec![image], 0.001);
+    assert_eq!(one.bodies, vec![image]);
+    assert_numbers(&one.solids.expect("a solid").center, &[-10.0, 5.0, 5.0]);
+}
+
+#[test]
+fn a_measurement_refuses_what_is_no_body_and_a_density_that_is_none() {
+    let mut ui = Ui::new();
+    let (region, _, views) = block(&mut ui, 10.0);
+    let face = views[0].faces[0].face;
+    for (bodies, density) in [(vec![face], 1.0), (vec![region], 1.0), (vec![NameId(9999)], 1.0)] {
+        assert!(matches!(
+            ui.refused(RequestBody::MassProperties { bodies, density }),
+            RequestError::BadRequest { .. }
+        ));
+    }
+    for density in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MAX] {
+        assert!(matches!(
+            ui.refused(RequestBody::MassProperties {
+                bodies: Vec::new(),
+                density
+            }),
+            RequestError::BadRequest { .. }
+        ));
+    }
+    // A part without a body has nothing to weigh.
+    let mut empty = Ui::new();
+    empty.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    empty.send(RequestBody::NewPart { quality: None });
+    let nothing = mass_properties(&mut empty, Vec::new(), 1.0);
+    assert!(nothing.bodies.is_empty() && nothing.solids.is_none());
+    assert_eq!(nothing.area, 0.0);
 }

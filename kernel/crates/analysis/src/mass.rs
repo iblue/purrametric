@@ -40,7 +40,8 @@ use std::f64::consts::FRAC_PI_4;
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{
-    Box2, Box3, Integrand, Mat3, Quadrature, SolveError, Vec2, Vec3, compare_exact, larger_exact, smaller_exact,
+    Box2, Box3, Integrand, MEASURE_ACCURACY, Mat3, Quadrature, SolveError, Transform, Vec2, Vec3, compare_exact,
+    larger_exact, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, BodyRef, FaceId, FaceRef};
@@ -83,6 +84,181 @@ pub struct MassProperties {
     pub centroid: Vec3,
     /// The inertia tensor about the centroid, for density 1, in mm⁵.
     pub inertia: Mat3,
+}
+
+impl MassProperties {
+    /// The inertia tensor about `point` instead of the centroid, its axes along those of the world as before, by the
+    /// parallel-axis theorem: I + V · (|d|² · 1 − d dᵀ) with d from `point` to the centroid.
+    ///
+    /// # Parameters
+    /// - `point`: the point the moments are taken about, e.g. the origin of the world, in mm.
+    ///
+    /// # Returns
+    /// The inertia tensor about `point` for density 1, in mm⁵, symmetric: the moments on the diagonal, the negated
+    /// products ∫ a b dV beside it.
+    ///
+    /// # Preconditions
+    /// `point` is finite; the properties satisfy their invariants.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::MassProperties;
+    /// use pm_numerics::{Mat3, Vec3};
+    ///
+    /// // A cube of edge 2 about (1, 1, 1): V = 8, and V · a² / 6 = 16/3 about every axis through its centre.
+    /// let inertia = Mat3::IDENTITY * (16.0 / 3.0);
+    /// let cube = MassProperties { volume: 8.0, centroid: Vec3::new(1.0, 1.0, 1.0), inertia };
+    /// // About an edge through the origin the axis lies √2 beside the centre: 16/3 + 8 · 2.
+    /// let about_corner = cube.inertia_about(Vec3::ZERO);
+    /// assert!((about_corner.values[0] - (16.0 / 3.0 + 16.0)).abs() < 1e-12);
+    /// // The product ∫ x y dV = V · 1 · 1 stands negated beside the diagonal.
+    /// assert!((about_corner.values[1] + 8.0).abs() < 1e-12);
+    /// ```
+    pub fn inertia_about(&self, point: Vec3) -> Mat3 {
+        assert!(point.is_finite(), "an inertia reference point must be finite");
+        let d = self.centroid - point;
+        // Sum only the perpendicular components: |d|² − d.x² would erase the small terms beside a large d.x.
+        let (xx, yy, zz) = (d.x * d.x, d.y * d.y, d.z * d.z);
+        let (xy, yz, zx) = (-d.x * d.y, -d.y * d.z, -d.z * d.x);
+        let shift = Mat3::from_rows(
+            Vec3::new(yy + zz, xy, zx),
+            Vec3::new(xy, zz + xx, yz),
+            Vec3::new(zx, yz, xx + yy),
+        ) * self.volume;
+        Mat3 {
+            values: std::array::from_fn(|k| self.inertia.values[k] + shift.values[k]),
+        }
+    }
+
+    /// The principal moments and axes of inertia at the centroid: the eigenvalues and eigenvectors of the inertia
+    /// tensor ([`Mat3::symmetric_eigen`]).
+    ///
+    /// # Returns
+    /// The principal moments for density 1 in ascending order, in mm⁵, and their axes as unit vectors in the same
+    /// order, right-handed. Where two moments are equal (a body with an axis of symmetry of order three or more),
+    /// every axis in their plane is principal, and the axes of the world are kept as far as they are.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::MassProperties;
+    /// use pm_numerics::{Mat3, Vec3};
+    ///
+    /// // A rod along y: the smallest moment is the one about its own axis.
+    /// let inertia = Mat3::from_rows(Vec3::X * 50.0, Vec3::Y * 2.0, Vec3::Z * 50.0);
+    /// let rod = MassProperties { volume: 12.0, centroid: Vec3::ZERO, inertia };
+    /// let (moments, axes) = rod.principal();
+    /// assert_eq!(moments, [2.0, 50.0, 50.0]);
+    /// assert_eq!(axes[0], Vec3::Y);
+    /// ```
+    pub fn principal(&self) -> ([f64; 3], [Vec3; 3]) {
+        self.inertia.symmetric_eigen()
+    }
+
+    /// The mass properties of several solids of density 1 taken together: the sum of their volumes, the centroid of
+    /// all of them and the sum of their inertia tensors about it ([`MassProperties::inertia_about`]). Bodies that
+    /// overlap count twice where they do, as bodies of a part that each have their own material do.
+    ///
+    /// # Parameters
+    /// - `parts`: the mass properties of the solids.
+    ///
+    /// # Returns
+    /// The properties of the whole; none for no solid, which has no centroid.
+    ///
+    /// # Preconditions
+    /// Every entry satisfies the invariants of `MassProperties`; the total volume is finite.
+    ///
+    /// # Cost
+    /// O(parts).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::MassProperties;
+    /// use pm_numerics::{Mat3, Vec3};
+    ///
+    /// // Two unit cubes side by side along x are one block 2 × 1 × 1.
+    /// let inertia = Mat3::IDENTITY * (1.0 / 6.0);
+    /// let cube = |x: f64| MassProperties { volume: 1.0, centroid: Vec3::new(x, 0.5, 0.5), inertia };
+    /// let block = MassProperties::combined(&[cube(0.5), cube(1.5)]).expect("two solids");
+    /// assert_eq!(block.volume, 2.0);
+    /// assert_eq!(block.centroid, Vec3::new(1.0, 0.5, 0.5));
+    /// // About y through its centre a block of the mass 2 with the sides 2 and 1 has 2 · (2² + 1²) / 12.
+    /// assert!((block.inertia.values[4] - 2.0 * 5.0 / 12.0).abs() < 1e-12);
+    /// assert_eq!(MassProperties::combined(&[]), None);
+    /// ```
+    pub fn combined(parts: &[MassProperties]) -> Option<MassProperties> {
+        let (first, rest) = parts.split_first()?;
+        if rest.is_empty() {
+            return Some(*first);
+        }
+        let volume: f64 = parts.iter().map(|p| p.volume).sum();
+        assert!(volume.is_finite(), "the combined volume must be finite");
+        // Accumulate relative to a nearby origin, with normalized weights: an absolute first moment can overflow
+        // even when both the total volume and the final centroid are representable.
+        let centroid = first.centroid
+            + rest.iter().fold(Vec3::ZERO, |sum, p| {
+                sum + (p.centroid - first.centroid) * (p.volume / volume)
+            });
+        let mut inertia = [0.0; 9];
+        for part in parts {
+            let about = part.inertia_about(centroid);
+            for (sum, value) in inertia.iter_mut().zip(about.values) {
+                *sum += value;
+            }
+        }
+        Some(MassProperties {
+            volume,
+            centroid,
+            inertia: Mat3 { values: inertia },
+        })
+    }
+}
+
+/// What measuring a body gives ([`crate::AnalysisBodyRef::measure`]): its area, and its mass properties if it is a
+/// solid.
+///
+/// Invariant: `mass` is set exactly for a solid. Established by [`crate::AnalysisBodyRef::measure`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyMeasure {
+    /// The area of the faces of the body, in mm².
+    pub area: f64,
+    /// The volume, the centroid and the inertia of a solid for density 1; none for a sheet, which bounds no material.
+    pub mass: Option<MassProperties>,
+}
+
+/// Which integral of a measurement did not converge to its target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MeasureError {
+    /// The area.
+    Area,
+    /// The mass properties, where the area alone converges.
+    MassProperties,
+}
+
+/// See [`crate::AnalysisBodyRef::measure`].
+pub(crate) fn measure(body: BodyRef<'_>) -> Result<BodyMeasure, MeasureError> {
+    let size = crate::AnalysisBodyRef::bounding_box(body, &Transform::IDENTITY).diagonal();
+    let (area_target, mass_target) = (MEASURE_ACCURACY * size * size, MEASURE_ACCURACY * size * size * size);
+    match body.kind() {
+        BodyKind::Sheet => {
+            let area = area(body, area_target).map_err(|_| MeasureError::Area)?;
+            Ok(BodyMeasure { area, mass: None })
+        }
+        // A solid is measured in one pass; only if that fails is the area taken alone, to tell which of the two does
+        // not converge.
+        BodyKind::Solid => match area_and_mass_properties(body, area_target, mass_target) {
+            Ok((area, mass)) => Ok(BodyMeasure { area, mass: Some(mass) }),
+            Err(_) => Err(match area(body, area_target) {
+                Ok(_) => MeasureError::MassProperties,
+                Err(_) => MeasureError::Area,
+            }),
+        },
+    }
 }
 
 /// See [`crate::AnalysisBodyRef::mass_properties`].

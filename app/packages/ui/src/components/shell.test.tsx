@@ -1687,7 +1687,7 @@ describe('Shell after a reload', () => {
       displayStyle: 'wireframe',
       commandTab: 'features',
       debugColumn: 'debugger',
-      xrayOpen: false,
+      evaluateTool: null,
       activeField: 'regions',
       held: {
         mode: {
@@ -1744,7 +1744,7 @@ describe('Shell after a reload', () => {
       displayStyle: 'shadedWithEdges',
       commandTab: 'sketch',
       debugColumn: 'debugger',
-      xrayOpen: false,
+      evaluateTool: null,
       activeField: null,
       held: {
         mode: { kind: 'sketch', feature: 10 },
@@ -1770,7 +1770,7 @@ describe('Shell after a reload', () => {
       displayStyle: 'shadedWithEdges',
       commandTab: 'evaluate',
       debugColumn: 'debugger',
-      xrayOpen: false,
+      evaluateTool: null,
       activeField: null,
       held: null,
     });
@@ -1788,7 +1788,7 @@ describe('Shell after a reload', () => {
       displayStyle: 'shadedWithEdges',
       commandTab: 'debug',
       debugColumn: 'debugger',
-      xrayOpen: false,
+      evaluateTool: null,
       activeField: null,
       held: {
         mode: { kind: 'sketch', feature: 10 },

@@ -5,6 +5,7 @@ import type { Held, SafeStorage } from '@purrametric/store';
 import type { CameraState, DebugHit, DisplayStyle, ScreenPoint, Viewer } from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
+import { wireValue } from './features/expression';
 import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
 import type { PickedObject } from './features/feature-module';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
@@ -72,8 +73,10 @@ export interface UiState {
   readonly debugModelHidden: boolean;
   /** What the left column shows on the Debug tab. */
   readonly debugColumn: DebugColumn;
-  /** Whether the left column shows the X-Ray on the Evaluate tab. */
-  readonly xrayOpen: boolean;
+  /** The tool the left column shows on the Evaluate tab, or none: one at a time. */
+  readonly evaluateTool: EvaluateTool | null;
+  /** The density the mass properties are computed with, in g/mm³, as the user set it. */
+  readonly massDensity: number;
   /** The pointer in the open sketch's coordinates, for the status bar. */
   readonly cursor: readonly [number, number, number] | null;
   readonly menu: ContextMenu | null;
@@ -95,6 +98,18 @@ export interface UiState {
   readonly restoring: Restoring | null;
 }
 
+/** A tool of the Evaluate tab that takes the left column while it is open. */
+export type EvaluateTool = 'xray' | 'massProperties';
+
+/** The tools of the Evaluate tab. */
+export const EVALUATE_TOOLS: readonly EvaluateTool[] = ['massProperties', 'xray'];
+
+/**
+ * The density the mass properties start with, in g/mm³: that of water, so that the mass in grams is the volume in
+ * cubic centimetres until the user sets the density of the material.
+ */
+export const DEFAULT_DENSITY = wireValue('density', 1);
+
 /** Where the user was before a reload of the page, as `view-memory` keeps it. */
 export interface ViewMemory {
   /** Where the camera looked from, or none without a 3D view. */
@@ -104,7 +119,7 @@ export interface ViewMemory {
   readonly displayStyle: DisplayStyle;
   readonly commandTab: CommandTab;
   readonly debugColumn: DebugColumn;
-  readonly xrayOpen: boolean;
+  readonly evaluateTool: EvaluateTool | null;
   /** The selection field of the open page that took picks, or none. */
   readonly activeField: string | null;
   /** What the application held by name: the open sketch or page with its draft, and the selection. */
@@ -211,7 +226,8 @@ export function createUiStore(
     logOpen: false,
     debugModelHidden: false,
     debugColumn: recalled?.debugColumn ?? 'debugger',
-    xrayOpen: recalled?.xrayOpen ?? false,
+    evaluateTool: recalled?.evaluateTool ?? null,
+    massDensity: DEFAULT_DENSITY,
     cursor: null,
     menu: null,
     dimension: null,
