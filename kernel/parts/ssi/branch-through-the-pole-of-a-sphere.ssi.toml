@@ -1,0 +1,51 @@
+description = """
+S8: the sphere of radius 2 about z, its face the whole sphere less a square hole about u = 1 + π/2 on its equator (a
+single loop run clockwise: the face reaches around the period to both poles), against the plane through the z axis at
+the angle 1 from x as a bicubic NURBS patch (the implicit way). They meet in the great circle in that plane, which runs
+through both poles: its curve on the sphere runs up the meridian u = 1 and down the one at u = 1 + π, jumping by half a
+turn along each pole, so it is two branches, each from pole to pole, whose marches step onto the poles (the local
+procedure at a pole). 2 pieces, the halves of the great circle; their ends at the poles.
+"""
+
+[a]
+facing = "outward"
+polygon = [[2.2707963267948967, -0.3], [2.2707963267948967, 0.3], [2.8707963267948964, 0.3], [2.8707963267948964, -0.3]]
+
+[a.surface]
+type = "sphere"
+origin = [0.0, 0.0, 0.0]
+axis = [0.0, 0.0, 1.0]
+radius = 2.0
+
+[b]
+facing = "outward"
+polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+
+[b.surface]
+type = "nurbs"
+degree = [3, 3]
+u_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+v_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+points = [
+  [[-1.6209069176044193, -2.5244129544236893, -3.0], [-1.6209069176044193, -2.5244129544236893, -1.0], [-1.6209069176044193, -2.5244129544236893, 1.0], [-1.6209069176044193, -2.5244129544236893, 3.0]],
+  [[-0.5403023058681398, -0.8414709848078965, -3.0], [-0.5403023058681398, -0.8414709848078965, -1.0], [-0.5403023058681398, -0.8414709848078965, 1.0], [-0.5403023058681398, -0.8414709848078965, 3.0]],
+  [[0.5403023058681398, 0.8414709848078965, -3.0], [0.5403023058681398, 0.8414709848078965, -1.0], [0.5403023058681398, 0.8414709848078965, 1.0], [0.5403023058681398, 0.8414709848078965, 3.0]],
+  [[1.6209069176044193, 2.5244129544236893, -3.0], [1.6209069176044193, 2.5244129544236893, -1.0], [1.6209069176044193, 2.5244129544236893, 1.0], [1.6209069176044193, 2.5244129544236893, 3.0]],
+]
+
+[expect]
+pieces = 2
+closed = 0
+points = 4
+
+# The great circle in the plane, through both poles.
+[[expect.curves]]
+curve = { type = "circle", origin = [0.0, 0.0, 0.0], axis = [-0.8414709848078965, 0.5403023058681398, 0.0], x = [0.5403023058681398, 0.8414709848078965, 0.0], radius = 2.0 }
+range = [0.0, 6.283185307179586]
+
+# The first measurement (release, under load), the class of 5 ms.
+[budget]
+surface_evaluations = 1200
+subdivision_pairs = 34
+newton_solves = 160
+time_ms = 10.0

@@ -15,7 +15,7 @@ use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface,
     FIT_ACCURACY, Frame, Frame2, GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection,
     LoftSurface, NurbsCurve2, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, Sinusoid2, Sphere, Surface,
-    SurfaceCurve, SurfaceEval, SurfaceSide, SweepSurface, Torus, Twist, periods_between, representative_from,
+    SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist, periods_between, representative_from,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
@@ -1319,18 +1319,12 @@ fn nurbs_pole_limit(
         .into_iter()
         .find(|&(end, _)| in_stretch(t, end))
         .map(|(end, far)| (curve.eval(end), far))?;
-    let sides = [
-        (SurfaceSide::UMin, 0, range.min.x),
-        (SurfaceSide::UMax, 0, range.max.x),
-        (SurfaceSide::VMin, 1, range.min.y),
-        (SurfaceSide::VMax, 1, range.max.y),
-    ];
     let foot = surface_distance::project(surface, far.0, range).0;
-    let (_, axis, _) = sides.into_iter().find(|&(side, axis, end)| {
-        let corner = foot.with_component(axis, end);
-        n.poles()[side.index()] && surface.eval(corner.x, corner.y).coincides(far.0, LINEAR_RESOLUTION)
+    let pole = surface.poles().into_iter().find(|s| {
+        let corner = foot.with_component(s.across(), s.at);
+        surface.eval(corner.x, corner.y).coincides(far.0, LINEAR_RESOLUTION)
     })?;
-    let free = 1 - axis;
+    let free = pole.axis.index();
     // The feet as beyond the stretch: over the domain, a curve beside the patch has them on its continuation.
     let foot = |x: Vec3| foot_on_continuation(surface, x, surface_distance::project(surface, x, range).0);
     Some(foot(p).with_component(free, foot(curve.eval(far.1)).component(free)))

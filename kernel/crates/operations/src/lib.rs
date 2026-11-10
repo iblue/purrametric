@@ -92,24 +92,28 @@ pub trait OperationsWorld {
     /// or a tool needs a bounded piece of any surface, e.g. to intersect two faces as the kernel does inside a boolean
     /// or a blend.
     ///
-    /// 1. Checks the corners: each lies in the domain of the surface and on no pole (preconditions), and no two lie
-    ///    within the linear resolution of each other in space ([`SheetError::CornersCoincide`]), before anything is
-    ///    created.
-    /// 2. One body (a sheet named `body`), one shell, one vertex per corner at the point of the surface there, unnamed
-    ///    (implicit, as the feature layer names them from their faces).
+    /// 1. Checks the corners: each lies in the domain of the surface, and on a pole only with a side along that pole
+    ///    to a neighbouring corner (preconditions), and no two lie within the linear resolution of each other in
+    ///    space but those joined along a pole ([`SheetError::CornersCoincide`]), before anything is created.
+    /// 2. One body (a sheet named `body`), one shell, one vertex per corner at the point of the surface there, the
+    ///    corners joined along a pole one vertex; unnamed (implicit, as the feature layer names them from their faces).
     /// 3. One edge per side, unnamed as well: a side of constant v or u is the parameter line of the surface through
     ///    it (a line or a circle on the analytic surfaces), over the range of the side in its parameter; every other
     ///    side the line in (u, v) with its arc length there as parameter, in space a line on a plane and a curve on
     ///    the surface otherwise. The curve of every lane in the parameter plane is the line of its side, so the lanes
-    ///    form a chain in (u, v) also across the seam of a periodic surface.
+    ///    form a chain in (u, v) also across the seam of a periodic surface. A side along a pole is one point in space
+    ///    and no edge: the loop moves along the pole there, as the loop of a face up to the apex of a cone does.
     /// 4. The face on `surface`, named `face`. A face `Inward` runs its loops against the polygons, so that it lies
     ///    left of them seen from its normal; the region is the same.
     ///
     /// # Preconditions
-    /// At least one loop, each of at least three corners; every corner finite, in the domain of the surface and on no
-    /// pole; every polygon simple, the holes inside the outer one and apart from each other, in (u, v) and in space
-    /// (a polygon less than a period wide on a periodic surface); no side runs through a pole. Only the corners are
-    /// checked; the caller guarantees the rest, as for [`OperationsWorld::planar_sheet`].
+    /// At least one loop, each of at least three corners and not all of its sides along poles; every corner finite,
+    /// in the domain of the surface, and on a pole only with a side along it; every polygon simple, the holes inside
+    /// the outer one and apart from each other, in (u, v) and in space (a polygon less than a period wide on a
+    /// periodic surface); no side runs through a pole but along it. On a surface closed by its periods and poles (a
+    /// sphere) a single loop may run clockwise: the face is then the rest of the surface, which reaches around the
+    /// periods to the poles. Only the corners are checked; the caller guarantees the rest, as for
+    /// [`OperationsWorld::planar_sheet`].
     ///
     /// # Errors
     /// [`SheetError::CornersCoincide`].

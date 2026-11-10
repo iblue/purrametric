@@ -11,8 +11,8 @@ use crate::test_support::{
     reflection,
 };
 use crate::{
-    Curve, CurveEval, DomainLimit, Frame, KnotVector, NurbsError, NurbsSurface, ParameterAxis, Plane, Surface,
-    SurfaceEval, SurfaceSide,
+    Curve, CurveEval, DomainLimit, Frame, KnotVector, NurbsError, NurbsSurface, ParameterAxis, Plane, Singularity,
+    SingularityKind, Surface, SurfaceEval, SurfaceSide,
 };
 
 /// A clamped knot vector of `degree` over [0, 1] with the inner knots `inner`.
@@ -314,7 +314,15 @@ fn a_parameter_a_rounding_beyond_a_pole_is_the_pole() {
 #[test]
 fn a_pole_has_the_limit_normal_and_ends_the_domain() {
     let s = cap();
-    assert_eq!(s.poles(), [false, false, true, false]);
+    let poles: Vec<Singularity> = s
+        .singularities(s.knot_range())
+        .into_iter()
+        .filter(|l| l.kind == SingularityKind::Pole)
+        .collect();
+    assert_eq!(
+        poles,
+        vec![Singularity::new(ParameterAxis::U, 0.0, SingularityKind::Pole)]
+    );
     let at_pole = s.normal(0.5, 0.0);
     let near = s.normal(0.5, 1e-6);
     assert!(at_pole.angle(near) < 1e-4, "{at_pole:?} against {near:?}");
@@ -542,4 +550,29 @@ fn the_derivative_bounds_of_unit_weights_are_those_of_the_polynomial_surface() {
     for r in [region(0.0, 1.0, 0.0, 1.0), region(0.3, 0.7, 0.2, 0.25)] {
         assert_eq!(unit.derivative_bounds(r), s.derivative_bounds(r));
     }
+}
+
+#[test]
+fn a_row_of_points_at_the_axis_with_zeros_of_either_sign_is_a_pole() {
+    // A patch about z through a profile from the axis, its rows r · (cos θ, sin θ) over angles to 2.4: at r = 0 the
+    // coordinates are 0 and −0 where the cosine or the sine is negative, one point all the same.
+    let profile = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.5), (3.0, 1.5)];
+    let points: Vec<Vec3> = profile
+        .iter()
+        .flat_map(|&(r, z)| {
+            (0..4).map(move |j| {
+                let (s, c) = sin_cos(0.8 * j as f64);
+                Vec3::new(r * c, r * s, z)
+            })
+        })
+        .collect();
+    assert!(
+        points[..4].iter().any(|p| p.x.is_sign_negative()),
+        "a −0 in the row of the pole"
+    );
+    let s = NurbsSurface::new(clamped(3, &[]), clamped(3, &[]), points, Vec::new()).expect("a patch with a pole");
+    assert_eq!(
+        s.poles(),
+        vec![Singularity::new(ParameterAxis::V, 0.0, SingularityKind::Pole)]
+    );
 }

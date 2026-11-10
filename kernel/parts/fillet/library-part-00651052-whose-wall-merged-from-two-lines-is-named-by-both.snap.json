@@ -101,7 +101,7 @@
         "Projections": 154,
         "QuadratureIntervals": 256,
         "RootSteps": 1392,
-        "SurfaceEvaluations": 5343,
+        "SurfaceEvaluations": 5383,
         "SurfaceIntersections": 10
       }
     },
@@ -118,7 +118,7 @@
         "Projections": 160,
         "QuadratureIntervals": 1040,
         "RootSteps": 1320,
-        "SurfaceEvaluations": 9827,
+        "SurfaceEvaluations": 9959,
         "SurfaceIntersections": 12
       }
     }

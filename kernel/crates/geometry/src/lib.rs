@@ -88,6 +88,7 @@ mod pcurve;
 mod periodic;
 mod pieces;
 mod plane;
+mod singularity;
 mod sinusoid2;
 mod sphere;
 mod surface;
@@ -98,6 +99,8 @@ mod wave;
 
 #[cfg(test)]
 mod rounding_tests;
+#[cfg(test)]
+mod singularity_tests;
 #[cfg(test)]
 mod test_support;
 
@@ -158,6 +161,7 @@ pub use periodic::{
     representative_from, representative_in, representative_up_to, rest_of_period, unroll,
 };
 pub use plane::Plane;
+pub use singularity::{C1_JOINT_ORDER, C2_JOINT_ORDER, Singularity, SingularityKind};
 pub use sinusoid2::Sinusoid2;
 pub use sphere::Sphere;
 pub use surface::{DISTANCE_LIPSCHITZ, Implicit, Surface};

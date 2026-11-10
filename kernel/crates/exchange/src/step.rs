@@ -1476,7 +1476,7 @@ mod tests {
     use std::fmt::Write;
 
     use pm_analysis::prelude::*;
-    use pm_geometry::{CurveEval, SurfaceEval};
+    use pm_geometry::{CurveEval, NurbsSurface, ParameterAxis, Singularity, SingularityKind, SurfaceEval};
     use pm_naming::{Evidence, Key, Link, LinkKind, NO_RANK, Token};
     use pm_numerics::Transform;
 
@@ -2065,14 +2065,24 @@ mod tests {
         let (Surface::Nurbs(surface), _) = reader(&file).surface(5).expect("reads") else {
             panic!("a NURBS surface");
         };
-        assert_eq!(surface.poles(), [false, true, false, false]);
+        let poles = |s: &Arc<NurbsSurface>| -> Vec<Singularity> {
+            Surface::Nurbs(s.clone())
+                .singularities(s.knot_range())
+                .into_iter()
+                .filter(|l| l.kind == SingularityKind::Pole)
+                .collect()
+        };
+        assert_eq!(
+            poles(&surface),
+            vec![Singularity::new(ParameterAxis::V, 1.0, SingularityKind::Pole)]
+        );
         // A side longer than the resolution is a side: the net stays what the file says, and its normal vanishes
         // nowhere.
         let file = geometry(&net(0.25));
         let (Surface::Nurbs(surface), _) = reader(&file).surface(5).expect("reads") else {
             panic!("a NURBS surface");
         };
-        assert_eq!(surface.poles(), [false; 4]);
+        assert!(poles(&surface).is_empty());
     }
 
     fn reader(file: &Part21) -> Reader<'_> {

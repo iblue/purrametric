@@ -20,6 +20,7 @@ use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
 use crate::periodic::{ANGLE_SPAN, angle_spans, unroll};
+use crate::singularity::{Singularity, SingularityKind, across, canonical, poles_in, seams_in};
 use crate::sphere::latitude_cone;
 use crate::surface::Surface;
 use crate::wave::Wave;
@@ -232,6 +233,31 @@ impl SurfaceEval for Torus {
     }
 
     /// Quarters of the period in both directions.
+    /// On a spindle (also the horn) the poles where the circle of the tube meets the axis, the u lines at
+    /// v = ±[`Torus::spindle_end`], where its v ends; none on a ring torus.
+    fn poles(&self) -> Vec<Singularity> {
+        if !self.is_spindle() {
+            return Vec::new();
+        }
+        let end = self.spindle_end();
+        vec![
+            Singularity::new(ParameterAxis::U, -end, SingularityKind::Pole),
+            Singularity::new(ParameterAxis::U, end, SingularityKind::Pole),
+        ]
+    }
+
+    /// The seams of u at the multiples of 2π, and those of v on a ring torus; the poles of a spindle
+    /// ([`SurfaceEval::poles`]).
+    fn singularities(&self, region: Box2) -> Vec<Singularity> {
+        let mut out = Vec::new();
+        poles_in(&mut out, &self.poles(), region);
+        if self.periods().1.is_some() {
+            seams_in(&mut out, ParameterAxis::U, across(region, ParameterAxis::U), 0.0, TAU);
+        }
+        seams_in(&mut out, ParameterAxis::V, across(region, ParameterAxis::V), 0.0, TAU);
+        canonical(out)
+    }
+
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         (
             angle_spans(region.min.x, region.max.x),

@@ -12,6 +12,7 @@ use pm_numerics::{
 
 use crate::knots::KnotVector;
 use crate::periodic::{periods_between, periods_up_to};
+use crate::singularity::C2_JOINT_ORDER;
 
 /// An end of a direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -327,6 +328,88 @@ impl Axis<'_> {
         }
     }
 
+    /// The joins of the pieces of the direction in [t0, t1] (closed, exact), ascending, each with the order of the
+    /// derivatives that may jump there: every inner knot of an open direction and every knot of a periodic one (in
+    /// every period the range meets) with p − m + 1, the B-spline of degree p being C^(p − m) at a knot of multiplicity
+    /// m; at each continued end of an open direction the end of the range and the end of its transition with
+    /// [`C2_JOINT_ORDER`], the extension joining C2 at both. The ends of an open direction that is not continued (a
+    /// pole of a surface) are ends of the domain, no joins.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1; a periodic range is finite.
+    ///
+    /// # Cost
+    /// O(knots + joins in the range), one allocation for the result.
+    pub(crate) fn joints(&self, t0: f64, t1: f64) -> Vec<(f64, usize)> {
+        let p = self.knots.degree();
+        let knots = self.knots.knots();
+        let same = |a: f64, b: f64| {
+            compare_exact(
+                a,
+                b,
+                "knots of one vector, exact: equal knots are one knot of higher multiplicity",
+            ) == Ordering::Equal
+        };
+        let within = |x: f64| {
+            compare_exact(t0, x, "a join of the definition against the ends of a range as given") != Ordering::Greater
+                && compare_exact(x, t1, "a join of the definition against the ends of a range as given")
+                    != Ordering::Greater
+        };
+        // The distinct knots of `part` with their multiplicities, the wrap of a period joined to its first knot.
+        let distinct = |part: &[f64], wrapped: usize| {
+            let mut groups: Vec<(f64, usize)> = Vec::new();
+            for &k in part {
+                match groups.last_mut() {
+                    Some((value, m)) if same(*value, k) => *m += 1,
+                    _ => groups.push((k, 1)),
+                }
+            }
+            if let Some(first) = groups.first_mut() {
+                first.1 += wrapped;
+            }
+            groups
+        };
+        let mut out = Vec::new();
+        if let Some(period) = self.knots.period() {
+            let n = knots.len() - 1;
+            // The knots equal to k_N at the end of the period are the knot k_0 one period on.
+            let wrapped = knots[..n].iter().rev().take_while(|&&k| same(k, knots[n])).count();
+            let groups = distinct(&knots[..n - wrapped], wrapped);
+            let (k0, _) = self.range();
+            let mut turn = periods_up_to(k0, t0, period);
+            while compare_exact(
+                k0 + turn * period,
+                t1,
+                "the start of a period against the end of a range as given",
+            ) != Ordering::Greater
+            {
+                out.extend(
+                    groups
+                        .iter()
+                        .map(|&(k, m)| (k + turn * period, p + 1 - m))
+                        .filter(|&(k, _)| within(k)),
+                );
+                turn += 1.0;
+            }
+            return out;
+        }
+        let count = self.knots.count();
+        let (lo, hi) = self.range();
+        if let Some(l) = self.transition[End::Min.index()] {
+            out.extend([(lo - l, C2_JOINT_ORDER), (lo, C2_JOINT_ORDER)]);
+        }
+        out.extend(
+            distinct(&knots[p + 1..count], 0)
+                .into_iter()
+                .map(|(k, m)| (k, p + 1 - m)),
+        );
+        if let Some(l) = self.transition[End::Max.index()] {
+            out.extend([(hi, C2_JOINT_ORDER), (hi + l, C2_JOINT_ORDER)]);
+        }
+        out.retain(|&(k, _)| within(k));
+        out
+    }
+
     /// The boundaries of the spans in [t0, t1], ascending, with t0 and t1: the knot intervals divided into
     /// [`KnotVector::parts_per_interval`] equal parts (periodic in every period), each transition and each ray of an
     /// open direction one span.
@@ -461,6 +544,53 @@ mod tests {
         };
         assert_eq!(axis.span_at(-3.0), axis.span_at(0.0));
         assert_eq!(axis.span_at(7.0), axis.span_at(4.0));
+    }
+
+    #[test]
+    fn the_joins_of_an_open_direction_are_its_inner_knots_and_the_ends_of_its_extension() {
+        let knots = open();
+        let axis = continued(&knots);
+        // A cubic is C2 at a simple knot: the third derivative may jump; the extension joins C2.
+        assert_eq!(
+            axis.joints(-5.0, 9.0),
+            vec![(-1.0, 3), (0.0, 3), (1.0, 3), (2.5, 3), (3.0, 3), (4.0, 3), (5.0, 3)]
+        );
+        assert_eq!(axis.joints(1.0, 2.5), vec![(1.0, 3), (2.5, 3)]);
+        let bare = Axis {
+            knots: &knots,
+            transition: [None, None],
+        };
+        assert_eq!(bare.joints(0.0, 4.0), vec![(1.0, 3), (2.5, 3), (3.0, 3)]);
+    }
+
+    #[test]
+    fn a_double_knot_of_a_quintic_lets_the_fifth_derivative_jump_and_a_periodic_direction_repeats_its_knots() {
+        let k = vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0];
+        let quintic = KnotVector::new(5, k, false).expect("valid knots");
+        let axis = Axis {
+            knots: &quintic,
+            transition: [None, None],
+        };
+        assert_eq!(axis.joints(0.0, 3.0), vec![(2.0, 4)]);
+        let knots = periodic();
+        let axis = Axis {
+            knots: &knots,
+            transition: [None, None],
+        };
+        let at: Vec<(f64, usize)> = axis.joints(4.0, 11.0);
+        assert_eq!(
+            at,
+            vec![
+                (4.0, 3),
+                (5.0, 3),
+                (6.0, 3),
+                (7.0, 3),
+                (8.0, 3),
+                (9.0, 3),
+                (10.0, 3),
+                (11.0, 3)
+            ]
+        );
     }
 
     fn continued(knots: &KnotVector) -> Axis<'_> {

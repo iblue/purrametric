@@ -25,14 +25,14 @@ fn region(u0: f64, u1: f64, v0: f64, v1: f64) -> Box2 {
 }
 
 /// A clamped knot vector of `degree` over [0, 1] with the inner knots `inner`.
-fn clamped(degree: usize, inner: &[f64]) -> Arc<KnotVector> {
+pub(crate) fn clamped(degree: usize, inner: &[f64]) -> Arc<KnotVector> {
     let mut k = vec![0.0; degree + 1];
     k.extend_from_slice(inner);
     k.extend(std::iter::repeat_n(1.0, degree + 1));
     Arc::new(KnotVector::new(degree, k, false).expect("valid knots"))
 }
 
-fn circle(z: f64, radius: f64) -> Curve {
+pub(crate) fn circle(z: f64, radius: f64) -> Curve {
     Curve::Circle(Circle::new(
         Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("a frame"),
         radius,
@@ -40,7 +40,7 @@ fn circle(z: f64, radius: f64) -> Curve {
 }
 
 /// A cubic curve in the plane z = 0 with two knot intervals, not rational.
-fn cubic_profile() -> NurbsCurve {
+pub(crate) fn cubic_profile() -> NurbsCurve {
     let points = vec![
         Vec3::new(0.0, 0.0, 0.0),
         Vec3::new(1.0, 2.0, 0.0),
@@ -52,7 +52,7 @@ fn cubic_profile() -> NurbsCurve {
 }
 
 /// A loft through a circle, an ellipse and a circle under a cubic map: 30 mm high, about 10 mm wide.
-fn loft() -> LoftSurface {
+pub(crate) fn loft() -> LoftSurface {
     let whole = SectionMap::Affine {
         t_start: 0.0,
         t_end: TAU,
@@ -79,7 +79,7 @@ fn loft() -> LoftSurface {
 }
 
 /// A bicubic wave over [0, 1]² with two knot intervals in u and one in v.
-fn wave() -> NurbsSurface {
+pub(crate) fn wave() -> NurbsSurface {
     let mut points = Vec::new();
     for i in 0..5 {
         for j in 0..4 {
@@ -94,7 +94,7 @@ fn wave() -> NurbsSurface {
 }
 
 /// A quarter of the cylinder of radius 2 about z with two knot intervals in v, rational in u.
-fn rational_quarter() -> NurbsSurface {
+pub(crate) fn rational_quarter() -> NurbsSurface {
     let arc = [
         Vec3::new(2.0, 0.0, 0.0),
         Vec3::new(2.0, 2.0, 0.0),
@@ -112,7 +112,7 @@ fn rational_quarter() -> NurbsSurface {
 
 /// The round of radius 1 of the rim of radius 5 of a cylinder (about z, its top at z = 3) over the first two radians: a
 /// blend surface fitted over its range.
-fn rim_round() -> BlendSurface {
+pub(crate) fn rim_round() -> BlendSurface {
     let at = |z: f64| Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("a frame");
     let top = Surface::Plane(Plane::new(at(3.0)));
     let mantle = Surface::Cylinder(Cylinder::new(at(0.0), 5.0));
@@ -133,7 +133,7 @@ fn rim_round() -> BlendSurface {
 
 /// A ring: the circle of radius 1 in the plane y = 0 about (5, 0, 0), swept around the circle of radius 5 about z
 /// and twisted by 0.3 per unit of length.
-fn twisted_ring() -> SweepSurface {
+pub(crate) fn twisted_ring() -> SweepSurface {
     let profile = Curve::Circle(Circle::new(
         Frame::new(Vec3::new(5.0, 0.0, 0.0), Vec3::Y, Vec3::X).expect("a frame"),
         1.0,
@@ -143,7 +143,7 @@ fn twisted_ring() -> SweepSurface {
 
 /// The segment from (0, 0, 0) to (2, 0, 0) and the same 2 above, its start guided along the half circle that bulges
 /// out to x = −1 halfway, its end kept: the segment tilts.
-fn tilted_segment() -> GuidedLoftSurface {
+pub(crate) fn tilted_segment() -> GuidedLoftSurface {
     let map = SectionMap::Affine {
         t_start: 0.0,
         t_end: 2.0,

@@ -42,6 +42,7 @@ use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
 use crate::periodic::periods_from;
+use crate::singularity::{Singularity, SingularityKind, across, canonical, lines_in, seams_in};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::torus::Torus;
@@ -1238,6 +1239,48 @@ impl SurfaceEval for SweepSurface {
 
     /// (the spans of the profile, the spans of the spine divided by the turning of the frame, see
     /// [`SweepSurface::division`]).
+    /// None: the surface is regular everywhere by its definition.
+    fn poles(&self) -> Vec<Singularity> {
+        Vec::new()
+    }
+
+    /// Across u those of the profile ([`Curve::joints`], [`Curve::period_start`]); across v the joins of the spine one
+    /// order lower, since the frame turns with the derivative of its tangent, so that a jump of the k-th derivative of
+    /// the spine makes one of the (k − 1)-th of the surface; the seams of a periodic v from the start of the period of
+    /// the spine.
+    fn singularities(&self, region: Box2) -> Vec<Singularity> {
+        let mut out = Vec::new();
+        let (pu, pv) = self.periods();
+        let span_u = across(region, ParameterAxis::V);
+        lines_in(
+            &mut out,
+            ParameterAxis::V,
+            span_u,
+            self.profile
+                .joints(span_u.0, span_u.1)
+                .into_iter()
+                .map(|(at, order)| (at, SingularityKind::Joint(order))),
+        );
+        if let Some(period) = pu {
+            seams_in(&mut out, ParameterAxis::V, span_u, self.profile.period_start(), period);
+        }
+        let span_v = across(region, ParameterAxis::U);
+        let spine = &self.motion.spine;
+        lines_in(
+            &mut out,
+            ParameterAxis::U,
+            span_v,
+            spine
+                .joints(span_v.0, span_v.1)
+                .into_iter()
+                .map(|(at, order)| (at, SingularityKind::Joint(order.saturating_sub(1).max(1)))),
+        );
+        if let Some(period) = pv {
+            seams_in(&mut out, ParameterAxis::U, span_v, spine.period_start(), period);
+        }
+        canonical(out)
+    }
+
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         (
             self.profile.spans(region.min.x, region.max.x),

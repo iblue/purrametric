@@ -73,6 +73,7 @@ use crate::loft_surface::{LoftBlend, LoftSurface, SectionRanges};
 use crate::normal_cone::NormalCone;
 use crate::nurbs::Nurbs;
 use crate::pcurve::PCurve;
+use crate::singularity::{C1_JOINT_ORDER, Singularity, SingularityKind, across, canonical, lines_in};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 
@@ -2088,6 +2089,30 @@ impl SurfaceEval for GuidedLoftSurface {
     ///
     /// # Preconditions
     /// Those of the trait; the region is bounded in u where a section is a circle or an ellipse.
+    /// None: the surface is regular everywhere by its definition.
+    fn poles(&self) -> Vec<Singularity> {
+        Vec::new()
+    }
+
+    /// Those of the loft, and across v the boundaries of the spans of the guides mapped to v by their runs, among them
+    /// the joins of the pieces of their chains, as joints of [`C1_JOINT_ORDER`]: a chain joins C1, its curvature may
+    /// jump there ([`LoftGuide::joints`]).
+    fn singularities(&self, region: Box2) -> Vec<Singularity> {
+        let mut out = self.loft.singularities(region);
+        let (v0, v1) = across(region, ParameterAxis::U);
+        let mut inner = Vec::new();
+        for deviation in self.deviations() {
+            deviation.inner_bounds(v0, v1, &mut inner);
+        }
+        lines_in(
+            &mut out,
+            ParameterAxis::U,
+            (v0, v1),
+            inner.into_iter().map(|at| (at, SingularityKind::Joint(C1_JOINT_ORDER))),
+        );
+        canonical(out)
+    }
+
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         let (us, vs) = self.loft.spans(region);
         let (v0, v1) = (region.min.y, region.max.y);

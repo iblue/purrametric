@@ -1,0 +1,55 @@
+description = """
+S9: the cone about z with its apex at the origin and the half angle 0.5, its face the sector from u = 0 to u = 2 + π
+and from the apex to v = 2 (its loop moves along the apex between its two generators there, without an edge), against
+the plane through the z axis at the angle 1 from x as a bicubic NURBS patch (the implicit way). They meet in the
+generators at u = 1 and u = 1 + π, which end at the apex: the march of each steps onto the apex (the local procedure at
+a pole). 2 pieces, the generators, each from the circle at v = 2 to the apex.
+"""
+
+[a]
+facing = "outward"
+polygon = [[0.0, 0.0], [5.141592653589793, 0.0], [5.141592653589793, 2.0], [0.0, 2.0]]
+
+[a.surface]
+type = "cone"
+origin = [0.0, 0.0, 0.0]
+axis = [0.0, 0.0, 1.0]
+radius = 0.0
+half_angle = 0.5
+
+[b]
+facing = "outward"
+polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+
+[b.surface]
+type = "nurbs"
+degree = [3, 3]
+u_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+v_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+points = [
+  [[-1.6209069176044193, -2.5244129544236893, -3.0], [-1.6209069176044193, -2.5244129544236893, -1.0], [-1.6209069176044193, -2.5244129544236893, 1.0], [-1.6209069176044193, -2.5244129544236893, 3.0]],
+  [[-0.5403023058681398, -0.8414709848078965, -3.0], [-0.5403023058681398, -0.8414709848078965, -1.0], [-0.5403023058681398, -0.8414709848078965, 1.0], [-0.5403023058681398, -0.8414709848078965, 3.0]],
+  [[0.5403023058681398, 0.8414709848078965, -3.0], [0.5403023058681398, 0.8414709848078965, -1.0], [0.5403023058681398, 0.8414709848078965, 1.0], [0.5403023058681398, 0.8414709848078965, 3.0]],
+  [[1.6209069176044193, 2.5244129544236893, -3.0], [1.6209069176044193, 2.5244129544236893, -1.0], [1.6209069176044193, 2.5244129544236893, 1.0], [1.6209069176044193, 2.5244129544236893, 3.0]],
+]
+
+[expect]
+pieces = 2
+closed = 0
+points = 4
+
+# The generators at u = 1 and u = 1 + π, from the apex to v = 2 (v is the length along them).
+[[expect.curves]]
+curve = { type = "line", origin = [0.0, 0.0, 0.0], direction = [0.2590347239999257, 0.4034226801113349, 0.8775825618903728] }
+range = [0.0, 2.0]
+
+[[expect.curves]]
+curve = { type = "line", origin = [0.0, 0.0, 0.0], direction = [-0.2590347239999257, -0.4034226801113349, 0.8775825618903728] }
+range = [0.0, 2.0]
+
+# The first measurement (release, under load), the class of 5 ms.
+[budget]
+surface_evaluations = 770
+subdivision_pairs = 400
+newton_solves = 140
+time_ms = 10.0

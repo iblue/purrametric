@@ -396,23 +396,20 @@ impl<'w> LoopRef<'w> {
     /// The winding number per periodic direction of the surface: the moves of the chain of the curves in the
     /// parameter plane with its moves along the poles it runs through ([`chain_winding`]), divided by the period,
     /// rounded to an integer. 0 for a loop closed in (u, v), ±1 for the circles of a cylinder mantle, 0 in directions
-    /// that are not periodic. On a surface without poles ([`Surface::can_have_poles`]) the end of the chain minus its
-    /// start, read from the ends of two curves without evaluating the surface; not stored.
+    /// that are not periodic, so (0, 0) on a surface without a period at once; not stored.
     ///
     /// # Preconditions
     /// The loop is aligned ([`LoopRef::is_aligned`]); otherwise the answer is off by the periods between its lanes.
     ///
     /// # Cost
-    /// Two evaluations of curves in the parameter plane; on a surface that can have poles two per lane, and at a
-    /// junction whose lanes lie apart by other than whole periods the test for a pole and the derivatives of the
+    /// O(1) on a surface without a period; otherwise two evaluations of curves in the parameter plane per lane, and at
+    /// a junction whose lanes lie apart by other than whole periods the test for a pole and the derivatives of the
     /// surface at the middle of the lane before.
     pub fn winding(self) -> (i32, i32) {
         let face = self.face();
         let surface = face.surface();
-        if !surface.can_have_poles() {
-            let first = self.lanes().next().expect("a loop has a lane, kept by every method");
-            let last = self.lanes().last().expect("a loop has a lane, kept by every method");
-            return winding(surface, first.start_uv(), last.end_uv());
+        if !surface.is_periodic() {
+            return (0, 0);
         }
         let lanes = self.lanes().map(|lane| ChainLane {
             pcurve: lane.pcurve(),

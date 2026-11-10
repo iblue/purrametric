@@ -19,7 +19,7 @@ use crate::cone::Cone;
 use crate::curve::Curve;
 use crate::cylinder::Cylinder;
 use crate::derivatives::SurfaceDerivatives;
-use crate::domain::{Domain, ParameterAxis, SurfaceSide};
+use crate::domain::{Domain, ParameterAxis};
 use crate::eval::{AnalyticSurface, FirstOrderEnclosures, SurfaceEval, each_enclosure};
 use crate::extrusion::ExtrusionSurface;
 use crate::frame::{Frame, assert_rigid};
@@ -32,6 +32,7 @@ use crate::pcurve::PCurve;
 use crate::periodic::{covers_period, periods_between, representative_from};
 use crate::pieces::{PIECE_POINTS, SQUARED_DEGREE, SQUARED_POINTS};
 use crate::plane::Plane;
+use crate::singularity::Singularity;
 use crate::sphere::Sphere;
 use crate::sweep_surface::SweepSurface;
 use crate::torus::Torus;
@@ -177,6 +178,14 @@ impl SurfaceEval for Surface {
 
     fn span_widths(&self, u: f64, v: f64) -> Vec2 {
         each!(self, s => s.span_widths(u, v))
+    }
+
+    fn singularities(&self, region: Box2) -> Vec<Singularity> {
+        each!(self, s => s.singularities(region))
+    }
+
+    fn poles(&self) -> Vec<Singularity> {
+        each!(self, s => s.poles())
     }
 
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
@@ -611,45 +620,6 @@ impl Surface {
         matches!(self, Surface::Blend(_))
     }
 
-    /// True if the surface may have a pole ([`Surface::pole_axis`]) somewhere in its domain: the apex of a cone, the
-    /// poles of a sphere and of a spindle torus, a side of a NURBS surface that is one point, the end of a blend
-    /// surface whose ball runs out at a point. A plane, a cylinder, an extrusion, a sweep surface and a loft surface
-    /// have none by their definition (an extrusion by the precondition on its profile, P′ × d ≠ 0, a sweep and a loft
-    /// surface, guided or not, by the regularity their creators establish), so a question about poles has its answer there without
-    /// evaluating the surface.
-    ///
-    /// Addition: whoever asks about poles at many places (the junctions of the loops of a face) asks only where the
-    /// type allows one.
-    ///
-    /// # Returns
-    /// False only if no `uv` lies on a pole for any tolerance below the minimum size.
-    ///
-    /// # Cost
-    /// O(1).
-    ///
-    /// # Examples
-    /// ```
-    /// use pm_geometry::{Cylinder, Frame, Sphere, Surface};
-    /// use pm_numerics::Vec3;
-    ///
-    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
-    /// // A sphere contracts its circles of latitude to its poles, a cylinder never.
-    /// assert!(Surface::Sphere(Sphere::new(frame, 2.0)).can_have_poles());
-    /// assert!(!Surface::Cylinder(Cylinder::new(frame, 2.0)).can_have_poles());
-    /// ```
-    pub fn can_have_poles(&self) -> bool {
-        match self {
-            Surface::Plane(_)
-            | Surface::Cylinder(_)
-            | Surface::Extrusion(_)
-            | Surface::Sweep(_)
-            | Surface::Loft(_)
-            | Surface::GuidedLoft(_) => false,
-            Surface::Nurbs(n) => n.poles().iter().any(|&p| p),
-            Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Blend(_) => true,
-        }
-    }
-
     /// The move along a pole by which the boundary of a region in the parameter plane runs from `end`, where one of
     /// its curves ends, to `next`, where the next begins: along the coordinate that contracts at the pole, less than a
     /// period, the way that keeps the region on its left (`left`) or on its right.
@@ -677,7 +647,7 @@ impl Surface {
     /// lies on the pole line itself (a curve along it, which has no side).
     ///
     /// # Cost
-    /// O(1) where the type has no poles or the gap is whole periods exactly; otherwise the test for a pole, and the
+    /// O(1) where the gap is whole periods exactly; otherwise the test for a pole ([`Surface::pole_axis`]), and the
     /// first derivatives at `inside`.
     ///
     /// # Examples
@@ -696,9 +666,6 @@ impl Surface {
     /// assert!((step + PI).abs() < 1e-12);
     /// ```
     pub fn pole_move(&self, end: Vec2, next: Vec2, inside: Vec2, tol: f64, left: bool) -> Option<(usize, f64)> {
-        if !self.can_have_poles() {
-            return None;
-        }
         let gap = next - end;
         // Whole periods within the parameter resolution in every periodic coordinate: a junction off a pole, or one
         // without a move along it, decided without evaluating the surface (the gap at any lever stays far below a
@@ -749,39 +716,26 @@ impl Surface {
     }
 
     /// Where `uv` lies on a pole within `tol`: the direction whose parameter line contracts there, the coordinate that
-    /// says nothing about the point; empty off a pole. A parameter line through `uv` in a periodic direction contracts
-    /// to a point if the point half a period further along it lies within `tol` of it (the apex of a cone, the poles of
-    /// a sphere and of a spindle torus); u is asked before v. A side of a NURBS surface that is one point contracts in
-    /// any direction, the sides at the ends of u first ([`NurbsSurface::poles`]).
+    /// says nothing about the point; empty off a pole. The poles are those the surface names ([`SurfaceEval::poles`]:
+    /// the apex of a cone, the poles of a sphere and of a spindle torus, a side of a NURBS surface that is one point);
+    /// `uv` lies on one if the point of its line at `uv` lies within `tol` of the point at `uv`. Lines along u before
+    /// those along v.
     ///
     /// # Cost
-    /// One evaluation per periodic direction and per side that is a pole, and one of `uv`.
+    /// None for a surface without poles; otherwise an evaluation at `uv` and one per pole.
     pub fn pole_axis(&self, uv: Vec2, tol: f64) -> Option<ParameterAxis> {
-        let (pu, pv) = self.periods();
+        let poles = self.poles();
+        if poles.is_empty() {
+            return None;
+        }
         let p = self.eval(uv.x, uv.y);
-        if let Surface::Nurbs(n) = self {
-            let at_pole =
-                |side: SurfaceSide, at: Vec2| n.poles()[side.index()] && self.eval(at.x, at.y).coincides(p, tol);
-            let range = n.knot_range();
-            if at_pole(SurfaceSide::UMin, Vec2::new(range.min.x, uv.y))
-                || at_pole(SurfaceSide::UMax, Vec2::new(range.max.x, uv.y))
-            {
-                return Some(ParameterAxis::V);
-            }
-            if at_pole(SurfaceSide::VMin, Vec2::new(uv.x, range.min.y))
-                || at_pole(SurfaceSide::VMax, Vec2::new(uv.x, range.max.y))
-            {
-                return Some(ParameterAxis::U);
-            }
-        }
-        let contracts = |half: Vec2| self.eval(uv.x + half.x, uv.y + half.y).coincides(p, tol);
-        if pu.is_some_and(|pu| contracts(Vec2::new(pu / 2.0, 0.0))) {
-            Some(ParameterAxis::U)
-        } else if pv.is_some_and(|pv| contracts(Vec2::new(0.0, pv / 2.0))) {
-            Some(ParameterAxis::V)
-        } else {
-            None
-        }
+        poles
+            .into_iter()
+            .find(|s| {
+                let on = uv.with_component(s.across(), s.at);
+                self.eval(on.x, on.y).coincides(p, tol)
+            })
+            .map(|s| s.axis)
     }
 
     /// The box `b` cut at the sides of a NURBS surface that are poles, which the surface does not continue. The box of
@@ -794,42 +748,19 @@ impl Surface {
     /// # Cost
     /// O(1).
     pub fn held_at_poles(&self, b: Box2) -> Box2 {
-        let Surface::Nurbs(n) = self else {
-            return b;
-        };
-        let (range, poles) = (n.knot_range(), n.poles());
-        let low = |at: f64, side: SurfaceSide, end: f64| {
-            if poles[side.index()] {
-                larger_exact(
-                    at,
-                    end,
-                    "a side of a box and the pole that cuts it, a side of the surface; a tie changes nothing",
-                )
-            } else {
-                at
-            }
-        };
-        let high = |at: f64, side: SurfaceSide, end: f64| {
-            if poles[side.index()] {
-                smaller_exact(
-                    at,
-                    end,
-                    "a side of a box and the pole that cuts it, a side of the surface; a tie changes nothing",
-                )
-            } else {
-                at
-            }
-        };
-        Box2::new(
-            Vec2::new(
-                low(b.min.x, SurfaceSide::UMin, range.min.x),
-                low(b.min.y, SurfaceSide::VMin, range.min.y),
-            ),
-            Vec2::new(
-                high(b.max.x, SurfaceSide::UMax, range.max.x),
-                high(b.max.y, SurfaceSide::VMax, range.max.y),
-            ),
-        )
+        match self {
+            Surface::Nurbs(n) => n.held_at_poles(b),
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Torus(_)
+            | Surface::Extrusion(_)
+            | Surface::Blend(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_) => b,
+        }
     }
 
     /// (u, v) of the foot of `p` in closed form on an analytic surface ([`AnalyticSurface::uv_of`]): periodic
@@ -1592,13 +1523,12 @@ mod tests {
     }
 
     #[test]
-    fn a_surface_that_cannot_have_poles_has_none_where_one_that_can_has_them() {
-        // The special case against the general one: no point of a grid over a period of a plane or a cylinder is a
-        // pole; the poles of a sphere, the apex of a cone and the point side of a patch are.
+    fn a_surface_without_poles_has_none_where_one_with_poles_has_them() {
+        // No point of a grid over a period of a plane or a cylinder is a pole; the poles of a sphere, the apex of a
+        // cone and the point side of a patch are.
         let plane = Surface::Plane(Plane::new(axes()));
         let cylinder = Surface::Cylinder(Cylinder::new(axes(), 2.0));
         for surface in [&plane, &cylinder] {
-            assert!(!surface.can_have_poles());
             for i in 0..=8 {
                 for j in -4..=4 {
                     let uv = Vec2::new(TAU * i as f64 / 8.0, j as f64);
@@ -1612,7 +1542,6 @@ mod tests {
             (&pointed_cone(), Vec2::new(1.0, 0.0)),
             (&patch_with_a_pole(), Vec2::new(0.0, 0.5)),
         ] {
-            assert!(surface.can_have_poles());
             assert!(surface.is_pole(pole, 1e-5), "{surface:?} at {pole:?}");
         }
     }

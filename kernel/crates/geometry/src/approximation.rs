@@ -47,17 +47,19 @@ use std::f64::consts::PI;
 
 use pm_numerics::{
     Box2, LowerBound, Range, UpperBound, Vec2, Vec3, binomial, compare_exact, cross_of_ranges, is_sliver, larger_exact,
-    largest_exact, power_to_bernstein,
+    largest_exact, power_to_bernstein, same_parameter,
 };
 
 use crate::bernstein::{Patch, Segment};
 use crate::derivatives::SurfaceDerivatives;
+use crate::domain::ParameterAxis;
 use crate::eval::{CurveEval, SurfaceEval};
 use crate::normal_cone::NormalCone;
+use crate::singularity::{Singularity, SingularityKind};
 
 /// The degree of a Taylor patch in each direction: cubic, which holds the Taylor polynomial of degree 3 in two
 /// variables (total degree 3, so at most 3 in each). Follows from the order of the certificate.
-const TAYLOR_DEGREE: usize = 3;
+pub(crate) const TAYLOR_DEGREE: usize = 3;
 
 /// The factorials 0! … 4!, for the coefficients of the Taylor polynomials and their remainders. Follow from the
 /// mathematics.
@@ -258,6 +260,76 @@ fn bernstein_of(c: &[[Vec3; 4]; 4], region: Box2) -> Patch {
     patch
 }
 
+/// The cone of the normals of the surface over `region`, one side of which lies on the pole `line`, from its second
+/// order (the first step of the local procedure at a pole): with the pole along u at v = v₀ (the u line contracts, so
+/// S_u(u, v₀) = 0), S_u(u, v) = ∫ S_uv(u, t) dt from v₀ to v = (v − v₀) · G, G a mean of S_uv along the segment, so in
+/// the ball of radius r_G about S_uv at the middle that holds S_uv over the region (r_G = |S_uuv| · a + |S_uvv| · b by
+/// the mean value theorem, a and b the half widths). The normal S_u × S_v = (v − v₀) · (G × S_v) has, on the side of
+/// the pole where the region lies, the direction of ±G × S_v, with S_v in the ball of radius r_V = |S_uv| · a +
+/// |S_vv| · b about S_v at the middle. With w = S_uv × S_v at the middle, Δ = r_G (|S_v| + r_V) + |S_uv| · r_V bounds
+/// |G × S_v − w|, and every normal lies within arcsin(Δ / |w|) of ±w/|w| where |w| > Δ; none where the lower bound of
+/// |G × S_v| does not exclude zero (no cone rather than a wrong one). The pole along v at u = u₀ likewise with
+/// S_v = (u − u₀) · G and the normal (u − u₀) · (S_u × G). So the cone of a node at a pole, a smooth pole or an apex
+/// alike, is tested like any other. Every quantity rounded outward as in [`normal_bounds`].
+///
+/// # Parameters
+/// - `middle`: the derivatives of the surface at the middle of `region`, up to the second order at least.
+/// - `third`: bounds of the third derivatives over `region` ([`HigherDerivativeBounds::third`]).
+/// - `second`: bounds of |S_uu|, |S_uv|, |S_vv| over `region` ([`second_derivative_bounds`]).
+/// - `line`: a singular line of the surface; none unless it is a pole on a side of `region`.
+///
+/// # Cost
+/// O(1).
+fn pole_cone(
+    middle: &SurfaceDerivatives,
+    third: [f64; 4],
+    second: [f64; 3],
+    region: Box2,
+    line: Singularity,
+) -> Option<NormalCone> {
+    let k = line.across();
+    let (lo, hi) = (region.min.component(k), region.max.component(k));
+    // The side of the region on the pole: its parameters as given within the parameter resolution of the line.
+    let sign = if same_parameter(lo, line.at) {
+        1.0
+    } else if same_parameter(hi, line.at) {
+        -1.0
+    } else {
+        return None;
+    };
+    let (a, b) = half_widths(region, region.center());
+    let up = UpperBound::new;
+    let r_g = up(third[2]) * a + up(third[1]) * b;
+    let (other, r_other) = match line.axis {
+        ParameterAxis::U => (middle.at(0, 1), up(second[1]) * a + up(second[2]) * b),
+        ParameterAxis::V => (middle.at(1, 0), up(second[0]) * a + up(second[1]) * b),
+    };
+    let g = middle.at(1, 1);
+    let (g_range, other_range) = (Range::coordinates_of(g), Range::coordinates_of(other));
+    // w = G × S_v for a pole along u, S_u × G for one along v: the order of the factors of S_u × S_v.
+    let w = match line.axis {
+        ParameterAxis::U => cross_of_ranges(g_range, other_range),
+        ParameterAxis::V => cross_of_ranges(other_range, g_range),
+    };
+    // The axis is the middle of the ranges of w, which lies within their reach of w itself: Δ grows by it.
+    let mid = Vec3::new(
+        (w[0].lo() + w[0].hi()) / 2.0,
+        (w[1].lo() + w[1].hi()) / 2.0,
+        (w[2].lo() + w[2].hi()) / 2.0,
+    );
+    let reach = [w[0].reach_from(mid.x), w[1].reach_from(mid.y), w[2].reach_from(mid.z)];
+    let rounding = (reach[0] * reach[0] + reach[1] * reach[1] + reach[2] * reach[2]).root();
+    let off = r_g * (UpperBound::length(other) + r_other) + UpperBound::length(g) * r_other + rounding;
+    let least = LowerBound::length_over(Range::coordinates_of(mid));
+    if !least.exceeds(off) {
+        return None;
+    }
+    // √(|w|² − Δ²) from below, as √((|w| − Δ) |w|).
+    let across = least.minus(off).times(least).root();
+    let axis = (mid * sign).normalized()?;
+    Some(NormalCone::new(axis, UpperBound::angle(off, across).value()))
+}
+
 /// The bound of the angle between the normals of S and of a patch F that is not rational over its region and a lower
 /// bound of |S_u × S_v| there, from the bounds `du` and `dv` of the deviation of the first derivatives and two vectors
 /// `fu`, `fv` near the derivatives of F (those at the middle; see the module): with r_u the largest distance of a
@@ -393,12 +465,18 @@ pub(crate) fn taylor_patch(s: &impl SurfaceEval, region: Box2) -> Option<Approxi
     let (normal_angle, least_normal) = normal_bounds(&patch, d.at(1, 0), d.at(0, 1), u_derivative, v_derivative);
     // The normals of the patch lie in the cone of the coefficients of its normal; those of S within the angle of them.
     let patch_cone = patch.normal_coefficients([false; 4]).cone();
-    let normal_cone = if patch_cone.is_all() {
-        NormalCone::all()
-    } else {
-        NormalCone::new(patch_cone.axis(), widened_angle(patch_cone.half_angle(), normal_angle))
-    };
     let second_derivatives = second_derivative_bounds(&d, bounds.third, a, b);
+    let normal_cone = if !patch_cone.is_all() {
+        NormalCone::new(patch_cone.axis(), widened_angle(patch_cone.half_angle(), normal_angle))
+    } else {
+        // Where the patch makes no statement the region may touch a pole, whose cone follows from the second order (the
+        // derivatives at the middle reach it for either degree).
+        s.singularities(region)
+            .into_iter()
+            .filter(|line| line.kind == SingularityKind::Pole)
+            .find_map(|line| pole_cone(&d, bounds.third, second_derivatives, region, line))
+            .unwrap_or_else(NormalCone::all)
+    };
     Some(Approximation {
         patch,
         deviation: DeviationBounds {

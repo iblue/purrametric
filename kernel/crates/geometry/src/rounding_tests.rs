@@ -101,12 +101,19 @@ fn the_normal_cone_holds_beside_a_pole() {
     let cell = region(0.1, 0.4, 0.0, 0.3);
     let piece = nurbs.approximate(cell).expect("the exact piece");
     check_cone(&nurbs, piece.normal_cone, cell);
-    // Across the pieces a Taylor patch, whose least normal vanishes at the pole: N ≤ Δ, no cone rather than a wrong one.
-    let cell = region(0.3, 0.7, 0.0, 0.3);
+    // Across the pieces a Taylor patch, whose least normal vanishes at the pole (N ≤ Δ): its side on the pole gives the
+    // cone of the second order, S_uv × S_v, which holds.
+    let cell = region(0.45, 0.55, 0.0, 0.1);
     let across = nurbs.approximate(cell).expect("a Taylor patch");
     assert!(across.deviation.position > 0.0, "{:?}", across.deviation);
-    assert!(across.normal_cone.is_all(), "{:?}", across.normal_cone);
     assert_eq!(across.least_normal, 0.0);
+    assert!(!across.normal_cone.is_all(), "{:?}", across.normal_cone);
+    check_cone(&nurbs, across.normal_cone, cell);
+    // Over a wider cell the bound of S_uv × S_v does not exclude zero: no cone rather than a wrong one.
+    let cell = region(0.3, 0.7, 0.0, 0.3);
+    let wide = nurbs.approximate(cell).expect("a Taylor patch");
+    assert_eq!(wide.least_normal, 0.0);
+    assert!(wide.normal_cone.is_all(), "{:?}", wide.normal_cone);
     // Off the pole the same patch gives a cone, which holds.
     let cell = region(0.47, 0.53, 0.6, 0.7);
     let off = nurbs.approximate(cell).expect("a Taylor patch");

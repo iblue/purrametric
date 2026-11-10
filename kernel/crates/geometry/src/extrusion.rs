@@ -20,6 +20,7 @@ use crate::eval::{CurveEval, SurfaceEval, scale_grid};
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
 use crate::periodic::single_span;
+use crate::singularity::{Singularity, SingularityKind, across, canonical, lines_in, seams_in};
 use crate::surface::Surface;
 
 /// The surface the curve `profile` sweeps along the unit vector `direction`; u is the parameter of the profile, v the
@@ -213,6 +214,31 @@ impl SurfaceEval for ExtrusionSurface {
     }
 
     /// (the spans of the profile, one span in v).
+    /// None: the surface is regular everywhere by its definition.
+    fn poles(&self) -> Vec<Singularity> {
+        Vec::new()
+    }
+
+    /// Those of the profile across u ([`Curve::joints`], [`Curve::period_start`]): its joins as joints, the seams of a
+    /// closed profile; none in v, along which the surface is a line.
+    fn singularities(&self, region: Box2) -> Vec<Singularity> {
+        let mut out = Vec::new();
+        let span = across(region, ParameterAxis::V);
+        lines_in(
+            &mut out,
+            ParameterAxis::V,
+            span,
+            self.profile
+                .joints(span.0, span.1)
+                .into_iter()
+                .map(|(at, order)| (at, SingularityKind::Joint(order))),
+        );
+        if let Some(period) = self.profile.period() {
+            seams_in(&mut out, ParameterAxis::V, span, self.profile.period_start(), period);
+        }
+        canonical(out)
+    }
+
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         (
             self.profile.spans(region.min.x, region.max.x),

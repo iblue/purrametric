@@ -185,6 +185,31 @@
 //! - Of two start points within the tolerance the point of the hints is kept: it is the exact event where a rim of a
 //!   face crosses the other surface, and a start beside it, at a corner of both ranges where the surfaces nearly
 //!   touch, left the corrector no exit at the bound.
+//! - **Singularities are declared, not searched.** Every surface names the parameter lines along which it is not
+//!   regular or not smooth ([`SurfaceEval::singularities`]); the search takes them from there and from nowhere else:
+//!   - A line of a jump (a joint across which a derivative up to the third may jump: a knot of a NURBS, a join of the
+//!     pieces of a fit, a node of a loft, a joint of a guide or a spine) is where a node is split
+//!     ([`crate::patch_tree::Tree::children`]), so that it becomes a rim of nodes instead of being divided towards.
+//!   - At a pole (a parameter line that contracts to a point P: the pole of a sphere, the apex of a cone, a side of a
+//!     NURBS patch that is one point) |S_u × S_v| vanishes, and no cone from S_u and S_v separates. The cone of the
+//!     normals of a node at the pole comes from the second order instead: with S_u = (v − v₀) · G there, the normal
+//!     has the direction of ±G × S_v ([`pm_geometry::Surface::approximate`]; exact for a NURBS piece, whose normal
+//!     has the factor divided out), so the node is tested like any other, at an apex as at a smooth pole. The rim of a
+//!     leaf on the pole is the point P and gives no start point: a branch through P crosses another rim of the leaf
+//!     (separated cones leave no loop through P in it), and its march ends in P, stepping onto the pole where it lies
+//!     on the other surface ([`pm_geometry::IntersectionCurve`]), with the curve in the parameter plane at the limit of
+//!     the parameter along the pole ([`pm_geometry::GuideNode`]). A start at a pole is not traced, the tangent of a
+//!     branch there not being determined by the parameters. A branch through a smooth pole is two branches that end in
+//!     P: its curve on the surface of the pole jumps along the pole there, half a turn on a sphere, which no curve in
+//!     the parameter plane can, and a face takes the jump as the move of its loop along the pole. A touch at P keeps
+//!     the cones of its nodes from separating and is decided as every singular point is (step 5).
+//!   - A seam is no rim: a range of a periodic surface is cut to one period only where it covers one, and a branch runs
+//!     on across the seam in the parameter plane.
+//!
+//!   Decision: no start at the point rim. Rejected: the zeros of h(u) = n_b · S_v(u, v₀) along the rim as start points
+//!   at P, each traced from P along S_v(u*, v₀): every such branch is the one that crosses another rim of the leaf, and
+//!   the corrector at P is singular. Rejected as well: the ball about a hint at a pole checked at samples, the state
+//!   before, which decided by samples where the declared pole decides by its definition.
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -201,8 +226,7 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Polynomial,
     Range, Roots, SymmetricEigen2, Vec2, Vec3, acos, bernstein_to_power, clamp_exact, classify, compare_exact,
     compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, is_sliver, larger_exact,
-    largest_exact, parameter_step, same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt,
-    touch_zone,
+    largest_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt, touch_zone,
 };
 
 mod implicit;
@@ -1091,17 +1115,12 @@ enum Leaving {
 }
 
 /// How the point is found where a branch leaves the parameter range of a surface between two nodes of its guide
-/// ([`Search::exit`]).
-enum ExitAt {
-    /// By the corrector with the bound `value` of the parameter `axis` as condition, from the point at the fraction of
-    /// the step along the straight way between the nodes (`straight`) or along the piece of the guide.
-    Corrected {
-        straight: bool,
-        axis: ParameterAxis,
-        value: f64,
-    },
-    /// Known: the pole of the surface that the branch runs through, where the bound is one point.
-    Pole(GuidePoint),
+/// ([`Search::exit`]): by the corrector with the bound `value` of the parameter `axis` as condition, from the point at
+/// the fraction of the step along the straight way between the nodes (`straight`) or along the piece of the guide.
+struct ExitAt {
+    straight: bool,
+    axis: ParameterAxis,
+    value: f64,
 }
 
 /// The search of one call: the pair with its form, the region cut to the domains with the reasons at its sides, and
@@ -1790,6 +1809,13 @@ impl<'s> Search<'s> {
             }
             if self.in_undecided(&start) {
                 self.step_skipped("lies in an undecided region", &start);
+                continue;
+            }
+            // At a pole the parameters of its surface do not determine the tangent of a branch, and the corrector is
+            // singular there; every branch through the pole is traced from a start elsewhere and its march ends at the
+            // pole (see the local procedure at a pole in the module).
+            if self.at_pole(&start) {
+                self.step_skipped("lies at a pole", &start);
                 continue;
             }
             // In a capsule the surfaces meet only in the touch about its point: a start there is one with it.
@@ -3241,20 +3267,10 @@ impl<'s> Search<'s> {
                 if !self.meets(&c) {
                     return None;
                 }
-                if self.may_be_singular(&c) {
-                    if let Some(ball) = self.verified_ball(&c, half) {
-                        return Some((c, KnownTouch::Ball(ball)));
-                    }
-                    let radius = self.verified_pole_ball(&c, half);
-                    if compare_exact(radius, 0.0, "a radius, zero exactly where the ball is not verified")
-                        == Ordering::Greater
-                    {
-                        let ball = Ball {
-                            centre: c.position,
-                            radius,
-                        };
-                        return Some((c, KnownTouch::Ball(ball)));
-                    }
+                if self.may_be_singular(&c)
+                    && let Some(ball) = self.verified_ball(&c, half)
+                {
+                    return Some((c, KnownTouch::Ball(ball)));
                 }
                 if !hints.touching.contains(&i) {
                     return None;
@@ -3263,95 +3279,6 @@ impl<'s> Search<'s> {
                     .map(|capsule| (c, KnownTouch::Capsule(capsule)))
             })
             .collect()
-    }
-
-    /// How far, up to `limit`, from the point `c` at a pole of one of the surfaces the other surface keeps to one side
-    /// of it: on circles about the pole from the minimum size on, [`MODEL_GROWTH`] times as far each time, in
-    /// [`BALL_DIRECTIONS`] directions of the parameter that the pole contracts, the largest radius at which no two
-    /// points lie beyond the tolerance on different sides. Zero where `c` lies at no pole, or the first circle fails
-    /// already.
-    ///
-    /// Decision: the sides, not a second order. At a pole a surface may have none: the pinch of a horn torus is a
-    /// needle along its axis, whose radius goes with the square of the distance from the tip, so that the curvature
-    /// across it has no bound. A strip about a touch running into the tip narrows with the needle and leaves it to the
-    /// subdivision, and the pieces beside the touch never separate from the other surface: a cylinder touching the
-    /// torus along a meridian through the pinch took beyond [`SUBDIVISION_MAX_PAIRS`] pieces. A branch through the ball
-    /// would change the side at a circle. Rejected: a strip of a width of its own near the tip, which has no measure to
-    /// check.
-    ///
-    /// # Cost
-    /// A projection onto the other surface per sample, at most [`BALL_DIRECTIONS`] · log₂(`limit` / minimum size).
-    fn verified_pole_ball(&self, c: &GuidePoint, limit: f64) -> f64 {
-        for (side, own, other) in [(Side::A, self.a, self.b), (Side::B, self.b, self.a)] {
-            let uv = c.uv(side);
-            let Some(axis) = own.pole_axis(uv, self.tol) else {
-                continue;
-            };
-            let (free, along) = (axis.index(), axis.other().index());
-            let range = self.uv(side);
-            let (lo, hi) = (range.min.component(along), range.max.component(along));
-            let at = uv.component(along);
-            let into = if compare_exact(
-                at - lo,
-                hi - at,
-                "the ways to the ends of a range, the longer of which leads in",
-            ) == Ordering::Less
-            {
-                1.0
-            } else {
-                -1.0
-            };
-            let d = own.derivatives(uv.x, uv.y, 1);
-            let speed = if along == 0 { d.at(1, 0) } else { d.at(0, 1) }.length();
-            let Some(step) = parameter_step(1.0, speed) else {
-                continue;
-            };
-            let around = around(other, self.uv(side.other()), limit);
-            let (from, to) = (range.min.component(free), range.max.component(free));
-            let mut seen: Option<bool> = None;
-            let mut verified = 0.0;
-            let mut circle = MIN_FEATURE_FACTOR * self.tol;
-            loop {
-                let s = smaller_exact(
-                    circle,
-                    limit,
-                    "a radius bounded by the limit of the check, a bound of the sampling",
-                );
-                let place = at + into * s * step;
-                if !range.contains(uv.with_component(along, place)) {
-                    return verified;
-                }
-                for k in 0..BALL_DIRECTIONS {
-                    let turn = from + (to - from) * (k as f64 + 0.5) / BALL_DIRECTIONS as f64;
-                    let q = uv.with_component(along, place).with_component(free, turn);
-                    let x = own.eval(q.x, q.y);
-                    let (foot, distance) = surface_distance::project(other, x, around);
-                    // A distance against the tolerance: within it the point lies on the touch, on no side.
-                    if classify(distance, self.tol) == Comparison::Within {
-                        continue;
-                    }
-                    let above = compare_exact(
-                        (x - other.eval(foot.x, foot.y)).dot(other.normal(foot.x, foot.y)),
-                        0.0,
-                        "the offset of a point beyond the tolerance from its foot along the normal there, far from zero",
-                    ) == Ordering::Greater;
-                    if *seen.get_or_insert(above) != above {
-                        return verified;
-                    }
-                }
-                verified = s;
-                if compare_exact(
-                    s,
-                    limit,
-                    "a radius bounded by the limit, which it equals once it reaches it",
-                ) != Ordering::Less
-                {
-                    return verified;
-                }
-                circle *= MODEL_GROWTH;
-            }
-        }
-        0.0
     }
 
     /// The ball about the point `p` at which both surfaces touch, up to `limit`: its centre and how far from it the
@@ -4341,18 +4268,17 @@ impl<'s> Search<'s> {
     /// that both nodes lie within.
     ///
     /// Addition: the bound at a pole. Where the range of a surface ends at a pole ([`DomainLimit::Pole`]), the bound
-    /// is one point in space, which a branch cannot pass beyond: it runs through the pole or by it, and beyond the
-    /// pole it comes back into the range at another u. A branch ends there only if it runs through the pole, i.e. if
-    /// the pole lies on the other surface within the tolerance and within the step; the point is then the pole itself,
-    /// without the corrector, whose condition on the parameter fixes nothing at the pole (every u names it). Otherwise
-    /// the bound is no exit, however the nodes and the piece between them lie in (u, v): near the pole u turns fast,
-    /// and the piece of the guide between two nodes, a curve in (u, v), cuts across the pole where the branch goes
-    /// around it. The round of r = 96 of an edge beside a sphere crossed the plane of its poles 0.08 mm from the
-    /// lower one; the piece between nodes 0.4 mm and 0.03 mm from the pole dipped beyond v = −π/2, and the corrector
-    /// on that bound did not converge (it failed as well at 60.5 and 61, and the branch passed the pole within 0.02 to
-    /// 0.14 mm at every radius between 95 and 97). Rejected: the corrector with the bound as condition at the pole,
-    /// which is singular there; ending the branch at every pole it passes near, which cuts a branch in two that goes
-    /// on, as the same intersection does at a radius beside it.
+    /// is one point in space, which a branch cannot pass beyond: it runs through the pole or by it, and beyond the pole
+    /// it comes back into the range at another u. The bound is no exit, however the nodes and the piece between them
+    /// lie in (u, v): near the pole u turns fast, and the piece of the guide between two nodes, a curve in (u, v), cuts
+    /// across the pole where the branch goes around it. A branch that runs through the pole ends there by its march,
+    /// whose step reaches the pole as a node (a step onto a pole of [`pm_geometry::IntersectionCurve`]). The round of
+    /// r = 96 of an edge beside a sphere crossed the plane of its poles 0.08 mm from the lower one; the piece between
+    /// nodes 0.4 mm and 0.03 mm from the pole dipped beyond v = −π/2, and the corrector on that bound did not converge.
+    /// Rejected: the corrector with the bound as condition at the pole, which is singular there; ending the branch at
+    /// every pole it passes near, which cuts a branch in two that goes on; the pole as the exit of a step whose nodes
+    /// lie within its length of it, the rule before the march reached poles, which cut a step before the one that
+    /// ends at the pole.
     fn exit(&self, from: &GuideNode, to: &GuideNode) -> Exit {
         // The fraction of the step, the side, the index of the bound and how the point there is found.
         let mut first: Option<(f64, Side, usize, ExitAt)> = None;
@@ -4378,11 +4304,6 @@ impl<'s> Search<'s> {
                     (uv.max.component(axis), 2 * axis + 1),
                 ] {
                     if self.limits[i][index] == Some(DomainLimit::Pole) {
-                        if let Some((f, q)) = self.pole_on_step(from, to, side, x0.with_component(axis, bound))
-                            && first.as_ref().is_none_or(|x| earlier(f, x.0))
-                        {
-                            first = Some((f, side, index, ExitAt::Pole(q)));
-                        }
                         continue;
                     }
                     let below = index % 2 == 0;
@@ -4414,7 +4335,7 @@ impl<'s> Search<'s> {
                     if let Some((f, straight)) = crossing
                         && first.as_ref().is_none_or(|x| earlier(f, x.0))
                     {
-                        let at = ExitAt::Corrected {
+                        let at = ExitAt {
                             straight,
                             axis: line,
                             value: bound,
@@ -4444,10 +4365,7 @@ impl<'s> Search<'s> {
         let Some((f, side, index, at)) = first else {
             return Exit::Inside;
         };
-        let (straight, axis, value) = match at {
-            ExitAt::Pole(q) => return Exit::At(q, Leaving::Bound(side, index)),
-            ExitAt::Corrected { straight, axis, value } => (straight, axis, value),
-        };
+        let ExitAt { straight, axis, value } = at;
         let start = if straight {
             straight_at(f)
         } else {
@@ -4554,56 +4472,6 @@ impl<'s> Search<'s> {
                         && surface.eval(pole.x, pole.y).coincides(p.position, self.tol)
                 })
             })
-    }
-
-    /// The pole at `at` of the surface of `side` as the point where the branch runs through it within the step from
-    /// `from` to `to`, with its fraction of the step: if it lies on the other surface within the tolerance and no
-    /// farther from either node than they lie apart (plus the tolerance); empty otherwise. `at` is any (u, v) of the
-    /// pole, which names it for every value of the other parameter.
-    ///
-    /// # Cost
-    /// An evaluation of the surface and a projection onto the other one.
-    fn pole_on_step(&self, from: &GuideNode, to: &GuideNode, side: Side, at: Vec2) -> Option<(f64, GuidePoint)> {
-        let (own, other, other_uv) = match side {
-            Side::A => (self.a, self.b, self.region.uv_b),
-            Side::B => (self.b, self.a, self.region.uv_a),
-        };
-        let pole = own.eval(at.x, at.y);
-        let step = from.position.dist(to.position);
-        let (before, after) = (from.position.dist(pole), to.position.dist(pole));
-        // Farther from a node than the step by more than the tolerance: the pole lies beyond the step.
-        let beyond = |d: f64| match compare_with_tolerance(d, step, self.tol) {
-            Comparison::Greater => true,
-            Comparison::Less | Comparison::Within => false,
-        };
-        if beyond(before) || beyond(after) {
-            return None;
-        }
-        let (on_other, distance) = surface_distance::project(other, pole, other_uv);
-        // A distance, not negative: within the tolerance the pole lies on the other surface.
-        if classify(distance, self.tol) != Comparison::Within {
-            return None;
-        }
-        let (uv_a, uv_b) = match side {
-            Side::A => (at, on_other),
-            Side::B => (on_other, at),
-        };
-        let fraction = match compare_exact(
-            before + after,
-            0.0,
-            "a sum of distances, not negative, zero exactly where both nodes lie at the pole: the ratio 0/0",
-        ) {
-            Ordering::Greater => before / (before + after),
-            Ordering::Less | Ordering::Equal => 0.0,
-        };
-        Some((
-            fraction,
-            GuidePoint {
-                position: pole,
-                uv_a,
-                uv_b,
-            },
-        ))
     }
 
     /// Where the piece of the guide from `from` to `to`, whose end lies within the bound `bound` of the range of
@@ -7039,18 +6907,36 @@ mod tests {
 
     #[test]
     fn a_step_through_the_pole_of_a_sphere_ends_at_the_pole() {
-        // The plane through the poles: the branch runs through the lower one within the step and ends there, at the
-        // pole itself, on the bound v = −π/2 of the sphere.
+        // The plane through the poles: the march of each half of the great circle steps onto the poles it runs
+        // through, and the branches end there, at the poles themselves, on the bounds v = ±π/2 of the sphere, with
+        // their curves on the sphere along the meridian they arrive on. A step through the pole is no exit of a range.
         let plane = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::X)));
         let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 10.0));
         let search = Search::new(&plane, &sphere, &region(&plane, &sphere), &Hints::default(), TOL).expect("a search");
         let from = node_by_the_pole(&plane, 0.0, -0.04);
         let to = node_by_the_pole(&plane, 0.0, 0.003);
-        let Exit::At(q, Leaving::Bound(side, index)) = search.exit(&from, &to) else {
-            panic!("an exit");
-        };
-        assert_eq!((side, index), (Side::B, 2), "the lower bound of v on the sphere");
-        assert!(q.position.dist(Vec3::new(0.0, 0.0, -10.0)) < TOL, "at the pole: {q:?}");
+        assert!(matches!(search.exit(&from, &to), Exit::Inside));
+        let x = traced(&plane, &sphere, &region(&plane, &sphere), &Hints::default(), TOL).expect("traced");
+        assert_eq!(x.branches.len(), 2);
+        for b in &x.branches {
+            assert_eq!(b.limits, [Some(DomainLimit::Pole); 2]);
+            for t in [b.t0, b.t1] {
+                let p = b.curve.eval(t);
+                assert!(
+                    p.x.abs() < TOL && p.y.abs() < TOL && (p.z.abs() - 10.0).abs() < TOL,
+                    "{p:?}"
+                );
+                assert_eq!(b.pcurve_b.eval(t).y.abs(), FRAC_PI_2, "on the pole exactly");
+            }
+            for k in 0..=16 {
+                let t = b.t0 + (b.t1 - b.t0) * f64::from(k) / 16.0;
+                let uv = b.pcurve_b.eval(t);
+                assert!(
+                    sphere.eval(uv.x, uv.y).dist(b.curve.eval(t)) < 2.0 * pm_geometry::FIT_ACCURACY,
+                    "on the sphere at {t}"
+                );
+            }
+        }
     }
 
     /// A sphere of radius 10 about z and a cylinder of radius 50 about an axis along x at `at` along the direction
@@ -8098,7 +7984,9 @@ mod tests {
 
     #[test]
     fn the_implicit_way_finds_what_the_general_way_finds() {
-        // Per pair the branches and the places of the singular points the cases are built for.
+        // Per pair the branches and the places of the singular points the cases are built for. The poles that the
+        // branches of the sphere and the touching cylinder run through end those branches by their march, as a bound
+        // of the range ends a branch: no singular points.
         let expected = [
             (1, 0),
             (1, 0),
@@ -8109,7 +7997,7 @@ mod tests {
             (1, 0),
             (0, 1),
             (4, 2),
-            (4, 3),
+            (4, 1),
         ];
         let pairs = pairs_of_both_ways();
         assert_eq!(pairs.len(), expected.len());

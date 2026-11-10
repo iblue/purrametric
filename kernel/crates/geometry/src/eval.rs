@@ -20,6 +20,7 @@ use crate::derivatives::{CurveDerivatives, PCurveDerivatives, SurfaceDerivatives
 use crate::domain::{CurveDomain, Domain, ParameterAxis};
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
+use crate::singularity::Singularity;
 use crate::surface::Surface;
 
 /// The points per span and direction of the grid over which [`SurfaceEval::parameter_scales`] takes the largest
@@ -412,6 +413,31 @@ pub trait SurfaceEval {
     /// # Preconditions
     /// `at` lies in the domain.
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve>;
+
+    /// The parameter lines along which the surface is not regular or not smooth and whose value lies in `region`
+    /// ([`Singularity`]), as its definition names them, in the canonical order (u lines first, then by their value):
+    /// its poles and apexes, the seams of its periodic directions, and the lines across which a derivative may jump
+    /// (the knots of a NURBS, the joins of the pieces of a fit, of a loft, of a guide or a spine). None for a surface
+    /// that is regular and smooth over `region` without a seam in it. The one source of these lines: whoever needs a
+    /// pole, a seam or a joint asks here instead of evaluating the surface.
+    ///
+    /// # Preconditions
+    /// `region` is finite and not empty.
+    ///
+    /// # Cost
+    /// O(lines in `region`) after what the type needs to know its pieces there (the knots of a NURBS, the spans of its
+    /// parts); one allocation.
+    fn singularities(&self, region: Box2) -> Vec<Singularity>;
+
+    /// The poles of the surface over its whole domain, the lines that contract to one point ([`Singularity`] of the
+    /// kind [`crate::SingularityKind::Pole`]), in the canonical order: at most one per side of its domain, a fixed
+    /// list of its definition. The poles [`SurfaceEval::singularities`] names over a region are those of this list
+    /// whose value lies in it; for the questions about poles at single points (the vertices of a face, the corners of
+    /// a sheet), which need no region.
+    ///
+    /// # Cost
+    /// O(1); an allocation only where there is a pole.
+    fn poles(&self) -> Vec<Singularity>;
 
     /// The widths in u and in v of the span that contains (u, v), as [`SurfaceEval::spans`] divides the surface; ∞
     /// in a direction with a single span. For bounding the steps of algorithms that must not jump over a span, without

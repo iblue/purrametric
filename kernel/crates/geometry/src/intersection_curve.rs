@@ -82,7 +82,7 @@ use pm_cache::{Cache, ChainCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, GN_MAX_SHRINKS, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR,
     MODEL_EXTENT, MODEL_SPACING, NEWTON_MAX_STEPS, Newton, PARAMETER_RESOLUTION, Range, SolveError, TARGET_DIVISOR,
-    Transform, Vec2, Vec3, VectorSpace, clamp_exact, classify, compare_exact, compare_parameters,
+    Transform, Vec2, Vec3, VectorSpace, asin, clamp_exact, classify, compare_exact, compare_parameters,
     compare_with_tolerance, equal_exact, larger_exact, largest_exact, same_parameter, sin, smaller_exact,
 };
 
@@ -133,6 +133,13 @@ pub const MARCH_ANGLE_MARGIN: f64 = 1.1;
 /// [`FIT_ACCURACY`] up to a radius of 26 m. Beyond that, or on a curve whose curvature changes fast, the measurement at
 /// the middle of each piece adds a node.
 pub const MARCH_MAX_ANGLE: f64 = MARCH_TARGET_ANGLE * MARCH_ANGLE_MARGIN;
+
+/// How many times the change of the parameter across the line of a pole over a step (by the rate and the acceleration
+/// of the node) the way to the line may be for the march to look whether the step reaches the pole
+/// ([`SurfacePair::pole_ahead`]): two. The rates of a node give the change to second order, and towards a pole the
+/// parameter across its line moves at a rate that stays finite (|S_v| of a sphere at its pole is its radius), so twice
+/// the change holds every pole the step can reach; the test of the distance in space decides. Depends on nothing else.
+const POLE_STEP_REACH: f64 = 2.0;
 
 /// The smallest step of tracing, in mm: [`MIN_FEATURE_FACTOR`] times the linear resolution, the minimum size at the
 /// smallest tolerance. A branch that needs shorter steps runs into a singular point or through a narrow pass below the
@@ -459,6 +466,14 @@ impl GuideNode {
         match side {
             Side::A => self.rate_a,
             Side::B => self.rate_b,
+        }
+    }
+
+    /// d²(u, v)/dt² on the surface of `side`.
+    fn accel(&self, side: Side) -> Vec2 {
+        match side {
+            Side::A => self.accel_a,
+            Side::B => self.accel_b,
         }
     }
 
@@ -1096,6 +1111,93 @@ impl SurfacePair {
         start
     }
 
+    /// A pole of either surface ([`SurfaceEval::poles`]) that the step of the width `h` from `node` along `direction`
+    /// reaches and that lies on the other surface: as a point of both surfaces, with the side and the parameter that is
+    /// at its bound there (the one across the line of the pole, as [`GuideNode::at_pole`] takes it). The pole is
+    /// reached where its point lies ahead of the node within the reach of the step ([`step_reach`]) and within
+    /// [`MARCH_TARGET_ANGLE`] times its distance of the prediction there, the bound the corrector of every step keeps;
+    /// it is looked at only where the parameter across its line moves within [`POLE_STEP_REACH`] times the change of
+    /// the parameter over the step (by the rate and the acceleration of the node), and none is evaluated elsewhere.
+    ///
+    /// Decision: the pole itself as the end of the step, not the corrector. On a pole the parameter along its line is
+    /// free, so the Jacobian of the corrector is singular there, also with the line as its condition; on a sphere and
+    /// at the apex of a cone the corrector did not converge within a step of the pole, also on an implicit surface,
+    /// which has no bounds of its parameters while tracing, and the branch ended in an undecided region a step before
+    /// the pole. Rejected: the corrector with the parameter along the pole fixed as well, which pins a value the branch
+    /// does not choose.
+    ///
+    /// # Cost
+    /// Per pole of the surfaces O(1); where the step may reach one, an evaluation of its point, a foot on the other
+    /// surface and its evaluation.
+    fn pole_ahead(&self, node: &GuideNode, direction: Vec3, h: f64) -> Option<(GuidePoint, Side, ParameterAxis)> {
+        for side in [Side::A, Side::B] {
+            let surface = self.surface(side);
+            let (uv, rate, accel) = (node.point().uv(side), node.rate(side), node.accel(side));
+            for pole in surface.poles() {
+                let k = pole.across();
+                let change = rate.component(k).abs() * h + accel.component(k).abs() * (h * h / 2.0);
+                if compare_exact(
+                    (pole.at - uv.component(k)).abs(),
+                    POLE_STEP_REACH * change,
+                    "the way of a parameter to a pole against its change over a step, a filter of the march",
+                ) == Ordering::Greater
+                {
+                    continue;
+                }
+                let on_line = uv.with_component(k, pole.at);
+                let point = surface.eval(on_line.x, on_line.y);
+                let offset = point - node.position;
+                let d = offset.length();
+                let ahead = classify(offset.dot(direction), LINEAR_RESOLUTION) == Comparison::Greater
+                    && compare_exact(
+                        d,
+                        step_reach(h),
+                        "a distance against the reach of a step, a bound of the march",
+                    ) != Ordering::Greater;
+                if !ahead {
+                    continue;
+                }
+                let predicted = node.position + direction * d + node.curvature * (d * d / 2.0);
+                if compare_exact(
+                    point.dist(predicted),
+                    d * MARCH_TARGET_ANGLE,
+                    "a distance against the bound of the march for a jump, with its margin",
+                ) == Ordering::Greater
+                {
+                    continue;
+                }
+                let at = node.point().with_uv(side, on_line);
+                if let Some(q) = self.pole_on_other(at, side) {
+                    return Some((q, side, pole.axis.other()));
+                }
+            }
+        }
+        None
+    }
+
+    /// The pole of the surface of `side` at the parameters of `at` on it as a point of both surfaces, where it lies on
+    /// the other surface within [`CORRECTOR_TARGET`] (its foot there from the parameters of `at` on it,
+    /// [`Self::foot`]); empty otherwise: the pole is one point in space, named by every value of the parameter along
+    /// it, and the branch runs through it if the other surface does.
+    ///
+    /// # Cost
+    /// An evaluation of the surface, a foot on the other one and its evaluation.
+    fn pole_on_other(&self, at: GuidePoint, side: Side) -> Option<GuidePoint> {
+        let uv = at.uv(side);
+        let pole = self.surface(side).eval(uv.x, uv.y);
+        let other = side.other();
+        let foot = self.foot(other, pole, at.uv(other)).ok()?;
+        let on = self.surface(other).eval(foot.x, foot.y);
+        // A residual against the target of the corrector, as for every point of both surfaces.
+        match classify(on.dist(pole), CORRECTOR_TARGET) {
+            Comparison::Less | Comparison::Within => Some(GuidePoint {
+                position: pole,
+                ..at.with_uv(other, foot)
+            }),
+            Comparison::Greater => None,
+        }
+    }
+
     /// The first bound of the range of a parametric surface that the prediction `start` of a step from `node` lies
     /// beyond: (side, axis, bound, its reason). The implicit surface has no parameters of its own while tracing.
     ///
@@ -1155,9 +1257,38 @@ impl SurfacePair {
             "a width halved from the start against the bound of the march",
         ) != Ordering::Less
         {
+            if let Some((q, side, axis)) = self.pole_ahead(node, direction, h) {
+                // The step reaches a pole that lies on the other surface: the last node of the branch is the pole.
+                // Where the parameters there have no rates (no normal from the first derivatives), with the curvature
+                // of the node before it, and the tangent and the arc length to the pole along the circle of that
+                // curvature.
+                let n = match self.node(q, node.t) {
+                    Some(n) => GuideNode {
+                        t: node.t + sign * step_length(node, n.position, n.tangent),
+                        ..n
+                    },
+                    None => {
+                        let arc = arc_of_chord(q.position.dist(node.position), node.curvature.length());
+                        GuideNode {
+                            t: node.t + sign * arc,
+                            position: q.position,
+                            tangent: (node.tangent + node.curvature * (sign * arc))
+                                .normalized()
+                                .unwrap_or(node.tangent),
+                            uv_a: q.uv_a,
+                            uv_b: q.uv_b,
+                            ..*node
+                        }
+                    }
+                };
+                return Step::Bound(n.at_pole(node, side, axis), DomainLimit::Pole);
+            }
             let p = node.position + direction * h + node.curvature * (h * h / 2.0);
             let start = self.predict(node, p);
             let next = match self.crossed_bound(node, &start) {
+                // A step onto a pole is the one found above; the corrector on the line of the pole is singular there
+                // (every value along it names the same point), and the step is halved like one it refuses.
+                Some((.., DomainLimit::Pole)) => None,
                 Some((side, axis, value, limit)) => {
                     let clamped = start.with_uv(side, start.uv(side).with_component(axis.index(), value));
                     let condition = Condition::Parameter { side, axis, value };
@@ -1204,21 +1335,6 @@ impl SurfacePair {
                     .filter(|q| self.stays_on_sheet(node, q))
                     .map(|q| (q, None)),
             };
-            if let Some((q, Some((DomainLimit::Pole, side, axis)))) = next
-                && matches!(self.surface(side), Surface::Nurbs(_))
-                && self.node(q, node.t).is_none()
-            {
-                // The corrector reaches the pole, where the parameters of a NURBS surface have no rates: the last node
-                // of the branch is the pole with the tangent and the curvature of the node before it.
-                let n = GuideNode {
-                    t: node.t + sign * q.position.dist(node.position),
-                    position: q.position,
-                    uv_a: q.uv_a,
-                    uv_b: q.uv_b,
-                    ..*node
-                };
-                return Step::Bound(n.at_pole(node, side, axis), DomainLimit::Pole);
-            }
             let at = next.map(|(q, limit)| (q, limit, self.node(q, node.t)));
             folded = matches!(at, Some((q, _, None)) if self.folds_at(q));
             if let Some((_, limit, Some(n))) = at
@@ -1233,9 +1349,6 @@ impl SurfacePair {
                     ..n
                 };
                 return match limit {
-                    Some((DomainLimit::Pole, side, axis)) => {
-                        Step::Bound(n.at_pole(node, side, axis), DomainLimit::Pole)
-                    }
                     Some((limit, ..)) => Step::Bound(n, limit),
                     None => Step::Node(n),
                 };
@@ -1345,6 +1458,29 @@ impl SurfacePair {
 /// that plane, and of the return to the seed.
 fn step_reach(h: f64) -> f64 {
     h * (1.0 + MARCH_TARGET_ANGLE)
+}
+
+/// The length of the arc of a circle of the curvature `kappa` over the chord `chord`: 2/κ · asin(κ · c / 2), the
+/// chord itself for κ = 0. For a step onto a pole, where the end has no tangent of its own to measure the turn by.
+///
+/// # Preconditions
+/// `chord` ≥ 0; κ · c ≤ 2 (the chord is no longer than the diameter), as a step of the march keeps it.
+fn arc_of_chord(chord: f64, kappa: f64) -> f64 {
+    match compare_exact(
+        kappa,
+        0.0,
+        "a length, not negative, whose zero alone leaves the chord as the arc",
+    ) {
+        Ordering::Greater => {
+            let half = smaller_exact(
+                kappa * chord / 2.0,
+                1.0,
+                "a sine of a half angle, at most 1 by the precondition",
+            );
+            2.0 / kappa * asin(half)
+        }
+        Ordering::Less | Ordering::Equal => chord,
+    }
 }
 
 /// The length of a step of the guide from `from` to the point `to` with the tangent `tangent` there: the arc of a
@@ -3822,7 +3958,11 @@ mod tests {
     /// The reach of the line to the apex ahead: its end.
     fn end_of_the_reach(curve: &IntersectionCurve) -> f64 {
         let d = curve.domain(-1.0, 2.0);
-        assert_eq!(d.end, Some(DomainLimit::Singular), "the line ends at the apex: {d:?}");
+        assert_eq!(
+            d.end,
+            Some(DomainLimit::Pole),
+            "the line ends at the apex, a pole: {d:?}"
+        );
         d.range.expect("the seed lies in the request").hi()
     }
 
@@ -3840,7 +3980,7 @@ mod tests {
         let curve = line_to_the_apex_of_a_cone();
         let t1 = end_of_the_reach(&curve);
         let d = curve.domain(t1 + 1.0, t1 + 2.0);
-        assert_eq!((d.range, d.start, d.end), (None, None, Some(DomainLimit::Singular)));
+        assert_eq!((d.range, d.start, d.end), (None, None, Some(DomainLimit::Pole)));
         // A request that starts at the end of the reach keeps that point.
         assert_eq!(curve.domain(t1, t1 + 1.0).range, Some(Range::point(t1)));
     }

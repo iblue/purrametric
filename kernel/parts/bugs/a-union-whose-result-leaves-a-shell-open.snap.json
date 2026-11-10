@@ -121,7 +121,7 @@
         "FaceIntersections": 3,
         "LeafCopies": 4,
         "Projections": 578,
-        "SurfaceEvaluations": 629,
+        "SurfaceEvaluations": 625,
         "SurfaceIntersections": 3
       }
     },
@@ -136,7 +136,7 @@
         "LeafCopies": 15,
         "Projections": 9226,
         "RootSteps": 279,
-        "SurfaceEvaluations": 6298,
+        "SurfaceEvaluations": 6222,
         "SurfaceIntersections": 39
       }
     }

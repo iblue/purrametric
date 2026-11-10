@@ -45,6 +45,9 @@ use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::{Extension, Nurbs, NurbsCurve};
 use crate::pcurve::PCurve;
+use crate::singularity::{
+    C1_JOINT_ORDER, Singularity, SingularityKind, across, canonical, joints_of_spans, lines_in, seams_in,
+};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 
@@ -1931,6 +1934,41 @@ impl SurfaceEval for LoftSurface {
     ///
     /// # Preconditions
     /// Those of the trait; the region is bounded in u where a section is a circle or an ellipse.
+    /// None: the surface is regular everywhere by its definition.
+    fn poles(&self) -> Vec<Singularity> {
+        Vec::new()
+    }
+
+    /// Across u the boundaries of the spans of the sections ([`SurfaceEval::spans`]: those of their curves mapped
+    /// back and the breaks of their maps) as joints of [`C1_JOINT_ORDER`], conservative for the cubic maps, whose
+    /// pieces join C1; across v the joins of the weights ([`Nurbs::joints`]); the seams of a ring at the whole numbers
+    /// of u.
+    fn singularities(&self, region: Box2) -> Vec<Singularity> {
+        let mut out = Vec::new();
+        let (us, _) = self.spans(region);
+        joints_of_spans(&mut out, ParameterAxis::V, &us, C1_JOINT_ORDER);
+        if let Some(period) = self.periods().0 {
+            seams_in(
+                &mut out,
+                ParameterAxis::V,
+                across(region, ParameterAxis::V),
+                0.0,
+                period,
+            );
+        }
+        let span_v = across(region, ParameterAxis::U);
+        lines_in(
+            &mut out,
+            ParameterAxis::U,
+            span_v,
+            self.blend.weights()[0]
+                .joints(span_v.0, span_v.1)
+                .into_iter()
+                .map(|(at, order)| (at, SingularityKind::Joint(order))),
+        );
+        canonical(out)
+    }
+
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         let (u0, u1) = (region.min.x, region.max.x);
         let mut inner = Vec::new();

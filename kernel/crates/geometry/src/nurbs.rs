@@ -730,6 +730,34 @@ impl<P: InnerProductSpace> Nurbs<P> {
         self.axis().spans(t0, t1)
     }
 
+    /// The parameters in [t0, t1] (closed) at which a derivative of the curve may jump, ascending, each with the order
+    /// of the lowest such derivative: the knots (p − m + 1 for a knot of multiplicity m in the degree p, at least 3 by
+    /// the invariant of the knots) and, where the curve is continued, the ends of its range and of the transitions of
+    /// its extension ([`crate::C2_JOINT_ORDER`]). A periodic curve in every period.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1; a periodic range is finite.
+    ///
+    /// # Cost
+    /// O(knots + joins in the range), one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{KnotVector, NurbsCurve};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A cubic with a simple inner knot at 1 is C2 there: its third derivative may jump.
+    /// let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0], false).expect("valid knots");
+    /// let points: Vec<Vec3> = (0..5).map(|k| Vec3::new(k as f64, 0.0, 0.0)).collect();
+    /// let curve = NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("a curve");
+    /// assert_eq!(curve.joints(0.5, 1.5), vec![(1.0, 3)]);
+    /// ```
+    pub fn joints(&self, t0: f64, t1: f64) -> Vec<(f64, usize)> {
+        self.axis().joints(t0, t1)
+    }
+
     /// The span that contains t, as [`Nurbs::spans`] divides the curve; on the boundary of two the one that begins
     /// there; a ray reaches to ±∞.
     pub fn span_at(&self, t: f64) -> (f64, f64) {

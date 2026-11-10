@@ -16,6 +16,7 @@ use crate::frame::Frame;
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
 use crate::periodic::{ANGLE_SPAN, angle_spans, single_span, unroll};
+use crate::singularity::{Singularity, across, seams_in};
 use crate::surface::Surface;
 
 /// The cylinder with the axis through the origin of `frame` along z and the given radius. Periodic in u with 2π,
@@ -128,6 +129,18 @@ impl SurfaceEval for Cylinder {
     }
 
     /// Quarters of the period in u, one span in v.
+    /// None: the surface is regular everywhere by its definition.
+    fn poles(&self) -> Vec<Singularity> {
+        Vec::new()
+    }
+
+    /// The seams of u, at the multiples of 2π; regular and smooth everywhere.
+    fn singularities(&self, region: Box2) -> Vec<Singularity> {
+        let mut out = Vec::new();
+        seams_in(&mut out, ParameterAxis::V, across(region, ParameterAxis::V), 0.0, TAU);
+        out
+    }
+
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         (
             angle_spans(region.min.x, region.max.x),

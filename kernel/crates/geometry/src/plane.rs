@@ -19,6 +19,7 @@ use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
 use crate::periodic::single_span;
+use crate::singularity::Singularity;
 use crate::surface::Surface;
 
 /// The whole plane through the origin of `frame`, spanned by its x and y axes. The normal is σ·z.
@@ -124,6 +125,16 @@ impl SurfaceEval for Plane {
     }
 
     /// One span in each direction.
+    /// None: the surface is regular everywhere by its definition.
+    fn poles(&self) -> Vec<Singularity> {
+        Vec::new()
+    }
+
+    /// None: a plane is regular and smooth everywhere and has no period.
+    fn singularities(&self, _region: Box2) -> Vec<Singularity> {
+        Vec::new()
+    }
+
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         (
             single_span(region.min.x, region.max.x),

@@ -39,25 +39,45 @@ pub(crate) fn surface_sheet(
     body: Name,
 ) -> Result<BodyId, SheetError> {
     Trace::span(Span::SurfaceSheet, Module::Operations, || {
-        check(&surface, loops);
+        let along = check(&surface, loops);
         let points: Vec<Vec<Vec3>> = loops
             .iter()
             .map(|corners| corners.iter().map(|c| surface.eval(c.x, c.y)).collect())
             .collect();
-        coincident(&points)?;
+        coincident(&points, &along)?;
         let sheet = world.add_body(BodyKind::Sheet, body);
         let shell = world.add_shell(sheet);
         let mut specs = Vec::with_capacity(loops.len());
-        for (corners, points) in loops.iter().zip(&points) {
-            let vertices: Vec<_> = points.iter().map(|&p| world.add_vertex(p, None, None)).collect();
+        for ((corners, points), along) in loops.iter().zip(&points).zip(&along) {
             let n = corners.len();
+            // A corner after a side along a pole is the vertex of the corner before: the side is one point. The walk
+            // starts at a corner after a side that is none (one is, see `check`).
+            let start = (0..n)
+                .find(|&k| !along[(k + n - 1) % n])
+                .expect("a loop runs along poles in part only, checked");
+            let mut vertices = vec![None; n];
+            for step in 0..n {
+                let (k, before) = ((start + step) % n, (start + step + n - 1) % n);
+                vertices[k] = if step > 0 && along[before] {
+                    vertices[before]
+                } else {
+                    Some(world.add_vertex(points[k], None, None))
+                };
+            }
+            let vertices: Vec<_> = vertices
+                .into_iter()
+                .map(|v| v.expect("every corner has its vertex after the walk"))
+                .collect();
             // The region lies left of the polygon in (u, v); a face `Inward` runs its loops the other way, so that it
             // lies left of them seen from its own normal.
             let order: Vec<usize> = match facing {
                 Facing::Outward => (0..n).collect(),
                 Facing::Inward => (0..n).rev().collect(),
             };
+            // The side from corner i to the next along the polygon, whichever way the loop runs.
+            let pole_side = |i: usize, j: usize| if (i + 1) % n == j { along[i] } else { along[j] };
             let lanes = (0..n)
+                .filter(|&k| !pole_side(order[k], order[(k + 1) % n]))
                 .map(|k| {
                     let (i, j) = (order[k], order[(k + 1) % n]);
                     let side = Side::between(&surface, corners[i], corners[j]);
@@ -78,42 +98,102 @@ pub(crate) fn surface_sheet(
 }
 
 /// The preconditions that can be checked at the corners: every loop has at least [`MIN_CORNERS`] corners, each in
-/// the domain of the surface and on no pole.
-fn check(surface: &Surface, loops: &[Vec<Vec2>]) {
+/// the domain of the surface; a corner on a pole has a side along that pole ([`along_pole`]) to its neighbour before or
+/// after it, and no loop runs along poles only. Returns per loop and side (from the corner to the next one, the last to
+/// the first) whether the side runs along a pole.
+///
+/// Decision: a corner on a pole only with a side along it. Two sides that meet at a pole from different values of the
+/// coordinate along it touch there tangentially in space (both leave the pole along the line of the surface through
+/// their end), a face with a cusp; with the side along the pole between them, the face reaches the pole over the range
+/// of that side, as a face up to the apex of a cone or the pole of a sphere does. Rejected: every corner off the
+/// poles, the rule before, under which no sheet reached a pole.
+fn check(surface: &Surface, loops: &[Vec<Vec2>]) -> Vec<Vec<bool>> {
     assert!(!loops.is_empty(), "a sheet has an outer loop");
-    for (l, corners) in loops.iter().enumerate() {
-        assert!(
-            corners.len() >= MIN_CORNERS,
-            "a polygon has at least {MIN_CORNERS} corners, loop {l} has {}",
-            corners.len()
-        );
-        for &c in corners {
+    loops
+        .iter()
+        .enumerate()
+        .map(|(l, corners)| {
+            let n = corners.len();
             assert!(
-                c.is_finite() && !surface.domain(Box2::from_point(c)).range.is_empty(),
-                "the corner {c:?} of loop {l} lies in the domain of the surface"
+                n >= MIN_CORNERS,
+                "a polygon has at least {MIN_CORNERS} corners, loop {l} has {n}"
             );
-            assert!(
-                !surface.is_pole(c, LINEAR_RESOLUTION),
-                "the corner {c:?} of loop {l} lies on no pole of the surface"
-            );
-        }
-    }
+            for &c in corners {
+                assert!(
+                    c.is_finite() && !surface.domain(Box2::from_point(c)).range.is_empty(),
+                    "the corner {c:?} of loop {l} lies in the domain of the surface"
+                );
+            }
+            let along: Vec<bool> = (0..n)
+                .map(|k| along_pole(surface, corners[k], corners[(k + 1) % n]))
+                .collect();
+            for (k, &c) in corners.iter().enumerate() {
+                assert!(
+                    !surface.is_pole(c, LINEAR_RESOLUTION) || along[k] || along[(k + n - 1) % n],
+                    "the corner {c:?} of loop {l} lies on a pole of the surface only with a side along it"
+                );
+            }
+            assert!(!along.iter().all(|&a| a), "loop {l} runs along poles only");
+            along
+        })
+        .collect()
+}
+
+/// True if the side from `a` to `b` runs along a pole of `surface`: both corners lie on the same pole within the
+/// linear resolution ([`Surface::pole_axis`]) and the side is the parameter line along it, of constant value across it
+/// as given. The side is then one point in space, the move of the loop along the pole, and no edge.
+///
+/// # Cost
+/// Two tests for a pole.
+fn along_pole(surface: &Surface, a: Vec2, b: Vec2) -> bool {
+    let Some(axis) = surface.pole_axis(a, LINEAR_RESOLUTION) else {
+        return false;
+    };
+    let across = axis.other().index();
+    surface.pole_axis(b, LINEAR_RESOLUTION) == Some(axis)
+        && compare_exact(
+            a.component(across),
+            b.component(across),
+            "coordinates of corners as given, of which a side along a pole has two equal",
+        ) == Ordering::Equal
 }
 
 /// The first two corners that lie within the linear resolution of each other in space, in the order of the loops
-/// and corners.
+/// and corners, but those joined by sides along a pole (`along`, per loop and side, see [`check`]), which are one
+/// vertex.
 ///
 /// # Cost
 /// O(corners²), without allocation.
-fn coincident(points: &[Vec<Vec3>]) -> Result<(), SheetError> {
+fn coincident(points: &[Vec<Vec3>], along: &[Vec<bool>]) -> Result<(), SheetError> {
     let all = || {
         points
             .iter()
             .enumerate()
             .flat_map(|(l, ps)| ps.iter().enumerate().map(move |(i, &p)| ((l, i), p)))
     };
+    // Corners of one loop joined by a run of sides along a pole, either way round.
+    let joined = |(l, i): (usize, usize), (m, j): (usize, usize)| {
+        let n = points[l].len();
+        let run = |from: usize, to: usize| {
+            let mut k = from;
+            while along[l][k] {
+                k = (k + 1) % n;
+                if k == to {
+                    return true;
+                }
+                if k == from {
+                    return false;
+                }
+            }
+            false
+        };
+        l == m && (run(i, j) || run(j, i))
+    };
     for (k, (first, p)) in all().enumerate() {
-        if let Some((second, _)) = all().skip(k + 1).find(|&(_, q)| p.coincides(q, LINEAR_RESOLUTION)) {
+        if let Some((second, _)) = all()
+            .skip(k + 1)
+            .find(|&(c, q)| p.coincides(q, LINEAR_RESOLUTION) && !joined(first, c))
+        {
             return Err(SheetError::CornersCoincide { first, second });
         }
     }
@@ -419,11 +499,44 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "lies on no pole of the surface")]
-    fn a_corner_on_a_pole_is_a_bug() {
+    #[should_panic(expected = "lies on a pole of the surface only with a side along it")]
+    fn a_corner_on_a_pole_without_a_side_along_it_is_a_bug() {
         let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
         let to_pole = corners(&[(0.0, 0.0), (1.0, 0.0), (1.0, FRAC_PI_2)]);
         let _ = World::new().surface_sheet(sphere, &[to_pole], Facing::Outward, name(1), name(2));
+    }
+
+    #[test]
+    fn a_lune_of_a_sphere_moves_along_both_poles_without_an_edge() {
+        // From the south pole to the north pole between the meridians u = 0 and u = 1: the sides along the poles are
+        // one point each, no edge; the two meridians meet in a vertex at each pole. The area of the lune is 2 r² Δu.
+        let r = 2.0;
+        let mut world = World::new();
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), r));
+        let lune = corners(&[(0.0, -FRAC_PI_2), (1.0, -FRAC_PI_2), (1.0, FRAC_PI_2), (0.0, FRAC_PI_2)]);
+        let (body, face) = sheet(&mut world, sphere, &[lune], Facing::Outward);
+        let b = world.body(body);
+        assert_eq!((b.edges().count(), b.vertices().count()), (2, 2));
+        assert!((b.area(1e-9).expect("converges") - 2.0 * r * r).abs() < 1e-8);
+        on_surface(&world, face);
+        assert_eq!(world.face(face).classify(Vec2::new(0.5, 0.0)), Containment::Inside);
+        assert_eq!(world.face(face).classify(Vec2::new(2.0, 0.0)), Containment::Outside);
+    }
+
+    #[test]
+    fn a_sector_of_a_cone_reaches_its_apex_by_a_side_along_it() {
+        // The sector of the cone from its apex to v = 2 between u = 0 and u = 2: the generators meet at the apex in one
+        // vertex, the side along the apex is no edge. Its area is ½ · Δu · sin α · v².
+        let half_angle = 0.5;
+        let mut world = World::new();
+        let cone = Surface::Cone(pm_geometry::Cone::new(frame(Vec3::ZERO, Vec3::Z), 0.0, half_angle));
+        let sector = corners(&[(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]);
+        let (body, face) = sheet(&mut world, cone, &[sector], Facing::Outward);
+        let b = world.body(body);
+        assert_eq!((b.edges().count(), b.vertices().count()), (3, 3));
+        let expected = 0.5 * 2.0 * pm_numerics::sin(half_angle) * 4.0;
+        assert!((b.area(1e-9).expect("converges") - expected).abs() < 1e-8);
+        on_surface(&world, face);
     }
 
     #[test]

@@ -36,7 +36,8 @@
 //!
 //!   [b]                                   # the second face, the same way
 //!   # type = "nurbs": degree = [3, 3], u_knots, v_knots (complete, clamped), points (rows of constant u, each a
-//!   #   list of points along v), weights (the same shape, optional: not rational)
+//!   #   list of points along v), weights (the same shape, optional: not rational), periodic = [false, true]
+//!   #   (optional, both false by default: a periodic direction gives one period of knots k_0 … k_N and N points)
 //!   # type = "blend": range = [t0, t1] of the edge; radius = r, or [r0, r1] growing linearly along the arc length
 //!   #   of the edge; [b.surface.left] and [b.surface.right] with side = "negative" or "positive" (where the centre
 //!   #   lies against the normal of the support) and surface = an analytic surface; [b.surface.edge] a curve
@@ -119,9 +120,10 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, ChainPiece, Circle, Cone, Curve, CurveChain, CurveEval,
-    Cylinder, Ellipse, ExtrusionSurface, Frame, GuidedLoftSurface, Implicit, KnotVector, Law, Line, Line2, LoftAnchor,
-    LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NormalSide, NurbsCurve, NurbsCurve2, NurbsSurface,
-    PCurve, PCurveEval, Plane, Sample, SectionMap, Sphere, Surface, SurfaceEval, SweepSurface, Torus, Twist,
+    Cylinder, DomainLimit, Ellipse, ExtrusionSurface, Frame, GuidedLoftSurface, Implicit, KnotVector, Law, Line, Line2,
+    LoftAnchor, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NormalSide, NurbsCurve, NurbsCurve2,
+    NurbsSurface, PCurve, PCurveEval, Plane, Sample, SectionMap, Sphere, Surface, SurfaceEval, SweepSurface, Torus,
+    Twist,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -1055,14 +1057,17 @@ struct TopologyNode {
     point: IntersectionPoint,
     hint: bool,
     touching: bool,
+    pole: bool,
     ends: [usize; 2],
 }
 
 impl TopologyNode {
-    /// True if the node is the end of one piece of each half and no point of the hints: a piece of the whole crosses
-    /// the line of the split there.
+    /// True if the node is the end of one piece of each half and neither a point of the hints nor a pole: a piece of
+    /// the whole crosses the line of the split there. At a pole the pieces of the whole end too (a branch through a
+    /// pole is two, see the local procedure at a pole of the intersection), and the pole lies on every line of the
+    /// split across it.
     fn dissolved(&self) -> bool {
-        !self.hint && self.ends == [1, 1]
+        !self.hint && !self.pole && self.ends == [1, 1]
     }
 }
 
@@ -1095,6 +1100,7 @@ impl Topology {
                             point: *p,
                             hint: false,
                             touching: false,
+                            pole: false,
                             ends: [0, 0],
                         });
                         nodes.len() - 1
@@ -1102,6 +1108,7 @@ impl Topology {
                 };
                 nodes[i].hint |= p.hint.is_some();
                 nodes[i].touching |= p.kind == PointKind::Touching;
+                nodes[i].pole |= p.kind == PointKind::Boundary(Some(DomainLimit::Pole));
                 nodes[i].ends[k] += end;
                 i
             };
@@ -1588,6 +1595,8 @@ pub(crate) enum SurfaceFile {
         points: Vec<Vec<[f64; 3]>>,
         #[serde(default)]
         weights: Vec<Vec<f64>>,
+        #[serde(default)]
+        periodic: [bool; 2],
     },
     Blend {
         left: Box<SupportFile>,
@@ -1936,12 +1945,13 @@ fn unit(v: [f64; 3], what: &str) -> Result<Vec3, String> {
         .ok_or_else(|| format!("the {what} is not zero"))
 }
 
-/// The knots of a NURBS of `degree` as a test file gives them, complete and clamped.
+/// The knots of a NURBS of `degree` as a test file gives them: complete and clamped, or one period of a `periodic`
+/// direction.
 ///
 /// # Errors
 /// A text for the developer if they are no valid knot vector of that degree.
-fn knots(degree: usize, k: &[f64]) -> Result<Arc<KnotVector>, String> {
-    KnotVector::new(degree, k.to_vec(), false)
+fn knots(degree: usize, k: &[f64], periodic: bool) -> Result<Arc<KnotVector>, String> {
+    KnotVector::new(degree, k.to_vec(), periodic)
         .map(Arc::new)
         .map_err(|e| format!("the knots {k:?}: {e:?}"))
 }
@@ -1994,10 +2004,11 @@ impl SurfaceFile {
                 ref v_knots,
                 ref points,
                 ref weights,
+                periodic,
             } => {
                 let nurbs = NurbsSurface::new(
-                    knots(degree[0], u_knots)?,
-                    knots(degree[1], v_knots)?,
+                    knots(degree[0], u_knots, periodic[0])?,
+                    knots(degree[1], v_knots, periodic[1])?,
                     points.iter().flatten().map(|&p| Vec3::from(p)).collect(),
                     weights.iter().flatten().copied().collect(),
                 )
@@ -2198,7 +2209,7 @@ impl CurveFile {
                 ref weights,
             } => Curve::Nurbs(Arc::new(
                 NurbsCurve::new(
-                    knots(degree, k)?,
+                    knots(degree, k, false)?,
                     points.iter().map(|&p| Vec3::from(p)).collect(),
                     weights.clone(),
                 )
@@ -2229,7 +2240,7 @@ impl Curve2File {
                 ref weights,
             } => PCurve::Nurbs2(Arc::new(
                 NurbsCurve2::new(
-                    knots(degree, k)?,
+                    knots(degree, k, false)?,
                     points.iter().map(|&p| Vec2::from(p)).collect(),
                     weights.clone(),
                 )
@@ -2377,6 +2388,7 @@ impl SurfaceFile {
                 ref v_knots,
                 ref points,
                 ref weights,
+                periodic,
             } => SurfaceFile::Nurbs {
                 degree,
                 u_knots: u_knots.clone(),
@@ -2386,6 +2398,7 @@ impl SurfaceFile {
                     .map(|row| row.iter().map(|&p| map.point(p)).collect())
                     .collect(),
                 weights: weights.clone(),
+                periodic,
             },
             SurfaceFile::Blend {
                 ref left,

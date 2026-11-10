@@ -20,6 +20,7 @@ use crate::line::Line;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::NurbsCurve;
 use crate::pcurve::PCurve;
+use crate::singularity::C2_JOINT_ORDER;
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
@@ -165,6 +166,48 @@ impl Curve {
             Curve::Nurbs(_) => "Nurbs",
             Curve::Intersection(_) => "Intersection",
             Curve::Surface(_) => "Surface",
+        }
+    }
+
+    /// The parameters in [t0, t1] (closed) at which a derivative of the curve may jump, ascending, each with the order
+    /// of the lowest such derivative: none for a line, a circle and an ellipse, which are smooth; the joins of a NURBS
+    /// curve ([`crate::NurbsCurve::joints`]); the boundaries of the spans of an intersection curve and of a curve on a
+    /// surface with [`C2_JOINT_ORDER`], the pieces of the first joining C2 (quintic Hermite pieces from position, first
+    /// and second derivative at their nodes) and the second as smooth as its curve in the parameter plane and its
+    /// surface, every NURBS of which is C2 by the invariant of its knots. For the singular lines of the surfaces built
+    /// from curves ([`crate::SurfaceEval::singularities`]).
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite.
+    ///
+    /// # Cost
+    /// That of the spans or the knots over the range, one allocation.
+    pub fn joints(&self, t0: f64, t1: f64) -> Vec<(f64, usize)> {
+        let inner = |spans: Vec<f64>| -> Vec<(f64, usize)> {
+            match spans.len() {
+                0..=2 => Vec::new(),
+                n => spans[1..n - 1].iter().map(|&t| (t, C2_JOINT_ORDER)).collect(),
+            }
+        };
+        match self {
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => Vec::new(),
+            Curve::Nurbs(c) => c.joints(t0, t1),
+            Curve::Intersection(c) => inner(c.spans(t0, t1)),
+            Curve::Surface(c) => inner(c.spans(t0, t1)),
+        }
+    }
+
+    /// The parameter at which the representative period of a closed curve begins, where its seam lies: the first
+    /// knot of a periodic NURBS curve, 0 for every other curve (the angle of a conic, the parameter of a closed
+    /// intersection curve from its seed, that of a curve on a surface from the start of its curve in the parameter
+    /// plane). For the seams of the surfaces built from closed curves ([`crate::SurfaceEval::singularities`]).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn period_start(&self) -> f64 {
+        match self {
+            Curve::Nurbs(c) => c.knots().range().0,
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Intersection(_) | Curve::Surface(_) => 0.0,
         }
     }
 

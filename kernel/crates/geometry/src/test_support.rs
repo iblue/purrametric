@@ -628,3 +628,88 @@ pub(crate) fn sampled_deviation(s: &Surface, a: &crate::Approximation) -> f64 {
     }
     largest
 }
+
+/// The step to either side of a joint at which the derivatives below its order are compared: small against the
+/// sizes of the surfaces of the tests (of the order of 1 to 10) so that the change over twice the step stays below the
+/// slack, large against the rounding.
+const JOINT_STEP: f64 = 1e-7;
+
+/// Accepted change, relative to the size of the values, of a derivative that is continuous across a joint over twice
+/// [`JOINT_STEP`]: the next derivative times the step, of the order 10⁻⁶ for the surfaces of the tests, with room; a
+/// jump is of the order of the values.
+const JOINT_SLACK: f64 = 1e-4;
+
+/// Accepted distance, relative to the size of the surface at the point, of the points of a pole line from each other
+/// and of the points one period apart: the rounding of the evaluation.
+const LINE_SLACK: f64 = 1e-9;
+
+/// Every line `s` names over `region` ([`SurfaceEval::singularities`]) lies in it and is what its kind says, and the
+/// lines are in their canonical order: a pole is one point along its line; a seam lies in a periodic direction, where
+/// the surface one period on is the same; across a joint of order k the derivatives below k are continuous (compared
+/// at [`JOINT_STEP`] to either side). Returns the lines.
+pub(crate) fn check_singularities(s: &impl SurfaceEval, region: Box2) -> Vec<crate::Singularity> {
+    use crate::SingularityKind;
+    let lines = s.singularities(region);
+    for w in lines.windows(2) {
+        let key = |l: &crate::Singularity| (l.axis.index(), l.at);
+        assert!(
+            key(&w[0]) < key(&w[1]) || (key(&w[0]) == key(&w[1]) && w[0].kind != w[1].kind),
+            "the lines are in their canonical order: {lines:?}"
+        );
+    }
+    let (pu, pv) = s.periods();
+    for line in &lines {
+        let (along, across) = (line.axis.index(), line.across());
+        assert!(
+            region.min.component(across) <= line.at && line.at <= region.max.component(across),
+            "{line:?} lies in {region:?}"
+        );
+        let (lo, hi) = (region.min.component(along), region.max.component(along));
+        let point = |t: f64, at: f64| Vec2::ZERO.with_component(along, t).with_component(across, at);
+        match line.kind {
+            SingularityKind::Pole => {
+                let p = point(lo, line.at);
+                let first = s.eval(p.x, p.y);
+                for k in 1..=4 {
+                    let q = point(lo + (hi - lo) * k as f64 / 4.0, line.at);
+                    assert!(
+                        s.eval(q.x, q.y).dist(first) <= LINE_SLACK * (first.length() + 1.0),
+                        "{line:?} is one point: {first:?} against {:?}",
+                        s.eval(q.x, q.y)
+                    );
+                }
+            }
+            SingularityKind::Seam => {
+                let period = if across == 0 { pu } else { pv };
+                let period = period.expect("a seam lies in a periodic direction");
+                let p = point((lo + hi) / 2.0, line.at);
+                let q = p.with_component(across, line.at + period);
+                let size = s.eval(p.x, p.y).length() + 1.0;
+                assert!(
+                    s.eval(p.x, p.y).dist(s.eval(q.x, q.y)) <= LINE_SLACK * size,
+                    "{line:?} is a seam"
+                );
+            }
+            SingularityKind::Joint(order) => {
+                let p = point((lo + hi) / 2.0, line.at);
+                let below = order.min(MAX_DERIVATIVE_ORDER + 1) - 1;
+                let side = |sign: f64| {
+                    let q = p.with_component(across, line.at + sign * JOINT_STEP);
+                    s.derivatives(q.x, q.y, below)
+                };
+                let (minus, plus) = (side(-1.0), side(1.0));
+                for k in 0..=below {
+                    for i in 0..=k {
+                        let (a, b) = (minus.at(i, k - i), plus.at(i, k - i));
+                        assert!(
+                            (a - b).length() <= JOINT_SLACK * (a.length() + b.length() + 1.0),
+                            "the derivative ({i}, {}) is continuous across {line:?}: {a:?} against {b:?}",
+                            k - i
+                        );
+                    }
+                }
+            }
+        }
+    }
+    lines
+}

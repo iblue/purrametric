@@ -20,6 +20,7 @@ use crate::frame::Frame;
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
 use crate::periodic::{ANGLE_SPAN, angle_spans, single_span, unroll};
+use crate::singularity::{Singularity, SingularityKind, across, poles_in, seams_in};
 use crate::surface::Surface;
 
 /// The half of a cone with the axis through the origin of `frame` along z, the radius `radius` at v = 0 and the half
@@ -219,6 +220,19 @@ impl SurfaceEval for Cone {
     }
 
     /// Quarters of the period in u, one span in v.
+    /// The apex, the u line at v = [`Cone::apex_v`].
+    fn poles(&self) -> Vec<Singularity> {
+        vec![Singularity::new(ParameterAxis::U, self.apex_v(), SingularityKind::Pole)]
+    }
+
+    /// The seams of u, at the multiples of 2π, and the apex ([`SurfaceEval::poles`]).
+    fn singularities(&self, region: Box2) -> Vec<Singularity> {
+        let mut out = Vec::new();
+        poles_in(&mut out, &self.poles(), region);
+        seams_in(&mut out, ParameterAxis::V, across(region, ParameterAxis::V), 0.0, TAU);
+        out
+    }
+
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         (
             angle_spans(region.min.x, region.max.x),

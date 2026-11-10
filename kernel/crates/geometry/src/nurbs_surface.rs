@@ -55,6 +55,7 @@ use crate::normal_cone::NormalCone;
 use crate::nurbs::{EXTENSION_TRANSITION_SPANS, NurbsCurve, REGULARITY_MAX_DEPTH, fade};
 use crate::nurbs_axis::{Axis, End, Kind, Piece, Place};
 use crate::pcurve::PCurve;
+use crate::singularity::{Singularity, SingularityKind, across, canonical, lines_in, poles_in, seams_in};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 
@@ -239,9 +240,34 @@ impl NurbsSurface {
         Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))
     }
 
-    /// Per side in the order of [`SurfaceSide`]: the row of control points there is one point.
-    pub fn poles(&self) -> [bool; 4] {
-        self.poles
+    /// The box `b` cut at the sides of the range of the knots that are poles, which the surface does not continue
+    /// ([`crate::Surface::held_at_poles`]).
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn held_at_poles(&self, b: Box2) -> Box2 {
+        let range = self.knot_range();
+        let held = |at: f64, side: SurfaceSide, end: f64, keep: fn(f64, f64, &'static str) -> f64| {
+            if self.poles[side.index()] {
+                keep(
+                    at,
+                    end,
+                    "a side of a box and the pole that cuts it, a side of the surface; a tie changes nothing",
+                )
+            } else {
+                at
+            }
+        };
+        Box2::new(
+            Vec2::new(
+                held(b.min.x, SurfaceSide::UMin, range.min.x, larger_exact),
+                held(b.min.y, SurfaceSide::VMin, range.min.y, larger_exact),
+            ),
+            Vec2::new(
+                held(b.max.x, SurfaceSide::UMax, range.max.x, smaller_exact),
+                held(b.max.y, SurfaceSide::VMax, range.max.y, smaller_exact),
+            ),
+        )
     }
 
     /// The piece of the surface over `region` in Bernstein form where `region` lies within one piece in each direction
@@ -994,11 +1020,20 @@ fn transitions(knots: &KnotVector, poles: [bool; 2]) -> [Option<f64>; 2] {
     [ell(poles[0], first), ell(poles[1], last)]
 }
 
-/// True if the control points at `indices` are one point, bit for bit.
+/// True if the control points at `indices` are one point: equal coordinates as given, 0 and −0 the same.
+///
+/// Decision: equal values, not equal bits. A row of points r · (cos θ, sin θ) at r = 0 has −0 where the cosine or the
+/// sine is negative; bit for bit that row was no point, the pole went unseen, and the check of the regularity failed
+/// at the corner of the pole.
 fn one_point(points: &[Vec3], mut indices: impl Iterator<Item = usize>) -> bool {
-    let bits = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
-    let first = bits(points[indices.next().expect("a row has control points")]);
-    indices.all(|i| bits(points[i]) == first)
+    let first = points[indices.next().expect("a row has control points")];
+    indices.all(|i| {
+        equal_exact(
+            &points[i],
+            &first,
+            "control points as given: a side is a pole only where they are one point exactly",
+        )
+    })
 }
 
 /// The base and slope coefficients of a numerator of the normal along a ray to infinity (`along` 0: in u): for σ ≥ 0
@@ -1324,6 +1359,49 @@ impl SurfaceEval for NurbsSurface {
             fourth = [f64::INFINITY; 5];
         }
         Some(HigherDerivativeBounds { third, fourth })
+    }
+
+    /// Per direction the joins of its pieces as joints ([`Axis::joints`]: every knot with p − m + 1 for its
+    /// multiplicity m, the ends of the extension C2), the seams of a periodic direction at its first knot and every
+    /// period on, and its poles ([`SurfaceEval::poles`]).
+    fn singularities(&self, region: Box2) -> Vec<Singularity> {
+        let mut out = Vec::new();
+        let [au, av] = self.axes();
+        // The knots of u are v lines, those of v are u lines.
+        for (axis, along) in [(ParameterAxis::V, au), (ParameterAxis::U, av)] {
+            let span = across(region, axis);
+            lines_in(
+                &mut out,
+                axis,
+                span,
+                along
+                    .joints(span.0, span.1)
+                    .into_iter()
+                    .map(|(at, order)| (at, SingularityKind::Joint(order))),
+            );
+            if let Some(period) = along.knots.period() {
+                seams_in(&mut out, axis, span, along.range().0, period);
+            }
+        }
+        poles_in(&mut out, &self.poles(), region);
+        canonical(out)
+    }
+
+    /// The sides of the range of the knots whose row of control points is one point: the v line at u at a side in u,
+    /// the u line at v at a side in v.
+    fn poles(&self) -> Vec<Singularity> {
+        let range = self.knot_range();
+        let sides = [
+            (SurfaceSide::VMin, ParameterAxis::U, range.min.y),
+            (SurfaceSide::VMax, ParameterAxis::U, range.max.y),
+            (SurfaceSide::UMin, ParameterAxis::V, range.min.x),
+            (SurfaceSide::UMax, ParameterAxis::V, range.max.x),
+        ];
+        sides
+            .into_iter()
+            .filter(|&(side, ..)| self.poles[side.index()])
+            .map(|(_, axis, at)| Singularity::new(axis, at, SingularityKind::Pole))
+            .collect()
     }
 
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {

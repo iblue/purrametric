@@ -682,7 +682,10 @@ impl<'s> Tree<'s> {
     /// bounds are not finite.
     ///
     /// The lines at which a node without a patch ([`Tree::approximation`]) or with a coarse one
-    /// ([`NodeBounds::is_coarse`]) is split are moved to the boundary of the spans of the surface
+    /// ([`NodeBounds::is_coarse`]) is split are moved to the line of a jump of the surface in the middle half of its
+    /// piece nearest the middle ([`Tree::jumps`]: a joint across which a derivative up to the third may jump, a knot of
+    /// a NURBS, a join of the pieces of a fit, a node of a loft, a joint of a guide or a spine, as the surface names
+    /// them), else to the boundary of the spans of the surface
     /// ([`SurfaceEval::spans`]) nearest the middle, where one lies in the middle half of the piece. The surface has no
     /// patch over a piece that straddles a place where it is only C1 or where its bounds fail (a joint of the chain of
     /// a guide, a join of the pieces of a NURBS spine, a knot of a rational NURBS surface), and those places are
@@ -692,17 +695,22 @@ impl<'s> Tree<'s> {
     /// where they lie near the middle, and the nodes below come to lie within one piece, where the patches are exact or
     /// fall with the fourth power; a boundary near an end of a piece is the middle of a child some levels down.
     ///
-    /// Decision: at the spans the surface already reports, not at a list of the places of each kind; the split moved
-    /// to them, not made a halving at them. Rejected: a method per type for the places where its approximation fails,
-    /// a second description of what [`SurfaceEval::spans`] divides; splitting at the middle also there, which took a
-    /// pair of NURBS surfaces of 3 × 3 spans that was a leaf at its roots with the exact enclosures to 593 pairs before
-    /// the patches of the nodes were fine enough; halving at the boundary nearest the middle in one direction only,
-    /// which on a blend of many pieces of its fit split one direction level after level and doubled the pairs of
-    /// fillets on spindles.
+    /// Decision: at the lines of a jump the surface names ([`SurfaceEval::singularities`]), the one source of them, and
+    /// otherwise at its spans; the split moved to them, not made a halving at them; only where the patch of the node is
+    /// missing or coarse, where the line decides what its children can have. Rejected: splitting at the middle also
+    /// there, which took a pair of NURBS surfaces of 3 × 3 spans that was a leaf at its roots with the exact enclosures
+    /// to 593 pairs before the patches of the nodes were fine enough; halving at the boundary nearest the middle in one
+    /// direction only, which on a blend of many pieces of its fit split one direction level after level and doubled
+    /// the pairs of fillets on spindles; moving every split to a line of a jump in the middle half, whatever the patch
+    /// of the node: a node across a knot with a patch of degree 2 fine for it decides as well as its children, and the
+    /// lines of the guides of a guided loft cost the search for their places in v at every split (the fillet of bug
+    /// report 224626 3.8 times the evaluations of curves and 1.6 times the Newton solves, the mitre of two blend bands
+    /// 20 % more pairs).
     ///
     /// # Cost
     /// The derivative bounds of the node (see [`Tree::bounds`]), on the first call an allocation for the children;
-    /// for a node without an approximation or with a coarse one the spans of the surface over its piece.
+    /// for a node without an approximation or with a coarse one the singular lines and the spans of the surface over
+    /// its piece.
     pub(crate) fn children(&mut self, i: usize) -> std::ops::Range<usize> {
         if let Some((first, count)) = self.nodes[i].children {
             return first..first + count;
@@ -752,10 +760,13 @@ impl<'s> Tree<'s> {
         } else {
             missing || self.bounds(i).is_coarse()
         };
+        // A line of a jump in the middle half is where such a node is split, before any other boundary of the spans:
+        // the lines of a jump become rims of nodes.
         if moved {
-            let [u, v] = self.breaks(piece);
-            at_u = u.unwrap_or(at_u);
-            at_v = v.unwrap_or(at_v);
+            let [jump_u, jump_v] = self.jumps(piece);
+            let [break_u, break_v] = self.breaks(piece);
+            at_u = jump_u.or(break_u).unwrap_or(at_u);
+            at_v = jump_v.or(break_v).unwrap_or(at_v);
         }
         // A tree enclosed by its patches halves its nodes across the longer direction (see [`Tree::patched`]).
         let halved_along_u = (self.sources == Sources::Patches { halves: true }).then(|| {
@@ -797,6 +808,48 @@ impl<'s> Tree<'s> {
         let count = self.nodes.len() - first;
         self.nodes[i].children = Some((first, count));
         first..first + count
+    }
+
+    /// Per direction (u, v) the line of a jump in the middle half of `piece` nearest its middle, none where there is
+    /// none. A line of a jump is a joint of the surface across which a derivative up to the third may jump
+    /// ([`pm_geometry::Singularity::limits_patches`]), named by the surface ([`SurfaceEval::singularities`]): the one
+    /// source of these lines.
+    ///
+    /// # Cost
+    /// The singular lines of the surface over `piece` (see each type), one allocation.
+    fn jumps(&self, piece: Box2) -> [Option<f64>; 2] {
+        let middle = piece.center();
+        let mut nearest: [Option<f64>; 2] = [None, None];
+        // Asked over the piece, as its spans are, and kept in its middle half.
+        for line in self.surface.singularities(piece) {
+            let k = line.across();
+            let (lo, hi) = (piece.min.component(k), piece.max.component(k));
+            let (from, to) = (lo + (hi - lo) / 4.0, hi - (hi - lo) / 4.0);
+            let in_half = compare_exact(
+                from,
+                line.at,
+                "a line of a jump against the middle half of the piece, a choice",
+            ) != Ordering::Greater
+                && compare_exact(
+                    line.at,
+                    to,
+                    "a line of a jump against the middle half of the piece, a choice",
+                ) != Ordering::Greater;
+            if !line.limits_patches() || !in_half {
+                continue;
+            }
+            let closer = nearest[k].is_none_or(|best| {
+                compare_exact(
+                    (line.at - middle.component(k)).abs(),
+                    (best - middle.component(k)).abs(),
+                    "distances of lines of a jump from the middle, the nearest of which is taken; on a tie the first",
+                ) == Ordering::Less
+            });
+            if closer {
+                nearest[k] = Some(line.at);
+            }
+        }
+        nearest
     }
 
     /// Per direction (u, v) the boundary of the spans of the surface ([`SurfaceEval::spans`]) in the middle half of

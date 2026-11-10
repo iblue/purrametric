@@ -90,6 +90,7 @@ use crate::periodic::{
     representative_in,
 };
 use crate::pieces::{Join, PIECE_DEGREE, PIECE_POINTS, Pieces, SplineEnds};
+use crate::singularity::{C2_JOINT_ORDER, Singularity, across, canonical, joints_of_spans, seams_in};
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
@@ -4512,6 +4513,38 @@ impl SurfaceEval for BlendSurface {
     /// [`Patch::derivative_bounds`]): a tenth of the spans of the contact curves of a round had no bound of their
     /// speed, and their scans fell back to every start value. Rejected: leaving the slivers out in
     /// [`BlendSurface::knots`], which are the breaks of the fits of the contact curves too, whose fits would change.
+    /// None: the cross section is a circle of the radius of the ball or a chord between the contact points, of
+    /// positive size over the domain. Where the surface runs out ([`BlendSurface::runs_out`]) the contact points meet,
+    /// which ends the face on it, not the surface: its cross section there is a whole circle.
+    fn poles(&self) -> Vec<Singularity> {
+        Vec::new()
+    }
+
+    /// Across u the knots of the fit ([`BlendSurface::knots`]) as joints of [`C2_JOINT_ORDER`], at whose joins a third
+    /// derivative may jump (see [`SurfaceEval::higher_derivative_bounds`]), and the seams of a closed edge from the
+    /// start of its range; across v the seams of the angle of the circle, at the multiples of 2π.
+    fn singularities(&self, region: Box2) -> Vec<Singularity> {
+        let mut out = Vec::new();
+        let (u0, u1) = across(region, ParameterAxis::V);
+        if compare_exact(u0, u1, "the ends of a region as given") == Ordering::Less {
+            joints_of_spans(&mut out, ParameterAxis::V, &self.knots(u0, u1), C2_JOINT_ORDER);
+        }
+        let (pu, pv) = self.periods();
+        if let Some(period) = pu {
+            seams_in(&mut out, ParameterAxis::V, (u0, u1), self.t0, period);
+        }
+        if let Some(period) = pv {
+            seams_in(
+                &mut out,
+                ParameterAxis::U,
+                across(region, ParameterAxis::U),
+                0.0,
+                period,
+            );
+        }
+        canonical(out)
+    }
+
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         let (u0, u1) = (region.min.x, region.max.x);
         let mut us = match compare_exact(

@@ -18,6 +18,7 @@ use crate::eval::{AnalyticSurface, SurfaceEval};
 use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
 use crate::periodic::{ANGLE_SPAN, angle_spans, contains_angle, unroll};
+use crate::singularity::{Singularity, SingularityKind, across, poles_in, seams_in};
 use crate::surface::Surface;
 use crate::wave::Wave;
 
@@ -288,6 +289,22 @@ impl SurfaceEval for Sphere {
     }
 
     /// Quarters of the period in both directions.
+    /// The poles, the u lines at v = ±π/2.
+    fn poles(&self) -> Vec<Singularity> {
+        vec![
+            Singularity::new(ParameterAxis::U, -FRAC_PI_2, SingularityKind::Pole),
+            Singularity::new(ParameterAxis::U, FRAC_PI_2, SingularityKind::Pole),
+        ]
+    }
+
+    /// The poles ([`SurfaceEval::poles`]) and the seams of u, at the multiples of 2π.
+    fn singularities(&self, region: Box2) -> Vec<Singularity> {
+        let mut out = Vec::new();
+        poles_in(&mut out, &self.poles(), region);
+        seams_in(&mut out, ParameterAxis::V, across(region, ParameterAxis::V), 0.0, TAU);
+        out
+    }
+
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         (
             angle_spans(region.min.x, region.max.x),

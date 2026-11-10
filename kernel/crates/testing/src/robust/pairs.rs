@@ -282,6 +282,7 @@ fn nurbs(rng: &mut SplitMix64) -> (SurfaceFile, [f64; 2], [f64; 2]) {
             v_knots: knots,
             points,
             weights: Vec::new(),
+            periodic: [false; 2],
         },
         [0.0, end],
         [0.0, end],
