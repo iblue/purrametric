@@ -43,7 +43,7 @@ mod root;
 mod trigonometric;
 
 pub use exponential::{exp, exp2, ln, log2, log10, pow};
-pub use inverse::{acos, asin, atan, atan2};
+pub use inverse::{ATAN2_ERROR_ULPS, acos, asin, atan, atan2};
 pub use root::{cbrt, sqrt};
 pub use trigonometric::{cos, cos_sin_derivative, sin, sin_cos, tan};
 

@@ -113,7 +113,11 @@ mod tests {
     #[test]
     fn segment_takes_its_dimension_from_the_vectors() {
         let planar = segment(Vec2::new(1.0, 2.0), Vec2::new(-2.0, 0.5), 1.0, 3.0);
-        assert_eq!(planar, [Range::new(-5.0, -1.0), Range::new(2.5, 3.5)]);
+        // Each holds the exact range, rounded outward by a step at most.
+        for (r, (lo, hi)) in planar.iter().zip([(-5.0, -1.0), (2.5, 3.5)]) {
+            assert_eq!(r.union(Range::new(lo, hi)), *r, "{r:?}");
+            assert!(r.lo() >= f64::next_down(lo) && r.hi() <= f64::next_up(hi), "{r:?}");
+        }
         let spatial = segment(Vec3::new(1.0, 2.0, 0.0), Vec3::new(-2.0, 0.5, 0.0), 1.0, 3.0);
         assert_eq!(spatial[..2], planar[..]);
         let unbounded = segment(Vec2::ZERO, Vec2::new(0.0, 1.0), f64::NEG_INFINITY, 0.0);

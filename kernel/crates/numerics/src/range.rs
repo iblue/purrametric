@@ -1,12 +1,15 @@
 //! Closed ranges of numbers: of the parameters of a curve, an edge or a span, and of a coordinate in the box of an
 //! analytic type. The one place of the ends of such a range, their order and the arithmetic on them (an infinite end
-//! included), of the rule where a parameter lies against a range: before it, within it (its ends included, with the
+//! included; interval arithmetic rounded outward, so that a range computed from ranges holds the exact result of the
+//! operation on them, see [`crate::bound`]), of the rule where a parameter lies against a range: before it, within it (its ends included, with the
 //! parameter resolution), or beyond it, and of the pieces a range falls into between stops on it.
 
 use std::cmp::Ordering;
 
 use crate::accuracy::compare_parameters;
+use crate::bound::{UpperBound, product_outward, quotient_outward, root_down, root_up, sum_down, sum_up};
 use crate::compare::{Comparison, compare_exact, larger_exact, smaller_exact};
+use crate::vector::Vec3;
 
 /// How two ranges of one parameter meet: the answer of [`Range::meet`].
 ///
@@ -38,8 +41,9 @@ pub enum Placement {
     Beyond,
 }
 
-/// The product of two bounds of which either may be infinite: 0 where a factor is exactly 0, otherwise `a · b`. A bound
-/// of 0 adds nothing, also against an infinite one, where the bare product would be NaN.
+/// The product of two bounds of which either may be infinite: 0 where a factor is exactly 0, otherwise `a · b` rounded
+/// to the nearest. A bound of 0 adds nothing, also against an infinite one, where the bare product would be NaN. A
+/// bound that must hold after the rounding is a product of [`crate::UpperBound`]s, which follows the same rule.
 ///
 /// # Preconditions
 /// `a` and `b` are not NaN.
@@ -177,6 +181,15 @@ impl Range {
             .reduce(|hull, point| hull.union(point))
     }
 
+    /// The coordinates of the vector `v` as ranges of one point each: the box of `v`, for arithmetic on ranges with it.
+    ///
+    /// # Preconditions
+    /// No coordinate is NaN.
+    #[inline]
+    pub fn coordinates_of(v: Vec3) -> [Range; 3] {
+        [Range::point(v.x), Range::point(v.y), Range::point(v.z)]
+    }
+
     /// The start of the range.
     #[inline]
     pub fn lo(self) -> f64 {
@@ -238,7 +251,8 @@ impl Range {
         )
     }
 
-    /// The Minkowski sum, {a + b}.
+    /// The Minkowski sum, {a + b}, rounded outward: each end one step beyond its rounded sum ([`crate::bound`]), so
+    /// that it holds the exact sum of every pair of numbers of the two ranges.
     ///
     /// # Preconditions
     /// No infinite ends of opposite sign meet: ∞ + (−∞) has no value.
@@ -247,32 +261,57 @@ impl Range {
     /// O(1).
     #[inline]
     pub fn plus(self, other: Range) -> Range {
-        Range::new(self.lo + other.lo, self.hi + other.hi)
+        Range::new(sum_down(self.lo, other.lo), sum_up(self.hi, other.hi))
     }
 
-    /// The values of `factor · s` for s in the range. A zero factor gives exactly 0, also on an unbounded range, and a
-    /// zero end stays 0 against an infinite factor ([`product_of_bounds`]).
+    /// The differences {a − b} for a in the range and b in `other`, rounded outward like [`Range::plus`].
+    ///
+    /// # Preconditions
+    /// No infinite ends of equal sign meet: ∞ − ∞ has no value.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn minus(self, other: Range) -> Range {
+        Range::new(sum_down(self.lo, -other.hi), sum_up(self.hi, -other.lo))
+    }
+
+    /// The values of `factor · s` for s in the range, rounded outward. A zero factor gives exactly 0, also on an
+    /// unbounded range, and a zero end stays 0 against an infinite factor ([`product_of_bounds`]).
     ///
     /// # Preconditions
     /// `factor` is not NaN.
     ///
     /// # Cost
-    /// O(1).
+    /// O(1), two products.
     #[inline]
     pub fn scaled(self, factor: f64) -> Range {
-        Range::spanning(product_of_bounds(self.lo, factor), product_of_bounds(self.hi, factor))
+        let ((a, b), (c, d)) = (product_outward(self.lo, factor), product_outward(self.hi, factor));
+        Range::new(
+            smaller_exact(
+                a,
+                c,
+                "two ends of a scaled range, the lower of which starts it; a tie changes nothing",
+            ),
+            larger_exact(
+                b,
+                d,
+                "two ends of a scaled range, the higher of which ends it; a tie changes nothing",
+            ),
+        )
     }
 
-    /// The values of `a · b` for a in the range and b in `other`: the hull of the four products of the ends, each a
-    /// [`product_of_bounds`], so that a zero end stays 0 against an infinite one. The interval product of interval
-    /// arithmetic, for bounds assembled from bounded factors, e.g. a coordinate of a rotating frame times a coordinate
-    /// of a point in it.
+    /// The values of `a · b` for a in the range and b in `other`: the hull of the four products of the ends, each
+    /// rounded outward and a zero end 0 against an infinite one ([`product_of_bounds`]). The interval product of
+    /// interval arithmetic, for bounds assembled from bounded factors, e.g. a coordinate of a rotating frame times a
+    /// coordinate of a point in it.
     ///
     /// # Parameters
     /// - `other`: the range of the second factor.
     ///
     /// # Returns
-    /// The smallest range that holds every product, exact up to the rounding of the four products.
+    /// A range that holds every exact product, at most one step of the numbers beyond the smallest such range at each
+    /// end.
     ///
     /// # Cost
     /// O(1), four products.
@@ -281,17 +320,104 @@ impl Range {
     /// ```
     /// use pm_numerics::Range;
     ///
-    /// // The products of [−1, 2] and [3, 4] range from −1 · 4 to 2 · 4.
+    /// // The products of [−1, 2] and [3, 4] range from −1 · 4 to 2 · 4, both exact (a factor a power of two).
     /// assert_eq!(Range::new(-1.0, 2.0).times(Range::new(3.0, 4.0)), Range::new(-4.0, 8.0));
+    /// // 0.1 · 3 rounds: a step outward on either side.
+    /// let p = Range::point(0.1).times(Range::point(3.0));
+    /// assert!(p.lo() < 0.1 * 3.0 && 0.1 * 3.0 < p.hi());
     /// ```
     #[inline]
     pub fn times(self, other: Range) -> Range {
-        // The hull of the four products, in the order of [`Range::hull`] and so with its bits, written out: the fold of
-        // the hull was not inlined and took a tenth of the enclosures of a guided loft.
-        Range::point(product_of_bounds(self.lo, other.lo))
-            .union(Range::point(product_of_bounds(self.lo, other.hi)))
-            .union(Range::point(product_of_bounds(self.hi, other.lo)))
-            .union(Range::point(product_of_bounds(self.hi, other.hi)))
+        Range::corners(self, other, product_outward).expect("a product of two ends is a number, 0 where an end is 0")
+    }
+
+    /// The values of `a / b` for a in the range and b in `other`, rounded outward: every number where `other` holds 0
+    /// (a pole of the quotient), otherwise the hull of the quotients of the ends, of which those of two infinite ends,
+    /// which have no value, are left out: the others bound the quotient, which is monotone in both over the box.
+    ///
+    /// # Cost
+    /// O(1), four divisions.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Range;
+    ///
+    /// assert_eq!(Range::point(1.0).over(Range::new(-1.0, 2.0)), Range::ALL);
+    /// let q = Range::new(1.0, 2.0).over(Range::new(4.0, 8.0));
+    /// assert!(q.lo() <= 0.125 && 0.5 <= q.hi());
+    /// ```
+    #[inline]
+    pub fn over(self, other: Range) -> Range {
+        if other.lo <= 0.0 && 0.0 <= other.hi {
+            return Range::ALL;
+        }
+        Range::corners(self, other, quotient_outward).unwrap_or(Range::ALL)
+    }
+
+    /// The square roots of the numbers of a range of a quantity that is not negative, rounded outward; the part below
+    /// 0, which only rounding and the overestimation of interval arithmetic reach for such a quantity, is dropped.
+    ///
+    /// # Cost
+    /// O(1), two square roots.
+    #[inline]
+    pub fn root(self) -> Range {
+        let at_least_zero = |x: f64| {
+            larger_exact(
+                x,
+                0.0,
+                "a bound of a quantity that is not negative, below 0 only by rounding or overestimation; a tie changes \
+                 nothing",
+            )
+        };
+        Range::new(root_down(at_least_zero(self.lo)), root_up(at_least_zero(self.hi)))
+    }
+
+    /// An upper bound of |s − `centre`| for every s in the range, rounded up: the larger distance of the ends from the
+    /// centre, e.g. the half width of a region about its middle as computed.
+    ///
+    /// # Preconditions
+    /// `centre` is finite and not NaN.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn reach_from(self, centre: f64) -> UpperBound {
+        let below = larger_exact(
+            sum_up(centre, -self.lo),
+            0.0,
+            "the excess of a centre over the start of a range, 0 where it lies before; a tie changes nothing",
+        );
+        let above = larger_exact(
+            sum_up(self.hi, -centre),
+            0.0,
+            "the excess of the end of a range over a centre, 0 where it lies beyond; a tie changes nothing",
+        );
+        UpperBound::new(below).larger(UpperBound::new(above))
+    }
+
+    /// The hull of the four pairs of ends of `a` and `b` under `outward` (an operation rounded outward, as its lower
+    /// and its upper bound), a pair that gives NaN (two infinite ends of a quotient, which have no value) left out;
+    /// nothing where every pair does. Generic, so that the operation is inlined.
+    ///
+    /// Comparisons with operators: the ends of the corners, numbers after the NaN is left out, in the hull of
+    /// [`Range::union`] without its checks.
+    #[inline]
+    fn corners(a: Range, b: Range, outward: impl Fn(f64, f64) -> (f64, f64)) -> Option<Range> {
+        let pairs = [(a.lo, b.lo), (a.lo, b.hi), (a.hi, b.lo), (a.hi, b.hi)];
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for (x, y) in pairs {
+            let (down, up) = outward(x, y);
+            if down.is_nan() {
+                continue;
+            }
+            if down < lo {
+                lo = down;
+            }
+            if up > hi {
+                hi = up;
+            }
+        }
+        Range::checked(lo, hi)
     }
 
     /// The inner ends of two ranges of one parameter: the later start and the earlier end. They may lie past each other,
@@ -406,7 +532,7 @@ impl Range {
 }
 
 /// The coordinate ranges of the cross product a × b of two vectors whose coordinates range over `a` and `b`, by
-/// interval arithmetic per coordinate: a_y · b_z − a_z · b_y and its kin ([`Range::times`], [`Range::plus`]). E.g. the
+/// interval arithmetic per coordinate: a_y · b_z − a_z · b_y and its kin ([`Range::times`], [`Range::minus`]). E.g. the
 /// normals S_u × S_v of a surface over a region from the boxes of its first derivatives there.
 ///
 /// # Parameters
@@ -414,8 +540,8 @@ impl Range {
 /// - `b`: the ranges of the coordinates of the second factor.
 ///
 /// # Returns
-/// The ranges of the coordinates of the product: they hold a × b for every pair of vectors of the two boxes, up to the
-/// rounding of the products; wider than that set, because each coordinate is bounded on its own.
+/// The ranges of the coordinates of the product, rounded outward: they hold the exact a × b for every pair of vectors
+/// of the two boxes; wider than that set, because each coordinate is bounded on its own.
 ///
 /// # Preconditions
 /// No end of a range is NaN.
@@ -427,13 +553,13 @@ impl Range {
 /// ```
 /// use pm_numerics::{Range, cross_of_ranges};
 ///
-/// // x × y = z exactly; a box of the second factor about y gives a box of products about z.
+/// // x × y = z exactly (factors 0 and 1 are exact); a box of the second factor about y gives a box about z.
 /// let x = [Range::point(1.0), Range::point(0.0), Range::point(0.0)];
 /// let y = [Range::point(0.0), Range::new(0.5, 1.0), Range::point(0.0)];
 /// assert_eq!(cross_of_ranges(x, y), [Range::point(0.0), Range::point(0.0), Range::new(0.5, 1.0)]);
 /// ```
 pub fn cross_of_ranges(a: [Range; 3], b: [Range; 3]) -> [Range; 3] {
-    let coordinate = |i: usize, j: usize| a[i].times(b[j]).plus(a[j].times(b[i]).scaled(-1.0));
+    let coordinate = |i: usize, j: usize| a[i].times(b[j]).minus(a[j].times(b[i]));
     [coordinate(1, 2), coordinate(2, 0), coordinate(0, 1)]
 }
 
@@ -451,11 +577,18 @@ fn backwards(lo: f64, hi: f64) -> ! {
 mod tests {
     use super::*;
 
+    /// The range a step outward of [lo, hi]: what the arithmetic of ranges gives where the ends it rounds are exact.
+    fn outward(lo: f64, hi: f64) -> Range {
+        Range::new(lo.next_down(), hi.next_up())
+    }
+
     #[test]
     fn the_product_of_two_ranges_holds_every_product_and_no_more() {
         let (a, b) = (Range::new(-1.5, 2.0), Range::new(-3.0, 0.5));
         let p = a.times(b);
-        assert_eq!(p, Range::new(-6.0, 4.5));
+        // A step beyond the one product that may round, exact at the end of a factor 2.
+        assert_eq!(p, Range::new(-6.0, 4.5_f64.next_up()));
+        assert_eq!(Range::new(-1.5, 3.0).times(Range::new(-3.0, 0.75)), outward(-9.0, 4.5));
         for i in 0..=10 {
             for j in 0..=10 {
                 let x = -1.5 + 3.5 * f64::from(i) / 10.0;
@@ -466,7 +599,7 @@ mod tests {
         // A zero factor gives 0 against an unbounded one, not NaN.
         assert_eq!(Range::point(0.0).times(Range::ALL), Range::point(0.0));
         assert_eq!(
-            Range::new(1.0, 2.0).times(Range::new(0.0, f64::INFINITY)),
+            Range::new(1.5, 2.0).times(Range::new(0.0, f64::INFINITY)),
             Range::new(0.0, f64::INFINITY)
         );
     }
@@ -490,12 +623,15 @@ mod tests {
                 assert!(r.lo() - 1e-12 <= v && v <= r.hi() + 1e-12, "{v} outside {r:?}");
             }
         }
-        // Points give the cross product itself.
+        // Points give the cross product itself, within the steps outward of a product and a difference.
         let points = |v: [f64; 3]| v.map(Range::point);
-        assert_eq!(
-            cross_of_ranges(points([1.0, 2.0, 3.0]), points([-1.0, 0.5, 2.0])),
-            points([2.5, -5.0, 2.5])
-        );
+        let c = cross_of_ranges(points([1.0, 2.0, 3.0]), points([-1.0, 0.5, 2.0]));
+        for (r, v) in c.iter().zip([2.5, -5.0, 2.5]) {
+            assert!(
+                r.lo() <= v && v <= r.hi() && r.hi() - r.lo() < 8.0 * f64::EPSILON * v.abs(),
+                "{r:?}"
+            );
+        }
     }
 
     #[test]
@@ -647,7 +783,11 @@ mod tests {
     #[test]
     fn the_minkowski_sum_adds_the_ends_also_infinite_ones() {
         let inf = f64::INFINITY;
+        // Exact sums stay exact, rounded ones go a step outward.
         assert_eq!(Range::new(0.0, 1.0).plus(Range::new(3.0, 5.0)), Range::new(3.0, 6.0));
+        assert_eq!(Range::new(0.5, 1.0).minus(Range::new(3.0, 5.0)), Range::new(-4.5, -2.0));
+        let r = Range::point(0.1).plus(Range::point(0.2));
+        assert!(r.lo() < r.hi() && r.hi() == 0.1 + 0.2, "{r:?}");
         assert_eq!(Range::new(-inf, 0.0).plus(Range::new(0.0, inf)), Range::ALL);
         assert_eq!(Range::point(2.0).plus(Range::new(0.0, inf)), Range::new(2.0, inf));
     }
@@ -661,7 +801,16 @@ mod tests {
     #[test]
     fn scaled_ignores_a_zero_factor_on_an_unbounded_range() {
         assert_eq!(Range::ALL.scaled(0.0), Range::point(0.0));
-        assert_eq!(Range::new(1.0, 2.0).scaled(-3.0), Range::new(-6.0, -3.0));
+        assert_eq!(Range::new(1.5, 3.0).scaled(-3.0), outward(-9.0, -4.5));
+        assert_eq!(
+            Range::new(1.5, 2.0).scaled(-3.0),
+            Range::new(-6.0, (-4.5_f64).next_up())
+        );
+        assert_eq!(
+            Range::new(1.5, 2.0).scaled(-1.0),
+            Range::new(-2.0, -1.5),
+            "a factor ±1 is exact"
+        );
         assert_eq!(
             Range::new(0.0, f64::INFINITY).scaled(2.0),
             Range::new(0.0, f64::INFINITY)

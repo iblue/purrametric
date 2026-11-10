@@ -288,7 +288,7 @@ fn two_diff(a: f64, b: f64) -> [f64; DIFFERENCE_PARTS] {
 ///
 /// # Cost
 /// 8 bytes per component of the capacity, set to zero once.
-struct Expansion<B> {
+pub(crate) struct Expansion<B> {
     len: usize,
     parts: B,
 }
@@ -297,7 +297,7 @@ struct Expansion<B> {
 type Small<const N: usize> = Expansion<[f64; N]>;
 
 /// An expansion on the heap, for the large buffers that are reused.
-type Large = Expansion<Box<[f64]>>;
+pub(crate) type Large = Expansion<Box<[f64]>>;
 
 impl<const N: usize> Small<N> {
     /// Zero.
@@ -311,7 +311,7 @@ impl<const N: usize> Small<N> {
 
 impl Large {
     /// Zero, with room for `capacity` components.
-    fn with_capacity(capacity: usize) -> Large {
+    pub(crate) fn with_capacity(capacity: usize) -> Large {
         Expansion {
             len: 0,
             parts: vec![0.0; capacity].into_boxed_slice(),
@@ -321,7 +321,7 @@ impl Large {
 
 impl<B: AsRef<[f64]> + AsMut<[f64]>> Expansion<B> {
     /// The components, smallest first.
-    fn parts(&self) -> &[f64] {
+    pub(crate) fn parts(&self) -> &[f64] {
         &self.parts.as_ref()[..self.len]
     }
 
@@ -348,7 +348,7 @@ impl<B: AsRef<[f64]> + AsMut<[f64]>> Expansion<B> {
     }
 
     /// The sign of the value: that of the largest component, `Equal` for zero.
-    fn sign(&self) -> Ordering {
+    pub(crate) fn sign(&self) -> Ordering {
         self.parts().last().map_or(Ordering::Equal, |&x| {
             compare_exact(
                 x,
@@ -368,7 +368,7 @@ impl<B: AsRef<[f64]> + AsMut<[f64]>> Expansion<B> {
     ///
     /// # Preconditions
     /// `e` and `f` are expansions (non-overlapping, increasing in magnitude) with together at most the capacity.
-    fn set_sum(&mut self, e: &[f64], f: &[f64]) {
+    pub(crate) fn set_sum(&mut self, e: &[f64], f: &[f64]) {
         self.len = 0;
         let (mut i, mut j) = (0, 0);
         // The next component in magnitude of either expansion.
@@ -404,7 +404,7 @@ impl<B: AsRef<[f64]> + AsMut<[f64]>> Expansion<B> {
     ///
     /// # Preconditions
     /// `e` is an expansion with at most half the capacity.
-    fn set_scaled(&mut self, e: &[f64], b: f64) {
+    pub(crate) fn set_scaled(&mut self, e: &[f64], b: f64) {
         self.len = 0;
         let Some((&first, rest)) = e.split_first() else {
             return;

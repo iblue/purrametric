@@ -146,6 +146,30 @@ pub fn atan2(y: f64, x: f64) -> f64 {
     angle.copysign(y)
 }
 
+/// A bound of the error of [`atan2`] in units in the last place of the exact angle: 3, for every pair of numbers (the
+/// special cases of the axes and of the infinities are constants rounded once). Derived from the implementation, term
+/// by term, in units of the exact result r:
+///
+/// - The quotient t of the smaller coordinate over the larger rounds once, by at most u · t relative (u = 2⁻⁵³), and
+///   reaches the angle through the derivative 1/(1 + t²): by at most u · t / (1 + t²) ≤ u · arctan t, so below one
+///   unit of arctan t (a unit of a number x is at least u · |x|). A subnormal quotient is returned as it is, within
+///   half its spacing, which is that of the result.
+/// - The expansion at the node c = j/16 ([`expand`]): u = t − c is exact (Sterbenz); the product a₁ u rounds by half
+///   a unit of itself, and |a₁ u| ≤ 1/32 · 1/(1 + c²) lies below the result arctan t ≥ arctan(1/32) for j ≥ 1, so in
+///   its binade or below: at most half a unit of the result; for j = 0, a₁ = 1 and the product is exact.
+/// - The economized rest of the series is within [`POLYNOMIAL_ACCURACY`] = 2⁻⁵⁶, an eighth of a unit, checked at
+///   compile time, and the Taylor terms beyond the thirteenth add below 2⁻⁷⁰ (|aₖ| ≤ 1/k, |u| ≤ 1/32). Its
+///   evaluation, at most ten roundings each relative to its terms, whose sum Σ |aₖ| |u|ᵏ ≤ 2⁻¹⁰ lies ten binades below
+///   the result for j ≥ 1 (and t² / 3 below it for j = 0), adds below a quarter of a unit.
+/// - The double-double sums (the value and slope at the node, the octant offset π/2 or π of [`toward`]) round in their
+///   low parts only, far below a unit; the octant offset puts the result above π/4 ≥ arctan t, so the errors of the
+///   arctangent count in units of the result as well.
+/// - The final sum of the head and the tail rounds by half a unit.
+///
+/// Together at most 1/2 + 1 + 1/2 + 1/8 + 1/4 and the low parts, below 2.5 units: 3. The tests against the platform
+/// measure at most 2.
+pub const ATAN2_ERROR_ULPS: u32 = 3;
+
 /// The largest argument of the series of the arcsine, z = x² for |x| ≤ 1/2 and v = (1 − |x|)/2 beyond: 1/4 either way,
 /// the threshold 1/2 balancing both. Depends on nothing else.
 const ASIN_SERIES_RADIUS: f64 = 0.25;

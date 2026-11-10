@@ -2,20 +2,17 @@
 //! arithmetic on them by the rules of differentiation: the rule of Leibniz for a product, the recurrences of the
 //! reciprocal and of the square root, the rule of Faà di Bruno for a composition. Over `f64` a jet holds the
 //! derivatives at a point; over [`Range`] it holds enclosures of them over an interval, and every operation, the same
-//! rule applied by interval arithmetic, encloses the result over that interval. A formula written once on jets so gives
+//! rule applied by interval arithmetic rounded outward, encloses the exact result over that interval. A formula written once on jets so gives
 //! both the derivatives of what it defines and the boxes of those derivatives, e.g. for a surface moved by a
 //! similarity that depends on its parameter.
 
-use std::cmp::Ordering;
-
 use crate::bernstein::{VectorSpace, binomial};
-use crate::compare::{compare_exact, larger_exact};
 use crate::math::sqrt;
 use crate::range::Range;
 use crate::vector::Vec3;
 
 /// The numbers a [`Jet`] computes with: `f64` for the derivatives at a point, [`Range`] for enclosures of them over an
-/// interval.
+/// interval, each operation of which rounds outward and so holds the exact result of the operation on its ranges.
 pub trait JetScalar: Copy {
     /// The number `value`.
     fn constant(value: f64) -> Self;
@@ -89,13 +86,9 @@ impl JetScalar for Range {
         Range::plus(self, other)
     }
 
-    /// {a − b}.
-    ///
-    /// # Preconditions
-    /// No infinite ends of equal sign meet: ∞ − ∞ has no value.
     #[inline]
     fn minus(self, other: Range) -> Range {
-        Range::new(self.lo() - other.hi(), self.hi() - other.lo())
+        Range::minus(self, other)
     }
 
     #[inline]
@@ -109,34 +102,14 @@ impl JetScalar for Range {
         Range::scaled(self, factor)
     }
 
-    /// The product with the range of the reciprocals of `other`, [1 / hi, 1 / lo] where `other` lies on one side of 0.
     #[inline]
     fn over(self, other: Range) -> Range {
-        let (lo, hi) = other.ends();
-        let side = |end: f64| {
-            compare_exact(
-                end,
-                0.0,
-                "an end of a divisor against 0, where its reciprocal has a pole",
-            )
-        };
-        match (side(lo), side(hi)) {
-            (Ordering::Greater, _) | (_, Ordering::Less) => Range::times(self, Range::new(1.0 / hi, 1.0 / lo)),
-            _ => Range::ALL,
-        }
+        Range::over(self, other)
     }
 
     #[inline]
     fn root(self) -> Range {
-        let at_least_zero = |x: f64| {
-            larger_exact(
-                x,
-                0.0,
-                "a bound of a quantity that is not negative, below 0 only by rounding or overestimation; a tie changes \
-                 nothing",
-            )
-        };
-        Range::new(sqrt(at_least_zero(self.lo())), sqrt(at_least_zero(self.hi())))
+        Range::root(self)
     }
 }
 
@@ -577,11 +550,17 @@ mod tests {
     #[test]
     fn a_range_divided_by_one_holding_zero_is_unbounded_and_a_root_drops_the_negative_part() {
         assert_eq!(Range::point(1.0).over(Range::new(-1.0, 2.0)), Range::ALL);
-        assert_eq!(Range::point(1.0).over(Range::new(-4.0, -2.0)), Range::new(-0.5, -0.25));
-        assert_eq!(JetScalar::root(Range::new(-1.0, 4.0)), Range::new(0.0, 2.0));
+        // Each a step outward of the ends rounded to the nearest, which here are exact.
+        let outward = |lo: f64, hi: f64| Range::new(lo.next_down(), hi.next_up());
+        assert_eq!(Range::point(1.0).over(Range::new(-4.0, -2.0)), outward(-0.5, -0.25));
+        assert_eq!(
+            JetScalar::root(Range::new(-1.0, 4.0)),
+            Range::new(0.0, 2.0_f64.next_up())
+        );
         assert_eq!(
             JetScalar::minus(Range::new(1.0, 2.0), Range::new(0.5, 3.0)),
-            Range::new(-2.0, 1.5)
+            Range::new(-2.0, 1.5),
+            "an exact difference"
         );
     }
 

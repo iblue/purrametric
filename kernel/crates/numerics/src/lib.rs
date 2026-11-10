@@ -38,9 +38,12 @@
 mod accuracy;
 mod bernstein;
 mod bit_hash;
+mod bound;
 mod box_tree;
 mod boxes;
 mod compare;
+#[cfg(test)]
+mod enclosure_tests;
 mod exact;
 mod graphs;
 mod hasher;
@@ -74,6 +77,7 @@ pub use bernstein::{
     bernstein_to_power, bernstein_value_and_slope, binomial, power_derivatives, power_to_bernstein,
 };
 pub use bit_hash::BitHash;
+pub use bound::{LowerBound, UpperBound};
 pub use box_tree::{BOX_TREE_LEAF, BoxTree, NearestFirst};
 pub use boxes::{Box2, Box3, is_finite_range};
 pub use compare::{
@@ -88,7 +92,8 @@ pub use linalg::{
 };
 pub use lipschitz::{Enclosure, ISOLATION_MAX_PARTS, Isolated, Lipschitz};
 pub use math::{
-    acos, asin, atan, atan2, cbrt, cos, cos_sin_derivative, exp, exp2, ln, log2, log10, pow, sin, sin_cos, sqrt, tan,
+    ATAN2_ERROR_ULPS, acos, asin, atan, atan2, cbrt, cos, cos_sin_derivative, exp, exp2, ln, log2, log10, pow, sin,
+    sin_cos, sqrt, tan,
 };
 pub use matrix3::Mat3;
 pub use oriented_box::OrientedBox;

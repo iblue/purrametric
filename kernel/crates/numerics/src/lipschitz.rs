@@ -22,6 +22,8 @@
 
 use crate::Vec3;
 use crate::accuracy::parameter_resolution_at;
+use crate::bound::UpperBound;
+use crate::range::Range;
 use crate::roots::Roots;
 use crate::solve::SolveError;
 
@@ -178,6 +180,12 @@ fn step_isolation(log: &[JudgedPart], constant: f64, width: f64, target: f64, fo
     });
 }
 
+/// The reach of the middle `middle` of [t0, t1] as computed: the larger distance to an end, rounded up, which bounds the
+/// distance to every point of the part although the middle is rounded.
+fn reach_of(t0: f64, t1: f64, middle: f64) -> f64 {
+    Range::new(t0, t1).reach_from(middle).value()
+}
+
 /// Isolation of zeros by a Lipschitz constant.
 pub enum Lipschitz {}
 
@@ -187,7 +195,8 @@ impl Lipschitz {
     /// largest distance from p to a point of the cell (half the width of an interval about its middle, half the
     /// diagonal of a rectangle about its centre) and `accuracy` ε the accuracy to which the caller knows f: the target
     /// of its refinement of a zero, the tolerance of a distance. Strict: a value of exactly L · h + ε may belong to a
-    /// zero on the rim of the cell.
+    /// zero on the rim of the cell. L · h + ε is rounded up ([`UpperBound`]), so that the rule holds for the numbers
+    /// as given, not only in exact arithmetic.
     ///
     /// Decision: the accuracy is an argument, not a rounding margin of this function. Only the caller knows how
     /// accurately it evaluates f (a coordinate of a curve to the parameter resolution, a projected distance to its
@@ -201,7 +210,7 @@ impl Lipschitz {
     /// # Cost
     /// O(1).
     pub fn excludes(value: f64, constant: f64, reach: f64, accuracy: f64) -> bool {
-        value.abs() > constant * reach + accuracy
+        value.abs() > (UpperBound::new(constant) * UpperBound::new(reach) + UpperBound::new(accuracy)).value()
     }
 
     /// Every place in [a, b] where f may vanish, ascending: the interval is halved recursively, and a part [c, d]
@@ -396,13 +405,16 @@ impl Lipschitz {
             }
             let half = (part.t1 - part.t0) / 2.0;
             let tm = part.t0 + half;
+            let reach = reach_of(part.t0, part.t1, tm);
             let (fm, dm) = f(tm);
             assert!(
                 part.f0.is_finite() && part.f1.is_finite() && fm.is_finite(),
                 "the function of an isolation is finite, got f({tm}) = {fm} in {part:?}"
             );
-            let local = constant.min(dm.abs() + curvature * half);
-            let mut excluded = Lipschitz::excludes(fm, local, half, target);
+            // The slope at the middle and the curvature over the reach bound the slope over the part as well.
+            let local =
+                constant.min((UpperBound::new(dm.abs()) + UpperBound::new(curvature) * UpperBound::new(reach)).value());
+            let mut excluded = Lipschitz::excludes(fm, local, reach, target);
             // Within the target over the whole part, f has no side anywhere in it: halving it tells nothing.
             let halved = part.t1 - part.t0 > width && fm.abs() + local * half > target;
             if !excluded && halved && !proven && monotone(part.t0, part.t1) {
@@ -528,15 +540,14 @@ impl Lipschitz {
         // The parts still to judge, the leftmost on top, so that the kept parts come in ascending order.
         let mut stack = vec![(a, b)];
         while let Some((lo, hi)) = stack.pop() {
-            let half = (hi - lo) / 2.0;
-            let middle = lo + half;
+            let middle = lo + (hi - lo) / 2.0;
             let value = f(middle);
             assert!(
                 value.is_finite(),
                 "the function of a cover is finite, got f({middle}) = {value} in [{lo}, {hi}]"
             );
             // Excluded, f keeps the sign of its value over the whole part: above zero it falls away, below it is kept.
-            let excluded = Lipschitz::excludes(value, constant, half, accuracy);
+            let excluded = Lipschitz::excludes(value, constant, reach_of(lo, hi, middle), accuracy);
             if excluded && value > 0.0 {
                 continue;
             }
