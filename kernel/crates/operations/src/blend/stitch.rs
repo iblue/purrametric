@@ -46,7 +46,7 @@ use std::f64::consts::PI;
 
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, Convexity};
+use pm_face_algorithms::{Containment, Convexity, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, SearchRegion,
@@ -698,7 +698,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 .surface
                 .intersect(face.surface(), &search, &hints, tol)
                 .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
-            for branch in x.branches {
+            // Per branch, whether it becomes a cut: what the rule for the undecided regions asks of the branches.
+            let mut used = vec![false; x.branches.len()];
+            for (index, branch) in x.branches.iter().cloned().enumerate() {
                 // A branch whose middle lies on the rim of the piece runs along that curve of the sheet within the
                 // tolerances: it is that curve, no cut.
                 let m = (branch.t0 + branch.t1) / 2.0;
@@ -745,6 +747,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                         }
                     })),
                 };
+                used[index] = true;
                 cuts.push(SewCut {
                     piece: i,
                     other: SewOther::Face(f),
@@ -759,6 +762,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     edge: None,
                 });
             }
+            // The search reaches beyond the face (its box, grown up to the sheet): a region the intersection left
+            // undecided beside the face, at which no cut ends, concerns nothing of it.
+            settle_uncertain(&x, [None, Some(face)], tol, |k| used[k])
+                .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
         }
     }
     let mut places = contact_crossings_of_cuts(traced, &cuts, &curve_edges, &mut points)?;
@@ -2398,6 +2405,9 @@ fn cut_pieces(
                 .blended
                 .surface
                 .intersect(&b.blended.surface, &search, &hints, LINEAR_RESOLUTION)
+                .map_err(|why| failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why))?;
+            // Two pieces of blends, no face: every undecided region fails the cut, as before the regions existed.
+            settle_uncertain(&x, [None, None], LINEAR_RESOLUTION, |_| true)
                 .map_err(|why| failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why))?;
             for branch in x.branches {
                 let m = (branch.t0 + branch.t1) / 2.0;

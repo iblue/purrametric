@@ -10,6 +10,7 @@ use std::cmp::Ordering;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
+use pm_face_algorithms::settle_uncertain;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, DistanceCheck, Hints, IntersectionError, SearchRegion};
 use pm_geometry::{Curve, CurveEval, PCurve, Surface, SurfaceEval, representative_from};
@@ -534,6 +535,8 @@ fn intersected(
         touching: Vec::new(),
     };
     let x = a.intersect(b, &region, &hints, reach + LINEAR_RESOLUTION).ok()?;
+    // Two surfaces without faces yet: every undecided region fails the rebuilt curve, as before the regions existed.
+    settle_uncertain(&x, [None, None], reach + LINEAR_RESOLUTION, |_| true).ok()?;
     let hint = |p: usize| x.points[p].hint;
     // Per branch between the vertices: whether it runs from the end to the start, and the distance of its middle
     // from the curve.

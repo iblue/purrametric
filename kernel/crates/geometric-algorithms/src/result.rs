@@ -338,6 +338,151 @@ pub enum PointKind {
     /// A branch leaves the search region here. With a reason where the range of a surface ends there (see the
     /// domain in the geometry); empty where only the search region ends.
     Boundary(Option<DomainLimit>),
+    /// A branch runs into an undecided region here, the index into [`SurfaceIntersection::uncertain`]: the point lies
+    /// on the rim of the region, and what the branch does beyond it is not decided.
+    Uncertain(usize),
+}
+
+/// Why the intersection of two surfaces could not decide a region, see [`UncertainRegion`]. The order is that of
+/// precedence: where regions merge, the merged one takes the reason that comes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum UncertainReason {
+    /// Both pieces of a pair of the subdivision are at the minimum size of a node, and no test decides them.
+    MinimumSize,
+    /// The subdivision reached its largest number of pairs (or pieces) before every pair was decided: the pairs still
+    /// open.
+    PairLimit,
+    /// The subdivision reached its largest depth before every pair was decided.
+    DepthLimit,
+    /// A surface gives no bound of its deviation over a piece.
+    NoBound,
+    /// The local method at a singularity of a surface (a pole, an apex) proves nothing.
+    Singularity,
+    /// The deviation of a piece of an intersection curve exceeds the largest local tolerance of an edge.
+    Accuracy,
+    /// Tracing a branch gives up: the corrector does not converge, a step falls below the smallest step, a start point
+    /// on a rim cannot be found or traced, or a branch ends at a point that no singular point explains.
+    Tracing,
+    /// The reckoning of the crossings of the rims of the leaves against the branches does not come out.
+    Reckoning,
+}
+
+/// A region in which the intersection of two surfaces decided nothing: a point whose parameters lie in `uv_a` on a
+/// and in `uv_b` on b may or may not lie on the intersection, while outside every region the result is complete.
+///
+/// Invariant: `uv_a` and `uv_b` are not empty; `space` holds the points of both surfaces over them that the search
+/// looked at. Established by the intersection.
+///
+/// # Cost
+/// 128 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UncertainRegion {
+    /// The rectangle in the parameter plane of a.
+    pub uv_a: Box2,
+    /// The rectangle in the parameter plane of b.
+    pub uv_b: Box2,
+    /// The box in space that holds both surfaces over the rectangles.
+    pub space: Box3,
+    /// Why the region is undecided.
+    pub reason: UncertainReason,
+}
+
+impl UncertainRegion {
+    /// The region with the roles of a and b swapped.
+    pub fn swapped(&self) -> UncertainRegion {
+        UncertainRegion {
+            uv_a: self.uv_b,
+            uv_b: self.uv_a,
+            ..*self
+        }
+    }
+
+    /// True if the rectangles of both regions touch or overlap on both surfaces: then a point may lie in both, and
+    /// they are one region.
+    fn meets(&self, other: &UncertainRegion) -> bool {
+        self.uv_a.intersects(&other.uv_a) && self.uv_b.intersects(&other.uv_b)
+    }
+
+    /// The region that holds both: the hulls of the rectangles and the boxes, and the reason that comes first.
+    fn joined(&self, other: &UncertainRegion) -> UncertainRegion {
+        UncertainRegion {
+            uv_a: self.uv_a.union(&other.uv_a),
+            uv_b: self.uv_b.union(&other.uv_b),
+            space: self.space.union(&other.space),
+            reason: self.reason.min(other.reason),
+        }
+    }
+
+    /// The regions `regions` merged and sorted, the invariant of [`SurfaceIntersection::uncertain`]: regions that
+    /// touch or overlap on both surfaces become one with the hulls of their rectangles and boxes and the reason that
+    /// comes first in [`UncertainReason`], until no two are left to merge; sorted by the lower corner of `uv_a`, then
+    /// of `uv_b` (u before v). Returns them with, per region given, the index of the merged region that holds it.
+    ///
+    /// Decision: the merge repeats until nothing changes, because the hull of two regions can reach a third that
+    /// neither met. The order of the result depends only on the rectangles, not on the order of the regions given,
+    /// so that the result does not depend on the order of the search; on equal corners the order of the input.
+    ///
+    /// # Cost
+    /// O(n² · m) for n regions and m rounds of merging, in practice one or two; an allocation per list.
+    pub fn merged(regions: &[UncertainRegion]) -> (Vec<UncertainRegion>, Vec<usize>) {
+        // The merged regions with, per region given, the index of the merged one that holds it.
+        let mut merged: Vec<UncertainRegion> = Vec::with_capacity(regions.len());
+        let mut owner: Vec<usize> = Vec::with_capacity(regions.len());
+        for r in regions {
+            owner.push(merged.len());
+            merged.push(*r);
+        }
+        loop {
+            let mut changed = false;
+            let mut i = 0;
+            while i < merged.len() {
+                let mut j = i + 1;
+                while j < merged.len() {
+                    if merged[i].meets(&merged[j]) {
+                        merged[i] = merged[i].joined(&merged[j]);
+                        merged.remove(j);
+                        for o in &mut owner {
+                            if *o == j {
+                                *o = i;
+                            } else if *o > j {
+                                *o -= 1;
+                            }
+                        }
+                        changed = true;
+                    } else {
+                        j += 1;
+                    }
+                }
+                i += 1;
+            }
+            if !changed {
+                break;
+            }
+        }
+        let key = |r: &UncertainRegion| [r.uv_a.min.x, r.uv_a.min.y, r.uv_b.min.x, r.uv_b.min.y];
+        let mut order: Vec<usize> = (0..merged.len()).collect();
+        order.sort_by(|&x, &y| {
+            key(&merged[x])
+                .iter()
+                .zip(key(&merged[y]).iter())
+                .map(|(p, q)| {
+                    compare_exact(
+                        *p,
+                        *q,
+                        "corners of rectangles, sorted exactly so that the order does not depend on the search; a tie \
+                         keeps the order",
+                    )
+                })
+                .find(|o| o.is_ne())
+                .unwrap_or(Ordering::Equal)
+        });
+        let mut position = vec![0; merged.len()];
+        for (k, &x) in order.iter().enumerate() {
+            position[x] = k;
+        }
+        let sorted = order.iter().map(|&x| merged[x]).collect();
+        (sorted, owner.into_iter().map(|o| position[o]).collect())
+    }
 }
 
 /// A point of the intersection of two surfaces, with its parameters on both.
@@ -438,11 +583,14 @@ pub struct CoincidentRegion {
     pub orientation: Orientation,
 }
 
-/// The intersection of two surfaces: a graph whose nodes are the points and whose edges are the branches, and the
-/// regions where the surfaces lie on each other.
+/// The intersection of two surfaces: a graph whose nodes are the points and whose edges are the branches, the regions
+/// where the surfaces lie on each other, and the regions in which nothing was decided.
 ///
-/// Invariant: every open branch ends at two of the points; every point of the hints appears once. Established by the
-/// intersection.
+/// Invariant: every open branch ends at two of the points; every point of the hints appears once; the regions of
+/// `uncertain` are those of [`UncertainRegion::merged`] (no two touch or overlap on both surfaces, sorted), and every
+/// point [`PointKind::Uncertain`] names one of them. Outside the regions of `uncertain` the result is complete: an
+/// intersection without branches, points and such regions has no common point in the search region. Established by
+/// the intersection.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SurfaceIntersection {
     /// The points.
@@ -451,12 +599,17 @@ pub struct SurfaceIntersection {
     pub branches: Vec<IntersectionBranch>,
     /// The regions where the surfaces lie on each other.
     pub regions: Vec<CoincidentRegion>,
+    /// The regions in which the intersection decided nothing.
+    pub uncertain: Vec<UncertainRegion>,
 }
 
 impl SurfaceIntersection {
     /// The intersection with the roles of a and b swapped: the parameters of the points and the curves of the branches
-    /// exchanged; the orientation of the regions stays.
+    /// exchanged; the orientation of the regions stays; the rectangles of the undecided regions exchanged and sorted
+    /// again (see [`UncertainRegion::merged`]), the points that name them following.
     pub fn swapped(&self) -> SurfaceIntersection {
+        let swapped: Vec<UncertainRegion> = self.uncertain.iter().map(UncertainRegion::swapped).collect();
+        let (uncertain, index) = UncertainRegion::merged(&swapped);
         SurfaceIntersection {
             points: self
                 .points
@@ -464,12 +617,31 @@ impl SurfaceIntersection {
                 .map(|p| IntersectionPoint {
                     uv_a: p.uv_b,
                     uv_b: p.uv_a,
+                    kind: match p.kind {
+                        PointKind::Uncertain(i) => PointKind::Uncertain(index[i]),
+                        kind @ (PointKind::Touching | PointKind::Junction | PointKind::Boundary(_)) => kind,
+                    },
                     ..*p
                 })
                 .collect(),
             branches: self.branches.iter().map(IntersectionBranch::swapped).collect(),
             regions: self.regions.clone(),
+            uncertain,
         }
+    }
+
+    /// The indices of the branches that end at the undecided region `region` (an index into `uncertain`), ascending.
+    ///
+    /// # Cost
+    /// O(branches).
+    pub fn ending_at(&self, region: usize) -> impl Iterator<Item = usize> + '_ {
+        self.branches.iter().enumerate().filter_map(move |(i, b)| match b.ends {
+            BranchEnds::Open(s, e) => [s, e]
+                .iter()
+                .any(|&k| self.points[k].kind == PointKind::Uncertain(region))
+                .then_some(i),
+            BranchEnds::Closed => None,
+        })
     }
 }
 
@@ -510,6 +682,120 @@ mod tests {
         assert_eq!(overlap(1.0 + TAU, 1.0, false).second_range(Some(TAU)), (1.0, 1.0 + TAU));
         // An open curve takes the ends as they are.
         assert_eq!(overlap(3.0, 1.5, true).second_range(None), (1.5, 3.0));
+    }
+
+    fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Box2 {
+        Box2::new(Vec2::new(x0, y0), Vec2::new(x1, y1))
+    }
+
+    fn undecided(uv_a: Box2, uv_b: Box2, reason: UncertainReason) -> UncertainRegion {
+        UncertainRegion {
+            uv_a,
+            uv_b,
+            space: Box3::new(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)),
+            reason,
+        }
+    }
+
+    #[test]
+    fn undecided_regions_merge_where_they_meet_on_both_surfaces_and_are_sorted() {
+        let unit = rect(0.0, 0.0, 1.0, 1.0);
+        // Touching on a and overlapping on b: one region, with the hulls and the reason that comes first.
+        let first = undecided(rect(2.0, 0.0, 3.0, 1.0), unit, UncertainReason::Tracing);
+        let second = undecided(
+            rect(3.0, 0.0, 4.0, 1.0),
+            rect(0.5, 0.5, 2.0, 2.0),
+            UncertainReason::PairLimit,
+        );
+        // Overlapping on a, apart on b: a region of its own.
+        let apart = undecided(
+            rect(2.5, 0.0, 3.5, 1.0),
+            rect(5.0, 5.0, 6.0, 6.0),
+            UncertainReason::MinimumSize,
+        );
+        // Lower in a: sorted first.
+        let lower = undecided(
+            rect(0.0, 0.0, 0.5, 0.5),
+            rect(9.0, 9.0, 9.5, 9.5),
+            UncertainReason::Tracing,
+        );
+        let (merged, owner) = UncertainRegion::merged(&[first, second, apart, lower]);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[0], lower);
+        assert_eq!(merged[1].uv_a, rect(2.0, 0.0, 4.0, 1.0));
+        assert_eq!(merged[1].uv_b, rect(0.0, 0.0, 2.0, 2.0));
+        assert_eq!(merged[1].reason, UncertainReason::PairLimit);
+        assert_eq!(merged[2], apart);
+        assert_eq!(owner, vec![1, 1, 2, 0]);
+        // Merging again changes nothing, and the order of the input does not matter.
+        assert_eq!(UncertainRegion::merged(&merged).0, merged);
+        assert_eq!(UncertainRegion::merged(&[lower, apart, second, first]).0, merged);
+    }
+
+    #[test]
+    fn the_hull_of_two_regions_merges_a_third_that_neither_met() {
+        let left = undecided(
+            rect(0.0, 0.0, 1.0, 1.0),
+            rect(0.0, 0.0, 1.0, 1.0),
+            UncertainReason::Tracing,
+        );
+        let right = undecided(
+            rect(1.0, 0.0, 3.0, 1.0),
+            rect(1.0, 0.0, 2.0, 1.0),
+            UncertainReason::Tracing,
+        );
+        // Beside the left on a and beside the right on b, but within the hull of both on each surface.
+        let between = undecided(
+            rect(2.0, 0.0, 2.5, 1.0),
+            rect(0.2, 0.0, 0.5, 1.0),
+            UncertainReason::Tracing,
+        );
+        assert!(left.meets(&right) && !left.meets(&between) && !right.meets(&between));
+        let (merged, owner) = UncertainRegion::merged(&[left, between, right]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].uv_a, rect(0.0, 0.0, 3.0, 1.0));
+        assert_eq!(merged[0].uv_b, rect(0.0, 0.0, 2.0, 1.0));
+        assert_eq!(owner, vec![0, 0, 0]);
+    }
+
+    #[test]
+    fn swapped_regions_swap_their_rectangles_and_the_points_follow_them() {
+        let (a, b) = (rect(0.0, 0.0, 1.0, 1.0), rect(5.0, 5.0, 6.0, 6.0));
+        let regions = UncertainRegion::merged(&[
+            undecided(a, b, UncertainReason::Tracing),
+            undecided(b, a, UncertainReason::PairLimit),
+        ])
+        .0;
+        let (curve, pcurve) = line();
+        let point = |kind: PointKind| IntersectionPoint {
+            position: Vec3::ZERO,
+            uv_a: Vec2::ZERO,
+            uv_b: Vec2::ZERO,
+            kind,
+            hint: None,
+        };
+        let x = SurfaceIntersection {
+            points: vec![point(PointKind::Uncertain(0)), point(PointKind::Boundary(None))],
+            branches: vec![IntersectionBranch {
+                curve,
+                pcurve_a: pcurve.clone(),
+                pcurve_b: pcurve,
+                t0: 0.0,
+                t1: 1.0,
+                ends: BranchEnds::Open(0, 1),
+                contact: Contact::Transversal,
+                deviation: 0.0,
+            }],
+            regions: Vec::new(),
+            uncertain: regions.clone(),
+        };
+        assert_eq!(x.ending_at(0).collect::<Vec<_>>(), vec![0]);
+        assert_eq!(x.ending_at(1).count(), 0);
+        let y = x.swapped();
+        assert_eq!(y.uncertain[1], regions[0].swapped());
+        assert_eq!(y.points[0].kind, PointKind::Uncertain(1));
+        assert_eq!(y.ending_at(1).collect::<Vec<_>>(), vec![0]);
+        assert_eq!(y.swapped(), x);
     }
 
     #[test]

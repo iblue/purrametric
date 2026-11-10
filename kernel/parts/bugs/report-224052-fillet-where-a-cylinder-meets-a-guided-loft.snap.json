@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 8,
     "name": "Fillet 4",
-    "error": "Operation.Blend.IntersectionFailed"
+    "error": "Operation.Blend.Unclosed"
   },
   "hash": "9aab480d5df01312",
   "bodies": [
@@ -141,20 +141,22 @@
     {
       "feature": "Fillet 4",
       "counters": {
-        "Classifications": 136,
-        "CurveEvaluations": 687606,
-        "CurveSurfaceIntersections": 84,
-        "Fits": 85,
-        "LeafCopies": 13,
-        "MarchingSteps": 192,
-        "NewtonSolves": 7197,
-        "NewtonSteps": 23139,
-        "NotConverged": 486,
-        "Projections": 7324,
-        "RootSteps": 2207,
-        "SubdivisionPairs": 15238,
-        "SurfaceEvaluations": 302996,
-        "SurfaceIntersections": 26
+        "Classifications": 151,
+        "CurveEvaluations": 1405273,
+        "CurveSurfaceIntersections": 186,
+        "Fits": 111,
+        "LeafCopies": 25,
+        "MarchingSteps": 640,
+        "NewtonSolves": 14309,
+        "NewtonSteps": 51119,
+        "NotConverged": 1085,
+        "Projections": 8336,
+        "QuadratureIntervals": 69,
+        "RootSteps": 2851,
+        "SubdivisionPairs": 24506,
+        "SurfaceEvaluations": 622608,
+        "SurfaceIntersections": 67,
+        "UncertainRegions": 3
       }
     }
   ]

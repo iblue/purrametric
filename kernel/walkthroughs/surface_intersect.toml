@@ -78,18 +78,18 @@ test = "ssi/two-blend-bands-in-a-mitre"
 [[case]]
 id = "identical-patches"
 title = "Two identical patches"
-group = "error"
-why = "The surfaces lie on each other everywhere. The normal cones never separate, so the subdivision stops at SUBDIVISION_MAX_PAIRS before a piece gets small enough to become a candidate: NotConverged, although the case reads like Coincident."
+group = "ladder"
+why = "The surfaces lie on each other everywhere. The normal cones never separate, so the subdivision reaches SUBDIVISION_MAX_PAIRS before a piece gets small enough to become a candidate: the pairs still open are undecided regions (PairLimit), merged into one, which the caller, who knows its faces, drops beside them or fails at. Before the regions the whole intersection failed as NotConverged."
 model = "identical-patches"
-stops = [[0.0, "NotConverged"]]
+stops = [[0.0, "0 branches, 1 undecided"]]
 
 [[case]]
 id = "parabola-touch"
 title = "Patch touching a plane along a line"
-group = "error"
-why = "The same over a whole line: the subdivision runs out of pieces along the touch before Tangential is decided."
+group = "ladder"
+why = "The same over a whole line: the subdivision runs out of pieces along the touch before Tangential is decided, and the pieces still open along the line are an undecided region."
 model = "parabola-touch"
-stops = [[0.0, "NotConverged"]]
+stops = [[0.0, "0 branches, 1 undecided"]]
 
 [[case]]
 id = "coincident"
@@ -110,3 +110,7 @@ stops = [[0.01, "Tangential"], [0.006, "Tangential"]]
 [[uncovered]]
 error = "Unsupported"
 reason = "Raised by a curve against an extrusion, one level below; line_starts turns it into a start point, so that it does not leave intersect in any test."
+
+[[uncovered]]
+error = "NotConverged"
+reason = "Every limit of the subdivision and every corrector that gives up while tracing is an undecided region of the result, no failure (identical-patches, parabola-touch); NotConverged leaves intersect only where a closed form fails, which no model here reaches."

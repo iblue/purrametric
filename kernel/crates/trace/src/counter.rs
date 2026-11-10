@@ -31,6 +31,9 @@ pub enum Counter {
     /// Geometric algorithms: pairs of pieces of two surfaces the search for start points of an intersection takes up,
     /// each tested by its boxes and normal cones and then dropped, kept as a start or halved.
     SubdivisionPairs,
+    /// Geometric algorithms: regions an intersection of two surfaces left undecided, after merging, whether the
+    /// caller drops them beside its faces or fails at them.
+    UncertainRegions,
     /// Geometry: evaluations of a surface (point or derivatives).
     SurfaceEvaluations,
     /// Geometry: evaluations of a curve.
@@ -65,6 +68,7 @@ impl Counter {
         Counter::Projections,
         Counter::MarchingSteps,
         Counter::SubdivisionPairs,
+        Counter::UncertainRegions,
         Counter::SurfaceEvaluations,
         Counter::CurveEvaluations,
         Counter::Fits,
@@ -100,6 +104,7 @@ impl Counter {
             Counter::Projections => "Projections",
             Counter::MarchingSteps => "MarchingSteps",
             Counter::SubdivisionPairs => "SubdivisionPairs",
+            Counter::UncertainRegions => "UncertainRegions",
             Counter::SurfaceEvaluations => "SurfaceEvaluations",
             Counter::CurveEvaluations => "CurveEvaluations",
             Counter::Fits => "Fits",

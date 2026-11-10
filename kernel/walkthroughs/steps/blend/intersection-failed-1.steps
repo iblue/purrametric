@@ -1122,6 +1122,7 @@ ssi.skip | start at [66.91018206316994, -31.962141487128463, 0.0] lies on a bran
 ssi.skip | start at [66.73513088289081, -34.14202137550967, -9.059473171646459e-10] lies on a branch already traced
 ssi.skip | start at [56.08058705782444, -82.72267172502413, 0.0] lies on a branch already traced
 ssi.skip | start at [-64.87406434287223, -121.81008074590669, 2.1596058275008545e-10] lies on a branch already traced
-ssi.classify | λ₁ = 0.02384, λ₂ = 0.03534, λ₁·λ₂ > 0, w₁ = 0.0290, w₂ = 0.0238, gap 2.01e-14: NotConverged, Q definite, but a branch ends here
-ssi.failed | NotConverged(Vec3 { x: -64.87406434254518, y: -121.81008074609505, z: 0.0 })
+ssi.classify | λ₁ = 0.02384, λ₂ = 0.03534, λ₁·λ₂ > 0, w₁ = 0.0290, w₂ = 0.0238, gap 2.01e-14: Uncertain, Q definite, but a branch ends here
+ssi.singular | 1 candidates, classified as []
+ssi.assemble | 8 branches, points [Junction, Junction, Junction, Junction, Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None)]
 blend.failed | IntersectionFailed(Blend(EdgeId(29)), Face(FaceId(3)), NotConverged(Vec3 { x: -64.87406434254518, y: -121.81008074609505, z: 0.0 }))

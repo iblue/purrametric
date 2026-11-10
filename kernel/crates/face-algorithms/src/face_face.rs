@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, DistanceCheck, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, Orientation, PointKind,
-    SearchRegion,
+    SearchRegion, SurfaceIntersection,
 };
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Plane, Surface, SurfaceEval};
 use pm_numerics::{
@@ -88,6 +88,8 @@ pub(crate) fn intersect(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints) -> Result
     };
     let x = a.surface().intersect(b.surface(), &region, hints, tol)?;
     let mut pieces = Vec::new();
+    // Per branch of the intersection of the surfaces, whether it is a piece of the faces.
+    let mut kept = vec![false; x.branches.len()];
     for (i, branch) in x.branches.iter().enumerate() {
         let piece = |known: Option<usize>| FacePiece {
             curve: branch.curve.clone(),
@@ -103,10 +105,14 @@ pub(crate) fn intersect(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints) -> Result
         // The intersection lists the known branches first, in their order.
         if i < known.len() {
             pieces.push(piece(Some(i)));
+            kept[i] = true;
             continue;
         }
         match piece_class(a, b, branch) {
-            Some(true) => pieces.push(piece(None)),
+            Some(true) => {
+                pieces.push(piece(None));
+                kept[i] = true;
+            }
             Some(false) => {}
             None if ends_at_hint(branch, &x.points) => {}
             None => {
@@ -115,7 +121,49 @@ pub(crate) fn intersect(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints) -> Result
             }
         }
     }
-    Ok(in_both((a, b), pieces, x.points, tol))
+    settle_uncertain(&x, [Some(a), Some(b)], tol, |i| kept[i])?;
+    Ok(FaceIntersection {
+        uncertain: x.uncertain,
+        ..in_both((a, b), pieces, x.points, tol)
+    })
+}
+
+/// The rule for the undecided regions ([`pm_geometric_algorithms::UncertainRegion`]) of the intersection `x` of the
+/// surfaces of two faces, or of the surface of a face with another surface (`faces` with the face of each side that
+/// has one, a and b of `x`), over a search region that reaches beyond the faces: the search region of two faces is the
+/// box of each face in its parameter plane, not the face, and an operation that grows a face searches farther still.
+/// A region falls away where its rectangle on the surface of one of the faces lies beside that face
+/// ([`crate::FaceAlgorithmsFaceRef::lies_beside`], grown by the reach of `tol`) and no branch the caller uses (`used`,
+/// by its index in `x`) ends at it: what the region leaves undecided lies outside the face, and the branches that end at
+/// it end outside the face, where the caller cuts them as any other branch. Otherwise the intersection fails as before
+/// the regions existed. Without a face (two surfaces that bound no face, e.g. two pieces of blends) every region fails.
+/// The one place of this rule: the intersection of two faces ([`crate::FaceAlgorithmsFaceRef::intersect`]) and every
+/// operation that intersects the surfaces of faces directly apply it.
+///
+/// Decision: one rule for every caller, the intersection of two faces and the operations that intersect a face's
+/// surface with another directly. Rejected: dropping a failure of the intersection beside the face at the caller (one
+/// place each, each with its own idea of beside), and passing the regions on to the topology, which has no answer for
+/// them.
+///
+/// # Errors
+/// [`IntersectionError::NotConverged`] at the middle of the space of the first region (in their order) that lies
+/// beside none of the faces or at which a used branch ends.
+///
+/// # Cost
+/// Per region and face [`crate::FaceAlgorithmsFaceRef::lies_beside`], per region a pass over the branches.
+pub fn settle_uncertain(
+    x: &SurfaceIntersection,
+    faces: [Option<FaceRef<'_>>; 2],
+    tol: f64,
+    used: impl Fn(usize) -> bool,
+) -> Result<(), IntersectionError> {
+    for (k, region) in x.uncertain.iter().enumerate() {
+        let beside = |face: Option<FaceRef<'_>>, uv: Box2| face.is_some_and(|f| f.lies_beside(uv, tol));
+        if !(beside(faces[0], region.uv_a) || beside(faces[1], region.uv_b)) || x.ending_at(k).any(&used) {
+            return Err(IntersectionError::NotConverged(region.space.center()));
+        }
+    }
+    Ok(())
 }
 
 /// True if the piece `branch` ends at a point of the hints among `points`, the points of the intersection its ends
@@ -182,7 +230,7 @@ fn in_both(
         };
         let in_faces = || match p.kind {
             PointKind::Touching => on(a, p.uv_a) && on(b, p.uv_b),
-            PointKind::Junction | PointKind::Boundary(_) => false,
+            PointKind::Junction | PointKind::Boundary(_) | PointKind::Uncertain(_) => false,
         };
         if ended[i] || p.hint.is_some() || in_faces() {
             index[i] = Some(kept.len());
@@ -195,7 +243,11 @@ fn in_both(
             piece.ends = BranchEnds::Open(kept_at(s), kept_at(e));
         }
     }
-    FaceIntersection { pieces, points: kept }
+    FaceIntersection {
+        pieces,
+        points: kept,
+        uncertain: Vec::new(),
+    }
 }
 
 /// The fractions of the range of a piece at which [`piece_class`] tries it, in order: the middle, then the quarters,

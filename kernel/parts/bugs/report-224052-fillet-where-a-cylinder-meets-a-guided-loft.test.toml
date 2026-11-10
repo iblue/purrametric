@@ -1,12 +1,18 @@
 description = "Bug report 2026-11-08-224052: the part of report 223803 (Fillet 3, r = 25 on the free end of the cylinder), then the edge where the cylinder meets the side face of the loft along the arc of a guide rounded with r = 4 (Fillet 4). Reported: Fillet 4 does not build and is slow."
 
 # Checked: the cylinder reaches up to the far side of the loft (two sides), 20 869 more than in report 223803;
-# the state is that after Fillet 3. Fillet 4 fails in the intersection of its blend with the face of the loft
-# beyond the smooth edge its contact curve crosses (NotConverged, a touch without a hint).
+# the state is that after Fillet 3. Fillet 4 failed until the undecided regions of the intersection in the cut of its
+# blend with the face of the loft beside its support (Line 2, Line 4, across the smooth edge of the guide Line 4 they
+# share): over the box of that face, grown by the reach of the sheet, the continuation of its surface lies within
+# 6e-7 of the support, and the blend touches it along its contact curve, which does not cross the smooth edge. The
+# subdivision reached its limit of pairs (NotConverged) at a point inside the support, 4.0 mm from the rounded edge
+# and 7.9 mm from the smooth edge, outside the face that is cut; now an undecided region beside that face, which the
+# sewing drops. Then the blend fails in its topology: the chain of 10 edges ends at the merged top face (Unclosed),
+# the work on the blend, not on the intersection.
 
 [fails]
 feature = "Fillet 4"
-error = "Operation.Blend.IntersectionFailed"
+error = "Operation.Blend.Unclosed"
 
 [[bodies]]
 name = "Loft 1 · Body()"
@@ -19,11 +25,12 @@ volume = 556422.4498914655
 area = 41343.81904297498
 centroid = [-11.44882264792881, -1.4156342413025953, 56.518605733712036]
 
+# The result changed from one failure to another: the budgets are those of a new test, from its first measurement.
 [budget]
-surface_evaluations = 380000
-subdivision_pairs = 22500
-marching_steps = 560
-newton_solves = 9800
+surface_evaluations = 700000
+subdivision_pairs = 32000
+marching_steps = 1000
+newton_solves = 17500
 
 [budget.time_ms]
 "Fillet 3" = 50

@@ -33,11 +33,12 @@ mod source;
 mod tests;
 
 pub use body::FaceIndex;
+pub use face_face::settle_uncertain;
 pub use lanes::LaneIndex;
 
 use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveIntersection, GeometricAlgorithmsCurve, Hints, IntersectionBranch, IntersectionError,
-    IntersectionPoint, Orientation, SearchRegion,
+    IntersectionPoint, Orientation, SearchRegion, UncertainRegion,
 };
 use pm_geometry::{Curve, Line, PCurve, Plane};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3, floored_tolerance};
@@ -302,6 +303,9 @@ pub struct FaceIntersection {
     /// or points `Touching` in both faces (inside or on the boundary of each), in the order of the intersection of the
     /// surfaces.
     pub points: Vec<IntersectionPoint>,
+    /// The regions the intersection of the surfaces left undecided, each beside one of the faces (see
+    /// [`settle_uncertain`]): they fell away, and are kept to tell how often that happens.
+    pub uncertain: Vec<UncertainRegion>,
 }
 
 /// What [`FaceAlgorithmsFaceRef::shares_surface`] reads of a face besides its surface and facing, each a pass over
@@ -456,6 +460,16 @@ pub trait FaceAlgorithmsFaceRef {
     /// `through` (an edge the questions of lower dimension did not find on the other face, so that two answers
     /// contradict each other).
     fn intersect(self, other: FaceRef<'_>, hints: &Hints) -> Result<FaceIntersection, IntersectionError>;
+
+    /// True if the rectangle `uv` of the parameter plane of the face, grown by the parameter length that covers `tol`
+    /// in space ([`pm_geometry::Surface::grown_range`]), lies beside the face: no loop of the face meets it and one of
+    /// its corners lies outside it. A face without loops has nothing beside it. What an intersection of the surface of
+    /// the face leaves undecided in such a rectangle concerns nothing of the face.
+    ///
+    /// # Cost
+    /// Per side of the rectangle an intersection with every lane whose box meets it, a containment per loop and one
+    /// classification.
+    fn lies_beside(self, uv: Box2, tol: f64) -> bool;
 
     /// The tolerance with which [`FaceAlgorithmsFaceRef::intersect`] intersects this face and `other` and decides
     /// whether they lie on each other: the largest tolerance of the edges of both plus the linear resolution. Points
@@ -816,6 +830,10 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn intersect(self, other: FaceRef<'_>, hints: &Hints) -> Result<FaceIntersection, IntersectionError> {
         face_face::intersect(self, other, hints)
+    }
+
+    fn lies_beside(self, uv: Box2, tol: f64) -> bool {
+        classify::lies_beside(self, uv, tol)
     }
 
     fn intersection_tolerance(self, other: FaceRef<'_>) -> f64 {

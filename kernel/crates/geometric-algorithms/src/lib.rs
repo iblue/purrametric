@@ -58,7 +58,7 @@ pub use flatten::Flattened;
 pub use result::{
     BranchEnds, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint, CurveSurfaceIntersection,
     CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch, IntersectionError,
-    IntersectionPoint, Orientation, PointKind, SearchRegion, SurfaceIntersection,
+    IntersectionPoint, Orientation, PointKind, SearchRegion, SurfaceIntersection, UncertainReason, UncertainRegion,
 };
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
@@ -647,7 +647,12 @@ pub trait GeometricAlgorithmsSurface {
     /// - `tol`: the distance within which the surfaces count as meeting, in model units.
     ///
     /// # Returns
-    /// The branches, the isolated points and the regions where the surfaces lie on each other.
+    /// The branches, the isolated points, the regions where the surfaces lie on each other, and the regions in which
+    /// the search or tracing decided nothing ([`SurfaceIntersection::uncertain`]): a pair of the subdivision left open
+    /// at its limit, a corrector that gives up while tracing, a branch end that no singular point explains. Outside
+    /// those regions the result is complete; a branch that runs into one ends on its rim at a point
+    /// [`PointKind::Uncertain`], and a start point in one is not traced. Whether such a region matters is the caller's
+    /// to decide, who knows which part of the search region it needs (see the intersection of two faces).
     ///
     /// # Preconditions
     /// The parameter ranges of `region` are not empty, its space is finite and not empty, and its range of u is
@@ -655,9 +660,9 @@ pub trait GeometricAlgorithmsSurface {
     /// surface is not periodic; the ends of an open known branch are indices into `hints.through`; `tol` > 0.
     ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] if the intersection of the sections fails, or tracing finds no point;
-    /// [`IntersectionError::Coincident`] and [`IntersectionError::Tangential`] where traced surfaces lie on each other
-    /// or touch along a curve nobody knows.
+    /// [`IntersectionError::NotConverged`] if the intersection of the sections of a closed form fails, or where tracing
+    /// meets values that are no numbers; [`IntersectionError::Coincident`] and [`IntersectionError::Tangential`] where
+    /// traced surfaces lie on each other or touch along a curve nobody knows.
     ///
     /// # Cost
     /// O(1) for the closed form, plus O(points of the hints · branches) projections for splitting; traced, that of

@@ -52,7 +52,7 @@ use std::ops::Bound;
 use std::sync::Arc;
 
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, Convexity, Crossing, LaneSpan, Transition};
+use pm_face_algorithms::{Containment, Convexity, Crossing, LaneSpan, Transition, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, CurveOverlap, CurvePoint, Hints, IntersectionBranch, IntersectionError, SearchRegion,
@@ -913,13 +913,17 @@ fn section_rim(
         touching: Vec::new(),
     };
     let x = Surface::Plane(*plane).intersect(support.surface(), &search, &hints, tol)?;
-    let (b, forward) = branch_between(x).ok_or(IntersectionError::NotConverged(to))?;
+    let (k, forward) = branch_between(&x).ok_or(IntersectionError::NotConverged(to))?;
+    // The search reaches beyond the support: a region left undecided beside it, at which the branch does not end,
+    // concerns nothing of it.
+    settle_uncertain(&x, [None, Some(support)], tol, |i| i == k)?;
+    let b = &x.branches[k];
     Ok(SectionRim {
-        curve: b.curve,
+        curve: b.curve.clone(),
         t0: b.t0,
         t1: b.t1,
         forward,
-        on_support: b.pcurve_b,
+        on_support: b.pcurve_b.clone(),
         deviation: b.deviation,
     })
 }
@@ -1056,9 +1060,14 @@ impl<'a> ContinuationSearch<'a> {
             .surface()
             .intersect(onto.surface(), &search, &hints, cut_tol)
             .map_err(|why| (super::SewPartner::Face(onto.id()), why))?;
-        let Some((cut, forward)) = branch_between(x) else {
+        let Some((k, forward)) = branch_between(&x) else {
             return Ok(None);
         };
+        // The face that grows is searched beyond itself on purpose; the rule for the undecided regions holds against
+        // the face it grows onto.
+        settle_uncertain(&x, [None, Some(onto)], cut_tol, |i| i == k)
+            .map_err(|why| (super::SewPartner::Face(onto.id()), why))?;
+        let cut = x.branches[k].clone();
         Ok(Some(Continued {
             t: hit.t,
             s: at.t,
@@ -1080,14 +1089,14 @@ impl<'a> ContinuationSearch<'a> {
     }
 }
 
-/// The branch of the intersection `x` of two surfaces, sought with the two points of its hints, that runs between
-/// both, with whether it runs from the first to the second. None if no branch does.
+/// The index of the branch of the intersection `x` of two surfaces, sought with the two points of its hints, that runs
+/// between both, with whether it runs from the first to the second. None if no branch does.
 ///
 /// # Cost
 /// O(branches).
-fn branch_between(x: SurfaceIntersection) -> Option<(IntersectionBranch, bool)> {
-    let points = x.points;
-    x.branches.into_iter().find_map(|b| {
+fn branch_between(x: &SurfaceIntersection) -> Option<(usize, bool)> {
+    let points = &x.points;
+    x.branches.iter().enumerate().find_map(|(k, b)| {
         let BranchEnds::Open(start, end) = b.ends else {
             return None;
         };
@@ -1096,7 +1105,7 @@ fn branch_between(x: SurfaceIntersection) -> Option<(IntersectionBranch, bool)> 
             [Some(1), Some(0)] => false,
             _ => return None,
         };
-        Some((b, forward))
+        Some((k, forward))
     })
 }
 

@@ -179,6 +179,7 @@
 //!   face crosses the other surface, and a start beside it, at a corner of both ranges where the surfaces nearly
 //!   touch, left the corrector no exit at the bound.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -208,7 +209,7 @@ use crate::surface_lift::{Lift, Lifted, Pair, emit};
 use crate::surface_surface::{Geometry, Raw, Unclosed};
 use crate::{
     Contact, CurveSurfaceSection, GeometricAlgorithmsCurve, Hints, IntersectionError, IntersectionPoint, PointKind,
-    SearchRegion,
+    SearchRegion, UncertainReason, UncertainRegion,
 };
 use implicit::merged;
 
@@ -728,6 +729,9 @@ enum Stop {
     Loop,
     /// It runs into a singular point after its last node, at t and the point.
     Singular(f64, Vec3),
+    /// Tracing gives up after the node at t: the corrector finds no point where the branch leaves a range. The index of
+    /// the undecided region over the step, on whose rim the node lies.
+    Uncertain(f64, usize),
 }
 
 /// The part of the step (lo, hi) of a walk in `direction` before `end`, where the curve ends: the step up to `end` if
@@ -766,13 +770,38 @@ fn step_before_end(direction: Direction, (lo, hi): (f64, f64), end: f64) -> Opti
     }
 }
 
+/// How an open branch ends one way (see [`Stop::end`]).
+#[derive(Clone, Copy, Debug)]
+struct End {
+    /// The parameter of the end.
+    t: f64,
+    /// The reason of the surface whose range ends there.
+    limit: Option<DomainLimit>,
+    /// The point where the branch runs into a singular point.
+    singular: Option<Vec3>,
+    /// The undecided region the branch runs into there.
+    uncertain: Option<usize>,
+}
+
 impl Stop {
-    /// The end of an open branch: t, the reason of the surface where its range ends, and the point where it runs
-    /// into a singular point; empty where the branch comes back to its seed.
-    fn end(self) -> Option<(f64, Option<DomainLimit>, Option<Vec3>)> {
+    /// The end of an open branch; empty where the branch comes back to its seed.
+    fn end(self) -> Option<End> {
+        let end = |t: f64| End {
+            t,
+            limit: None,
+            singular: None,
+            uncertain: None,
+        };
         match self {
-            Stop::Boundary(t, limit) => Some((t, limit, None)),
-            Stop::Singular(t, p) => Some((t, None, Some(p))),
+            Stop::Boundary(t, limit) => Some(End { limit, ..end(t) }),
+            Stop::Singular(t, p) => Some(End {
+                singular: Some(p),
+                ..end(t)
+            }),
+            Stop::Uncertain(t, region) => Some(End {
+                uncertain: Some(region),
+                ..end(t)
+            }),
             Stop::Loop => None,
         }
     }
@@ -1026,6 +1055,17 @@ impl Way<'_> {
     }
 }
 
+/// Whether and where a branch leaves the parameter ranges between two nodes of its guide ([`Search::exit`]).
+#[derive(Debug)]
+enum Exit {
+    /// It stays within them.
+    Inside,
+    /// It leaves them at the point, through the bound of the side with the index (as in the limits of the search).
+    At(GuidePoint, Side, usize),
+    /// It leaves them, but the corrector finds no point on the bound.
+    Undecided,
+}
+
 /// How the point is found where a branch leaves the parameter range of a surface between two nodes of its guide
 /// ([`Search::exit`]).
 enum ExitAt {
@@ -1059,6 +1099,9 @@ struct Search<'s> {
     /// branch that leaves a range there ends ([`Search::exit_at_hint`]).
     through: Vec<GuidePoint>,
     tol: f64,
+    /// The undecided regions found so far, in the order found ([`Search::undecided`]): filled while the search and
+    /// tracing run, which work through shared references, and taken by the result.
+    uncertain: RefCell<Vec<UncertainRegion>>,
 }
 
 /// What became of a piece of a subdivision, for the step of its level.
@@ -1403,7 +1446,7 @@ impl Search<'_> {
         Trace::step(Module::GeometricAlgorithms, "ssi.guide", || {
             let side = self.shown();
             let end = match stop {
-                Stop::Boundary(t, _) | Stop::Singular(t, _) => Some(t.abs()),
+                Stop::Boundary(t, _) | Stop::Singular(t, _) | Stop::Uncertain(t, _) => Some(t.abs()),
                 Stop::Loop => None,
             };
             let mut nodes: Vec<GuideNode> = Vec::new();
@@ -1630,6 +1673,7 @@ impl<'s> Search<'s> {
             bounded,
             through: Vec::with_capacity(through.len()),
             tol,
+            uncertain: RefCell::new(Vec::new()),
         };
         search.through = through.iter().map(|&p| search.through(p)).collect();
         Some(search)
@@ -1718,6 +1762,10 @@ impl<'s> Search<'s> {
             };
             if on_known(&start, &branches) {
                 self.step_skipped("lies on a branch already traced", &start);
+                continue;
+            }
+            if self.in_undecided(&start) {
+                self.step_skipped("lies in an undecided region", &start);
                 continue;
             }
             // In a capsule the surfaces meet only in the touch about its point: a start there is one with it.
@@ -1817,7 +1865,146 @@ impl<'s> Search<'s> {
             branches,
             regions: Vec::new(),
             points,
+            uncertain: self.uncertain.borrow().clone(),
         })
+    }
+
+    /// Records an undecided region over the rectangles `uv_a` and `uv_b` with the box `space` and the reason `reason`
+    /// (see [`UncertainRegion`]); its index among the regions of the search, which the result merges.
+    ///
+    /// # Cost
+    /// One push.
+    fn undecided(&self, uv_a: Box2, uv_b: Box2, space: Box3, reason: UncertainReason) -> usize {
+        let mut regions = self.uncertain.borrow_mut();
+        regions.push(UncertainRegion {
+            uv_a,
+            uv_b,
+            space,
+            reason,
+        });
+        regions.len() - 1
+    }
+
+    /// Records the undecided regions over the pairs of pieces `pieces` (a rectangle on a and one on b each), left open
+    /// where the subdivision reached its limit ([`UncertainReason::PairLimit`]): merged where they touch or overlap on
+    /// both surfaces ([`UncertainRegion::merged`]), each with the common part of the boxes of both surfaces over its
+    /// rectangles as its space. A merged region whose boxes miss each other holds no common point and is no region.
+    ///
+    /// Decision: the pairs open at the limit are not judged any further. Judging them makes leaves about the place that
+    /// kept the subdivision going (a touch along a curve nobody knows), whose rims cost a Newton solve per candidate
+    /// each, most of which fail there: the rounds of bug report 224626 against the twin of their support took 480 ms
+    /// that way, a region beside the face that the intersection of the faces drops.
+    ///
+    /// # Cost
+    /// The merging, O(n²) for n pairs; per merged region the boxes of both surfaces over its rectangles.
+    fn undecided_pieces(&self, pieces: impl Iterator<Item = [Box2; 2]>) {
+        let open: Vec<UncertainRegion> = pieces
+            .map(|[uv_a, uv_b]| UncertainRegion {
+                uv_a,
+                uv_b,
+                space: self.region.space,
+                reason: UncertainReason::PairLimit,
+            })
+            .collect();
+        for region in UncertainRegion::merged(&open).0 {
+            let space = self
+                .a
+                .bounding_box(region.uv_a)
+                .intersection(&self.b.bounding_box(region.uv_b));
+            if !space.is_empty() {
+                self.undecided(region.uv_a, region.uv_b, space, region.reason);
+            }
+        }
+    }
+
+    /// Records the undecided region over the points `points` of both surfaces (a step of a guide, a candidate with the
+    /// ends of the branches at it) with the reason `reason`: per surface the box of their parameters, grown by the
+    /// parameter length that covers the minimum size there ([`Surface::parameter_reach`]) and cut to the range of the
+    /// search, and the box of their positions grown by the minimum size. The minimum size, because below it the search
+    /// decides nothing anyway, and a region of a point alone would say that the intersection is undecided at that point
+    /// only. Its index, see [`Search::undecided`].
+    ///
+    /// # Preconditions
+    /// At least one point.
+    ///
+    /// # Cost
+    /// One evaluation of the first derivatives of each surface per point.
+    fn undecided_over(&self, points: &[GuidePoint], reason: UncertainReason) -> usize {
+        let reach = self.min_size();
+        let grown = |side: Side| {
+            let uv = Box2::from_points(points.iter().map(|p| p.uv(side)));
+            let step = self
+                .pair
+                .surface(side)
+                .parameter_reach(points.iter().map(|p| p.uv(side)), reach);
+            let within = Box2::new(uv.min - step, uv.max + step).intersection(&self.uv(side));
+            if within.is_empty() { uv } else { within }
+        };
+        let space = Box3::from_points(points.iter().map(|p| p.position)).expanded(reach);
+        self.undecided(grown(Side::A), grown(Side::B), space, reason)
+    }
+
+    /// Records the undecided region about the candidate `p` of a singular point that cannot be resolved and the ends
+    /// `ends` (branch, end) of the branches `branches` at it ([`Search::undecided_over`], reason
+    /// [`UncertainReason::Tracing`]: the branches end there and no singular point explains it), and ends them in it.
+    ///
+    /// # Cost
+    /// One evaluation of each end, and those of [`Search::undecided_over`].
+    fn undecided_at(&self, p: &GuidePoint, ends: &[(usize, usize)], branches: &mut [Raw]) {
+        let mut points = Vec::with_capacity(ends.len() + 1);
+        points.push(*p);
+        points.extend(ends.iter().map(|&(b, end)| end_point(&branches[b], end)));
+        let region = self.undecided_over(&points, UncertainReason::Tracing);
+        for &(b, end) in ends {
+            branches[b].uncertain[end] = Some(region);
+        }
+    }
+
+    /// Records the undecided region over the piece [lo, hi] of the rim line `line`, whose curve is `curve`, against
+    /// the range `other` of the other surface, where the zeros along it cannot be found (reason
+    /// [`UncertainReason::Tracing`]: the start points there cannot be found): the piece of the line in its parameter
+    /// plane, `other` in the other, the box of the curve over the piece grown by the tolerance. Its index.
+    ///
+    /// # Cost
+    /// The box of the curve over the piece.
+    fn undecided_rim(&self, line: RimLine, curve: &Curve, (lo, hi): (f64, f64), other: Box2) -> usize {
+        let at = |t: f64| {
+            Vec2::ZERO
+                .with_component(line.axis.index(), t)
+                .with_component(line.axis.other().index(), line.at)
+        };
+        let own = Box2::from_points([at(lo), at(hi)]);
+        let (uv_a, uv_b) = match line.side {
+            Side::A => (own, other),
+            Side::B => (other, own),
+        };
+        let space = curve.bounding_box(lo, hi).expanded(self.tol);
+        self.undecided(uv_a, uv_b, space, UncertainReason::Tracing)
+    }
+
+    /// True if the rectangles `uv_a` and `uv_b` lie inside one undecided region found so far, each in its rectangle on
+    /// its surface: every point over both lies in the region, where no start point is traced.
+    ///
+    /// # Cost
+    /// O(regions).
+    fn inside_undecided(&self, uv_a: Box2, uv_b: Box2) -> bool {
+        let holds = |r: Box2, b: Box2| r.contains(b.min) && r.contains(b.max);
+        self.uncertain
+            .borrow()
+            .iter()
+            .any(|r| holds(r.uv_a, uv_a) && holds(r.uv_b, uv_b))
+    }
+
+    /// True if `p` lies in an undecided region found so far: its parameters in both of its rectangles. A start point
+    /// there is not traced (see [`UncertainRegion`]).
+    ///
+    /// # Cost
+    /// O(regions).
+    fn in_undecided(&self, p: &GuidePoint) -> bool {
+        self.uncertain
+            .borrow()
+            .iter()
+            .any(|r| r.uv_a.contains(p.uv_a) && r.uv_b.contains(p.uv_b))
     }
 
     /// The minimum size of the search: [`MIN_FEATURE_FACTOR`] times its tolerance. Below it no node of a tree, no
@@ -1898,6 +2085,8 @@ impl<'s> Search<'s> {
         touches: &mut Vec<Raw>,
         found: &mut FoundTouches,
     ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
+        // What the way along the cross sections left undecided goes with it where it declines or fails.
+        let before = self.uncertain.borrow().len();
         match self.way {
             Way::Sections(side, distance) => match self.section_start_points(side, distance, zones, hints, found)? {
                 Ok(Some((starts, candidates, found))) => {
@@ -1906,11 +2095,13 @@ impl<'s> Search<'s> {
                 }
                 Ok(None) => {
                     *found = FoundTouches::default();
+                    self.uncertain.borrow_mut().truncate(before);
                     self.start_points_without_sections(zones, hints, touches, found)
                 }
                 Err(e) => {
                     self.step_declined(|| format!("a search of its rims failed: {e:?}"));
                     *found = FoundTouches::default();
+                    self.uncertain.borrow_mut().truncate(before);
                     self.start_points_without_sections(zones, hints, touches, found)
                 }
             },
@@ -2184,7 +2375,10 @@ impl<'s> Search<'s> {
                 }
                 let children = trees[split].children(pair[split]);
                 if pairs.len() + children.len() > SUBDIVISION_MAX_PAIRS {
-                    return Err(IntersectionError::NotConverged(box_a.center()));
+                    // The pairs still open, this one and those after it in the list, are undecided regions.
+                    let open = std::iter::once(pair).chain(pairs[next..].iter().map(|&(p, _)| p));
+                    self.undecided_pieces(open.map(|[i, j]| [trees[0].piece(i), trees[1].piece(j)]));
+                    break 'pairs;
                 }
                 note(PieceOutcome::Split);
                 pairs.extend(children.map(|k| {
@@ -2199,6 +2393,8 @@ impl<'s> Search<'s> {
             level_ends.push(pm_trace::Trace::now());
         }
         self.trace_subdivision(Side::A, &log, &level_ends);
+        // A leaf inside an undecided region gives only start points there, which start nothing.
+        leaves.retain(|&[i, j]| !self.inside_undecided(trees[0].piece(i), trees[1].piece(j)));
         let (starts, rims) = self.leaf_starts(&trees, &leaves, touches)?;
         let shown: Vec<Rim> = rims.into_iter().filter(|r| r.line.side == Side::A).collect();
         self.trace_rims(Side::A, &shown, &starts);
@@ -3525,6 +3721,11 @@ impl<'s> Search<'s> {
                 }
                 return Ok(());
             }
+            // The intersection of the line gives up: its start points cannot be found, and the rim is undecided.
+            Err(IntersectionError::NotConverged(_)) => {
+                self.undecided_rim(rim.line, curve, (t0, t1), other_range);
+                return Ok(());
+            }
             x => x?,
         };
         let uv_at = |t: f64| Vec2::ZERO.with_component(axis, t).with_component(across, at);
@@ -3853,27 +4054,32 @@ impl<'s> Search<'s> {
         } else {
             traced.with_touch_zones(preset)
         });
-        let ahead_stop = self.walk(&open, Direction::Ahead)?;
+        let ahead_stop = self.walk(&open, Direction::Ahead);
         self.step_guide(&open, Direction::Ahead, &ahead_stop);
         let ends = match ahead_stop.end() {
             Some(ahead) => {
-                let behind_stop = self.walk(&open, Direction::Behind)?;
+                let behind_stop = self.walk(&open, Direction::Behind);
                 self.step_guide(&open, Direction::Behind, &behind_stop);
                 behind_stop.end().map(|behind| (behind, ahead))
             }
             None => None,
         };
-        let Some(((t0, start_limit, start_singular), (t1, end_limit, end_singular))) = ends else {
+        let Some((start, end)) = ends else {
             let closed = Arc::new(IntersectionCurve::new(self.pair.clone(), seed, true));
             let period = closed.period().expect("a closed branch has a period");
             return Ok((raw(&closed, 0.0, period, true, [None, None]), Vec::new()));
         };
-        let singular: Vec<(usize, Vec3)> = [(1, end_singular), (0, start_singular)]
+        let (t0, t1) = (start.t, end.t);
+        let singular: Vec<(usize, Vec3)> = [(1, end.singular), (0, start.singular)]
             .into_iter()
             .filter_map(|(index, p)| p.map(|p| (index, p)))
             .collect();
-        let limits = [start_limit, end_limit];
-        let walked = raw(&open, t0, t1, false, limits);
+        let limits = [start.limit, end.limit];
+        let uncertain = [start.uncertain, end.uncertain];
+        let walked = Raw {
+            uncertain,
+            ..raw(&open, t0, t1, false, limits)
+        };
         if compare_exact(
             t0,
             t1,
@@ -3918,7 +4124,13 @@ impl<'s> Search<'s> {
             return Ok((walked, singular));
         };
         let limits = [reach.start.or(limits[0]), reach.end.or(limits[1])];
-        Ok((raw(&zoned, range.lo(), range.hi(), false, limits), singular))
+        Ok((
+            Raw {
+                uncertain,
+                ..raw(&zoned, range.lo(), range.hi(), false, limits)
+            },
+            singular,
+        ))
     }
 
     /// Reads the guide of `curve` in `direction` until it leaves the parameter ranges of the region or ends. The
@@ -3936,7 +4148,11 @@ impl<'s> Search<'s> {
     /// extended surfaces are wild, and refining its pieces out there took 220 ms of a search that needed none of them.
     /// Rejected: building the pieces of such a chunk from its nodes without the exact points between them, which would
     /// leave the deviation of the curve from the intersection unmeasured there.
-    fn walk(&self, curve: &Arc<IntersectionCurve>, direction: Direction) -> Result<Stop, IntersectionError> {
+    ///
+    /// Where the corrector finds no point at which a step leaves a range ([`Exit::Undecided`]), tracing gives up: the
+    /// step becomes an undecided region ([`UncertainReason::Tracing`], over both of its nodes), and the branch ends at
+    /// the node before it, on the rim of the region. Before, the whole intersection failed there.
+    fn walk(&self, curve: &Arc<IntersectionCurve>, direction: Direction) -> Stop {
         let whole = Curve::Intersection(Arc::clone(curve));
         // The end fixed for the zone of touch in this direction, with the length of the zone, if it lies within the
         // ranges: a crossing on their rim.
@@ -3956,7 +4172,21 @@ impl<'s> Search<'s> {
                     // crossing, which lies on it within the tolerance, and is one with it.
                     continue;
                 }
-                if let Some((q, side, index)) = self.exit(&w[0], &w[1])? {
+                let exit = match self.exit(&w[0], &w[1]) {
+                    Exit::Inside => None,
+                    Exit::At(q, side, index) => Some((q, side, index)),
+                    Exit::Undecided => {
+                        // The corrector finds no point where the step leaves a range: tracing gives up at the node
+                        // before the step, the rim of the region over it, unless the pieces end before that node.
+                        if let Some((end, at)) = self.cut(curve, direction, k, w[0].t) {
+                            return Stop::Singular(end, at);
+                        }
+                        let step = [w[0].point(), w[1].point()];
+                        let region = self.undecided_over(&step, UncertainReason::Tracing);
+                        return Stop::Uncertain(w[0].t, region);
+                    }
+                };
+                if let Some((q, side, index)) = exit {
                     let ascending = compare_exact(
                         w[0].t,
                         w[1].t,
@@ -3969,7 +4199,7 @@ impl<'s> Search<'s> {
                         let t = self
                             .exit_at_hint(&whole, &q, side, index, (lo, hi))
                             .unwrap_or_else(|| project(&whole, q.position, lo, hi).0);
-                        return Ok(boundary(t));
+                        return boundary(t);
                     };
                     // The curve ends before the end of the step: the exit counts where the step holds it before
                     // that end, within the tolerance of the pieces up to there.
@@ -3982,25 +4212,25 @@ impl<'s> Search<'s> {
                             }
                         })
                     });
-                    return Ok(exit.map_or(Stop::Singular(end, at), boundary));
+                    return exit.map_or(Stop::Singular(end, at), boundary);
                 }
             }
             let last = chunk.nodes()[chunk.nodes().len() - 1];
             // Back at the seed, which the chunk says: the reason Loop alone is also the end of the range of a surface
             // after a period, a bound like any other.
             if chunk.closes() {
-                return Ok(Stop::Loop);
+                return Stop::Loop;
             }
             match chunk.limit() {
                 None => {}
                 Some(limit) => {
                     if let Some((end, at)) = self.cut(curve, direction, k, last.t) {
-                        return Ok(Stop::Singular(end, at));
+                        return Stop::Singular(end, at);
                     }
-                    return Ok(match limit {
+                    return match limit {
                         DomainLimit::Singular => Stop::Singular(last.t, last.position),
                         _ => Stop::Boundary(last.t, Some(limit)),
-                    });
+                    };
                 }
             }
         }
@@ -4065,8 +4295,8 @@ impl<'s> Search<'s> {
     /// of 20 mm, beyond it by 0.07 in v, and the branch ran on over the part beyond the range of the face, which then
     /// had its other part twice. The convex hull of the piece decides almost every step without the roots.
     ///
-    /// # Errors
-    /// [`IntersectionError::NotConverged`] if the corrector finds no point on the bound.
+    /// Where the corrector finds no point on the bound the exit is [`Exit::Undecided`]: no failure of the search, the
+    /// walk makes the step an undecided region ([`Search::walk`]).
     ///
     /// # Cost
     /// The Bézier points of the piece per side; the roots of one component only where its hull reaches over a bound
@@ -4085,7 +4315,7 @@ impl<'s> Search<'s> {
     /// 0.14 mm at every radius between 95 and 97). Rejected: the corrector with the bound as condition at the pole,
     /// which is singular there; ending the branch at every pole it passes near, which cuts a branch in two that goes
     /// on, as the same intersection does at a radius beside it.
-    fn exit(&self, from: &GuideNode, to: &GuideNode) -> Result<Option<(GuidePoint, Side, usize)>, IntersectionError> {
+    fn exit(&self, from: &GuideNode, to: &GuideNode) -> Exit {
         // The fraction of the step, the side, the index of the bound and how the point there is found.
         let mut first: Option<(f64, Side, usize, ExitAt)> = None;
         let earlier = |f: f64, than: f64| {
@@ -4157,10 +4387,10 @@ impl<'s> Search<'s> {
             }
         }
         let Some((f, side, index, at)) = first else {
-            return Ok(None);
+            return Exit::Inside;
         };
         let (straight, axis, value) = match at {
-            ExitAt::Pole(q) => return Ok(Some((q, side, index))),
+            ExitAt::Pole(q) => return Exit::At(q, side, index),
             ExitAt::Corrected { straight, axis, value } => (straight, axis, value),
         };
         let start = if straight {
@@ -4172,11 +4402,13 @@ impl<'s> Search<'s> {
         } else {
             from.interpolate(to, f)
         };
-        let q = self
+        match self
             .pair
             .correct_with(start, Condition::Parameter { side, axis, value })
-            .map_err(|_| IntersectionError::NotConverged(start.position))?;
-        Ok(Some((q, side, index)))
+        {
+            Ok(q) => Exit::At(q, side, index),
+            Err(_) => Exit::Undecided,
+        }
     }
 
     /// True if `p` lies within the tolerance of a pole that ends the range of one of the surfaces.
@@ -4495,7 +4727,9 @@ impl<'s> Search<'s> {
                     .touching_hint(hints, capsule.centre, |x| capsule.contains(x))
                     .unwrap_or(c.point);
                 if !c.ends.is_empty() {
-                    return Err(IntersectionError::NotConverged(p.position));
+                    // Branches end in an isolated touch: no singular point explains them.
+                    self.undecided_at(&p, &c.ends, branches);
+                    continue;
                 }
                 points.push(IntersectionPoint {
                     position: p.position,
@@ -4535,7 +4769,13 @@ impl<'s> Search<'s> {
                     continue;
                 }
                 if !self.meets(&p) {
-                    return Err(IntersectionError::NotConverged(p.position));
+                    self.step_classify(
+                        &p,
+                        "Uncertain",
+                        "branches end on a fold the other surface does not meet",
+                    );
+                    self.undecided_at(&p, &c.ends, branches);
+                    continue;
                 }
                 self.step_classify(&p, "Junction", "branches end on a fold of a surface");
                 for &(b, end) in &c.ends {
@@ -4553,7 +4793,9 @@ impl<'s> Search<'s> {
             }
             let p = c.point;
             if !self.meets(&p) {
-                return Err(IntersectionError::NotConverged(p.position));
+                self.step_classify(&p, "Uncertain", "the surfaces do not meet at the candidate");
+                self.undecided_at(&p, &c.ends, branches);
+                continue;
             }
             // Where the normals are not parallel the surfaces cross cleanly: no singular point, whatever the second
             // order there says, and a candidate without a branch ending there falls away. Where a branch ends the
@@ -4663,7 +4905,20 @@ impl<'s> Search<'s> {
                 }
                 let p = c.point;
                 self.step_classify(&p, "Junction", "Q indefinite: two branches cross, four half directions");
-                let resolved = self.crossing(&c, radius, &crossings, branches, points.len())?;
+                // A crossing that cannot be resolved leaves the branches as they were traced, and the regions its
+                // half branches found go with it: the crossing is one undecided region.
+                let (kept, found) = (branches.clone(), self.uncertain.borrow().len());
+                let resolved = match self.crossing(&c, radius, &crossings, branches, points.len()) {
+                    Ok(resolved) => resolved,
+                    Err(IntersectionError::NotConverged(_)) => {
+                        *branches = kept;
+                        self.uncertain.borrow_mut().truncate(found);
+                        self.step_classify(&p, "Uncertain", "the crossing cannot be resolved");
+                        self.undecided_at(&p, &c.ends, branches);
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                };
                 crossings.push((p.position, radius, points.len()));
                 points.push(IntersectionPoint {
                     position: p.position,
@@ -4713,8 +4968,9 @@ impl<'s> Search<'s> {
             }
             let p = c.point;
             if !c.ends.is_empty() {
-                self.step_classify(&p, "NotConverged", "Q definite, but a branch ends here");
-                return Err(IntersectionError::NotConverged(p.position));
+                self.step_classify(&p, "Uncertain", "Q definite, but a branch ends here");
+                self.undecided_at(&p, &c.ends, branches);
+                continue;
             }
             self.step_classify(&p, "Touching", "Q definite: an isolated touch");
             dropped.extend((0..branches.len()).filter(|&i| {
@@ -4933,7 +5189,11 @@ impl<'s> Search<'s> {
             let at_end = compare_parameters(t, r.t1) != Comparison::Less;
             let meets = if !r.closed && (at_start || at_end) {
                 let end = usize::from(at_end);
-                if !within_bound(distance, radius) || r.ends[end].is_some() || r.limits[end].is_some() {
+                if !within_bound(distance, radius)
+                    || r.ends[end].is_some()
+                    || r.limits[end].is_some()
+                    || r.uncertain[end].is_some()
+                {
                     continue;
                 }
                 Meets::RunsInto(end)
@@ -5447,6 +5707,19 @@ fn foot_on_raw(r: &Raw, p: Vec3, tol: f64) -> Option<f64> {
     (classify(distance, tol + r.deviation) == Comparison::Within).then_some(t)
 }
 
+/// The point of the branch `r` at its end `end` (0 its start, 1 its end) on all three of its curves.
+///
+/// # Preconditions
+/// The branch is longer than a point: its curves have pieces to evaluate.
+fn end_point(r: &Raw, end: usize) -> GuidePoint {
+    let t = if end == 0 { r.t0 } else { r.t1 };
+    GuidePoint {
+        position: r.curve.eval(t),
+        uv_a: r.pcurve_a.eval(t),
+        uv_b: r.pcurve_b.eval(t),
+    }
+}
+
 /// Adds a candidate to the queue, or its ends to one within the tolerance.
 fn merge(queue: &mut Vec<Candidate>, c: Candidate, tol: f64) {
     match queue
@@ -5486,9 +5759,10 @@ fn end_at_junction(r: &mut Raw, end: usize, junction: usize, p: GuidePoint) {
     } else {
         (r.t0, reach.hi())
     };
-    let ends = r.ends;
+    let (ends, uncertain) = (r.ends, r.uncertain);
     *r = raw(&zoned, t0, t1, false, r.limits);
     r.ends = ends;
+    r.uncertain = uncertain;
 }
 
 /// Splits the branch `b` at t, where it passes a crossing within the tolerance: a closed one opens there, an open
@@ -5510,12 +5784,14 @@ fn split_at(branches: &mut Vec<Raw>, b: usize, t: f64, moved: &mut Vec<[(usize, 
         t1: t,
         limits: [r.limits[0], None],
         ends: [r.ends[0], None],
+        uncertain: [r.uncertain[0], None],
         ..r.clone()
     };
     branches.push(Raw {
         t0: t,
         limits: [None, r.limits[1]],
         ends: [None, r.ends[1]],
+        uncertain: [None, r.uncertain[1]],
         ..r
     });
     let beyond = branches.len() - 1;
@@ -5740,6 +6016,7 @@ fn raw(curve: &Arc<IntersectionCurve>, t0: f64, t1: f64, closed: bool, limits: [
         contact: Contact::Transversal,
         limits,
         ends: [None, None],
+        uncertain: [None, None],
         deviation: if compare_exact(t0, t1, "the ends of a walk, equal where the guide takes no step") == Ordering::Less
         {
             floored_tolerance(curve.deviation(t0, t1))
@@ -6576,7 +6853,7 @@ mod tests {
                 lowest < -FRAC_PI_2,
                 "the piece dips below the pole at {offset}: {lowest}"
             );
-            assert_eq!(search.exit(&a, &b), Ok(None), "at {offset}");
+            assert!(matches!(search.exit(&a, &b), Exit::Inside), "at {offset}");
         }
     }
 
@@ -6643,7 +6920,9 @@ mod tests {
         let search = Search::new(&plane, &sphere, &region(&plane, &sphere), &Hints::default(), TOL).expect("a search");
         let from = node_by_the_pole(&plane, 0.0, -0.04);
         let to = node_by_the_pole(&plane, 0.0, 0.003);
-        let (q, side, index) = search.exit(&from, &to).expect("no failure").expect("an exit");
+        let Exit::At(q, side, index) = search.exit(&from, &to) else {
+            panic!("an exit");
+        };
         assert_eq!((side, index), (Side::B, 2), "the lower bound of v on the sphere");
         assert!(q.position.dist(Vec3::new(0.0, 0.0, -10.0)) < TOL, "at the pole: {q:?}");
     }
@@ -6722,7 +7001,7 @@ mod tests {
                     "the seed lies within the tolerance of the range"
                 );
                 let open = Arc::new(IntersectionCurve::new(search.pair.clone(), seed, false));
-                if search.walk(&open, Direction::Ahead).expect("a walk").end().is_some() {
+                if search.walk(&open, Direction::Ahead).end().is_some() {
                     behind += 1;
                 }
                 let (raw, singular) = search.branch(seed).expect("a transversal loop");
@@ -7523,8 +7802,11 @@ mod tests {
                 }
             }
         }
+        // The implicit way gives up at the limit of its pieces: the pieces still open are undecided regions.
         search.way = Way::Implicit(Side::A);
-        assert!(matches!(search.traced(&hints), Err(IntersectionError::NotConverged(_))));
+        let gave_up = search.traced(&hints).expect("undecided regions, no failure");
+        assert!(!gave_up.uncertain.is_empty());
+        assert!(gave_up.uncertain.iter().all(|r| r.reason == UncertainReason::PairLimit));
     }
 
     /// One branch of the result touches, along the circle of the tube of radius `r` about `centre`.

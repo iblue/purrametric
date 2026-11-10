@@ -1,29 +1,33 @@
 description = "Bug report 2026-11-08-224626: the part of report 224412 without its fillet; the edge where the side of Line 1 of the extrusion meets the side face of the loft along the arcs of both guides rounded with r = 6 (Fillet 5). Reported: Fillet 5 does not build and is slow."
 
-# Checked: the state is that after Extrude 3, the volume of bugs/edge-of-a-block-rounded-against-a-side-that-
-# cuts-a-guided-loft-in-a-loop before its fillet. Fillet 5 fails in the intersection of its blend with the twin
-# face of its support on the same surface (NotConverged, a touch along the contact curve without a hint).
-
-[fails]
-feature = "Fillet 5"
-error = "Operation.Blend.IntersectionFailed"
+# Checked: the state after Extrude 3 is the volume of bugs/edge-of-a-block-rounded-against-a-side-that-cuts-a-guided-
+# loft-in-a-loop before its fillet (635 706.0). Fillet 5 failed until the undecided regions of the intersection: its
+# blend was cut with the twin (Rank 2) of its support, the same set of points as the support under another value of
+# the guided loft (u shifted by 1), not the same surface, over the box of that face grown by the reach of the sheet.
+# There the continuation of the surface of the twin lies within the tolerance of the support beside the twin, and the
+# blend touches it along its contact curve: the subdivision reached its limit of pairs (NotConverged) 9.25 mm beyond
+# the seam, inside the support and outside the twin. The pairs left open are one undecided region beside the twin,
+# which the sewing drops; the round adds 435.9 to the volume of the state before, a concave round of r = 6 along the
+# edge. The same result as the experiment of the review of 2026-11-10 that dropped the failure (22 faces, 636 141.9).
 
 [[bodies]]
 name = "Loft 1 · Body()"
 shells = 1
-faces = 19
-edges = 41
-vertices = 24
+faces = 22
+edges = 49
+vertices = 29
 genus = 0
-volume = 635706.0219586578
-area = 49182.531337478846
-centroid = [-15.9942692895017, -18.474923309374724, 58.01982935027752]
+volume = 636141.9173272535
+area = 49052.19097272352
+centroid = [-15.984100265264855, -18.481938449357926, 58.00749299316452]
 
+# The result changed from failing to built: the budgets are those of a new test, from its first measurement. Fillet 5
+# lies above the target of 100 ms of the plan of the intersections (Phase 8b): its time budget is the target.
 [budget]
-surface_evaluations = 105000
-subdivision_pairs = 15500
-marching_steps = 250
-newton_solves = 3900
+surface_evaluations = 230000
+subdivision_pairs = 21000
+marching_steps = 600
+newton_solves = 5900
 
 [budget.time_ms]
 "Extrude 3" = 60

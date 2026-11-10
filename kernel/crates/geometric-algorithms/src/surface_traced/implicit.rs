@@ -269,7 +269,15 @@ impl Search<'_> {
             if nodes.len() + children.len() > SUBDIVISION_MAX_PAIRS {
                 self.search_known_touches(touches, found)?;
                 if found.strips.is_empty() || nodes.len() + children.len() > SUBDIVISION_MAX_WITH_TOUCHES {
-                    return Err(IntersectionError::NotConverged(bounds.space.center()));
+                    // The pieces still open, this one and those after it in the list, are undecided regions, each with
+                    // the whole range of the implicit side.
+                    let whole = self.uv(implicit);
+                    let open = std::iter::once(i).chain(nodes[next..].iter().copied());
+                    self.undecided_pieces(open.map(|k| match side {
+                        Side::A => [tree.piece(k), whole],
+                        Side::B => [whole, tree.piece(k)],
+                    }));
+                    break;
                 }
             }
             note(PieceOutcome::Split);
@@ -284,6 +292,14 @@ impl Search<'_> {
         let mut patched: Vec<PatchRim<'_>> = Vec::new();
         for &i in &leaves {
             let piece = tree.piece(i);
+            // A leaf inside an undecided region gives only start points there, which start nothing.
+            let (uv_a, uv_b) = match side {
+                Side::A => (piece, other),
+                Side::B => (other, piece),
+            };
+            if self.inside_undecided(uv_a, uv_b) {
+                continue;
+            }
             // A leaf whose own patch deviates by more than the leaf (met with the exact enclosures, see
             // [`Tree::patched`]) is searched along the exact lines: its patch says nothing about its rims.
             let useless = tree.bounds(i).deviation_exceeds_node() && !tree.inherited(i);
@@ -571,9 +587,14 @@ impl Search<'_> {
         }
         let min_size = self.min_size();
         let mut general: Vec<Rim> = Vec::new();
+        let other = self.uv(line.side.other());
         for (lo, hi) in merged(exact) {
             if let Some(roots) = self.closed_rim_roots(&curve, line, implicit, (lo, hi), (&f, &bend)) {
-                let roots = roots?;
+                // Where the zeros of the closed form cannot be joined, the interval is undecided.
+                let Ok(roots) = roots else {
+                    self.undecided_rim(line, &curve, (lo, hi), other);
+                    continue;
+                };
                 self.step_rim(&curve, line, (lo, hi), &f, RimWay::ClosedForm, Some(&roots));
                 for t in roots {
                     self.push_start(&curve, first, t, starts);
@@ -623,7 +644,10 @@ impl Search<'_> {
             let rims: Vec<Rim> = patched.iter().map(|r| r.rim).collect();
             for (lo, hi) in merged(&rims) {
                 if let Some(closed) = self.closed_rim_roots(&curve, line, implicit, (lo, hi), (&f, &bend)) {
-                    let closed = closed?;
+                    let Ok(closed) = closed else {
+                        self.undecided_rim(line, &curve, (lo, hi), other);
+                        continue;
+                    };
                     self.step_rim(&curve, line, (lo, hi), &f, RimWay::ClosedForm, Some(&closed));
                     roots.extend(closed);
                     continue;
@@ -638,17 +662,24 @@ impl Search<'_> {
                 }
             }
             roots.sort_by(|x, y| compare_exact(*x, *y, "zeros along one line, sorted exactly"));
-            let roots =
-                joined(&roots, &f, &bend, self.tol).map_err(|_| IntersectionError::NotConverged(curve.eval(t0)))?;
-            for t in roots {
-                self.push_start(&curve, first, t, starts);
+            // Where the zeros on the patches cannot be joined, the rims on them are undecided.
+            match joined(&roots, &f, &bend, self.tol) {
+                Ok(roots) => {
+                    for t in roots {
+                        self.push_start(&curve, first, t, starts);
+                    }
+                }
+                Err(_) => {
+                    for (lo, hi) in merged(&rims) {
+                        self.undecided_rim(line, &curve, (lo, hi), other);
+                    }
+                }
             }
         }
         // The intervals the isolation leaves are intersected generally over themselves, not over the whole line: a
         // touch along the rim is the case of the whole line above, and a stretch of millions of leaves or a speed
         // without a bound is decided over its interval.
         general.sort_by(|x, y| compare_exact(x.t0, y.t0, "ends of zones along one line, sorted exactly"));
-        let other = self.uv(line.side.other());
         for (t0, t1) in merged(&general) {
             let rim = Rim { t0, t1, other, ..first };
             self.curve_starts(&curve, rim, None, &[rim], starts, touches)?;
@@ -800,7 +831,6 @@ impl Search<'_> {
                 .map(|(lo, hi)| (lo, hi, 0, 0))
                 .collect();
         let zones = open.len();
-        let failed = |_| IntersectionError::NotConverged(surface.eval(leaf.center().x, leaf.center().y));
         // A zero on an end of a zone inside the rim, where the zones of two spans meet: one where f changes its sign
         // across it within a leaf of the isolation; otherwise f only touches zero there, which is no crossing (see
         // [`touch_crossings`]), though each zone alone ends on a zero. An end of the rim keeps its zero.
@@ -824,7 +854,13 @@ impl Search<'_> {
             if monotone(distance, &segment, d.position, slope) {
                 let (v0, v1) = (f(lo).0, f(hi).0);
                 if Roots::brackets(v0, v1) {
-                    roots.push(Roots::find_in(f, lo, hi, PROJECTION_TARGET).map_err(failed)?);
+                    // A zero bracketed whose refinement fails: the zone is undecided.
+                    match Roots::find_in(f, lo, hi, PROJECTION_TARGET) {
+                        Ok(t) => roots.push(t),
+                        Err(_) => {
+                            self.undecided_rim(line, curve, (lo, hi), self.uv(line.side.other()));
+                        }
+                    }
                 } else {
                     // Values against the target of the refinement: within it the end is a zero ([`crossing_at`]).
                     for (t, v) in [(lo, v0), (hi, v1)] {

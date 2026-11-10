@@ -6,7 +6,8 @@ use std::f64::consts::{FRAC_PI_2, SQRT_2, TAU};
 use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, Orientation, PointKind,
+    BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, IntersectionPoint,
+    Orientation, PointKind, SurfaceIntersection, UncertainReason, UncertainRegion,
 };
 use pm_geometry::{
     Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, Surface, Torus,
@@ -22,7 +23,7 @@ use crate::lower::{touch_at_end, touch_at_end_on_face};
 use crate::prelude::*;
 use crate::{
     Containment, Containment3, Convexity, FaceExtent, FaceIndex, FaceIntersection, LaneIndex, LineCrossingError,
-    Passage, Transition,
+    Passage, Transition, settle_uncertain,
 };
 
 fn name(n: u32) -> Name {
@@ -2248,4 +2249,97 @@ fn a_face_plan_classifies_a_periodic_band_in_either_loop_order() {
         untrimmed.try_classify(Vec2::new(50.0, 100.0)),
         Some(Containment::Inside)
     );
+}
+
+/// An L in z = 0: the unit square at the origin with the square [0.5, 1] × [0.5, 1] cut away, and a hole about
+/// (0.25, 0.25) of side 0.1.
+fn l_with_a_hole(world: &mut World) -> FaceId {
+    polygon_sheet(
+        world,
+        &[
+            &[(0.0, 0.0), (1.0, 0.0), (1.0, 0.5), (0.5, 0.5), (0.5, 1.0), (0.0, 1.0)],
+            &[(0.2, 0.2), (0.2, 0.3), (0.3, 0.3), (0.3, 0.2)],
+        ],
+    )
+}
+
+fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Box2 {
+    Box2::new(Vec2::new(x0, y0), Vec2::new(x1, y1))
+}
+
+#[test]
+fn a_rectangle_lies_beside_a_face_where_no_loop_meets_it_and_it_lies_outside() {
+    let mut world = World::new();
+    let l = l_with_a_hole(&mut world);
+    let face = world.face(l);
+    let tol = LINEAR_RESOLUTION;
+    // In the notch of the L, in the hole, and beyond the face: beside it.
+    assert!(face.lies_beside(rect(0.6, 0.6, 0.9, 0.9), tol));
+    assert!(face.lies_beside(rect(0.22, 0.22, 0.28, 0.28), tol));
+    assert!(face.lies_beside(rect(2.0, 2.0, 3.0, 3.0), tol));
+    // A line in the notch is a rectangle too.
+    assert!(face.lies_beside(rect(0.6, 0.7, 0.9, 0.7), tol));
+    // Inside the face, across a lane, holding the hole, holding the face: not beside it.
+    assert!(!face.lies_beside(rect(0.05, 0.6, 0.4, 0.9), tol));
+    assert!(!face.lies_beside(rect(0.4, 0.6, 0.6, 0.9), tol));
+    assert!(!face.lies_beside(rect(0.1, 0.1, 0.4, 0.4), tol));
+    assert!(!face.lies_beside(rect(-1.0, -1.0, 2.0, 2.0), tol));
+    // Within the tolerance of a lane: grown by it, the rectangle meets the lane.
+    let near = 0.5 + 0.5 * tol;
+    assert!(!face.lies_beside(rect(near, 0.6, 0.9, 0.9), tol));
+    assert!(face.lies_beside(rect(near + 4.0 * tol, 0.6, 0.9, 0.9), tol));
+}
+
+#[test]
+fn an_undecided_region_falls_away_beside_a_face_unless_a_branch_in_use_ends_at_it() {
+    let mut world = World::new();
+    let l = l_with_a_hole(&mut world);
+    let face = world.face(l);
+    let tol = LINEAR_RESOLUTION;
+    let region = |uv_a: Box2| UncertainRegion {
+        uv_a,
+        uv_b: rect(0.0, 0.0, 1.0, 1.0),
+        space: Box3::new(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)),
+        reason: UncertainReason::PairLimit,
+    };
+    let point = |position: Vec3, kind: PointKind| IntersectionPoint {
+        position,
+        uv_a: position.xy(),
+        uv_b: Vec2::ZERO,
+        kind,
+        hint: None,
+    };
+    let line = Line2::new(Vec2::new(0.0, 0.7), Vec2::new(1.0, 0.0));
+    // A branch along y = 0.7 from inside the L into the region in its notch.
+    let x = SurfaceIntersection {
+        points: vec![
+            point(Vec3::new(0.0, 0.7, 0.0), PointKind::Boundary(None)),
+            point(Vec3::new(0.6, 0.7, 0.0), PointKind::Uncertain(0)),
+        ],
+        branches: vec![IntersectionBranch {
+            curve: Curve::Line(Line::new(Vec3::new(0.0, 0.7, 0.0), Vec3::X)),
+            pcurve_a: PCurve::Line2(line),
+            pcurve_b: PCurve::Line2(line),
+            t0: 0.0,
+            t1: 0.6,
+            ends: BranchEnds::Open(0, 1),
+            contact: Contact::Transversal,
+            deviation: 0.0,
+        }],
+        regions: Vec::new(),
+        uncertain: vec![region(rect(0.6, 0.6, 0.9, 0.9))],
+    };
+    assert_eq!(settle_uncertain(&x, [Some(face), None], tol, |_| false), Ok(()));
+    let at = Vec3::new(0.5, 0.5, 0.5);
+    let failed = Err(IntersectionError::NotConverged(at));
+    assert_eq!(settle_uncertain(&x, [Some(face), None], tol, |i| i == 0), failed);
+    // Beside the face of b only counts against b, and without a face nothing falls away.
+    assert_eq!(settle_uncertain(&x, [None, Some(face)], tol, |_| false), failed);
+    assert_eq!(settle_uncertain(&x, [None, None], tol, |_| false), failed);
+    // A region inside the face does not fall away.
+    let inside = SurfaceIntersection {
+        uncertain: vec![region(rect(0.05, 0.6, 0.4, 0.9))],
+        ..x
+    };
+    assert_eq!(settle_uncertain(&inside, [Some(face), None], tol, |_| false), failed);
 }

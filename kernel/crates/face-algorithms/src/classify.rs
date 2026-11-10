@@ -459,6 +459,56 @@ pub(crate) fn first_crossing<'c>(
     first
 }
 
+/// See [`crate::FaceAlgorithmsFaceRef::lies_beside`]: the rectangle `uv` grown by the parameter length that covers
+/// `tol` ([`Surface::grown_range`]); no lane crosses one of its sides ([`for_each_hit`], every loop shifted by the
+/// periods at which it can reach the side), no loop lies inside it (the start of its first lane, shifted alike), and
+/// its lower corner lies outside the face. Where no loop meets the rectangle, every point of it lies on the same side of
+/// the boundary, so one corner decides. A face without loops is the whole surface: nothing lies beside it.
+///
+/// Decision: a side along a lane or an intersection that fails counts as a meeting, the answer that keeps the region:
+/// what cannot be told outside is not outside.
+///
+/// # Cost
+/// The growing of the rectangle; per side an intersection per lane and shift whose box meets it; per loop and shift a
+/// containment; one classification.
+pub(crate) fn lies_beside<'w, S: FaceSource<'w>>(source: S, uv: Box2, tol: f64) -> bool {
+    if source.loop_count() == 0 {
+        return false;
+    }
+    let rect = source.surface().grown_range(uv, tol);
+    if rect.is_empty() {
+        return false;
+    }
+    let corners = [
+        rect.min,
+        Vec2::new(rect.max.x, rect.min.y),
+        rect.max,
+        Vec2::new(rect.min.x, rect.max.y),
+    ];
+    for k in 0..corners.len() {
+        let (p, q) = (corners[k], corners[(k + 1) % corners.len()]);
+        // A side of no length: the rectangle is a line, whose other sides cover it.
+        let Some(direction) = (q - p).normalized() else {
+            continue;
+        };
+        if for_each_hit(source, p, direction, (q - p).length(), None, UV_CROSSING_TOL, |_| None).is_none() {
+            return false;
+        }
+    }
+    let periods = source.surface().periods();
+    for r#loop in 0..source.loop_count() {
+        if source.lane_count(r#loop) == 0 {
+            continue;
+        }
+        let lane = LanePos { r#loop, index: 0 };
+        let start = source.lane_pcurve(lane).eval(source.lane_edge(lane).t0());
+        if shifts(source.loop_uv_box(r#loop), rect, periods).any(|shift| rect.contains(start + shift)) {
+            return false;
+        }
+    }
+    classify(source, rect.min) == Containment::Outside
+}
+
 /// The shifts by multiples of the periods (u, v) at which the box `range` can reach the box `reach` of a segment, u
 /// by u and in each v by v; none for an empty box, that of a face without lanes. Without a period the coordinate of
 /// the shift is 0.

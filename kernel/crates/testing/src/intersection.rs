@@ -57,6 +57,8 @@
 //!   pieces = 1
 //!   closed = 0                            # of the pieces the closed ones
 //!   points = 2
+//!   uncertain = 0                         # regions left undecided beside the faces (without it none, also without
+//!                                         # [expect])
 //!   [[expect.curves]]                     # the closed form: every piece lies within the tolerance of one of these
 //!   curve = { type = "line", origin = [6.0, 0.0, 0.0], direction = [0.0, 0.0, 1.0] }   # curves, and each curve
 //!   range = [-1.0, 1.0]                   # within the tolerance of the pieces
@@ -109,7 +111,7 @@ use pm_face_algorithms::{FaceIntersection, FacePiece};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, Contact, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, PointKind, SearchRegion,
-    SurfaceIntersection,
+    SurfaceIntersection, UncertainRegion,
 };
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, ChainPiece, Circle, Cone, Curve, CurveChain, CurveEval,
@@ -363,6 +365,7 @@ impl TestRunner {
             }
         }
         failures.extend(test.file.expect.iter().flat_map(|e| e.violations(&outcome)));
+        failures.extend(uncertain(test, &main));
         failures.extend(closed_form(test, &main));
         failures.extend(symmetry(test, &main));
         failures.extend(divisibility(test));
@@ -461,7 +464,23 @@ fn swapped_roles(x: FaceIntersection) -> FaceIntersection {
                 ..p
             })
             .collect(),
+        uncertain: x.uncertain.iter().map(UncertainRegion::swapped).collect(),
     }
+}
+
+/// The failure where the intersection `main` of the faces of `test` dropped another number of undecided regions beside
+/// them than the test expects ([`ExpectFile`]; without an expectation none). An intersection that failed is reported
+/// elsewhere.
+fn uncertain(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
+    let Ok(Ok(found)) = &main.result else {
+        return Vec::new();
+    };
+    let expected = test.file.expect.as_ref().and_then(|e| e.uncertain).unwrap_or(0);
+    let got = found.uncertain.len();
+    if got == expected {
+        return Vec::new();
+    }
+    vec![failure(format!("{got} undecided regions instead of {expected}"))]
 }
 
 /// The comparison of the intersection `main` with the curves of the closed form the test expects
@@ -856,6 +875,10 @@ fn outcome(x: &Intersected) -> IntersectionOutcome {
                         PointKind::Boundary(limit) => PointKindSnapshot::Boundary {
                             limit: limit.map(|l| format!("{l:?}")),
                         },
+                        PointKind::Uncertain(_) => unreachable!(
+                            "a piece of two faces never ends in an undecided region: the rule for the regions fails \
+                             the intersection there"
+                        ),
                     },
                     position: p.position.into(),
                     hint: p.hint.map(|h| h as u32),
@@ -914,6 +937,7 @@ fn hash(x: &Intersected) -> String {
                     PointKind::Touching => (0u64, 0u64),
                     PointKind::Junction => (1, 0),
                     PointKind::Boundary(limit) => (2, limit.map_or(0, |l| l as u64 + 1)),
+                    PointKind::Uncertain(region) => (3, region as u64),
                 };
                 [kind, limit, p.hint.map_or(0, |i| i as u64 + 1)]
                     .iter()
@@ -1359,6 +1383,9 @@ struct ExpectFile {
     pieces: Option<usize>,
     closed: Option<usize>,
     points: Option<usize>,
+    /// The regions the intersection of the surfaces leaves undecided, which the intersection of the faces drops beside
+    /// them; without it none.
+    uncertain: Option<usize>,
     #[serde(default)]
     curves: Vec<ExpectedCurveFile>,
 }

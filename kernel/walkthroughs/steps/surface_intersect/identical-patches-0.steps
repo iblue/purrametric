@@ -1,3 +1,16 @@
 ssi.no-closed-form | nurbs surface degree (3, 3) with 6 × 6 points, rational x nurbs surface degree (3, 3) with 6 × 6 points, rational: no closed form applies to this position
 ssi.region | a = nurbs surface degree (3, 3) with 6 × 6 points, rational, b = nurbs surface degree (3, 3) with 6 × 6 points, rational, way: general, both sides are subdivided into pairs, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.0 }, max: Vec2 { x: 3.0, y: 3.0 } }
-ssi.failed | NotConverged(Vec3 { x: 7.508260091145834, y: 6.505574544270834, z: 0.2142822732993439 })
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 0 away, 4 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 0 away, 16 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 28 away, 36 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 4: 44 away, 100 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 5: 160 away, 180 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 6: 232 away, 420 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 7: 866 away, 776 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 8: 1244 away, 1796 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 9: 975 away, 844 split, 0 leaf, 0 suspicious
+ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []

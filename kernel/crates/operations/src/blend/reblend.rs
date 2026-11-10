@@ -30,6 +30,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use pm_face_algorithms::settle_uncertain;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, Hints, SearchRegion};
 use pm_geometry::{BlendSection, CurveEval, PCurve, PCurveEval, SurfaceEval};
@@ -471,13 +472,21 @@ fn sharp_edge(world: &mut World, round: &Round, ends: Option<[VertexId; 2]>) -> 
     let distance = |branch: &pm_geometric_algorithms::IntersectionBranch| {
         branch.curve.eval((branch.t0 + branch.t1) / 2.0).dist(middle)
     };
-    let branch = x.branches.iter().filter(|b| is_between(b)).min_by(|p, q| {
-        compare_exact(
-            distance(p),
-            distance(q),
-            "the distances of the branches to the round: the nearest of a list is any exact order",
-        )
-    })?;
+    let (k, branch) = x
+        .branches
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| is_between(b))
+        .min_by(|(_, p), (_, q)| {
+            compare_exact(
+                distance(p),
+                distance(q),
+                "the distances of the branches to the round: the nearest of a list is any exact order",
+            )
+        })?;
+    // Both supports are searched beyond their faces: a region left undecided beside one of them, at which the sharp
+    // edge does not end, concerns neither.
+    settle_uncertain(&x, [Some(a), Some(b)], tol, |i| i == k).ok()?;
     let vertices = match (branch.ends, ends) {
         (BranchEnds::Open(s, _), Some([v0, v1])) => {
             if x.points[s].hint == Some(0) {

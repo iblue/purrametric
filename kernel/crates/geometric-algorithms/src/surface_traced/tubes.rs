@@ -465,6 +465,8 @@ impl Search<'_> {
     ) -> Result<Geometry, IntersectionError> {
         let mut touches = Vec::new();
         let (starts, candidates) = self.tube_start_points(tubes, &mut touches);
+        // What tracing from the crossings alone left undecided goes with it where the starts trace anew.
+        let before = self.uncertain.borrow().len();
         if !candidates.is_empty()
             && let Ok(found) = self.trace(Vec::new(), candidates.clone(), touches.clone(), hints, zones, false)
             && starts.iter().all(|s| {
@@ -475,6 +477,7 @@ impl Search<'_> {
         {
             return Ok(found);
         }
+        self.uncertain.borrow_mut().truncate(before);
         self.trace(starts, candidates, touches, hints, zones, false)
     }
 }

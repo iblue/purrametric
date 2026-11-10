@@ -45,7 +45,7 @@ use crate::surface_sweep::common_motion;
 use crate::surface_traced::traced;
 use crate::{
     BranchEnds, CoincidentRegion, Contact, Hints, IntersectionBranch, IntersectionError, IntersectionPoint,
-    Orientation, PointKind, SearchRegion, SurfaceIntersection,
+    Orientation, PointKind, SearchRegion, SurfaceIntersection, UncertainRegion,
 };
 
 /// See [`crate::GeometricAlgorithmsSurface::intersect`]. Every unordered pair once, the earlier variant first.
@@ -194,8 +194,8 @@ impl From<IntersectionError> for Unclosed {
 }
 
 /// A branch before the hints: the curve with both curves in the parameter planes over its range, `closed` if it runs
-/// over a whole period without ends; at each end the reason of a surface whose range ends there, and the largest
-/// deviation of the curves from each other.
+/// over a whole period without ends; at each end the reason of a surface whose range ends there or the undecided region
+/// it runs into, and the largest deviation of the curves from each other.
 #[derive(Clone, Debug)]
 pub(crate) struct Raw {
     pub(crate) curve: Curve,
@@ -209,6 +209,9 @@ pub(crate) struct Raw {
     /// Per end: the index of the point of the geometry it ends in, where branches of a closed form meet (a junction);
     /// empty where the end becomes a point of its own.
     pub(crate) ends: [Option<usize>; 2],
+    /// Per end: the index of the undecided region of the geometry it runs into (see [`Geometry::uncertain`]), where
+    /// tracing gave up; empty elsewhere. An end with a point of `ends` ends there instead.
+    pub(crate) uncertain: [Option<usize>; 2],
     pub(crate) deviation: f64,
 }
 
@@ -232,18 +235,21 @@ impl Raw {
             contact,
             limits: [None, None],
             ends: [None, None],
+            uncertain: [None, None],
             deviation: 0.0,
         }
     }
 }
 
-/// The result of a closed form or of tracing: its branches, the regions where the surfaces lie on each other, and
-/// the isolated points where they touch.
+/// The result of a closed form or of tracing: its branches, the regions where the surfaces lie on each other, the
+/// isolated points where they touch and the ends of branches, and the regions in which nothing was decided (not yet
+/// merged; a point [`PointKind::Uncertain`] names one of them by its index here).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Geometry {
     pub(crate) branches: Vec<Raw>,
     pub(crate) regions: Vec<CoincidentRegion>,
     pub(crate) points: Vec<IntersectionPoint>,
+    pub(crate) uncertain: Vec<UncertainRegion>,
 }
 
 impl Geometry {
@@ -269,6 +275,7 @@ impl Geometry {
                     ..p
                 })
                 .collect(),
+            uncertain: self.uncertain.iter().map(UncertainRegion::swapped).collect(),
         }
     }
 }
@@ -415,9 +422,18 @@ fn assemble(
     // event, which the closed form or the search found once more (a junction of two ellipses through it, a touch
     // resolved from its ball).
     let hinted = points.len();
+    let (uncertain, owner) = UncertainRegion::merged(&geometry.uncertain);
+    pm_trace::Trace::count(pm_trace::Counter::UncertainRegions, uncertain.len() as u64);
     let index: Vec<usize> = geometry
         .points
         .into_iter()
+        .map(|p| IntersectionPoint {
+            kind: match p.kind {
+                PointKind::Uncertain(i) => PointKind::Uncertain(owner[i]),
+                kind @ (PointKind::Touching | PointKind::Junction | PointKind::Boundary(_)) => kind,
+            },
+            ..p
+        })
         .map(|p| {
             match points[..hinted]
                 .iter()
@@ -449,6 +465,10 @@ fn assemble(
                 ) == Ordering::Equal,
             );
             let limits = [raw.limits[0].filter(|_| at_start), raw.limits[1].filter(|_| at_end)];
+            let regions = [
+                raw.uncertain[0].filter(|_| at_start).map(|r| owner[r]),
+                raw.uncertain[1].filter(|_| at_end).map(|r| owner[r]),
+            ];
             let ends = [
                 raw.ends[0].filter(|_| at_start).map(|i| index[i]),
                 raw.ends[1].filter(|_| at_end).map(|i| index[i]),
@@ -459,6 +479,7 @@ fn assemble(
                 closed,
                 limits,
                 ends,
+                uncertain: regions,
                 ..raw.clone()
             };
             split(&piece, &hints.through, &mut points, &mut branches, tol);
@@ -468,6 +489,7 @@ fn assemble(
         points,
         branches,
         regions: geometry.regions,
+        uncertain,
     }
 }
 
@@ -739,23 +761,28 @@ fn split(
     }
 }
 
-/// A new point `Boundary` at t of the piece, with the reason of a surface where its range ends there; its index.
+/// A new point at t of the piece: `Uncertain` where the piece ends there in an undecided region, otherwise `Boundary`
+/// with the reason of a surface where its range ends there; its index.
 fn boundary(piece: &Raw, t: f64, points: &mut Vec<IntersectionPoint>) -> usize {
-    // The ends of the piece are given exactly; a point inside has no reason of a surface.
+    // The ends of the piece are given exactly; a point inside has no reason of a surface and no region.
     let at =
         |end: f64| compare_exact(t, end, "a parameter given as an end of the piece is that end") == Ordering::Equal;
-    let limit = if at(piece.t0) {
-        piece.limits[0]
+    let end = if at(piece.t0) {
+        Some(0)
     } else if at(piece.t1) {
-        piece.limits[1]
+        Some(1)
     } else {
         None
+    };
+    let kind = match end.and_then(|e| piece.uncertain[e]) {
+        Some(region) => PointKind::Uncertain(region),
+        None => PointKind::Boundary(end.and_then(|e| piece.limits[e])),
     };
     points.push(IntersectionPoint {
         position: piece.curve.eval(t),
         uv_a: piece.pcurve_a.eval(t),
         uv_b: piece.pcurve_b.eval(t),
-        kind: PointKind::Boundary(limit),
+        kind,
         hint: None,
     });
     points.len() - 1
