@@ -4,6 +4,8 @@
 //! pm-testing [run] [--json] [--perf] [--parts <dir>] [<prefix>…]  run the tests whose names begin with a prefix
 //! pm-testing approve [--parts <directory>] [<prefix>…]          run them and write the snapshots that changed
 //! pm-testing list [--parts <directory>]                         the names of the tests
+//! pm-testing calls [--json] [--worst <n>] [--parts <dir>] [<prefix>…]
+//!                                                                 time and counters of every call of an intersection
 //! pm-testing new <name> --description <text> [--parts <dir>]    a new test from the part file on standard input
 //! pm-testing translate [--sketches <source.json>]              the part file of the FeatureScript program on standard
 //!                                                             input, on standard output, preserving source directions
@@ -27,9 +29,18 @@
 //! time and counter the test has a budget for, with the budget, what failed and what changed; with `--json` it writes the report as JSON instead, for the development server of the UI.
 //! Counters above their budget fail a test in every run; times fail it only with `--perf`, on a machine kept quiet
 //! for the measurement (see [`Timing`]): without it each time is measured once and a time above its budget is only
-//! reported, so that a run before a commit does not depend on the load of the machine.
+//! reported, so that a run before a commit does not depend on the load of the machine. The last line of `run` sums the
+//! times of the features of the part tests, the measure of a whole run.
 //! It ends with status 1 if a test failed, and with [`NOT_RUN`] if a command cannot run. Without `--parts` the tests
 //! are those of the repository.
+//!
+//! `calls` regenerates the part of every part test once with the trace at `Calls` (see [`IntersectionCall`]) and
+//! writes, per kind (two surfaces, a curve and a surface), the number of calls, their total, median, 95th percentile
+//! and longest CPU time, the calls above the target of one call of the kind ([`SURFACE_SURFACE_TARGET`],
+//! [`CURVE_SURFACE_TARGET`]) grouped by the kinds of the objects and the way, and the `--worst` slowest (by default
+//! [`DEFAULT_WORST`]) with test, feature and counters; with `--json` every call as JSON instead, to compare two runs.
+//! It judges nothing: it ends with status 0 once every part was read, [`NOT_RUN`] otherwise. The tests of
+//! intersections are not part of it; they have times of their own.
 //!
 //! `library` works on the archives of the library in the directory `--data` (the directory of the data set, as the
 //! manifest of the repository names its files). `fetch` downloads the files of the manifest that are not there yet
@@ -50,10 +61,12 @@ use std::process::ExitCode;
 
 use pm_protocol::testing::{PartTestReport, TimeCheck, Verdict};
 use pm_testing::{
-    BugFiles, FeatureScriptTranslator, IntersectionTest, Library, LibraryAudit, LibraryManifest, LibraryResult,
-    MANIFEST_FILE, PERF_MIN_TIME, PartTest, SketchSources, TestRunner, Timing, audit_report, repository_library,
-    repository_parts,
+    BugFiles, CallKind, CallSummary, DEFAULT_WORST, FeatureScriptTranslator, IntersectionCall, IntersectionTest,
+    Library, LibraryAudit, LibraryManifest, LibraryResult, MANIFEST_FILE, PERF_MIN_TIME, PartTest, SketchSources,
+    TestRunner, Timing, audit_report, repository_library, repository_parts,
 };
+#[cfg(doc)]
+use pm_testing::{CURVE_SURFACE_TARGET, SURFACE_SURFACE_TARGET};
 
 mod library_run;
 
@@ -68,6 +81,7 @@ enum Command {
     Approve,
     List,
     New,
+    Calls,
 }
 
 /// The command line.
@@ -78,6 +92,8 @@ struct Options {
     parts: PathBuf,
     filters: Vec<String>,
     description: String,
+    /// How many of the slowest calls `calls` lists per kind.
+    worst: usize,
 }
 
 /// Reads the command line.
@@ -92,6 +108,7 @@ fn options() -> Result<Options, String> {
         parts: repository_parts(),
         filters: Vec::new(),
         description: String::new(),
+        worst: DEFAULT_WORST,
     };
     let mut args = std::env::args().skip(1).peekable();
     match args.peek().map(String::as_str) {
@@ -110,6 +127,10 @@ fn options() -> Result<Options, String> {
             options.command = Command::New;
             args.next();
         }
+        Some("calls") => {
+            options.command = Command::Calls;
+            args.next();
+        }
         _ => {}
     }
     while let Some(arg) = args.next() {
@@ -118,10 +139,16 @@ fn options() -> Result<Options, String> {
             "--perf" => options.timing = Timing::Checked,
             "--parts" => options.parts = PathBuf::from(args.next().ok_or("--parts needs a directory")?),
             "--description" => options.description = args.next().ok_or("--description needs a text")?,
+            "--worst" => {
+                options.worst = args
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .ok_or("--worst needs a number")?;
+            }
             other if other.starts_with("--") => {
                 return Err(format!(
-                    "unknown option {other}; usage: pm-testing [run|approve|list|new] [--json] [--perf] \
-                     [--parts <directory>] [--description <text>] [<prefix>…]"
+                    "unknown option {other}; usage: pm-testing [run|approve|list|new|calls] [--json] [--perf] \
+                     [--parts <directory>] [--description <text>] [--worst <n>] [<prefix>…]"
                 ));
             }
             _ => options.filters.push(arg),
@@ -193,14 +220,38 @@ fn text(report: &PartTestReport) -> String {
             out.push_str(&format!("    changed: {c}\n"));
         }
     }
+    let features: f64 = report.tests.iter().flat_map(|t| &t.times).map(|f| f.time).sum();
     out.push_str(&format!(
-        "{} tests: {} unchanged, {} changed, {} failed\n",
+        "{} tests: {} unchanged, {} changed, {} failed; features of the part tests {features:.1} ms\n",
         counts.iter().sum::<usize>(),
         counts[0],
         counts[1],
         counts[2]
     ));
     out
+}
+
+/// Measures every call of an intersection in the part tests that match `filters` (see [`TestRunner::calls`]) and
+/// writes the summary per kind, or with `json` every call as JSON.
+///
+/// # Errors
+/// A text for the developer naming the first test whose part cannot be read.
+fn calls(runner: &TestRunner, tests: &[PartTest], filters: &[String], json: bool, worst: usize) -> Result<(), String> {
+    let mut calls: Vec<IntersectionCall> = Vec::new();
+    for test in tests.iter().filter(|t| t.matches(filters)) {
+        let measured = runner
+            .calls(test)
+            .map_err(|reason| format!("{}: {reason}", test.name))?;
+        calls.extend(measured);
+    }
+    if json {
+        println!("{}", serde_json::to_string(&calls).expect("the calls serialize"));
+    } else {
+        for kind in [CallKind::SurfaceSurface, CallKind::CurveSurface] {
+            print!("{}", CallSummary::of(&calls, kind, worst).text());
+        }
+    }
+    Ok(())
 }
 
 /// The commands of the library, after `library`.
@@ -417,6 +468,15 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let runner = TestRunner::new(options.parts.clone(), options.timing);
+    if let Command::Calls = options.command {
+        return match calls(&runner, &tests, &options.filters, options.json, options.worst) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::from(NOT_RUN)
+            }
+        };
+    }
     let report = runner.run_all(&tests, &intersections, &options.filters);
     if options.json {
         println!("{}", serde_json::to_string(&report).expect("a report serializes"));

@@ -19,7 +19,7 @@ use pm_analysis::prelude::*;
 use pm_api::errors::error_view;
 use pm_api::file::{OpenedPart, read_part, write_bug};
 use pm_api::names::NameTable;
-use pm_api::{BugFile, BugId, BugSink, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
+use pm_api::{BugFile, BugId, BugSink, Clock, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 use pm_errors::Bug;
 use pm_features::{Feature, FeatureError, FeatureFailure, Part, State};
 use pm_numerics::{BitHash, MAX_LOCAL_TOL, StableHasher, Transform, Vec3, compare_exact};
@@ -35,6 +35,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::budget::{Budget, RELEASE, Timing, median_times};
+use crate::calls::{IntersectionCall, thread_cpu_clock};
 use crate::intersection::IntersectionTest;
 use crate::test::{Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENSION, proposed_expectations};
 
@@ -374,7 +375,7 @@ impl TestRunner {
                 unreachable!("the feature at {at} is the fillet found in the same file");
             };
             opened.features[at] = Feature::Fillet(f.with_radius(radius));
-            let regenerated = self.regenerate_opened(test, opened, TraceLevel::Off);
+            let regenerated = self.regenerate_opened(test, opened, TraceLevel::Off, monotonic_clock);
             let (bodies, failures) = checked_bodies(regenerated.part.current());
             points.push(SweepPoint {
                 radius,
@@ -392,7 +393,7 @@ impl TestRunner {
     /// A text for the developer if the file is refused.
     fn regenerate(&self, test: &PartTest, content: &str, level: TraceLevel) -> Result<Regenerated, String> {
         let opened = read_part(content).map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
-        Ok(self.regenerate_opened(test, opened, level))
+        Ok(self.regenerate_opened(test, opened, level, monotonic_clock))
     }
 
     /// Regenerates the part `opened` from the start with the trace off, one feature at a time by moving the rollback
@@ -438,12 +439,34 @@ impl TestRunner {
         (regenerated, times)
     }
 
-    /// Regenerates the part `opened` from the start with the trace at `level`.
-    fn regenerate_opened(&self, test: &PartTest, opened: OpenedPart, level: TraceLevel) -> Regenerated {
+    /// Regenerates the part of `test` once with the trace at [`TraceLevel::Calls`] on the CPU time of the thread, and
+    /// returns every call of an intersection in it with its time and counters (see [`crate::IntersectionCall`]), in
+    /// the order of the features. Neither expectations nor snapshots are checked: the run of the test does that.
+    ///
+    /// # Errors
+    /// A text for the developer if the part file cannot be read or is refused.
+    ///
+    /// # Cost
+    /// One regeneration of the part at the cost of the trace at `Calls`: two readings of the clock per call of an
+    /// intersection and one addition per count; the recording holds two entries per call until it is read.
+    pub fn calls(&self, test: &PartTest) -> Result<Vec<IntersectionCall>, String> {
+        let PartSource::File(path) = &test.source;
+        let content = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let opened = read_part(&content).map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
+        let regenerated = self.regenerate_opened(test, opened, TraceLevel::Calls, thread_cpu_clock);
+        Ok(regenerated
+            .records
+            .iter()
+            .flat_map(|record| IntersectionCall::of(&test.name, record))
+            .collect())
+    }
+
+    /// Regenerates the part `opened` from the start with the trace at `level` on the clock `clock`.
+    fn regenerate_opened(&self, test: &PartTest, opened: OpenedPart, level: TraceLevel, clock: Clock) -> Regenerated {
         let sink = Arc::new(BugFiles::new(self.bugs.clone(), test.name.clone()));
         let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
         let records = Arc::new(Mutex::new(Records::default()));
-        part.set_trace(level, Some(records.clone()), monotonic_clock);
+        part.set_trace(level, Some(records.clone()), clock);
         let result = part.regenerate(0);
         part.set_trace(TraceLevel::Off, None, monotonic_clock);
         let records = std::mem::take(&mut records.lock().unwrap_or_else(PoisonError::into_inner).0);

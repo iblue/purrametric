@@ -150,6 +150,16 @@ Neben den Teilen laufen die Tests des Schnitts zweier Faces (SSI-Tests) unter `k
 
 Ein Test kann ein Budget haben: `[budget]` mit Obergrenzen für Zähler (`surface_evaluations = 20000`, Name des Zählers in snake_case, Summe über den Test) und Zeiten (`[budget.time_ms]` mit `"Fillet 1" = 30` je Feature eines Part-Tests, `time_ms = 12.0` für den Schnitt eines SSI-Tests). Ein Zähler über seiner Grenze lässt den Test überall scheitern. Eine Zeit wird nur auf Wunsch geprüft, mit `--perf` im Release-Build (`cargo run --release -p pm-testing -- run --perf`, auf einer Maschine, auf der sonst nichts läuft), als Median von 5 Läufen ohne Trace, und scheitert erst 15 % über dem Budget; Zeiten unter 10 ms werden nicht geprüft. Ohne `--perf` wird jede Zeit einmal gemessen und gegen ihr Budget gemeldet (`over budget`), ohne dass der Test scheitert: Das Urteil vor einem Commit hängt nicht von der Last der Maschine ab. `run` nennt je Test Zeit und Budget. Ein Budget wird nie freigegeben, sondern in der Datei des Tests geändert.
 
+Die letzte Zeile von `run` nennt die Summe der Feature-Zeiten aller Part-Tests des Laufs (ohne Trace, einmal gemessen), das Maß eines ganzen Laufs.
+
+Die Zeit und die Zähler jedes einzelnen Schnitts misst `calls`: Es baut das Teil jedes Part-Tests einmal mit dem Trace auf der Stufe `Calls`, auf der jeder Aufruf eines Schnitts zweier Flächen und einer Kurve mit einer Fläche ein Span mit den Arten beider Objekte und dem Weg der Suche ist, und misst ihn in CPU-Zeit des Threads (die Last anderer Prozesse geht kaum ein). Je Art nennt es Anzahl, Summe, Median, p95 und Maximum, die Aufrufe über dem Ziel eines Aufrufs (20 ms für zwei Flächen, 5 ms für Kurve × Fläche) nach Arten und Weg gruppiert und die langsamsten Aufrufe mit Test, Feature und Zählern. Es urteilt nicht; alle Part-Tests dauern etwa 20 s.
+
+```sh
+cargo run --release -p pm-testing -- calls                 # alle Part-Tests, die 10 langsamsten Aufrufe je Art
+cargo run --release -p pm-testing -- calls --worst 30 bugs # die Tests unter bugs/, die 30 langsamsten
+cargo run --release -p pm-testing -- calls --json > a.json # jeder Aufruf als JSON, um zwei Läufe zu vergleichen
+```
+
 Ein Zähler mehr als 10 % über dem Snapshot lässt einen Test scheitern. Ist die Mehrarbeit gewollt (z. B. ein billiger Schritt öfter statt eines teuren), gibt `approve` mit den Namen der Tests sie frei; jeder andere Fehlschlag bleibt einer.
 
 Ein neuer Part-Test entsteht im Tab `Debug` mit „Als Test speichern“ oder mit `cargo run -p pm-testing -- new <feature>/<name> --description "…" < teil.part.json`. Beides schreibt das Teil und eine `<name>.test.toml` mit den aus dem Ergebnis vorgeschlagenen Erwartungen (`[fails]` mit `feature` und `error` für ein Teil, das scheitern muss; `[[bodies]]` mit `name`, Anzahlen, `volume`, `area`, `centroid`). Die Werte von Hand prüfen, am besten gegen ausgerechnete, dann freigeben. Ein Teil aus einem von Hand geschriebenen FeatureScript-Programm (in der Form der Library) liefert `cargo run -p pm-testing -- translate < programm.fs > teil.part.json`. Der Dev-Server lädt geänderte Dateien unter `apps/web/server` nicht neu; nach einer Änderung dort ihn neu starten.
