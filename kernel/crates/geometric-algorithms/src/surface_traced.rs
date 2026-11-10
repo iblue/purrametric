@@ -42,16 +42,23 @@
 //!    that end in one. With Q = σ · II_b − II_a in an orthonormal basis of the common tangent plane (σ the sign of n_a
 //!    · n_b), its eigenvalues λ₁, λ₂ (|λ₁| ≤ |λ₂|) and w_i = √(2 · tol / |λ_i|), how far the surfaces stay within the
 //!    tolerance along each eigenvector, and D half the diagonal of the space of the region: farther apart than the
-//!    tolerance there, `NotConverged`; w₁ and w₂ at least D, `Coincident`; only w₁, `Tangential` (unless a touch
+//!    tolerance there, an undecided region; w₁ and w₂ at least D, `Coincident`; only w₁, `Tangential` (unless a touch
 //!    explains it, see the deviations); Q definite, an
 //!    isolated point `Touching`, without a closed branch that lies in the ball of radius w₂ around it (a cut shallower
-//!    than the tolerance), and `NotConverged` if a branch ends there; Q indefinite, two branches cross: a point
+//!    than the tolerance), and an undecided region if a branch ends there; Q indefinite, two branches cross: a point
 //!    `Junction`. Its four half directions x (Q(x, x) = 0) each have the zone s₀ = √(tol / |Q · x|), in which the
 //!    surfaces lie within the tolerance across the branch; the half directions without a traced branch are traced
 //!    from a seed at s₀ along them, a branch that passes the crossing within the tolerance is split there, and every
 //!    branch ends there with its zone of touch, in which its exact points are the foot of its guide.
 //! 6. **Assembling** into branches with both curves in the parameter planes as sides of the intersection curve, always
 //!    `Transversal`, in the order of their seeds; before them the touches along rims, `Tangential`.
+//! 7. **Undecided regions** instead of a failure of the whole call: the pairs (or pieces) still open where the
+//!    subdivision reaches [`SUBDIVISION_MAX_PAIRS`], the step of a branch whose exit the corrector does not find, a
+//!    candidate of a singular point that nothing resolves (with the ends of the branches at it), and a piece of a rim
+//!    whose zeros cannot be found are each a region of both parameter planes with its reason
+//!    ([`crate::UncertainRegion`]). A branch that runs into a region ends on its rim at a point `Uncertain`, a start
+//!    point in one is not traced, and a leaf in one is not searched. Outside the regions the result is complete; the
+//!    caller decides whether a region concerns its faces.
 //!
 //! Deviations, where the documentation leaves the choice open:
 //! - A branch is cut at the parameter ranges of the region, not at its space, which only bounds the search: as the
@@ -968,10 +975,9 @@ impl CrossingAt {
 /// without bounds); `tol` > 0.
 ///
 /// # Errors
-/// [`IntersectionError::NotConverged`] if more than [`SUBDIVISION_MAX_PAIRS`] pairs are needed, the corrector fails at
-/// a point of exit or a seed beside a crossing, or a singular point is no point of both surfaces;
-/// [`IntersectionError::Coincident`] and [`IntersectionError::Tangential`] by the classification of singular
-/// points.
+/// [`IntersectionError::Coincident`] and [`IntersectionError::Tangential`] by the classification of singular points
+/// and the touches along curves nobody explains; what the search or tracing cannot decide is an undecided region of
+/// the result (step 7 of the module), no failure.
 ///
 /// # Cost
 /// The subdivision: two boxes and two cones per pair, about 2 · log₂(size / piece) levels until the cones separate;
@@ -2094,8 +2100,8 @@ impl<'s> Search<'s> {
     /// 60 ms more to fail as `NotConverged`.
     ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] if the subdivision needs more than [`SUBDIVISION_MAX_PAIRS`] pairs or
-    /// pieces; those of a candidate at the bottom ([`Search::bottom_touch`]) and of the intersections of the rims.
+    /// Those of a candidate at the bottom ([`Search::bottom_touch`]) and of the intersections of the rims; beyond
+    /// [`SUBDIVISION_MAX_PAIRS`] pairs or pieces the open ones are undecided regions.
     fn start_points(
         &self,
         zones: &[KnownTouch],

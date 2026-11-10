@@ -157,9 +157,9 @@ impl Search<'_> {
     /// no gain; per call the exact enclosures were the cost.
     ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] beyond the limits of the nodes above, and where a root along a rim is not
-    /// found; those of a candidate at the bottom ([`Search::bottom_touch`]) and of the general intersection of a
-    /// line ([`Search::line_starts`]).
+    /// Those of a candidate at the bottom ([`Search::bottom_touch`]) and of the general intersection of a line
+    /// ([`Search::line_starts`]); beyond the limits of the nodes above the open pieces, and where a root along a rim
+    /// is not found its piece of the rim, are undecided regions.
     ///
     /// # Cost Per node a cut patch (about a microsecond: de Casteljau and the cone of the normal of a bicubic patch)
     /// and a projection onto the implicit side in closed form, for those near it a signed distance and a cone; an
@@ -760,7 +760,8 @@ impl Search<'_> {
     /// so that a line with an exact answer never takes a zone of a patch; the lines of a blend are rims on a patch.
     ///
     /// # Errors
-    /// Those of [`closed_roots`]; [`IntersectionError::NotConverged`] where the join of the roots of the level fails.
+    /// Those of [`closed_roots`]; [`IntersectionError::NotConverged`] where the join of the roots of the level fails,
+    /// which the caller makes an undecided region of the rim.
     ///
     /// # Cost
     /// That of [`closed_roots`], else of [`Search::level_roots`] and two evaluations of f per pair of roots.
@@ -804,7 +805,7 @@ impl Search<'_> {
     /// monotonicity, which can miss a second zero in it.
     ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] where the refinement of a root fails.
+    /// None in fact: where the refinement of a root fails, the zone is an undecided region of the rim.
     ///
     /// # Cost
     /// Per zone of the patch a few hundred evaluations of a cubic and of d (the cover, [`patch_zones`]), the cone of
