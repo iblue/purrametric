@@ -1055,15 +1055,33 @@ impl Way<'_> {
     }
 }
 
-/// Whether and where a branch leaves the parameter ranges between two nodes of its guide ([`Search::exit`]).
+/// Whether and where a branch leaves the parameter ranges, or runs into an undecided region, between two nodes of its
+/// guide ([`Search::exit`]).
 #[derive(Debug)]
 enum Exit {
     /// It stays within them.
     Inside,
-    /// It leaves them at the point, through the bound of the side with the index (as in the limits of the search).
-    At(GuidePoint, Side, usize),
+    /// It leaves them, or enters the region, at the point.
+    At(GuidePoint, Leaving),
+    /// It enters the undecided region with the index, but the corrector finds no point on its rim: the branch ends at
+    /// the node before the step.
+    Before(usize),
     /// It leaves them, but the corrector finds no point on the bound.
     Undecided,
+}
+
+/// The fractions of a straight step over which it lies in a rectangle of an undecided region, and the side of the
+/// rectangle (the parameter and its value) through which it enters, none where it starts inside
+/// ([`Search::region_entry`]).
+type Slab = (f64, f64, Option<(ParameterAxis, f64)>);
+
+/// Through what a branch leaves (see [`Exit::At`]).
+#[derive(Clone, Copy, Debug)]
+enum Leaving {
+    /// The bound of the range of the side with the index (as in the limits of the search).
+    Bound(Side, usize),
+    /// The rim of the undecided region with the index.
+    Region(usize),
 }
 
 /// How the point is found where a branch leaves the parameter range of a surface between two nodes of its guide
@@ -4172,48 +4190,62 @@ impl<'s> Search<'s> {
                     // crossing, which lies on it within the tolerance, and is one with it.
                     continue;
                 }
-                let exit = match self.exit(&w[0], &w[1]) {
-                    Exit::Inside => None,
-                    Exit::At(q, side, index) => Some((q, side, index)),
+                // Tracing ends at the node before the step in the undecided region `region`, on its rim, unless the
+                // pieces end before that node.
+                let before = |region: usize| match self.cut(curve, direction, k, w[0].t) {
+                    Some((end, at)) => Stop::Singular(end, at),
+                    None => Stop::Uncertain(w[0].t, region),
+                };
+                let (q, leaving) = match self.exit(&w[0], &w[1]) {
+                    Exit::Inside => continue,
+                    Exit::At(q, leaving) => (q, leaving),
+                    Exit::Before(region) => return before(region),
                     Exit::Undecided => {
-                        // The corrector finds no point where the step leaves a range: tracing gives up at the node
-                        // before the step, the rim of the region over it, unless the pieces end before that node.
+                        // The corrector finds no point where the step leaves a range: tracing gives up, and the step
+                        // is an undecided region.
                         if let Some((end, at)) = self.cut(curve, direction, k, w[0].t) {
                             return Stop::Singular(end, at);
                         }
                         let step = [w[0].point(), w[1].point()];
-                        let region = self.undecided_over(&step, UncertainReason::Tracing);
-                        return Stop::Uncertain(w[0].t, region);
+                        return before(self.undecided_over(&step, UncertainReason::Tracing));
                     }
                 };
-                if let Some((q, side, index)) = exit {
-                    let ascending = compare_exact(
-                        w[0].t,
-                        w[1].t,
-                        "parameters of neighbouring nodes of the guide, ordered by the walk",
-                    ) != Ordering::Greater;
-                    let (lo, hi) = if ascending { (w[0].t, w[1].t) } else { (w[1].t, w[0].t) };
-                    let i = if side == Side::A { 0 } else { 1 };
-                    let boundary = |t: f64| Stop::Boundary(t, self.limits[i][index]);
-                    let Some((end, at)) = self.cut(curve, direction, k, w[1].t) else {
-                        let t = self
-                            .exit_at_hint(&whole, &q, side, index, (lo, hi))
-                            .unwrap_or_else(|| project(&whole, q.position, lo, hi).0);
-                        return boundary(t);
+                let ascending = compare_exact(
+                    w[0].t,
+                    w[1].t,
+                    "parameters of neighbouring nodes of the guide, ordered by the walk",
+                ) != Ordering::Greater;
+                let (lo, hi) = if ascending { (w[0].t, w[1].t) } else { (w[1].t, w[0].t) };
+                let stop = |t: f64| match leaving {
+                    Leaving::Bound(side, index) => {
+                        let i = if side == Side::A { 0 } else { 1 };
+                        Stop::Boundary(t, self.limits[i][index])
+                    }
+                    Leaving::Region(region) => Stop::Uncertain(t, region),
+                };
+                // The parameter of the exit on the curve over (lo, hi): at a point of the hints on a bound, otherwise
+                // the foot of the exit, within the tolerance only where `close` asks for it.
+                let at_exit = |(lo, hi): (f64, f64), close: bool| {
+                    let hint = match leaving {
+                        Leaving::Bound(side, index) => self.exit_at_hint(&whole, &q, side, index, (lo, hi)),
+                        Leaving::Region(_) => None,
                     };
-                    // The curve ends before the end of the step: the exit counts where the step holds it before
-                    // that end, within the tolerance of the pieces up to there.
-                    let exit = step_before_end(direction, (lo, hi), end).and_then(|(lo, hi)| {
-                        self.exit_at_hint(&whole, &q, side, index, (lo, hi)).or_else(|| {
-                            let (t, distance) = project(&whole, q.position, lo, hi);
-                            match classify(distance, self.tol) {
-                                Comparison::Less | Comparison::Within => Some(t),
-                                Comparison::Greater => None,
-                            }
-                        })
-                    });
-                    return exit.map_or(Stop::Singular(end, at), boundary);
-                }
+                    hint.or_else(|| {
+                        let (t, distance) = project(&whole, q.position, lo, hi);
+                        match classify(distance, self.tol) {
+                            Comparison::Less | Comparison::Within => Some(t),
+                            Comparison::Greater => (!close).then_some(t),
+                        }
+                    })
+                };
+                let Some((end, at)) = self.cut(curve, direction, k, w[1].t) else {
+                    let t = at_exit((lo, hi), false).expect("the foot is taken where the exit need not be close");
+                    return stop(t);
+                };
+                // The curve ends before the end of the step: the exit counts where the step holds it before that end,
+                // within the tolerance of the pieces up to there.
+                let exit = step_before_end(direction, (lo, hi), end).and_then(|range| at_exit(range, true));
+                return exit.map_or(Stop::Singular(end, at), stop);
             }
             let last = chunk.nodes()[chunk.nodes().len() - 1];
             // Back at the seed, which the chunk says: the reason Loop alone is also the end of the range of a surface
@@ -4386,19 +4418,32 @@ impl<'s> Search<'s> {
                 }
             }
         }
+        let straight_at = |f: f64| GuidePoint {
+            position: from.position + (to.position - from.position) * f,
+            uv_a: from.uv_a + (to.uv_a - from.uv_a) * f,
+            uv_b: from.uv_b + (to.uv_b - from.uv_b) * f,
+        };
+        // An undecided region the step enters before it leaves the ranges ends the branch on the rim of the region.
+        if let Some((f, side, axis, value, region)) = self.region_entry(from, to)
+            && first.as_ref().is_none_or(|x| earlier(f, x.0))
+        {
+            return match self
+                .pair
+                .correct_with(straight_at(f), Condition::Parameter { side, axis, value })
+            {
+                Ok(q) => Exit::At(q, Leaving::Region(region)),
+                Err(_) => Exit::Before(region),
+            };
+        }
         let Some((f, side, index, at)) = first else {
             return Exit::Inside;
         };
         let (straight, axis, value) = match at {
-            ExitAt::Pole(q) => return Exit::At(q, side, index),
+            ExitAt::Pole(q) => return Exit::At(q, Leaving::Bound(side, index)),
             ExitAt::Corrected { straight, axis, value } => (straight, axis, value),
         };
         let start = if straight {
-            GuidePoint {
-                position: from.position + (to.position - from.position) * f,
-                uv_a: from.uv_a + (to.uv_a - from.uv_a) * f,
-                uv_b: from.uv_b + (to.uv_b - from.uv_b) * f,
-            }
+            straight_at(f)
         } else {
             from.interpolate(to, f)
         };
@@ -4406,9 +4451,77 @@ impl<'s> Search<'s> {
             .pair
             .correct_with(start, Condition::Parameter { side, axis, value })
         {
-            Ok(q) => Exit::At(q, side, index),
+            Ok(q) => Exit::At(q, Leaving::Bound(side, index)),
             Err(_) => Exit::Undecided,
         }
+    }
+
+    /// Where the straight way from `from` to `to` in both parameter planes first enters an undecided region found so
+    /// far from outside it: the fraction of the step, the side, the parameter and its value of the side of the
+    /// rectangle it crosses there (the later of its entries into both rectangles of the region), and the index of the
+    /// region. Empty where it enters none, or `from` lies in one already.
+    ///
+    /// Decision: the straight way, as the first test of the bounds of the ranges takes it, not the piece of the guide:
+    /// a branch that clips a corner of a region between two nodes passes it. The region says that the search decided
+    /// nothing there; a branch traced through its corner is still a branch.
+    ///
+    /// # Cost
+    /// O(regions), without an evaluation.
+    fn region_entry(&self, from: &GuideNode, to: &GuideNode) -> Option<(f64, Side, ParameterAxis, f64, usize)> {
+        let reason = "fractions of a step against the rectangle of an undecided region, a choice of the march: the \
+                      rectangle is the decision";
+        let order = |x: f64, y: f64| compare_exact(x, y, reason);
+        // The fractions over which the straight way in one plane lies in `rect`, with the parameter and the value of
+        // the side through which it enters (none where it starts inside).
+        let slab = |x0: Vec2, x1: Vec2, rect: Box2| -> Option<Slab> {
+            let (mut enter, mut leave, mut crossed) = (0.0, 1.0, None);
+            for line in ParameterAxis::ALL {
+                let k = line.index();
+                let (c0, c1) = (x0.component(k), x1.component(k));
+                let (lo, hi) = (rect.min.component(k), rect.max.component(k));
+                match order(c0, c1) {
+                    Ordering::Equal => {
+                        if order(c0, lo) == Ordering::Less || order(c0, hi) == Ordering::Greater {
+                            return None;
+                        }
+                    }
+                    rising => {
+                        let (into, out) = if rising == Ordering::Less { (lo, hi) } else { (hi, lo) };
+                        let (t_in, t_out) = ((into - c0) / (c1 - c0), (out - c0) / (c1 - c0));
+                        if order(t_in, enter) == Ordering::Greater {
+                            enter = t_in;
+                            crossed = Some((line, into));
+                        }
+                        leave = smaller_exact(leave, t_out, reason);
+                    }
+                }
+            }
+            (order(enter, leave) != Ordering::Greater).then_some((enter, leave, crossed))
+        };
+        let mut first: Option<(f64, Side, ParameterAxis, f64, usize)> = None;
+        for (k, r) in self.uncertain.borrow().iter().enumerate() {
+            let (Some((in_a, out_a, crossed_a)), Some((in_b, out_b, crossed_b))) =
+                (slab(from.uv_a, to.uv_a, r.uv_a), slab(from.uv_b, to.uv_b, r.uv_b))
+            else {
+                continue;
+            };
+            let (f, crossed) = if order(in_a, in_b) == Ordering::Less {
+                (in_b, crossed_b.map(|(axis, value)| (Side::B, axis, value)))
+            } else {
+                (in_a, crossed_a.map(|(axis, value)| (Side::A, axis, value)))
+            };
+            // Inside both rectangles from the start, or out of one before it is in the other.
+            let Some((side, axis, value)) = crossed else {
+                continue;
+            };
+            if order(f, smaller_exact(out_a, out_b, reason)) == Ordering::Greater {
+                continue;
+            }
+            if first.is_none_or(|x| order(f, x.0) == Ordering::Less) {
+                first = Some((f, side, axis, value, k));
+            }
+        }
+        first
     }
 
     /// True if `p` lies within the tolerance of a pole that ends the range of one of the surfaces.
@@ -6920,7 +7033,7 @@ mod tests {
         let search = Search::new(&plane, &sphere, &region(&plane, &sphere), &Hints::default(), TOL).expect("a search");
         let from = node_by_the_pole(&plane, 0.0, -0.04);
         let to = node_by_the_pole(&plane, 0.0, 0.003);
-        let Exit::At(q, side, index) = search.exit(&from, &to) else {
+        let Exit::At(q, Leaving::Bound(side, index)) = search.exit(&from, &to) else {
             panic!("an exit");
         };
         assert_eq!((side, index), (Side::B, 2), "the lower bound of v on the sphere");
@@ -8512,6 +8625,72 @@ mod tests {
         let deep = 0.01;
         let x = traced(&a, &sheet(-1.0, 1.0, -deep, 1.0), &r, &Hints::default(), TOL).expect("traced");
         assert_eq!(x.branches.len(), 1, "{x:?}");
+    }
+
+    /// U3: the floor against the sheet z = x − 0.5, whose branch is the line x = 0.5 across the floor, with a region
+    /// over y in [0.4, 0.6] about the branch that the search is told it does not decide.
+    #[test]
+    fn a_branch_ends_at_the_rim_of_an_uncertain_region() {
+        let (a, b) = (floor(), sheet(0.0, 1.0, -0.5, 0.0));
+        let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let space = Box3::new(Vec3::new(-2.0, -2.0, -2.0), Vec3::new(2.0, 2.0, 2.0));
+        let r = SearchRegion {
+            uv_a: unit,
+            uv_b: unit,
+            space,
+        };
+        let hints = Hints::default();
+        let mut search = Search::new(&a, &b, &r, &hints, TOL).expect("the ranges overlap");
+        search.way = Way::General;
+        let undecided = Box2::new(Vec2::new(0.4, 0.4), Vec2::new(0.6, 0.6));
+        search.undecided(undecided, undecided, space, UncertainReason::MinimumSize);
+        let x = search.traced(&hints).expect("an intersection");
+        assert_eq!(x.uncertain.len(), 1);
+        assert_eq!(x.branches.len(), 2, "{x:?}");
+        // Each branch ends at the region on the side of its rectangle it crosses, and at the range on the other end.
+        let mut at_rim = Vec::new();
+        for raw in &x.branches {
+            let ends = [raw.t0, raw.t1].map(|t| raw.pcurve_a.eval(t));
+            let k = raw
+                .uncertain
+                .iter()
+                .position(Option::is_some)
+                .expect("an end in the region");
+            assert_eq!(raw.uncertain[k], Some(0));
+            assert_eq!(raw.uncertain[1 - k], None);
+            let y = ends[k].y;
+            assert!((y - 0.4).abs() < 1e-9 || (y - 0.6).abs() < 1e-9, "the end at y = {y}");
+            let far = ends[1 - k].y;
+            assert!(
+                far.abs() < 1e-9 || (far - 1.0).abs() < 1e-9,
+                "the other end at y = {far}"
+            );
+            at_rim.push(y);
+        }
+        assert!(
+            (at_rim[0] - at_rim[1]).abs() > 0.1,
+            "one branch on each side: {at_rim:?}"
+        );
+        // Outside the region the same as the intersection over a range that leaves it out.
+        let below = SearchRegion {
+            uv_a: Box2::new(Vec2::ZERO, Vec2::new(1.0, 0.4)),
+            ..r
+        };
+        let alone = traced_generally(&a, &b, &below, &hints, TOL).expect("an intersection");
+        assert_eq!(alone.branches.len(), 1);
+        let lower = x
+            .branches
+            .iter()
+            .find(|raw| [raw.t0, raw.t1].iter().all(|&t| raw.pcurve_a.eval(t).y < 0.5))
+            .expect("the branch below the region");
+        let ends = |raw: &Raw| {
+            let mut e = [raw.t0, raw.t1].map(|t| raw.curve.eval(t));
+            e.sort_by(|p, q| p.y.total_cmp(&q.y));
+            e
+        };
+        for (p, q) in ends(lower).iter().zip(ends(&alone.branches[0]).iter()) {
+            assert!(p.dist(*q) < TOL, "{p:?} against {q:?}");
+        }
     }
 
     #[test]

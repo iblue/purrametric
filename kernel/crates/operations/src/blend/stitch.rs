@@ -49,7 +49,7 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Convexity, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, SearchRegion,
+    BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, PointKind, SearchRegion,
 };
 use pm_geometry::{Curve, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
@@ -698,8 +698,17 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 .surface
                 .intersect(face.surface(), &search, &hints, tol)
                 .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
-            // Per branch, whether it becomes a cut: what the rule for the undecided regions asks of the branches.
+            // Per branch, whether it becomes a cut that needs an end in an undecided region: what the rule for the
+            // regions asks of the branches. A cut is kept where it lies on the face (`lies_beyond_its_face`), so an end
+            // of it beside the face is no end of an edge; one on the face would be.
             let mut used = vec![false; x.branches.len()];
+            let needs_end_in_region = |branch: &IntersectionBranch| match branch.ends {
+                BranchEnds::Open(s, e) => [s, e].iter().any(|&k| {
+                    let p = &x.points[k];
+                    matches!(p.kind, PointKind::Uncertain(_)) && face.classify(p.uv_b) != Containment::Outside
+                }),
+                BranchEnds::Closed => false,
+            };
             for (index, branch) in x.branches.iter().cloned().enumerate() {
                 // A branch whose middle lies on the rim of the piece runs along that curve of the sheet within the
                 // tolerances: it is that curve, no cut.
@@ -747,7 +756,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                         }
                     })),
                 };
-                used[index] = true;
+                used[index] = needs_end_in_region(&branch);
                 cuts.push(SewCut {
                     piece: i,
                     other: SewOther::Face(f),
@@ -763,7 +772,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 });
             }
             // The search reaches beyond the face (its box, grown up to the sheet): a region the intersection left
-            // undecided beside the face, at which no cut ends, concerns nothing of it.
+            // undecided beside the face, at which no cut ends on the face, concerns nothing of it.
             settle_uncertain(&x, [None, Some(face)], tol, |k| used[k])
                 .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
         }
