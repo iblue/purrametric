@@ -69,7 +69,7 @@
         "CurveEvaluations": 414,
         "LeafCopies": 6,
         "Projections": 16,
-        "SurfaceEvaluations": 346,
+        "SurfaceEvaluations": 345,
         "SurfaceIntersections": 1
       }
     },
@@ -109,7 +109,7 @@
         "QuadratureIntervals": 10,
         "RootSteps": 1060,
         "SubdivisionPairs": 125,
-        "SurfaceEvaluations": 4062,
+        "SurfaceEvaluations": 4051,
         "SurfaceIntersections": 18
       }
     }

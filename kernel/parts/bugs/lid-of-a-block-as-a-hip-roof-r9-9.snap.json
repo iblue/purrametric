@@ -65,7 +65,7 @@
         "Projections": 1872,
         "QuadratureIntervals": 4,
         "RootSteps": 3776,
-        "SurfaceEvaluations": 6067,
+        "SurfaceEvaluations": 6053,
         "SurfaceIntersections": 22
       }
     }

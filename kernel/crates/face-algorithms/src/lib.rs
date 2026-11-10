@@ -335,6 +335,11 @@ pub trait FaceAlgorithmsFaceRef {
     /// resolution divided by a bound of the surface's stretch over the face and the point, where that is finer.
     /// Without loops every point is inside.
     ///
+    /// # Preconditions
+    /// (u, v) lies in the domain of the surface ([`pm_geometry::SurfaceEval::domain`]): the surface is evaluated
+    /// there. A place of the parameter plane that need not be a point of the surface, e.g. one beyond the box of the
+    /// loops, is asked with [`FaceAlgorithmsFaceRef::try_lies_within`].
+    ///
     /// # Errors
     /// None; a sum other than 0 and −1 (an overlapping face, an open loop) or degenerate paths after
     /// [`CLASSIFY_MAX_RETRIES`] moves are bugs ([`pm_errors::BugKind::Inconsistent`]).
@@ -379,6 +384,43 @@ pub trait FaceAlgorithmsFaceRef {
     /// # Cost
     /// As for [`FaceAlgorithmsFaceRef::classify`].
     fn try_classify(self, uv: Vec2) -> Option<Containment>;
+
+    /// Whether the face lies within the box `reach` of the parameter plane, which holds its loops
+    /// ([`pm_oriented_geometry::OrientedFaceRef::uv_box`]), so that a place beyond that box is outside the face
+    /// without classifying it: true on a surface without periods where the place beyond the box, as far beyond its
+    /// upper corner as the box is wide and high, lies outside the face. False where the face reaches beyond its loops
+    /// (the face around a hole, a face without loops), where the surface has a period, and where the box is
+    /// unbounded. Empty where every path to the place is degenerate: a face without area, whose paths run along its
+    /// lanes.
+    ///
+    /// The place is decided by the crossings of a path to it alone, as [`FaceAlgorithmsFaceRef::classify`] decides a
+    /// point off the boundary, and the surface is not evaluated there: the place may lie beyond the domain of the
+    /// surface, e.g. beyond the data of a blend surface, which end a strip beyond its face.
+    ///
+    /// # Preconditions
+    /// `reach` holds the curves of all lanes of the face in the parameter plane.
+    ///
+    /// # Errors
+    /// None; a sum of crossings other than 0 and −1 is a bug ([`pm_errors::BugKind::Inconsistent`]).
+    ///
+    /// # Cost
+    /// On a surface without periods one classification without the search for the boundary in space; O(1) otherwise.
+    fn try_lies_within(self, reach: Box2) -> Option<bool>;
+
+    /// [`FaceAlgorithmsFaceRef::try_lies_within`] for the region the planned loops `loops` would bound on the surface
+    /// of this face with its facing. Used before a face is split: whether a loop beyond the box of the planned ones
+    /// falls into the piece they bound is then decided by that box.
+    ///
+    /// # Preconditions
+    /// As for [`FaceAlgorithmsFaceRef::classify_against`]; `reach` holds the curves of all lanes of `loops`
+    /// ([`pm_oriented_geometry::OrientedFaceRef::spec_uv_box`]).
+    ///
+    /// # Errors
+    /// As for [`FaceAlgorithmsFaceRef::try_lies_within`].
+    ///
+    /// # Cost
+    /// As for [`FaceAlgorithmsFaceRef::try_lies_within`].
+    fn try_lies_within_against(self, loops: &[LoopSpec], reach: Box2) -> Option<bool>;
 
     /// The distance from `p` to the trimmed face, if it is below `bound`: to the foot on the surface where that lies in
     /// the face, otherwise to the nearest edge. With `bound` at infinity this is the distance, e.g. to compare two
@@ -807,6 +849,14 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn try_classify(self, uv: Vec2) -> Option<Containment> {
         classify::attempt_in(self, uv, None)
+    }
+
+    fn try_lies_within(self, reach: Box2) -> Option<bool> {
+        classify::lies_within(self, reach)
+    }
+
+    fn try_lies_within_against(self, loops: &[LoopSpec], reach: Box2) -> Option<bool> {
+        classify::lies_within(Against::new(self, loops), reach)
     }
 
     fn distance_below(self, p: Vec3, bound: f64) -> Option<f64> {

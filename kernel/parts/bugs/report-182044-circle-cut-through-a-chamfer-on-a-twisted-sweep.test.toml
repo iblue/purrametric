@@ -1,0 +1,22 @@
+description = "Bug report 2026-11-10-182044: a twisted sweep with an extruded boss, four edges rounded with r = 25 and three chamfered (18, 5, 40), then a circle of radius 46.5 cut 80 deep (Extrude 2). Reported: Extrude 2 aborts with a kernel bug, a blend surface evaluated beyond its data at u = 86.2 where they end at 76.4."
+
+# Checked: the circle is imprinted into the face of a chamfer whose surface does not fold (its supports are not
+# analytic, so it is a chord over the fit of its cross sections, not periodic across the edge). The box of the
+# circle on that face reaches within its own width of the end of the data of the surface, and whether the piece cut out
+# lies within the box of its loop was asked by classifying a place a box beyond it, where the surface was evaluated:
+# a violated precondition since the fit of a blend surface is data over a window. Decided in the parameter plane alone
+# now. The body is the one the kernel gave before that change: 26 faces, 68 edges, 44 vertices, the volume
+# 722471.58013 and the area 68908.89704 the same in twelve digits. The cut removes 207 686 of the 930 157 before it,
+# 38 % of the cylinder of the circle over its depth (543 188), a body about 30 thick under the circle. The part is
+# rolled back behind Extrude 2, as reported; the fillets after it are not part of the test.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 26
+edges = 68
+vertices = 44
+genus = 0
+volume = 722471.5801321164
+area = 68908.89703762221
+centroid = [-55.64708794107861, -19.84290202290039, 7.600657025294148]

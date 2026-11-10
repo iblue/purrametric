@@ -13,7 +13,7 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{PCurve, PCurveEval, Surface, SurfaceEval, representative_from};
+use pm_geometry::{PCurve, PCurveEval, SurfaceEval, representative_from};
 use pm_numerics::{
     Box2, DisjointSets, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range, Vec2, Vec3, clamp_exact, compare_exact,
     is_tangent_within, larger_exact, largest_tolerance, smaller_exact,
@@ -864,7 +864,8 @@ fn arc(world: &World, from: LaneId, to: LaneId) -> Vec<LaneSpec> {
 
 /// The loops of `piece` other than `except` whose middle of the first lane lies inside the region `planned` would
 /// bound: they fall into the new piece. On a surface without periods, if the region lies within the box of its loop
-/// (a point beyond the box is outside it), a middle outside that box is outside the region without classifying it:
+/// (a place beyond the box is outside it, [`FaceAlgorithmsFaceRef::try_lies_within_against`]), a middle outside that
+/// box is outside the region without classifying it:
 /// a new hole in a plate with thousands of holes then classifies only the loops near it. If instead the region is
 /// the outside of its loop (the plate around a hole cut into it), its complement, bounded by the loop run the other
 /// way, lies within the box: a middle outside the box is inside the region, and one within it is inside exactly when
@@ -887,7 +888,7 @@ fn arc(world: &World, from: LaneId, to: LaneId) -> Vec<LaneSpec> {
 ///   classified against that band, against which every copy gives the same answer. Without such loops nothing moves.
 ///
 /// # Cost
-/// A classification per loop whose middle neither the box nor the topology decides, plus one or two for the point
+/// A classification per loop whose middle neither the box nor the topology decides, plus one or two for the place
 /// beyond the box.
 fn loops_inside(
     world: &World,
@@ -911,14 +912,22 @@ fn loops_inside(
     if matches!(surface.periods(), (Some(_), Some(_))) && winding != (0, 0) {
         return loops_inside_band(face, ring, winding, except);
     }
+    // Where the place beyond the box is undecided, every path to it runs along the lanes: the loops bound no area, as
+    // for a probe.
     let region = [ring];
     let reach = face.spec_uv_box(&region);
-    let bounded = bounding_reach(surface, reach, |p| against(&region, p)).is_some();
+    let within_box = |loops: &[LoopSpec]| {
+        face.try_lies_within_against(loops, reach).unwrap_or_else(|| {
+            degenerate.set(true);
+            true
+        })
+    };
+    let bounded = within_box(&region);
     let complement = if bounded || surface.is_periodic() {
         None
     } else {
         let reversed = [region[0].reversed()];
-        bounding_reach(surface, reach, |p| against(&reversed, p)).map(|_| reversed)
+        within_box(&reversed).then_some(reversed)
     };
     let band = |probe: Vec2| -> Option<bool> {
         let (along, turns) = match (surface.periods(), winding) {
@@ -974,18 +983,6 @@ fn loops_inside(
     } else {
         Ok(inside)
     }
-}
-
-/// The box `reach` of the loops of a region if no point of the region lies outside it: on a surface without periods,
-/// where the point beyond the box (as far beyond its upper corner as the box is wide and high) is outside the region
-/// by `classify`. Empty if the region reaches beyond its loops (a face with holes only) or the surface has a period.
-///
-/// # Cost
-/// One classification on a surface without periods.
-fn bounding_reach(surface: &Surface, reach: Box2, classify: impl FnOnce(Vec2) -> Containment) -> Option<Box2> {
-    // A loop bounds an area, so its box has width and height, and this point lies beyond it.
-    let beyond = reach.max + (reach.max - reach.min);
-    (!surface.is_periodic() && reach.is_finite() && classify(beyond) == Containment::Outside).then_some(reach)
 }
 
 /// [`loops_inside`] for a planned loop `ring` that winds (`winding`) on a surface periodic in both directions: the
@@ -1271,8 +1268,9 @@ pub(crate) fn try_imprint_face(world: &mut World, face: FaceId, edges: &[Imprint
 /// stays where it is. Rejected: a probe off the middle alone, which only moves the place where a grid can fail.
 ///
 /// Classified is against the piece with fewer lanes, and a probe outside the box of that piece where the box bounds it
-/// ([`bounding_reach`]) is outside it without classifying: a hole cut into a plate with thousands of pending holes
-/// splits off either the disc or the plate, and only the probes near the disc are classified, against the disc.
+/// ([`FaceAlgorithmsFaceRef::try_lies_within`]) is outside it without classifying: a hole cut into a plate with
+/// thousands of pending holes splits off either the disc or the plate, and only the probes near the disc are
+/// classified, against the disc.
 /// Rejected: classifying against `new` always, which cost a classification against the whole plate per pending hole
 /// per hole, O(n² · k).
 ///
@@ -1300,16 +1298,8 @@ fn moved_chains<'a>(
         let near = match reach {
             Some(near) => near,
             None => {
-                let mut undecided = false;
-                let near = bounding_reach(face.surface(), face.uv_box(), |x| {
-                    face.try_classify(x).unwrap_or_else(|| {
-                        undecided = true;
-                        Containment::Outside
-                    })
-                });
-                if undecided {
-                    return Err(NoRing(face.id()));
-                }
+                let within = face.uv_box();
+                let near = face.try_lies_within(within).ok_or(NoRing(face.id()))?.then_some(within);
                 reach = Some(near);
                 near
             }

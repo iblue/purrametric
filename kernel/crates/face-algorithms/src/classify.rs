@@ -53,6 +53,9 @@ pub(crate) fn attempt_in<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Opti
 
 /// The shared classification query, returning inconsistent crossing counts to a caller planning an unfinished
 /// boundary. Created faces treat those counts as bugs through `attempt_in`.
+///
+/// # Preconditions
+/// `uv` lies in the domain of the surface: the boundary is decided at its point in space.
 pub(crate) fn query_in<'w, S: FaceSource<'w>>(
     source: S,
     uv: Vec2,
@@ -65,6 +68,51 @@ pub(crate) fn query_in<'w, S: FaceSource<'w>>(
     if let Some(boundary) = boundary_in_space(source, uv, index) {
         return Ok(Some(boundary));
     }
+    side_by_crossings(source, uv, index)
+}
+
+/// See [`crate::FaceAlgorithmsFaceRef::try_lies_within`]: the side of the place beyond the box `reach`, as far beyond
+/// its upper corner as the box is wide and high, by the crossings of its paths alone ([`side_by_crossings`]). On a
+/// surface without periods the lanes all lie in the box and the plane beyond it is connected, so that every place
+/// beyond the box lies on the side of this one.
+///
+/// Decision: the place is not evaluated on the surface. It is a place of the parameter plane, chosen for the paths to
+/// it, and need not be a point of the surface: a surface ends where its domain does (the data of a blend surface a
+/// strip beyond its face, a pole of a NURBS surface), and the box of a loop cut into a face reaches that end from
+/// within a box width of it. No lane lies within the tolerance of a place a box away in the parameter plane, which is
+/// all the decision of the boundary in space would tell.
+pub(crate) fn lies_within<'w, S: FaceSource<'w>>(source: S, reach: Box2) -> Option<bool> {
+    if source.loop_count() == 0 || source.surface().is_periodic() || !reach.is_finite() {
+        return Some(false);
+    }
+    Trace::count(Counter::Classifications, 1);
+    // A loop bounds an area, so its box has width and height, and this place lies beyond it.
+    let beyond = reach.max + (reach.max - reach.min);
+    let side = side_by_crossings(source, beyond, None).unwrap_or_else(|sum| {
+        inconsistent(
+            source,
+            format!("the crossings of the path to {beyond:?} beyond the box of a face sum to {sum}, neither 0 nor -1"),
+        )
+    });
+    side.map(|side| side == Containment::Outside)
+}
+
+/// The side of `uv` against the region of `source` by the signed crossings of a path to it in the parameter plane
+/// alone: inside where they sum to 0, outside at −1, the sum itself where it is neither; empty where every path is
+/// degenerate. Nothing is evaluated on the surface at `uv`.
+///
+/// # Preconditions
+/// `source` has a loop. `uv` lies off the boundary: [`boundary_in_space`] decided that before, or the caller knows it
+/// of a place beyond the box of the lanes.
+///
+/// # Cost
+/// O(lanes × shifts by periods) intersections in the parameter plane per path; only where all coarse paths fail, one
+/// Lipschitz bound of the surface and the paths again.
+fn side_by_crossings<'w, S: FaceSource<'w>>(
+    source: S,
+    uv: Vec2,
+    index: Option<&LaneIndex>,
+) -> Result<Option<Containment>, i32> {
     // Deviation: when every move on the first lane is degenerate, the next lanes serve as references in turn. The
     // left of every lane is inside, and moves along one straight lane stay on the line through it: a point on the
     // extension of that lane could not be classified from there. With an index the lanes nearest to the point come
@@ -95,13 +143,15 @@ pub(crate) fn query_in<'w, S: FaceSource<'w>>(
             // a Lipschitz bound L gives |S(p) - S(q)| <= L |p - q|, hence a parameter tolerance of LINEAR_RESOLUTION / L.
             // The bound is measured only after all coarse paths failed, and the boundary decision in space stays final.
             let surface = source.surface();
-            let range = source.uv_box().union(&Box2::from_points([uv]));
-            let domain = surface.domain(range).range;
+            let lanes = source.uv_box();
+            let domain = surface.domain(lanes.union(&Box2::from_points([uv]))).range;
             // Derivative bounds require a rectangle in the domain, which holds the point being classified. A surface
             // that ends where a face ends (the tip of a blend at a run-out) may have the box of the lanes reach beyond
             // it, by what the hull of a fitted lane overshoots: the bound over the part in the domain serves the paths
-            // in it.
-            if !domain.contains(uv) {
+            // in it. A point beyond the domain is no point of the surface; the bound serves the paths to it where it
+            // lies beyond the box of the lanes by more than the coarse tolerance: the paths meet lanes only in that
+            // box, whose part in the domain the rectangle holds, and none of them ends near a lane.
+            if !domain.contains(uv) && lanes.expanded(UV_CROSSING_TOL).contains(uv) {
                 return None;
             }
             let tol = parameter_step(LINEAR_RESOLUTION, surface.lipschitz(domain)?)?;

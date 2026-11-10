@@ -61,7 +61,7 @@
         "CurveEvaluations": 267,
         "LeafCopies": 4,
         "Projections": 7,
-        "SurfaceEvaluations": 213,
+        "SurfaceEvaluations": 212,
         "SurfaceIntersections": 1
       }
     },
@@ -72,7 +72,7 @@
         "CurveEvaluations": 329,
         "LeafCopies": 4,
         "Projections": 5,
-        "SurfaceEvaluations": 275
+        "SurfaceEvaluations": 274
       }
     },
     {
@@ -82,7 +82,7 @@
         "CurveEvaluations": 388,
         "LeafCopies": 4,
         "Projections": 8,
-        "SurfaceEvaluations": 343
+        "SurfaceEvaluations": 342
       }
     }
   ]

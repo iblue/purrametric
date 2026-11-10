@@ -74,7 +74,7 @@
         "LeafCopies": 6,
         "Projections": 504,
         "RootSteps": 15,
-        "SurfaceEvaluations": 673,
+        "SurfaceEvaluations": 670,
         "SurfaceIntersections": 5
       }
     },
@@ -89,7 +89,7 @@
         "NewtonSolves": 19,
         "Projections": 87,
         "RootSteps": 14,
-        "SurfaceEvaluations": 922,
+        "SurfaceEvaluations": 920,
         "SurfaceIntersections": 4
       }
     }

@@ -85,7 +85,7 @@
         "FaceIntersections": 15,
         "LeafCopies": 10,
         "Projections": 1403,
-        "SurfaceEvaluations": 1134,
+        "SurfaceEvaluations": 1132,
         "SurfaceIntersections": 15
       }
     },
@@ -110,7 +110,7 @@
         "FaceIntersections": 9,
         "LeafCopies": 7,
         "Projections": 614,
-        "SurfaceEvaluations": 1518,
+        "SurfaceEvaluations": 1516,
         "SurfaceIntersections": 9
       }
     },
@@ -130,7 +130,7 @@
         "FaceIntersections": 6,
         "LeafCopies": 7,
         "Projections": 66,
-        "SurfaceEvaluations": 1366,
+        "SurfaceEvaluations": 1360,
         "SurfaceIntersections": 6
       }
     },
@@ -147,7 +147,7 @@
         "Projections": 2362,
         "RootSteps": 7244,
         "SubdivisionPairs": 260,
-        "SurfaceEvaluations": 6408,
+        "SurfaceEvaluations": 6378,
         "SurfaceIntersections": 100
       }
     }

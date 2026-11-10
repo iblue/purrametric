@@ -2,6 +2,7 @@
 //! edges.
 
 use std::f64::consts::{FRAC_PI_2, SQRT_2, TAU};
+use std::sync::Arc;
 
 use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
@@ -10,7 +11,8 @@ use pm_geometric_algorithms::{
     Orientation, PointKind, SurfaceIntersection, UncertainReason, UncertainRegion,
 };
 use pm_geometry::{
-    Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, Surface, Torus,
+    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Law,
+    Line, Line2, NormalSide, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3};
@@ -373,6 +375,161 @@ fn planned_loops_classify_like_the_face_they_will_bound() {
         face.classify_against(&[], at(Vec3::new(5.0, 5.0, 1.0))),
         Containment::Inside
     );
+}
+
+/// The place beyond the box `reach` of the loops of a face that decides whether the face lies within that box: as far
+/// beyond its upper corner as the box is wide and high.
+fn beyond(reach: Box2) -> Vec2 {
+    reach.max + (reach.max - reach.min)
+}
+
+#[test]
+fn a_face_lies_within_the_box_of_its_loops_unless_it_reaches_beyond_them_or_its_surface_has_a_period() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let (top, disk) = holed(&mut world, body);
+    // The top around its hole lies inside its square, the disk inside its circle: as the place beyond the box says,
+    // which is a point of a plane and outside both.
+    for face in [top, disk] {
+        let face = world.face(face);
+        assert_eq!(face.try_lies_within(face.uv_box()), Some(true));
+        assert_eq!(face.classify(beyond(face.uv_box())), Containment::Outside);
+    }
+    let ring: Vec<LoopSpec> = world
+        .face(disk)
+        .loops()
+        .map(|l| LoopSpec {
+            lanes: l.lanes().map(|lane| lane.spec()).collect(),
+        })
+        .collect();
+    let face = world.face(top);
+    // The planned circle bounds the disk within its box; run the other way it bounds the plate around the hole, which
+    // reaches beyond it. Both as the place beyond the box is classified.
+    let around = [ring[0].reversed()];
+    let reach = face.spec_uv_box(&ring);
+    assert_eq!(face.try_lies_within_against(&ring, reach), Some(true));
+    assert_eq!(face.try_lies_within_against(&around, reach), Some(false));
+    let place = beyond(reach);
+    assert_eq!(face.classify_against(&ring, place), Containment::Outside);
+    assert_eq!(face.classify_against(&around, place), Containment::Inside);
+    // Without loops the face covers its surface.
+    assert_eq!(face.try_lies_within_against(&[], face.spec_uv_box(&[])), Some(false));
+    // The mantle of a cylinder goes around: no box in the parameter plane bounds it.
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let mantle = world.body(body).faces().next().expect("faces");
+    assert_eq!(mantle.try_lies_within(mantle.uv_box()), Some(false));
+}
+
+/// A rectangle `range` of the parameter plane of `surface` as a sheet of one face: its sides lines in the parameter
+/// plane, counter-clockwise from the lower corner, their edges the curves those lines describe on the surface.
+fn uv_sheet(world: &mut World, surface: &Surface, range: Box2) -> FaceId {
+    let body = world.add_body(BodyKind::Sheet, name(10));
+    let shell = world.add_shell(body);
+    let corners = [
+        range.min,
+        Vec2::new(range.max.x, range.min.y),
+        range.max,
+        Vec2::new(range.min.x, range.max.y),
+    ];
+    let vertices: Vec<VertexId> = corners
+        .iter()
+        .map(|c| world.add_vertex(surface.eval(c.x, c.y), None, None))
+        .collect();
+    let lanes = (0..corners.len())
+        .map(|i| {
+            let j = (i + 1) % corners.len();
+            let side = corners[j] - corners[i];
+            let pcurve = PCurve::Line2(Line2::new(corners[i], side.normalized().expect("a side with a length")));
+            let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), pcurve.clone())));
+            let edge = world.add_edge(
+                curve,
+                0.0,
+                side.length(),
+                Some(vertices[i]),
+                Some(vertices[j]),
+                None,
+                None,
+            );
+            LaneSpec {
+                edge,
+                direction: Direction::Along,
+                pcurve,
+            }
+        })
+        .collect();
+    world.add_face(
+        shell,
+        surface.clone(),
+        Facing::Outward,
+        name(100),
+        None,
+        vec![LoopSpec { lanes }],
+    )
+}
+
+/// The chamfer of the offsets 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10) as a procedural surface:
+/// its data over [0, 10], the range of its edge.
+fn box_chamfer() -> BlendSurface {
+    let plane =
+        |origin: Vec3, normal: Vec3| Surface::Plane(Plane::new(Frame::new(origin, normal, Vec3::X).expect("a frame")));
+    let front = plane(Vec3::ZERO, -Vec3::Y);
+    let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+    let corner = Vec3::new(0.0, 0.0, 10.0);
+    let seeds = [&front, &top].map(|s| s.uv_of(corner, Vec2::ZERO).expect("a point of a plane"));
+    BlendSurface::new(
+        BlendSupport::Surface(front, NormalSide::Negative),
+        BlendSupport::Surface(top, NormalSide::Negative),
+        Arc::new(BlendSection::Chamfer(Law::Constant(2.0), Law::Constant(2.0))),
+        Curve::Line(Line::new(corner, Vec3::X)),
+        0.0,
+        10.0,
+        BlendStart::Edge(seeds),
+    )
+    .expect("a chord between two perpendicular planes")
+}
+
+#[test]
+fn a_face_lies_within_its_box_where_the_place_beyond_the_box_is_no_point_of_its_surface() {
+    // A face over u in [2, 9] of a chamfer whose data end at u = 10 (bug report 2026-11-10-182044: a circle cut into
+    // the face of a chamfer within its own width of the end of the data of the surface). The place beyond its box lies
+    // at u = 16, where the surface has no point; the face lies within its box all the same, as on the surface extended
+    // over that place, where the place is a point outside the face.
+    let range = Box2::new(Vec2::new(2.0, -0.5), Vec2::new(9.0, 0.5));
+    let chamfer = box_chamfer();
+    let place = beyond(range);
+    assert!(
+        place.x > chamfer.data_range().1,
+        "beyond the data {:?}",
+        chamfer.data_range()
+    );
+    let extended = chamfer.extended(0.0, 20.0);
+    for (surface, a_point) in [(chamfer, false), (extended, true)] {
+        let surface = Surface::Blend(Arc::new(surface));
+        let mut world = World::new();
+        let sheet = uv_sheet(&mut world, &surface, range);
+        let face = world.face(sheet);
+        assert_eq!(
+            face.try_lies_within(range),
+            Some(true),
+            "a point of the surface: {a_point}"
+        );
+        if a_point {
+            assert_eq!(face.classify(place), Containment::Outside);
+        }
+        // A point of the face itself is classified on both surfaces alike.
+        assert_eq!(face.classify(Vec2::new(5.0, 0.1)), Containment::Inside);
+    }
+}
+
+#[test]
+#[should_panic(expected = "evaluated within its data")]
+fn classifying_a_place_beyond_the_domain_of_the_surface_is_a_violated_precondition() {
+    let range = Box2::new(Vec2::new(2.0, -0.5), Vec2::new(9.0, 0.5));
+    let surface = Surface::Blend(Arc::new(box_chamfer()));
+    let mut world = World::new();
+    let sheet = uv_sheet(&mut world, &surface, range);
+    world.face(sheet).classify(beyond(range));
 }
 
 #[test]

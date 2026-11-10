@@ -82,7 +82,7 @@
         "LeafCopies": 10,
         "Projections": 198,
         "RootSteps": 24,
-        "SurfaceEvaluations": 1031,
+        "SurfaceEvaluations": 1025,
         "SurfaceIntersections": 6
       }
     },
@@ -101,7 +101,7 @@
         "QuadratureIntervals": 394,
         "RootSteps": 5859,
         "SubdivisionPairs": 1088,
-        "SurfaceEvaluations": 33110,
+        "SurfaceEvaluations": 33101,
         "SurfaceIntersections": 36
       }
     }

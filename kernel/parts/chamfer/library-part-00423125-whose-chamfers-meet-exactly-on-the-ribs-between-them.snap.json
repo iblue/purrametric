@@ -217,7 +217,7 @@
         "FaceIntersections": 288,
         "LeafCopies": 4,
         "Projections": 4532,
-        "SurfaceEvaluations": 13258,
+        "SurfaceEvaluations": 12648,
         "SurfaceIntersections": 288
       }
     },
@@ -232,7 +232,7 @@
         "NewtonSteps": 8,
         "Projections": 180404,
         "RootSteps": 8,
-        "SurfaceEvaluations": 108855,
+        "SurfaceEvaluations": 108704,
         "SurfaceIntersections": 5043
       }
     }
