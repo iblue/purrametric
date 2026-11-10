@@ -82,7 +82,7 @@ use pm_numerics::{
 use pm_trace::{Counter, Module, Trace, TraceValue};
 
 use crate::approximation::HigherDerivativeBounds;
-use crate::bernstein::{Coordinates, Patch, Segment, cross_product_cone, derivative_coefficient_ranges};
+use crate::bernstein::{Coordinates, Patch, cross_product_cone, derivative_coefficient_ranges};
 use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law, MIN_CHORD_WIDTH, SupportSide};
 use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, line, points, stations};
 use crate::circle::Circle;
@@ -542,6 +542,28 @@ impl VectorSpace for SectionShape {
         x: Vec3::ZERO,
         y: Vec3::ZERO,
     };
+}
+
+/// The number of coordinates of a [`SectionShape`]: three vectors in space.
+const SHAPE_COORDINATES: usize = 9;
+
+impl SectionShape {
+    /// The shape with the coordinates `c` in the order of [`Coordinates::coordinates`].
+    fn of_coordinates(c: [f64; SHAPE_COORDINATES]) -> SectionShape {
+        SectionShape {
+            centre: Vec3::new(c[0], c[1], c[2]),
+            x: Vec3::new(c[3], c[4], c[5]),
+            y: Vec3::new(c[6], c[7], c[8]),
+        }
+    }
+}
+
+impl Coordinates<SHAPE_COORDINATES> for SectionShape {
+    /// The centre, then X, then Y, each x, y, z.
+    fn coordinates(self) -> [f64; SHAPE_COORDINATES] {
+        let c = [self.centre, self.x, self.y].map(|v| v.coordinates());
+        std::array::from_fn(|d| c[d / 3][d % 3])
+    }
 }
 
 /// A chunk of the fit of a blend surface over [lo, hi] of u: the core over [t0, t1], or a stretch beyond one of its
@@ -3928,8 +3950,11 @@ impl BlendSurface {
     /// A conversion to Bézier points and four steps of de Casteljau, no allocation.
     fn span_net(&self, a: f64, b: f64) -> Option<SpanNet> {
         let (chunk, ra, rb) = self.span_in_chunk(a, b)?;
+        let piece = chunk.shape.piece((ra + rb) / 2.0);
+        let breaks = chunk.shape.breaks();
         Some(SpanNet::of(
-            &chunk.spline.segment(chunk.spline.piece((ra + rb) / 2.0)),
+            &chunk.shape.bezier_ranges(piece),
+            (breaks[piece], breaks[piece + 1]),
             ra,
             rb,
         ))
@@ -4026,16 +4051,28 @@ impl BlendSurface {
                 *slot = arc.across((x, y), k);
             }
         }
-        let reach = sqrt(largest_exact(
-            across.iter().flatten().map(|r| r.dot(*r)),
-            0.0,
-            "squared lengths of one net, the largest of which bounds them; a tie changes nothing",
-        ));
+        // The noise of a coefficient of the product: the errors of the net, each times the other factor with its own
+        // error, and the roundings of the cone itself ([`NET_ROUNDINGS`]), with A and B of the net (the placement keeps
+        // lengths up to the rounding counted there).
+        let up = UpperBound::new;
+        let along_size = net
+            .rates
+            .iter()
+            .map(|r| UpperBound::length(r.centre) + UpperBound::length(r.x) + UpperBound::length(r.y))
+            .fold(UpperBound::ZERO, UpperBound::larger);
+        let across_size = net
+            .points
+            .iter()
+            .map(|p| UpperBound::length(p.x) + UpperBound::length(p.y))
+            .fold(UpperBound::ZERO, UpperBound::larger);
+        let noise = net.rate_rounding * (across_size + net.point_rounding)
+            + along_size * net.point_rounding
+            + up(NET_ROUNDINGS * f64::EPSILON / 2.0) * (along_size * across_size);
         cross_product_cone::<QUARTER_NORMAL_POINTS>(
             (PIECE_DEGREE - 1, ARC_DEGREE),
             (PIECE_DEGREE, ARC_DEGREE),
             |i1, j1, i2, j2| along[i1][j1].cross(across[i2][j2]),
-            net.rate_rounding * reach,
+            noise.value(),
         )
     }
 }
@@ -4050,59 +4087,79 @@ const ARC_POINTS: usize = ARC_DEGREE + 1;
 /// ([`BlendSurface::quarter_cone`]): of the degree (2 · [`PIECE_DEGREE`] − 1, 2 · [`ARC_DEGREE`]).
 const QUARTER_NORMAL_POINTS: usize = 2 * PIECE_DEGREE * (2 * ARC_DEGREE + 1);
 
-/// A bound of the rounding of a Bernstein coefficient of the derivative of a piece, in units of the rounding of the
-/// largest coordinate of the piece: the conversion to Bézier points and the difference of two of them round the
-/// position some twenty times, the steps of de Casteljau and the sum over M′, X′ and Y′ add about as much to the rate.
-/// The next power of two above that count. It bounds the rounding of the data (the coefficients as computed in a long
-/// chain), not of a bound, so the bounds rounded outward do not replace it.
-const RATE_ROUNDING: f64 = 64.0;
+/// The roundings of a coefficient of the numerator of the normal over a span and a quarter
+/// ([`BlendSurface::quarter_cone`]) beyond those of the net, in units u = 2⁻⁵³ of A · B, with A the largest sum
+/// |M′| + |X′| + |Y′| of a rate of the net and B the largest sum |X| + |Y| of a point, counted at the formulas: the
+/// placement, a product with an orthogonal matrix, errs by √3 γ₃ of the length of a vector; a coefficient of W · S_u,
+/// w M′ + c X′ + s Y′ with |w|, |c|, |s| ≤ 1, by γ₄ (|M′| + |X′| + |Y′|), and one of W · S_v, c Y − s X, by
+/// γ₂ (|X| + |Y|); a cross product by 2 γ₂ of the product of the lengths; a coefficient of the product
+/// ([`cross_product_cone`]) sums up to fifteen pairs with weights that sum to 1, each weight a ratio of binomials and
+/// a product of two (three roundings) and its product with the pair (one), so γ₁₈ of the largest pair. Together
+/// (√3 γ₃ + γ₄) + (√3 γ₃ + γ₂) + 2 γ₂ + γ₁₈ ≈ 38.4u; rounded up for the second order of the γ and the products of the
+/// errors of both factors with each other. Follows from the formulas of the cone and the degrees.
+const NET_ROUNDINGS: f64 = 48.0;
 
 /// The control net of the fit of the cross section over a span of u.
 ///
-/// Invariant: `points` and `rates` are the Bernstein coefficients of the same polynomial piece over the same range,
-/// and of its derivative; `rate_rounding` bounds the rounding of `rates`. Established by [`SpanNet::of`].
+/// Invariant: `points` and `rates` lie within `point_rounding` and `rate_rounding` of the Bernstein coefficients of
+/// the piece of the datum over the span ([`Pieces::bezier_ranges`]) and of its derivative: per coefficient the sum of
+/// the distances of M, X and Y (of M′, X′ and Y′) from theirs. Established by [`SpanNet::of`].
 ///
 /// # Cost
-/// 1.2 KB, `Copy`, no allocation.
+/// 0.8 KB, `Copy`, no allocation.
 #[derive(Clone, Copy, Debug)]
 struct SpanNet {
     /// The control points of the cross section over the span.
-    points: [SectionPoint; PIECE_POINTS],
+    points: [SectionShape; PIECE_POINTS],
     /// The Bernstein coefficients of the derivative by u over the span, the hodograph of the piece cut to the span and
     /// not the differences of `points`: these are as wide as the span and lose all digits the position has beyond its
     /// width, where de Casteljau on the hodograph only forms convex combinations.
-    rates: [SectionPoint; PIECE_DEGREE],
-    /// A bound of the rounding of a coordinate of `rates`, in their unit.
-    rate_rounding: f64,
+    rates: [SectionShape; PIECE_DEGREE],
+    /// A bound of |ΔM| + |ΔX| + |ΔY| of a point of `points` from the exact one, in mm.
+    point_rounding: UpperBound,
+    /// A bound of |ΔM′| + |ΔX′| + |ΔY′| of a rate of `rates` from the exact one, in mm per unit of u.
+    rate_rounding: UpperBound,
 }
 
 impl SpanNet {
-    /// The net of `piece`, a piece that is not rational, over [a, b] ⊆ its range.
+    /// The net over [a, b] of the piece over `range` with the Bézier points `points`, as ranges that hold those of the
+    /// datum ([`Pieces::bezier_ranges`]): the piece and its hodograph cut to [a, b] on ranges rounded outward
+    /// ([`derivative_coefficient_ranges`]), their midpoints as the net and the reach of the ranges from them as its
+    /// rounding. So the bound of the rounding comes from the data, the coefficients of the piece, however the
+    /// conversion and the cut are conditioned.
     ///
     /// # Preconditions
-    /// `piece` is a whole piece of a [`Pieces`] over a range of positive width.
+    /// [a, b] ⊆ `range`, which has a positive width.
     ///
     /// # Cost
-    /// Four steps of de Casteljau, no allocation.
-    fn of(piece: &Segment<SectionPoint>, a: f64, b: f64) -> SpanNet {
-        let rates = piece.hodograph();
-        let size = sqrt(largest_exact(
-            piece.hull().map(|p| p.dot(p)),
-            0.0,
-            "squared lengths of one piece, the largest of which bounds it; a tie changes nothing",
-        ));
-        let (cut, cut_rates) = (piece.subdivided(a, b), rates.subdivided(a, b));
+    /// A hodograph on ranges and two cuts on midpoints of the piece and of its hodograph, no allocation.
+    fn of(points: &[[Range; SHAPE_COORDINATES]; PIECE_POINTS], range: (f64, f64), a: f64, b: f64) -> SpanNet {
         let mut net = SpanNet {
-            points: [SectionPoint::ZERO; PIECE_POINTS],
-            rates: [SectionPoint::ZERO; PIECE_DEGREE],
-            rate_rounding: RATE_ROUNDING * f64::EPSILON * size * PIECE_DEGREE as f64 / (piece.t1 - piece.t0),
+            points: [SectionShape::ZERO; PIECE_POINTS],
+            rates: [SectionShape::ZERO; PIECE_DEGREE],
+            point_rounding: UpperBound::ZERO,
+            rate_rounding: UpperBound::ZERO,
         };
-        for (slot, point) in net.points.iter_mut().zip(cut.hull()) {
-            *slot = point;
-        }
-        for (slot, rate) in net.rates.iter_mut().zip(cut_rates.hull()) {
-            *slot = rate;
-        }
+        derivative_coefficient_ranges::<SHAPE_COORDINATES, 2>(points, range, (a, b), |k, coefficients| {
+            let (slots, rounding) = if k == 0 {
+                (&mut net.points[..], &mut net.point_rounding)
+            } else {
+                (&mut net.rates[..], &mut net.rate_rounding)
+            };
+            for (slot, ranges) in slots.iter_mut().zip(coefficients) {
+                let middles = ranges.map(|r| (r.lo() + r.hi()) / 2.0);
+                let reach: [UpperBound; SHAPE_COORDINATES] = std::array::from_fn(|d| ranges[d].reach_from(middles[d]));
+                // The sum of the lengths of the reaches of M, X and Y.
+                let off = (0..3)
+                    .map(|v| {
+                        let r = &reach[3 * v..3 * v + 3];
+                        (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).root()
+                    })
+                    .sum();
+                *rounding = rounding.larger(off);
+                *slot = SectionShape::of_coordinates(middles);
+            }
+        });
         net
     }
 }
@@ -4616,10 +4673,10 @@ impl SurfaceEval for BlendSurface {
 
     /// ∂uⁱ ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + cos⁽ʲ⁾ v · X⁽ⁱ⁾ + sin⁽ʲ⁾ v · Y⁽ⁱ⁾ on a circle, at most δⱼ₀ · |M⁽ⁱ⁾| + √(|X⁽ⁱ⁾|² +
     /// |Y⁽ⁱ⁾|²) by the inequality of Cauchy and Schwarz (cos² + sin² = 1); on a chord S = M + v · X, so δⱼ₀ · (|M⁽ⁱ⁾| +
-    /// |v| · |X⁽ⁱ⁾|) + δⱼ₁ · |X⁽ⁱ⁾|. The derivatives of M, X and Y from the hodographs of the control points of the fit
-    /// over each span of `region` in u, derived over the whole span of the fit that holds it and cut to the part on
-    /// ranges rounded outward ([`derivative_coefficient_ranges`]), whose hulls hold them; every bound rounded up
-    /// ([`UpperBound`]). The placement is rigid and keeps every length. The fourth ∞ where `region` holds more than one
+    /// |v| · |X⁽ⁱ⁾|) + δⱼ₁ · |X⁽ⁱ⁾|. The derivatives of M, X and Y from the hodographs of the Bézier points of the piece
+    /// of the fit that holds each span of `region` in u, as ranges that hold those of its coefficients, the datum
+    /// ([`Pieces::bezier_ranges`]), derived over the whole piece and cut to the part on ranges rounded outward
+    /// ([`derivative_coefficient_ranges`]), whose hulls hold them; every bound rounded up ([`UpperBound`]). The placement is rigid and keeps every length. The fourth ∞ where `region` holds more than one
     /// span of the fit, at whose joins a third derivative may jump. A range of u without width (a cross section) takes
     /// the bounds of the span that holds it. Empty where a span lies outside the fit.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
@@ -4635,19 +4692,15 @@ impl SurfaceEval for BlendSurface {
                 Ordering::Less | Ordering::Greater => (w[0], w[1]),
             };
             let (chunk, ra, rb) = self.span_in_chunk(a, b)?;
-            // The whole span of the fit that holds the part: derived whole, then cut.
-            let (_, x, y) = chunk.spline.span_numbered((ra + rb) / 2.0);
-            let hull = chunk.hull_over(x, y);
-            let mut points = [[Range::point(0.0); 9]; PIECE_POINTS];
-            for (slot, p) in points.iter_mut().zip(&hull) {
-                let c = [p.centre, p.x, p.y].map(|v| v.coordinates());
-                *slot = std::array::from_fn(|d| Range::point(c[d / 3][d % 3]));
-            }
+            // The whole piece of the fit that holds the part: derived whole, then cut.
+            let piece = chunk.shape.piece((ra + rb) / 2.0);
+            let (x, y) = (chunk.shape.breaks()[piece], chunk.shape.breaks()[piece + 1]);
+            let points = chunk.shape.bezier_ranges::<SHAPE_COORDINATES>(piece);
             let part = (
                 larger_exact(ra, x, "a part within its span; a tie changes nothing"),
                 smaller_exact(rb, y, "a part within its span; a tie changes nothing"),
             );
-            derivative_coefficient_ranges::<9, 5>(&points, (x, y), part, |k, coefficients| {
+            derivative_coefficient_ranges::<SHAPE_COORDINATES, 5>(&points, (x, y), part, |k, coefficients| {
                 for c in coefficients {
                     centre[k] = centre[k].larger(UpperBound::length_over([c[0], c[1], c[2]]));
                     let along = if chord {
@@ -4868,6 +4921,7 @@ mod tests {
     use std::f64::consts::PI;
 
     use super::*;
+    use crate::bernstein::Segment;
     use crate::blend::{Blended, NormalSide, Sample};
     use crate::circle::Circle;
     use crate::cylinder::Cylinder;
@@ -7143,7 +7197,7 @@ mod tests {
                 for arc in quarter_arcs(&angle_spans(0.3, 0.3 + TAU)) {
                     let cone = b.quarter_cone(&net, &arc);
                     let general = b
-                        .patch(w[0], w[1], &arc, &net.points)
+                        .patch(w[0], w[1], &arc, &b.span_hull(w[0], w[1]).expect("a span of the fit"))
                         .normal_coefficients([false; 4])
                         .cone();
                     assert_eq!(cone.is_all(), general.is_all(), "both say something or neither");
@@ -7210,7 +7264,9 @@ mod tests {
             .collect();
         let piece = Segment::polynomial(0.0, 1.0, &points);
         let (a, e) = (0.4, 0.4 + 1e-7);
-        let net = SpanNet::of(&piece, a, e);
+        let exact: [[Range; SHAPE_COORDINATES]; PIECE_POINTS] =
+            std::array::from_fn(|k| points[k].shape().coordinates().map(Range::point));
+        let net = SpanNet::of(&exact, (0.0, 1.0), a, e);
         let arc = QuarterArc::new(-1e-7, 1e-7);
         let cone = box_round().quarter_cone(&net, &arc);
         assert!(cone.half_angle() < 0.2, "the cone says something: {cone:?}");
@@ -7240,8 +7296,11 @@ mod tests {
         let scale = PIECE_DEGREE as f64 / (e - a);
         for (k, rate) in net.rates.iter().enumerate() {
             let off = (net.points[k + 1] - net.points[k]) * scale - *rate;
-            assert!(sqrt(off.dot(off)) <= 1e-9, "rate {k}: {rate:?}");
-            assert!(net.rate_rounding > 0.0);
+            assert!(
+                off.centre.length() + off.x.length() + off.y.length() <= 1e-9,
+                "rate {k}: {rate:?}"
+            );
+            assert!(net.rate_rounding.value() > 0.0 && net.point_rounding.value() > 0.0);
         }
     }
 

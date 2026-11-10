@@ -260,7 +260,7 @@ num.isolate | depth 1: 2 parts of reach h = 0.79617, L·h + ε = 2.38852: 0 excl
 num.isolate | depth 2: 4 parts of reach h = 0.39809, L·h + ε = 1.19426: 4 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.0977639897216527e0: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.0977639897216636e0: 0 places, 0 points
 ssi.roots | 21 rims of leaves, 7 zeros of the distance along them
 ssi.clean | 9 start points, 8 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
@@ -486,7 +486,7 @@ num.isolate | depth 1: 2 parts of reach h = 0.78540, L·h + ε = 2.35619: 0 excl
 num.isolate | depth 2: 4 parts of reach h = 0.39270, L·h + ε = 1.17810: 4 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.2297625021281031e0: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.2297625021281133e0: 0 places, 0 points
 ssi.roots | 24 rims of leaves, 7 zeros of the distance along them
 ssi.clean | 9 start points, 8 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
@@ -747,8 +747,8 @@ num.isolate | depth 1: 2 parts of reach h = 0.79617, L·h + ε = 2.38852: 0 excl
 num.isolate | depth 2: 4 parts of reach h = 0.39809, L·h + ε = 1.19426: 4 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 6.014788885380518e-1: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 6.732614484435007e-2: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 6.01478888538064e-1: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 6.732614484436233e-2: 0 places, 0 points
 ssi.roots | 25 rims of leaves, 7 zeros of the distance along them
 ssi.clean | 9 start points, 8 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
@@ -975,8 +975,8 @@ num.isolate | depth 1: 2 parts of reach h = 0.79617, L·h + ε = 2.38852: 0 excl
 num.isolate | depth 2: 4 parts of reach h = 0.39809, L·h + ε = 1.19426: 4 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 6.830332810504944e-1: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 6.731167832899847e-2: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 6.830332810505056e-1: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 6.731167832900972e-2: 0 places, 0 points
 ssi.roots | 28 rims of leaves, 7 zeros of the distance along them
 ssi.clean | 9 start points, 8 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
@@ -1479,7 +1479,7 @@ num.isolate | depth 0: 1 parts of reach h = 0.78540, L·h + ε = 2.35619: 0 excl
 num.isolate | depth 1: 2 parts of reach h = 0.39270, L·h + ε = 1.17810: 2 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 8.633647835809481e-1: 4 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 8.633647835809535e-1: 4 places, 0 points
 ssi.roots | 63 rims of leaves, 15 zeros of the distance along them
 ssi.clean | 17 start points, 17 after merging those within the tolerance
 num.newton | 2 unknowns, target 8.09e-9
@@ -1632,7 +1632,7 @@ num.isolate | depth 0: 1 parts of reach h = 0.39270, L·h + ε = 1.17810: 0 excl
 num.isolate | depth 1: 2 parts of reach h = 0.19635, L·h + ε = 0.58905: 2 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 3.7904153354395914e-1: 6 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 3.790415335439702e-1: 6 places, 1 points
 ssi.roots | 15 rims of leaves, 4 zeros of the distance along them
 ssi.clean | 5 start points, 5 after merging those within the tolerance
 num.newton | 2 unknowns, target 6.31e-9
@@ -1849,9 +1849,9 @@ ssi.rim | circle r=2.9999999999999996 along v over [0.7854, 1.1781] at u = 13.03
 num.isolate | depth 0: 1 parts of reach h = 0.19635, L·h + ε = 0.58905: 1 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.886961976984778e-1: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.969246926415852e-1: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.783666310349567e-2: 5 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.886961976984809e-1: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.969246926415883e-1: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.783666310349877e-2: 5 places, 0 points
 ssi.roots | 48 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
@@ -2047,8 +2047,8 @@ ssi.rim | circle r=3 along v over [-0.7854, -0.3927] at u = 13.0346, f = d ∘ C
 num.isolate | depth 0: 1 parts of reach h = 0.19635, L·h + ε = 0.58905: 1 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 5.23439121638437e-1: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.783617919322843e-2: 8 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 5.234391216384473e-1: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.783617919322901e-2: 8 places, 0 points
 ssi.roots | 57 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
@@ -3316,8 +3316,8 @@ num.find-in | 0: t = 0.76760568, f = -5.404e-2
 4: t = 0.78562403, f = 2.012e-16
 5: t = 0.78562403, f = -1.336e-16
 ssi.rim-done | zeros at t = [0.767606, 0.803642]
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 6.889397935265866e-1: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 5.0458506478906155e-3: 2 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 6.88939793526591e-1: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 5.045850647894924e-3: 2 places, 1 points
 ssi.roots | 192 rims of leaves, 47 zeros of the distance along them
 ssi.clean | 49 start points, 48 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.72e-9
@@ -4581,8 +4581,8 @@ num.find-in | 0: t = 0.76760568, f = -5.404e-2
 21: t = 0.78562403, f = -4.463e-11
 22: t = 0.78562403, f = -4.441e-16
 ssi.rim-done | zeros at t = [0.767606, 0.803642]
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 7.575178768929034e-1: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 7.362393442315143e-2: 1 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 7.575178768929219e-1: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 7.362393442316997e-2: 1 places, 1 points
 ssi.roots | 193 rims of leaves, 46 zeros of the distance along them
 ssi.clean | 48 start points, 47 after merging those within the tolerance
 num.newton | 2 unknowns, target 2.52e-10
@@ -4641,7 +4641,7 @@ ssi.skip | start at [3.40792130837957, 23.04901160575105, 30.854508555588843] li
 ssi.skip | start at [3.350177725471834, 23.00795607348668, 30.745877614834825] lies on a branch already traced
 ssi.skip | start at [3.068017430068319, 22.864887141750216, 30.1969085189084] lies on a branch already traced
 ssi.skip | start at [2.7325891793872072, 22.832228802668087, 29.503187662224686] lies on a branch already traced
-ssi.skip | start at [2.5805602561440493, 22.875549903196177, 29.172702506816425] lies on a branch already traced
+ssi.skip | start at [2.5805602561440537, 22.875549903196173, 29.172702506816428] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along intersection of blend along line and cone r=90.39229704714376 half angle=0.9308286015285332 x torus R=71.7979174964218 r=3: no closed form applies to this position
@@ -5210,7 +5210,7 @@ num.isolate | depth 0: 1 parts of reach h = 0.78540, L·h + ε = 2.35619: 0 excl
 num.isolate | depth 1: 2 parts of reach h = 0.39270, L·h + ε = 1.17810: 2 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 9.308309671928964e-1: 4 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 9.3083096719292e-1: 4 places, 0 points
 ssi.roots | 71 rims of leaves, 16 zeros of the distance along them
 ssi.clean | 18 start points, 18 after merging those within the tolerance
 num.newton | 2 unknowns, target 5.53e-9
@@ -5335,8 +5335,8 @@ num.isolate | depth 0: 1 parts of reach h = 0.39270, L·h + ε = 1.17810: 0 excl
 num.isolate | depth 1: 2 parts of reach h = 0.19635, L·h + ε = 0.58905: 2 excluded, 0 halved, 0 leaves (width 3.33e-5)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 3.790679169895818e-1: 6 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.280856887875557e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 3.7906791698959397e-1: 6 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.280856887887718e-3: 0 places, 0 points
 ssi.roots | 15 rims of leaves, 3 zeros of the distance along them
 ssi.clean | 4 start points, 4 after merging those within the tolerance
 num.newton | 2 unknowns, target 4.42e-9

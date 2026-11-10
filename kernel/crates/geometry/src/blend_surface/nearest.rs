@@ -11,10 +11,13 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Box2, Box3, BoxTree, Range, Roots, Vec2, Vec3, clamp_exact, compare_exact, larger_exact, smaller_exact,
+    Box2, Box3, BoxTree, Range, Roots, UpperBound, Vec2, Vec3, clamp_exact, compare_exact, larger_exact, smaller_exact,
 };
 
-use super::{BlendSurface, CHORD_PLACE_REACH, SectionCircle, SectionFit, SectionPoint, section_derivatives};
+use super::{
+    BlendSurface, CHORD_PLACE_REACH, SHAPE_COORDINATES, SectionCircle, SectionFit, SectionPoint, section_derivatives,
+};
+use crate::bernstein::derivative_coefficient_ranges;
 use crate::eval::SurfaceEval;
 use crate::pieces::PIECE_POINTS;
 use crate::surface::foot;
@@ -36,8 +39,9 @@ pub const BLEND_FOOT_HALVINGS: usize = 3;
 ///
 /// Invariant: `spans` ascend in u, share their ends and cover the range of the spline of the chunk; `boxes` holds the
 /// box of the surface over each span and every v, at its index, and `tree` is built over `boxes`; `centre_points`
-/// holds the Bézier points of the centres M over each span, at its index, and `centre_tree` is built over the boxes of
-/// the centres of the spans ([`BlendSurface::spine_foot`]). Established by
+/// holds the Bézier points of the centres M over each span, at its index, `centre_rounding` a bound of their distance
+/// from those of the datum ([`centre_rounding_of`]), and `centre_tree` is built over the boxes of the centres of the
+/// spans ([`BlendSurface::spine_foot`]). Established by
 /// [`SpanIndex::new`]; it depends only on the chunk, as the cache that holds it needs.
 ///
 /// # Cost
@@ -50,6 +54,7 @@ pub(super) struct SpanIndex {
     boxes: Vec<Box3>,
     pub(super) tree: BoxTree,
     pub(super) centre_points: Vec<[Vec3; PIECE_POINTS]>,
+    pub(super) centre_rounding: Vec<UpperBound>,
     pub(super) centre_tree: BoxTree,
 }
 
@@ -89,12 +94,14 @@ impl SpanIndex {
         let mut spans = Vec::with_capacity(ends.len() - 1);
         let mut boxes = Vec::with_capacity(ends.len() - 1);
         let mut centre_points = Vec::with_capacity(ends.len() - 1);
+        let mut centre_rounding = Vec::with_capacity(ends.len() - 1);
         for w in ends.windows(2) {
             let segment = fit.spline.segment_over(w[0], w[1]);
             let mut centres = [Vec3::ZERO; PIECE_POINTS];
             for (slot, p) in centres.iter_mut().zip(segment.hull()) {
                 *slot = p.centre;
             }
+            centre_rounding.push(centre_rounding_of(fit, &centres, (w[0], w[1])));
             centre_points.push(centres);
             boxes.push(segment.hull().fold(Box3::empty(), |b, p| {
                 b.union(&if chord {
@@ -147,8 +154,42 @@ impl SpanIndex {
             spans,
             boxes,
             centre_points,
+            centre_rounding,
         }
     }
+}
+
+/// A bound of the distance of the Bézier points `centres` of the centres M over the span `span` of the fit, as computed,
+/// from those of the datum: the piece of the fit that holds the span as ranges that hold its exact Bézier points
+/// ([`crate::pieces::Pieces::bezier_ranges`]), cut to the span on ranges rounded outward
+/// ([`derivative_coefficient_ranges`]), which hold the exact Bézier points of the centres over the span (over a range
+/// that holds it, the ends of its fractions rounded outward); the largest length of the reach of those ranges from
+/// the points. For the bounds of the rounding of the search of the foot ([`BlendSurface::spine_foot`]).
+///
+/// # Cost
+/// A conversion of the piece to Bézier points with the sums of their magnitudes and a cut on midpoints, no allocation.
+pub(super) fn centre_rounding_of(fit: &SectionFit, centres: &[Vec3; PIECE_POINTS], span: (f64, f64)) -> UpperBound {
+    let piece = fit.shape.piece((span.0 + span.1) / 2.0);
+    let breaks = fit.shape.breaks();
+    let shape = fit.shape.bezier_ranges::<SHAPE_COORDINATES>(piece);
+    let ranges: [[Range; 3]; PIECE_POINTS] = shape.map(|p| [p[0], p[1], p[2]]);
+    let mut rounding = UpperBound::ZERO;
+    derivative_coefficient_ranges::<3, 1>(&ranges, (breaks[piece], breaks[piece + 1]), span, |_, cut| {
+        for (point, range) in centres.iter().zip(cut) {
+            rounding = rounding.larger(reach_length(range, *point));
+        }
+    });
+    rounding
+}
+
+/// The length of the largest offset from `point` to a point of the box `ranges`, rounded up.
+pub(super) fn reach_length(ranges: &[Range; 3], point: Vec3) -> UpperBound {
+    let r = [
+        ranges[0].reach_from(point.x),
+        ranges[1].reach_from(point.y),
+        ranges[2].reach_from(point.z),
+    ];
+    (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).root()
 }
 
 /// A place of the search: u, the nearest place v on the arc at u ([`SectionCircle::nearest_in`]) and whether it is

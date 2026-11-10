@@ -324,10 +324,11 @@ fn largest_coordinate(p: Vec3) -> f64 {
 /// (1 − nu).
 const TAYLOR_ROUNDINGS: f64 = 48.0;
 
-/// An absolute bound of what the subnormal numbers add to the errors of [`bernstein_of`]: a product below 2⁻¹⁰²² loses
-/// its relative accuracy, by at most half the least subnormal number; a thousand such roundings in the terms of one
-/// coefficient (2⁻¹⁰), each 2⁻¹⁰⁷⁵, stay below 2⁻¹⁰⁶⁴ = 2⁻¹⁰²² · 2⁻⁵² · 2¹⁰. Follows from the format.
-const UNDERFLOW: f64 = f64::MIN_POSITIVE * f64::EPSILON * 1024.0 / 2.0;
+/// An absolute bound of what the subnormal numbers add to the errors of a sum of products counted at its formula
+/// ([`bernstein_of`], [`crate::pieces::Pieces::bezier_ranges`]): a product below 2⁻¹⁰²² loses its relative accuracy,
+/// by at most half the least subnormal number; a thousand such roundings in the terms of one result (2⁻¹⁰), each
+/// 2⁻¹⁰⁷⁵, stay below 2⁻¹⁰⁶⁴ = 2⁻¹⁰²² · 2⁻⁵² · 2¹⁰. Follows from the format.
+pub(crate) const UNDERFLOW: f64 = f64::MIN_POSITIVE * f64::EPSILON * 1024.0 / 2.0;
 
 /// The cone of the normals of the surface over `region`, one side of which lies on the pole `line`, from its second
 /// order (the first step of the local procedure at a pole): with the pole along u at v = v₀ (the u line contracts, so

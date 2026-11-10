@@ -19,11 +19,12 @@ use std::cmp::Ordering;
 use std::ops::RangeInclusive;
 
 use pm_numerics::{
-    InnerProductSpace, SolveError, SymmetricEnvelope, Vector, VectorSpace, bernstein_to_power, compare_exact,
-    largest_exact, power_derivatives, power_to_bernstein,
+    InnerProductSpace, Range, SolveError, SymmetricEnvelope, UpperBound, Vector, VectorSpace, bernstein_to_power,
+    compare_exact, largest_exact, power_derivatives, power_to_bernstein,
 };
 
-use crate::bernstein::Segment;
+use crate::approximation::UNDERFLOW;
+use crate::bernstein::{Coordinates, Segment};
 use crate::derivatives::MAX_DERIVATIVE_ORDER;
 use crate::fit::FitPoint;
 use crate::knots::KnotVector;
@@ -160,6 +161,14 @@ pub fn bezier_form<P: VectorSpace>(power: &Coefficients<P>) -> Coefficients<P> {
 pub fn polynomial<P: VectorSpace>(power: &Coefficients<P>, s: f64, order: usize) -> [P; MAX_DERIVATIVE_ORDER + 1] {
     power_derivatives(power, s, order)
 }
+
+/// The roundings a coordinate of a Bézier point passes through in the conversion from the power basis
+/// ([`power_to_bernstein`], b_k = Σ_{j ≤ k} binom(k, j) / binom(n, j) · c_j), counted at its formula: the binomials are
+/// integers, exact; their ratio rounds once, its product with c_j once, and the sum of up to six terms from zero up to
+/// five times, so a term carries at most seven roundings and the coordinate errs by at most γ₇ Σ_j w_kj |c_j| ≤ γ₇
+/// Σ_j |c_j| (the weights are at most 1), γ₇ = 7u / (1 − 7u). One more for the second order of γ₇ and the sum of the
+/// magnitudes, which is rounded up ([`UpperBound`]). Follows from the formula and the degree.
+const CONVERSION_ROUNDINGS: f64 = 8.0;
 
 /// The number of equal parts a piece is divided into as spans, so that a span has on average no more extrema than a
 /// cubic one ([`KnotVector::parts_for_degree`]): two for a quintic.
@@ -322,6 +331,39 @@ impl<P: VectorSpace> Pieces<P> {
     /// i is below the number of pieces.
     pub fn bezier(&self, i: usize) -> Coefficients<P> {
         bezier_form(&self.pieces[i])
+    }
+
+    /// The Bézier points of piece i over s ∈ [0, 1] as ranges of their coordinates that hold the Bézier points of the
+    /// exact polynomial of its coefficients in the power basis, the datum: those of [`Pieces::bezier`] widened by the
+    /// bound of the rounding of the conversion ([`CONVERSION_ROUNDINGS`] units u = 2⁻⁵³ times Σ_{j ≤ k} |c_j| per
+    /// coordinate of point k, and the subnormal numbers), rounded outward. For the bounds that hold the curve of the
+    /// datum, not only the Bézier points as computed: the derivative bounds and the cones of a fit.
+    ///
+    /// Decision: a bound counted at the formula of the conversion from the coefficients, not the conversion on ranges:
+    /// the same bits as [`Pieces::bezier`] at the middle, and a pass of sums over the magnitudes instead of a range
+    /// operation with its two-sum per term. The bound grows with the coefficients, not with the points: a piece far
+    /// from the origin over a short interval has coefficients near its points, one whose coefficients cancel (a turn of
+    /// the curve within the piece) a bound of the size of the cancelling terms.
+    ///
+    /// # Preconditions
+    /// i is below the number of pieces.
+    ///
+    /// # Cost
+    /// One conversion and a sum of magnitudes per coordinate, O(degree²) operations, no allocation.
+    pub fn bezier_ranges<const D: usize>(&self, i: usize) -> [[Range; D]; PIECE_POINTS]
+    where
+        P: Coordinates<D>,
+    {
+        let points = self.bezier(i);
+        let power = self.pieces[i].map(Coordinates::coordinates);
+        let unit = UpperBound::new(CONVERSION_ROUNDINGS * f64::EPSILON / 2.0);
+        std::array::from_fn(|k| {
+            let point = points[k].coordinates();
+            std::array::from_fn(|d| {
+                let magnitude: UpperBound = power[..=k].iter().map(|c| UpperBound::new(c[d].abs())).sum();
+                Range::around(point[d], (magnitude * unit + UpperBound::new(UNDERFLOW)).value())
+            })
+        })
     }
 
     /// Piece i in Bernstein form over its interval of t, [breaks[i], breaks[i + 1]].
@@ -619,7 +661,7 @@ impl<P: FitPoint> Pieces<P> {
 mod tests {
     use std::f64::consts::TAU;
 
-    use pm_numerics::{Vec2, Vec3, cos, sin};
+    use pm_numerics::{Vec2, Vec3, binomial, cos, sin, sqrt};
 
     use super::*;
 
@@ -701,6 +743,44 @@ mod tests {
         let at = |s: f64| segment.subdivided(0.0, s).hull().last().expect("points");
         for s in [0.25, 0.5, 0.9] {
             assert!((polynomial(&power_form(&points), s, 0)[0] - at(s)).length() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn the_ranges_of_the_bezier_points_hold_those_of_the_exact_coefficients() {
+        // The general case of the counted bound: the conversion of the coefficients as they stand on ranges rounded
+        // outward. A piece a thousand millimetres from the origin that turns within its interval, so that its
+        // coefficients cancel, and one of ordinary size with coefficients that are no binary fractions.
+        let far: Coefficients<Vec3> = std::array::from_fn(|i| {
+            let s = i as f64 / PIECE_DEGREE as f64;
+            Vec3::new(
+                1000.0 + 0.3 * s,
+                1000.0 - 7.1 * s * (1.0 - s),
+                -1000.0 + 0.1 / (1.0 + s),
+            )
+        });
+        let plain: Coefficients<Vec3> = std::array::from_fn(|i| Vec3::new(0.1 * i as f64, 1.0 / 3.0, -sqrt(i as f64)));
+        for points in [far, plain] {
+            let pieces = Pieces::from_bezier(vec![2.0, 2.5], &[points]);
+            let ranges = pieces.bezier_ranges::<3>(0);
+            let power = pieces.pieces[0].map(Vec3::coordinates);
+            let bezier = pieces.bezier(0);
+            for (k, held) in ranges.iter().enumerate() {
+                for (d, range) in held.iter().enumerate() {
+                    let exact = (0..=k).fold(Range::point(0.0), |sum, j| {
+                        let weight = Range::point(binomial(k, j)).over(Range::point(binomial(PIECE_DEGREE, j)));
+                        sum.plus(Range::point(power[j][d]).times(weight))
+                    });
+                    assert!(
+                        range.lo() <= exact.lo() && exact.hi() <= range.hi(),
+                        "{exact:?} beyond {range:?} at point {k}, coordinate {d}"
+                    );
+                    // About the Bézier point as computed, within a few units of the last place of the coefficients.
+                    let middle = bezier[k].coordinates()[d];
+                    assert!(range.lo() <= middle && middle <= range.hi());
+                    assert!(range.hi() - range.lo() <= 1e-10, "{range:?}");
+                }
+            }
         }
     }
 

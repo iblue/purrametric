@@ -5790,7 +5790,7 @@ ssi.rim | circle r=28.199999999999996 along v over [-1.5708, 0.0000] at u = -235
 num.isolate | depth 0: 1 parts of reach h = 0.78540, L·h + ε = 22.14823: 1 excluded, 0 halved, 0 leaves (width 3.55e-6)
 num.places | no place: every part excluded
 ssi.rim-done | zeros at t = []
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.419416348606343e0: 66 places, 2 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4194163486063887e0: 66 places, 2 points
 ssi.roots | 1036 rims of leaves, 64 zeros of the distance along them
 ssi.clean | 66 start points, 66 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.36e-9

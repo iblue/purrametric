@@ -13,21 +13,31 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Range, Roots, Vec3, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope, compare_exact,
-    larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
+    LowerBound, Range, Roots, UpperBound, Vec3, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope,
+    compare_exact, equal_exact, larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
 };
 
-use super::nearest::SpanIndex;
+use super::nearest::{SpanIndex, reach_length};
 use super::{BlendSurface, SectionCircle};
+use crate::approximation::UNDERFLOW;
+use crate::bernstein::derivative_coefficient_ranges;
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, SQUARED_DEGREE, SQUARED_POINTS, squared_norm_coefficients};
 
-/// A bound of the rounding of a Bernstein coefficient of the squared distance over a part of a span, in units of
-/// ε · max |Dᵢ|² (ε the spacing of `f64` at 1): each coefficient sums up to six scalar products of three products each
-/// with their binomial weights, about twenty roundings, and every halving of a part adds the rounding of the convex
-/// combinations of de Casteljau, ten levels each, which never amplify; a part found after some forty halvings has
-/// gathered about four hundred. The next power of two above that count. It bounds the rounding of the data (the
-/// coefficients through the halvings), not of a bound, so the bounds rounded outward do not replace it.
-const SQUARED_ROUNDING: f64 = 512.0;
+/// The roundings of a Bernstein coefficient of the squared distance of a point from the Bézier points of the centres
+/// over a span ([`squared_distance`]), in units u = 2⁻⁵³ of max |Dᵢ|², counted at the formula: the difference
+/// Dᵢ = Bᵢ − q rounds once, relative to |Dᵢ|, which adds 2u |Dᵢ| |Dⱼ| to a product; the weights of
+/// [`crate::pieces::squared_norm_coefficients`] are ratios of integers (one rounding), a scalar product rounds three
+/// times, its product with the weight once, and a coefficient sums up to three such terms from zero (two), so a term
+/// carries seven roundings, and the weights of a coefficient sum to 1. Nine with the difference; one more for the
+/// second order of the γ. Follows from the formula and the degree.
+const SQUARED_ROUNDINGS: f64 = 10.0;
+
+/// The roundings a halving of a part adds to a Bernstein coefficient of the squared distance, in units u = 2⁻⁵³ of the
+/// largest magnitude of a coefficient: de Casteljau at ½ multiplies by ½ exactly and rounds one sum per level, and a
+/// coefficient of degree ten passes ten levels, each a convex combination that stays within the largest magnitude, so
+/// a halving adds at most 10u times it to the errors inherited, which the convex combinations do not amplify. One more
+/// for the rounding of the largest magnitude itself and of its growth by those roundings. Follows from the degree.
+const HALVING_ROUNDINGS: f64 = 11.0;
 
 /// A part of a span of the centres in the search for the foot: the Bernstein coefficients `c` of the squared distance
 /// over it, its range [t0, t1] in the parameter τ ∈ [0, 1] of the span it was cut from.
@@ -53,7 +63,9 @@ impl BlendSurface {
     /// The spans of the fit over the range are taken from the tree of the boxes of their centres, the nearer first,
     /// while their box lies within the best candidate plus `accuracy` ([`pm_numerics::BoxTree::visit_near`]). A span (cut to the range where the range ends inside it) is searched on the Bernstein coefficients
     /// of the squared distance over it ([`squared_distance`]): left out where their least lies beyond the best plus
-    /// `accuracy` (and the bound of their rounding, [`SQUARED_ROUNDING`]); its ends are candidates; where the
+    /// `accuracy` (and the bound of their distance from those of the datum: of the Bézier points of the centres from
+    /// those of the fit, [`SpanIndex::centre_rounding`], of the formula, [`SQUARED_ROUNDINGS`], and of each halving,
+    /// [`HALVING_ROUNDINGS`]); its ends are candidates; where the
     /// coefficients of s′ change their sign once from below zero to above, the root of s′ found by Newton, safeguarded
     /// by bisection ([`Roots::find_in`]), to `accuracy` times the speed of M along the part, is a candidate; where they
     /// change it more often, the part is halved by de Casteljau and both halves searched alike, until the end nearer to
@@ -201,11 +213,11 @@ impl Foot {
 
     /// True if a lower bound `least` of the squared distance over a part, rounded by at most `rounding`, lies beyond
     /// the square of the best candidate plus the accuracy.
-    fn excludes_squared(&self, least: f64, rounding: f64) -> bool {
+    fn excludes_squared(&self, least: f64, rounding: UpperBound) -> bool {
         self.best.is_some_and(|(_, bs)| {
             let reach = sqrt(bs) + self.accuracy;
             compare_exact(
-                least - rounding,
+                LowerBound::new(least).minus(rounding).value(),
                 reach * reach,
                 "a bound of the squared distance less its rounding against the best candidate with the accuracy as \
                  margin: only a part beyond it holds no better candidate",
@@ -220,14 +232,29 @@ impl Foot {
         let Some((a, b)) = cut(lo, hi, us) else {
             return;
         };
-        let mut points = index.centre_points[k];
-        // A span cut to the range: de Casteljau at both cuts, in the parameter of the span.
-        if compare_exact(a, lo, "a span cut to the range: an equal end is the end of the span") == Ordering::Greater {
-            bernstein_split_right(&mut points, (a - lo) / (hi - lo));
-        }
-        if compare_exact(b, hi, "a span cut to the range: an equal end is the end of the span") == Ordering::Less {
-            bernstein_split_left(&mut points, (b - a) / (hi - a));
-        }
+        // The Bézier points of the centres over [a, b] and a bound of their distance from those of the datum: those of
+        // the span, or, where the range cuts the span, those of the span as ranges about them cut to [a, b] on ranges
+        // rounded outward (over a range that holds [a, b]), their midpoints and reach.
+        let (points, off) = if equal_exact(
+            &[a, b],
+            &[lo, hi],
+            "a span cut to the range: the same bits are the whole span",
+        ) {
+            (index.centre_points[k], index.centre_rounding[k])
+        } else {
+            let radius = index.centre_rounding[k].value();
+            let ranges = index.centre_points[k].map(|p| [p.x, p.y, p.z].map(|x| Range::around(x, radius)));
+            let mut points = [Vec3::ZERO; PIECE_POINTS];
+            let mut off = UpperBound::ZERO;
+            derivative_coefficient_ranges::<3, 1>(&ranges, (lo, hi), (a, b), |_, cut| {
+                for (slot, range) in points.iter_mut().zip(cut) {
+                    let middle = range.map(|r| (r.lo() + r.hi()) / 2.0);
+                    *slot = Vec3::new(middle[0], middle[1], middle[2]);
+                    off = off.larger(reach_length(range, *slot));
+                }
+            });
+            (points, off)
+        };
         let (c, largest) = squared_distance(&points, self.q);
         // A bound of |dB/dτ| over the cut span: the degree times the longest difference of its Bézier points.
         let speed = PIECE_DEGREE as f64
@@ -236,13 +263,20 @@ impl Foot {
                 0.0,
                 "squared differences of one net, the largest of which bounds them; a tie changes nothing",
             ));
-        let rounding = SQUARED_ROUNDING * f64::EPSILON * largest;
-        self.part(&Part { c, t0: 0.0, t1: 1.0 }, (a, b), speed, rounding);
+        // With |ΔDᵢ| ≤ off from the points, |Dᵢ · Dⱼ − D′ᵢ · D′ⱼ| ≤ 2 |D| off + off², and the weights of a coefficient sum
+        // to 1; the formula adds its own roundings.
+        let up = UpperBound::new;
+        let unit = up(f64::EPSILON / 2.0);
+        let size = up(largest);
+        let rounding = up(2.0) * size.root() * off + off * off + up(SQUARED_ROUNDINGS) * unit * size;
+        let halving = up(HALVING_ROUNDINGS) * unit * (size + rounding) + up(UNDERFLOW);
+        self.part(&Part { c, t0: 0.0, t1: 1.0 }, (a, b), speed, (rounding, halving));
     }
 
     /// Searches the part `part` of a span cut to [a, b] (`range`), over which |dB/dτ| ≤ `speed` in the parameter of the
-    /// span, its coefficients rounded by at most `rounding`; see [`BlendSurface::spine_foot`].
-    fn part(&mut self, part: &Part, range: (f64, f64), speed: f64, rounding: f64) {
+    /// span; `rounding` is (the bound of the distance of its coefficients from those of the datum, the bound a halving
+    /// adds to it); see [`BlendSurface::spine_foot`].
+    fn part(&mut self, part: &Part, range: (f64, f64), speed: f64, (rounding, halving): (UpperBound, UpperBound)) {
         let (a, b) = range;
         let at = |t: f64| a + (b - a) * t;
         let c = &part.c;
@@ -304,7 +338,12 @@ impl Foot {
         // Known within the accuracy: no point of the part lies nearer than its least coefficient, and an end within
         // the accuracy of that is a candidate.
         let known = compare_exact(
-            sqrt(nearer) - sqrt(larger_exact(least - rounding, 0.0, "a squared length is not negative")),
+            sqrt(nearer)
+                - sqrt(larger_exact(
+                    LowerBound::new(least).minus(rounding).value(),
+                    0.0,
+                    "a squared length is not negative",
+                )),
             self.accuracy,
             "the gap between a candidate and the bound of a part against the accuracy the foot is sought to",
         ) != Ordering::Greater;
@@ -318,6 +357,7 @@ impl Foot {
         let (mut left, mut right) = (part.c, part.c);
         bernstein_split_left(&mut left, 0.5);
         bernstein_split_right(&mut right, 0.5);
+        let rounding = (rounding + halving, halving);
         self.part(
             &Part {
                 c: left,
