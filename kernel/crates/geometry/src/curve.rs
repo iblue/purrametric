@@ -152,6 +152,22 @@ impl CurveEval for Curve {
 /// A short description for developers (logs, traces, debuggers), e.g. `circle r=5`. Never shown to the user of the
 /// application.
 impl Curve {
+    /// The identifier of the variant as in the source (e.g. `"Intersection"`): the kind of the curve for the trace
+    /// and the tools of developers, without its data.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub fn variant_name(&self) -> &'static str {
+        match self {
+            Curve::Line(_) => "Line",
+            Curve::Circle(_) => "Circle",
+            Curve::Ellipse(_) => "Ellipse",
+            Curve::Nurbs(_) => "Nurbs",
+            Curve::Intersection(_) => "Intersection",
+            Curve::Surface(_) => "Surface",
+        }
+    }
+
     /// The surfaces the curve lies on by its construction, each with its curve in the parameter plane
     /// ([`Carrier`]): the surface of a curve on a surface, both surfaces of an intersection curve with the curves of
     /// its sides; none for a line, a conic or a NURBS curve, which have no surface.
@@ -491,6 +507,19 @@ mod tests {
         let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
         assert_eq!(line.carriers().count(), 0);
         assert_eq!(Curve::Circle(Circle::new(frame, 1.0)).carriers().count(), 0);
+    }
+
+    #[test]
+    fn the_name_of_the_variant_is_its_identifier() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        assert_eq!(line.variant_name(), "Line");
+        assert_eq!(Curve::Circle(Circle::new(frame, 1.0)).variant_name(), "Circle");
+        let intersection = Curve::Intersection(Arc::new(crate::test_support::winding_ellipse()));
+        assert_eq!(intersection.variant_name(), "Intersection");
+        for curve in [&line, &intersection] {
+            assert!(format!("{curve:?}").starts_with(curve.variant_name()));
+        }
     }
 
     #[test]

@@ -16,6 +16,11 @@ pub enum TraceLevel {
     /// Begin and end of every span with their times, and the counters. Costs one reading of the clock per begin and
     /// end and one addition per count; cheap enough for release builds.
     Spans,
+    /// In addition a span for every call of an intersection of two surfaces or of a curve and a surface, with the
+    /// kinds of both and the way of the search ([`Span::recorded_from`]). Costs two readings of the clock and two
+    /// entries per call: a feature may make tens of thousands of such calls, too many for the recording of every test,
+    /// so they are recorded only where the time and the counters of each call are measured.
+    Calls,
     /// In addition the key and the time of every step of an algorithm, without its text and values. Costs one reading
     /// of the clock and one entry per step, so that the time between two steps is that of the work between them and
     /// not that of copying a world for its picture. For measuring a walkthrough.
@@ -56,7 +61,7 @@ pub enum TraceItem {
 pub struct TraceRecord {
     /// The feature, as text for developers (e.g. `"Blend 1"`).
     pub feature: String,
-    /// The level the feature was recorded at, [`TraceLevel::Spans`] or [`TraceLevel::Full`].
+    /// The level the feature was recorded at, any but [`TraceLevel::Off`].
     pub level: TraceLevel,
     /// The entries in deterministic order.
     pub entries: Vec<TraceEntry>,
@@ -147,6 +152,10 @@ impl TraceRecord {
         match span {
             Span::Feature => format!("Feature {}", self.feature),
             Span::Slot(index) => format!("Slot {index}"),
+            Span::SurfaceIntersection(a, b) | Span::CurveSurfaceIntersection(a, b) => {
+                format!("{} {a} x {b}", span.name())
+            }
+            Span::IntersectionWay(way) => format!("{} {way}", span.name()),
             other => other.name().to_string(),
         }
     }

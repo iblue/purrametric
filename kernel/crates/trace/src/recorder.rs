@@ -234,14 +234,16 @@ impl Drop for SpanGuard {
 pub enum Trace {}
 
 impl Trace {
-    /// Runs `body` and brackets it with `Begin` and `End` at the levels `Spans` and `Full`. At `Off` only `body` runs.
+    /// Runs `body` and brackets it with `Begin` and `End` from the level the span is recorded from
+    /// ([`Span::recorded_from`]); below it only `body` runs.
     ///
     /// If `body` unwinds, the span still ends, at the time of the abort, and the recording is marked as aborted.
     ///
     /// # Cost
-    /// At `Off` one comparison. Otherwise two readings of the clock and two entries; not for inner loops.
+    /// Below the level of the span one comparison. Otherwise two readings of the clock and two entries; not for inner
+    /// loops.
     pub fn span<T>(span: Span, module: Module, body: impl FnOnce() -> T) -> T {
-        if LEVEL.get() == TraceLevel::Off {
+        if LEVEL.get() < span.recorded_from() {
             return body();
         }
         let mut depth = None;
@@ -664,6 +666,41 @@ mod tests {
         assert_eq!(record.feature, "Test 1");
         assert!(!record.aborted);
         assert!(record.entries.windows(2).all(|w| w[0].time < w[1].time));
+    }
+
+    #[test]
+    fn the_calls_of_intersections_are_recorded_from_their_level() {
+        let call = || {
+            Trace::span(Span::Blend, Module::Operations, || {
+                Trace::span(
+                    Span::SurfaceIntersection("Plane", "Blend"),
+                    Module::GeometricAlgorithms,
+                    || {
+                        Trace::span(Span::IntersectionWay("Implicit"), Module::GeometricAlgorithms, || {
+                            Trace::count(Counter::NewtonSteps, 4)
+                        })
+                    },
+                )
+            })
+        };
+        let (_, spans) = record(TraceLevel::Spans, call);
+        assert_eq!(items(&spans.expect("recorded")), vec!["+Blend", "-Blend:4"]);
+        let (_, calls) = record(TraceLevel::Calls, call);
+        let calls = calls.expect("recorded");
+        assert_eq!(
+            items(&calls),
+            vec![
+                "+Blend",
+                "+SurfaceIntersection(\"Plane\", \"Blend\")",
+                "+IntersectionWay(\"Implicit\")",
+                "-IntersectionWay(\"Implicit\"):4",
+                "-SurfaceIntersection(\"Plane\", \"Blend\"):4",
+                "-Blend:4"
+            ]
+        );
+        assert!(calls.log().contains("SurfaceIntersection Plane x Blend"));
+        let (_, off) = record(TraceLevel::Off, call);
+        assert!(off.is_none());
     }
 
     #[test]

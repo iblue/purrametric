@@ -86,23 +86,6 @@ fn restored(content: &str) -> Part {
     Part::restore(sink, opened.features, opened.rollback, opened.counters)
 }
 
-/// The name of the type of a surface in lower case, as the command line asks for it.
-fn kind(surface: &Surface) -> &'static str {
-    match surface {
-        Surface::Plane(_) => "plane",
-        Surface::Cylinder(_) => "cylinder",
-        Surface::Cone(_) => "cone",
-        Surface::Sphere(_) => "sphere",
-        Surface::Torus(_) => "torus",
-        Surface::Nurbs(_) => "nurbs",
-        Surface::Extrusion(_) => "extrusion",
-        Surface::Blend(_) => "blend",
-        Surface::Sweep(_) => "sweep",
-        Surface::Loft(_) => "loft",
-        Surface::GuidedLoft(_) => "guidedloft",
-    }
-}
-
 /// The median over `runs` runs of the time of `f` in nanoseconds per call, `f` making `calls` calls.
 fn median(runs: usize, calls: usize, mut f: impl FnMut()) -> f64 {
     let mut times: Vec<f64> = (0..runs)
@@ -151,7 +134,7 @@ fn main() {
     let mut faces: Vec<(Surface, Box2)> = Vec::new();
     for &b in state.bodies() {
         for face in state.world().body(b).faces() {
-            if kind(face.surface()) == wanted {
+            if face.surface().variant_name().eq_ignore_ascii_case(&wanted) {
                 let uv = face.lanes().fold(Box2::empty(), |b, lane| b.union(&lane.uv_box()));
                 faces.push((face.surface().clone(), uv));
             }

@@ -1,11 +1,17 @@
 //! The spans: every section of work the kernel brackets in the trace.
 
+use crate::record::TraceLevel;
+
 /// A section of work, top to bottom by the layer that opens it. A new span is added here, in its layer's group.
 ///
 /// `Feature` carries no name: the name of a feature belongs to a layer above the trace. The recording carries it
 /// instead ([`crate::TraceRecord::feature`]), as text for developers, and there is exactly one feature span per
 /// recording. Rejected: an index of the feature (unreadable in a log), a type parameter for the name (it would spread
 /// through every recording and sink).
+///
+/// The spans of intersections carry the kinds of their objects as static texts of the layer that opens them, the
+/// identifiers of the variants as in the source: this crate knows no curves and surfaces, and a text costs nothing to
+/// copy. Rejected: the index of the variant (unreadable in a log, and its meaning would live in another crate).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Span {
     /// Features: the whole feature, opened at the boundary.
@@ -62,6 +68,16 @@ pub enum Span {
     DeepCheck,
     /// Sketch: solving a sketch.
     SketchSolve,
+    /// Geometric algorithms: one intersection of two surfaces, with the kinds of both (e.g. `"Plane"`, `"Blend"`),
+    /// from [`TraceLevel::Calls`].
+    SurfaceIntersection(&'static str, &'static str),
+    /// Geometric algorithms: one intersection of a curve and a surface, with the kinds of both (e.g. `"Circle"`,
+    /// `"Torus"`), from [`TraceLevel::Calls`].
+    CurveSurfaceIntersection(&'static str, &'static str),
+    /// Geometric algorithms: the way an intersection without a closed form takes (e.g. `"Implicit"`, `"General"`),
+    /// directly inside the span of the intersection, from [`TraceLevel::Calls`]. An intersection without it took its
+    /// closed form.
+    IntersectionWay(&'static str),
     /// All layers: one slot of a parallel phase, see [`crate::TraceFork`].
     Slot(u32),
 }
@@ -100,7 +116,51 @@ impl Span {
             Span::MassProperties => "MassProperties",
             Span::DeepCheck => "DeepCheck",
             Span::SketchSolve => "SketchSolve",
+            Span::SurfaceIntersection(..) => "SurfaceIntersection",
+            Span::CurveSurfaceIntersection(..) => "CurveSurfaceIntersection",
+            Span::IntersectionWay(_) => "IntersectionWay",
             Span::Slot(_) => "Slot",
+        }
+    }
+
+    /// The lowest level at which the span is recorded: [`TraceLevel::Calls`] for the calls of intersections and their
+    /// ways, which come by the ten thousand in one feature, [`TraceLevel::Spans`] for the phases.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub fn recorded_from(self) -> TraceLevel {
+        match self {
+            Span::SurfaceIntersection(..) | Span::CurveSurfaceIntersection(..) | Span::IntersectionWay(_) => {
+                TraceLevel::Calls
+            }
+            Span::Feature
+            | Span::Naming
+            | Span::PlanarSheet
+            | Span::SurfaceSheet
+            | Span::Extrude
+            | Span::Revolve
+            | Span::Sweep
+            | Span::Loft
+            | Span::Import
+            | Span::Boolean
+            | Span::BooleanPresort
+            | Span::BooleanEvents
+            | Span::BooleanCurves
+            | Span::BooleanGroup
+            | Span::BooleanImprint
+            | Span::BooleanClassify
+            | Span::BooleanAssemble
+            | Span::BooleanCheck
+            | Span::Blend
+            | Span::BlendDefinition
+            | Span::BlendGeometry
+            | Span::BlendSew
+            | Span::BlendCheck
+            | Span::Tessellation
+            | Span::MassProperties
+            | Span::DeepCheck
+            | Span::SketchSolve
+            | Span::Slot(_) => TraceLevel::Spans,
         }
     }
 }
@@ -114,5 +174,25 @@ mod tests {
         assert_eq!(Span::Slot(17).name(), "Slot");
         assert_eq!(Span::BlendSew.name(), "BlendSew");
         assert_eq!(format!("{:?}", Span::MassProperties), Span::MassProperties.name());
+        assert_eq!(
+            Span::SurfaceIntersection("Plane", "Blend").name(),
+            "SurfaceIntersection"
+        );
+        assert_eq!(Span::IntersectionWay("Implicit").name(), "IntersectionWay");
+    }
+
+    #[test]
+    fn only_the_calls_of_intersections_wait_for_their_level() {
+        assert_eq!(Span::Blend.recorded_from(), TraceLevel::Spans);
+        assert_eq!(Span::Slot(3).recorded_from(), TraceLevel::Spans);
+        assert_eq!(
+            Span::SurfaceIntersection("Plane", "Blend").recorded_from(),
+            TraceLevel::Calls
+        );
+        assert_eq!(
+            Span::CurveSurfaceIntersection("Line", "Torus").recorded_from(),
+            TraceLevel::Calls
+        );
+        assert_eq!(Span::IntersectionWay("General").recorded_from(), TraceLevel::Calls);
     }
 }

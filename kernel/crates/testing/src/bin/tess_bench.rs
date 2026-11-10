@@ -72,22 +72,6 @@ const COUNTERS: [Counter; 5] = [
     Counter::NewtonSteps,
 ];
 
-/// The name of the kind of a surface.
-fn kind(surface: &Surface) -> &'static str {
-    match surface {
-        Surface::Plane(_) => "plane",
-        Surface::Cylinder(_) => "cylinder",
-        Surface::Cone(_) => "cone",
-        Surface::Sphere(_) => "sphere",
-        Surface::Torus(_) => "torus",
-        Surface::Nurbs(_) => "nurbs",
-        Surface::Extrusion(_) => "extrusion",
-        Surface::Sweep(_) => "sweep",
-        Surface::Loft(_) | Surface::GuidedLoft(_) => "loft",
-        Surface::Blend(_) => "blend",
-    }
-}
-
 /// The sums over the meshes of one kind of surface.
 #[derive(Default, Clone, Copy)]
 struct Sums {
@@ -196,7 +180,7 @@ fn measure(world: &World, quality: MeshQuality, runs: usize, check: bool) -> Mea
         } else {
             (0.0, 0, 0.0)
         };
-        kinds.entry(kind(surface)).or_default().add(Sums {
+        kinds.entry(surface.variant_name()).or_default().add(Sums {
             faces: 1,
             points: mesh.points.len(),
             triangles: mesh.triangles.len() / 3,

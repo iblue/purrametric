@@ -957,7 +957,7 @@ pub(crate) fn traced(
     let Some(search) = Search::new(a, b, region, hints, tol) else {
         return Ok(Geometry::default());
     };
-    search.traced(hints)
+    search.on_its_way(|| search.traced(hints))
 }
 
 /// The same from the given start points instead of the search for them: for a pair whose closed form knows a point
@@ -982,11 +982,13 @@ pub(crate) fn traced_from(
     let Some(search) = Search::new(a, b, region, hints, tol) else {
         return Ok(Geometry::default());
     };
-    let starts: Vec<GuidePoint> = starts.iter().map(|&p| search.through(p)).collect();
-    if !starts.iter().all(|s| search.meets(s)) {
-        return search.traced(hints);
-    }
-    search.trace(starts, Vec::new(), Vec::new(), hints, &[], false)
+    search.on_its_way(|| {
+        let starts: Vec<GuidePoint> = starts.iter().map(|&p| search.through(p)).collect();
+        if !starts.iter().all(|s| search.meets(s)) {
+            return search.traced(hints);
+        }
+        search.trace(starts, Vec::new(), Vec::new(), hints, &[], false)
+    })
 }
 
 /// Which way the search for start points takes (see the module): the way along the cross sections, with the side of
@@ -1009,6 +1011,18 @@ enum Way<'s> {
     /// Two tubes of one radius about middle curves in one plane: the start points in closed form (see the module
     /// [`tubes`]).
     Tubes(tubes::Tubes),
+}
+
+impl Way<'_> {
+    /// The identifier of the way as in the source, for the trace.
+    fn name(&self) -> &'static str {
+        match self {
+            Way::Sections(..) => "Sections",
+            Way::Implicit(_) => "Implicit",
+            Way::General => "General",
+            Way::Tubes(_) => "Tubes",
+        }
+    }
 }
 
 /// How the point is found where a branch leaves the parameter range of a surface between two nodes of its guide
@@ -1524,6 +1538,19 @@ impl Search<'_> {
 }
 
 impl<'s> Search<'s> {
+    /// `body`, the work of the search, inside the span of its way in the trace, so that the measurement of each call
+    /// tells the ways apart.
+    ///
+    /// # Cost
+    /// That of `body`; below [`pm_trace::TraceLevel::Calls`] one comparison more.
+    fn on_its_way<T>(&self, body: impl FnOnce() -> T) -> T {
+        pm_trace::Trace::span(
+            pm_trace::Span::IntersectionWay(self.way.name()),
+            pm_trace::Module::GeometricAlgorithms,
+            body,
+        )
+    }
+
     /// The search over `region` cut to the domains, with the points of the hints `through`, its way chosen with the
     /// touches the hints report ([`sections_side`]); empty if a range is empty there, or if the space of the region is
     /// below the minimum size (its diagonal at most [`MIN_FEATURE_FACTOR`] times the tolerance): every curve in it is

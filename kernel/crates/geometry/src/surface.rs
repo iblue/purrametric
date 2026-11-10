@@ -577,6 +577,27 @@ impl Surface {
         }
     }
 
+    /// The identifier of the variant as in the source (e.g. `"GuidedLoft"`): the kind of the surface for the trace and
+    /// the tools of developers, without its data.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub fn variant_name(&self) -> &'static str {
+        match self {
+            Surface::Plane(_) => "Plane",
+            Surface::Cylinder(_) => "Cylinder",
+            Surface::Cone(_) => "Cone",
+            Surface::Sphere(_) => "Sphere",
+            Surface::Torus(_) => "Torus",
+            Surface::Nurbs(_) => "Nurbs",
+            Surface::Extrusion(_) => "Extrusion",
+            Surface::Blend(_) => "Blend",
+            Surface::Sweep(_) => "Sweep",
+            Surface::Loft(_) => "Loft",
+            Surface::GuidedLoft(_) => "GuidedLoft",
+        }
+    }
+
     /// True if the surface may fold over itself somewhere in its domain off its poles, S_u × S_v vanishing along a curve
     /// and turning over: only a blend surface, whose ball may run along a path of its centre bent more tightly than its
     /// radius, which folds the band of its cross sections facing the centre of curvature of that path while its contact
@@ -2261,6 +2282,21 @@ mod tests {
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         assert_eq!(Surface::Plane(Plane::new(frame)).variant_index(), 0);
         assert_eq!(Surface::Torus(Torus::new(frame, 3.0, 1.0)).variant_index(), 4);
+    }
+
+    #[test]
+    fn the_name_of_the_variant_is_its_identifier() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let plane = Surface::Plane(Plane::new(frame));
+        let torus = Surface::Torus(Torus::new(frame, 3.0, 1.0));
+        let profile = crate::Curve::Line(crate::Line::new(Vec3::ZERO, Vec3::X));
+        let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, frame.z())));
+        assert_eq!(plane.variant_name(), "Plane");
+        assert_eq!(torus.variant_name(), "Torus");
+        assert_eq!(extrusion.variant_name(), "Extrusion");
+        for surface in [&plane, &torus, &extrusion] {
+            assert!(format!("{surface:?}").starts_with(surface.variant_name()));
+        }
     }
 
     #[test]

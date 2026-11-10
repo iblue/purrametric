@@ -110,7 +110,7 @@ pub(crate) fn intersect_surface_knowing(
         known,
         ..Job::new(curve, surface, t0, t1, uv, tol)
     };
-    job.closed_form().unwrap_or_else(|| job.general())
+    job.traced()
 }
 
 /// [`intersect_surface`] of `curve` with the surface of `onto` over `uv`, the probes of the general way measuring the
@@ -142,7 +142,7 @@ pub(crate) fn intersect_prepared(
         prepared: Some(onto),
         ..Job::new(curve, onto.surface(), t0, t1, uv, tol)
     };
-    job.closed_form().unwrap_or_else(|| job.general())
+    job.traced()
 }
 
 /// [`crate::GeometricAlgorithmsCurve::intersect_surface`] where the pair has a closed form in its position, the same
@@ -262,6 +262,26 @@ impl<'g> Job<'g> {
             near: OnceCell::new(),
             known: &[],
         }
+    }
+
+    /// The intersection of the job: its closed form, otherwise the general way, each call in its span of the trace
+    /// with the kinds of curve and surface, the general way in a span of its own inside it.
+    ///
+    /// # Errors
+    /// As for [`intersect_surface`].
+    fn traced(&self) -> Result<CurveSurfaceIntersection, IntersectionError> {
+        use pm_trace::{Module, Span, Trace};
+        Trace::span(
+            Span::CurveSurfaceIntersection(self.curve.variant_name(), self.surface.variant_name()),
+            Module::GeometricAlgorithms,
+            || {
+                self.closed_form().unwrap_or_else(|| {
+                    Trace::span(Span::IntersectionWay("General"), Module::GeometricAlgorithms, || {
+                        self.general()
+                    })
+                })
+            },
+        )
     }
 
     /// The closed form of the pair in its position, see the module; empty where the general way decides. Every pair

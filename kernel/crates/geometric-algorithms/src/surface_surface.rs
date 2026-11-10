@@ -65,6 +65,21 @@ pub(crate) fn intersect(
         "a search region has parameter ranges and a finite range in space, got {region:?}"
     );
     pm_trace::Trace::count(pm_trace::Counter::SurfaceIntersections, 1);
+    pm_trace::Trace::span(
+        pm_trace::Span::SurfaceIntersection(a.variant_name(), b.variant_name()),
+        pm_trace::Module::GeometricAlgorithms,
+        || intersect_within(a, b, region, hints, tol),
+    )
+}
+
+/// [`intersect`] after its preconditions, inside the span of the call.
+fn intersect_within(
+    a: &Surface,
+    b: &Surface,
+    region: &SearchRegion,
+    hints: &Hints,
+    tol: f64,
+) -> Result<SurfaceIntersection, IntersectionError> {
     let geometry = match closed_form(a, b, region, hints, tol) {
         Ok(geometry) => {
             pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.closed-form", || {
