@@ -166,8 +166,8 @@ pub fn atan2(y: f64, x: f64) -> f64 {
 ///   arctangent count in units of the result as well.
 /// - The final sum of the head and the tail rounds by half a unit.
 ///
-/// Together at most 1/2 + 1 + 1/2 + 1/8 + 1/4 and the low parts, below 2.5 units: 3. The tests against the platform
-/// measure at most 2.
+/// Together at most 1/2 + 1 + 1/2 + 1/8 + 1/4 and the low parts, below 2.5 units: 3. The tests against an exact
+/// reference measure at most 1.5.
 pub const ATAN2_ERROR_ULPS: u32 = 3;
 
 /// The largest argument of the series of the arcsine, z = x² for |x| ≤ 1/2 and v = (1 − |x|)/2 beyond: 1/4 either way,
@@ -205,6 +205,70 @@ const ASIN_RATIONAL: ([f64; 6], [f64; 5]) = {
     );
     (p, q)
 };
+
+/// A bound of the condition of the numerator of [`ASIN_RATIONAL`] over [0, [`ASIN_SERIES_RADIUS`]]
+/// ([`super::condition`]), checked where the error bounds count on it.
+const ASIN_NUMERATOR_CONDITION: f64 = 3.7;
+
+/// The same for the denominator.
+const ASIN_DENOMINATOR_CONDITION: f64 = 6.7;
+
+/// A bound of the relative error of the evaluation of G = P / Q ([`asin_series`]) in units u = 2⁻⁵³, to the first
+/// order: [`super::ESTRIN_ROUNDINGS`] times the condition of each polynomial and one rounding of the quotient,
+/// 8 · 3.7 + 8 · 6.7 + 1 = 84.2. Checked against the conditions where the error bounds count on it.
+const ASIN_SERIES_ROUNDING: f64 = 85.0;
+
+/// A bound of the error of [`asin`] in units in the last place of the exact value: 6, for every argument in [−1, 1].
+/// Derived from the implementation, with u = 2⁻⁵³ and G evaluated within [`ASIN_SERIES_ROUNDING`] u relative to it
+/// (checked) and within [`POLYNOMIAL_ACCURACY`] of the series once multiplied by its argument (sampled at compile time
+/// on a grid fine enough that the error of the fit, which moves smoothly, exceeds the sampled one by a few percent at
+/// most; counted here at twice the accuracy):
+///
+/// - |x| ≤ 1/2: arcsin x = x + rest with rest = x z G(z), z = x², |rest| ≤ 0.045 |y| for the exact value y (G ≤
+///   0.19). The rest errs by the evaluation of G and the roundings of z, x z and the product, below 89u relative to
+///   it, so 4.0u |y|, and by the fit, 2 · 2⁻⁵⁶ |x|: 0.25u |y|. The final sum rounds by half a unit in the last place.
+///   As u |y| is less than a unit in the last place of y: below 4.8 units.
+/// - |x| > 1/2: π/2 − 2 (y + w) with v = (1 − |x|)/2 exact, y = √v rounded once and w = y v G(v) ≤ 0.024; the
+///   result lies in [π/6, π/2], where a unit in the last place is at least u. The root errs by half a unit of y < 1/2,
+///   at most u/4, and reaches the result through 2 (1 + v G) ≤ 2.1: 0.53u. The rest w errs by 87u relative to it: 2 ·
+///   87u · 0.0236 = 4.11u; the fit by 2 · 2 · 2⁻⁵⁶ y: 0.25u. The head of π/2 less twice the head of y is exact, the
+///   sums of the rests round below 0.02u, and the final sum by half a unit in the last place: below 5.5 units.
+///
+/// The conditions are bounded crudely (the least value of a polynomial as its constant less the other terms at the end
+/// of the interval); measured, they are 2.7 and 3.4, which would give 4. The tests against an exact reference measure
+/// at most 1.3.
+pub const ASIN_ERROR_ULPS: u32 = {
+    assert!(
+        super::condition(&ASIN_RATIONAL.0, ASIN_SERIES_RADIUS) <= ASIN_NUMERATOR_CONDITION,
+        "the condition of the numerator of the arcsine the error bound counts on"
+    );
+    assert!(
+        super::condition(&ASIN_RATIONAL.1, ASIN_SERIES_RADIUS) <= ASIN_DENOMINATOR_CONDITION,
+        "the condition of the denominator of the arcsine the error bound counts on"
+    );
+    assert!(
+        super::ESTRIN_ROUNDINGS * (ASIN_NUMERATOR_CONDITION + ASIN_DENOMINATOR_CONDITION) + 1.0 <= ASIN_SERIES_ROUNDING,
+        "the rounding of the series of the arcsine the error bounds count on"
+    );
+    6
+};
+
+/// A bound of the error of [`acos`] in units in the last place of the exact value: 6, for every argument in [−1, 1].
+/// Derived from the implementation as [`ASIN_ERROR_ULPS`], with the same rest w (or rest) and its errors, whose
+/// conditions are checked there:
+///
+/// - |x| ≤ 1/2: π/2 − (x + rest) in [π/3, 2π/3], where a unit in the last place is at least 2u. The rest errs by
+///   89u · 0.024 + 2⁻⁵⁵ |x| ≤ 2.2u; the inner sums round by at most u/2 (x less the rest of π/2 less the rest, below
+///   0.55) and a few hundredths; the final difference by half a unit, u or 2u. Below 3.8u + half a unit: 2.4 units.
+/// - x > 1/2: 2 (y + w), the sum rounded once and doubled exactly. Relative to s = y + w ≥ y: the root errs by half a
+///   unit of y, at most half a unit of s, through 1 + v G ≤ 1.05: 0.53 units of s; w by 87u · 0.045 s = 3.9u s, the fit
+///   by 0.13u s, and the sum by half a unit of s. Doubling keeps the units: below 5.1 units.
+/// - x < −1/2: π − 2 (y + w) in [2π/3, π], where a unit is at least 4u: the errors of 2 (y + w) as above, below 2 ·
+///   (0.53u + 2.1u + 0.06u), the inner difference with the rest of π below u and the final one half a unit: below 2.6
+///   units.
+///
+/// The tests against an exact reference measure at most 1.2.
+pub const ACOS_ERROR_ULPS: u32 = 6;
 
 /// G(z) for z in [0, 1/4].
 #[inline(always)]

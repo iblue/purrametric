@@ -168,6 +168,39 @@ pub(crate) fn root_up(a: f64) -> f64 {
     }
 }
 
+/// The number above π: the `f64` nearest π lies below it. An upper bound of every angle.
+const PI_ABOVE: f64 = std::f64::consts::PI.next_up();
+
+/// The number above π/2: the `f64` nearest π/2 lies below it.
+const HALF_PI_ABOVE: f64 = std::f64::consts::FRAC_PI_2.next_up();
+
+/// `x` stepped `steps` numbers toward −∞ (0 steps: `x` itself); −∞ stays.
+#[inline]
+pub(crate) fn stepped_down(x: f64, steps: u32) -> f64 {
+    (0..steps).fold(x, |y, _| y.next_down())
+}
+
+/// `x` stepped `steps` numbers toward +∞ (0 steps: `x` itself); +∞ stays.
+#[inline]
+pub(crate) fn stepped_up(x: f64, steps: u32) -> f64 {
+    (0..steps).fold(x, |y, _| y.next_up())
+}
+
+/// The range of the exact values within `ulps` units in the last place of themselves from the computed `value` of a
+/// function with that error bound ([`crate::SIN_COS_ERROR_ULPS`] and its kin): `value` stepped 2 · `ulps` numbers each
+/// way. Twice, because the bound counts in units of the exact value, which lie at most one binade above the computed
+/// one (a unit at most twice that of `value`); every step toward the exact value is at least half a unit of it.
+///
+/// # Preconditions
+/// `value` is not NaN.
+///
+/// # Cost
+/// 4 · `ulps` steps.
+#[inline]
+pub(crate) fn within_ulps(value: f64, ulps: u32) -> (f64, f64) {
+    (stepped_down(value, 2 * ulps), stepped_up(value, 2 * ulps))
+}
+
 /// An upper bound of a quantity that is not negative, computed with every operation rounded up, so that it bounds the
 /// exact quantity the formula stands for, not only its value in exact arithmetic: e.g. a bound of a higher derivative,
 /// the deviation of an approximation, a Lipschitz constant.
@@ -271,10 +304,38 @@ impl UpperBound {
     /// ```
     pub fn angle(opposite: UpperBound, adjacent: LowerBound) -> UpperBound {
         if adjacent.0 < 0.0 {
-            return UpperBound(std::f64::consts::PI);
+            return UpperBound(PI_ABOVE);
         }
         let angle = crate::math::atan2(opposite.0, adjacent.0);
-        UpperBound((0..2 * crate::math::ATAN2_ERROR_ULPS).fold(angle, |a, _| a.next_up()))
+        UpperBound(within_ulps(angle, crate::math::ATAN2_ERROR_ULPS).1)
+    }
+
+    /// An upper bound of arcsin x ∈ [0, π/2] for every x ≥ 0 up to the bound `sine`: the arcsine grows with x, so it
+    /// is at most that of the bound, computed by [`crate::asin`] and stepped up by its error bound
+    /// ([`crate::ASIN_ERROR_ULPS`], as in [`UpperBound::angle`]); π/2 where the bound reaches 1. E.g. the half angle
+    /// of the cone of the chords of a circle of a given length.
+    ///
+    /// # Cost
+    /// An arcsine and a few steps.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::UpperBound;
+    ///
+    /// assert!(UpperBound::arcsine(UpperBound::new(0.5)).value() >= std::f64::consts::FRAC_PI_6);
+    /// assert!(UpperBound::arcsine(UpperBound::new(2.0)).value() > std::f64::consts::FRAC_PI_2);
+    /// ```
+    pub fn arcsine(sine: UpperBound) -> UpperBound {
+        if sine.0 >= 1.0 {
+            return UpperBound(HALF_PI_ABOVE);
+        }
+        UpperBound(within_ulps(crate::math::asin(sine.0), crate::math::ASIN_ERROR_ULPS).1)
+    }
+
+    /// True if the bound is a number, not ∞: the quantity is bounded.
+    #[inline]
+    pub fn is_finite(self) -> bool {
+        self.0.is_finite()
     }
 
     /// The larger of two bounds: both quantities, or the larger one, lie below it. Exact.
@@ -283,8 +344,8 @@ impl UpperBound {
         if other.0 > self.0 { other } else { self }
     }
 
-    /// An upper bound of the length |v| of the vector `v` as it stands: the squares, their sum and the root, each
-    /// rounded up by a step (the terms are not negative, so no step is lost to a sign); exactly 0 for the zero vector.
+    /// An upper bound of the length |v| of the vector `v` as it stands: [`UpperBound::length_over`] its coordinates,
+    /// exactly 0 for the zero vector.
     ///
     /// # Preconditions
     /// No coordinate is NaN.
@@ -293,11 +354,7 @@ impl UpperBound {
     /// Three products, two sums, a square root and six steps.
     #[inline]
     pub fn length(v: Vec3) -> UpperBound {
-        if v.x == 0.0 && v.y == 0.0 && v.z == 0.0 {
-            return UpperBound::ZERO;
-        }
-        let sum = ((v.x * v.x).next_up() + (v.y * v.y).next_up()).next_up() + (v.z * v.z).next_up();
-        UpperBound(crate::math::sqrt(sum.next_up()).next_up())
+        UpperBound::length_over(Range::coordinates_of(v))
     }
 
     /// An upper bound of the distance |a − b| of the points `a` and `b` as they stand: each difference rounded to the
@@ -319,15 +376,19 @@ impl UpperBound {
         ))
     }
 
-    /// An upper bound of |v| for every vector v whose coordinates lie in `ranges`: the largest magnitudes of the
-    /// coordinates, squared, summed and rooted, each rounded up.
+    /// An upper bound of |v| for every vector v of D coordinates that lie in `ranges`: the largest magnitudes of the
+    /// coordinates, squared, summed and rooted, each rounded up; exactly 0 where every range is the point 0. E.g. a
+    /// vector of space (D = 3), or the pair of the axes of a circle (D = 6).
+    ///
+    /// # Cost
+    /// D products, D − 1 sums, a square root and 2D steps.
     #[inline]
-    pub fn length_over(ranges: [Range; 3]) -> UpperBound {
-        UpperBound::length(Vec3::new(
-            ranges[0].largest_magnitude(),
-            ranges[1].largest_magnitude(),
-            ranges[2].largest_magnitude(),
-        ))
+    pub fn length_over<const D: usize>(ranges: [Range; D]) -> UpperBound {
+        let sum = ranges.iter().fold(0.0, |sum, r| {
+            let m = r.largest_magnitude();
+            sum_up(sum, product_up(m, m))
+        });
+        UpperBound(root_up(sum))
     }
 }
 
@@ -437,18 +498,17 @@ impl LowerBound {
         self.0 > other.0
     }
 
-    /// A lower bound of |v| for every vector v whose coordinates lie in `ranges`: per coordinate its least magnitude
-    /// (0 where the range holds 0), squared, summed and rooted, each rounded down.
+    /// A lower bound of |v| for every vector v of D coordinates that lie in `ranges`: per coordinate its least
+    /// magnitude (0 where the range holds 0), squared, summed and rooted, each rounded down.
     ///
     /// # Cost
-    /// Three products, two sums, a square root and six steps.
+    /// D products, D − 1 sums, a square root and 2D steps.
     #[inline]
-    pub fn length_over(ranges: [Range; 3]) -> LowerBound {
-        let square = |r: Range| {
+    pub fn length_over<const D: usize>(ranges: [Range; D]) -> LowerBound {
+        let sum = ranges.iter().fold(0.0, |sum, r| {
             let least = r.distance_to(0.0);
-            product_down(least, least)
-        };
-        let sum = sum_down(sum_down(square(ranges[0]), square(ranges[1])), square(ranges[2]));
+            sum_down(sum, product_down(least, least))
+        });
         LowerBound(root_down(sum.max(0.0)))
     }
 }
@@ -544,10 +604,7 @@ mod tests {
         let angle = UpperBound::angle(UpperBound::new(1.0), LowerBound::new(3.0));
         assert!(angle.value() > crate::math::atan2(1.0, 3.0));
         assert!(angle.value() <= crate::math::atan2(1.0, 3.0) + 8.0 * f64::EPSILON);
-        assert_eq!(
-            UpperBound::angle(UpperBound::new(1.0), LowerBound::new(-1.0)).value(),
-            std::f64::consts::PI
-        );
+        assert!(UpperBound::angle(UpperBound::new(1.0), LowerBound::new(-1.0)).value() > std::f64::consts::PI);
         assert!(UpperBound::angle(UpperBound::ZERO, LowerBound::new(1.0)).value() > 0.0);
     }
 

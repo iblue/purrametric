@@ -43,9 +43,9 @@ mod root;
 mod trigonometric;
 
 pub use exponential::{exp, exp2, ln, log2, log10, pow};
-pub use inverse::{ATAN2_ERROR_ULPS, acos, asin, atan, atan2};
+pub use inverse::{ACOS_ERROR_ULPS, ASIN_ERROR_ULPS, ATAN2_ERROR_ULPS, acos, asin, atan, atan2};
 pub use root::{cbrt, sqrt};
-pub use trigonometric::{cos, cos_sin_derivative, sin, sin_cos, tan};
+pub use trigonometric::{SIN_COS_ERROR_ULPS, cos, cos_sin_derivative, sin, sin_cos, tan};
 
 /// The exponent of the smallest normal `f64`.
 const MIN_EXPONENT: i32 = f64::MIN_EXP - 1;
@@ -154,6 +154,34 @@ fn polynomial<const N: usize>(z: f64, coefficients: &[f64; N]) -> f64 {
 /// ([`economize`]), each checked at compile time.
 const POLYNOMIAL_ACCURACY: f64 = 1.0 / 72_057_594_037_927_936.0;
 
+/// The roundings a term cₖ zᵏ of a polynomial of six coefficients passes through in [`polynomial`] (Estrin's scheme),
+/// at most, with the rounding of the coefficient itself: the last, c₅ z, is a product, a sum with c₄, a product with
+/// z⁴ (itself rounded three times: z², then its square), and two more sums; one more for the half unit of the stored
+/// coefficient. So the evaluation errs by at most this many units u = 2⁻⁵³ times Σ |cₖ zᵏ|, to the first order in u.
+/// Follows from the scheme; a polynomial of five coefficients passes through fewer.
+const ESTRIN_ROUNDINGS: f64 = 8.0;
+
+/// A bound of the condition of the polynomial Σ cₖ zᵏ over z ∈ [0, `reach`]: Σ |cₖ| reachᵏ, which bounds Σ |cₖ zᵏ|,
+/// over |c₀| − Σₖ₌₁ |cₖ| reachᵏ, which bounds |Σ cₖ zᵏ| from below; ∞ where that is not positive. The error of an
+/// evaluation relative to the value is at most [`ESTRIN_ROUNDINGS`] units times it. For the derivations of the error
+/// bounds of the functions, checked where their polynomials are defined.
+const fn condition<const N: usize>(coefficients: &[f64; N], reach: f64) -> f64 {
+    let mut rest = 0.0;
+    let mut power = 1.0;
+    let mut k = 1;
+    while k < N {
+        power *= reach;
+        rest += coefficients[k].abs() * power;
+        k += 1;
+    }
+    let least = coefficients[0].abs() - rest;
+    if least <= 0.0 {
+        f64::INFINITY
+    } else {
+        (coefficients[0].abs() + rest) / least
+    }
+}
+
 /// The product of two double-doubles as a double-double, normalized.
 ///
 /// # Preconditions
@@ -207,3 +235,6 @@ const fn add_double(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod bound_tests;

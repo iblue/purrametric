@@ -92,8 +92,8 @@ pub use linalg::{
 };
 pub use lipschitz::{Enclosure, ISOLATION_MAX_PARTS, Isolated, Lipschitz};
 pub use math::{
-    ATAN2_ERROR_ULPS, acos, asin, atan, atan2, cbrt, cos, cos_sin_derivative, exp, exp2, ln, log2, log10, pow, sin,
-    sin_cos, sqrt, tan,
+    ACOS_ERROR_ULPS, ASIN_ERROR_ULPS, ATAN2_ERROR_ULPS, SIN_COS_ERROR_ULPS, acos, asin, atan, atan2, cbrt, cos,
+    cos_sin_derivative, exp, exp2, ln, log2, log10, pow, sin, sin_cos, sqrt, tan,
 };
 pub use matrix3::Mat3;
 pub use oriented_box::OrientedBox;

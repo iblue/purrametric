@@ -7,7 +7,7 @@
 use std::cmp::Ordering;
 
 use crate::accuracy::compare_parameters;
-use crate::bound::{UpperBound, product_outward, quotient_outward, root_down, root_up, sum_down, sum_up};
+use crate::bound::{UpperBound, product_outward, quotient_outward, root_down, root_up, sum_down, sum_up, within_ulps};
 use crate::compare::{Comparison, compare_exact, larger_exact, smaller_exact};
 use crate::vector::Vec3;
 
@@ -188,6 +188,34 @@ impl Range {
     #[inline]
     pub fn coordinates_of(v: Vec3) -> [Range; 3] {
         [Range::point(v.x), Range::point(v.y), Range::point(v.z)]
+    }
+
+    /// The ranges that hold sin t and cos t of the number `t` as it stands: the computed values ([`crate::sin_cos`])
+    /// widened by their error bound ([`crate::SIN_COS_ERROR_ULPS`]), cut to [−1, 1]. E.g. the value of c + p cos t +
+    /// q sin t at an end of a range of t, by interval arithmetic.
+    ///
+    /// # Preconditions
+    /// `t` is finite.
+    ///
+    /// # Cost
+    /// One sine and cosine and some twenty steps.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Range;
+    ///
+    /// let (sine, cosine) = Range::sine_cosine(std::f64::consts::FRAC_PI_6);
+    /// assert!(sine.lo() <= 0.5 && 0.5 <= sine.hi());
+    /// assert!(cosine.hi() <= 1.0);
+    /// ```
+    pub fn sine_cosine(t: f64) -> (Range, Range) {
+        assert!(t.is_finite(), "a sine of a finite angle, got {t}");
+        let (s, c) = crate::math::sin_cos(t);
+        let held = |value: f64| {
+            let (lo, hi) = within_ulps(value, crate::math::SIN_COS_ERROR_ULPS);
+            Range::new(lo.max(-1.0), hi.min(1.0))
+        };
+        (held(s), held(c))
     }
 
     /// The start of the range.

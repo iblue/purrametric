@@ -83,6 +83,52 @@ const COSINE: [f64; 6] = {
     COSINE_SERIES.0
 };
 
+/// A bound of the condition of the polynomial of the sine kernel over its interval ([`super::condition`]): the sum of
+/// the magnitudes of its terms over the magnitude of its value, at most this. Checked where the kernel's error bound
+/// counts on it ([`SIN_COS_ERROR_ULPS`]).
+const SINE_CONDITION: f64 = 1.07;
+
+/// The same for the polynomial of the cosine kernel.
+const COSINE_CONDITION: f64 = 1.05;
+
+/// A bound of the error of [`sin`], [`cos`] and [`sin_cos`] (the same bits) in units in the last place of the exact
+/// value: 3, for every finite argument. Derived from the implementation, in units of u · |y| with u = 2⁻⁵³ and y the
+/// exact value, each of which is less than a unit in the last place of y (a unit of a number in [2ᵉ, 2ᵉ⁺¹) is 2u · 2ᵉ):
+///
+/// - The reduction keeps more than 60 correct bits of the remainder r = hi + lo relative to it, also by the exact
+///   reduction (see the module of the reduction); that moves the result by at most 2⁻⁶⁰ |r| |y′| / |y| ≤ 2⁻⁷ / 0.9
+///   units (|sin r| ≥ 0.9 |r| and |cos r| ≥ 0.7 on the interval of the kernels). An angle up to π/4 is taken exactly.
+/// - The sine kernel hi + (rest + lo (1 − z/2)) with rest = z · hi · P(z), z = hi²: P is within the economized
+///   accuracy of the series, so hi z P within [`POLYNOMIAL_ACCURACY`] |hi| of sin hi − hi, below 2⁻⁵⁶ / 0.9 = 0.14
+///   units. Its evaluation: [`super::ESTRIN_ROUNDINGS`] times the condition of P ([`SINE_CONDITION`], checked) for P, and the
+///   roundings of z, z · hi and the product, below 11u relative to rest; |rest| ≤ |hi|³/6 ≤ 0.115 |y| on the
+///   interval, so below 1.27 units. The first-order term of lo replaces cos hi by 1 − z/2 and drops lo²/2: both
+///   below |lo| z²/24 + lo², hundredths of a unit (|lo| ≤ u |hi|). The inner sum rounds by at most u (0.115 |y| +
+///   |lo|): 0.12 units. The final sum rounds by half a unit in the last place. Together below 1.55 units and half
+///   a unit in the last place: 2.05 units in the last place.
+/// - The cosine kernel w + (((1 − w) − h) + rest), h = z/2, w = 1 − h, rest = z² C(z) − hi lo: 1 − w and its
+///   difference with h are exact (Sterbenz), so the sum carries the rounding of w. The rounding of z = hi² enters
+///   through h: at most u z / 2 ≤ 0.31u, below 0.44 units against |y| ≥ 0.7. C is within half the economized
+///   accuracy once multiplied by z² (checked at compile time): 0.09 units. Its evaluation with the condition
+///   [`COSINE_CONDITION`] and the roundings of z² and the product: below 12u relative to |rest| ≤ z²/24 + |hi lo|,
+///   below 0.023 |y|: 0.28 units. The term − hi lo for −lo sin hi: hundredths of a unit. The inner sums: 0.03 units.
+///   The final sum: half a unit in the last place. Together below 1.4 units in the last place.
+/// - The quadrant chooses and signs a kernel by factors 0 and ±1: exact.
+///
+/// So at most 2.05 units of the sine kernel and 1.4 of the cosine kernel: 3. The tests against an exact reference
+/// measure at most 1.
+pub const SIN_COS_ERROR_ULPS: u32 = {
+    assert!(
+        super::condition(&SINE, KERNEL_RADIUS * KERNEL_RADIUS) <= SINE_CONDITION,
+        "the condition of the sine kernel the error bound counts on"
+    );
+    assert!(
+        super::condition(&COSINE, KERNEL_RADIUS * KERNEL_RADIUS) <= COSINE_CONDITION,
+        "the condition of the cosine kernel the error bound counts on"
+    );
+    3
+};
+
 /// An angle reduced by π/2: the quadrant k mod 4 and x − k · π/2 as a double-double, |hi| ≤ π/4 (up to rounding).
 struct Reduced {
     quadrant: u64,
