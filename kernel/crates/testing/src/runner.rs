@@ -11,7 +11,6 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs;
-use std::hash::Hasher;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -22,7 +21,7 @@ use pm_api::names::NameTable;
 use pm_api::{BugFile, BugId, BugSink, Clock, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 use pm_errors::Bug;
 use pm_features::{Feature, FeatureError, FeatureFailure, Part, State};
-use pm_numerics::{BitHash, MAX_LOCAL_TOL, StableHasher, Transform, Vec3, compare_exact};
+use pm_numerics::{MAX_LOCAL_TOL, StableHasher, Transform, Vec3, compare_exact};
 use pm_operations::OperationsWorld;
 use pm_oriented_geometry::prelude::*;
 use pm_protocol::testing::{
@@ -37,6 +36,7 @@ use serde::de::DeserializeOwned;
 use crate::budget::{Budget, RELEASE, Timing, median_times};
 use crate::calls::{IntersectionCall, thread_cpu_clock};
 use crate::intersection::IntersectionTest;
+use crate::pieces::PieceRepetition;
 use crate::test::{Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENSION, proposed_expectations};
 
 /// The largest distance of two shapes that should be the same: each may deviate from the ideal shape by up to the
@@ -450,15 +450,40 @@ impl TestRunner {
     /// One regeneration of the part at the cost of the trace at `Calls`: two readings of the clock per call of an
     /// intersection and one addition per count; the recording holds two entries per call until it is read.
     pub fn calls(&self, test: &PartTest) -> Result<Vec<IntersectionCall>, String> {
-        let PartSource::File(path) = &test.source;
-        let content = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let opened = read_part(&content).map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
-        let regenerated = self.regenerate_opened(test, opened, TraceLevel::Calls, thread_cpu_clock);
+        let regenerated = self.regenerate_measured(test, TraceLevel::Calls)?;
         Ok(regenerated
             .records
             .iter()
             .flat_map(|record| IntersectionCall::of(&test.name, record))
             .collect())
+    }
+
+    /// Regenerates the part of `test` once with the trace at [`TraceLevel::Pieces`] on the CPU time of the thread, and
+    /// returns per feature how many of its patches of surfaces repeat those of earlier calls of intersections (see
+    /// [`crate::PieceRepetition`]), in the order of the features. Neither expectations nor snapshots are checked.
+    ///
+    /// # Errors
+    /// A text for the developer if the part file cannot be read or is refused.
+    ///
+    /// # Cost
+    /// One regeneration of the part at the cost of the trace at `Pieces`: per patch the hash of its surface, two
+    /// readings of the clock and two entries, which the recording holds until it is read; then the comparison of the
+    /// patches of each feature ([`crate::PieceRepetition::of`]).
+    pub fn pieces(&self, test: &PartTest) -> Result<Vec<PieceRepetition>, String> {
+        let regenerated = self.regenerate_measured(test, TraceLevel::Pieces)?;
+        Ok(regenerated
+            .records
+            .iter()
+            .map(|record| PieceRepetition::of(&test.name, record))
+            .collect())
+    }
+
+    /// Reads the part of `test` and regenerates it once with the trace at `level` on the CPU time of the thread.
+    fn regenerate_measured(&self, test: &PartTest, level: TraceLevel) -> Result<Regenerated, String> {
+        let PartSource::File(path) = &test.source;
+        let content = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let opened = read_part(&content).map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
+        Ok(self.regenerate_opened(test, opened, level, thread_cpu_clock))
     }
 
     /// Regenerates the part `opened` from the start with the trace at `level` on the clock `clock`.
@@ -652,9 +677,7 @@ fn outcome(result: &Result<(), FeatureFailure>) -> TestOutcome {
 /// The hash of the bits of the world of `state` after compacting a clone of it, as 16 hexadecimal digits.
 fn hash(state: &State) -> String {
     let world = state.world().clone().compact();
-    let mut hasher = StableHasher::new();
-    world.bit_hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+    format!("{:016x}", StableHasher::hash_bits(&world))
 }
 
 /// The figures of a body.

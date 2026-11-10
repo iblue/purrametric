@@ -78,6 +78,19 @@ pub enum Span {
     /// directly inside the span of the intersection, from [`TraceLevel::Calls`]. An intersection without it took its
     /// closed form.
     IntersectionWay(&'static str),
+    /// Geometry: one approximation of a surface by a patch over a region, from [`TraceLevel::Pieces`]. `kind` is the
+    /// kind of the surface (e.g. `"GuidedLoft"`); `surface` the hash of its bits, equal for two surfaces of equal value
+    /// whichever object holds them, so that the patches of one surface can be told from those of another across calls;
+    /// `region` the bits of the ends of the region in the order u min, v min, u max, v max. Bits, not numbers: the
+    /// span is compared and hashed as a whole, and the region is only told apart, never computed with, in this crate.
+    SurfaceApproximation {
+        /// The kind of the surface, the identifier of its variant.
+        kind: &'static str,
+        /// The hash of the bits of the surface.
+        surface: u64,
+        /// The bits of u min, v min, u max and v max of the region.
+        region: [u64; 4],
+    },
     /// All layers: one slot of a parallel phase, see [`crate::TraceFork`].
     Slot(u32),
 }
@@ -119,12 +132,14 @@ impl Span {
             Span::SurfaceIntersection(..) => "SurfaceIntersection",
             Span::CurveSurfaceIntersection(..) => "CurveSurfaceIntersection",
             Span::IntersectionWay(_) => "IntersectionWay",
+            Span::SurfaceApproximation { .. } => "SurfaceApproximation",
             Span::Slot(_) => "Slot",
         }
     }
 
     /// The lowest level at which the span is recorded: [`TraceLevel::Calls`] for the calls of intersections and their
-    /// ways, which come by the ten thousand in one feature, [`TraceLevel::Spans`] for the phases.
+    /// ways, which come by the ten thousand in one feature, [`TraceLevel::Pieces`] for the approximations of surfaces,
+    /// which come by the hundred thousand, [`TraceLevel::Spans`] for the phases.
     ///
     /// # Cost
     /// O(1), no allocation.
@@ -133,6 +148,7 @@ impl Span {
             Span::SurfaceIntersection(..) | Span::CurveSurfaceIntersection(..) | Span::IntersectionWay(_) => {
                 TraceLevel::Calls
             }
+            Span::SurfaceApproximation { .. } => TraceLevel::Pieces,
             Span::Feature
             | Span::Naming
             | Span::PlanarSheet
@@ -179,10 +195,19 @@ mod tests {
             "SurfaceIntersection"
         );
         assert_eq!(Span::IntersectionWay("Implicit").name(), "IntersectionWay");
+        assert_eq!(approximation().name(), "SurfaceApproximation");
+    }
+
+    fn approximation() -> Span {
+        Span::SurfaceApproximation {
+            kind: "GuidedLoft",
+            surface: 7,
+            region: [0, 1, 2, 3],
+        }
     }
 
     #[test]
-    fn only_the_calls_of_intersections_wait_for_their_level() {
+    fn only_the_calls_of_intersections_and_the_approximations_wait_for_their_levels() {
         assert_eq!(Span::Blend.recorded_from(), TraceLevel::Spans);
         assert_eq!(Span::Slot(3).recorded_from(), TraceLevel::Spans);
         assert_eq!(
@@ -194,5 +219,7 @@ mod tests {
             TraceLevel::Calls
         );
         assert_eq!(Span::IntersectionWay("General").recorded_from(), TraceLevel::Calls);
+        assert_eq!(approximation().recorded_from(), TraceLevel::Pieces);
+        assert!(TraceLevel::Calls < TraceLevel::Pieces && TraceLevel::Pieces < TraceLevel::Steps);
     }
 }

@@ -7,10 +7,11 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, Lipschitz, Mat3, Newton, SolveError, Transform, Vec2, Vec3, bernstein_product,
-    classify, compare_exact, compare_parameters, larger_exact, parameter_step, same_parameter, smaller_exact, sqrt,
+    BitHash, Box2, Box3, Comparison, Lipschitz, Mat3, Newton, SolveError, StableHasher, Transform, Vec2, Vec3,
+    bernstein_product, classify, compare_exact, compare_parameters, larger_exact, parameter_step, same_parameter,
+    smaller_exact, sqrt,
 };
-use pm_trace::{Counter, Trace};
+use pm_trace::{Counter, Module, Span, Trace, TraceLevel};
 
 use crate::approximation::{Approximation, HigherDerivativeBounds, exact_approximation, taylor_patch};
 use crate::bernstein::Patch;
@@ -425,7 +426,9 @@ impl Surface {
     /// # Cost
     /// One domain, and the exact piece or one evaluation of the derivatives up to the third order with one call of
     /// [`SurfaceEval::higher_derivative_bounds`] (one pass over the parts of `region`); a patch of about 4.6 KB on the
-    /// stack, no allocation beyond the parts.
+    /// stack, no allocation beyond the parts. From [`TraceLevel::Pieces`] in addition the hash of the bits of the surface
+    /// and a span of the trace ([`Span::SurfaceApproximation`]), for the measure of how often a patch repeats one of an
+    /// earlier call; below it one comparison.
     pub fn approximate(&self, region: Box2) -> Option<Approximation> {
         let wide = |lo: f64, hi: f64| {
             lo.is_finite()
@@ -452,7 +455,7 @@ impl Surface {
             return None;
         }
         let exact = |patch: Option<Patch>| patch.map(|p| exact_approximation(p, self.normal_cone(region)));
-        match self {
+        let build = || match self {
             Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) => None,
             // The spindle torus has no signed distance and is searched by its patches; its own cone knows its poles.
             Surface::Torus(t) => taylor_patch(t, region).map(|a| Approximation {
@@ -465,7 +468,22 @@ impl Surface {
             Surface::Sweep(s) => taylor_patch(s.as_ref(), region),
             Surface::Loft(s) => taylor_patch(s.as_ref(), region),
             Surface::GuidedLoft(s) => taylor_patch(s.as_ref(), region),
+        };
+        // Only what the trace needs, and only where it records it: the hash of the surface costs a pass over its
+        // definition. The analytic types without a patch are no approximation.
+        let analytic = matches!(
+            self,
+            Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_)
+        );
+        if analytic || Trace::level() < TraceLevel::Pieces {
+            return build();
         }
+        let span = Span::SurfaceApproximation {
+            kind: self.variant_name(),
+            surface: StableHasher::hash_bits(self),
+            region: [region.min.x, region.min.y, region.max.x, region.max.y].map(f64::to_bits),
+        };
+        Trace::span(span, Module::Geometry, build)
     }
 
     /// True for the analytic types, plane, cylinder, cone, sphere and torus: their evaluations, enclosures and
@@ -2297,6 +2315,45 @@ mod tests {
         for surface in [&plane, &torus, &extrusion] {
             assert!(format!("{surface:?}").starts_with(surface.variant_name()));
         }
+    }
+
+    #[test]
+    fn an_approximation_is_a_span_with_the_surface_and_the_region_from_the_level_of_pieces() {
+        use pm_trace::{TraceItem, monotonic_clock};
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let torus = Surface::Torus(Torus::new(frame, 3.0, 1.0));
+        let plane = Surface::Plane(Plane::new(frame));
+        let region = Box2::new(Vec2::new(0.25, 0.5), Vec2::new(0.75, 1.0));
+        let approximate = |level| {
+            let ((patch, none), record) = Trace::record(level, "Test".to_string(), monotonic_clock, || {
+                (torus.approximate(region), plane.approximate(region))
+            });
+            let spans: Vec<Span> = record
+                .map(|r| r.entries)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|e| match e.item {
+                    TraceItem::Begin(span) => Some(span),
+                    _ => None,
+                })
+                .collect();
+            assert!(none.is_none(), "a plane has no patch");
+            // The debug form of a number is exact, so equal texts are equal bits.
+            (patch.map(|a| format!("{:?}", (a.patch, a.deviation))), spans)
+        };
+        let (quiet, nothing) = approximate(TraceLevel::Calls);
+        assert!(nothing.is_empty(), "below the level of pieces no span");
+        let (traced, spans) = approximate(TraceLevel::Pieces);
+        assert_eq!(quiet, traced, "the trace changes no patch");
+        assert_eq!(
+            spans,
+            vec![Span::SurfaceApproximation {
+                kind: "Torus",
+                surface: StableHasher::hash_bits(&torus),
+                region: [0.25_f64, 0.5, 0.75, 1.0].map(f64::to_bits),
+            }],
+            "one span for the torus, none for the plane"
+        );
     }
 
     #[test]

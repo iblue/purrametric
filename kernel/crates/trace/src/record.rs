@@ -21,6 +21,11 @@ pub enum TraceLevel {
     /// entries per call: a feature may make tens of thousands of such calls, too many for the recording of every test,
     /// so they are recorded only where the time and the counters of each call are measured.
     Calls,
+    /// In addition a span for every approximation of a surface by a patch over a region, with the kind of the
+    /// surface, the hash of its bits and the bits of the region ([`Span::SurfaceApproximation`]). Costs the hash of
+    /// the surface, two readings of the clock and two entries per patch: a feature builds up to some hundred thousand
+    /// patches, so they are recorded only where it is measured how often a patch repeats one of an earlier call.
+    Pieces,
     /// In addition the key and the time of every step of an algorithm, without its text and values. Costs one reading
     /// of the clock and one entry per step, so that the time between two steps is that of the work between them and
     /// not that of copying a world for its picture. For measuring a walkthrough.

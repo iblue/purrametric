@@ -6,6 +6,8 @@
 //! pm-testing list [--parts <directory>]                         the names of the tests
 //! pm-testing calls [--json] [--worst <n>] [--parts <dir>] [<prefix>…]
 //!                                                                 time and counters of every call of an intersection
+//! pm-testing pieces [--json] [--worst <n>] [--feature <prefix>] [--parts <dir>] [<prefix>…]
+//!                                                                 how many patches of surfaces repeat earlier calls
 //! pm-testing new <name> --description <text> [--parts <dir>]    a new test from the part file on standard input
 //! pm-testing translate [--sketches <source.json>]              the part file of the FeatureScript program on standard
 //!                                                             input, on standard output, preserving source directions
@@ -42,6 +44,14 @@
 //! It judges nothing: it ends with status 0 once every part was read, [`NOT_RUN`] otherwise. The tests of
 //! intersections are not part of it; they have times of their own.
 //!
+//! `pieces` regenerates the part of every part test once with the trace at `Pieces` (see [`PieceRepetition`]) and
+//! writes, over the features with patches of surfaces, the lower quartile, the median, the upper quartile and the
+//! maximum of the share of patches that repeat those of earlier calls of intersections on the same surface; the
+//! number and the CPU time of all patches and of the repeated ones, in all and by kind of surface, against the time of
+//! the features; and the `--worst` features (by default [`DEFAULT_WORST`]) by share and by repeated time. With
+//! `--feature` only the features whose names begin with its prefix count (e.g. `Fillet`). With `--json` it writes
+//! every feature as JSON instead. Like `calls` it judges nothing.
+//!
 //! `library` works on the archives of the library in the directory `--data` (the directory of the data set, as the
 //! manifest of the repository names its files). `fetch` downloads the files of the manifest that are not there yet
 //! with the command line tool `hf` of Hugging Face and then checks them like `verify`. `run` builds the given parts,
@@ -62,8 +72,8 @@ use std::process::ExitCode;
 use pm_protocol::testing::{PartTestReport, TimeCheck, Verdict};
 use pm_testing::{
     BugFiles, CallKind, CallSummary, DEFAULT_WORST, FeatureScriptTranslator, IntersectionCall, IntersectionTest,
-    Library, LibraryAudit, LibraryManifest, LibraryResult, MANIFEST_FILE, PERF_MIN_TIME, PartTest, SketchSources,
-    TestRunner, Timing, audit_report, repository_library, repository_parts,
+    Library, LibraryAudit, LibraryManifest, LibraryResult, MANIFEST_FILE, PERF_MIN_TIME, PartTest, PieceRepetition,
+    RepetitionSummary, SketchSources, TestRunner, Timing, audit_report, repository_library, repository_parts,
 };
 #[cfg(doc)]
 use pm_testing::{CURVE_SURFACE_TARGET, SURFACE_SURFACE_TARGET};
@@ -82,6 +92,7 @@ enum Command {
     List,
     New,
     Calls,
+    Pieces,
 }
 
 /// The command line.
@@ -92,8 +103,10 @@ struct Options {
     parts: PathBuf,
     filters: Vec<String>,
     description: String,
-    /// How many of the slowest calls `calls` lists per kind.
+    /// How many of the slowest calls `calls` lists per kind, and of the features `pieces` lists per order.
     worst: usize,
+    /// The prefix of the names of the features `pieces` counts; empty for all.
+    feature: String,
 }
 
 /// Reads the command line.
@@ -109,6 +122,7 @@ fn options() -> Result<Options, String> {
         filters: Vec::new(),
         description: String::new(),
         worst: DEFAULT_WORST,
+        feature: String::new(),
     };
     let mut args = std::env::args().skip(1).peekable();
     match args.peek().map(String::as_str) {
@@ -131,6 +145,10 @@ fn options() -> Result<Options, String> {
             options.command = Command::Calls;
             args.next();
         }
+        Some("pieces") => {
+            options.command = Command::Pieces;
+            args.next();
+        }
         _ => {}
     }
     while let Some(arg) = args.next() {
@@ -139,6 +157,7 @@ fn options() -> Result<Options, String> {
             "--perf" => options.timing = Timing::Checked,
             "--parts" => options.parts = PathBuf::from(args.next().ok_or("--parts needs a directory")?),
             "--description" => options.description = args.next().ok_or("--description needs a text")?,
+            "--feature" => options.feature = args.next().ok_or("--feature needs a prefix")?,
             "--worst" => {
                 options.worst = args
                     .next()
@@ -147,8 +166,8 @@ fn options() -> Result<Options, String> {
             }
             other if other.starts_with("--") => {
                 return Err(format!(
-                    "unknown option {other}; usage: pm-testing [run|approve|list|new|calls] [--json] [--perf] \
-                     [--parts <directory>] [--description <text>] [--worst <n>] [<prefix>…]"
+                    "unknown option {other}; usage: pm-testing [run|approve|list|new|calls|pieces] [--json] [--perf] \
+                     [--parts <directory>] [--description <text>] [--worst <n>] [--feature <prefix>] [<prefix>…]"
                 ));
             }
             _ => options.filters.push(arg),
@@ -250,6 +269,28 @@ fn calls(runner: &TestRunner, tests: &[PartTest], filters: &[String], json: bool
         for kind in [CallKind::SurfaceSurface, CallKind::CurveSurface] {
             print!("{}", CallSummary::of(&calls, kind, worst).text());
         }
+    }
+    Ok(())
+}
+
+/// Measures how many patches of surfaces repeat those of earlier calls in the part tests that match the filters of
+/// `options` (see [`TestRunner::pieces`]), in the features whose names begin with its prefix of features, and writes
+/// the summary over the features, or with `json` every feature as JSON.
+///
+/// # Errors
+/// A text for the developer naming the first test whose part cannot be read.
+fn pieces(runner: &TestRunner, tests: &[PartTest], options: &Options) -> Result<(), String> {
+    let mut features: Vec<PieceRepetition> = Vec::new();
+    for test in tests.iter().filter(|t| t.matches(&options.filters)) {
+        let measured = runner
+            .pieces(test)
+            .map_err(|reason| format!("{}: {reason}", test.name))?;
+        features.extend(measured.into_iter().filter(|f| f.feature.starts_with(&options.feature)));
+    }
+    if options.json {
+        println!("{}", serde_json::to_string(&features).expect("the features serialize"));
+    } else {
+        print!("{}", RepetitionSummary::of(&features).text(options.worst));
     }
     Ok(())
 }
@@ -468,8 +509,13 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let runner = TestRunner::new(options.parts.clone(), options.timing);
-    if let Command::Calls = options.command {
-        return match calls(&runner, &tests, &options.filters, options.json, options.worst) {
+    let measured = match options.command {
+        Command::Calls => Some(calls(&runner, &tests, &options.filters, options.json, options.worst)),
+        Command::Pieces => Some(pieces(&runner, &tests, &options)),
+        Command::Run | Command::Approve | Command::List | Command::New => None,
+    };
+    if let Some(measured) = measured {
+        return match measured {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("{message}");

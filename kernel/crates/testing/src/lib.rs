@@ -9,6 +9,7 @@
 //! - [`Budget`]: the bounds of the counters and the times of a test, written in its file.
 //! - [`TestRunner`]: runs a test (validity, determinism, expectations, snapshot, comparison) and approves changes.
 //! - [`IntersectionCall`] and [`CallSummary`]: the time and the counters of every call of an intersection in a run.
+//! - [`PieceRepetition`] and [`RepetitionSummary`]: how many patches of surfaces repeat those of earlier calls.
 //! - [`FeatureScriptTranslator`]: a FeatureScript program of the library as a part ([`read_program`] reads it).
 //! - [`Library`] with its [`LibraryManifest`]: the archives of the library; [`build`] builds and judges one part.
 //! - The binary `pm-testing` runs and approves from the command line and writes the report as JSON for the debug
@@ -24,6 +25,7 @@ mod calls;
 mod featurescript;
 mod intersection;
 mod library;
+mod pieces;
 mod runner;
 mod sketch_sources;
 mod test;
@@ -43,6 +45,7 @@ pub use library::{
     BuildStage, FEATURE_TIMEOUT_SECONDS, Library, LibraryFile, LibraryManifest, LibraryOutcome, LibraryResult,
     MANIFEST_FILE, build, chunk, panic_text, report, repository_library,
 };
+pub use pieces::{KindRepetition, PieceRepetition, RepetitionSummary};
 pub use runner::{AREA_TOLERANCE, BugFiles, COUNTER_TOLERANCE, MASS_TARGET, SHAPE_DISTANCE, SweepPoint, TestRunner};
 pub use sketch_sources::SketchSources;
 pub use test::{

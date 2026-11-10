@@ -13,6 +13,8 @@
 
 use std::hash::{Hash, Hasher};
 
+use crate::bit_hash::BitHash;
+
 /// 2⁶⁴ divided by the golden ratio, the increment of SplitMix64: an odd constant whose bits are well spread, added
 /// before each mix so that equal values at different positions mix differently.
 const GOLDEN_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -72,6 +74,17 @@ impl StableHasher {
     pub fn hash_one(value: &(impl Hash + ?Sized)) -> u64 {
         let mut hasher = StableHasher::new();
         value.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// The hash of the bits of one value ([`BitHash`]), e.g. of a geometry to tell it from another of a different
+    /// value: equal for values with the same bits.
+    ///
+    /// # Cost
+    /// One step per word the value feeds.
+    pub fn hash_bits(value: &(impl BitHash + ?Sized)) -> u64 {
+        let mut hasher = StableHasher::new();
+        value.bit_hash(&mut hasher);
         hasher.finish()
     }
 
@@ -164,6 +177,15 @@ mod tests {
         let mut h = StableHasher::new();
         values.iter().for_each(|&v| h.add(v));
         h.finish()
+    }
+
+    #[test]
+    fn the_hash_of_the_bits_is_that_of_feeding_them() {
+        let mut h = StableHasher::new();
+        1.5_f64.bit_hash(&mut h);
+        assert_eq!(StableHasher::hash_bits(&1.5_f64), h.finish());
+        assert_eq!(StableHasher::hash_bits(&1.5_f64), StableHasher::hash_bits(&1.5_f64));
+        assert_ne!(StableHasher::hash_bits(&0.0_f64), StableHasher::hash_bits(&-0.0_f64));
     }
 
     #[test]

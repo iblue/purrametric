@@ -160,6 +160,13 @@ cargo run --release -p pm-testing -- calls --worst 30 bugs # die Tests unter bug
 cargo run --release -p pm-testing -- calls --json > a.json # jeder Aufruf als JSON, um zwei Läufe zu vergleichen
 ```
 
+Wie oft die Suche eines Schnitts ein Knotenstück einer Fläche baut, das ein früherer Aufruf schon gebaut hatte, misst `pieces`: Es baut das Teil jedes Part-Tests einmal mit dem Trace auf der Stufe `Pieces`, auf der jede Näherung einer Fläche durch ein Stück ein Span mit der Art der Fläche, dem Hash ihrer Bits und dem Rechteck ist. Ein Stück ist wiederholt, wenn auf derselben Fläche (gleicher Wert) die Rechtecke von Stücken anderer, früherer Aufrufe sein Rechteck zusammen überdecken. Über die Features mit Stücken nennt es Quartile, Median und Maximum des Anteils, Anzahl und CPU-Zeit aller und der wiederholten Stücke gegen die Zeit der Features, nach Art der Fläche, und die Features mit dem höchsten Anteil und der meisten wiederholten Zeit; `--feature` zählt nur Features, deren Name so beginnt. Es urteilt nicht.
+
+```sh
+cargo run --release -p pm-testing -- pieces                  # alle Part-Tests
+cargo run --release -p pm-testing -- pieces --feature Fillet # nur die Fillets
+```
+
 Ein Zähler mehr als 10 % über dem Snapshot lässt einen Test scheitern. Ist die Mehrarbeit gewollt (z. B. ein billiger Schritt öfter statt eines teuren), gibt `approve` mit den Namen der Tests sie frei; jeder andere Fehlschlag bleibt einer.
 
 Ein neuer Part-Test entsteht im Tab `Debug` mit „Als Test speichern“ oder mit `cargo run -p pm-testing -- new <feature>/<name> --description "…" < teil.part.json`. Beides schreibt das Teil und eine `<name>.test.toml` mit den aus dem Ergebnis vorgeschlagenen Erwartungen (`[fails]` mit `feature` und `error` für ein Teil, das scheitern muss; `[[bodies]]` mit `name`, Anzahlen, `volume`, `area`, `centroid`). Die Werte von Hand prüfen, am besten gegen ausgerechnete, dann freigeben. Ein Teil aus einem von Hand geschriebenen FeatureScript-Programm (in der Form der Library) liefert `cargo run -p pm-testing -- translate < programm.fs > teil.part.json`. Der Dev-Server lädt geänderte Dateien unter `apps/web/server` nicht neu; nach einer Änderung dort ihn neu starten.
