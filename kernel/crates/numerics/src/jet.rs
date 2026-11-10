@@ -553,10 +553,8 @@ mod tests {
         // Each a step outward of the ends rounded to the nearest, which here are exact.
         let outward = |lo: f64, hi: f64| Range::new(lo.next_down(), hi.next_up());
         assert_eq!(Range::point(1.0).over(Range::new(-4.0, -2.0)), outward(-0.5, -0.25));
-        assert_eq!(
-            JetScalar::root(Range::new(-1.0, 4.0)),
-            Range::new(0.0, 2.0_f64.next_up())
-        );
+        // The root of 4 is exact, that of 0 as well.
+        assert_eq!(JetScalar::root(Range::new(-1.0, 4.0)), Range::new(0.0, 2.0));
         assert_eq!(
             JetScalar::minus(Range::new(1.0, 2.0), Range::new(0.5, 3.0)),
             Range::new(-2.0, 1.5),

@@ -7,7 +7,7 @@ use std::hash::Hasher;
 use std::sync::Arc;
 use std::time::Instant;
 
-use pm_numerics::{Box2, StableHasher, Vec2, Vec3};
+use pm_numerics::{Box2, StableHasher, UpperBound, Vec2, Vec3};
 
 use crate::test_support::{
     check_approximation, check_approximation_at, check_curve_bounds_to_fourth, check_higher_derivative_bounds,
@@ -325,15 +325,21 @@ fn the_bounds_of_the_curves_hold_their_derivatives_and_mark_a_join() {
     let ellipse = Ellipse::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 5.0, 2.0);
     check_curve_bounds_to_fourth(&ellipse, -1.0, 4.0);
     let line = Line::new(Vec3::ZERO, Vec3::X);
-    assert_eq!(line.derivative_bounds_to_fourth(0.0, 5.0), Some([1.0, 0.0, 0.0, 0.0]));
+    assert_eq!(
+        line.derivative_bounds_to_fourth(0.0, 5.0),
+        Some([1.0, 0.0, 0.0, 0.0].map(UpperBound::new))
+    );
     let cubic = cubic_profile();
     check_curve_bounds_to_fourth(&cubic, 0.05, 0.45);
     check_curve_bounds_to_fourth(&cubic, 0.1, 0.9);
     // Within one knot interval a cubic has no fourth derivative; across the knot its third may jump.
-    assert_eq!(cubic.derivative_bounds_to_fourth(0.05, 0.45).expect("bounds")[3], 0.0);
+    assert_eq!(
+        cubic.derivative_bounds_to_fourth(0.05, 0.45).expect("bounds")[3],
+        UpperBound::ZERO
+    );
     assert_eq!(
         cubic.derivative_bounds_to_fourth(0.1, 0.9).expect("bounds")[3],
-        f64::INFINITY
+        UpperBound::INFINITY
     );
     // The extension, a transition and a ray, is bounded as well.
     check_curve_bounds_to_fourth(&cubic, 1.1, 3.0);
@@ -347,7 +353,7 @@ fn the_bounds_of_the_curves_hold_their_derivatives_and_mark_a_join() {
     check_curve_bounds_to_fourth(&rational, 0.6, 1.4);
     assert_eq!(
         rational.derivative_bounds_to_fourth(0.1, 0.9).expect("bounds")[3],
-        f64::INFINITY
+        UpperBound::INFINITY
     );
     let arc = NurbsCurve::new(
         clamped(2, &[]),
@@ -372,7 +378,7 @@ fn the_bounds_of_a_map_and_of_a_piece_hold_their_derivatives() {
         slope_end: 5.0,
     };
     for (u0, u1) in [(0.1, 0.8), (-0.6, -0.1), (1.2, 2.5), (0.5, 1.5)] {
-        let b = map.derivative_bounds_to_fourth(u0, u1);
+        let b = map.derivative_bounds_to_fourth(u0, u1).map(UpperBound::value);
         for k in 0..=40 {
             let u = u0 + (u1 - u0) * k as f64 / 40.0;
             let d = map.derivatives(u);
@@ -381,10 +387,13 @@ fn the_bounds_of_a_map_and_of_a_piece_hold_their_derivatives() {
             }
         }
     }
-    assert_eq!(map.derivative_bounds_to_fourth(0.1, 0.8)[3], 0.0);
-    assert_eq!(map.derivative_bounds_to_fourth(0.5, 1.5)[3], f64::INFINITY);
+    assert_eq!(map.derivative_bounds_to_fourth(0.1, 0.8)[3], UpperBound::ZERO);
+    assert_eq!(map.derivative_bounds_to_fourth(0.5, 1.5)[3], UpperBound::INFINITY);
     let piece = LoftSection::new(circle(0.0, 3.0), map);
-    let b = piece.derivative_bounds_to_fourth(0.1, 0.8).expect("bounds");
+    let b = piece
+        .derivative_bounds_to_fourth(0.1, 0.8)
+        .expect("bounds")
+        .map(UpperBound::value);
     for k in 0..=40 {
         let u = 0.1 + 0.7 * k as f64 / 40.0;
         let d = piece.derivatives(u, 3);
@@ -440,8 +449,8 @@ fn bounds_fall_with_the_fourth_power() {
     assert!(whole.deviation.position.is_finite());
     // A region of 0.3 mm by 0.6 mm: within a few micrometres, and the normals within a hundredth of a degree.
     let small = check_approximation(&loft, region(0.1, 0.11, 0.3, 0.32));
-    assert!(small.deviation.position < 1e-5, "{:?}", small.deviation);
-    assert!(small.deviation.normal_angle < 1e-4, "{:?}", small.deviation);
+    assert!(small.deviation.position.value() < 1e-5, "{:?}", small.deviation);
+    assert!(small.deviation.normal_angle.value() < 1e-4, "{:?}", small.deviation);
     assert!(small.least_normal > 0.0);
 }
 
@@ -458,17 +467,19 @@ fn an_extrusion_of_a_conic_is_approximated_and_one_of_a_piece_of_a_nurbs_is_exac
         .approximate(region(0.2, 0.6, -50.0, 50.0))
         .expect("an approximation")
         .deviation;
-    assert_eq!(short.position, long.position);
+    // The remainder is the same; the rounding of the coefficients into the Bernstein form grows with their size.
+    let (short, long) = (short.position.value(), long.position.value());
+    assert!(long >= short && long - short < 1e-11, "{short} against {long}");
     let line = Surface::Extrusion(Arc::new(ExtrusionSurface::new(
         Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
         Vec3::Z,
     )));
-    assert_eq!(
-        check_approximation(&line, region(-1.0, 2.0, 0.0, 1.0))
-            .deviation
-            .position,
-        0.0
-    );
+    // A plane: no remainder, only the rounding of its coefficients into the Bernstein form.
+    let plane = check_approximation(&line, region(-1.0, 2.0, 0.0, 1.0))
+        .deviation
+        .position
+        .value();
+    assert!(plane < 1e-13, "{plane}");
     let nurbs = Surface::Extrusion(Arc::new(ExtrusionSurface::new(
         Curve::Nurbs(Arc::new(cubic_profile())),
         Vec3::new(0.0, 0.6, 0.8),
@@ -478,7 +489,7 @@ fn an_extrusion_of_a_conic_is_approximated_and_one_of_a_piece_of_a_nurbs_is_exac
     assert_eq!(exact.patch.degrees(), (3, 1));
     // Across the knot the cubic is no single polynomial: a Taylor patch of the third order.
     let across = check_approximation(&nurbs, region(0.3, 0.7, -2.0, 3.0));
-    assert!(across.deviation.position > 0.0);
+    assert!(across.deviation.position.value() > 0.0);
 }
 
 #[test]
@@ -500,7 +511,7 @@ fn a_nurbs_surface_is_its_own_piece_within_one_and_approximated_across() {
     assert!(exact.patch.is_rational());
     assert_eq!(exact.second_derivatives, [f64::INFINITY; 3]);
     let across = check_approximation(&q, region(0.2, 0.7, 0.3, 0.7));
-    assert!(!across.patch.is_rational() && across.deviation.position > 0.0);
+    assert!(!across.patch.is_rational() && across.deviation.position.value() > 0.0);
     shrinking(&q, region(0.2, 0.7, 0.3, 0.7), 3, 3);
 }
 
@@ -563,7 +574,7 @@ fn a_torus_is_approximated_with_the_cone_of_its_normals_in_closed_form() {
     let lemon = Surface::Torus(lemon);
     check_higher_derivative_bounds(&lemon, region(0.0, 1.0, end - 0.5, end));
     let pole = check_approximation(&lemon, region(0.0, 0.3, end - 0.2, end - 0.1));
-    assert!(pole.deviation.position < 1e-3, "{:?}", pole.deviation);
+    assert!(pole.deviation.position.value() < 1e-3, "{:?}", pole.deviation);
 }
 
 /// The bits of an approximation: the coefficients and weights of its patch, its bounds and its cone.
@@ -580,10 +591,10 @@ fn bits(a: &Approximation) -> Vec<u64> {
     let axis = a.normal_cone.axis();
     bits.extend(
         [
-            d.position,
-            d.u_derivative,
-            d.v_derivative,
-            d.normal_angle,
+            d.position.value(),
+            d.u_derivative.value(),
+            d.v_derivative.value(),
+            d.normal_angle.value(),
             a.second_derivatives[0],
             a.second_derivatives[1],
             a.second_derivatives[2],
@@ -733,7 +744,10 @@ fn the_relative_bounds_of_a_loft_hold_its_derivatives_less_the_carried_points() 
     let l = loft();
     let about = |j: usize| Vec3::new(1.0 + j as f64, -2.0, 4.0 * j as f64);
     for r in [region(0.1, 0.3, 0.2, 0.7), region(0.0, 1.0, 0.0, 2.0)] {
-        let b = l.relative_derivative_bounds(r, about).expect("bounds");
+        let b = l
+            .relative_derivative_bounds(r, about)
+            .expect("bounds")
+            .map(|row| row.map(UpperBound::value));
         for i in 0..=24 {
             for j in 0..=24 {
                 let u = r.min.x + (r.max.x - r.min.x) * i as f64 / 24.0;

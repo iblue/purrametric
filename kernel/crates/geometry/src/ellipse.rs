@@ -5,7 +5,8 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box3, SolveError, Transform, Vec3, atan2, compare_exact, cos_sin_derivative, larger_exact, sin_cos, sqrt,
+    BitHash, Box3, Range, SolveError, Transform, UpperBound, Vec3, atan2, compare_exact, cos_sin_derivative,
+    larger_exact, sin_cos, sqrt,
 };
 
 use crate::analytic_box::{box3, conic_box};
@@ -56,6 +57,21 @@ pub(crate) fn conic_tangent_cone(frame: &Frame, a: f64, b: f64, t0: f64, t1: f64
 pub(crate) fn conic_speed(a: f64, b: f64, t0: f64, t1: f64) -> f64 {
     let s = Wave::new(0.0, 0.0, 1.0).range(t0, t1).largest_magnitude();
     sqrt(b * b + (a * a - b * b) * (s * s))
+}
+
+/// [`conic_speed`] rounded up: √(b² + (a² − b²) · s²) on ranges rounded outward, with s the largest |sin t| of the
+/// enclosure of the range ([`Wave::range`]).
+///
+/// # Preconditions
+/// a ≥ b > 0; t0 ≤ t1.
+///
+/// # Cost
+/// O(1): two evaluations of sine and cosine.
+pub(crate) fn conic_speed_bound(a: f64, b: f64, t0: f64, t1: f64) -> UpperBound {
+    let s = Range::point(Wave::new(0.0, 0.0, 1.0).enclosure(t0, t1).largest_magnitude());
+    let (a, b) = (Range::point(a), Range::point(b));
+    let square = b.times(b).plus(a.times(a).minus(b.times(b)).times(s.times(s)));
+    UpperBound::new(square.root().hi())
 }
 
 /// The ellipse around the origin of `frame` with the semi-axis `major` a along x and `minor` b along y. Periodic with
@@ -134,15 +150,11 @@ impl CurveEval for Ellipse {
         Some(conic_speed(self.major, self.minor, t0, t1))
     }
 
-    /// The speed bound, then the major semi-axis: C⁽ᵏ⁾ = a · cos⁽ᵏ⁾ t · x + b · sin⁽ᵏ⁾ t · y, whose length
-    /// √(a² cos² + b² sin²) of a shifted angle is at most a.
-    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[f64; 4]> {
-        Some([
-            conic_speed(self.major, self.minor, t0, t1),
-            self.major,
-            self.major,
-            self.major,
-        ])
+    /// The speed bound rounded up ([`conic_speed_bound`]), then the major semi-axis: C⁽ᵏ⁾ = a · cos⁽ᵏ⁾ t · x + b ·
+    /// sin⁽ᵏ⁾ t · y, whose length √(a² cos² + b² sin²) of a shifted angle is at most a.
+    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
+        let a = UpperBound::new(self.major);
+        Some([conic_speed_bound(self.major, self.minor, t0, t1), a, a, a])
     }
 
     /// C′ = −a · sin t · x + b · cos t · y, the arc cos t · by + sin t · (−ax) about the origin: exact ranges per

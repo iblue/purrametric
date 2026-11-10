@@ -23,9 +23,9 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, Jet, Jet3, LINEAR_RESOLUTION, Mat3, Range, Transform, Vec2, Vec3, atan2,
-    compare_exact, compare_with_tolerance, cross_of_ranges, equal_exact, is_sliver, larger_exact, largest_exact,
-    product_of_bounds, sin_cos, smaller_exact, sqrt, total_order_key,
+    BitHash, Box2, Box3, Comparison, Jet, Jet3, LINEAR_RESOLUTION, Mat3, Range, Transform, UpperBound, Vec2, Vec3,
+    atan2, compare_exact, compare_with_tolerance, cross_of_ranges, equal_exact, is_sliver, larger_exact, largest_exact,
+    sin_cos, smaller_exact, sqrt, total_order_key,
 };
 
 use crate::approximation::{HigherDerivativeBounds, bounds_over_halves};
@@ -369,27 +369,25 @@ impl SweepSurface {
         if !p4.is_finite() {
             return None;
         }
-        let p5 = spine.fifth_derivative_bound(v0, v1)?;
+        let p5 = UpperBound::new(spine.fifth_derivative_bound(v0, v1)?);
         let [q1, q2, q3, q4] = self.local.derivative_bounds_to_fourth(u0, u1)?;
-        let q0 = self.local.bounding_box(u0, u1).corners().into_iter().fold(0.0, |m, c| {
-            larger_exact(
-                m,
-                c.length(),
-                "distances of corners, the largest of which bounds; a tie changes nothing",
-            )
-        });
+        let b = self.local.bounding_box(u0, u1);
+        let q0 = UpperBound::length_over::<3>(std::array::from_fn(|k| {
+            Range::new(b.min.component(k), b.max.component(k))
+        }));
         let q = [q0, q1, q2, q3, q4];
         let [x1, x2, x3, x4] = self.motion.angular_velocity_bounds(v0, v1, [p2, p3, p4, p5]);
-        let p = product_of_bounds;
+        let n = UpperBound::new;
         let r = [
-            1.0,
+            n(1.0),
             x1,
-            p(x1, x1) + x2,
-            p(x1, p(x1, x1)) + 3.0 * p(x1, x2) + x3,
-            p(p(x1, x1), p(x1, x1)) + 6.0 * p(p(x1, x1), x2) + 4.0 * p(x1, x3) + 3.0 * p(x2, x2) + x4,
+            x1 * x1 + x2,
+            x1 * (x1 * x1) + n(3.0) * (x1 * x2) + x3,
+            (x1 * x1) * (x1 * x1) + n(6.0) * ((x1 * x1) * x2) + n(4.0) * (x1 * x3) + n(3.0) * (x2 * x2) + x4,
         ];
-        let spine_at = [0.0, 0.0, 0.0, p3, p4];
-        let entry = |n: usize, i: usize| p(r[n - i], q[i]) + if i == 0 { spine_at[n] } else { 0.0 };
+        let zero = UpperBound::ZERO;
+        let spine_at = [zero, zero, zero, p3, p4];
+        let entry = |n: usize, i: usize| r[n - i] * q[i] + if i == 0 { spine_at[n] } else { zero };
         let bounds = HigherDerivativeBounds {
             third: std::array::from_fn(|i| entry(3, i)),
             fourth: std::array::from_fn(|i| entry(4, i)),
@@ -856,8 +854,8 @@ impl SweepMotion {
     /// α′⁽ᵏ⁾·B, by interval arithmetic on jets of the order 3: P′ from the box of the derivative of the spine, P″ …
     /// P⁽⁵⁾ symmetric about 0 from the bounds `higher` of their lengths. ∞ where the box of P′ holds the origin, so
     /// that q encloses 0.
-    fn angular_velocity_bounds(&self, v0: f64, v1: f64, higher: [f64; 4]) -> [f64; 4] {
-        let symmetric = |b: f64| [Range::new(-b, b); 3];
+    fn angular_velocity_bounds(&self, v0: f64, v1: f64, higher: [UpperBound; 4]) -> [UpperBound; 4] {
+        let symmetric = |b: UpperBound| [Range::new(-b.value(), b.value()); 3];
         let d = self.spine.derivative_box(v0, v1);
         let first = std::array::from_fn(|k| Range::new(d.min.component(k), d.max.component(k)));
         let p1: Jet3<Range, 4> =
@@ -866,14 +864,7 @@ impl SweepMotion {
         let b = Jet3::constant(<[f64; 3]>::from(self.binormal).map(Range::point));
         let turn = p1.cross(p2).dot(b).over(p1.dot(p1));
         let omega = p1.times(Jet::constant(Range::point(self.rate()))).plus(b.times(turn));
-        std::array::from_fn(|k| {
-            let squares: f64 = omega
-                .ranges(k)
-                .iter()
-                .map(|r| r.largest_magnitude() * r.largest_magnitude())
-                .sum();
-            sqrt(squares)
-        })
+        std::array::from_fn(|k| UpperBound::length_over(omega.ranges(k)))
     }
 
     /// The rigid motion M(v) that carries the profile from v = `at` to v: F(v) · Rot_z(θ(v)) · F(at)⁻¹.

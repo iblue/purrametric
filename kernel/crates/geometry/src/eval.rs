@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, OrientedBox, PARAMETER_RESOLUTION, Quadrature, Range,
-    SolveError, Transform, Vec2, Vec3, classify, compare_exact, larger_exact, parameter_step, part_bounds,
+    SolveError, Transform, UpperBound, Vec2, Vec3, classify, compare_exact, larger_exact, parameter_step, part_bounds,
     smaller_exact,
 };
 
@@ -695,7 +695,8 @@ pub trait CurveEval {
     /// O(1) for the analytic types; for the others one pass over the pieces of the range, as for the bounding box.
     fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64>;
 
-    /// Bounds of |C⁽ᵏ⁾| over [t0, t1] for k = 1 … 4 (entry k − 1): conservative and deterministic. Entry 3 (k = 3)
+    /// Bounds of |C⁽ᵏ⁾| over [t0, t1] for k = 1 … 4 (entry k − 1): conservative after the rounding of their computation
+    /// ([`UpperBound`]) and deterministic. Entry 3 (k = 3)
     /// bounds the third derivative wherever it exists, so that it is a Lipschitz constant of C″, which is continuous
     /// on every curve; entry 4 is ∞ where the third derivative jumps within (t0, t1) (at a knot of a NURBS curve), for
     /// the remainder of a Taylor polynomial of degree 3 needs C‴ continuous. In closed form for the analytic types,
@@ -709,7 +710,7 @@ pub trait CurveEval {
     ///
     /// # Cost
     /// O(1) for the analytic types; for a NURBS curve one pass over the pieces of the range.
-    fn derivative_bounds_to_fourth(&self, _t0: f64, _t1: f64) -> Option<[f64; 4]> {
+    fn derivative_bounds_to_fourth(&self, _t0: f64, _t1: f64) -> Option<[UpperBound; 4]> {
         None
     }
 

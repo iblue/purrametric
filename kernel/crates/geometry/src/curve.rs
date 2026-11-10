@@ -5,10 +5,13 @@ use std::fmt;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{BitHash, Box3, Range, SolveError, Transform, Vec3, compare_exact, cos_sin_derivative, sqrt};
+use pm_numerics::{
+    BitHash, Box3, Range, SolveError, Transform, UpperBound, Vec3, compare_exact, cos_sin_derivative, sqrt,
+};
 use pm_trace::{Counter, Trace};
 
 use crate::approximation::{CurveApproximation, taylor_segment};
+use crate::bernstein::length_of;
 use crate::circle::Circle;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER};
 use crate::domain::CurveDomain;
@@ -102,7 +105,7 @@ impl CurveEval for Curve {
         each!(self, c => c.derivative_bound(t0, t1))
     }
 
-    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[f64; 4]> {
+    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
         each!(self, c => c.derivative_bounds_to_fourth(t0, t1))
     }
 
@@ -429,8 +432,8 @@ impl Curve {
     pub fn fifth_derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
         match self {
             Curve::Line(_) => Some(0.0),
-            Curve::Circle(_) | Curve::Ellipse(_) => Some(self.derivative_bounds_to_fourth(t0, t1)?[0]),
-            Curve::Nurbs(n) => Some(n.hodograph_bounds::<6>(t0, t1, Vec3::length)[5]),
+            Curve::Circle(_) | Curve::Ellipse(_) => Some(self.derivative_bounds_to_fourth(t0, t1)?[0].value()),
+            Curve::Nurbs(n) => Some(n.hodograph_bounds::<3, 6>(t0, t1, length_of)[5].value()),
             Curve::Intersection(_) | Curve::Surface(_) => None,
         }
     }

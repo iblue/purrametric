@@ -140,32 +140,47 @@ pub(crate) fn quotient_up(a: f64, b: f64) -> f64 {
     quotient_outward(a, b).1
 }
 
-/// √a rounded toward −∞, exact for 0 and ∞.
+/// True if `root` is the exact square root of `a`: 0 and ∞, and a root whose square is `a` without a rounding (the
+/// square of a perfect square, e.g. the length 1 of a unit vector along an axis). The exact product of the root with
+/// itself by its two-product, its error 0 and its value `a`, where the two-product is exact: for a within
+/// [[`EXACT_SQUARE_MIN`], [`EXACT_SQUARE_MAX`]]; beyond, no root is taken as exact.
+#[inline]
+fn exact_root(a: f64, root: f64) -> bool {
+    if a == 0.0 || a.is_infinite() {
+        return true;
+    }
+    if !(EXACT_SQUARE_MIN..=EXACT_SQUARE_MAX).contains(&a) {
+        return false;
+    }
+    let (square, error) = crate::exact::two_product(root, root);
+    square == a && error == 0.0
+}
+
+/// The least square whose exactness [`exact_root`] reads from a two-product: 2⁻⁹⁶⁰, above the 2⁻⁹⁶⁹ below which the
+/// error of a product falls among the subnormal numbers. Follows from the precondition of the two-product.
+const EXACT_SQUARE_MIN: f64 = crate::math::power_of_two(-960);
+
+/// The largest such square: 2⁹⁹⁰, its root below the 2⁹⁹⁶ of the precondition of the two-product. Follows from it.
+const EXACT_SQUARE_MAX: f64 = crate::math::power_of_two(990);
+
+/// √a rounded toward −∞, exact where the root is ([`exact_root`]).
 ///
 /// # Preconditions
 /// a ≥ 0.
 #[inline]
 pub(crate) fn root_down(a: f64) -> f64 {
     let root = crate::math::sqrt(a);
-    if a == 0.0 || a.is_infinite() {
-        root
-    } else {
-        root.next_down()
-    }
+    if exact_root(a, root) { root } else { root.next_down() }
 }
 
-/// √a rounded toward +∞, exact for 0 and ∞.
+/// √a rounded toward +∞, exact where the root is ([`exact_root`]).
 ///
 /// # Preconditions
 /// a ≥ 0.
 #[inline]
 pub(crate) fn root_up(a: f64) -> f64 {
     let root = crate::math::sqrt(a);
-    if a == 0.0 || a.is_infinite() {
-        root
-    } else {
-        root.next_up()
-    }
+    if exact_root(a, root) { root } else { root.next_up() }
 }
 
 /// The number above π: the `f64` nearest π lies below it. An upper bound of every angle.
@@ -229,6 +244,9 @@ impl UpperBound {
 
     /// No bound.
     pub const INFINITY: UpperBound = UpperBound(f64::INFINITY);
+
+    /// π rounded up: a bound of every angle between two directions, which the `f64` nearest π is not.
+    pub const HALF_TURN: UpperBound = UpperBound(PI_ABOVE);
 
     /// The number `value` as an upper bound, exactly as it stands: a bound that needed no rounding (a stored bound, the
     /// magnitude of an end of a range, a constant).
@@ -344,6 +362,12 @@ impl UpperBound {
         if other.0 > self.0 { other } else { self }
     }
 
+    /// The smaller of two bounds of the same quantity: both hold, so the smaller does. Exact.
+    #[inline]
+    pub fn smaller(self, other: UpperBound) -> UpperBound {
+        if other.0 < self.0 { other } else { self }
+    }
+
     /// An upper bound of the length |v| of the vector `v` as it stands: [`UpperBound::length_over`] its coordinates,
     /// exactly 0 for the zero vector.
     ///
@@ -377,18 +401,33 @@ impl UpperBound {
     }
 
     /// An upper bound of |v| for every vector v of D coordinates that lie in `ranges`: the largest magnitudes of the
-    /// coordinates, squared, summed and rooted, each rounded up; exactly 0 where every range is the point 0. E.g. a
-    /// vector of space (D = 3), or the pair of the axes of a circle (D = 6).
+    /// coordinates, squared, summed and rooted, each rounded up by a step (the terms are not negative, so no step is
+    /// lost to a sign); exactly the magnitude where at most one coordinate is not 0 (a vector along an axis), and 0
+    /// where every range is the point 0. E.g. a vector of space (D = 3), or the pair of the axes of a circle (D = 6).
+    ///
+    /// Decision: a step per operation, not the exact cases of each: the length is in the inner loops of the bounds,
+    /// and the tests of exactness of the products and the root tripled its cost; only the axis, whose length many
+    /// bounds carry as a factor, is kept exact.
     ///
     /// # Cost
     /// D products, D − 1 sums, a square root and 2D steps.
     #[inline]
     pub fn length_over<const D: usize>(ranges: [Range; D]) -> UpperBound {
-        let sum = ranges.iter().fold(0.0, |sum, r| {
+        let mut sum = 0.0;
+        let (mut nonzero, mut single) = (0, 0.0);
+        for r in &ranges {
             let m = r.largest_magnitude();
-            sum_up(sum, product_up(m, m))
-        });
-        UpperBound(root_up(sum))
+            if m != 0.0 {
+                nonzero += 1;
+                single = m;
+                sum = (sum + (m * m).next_up()).next_up();
+            }
+        }
+        match nonzero {
+            0 => UpperBound::ZERO,
+            1 => UpperBound(single),
+            _ => UpperBound(crate::math::sqrt(sum).next_up()),
+        }
     }
 }
 
@@ -551,6 +590,12 @@ mod tests {
         assert!(quotient_outward(f64::INFINITY, f64::INFINITY).0.is_nan());
         assert_eq!(root_up(0.0), 0.0);
         assert_eq!(root_down(f64::INFINITY), f64::INFINITY);
+        assert_eq!(
+            (root_down(2.25), root_up(2.25)),
+            (1.5, 1.5),
+            "the root of a perfect square is exact"
+        );
+        assert_eq!(root_up(1.0), 1.0);
     }
 
     #[test]
@@ -585,6 +630,9 @@ mod tests {
         assert_eq!(UpperBound::new(3.0).power(0), UpperBound::new(1.0));
         assert!(UpperBound::new(3.0).power(2).value() >= 9.0);
         assert_eq!(UpperBound::new(1.0).larger(UpperBound::new(2.0)), UpperBound::new(2.0));
+        assert_eq!(UpperBound::new(1.0).smaller(UpperBound::new(2.0)), UpperBound::new(1.0));
+        assert!(UpperBound::new(1.0).is_finite() && !UpperBound::INFINITY.is_finite());
+        assert!(UpperBound::HALF_TURN.value() > std::f64::consts::PI);
         let sum: UpperBound = [0.1, 0.2, 0.3].into_iter().map(UpperBound::new).sum();
         assert!(sum.value() > 0.6);
         let least = LowerBound::new(0.3).minus(UpperBound::new(0.1));

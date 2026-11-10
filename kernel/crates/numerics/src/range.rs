@@ -166,6 +166,29 @@ impl Range {
         }
     }
 
+    /// The numbers within `radius` of `middle`, rounded outward: [middle − radius, middle + radius] with the lower end
+    /// rounded down and the upper up. E.g. a number known as a midpoint and a radius, as a range.
+    ///
+    /// # Preconditions
+    /// `radius` ≥ 0; neither is NaN.
+    ///
+    /// # Cost
+    /// O(1), two sums.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Range;
+    ///
+    /// let r = Range::around(0.1, 0.2);
+    /// assert!(r.lo() <= 0.1 - 0.2 && 0.1 + 0.2 <= r.hi());
+    /// assert_eq!(Range::around(1.5, 0.0), Range::point(1.5));
+    /// ```
+    #[inline]
+    pub fn around(middle: f64, radius: f64) -> Range {
+        assert!(radius >= 0.0, "a radius is not negative, got {radius}");
+        Range::new(sum_down(middle, -radius), sum_up(middle, radius))
+    }
+
     /// The smallest range containing `values`, nothing without a value.
     ///
     /// # Preconditions
@@ -211,11 +234,25 @@ impl Range {
     pub fn sine_cosine(t: f64) -> (Range, Range) {
         assert!(t.is_finite(), "a sine of a finite angle, got {t}");
         let (s, c) = crate::math::sin_cos(t);
+        Range::of_sine_cosine(s, c)
+    }
+
+    /// The ranges that hold the exact sine and cosine of an angle whose sine and cosine [`crate::sin_cos`] computed as
+    /// `sine` and `cosine`: each widened by the error bound ([`crate::SIN_COS_ERROR_ULPS`]), cut to [−1, 1]. For a
+    /// caller that needs the computed values as well, e.g. a value at an end of a range with the same bits as an
+    /// evaluation there, and its enclosure.
+    ///
+    /// # Preconditions
+    /// `sine` and `cosine` are the values of [`crate::sin_cos`] of one finite angle.
+    ///
+    /// # Cost
+    /// Some twenty steps.
+    pub fn of_sine_cosine(sine: f64, cosine: f64) -> (Range, Range) {
         let held = |value: f64| {
             let (lo, hi) = within_ulps(value, crate::math::SIN_COS_ERROR_ULPS);
             Range::new(lo.max(-1.0), hi.min(1.0))
         };
-        (held(s), held(c))
+        (held(sine), held(cosine))
     }
 
     /// The start of the range.

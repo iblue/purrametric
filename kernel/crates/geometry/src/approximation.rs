@@ -36,18 +36,20 @@
 //! Rounding: every bound is computed with its operations rounded outward ([`UpperBound`], [`LowerBound`], ranges of
 //! [`pm_numerics::Range`]): the half widths about the middle as computed, the remainders, Δ and δ_u, δ_v up, N down,
 //! the arcsine of Δ / N up by the error bound of the arctangent; the bounds of the higher derivatives the types give
-//! are taken as they stand. So a bound holds for the quantities as the formula names them, not only in exact
-//! arithmetic; at a pole, where N loses its digits by cancellation, it says nothing rather than something wrong. Not
-//! added: the rounding of the Taylor coefficients into the Bernstein form of the patch and the error of the evaluation
-//! of the derivatives at the middle, which belongs to the evaluator of each type, both about the spacing of the
-//! numbers at the size of the coordinates.
+//! are rounded up by the types themselves ([`HigherDerivativeBounds`]). The Taylor coefficients enter the Bernstein form
+//! on ranges, and the patch strays from the polynomial of the coefficients by at most the distance of its points from
+//! their ranges, which δ, δ_u and δ_v carry ([`bernstein_of`]). So a bound holds for the quantities as the formula
+//! names them, not only in exact arithmetic; at a pole, where N loses its digits by cancellation, it says nothing
+//! rather than something wrong. Not added: the error of the evaluation of the derivatives at the middle, which belongs
+//! to the evaluator of each type (some units in the last place of the derivatives, times the powers of the half widths
+//! with which a coefficient enters), and the rounding of the extraction of the pieces of a NURBS from its control
+//! points, of which the exact pieces and the bounds of their derivatives hold the pieces as extracted.
 
 use std::cmp::Ordering;
-use std::f64::consts::PI;
 
 use pm_numerics::{
     Box2, LowerBound, Range, UpperBound, Vec2, Vec3, binomial, compare_exact, cross_of_ranges, is_sliver, larger_exact,
-    largest_exact, power_to_bernstein, same_parameter,
+    power_to_bernstein, same_parameter,
 };
 
 use crate::bernstein::{Patch, Segment};
@@ -68,47 +70,49 @@ const FACTORIALS: [f64; 5] = [1.0, 1.0, 2.0, 6.0, 24.0];
 /// Bounds of the partial derivatives of the third and the fourth order of a surface over a region: `third[i]` bounds
 /// |∂uⁱ ∂v³⁻ⁱ S|, `fourth[i]` bounds |∂uⁱ ∂v⁴⁻ⁱ S|.
 ///
-/// Invariant: every entry is not negative. A third derivative bound holds wherever the third derivative exists, so it
-/// is a Lipschitz constant of the second derivatives, which are continuous on every surface. The fourth ones hold
-/// where the third derivatives are continuous over the region and are ∞ where one may jump within it (a knot of a
-/// NURBS, a node of a loft, the join of two pieces of a fit). Established by the types that compute them.
+/// Invariant: every entry bounds its derivative of the exact surface over the region after the rounding of its
+/// computation ([`UpperBound`], which is not negative by its own invariant). A third derivative bound holds wherever
+/// the third derivative exists, so it is a Lipschitz constant of the second derivatives, which are continuous on every
+/// surface. The fourth ones hold where the third derivatives are continuous over the region and are ∞ where one may
+/// jump within it (a knot of a NURBS, a node of a loft, the join of two pieces of a fit). Established by the types
+/// that compute them, each operation rounded up.
 ///
 /// # Cost
 /// 72 bytes, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HigherDerivativeBounds {
     /// |∂uⁱ ∂v³⁻ⁱ S| ≤ `third[i]`.
-    pub third: [f64; 4],
+    pub third: [UpperBound; 4],
     /// |∂uⁱ ∂v⁴⁻ⁱ S| ≤ `fourth[i]`, ∞ where a third derivative may jump.
-    pub fourth: [f64; 5],
+    pub fourth: [UpperBound; 5],
 }
 
 /// Certified bounds of the deviation of an approximation F from its surface S over a region, at equal parameters.
 ///
-/// Invariant: every entry is not negative; the angle lies in [0, π], π where no bound can be given. Established by
-/// [`crate::Surface::approximate`].
+/// Invariant: every entry bounds its deviation after the rounding of its computation ([`UpperBound`]); the angle lies
+/// in [0, π], a little above π where no bound can be given. Established by [`crate::Surface::approximate`].
 ///
 /// # Cost
 /// 32 bytes, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DeviationBounds {
     /// |S − F| ≤ `position`, in mm.
-    pub position: f64,
+    pub position: UpperBound,
     /// |S_u − F_u| ≤ `u_derivative`, in mm per unit of u.
-    pub u_derivative: f64,
+    pub u_derivative: UpperBound,
     /// |S_v − F_v| ≤ `v_derivative`, in mm per unit of v.
-    pub v_derivative: f64,
+    pub v_derivative: UpperBound,
     /// The angle between the normals S_u × S_v and F_u × F_v is at most `normal_angle`, in radians.
-    pub normal_angle: f64,
+    pub normal_angle: UpperBound,
 }
 
 impl DeviationBounds {
     /// No deviation: the approximation is the surface.
     pub const EXACT: DeviationBounds = DeviationBounds {
-        position: 0.0,
-        u_derivative: 0.0,
-        v_derivative: 0.0,
-        normal_angle: 0.0,
+        position: UpperBound::ZERO,
+        u_derivative: UpperBound::ZERO,
+        v_derivative: UpperBound::ZERO,
+        normal_angle: UpperBound::ZERO,
     };
 }
 
@@ -191,13 +195,10 @@ impl Approximation {
 /// Σᵢ `bounds[i]` · aⁱ · bᵏ⁻ⁱ / (i! (k − i)!) for k = bounds.len() − 1, rounded up: the remainder of Lagrange of a
 /// Taylor polynomial of degree k − 1 over a rectangle of the half widths a and b, with `bounds[i]` the bound of
 /// |∂uⁱ ∂vᵏ⁻ⁱ| of the function. A half width 0 leaves out the terms it enters, also with a bound of ∞.
-fn remainder(bounds: &[f64], a: UpperBound, b: UpperBound) -> UpperBound {
+fn remainder(bounds: &[UpperBound], a: UpperBound, b: UpperBound) -> UpperBound {
     let k = bounds.len() - 1;
     (0..=k)
-        .map(|i| {
-            (UpperBound::new(bounds[i]) * (a.power(i) * b.power(k - i)))
-                .over(LowerBound::new(FACTORIALS[i] * FACTORIALS[k - i]))
-        })
+        .map(|i| (bounds[i] * (a.power(i) * b.power(k - i))).over(LowerBound::new(FACTORIALS[i] * FACTORIALS[k - i])))
         .sum()
 }
 
@@ -211,54 +212,122 @@ pub(crate) fn half_widths(region: Box2, middle: Vec2) -> (UpperBound, UpperBound
 
 /// The half angle `half` of a cone widened by `angle`, rounded up: the cone that holds every direction within `angle`
 /// of one in the cone.
-pub(crate) fn widened_angle(half: f64, angle: f64) -> f64 {
-    (UpperBound::new(half) + UpperBound::new(angle)).value()
+pub(crate) fn widened_angle(half: f64, angle: UpperBound) -> f64 {
+    (UpperBound::new(half) + angle).value()
 }
 
-/// The bicubic patch in Bernstein form over `region` of the polynomial Σ `c[i][j]` · duⁱ · dvʲ about the middle of
-/// `region` (du = u − u_c, dv = v − v_c), of degree at most 3 in each variable: with s, t ∈ [0, 1] across the region,
-/// du = a (2s − 1) for the half width a, expanded in powers of s and t, then the powers converted to the Bernstein
-/// basis, sᵐ = Σₖ C(k, m) / C(3, m) · B₃ₖ(s).
-fn bernstein_of(c: &[[Vec3; 4]; 4], region: Box2) -> Patch {
-    let (a, b) = ((region.max.x - region.min.x) / 2.0, (region.max.y - region.min.y) / 2.0);
-    let sign = |k: usize| if k.is_multiple_of(2) { 1.0 } else { -1.0 };
-    // (a (2s − 1))ⁱ = Σₘ C(i, m) aⁱ 2ᵐ (−1)ⁱ⁻ᵐ sᵐ.
-    let expansion = |i: usize, m: usize, half: f64| {
-        let power = |x: f64, n: usize| (0..n).fold(1.0, |p, _| p * x);
-        binomial(i, m) * power(half, i) * power(2.0, m) * sign(i - m)
-    };
-    // The factors of the expansion per direction, once (the same numbers as computed per term); none above the power.
-    let table = |half: f64| -> [[f64; 4]; 4] {
-        std::array::from_fn(|i| std::array::from_fn(|m| if m <= i { expansion(i, m, half) } else { 0.0 }))
-    };
-    let (along_u, along_v) = (table(a), table(b));
-    let mut powers = [[Vec3::ZERO; 4]; 4];
-    for (m, row) in powers.iter_mut().enumerate() {
-        for (n, slot) in row.iter_mut().enumerate() {
-            for (i, ci) in c.iter().enumerate().skip(m) {
-                for (j, cij) in ci.iter().enumerate().skip(n) {
-                    *slot = *slot + *cij * (along_u[i][m] * along_v[j][n]);
-                }
+/// The bicubic patch in Bernstein form over `region` of the Taylor polynomial Σ dᵢⱼ / (i! j!) · duⁱ · dvʲ about `middle`
+/// (du = u − u_m, dv = v − v_m) with the derivatives dᵢⱼ = `d[i][j]`, of degree at most 3 in each variable, and a bound
+/// of how far the patch strays from that polynomial after the rounding. With s, t ∈ [0, 1] across the region, du = α +
+/// β s for α = u_min − u_m and the width β; (α + β s)ⁱ = Σₘ C(i, m) αⁱ⁻ᵐ βᵐ sᵐ and sᵐ = Σₖ C(k, m) / C(3, m) · B₃ₖ(s),
+/// so the Bernstein coefficient (k, l) is Σᵢⱼ dᵢⱼ Uᵢₖ Vⱼₗ with Uᵢₖ = Σₘ C(i, m) αⁱ⁻ᵐ βᵐ C(k, m) / (C(3, m) i!) along u and
+/// V alike along v: separable, first Tᵢₗ = Σⱼ dᵢⱼ Vⱼₗ, then Σᵢ Uᵢₖ Tᵢₗ. Each elementary term passes through at most
+/// [`TAYLOR_ROUNDINGS`] roundings, so a coordinate of a coefficient errs by at most that many units u = 2⁻⁵³ times the
+/// sum of the magnitudes of its terms (Higham's γₙ), which the same passes on magnitudes give. The patch lies within the
+/// largest such error of the polynomial everywhere (the Bernstein basis is a partition of unity), and its derivatives
+/// along u within 2 · 3 / β of that (the coefficients of the derivative are 3 / β times the differences of neighbours),
+/// along v alike.
+///
+/// Decision: the offsets α from the middle as given, not the half width about the centre of the region, which the
+/// middle, the centre rounded, is not: the expansion holds the polynomial about the point its coefficients belong to.
+/// Decision: an error bound counted at the formula, not ranges rounded outward through it: on ranges the conversion was
+/// some 2000 operations, 16 µs per patch, three times the cost of a whole approximation before; the separable passes
+/// with their magnitudes cost about a microsecond. The count belongs to this function alone, and the test of the
+/// conversion checks the bound against the enclosure on ranges.
+///
+/// # Returns
+/// The patch and the bounds of its distance from the polynomial in position, along u and along v.
+///
+/// # Cost
+/// Some 400 operations; no allocation.
+fn bernstein_of(d: &[[Vec3; 4]; 4], region: Box2, middle: Vec2) -> (Patch, [UpperBound; 3]) {
+    let widths = [region.max.x - region.min.x, region.max.y - region.min.y];
+    let offsets = [region.min.x - middle.x, region.min.y - middle.y];
+    let (u, u_size) = expansion_weights(offsets[0], widths[0]);
+    let (v, v_size) = expansion_weights(offsets[1], widths[1]);
+    let (mut along, mut along_size) = ([[Vec3::ZERO; 4]; 4], [[0.0; 4]; 4]);
+    for i in 0..=TAYLOR_DEGREE {
+        for l in 0..=TAYLOR_DEGREE {
+            for j in 0..=TAYLOR_DEGREE - i {
+                along[i][l] = along[i][l] + d[i][j] * v[j][l];
+                along_size[i][l] += largest_coordinate(d[i][j]) * v_size[j][l];
             }
         }
     }
     let mut patch = Patch::new(TAYLOR_DEGREE, TAYLOR_DEGREE, region, false);
+    let mut largest: f64 = 0.0;
     for k in 0..=TAYLOR_DEGREE {
         for l in 0..=TAYLOR_DEGREE {
-            let mut point = Vec3::ZERO;
-            for (m, row) in powers.iter().enumerate().take(k + 1) {
-                for (n, p) in row.iter().enumerate().take(l + 1) {
-                    let factor =
-                        binomial(k, m) / binomial(TAYLOR_DEGREE, m) * binomial(l, n) / binomial(TAYLOR_DEGREE, n);
-                    point = point + *p * factor;
-                }
+            let (mut point, mut size) = (Vec3::ZERO, 0.0);
+            for i in 0..=TAYLOR_DEGREE {
+                point = point + along[i][l] * u[i][k];
+                size += along_size[i][l] * u_size[i][k];
             }
             let at = patch.index(k, l);
             patch.points[at] = point;
+            largest = larger_exact(
+                largest,
+                size,
+                "sums of magnitudes, the largest of which bounds all; a tie changes nothing",
+            );
         }
     }
-    patch
+    // Per coordinate within the count times the sum of magnitudes; a point within √3 times that.
+    let unit = UpperBound::new(f64::EPSILON / 2.0);
+    let per_coordinate =
+        UpperBound::new(largest) * (UpperBound::new(TAYLOR_ROUNDINGS) * unit) + UpperBound::new(UNDERFLOW);
+    let stray = per_coordinate * UpperBound::new(3.0).root();
+    // The coefficients of a derivative: 3 / β times differences of two coefficients, each within `stray`; β as computed
+    // within a unit of the exact width.
+    let derivative = |beta: f64| {
+        let exact_width = LowerBound::new(beta).minus(UpperBound::new(beta * f64::EPSILON));
+        (UpperBound::new(2.0 * TAYLOR_DEGREE as f64) * stray).over(exact_width)
+    };
+    (patch, [stray, derivative(widths[0]), derivative(widths[1])])
 }
+
+/// The weights Uᵢₖ of [`bernstein_of`] along one direction, the factorial of i folded in, with the sums of the
+/// magnitudes of their summands: Uᵢₖ = Σₘ C(i, m) αⁱ⁻ᵐ βᵐ C(k, m) / (C(3, m) i!) over m ≤ min(i, k).
+fn expansion_weights(alpha: f64, beta: f64) -> ([[f64; 4]; 4], [[f64; 4]; 4]) {
+    let power = |x: f64, n: usize| (0..n).fold(1.0, |p, _| p * x);
+    let (mut w, mut magnitude) = ([[0.0; 4]; 4], [[0.0; 4]; 4]);
+    for i in 0..=TAYLOR_DEGREE {
+        for k in 0..=TAYLOR_DEGREE {
+            for m in 0..=i.min(k) {
+                let ratio = binomial(k, m) / binomial(TAYLOR_DEGREE, m);
+                let term = binomial(i, m) * power(alpha, i - m) * power(beta, m) * ratio;
+                w[i][k] += term;
+                magnitude[i][k] += term.abs();
+            }
+            w[i][k] /= FACTORIALS[i];
+            magnitude[i][k] /= FACTORIALS[i];
+        }
+    }
+    (w, magnitude)
+}
+
+/// The largest magnitude of a coordinate of `p`.
+fn largest_coordinate(p: Vec3) -> f64 {
+    larger_exact(
+        larger_exact(p.x.abs(), p.y.abs(), "magnitudes of coordinates; a tie changes nothing"),
+        p.z.abs(),
+        "magnitudes of coordinates; a tie changes nothing",
+    )
+}
+
+/// The roundings an elementary term dᵢⱼ Uᵢₖ Vⱼₗ of [`bernstein_of`] passes through at most, counted at its formula with
+/// the powers up to the third: α and β each rounded once and raised by up to two products (2p − 1 ≤ 5 for each power),
+/// the product of the binomial with both powers and the ratio of binomials (four), the sum of up to four summands
+/// (three) and the division by i! (one), so 18 for U and 18 for V; the product with dᵢⱼ and the sum of up to four terms
+/// for T (four), the product with U and the sum of up to four terms for the coefficient (four): 44. Rounded up to 48
+/// for the rounding of the sum of the magnitudes itself, which is computed alike, and the second order of γₙ = nu /
+/// (1 − nu).
+const TAYLOR_ROUNDINGS: f64 = 48.0;
+
+/// An absolute bound of what the subnormal numbers add to the errors of [`bernstein_of`]: a product below 2⁻¹⁰²² loses
+/// its relative accuracy, by at most half the least subnormal number; a thousand such roundings in the terms of one
+/// coefficient (2⁻¹⁰), each 2⁻¹⁰⁷⁵, stay below 2⁻¹⁰⁶⁴ = 2⁻¹⁰²² · 2⁻⁵² · 2¹⁰. Follows from the format.
+const UNDERFLOW: f64 = f64::MIN_POSITIVE * f64::EPSILON * 1024.0 / 2.0;
 
 /// The cone of the normals of the surface over `region`, one side of which lies on the pole `line`, from its second
 /// order (the first step of the local procedure at a pole): with the pole along u at v = v₀ (the u line contracts, so
@@ -282,7 +351,7 @@ fn bernstein_of(c: &[[Vec3; 4]; 4], region: Box2) -> Patch {
 /// O(1).
 fn pole_cone(
     middle: &SurfaceDerivatives,
-    third: [f64; 4],
+    third: [UpperBound; 4],
     second: [f64; 3],
     region: Box2,
     line: Singularity,
@@ -299,7 +368,7 @@ fn pole_cone(
     };
     let (a, b) = half_widths(region, region.center());
     let up = UpperBound::new;
-    let r_g = up(third[2]) * a + up(third[1]) * b;
+    let r_g = third[2] * a + third[1] * b;
     let (other, r_other) = match line.axis {
         ParameterAxis::U => (middle.at(0, 1), up(second[1]) * a + up(second[2]) * b),
         ParameterAxis::V => (middle.at(1, 0), up(second[0]) * a + up(second[1]) * b),
@@ -339,13 +408,13 @@ fn pole_cone(
 /// exceed Δ (no bound), and |S_u × S_v| ≥ N − Δ. Every quantity rounded outward: the coefficients of F_u and F_v as the
 /// exact differences of the control points times the degree over the width ([`derivative_coefficients`]), N and its
 /// parts down, Δ and the angle up.
-fn normal_bounds(patch: &Patch, fu: Vec3, fv: Vec3, du: UpperBound, dv: UpperBound) -> (f64, f64) {
+fn normal_bounds(patch: &Patch, fu: Vec3, fv: Vec3, du: UpperBound, dv: UpperBound) -> (UpperBound, f64) {
     let spread = |along_u: bool, middle: Vec3| {
         let middle = Range::coordinates_of(middle);
         let (mut largest, mut farthest) = (UpperBound::ZERO, UpperBound::ZERO);
         derivative_coefficients(patch, along_u, |c| {
             largest = largest.larger(UpperBound::length_over(c));
-            let off = std::array::from_fn(|k| c[k].minus(middle[k]));
+            let off: [Range; 3] = std::array::from_fn(|k| c[k].minus(middle[k]));
             farthest = farthest.larger(UpperBound::length_over(off));
         });
         (largest, farthest)
@@ -357,11 +426,11 @@ fn normal_bounds(patch: &Patch, fu: Vec3, fv: Vec3, du: UpperBound, dv: UpperBou
         .minus(UpperBound::length(fu) * v_change);
     let off = du * (v_length + dv) + u_length * dv;
     if !least.exceeds(off) {
-        return (PI, 0.0);
+        return (UpperBound::HALF_TURN, 0.0);
     }
     // √(N² − Δ²) from below, as √((N − Δ)(N + Δ)) with N + Δ ≥ N.
     let across = least.minus(off).times(least).root();
-    (UpperBound::angle(off, across).value(), least.minus(off).value())
+    (UpperBound::angle(off, across), least.minus(off).value())
 }
 
 /// Calls `visit` with the ranges of the coordinates of each Bernstein coefficient of the first derivative of a patch
@@ -440,8 +509,8 @@ pub(crate) fn exact_approximation(patch: Patch, normal_cone: NormalCone) -> Appr
 /// one call of [`SurfaceEval::higher_derivative_bounds`], and O(1) arithmetic on the 16 coefficients; no allocation.
 pub(crate) fn taylor_patch(s: &impl SurfaceEval, region: Box2) -> Option<Approximation> {
     let bounds = s.higher_derivative_bounds(region)?;
-    let finite = |b: &[f64]| b.iter().all(|x| x.is_finite());
-    let order: &[f64] = if finite(&bounds.fourth) {
+    let finite = |b: &[UpperBound]| b.iter().all(|x| x.is_finite());
+    let order: &[UpperBound] = if finite(&bounds.fourth) {
         &bounds.fourth
     } else if finite(&bounds.third) {
         &bounds.third
@@ -451,17 +520,18 @@ pub(crate) fn taylor_patch(s: &impl SurfaceEval, region: Box2) -> Option<Approxi
     let n = order.len() - 1;
     let middle = region.center();
     let d = s.derivatives(middle.x, middle.y, n - 1);
+    // The derivatives at the middle up to the total order n − 1, the rest 0.
     let mut c = [[Vec3::ZERO; 4]; 4];
     for (i, row) in c.iter_mut().enumerate().take(n) {
         for (j, slot) in row.iter_mut().enumerate().take(n - i) {
-            *slot = d.at(i, j) * (1.0 / (FACTORIALS[i] * FACTORIALS[j]));
+            *slot = d.at(i, j);
         }
     }
-    let patch = bernstein_of(&c, region);
+    let (patch, [stray, stray_u, stray_v]) = bernstein_of(&c, region, middle);
     let (a, b) = half_widths(region, middle);
-    let position = remainder(order, a, b);
-    let u_derivative = remainder(&order[1..], a, b);
-    let v_derivative = remainder(&order[..n], a, b);
+    let position = remainder(order, a, b) + stray;
+    let u_derivative = remainder(&order[1..], a, b) + stray_u;
+    let v_derivative = remainder(&order[..n], a, b) + stray_v;
     let (normal_angle, least_normal) = normal_bounds(&patch, d.at(1, 0), d.at(0, 1), u_derivative, v_derivative);
     // The normals of the patch lie in the cone of the coefficients of its normal; those of S within the angle of them.
     let patch_cone = patch.normal_coefficients([false; 4]).cone();
@@ -480,24 +550,15 @@ pub(crate) fn taylor_patch(s: &impl SurfaceEval, region: Box2) -> Option<Approxi
     Some(Approximation {
         patch,
         deviation: DeviationBounds {
-            position: position.value(),
-            u_derivative: u_derivative.value(),
-            v_derivative: v_derivative.value(),
+            position,
+            u_derivative,
+            v_derivative,
             normal_angle,
         },
         second_derivatives,
         least_normal,
         normal_cone,
     })
-}
-
-/// The largest of `bounds`, at least `floor`: the bound of a sum over parts that each hold one of them.
-pub(crate) fn largest_bound(bounds: impl Iterator<Item = f64>, floor: f64) -> f64 {
-    largest_exact(
-        bounds,
-        floor,
-        "bounds of parts of one region, the largest of which bounds all; a tie changes nothing",
-    )
 }
 
 /// Bounds of |(g ∘ f)⁽ᵏ⁾| for k = 1 … 4 (entry k − 1) from bounds gₖ of |g⁽ᵏ⁾| over the image (`outer`) and fₖ of
@@ -508,9 +569,9 @@ pub(crate) fn largest_bound(bounds: impl Iterator<Item = f64>, floor: f64) -> f6
 ///
 /// # Cost
 /// O(1), some twenty operations.
-pub(crate) fn composed_bounds(outer: [f64; 4], inner: [f64; 4]) -> [f64; 4] {
-    let [g1, g2, g3, g4] = outer.map(UpperBound::new);
-    let [f1, f2, f3, f4] = inner.map(UpperBound::new);
+pub(crate) fn composed_bounds(outer: [UpperBound; 4], inner: [UpperBound; 4]) -> [UpperBound; 4] {
+    let [g1, g2, g3, g4] = outer;
+    let [f1, f2, f3, f4] = inner;
     let n = UpperBound::new;
     [
         g1 * f1,
@@ -521,7 +582,6 @@ pub(crate) fn composed_bounds(outer: [f64; 4], inner: [f64; 4]) -> [f64; 4] {
             + g2 * (n(3.0) * (f2 * f2) + n(4.0) * (f1 * f3))
             + g1 * f4,
     ]
-    .map(UpperBound::value)
 }
 
 /// Bounds of |S_uu|, |S_uv| and |S_vv| over a region, in this order, from the derivatives `middle` at its middle (up to
@@ -539,11 +599,11 @@ pub(crate) fn composed_bounds(outer: [f64; 4], inner: [f64; 4]) -> [f64; 4] {
 /// O(1).
 pub(crate) fn second_derivative_bounds(
     middle: &SurfaceDerivatives,
-    third: [f64; 4],
+    third: [UpperBound; 4],
     a: UpperBound,
     b: UpperBound,
 ) -> [f64; 3] {
-    let t = third.map(UpperBound::new);
+    let t = third;
     let at = |i: usize, j: usize| UpperBound::length(middle.at(i, j));
     [
         at(2, 0) + t[3] * a + t[2] * b,
@@ -566,7 +626,7 @@ pub(crate) fn second_derivative_bounds(
 ///
 /// # Cost
 /// O(1), some 200 operations.
-pub(crate) fn composed_surface_bounds(partials: [[f64; 5]; 4], inner: [Vec2; 4]) -> [f64; 4] {
+pub(crate) fn composed_surface_bounds(partials: [[UpperBound; 5]; 4], inner: [Vec2; 4]) -> [UpperBound; 4] {
     let [g1, g2, g3, g4] = inner;
     let form = |m: usize, w: &[Vec2]| form_bound(&partials[m - 1][..=m], w);
     let n = UpperBound::new;
@@ -580,7 +640,6 @@ pub(crate) fn composed_surface_bounds(partials: [[f64; 5]; 4], inner: [Vec2; 4])
             + n(4.0) * form(2, &[g1, g3])
             + form(1, &[g4]),
     ]
-    .map(UpperBound::value)
 }
 
 /// A bound of |DᵐS[w₁, …, wₘ]| with m = `w.len()` from the bounds `partials` of the partial derivatives of the order m
@@ -590,7 +649,7 @@ pub(crate) fn composed_surface_bounds(partials: [[f64; 5]; 4], inner: [Vec2; 4])
 ///
 /// # Preconditions
 /// 1 ≤ m ≤ 4; `partials` has m + 1 entries; every entry is not negative.
-fn form_bound(partials: &[f64], w: &[Vec2]) -> UpperBound {
+fn form_bound(partials: &[UpperBound], w: &[Vec2]) -> UpperBound {
     let m = w.len();
     (0..1_usize << m)
         .map(|choice| {
@@ -604,7 +663,7 @@ fn form_bound(partials: &[f64], w: &[Vec2]) -> UpperBound {
                         (product * UpperBound::new(v.y), us)
                     }
                 });
-            UpperBound::new(partials[us]) * product
+            partials[us] * product
         })
         .sum()
 }
@@ -615,10 +674,9 @@ impl HigherDerivativeBounds {
     /// # Cost
     /// O(1).
     pub(crate) fn larger(self, other: HigherDerivativeBounds) -> HigherDerivativeBounds {
-        let larger = |a: f64, b: f64| larger_exact(a, b, "bounds over two parts; the larger bounds both");
         HigherDerivativeBounds {
-            third: std::array::from_fn(|i| larger(self.third[i], other.third[i])),
-            fourth: std::array::from_fn(|i| larger(self.fourth[i], other.fourth[i])),
+            third: std::array::from_fn(|i| self.third[i].larger(other.third[i])),
+            fourth: std::array::from_fn(|i| self.fourth[i].larger(other.fourth[i])),
         }
     }
 }
@@ -641,7 +699,7 @@ pub(crate) fn bounds_over_halves(
     bounds: &impl Fn(Box2) -> Option<(HigherDerivativeBounds, bool)>,
 ) -> Option<HigherDerivativeBounds> {
     let (found, smooth) = bounds(region)?;
-    let finite = |b: &[f64]| b.iter().all(|x| x.is_finite());
+    let finite = |b: &[UpperBound]| b.iter().all(|x| x.is_finite());
     let (v0, v1) = (region.min.y, region.max.y);
     if (finite(&found.third) && (finite(&found.fourth) || !smooth)) || halvings == 0 || is_sliver(v0, v1) {
         return Some(found);
@@ -708,7 +766,7 @@ pub(crate) fn taylor_segment(curve: &impl CurveEval, t0: f64, t1: f64) -> Option
     power_to_bernstein(&power, &mut points);
     Some(CurveApproximation {
         segment: Segment::polynomial(t0, t1, &points),
-        deviation: (UpperBound::new(bound) * reach.power(order))
+        deviation: (bound * reach.power(order))
             .over(LowerBound::new(FACTORIALS[order]))
             .value(),
     })
@@ -736,8 +794,14 @@ mod tests {
             row
         });
         let along = inner.map(|x| Vec2::new(x, 0.0));
-        let univariate = composed_bounds(outer, inner);
-        for (two, one) in composed_surface_bounds(partials, along).into_iter().zip(univariate) {
+        let up = |b: [f64; 4]| b.map(UpperBound::new);
+        let partials5 = |p: [[f64; 5]; 4]| p.map(|r| r.map(UpperBound::new));
+        let univariate = composed_bounds(up(outer), up(inner)).map(UpperBound::value);
+        for (two, one) in composed_surface_bounds(partials5(partials), along)
+            .map(UpperBound::value)
+            .into_iter()
+            .zip(univariate)
+        {
             assert!(
                 rounded_up_from(two, one) || rounded_up_from(one, two),
                 "{two} against {one}"
@@ -749,8 +813,8 @@ mod tests {
             row[0] = outer[m];
             row
         });
-        let across = composed_surface_bounds(partials, inner.map(|x| Vec2::new(0.0, x)));
-        for (two, one) in across.into_iter().zip(univariate) {
+        let across = composed_surface_bounds(partials5(partials), inner.map(|x| Vec2::new(0.0, x)));
+        for (two, one) in across.map(UpperBound::value).into_iter().zip(univariate) {
             assert!(
                 rounded_up_from(two, one) || rounded_up_from(one, two),
                 "{two} against {one}"
@@ -765,12 +829,12 @@ mod tests {
         // D²S[a, b] with |S_vv| ≤ 1, |S_uv| ≤ 2, |S_uu| ≤ 3: 3 a_u b_u + 2 (a_u b_v + a_v b_u) + a_v b_v.
         let (a, b) = (Vec2::new(1.0, 2.0), Vec2::new(3.0, 5.0));
         assert!(rounded_up_from(
-            form_bound(&[1.0, 2.0, 3.0], &[a, b]).value(),
+            form_bound(&[1.0, 2.0, 3.0].map(UpperBound::new), &[a, b]).value(),
             3.0 * 3.0 + 2.0 * (5.0 + 6.0) + 10.0
         ));
         // A coordinate of 0 leaves out what an unbounded derivative across it would add.
         assert!(rounded_up_from(
-            form_bound(&[f64::INFINITY, 2.0], &[Vec2::new(4.0, 0.0)]).value(),
+            form_bound(&[UpperBound::INFINITY, UpperBound::new(2.0)], &[Vec2::new(4.0, 0.0)]).value(),
             8.0
         ));
     }
@@ -784,10 +848,10 @@ mod tests {
         assert!(a.value() >= middle.x - 0.1 && a.value() >= 0.7 - middle.x);
         assert!(b.value() >= middle.y + 3.0 && b.value() >= 1e-300 - middle.y);
         // The remainder of a constant bound over a square: M · (a² / 2 + a b + b² / 2) = 2 M a² at a = b.
-        let r = remainder(&[1.0, 1.0, 1.0], UpperBound::new(0.5), UpperBound::new(0.5));
+        let r = remainder(&[UpperBound::new(1.0); 3], UpperBound::new(0.5), UpperBound::new(0.5));
         assert!(rounded_up_from(r.value(), 0.5));
-        assert_eq!(widened_angle(0.25, 0.0), 0.25);
-        assert!(widened_angle(0.1, 0.2) >= 0.1 + 0.2);
+        assert_eq!(widened_angle(0.25, UpperBound::ZERO), 0.25);
+        assert!(widened_angle(0.1, UpperBound::new(0.2)) >= 0.1 + 0.2);
     }
 
     #[test]
@@ -800,8 +864,99 @@ mod tests {
         c[3][0] = Vec3::new(-1.0, 0.0, 0.0);
         c[0][3] = Vec3::new(0.0, 0.0, 1.5);
         let region = Box2::new(Vec2::new(1.0, -2.0), Vec2::new(1.5, -1.0));
-        let patch = bernstein_of(&c, region);
-        let middle = region.center();
+        // About the centre and about a point off it: the expansion holds the polynomial about the point it is given at.
+        for middle in [region.center(), Vec2::new(1.3, -1.6)] {
+            check_bernstein_form(&c, region, middle);
+        }
+        // The general case of the bound: the enclosure of the exact coefficients on ranges, about middles off the
+        // centre and with derivatives that are no binary fractions, lies within the bound of every coefficient.
+        let mut d = [[Vec3::ZERO; 4]; 4];
+        for (i, row) in d.iter_mut().enumerate() {
+            for (j, slot) in row.iter_mut().enumerate().take(4 - i) {
+                *slot = Vec3::new(0.1 * (i + 1) as f64, -0.3 / (j + 1) as f64, 1.7 + (i * j) as f64 / 7.0);
+            }
+        }
+        for (region, middle) in [
+            (region, Vec2::new(1.3, -1.6)),
+            (
+                Box2::new(Vec2::new(100.1, 7.3), Vec2::new(100.2, 7.7)),
+                Vec2::new(100.15, 7.5),
+            ),
+        ] {
+            let (patch, [stray, along_u, along_v]) = bernstein_of(&d, region, middle);
+            let enclosure = bernstein_on_ranges(&d, region, middle);
+            for (k, exact) in enclosure.iter().enumerate() {
+                let p = patch.points[k];
+                let reach = [p.x, p.y, p.z]
+                    .iter()
+                    .zip(exact)
+                    .map(|(&x, r)| r.reach_from(x).value())
+                    .fold(0.0, f64::max);
+                assert!(reach <= stray.value(), "{reach} beyond the bound {stray:?}");
+            }
+            assert!(stray.value() < 1e-11, "{stray:?}");
+            let width = region.max - region.min;
+            assert!(
+                along_u.value() >= 6.0 / width.x * stray.value() && along_v.value() >= 6.0 / width.y * stray.value()
+            );
+        }
+    }
+
+    /// The Bernstein coefficients of [`bernstein_of`] enclosed on ranges rounded outward, in the order of the places of
+    /// the patch: the general case its counted bound is checked against.
+    fn bernstein_on_ranges(d: &[[Vec3; 4]; 4], region: Box2, middle: Vec2) -> Vec<[Range; 3]> {
+        let point = Range::point;
+        let table = |alpha: Range, beta: Range| -> [[Range; 4]; 4] {
+            let power = |x: Range, n: usize| (0..n).fold(point(1.0), |p, _| p.times(x));
+            std::array::from_fn(|i| {
+                std::array::from_fn(|k| {
+                    (0..=i.min(k))
+                        .fold(point(0.0), |sum, m| {
+                            let ratio = point(binomial(k, m)).over(point(binomial(TAYLOR_DEGREE, m)));
+                            sum.plus(
+                                power(alpha, i - m)
+                                    .times(power(beta, m))
+                                    .scaled(binomial(i, m))
+                                    .times(ratio),
+                            )
+                        })
+                        .over(point(FACTORIALS[i]))
+                })
+            })
+        };
+        let u = table(
+            point(region.min.x).minus(point(middle.x)),
+            point(region.max.x).minus(point(region.min.x)),
+        );
+        let v = table(
+            point(region.min.y).minus(point(middle.y)),
+            point(region.max.y).minus(point(region.min.y)),
+        );
+        let mut out = Vec::new();
+        for k in 0..=TAYLOR_DEGREE {
+            for l in 0..=TAYLOR_DEGREE {
+                let mut sum = [point(0.0); 3];
+                for (row, ui) in d.iter().zip(&u) {
+                    for (dij, vj) in row.iter().zip(&v) {
+                        let w = ui[k].times(vj[l]);
+                        let c = Range::coordinates_of(*dij);
+                        sum = std::array::from_fn(|n| sum[n].plus(c[n].times(w)));
+                    }
+                }
+                out.push(sum);
+            }
+        }
+        out
+    }
+
+    /// The patch of [`bernstein_of`] for the polynomial coefficients `c` (the derivatives over the factorials) about
+    /// `middle` has the values of the polynomial.
+    fn check_bernstein_form(c: &[[Vec3; 4]; 4], region: Box2, middle: Vec2) {
+        let d: [[Vec3; 4]; 4] =
+            std::array::from_fn(|i| std::array::from_fn(|j| c[i][j] * (FACTORIALS[i] * FACTORIALS[j])));
+        let (patch, [stray, ..]) = bernstein_of(&d, region, middle);
+        // The counted bound: some fifty units of the sums of the magnitudes, about 10⁻¹³ here.
+        assert!(stray.value() < 1e-12, "{stray:?}");
         for (u, v) in [(1.0, -2.0), (1.5, -1.0), (1.2, -1.3), (1.25, -1.5)] {
             let (du, dv) = (u - middle.x, v - middle.y);
             let mut expected = Vec3::ZERO;
@@ -821,51 +976,54 @@ mod tests {
     #[test]
     fn the_remainder_sums_the_terms_of_the_order() {
         // k = 2: M₀ b² / 2 + M₁ a b + M₂ a² / 2.
-        let r = remainder(&[1.0, 2.0, 3.0], UpperBound::new(0.5), UpperBound::new(0.25));
+        let r = remainder(
+            &[1.0, 2.0, 3.0].map(UpperBound::new),
+            UpperBound::new(0.5),
+            UpperBound::new(0.25),
+        );
         assert!(rounded_up_from(
             r.value(),
             0.0625 / 2.0 + 2.0 * 0.125 + 3.0 * 0.25 / 2.0
         ));
-        let zero = remainder(&[0.0, f64::INFINITY, 0.0], UpperBound::new(0.5), UpperBound::ZERO);
+        let zero = remainder(
+            &[UpperBound::ZERO, UpperBound::INFINITY, UpperBound::ZERO],
+            UpperBound::new(0.5),
+            UpperBound::ZERO,
+        );
         assert_eq!(zero, UpperBound::ZERO);
-    }
-
-    #[test]
-    fn the_largest_bound_is_at_least_the_floor() {
-        assert_eq!(largest_bound([1.0, 3.0, 2.0].into_iter(), 0.0), 3.0);
-        assert_eq!(largest_bound(std::iter::empty(), 0.5), 0.5);
     }
 
     #[test]
     fn composed_bounds_are_those_of_a_composition_of_powers() {
         // g(y) = y⁴ about y = 1 with |g⁽ᵏ⁾| ≤ 4, 12, 24, 24 and f(x) = 1 + 2x with f′ = 2: (g ∘ f)⁽ᵏ⁾ = 2ᵏ g⁽ᵏ⁾.
+        let composed = |outer: [f64; 4], inner: [f64; 4]| {
+            composed_bounds(outer.map(UpperBound::new), inner.map(UpperBound::new)).map(UpperBound::value)
+        };
         assert_eq!(
-            composed_bounds([4.0, 12.0, 24.0, 24.0], [2.0, 0.0, 0.0, 0.0]),
+            composed([4.0, 12.0, 24.0, 24.0], [2.0, 0.0, 0.0, 0.0]),
             [8.0, 48.0, 192.0, 384.0]
         );
         // The identity outside, f inside: the bounds of f.
         assert_eq!(
-            composed_bounds([1.0, 0.0, 0.0, 0.0], [2.0, 3.0, 4.0, 5.0]),
+            composed([1.0, 0.0, 0.0, 0.0], [2.0, 3.0, 4.0, 5.0]),
             [2.0, 3.0, 4.0, 5.0]
         );
         // A fourth bound of ∞ stays in the fourth; a third derivative of 0 inside keeps it out of the third.
-        let b = composed_bounds([1.0, 1.0, 1.0, f64::INFINITY], [1.0, 0.0, 0.0, 0.0]);
+        let b = composed([1.0, 1.0, 1.0, f64::INFINITY], [1.0, 0.0, 0.0, 0.0]);
         assert_eq!(b, [1.0, 1.0, 1.0, f64::INFINITY]);
     }
 
     #[test]
     fn larger_bounds_take_the_larger_entry() {
-        let a = HigherDerivativeBounds {
-            third: [1.0, 5.0, 0.0, 2.0],
-            fourth: [0.0, 1.0, 2.0, 3.0, 4.0],
+        let bounds = |third: [f64; 4], fourth: [f64; 5]| HigherDerivativeBounds {
+            third: third.map(UpperBound::new),
+            fourth: fourth.map(UpperBound::new),
         };
-        let b = HigherDerivativeBounds {
-            third: [2.0, 1.0, 0.0, 2.0],
-            fourth: [f64::INFINITY, 0.0, 0.0, 0.0, 5.0],
-        };
+        let a = bounds([1.0, 5.0, 0.0, 2.0], [0.0, 1.0, 2.0, 3.0, 4.0]);
+        let b = bounds([2.0, 1.0, 0.0, 2.0], [f64::INFINITY, 0.0, 0.0, 0.0, 5.0]);
         let c = a.larger(b);
-        assert_eq!(c.third, [2.0, 5.0, 0.0, 2.0]);
-        assert_eq!(c.fourth, [f64::INFINITY, 1.0, 2.0, 3.0, 5.0]);
+        assert_eq!(c.third.map(UpperBound::value), [2.0, 5.0, 0.0, 2.0]);
+        assert_eq!(c.fourth.map(UpperBound::value), [f64::INFINITY, 1.0, 2.0, 3.0, 5.0]);
     }
 
     #[test]
@@ -875,7 +1033,7 @@ mod tests {
         let bounds = |r: Box2| {
             calls.set(calls.get() + 1);
             let width = r.max.y - r.min.y;
-            let b = if width <= 0.25 { r.max.y } else { f64::INFINITY };
+            let b = UpperBound::new(if width <= 0.25 { r.max.y } else { f64::INFINITY });
             Some((
                 HigherDerivativeBounds {
                     third: [b; 4],
@@ -886,26 +1044,26 @@ mod tests {
         };
         let whole = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
         let found = bounds_over_halves(whole, 6, &bounds).expect("bounds");
-        assert_eq!(found.third, [1.0; 4]);
+        assert_eq!(found.third, [UpperBound::new(1.0); 4]);
         assert_eq!(calls.get(), 7);
         // No halving left: the unbounded bounds as they are.
         assert_eq!(
             bounds_over_halves(whole, 0, &bounds).expect("bounds").third,
-            [f64::INFINITY; 4]
+            [UpperBound::INFINITY; 4]
         );
         // Fourth bounds that may not be finite (a third derivative jumps) are not halved for.
         let jumping = |_: Box2| {
             Some((
                 HigherDerivativeBounds {
-                    third: [1.0; 4],
-                    fourth: [f64::INFINITY; 5],
+                    third: [UpperBound::new(1.0); 4],
+                    fourth: [UpperBound::INFINITY; 5],
                 },
                 false,
             ))
         };
         assert_eq!(
             bounds_over_halves(whole, 6, &jumping).expect("bounds").fourth,
-            [f64::INFINITY; 5]
+            [UpperBound::INFINITY; 5]
         );
     }
 
@@ -967,7 +1125,7 @@ mod tests {
                 let (p, ..) = cut.patch.derivatives_at(u, v);
                 let (q, ..) = whole.patch.derivatives_at(u, v);
                 assert!(p.dist(q) < 1e-12, "{p:?} against {q:?}");
-                assert!(p.dist(torus.eval(u, v)) <= cut.deviation.position + 1e-12);
+                assert!(p.dist(torus.eval(u, v)) <= cut.deviation.position.value() + 1e-12);
                 assert!(cut.normal_cone.contains(torus.normal(u, v)));
             }
         }

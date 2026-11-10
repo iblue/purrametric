@@ -12,7 +12,7 @@ use std::cell::OnceCell;
 use std::cmp::Ordering;
 
 use pm_geometry::{Approximation, FirstOrderEnclosures, NormalCone, Surface, SurfaceEval};
-use pm_numerics::{Box2, Box3, OrientedBox, Range, Vec2, Vec3, compare_exact, larger_exact, smaller_exact};
+use pm_numerics::{Box2, Box3, OrientedBox, Range, UpperBound, Vec2, Vec3, compare_exact, larger_exact, smaller_exact};
 
 use crate::surface_distance::OntoSurface;
 
@@ -291,24 +291,31 @@ impl NodeBounds {
             NormalCone::new(
                 a.normal_cone.axis(),
                 larger_exact(
-                    a.normal_cone.half_angle() - d.normal_angle,
+                    a.normal_cone.half_angle() - d.normal_angle.value(),
                     0.0,
                     "a half angle less the angle it was grown by, at least none; a tie changes nothing",
                 ),
             )
         };
         let oriented = a.patch.oriented_box();
-        let grown = Range::new(-d.position, d.position);
+        let grown = Range::new(-d.position.value(), d.position.value());
+        // The box of the coefficients grown by the deviation, rounded outward.
+        let [x, y, z] =
+            [0, 1, 2].map(|k| Range::new(core_space.min.component(k), core_space.max.component(k)).plus(grown));
+        let first = a.patch.derivative_bounds();
         NodeBounds {
-            space: core_space.expanded(d.position),
+            space: Box3::new(Vec3::new(x.lo(), y.lo(), z.lo()), Vec3::new(x.hi(), y.hi(), z.hi())),
             core_space,
             exact: OrientedBox::new(oriented.axes(), oriented.ranges().map(|r| r.plus(grown))),
             oriented,
             cone: a.normal_cone,
             core_cone,
-            derivatives: Some(a.patch.derivative_bounds() + Vec2::new(d.u_derivative, d.v_derivative)),
-            deviation: d.position,
-            angle: d.normal_angle,
+            derivatives: Some(Vec2::new(
+                (UpperBound::new(first.x) + d.u_derivative).value(),
+                (UpperBound::new(first.y) + d.v_derivative).value(),
+            )),
+            deviation: d.position.value(),
+            angle: d.normal_angle.value(),
             patched: true,
         }
     }
@@ -1135,7 +1142,7 @@ mod tests {
         let mut tree = Tree::new(&s, Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)));
         let root = tree.approximation(Tree::ROOT).expect("a Taylor patch across the knot");
         assert!(
-            !root.patch.is_rational() && root.deviation.position > 0.0,
+            !root.patch.is_rational() && root.deviation.position.value() > 0.0,
             "{:?}",
             root.deviation
         );
@@ -1272,7 +1279,7 @@ mod tests {
             assert!(own.deviation < inherited.deviation, "{own:?} against {inherited:?}");
             // The general case: its own approximation from scratch.
             let fresh = s.approximate(piece).expect("a Taylor patch");
-            assert_eq!(own.deviation, fresh.deviation.position);
+            assert_eq!(own.deviation, fresh.deviation.position.value());
         }
     }
 
@@ -1288,7 +1295,7 @@ mod tests {
         assert!(tree.own_approximation(kid));
         assert!(!tree.inherited(kid) && !tree.own_approximation(kid));
         let own = s.approximate(tree.piece(kid)).expect("a Taylor patch");
-        assert_eq!(tree.bounds(kid).deviation, own.deviation.position);
+        assert_eq!(tree.bounds(kid).deviation, own.deviation.position.value());
         // An extrusion of a circle has conic parameter lines: enclosed by its closed forms, its patch built on demand.
         let circle = Curve::Circle(Circle::new(
             Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),

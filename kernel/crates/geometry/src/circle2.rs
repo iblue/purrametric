@@ -158,8 +158,10 @@ mod tests {
             (whole.x - 1.5).abs() < 1e-15 && (whole.y - 1.5).abs() < 1e-15,
             "{whole:?}"
         );
+        // Over the arc the bounds lie at the values at its ends, rounded outward by the error bound of the sine.
         let arc = check_pcurve_derivative_bound(&circle, 0.1, 0.4, exact_bound());
-        assert!((arc.x - 1.5 * pm_numerics::sin(0.9)).abs() < 1e-15, "{arc:?}");
-        assert!((arc.y - 1.5 * pm_numerics::cos(0.6)).abs() < 1e-15, "{arc:?}");
+        let (x, y) = (1.5 * pm_numerics::sin(0.9), 1.5 * pm_numerics::cos(0.6));
+        assert!(arc.x >= x && arc.x - x < 1e-14, "{arc:?}");
+        assert!(arc.y >= y && arc.y - y < 1e-14, "{arc:?}");
     }
 }

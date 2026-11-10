@@ -6,7 +6,7 @@ use crate::ellipse::Ellipse;
 use crate::frame::Frame;
 use crate::line::Line;
 use crate::test_support::motion;
-use pm_numerics::LINEAR_RESOLUTION;
+use pm_numerics::{LINEAR_RESOLUTION, UpperBound};
 
 /// Step of the central difference quotients.
 const STEP: f64 = 1e-5;
@@ -456,7 +456,10 @@ fn items_that_share_ends_link_into_chains_in_the_order_given() {
 /// The bounds of the derivatives of `chain` over [s0, s1] hold at samples: the first three against the evaluated
 /// derivatives, the fourth against central differences of the third.
 fn check_bounds_to_fourth(chain: &CurveChain, s0: f64, s1: f64) {
-    let b = chain.derivative_bounds_to_fourth(s0, s1).expect("bounds");
+    let b = chain
+        .derivative_bounds_to_fourth(s0, s1)
+        .expect("bounds")
+        .map(UpperBound::value);
     for k in 1..40 {
         let s = s0 + (s1 - s0) * f64::from(k) / 40.0;
         let d = chain.derivatives(s, 3);
@@ -510,10 +513,21 @@ fn the_bounds_to_the_fourth_hold_within_a_piece_and_none_cross_a_joint() {
     // A closed chain over its closing joint, and over a range of one side: a line has no curvature.
     let s = square();
     assert!(s.derivative_bounds_to_fourth(-0.5, 0.5).is_none());
-    assert_eq!(s.derivative_bounds_to_fourth(8.5, 9.5), Some([1.0, 0.0, 0.0, 0.0]));
+    let [speed, bend, turn, fourth] = s
+        .derivative_bounds_to_fourth(8.5, 9.5)
+        .expect("bounds")
+        .map(UpperBound::value);
+    assert!(
+        speed >= 1.0 && speed - 1.0 < 1e-15,
+        "the unit speed rounded up: {speed}"
+    );
+    assert_eq!((bend, turn, fourth), (0.0, 0.0, 0.0));
     // An arc at unit speed: the curvature 1/3 and its powers.
     let arc = line_arc_line();
-    let b = arc.derivative_bounds_to_fourth(2.5, 3.5).expect("bounds");
+    let b = arc
+        .derivative_bounds_to_fourth(2.5, 3.5)
+        .expect("bounds")
+        .map(UpperBound::value);
     for (x, expected) in b.iter().zip([1.0, 1.0 / 3.0, 1.0 / 9.0, 1.0 / 27.0]) {
         assert!((x - expected).abs() < 1e-12, "{x} against {expected}");
     }

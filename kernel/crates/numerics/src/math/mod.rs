@@ -68,7 +68,7 @@ const EXPONENT_MASK: u64 = (1 << (64 - 1 - FRACTION_BITS)) - 1;
 /// 2^`e` as an `f64`, for `e` clamped to the exponents of normal numbers [−1022, 1023]: total, so that the functions
 /// that scale by it cannot panic. Exact.
 #[inline]
-const fn power_of_two(e: i32) -> f64 {
+pub(crate) const fn power_of_two(e: i32) -> f64 {
     let e = if e < MIN_EXPONENT {
         MIN_EXPONENT
     } else if e > MAX_EXPONENT {

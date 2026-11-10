@@ -402,9 +402,9 @@ impl Search<'_> {
                 let slope = if !widened {
                     0.0
                 } else if along_u {
-                    a.deviation.u_derivative
+                    a.deviation.u_derivative.value()
                 } else {
-                    a.deviation.v_derivative
+                    a.deviation.v_derivative.value()
                 };
                 !a.patch.is_rational() && keeps_sign(&gradients, a.patch.partial_coefficients(along_u), slope)
             })
@@ -750,10 +750,11 @@ impl Search<'_> {
                 let Some([speed, bend, ..]) = curve.derivative_bounds_to_fourth(t0, t1) else {
                     return false;
                 };
-                let h = (t1 - t0) / 2.0;
-                let d = curve.derivatives(t0 + h, 1);
-                let cone = distance.gradient_cone(&Box3::from_point(d.at(0)).expanded(speed * h));
-                return keeps_sign(&cone, std::iter::once(d.at(1)), bend * h);
+                let middle = t0 + (t1 - t0) / 2.0;
+                let h = Range::new(t0, t1).reach_from(middle);
+                let d = curve.derivatives(middle, 1);
+                let cone = distance.gradient_cone(&Box3::from_point(d.at(0)).expanded((speed * h).value()));
+                return keeps_sign(&cone, std::iter::once(d.at(1)), (bend * h).value());
             }
             // The piece whose span holds the part: the first that ends after its start.
             let order = |a: f64, b: f64| compare_exact(a, b, "a part of a halving against the spans it was cut from");
@@ -882,8 +883,8 @@ impl Search<'_> {
             let a = &refined[k];
             let segment = a.patch.boundary(r.at).subdivided(lo, hi);
             let d = a.deviation;
-            let slope = if axis == 0 { d.u_derivative } else { d.v_derivative };
-            if monotone(distance, &segment, d.position, slope) {
+            let slope = if axis == 0 { d.u_derivative } else { d.v_derivative }.value();
+            if monotone(distance, &segment, d.position.value(), slope) {
                 let (v0, v1) = (f(lo).0, f(hi).0);
                 if Roots::brackets(v0, v1) {
                     // A zero bracketed whose refinement fails: the zone is undecided.
@@ -914,7 +915,7 @@ impl Search<'_> {
             let rational = segment.is_rational();
             // A new approximation narrows the zone only while the deviation exceeds the minimum size.
             let deviating = compare_exact(
-                d.position,
+                d.position.value(),
                 min_size,
                 "a certified bound against the minimum size, a choice of the search: the bound is the decision",
             ) == Ordering::Greater;
@@ -990,7 +991,7 @@ impl Search<'_> {
                     "rim over [{:.6}, {:.6}] on its patch, deviation {:e}: {zones} zones, {} approximations of zones",
                     r.rim.t0,
                     r.rim.t1,
-                    r.approximation.deviation.position,
+                    r.approximation.deviation.position.value(),
                     refined.len() - 1
                 ),
                 Vec::new(),
@@ -1311,7 +1312,7 @@ fn patch_zones(
     min_size: f64,
 ) -> Vec<(f64, f64)> {
     let segment = approximation.patch.boundary(at).subdivided(lo, hi);
-    let deviation = approximation.deviation.position;
+    let deviation = approximation.deviation.position.value();
     let constant = DISTANCE_LIPSCHITZ * segment.derivative_bound(Vec3::length);
     let width = (deviation + min_size) / constant;
     let magnitude = larger_exact(
@@ -2095,7 +2096,8 @@ mod tests {
             .approximate(curved.piece)
             .expect("a patch")
             .deviation
-            .position;
+            .position
+            .value();
         let across = (d2 - d1 * (d2.dot(d1) / d1.dot(d1)))
             .normalized()
             .expect("the rim bends");

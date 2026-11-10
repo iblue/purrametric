@@ -202,12 +202,12 @@ fn main() {
                 for p in a.patch.hull() {
                     check.vector(p);
                 }
-                check.number(a.deviation.position);
-                check.number(a.deviation.normal_angle);
+                check.number(a.deviation.position.value());
+                check.number(a.deviation.normal_angle.value());
             }
             if let Some(h) = surface.higher_derivative_bounds(*r) {
                 for x in h.third.iter().chain(&h.fourth) {
-                    check.number(*x);
+                    check.number(x.value());
                 }
             }
         }

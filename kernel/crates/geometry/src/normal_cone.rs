@@ -12,9 +12,15 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, Range, Vec3, asin, compare_exact, compare_with_tolerance, cos, larger_exact,
-    largest_exact, sin, sin_cos, smaller_exact,
+    ANGULAR_RESOLUTION, Comparison, LowerBound, Range, UpperBound, Vec3, asin, compare_exact, compare_with_tolerance,
+    cos, larger_exact, largest_exact, sin, sin_cos, smaller_exact,
 };
+
+/// The roundings of the parts of a vector along and across the axis of a cone in [`NormalCone::dot_bound`], in units
+/// u = 2⁻⁵³ of the sums of the magnitudes of their terms: the scalar product of three products and two sums errs by at
+/// most γ₃ Σ |qₖ âₖ| ≤ 3u |q| |â| to the first order, a coordinate of q − t â by the rounding of the product and of the
+/// difference, 2u (|qₖ| + |t| |âₖ|); four holds both with their second order. Follows from the formulas.
+const DOT_ROUNDINGS: f64 = 4.0;
 
 /// A cone of directions around a unit axis.
 ///
@@ -130,25 +136,52 @@ impl NormalCone {
 
     /// The bound of [`NormalCone::largest_dot`] for one vector q: max(q∥, q∥ · cos γ) + |q⊥| · sin(min(γ, π/2)), with
     /// the sine and the cosine found once, for a caller that takes the largest over vectors it visits itself (e.g. to
-    /// stop as soon as the bound is too large). The largest of its values is [`NormalCone::largest_dot`].
+    /// stop as soon as the bound is too large). The largest of its values is [`NormalCone::largest_dot`]. Rounded up,
+    /// for q as it stands and every direction of the cone of the stored axis â and half angle: the unit axis a = â / |â|
+    /// lies within e = ||â| − 1| of â; q∥ = q · a within |q| (e + [`DOT_ROUNDINGS`] u |â|) of the computed t = q · â,
+    /// and |q⊥| = |q − (q · a) a| ≤ |q − t a| (the projection is the nearest point of the line) ≤ |q − t â| + |t| e,
+    /// the computed difference within [`DOT_ROUNDINGS`] u (|q| + |t| |â|) of the exact one; the cosine and the sine
+    /// within their error bound ([`Range::sine_cosine`]); every bound rounded up.
+    ///
+    /// Decision: the errors of the parts counted at their formulas, not on ranges: on ranges a vector cost seven
+    /// products of ranges, and the bound over the hulls of the runs of a blend about its tube was a seventh of the time
+    /// of the rounds of revolved parts; counted, it is a scalar product, a difference and a few steps.
     ///
     /// # Cost
-    /// A sine and a cosine; O(1) per vector.
+    /// A sine and a cosine; per vector some twenty operations.
     pub fn dot_bound(&self) -> impl Fn(Vec3) -> f64 + use<> {
-        let (_, c) = sin_cos(self.half_angle);
-        let s = sin(smaller_exact(
+        let (_, c) = Range::sine_cosine(self.half_angle);
+        let s = match compare_exact(
             self.half_angle,
             FRAC_PI_2,
-            "a stored half angle cut to the right angle, beyond which the sine of the turn across the axis is 1",
-        ));
+            "a stored half angle against the number below the right angle, beyond which the sine of the turn across \
+             the axis is at most 1",
+        ) {
+            Ordering::Less => Range::sine_cosine(self.half_angle).0.hi(),
+            Ordering::Equal | Ordering::Greater => 1.0,
+        };
         let axis = self.axis;
+        let length = Range::point(UpperBound::length(axis).value()).union(Range::point(
+            LowerBound::length_over(Range::coordinates_of(axis)).value(),
+        ));
+        let off = UpperBound::new(length.minus(Range::point(1.0)).largest_magnitude());
+        let size = UpperBound::new(length.hi());
+        let unit = UpperBound::new(DOT_ROUNDINGS * f64::EPSILON / 2.0);
         move |q: Vec3| {
-            let along = q.dot(axis);
-            larger_exact(
-                along,
-                along * c,
+            let t = q.dot(axis);
+            // |q| for the errors from its coordinates, |x| + |y| + |z| ≥ |q|, cheaper than a length.
+            let magnitude = UpperBound::new(q.x.abs()) + UpperBound::new(q.y.abs()) + UpperBound::new(q.z.abs());
+            let reach = UpperBound::new(t.abs());
+            let along = Range::around(t, (magnitude * (off + unit * size)).value());
+            let across = UpperBound::length(q - axis * t) + unit * (magnitude + reach * size) + reach * off;
+            let first = larger_exact(
+                along.hi(),
+                along.times(c).hi(),
                 "two bounds of the part along the axis, the larger of which bounds it; a tie changes nothing",
-            ) + q.perpendicular_to(axis).length() * s
+            );
+            Range::point(first)
+                .plus(Range::point((across * UpperBound::new(s)).value()))
+                .hi()
         }
     }
 
@@ -393,7 +426,9 @@ mod tests {
         let q = Vec3::new(0.3, -2.0, 0.8);
         // The special case of a cone of one direction: the scalar product with the axis.
         let axis = unit(0.2, 0.5, 1.0);
-        assert!((NormalCone::new(axis, 0.0).largest_dot([q]) - q.dot(axis)).abs() < 1e-15);
+        // Rounded up by a few units in the last place.
+        let along = NormalCone::new(axis, 0.0).largest_dot([q]);
+        assert!(along >= q.dot(axis) && along - q.dot(axis) < 1e-14);
         assert_eq!(NormalCone::new(axis, 0.3).largest_dot([]), f64::NEG_INFINITY);
         let both = NormalCone::new(axis, 0.3).largest_dot([q, -q]);
         assert_eq!(

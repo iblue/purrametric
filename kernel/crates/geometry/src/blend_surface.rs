@@ -61,15 +61,15 @@ use std::sync::Arc;
 use pm_cache::{Cache, ChainCache, KeyedCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton,
-    Placement, Range, SolveError, SymmetricEigen2, Transform, Vec2, Vec3, VectorSpace, atan2,
+    Placement, Range, SolveError, SymmetricEigen2, Transform, UpperBound, Vec2, Vec3, VectorSpace, atan2,
     bernstein_value_and_slope, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, cos,
     cos_sin_derivative, equal_exact, is_sliver, larger_exact, largest_exact, same_parameter, sin, sin_cos,
     smaller_exact, solve_small, sqrt, total_order_key,
 };
 use pm_trace::{Counter, Module, Trace, TraceValue};
 
-use crate::approximation::{HigherDerivativeBounds, largest_bound};
-use crate::bernstein::{Patch, Segment, cross_product_cone};
+use crate::approximation::HigherDerivativeBounds;
+use crate::bernstein::{Coordinates, Patch, Segment, cross_product_cone, derivative_coefficient_ranges};
 use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law, MIN_CHORD_WIDTH, SupportSide};
 use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, line, points, stations};
 use crate::circle::Circle;
@@ -4448,22 +4448,16 @@ impl SurfaceEval for BlendSurface {
     /// ∂uⁱ ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + cos⁽ʲ⁾ v · X⁽ⁱ⁾ + sin⁽ʲ⁾ v · Y⁽ⁱ⁾ on a circle, at most δⱼ₀ · |M⁽ⁱ⁾| + √(|X⁽ⁱ⁾|² +
     /// |Y⁽ⁱ⁾|²) by the inequality of Cauchy and Schwarz (cos² + sin² = 1); on a chord S = M + v · X, so δⱼ₀ · (|M⁽ⁱ⁾| +
     /// |v| · |X⁽ⁱ⁾|) + δⱼ₁ · |X⁽ⁱ⁾|. The derivatives of M, X and Y from the hodographs of the control points of the fit
-    /// over each span of `region` in u, whose hulls hold them; the placement is rigid and keeps every length. The fourth
-    /// ∞ where `region` holds more than one span of the fit, at whose joins a third derivative may jump. A range of u
-    /// without width (a cross section) takes the bounds of the span that holds it. Empty where a span lies outside the
-    /// fit.
+    /// over each span of `region` in u, derived over the whole span of the fit that holds it and cut to the part on
+    /// ranges rounded outward ([`derivative_coefficient_ranges`]), whose hulls hold them; every bound rounded up
+    /// ([`UpperBound`]). The placement is rigid and keeps every length. The fourth ∞ where `region` holds more than one
+    /// span of the fit, at whose joins a third derivative may jump. A range of u without width (a cross section) takes
+    /// the bounds of the span that holds it. Empty where a span lies outside the fit.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         let (us, _) = self.spans(region);
-        let mut centre = [0.0_f64; 5];
-        let mut axes = [0.0_f64; 5];
+        let mut centre = [UpperBound::ZERO; 5];
+        let mut axes = [UpperBound::ZERO; 5];
         let chord = self.is_chord();
-        let axes_norm = |p: SectionPoint| {
-            if chord {
-                p.x.length()
-            } else {
-                sqrt(p.x.dot(p.x) + p.y.dot(p.y))
-            }
-        };
         for w in us.windows(2) {
             // A range without width (a cross section) has its derivatives in u from the span that holds it, whose
             // bounds hold at every place of it; its own cut of the fit carries none.
@@ -4471,35 +4465,46 @@ impl SurfaceEval for BlendSurface {
                 Ordering::Equal => self.span_around(w[0]),
                 Ordering::Less | Ordering::Greater => (w[0], w[1]),
             };
-            let hull = self.span_hull(a, b)?;
-            let mut segment = Segment::polynomial(a, b, &hull);
-            for k in 0..=4 {
-                if k > 0 {
-                    segment = segment.hodograph();
-                }
-                centre[k] = largest_bound(segment.hull().map(|p| p.centre.length()), centre[k]);
-                axes[k] = largest_bound(segment.hull().map(axes_norm), axes[k]);
+            let (chunk, ra, rb) = self.span_in_chunk(a, b)?;
+            // The whole span of the fit that holds the part: derived whole, then cut.
+            let (_, x, y) = chunk.spline.span_numbered((ra + rb) / 2.0);
+            let hull = chunk.hull_over(x, y);
+            let mut points = [[Range::point(0.0); 9]; PIECE_POINTS];
+            for (slot, p) in points.iter_mut().zip(&hull) {
+                let c = [p.centre, p.x, p.y].map(|v| v.coordinates());
+                *slot = std::array::from_fn(|d| Range::point(c[d / 3][d % 3]));
             }
-        }
-        let (mut third, mut fourth) = ([0.0; 4], [0.0; 5]);
-        if chord {
-            let reach = larger_exact(
-                region.min.y.abs(),
-                region.max.y.abs(),
-                "the ends of the range of v, the farther of which bounds |v|; a tie changes nothing",
+            let part = (
+                larger_exact(ra, x, "a part within its span; a tie changes nothing"),
+                smaller_exact(rb, y, "a part within its span; a tie changes nothing"),
             );
+            derivative_coefficient_ranges::<9, 5>(&points, (x, y), part, |k, coefficients| {
+                for c in coefficients {
+                    centre[k] = centre[k].larger(UpperBound::length_over([c[0], c[1], c[2]]));
+                    let along = if chord {
+                        UpperBound::length_over([c[3], c[4], c[5]])
+                    } else {
+                        UpperBound::length_over([c[3], c[4], c[5], c[6], c[7], c[8]])
+                    };
+                    axes[k] = axes[k].larger(along);
+                }
+            });
+        }
+        let (mut third, mut fourth) = ([UpperBound::ZERO; 4], [UpperBound::ZERO; 5]);
+        if chord {
+            let reach = UpperBound::new(Range::new(region.min.y, region.max.y).largest_magnitude());
             third[3] = centre[3] + reach * axes[3];
             third[2] = axes[2];
             fourth[4] = centre[4] + reach * axes[4];
             fourth[3] = axes[3];
         } else {
             third = std::array::from_fn(|i| axes[i]);
-            third[3] += centre[3];
+            third[3] = third[3] + centre[3];
             fourth = axes;
-            fourth[4] += centre[4];
+            fourth[4] = fourth[4] + centre[4];
         }
         if us.len() > 2 {
-            fourth = [f64::INFINITY; 5];
+            fourth = [UpperBound::INFINITY; 5];
         }
         Some(HigherDerivativeBounds { third, fourth })
     }
@@ -5979,14 +5984,14 @@ mod tests {
             check_higher_derivative_bounds(&b, within);
             check_higher_derivative_bounds(&b, Box2::new(Vec2::new(t0, -1.0), Vec2::new(t1, 1.0)));
             let s = Surface::Blend(Arc::new(b));
-            let mut before = check_approximation(&s, within).deviation.position;
+            let mut before = check_approximation(&s, within).deviation.position.value();
             for k in 1..=3 {
                 let half = width / f64::from(1 << k);
                 let r = Box2::new(
                     Vec2::new(middle, -0.6 / f64::from(1 << k)),
                     Vec2::new(middle + half, 0.6 / f64::from(1 << k)),
                 );
-                let now = check_approximation(&s, r).deviation.position;
+                let now = check_approximation(&s, r).deviation.position.value();
                 assert!(before / now >= 7.9, "the bound fell by {} per halving", before / now);
                 before = now;
             }

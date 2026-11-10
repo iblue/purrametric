@@ -4,7 +4,7 @@
 
 use std::f64::consts::PI;
 
-use pm_numerics::{Box2, Box3, Mat3, Transform, Vec2, Vec3, cos};
+use pm_numerics::{Box2, Box3, Mat3, Transform, UpperBound, Vec2, Vec3, cos};
 
 use crate::eval::{AnalyticSurface, CurveEval, PCurveEval, SurfaceEval};
 use crate::intersection_curve::{IntersectionCurve, Side, SurfacePair};
@@ -424,28 +424,28 @@ pub(crate) fn check_approximation_at(s: &Surface, region: Box2, n: usize) -> cra
             let (p, su, sv) = (d.at(0, 0), d.at(1, 0), d.at(0, 1));
             let slack = |size: f64| APPROXIMATION_SLACK * (1.0 + size);
             assert!(
-                p.dist(f) <= bounds.position + slack(p.length()),
+                p.dist(f) <= bounds.position.value() + slack(p.length()),
                 "|S − F| = {} exceeds {} at ({u}, {v})",
                 p.dist(f),
-                bounds.position
+                bounds.position.value()
             );
             assert!(
-                su.dist(fu) <= bounds.u_derivative + slack(su.length()),
+                su.dist(fu) <= bounds.u_derivative.value() + slack(su.length()),
                 "|S_u − F_u| = {} exceeds {} at ({u}, {v})",
                 su.dist(fu),
-                bounds.u_derivative
+                bounds.u_derivative.value()
             );
             assert!(
-                sv.dist(fv) <= bounds.v_derivative + slack(sv.length()),
+                sv.dist(fv) <= bounds.v_derivative.value() + slack(sv.length()),
                 "|S_v − F_v| = {} exceeds {} at ({u}, {v})",
                 sv.dist(fv),
-                bounds.v_derivative
+                bounds.v_derivative.value()
             );
             let angle = su.cross(sv).angle(fu.cross(fv));
             assert!(
-                angle <= bounds.normal_angle + APPROXIMATION_SLACK,
+                angle <= bounds.normal_angle.value() + APPROXIMATION_SLACK,
                 "the normals differ by {angle} > {} at ({u}, {v})",
-                bounds.normal_angle
+                bounds.normal_angle.value()
             );
             for (k, (i, j)) in [(2, 0), (1, 1), (0, 2)].into_iter().enumerate() {
                 let x = d.at(i, j).length();
@@ -486,10 +486,10 @@ pub(crate) fn check_higher_derivative_bounds(s: &impl SurfaceEval, region: Box2)
             for k in 0..=3 {
                 let x = d.at(k, 3 - k).length();
                 assert!(
-                    x <= b.third[k] * (1.0 + BOUND_SLACK) + BOUND_SLACK,
+                    x <= b.third[k].value() * (1.0 + BOUND_SLACK) + BOUND_SLACK,
                     "|∂u^{k} ∂v^{} S| = {x} exceeds {} at ({u}, {v})",
                     3 - k,
-                    b.third[k]
+                    b.third[k].value()
                 );
             }
             if b.fourth.iter().any(|x| !x.is_finite()) {
@@ -505,10 +505,11 @@ pub(crate) fn check_higher_derivative_bounds(s: &impl SurfaceEval, region: Box2)
                     ((du_plus.at(k - 1, 4 - k) - du_minus.at(k - 1, 4 - k)) * (0.5 / hu)).length()
                 };
                 assert!(
-                    x <= b.fourth[k] * (1.0 + DIFFERENCE_TOLERANCE) + DIFFERENCE_TOLERANCE * (1.0 + b.third[0]),
+                    x <= b.fourth[k].value() * (1.0 + DIFFERENCE_TOLERANCE)
+                        + DIFFERENCE_TOLERANCE * (1.0 + b.third[0].value()),
                     "|∂u^{k} ∂v^{} S| ≈ {x} exceeds {} at ({u}, {v})",
                     4 - k,
-                    b.fourth[k]
+                    b.fourth[k].value()
                 );
             }
         }
@@ -518,7 +519,10 @@ pub(crate) fn check_higher_derivative_bounds(s: &impl SurfaceEval, region: Box2)
 /// The bounds of |C⁽ᵏ⁾| over [t0, t1] hold at samples: k ≤ 3 against the evaluated derivatives, k = 4 against central
 /// difference quotients of the third where finite.
 pub(crate) fn check_curve_bounds_to_fourth(c: &impl CurveEval, t0: f64, t1: f64) {
-    let b = c.derivative_bounds_to_fourth(t0, t1).expect("bounds");
+    let b = c
+        .derivative_bounds_to_fourth(t0, t1)
+        .expect("bounds")
+        .map(UpperBound::value);
     let h = STEP * (t1 - t0);
     for t in bound_samples(t0 + h, t1 - h) {
         let d = c.derivatives(t, 3);
@@ -587,11 +591,12 @@ pub(crate) fn shrinking(s: &Surface, r: Box2, halvings: usize, order: i32) -> Ve
 /// `factor` per halving. Returns the factors per halving.
 pub(crate) fn falling_by(s: &Surface, r: Box2, halvings: usize, factor: f64) -> Vec<f64> {
     let mut ratios = Vec::new();
-    let mut before = check_approximation(s, r).deviation.position;
+    let mut before = check_approximation(s, r).deviation.position.value();
     for k in 1..=halvings {
         let now = check_approximation(s, scaled(r, 1.0 / f64::from(1_i32 << k)))
             .deviation
-            .position;
+            .position
+            .value();
         let ratio = before / now;
         assert!(
             ratio >= factor,

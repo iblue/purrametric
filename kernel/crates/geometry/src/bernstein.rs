@@ -310,6 +310,203 @@ pub struct Segment<P> {
     pub(crate) rational: bool,
 }
 
+/// A point of a Bernstein form whose D coordinates interval arithmetic encloses one by one: a number (D = 1), a point
+/// of the plane (2) or of space (3), a point of the cross section of a blend (9).
+pub trait Coordinates<const D: usize>: VectorSpace {
+    /// The coordinates, in a fixed order.
+    fn coordinates(self) -> [f64; D];
+}
+
+impl Coordinates<1> for f64 {
+    fn coordinates(self) -> [f64; 1] {
+        [self]
+    }
+}
+
+impl Coordinates<2> for Vec2 {
+    fn coordinates(self) -> [f64; 2] {
+        [self.x, self.y]
+    }
+}
+
+impl Coordinates<3> for Vec3 {
+    fn coordinates(self) -> [f64; 3] {
+        [self.x, self.y, self.z]
+    }
+}
+
+/// The magnitude of a number from its range, its largest: the norm of a function for
+/// [`Segment::derivative_bounds_over`].
+pub(crate) fn magnitude_of(r: &[Range; 1]) -> UpperBound {
+    UpperBound::new(r[0].largest_magnitude())
+}
+
+/// The length of a vector of space from the ranges of its coordinates ([`UpperBound::length_over`]): the norm of a
+/// curve in space for [`Segment::derivative_bounds_over`].
+pub(crate) fn length_of(r: &[Range; 3]) -> UpperBound {
+    UpperBound::length_over(*r)
+}
+
+/// The coordinates of a point as ranges of one number each.
+fn ranges_of<const D: usize>(p: impl Coordinates<D>) -> [Range; D] {
+    p.coordinates().map(Range::point)
+}
+
+/// Calls `visit(k, coefficients)` for k = 0 … K − 1 with the ranges of the coordinates of the Bernstein coefficients
+/// of the k-th derivative of the polynomial with the Bernstein coefficients `points` over [t0, t1], cut to a part that
+/// holds [a, b]: they hold the k-th derivative over [a, b] (convex combinations of them), also after the rounding.
+/// The k-th hodograph of the whole piece first, (n − k + 1) / (t1 − t0) times the differences of the (k − 1)-th, then
+/// its cut by de Casteljau, c ← c + (c′ − c) x, at x rounded outward from the ends of the part (so that the part cut
+/// holds [a, b]); every operation on ranges, rounded outward.
+///
+/// Decision: derive the whole piece, then cut, as [`Segment::derivative_bounds_over`] says; and the cut by the
+/// difference times x, which needs x alone and not 1 − x, which rounds where x < 1/2.
+///
+/// # Preconditions
+/// t0 < t1, both finite; t0 ≤ a ≤ b ≤ t1; 1 ≤ `points.len()` ≤ [`SEGMENT_CAPACITY`]; no coordinate is NaN.
+///
+/// # Cost
+/// O(K · D · n²) operations on ranges for n points, no allocation.
+pub(crate) fn derivative_coefficient_ranges<const D: usize, const K: usize>(
+    points: &[[Range; D]],
+    (t0, t1): (f64, f64),
+    (a, b): (f64, f64),
+    mut visit: impl FnMut(usize, &[[Range; D]]),
+) {
+    let mut n = points.len();
+    assert!(
+        (1..=SEGMENT_CAPACITY).contains(&n),
+        "a piece has 1 to {SEGMENT_CAPACITY} coefficients, got {n}"
+    );
+    let mut coefficients = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
+    coefficients[..n].copy_from_slice(points);
+    let width = Range::point(t1).minus(Range::point(t0));
+    // The fractions of the ends of the part across the piece, the start rounded down and the end up.
+    let start = Range::point(a).minus(Range::point(t0)).over(width).lo();
+    let end = Range::point(b).minus(Range::point(t0)).over(width).hi();
+    let (start, end) = (
+        larger_exact(
+            start,
+            0.0,
+            "a fraction rounded down, 0 where it falls below; a tie changes nothing",
+        ),
+        smaller_exact(
+            end,
+            1.0,
+            "a fraction rounded up, 1 where it rises beyond; a tie changes nothing",
+        ),
+    );
+    let whole = compare_exact(start, 0.0, "a fraction cut to 0") == Ordering::Equal
+        && compare_exact(end, 1.0, "a fraction cut to 1") == Ordering::Equal;
+    // The end of the part within the piece cut at its start: (end − start) / (1 − start), rounded up.
+    let rest = Range::point(end)
+        .minus(Range::point(start))
+        .over(Range::point(1.0).minus(Range::point(start)))
+        .hi();
+    let rest = smaller_exact(
+        rest,
+        1.0,
+        "a fraction rounded up, 1 where it rises beyond; a tie changes nothing",
+    );
+    for k in 0..K {
+        if k > 0 {
+            if n == 1 {
+                coefficients[0] = [Range::point(0.0); D];
+            } else {
+                let scale = Range::point((n - 1) as f64).over(width);
+                for i in 0..n - 1 {
+                    let (p, q) = (coefficients[i], coefficients[i + 1]);
+                    coefficients[i] = std::array::from_fn(|d| q[d].minus(p[d]).times(scale));
+                }
+                n -= 1;
+            }
+        }
+        // A constant is the same over every part.
+        if whole || n == 1 {
+            visit(k, &coefficients[..n]);
+            continue;
+        }
+        // On midpoints with one radius per coordinate ([`CUT_ROUNDINGS`]): the part from the start on, the last
+        // coefficient of each level of de Casteljau at the start; of that, the part up to the end, the first
+        // coefficient of each level at the rest.
+        let mut middles = [[0.0; D]; SEGMENT_CAPACITY];
+        let mut radius = [0.0_f64; D];
+        let mut size = [0.0_f64; D];
+        for i in 0..n {
+            for d in 0..D {
+                let r = coefficients[i][d];
+                let m = (r.lo() + r.hi()) / 2.0;
+                middles[i][d] = m;
+                radius[d] = larger_exact(
+                    radius[d],
+                    r.reach_from(m).value(),
+                    "radii of one set, the largest of which bounds all; a tie changes nothing",
+                );
+                size[d] = larger_exact(
+                    size[d],
+                    m.abs(),
+                    "magnitudes of one set, the largest of which bounds all; a tie changes nothing",
+                );
+            }
+        }
+        let step = |a: [f64; D], b: [f64; D], x: f64| -> [f64; D] { std::array::from_fn(|d| a[d] + (b[d] - a[d]) * x) };
+        for r in 1..n {
+            for i in 0..n - r {
+                middles[i] = step(middles[i], middles[i + 1], start);
+            }
+        }
+        for r in 1..n {
+            for i in (r..n).rev() {
+                middles[i] = step(middles[i - 1], middles[i], rest);
+            }
+        }
+        // Every step adds at most 5u (|a| + |b|) ≤ 10u · the largest magnitude, which the steps keep within a hair of
+        // the largest of the start (convex combinations); a coefficient passes 2 (n − 1) steps.
+        let steps = UpperBound::new((2 * (n - 1)) as f64 * CUT_ROUNDINGS * f64::EPSILON / 2.0);
+        let mut cut = coefficients;
+        for d in 0..D {
+            // Coefficients 0 stay 0 through every step, exactly.
+            if compare_exact(
+                size[d] + radius[d],
+                0.0,
+                "magnitudes as they stand: only 0 is no number to round",
+            ) == Ordering::Equal
+            {
+                continue;
+            }
+            let largest = (UpperBound::new(size[d]) + UpperBound::new(radius[d])) * UpperBound::new(CUT_GROWTH);
+            let grown = UpperBound::new(radius[d]) + steps * largest + UpperBound::new(CUT_UNDERFLOW);
+            for (slot, m) in cut.iter_mut().zip(&middles).take(n) {
+                slot[d] = Range::around(m[d], grown.value());
+            }
+        }
+        visit(k, &cut[..n]);
+    }
+}
+
+/// The roundings of one step a + (b − a) x of de Casteljau, x ∈ [0, 1], in units of u (|a| + |b|) for u = 2⁻⁵³: the
+/// difference errs by u |b − a|, the product by u |(b − a) x|, the sum by u |a + (b − a) x|, each at most u (|a| + |b|)
+/// to the first order; five with the second order and the rounding of x. So a cut of n coefficients in two runs of de
+/// Casteljau, each coefficient through 2 (n − 1) steps, errs by at most 2 (n − 1) · 2 · 5u times the largest magnitude
+/// of a coefficient on the way ([`derivative_coefficient_ranges`]).
+///
+/// Decision: the cuts on midpoints with one radius per coordinate, bounded a priori, not on ranges: a step on ranges is
+/// a difference, a scaled range and a sum with the two-sums of both ends, and the cuts of the hodographs of a fit of a
+/// blend were some 600 steps per bound of its higher derivatives, ten microseconds; on midpoints a step is three
+/// operations, and the radius is found once.
+const CUT_ROUNDINGS: f64 = 10.0;
+
+/// The growth of the largest magnitude of a coefficient on the way through the steps of a cut over that at its start:
+/// the steps form convex combinations, which stay within the start, and their roundings add at most 2 (n − 1) · 10u ≤
+/// 2⁻⁴⁶ of it for the largest piece; 1 + 2⁻¹⁰ holds it with room. Follows from [`CUT_ROUNDINGS`] and
+/// [`SEGMENT_CAPACITY`].
+const CUT_GROWTH: f64 = 1.0 + 1.0 / 1024.0;
+
+/// An absolute bound of what the subnormal numbers add to the rounding of a cut: a step below 2⁻¹⁰²² errs by up to
+/// three halves of the least subnormal number, 2⁻¹⁰⁷⁴; a thousand steps (2¹⁰) stay below 2⁻¹⁰⁶⁴ = 2⁻¹⁰²² · 2⁻⁵² · 2¹⁰.
+/// Follows from the format.
+const CUT_UNDERFLOW: f64 = f64::MIN_POSITIVE * f64::EPSILON * 1024.0;
+
 impl<P: VectorSpace> Segment<P> {
     /// The polynomial piece of `degree` over [t0, t1] with the Bernstein coefficients `points`, not rational.
     ///
@@ -479,84 +676,6 @@ impl<P: VectorSpace> Segment<P> {
         s
     }
 
-    /// Bounds of |C⁽ᵏ⁾| over the part [a, b] of the piece for k = 0 … K − 1 (entry k) in the seminorm `norm`. The value
-    /// from the projected points of the piece cut to the part, which hold it there. A piece that is not rational: the
-    /// coefficients of its k-th hodograph ([`Segment::hodograph`]) cut to the part, which hold the derivative there as
-    /// convex combinations. A rational piece C = H / w about the
-    /// centroid c of its projected points: w (C − c) = G with G = H − c w polynomial, so by the rule of Leibniz w C⁽ᵐ⁾
-    /// = G⁽ᵐ⁾ − Σₖ₌₁ᵐ C(m, k) w⁽ᵏ⁾ (C − c)⁽ᵐ⁻ᵏ⁾, and |C⁽ᵐ⁾| ≤ (|G⁽ᵐ⁾| + Σₖ₌₁ᵐ C(m, k) |w⁽ᵏ⁾| |(C − c)⁽ᵐ⁻ᵏ⁾|) / w_min
-    /// with |C − c| at most the largest distance of a projected point from c, the hodographs of G and of w bounded by
-    /// their coefficients and w_min the lightest weight (the weights are positive, w their convex combination). For m =
-    /// 1 that is the bound of [`Segment::derivative_bound`]. Over the part: c, A₀ and w_min from the piece cut to it,
-    /// G and w of the whole piece, their hodographs cut to it.
-    ///
-    /// Decision: derive the whole piece, then cut the hodographs to the part. The differences of the control points
-    /// of a piece cut to a short part are differences of nearly equal numbers, and the k-th of them loses the digits
-    /// of the k-th power of the ratio of the widths: over a hundredth of a knot interval the bound of the third
-    /// derivative of a cubic came out 1.2·10⁻¹¹ below it. The hodographs of the whole piece are differences of points
-    /// as far apart as the piece is long; cut to the part they are convex combinations, which lose nothing. Rejected:
-    /// the differences of the cut piece rounded outward, which would hold the derivative of the cut piece, not that of
-    /// the curve, whose cut already rounded.
-    ///
-    /// Addition: the bounds of the higher derivatives of a NURBS curve
-    /// ([`crate::CurveEval::derivative_bounds_to_fourth`]), rational or not.
-    ///
-    /// # Preconditions
-    /// t0 < t1; t0 ≤ a < b ≤ t1; K ≥ 1.
-    ///
-    /// # Cost
-    /// O(K · degree²) for the cuts, no allocation.
-    pub(crate) fn derivative_bounds_over<const K: usize>(
-        &self,
-        (a, b): (f64, f64),
-        norm: impl Fn(P) -> f64 + Copy,
-    ) -> [f64; K] {
-        let largest = |values: &mut dyn Iterator<Item = f64>| {
-            largest_exact(
-                values,
-                0.0,
-                "norms of the coefficients of a piece, the largest of which bounds it; a tie changes nothing",
-            )
-        };
-        let mut bounds = [0.0_f64; K];
-        let cut = self.subdivided(a, b);
-        bounds[0] = largest(&mut cut.hull().map(norm));
-        if !self.rational {
-            let mut hodograph = *self;
-            for bound in bounds.iter_mut().skip(1) {
-                hodograph = hodograph.hodograph();
-                *bound = largest(&mut hodograph.subdivided(a, b).hull().map(norm));
-            }
-            return bounds;
-        }
-        let n = self.degree;
-        let centre = cut.hull().fold(P::ZERO, |sum, p| sum + p) * (1.0 / (n + 1) as f64);
-        let mut centred = Segment::empty(n, self.t0, self.t1, false);
-        let mut weight = Segment::<f64>::empty(n, self.t0, self.t1, false);
-        for k in 0..=n {
-            centred.points[k] = self.points[k] - centre * self.weights[k];
-            weight.points[k] = self.weights[k];
-        }
-        let lightest = smallest_exact(
-            cut.weights[..=n].iter().copied(),
-            f64::INFINITY,
-            "weights of one piece, the lightest of which bounds it; a tie changes nothing",
-        );
-        // |(C − c)⁽ᵐ⁾|, the same as |C⁽ᵐ⁾| for m ≥ 1.
-        let mut about = [0.0_f64; K];
-        about[0] = largest(&mut cut.hull().map(|p| norm(p - centre)));
-        let mut changes = [0.0_f64; K];
-        for m in 1..K {
-            centred = centred.hodograph();
-            weight = weight.hodograph();
-            changes[m] = largest(&mut weight.subdivided(a, b).hull().map(f64::abs));
-            let carried: f64 = (1..=m).map(|k| binomial(m, k) * changes[k] * about[m - k]).sum();
-            about[m] = (largest(&mut centred.subdivided(a, b).hull().map(norm)) + carried) / lightest;
-            bounds[m] = about[m];
-        }
-        bounds
-    }
-
     /// The point at t and the derivative there of a piece that is not rational, by de Casteljau
     /// ([`bernstein_value_and_slope`] at the local parameter, its slope over the width).
     ///
@@ -619,6 +738,124 @@ impl<P: VectorSpace> Segment<P> {
             }
         }
         (out, n + 1)
+    }
+}
+
+impl<P: VectorSpace> Segment<P> {
+    /// Bounds of |C⁽ᵏ⁾| over the part [a, b] of the piece for k = 0 … K − 1 (entry k) in the seminorm `norm` of the
+    /// ranges of the coordinates of a vector, the value moved by `shift`. A piece that is not rational: the
+    /// coefficients of its k-th hodograph cut to the part ([`derivative_coefficient_ranges`]), which hold the
+    /// derivative there as convex combinations. A rational piece C = H / w about the centroid c of its projected points:
+    /// w (C − c) = G with G = H − c w polynomial, so by the rule of Leibniz w C⁽ᵐ⁾ = G⁽ᵐ⁾ − Σₖ₌₁ᵐ C(m, k) w⁽ᵏ⁾
+    /// (C − c)⁽ᵐ⁻ᵏ⁾, and |C⁽ᵐ⁾| ≤ (|G⁽ᵐ⁾| + Σₖ₌₁ᵐ C(m, k) |w⁽ᵏ⁾| |(C − c)⁽ᵐ⁻ᵏ⁾|) / w_min with |C − c| at most the
+    /// largest distance of a projected point of the part from c, the hodographs of G and of w bounded by their
+    /// coefficients cut to the part and w_min the lightest weight of the part (the weights are positive, w their
+    /// convex combination). For m = 1 that is the bound of [`Segment::derivative_bound`]. Every operation on ranges
+    /// rounded outward or as an [`UpperBound`], so that the bounds hold for the piece as stored.
+    ///
+    /// Decision: derive the whole piece, then cut the hodographs to the part. The differences of the control points
+    /// of a piece cut to a short part are differences of nearly equal numbers, and the k-th of them loses the digits
+    /// of the k-th power of the ratio of the widths: over a hundredth of a knot interval the bound of the third
+    /// derivative of a cubic came out 1.2·10⁻¹¹ below it. The hodographs of the whole piece are differences of points
+    /// as far apart as the piece is long; cut to the part they are convex combinations, which lose nothing.
+    ///
+    /// Addition: the bounds of the higher derivatives of a NURBS curve
+    /// ([`crate::CurveEval::derivative_bounds_to_fourth`]), rational or not, and of the functions of a loft.
+    ///
+    /// # Preconditions
+    /// t0 < t1; t0 ≤ a ≤ b ≤ t1; K ≥ 1.
+    ///
+    /// # Cost
+    /// O(K · D · degree²) operations on ranges for the cuts, no allocation.
+    pub(crate) fn derivative_bounds_over<const D: usize, const K: usize>(
+        &self,
+        part: (f64, f64),
+        shift: P,
+        norm: impl Fn(&[Range; D]) -> UpperBound + Copy,
+    ) -> [UpperBound; K]
+    where
+        P: Coordinates<D>,
+    {
+        let n = self.degree;
+        let span = (self.t0, self.t1);
+        let largest = |coefficients: &[[Range; D]]| {
+            coefficients
+                .iter()
+                .fold(UpperBound::ZERO, |largest, c| largest.larger(norm(c)))
+        };
+        let moved = |c: &[Range; D], by: [Range; D]| -> [Range; D] { std::array::from_fn(|d| c[d].plus(by[d])) };
+        let by = ranges_of(shift);
+        let mut bounds = [UpperBound::ZERO; K];
+        let mut points = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
+        for (slot, &p) in points.iter_mut().zip(&self.points[..=n]) {
+            *slot = ranges_of(p);
+        }
+        if !self.rational {
+            derivative_coefficient_ranges::<D, K>(&points[..=n], span, part, |k, c| {
+                bounds[k] = if k == 0 {
+                    c.iter().fold(UpperBound::ZERO, |l, c| l.larger(norm(&moved(c, by))))
+                } else {
+                    largest(c)
+                };
+            });
+            return bounds;
+        }
+        let mut weights = [[Range::point(0.0); 1]; SEGMENT_CAPACITY];
+        for (slot, &w) in weights.iter_mut().zip(&self.weights[..=n]) {
+            *slot = [Range::point(w)];
+        }
+        // The projected points of the part, H / w on ranges, and the least weight there.
+        let mut projected = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
+        let mut lightest = f64::INFINITY;
+        let mut cut_weights = [Range::point(1.0); SEGMENT_CAPACITY];
+        derivative_coefficient_ranges::<1, 1>(&weights[..=n], span, part, |_, c| {
+            for (slot, w) in cut_weights.iter_mut().zip(c) {
+                *slot = w[0];
+                lightest = smaller_exact(
+                    lightest,
+                    w[0].lo(),
+                    "weights of one piece, the lightest of which bounds it; a tie changes nothing",
+                );
+            }
+        });
+        derivative_coefficient_ranges::<D, 1>(&points[..=n], span, part, |_, c| {
+            for ((slot, h), w) in projected.iter_mut().zip(c).zip(&cut_weights) {
+                *slot = std::array::from_fn(|d| h[d].over(*w));
+            }
+        });
+        let projected = &projected[..=n];
+        bounds[0] = projected
+            .iter()
+            .fold(UpperBound::ZERO, |l, c| l.larger(norm(&moved(c, by))));
+        let centre = self.subdivided(part.0, part.1).hull().fold(P::ZERO, |sum, p| sum + p) * (1.0 / (n + 1) as f64);
+        let centre = ranges_of(centre);
+        // G = H − c w on ranges.
+        let mut centred = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
+        for (slot, (h, w)) in centred.iter_mut().zip(points[..=n].iter().zip(&weights[..=n])) {
+            *slot = std::array::from_fn(|d| h[d].minus(centre[d].times(w[0])));
+        }
+        let lightest = LowerBound::new(lightest);
+        let mut about = [UpperBound::ZERO; K];
+        let negative: [Range; D] = std::array::from_fn(|d| Range::point(0.0).minus(centre[d]));
+        about[0] = projected
+            .iter()
+            .fold(UpperBound::ZERO, |l, c| l.larger(norm(&moved(c, negative))));
+        let mut changes = [UpperBound::ZERO; K];
+        derivative_coefficient_ranges::<1, K>(&weights[..=n], span, part, |k, c| {
+            changes[k] = c.iter().fold(UpperBound::ZERO, |l, w| {
+                l.larger(UpperBound::new(w[0].largest_magnitude()))
+            });
+        });
+        let mut centred_bounds = [UpperBound::ZERO; K];
+        derivative_coefficient_ranges::<D, K>(&centred[..=n], span, part, |k, c| centred_bounds[k] = largest(c));
+        for m in 1..K {
+            let carried: UpperBound = (1..=m)
+                .map(|k| UpperBound::new(binomial(m, k)) * (changes[k] * about[m - k]))
+                .sum();
+            about[m] = (centred_bounds[m] + carried).over(lightest);
+            bounds[m] = about[m];
+        }
+        bounds
     }
 }
 
@@ -841,11 +1078,13 @@ impl Patch {
     /// # Cost
     /// Not rational: nine bounds of mixed differences. Rational: thirty of them (of G and of w for each order up to
     /// the fourth) and the induction over fifteen multi-indices; no allocation.
-    pub(crate) fn derivative_bounds_to_fourth(&self) -> ([f64; 4], [f64; 5]) {
+    pub(crate) fn derivative_bounds_to_fourth(&self) -> ([UpperBound; 4], [UpperBound; 5]) {
         if !self.rational {
+            let bound =
+                |i: usize, j: usize| self.coefficient_derivative_bound(i, j, |k| Range::coordinates_of(self.points[k]));
             return (
-                std::array::from_fn(|i| self.mixed_derivative_bound(i, 3 - i)),
-                std::array::from_fn(|i| self.mixed_derivative_bound(i, 4 - i)),
+                std::array::from_fn(|i| bound(i, 3 - i)),
+                std::array::from_fn(|i| bound(i, 4 - i)),
             );
         }
         let count = (self.degree_u + 1) * (self.degree_v + 1);
@@ -867,7 +1106,9 @@ impl Patch {
         let mut about = [UpperBound::ZERO; ORDERS * ORDERS];
         about[0] = (0..count).fold(UpperBound::ZERO, |largest, k| {
             let p = projected(k);
-            largest.larger(UpperBound::length_over(std::array::from_fn(|d| p[d].minus(centre[d]))))
+            largest.larger(UpperBound::length_over::<3>(std::array::from_fn(|d| {
+                p[d].minus(centre[d])
+            })))
         });
         for order in 1..ORDERS {
             for a in 0..=order {
@@ -887,8 +1128,8 @@ impl Patch {
             }
         }
         (
-            std::array::from_fn(|i| about[i * ORDERS + 3 - i].value()),
-            std::array::from_fn(|i| about[i * ORDERS + 4 - i].value()),
+            std::array::from_fn(|i| about[i * ORDERS + 3 - i]),
+            std::array::from_fn(|i| about[i * ORDERS + 4 - i]),
         )
     }
 

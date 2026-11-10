@@ -2,7 +2,7 @@
 
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box3, SolveError, Transform, Vec3};
+use pm_numerics::{BitHash, Box3, SolveError, Transform, UpperBound, Vec3};
 
 use crate::analytic_box::{box3, segment};
 use crate::curve::Curve;
@@ -80,9 +80,14 @@ impl CurveEval for Line {
         Some(self.direction.length())
     }
 
-    /// (|d|, 0, 0, 0): C′ = d is constant.
-    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[f64; 4]> {
-        Some([self.derivative_bound(t0, t1)?, 0.0, 0.0, 0.0])
+    /// (|d|, 0, 0, 0) with |d| rounded up: C′ = d is constant.
+    fn derivative_bounds_to_fourth(&self, _t0: f64, _t1: f64) -> Option<[UpperBound; 4]> {
+        Some([
+            UpperBound::length(self.direction),
+            UpperBound::ZERO,
+            UpperBound::ZERO,
+            UpperBound::ZERO,
+        ])
     }
 
     /// The direction, constant.

@@ -507,7 +507,7 @@ impl CurveEval for SurfaceCurve {
     /// the chain rule times a derivative of 0 and fall away; those along it are bounded over a region about as wide as
     /// the piece is long, which shrinks with the piece. Rejected: a width of the parameter resolution, whose hodographs
     /// would carry the rounding of the coefficients divided by it.
-    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[f64; 4]> {
+    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
         let inner = self.pcurve.derivative_bounds_to_fourth(t0, t1)?;
         let region = with_width(self.pcurve.bounding_box(t0, t1))?;
         let first = self.surface.derivative_bounds(region)?;
@@ -515,12 +515,13 @@ impl CurveEval for SurfaceCurve {
         let middle = region.center();
         let (a, b) = half_widths(region, middle);
         let second = second_derivative_bounds(&self.surface.derivatives(middle.x, middle.y, 2), higher.third, a, b);
-        let [uu, uv, vv] = second;
+        let [uu, uv, vv] = second.map(UpperBound::new);
         let [t0, t1, t2, t3] = higher.third;
+        let zero = UpperBound::ZERO;
         let partials = [
-            [first.y, first.x, 0.0, 0.0, 0.0],
-            [vv, uv, uu, 0.0, 0.0],
-            [t0, t1, t2, t3, 0.0],
+            [UpperBound::new(first.y), UpperBound::new(first.x), zero, zero, zero],
+            [vv, uv, uu, zero, zero],
+            [t0, t1, t2, t3, zero],
             higher.fourth,
         ];
         Some(composed_surface_bounds(partials, inner))

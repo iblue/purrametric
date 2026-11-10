@@ -576,9 +576,9 @@ fn a_sweep_is_approximated_with_the_fourth_order() {
         println!(
             "{name}: over 1 mm × 1 mm the position within {:.2e} mm (sampled {:.2e} mm), the normal within {:.2e}; \
              per halving {ratios:.1?}",
-            a.deviation.position,
+            a.deviation.position.value(),
             sampled_deviation(&surface, &a),
-            a.deviation.normal_angle
+            a.deviation.normal_angle.value()
         );
     }
 }

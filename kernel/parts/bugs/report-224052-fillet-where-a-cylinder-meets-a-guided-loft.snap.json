@@ -24,14 +24,14 @@
         56.518605733712036
       ],
       "min": [
-        -187.45564544968047,
-        -40.02266603104256,
-        -56.622690292593575
+        -187.4556454496958,
+        -40.02266603104286,
+        -56.622690292600595
       ],
       "max": [
-        102.08720537014905,
-        32.559977081971134,
-        176.23015835833024
+        102.08720537015591,
+        32.559977081971205,
+        176.23015835833718
       ],
       "faceNames": [
         "Extrude 2 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Circle 2 Left)›)",
@@ -102,20 +102,20 @@
       "counters": {
         "CandidatePairs": 54,
         "Classifications": 225,
-        "CurveEvaluations": 121854,
+        "CurveEvaluations": 121910,
         "CurveSurfaceIntersections": 27,
         "FaceIntersections": 19,
         "Fits": 2,
         "LeafCopies": 30,
         "MarchingSteps": 296,
         "NewtonSolves": 1569,
-        "NewtonSteps": 2124,
+        "NewtonSteps": 2125,
         "NotConverged": 17,
         "Projections": 3234,
         "QuadratureIntervals": 166,
         "RootSteps": 1074,
         "SubdivisionPairs": 580,
-        "SurfaceEvaluations": 33656,
+        "SurfaceEvaluations": 33670,
         "SurfaceIntersections": 19
       }
     },
@@ -142,19 +142,19 @@
       "feature": "Fillet 4",
       "counters": {
         "Classifications": 154,
-        "CurveEvaluations": 1398227,
+        "CurveEvaluations": 1402926,
         "CurveSurfaceIntersections": 186,
         "Fits": 111,
         "LeafCopies": 25,
         "MarchingSteps": 656,
-        "NewtonSolves": 14166,
-        "NewtonSteps": 50807,
+        "NewtonSolves": 14207,
+        "NewtonSteps": 50876,
         "NotConverged": 1085,
-        "Projections": 8132,
+        "Projections": 8143,
         "QuadratureIntervals": 69,
-        "RootSteps": 2800,
+        "RootSteps": 2815,
         "SubdivisionPairs": 24506,
-        "SurfaceEvaluations": 617770,
+        "SurfaceEvaluations": 620048,
         "SurfaceIntersections": 67,
         "UncertainRegions": 3
       }

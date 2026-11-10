@@ -1,7 +1,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
-use pm_numerics::StableHasher;
+use pm_numerics::{StableHasher, sqrt};
 
 use super::*;
 use crate::circle::Circle;
@@ -972,14 +972,14 @@ fn a_guided_loft_is_approximated_with_the_fourth_order() {
         println!(
             "{name}: over 1 mm × 1 mm the position within {:.2e} mm (sampled {:.2e} mm), over 0.1 mm × 0.1 mm {:.2e} \
              mm (sampled {:.2e} mm), the normal there within {:.2e}; per halving {ratios:.1?}",
-            a.deviation.position,
+            a.deviation.position.value(),
             sampled_deviation(&surface, &a),
-            b.deviation.position,
+            b.deviation.position.value(),
             sampled_deviation(&surface, &b),
-            b.deviation.normal_angle
+            b.deviation.normal_angle.value()
         );
         assert!(
-            b.deviation.position < a.deviation.position / 1e3,
+            b.deviation.position.value() < a.deviation.position.value() / 1e3,
             "{name}: {:?}",
             b.deviation
         );

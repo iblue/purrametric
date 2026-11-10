@@ -8,7 +8,7 @@
 use std::cmp::Ordering;
 use std::hash::Hasher;
 
-use pm_numerics::{ANGULAR_RESOLUTION, BitHash, Box2, Box3, Range, Transform, Vec2, Vec3, compare_exact};
+use pm_numerics::{ANGULAR_RESOLUTION, BitHash, Box2, Box3, Range, Transform, UpperBound, Vec2, Vec3, compare_exact};
 
 use crate::analytic_box::{box3, plus3, sweep3};
 use crate::approximation::HigherDerivativeBounds;
@@ -281,9 +281,10 @@ impl SurfaceEval for ExtrusionSurface {
     /// which is constant ([`CurveEval::derivative_bounds_to_fourth`] of the profile). Empty where the profile has none.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         let [_, _, third, fourth] = self.profile.derivative_bounds_to_fourth(region.min.x, region.max.x)?;
+        let zero = UpperBound::ZERO;
         Some(HigherDerivativeBounds {
-            third: [0.0, 0.0, 0.0, third],
-            fourth: [0.0, 0.0, 0.0, 0.0, fourth],
+            third: [zero, zero, zero, third],
+            fourth: [zero, zero, zero, zero, fourth],
         })
     }
 

@@ -14,9 +14,9 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, asin, classify,
-    compare_exact, compare_with_tolerance, equal_exact, larger_exact, largest_exact, sin_cos, smaller_exact,
-    smallest_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, LowerBound, Range, UpperBound, Vec2, Vec3,
+    asin, classify, compare_exact, compare_with_tolerance, equal_exact, larger_exact, largest_exact, sin_cos,
+    smaller_exact, smallest_exact,
 };
 
 use super::nearest::SpanIndex;
@@ -698,16 +698,22 @@ impl BlendSurface {
                 "ends of parts of one subdivision, the outermost of which bounds them",
             );
         }
-        let (rate, length) = (slope.centre, offset.length());
+        let rate = slope.centre;
         let speed = rate.length();
         let (Some(a), Some(e)) = (rate.normalized(), offset.normalized()) else {
             return false;
         };
         // The radius vectors of the cell about that at its middle: they change by at most the bounds of the changes of
         // S − M over the half widths, over its length; a chord of 2 or more makes no statement.
-        let chord = (own.turn * hu + own.radius * hv) / length;
-        let across = match compare_exact(chord, 2.0, "a bound of a chord against the diameter of the unit sphere") {
-            Ordering::Less => NormalCone::new(e, 2.0 * asin(chord / 2.0)),
+        let up = UpperBound::new;
+        let chord = (up(own.turn) * up(hu) + up(own.radius) * up(hv))
+            .over(LowerBound::length_over(Range::coordinates_of(offset)));
+        let across = match compare_exact(
+            chord.value(),
+            2.0,
+            "a bound of a chord against the diameter of the unit sphere",
+        ) {
+            Ordering::Less => NormalCone::new(e, (UpperBound::arcsine(chord.scaled(0.5)) * up(2.0)).value()),
             Ordering::Equal | Ordering::Greater => NormalCone::all(),
         };
         // The least speed along a against the speed at the middle with the angular resolution: within it M′ may turn
@@ -748,15 +754,26 @@ impl BlendSurface {
                 continue;
             }
             let (rates, bends) = hulls.over(first, end);
-            let (half, middle) = (rates.diagonal() / 2.0, rates.center());
+            // a · q ≥ a · c − |a| h over the box of the rates about its centre c, h the farthest a corner lies from
+            // it; on ranges and bounds rounded outward.
+            let (middle, half) = about_centre(&rates);
+            let along = Range::coordinates_of(a);
+            let at = Range::coordinates_of(middle);
+            let dot = along[0]
+                .times(at[0])
+                .plus(along[1].times(at[1]))
+                .plus(along[2].times(at[2]));
             low = smaller_exact(
-                a.dot(middle) - half - HULL_ROUNDING * f64::EPSILON * (middle.length() + half),
+                LowerBound::new(dot.lo()).minus(UpperBound::length(a) * half).value(),
                 low,
                 "bounds of the runs of the copies, the least of which bounds them; a tie changes nothing",
             );
-            let (half, middle) = (bends.diagonal() / 2.0, bends.center());
+            // The bound of the cone at the centre of the box of the bends, rounded up, and its Lipschitz constant
+            // times the reach of the box.
+            let (middle, half) = about_centre(&bends);
+            let spread = (UpperBound::new(DOT_BOUND_LIPSCHITZ) * half).value();
             high = larger_exact(
-                bound(middle) + DOT_BOUND_LIPSCHITZ * half + HULL_ROUNDING * f64::EPSILON * (middle.length() + half),
+                Range::point(bound(middle)).plus(Range::point(spread)).hi(),
                 high,
                 "bounds of the runs of the copies, the largest of which bounds them; a tie changes nothing",
             );
@@ -988,12 +1005,19 @@ fn holds_no_foot(part: &Segment<Vec3>, toward: &Toward) -> bool {
 /// at most 1 for the part along the axis and 1 for the part across it. Depends on nothing else.
 const DOT_BOUND_LIPSCHITZ: f64 = 2.0;
 
-/// A bound of the rounding of a bound of the values over a box of [`RunHulls`], in units of ε · (|c| + h) (ε the
-/// spacing of `f64` at 1, c the centre of the box and h half its diagonal): the centre and the diagonal of the box, a
-/// scalar product and the bound of a cone, each a few roundings. The next power of two above their count. It stays
-/// beside the bounds rounded outward ([`pm_numerics::UpperBound`]) because the bound of the cone takes a sine and a
-/// cosine, whose error bound is not derived yet; with one, the bound becomes a bound rounded outward.
-const HULL_ROUNDING: f64 = 16.0;
+/// The centre c of `b` as computed and an upper bound of the distance of every point of the box from it: per
+/// coordinate the farther end ([`Range::reach_from`]), their length rounded up.
+fn about_centre(b: &Box3) -> (Vec3, UpperBound) {
+    let c = b.center();
+    let reach: [Range; 3] = std::array::from_fn(|k| {
+        Range::point(
+            Range::new(b.min.component(k), b.max.component(k))
+                .reach_from(c.component(k))
+                .value(),
+        )
+    });
+    (c, UpperBound::length_over(reach))
+}
 
 /// The boxes of the Bézier points of M′ (`rates`) and of M″ (`bends`, as many as of M′) of the parts of a level of
 /// [`BlendSurface::on_its_tube`] over runs of 2ᵏ parts: entry i of level k holds the parts i to i + 2ᵏ − 1, so that

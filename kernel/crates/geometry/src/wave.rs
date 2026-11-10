@@ -5,9 +5,9 @@
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 
-use pm_numerics::{Comparison, Range, Vec2, acos, atan2, compare_exact, compare_with_tolerance, sin_cos};
+use pm_numerics::{Comparison, Range, UpperBound, Vec2, acos, atan2, compare_exact, compare_with_tolerance, sin_cos};
 
-use crate::periodic::{contains_angle, covers_period};
+use crate::periodic::covers_period;
 
 /// A value c + p·cos t + q·sin t = c + R·cos(t − φ) of a parameter t, with R = √(p² + q²) ≥ 0 and φ = atan2(q, p).
 ///
@@ -26,6 +26,14 @@ pub struct Wave {
     cos: f64,
     sin: f64,
 }
+
+/// The error of a value c + p cos t + q sin t of a [`Wave`] as computed, in units of u (|p| + |q| + |c|) for u =
+/// 2⁻⁵³, and of its slope q cos t − p sin t in units of u (|p| + |q|): the sine and the cosine err by at most
+/// [`pm_numerics::SIN_COS_ERROR_ULPS`] = 3 units in the last place, at most 6u in a value of magnitude up to 1; each
+/// product rounds by u of itself and each of the two sums by u of its result, below u (|p| + |q| + |c|): 6 + 1 + 1 + 2
+/// = 10 to the first order; 12 holds the second order and the subtraction of the centre from a value. Follows from
+/// the formulas and the error bound of the sine and the cosine.
+const WAVE_ROUNDINGS: f64 = 12.0;
 
 /// Where a [`Wave`] is zero within a period.
 ///
@@ -85,15 +93,17 @@ impl Wave {
         self.center + self.cos * c + self.sin * s
     }
 
-    /// The values for t in [t0, t1], exact up to rounding: the ends and, where the range contains them, the extremes
-    /// c ± R at t = φ and t = φ + π; the range contains the rounded values of both. A range that covers a period
-    /// ([`covers_period`], within the parameter resolution), also an unbounded one, gives both extremes.
+    /// The values for t in [t0, t1], exact up to rounding: the ends and, where the range may contain them, the
+    /// extremes c ± R at t = φ and t = φ + π ([`Wave::extremes`]); the range contains the rounded values of both. A
+    /// range that covers a period ([`covers_period`], within the parameter resolution), also an unbounded one, gives
+    /// both extremes. The box of a conic arc and its kin, which their callers compare with their tolerances; a bound
+    /// that must hold after the rounding takes [`Wave::enclosure`].
     ///
     /// # Preconditions
     /// t0 ≤ t1.
     ///
     /// # Cost
-    /// O(1): two evaluations of sine and cosine and one `atan2`.
+    /// O(1): two evaluations of sine and cosine and some fifty steps.
     pub fn range(self, t0: f64, t1: f64) -> Range {
         let amplitude = self.amplitude();
         if compare_exact(
@@ -104,20 +114,124 @@ impl Wave {
         {
             return Range::point(self.center);
         }
+        let (top, bottom) = (self.center + amplitude, self.center - amplitude);
         if covers_period(t0, t1, TAU) {
-            return Range::new(self.center - amplitude, self.center + amplitude);
+            return Range::new(bottom, top);
         }
-        let mut range = Range::spanning(self.at(t0), self.at(t1));
-        let top = self.phase();
         // The extremes widen the range of the ends, never narrow it: near an extreme the rounded value at an end may lie
         // an ulp beyond the rounded extreme, and the range must contain both.
-        if contains_angle(t0, t1, top) {
-            range = range.union(Range::point(self.center + amplitude));
+        let (holds_top, holds_bottom, _, [first, last]) = self.extremes(t0, t1);
+        let mut range = Range::spanning(first, last);
+        if holds_top {
+            range = range.union(Range::point(top));
         }
-        if contains_angle(t0, t1, top + PI) {
-            range = range.union(Range::point(self.center - amplitude));
+        if holds_bottom {
+            range = range.union(Range::point(bottom));
         }
         range
+    }
+
+    /// A range that holds the values for t in [t0, t1] of the wave of the numbers as they stand, rounded outward: the
+    /// values at the ends ([`Range::sine_cosine`], within the error bound of the sine and the cosine) and, where the
+    /// range may contain them ([`Wave::extremes`]), the extremes c ± R with R = √(p² + q²) rounded up, cut to c ± R,
+    /// within which every value lies. A range that covers a period ([`covers_period`], within the parameter
+    /// resolution), also an unbounded one, gives both extremes. E.g. a bound of the radius of the parallels of a
+    /// torus over a region, for the bounds of its higher derivatives.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1.
+    ///
+    /// # Cost
+    /// O(1): two evaluations of sine and cosine and some fifty steps.
+    pub fn enclosure(self, t0: f64, t1: f64) -> Range {
+        let point = Range::point;
+        if compare_exact(self.cos, 0.0, "a coefficient as given: only 0 leaves no term") == Ordering::Equal
+            && compare_exact(self.sin, 0.0, "a coefficient as given: only 0 leaves no term") == Ordering::Equal
+        {
+            return Range::point(self.center);
+        }
+        let amplitude = point(UpperBound::length_over([point(self.cos), point(self.sin)]).value());
+        let (top, bottom) = (point(self.center).plus(amplitude), point(self.center).minus(amplitude));
+        if covers_period(t0, t1, TAU) {
+            return top.union(bottom);
+        }
+        let (holds_top, holds_bottom, [first, last], _) = self.extremes(t0, t1);
+        let mut range = first.union(last);
+        if holds_top {
+            range = range.union(top);
+        }
+        if holds_bottom {
+            range = range.union(bottom);
+        }
+        range.meet_exact(bottom.union(top)).unwrap_or(range)
+    }
+
+    /// Whether [t0, t1], less than a period, may hold the top c + R and the bottom c − R, with the enclosures of the
+    /// values at both ends and the values as [`Wave::at`] computes them: from the slope g(t) = q cos t − p sin t = R sin(φ − t) at the ends, without the phase. Its
+    /// zeros, the extremes, lie π apart and alternate, the top where g falls through 0. Over less than π the range holds
+    /// at most one of them: the top where g starts at or above 0 and ends at or below it, the bottom the other way, and
+    /// neither where both ends lie surely on the other side of the centre (the half period about an extreme lies on its
+    /// side, and over less than π the range cannot cross the other half to reach it). Over π or more it holds one or
+    /// both: the top unless g starts below 0 and ends above it, the bottom alike. A slope whose enclosure holds 0 is
+    /// taken either way, so that an undecided extreme is included. The values and the slopes at the ends from one sine
+    /// and cosine each, with their errors counted at the formula ([`WAVE_ROUNDINGS`]); the enclosures of the values are
+    /// the computed ones within that error.
+    ///
+    /// Decision: the extremes from the slope at the ends, not from the phase φ = atan2(q, p) placed against the range.
+    /// Near an end the phase, within its error bound, may fall on either side, and the placement of an angle in a
+    /// range reduces it by the period with roundings of its own; the slope at the ends is two products and a sum on the
+    /// sine and the cosine the ends need anyway, and it decides only what it may decide. Decision: the errors counted at
+    /// the formulas, not ranges through them, which made the boxes of a twisted sweep, eight waves each, twice as slow.
+    fn extremes(self, t0: f64, t1: f64) -> (bool, bool, [Range; 2], [f64; 2]) {
+        // The errors of a value and of a slope at an end ([`WAVE_ROUNDINGS`]), rounded up.
+        let unit = UpperBound::new(WAVE_ROUNDINGS * f64::EPSILON / 2.0);
+        let size = UpperBound::new(self.cos.abs()) + UpperBound::new(self.sin.abs());
+        let slope_error = (unit * size).value();
+        let value_error = (unit * (size + UpperBound::new(self.center.abs()))).value();
+        let ends = [t0, t1].map(|t| {
+            let (sine, cosine) = sin_cos(t);
+            // The value as [`Wave::at`] computes it, from the same sine and cosine, and the slope.
+            let at = self.center + self.cos * cosine + self.sin * sine;
+            (at, self.sin * cosine - self.cos * sine)
+        });
+        let [(first_at, rise), (last_at, fall)] = ends;
+        // A slope that may lie at or above 0, or at or below it, within its error.
+        let against = |g: f64, bound: f64| compare_exact(g, bound, "a slope against its bound of error");
+        let at_or_above = |g: f64| against(g, -slope_error) != Ordering::Less;
+        let at_or_below = |g: f64| against(g, slope_error) != Ordering::Greater;
+        // Over less than π: the width rounded up below the number below π.
+        let short = compare_exact(
+            Range::point(t1).minus(Range::point(t0)).hi(),
+            PI,
+            "a width rounded up against the number below π",
+        ) == Ordering::Less;
+        // A value surely beyond the centre on the side `towards`.
+        let beyond = |x: f64, towards: Ordering| {
+            let margin = if towards == Ordering::Greater {
+                value_error
+            } else {
+                -value_error
+            };
+            compare_exact(
+                x - self.center,
+                margin,
+                "a value off the centre against its bound of error",
+            ) == towards
+        };
+        let both = |towards: Ordering| beyond(first_at, towards) && beyond(last_at, towards);
+        let (top, bottom) = if short {
+            (
+                at_or_above(rise) && at_or_below(fall) && !both(Ordering::Less),
+                at_or_below(rise) && at_or_above(fall) && !both(Ordering::Greater),
+            )
+        } else {
+            (
+                at_or_above(rise) || at_or_below(fall),
+                at_or_below(rise) || at_or_above(fall),
+            )
+        };
+        let enclose = |at: f64| Range::around(at, value_error);
+        (top, bottom, [enclose(first_at), enclose(last_at)], [first_at, last_at])
     }
 
     /// Where the wave is zero within a period, decided by |c| against R with the tolerance `tol`, because |c| − R is how

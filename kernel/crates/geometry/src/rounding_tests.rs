@@ -105,7 +105,7 @@ fn the_normal_cone_holds_beside_a_pole() {
     // cone of the second order, S_uv × S_v, which holds.
     let cell = region(0.45, 0.55, 0.0, 0.1);
     let across = nurbs.approximate(cell).expect("a Taylor patch");
-    assert!(across.deviation.position > 0.0, "{:?}", across.deviation);
+    assert!(across.deviation.position.value() > 0.0, "{:?}", across.deviation);
     assert_eq!(across.least_normal, 0.0);
     assert!(!across.normal_cone.is_all(), "{:?}", across.normal_cone);
     check_cone(&nurbs, across.normal_cone, cell);
@@ -207,25 +207,25 @@ fn check_bounds(s: &Surface, r: Box2) -> crate::Approximation {
         let (point, su, sv) = (d.at(0, 0), d.at(1, 0), d.at(0, 1));
         let unit = EVALUATION_ULPS * f64::EPSILON * point.length().max(1.0);
         assert!(
-            point.dist(f) <= bounds.position + unit,
+            point.dist(f) <= bounds.position.value() + unit,
             "|S − F| = {} > {bounds:?} at {p:?}",
             point.dist(f)
         );
         let rate = unit / width;
         assert!(
-            su.dist(fu) <= bounds.u_derivative + rate,
+            su.dist(fu) <= bounds.u_derivative.value() + rate,
             "|S_u − F_u| = {} at {p:?}",
             su.dist(fu)
         );
         assert!(
-            sv.dist(fv) <= bounds.v_derivative + rate,
+            sv.dist(fv) <= bounds.v_derivative.value() + rate,
             "|S_v − F_v| = {} at {p:?}",
             sv.dist(fv)
         );
         let normal = su.cross(sv);
         let turn = rate * (su.length() + sv.length()) / normal.length();
         assert!(
-            normal.angle(fu.cross(fv)) <= bounds.normal_angle + turn,
+            normal.angle(fu.cross(fv)) <= bounds.normal_angle.value() + turn,
             "the normals at {p:?}"
         );
         assert!(

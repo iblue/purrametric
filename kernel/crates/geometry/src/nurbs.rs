@@ -27,11 +27,13 @@ use std::sync::Arc;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Range, SolveError,
-    Transform, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, larger_exact, largest_exact,
-    parameter_resolution_at, same_parameter, smaller_exact, sqrt,
+    Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, larger_exact,
+    largest_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
 };
 
-use crate::bernstein::{Segment, coefficient_cone, cone_of};
+use crate::bernstein::{
+    Coordinates, SEGMENT_CAPACITY, Segment, coefficient_cone, cone_of, derivative_coefficient_ranges, length_of,
+};
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, PCurveDerivatives};
 use crate::domain::{CurveDomain, DomainLimit};
@@ -661,7 +663,8 @@ impl<P: InnerProductSpace> Nurbs<P> {
         bound
     }
 
-    /// Bounds of |C⁽ᵏ⁾| for k = 0 … K − 1 over [t0, t1] in the seminorm `norm`: per piece of the range
+    /// Bounds of |C⁽ᵏ⁾| for k = 0 … K − 1 over [t0, t1] in the seminorm `norm` of the ranges of the
+    /// coordinates of a vector, rounded up: per piece of the range
     /// ([`Nurbs::whole_pieces`]) its bounds ([`Segment::derivative_bounds_over`]: the coefficients of the hodographs of
     /// the whole piece cut to the range, by the rule of Leibniz for a rational piece); the value moved by the winding of its period; ∞ for the value where a ray
     /// reaches to infinity. The last entry, k = K − 1, is ∞ where the range holds more than one piece: at a join the
@@ -672,50 +675,41 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// t0 ≤ t1, both finite; a periodic range is finite; K ≥ 2.
     ///
     /// # Cost
-    /// As [`Nurbs::pieces`], O(K · degree) per piece, no allocation.
-    pub(crate) fn hodograph_bounds<const K: usize>(
+    /// As [`Nurbs::pieces`], O(K · D · degree²) operations on ranges per piece, no allocation.
+    pub(crate) fn hodograph_bounds<const D: usize, const K: usize>(
         &self,
         t0: f64,
         t1: f64,
-        norm: impl Fn(P) -> f64 + Copy,
-    ) -> [f64; K] {
+        norm: impl Fn(&[Range; D]) -> UpperBound + Copy,
+    ) -> [UpperBound; K]
+    where
+        P: Coordinates<D>,
+    {
         assert!(K >= 2, "bounds of the value and of a derivative at least");
         let (t0, t1) = if same_parameter(t0, t1) {
             self.span_at((t0 + t1) / 2.0)
         } else {
             (t0, t1)
         };
-        let mut bounds = [0.0_f64; K];
+        let mut bounds = [UpperBound::ZERO; K];
         let mut wide_pieces = 0_usize;
-        let larger = |a: f64, b: f64| {
-            larger_exact(
-                a,
-                b,
-                "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
-            )
-        };
         let reach = self.whole_pieces(t0, t1, |whole, (a, b), shift| {
-            let value = largest_exact(
-                whole.subdivided(a, b).hull().map(|p| norm(p + shift)),
-                bounds[0],
-                "norms of the coefficients of the pieces, the largest of which bounds all; a tie changes nothing",
-            );
-            bounds[0] = value;
-            if compare_exact(a, b, "the ends of a piece as cut from the range") != Ordering::Less {
+            let wide = compare_exact(a, b, "the ends of a piece as cut from the range") == Ordering::Less;
+            let piece: [UpperBound; K] = whole.derivative_bounds_over((a, b), shift, norm);
+            bounds[0] = bounds[0].larger(piece[0]);
+            if !wide {
                 return;
             }
             wide_pieces += 1;
-            // Derived whole, then cut ([`Segment::derivative_bounds_over`]).
-            let piece: [f64; K] = whole.derivative_bounds_over((a, b), norm);
             for (bound, &b) in bounds.iter_mut().zip(&piece).skip(1) {
-                *bound = larger(*bound, b);
+                *bound = bound.larger(b);
             }
         });
         if matches!(reach, Reach::Unbounded) {
-            bounds[0] = f64::INFINITY;
+            bounds[0] = UpperBound::INFINITY;
         }
         if wide_pieces > 1 {
-            bounds[K - 1] = f64::INFINITY;
+            bounds[K - 1] = UpperBound::INFINITY;
         }
         bounds
     }
@@ -888,15 +882,16 @@ impl Nurbs<f64> {
     }
 
     /// The range of the values of the function over [t0, t1]: the hull of the coefficients of its pieces in Bernstein
-    /// form, which holds the function over each piece; the whole line where a ray reaches to infinity.
+    /// form cut to the range on ranges rounded outward ([`derivative_coefficient_ranges`]), which holds the function
+    /// over each piece; the whole line where a ray reaches to infinity.
     ///
     /// # Parameters
     /// - `t0`: the start of the range of the parameter.
     /// - `t1`: its end, also ±∞.
     ///
     /// # Returns
-    /// A range that holds f(t) for every t in [t0, t1], up to the rounding of the extraction and the subdivision;
-    /// exact at the ends of the pieces.
+    /// A range that holds f(t) for every t in [t0, t1] of the pieces as extracted (up to the rounding of the
+    /// extraction).
     ///
     /// # Preconditions
     /// t0 ≤ t1; a periodic range is finite.
@@ -917,22 +912,56 @@ impl Nurbs<f64> {
     /// assert_eq!(f.value_range(0.0, 1.0), Range::new(1.0, 3.0));
     /// ```
     pub fn value_range(&self, t0: f64, t1: f64) -> Range {
-        let mut range: Option<Range> = None;
-        let reach = self.pieces(t0, t1, |s, _| {
-            let piece = Range::hull(s.hull()).expect("a piece has a coefficient at least");
-            range = Some(range.map_or(piece, |r| r.union(piece)));
-        });
+        let ([value], _, reach) = self.coefficient_hulls::<1>(t0, t1);
         match reach {
-            Reach::Bounded => range.expect("a range has a piece at least"),
+            Reach::Bounded => value,
             Reach::Unbounded => Range::ALL,
         }
     }
 
-    /// Ranges of f and of its derivatives up to the order N − 1 over [t0, t1] (entry k the k-th): the value and the
-    /// slope from the hulls of the pieces ([`Nurbs::value_range`], [`Nurbs::slope_range`]), the higher ones symmetric
-    /// about 0 from the bounds of the hodographs ([`Nurbs::hodograph_bounds`]), unbounded in the fourth where the range
-    /// holds more than one piece. For interval arithmetic on jets in the parameter, e.g. the weights of a loft and the
-    /// runs of its guides over a range of v.
+    /// The hulls of the ranges of the Bernstein coefficients of f and of its derivatives up to the order N − 1 over the
+    /// pieces of [t0, t1] (entry k the k-th, the value moved by the winding of its period), each derived whole and cut
+    /// to its part ([`derivative_coefficient_ranges`], rounded outward), with the count of the pieces of positive width
+    /// and whether a ray reaches to infinity: they hold f⁽ᵏ⁾ over the range.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1; a periodic range is finite; the function is not rational ([`Nurbs::function`]); 1 ≤ N ≤ 6.
+    ///
+    /// # Cost
+    /// As [`Nurbs::pieces`], O(N · degree²) operations on ranges per piece; no allocation.
+    fn coefficient_hulls<const N: usize>(&self, t0: f64, t1: f64) -> ([Range; N], usize, Reach) {
+        assert!(!self.is_rational(), "a function of one variable is not rational");
+        let mut hulls: [Option<Range>; N] = [None; N];
+        let mut wide = 0_usize;
+        let reach = self.whole_pieces(t0, t1, |whole, (a, b), shift| {
+            if compare_exact(a, b, "the ends of a piece as cut from the range") == Ordering::Less {
+                wide += 1;
+            }
+            let mut points = [[Range::point(0.0)]; SEGMENT_CAPACITY];
+            for (slot, &c) in points.iter_mut().zip(&whole.points[..=whole.degree]) {
+                *slot = [Range::point(c)];
+            }
+            let span = (whole.t0, whole.t1);
+            derivative_coefficient_ranges::<1, N>(&points[..=whole.degree], span, (a, b), |k, c| {
+                let mut hull = c
+                    .iter()
+                    .map(|r| r[0])
+                    .reduce(Range::union)
+                    .expect("a piece has a coefficient");
+                if k == 0 {
+                    hull = hull.plus(Range::point(shift));
+                }
+                hulls[k] = Some(hulls[k].map_or(hull, |h| h.union(hull)));
+            });
+        });
+        (hulls.map(|h| h.expect("a range has a piece at least")), wide, reach)
+    }
+
+    /// Ranges of f and of its derivatives up to the order N − 1 over [t0, t1] (entry k the k-th): the hulls of the
+    /// coefficients of the hodographs of the pieces derived whole and cut to the range, rounded outward, as for
+    /// [`Nurbs::value_range`] and [`Nurbs::slope_range`]; unbounded in the fourth where the range holds more than one
+    /// piece, and in the value where a ray reaches to infinity. For interval arithmetic on jets in the parameter, e.g.
+    /// the weights of a loft and the runs of its guides over a range of v.
     ///
     /// # Parameters
     /// - `t0`: the start of the range.
@@ -945,7 +974,7 @@ impl Nurbs<f64> {
     /// t0 ≤ t1, both finite; 1 ≤ N ≤ 5.
     ///
     /// # Cost
-    /// As [`Nurbs::pieces`] up to three times, O(degree²) per piece; no allocation.
+    /// As [`Nurbs::pieces`], O(N · degree²) operations on ranges per piece; no allocation.
     ///
     /// # Examples
     /// ```
@@ -958,7 +987,9 @@ impl Nurbs<f64> {
     /// let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 2.0, 2.0, 2.0], false).expect("valid knots");
     /// let hat = Nurbs::function(Arc::new(knots), vec![0.0, 1.0, 0.0]).expect("three coefficients");
     /// let [value, slope, bend] = hat.derivative_ranges::<3>(0.0, 2.0).expect("not rational");
-    /// assert_eq!((value, slope, bend), (Range::new(0.0, 1.0), Range::new(-1.0, 1.0), Range::new(-1.0, 1.0)));
+    /// // The hulls of the coefficients, rounded outward by a step or two.
+    /// let near = |r: Range, lo: f64, hi: f64| r.lo() <= lo && lo - r.lo() < 1e-15 && hi <= r.hi() && r.hi() - hi < 1e-15;
+    /// assert!(near(value, 0.0, 1.0) && near(slope, -1.0, 1.0) && near(bend, -1.0, -1.0));
     /// ```
     pub fn derivative_ranges<const N: usize>(&self, t0: f64, t1: f64) -> Option<[Range; N]> {
         assert!(
@@ -969,28 +1000,27 @@ impl Nurbs<f64> {
         if self.is_rational() {
             return None;
         }
-        let higher: [f64; 5] = if N > 2 {
-            self.hodograph_bounds(t0, t1, f64::abs)
-        } else {
-            [0.0; 5]
-        };
-        Some(std::array::from_fn(|k| match k {
-            0 => self.value_range(t0, t1),
-            1 => self.slope_range(t0, t1),
-            _ => Range::new(-higher[k], higher[k]),
-        }))
+        let (mut ranges, wide, reach) = self.coefficient_hulls::<N>(t0, t1);
+        if matches!(reach, Reach::Unbounded) {
+            ranges[0] = Range::ALL;
+        }
+        if N == 5 && wide > 1 {
+            ranges[4] = Range::ALL;
+        }
+        Some(ranges)
     }
 
-    /// The range of the derivative f′ over [t0, t1]: the hull of the coefficients of the hodographs of its pieces
-    /// ([`Segment::hodograph`]); a ray has a constant derivative, which its piece of length 1 carries. A range within
-    /// the parameter resolution is one point: the derivative there, as for [`Nurbs::speed_bound`].
+    /// The range of the derivative f′ over [t0, t1]: the hull of the coefficients of the hodographs of its pieces,
+    /// derived whole and cut to the range on ranges rounded outward ([`derivative_coefficient_ranges`]); a ray has a
+    /// constant derivative, which its piece of length 1 carries. A range within the parameter resolution is cut as any
+    /// other: the hull of the derivative over it.
     ///
     /// # Parameters
     /// - `t0`: the start of the range of the parameter.
     /// - `t1`: its end, also ±∞.
     ///
     /// # Returns
-    /// A range that holds f′(t) for every t in [t0, t1], up to rounding.
+    /// A range that holds f′(t) for every t in [t0, t1] of the pieces as extracted.
     ///
     /// # Preconditions
     /// t0 ≤ t1; a periodic range is finite.
@@ -1008,23 +1038,12 @@ impl Nurbs<f64> {
     /// // The hat of a quadratic over [0, 2] climbs with the slope 1 at 0 and falls with −1 at 2.
     /// let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 2.0, 2.0, 2.0], false).expect("valid knots");
     /// let hat = Nurbs::function(Arc::new(knots), vec![0.0, 1.0, 0.0]).expect("three coefficients");
-    /// assert_eq!(hat.slope_range(0.0, 2.0), Range::new(-1.0, 1.0));
+    /// let slopes = hat.slope_range(0.0, 2.0);
+    /// assert!(slopes.lo() <= -1.0 && slopes.lo() > -1.0 - 1e-15 && slopes.hi() >= 1.0 && slopes.hi() < 1.0 + 1e-15);
     /// ```
     pub fn slope_range(&self, t0: f64, t1: f64) -> Range {
-        if t0.is_finite() && same_parameter(t0, t1) {
-            return Range::point(self.derivatives_at((t0 + t1) / 2.0, 1)[1]);
-        }
-        let mut range: Option<Range> = None;
-        self.pieces(t0, t1, |s, _| {
-            let wide = compare_exact(s.t0, s.t1, "the ends of a piece as cut from the range") == Ordering::Less;
-            let piece = if wide {
-                Range::hull(s.hodograph().hull()).expect("a piece has a coefficient at least")
-            } else {
-                Range::point(self.derivatives_at(s.t0, 1)[1])
-            };
-            range = Some(range.map_or(piece, |r| r.union(piece)));
-        });
-        range.expect("a range has a piece at least")
+        let ([_, slope], ..) = self.coefficient_hulls::<2>(t0, t1);
+        slope
     }
 }
 
@@ -1175,8 +1194,8 @@ impl CurveEval for NurbsCurve {
     }
 
     /// From the hodographs of the pieces ([`Nurbs::hodograph_bounds`]), by the rule of Leibniz on a rational one.
-    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[f64; 4]> {
-        let [_, b1, b2, b3, b4] = self.hodograph_bounds(t0, t1, Vec3::length);
+    fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
+        let [_, b1, b2, b3, b4] = self.hodograph_bounds(t0, t1, length_of);
         Some([b1, b2, b3, b4])
     }
 
@@ -1308,13 +1327,14 @@ impl PCurveEval for NurbsCurve2 {
     /// From the hodographs of the pieces per coordinate ([`Nurbs::hodograph_bounds`]), by the rule of Leibniz on a
     /// rational one.
     fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[Vec2; 4]> {
-        let [_, u1, u2, u3, u4] = self.hodograph_bounds(t0, t1, |p: Vec2| p.x.abs());
-        let [_, v1, v2, v3, v4] = self.hodograph_bounds(t0, t1, |p: Vec2| p.y.abs());
+        let coordinate = |k: usize| move |r: &[Range; 2]| UpperBound::new(r[k].largest_magnitude());
+        let [_, u1, u2, u3, u4] = self.hodograph_bounds(t0, t1, coordinate(0));
+        let [_, v1, v2, v3, v4] = self.hodograph_bounds(t0, t1, coordinate(1));
         Some([
-            Vec2::new(u1, v1),
-            Vec2::new(u2, v2),
-            Vec2::new(u3, v3),
-            Vec2::new(u4, v4),
+            Vec2::new(u1.value(), v1.value()),
+            Vec2::new(u2.value(), v2.value()),
+            Vec2::new(u3.value(), v3.value()),
+            Vec2::new(u4.value(), v4.value()),
         ])
     }
 
@@ -1609,7 +1629,13 @@ mod tests {
         assert_eq!(f.value_range(5.0, f64::INFINITY), Range::ALL);
         let ray = f.slope_range(6.0, f64::INFINITY);
         assert!((ray.lo() - f.derivatives_at(7.0, 1)[1]).abs() < 1e-12 && ray.hi() - ray.lo() < 1e-12);
-        assert_eq!(f.slope_range(1.7, 1.7), Range::point(f.derivatives_at(1.7, 1)[1]));
+        // A range of one point: the derivative there, within the rounding outward of the cut.
+        let point = f.slope_range(1.7, 1.7);
+        let slope = f.derivatives_at(1.7, 1)[1];
+        assert!(
+            point.lo() <= slope && slope <= point.hi() && point.hi() - point.lo() < 1e-13,
+            "{point:?}"
+        );
     }
 
     #[test]

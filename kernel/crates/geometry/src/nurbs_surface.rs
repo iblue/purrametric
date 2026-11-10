@@ -38,12 +38,12 @@ use std::sync::Arc;
 
 use pm_cache::Cache;
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, bernstein_product, binomial,
-    compare_exact, compare_parameters, equal_exact, larger_exact, largest_exact, same_parameter, smaller_exact,
-    smallest_exact,
+    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, bernstein_product,
+    binomial, compare_exact, compare_parameters, equal_exact, larger_exact, largest_exact, same_parameter,
+    smaller_exact, smallest_exact,
 };
 
-use crate::approximation::{HigherDerivativeBounds, largest_bound};
+use crate::approximation::HigherDerivativeBounds;
 use crate::bernstein::{NormalBuffer, Patch, Segment, cone_of};
 use crate::curve::Curve;
 use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
@@ -693,19 +693,25 @@ impl NurbsSurface {
     /// # Preconditions
     /// Both pieces are bounded.
     fn patch(&self, pu: &Piece, pv: &Piece) -> Patch {
+        self.whole_patch(pu, pv).subdivided(part_of(pu, pv))
+    }
+
+    /// The piece of the surface over the pieces `pu` × `pv` in Bernstein form, whole: over the knot intervals (or the
+    /// parts of the extension) that hold their parts.
+    ///
+    /// # Preconditions
+    /// Both pieces are bounded.
+    fn whole_patch(&self, pu: &Piece, pv: &Piece) -> Patch {
         assert!(
             pu.is_bounded() && pv.is_bounded(),
             "a patch of bounded pieces, got {pu:?} × {pv:?}"
         );
-        let whole = match (pu.kind, pv.kind) {
+        match (pu.kind, pv.kind) {
             (Kind::Interval(su), Kind::Interval(sv)) => self.interval_patch(su, sv),
             (Kind::Interval(su), _) => self.edge_patch(1, pv, su),
             (_, Kind::Interval(sv)) => self.edge_patch(0, pu, sv),
             _ => self.corner_patch(pu, pv),
-        };
-        let (u0, u1) = pu.part();
-        let (v0, v1) = pv.part();
-        whole.subdivided(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)))
+        }
     }
 
     /// The sides with a pole that the patch touches, for dividing out the factor of the pole.
@@ -1063,6 +1069,13 @@ fn linear_parts(normals: &NormalBuffer, along: usize, end: End) -> (Vec<Vec3>, V
     (base, slope)
 }
 
+/// The parts of the pieces `pu` × `pv` in the range of the knots, as a region.
+fn part_of(pu: &Piece, pv: &Piece) -> Box2 {
+    let (u0, u1) = pu.part();
+    let (v0, v1) = pv.part();
+    Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))
+}
+
 impl SurfaceEval for NurbsSurface {
     fn eval(&self, u: f64, v: f64) -> Vec3 {
         self.table(u, v, 0)[0][0]
@@ -1318,8 +1331,8 @@ impl SurfaceEval for NurbsSurface {
     /// a ray reaches to infinity.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         let [au, av] = self.axes();
-        let mut third = [0.0; 4];
-        let mut fourth = [0.0; 5];
+        let mut third = [UpperBound::ZERO; 4];
+        let mut fourth = [UpperBound::ZERO; 5];
         let (mut unbounded, mut wide_u, mut wide_v) = (false, 0_usize, 0_usize);
         let wide = |p: &Piece| {
             let (a, b) = p.part();
@@ -1345,10 +1358,10 @@ impl SurfaceEval for NurbsSurface {
                 }
                 let (patch_third, patch_fourth) = self.patch(&pu, &pv).derivative_bounds_to_fourth();
                 for (slot, bound) in third.iter_mut().zip(patch_third) {
-                    *slot = largest_bound([bound].into_iter(), *slot);
+                    *slot = slot.larger(bound);
                 }
                 for (slot, bound) in fourth.iter_mut().zip(patch_fourth) {
-                    *slot = largest_bound([bound].into_iter(), *slot);
+                    *slot = slot.larger(bound);
                 }
             });
         });
@@ -1356,7 +1369,7 @@ impl SurfaceEval for NurbsSurface {
             return None;
         }
         if wide_u > 1 || wide_v > 1 {
-            fourth = [f64::INFINITY; 5];
+            fourth = [UpperBound::INFINITY; 5];
         }
         Some(HigherDerivativeBounds { third, fourth })
     }

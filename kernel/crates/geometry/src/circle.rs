@@ -5,7 +5,8 @@ use std::f64::consts::TAU;
 use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box3, Comparison, LINEAR_RESOLUTION, SolveError, Transform, Vec3, classify, compare_exact, larger_exact,
+    BitHash, Box3, Comparison, LINEAR_RESOLUTION, SolveError, Transform, UpperBound, Vec3, classify, compare_exact,
+    larger_exact,
 };
 
 use crate::analytic_box::{box3, conic_box};
@@ -147,8 +148,8 @@ impl CurveEval for Circle {
 
     /// The radius for every order: C⁽ᵏ⁾ = ρ · (cos⁽ᵏ⁾ t · x + sin⁽ᵏ⁾ t · y), a radius vector of the circle turned by a
     /// multiple of a quarter.
-    fn derivative_bounds_to_fourth(&self, _t0: f64, _t1: f64) -> Option<[f64; 4]> {
-        Some([self.radius; 4])
+    fn derivative_bounds_to_fourth(&self, _t0: f64, _t1: f64) -> Option<[UpperBound; 4]> {
+        Some([UpperBound::new(self.radius); 4])
     }
 
     /// C′ = ρ · (−sin t · x + cos t · y), the arc cos t · ρy + sin t · (−ρx) about the origin: exact ranges per

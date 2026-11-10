@@ -29,13 +29,13 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Matrix, Range, Roots, Transform, Vec2, Vec3, Vector, compare_exact, composed, cross_of_ranges,
-    is_sliver, larger_exact, parameter_resolution_at, product_of_bounds, same_parameter, smaller_exact, sqrt,
+    BitHash, Box2, Box3, Matrix, Range, Roots, Transform, UpperBound, Vec2, Vec3, Vector, compare_exact, composed,
+    cross_of_ranges, is_sliver, larger_exact, parameter_resolution_at, same_parameter, smaller_exact,
 };
 
 use crate::analytic_box::box3;
 use crate::approximation::{HigherDerivativeBounds, composed_bounds};
-use crate::bernstein::cone_of;
+use crate::bernstein::{cone_of, derivative_coefficient_ranges, magnitude_of};
 use crate::curve::Curve;
 use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SurfaceSide};
@@ -415,10 +415,13 @@ impl SectionMap {
         range
     }
 
-    /// Bounds of |φ⁽ᵏ⁾| over [u0, u1] for k = 1 … 4 (entry k − 1): the largest magnitude of the range of φ′
-    /// ([`SectionMap::slope_range`]); φ″, continuous and linear on each piece, at the ends of the range and the breaks
-    /// within it; φ‴, constant on each piece, at the middle of each part between them; φ⁗ zero on every piece, and ∞
-    /// where a break lies within the range, at which φ‴ jumps (see [`CurveEval::derivative_bounds_to_fourth`]).
+    /// Bounds of |φ⁽ᵏ⁾| over [u0, u1] for k = 1 … 4 (entry k − 1), on ranges rounded outward from the numbers that
+    /// define the map: over [0, 1] the hulls of the coefficients of the hodographs of the cubic in Bernstein form (t_start,
+    /// t_start + m₀/3, t_end − m₁/3, t_end), cut to the part ([`derivative_coefficient_ranges`]); beyond, the extension
+    /// B + D s + E φ(s) at the distance s from the end: over the transition (s ≤ ℓ) the derivatives D + E φ′, E φ″ and
+    /// E φ‴ with φ′ = s − s²/(2ℓ) rising and φ″ = 1 − s/ℓ falling, so their values at the ends of the part bound them,
+    /// and φ‴ = −1/ℓ; on the ray D + E ℓ/2 and nothing above. φ⁗ is zero on every piece and ∞ where a break lies
+    /// within the range, at which φ‴ jumps (see [`CurveEval::derivative_bounds_to_fourth`]).
     ///
     /// Addition: the bounds of the higher derivatives of a loft surface ([`SurfaceEval::higher_derivative_bounds`]).
     ///
@@ -427,49 +430,98 @@ impl SectionMap {
     /// - `u1`: its end.
     ///
     /// # Returns
-    /// The four bounds, exact up to rounding.
+    /// The four bounds, rounded up.
     ///
     /// # Preconditions
     /// u0 ≤ u1, both finite; [u0, u1] lies in [`SectionMap::regular_range`].
     ///
     /// # Cost
-    /// O(1): at most a dozen evaluations of the map.
+    /// O(1): a few dozen operations on ranges.
     ///
     /// # Examples
     /// ```
     /// use pm_geometry::SectionMap;
+    /// use pm_numerics::UpperBound;
     ///
     /// let map = SectionMap::Affine { t_start: 2.0, t_end: 1.0 };
-    /// assert_eq!(map.derivative_bounds_to_fourth(0.0, 1.0), [1.0, 0.0, 0.0, 0.0]);
+    /// assert_eq!(map.derivative_bounds_to_fourth(0.0, 1.0), [1.0, 0.0, 0.0, 0.0].map(UpperBound::new));
     /// ```
-    pub fn derivative_bounds_to_fourth(&self, u0: f64, u1: f64) -> [f64; 4] {
-        let slope = self.slope_range(u0, u1).largest_magnitude();
-        let Some(breaks) = self.breaks() else {
-            return [slope, 0.0, 0.0, 0.0];
-        };
-        let inside: Vec<f64> = breaks
+    pub fn derivative_bounds_to_fourth(&self, u0: f64, u1: f64) -> [UpperBound; 4] {
+        let point = Range::point;
+        let (t_start, t_end) = (point(self.t_start()), point(self.t_end()));
+        let zero = UpperBound::ZERO;
+        if self.is_affine() {
+            return [
+                UpperBound::new(t_end.minus(t_start).largest_magnitude()),
+                zero,
+                zero,
+                zero,
+            ];
+        }
+        let breaks = self.breaks().expect("a cubic map has pieces");
+        let mut bounds = [zero; 4];
+        let mut take = |k: usize, r: Range| bounds[k] = bounds[k].larger(UpperBound::new(r.largest_magnitude()));
+        let order = |a: f64, b: f64| compare_exact(a, b, "a place of the map against an end of the range asked");
+        // The cubic over [0, 1].
+        let (lo, hi) = (
+            larger_exact(u0, 0.0, "the part of the range on the cubic; a tie changes nothing"),
+            smaller_exact(u1, 1.0, "the part of the range on the cubic; a tie changes nothing"),
+        );
+        if order(lo, hi) != Ordering::Greater {
+            let (m0, m1) = self.slopes();
+            let third = point(1.0).over(point(3.0));
+            let control = [
+                [t_start],
+                [t_start.plus(point(m0).times(third))],
+                [t_end.minus(point(m1).times(third))],
+                [t_end],
+            ];
+            derivative_coefficient_ranges::<1, 4>(&control, (0.0, 1.0), (lo, hi), |k, c| {
+                if k > 0 {
+                    for r in c {
+                        take(k - 1, r[0]);
+                    }
+                }
+            });
+        }
+        // The extensions, at s = −u before 0 and s = u − 1 beyond 1.
+        for (side, extension) in self.extensions().into_iter().enumerate() {
+            let (sa, sb) = if side == 0 {
+                (
+                    larger_exact(-u1, 0.0, "a distance on the extension; a tie changes nothing"),
+                    -u0,
+                )
+            } else {
+                (
+                    larger_exact(u0 - 1.0, 0.0, "a distance on the extension; a tie changes nothing"),
+                    u1 - 1.0,
+                )
+            };
+            if order(sa, sb) == Ordering::Greater {
+                continue;
+            }
+            let (d, e, ell) = (point(extension.outward), point(extension.bend), point(extension.length));
+            let transition_end = smaller_exact(
+                sb,
+                extension.length,
+                "the part on the transition; a tie changes nothing",
+            );
+            if order(sa, transition_end) != Ordering::Greater {
+                let rise = |s: f64| point(s).minus(point(s).times(point(s)).over(point(2.0).times(ell)));
+                let fall = |s: f64| point(1.0).minus(point(s).over(ell));
+                take(0, d.plus(e.times(rise(sa).union(rise(transition_end)))));
+                take(1, e.times(fall(sa).union(fall(transition_end))));
+                take(2, e.over(ell));
+            }
+            if order(sb, extension.length) == Ordering::Greater {
+                take(0, d.plus(e.times(ell.over(point(2.0)))));
+            }
+        }
+        let inside = breaks
             .into_iter()
-            .filter(|&b| {
-                compare_exact(b, u0, "a break of the map against an end of the range asked") == Ordering::Greater
-                    && compare_exact(b, u1, "a break of the map against an end of the range asked") == Ordering::Less
-            })
-            .collect();
-        let mut places = vec![u0];
-        places.extend(&inside);
-        places.push(u1);
-        let larger = |a: f64, b: f64| {
-            larger_exact(
-                a,
-                b.abs(),
-                "bounds of a derivative of the map, the largest of which bounds it; a tie changes nothing",
-            )
-        };
-        let bend = places.iter().fold(0.0, |m, &u| larger(m, self.derivatives(u)[2]));
-        let turn = places
-            .windows(2)
-            .fold(0.0, |m, w| larger(m, self.derivatives((w[0] + w[1]) / 2.0)[3]));
-        let fourth = if inside.is_empty() { 0.0 } else { f64::INFINITY };
-        [slope, bend, turn, fourth]
+            .any(|b| order(b, u0) == Ordering::Greater && order(b, u1) == Ordering::Less);
+        bounds[3] = if inside { UpperBound::INFINITY } else { zero };
+        bounds
     }
 
     /// The parameter u at which the map reaches the parameter `t` of the curve: in closed form for an affine map and on
@@ -904,16 +956,16 @@ impl LoftSection {
     /// # Examples
     /// ```
     /// use pm_geometry::{Curve, Line, LoftSection, SectionMap};
-    /// use pm_numerics::Vec3;
+    /// use pm_numerics::{UpperBound, Vec3};
     ///
     /// // A segment of length 2 at unit speed: |P′| = 2, nothing above.
     /// let section = LoftSection::new(
     ///     Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
     ///     SectionMap::Affine { t_start: 0.0, t_end: 2.0 },
     /// );
-    /// assert_eq!(section.derivative_bounds_to_fourth(0.0, 1.0), Some([2.0, 0.0, 0.0, 0.0]));
+    /// assert_eq!(section.derivative_bounds_to_fourth(0.0, 1.0), Some([2.0, 0.0, 0.0, 0.0].map(UpperBound::new)));
     /// ```
-    pub fn derivative_bounds_to_fourth(&self, u0: f64, u1: f64) -> Option<[f64; 4]> {
+    pub fn derivative_bounds_to_fourth(&self, u0: f64, u1: f64) -> Option<[UpperBound; 4]> {
         let t = self.map.image(u0, u1);
         let curve = self.curve.derivative_bounds_to_fourth(t.lo(), t.hi())?;
         Some(composed_bounds(curve, self.map.derivative_bounds_to_fourth(u0, u1)))
@@ -1445,11 +1497,6 @@ fn add_weighted(sum: &mut [Range; 3], weight: Range, ranges: &[Range; 3], refere
     }
 }
 
-/// The length of the longest vector in coordinate ranges.
-fn longest(r: &[Range; 3]) -> f64 {
-    sqrt(r.iter().map(|x| x.largest_magnitude() * x.largest_magnitude()).sum())
-}
-
 impl LoftSurface {
     /// The loft through `sections` with the weights of `blend`: S(u, vⱼ) is the piece of section j.
     ///
@@ -1505,8 +1552,9 @@ impl LoftSurface {
     /// the middle r of the box of Pⱼ − aⱼ of section 0: the weights sum to 1 and their derivatives to 0, so L − A = r +
     /// Σⱼ Lⱼ · (Pⱼ − aⱼ − r) and its derivatives in v are Σⱼ Lⱼ⁽ᵐ⁾ · (Pⱼ − aⱼ − r), and only the spread of the pieces
     /// about r enters. The fourth derivatives of the weights are ∞ where a node lies within the range of v, of a piece
-    /// where its curve or map may jump in its third derivative; a bound of ∞ stays in the entries it enters. Empty
-    /// where a curve has no bounds.
+    /// where its curve or map may jump in its third derivative; a bound of ∞ stays in the entries it enters. Every
+    /// bound rounded up ([`UpperBound`]), the boxes of Pⱼ − aⱼ on ranges rounded outward. Empty where a curve has no
+    /// bounds.
     ///
     /// Addition: the bounds of the higher derivatives of the loft (`about` the origin) and of a guided loft, which
     /// moves L − P with P the point of its anchor ([`crate::GuidedLoftSurface`]).
@@ -1535,37 +1583,43 @@ impl LoftSurface {
     /// let piece = |z: f64| LoftSection::new(Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::X)), map);
     /// let loft = LoftSurface::new(vec![piece(0.0), piece(1.0)], LoftBlend::new(&[0.0, 1.0]));
     /// let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
-    /// let b = loft.relative_derivative_bounds(region, |_| Vec3::ZERO).expect("bounds");
+    /// let b = loft.relative_derivative_bounds(region, |_| Vec3::ZERO).expect("bounds").map(|r| r.map(|x| x.value()));
     /// assert!(b[1][0] >= 2.0 && b[0][1] >= 1.0);
     /// assert_eq!((b[2][0], b[0][2], b[3][0]), (0.0, 0.0, 0.0));
     /// ```
-    pub fn relative_derivative_bounds(&self, region: Box2, about: impl Fn(usize) -> Vec3) -> Option<[[f64; 5]; 5]> {
+    pub fn relative_derivative_bounds(
+        &self,
+        region: Box2,
+        about: impl Fn(usize) -> Vec3,
+    ) -> Option<[[UpperBound; 5]; 5]> {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
-        let relative = |j: usize| {
-            let b = self.sections[j].bounding_box(u0, u1);
-            let a = about(j);
-            Box3::new(b.min - a, b.max - a)
+        // The box of Pⱼ − aⱼ on ranges rounded outward, so that it holds the exact differences.
+        let relative = |j: usize| -> [Range; 3] {
+            let (b, a) = (self.sections[j].bounding_box(u0, u1), about(j));
+            std::array::from_fn(|k| {
+                Range::new(b.min.component(k), b.max.component(k)).minus(Range::point(a.component(k)))
+            })
         };
-        let reference = relative(0).center();
-        let mut bounds = [[0.0; 5]; 5];
+        // Any point serves as the reference; the middle of the box of section 0 keeps the spread small.
+        let middle = |r: Range| (r.lo() + r.hi()) / 2.0;
+        let first = relative(0);
+        let reference = Vec3::new(middle(first[0]), middle(first[1]), middle(first[2]));
+        let mut bounds = [[UpperBound::ZERO; 5]; 5];
         for (j, (section, weight)) in self.sections.iter().zip(self.blend.weights()).enumerate() {
             let [p1, p2, p3, p4] = section.derivative_bounds_to_fourth(u0, u1)?;
-            let reach = relative(j).corners().into_iter().fold(0.0, |m, c| {
-                larger_exact(
-                    m,
-                    c.dist(reference),
-                    "distances of corners, the largest of which bounds; a tie changes nothing",
-                )
-            });
+            let spread = relative(j);
+            let reach = UpperBound::length_over::<3>(std::array::from_fn(|k| {
+                spread[k].minus(Range::point(reference.component(k)))
+            }));
             let piece = [reach, p1, p2, p3, p4];
-            let w: [f64; 5] = weight.hodograph_bounds(v0, v1, f64::abs);
+            let w: [UpperBound; 5] = weight.hodograph_bounds(v0, v1, magnitude_of);
             for (i, row) in bounds.iter_mut().enumerate() {
                 for (m, slot) in row.iter_mut().enumerate().take(5 - i) {
-                    *slot += product_of_bounds(w[m], piece[i]);
+                    *slot = *slot + w[m] * piece[i];
                 }
             }
         }
-        bounds[0][0] += reference.length();
+        bounds[0][0] = bounds[0][0] + UpperBound::length(reference);
         Some(bounds)
     }
 
@@ -1996,7 +2050,10 @@ impl SurfaceEval for LoftSurface {
     /// times the largest speed, the more the more sections; over a small region it approaches it.
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
         let (su, sv) = self.derivative_ranges(region);
-        Some(Vec2::new(longest(&su), longest(&sv)))
+        Some(Vec2::new(
+            UpperBound::length_over(su).value(),
+            UpperBound::length_over(sv).value(),
+        ))
     }
 
     /// The entries of the third and the fourth order of [`LoftSurface::relative_derivative_bounds`] about the origin:

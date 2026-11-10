@@ -55,14 +55,14 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, binomial,
-    classify, compare_exact, compare_parameters, composed, cross_of_ranges, equal_exact, is_sliver, larger_exact,
-    product_of_bounds, same_parameter, smaller_exact, sqrt, total_order_key,
+    BitHash, Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3,
+    binomial, classify, compare_exact, compare_parameters, composed, cross_of_ranges, equal_exact, is_sliver,
+    larger_exact, same_parameter, smaller_exact, total_order_key,
 };
 
 use crate::analytic_box::box3;
 use crate::approximation::{HigherDerivativeBounds, bounds_over_halves, composed_bounds};
-use crate::bernstein::cone_of;
+use crate::bernstein::{cone_of, magnitude_of};
 use crate::curve::Curve;
 use crate::curve_chain::CurveChain;
 use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
@@ -665,7 +665,11 @@ impl Deviation {
     /// bounds of its higher derivatives over the range.
     fn enclosure<const N: usize>(&self, weights: &[[Range; N]], v0: f64, v1: f64) -> Option<Jet3<Range, N>> {
         let t = self.run.value_range(v0, v1);
-        let higher = if N > 2 { self.higher_bounds(v0, v1)? } else { [0.0; 4] };
+        let higher = if N > 2 {
+            self.higher_bounds(v0, v1)?.map(UpperBound::value)
+        } else {
+            [0.0; 4]
+        };
         let along = std::array::from_fn(|k| match k {
             0 => ranges_of(&self.chain.bounding_box(t.lo(), t.hi())),
             1 => {
@@ -682,10 +686,10 @@ impl Deviation {
     /// ([`Nurbs::hodograph_bounds`]) by the rule of Faà di Bruno ([`composed_bounds`]); ∞ in the fourth where the run
     /// passes a node or the chain may jump in its third derivative. Empty where the run passes a joint of the chain
     /// within the range or the chain has no bounds.
-    fn higher_bounds(&self, v0: f64, v1: f64) -> Option<[f64; 4]> {
+    fn higher_bounds(&self, v0: f64, v1: f64) -> Option<[UpperBound; 4]> {
         let t = self.run.value_range(v0, v1);
         let chain = self.chain.derivative_bounds_to_fourth(t.lo(), t.hi())?;
-        let [_, f1, f2, f3, f4] = self.run.hodograph_bounds(v0, v1, f64::abs);
+        let [_, f1, f2, f3, f4] = self.run.hodograph_bounds(v0, v1, magnitude_of);
         Some(composed_bounds(chain, [f1, f2, f3, f4]))
     }
 
@@ -852,11 +856,6 @@ fn cone_of_ranges(su: [Range; 3], sv: [Range; 3]) -> NormalCone {
         return NormalCone::all();
     }
     cone_of(normals.corners().into_iter())
-}
-
-/// The length of the longest vector in coordinate ranges.
-fn longest(r: &[Range; 3]) -> f64 {
-    sqrt(r.iter().map(|x| x.largest_magnitude() * x.largest_magnitude()).sum())
 }
 
 /// `sorted` with `v` inserted in ascending order, left out where it lies within the parameter resolution of a value
@@ -1069,13 +1068,13 @@ struct Motion<T: JetScalar, const N: usize> {
 /// 160 bytes on the stack.
 struct MotionBounds {
     /// |M⁽ᵏ⁾| in the operator norm, bounded by the Frobenius norm.
-    map: [f64; 5],
+    map: [UpperBound; 5],
     /// |A⁽ᵏ⁾| of the anchor after the move, A = P + δ̄.
-    anchor: [f64; 5],
+    anchor: [UpperBound; 5],
     /// |c⁽ᵏ⁾| of the rest over the fractions of the region.
-    rest: [f64; 5],
+    rest: [UpperBound; 5],
     /// |∂u c⁽ᵏ⁾| of the rest.
-    rest_slope: [f64; 5],
+    rest_slope: [UpperBound; 5],
 }
 
 /// A loft surface L moved at each v onto the guides of its piece (see the module); u runs along the piece over [0, 1],
@@ -1200,9 +1199,9 @@ type OrderRanges = [[Range; 3]; 5];
 #[derive(Debug)]
 struct MotionRow {
     /// |M⁽ᵏ⁾| in the operator norm, bounded by the Frobenius norm.
-    map: [f64; 5],
+    map: [UpperBound; 5],
     /// |A⁽ᵏ⁾| of the anchor after the move.
-    anchor: [f64; 5],
+    anchor: [UpperBound; 5],
     /// The ranges of the coordinates of r_a⁽ᵏ⁾ and of (r_b − r_a)⁽ᵏ⁾; none for a ring and where the map carries every
     /// anchor.
     rest: Option<(OrderRanges, OrderRanges)>,
@@ -1491,6 +1490,19 @@ impl GuidedLoftSurface {
         }
     }
 
+    /// The ranges of [`GuidedLoftSurface::fraction`] over [u0, u1] of `region` and of its slope, on ranges rounded
+    /// outward: they hold the exact fraction f₀ + (f₁ − f₀) u of the stored fractions over the region.
+    fn fraction_ranges(&self, region: Box2) -> (Range, Range) {
+        match &self.moves {
+            Moves::Span { fractions, .. } => {
+                let slope = Range::point(fractions[1]).minus(Range::point(fractions[0]));
+                let along = slope.times(Range::new(region.min.x, region.max.x));
+                (Range::point(fractions[0]).plus(along), slope)
+            }
+            Moves::Ring { .. } => (Range::point(0.0), Range::point(0.0)),
+        }
+    }
+
     /// Enclosures over `region` of the coordinates of S, of S_u and of S_v: of P + δ + M (L − P), M L_u and P_v + δ_v +
     /// M_v (L − P) + M (L_v − P_v), by interval arithmetic on jets; where they come out unbounded, over the halves of
     /// the region in v, united ([`ENCLOSURE_HALVINGS`]). L − P = Σⱼ Lⱼ · (Cⱼ(u) − Pⱼ) comes from the boxes of the
@@ -1614,12 +1626,10 @@ impl GuidedLoftSurface {
         let mut along_u = Jet3::of_ranges([su, [Range::point(0.0); 3]]).mapped(&motion.map);
         if let Some((ra, rb)) = motion.rest {
             // c = r_a + f (r_b − r_a) over the fractions of the region, c_u = (f₁ − f₀)(r_b − r_a).
-            let (f0, slope) = self.fraction(region.min.x);
-            let (f1, _) = self.fraction(region.max.x);
-            let f = Jet::constant(Range::spanning(f0, f1));
+            let (f, slope) = self.fraction_ranges(region);
             let difference = rb.minus(ra);
-            surface = surface.plus(ra).plus(difference.times(f));
-            let du = difference.times(Jet::constant(Range::point(slope)));
+            surface = surface.plus(ra).plus(difference.times(Jet::constant(f)));
+            let du = difference.times(Jet::constant(slope));
             along_u = along_u.plus(Jet3::of_ranges([du.ranges(0), [Range::point(0.0); 3]]));
         }
         (surface.ranges(0), along_u.ranges(0), surface.ranges(1))
@@ -1764,8 +1774,8 @@ impl GuidedLoftSurface {
         };
         let entry = |n: usize, i: usize| {
             let k = n - i;
-            let moved: f64 = (0..=k)
-                .map(|j| binomial(k, j) * product_of_bounds(m.map[k - j], x[i][j]))
+            let moved: UpperBound = (0..=k)
+                .map(|j| UpperBound::new(binomial(k, j)) * (m.map[k - j] * x[i][j]))
                 .sum();
             match i {
                 0 => moved + m.anchor[n] + m.rest[n],
@@ -1777,7 +1787,7 @@ impl GuidedLoftSurface {
         let fourth = if smooth {
             std::array::from_fn(|i| entry(4, i))
         } else {
-            [f64::INFINITY; 5]
+            [UpperBound::INFINITY; 5]
         };
         Some((HigherDerivativeBounds { third, fourth }, smooth))
     }
@@ -1804,28 +1814,25 @@ impl GuidedLoftSurface {
         let mut bounds = MotionBounds {
             map: row.map,
             anchor: row.anchor,
-            rest: [f64::INFINITY; 5],
-            rest_slope: [f64::INFINITY; 5],
+            rest: [UpperBound::INFINITY; 5],
+            rest_slope: [UpperBound::INFINITY; 5],
         };
-        let (f0, slope) = self.fraction(region.min.x);
-        let (f1, _) = self.fraction(region.max.x);
+        let (f, slope) = self.fraction_ranges(region);
+        let slope = UpperBound::new(slope.largest_magnitude());
         let rest = row.rest.map(|(ra, difference)| {
             let (ra, difference) = (
                 Jet3::<Range, N>::of_ranges(std::array::from_fn(|k| ra[k])),
                 Jet3::<Range, N>::of_ranges(std::array::from_fn(|k| difference[k])),
             );
-            (
-                ra.plus(difference.times(Jet::constant(Range::spanning(f0, f1)))),
-                difference,
-            )
+            (ra.plus(difference.times(Jet::constant(f))), difference)
         });
         for k in 0..N {
             (bounds.rest[k], bounds.rest_slope[k]) = match rest {
                 Some((at, difference)) => (
-                    longest(&at.ranges(k)),
-                    product_of_bounds(slope.abs(), longest(&difference.ranges(k))),
+                    UpperBound::length_over(at.ranges(k)),
+                    slope * UpperBound::length_over(difference.ranges(k)),
                 ),
-                None => (0.0, 0.0),
+                None => (UpperBound::ZERO, UpperBound::ZERO),
             };
         }
         bounds
@@ -1850,15 +1857,16 @@ impl GuidedLoftSurface {
             },
         );
         let mut row = MotionRow {
-            map: [f64::INFINITY; 5],
-            anchor: [f64::INFINITY; 5],
+            map: [UpperBound::INFINITY; 5],
+            anchor: [UpperBound::INFINITY; 5],
             rest: None,
         };
         let anchor = motion.anchor.plus(motion.moved);
         for k in 0..N {
-            let squares: f64 = motion.map.iter().map(|c| longest(&c.ranges(k))).map(|l| l * l).sum();
-            row.map[k] = sqrt(squares);
-            row.anchor[k] = longest(&anchor.ranges(k));
+            // The Frobenius norm: the length of the nine entries of the columns.
+            let [a, b, c] = std::array::from_fn(|j| motion.map[j].ranges(k));
+            row.map[k] = UpperBound::length_over([a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]]);
+            row.anchor[k] = UpperBound::length_over(anchor.ranges(k));
         }
         row.rest = motion.rest.map(|(ra, rb)| {
             let difference = rb.minus(ra);
@@ -1880,7 +1888,7 @@ impl GuidedLoftSurface {
     fn row_guides(&self, v0: f64, v1: f64) -> Option<bool> {
         let key = (total_order_key(v0), total_order_key(v1));
         self.rows.guides.get_or_build(key, || {
-            let [.., node]: [f64; 5] = self.loft.blend().weights()[0].hodograph_bounds(v0, v1, f64::abs);
+            let [.., node]: [UpperBound; 5] = self.loft.blend().weights()[0].hodograph_bounds(v0, v1, magnitude_of);
             let mut smooth = node.is_finite();
             for deviation in self.deviations() {
                 smooth &= deviation.higher_bounds(v0, v1)?[3].is_finite();
@@ -2080,7 +2088,10 @@ impl SurfaceEval for GuidedLoftSurface {
                 axes.iter().map(|&d| space.extent_along(d)).collect()
             }),
             cone: cone_of_ranges(su, sv),
-            derivatives: Some(Vec2::new(longest(&su), longest(&sv))),
+            derivatives: Some(Vec2::new(
+                UpperBound::length_over(su).value(),
+                UpperBound::length_over(sv).value(),
+            )),
         }
     }
 
@@ -2139,7 +2150,10 @@ impl SurfaceEval for GuidedLoftSurface {
     /// Bounds of |S_u| and |S_v|: the longest vectors of their enclosures; ∞ over a region on which one is unbounded.
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
         let (_, su, sv) = self.enclosures(region);
-        Some(Vec2::new(longest(&su), longest(&sv)))
+        Some(Vec2::new(
+            UpperBound::length_over(su).value(),
+            UpperBound::length_over(sv).value(),
+        ))
     }
 
     /// ∂uⁱ ∂vᵏ S of S = P + δ̄ + M (L − P) + c by the rule of Leibniz in v, each term bounded by the product of the

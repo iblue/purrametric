@@ -38,8 +38,8 @@ use std::collections::BTreeMap;
 use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box3, Comparison, Range, SolveError, Transform, Vec3, clamp_exact, classify, compare_exact, composed,
-    is_sliver, larger_exact, same_parameter, smaller_exact, sqrt,
+    BitHash, Box3, Comparison, Range, SolveError, Transform, UpperBound, Vec3, clamp_exact, classify, compare_exact,
+    composed, is_sliver, larger_exact, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::approximation::composed_bounds;
@@ -51,10 +51,6 @@ use crate::periodic::{periods_up_to, representative_from};
 /// The length of the derivatives of the map of a piece: the value and the derivatives up to
 /// [`MAX_DERIVATIVE_ORDER`]. Follows from it.
 const JET: usize = MAX_DERIVATIVE_ORDER + 1;
-
-/// The length of the derivatives of the map of a piece for the bounds up to the fourth order
-/// ([`CurveChain::derivative_bounds_to_fourth`]): the value and four derivatives. Follows from the order.
-const MAP_BOUNDS: usize = 5;
 
 /// A piece of a chain: a range of a curve, run in a direction.
 ///
@@ -745,9 +741,9 @@ impl CurveChain {
 
     /// Bounds of the derivatives of the chain by its parameter over [s0, s1], |C⁽ᵏ⁾| for k = 1 … 4 (entry k − 1), as
     /// [`CurveEval::derivative_bounds_to_fourth`] gives them for a curve: those of the curve of the piece over the part
-    /// of its range composed with the bounds of its map by the rule of Faà di Bruno ([`composed_bounds`]). The map is
-    /// rational linear, t⁽ᵏ⁾ = cₖ / Dᵏ⁺¹ with D linear in s and without a zero in the range of the chain where the map
-    /// is regular, so |t⁽ᵏ⁾| is largest at an end of the part. Empty where the range holds a joint with more than a
+    /// of its range composed with the bounds of its map by the rule of Faà di Bruno ([`composed_bounds`]), rounded up.
+    /// The map is rational linear, t⁽ᵏ⁾ = cₖ / Dᵏ⁺¹ with D linear in s and without a zero in the range of the chain
+    /// where the map is regular, so |t⁽ᵏ⁾| is largest at an end of the part. Empty where the range holds a joint with more than a
     /// sliver on both sides ([`is_sliver`]), at which the second derivative may jump (the curvature of a line into an
     /// arc), and where the curve has no bounds.
     ///
@@ -782,12 +778,12 @@ impl CurveChain {
     ///     vec![ChainPiece::new(line, 0.0, 2.0, false), ChainPiece::new(arc, 0.0, FRAC_PI_2, false)],
     ///     false,
     /// );
-    /// assert_eq!(chain.derivative_bounds_to_fourth(0.5, 1.5).expect("bounds")[1], 0.0);
-    /// let bend = chain.derivative_bounds_to_fourth(2.5, 3.5).expect("bounds")[1];
+    /// assert_eq!(chain.derivative_bounds_to_fourth(0.5, 1.5).expect("bounds")[1].value(), 0.0);
+    /// let bend = chain.derivative_bounds_to_fourth(2.5, 3.5).expect("bounds")[1].value();
     /// assert!((bend - 1.0 / 3.0).abs() < 1e-12);
     /// assert!(chain.derivative_bounds_to_fourth(1.5, 2.5).is_none());
     /// ```
-    pub fn derivative_bounds_to_fourth(&self, s0: f64, s1: f64) -> Option<[f64; 4]> {
+    pub fn derivative_bounds_to_fourth(&self, s0: f64, s1: f64) -> Option<[UpperBound; 4]> {
         let parts = self.parts(s0, s1);
         // A sliver beyond a joint is no part of its own ([`is_sliver`]): an end of the range that a rounding puts past
         // a joint (the end of a piece of a surface split at the joint, mapped back to the chain) lies at the joint.
@@ -801,17 +797,39 @@ impl CurveChain {
         let (t0, t1) = self.curve_range(part);
         let curve = self.pieces[part.piece].curve.derivative_bounds_to_fourth(t0, t1)?;
         let (lo, hi) = (
-            self.map_jet::<MAP_BOUNDS>(part.piece, part.lo, 4),
-            self.map_jet::<MAP_BOUNDS>(part.piece, part.hi, 4),
+            self.map_derivative_bounds(part.piece, part.lo),
+            self.map_derivative_bounds(part.piece, part.hi),
         );
-        let map = std::array::from_fn(|k| {
-            larger_exact(
-                lo[k + 1].abs(),
-                hi[k + 1].abs(),
-                "the derivatives of a map at the ends of a part, the larger of which bounds it; a tie changes nothing",
-            )
-        });
-        Some(composed_bounds(curve, map))
+        Some(composed_bounds(curve, std::array::from_fn(|k| lo[k].larger(hi[k]))))
+    }
+
+    /// Bounds of |t⁽ᵏ⁾(s)| for k = 1 … 4 (entry k − 1) of the map of piece `i` at the parameter `s` of the chain
+    /// ([`CurveChain::map_jet`]), on ranges rounded outward: |t_end − t_start| ρ h / D² for the first, each next one
+    /// (k + 1) |1 − ρ| h / D times the one before. Each falls with D, which is linear in s, so the larger of the values at
+    /// the ends of a part bounds it over the part.
+    fn map_derivative_bounds(&self, i: usize, s: f64) -> [UpperBound; 4] {
+        let (p, m) = (&self.pieces[i], self.maps[i]);
+        if m.identity {
+            return [
+                UpperBound::new(1.0),
+                UpperBound::ZERO,
+                UpperBound::ZERO,
+                UpperBound::ZERO,
+            ];
+        }
+        let point = Range::point;
+        let (start, end) = (p.start_parameter(), p.end_parameter());
+        let sigma = point(s).minus(point(m.from)).over(point(m.width));
+        let rho = point(m.ratio);
+        let rest = point(1.0).minus(rho);
+        let d = rho.plus(rest.times(sigma));
+        let h = point(1.0).over(point(m.width));
+        let mut value = point(end).minus(point(start)).times(rho).times(h).over(d.times(d));
+        std::array::from_fn(|k| {
+            let bound = UpperBound::new(value.largest_magnitude());
+            value = value.times(point((k + 2) as f64)).times(rest).times(h).over(d);
+            bound
+        })
     }
 
     /// The boundaries of the spans of the chain in [s0, s1], ascending, with s0 and s1 (once for a range of no width):

@@ -2527,7 +2527,7 @@ impl<'s> Search<'s> {
             };
             let piece = RimPiece {
                 segment: own.patch.boundary(at),
-                deviation: own.deviation.position,
+                deviation: own.deviation.position.value(),
                 extent: Box3::from_points(own.patch.hull()).diagonal(),
             };
             self.patch_rim_starts(rim, &piece, other, &mut buffers, &mut starts);
@@ -2616,7 +2616,7 @@ impl<'s> Search<'s> {
         other: &Approximation,
         buffers: &mut ApproachBuffers,
     ) -> (Vec<Approach>, f64) {
-        let reach = piece.deviation + other.deviation.position + self.tol;
+        let reach = piece.deviation + other.deviation.position.value() + self.tol;
         let size = larger_exact(
             LEAF_RIM_PLACE_SHARE * piece.extent,
             reach,
@@ -6251,7 +6251,7 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{Cylinder, Frame, KnotVector, NurbsSurface, Plane, Sphere, Torus};
-    use pm_numerics::Box3;
+    use pm_numerics::{Box3, UpperBound};
     use pm_numerics::{acos, asin, atan2, sin_cos};
 
     use super::*;
@@ -8583,7 +8583,7 @@ mod tests {
             let mut starts = Vec::new();
             let piece = RimPiece {
                 segment: own.patch.boundary(SurfaceSide::UMin),
-                deviation: own.deviation.position,
+                deviation: own.deviation.position.value(),
                 extent: Box3::from_points(own.patch.hull()).diagonal(),
             };
             search.patch_rim_starts(rim, &piece, other, &mut ApproachBuffers::default(), &mut starts);
@@ -8595,7 +8595,7 @@ mod tests {
         let lifted = sheet(-1.0, 1.0, d, 1.0).approximate(unit).expect("the exact patch");
         let deviating = Approximation {
             deviation: DeviationBounds {
-                position: 2.0 * d,
+                position: UpperBound::new(2.0 * d),
                 ..DeviationBounds::EXACT
             },
             ..lifted
