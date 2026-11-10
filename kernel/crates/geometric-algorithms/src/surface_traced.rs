@@ -17,8 +17,9 @@
 //!    [`crate::patch_tree`]). A list of pairs of nodes starts with both roots; a pair whose boxes (each widened by the
 //!    tolerance) miss each other or the space of the region falls away, as does one whose oriented boxes part by more
 //!    than the tolerance; one whose normal cones are separated is a leaf; one whose pieces are both smaller than the
-//!    minimum size is a suspicious leaf; in every other one the node with the larger box is split (or the one whose
-//!    deviation leaves a test undecided), its children paired with the other node at the end of the list. The rims of
+//!    minimum size is a suspicious leaf; in every other one the node with the larger box is split, the other one where
+//!    that is below the minimum size (or the one whose deviation leaves a test undecided), its children paired with
+//!    the other node at the end of the list. The rims of
 //!    the pieces of a leaf, parameter lines, are intersected with the other surface over the piece of the other node
 //!    of the leaf only: their points are start points (merged per line and node, see [`Search::leaf_starts`]). So does
 //!    e.g. the method of Hohmeyer (1991) work; open-source kernels instead start from the intersection of two meshes
@@ -1819,6 +1820,16 @@ impl<'s> Search<'s> {
         })
     }
 
+    /// The minimum size of the search: [`MIN_FEATURE_FACTOR`] times its tolerance. Below it no node of a tree, no
+    /// piece of the implicit way and no cell along the cross sections is split ([`below_minimum_size`] of
+    /// [`NodeBounds::size`]); a node there is a suspicious leaf. The one bound of every way of the search.
+    ///
+    /// # Cost
+    /// O(1).
+    fn min_size(&self) -> f64 {
+        MIN_FEATURE_FACTOR * self.tol
+    }
+
     /// The parameter range of the surface of `side`.
     fn uv(&self, side: Side) -> Box2 {
         match side {
@@ -1947,8 +1958,9 @@ impl<'s> Search<'s> {
     /// - it is a suspicious leaf where both pieces are below the minimum size: its candidate from the middles
     ///   ([`Search::suspicious`]), classified at once where it lies on a touch along a curve
     ///   ([`Search::bottom_touch`]);
-    /// - otherwise the node with the larger box (by its diagonal, a on a tie) is split ([`Tree::children`]), and the
-    ///   pairs of its children with the other node go to the end of the list.
+    /// - otherwise the node with the larger box (by its diagonal, a on a tie) is split ([`Tree::children`]), or the
+    ///   other one where that is below the minimum size ([`Search::min_size`]), and the pairs of its children with the
+    ///   other node go to the end of the list.
     ///
     /// Then the rims of the pieces of every leaf are intersected with the other surface over the piece of the other
     /// node of the leaf only ([`Search::leaf_starts`]).
@@ -1989,7 +2001,7 @@ impl<'s> Search<'s> {
         touches: &mut Vec<Raw>,
         found: &mut FoundTouches,
     ) -> Result<(Vec<GuidePoint>, Vec<Candidate>), IntersectionError> {
-        let min_size = MIN_FEATURE_FACTOR * self.tol;
+        let min_size = self.min_size();
         // A sweep, a loft or a guided loft is enclosed by its patches, cut from the parent and refreshed where they
         // decide nothing; every other surface meets its exact enclosures (closed forms, the hulls of a NURBS, the fit
         // of a blend) with a patch where one is worth it. Decision: the patches alone for those types, whose exact
@@ -2063,7 +2075,7 @@ impl<'s> Search<'s> {
                 let [bounds_a, bounds_b] = bounds;
                 let (box_a, box_b) = (bounds_a.space, bounds_b.space);
                 // Which node to split before any other rule: the one whose deviation decides a test.
-                let splittable = |k: usize| !below_minimum_size(bounds[k].core_space.diagonal(), min_size);
+                let splittable = |k: usize| !below_minimum_size(bounds[k].size(), min_size);
                 let larger = |of: fn(&NodeBounds) -> f64| {
                     let k = match compare_exact(
                         of(&bounds_a),
@@ -2133,19 +2145,7 @@ impl<'s> Search<'s> {
                         continue 'judge;
                     }
                 }
-                // The size of a node: the box of its patch, or the exact box where that is smaller (a patch met with
-                // the exact enclosures, see [`Tree::patched`]).
-                let size = |b: &NodeBounds| {
-                    smaller_exact(
-                        b.core_space.diagonal(),
-                        b.space.diagonal(),
-                        "two boxes that both hold the node, the smaller of which measures it; a tie changes nothing",
-                    )
-                };
-                if refine.is_none()
-                    && below_minimum_size(size(&bounds_a), min_size)
-                    && below_minimum_size(size(&bounds_b), min_size)
-                {
+                if refine.is_none() && !splittable(0) && !splittable(1) {
                     note(PieceOutcome::Suspicious);
                     if let Some(c) = self.suspicious(GuidePoint {
                         position: (box_a.center() + box_b.center()) * 0.5,
@@ -2157,15 +2157,18 @@ impl<'s> Search<'s> {
                     }
                     continue 'pairs;
                 }
+                // The node with the larger box, or the other one where that is below the minimum size: at least one is
+                // not, or the pair would be a suspicious leaf.
                 let split = refine.unwrap_or_else(|| {
-                    match compare_exact(
+                    let larger = match compare_exact(
                         bounds_a.core_space.diagonal(),
                         bounds_b.core_space.diagonal(),
                         "the sizes of the pieces of a pair, the larger of which is split; on a tie that of a",
                     ) {
                         Ordering::Less => 1,
                         Ordering::Equal | Ordering::Greater => 0,
-                    }
+                    };
+                    if splittable(larger) { larger } else { 1 - larger }
                 });
                 // A node with an inherited patch takes its own before it is split where its deviation leaves the pair
                 // undecided or exceeds the node; the pair is judged again at once, not queued as a pair of its own,

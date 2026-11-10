@@ -14,9 +14,8 @@ use pm_geometry::{
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Box2, Box3, Comparison, Enclosure, Isolated, Lipschitz, MIN_FEATURE_FACTOR, Range, Roots, SolveError, Vec2, Vec3,
-    classify, compare_exact, is_sliver, larger_exact, largest_exact, parameter_resolution_at, smaller_exact,
-    smallest_exact,
+    Box2, Box3, Comparison, Enclosure, Isolated, Lipschitz, Range, Roots, SolveError, Vec2, Vec3, classify,
+    compare_exact, is_sliver, larger_exact, largest_exact, parameter_resolution_at, smaller_exact, smallest_exact,
 };
 
 use super::{
@@ -183,7 +182,7 @@ impl Search<'_> {
             .surface(implicit)
             .implicit()
             .expect("the implicit side of a search has a signed distance");
-        let min_size = MIN_FEATURE_FACTOR * self.tol;
+        let min_size = self.min_size();
         let mut tree = Tree::patched(surface, self.uv(side));
         let mut nodes = vec![Tree::ROOT];
         let mut leaves: Vec<usize> = Vec::new();
@@ -247,14 +246,7 @@ impl Search<'_> {
                 }
                 None => {}
             }
-            // The size of the node: of the box of its patch, or of the exact box where that is smaller (a patch met
-            // with the exact box about a place where the surface degenerates, see [`Tree::patched`]).
-            let size = smaller_exact(
-                bounds.core_space.diagonal(),
-                bounds.space.diagonal(),
-                "two boxes that both hold the node, the smaller of which measures it; a tie changes nothing",
-            );
-            if below_minimum_size(size, min_size) {
+            if below_minimum_size(bounds.size(), min_size) {
                 note(PieceOutcome::Suspicious);
                 // The search for the critical point starts from the centre of the exact box, as in the general way: at
                 // a degenerate corner (a plane through the end line of a twisted ruled loft) the classification of the
@@ -577,7 +569,7 @@ impl Search<'_> {
             let all: Vec<Rim> = exact.iter().copied().chain(patched.iter().map(|r| r.rim)).collect();
             return self.line_starts(line, &all, self.uv(line.side.other()), starts, touches);
         }
-        let min_size = MIN_FEATURE_FACTOR * self.tol;
+        let min_size = self.min_size();
         let mut general: Vec<Rim> = Vec::new();
         for (lo, hi) in merged(exact) {
             if let Some(roots) = self.closed_rim_roots(&curve, line, implicit, (lo, hi), (&f, &bend)) {
@@ -798,7 +790,7 @@ impl Search<'_> {
     ) -> Result<(), IntersectionError> {
         let line = r.rim.line;
         let axis = line.axis.index();
-        let min_size = MIN_FEATURE_FACTOR * self.tol;
+        let min_size = self.min_size();
         let surface = self.pair.surface(line.side);
         let leaf = r.approximation.patch.region();
         let mut refined: Vec<Approximation> = vec![*r.approximation];
@@ -1634,7 +1626,7 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{Circle, Cylinder, KnotVector, Line, NurbsCurve, ParameterAxis, Plane, Sphere, Torus};
-    use pm_numerics::Vec3;
+    use pm_numerics::{MIN_FEATURE_FACTOR, Vec3};
 
     use super::*;
     use crate::surface_test_support::{TOL, frame, region};

@@ -12,7 +12,7 @@ use std::cell::OnceCell;
 use std::cmp::Ordering;
 
 use pm_geometry::{Approximation, FirstOrderEnclosures, NormalCone, Surface, SurfaceEval};
-use pm_numerics::{Box2, Box3, OrientedBox, Range, Vec2, Vec3, compare_exact, larger_exact};
+use pm_numerics::{Box2, Box3, OrientedBox, Range, Vec2, Vec3, compare_exact, larger_exact, smaller_exact};
 
 use crate::surface_distance::OntoSurface;
 
@@ -337,6 +337,20 @@ impl NodeBounds {
     fn child_prediction(&self, predicted: Option<f64>) -> Option<f64> {
         let base = if self.patched { Some(self.deviation) } else { predicted };
         base.map(|d| d / DEVIATION_FALL_PER_SPLIT)
+    }
+
+    /// The size of the node, which the subdivision compares with its minimum size: the diagonal of the box of its patch,
+    /// or of its exact box where that is smaller (a patch met with the exact box about a place where the surface
+    /// degenerates, see [`Tree::patched`]); both hold the node. The one measure of both ways of the search.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn size(&self) -> f64 {
+        smaller_exact(
+            self.core_space.diagonal(),
+            self.space.diagonal(),
+            "two boxes that both hold the node, the smaller of which measures it; a tie changes nothing",
+        )
     }
 
     /// True if the node has a patch whose deviation exceeds the diagonal of the box of the patch: the widened
@@ -912,6 +926,9 @@ mod tests {
             assert_eq!(b.exact, s.oriented_box(piece));
             assert_eq!(b.cone, s.normal_cone(piece));
             assert!(b.patched && !b.is_coarse());
+            // The size of the node: the smaller diagonal of both boxes that hold it, here the meet.
+            assert_eq!(b.size(), b.space.diagonal().min(b.core_space.diagonal()));
+            assert!(b.size() <= s.bounding_box(piece).diagonal());
         }
     }
 

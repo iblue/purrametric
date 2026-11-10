@@ -28,8 +28,8 @@ use pm_geometry::{
     Torus,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, Lipschitz, MIN_FEATURE_FACTOR, Polynomial, Range, Vec2, Vec3, atan2,
-    classify, compare_exact, compare_with_tolerance, larger_exact, same_parameter, smaller_exact, sqrt,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, Lipschitz, Polynomial, Range, Vec2, Vec3, atan2, classify,
+    compare_exact, compare_with_tolerance, larger_exact, same_parameter, smaller_exact, sqrt,
 };
 
 use super::implicit::Level;
@@ -299,7 +299,7 @@ impl Search<'_> {
                 });
             }
         }
-        let min_size = MIN_FEATURE_FACTOR * self.tol;
+        let min_size = self.min_size();
         let half = self.region.space.diagonal() / 2.0;
         let recording = pm_trace::Trace::records_steps();
         let mut log: Vec<(u32, PieceOutcome, Box2)> = Vec::new();
