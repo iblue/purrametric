@@ -603,9 +603,9 @@ pub struct SectionFit {
     /// The control points per span of the spline, in the order of [`Pieces::span_numbered`]: the table on first use, an
     /// entry when its span is first asked for. Used through [`SectionFit::hull_over`].
     ///
-    /// Decision: a table of values built on first use, not a [`pm_cache::ChainCache`], whose links are built in order, each from
-    /// the one before: a control net follows from its piece alone, and the chain would build all spans before the one
-    /// asked for. Like a chain it is deterministic: an entry depends only on the spline.
+    /// Decision: a table of values built on first use, not a [`pm_cache::ChainCache`], whose links are built in order,
+    /// each from the one before: a control net follows from its piece alone, and the chain would build all spans before
+    /// the one asked for. Like a chain it is deterministic: an entry depends only on the spline.
     ///
     /// Rejected: an entry per span and quarter of the turn, or per span and range of v, for the boxes and cones: the
     /// ranges of v of a subdivision begin on a quarter for a fifth of the patches only, and neither pays beyond the
@@ -2806,8 +2806,8 @@ impl BlendSurface {
     /// `outer`, joined C2 to `previous` at `inner`; empty where the range ends at `inner`. The chunk ends early where
     /// the edge ends (with its limit), where the cross sections end ([`DomainLimit::NoSection`]) or leave the model
     /// space ([`DomainLimit::ModelExtent`], see [`Self::section_end`]), before an end at which its fit fails
-    /// ([`DomainLimit::Singular`], see [`Self::shortened`]), and on a periodic edge where the blend has gone once around
-    /// from the other end of [t0, t1] ([`DomainLimit::Loop`]); its limit says which.
+    /// ([`DomainLimit::Singular`], see [`Self::shortened`]), and on a periodic edge where the blend has gone once
+    /// around from the other end of [t0, t1] ([`DomainLimit::Loop`]); its limit says which.
     ///
     /// Addition: the end after a period. The ball on a periodic edge comes back to its cross section at the start
     /// after a period and would only repeat itself beyond, and it never leaves the model space: without the end, a
@@ -4606,9 +4606,9 @@ impl SurfaceEval for BlendSurface {
         )
     }
 
-    /// In u the data of the fit ([`BlendSurface::data_range`]), with why they end on each side ([`DomainLimit::EndOfData`]
-    /// at the end of their window); in v unbounded on a circle and up to [`CHORD_PLACE_REACH`] on a chord. A closed edge
-    /// is unbounded in u.
+    /// In u the data of the fit ([`BlendSurface::data_range`]), with why they end on each side
+    /// ([`DomainLimit::EndOfData`] at the end of their outermost chunk, beyond which nobody asked); in v unbounded on a
+    /// circle and up to [`CHORD_PLACE_REACH`] on a chord. A closed edge is unbounded in u.
     fn domain(&self, within: Box2) -> Domain {
         let mut domain = Domain::unlimited(within);
         if self.is_chord() {

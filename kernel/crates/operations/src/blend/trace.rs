@@ -2386,11 +2386,12 @@ const EXTENSION_CLEARANCE: f64 = 0.25;
 /// The window of u over which the blend surface of a piece over `range` of its edge `curve` (over `edge_range`) holds
 /// its data ([`Blended::extended`]): the range; beyond each end of the edge the share [`EXTENSION_CLEARANCE`] of the
 /// extension more, by which [`clear_free_end`] may move the end on; and beyond both one width of the strip, `width`,
-/// along the edge at the speed of its ends. Phases B and C ask the surface of a piece only within it: the range of the piece holds its extension
-/// beyond the vertices (the reach of its caps, [`cap_reach`]), every later range of the piece lies within that range or
-/// within its clearance, and whatever meets the sheet lies within a width of the strip from it, as every curve on the
-/// sheet does within its tolerance, which a cut along an end of the range leaves beyond the range by up to that
-/// tolerance.
+/// along the edge at the speed of its ends. The data of the surface reach that window or beyond it, to the end of the
+/// chunk that holds it. Phases B and C ask the surface of a piece only within it: the range of the piece holds its
+/// extension beyond the vertices (the reach of its caps, [`cap_reach`]), every later range of the piece lies within
+/// that range or within its clearance, and whatever meets the sheet lies within a width of the strip from it, as every
+/// curve on the sheet does within its tolerance, which a cut along an end of the range leaves beyond the range by up
+/// to that tolerance.
 ///
 /// Decision: the window is fixed before anything asks the surface beyond the edge, so that the surface is data and
 /// the same for every question. Rejected: a surface that grows its fit with the questions asked of it; the range of

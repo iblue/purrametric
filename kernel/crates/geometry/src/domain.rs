@@ -273,12 +273,11 @@ impl Surface {
     /// lacks only the ends beyond the window, which bind no search that stays within it.
     ///
     /// Decision: a search asks for the domain over its window, not for the whole domain. The whole domain of a surface
-    /// built on demand costs what the window does not need: the guide of an intersection curve up to its last chunk, and
-    /// formerly the fit of a blend surface up to the extent of the model (40 fits for the round of a straight edge,
-    /// where a search near the edge needed one or none). Rejected: the window itself as the bounds of
-    /// the search, which would stop it at a side where the surface goes on (a foot followed on a circle growing about a
-    /// point) and give another result than the bounds of the whole domain; the window only finds the ends near the
-    /// start.
+    /// built on demand costs what the window does not need: the guide of an intersection curve up to its last chunk,
+    /// and formerly the fit of a blend surface up to the extent of the model (40 fits for the round of a straight edge,
+    /// where a search near the edge needed one or none). Rejected: the window itself as the bounds of the search, which
+    /// would stop it at a side where the surface goes on (a foot followed on a circle growing about a point) and give
+    /// another result than the bounds of the whole domain; the window only finds the ends near the start.
     ///
     /// # Preconditions
     /// `window` is not empty.
@@ -302,14 +301,15 @@ impl Surface {
     /// the ends of the data of a blend surface ([`Surface::held_at_ends`]); unbounded elsewhere.
     ///
     /// Decision: the ends beyond which a surface is not evaluated bind wherever they lie, the poles of a NURBS surface
-    /// and the ends of the data of a blend surface, beyond which its evaluation is a violated precondition. An end beyond the window binds no search that converges near its
-    /// start, and one that wanders off finds a point its caller rejects by the way it moved; but it evaluates the
-    /// surface on that way. A NURBS surface is continued beyond every side but a pole, so the first long step of a
-    /// Newton across a pole aborted (a corrector of the intersection that replaces an edge on import, from a file whose
-    /// patch was refined near the start, so that the window was a fraction of the distance to the pole). Knowing the
-    /// poles takes no fit, unlike the whole domain. Rejected: a wider window, which only moves the length of the step
-    /// that aborts; holding the evaluation of a NURBS surface at a pole, which would hand a Newton a constant point
-    /// beyond it and hide the same error from every other caller.
+    /// and the ends of the data of a blend surface, beyond which its evaluation is a violated precondition. An end
+    /// beyond the window binds no search that converges near its start, and one that wanders off finds a point its
+    /// caller rejects by the way it moved; but it evaluates the surface on that way. A NURBS surface is continued
+    /// beyond every side but a pole, so the first long step of a Newton across a pole aborted (a corrector of the
+    /// intersection that replaces an edge on import, from a file whose patch was refined near the start, so that the
+    /// window was a fraction of the distance to the pole). Knowing the poles takes no fit, unlike the whole domain.
+    /// Rejected: a wider window, which only moves the length of the step that aborts; holding the evaluation of a
+    /// NURBS surface at a pole, which would hand a Newton a constant point beyond it and hide the same error from
+    /// every other caller.
     ///
     /// # Cost
     /// [`Surface::search_window`], the domain over it and O(1).

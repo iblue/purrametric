@@ -736,7 +736,8 @@ impl SurfacePair {
     }
 
     /// `start` with its places on both surfaces held at the ends beyond which they are not evaluated
-    /// ([`Surface::held_at_ends`]): where a predictor stepped past such an end, the place the bounded Newton starts from.
+    /// ([`Surface::held_at_ends`]): where a predictor stepped past such an end, the place the bounded Newton starts
+    /// from.
     fn held_at_ends(&self, start: GuidePoint) -> GuidePoint {
         let held = |s: &Surface, uv: Vec2| s.held_at_ends(Box2::unbounded()).held(uv);
         GuidePoint {
