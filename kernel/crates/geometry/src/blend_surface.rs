@@ -47,6 +47,12 @@
 //! (the intersections of the round of r = 1 of the edge of a revolved region rounded before split there, RootSteps
 //! 15,232 → 135,478), and a surface differs from its own extension.
 //!
+//! The supports belong to the definition as surfaces, not with the extent of their data. A support that is itself a
+//! blend surface therefore has to hold data wherever a cross section of this one touches it: where its data end, the
+//! Newton of the cross section is held at that end ([`Surface::search_bounds`]) and finds none, and the cross sections
+//! of this surface end there as if the support did ([`DomainLimit::NoSection`]). Whoever builds a blend on such a
+//! support extends the support first, or the blend ends where those data do.
+//!
 //! A support by a curve (a cliff edge) has the parameters (s, φ) of [`CurveSupport`] in the system, and its contact curve
 //! lies on the surface of the face whose edge the curve is.
 //!
