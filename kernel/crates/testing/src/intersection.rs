@@ -81,15 +81,17 @@
 //! points of the snapshot are evaluated afterwards. Every run builds the surfaces anew, so that no cache of an earlier
 //! run (the chunks of a fit, the nodes of a traced curve) makes a later one cheaper.
 //!
-//! **Checks of every test.** Besides its expectations every test checks two properties of the intersection that hold
-//! for every pair: the **symmetry**, b with a gives the result of a with b with the roles swapped; and the
+//! **Checks of every test.** Besides its expectations every test checks three properties of the intersection that hold
+//! for every pair: the **symmetry**, b with a gives the result of a with b with the roles swapped; the **reflection**,
+//! the mirror images of both faces give the mirror image of the result, whatever the handedness of their frames and
+//! the side their surfaces face; and the
 //! **divisibility**, the intersection of the surfaces over the region of the faces and over its two halves, divided at
 //! the middle of the longer side of the range of a, gives the same pieces once those of the halves are joined at the
-//! line of the split. Both compare the topology of the results with their points within the tolerance of the
-//! intersection (see the functions `symmetry` and `divisibility` for what they leave out). Two more: the undecided
-//! regions the intersection of the surfaces dropped beside the faces are as many as `uncertain` in `[expect]` says,
-//! none without it; and a result without a piece, a point and such a region is empty indeed: where one surface has a
-//! signed distance, its sign over a grid on the other face changes nowhere (see the function `proven_empty`).
+//! line of the split. All compare the topology of the results with their points within the tolerance of the
+//! intersection (see the functions `symmetry`, `reflection` and `divisibility` for what they leave out). Two more: the
+//! undecided regions the intersection of the surfaces dropped beside the faces are as many as `uncertain` in `[expect]`
+//! says, none without it; and a result without a piece, a point and such a region is empty indeed: where one surface
+//! has a signed distance, its sign over a grid on the other face changes nowhere (see the function `proven_empty`).
 //!
 //! **Budgets.** The budgets of the tests of the repository are the measurements of their first version: a counter
 //! rounded up to a round number at most 10 % above it, a time rounded up and at least [`crate::PERF_MIN_TIME`]. The
@@ -419,6 +421,7 @@ impl TestRunner {
         failures.extend(proven_empty(test, &main));
         failures.extend(closed_form(test, &main));
         failures.extend(symmetry(test, &main));
+        failures.extend(reflection(test, &main));
         failures.extend(divisibility(test));
         let snapshot = IntersectionSnapshot {
             test: test.name.clone(),
@@ -930,6 +933,115 @@ pub(crate) fn symmetry(test: &IntersectionTest, main: &Intersected) -> Vec<TestF
     match same {
         Ok(()) => Vec::new(),
         Err(reason) => vec![failure(format!("b with a differs from a with b: {reason}"))],
+    }
+}
+
+/// The reflection of the check of reflection, in the plane x = 0: it negates one coordinate exactly, so the images of
+/// the faces lie to each other exactly as the faces do, also where a test places them at the limit of a tolerance, and
+/// only the handedness of their frames and the normals of their surfaces differ.
+pub(crate) fn mirror() -> Transform {
+    Transform::from_reflection(Vec3::ZERO, Vec3::X)
+}
+
+/// The check of reflection: the mirror images of both faces ([`mirror`], by [`World::transform_body`]) give the mirror
+/// image of the intersection of the faces (`main`). The image of a surface keeps its parameters and turns its normal
+/// around, the image of a surface of revolution has a left-handed frame, and the image of a face faces the other way;
+/// no result may depend on any of that. Checked are:
+///
+/// - the outcome: where a with b fails, the images fail with the same error; where it does not, they must not;
+/// - every piece of the images lies on both image surfaces: its curve against its curves in the parameter planes, at
+///   [`PIECE_SAMPLES`] steps, within the tolerance of the intersection and its own deviation;
+/// - the topology of the images, read back through the reflection, is that of a with b, its points within the
+///   tolerance of the intersection ([`Topology`]); the parameters of a point are the same on a surface and its image.
+///
+/// Nothing to check where a with b aborts with a bug, which the test reports already.
+///
+/// Decision: a reflection in a plane of the axes, not in an oblique one. An oblique placement rounds otherwise, and
+/// the results of some tests at the limit of a tolerance (a touch without a hint, branches ending at an apex) change
+/// under an oblique rotation as well: that is the sensitivity to the placement, which the rigid motions of the robust
+/// run measure, and no matter of handedness.
+pub(crate) fn reflection(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
+    let mirror = mirror();
+    let mirrored = || -> Result<(World, [FaceId; 2], Intersected), String> {
+        let (mut world, faces) = built(test)?;
+        for face in faces {
+            let body = world.face(face).body().id();
+            world.transform_body(body, &mirror);
+        }
+        let mut hints = test.hints()?;
+        hints.through = hints.through.iter().map(|&p| mirror.apply_point(p)).collect();
+        hints.known = hints
+            .known
+            .iter()
+            .map(|known| IntersectionBranch {
+                curve: known.curve.transformed(&mirror),
+                ..known.clone()
+            })
+            .collect();
+        let asked = ask_in(&world, faces, &hints, TraceLevel::Off, false);
+        Ok((world, faces, asked))
+    };
+    let checked = || -> Result<(), String> {
+        let given = match &main.result {
+            Err(_) => return Ok(()),
+            Ok(given) => given,
+        };
+        let (world, [a, b], image) = mirrored()?;
+        let found = match (given, &image.result) {
+            (Ok(_), Ok(Ok(found))) => found,
+            (Err(e), Ok(Err(f))) if std::mem::discriminant(e) == std::mem::discriminant(f) => return Ok(()),
+            _ => return Err(summary(&outcome(&image))),
+        };
+        let Ok(given) = given else {
+            return Ok(());
+        };
+        let (a, b) = (world.face(a), world.face(b));
+        let tol = a.intersection_tolerance(b);
+        for (i, piece) in found.pieces.iter().enumerate() {
+            for t in part_bounds(piece.t0, piece.t1, PIECE_SAMPLES) {
+                let on_curve = piece.curve.eval(t);
+                for (label, face, pcurve) in [("a", a, &piece.pcurve_a), ("b", b, &piece.pcurve_b)] {
+                    let off = on_curve.dist(face.point(pcurve.eval(t)));
+                    match classify(off, tol + piece.deviation) {
+                        Comparison::Less | Comparison::Within => {}
+                        Comparison::Greater => {
+                            return Err(format!(
+                                "piece {i} lies {off} off its curve on the image of {label} at the parameter {t}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        // Read back through the reflection, which undoes itself; the parameters are those on the surfaces as built.
+        let back = FaceIntersection {
+            pieces: found
+                .pieces
+                .iter()
+                .map(|p| FacePiece {
+                    curve: p.curve.transformed(&mirror),
+                    ..p.clone()
+                })
+                .collect(),
+            points: found
+                .points
+                .iter()
+                .map(|p| IntersectionPoint {
+                    position: mirror.apply_point(p.position),
+                    ..*p
+                })
+                .collect(),
+            uncertain: found.uncertain.clone(),
+        };
+        let (plain, [a, b]) = built(test)?;
+        let places = Places::of(plain.face(a), plain.face(b));
+        Topology::of(&[given.into()], &places)?.matches(&Topology::of(&[(&back).into()], &places)?, places.tol, true)
+    };
+    match checked() {
+        Ok(()) => Vec::new(),
+        Err(reason) => vec![failure(format!(
+            "the mirror images of the faces differ from the faces: {reason}"
+        ))],
     }
 }
 

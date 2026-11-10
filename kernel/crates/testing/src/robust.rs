@@ -15,7 +15,8 @@
 //!   intersection of their surfaces over the region of the faces leaves no undecided region; the surfaces never fail
 //!   with `NotConverged` (what they do not decide is a region with its reason). The report gives the share of pairs
 //!   with a region per reason and per family, and the outcomes of the faces and of the surfaces per kind of error.
-//!   **S13** (symmetry) and **S14** (divisibility) as the tests of intersections check them, within the tolerance.
+//!   **S13** (symmetry), the reflection and **S14** (divisibility) as the tests of intersections check them, within
+//!   the tolerance.
 //! - **R2:** where one surface has a signed distance, its signs over a grid on the other face (`--grid`, 512 points
 //!   per direction by default) against the result, both ways ([`crate::intersection::SignGrid`]).
 //! - **R3:** the pair under `--placements` (8) random rigid motions: the same pieces and points by kind, and their
@@ -32,16 +33,16 @@
 //! branches, which come with the proof of the deviation ([`PENDING`]); the comparison with a second kernel, which
 //! comes once the band decides every touch.
 //!
-//! **Findings.** A pair that aborts with a bug, an error where a region belongs, and every violation of S13, S14,
-//! R2, R3 and R5 is a finding with its pair; the run goes on. The report lists every finding and every change of R4,
-//! sorted by pair, so that it does not depend on the order in which the threads finished.
+//! **Findings.** A pair that aborts with a bug, an error where a region belongs, and every violation of S13, the
+//! reflection, S14, R2, R3 and R5 is a finding with its pair; the run goes on. The report lists every finding and every
+//! change of R4, sorted by pair, so that it does not depend on the order in which the threads finished.
 //!
 //! **Determinism.** Each pair is computed on one thread from its own data, and the kernel computes the same bits
 //! however many threads run beside it; only the times depend on the load.
 //!
 //! # Cost
-//! Per pair about twenty intersections (R1, the symmetry, three of the divisibility, the motions, the disturbances,
-//! the corner) and the grid of R2: `--grid`² evaluations and signed distances.
+//! Per pair about twenty intersections (R1, the symmetry, the reflection, three of the divisibility, the motions, the
+//! disturbances, the corner) and the grid of R2: `--grid`² evaluations and signed distances.
 
 pub mod pairs;
 mod report;
@@ -66,7 +67,8 @@ pub use report::text;
 
 use crate::IntersectionTest;
 use crate::intersection::{
-    Intersected, Places, SignGrid, Topology, ask_in, built, divisibility, outcome, summary, surfaces, symmetry,
+    Intersected, Places, SignGrid, Topology, ask_in, built, divisibility, outcome, reflection, summary, surfaces,
+    symmetry,
 };
 use pairs::{CORNER, Pair};
 
@@ -164,6 +166,8 @@ pub enum Check {
     Error,
     /// The symmetry (S13).
     Symmetry,
+    /// The reflection: the mirror images of the faces give the mirror image of the result.
+    Reflection,
     /// The divisibility (S14).
     Divisibility,
     /// The reference by sampling (R2).
@@ -246,7 +250,7 @@ pub struct PairResult {
     pub faces: Outcome,
     /// The intersection of its surfaces over the region of the faces.
     pub surfaces: Outcome,
-    /// Which checks ran: S13, S14, R2, the motions of R3, the disturbances of R4, R5.
+    /// Which checks ran: S13, the reflection, S14, R2, the motions of R3, the disturbances of R4, R5.
     pub checked: Checked,
     /// Its findings.
     pub findings: Vec<Finding>,
@@ -259,6 +263,10 @@ pub struct PairResult {
 pub struct Checked {
     /// The symmetry (S13), on a result of the faces.
     pub symmetry: bool,
+    /// The reflection, on an outcome of the faces that is no bug. Absent in the reports written before the check, on
+    /// which it did not run.
+    #[serde(default)]
+    pub reflection: bool,
     /// The divisibility (S14), on a result of the surfaces.
     pub divisibility: bool,
     /// The sampling (R2), on a result of the faces with a signed distance on a side.
@@ -499,6 +507,12 @@ fn examine(options: &RobustOptions, index: usize) -> PairResult {
         result.checked.symmetry = true;
         for f in symmetry(&test, &base) {
             result.found(Check::Symmetry, f.reason);
+        }
+    }
+    if base.result.is_ok() {
+        result.checked.reflection = true;
+        for f in reflection(&test, &base) {
+            result.found(Check::Reflection, f.reason);
         }
     }
     if let Some(Ok(Ok(_))) = &surfaces {

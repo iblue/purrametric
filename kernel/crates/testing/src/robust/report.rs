@@ -127,8 +127,9 @@ pub fn text(report: &RobustReport) -> String {
     };
     let checked = |test: &dyn Fn(&PairResult) -> bool| pairs.iter().filter(|p| test(p)).count();
     let _ = writeln!(out, "\nchecks: pairs checked, pairs violating");
-    let lines: [(&str, usize, Check); 6] = [
+    let lines: [(&str, usize, Check); 7] = [
         ("S13 symmetry", checked(&|p| p.checked.symmetry), Check::Symmetry),
+        ("reflection", checked(&|p| p.checked.reflection), Check::Reflection),
         (
             "S14 divisibility",
             checked(&|p| p.checked.divisibility),
