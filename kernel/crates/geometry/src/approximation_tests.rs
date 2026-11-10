@@ -170,8 +170,8 @@ fn tilted_segment() -> GuidedLoftSurface {
 }
 
 /// One surface of every type that has approximations, with the range over which its regions are drawn and whether it
-/// has bounds of its higher derivatives there: a bicubic NURBS surface (across its knots), a rational one within one
-/// piece, extrusions of a conic and of a cubic, a blend, a sweep, a loft and a guided loft.
+/// has bounds of its higher derivatives there: a bicubic NURBS surface (across its knots), a rational one (across its
+/// knot, by the rule of Leibniz on its weights), extrusions of a conic and of a cubic, a blend, a sweep, a loft and a guided loft.
 fn every_type() -> Vec<(&'static str, Surface, Box2, bool)> {
     vec![
         (
@@ -183,8 +183,8 @@ fn every_type() -> Vec<(&'static str, Surface, Box2, bool)> {
         (
             "rational NURBS",
             Surface::Nurbs(Arc::new(rational_quarter())),
-            region(0.0, 1.0, 0.0, 0.5),
-            false,
+            region(0.0, 1.0, 0.0, 1.0),
+            true,
         ),
         (
             "extrusion of a circle",
@@ -299,8 +299,6 @@ fn the_higher_bounds_of_every_type_hold_their_derivatives() {
 /// The bounds of the third and fourth derivatives over the regions of [`bounds_hold_on_dense_samples`], per type that
 /// has them.
 #[test]
-#[ignore = "open: over a short range of a cubic NURBS curve the bound of its third derivative lies 1.2e-11 below it \
-            (the hodographs of the piece cut to the range lose digits to cancellation); run with -- --ignored"]
 fn the_higher_bounds_hold_on_dense_samples() {
     let mut failed = Vec::new();
     for (name, s, range, higher) in every_type() {

@@ -479,24 +479,38 @@ impl<P: VectorSpace> Segment<P> {
         s
     }
 
-    /// Bounds of |C⁽ᵏ⁾| over the piece for k = 0 … K − 1 (entry k) in the seminorm `norm`. The value from the
-    /// projected points, which hold the piece. A piece that is not rational: the coefficients of its k-th hodograph
-    /// ([`Segment::hodograph`]), which hold the derivative as convex combinations. A rational piece C = H / w about the
+    /// Bounds of |C⁽ᵏ⁾| over the part [a, b] of the piece for k = 0 … K − 1 (entry k) in the seminorm `norm`. The value
+    /// from the projected points of the piece cut to the part, which hold it there. A piece that is not rational: the
+    /// coefficients of its k-th hodograph ([`Segment::hodograph`]) cut to the part, which hold the derivative there as
+    /// convex combinations. A rational piece C = H / w about the
     /// centroid c of its projected points: w (C − c) = G with G = H − c w polynomial, so by the rule of Leibniz w C⁽ᵐ⁾
     /// = G⁽ᵐ⁾ − Σₖ₌₁ᵐ C(m, k) w⁽ᵏ⁾ (C − c)⁽ᵐ⁻ᵏ⁾, and |C⁽ᵐ⁾| ≤ (|G⁽ᵐ⁾| + Σₖ₌₁ᵐ C(m, k) |w⁽ᵏ⁾| |(C − c)⁽ᵐ⁻ᵏ⁾|) / w_min
     /// with |C − c| at most the largest distance of a projected point from c, the hodographs of G and of w bounded by
     /// their coefficients and w_min the lightest weight (the weights are positive, w their convex combination). For m =
-    /// 1 that is the bound of [`Segment::derivative_bound`].
+    /// 1 that is the bound of [`Segment::derivative_bound`]. Over the part: c, A₀ and w_min from the piece cut to it,
+    /// G and w of the whole piece, their hodographs cut to it.
+    ///
+    /// Decision: derive the whole piece, then cut the hodographs to the part. The differences of the control points
+    /// of a piece cut to a short part are differences of nearly equal numbers, and the k-th of them loses the digits
+    /// of the k-th power of the ratio of the widths: over a hundredth of a knot interval the bound of the third
+    /// derivative of a cubic came out 1.2·10⁻¹¹ below it. The hodographs of the whole piece are differences of points
+    /// as far apart as the piece is long; cut to the part they are convex combinations, which lose nothing. Rejected:
+    /// the differences of the cut piece rounded outward, which would hold the derivative of the cut piece, not that of
+    /// the curve, whose cut already rounded.
     ///
     /// Addition: the bounds of the higher derivatives of a NURBS curve
     /// ([`crate::CurveEval::derivative_bounds_to_fourth`]), rational or not.
     ///
     /// # Preconditions
-    /// t0 < t1; K ≥ 1.
+    /// t0 < t1; t0 ≤ a < b ≤ t1; K ≥ 1.
     ///
     /// # Cost
-    /// O(K · degree), no allocation.
-    pub(crate) fn derivative_bounds_to<const K: usize>(&self, norm: impl Fn(P) -> f64 + Copy) -> [f64; K] {
+    /// O(K · degree²) for the cuts, no allocation.
+    pub(crate) fn derivative_bounds_over<const K: usize>(
+        &self,
+        (a, b): (f64, f64),
+        norm: impl Fn(P) -> f64 + Copy,
+    ) -> [f64; K] {
         let largest = |values: &mut dyn Iterator<Item = f64>| {
             largest_exact(
                 values,
@@ -505,17 +519,18 @@ impl<P: VectorSpace> Segment<P> {
             )
         };
         let mut bounds = [0.0_f64; K];
-        bounds[0] = largest(&mut self.hull().map(norm));
+        let cut = self.subdivided(a, b);
+        bounds[0] = largest(&mut cut.hull().map(norm));
         if !self.rational {
             let mut hodograph = *self;
             for bound in bounds.iter_mut().skip(1) {
                 hodograph = hodograph.hodograph();
-                *bound = largest(&mut hodograph.hull().map(norm));
+                *bound = largest(&mut hodograph.subdivided(a, b).hull().map(norm));
             }
             return bounds;
         }
         let n = self.degree;
-        let centre = self.hull().fold(P::ZERO, |sum, p| sum + p) * (1.0 / (n + 1) as f64);
+        let centre = cut.hull().fold(P::ZERO, |sum, p| sum + p) * (1.0 / (n + 1) as f64);
         let mut centred = Segment::empty(n, self.t0, self.t1, false);
         let mut weight = Segment::<f64>::empty(n, self.t0, self.t1, false);
         for k in 0..=n {
@@ -523,20 +538,20 @@ impl<P: VectorSpace> Segment<P> {
             weight.points[k] = self.weights[k];
         }
         let lightest = smallest_exact(
-            self.weights[..=n].iter().copied(),
+            cut.weights[..=n].iter().copied(),
             f64::INFINITY,
             "weights of one piece, the lightest of which bounds it; a tie changes nothing",
         );
         // |(C − c)⁽ᵐ⁾|, the same as |C⁽ᵐ⁾| for m ≥ 1.
         let mut about = [0.0_f64; K];
-        about[0] = largest(&mut self.hull().map(|p| norm(p - centre)));
+        about[0] = largest(&mut cut.hull().map(|p| norm(p - centre)));
         let mut changes = [0.0_f64; K];
         for m in 1..K {
             centred = centred.hodograph();
             weight = weight.hodograph();
-            changes[m] = largest(&mut weight.hull().map(f64::abs));
+            changes[m] = largest(&mut weight.subdivided(a, b).hull().map(f64::abs));
             let carried: f64 = (1..=m).map(|k| binomial(m, k) * changes[k] * about[m - k]).sum();
-            about[m] = (largest(&mut centred.hull().map(norm)) + carried) / lightest;
+            about[m] = (largest(&mut centred.subdivided(a, b).hull().map(norm)) + carried) / lightest;
             bounds[m] = about[m];
         }
         bounds
@@ -809,7 +824,7 @@ impl Patch {
     /// Bounds of the partial derivatives of the third and the fourth order over the patch: `third[i]` bounds
     /// |∂uⁱ ∂v³⁻ⁱ S|, `fourth[i]` bounds |∂uⁱ ∂v⁴⁻ⁱ S|. Not rational: [`Patch::mixed_derivative_bound`]. Rational, S =
     /// H / w with positive weights: by the rule of Leibniz in two variables about the centroid c of the projected
-    /// points, the extension of that of a rational piece of a curve ([`Segment::derivative_bounds_to`]): w (S − c) = G
+    /// points, the extension of that of a rational piece of a curve ([`Segment::derivative_bounds_over`]): w (S − c) = G
     /// with G = H − c w polynomial, so for every multi-index α ≠ 0
     ///
     /// ∂^α S = (∂^α G − Σ_{0 ≠ β ≤ α} C(α, β) ∂^β w · ∂^{α−β} (S − c)) / w,

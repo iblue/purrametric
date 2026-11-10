@@ -585,6 +585,15 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// # Preconditions
     /// t0 ≤ t1; a periodic range is finite.
     pub(crate) fn pieces(&self, t0: f64, t1: f64, mut visit: impl FnMut(&Segment<P>, P)) -> Reach {
+        self.whole_pieces(t0, t1, |s, (a, b), shift| visit(&s.subdivided(a, b), shift))
+    }
+
+    /// [`Nurbs::pieces`] with each piece whole and the part (a, b) of it that lies in [t0, t1], for whoever derives a
+    /// piece before cutting it ([`Segment::derivative_bounds_over`]).
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1; a periodic range is finite.
+    pub(crate) fn whole_pieces(&self, t0: f64, t1: f64, mut visit: impl FnMut(&Segment<P>, (f64, f64), P)) -> Reach {
         let axis = self.axis();
         let (t0, t1) = match self.period() {
             Some(period) if covers_period(t0, t1, period) => {
@@ -598,7 +607,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
             let (a, b) = piece.part();
             match piece.kind {
                 Kind::Interval(span) => {
-                    visit(&self.extracted(span).subdivided(a, b), self.winding * piece.turn);
+                    visit(&self.extracted(span), (a, b), self.winding * piece.turn);
                 }
                 Kind::Transition(end) => {
                     let e = self.ends[end.index()].expect("an open curve has its extensions");
@@ -609,14 +618,18 @@ impl<P: InnerProductSpace> Nurbs<P> {
                         }
                         End::Max => Segment::polynomial(axis.end(end), axis.end(end) + e.length, &q),
                     };
-                    visit(&s.subdivided(a, b), P::ZERO);
+                    visit(&s, (a, b), P::ZERO);
                 }
                 Kind::Ray(_) => {
                     if !piece.is_bounded() {
                         reach = Reach::Unbounded;
                     }
                     let (a, b) = piece.representative().part();
-                    visit(&Segment::polynomial(a, b, &[self.eval(a), self.eval(b)]), P::ZERO);
+                    visit(
+                        &Segment::polynomial(a, b, &[self.eval(a), self.eval(b)]),
+                        (a, b),
+                        P::ZERO,
+                    );
                 }
             }
         });
@@ -649,8 +662,8 @@ impl<P: InnerProductSpace> Nurbs<P> {
     }
 
     /// Bounds of |C⁽ᵏ⁾| for k = 0 … K − 1 over [t0, t1] in the seminorm `norm`: per piece of the range
-    /// ([`Nurbs::pieces`]) its bounds ([`Segment::derivative_bounds_to`]: the coefficients of its hodographs, by the
-    /// rule of Leibniz for a rational piece); the value moved by the winding of its period; ∞ for the value where a ray
+    /// ([`Nurbs::whole_pieces`]) its bounds ([`Segment::derivative_bounds_over`]: the coefficients of the hodographs of
+    /// the whole piece cut to the range, by the rule of Leibniz for a rational piece); the value moved by the winding of its period; ∞ for the value where a ray
     /// reaches to infinity. The last entry, k = K − 1, is ∞ where the range holds more than one piece: at a join the
     /// derivative below it may jump (for K = 5 the third, see [`CurveEval::derivative_bounds_to_fourth`]). A range
     /// within the parameter resolution is taken as the span that holds it, whose bounds hold at its point.
@@ -681,18 +694,19 @@ impl<P: InnerProductSpace> Nurbs<P> {
                 "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
             )
         };
-        let reach = self.pieces(t0, t1, |s, shift| {
+        let reach = self.whole_pieces(t0, t1, |whole, (a, b), shift| {
             let value = largest_exact(
-                s.hull().map(|p| norm(p + shift)),
+                whole.subdivided(a, b).hull().map(|p| norm(p + shift)),
                 bounds[0],
                 "norms of the coefficients of the pieces, the largest of which bounds all; a tie changes nothing",
             );
             bounds[0] = value;
-            if compare_exact(s.t0, s.t1, "the ends of a piece as cut from the range") != Ordering::Less {
+            if compare_exact(a, b, "the ends of a piece as cut from the range") != Ordering::Less {
                 return;
             }
             wide_pieces += 1;
-            let piece: [f64; K] = s.derivative_bounds_to(norm);
+            // Derived whole, then cut ([`Segment::derivative_bounds_over`]).
+            let piece: [f64; K] = whole.derivative_bounds_over((a, b), norm);
             for (bound, &b) in bounds.iter_mut().zip(&piece).skip(1) {
                 *bound = larger(*bound, b);
             }
