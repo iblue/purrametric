@@ -46,7 +46,7 @@ use pm_geometry::{
     periods_from, representative_from, unroll,
 };
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, TARGET_DIVISOR, Vec2, Vec3, classify,
+    Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Roots, SolveError, TARGET_DIVISOR, Vec2, Vec3, classify,
     compare_exact, equal_exact, larger_exact, largest_exact, part_bounds, same_parameter, smaller_exact,
     smallest_exact, sqrt, total_order_key,
 };
@@ -3030,7 +3030,7 @@ fn foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, near: Vec2) -> Measu
     if !beyond_chord(bound.deviation, quality) {
         return bound;
     }
-    match face.surface().foot(p, near, Box2::unbounded(), foot_accuracy(quality)) {
+    match surface_foot(face, quality, p, near) {
         Ok(uv) => {
             let point = face.point(uv);
             Measure {
@@ -3059,11 +3059,27 @@ fn normal_at_foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, found: &Me
     let along = offset - normal * offset.dot(normal);
     match classify(along.length(), foot_accuracy(quality)) {
         Comparison::Less | Comparison::Within => normal,
-        Comparison::Greater => face
-            .surface()
-            .foot(p, found.uv, Box2::unbounded(), foot_accuracy(quality))
-            .map_or(normal, |uv| face.normal(uv)),
+        Comparison::Greater => surface_foot(face, quality, p, found.uv).map_or(normal, |uv| face.normal(uv)),
     }
+}
+
+/// The foot of `p` on the surface of `face`, sought from `near` to the accuracy of `quality` ([`foot_accuracy`]) over
+/// the whole parameter plane but for the ends beyond which the surface is not evaluated ([`Surface::held_at_ends`]:
+/// a pole of a NURBS surface, an end of the data of a blend surface).
+///
+/// Decision: not the whole plane. A step of Newton from a place near such an end leaves the surface, and evaluating
+/// it there is a violated precondition; the face of a blend that runs out reaches the end of the data of its surface,
+/// so that every foot sought at its tip started on that end. Rejected: the box of the face, see [`foot`].
+///
+/// # Errors
+/// Those of [`Surface::foot`]; [`SolveError::NotConverged`] also where the foot lies beyond such an end, on which
+/// Newton stops: the surface has no point nearer to `p` there than those it has data for.
+///
+/// # Cost
+/// That of [`Surface::foot`], and O(1) for its region.
+fn surface_foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, near: Vec2) -> Result<Vec2, SolveError> {
+    let surface = face.surface();
+    surface.foot(p, near, surface.held_at_ends(Box2::unbounded()), foot_accuracy(quality))
 }
 
 /// A triangle as the quality measures it ([`Refinement::measure`]): per corner (u, v), point and normal, per side
@@ -3317,6 +3333,37 @@ mod tests {
         }
         // The place itself would be off by more than the accuracy of the normal above.
         assert!(SurfaceEval::normal(&sphere, beside.x, beside.y).angle(n) > 3e-3);
+    }
+
+    #[test]
+    fn a_foot_beyond_the_end_of_the_data_of_a_blend_surface_is_not_found_and_nothing_is_evaluated_there() {
+        // The round of a box edge over [0, 10], its data ending there: a point of the mesh 5 beyond the end along the
+        // edge, sought from a place 0.1 before it. The first step of Newton leaves the data, where the surface has no
+        // points; held at the end it finds no foot, and the place it started from stands for it, as wherever a foot is
+        // not found. On the surface extended over the point, the foot lies beyond that end, where the point is.
+        use crate::tests::box_round;
+        let quality = MeshQuality::new(0.0625, 0.2);
+        let round = box_round();
+        let Surface::Blend(data) = &round else {
+            unreachable!("the round of a box edge is a blend surface")
+        };
+        let extended = Surface::Blend(Arc::new(data.extended(0.0, 20.0)));
+        let near = Vec2::new(9.9, 0.3);
+        let p = round.eval(10.0, near.y) + Vec3::X * 5.0;
+        assert_eq!(
+            surface_foot(&round, quality, p, near),
+            Err(SolveError::NotConverged),
+            "no foot within the data"
+        );
+        let held = foot(&round, quality, p, near);
+        assert_eq!(held.uv, near, "the place of the start stands for the foot");
+        assert_eq!(held.deviation, round.eval(near.x, near.y).dist(p));
+        let free = foot(&extended, quality, p, near);
+        assert!((free.uv.x - 15.0).abs() < foot_accuracy(quality), "{:?}", free.uv);
+        assert!(free.deviation < foot_accuracy(quality));
+        // The normal at the foot is sought the same way, and is that of the place where no foot is found.
+        let normal = normal_at_foot(&round, quality, p, &held);
+        assert_eq!(normal, SurfaceEval::normal(&round, near.x, near.y));
     }
 
     #[test]

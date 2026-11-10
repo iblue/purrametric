@@ -2158,8 +2158,8 @@ fn a_sphere_is_not_crowded_at_its_poles() {
     assert!(count <= 1.5 * share * total, "{count} of {total} points near the pole");
 }
 
-/// The round of radius 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10): a blend surface whose fit
-/// extends beyond the edge in chunks up to the extent of the model.
+/// The round of radius 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10): a blend surface with the data
+/// of its fit over [0, 10], the range of its edge.
 pub(crate) fn box_round() -> Surface {
     let top = Surface::Plane(Plane::new(frame(10.0)));
     let front = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("a frame")));

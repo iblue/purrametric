@@ -814,7 +814,8 @@ impl Surface {
     /// The (u, v) of the foot.
     ///
     /// # Preconditions
-    /// `region` is not empty; `accuracy` > 0.
+    /// `region` is not empty and lies within the ends beyond which the surface is not evaluated
+    /// ([`Surface::held_at_ends`]), where Newton evaluates it on its way; `accuracy` > 0.
     ///
     /// # Errors
     /// Only where Newton runs: [`SolveError::Singular`] where both derivatives vanish at the start (no scale to measure

@@ -100,8 +100,9 @@ impl Sums {
 }
 
 /// The distance of the point `p` of a triangle from `surface`, with `uv` its place interpolated over the triangle: the
-/// smaller of the distances from the point there and from a foot sought from there, and where those miss the chord
-/// the distance from the projection over `region`, the box in (u, v) of the mesh.
+/// smaller of the distances from the point there and from a foot sought from there (wherever the surface is
+/// evaluated, [`Surface::held_at_ends`]), and where those miss the chord the distance from the projection over
+/// `region`, the box in (u, v) of the mesh.
 ///
 /// Decision: a deviation beyond the chord is confirmed by the projection. Both quick distances only bound the true one
 /// from above: the middle in (u, v) can lie far beside a point of the mesh, where a parameter line turns fast, and
@@ -111,7 +112,8 @@ impl Sums {
 /// it measures.
 fn deviation_at(surface: &Surface, p: Vec3, uv: Vec2, region: Box2, quality: MeshQuality) -> f64 {
     let at_uv = surface.eval(uv.x, uv.y).dist(p);
-    let quick = match surface.foot(p, uv, Box2::unbounded(), quality.chord() / FOOT_DIVISOR) {
+    let evaluated = surface.held_at_ends(Box2::unbounded());
+    let quick = match surface.foot(p, uv, evaluated, quality.chord() / FOOT_DIVISOR) {
         Ok(f) => surface.eval(f.x, f.y).dist(p).min(at_uv),
         Err(_) => at_uv,
     };
