@@ -16,7 +16,7 @@ use std::f64::consts::{PI, TAU};
 
 use pm_geometry::SurfaceEval;
 use pm_numerics::{SplitMix64, StableHasher, Transform, Vec3, sin, sin_cos, sqrt};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::intersection::{
     CurveFile, FaceFile, FacingFile, FileMap, IntersectionFile, RadiusFile, SideFile, SupportFile, SurfaceFile,
@@ -115,7 +115,7 @@ fn draw(rng: &mut SplitMix64, [low, high]: [f64; 2]) -> f64 {
 }
 
 /// The family of a surface of a pair.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Family {
     /// A square on a plane.
     Plane,
@@ -403,7 +403,7 @@ impl Pair {
 /// A disturbance of the points of a pair for the check R4: the control points of a NURBS, the origins of the
 /// analytic surfaces and of the edge of a blend, each coordinate one unit in the last place up or down, or each
 /// point moved by half the tolerance in a random direction or in the opposite one. The directions stay.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Disturbance {
     /// Every coordinate one unit in the last place up.
     UlpUp,
@@ -470,7 +470,7 @@ impl FileMap for Shifts {
 
 /// The class of a pair by the target of the time of one call of its kind: the closed forms of two analytic surfaces,
 /// an analytic surface against a NURBS or against a blend, and two surfaces of neither kind on the general way.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Class {
     /// Two analytic surfaces: reported, expected under 0.2 ms.
     ClosedForm,

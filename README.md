@@ -162,6 +162,16 @@ cargo run --release -p pm-testing -- calls --worst 30 bugs # die Tests unter bug
 cargo run --release -p pm-testing -- calls --json > a.json # jeder Aufruf als JSON, um zwei Läufe zu vergleichen
 ```
 
+Der Robustheitslauf des Schnitts zweier Faces (`robust`, Gruppe R des SSI-Plans) läuft nicht im Gate, sondern als eigener Befehl, z. B. nächtlich: Er zieht aus einem Seed zufällige Paare aus sieben Familien (Ebene, Zylinder, Kegel, Kugel, Torus, bikubische NURBS mit zufälligen Kontrollpunkten, Blend-Band) in zufälliger starrer Lage, schreibt jedes im Format der SSI-Tests und prüft, was für jedes Paar gilt: kein Bug, kein Fehler, wo eine unentschiedene Region hingehört (R1, mit dem Anteil der Paare mit Region je Grund und je Familie), Symmetrie und Teilbarkeit wie in jedem SSI-Test (S13, S14), das Vorzeichen des Abstands auf einem Gitter von 512 × 512 gegen das Ergebnis in beiden Richtungen (R2), 8 starre Bewegungen (R3), Störungen der Punkte um ±1 ulp und ±τ/2 (R4, nur berichtet), die Ecke des Modellraums (R5) und die Zeit je Paar gegen das Dreifache des Ziels seiner Klasse (R6). Paar `k` hängt nur vom Seed und von `k` ab: `--pair k` rechnet es allein, `--pair k --toml` schreibt seine Datei, die als SSI-Test unter `kernel/parts/ssi/` unverändert läuft. Der Lauf endet mit Status 1, wenn ein Paar einen Befund hat; die Zeiten hängen von der Last ab. 10.000 Paare brauchen auf 6 Threads etwa eine halbe Stunde.
+
+```sh
+cargo run --release -p pm-testing -- robust                          # 10.000 Paare, Seed 1, ein Thread je Prozessor
+cargo run --release -p pm-testing -- robust --seed 7 --pairs 500 --threads 6
+cargo run --release -p pm-testing -- robust --json > r.json          # jedes Paar als JSON
+cargo run --release -p pm-testing -- robust --report r.json          # der Text eines gespeicherten Laufs
+cargo run --release -p pm-testing -- robust --pair 257 --toml > ssi/p257.ssi.toml   # ein Befund als SSI-Test
+```
+
 Ein Zähler mehr als 10 % über dem Snapshot lässt einen Test scheitern. Ist die Mehrarbeit gewollt (z. B. ein billiger Schritt öfter statt eines teuren), gibt `approve` mit den Namen der Tests sie frei; jeder andere Fehlschlag bleibt einer.
 
 Ein neuer Part-Test entsteht im Tab `Debug` mit „Als Test speichern“ oder mit `cargo run -p pm-testing -- new <feature>/<name> --description "…" < teil.part.json`. Beides schreibt das Teil und eine `<name>.test.toml` mit den aus dem Ergebnis vorgeschlagenen Erwartungen (`[fails]` mit `feature` und `error` für ein Teil, das scheitern muss; `[[bodies]]` mit `name`, Anzahlen, `volume`, `area`, `centroid`). Die Werte von Hand prüfen, am besten gegen ausgerechnete, dann freigeben. Ein Teil aus einem von Hand geschriebenen FeatureScript-Programm (in der Form der Library) liefert `cargo run -p pm-testing -- translate < programm.fs > teil.part.json`. Der Dev-Server lädt geänderte Dateien unter `apps/web/server` nicht neu; nach einer Änderung dort ihn neu starten.

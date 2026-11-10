@@ -11,6 +11,7 @@
 //!                                                             input, on standard output, preserving source directions
 //! pm-testing robust [--seed <n>] [--pairs <n>] [--threads <n>] [--grid <n>] [--placements <n>] [--corner <n>]
 //!                   [--pair <k> [--toml]] [--json]               the robust run of the intersection of two faces
+//! pm-testing robust --report <file.json>                        the text of the report of an earlier run
 //!
 //! pm-testing library fetch --data <directory>                    download the archives of the library and check them
 //! pm-testing library verify --data <directory>                   check the archives of the library
@@ -56,6 +57,7 @@
 //! default one per processor), or with `--pair` the one pair of that index, whose file of a test of an intersection
 //! `--toml` writes instead, to reproduce a finding. It writes the report as text, or with `--json` every pair as JSON,
 //! and ends with status 1 if a pair has a finding. It runs outside the gate: the default run takes many minutes.
+//! `--report` writes the text of a report an earlier run wrote with `--json`, e.g. the one a nightly run keeps.
 //!
 //! `library` works on the archives of the library in the directory `--data` (the directory of the data set, as the
 //! manifest of the repository names its files). `fetch` downloads the files of the manifest that are not there yet
@@ -363,7 +365,7 @@ fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
 /// A text for the developer if an option is unknown, its value missing or the file of a pair cannot be written.
 fn robust_run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
     let usage = "usage: pm-testing robust [--seed <n>] [--pairs <n>] [--threads <n>] [--grid <n>] [--placements <n>] \
-                 [--corner <n>] [--pair <k> [--toml]] [--json]";
+                 [--corner <n>] [--pair <k> [--toml]] [--json] | --report <file.json>";
     let mut options = RobustOptions::default();
     let (mut json, mut toml) = (false, false);
     while let Some(arg) = args.next() {
@@ -382,6 +384,14 @@ fn robust_run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
             "--pair" => options.only = Some(number()?),
             "--json" => json = true,
             "--toml" => toml = true,
+            "--report" => {
+                let path = args.next().ok_or(format!("--report needs a file; {usage}"))?;
+                let json = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {path}: {e}"))?;
+                let report: robust::RobustReport =
+                    serde_json::from_str(&json).map_err(|e| format!("{path} is no report of a run: {e}"))?;
+                print!("{}", robust::text(&report));
+                return Ok(report.pairs.iter().all(|p| p.findings.is_empty()));
+            }
             _ => return Err(format!("unknown option {arg}; {usage}")),
         }
     }

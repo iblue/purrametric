@@ -59,7 +59,7 @@ use pm_geometric_algorithms::{
 };
 use pm_numerics::{Transform, Vec3};
 use pm_trace::TraceLevel;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use pairs::{Class, Disturbance, Family};
 pub use report::text;
@@ -111,7 +111,7 @@ const WORKER_STACK: usize = 16 << 20;
 const PROGRESS_EVERY: usize = 100;
 
 /// What a run is asked to do.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RobustOptions {
     /// The seed of the pairs.
     pub seed: u64,
@@ -154,7 +154,7 @@ impl RobustOptions {
 }
 
 /// The check a finding violates.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Check {
     /// The sheets of the pair cannot be built: a fault of the generator or of a constructor of the kernel.
     Sheets,
@@ -177,7 +177,7 @@ pub enum Check {
 }
 
 /// A violation of a check by one pair.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Finding {
     /// The check.
     pub check: Check,
@@ -186,7 +186,7 @@ pub struct Finding {
 }
 
 /// A change of the pieces and points of a pair under a disturbance (R4).
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Change {
     /// The disturbance.
     pub disturbance: Disturbance,
@@ -197,7 +197,7 @@ pub struct Change {
 }
 
 /// What an intersection of a pair gives (R1): of its faces, or of their surfaces over the region of the faces.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Outcome {
     /// Nothing was intersected: the sheets cannot be built, or the faces have no common region.
     NotAsked,
@@ -230,7 +230,7 @@ impl Outcome {
 }
 
 /// What one pair gave.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PairResult {
     /// Its index under the seed of the run.
     pub index: usize,
@@ -255,7 +255,7 @@ pub struct PairResult {
 }
 
 /// Which checks ran on a pair.
-#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Checked {
     /// The symmetry (S13), on a result of the faces.
     pub symmetry: bool,
@@ -295,7 +295,7 @@ impl PairResult {
 }
 
 /// A run: what it was asked, how long it took, and per pair what it gave, sorted by index.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RobustReport {
     /// What the run was asked.
     pub options: RobustOptions,
@@ -638,6 +638,9 @@ mod tests {
         });
         assert_eq!(digest(&alone)[0], digest(&one)[4]);
         assert!(text(&one).contains("6 pairs"));
+        let json = serde_json::to_string(&one).expect("a report serializes");
+        let back: RobustReport = serde_json::from_str(&json).expect("and reads back");
+        assert_eq!(text(&back), text(&one));
     }
 
     #[test]
