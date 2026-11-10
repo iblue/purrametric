@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "71b5f160813edfab",
+  "hash": "f3f2d1dca100d9d1",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 24,
       "vertices": 16,
       "genus": 0,
-      "volume": 5582519.081883081,
-      "area": 218052.32435979473,
+      "volume": 5582519.081883942,
+      "area": 218052.32435980797,
       "centroid": [
-        125.47108156848361,
-        -182.92036800365693,
-        -0.000012799542559654292
+        125.47108156848425,
+        -182.92036800368533,
+        -0.000012799542627315447
       ],
       "min": [
         -88.89906353420375,
@@ -51,12 +51,12 @@
       "edges": 24,
       "vertices": 16,
       "genus": 0,
-      "volume": 5582519.081433748,
-      "area": 218052.32433998914,
+      "volume": 5582519.081434634,
+      "area": 218052.32434000273,
       "centroid": [
-        -125.47108157142627,
-        -182.9203679900372,
-        0.0000127938190459774
+        -125.47108157142692,
+        -182.92036799006425,
+        0.000012793819108222748
       ],
       "min": [
         -395.83077947311523,
@@ -135,20 +135,21 @@
     {
       "feature": "Fillet 3",
       "counters": {
-        "BlendSections": 1794,
+        "BlendSections": 2018,
         "Classifications": 184,
-        "CurveEvaluations": 363428,
+        "CurveEvaluations": 382764,
         "CurveSurfaceIntersections": 230,
         "Fits": 50,
         "LeafCopies": 68,
-        "MarchingSteps": 2477,
-        "NewtonSolves": 12745,
-        "NewtonSteps": 12981,
-        "Projections": 15048,
-        "QuadratureIntervals": 2660,
-        "RootSteps": 110165,
-        "SubdivisionPairs": 12882,
-        "SurfaceEvaluations": 292760,
+        "MarchingSteps": 2475,
+        "NewtonSolves": 12920,
+        "NewtonSteps": 13162,
+        "NotConverged": 3,
+        "Projections": 14931,
+        "QuadratureIntervals": 2657,
+        "RootSteps": 112480,
+        "SubdivisionPairs": 13062,
+        "SurfaceEvaluations": 297322,
         "SurfaceIntersections": 28
       }
     }

@@ -6,7 +6,7 @@
     "name": "Fillet 21",
     "error": "Operation.Blend.TooBig"
   },
-  "hash": "fd5369af2de72bce",
+  "hash": "ee416cc519bd3c25",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -149,21 +149,21 @@
     {
       "feature": "Fillet 19",
       "counters": {
-        "BlendSections": 484,
+        "BlendSections": 530,
         "Classifications": 159,
-        "CurveEvaluations": 94559,
+        "CurveEvaluations": 94994,
         "CurveSurfaceIntersections": 250,
         "Fits": 64,
         "LeafCopies": 22,
         "MarchingSteps": 1974,
-        "NewtonSolves": 10510,
-        "NewtonSteps": 13463,
+        "NewtonSolves": 10556,
+        "NewtonSteps": 13559,
         "NotConverged": 36,
         "Projections": 7534,
         "QuadratureIntervals": 1810,
         "RootSteps": 23132,
         "SubdivisionPairs": 1213,
-        "SurfaceEvaluations": 182064,
+        "SurfaceEvaluations": 182840,
         "SurfaceIntersections": 45
       }
     },

@@ -21,22 +21,31 @@
 //! supports: the spline C3 through the exact cross sections at its nodes and their derivatives by u in closed form,
 //! refined where the middle of a span deviates (see [`BlendSurface::fit_over`]). In v the circle is exact.
 //!
-//! **The fit is the datum.** It is built once, over a window of u that its creator names, and does not change
-//! afterwards: no evaluation, bound or intersection builds a cross section. The window holds [t0, t1] (one period for a
-//! closed edge, which repeats); [`BlendSurface::new`] fits [t0, t1], the core, and [`BlendSurface::extended`] gives the
-//! surface over a larger window, a new surface that keeps every chunk of the old one, so that it has the same bits over
-//! the old window, and fits chunks of doubling length beyond each end it moves, each joined C2 to the one before
-//! ([`BLEND_FIRST_CHUNK_DIVISOR`]). The data end where the
-//! window ends ([`DomainLimit::EndOfData`]), or before it where the cross sections end, leave the model space or fold
-//! (the reasons of [`DomainLimit`]); evaluating beyond the end of the data is a violated precondition, never a point of
-//! a fit that grows.
+//! **The fit is the datum.** It is built in chunks that follow from the definition alone: the core over [t0, t1] (one
+//! period for a closed edge, which repeats), and beyond each end chunks of doubling length at ends the definition fixes
+//! ([`BLEND_FIRST_CHUNK_DIVISOR`]), each joined C2 to the one before. A surface holds the core
+//! ([`BlendSurface::new`]) and as many chunks beyond each end as its creator asked for: [`BlendSurface::extended`]
+//! gives the surface over a window, a new value that shares every chunk of the old one and holds the whole chunks up
+//! to the first that reaches the window. No evaluation, bound or intersection builds a cross section. The data end
+//! with the outermost chunk ([`DomainLimit::EndOfData`]), or before its end where the cross sections end, leave the
+//! model space or fold (the reasons of [`DomainLimit`]); evaluating beyond the end of the data is a violated
+//! precondition, never a point of a fit that grows.
 //!
-//! Decision: the window is known before the surface is used beyond its edge. Its creator, the operation of the blend,
-//! knows how far it needs the surface beyond the edge (the reach of its sheet, a few widths of the strip, or the reach
-//! of a search beside it) and extends the surface before it asks there. Rejected: the chunks that grew on demand, of
-//! doubling length, with whoever asked first; the same place had the same bits however far somebody asked, but the
-//! surface was an algorithm, not data: an intersection that evaluated beyond the fitted range fitted a chunk inside its
-//! own time, and the bits of a later surface depended on how its fit had been grown.
+//! Decision: the window is known before the surface is used beyond its edge. Whoever needs the surface beyond its
+//! data (the operation of the blend: the reach of its sheet, a few widths of the strip, or the reach of a search
+//! beside it) extends it before asking there. Rejected: the chunks that grew with whoever evaluated first; the surface
+//! was an algorithm then, not data, and an intersection that evaluated beyond the fitted range fitted a chunk inside
+//! its own time.
+//!
+//! Decision: the chunks are whole, their ends those of the definition, never those of a window. The bits of a surface
+//! are then a function of its definition wherever it has data, whichever windows were asked for and in which order:
+//! two surfaces of one definition are the same surface ([`PartialEq`]), a surface extended twice is the surface
+//! extended once to the wider window, and no window leaves a joint of its own in the fit. Rejected: the last chunk of
+//! an extension cut at the end of its window, which fits no more than is asked (the features of the part tests about
+//! 2 % faster, 16 % fewer exact cross sections), but makes the fit depend on the windows before it: every later
+//! extension starts another chunk at the old end, as short as the two windows differ, with a joint inside the sheet
+//! (the intersections of the round of r = 1 of the edge of a revolved region rounded before split there, RootSteps
+//! 15,232 → 135,478), and a surface differs from its own extension.
 //!
 //! A support by a curve (a cliff edge) has the parameters (s, φ) of [`CurveSupport`] in the system, and its contact curve
 //! lies on the surface of the face whose edge the curve is.
@@ -118,19 +127,17 @@ pub use nearest::BLEND_FOOT_HALVINGS;
 use nearest::SpanIndex;
 pub use tube::{TUBE_CONE_HALVINGS, TUBE_PROOF_HALVINGS};
 
-/// The divisor of the length L of [t0, t1] for the first chunk of an extension of the fit of a blend surface beyond
-/// each end ([`BlendSurface::extended`]): chunk k ≥ 1 is 2ᵏ⁻¹ · L / 4 long and reaches (2ᵏ − 1) · L / 4 beyond the end,
-/// the last chunk of an extension cut at the end of its window.
+/// The divisor of the length L of [t0, t1] for the first chunk of the fit of a blend surface beyond each end
+/// ([`BlendSurface::extended`]): chunk k ≥ 1 is 2ᵏ⁻¹ · L / 4 long and reaches (2ᵏ − 1) · L / 4 beyond the end.
 ///
 /// An operation extends a blend beyond the end of its edge by a few widths of its strip (the reach of its sheet and of
 /// its contact curves). Over the part tests, of 621 ends asked beyond, 35 % asked at most L / 16 (the arc of a lens
 /// rounded with radius 1: 0.03 L) and half at most 0.26 L (the bar rounded with radius 9: 0.09 L and 0.26 L); the far
 /// questions, up to 250 L, come from edges shorter than the width of their strip. A first chunk of L fitted a whole
 /// edge length for a question of 3 % of it: on the lens 92 spans and 1,457 exact cross sections per end, because the
-/// extension runs into a region of strongly turning cross sections half an edge length away. The window now ends the
-/// last chunk, so that only a fit towards a fold within the window pays for a long chunk: the doubling keeps the chunk
-/// that fails there at most twice as long as the stretch before it ([`BlendSurface::extended`]), and the number of
-/// chunks logarithmic in the reach, log₂(4 · d / L + 1) for a reach d beyond the end.
+/// extension runs into a region of strongly turning cross sections half an edge length away. A quarter keeps such a
+/// region out of the usual question. The doubling keeps the number of chunks logarithmic in the reach,
+/// log₂(4 · d / L + 1) for a reach d beyond the end, and the fitted length below twice the reach plus L / 4.
 ///
 /// Decision: 4, measured over the 40 part tests that fitted chunks on demand. Rejected: 1, the cost above. Rejected:
 /// 16, which holds even the questions of 3 % in one chunk but costs more where an extension is used up to its end:
@@ -566,8 +573,8 @@ impl Coordinates<SHAPE_COORDINATES> for SectionShape {
     }
 }
 
-/// A chunk of the fit of a blend surface over [lo, hi] of u: the core over [t0, t1], or a stretch beyond one of its
-/// ends that an extension of the window fitted ([`BlendSurface::extended`]).
+/// A chunk of the fit of a blend surface over [lo, hi] of u: the core over [t0, t1], or the k-th chunk beyond one of
+/// its ends ([`BlendSurface::extended`]).
 ///
 /// Invariant: `spline` is defined over [lo, hi] (for a closed edge one period, which repeats moved by `winding`, zero
 /// otherwise) and deviates from the exact cross sections by `error` ≤ [`crate::FIT_ACCURACY`], measured as |ΔM| +
@@ -588,8 +595,8 @@ pub struct SectionFit {
     error: f64,
     /// Per side (left, right) the largest distance of the contact point the fit carries from the exact one.
     contact_error: [f64; 2],
-    /// Why the cross sections end at the outer side of this chunk before the end of the window it was fitted for;
-    /// empty where it reaches that end.
+    /// Why the cross sections end at the outer side of this chunk before the end the definition fixes for it; empty
+    /// where it reaches that end.
     limit: Option<DomainLimit>,
     /// The spans of the spline with their bounds for the search of the nearest point, built on first use.
     spans: Cache<SpanIndex>,
@@ -801,11 +808,14 @@ struct Fitted {
 /// The chunks of the fit of a blend surface, in the space of its definition: the data of the surface.
 ///
 /// Invariant: `chunks` follow each other along u, each beginning where the one before ends and joined to it C2;
-/// `chunks[core]` is the chunk over [t0, t1] (the whole fit of a closed edge, which has no other). `ends` says per end
-/// of the data, before (0) and beyond (1), why they end there: the limit of the outermost chunk on that side, or
-/// [`DomainLimit::EndOfData`] where it reaches the window it was fitted for, or [`DomainLimit::NoSection`] at a run-out
-/// of [t0, t1]; `ends` empty for a closed edge, whose data repeat. Empty only while [`BlendSurface::new`] builds the core. Never changes once built: an extension builds
-/// new data that share the chunks. Established by [`BlendSurface::new`] and [`BlendSurface::extended`].
+/// `chunks[core]` is the chunk over [t0, t1] (the whole fit of a closed edge, which has no other), and the k-th chunk
+/// beyond it on either side ends where the definition fixes it ([`BlendSurface::chunk_end`]) or before, with its
+/// limit: each chunk follows from the definition and the chunk before it alone. `ends` says per end of the data,
+/// before (0) and beyond (1), why they end there: the limit of the outermost chunk on that side, or
+/// [`DomainLimit::EndOfData`] where that chunk reaches its end and nobody asked beyond it, or
+/// [`DomainLimit::NoSection`] at a run-out of [t0, t1]; `ends` empty for a closed edge, whose data repeat. Empty only
+/// while [`BlendSurface::new`] builds the core. Never changes once built: an extension builds new data that share the
+/// chunks. Established by [`BlendSurface::new`] and [`BlendSurface::extended`].
 ///
 /// # Cost
 /// A pointer per chunk; the chunks are shared by every surface extended from the same one.
@@ -820,8 +830,8 @@ struct BlendFits {
 ///
 /// Invariant: at every u of [t0, t1] there is a cross section touching both supports, the centre on the sides
 /// `centre` of both; the left contact point lies at negative, the right one at positive place on it; the fit covers
-/// [t0, t1] and the window it was extended to as far as the cross sections reach. Established by [`BlendSurface::new`],
-/// which builds the chunk over [t0, t1], and [`BlendSurface::extended`].
+/// [t0, t1] and every window it was extended to as far as the cross sections reach. Established by
+/// [`BlendSurface::new`], which builds the chunk over [t0, t1], and [`BlendSurface::extended`].
 ///
 /// # Cost
 /// About 200 bytes plus the supports and the edge, shared; the fit a few KB per chunk, built with the surface.
@@ -2957,31 +2967,32 @@ impl BlendSurface {
         None
     }
 
-    /// The surface over the window [w0, w1] of u, as far as its cross sections reach: a new surface with every chunk of
-    /// this one, so that it has the same bits wherever this one has data, and on each side where the window reaches
-    /// beyond the end of the data a chunk from that end up to the end of the window, joined C2 to the chunk there
-    /// ([`Self::chunk`]). An end at which the data end for another reason than their window ([`DomainLimit`]) stays
-    /// where it is, and so do the data of a closed edge, which repeat. The extension of the creator of the surface,
-    /// who names the window: the surface itself never grows.
+    /// The surface over the window [w0, w1] of u, as far as its cross sections reach: a new value with every chunk of
+    /// this one, and on each side where the window reaches beyond the end of the data the next chunks up to the first
+    /// that holds the end of the window, each whole, at the end the definition fixes for it ([`Self::chunk_end`]), and
+    /// joined C2 to the chunk before ([`Self::chunk`]). The data so reach the window or beyond it. An end at which the
+    /// data end for a reason of their own ([`DomainLimit`]) stays where it is, and so do the data of a closed edge,
+    /// which repeat. This surface itself where the window asks nothing beyond its data. The extension of whoever needs
+    /// the surface beyond its data, who names the window: the surface itself never grows.
     ///
-    /// Decision: the chunks of an extension double in length outwards, at the ends that [`Self::chunk_end`] fixes from
-    /// the definition, the last one cut at the end of the window. A fit that fails towards a fold of the path of the
-    /// centre then fails in the outermost chunk only, which [`Self::shortened`] shortens at the cost of a few fits of
-    /// its own length: one chunk over the whole stretch beyond the edge fitted the round of r = 55 of a rim that passes
-    /// under a cylinder up to 18.9 before a fold 37.8 beyond the edge, with 11,781 exact cross sections, the feature
-    /// 75 ms slower than with the chunks that grew on demand. Rejected: one chunk per side and extension, the cost
-    /// above; whole chunks up to the first that holds the end of the window, which keep the same bits for every window
-    /// but fit up to twice the stretch asked for (the part tests 3 % slower than cut at the window); chunks of a fixed
-    /// length, which take as many fits for a reach of many lengths of the edge as the doubling takes doublings. An
-    /// operation extends a surface once for each window it names, so that no chunk is cut where a later window goes on:
-    /// such a cut leaves a short chunk and a joint inside the sheet, whose intersections split there (the round of
-    /// r = 1 of the edge of a revolved region rounded before took four times as long, RootSteps 15,232 → 135,478).
+    /// The result follows from the definition and the window alone, whatever was extended before: a surface extended
+    /// to a window and then to a wider one is the surface extended to the wider one at once, and two extensions of one
+    /// surface have the same bits wherever both have data (see the module for the decision).
+    ///
+    /// Decision: the chunks double in length outwards. A fit that fails towards a fold of the path of the centre then
+    /// fails in the outermost chunk only, which [`Self::shortened`] shortens at the cost of a few fits of its own
+    /// length: one chunk over the whole stretch beyond the edge fitted the round of r = 55 of a rim that passes under a
+    /// cylinder up to 18.9 before a fold 37.8 beyond the edge, with 11,781 exact cross sections, the feature 75 ms
+    /// slower than with the doubling chunks. Rejected: chunks of a fixed length, which take as many fits for a reach of
+    /// many lengths of the edge as the doubling takes doublings.
     ///
     /// # Preconditions
-    /// w0 ≤ w1, both finite.
+    /// w0 ≤ w1, both finite, and so is the end of the chunk that holds each: it lies within twice the reach of the
+    /// window beyond [t0, t1] and a quarter of its length.
     ///
     /// # Cost
-    /// The fit of each new chunk ([`Self::chunk`]); a copy of the pointers to the chunks.
+    /// The fit of each new chunk ([`Self::chunk`]), up to twice the stretch the window reaches beyond the data and a
+    /// quarter of [t0, t1]; a copy of the pointers to the chunks. O(1) where the window asks nothing beyond the data.
     pub fn extended(&self, w0: f64, w1: f64) -> BlendSurface {
         assert!(
             w0.is_finite()
@@ -3010,8 +3021,8 @@ impl BlendSurface {
                 if !beyond {
                     break;
                 }
-                let outer = self.chunk_end(ahead, end, wanted);
-                match self.chunk(ahead, &outermost, outer) {
+                let index = if ahead { chunks.len() - core } else { core + 1 };
+                match self.chunk(ahead, &outermost, self.chunk_end(ahead, index)) {
                     Some(chunk) => {
                         ends[k] = Some(chunk.limit.unwrap_or(DomainLimit::EndOfData));
                         if ahead {
@@ -3025,6 +3036,9 @@ impl BlendSurface {
                 }
             }
         }
+        if chunks.len() == self.fits.chunks.len() && ends == self.fits.ends {
+            return self.clone();
+        }
         BlendSurface {
             fits: Arc::new(BlendFits { chunks, core, ends }),
             placed: Arc::new(PlacedValues::default()),
@@ -3032,42 +3046,26 @@ impl BlendSurface {
         }
     }
 
-    /// The outer end of the next chunk of an extension from `end` towards `wanted` (growing u if `ahead`): the first end
-    /// beyond `end` of the chunks that double in length from L / [`BLEND_FIRST_CHUNK_DIVISOR`] beyond [t0, t1] of
-    /// length L, the k-th reaching (2ᵏ − 1) · L / D beyond it, or `wanted` where that lies before. The ends depend only
-    /// on the definition, so that a wider window keeps every whole chunk of a narrower one.
+    /// The outer end of chunk k ≥ 1 beyond [t0, t1] towards growing u (`ahead`) or before it: (2ᵏ − 1) · L / D beyond
+    /// that end of the range of length L, with D [`BLEND_FIRST_CHUNK_DIVISOR`], so that the chunks double in length
+    /// from L / D. The ends depend only on the definition, never on the window somebody asked for.
     ///
     /// # Preconditions
-    /// `wanted` lies beyond `end` by more than the parameter resolution, `end` on the data or at their end.
+    /// k ≥ 1.
     ///
     /// # Cost
-    /// O(log of the reach over L).
-    fn chunk_end(&self, ahead: bool, end: f64, wanted: f64) -> f64 {
+    /// O(k).
+    fn chunk_end(&self, ahead: bool, k: usize) -> f64 {
         let length = self.t1 - self.t0;
-        let (start, sign) = if ahead { (self.t1, 1.0) } else { (self.t0, -1.0) };
-        let mut reach = length / BLEND_FIRST_CHUNK_DIVISOR;
-        loop {
-            let boundary = start + sign * reach;
-            // A boundary within the parameter resolution of the end of the data is that end, not the next one.
-            let past = match compare_parameters(boundary, end) {
-                Comparison::Greater => ahead,
-                Comparison::Less => !ahead,
-                Comparison::Within => false,
-            };
-            let before_wanted = match compare_parameters(boundary, wanted) {
-                Comparison::Less => ahead,
-                Comparison::Greater => !ahead,
-                Comparison::Within => false,
-            };
-            if past {
-                return if before_wanted { boundary } else { wanted };
-            }
-            reach = 2.0 * reach + length / BLEND_FIRST_CHUNK_DIVISOR;
-        }
+        // 2ᵏ by doublings, each exact.
+        let doubled = (0..k).fold(1.0, |n, _| 2.0 * n);
+        let reach = (doubled - 1.0) * length / BLEND_FIRST_CHUNK_DIVISOR;
+        if ahead { self.t1 + reach } else { self.t0 - reach }
     }
 
-    /// The range of u over which the fit has data, [lo, hi]: [t0, t1] and the window it was extended to
-    /// ([`Self::extended`]), as far as the cross sections reach; for a closed edge one period, which repeats.
+    /// The range of u over which the fit has data, [lo, hi]: [t0, t1] and the chunks beyond it that hold the windows
+    /// it was extended to ([`Self::extended`]), as far as the cross sections reach; for a closed edge one period, which
+    /// repeats.
     ///
     /// # Cost
     /// O(1).
@@ -4949,10 +4947,9 @@ impl SurfaceEval for BlendSurface {
 }
 
 impl PartialEq for BlendSurface {
-    /// The same definition and the same chunks of the fit, by their ranges: the fit follows from both. A surface and
-    /// its extension to a larger window differ ([`BlendSurface::extended`]).
+    /// The same definition: the fit follows from it wherever a surface has data ([`BlendSurface::extended`]), so that
+    /// a surface and its extension to a larger window are the same surface.
     fn eq(&self, o: &BlendSurface) -> bool {
-        let chunks = |b: &BlendSurface| b.fits.chunks.iter().flat_map(|c| [c.lo, c.hi]).collect::<Vec<f64>>();
         self.left == o.left
             && self.right == o.right
             && self.section == o.section
@@ -4973,11 +4970,6 @@ impl PartialEq for BlendSurface {
                 &o.placement,
                 "a placement compared as a part of a definition",
             )
-            && equal_exact(
-                &chunks(self),
-                &chunks(o),
-                "the ranges of the chunks as built, which with the definition give the fit",
-            )
     }
 }
 
@@ -4996,7 +4988,7 @@ impl fmt::Debug for BlendSurface {
 }
 
 impl BitHash for BlendSurface {
-    /// The definition (supports, section, edge, range, start and placement) and the ranges of the chunks of the fit.
+    /// The definition: supports, section, edge, range, start and placement.
     fn bit_hash<H: Hasher>(&self, state: &mut H) {
         for support in [&self.left, &self.right] {
             match support {
@@ -5016,10 +5008,6 @@ impl BitHash for BlendSurface {
         self.t1.bit_hash(state);
         self.start.bit_hash(state);
         self.placement.bit_hash(state);
-        for chunk in &self.fits.chunks {
-            chunk.lo.bit_hash(state);
-            chunk.hi.bit_hash(state);
-        }
     }
 }
 
@@ -6449,8 +6437,9 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "evaluated within its data")]
-    fn evaluating_a_blend_surface_beyond_its_window_is_a_violated_precondition() {
-        box_round().extended(-2.0, 12.0).eval(12.1, 0.3);
+    fn evaluating_a_blend_surface_beyond_its_data_is_a_violated_precondition() {
+        // Extended to 12, the data end with their first chunk beyond the range, at 12.5.
+        box_round().extended(-2.0, 12.0).eval(12.6, 0.3);
     }
 
     #[test]
@@ -6753,12 +6742,9 @@ mod tests {
                 let u = lo + (hi - lo) * f64::from(k) / 64.0;
                 assert_eq!(wider.derivatives(u, 0.3, 2), narrow.derivatives(u, 0.3, 2), "at {u}");
             }
-            assert_ne!(wider, narrow, "an extension is another surface");
-            assert_eq!(
-                wider,
-                narrow.extended(t0 - half, t1 + half),
-                "the same extension is the same surface"
-            );
+            // A surface and its extensions are one surface, with data over more or less of it.
+            assert_eq!(wider, narrow, "an extension is the same surface");
+            assert_eq!(wider, b, "and so is the surface over [t0, t1] alone");
         }
         let d = growing()
             .extended(-30.0, 30.0)
@@ -6771,6 +6757,45 @@ mod tests {
             d.range
         );
         assert_eq!(d.limit(SurfaceSide::UMax), None);
+    }
+
+    #[test]
+    fn the_data_of_an_extension_follow_from_the_window_alone_whatever_was_extended_before() {
+        // The round of a box edge over [0, 10]: its chunks end 2.5, 7.5 and 17.5 beyond each end of the range.
+        let b = box_round();
+        // The data hold the whole chunks up to the first that holds the end of the window, not the window alone.
+        for ((w0, w1), data) in [
+            ((0.0, 10.0), (0.0, 10.0)),
+            ((-1.0, 10.0), (-2.5, 10.0)),
+            ((-2.5, 12.5), (-2.5, 12.5)),
+            ((-3.0, 14.0), (-7.5, 17.5)),
+            ((0.0, 18.0), (0.0, 27.5)),
+        ] {
+            assert_eq!(b.extended(w0, w1).data_range(), data, "the window [{w0}, {w1}]");
+        }
+        // Extended in steps, in either order of the sides, or at once: the same chunks, bit for bit.
+        let at_once = b.extended(-3.0, 14.0);
+        let in_steps = b.extended(-1.0, 11.0).extended(-1.0, 14.0).extended(-3.0, 12.0);
+        assert_eq!(in_steps.data_range(), at_once.data_range());
+        let ranges = |s: &BlendSurface| s.fits.chunks.iter().map(|c| (c.lo, c.hi)).collect::<Vec<_>>();
+        assert_eq!(ranges(&in_steps), ranges(&at_once));
+        let (lo, hi) = at_once.data_range();
+        for k in 0..=200 {
+            let u = lo + (hi - lo) * f64::from(k) / 200.0;
+            assert_eq!(
+                in_steps.derivatives(u, 0.3, 2),
+                at_once.derivatives(u, 0.3, 2),
+                "at {u}"
+            );
+        }
+        // A window within the data asks nothing: the same data, not a copy of them.
+        let again = at_once.extended(-5.0, 15.0);
+        assert!(Arc::ptr_eq(&again.fits, &at_once.fits));
+        // An end at which the cross sections end stays where it is: the radius 1 + u / 5 of the growing round reaches 0
+        // at u = −5, in its second chunk before the range.
+        let ended = growing().extended(-30.0, 10.0);
+        assert_eq!(ended.fits.ends[0], Some(DomainLimit::NoSection));
+        assert_eq!(ended.extended(-60.0, 10.0).data_range(), ended.data_range());
     }
 
     /// Places in u from t0 − 12 to t1 + 22 of a blend over [0, 10]: in the core and beyond each end.
@@ -6788,11 +6813,12 @@ mod tests {
     #[test]
     fn the_fit_is_c2_at_every_boundary_of_its_chunks() {
         // The growing radius tilts the cross sections, so that all three curves M, X, Y bend; behind t0 the chunks
-        // run up to where the radius ends. Extended in three steps, so that chunks join chunks as well as the core.
+        // run up to where the radius ends, at u = −5 in the second of them. Extended in three steps, so that chunks
+        // join chunks as well as the core.
         let b = growing().extended(-1.0, 12.0).extended(-3.0, 17.0).extended(-1e3, 1e3);
         assert!(
-            b.fits.core >= 3 && b.fits.chunks.len() - b.fits.core > 3,
-            "at least three chunks behind and ahead of the core"
+            b.fits.core == 2 && b.fits.chunks.len() - b.fits.core > 3,
+            "two chunks behind the core and more than three ahead of it"
         );
         for (k, pair) in b.fits.chunks.windows(2).enumerate() {
             let (inner, outer) = (&pair[0], &pair[1]);

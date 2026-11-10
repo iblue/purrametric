@@ -3702,16 +3702,17 @@ mod tests {
 
     #[test]
     fn a_band_open_on_one_side_ends_at_the_end_of_the_data_of_a_blend_on_that_side_and_fits_nothing() {
-        // A strip around the cross section of the round of a box edge over [0, 10], extended over [−3, 14]: the end
-        // below the chain at u = 5 is that of the data before the edge, the end above that of the data after it; the
-        // fit is data, so asking for either fits nothing.
+        // A strip around the cross section of the round of a box edge over [0, 10], extended over [−3, 14], whose data
+        // end with the chunks that hold that window, at −7.5 and 17.5: the end below the chain at u = 5 is that of the
+        // data before the edge, the end above that of the data after it; the fit is data, so asking for either fits
+        // nothing.
         use crate::tests::{box_round, fits_of};
         let Surface::Blend(round) = box_round() else {
             unreachable!("the round of a box edge is a blend surface")
         };
         let round = Surface::Blend(Arc::new(round.extended(-3.0, 14.0)));
         let whole = round.domain(Box2::unbounded()).range;
-        assert_eq!((whole.min.x, whole.max.x), (-3.0, 14.0));
+        assert_eq!((whole.min.x, whole.max.x), (-7.5, 17.5));
         let chain = winding_chain(1, 5.0);
         let ((below, above), fits) = fits_of(|| {
             (

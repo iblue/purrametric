@@ -104,15 +104,16 @@
     {
       "feature": "Fillet 4",
       "counters": {
-        "BlendSections": 804,
+        "BlendSections": 1034,
         "Classifications": 84,
-        "CurveEvaluations": 26691,
+        "CurveEvaluations": 28658,
         "Fits": 50,
-        "NewtonSolves": 1631,
-        "NewtonSteps": 2164,
+        "MarchingSteps": 16,
+        "NewtonSolves": 1905,
+        "NewtonSteps": 2630,
         "Projections": 1811,
         "RootSteps": 768,
-        "SurfaceEvaluations": 27993
+        "SurfaceEvaluations": 31685
       }
     }
   ]

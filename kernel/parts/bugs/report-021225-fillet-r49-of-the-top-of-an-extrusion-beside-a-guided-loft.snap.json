@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "e836217b14bdd7f4",
+  "hash": "30a9bfa668500f9e",
   "bodies": [
     {
       "name": "Loft 1 · Body()",
@@ -132,20 +132,20 @@
     {
       "feature": "Fillet 6",
       "counters": {
-        "BlendSections": 210,
+        "BlendSections": 266,
         "Classifications": 14,
-        "CurveEvaluations": 63900,
+        "CurveEvaluations": 67347,
         "CurveSurfaceIntersections": 20,
         "Fits": 10,
         "LeafCopies": 16,
-        "NewtonSolves": 376,
-        "NewtonSteps": 260,
+        "NewtonSolves": 432,
+        "NewtonSteps": 335,
         "NotConverged": 16,
         "Projections": 312,
         "QuadratureIntervals": 544,
         "RootSteps": 124,
         "SubdivisionPairs": 326,
-        "SurfaceEvaluations": 35370,
+        "SurfaceEvaluations": 36248,
         "SurfaceIntersections": 10
       }
     },

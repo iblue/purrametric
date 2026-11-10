@@ -12,23 +12,23 @@ procedural.first | start Edge([Vec2 { x: 0.0, y: -4.702707049165604 }, Vec2 { x:
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 20 spans, deviation 3.499e-7, of the contact points 3.499e-7
 fold.declined | SupportChangesShape
-procedural.first | start Edge([Vec2 { x: 0.0, y: 0.8378574654253517 }, Vec2 { x: -83.43378882476406, y: -1.00930548840077 }]), radius 1
+procedural.first | start Edge([Vec2 { x: 0.0, y: 0.8378574654221207 }, Vec2 { x: -83.43378882498017, y: -1.0093054881298826 }]), radius 1
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 20 spans, deviation 2.867e-7, of the contact points 2.887e-7
 fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: 0.0593746868620732, y: 0.6651908864449555 }, Vec2 { x: 0.00021760497120873592, y: 0.8301183518899599 }]), radius 1
-procedural.march | 25 cross sections through the spans of the edge, stopped None
-procedural.fit | 50 spans, deviation 1.595e-7, of the contact points 1.145e-7
+procedural.first | start Edge([Vec2 { x: 0.05937468687611537, y: 0.6651908864447353 }, Vec2 { x: 0.00021760497156972077, y: 0.8301183521407338 }]), radius 1
+procedural.march | 26 cross sections through the spans of the edge, stopped None
+procedural.fit | 50 spans, deviation 3.852e-7, of the contact points 2.988e-7
 fold.symmetry | Rotation(Frame { origin: Vec3 { x: 0.0, y: 100.03747942527617, z: -17.768029804598704 }, x: Vec3 { x: 0.0, y: -0.9864990213549755, z: 0.1637671544164936 }, y: Vec3 { x: -1.0, y: -0.0, z: 0.0 }, z: Vec3 { x: 0.0, y: -0.1637671544164936, z: -0.9864990213549755 }, mirrored: false }), both supports keep their shape: torus R=135.2555650252633 r=61.14509030399424, torus R=111.98037215276963 r=107.25306430720124; r = 1
-fold.section | 2 candidates for the centre, the nearest Some(Vec2 { x: 195.35435260938723, y: -0.33035418862645827 })
-fold.surface | torus R=195.35435260938723 r=1
-fold.facing | normal Vec3 { x: -0.05641363600150753, y: -0.9869922837104091, z: -0.15054478924625916 }, away from the centre Vec3 { x: -0.056413636001506985, y: -0.9869922837104093, z: -0.15054478924625922 }: reversed false
+fold.section | 2 candidates for the centre, the nearest Some(Vec2 { x: 195.35435260938726, y: -0.33035418862644406 })
+fold.surface | torus R=195.35435260938726 r=1
+fold.facing | normal Vec3 { x: -0.056413636001564536, y: -0.9869922837104066, z: -0.15054478924625492 }, away from the centre Vec3 { x: -0.05641363600156416, y: -0.9869922837104067, z: -0.15054478924625492 }: reversed false
 fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: 2.076941809876594, y: 0.8378574652833781 }, Vec2 { x: -0.26578946394576847, y: 0.7997415465107642 }]), radius 1
-procedural.march | 25 cross sections through the spans of the edge, stopped None
-procedural.fit | 50 spans, deviation 1.595e-7, of the contact points 1.145e-7
+procedural.first | start Edge([Vec2 { x: 2.076941809876594, y: 0.837857465312667 }, Vec2 { x: -0.26578946399757136, y: 0.7997415466733642 }]), radius 1
+procedural.march | 26 cross sections through the spans of the edge, stopped None
+procedural.fit | 50 spans, deviation 1.602e-7, of the contact points 1.150e-7
 fold.declined | SupportChangesShape
-procedural.first | start Edge([Vec2 { x: -83.43378883517347, y: -1.0093054753518231 }, Vec2 { x: 2.076941809873252, y: 0.8378574652697175 }]), radius 1
+procedural.first | start Edge([Vec2 { x: -83.43378883561296, y: -1.0093054748008967 }, Vec2 { x: 2.076941809873252, y: 0.8378574652631466 }]), radius 1
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 20 spans, deviation 2.867e-7, of the contact points 2.887e-7
 fold.declined | SupportChangesShape
@@ -38,7 +38,7 @@ procedural.fit | 20 spans, deviation 3.504e-7, of the contact points 3.505e-7
 blend.B1 | blend along circle r=29: normal_reversed false, radius 1, width 1.0000
 blend.B1 | blend along circle r=107.25306430720124: normal_reversed false, radius 1, width 1.0037
 blend.B1 | blend along intersection of blend along circle r=61.14509030399424 and torus R=111.98037215276963 r=107.25306430720124: normal_reversed false, radius 1, width 1.0705
-blend.B1 | torus R=195.35435260938723 r=1: normal_reversed false, radius 1, width 0.3698
+blend.B1 | torus R=195.35435260938726 r=1: normal_reversed false, radius 1, width 0.3698
 blend.B1 | blend along intersection of blend along circle r=61.14509030399424 and torus R=111.98037215276963 r=107.25306430720124: normal_reversed false, radius 1, width 1.0705
 blend.B1 | blend along circle r=107.25306430720124: normal_reversed false, radius 1, width 1.0037
 blend.B1 | blend along circle r=29: normal_reversed false, radius 1, width 1.0000
@@ -48,23 +48,23 @@ procedural.first | start Section(1.5806391987482225, [Vec2 { x: 0.00901305666702
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 2 spans, deviation 2.152e-10, of the contact points 2.522e-10
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(-14.915061395009868, [Vec2 { x: 0.005431577414390805, y: 0.824610998668601 }, Vec2 { x: -83.51977333054492, y: 0.7199165012515885 }]), radius 1
-procedural.march | 4 cross sections through the spans of the edge, stopped None
-procedural.fit | 6 spans, deviation 1.520e-7, of the contact points 5.659e-8
+procedural.first | start Section(-14.915061146821065, [Vec2 { x: 0.005431577414394433, y: 0.8246109986666299 }, Vec2 { x: -83.51977333055069, y: 0.719916501430134 }]), radius 1
+procedural.march | 5 cross sections through the spans of the edge, stopped None
+procedural.fit | 8 spans, deviation 1.206e-8, of the contact points 3.801e-9
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(14.915061389338794, [Vec2 { x: 2.0715102324592456, y: 0.8246109987297033 }, Vec2 { x: -83.51977333176653, y: 0.7199164919654749 }]), radius 1
-procedural.march | 4 cross sections through the spans of the edge, stopped None
-procedural.fit | 6 spans, deviation 1.519e-7, of the contact points 5.659e-8
+procedural.first | start Section(14.91506114102017, [Vec2 { x: 2.071510232459242, y: 0.8246109987256686 }, Vec2 { x: -83.51977333177796, y: 0.7199164923190426 }]), radius 1
+procedural.march | 5 cross sections through the spans of the edge, stopped None
+procedural.fit | 8 spans, deviation 1.205e-8, of the contact points 1.819e-7
 fold.declined | EdgeNotOnSupports
 procedural.first | start Section(1.5806391987558055, [Vec2 { x: -15.97072742296794, y: -39.10830241271428 }, Vec2 { x: 2.067928753206239, y: 1.5804782580139813 }]), radius 1
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 2 spans, deviation 4.420e-11, of the contact points 2.187e-10
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(2.6616931520754017, [Vec2 { x: 0.011576098473923876, y: -3.621587594907063 }, Vec2 { x: 0.7346379012113623, y: -0.7467810832370598 }]), radius 1
+procedural.first | start Section(2.6616931520754017, [Vec2 { x: 0.011576098473923876, y: -3.621587594907063 }, Vec2 { x: 0.7346379012113616, y: -0.7467810832370598 }]), radius 1
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 2 spans, deviation 4.927e-11, of the contact points 2.427e-9
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(2.661693152074921, [Vec2 { x: 0.7346379012115362, y: 0.7467810832448557 }, Vec2 { x: 2.0653657113993296, y: -3.621587594907545 }]), radius 1
+procedural.first | start Section(2.661693152074921, [Vec2 { x: 0.734637901211536, y: 0.7467810832448556 }, Vec2 { x: 2.0653657113993296, y: -3.621587594907545 }]), radius 1
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 2 spans, deviation 1.533e-9, of the contact points 2.542e-9
 blend.B2 | piece 0 side 0 on FaceId(3): []; piece 0 side 1 on FaceId(1): []; piece 1 side 0 on FaceId(3): []; piece 1 side 1 on FaceId(1): []; piece 2 side 0 on FaceId(3): []; piece 2 side 1 on FaceId(30): []; piece 3 side 0 on FaceId(25): []; piece 3 side 1 on FaceId(3): []; piece 4 side 0 on FaceId(3): []; piece 4 side 1 on FaceId(26): []; piece 5 side 0 on FaceId(26): []; piece 5 side 1 on FaceId(3): []; piece 6 side 0 on FaceId(26): []; piece 6 side 1 on FaceId(3): []; piece 7 side 0 on FaceId(18): []; piece 7 side 1 on FaceId(1): []; piece 8 side 0 on FaceId(3): []; piece 8 side 1 on FaceId(1): []; piece 9 side 0 on FaceId(3): []; piece 9 side 1 on FaceId(34): []; piece 10 side 0 on FaceId(26): []; piece 10 side 1 on FaceId(18): []; piece 11 side 0 on FaceId(18): []; piece 11 side 1 on FaceId(28): []; piece 12 side 0 on FaceId(29): []; piece 12 side 1 on FaceId(18): []

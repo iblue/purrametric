@@ -4,8 +4,12 @@ description = "Bug report 2026-11-08-224412 with the round of r = 14 it names: a
 feature = "Fillet 99"
 error = "Operation.Blend.Unclosed"
 
+# The evaluations of the surfaces rose from 153 273 to 168 095 when the chunks of the fit of a blend surface became
+# whole again (their ends those of the definition, not of the window an operation names): the round of Fillet 99 fits
+# 1 345 exact cross sections instead of 1 027, each on the guided loft, in the last chunk of its extensions. The budget
+# follows with the room it had before.
 [budget]
-surface_evaluations = 160000
+surface_evaluations = 180000
 subdivision_pairs = 6400
 marching_steps = 1500
 newton_solves = 14500

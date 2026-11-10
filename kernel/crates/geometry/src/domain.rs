@@ -55,9 +55,9 @@ pub enum DomainLimit {
     /// A blend surface has no cross section beyond: the edge is more tightly curved than the radius, the radius changes
     /// faster than the centre moves, or the radius no longer fits between the supports.
     NoSection,
-    /// The data end here: their creator built them over a window (a blend surface over the window of u its operation
-    /// names), and the object goes on beyond it, but has no data there. Extending is an operation of the creator,
-    /// which builds a new object over a larger window; the object itself never grows.
+    /// The data end here: the object goes on beyond, but nobody asked for data there (a blend surface holds the chunks
+    /// of its fit up to the window its operation named). Extending is an operation of whoever needs more, which gives a
+    /// new value over a larger window with the same bits wherever the old one has data; the object itself never grows.
     EndOfData,
 }
 

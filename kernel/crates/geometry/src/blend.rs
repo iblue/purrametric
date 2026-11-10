@@ -1868,12 +1868,12 @@ impl Blended {
     }
 
     /// The blend over the window [w0, w1] of u: a blend surface extended to it ([`BlendSurface::extended`]), as far as
-    /// its cross sections reach, with the same bits wherever it had data before; a folded blend as it is, whose
-    /// analytic surface reaches along the whole edge. Everything else stays: the reference and the contact points there
-    /// lie on the core of the fit, which the extension keeps.
+    /// its cross sections reach, the same surface with the same bits wherever it had data before; a folded blend as it
+    /// is, whose analytic surface reaches along the whole edge. Everything else stays: the reference and the contact
+    /// points there lie on the core of the fit, which the extension keeps.
     ///
     /// # Preconditions
-    /// w0 ≤ w1, both finite.
+    /// Those of [`BlendSurface::extended`]: w0 ≤ w1, both finite.
     ///
     /// # Cost
     /// That of [`BlendSurface::extended`]; O(1) folded.
