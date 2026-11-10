@@ -507,7 +507,7 @@ impl Search<'_> {
 
     /// The station at u: the nearest place on the arc at u from the fit with its derivatives, see [`Station`].
     fn station(&self, u: f64) -> Station {
-        let fitted = self.blend.fitted(u, 1);
+        let fitted = self.blend.shaped(u, 1);
         let circle = self.blend.section_line(&fitted[0]);
         let (v, free) = circle.nearest_in(self.q, self.region.min.y, self.region.max.y);
         let d = section_derivatives(&fitted, v, 1, circle.chord, |p| p, |d| d);
@@ -526,7 +526,7 @@ impl Search<'_> {
     /// nearest place reduced to u, H_uu − H_uv² / H_vv where v is free and follows u, H_uu where it is held at an end
     /// of the range of v.
     fn slope(&self, u: f64) -> (f64, f64) {
-        let fitted = self.blend.fitted(u, 2);
+        let fitted = self.blend.shaped(u, 2);
         let circle = self.blend.section_line(&fitted[0]);
         let (v, free) = circle.nearest_in(self.q, self.region.min.y, self.region.max.y);
         let ([slope, _], h) =
@@ -884,7 +884,7 @@ mod tests {
             for (k, span) in index.spans.iter().enumerate() {
                 for i in 0..=8 {
                     let u = span.lo + (span.hi - span.lo) * i as f64 / 8.0;
-                    let fitted = fit.spline.derivatives_at(u, 1);
+                    let fitted = fit.shape.derivatives_at(u, 1);
                     for j in 0..32 {
                         let v = TAU * j as f64 / 32.0;
                         let d = section_derivatives(&fitted, v, 1, false, |p| p, |d| d);

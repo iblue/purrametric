@@ -218,6 +218,23 @@ impl<P: VectorSpace> Pieces<P> {
         }
     }
 
+    /// The same pieces with every coefficient mapped by `f`, a linear map of the points (a projection to some of their
+    /// coordinates, a change of their basis): the pieces of the mapped curve over the same breaks. A map that takes
+    /// coordinates as they are gives the same bits where it is evaluated.
+    ///
+    /// # Preconditions
+    /// `f` is linear: f(a + b) = f(a) + f(b) and f(k · a) = k · f(a); otherwise the result is no curve of mapped
+    /// points.
+    ///
+    /// # Cost
+    /// One call of `f` per coefficient; two allocations.
+    pub fn mapped<Q: VectorSpace>(&self, f: impl Fn(P) -> Q) -> Pieces<Q> {
+        Pieces {
+            breaks: self.breaks.clone(),
+            pieces: self.pieces.iter().map(|c| c.map(&f)).collect(),
+        }
+    }
+
     /// The range of t.
     pub fn range(&self) -> (f64, f64) {
         (self.breaks[0], self.breaks[self.breaks.len() - 1])

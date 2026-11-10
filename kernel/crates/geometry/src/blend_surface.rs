@@ -76,7 +76,7 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, MODEL_EXTENT, Newton,
     Placement, Range, SolveError, SymmetricEigen2, Transform, UpperBound, Vec2, Vec3, VectorSpace, atan2,
     bernstein_value_and_slope, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, cos,
-    cos_sin_derivative, equal_exact, is_sliver, larger_exact, largest_exact, same_parameter, sin, sin_cos,
+    cos_sin_derivative_of, equal_exact, is_sliver, larger_exact, largest_exact, same_parameter, sin, sin_cos,
     smaller_exact, solve_small, sqrt, total_order_key,
 };
 use pm_trace::{Counter, Module, Trace, TraceValue};
@@ -477,6 +477,73 @@ impl FitPoint for SectionPoint {
     }
 }
 
+impl SectionPoint {
+    /// The centre and the axes, the part the surface is evaluated from.
+    fn shape(&self) -> SectionShape {
+        SectionShape {
+            centre: self.centre,
+            x: self.x,
+            y: self.y,
+        }
+    }
+}
+
+/// The centre M and the axes X and Y of a cross section of the fit, or their derivatives by u: the part of a
+/// [`SectionPoint`] the surface is evaluated from, without the places of the contact points on the supports.
+///
+/// Decision: the evaluation on a spline of these nine coordinates ([`SectionFit::shape`]), not on that of all
+/// thirteen. Horner's scheme takes each coordinate on its own, so the nine give the same bits, and an evaluation of
+/// the surface, the hottest use of the fit (the quadrature of the mass of a face, the searches of the intersections),
+/// costs nine thirteenths of the arithmetic and moves less: over the part tests the evaluation of the fit was a sixth
+/// of the profile, and copies of its points another sixteenth.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SectionShape {
+    centre: Vec3,
+    x: Vec3,
+    y: Vec3,
+}
+
+impl Add for SectionShape {
+    type Output = SectionShape;
+    fn add(self, o: SectionShape) -> SectionShape {
+        SectionShape {
+            centre: self.centre + o.centre,
+            x: self.x + o.x,
+            y: self.y + o.y,
+        }
+    }
+}
+
+impl Sub for SectionShape {
+    type Output = SectionShape;
+    fn sub(self, o: SectionShape) -> SectionShape {
+        SectionShape {
+            centre: self.centre - o.centre,
+            x: self.x - o.x,
+            y: self.y - o.y,
+        }
+    }
+}
+
+impl Mul<f64> for SectionShape {
+    type Output = SectionShape;
+    fn mul(self, k: f64) -> SectionShape {
+        SectionShape {
+            centre: self.centre * k,
+            x: self.x * k,
+            y: self.y * k,
+        }
+    }
+}
+
+impl VectorSpace for SectionShape {
+    const ZERO: SectionShape = SectionShape {
+        centre: Vec3::ZERO,
+        x: Vec3::ZERO,
+        y: Vec3::ZERO,
+    };
+}
+
 /// A chunk of the fit of a blend surface over [lo, hi] of u: the core over [t0, t1], or a stretch beyond one of its
 /// ends that an extension of the window fitted ([`BlendSurface::extended`]).
 ///
@@ -491,6 +558,9 @@ pub struct SectionFit {
     lo: f64,
     hi: f64,
     spline: Pieces<SectionPoint>,
+    /// The centre and the axes of `spline`, the same pieces of nine of its coordinates, from which the surface is
+    /// evaluated ([`SectionShape`]).
+    shape: Pieces<SectionShape>,
     /// The winding of the parameters on periodic supports per period of a closed edge; zero otherwise.
     winding: SectionPoint,
     error: f64,
@@ -521,6 +591,25 @@ pub struct SectionFit {
 }
 
 impl SectionFit {
+    /// The chunk over [lo, hi] from the fit `fitted` there, ending with `limit` at its outer side.
+    ///
+    /// # Cost
+    /// A copy of nine of the thirteen coordinates of the pieces of the fit.
+    fn new(lo: f64, hi: f64, fitted: Fitted, limit: Option<DomainLimit>) -> SectionFit {
+        SectionFit {
+            lo,
+            hi,
+            shape: fitted.spline.mapped(|p| p.shape()),
+            spline: fitted.spline,
+            winding: fitted.winding,
+            error: fitted.error,
+            contact_error: fitted.contact_error,
+            limit,
+            spans: Cache::new(),
+            hulls: Cache::new(),
+        }
+    }
+
     /// The control points of the spline over [a, b] ([`Pieces::segment_over`]), kept where [a, b] is a whole span.
     ///
     /// # Preconditions
@@ -608,6 +697,9 @@ pub struct BlendSurface {
     /// Per end of [t0, t1] the limit of the cross section where the supports become tangent there, derived from `start`
     /// by [`BlendSurface::new`].
     run_outs: [Option<RunOutSection>; 2],
+    /// Whether u is periodic ([`BlendSurface::is_closed`]), derived from the edge and [t0, t1] by
+    /// [`BlendSurface::new`]: every evaluation asks.
+    closed: bool,
     fits: Arc<BlendFits>,
     placement: Transform,
     /// The values that depend on the placement, kept after their first use; empty for a new placement.
@@ -958,6 +1050,7 @@ impl BlendSurface {
                 [l / larger, r / larger]
             }
         };
+        let edge_period = edge.period();
         let mut surface = BlendSurface {
             left,
             right,
@@ -968,6 +1061,11 @@ impl BlendSurface {
             start,
             length,
             run_outs: [None, None],
+            // An end one period on from the start within the parameter resolution is that end.
+            closed: edge_period.is_some_and(|p| match compare_parameters(t1, t0 + p) {
+                Comparison::Within | Comparison::Greater => true,
+                Comparison::Less => false,
+            }),
             fits: Arc::new(BlendFits::default()),
             placement: Transform::IDENTITY,
             placed: Arc::new(PlacedValues::default()),
@@ -1257,14 +1355,11 @@ impl BlendSurface {
     }
 
     /// Whether u is periodic: the edge is closed and [t0, t1] one period of it.
+    ///
+    /// # Cost
+    /// O(1).
     pub fn is_closed(&self) -> bool {
-        // An end one period on from the start within the parameter resolution is that end.
-        self.edge
-            .period()
-            .is_some_and(|p| match compare_parameters(self.t1, self.t0 + p) {
-                Comparison::Within | Comparison::Greater => true,
-                Comparison::Less => false,
-            })
+        self.closed
     }
 
     /// The surface of a support, 0 left, 1 right.
@@ -1342,7 +1437,7 @@ impl BlendSurface {
     }
 
     /// The cross section of the fitted point `p` as a line of the surface, in the space `p` is in.
-    fn section_line(&self, p: &SectionPoint) -> SectionCircle {
+    fn section_line(&self, p: &SectionShape) -> SectionCircle {
         SectionCircle {
             centre: p.centre,
             x: p.x,
@@ -1721,7 +1816,7 @@ impl BlendSurface {
             line("contact", along().map(|p| carried(&p, 1)).collect()),
         ];
         for p in stations(self.t0, self.t1, DRAWN_STATIONS).map(|u| spline.eval(u)) {
-            let circle = self.section_line(&p);
+            let circle = self.section_line(&p.shape());
             let (v0, v1) = (
                 circle.nearest_place(carried(&p, 0)),
                 circle.nearest_place(carried(&p, 1)),
@@ -2426,7 +2521,7 @@ impl BlendSurface {
     fn carried_contact(&self, p: &SectionPoint, side: usize) -> (ContactPoint, Vec3) {
         let uv = if side == 0 { p.left } else { p.right };
         let position = self.support_position(side, uv);
-        let circle = self.section_line(p);
+        let circle = self.section_line(&p.shape());
         let v = circle.nearest_place(position);
         (ContactPoint { position, uv, v }, circle.at(v))
     }
@@ -2518,17 +2613,7 @@ impl BlendSurface {
                         self.drawn_fit(&fitted.spline),
                     )
                 });
-                Ok(SectionFit {
-                    lo: self.t0,
-                    hi: self.t1,
-                    spline: fitted.spline,
-                    winding: fitted.winding,
-                    error: fitted.error,
-                    contact_error: fitted.contact_error,
-                    limit: None,
-                    spans: Cache::new(),
-                    hulls: Cache::new(),
-                })
+                Ok(SectionFit::new(self.t0, self.t1, fitted, None))
             }
             Err(_) => {
                 let to = match compare_exact(at, self.t0, "the start as given, at t0 or t1 itself") {
@@ -2668,17 +2753,7 @@ impl BlendSurface {
         }
         let (a, b) = range(outer);
         match self.fit_over(a, b, &marched, Some(join), false) {
-            Ok(fitted) => Some(SectionFit {
-                lo: a,
-                hi: b,
-                spline: fitted.spline,
-                winding: fitted.winding,
-                error: fitted.error,
-                contact_error: fitted.contact_error,
-                limit,
-                spans: Cache::new(),
-                hulls: Cache::new(),
-            }),
+            Ok(fitted) => Some(SectionFit::new(a, b, fitted, limit)),
             Err(_) => self.shortened(ahead, inner, outer, &marched, join),
         }
     }
@@ -2734,17 +2809,7 @@ impl BlendSurface {
             known.push(at_end);
             let (lo, hi) = if ahead { (inner, end) } else { (end, inner) };
             if let Ok(fitted) = self.fit_over(lo, hi, &known, Some(join), false) {
-                return Some(SectionFit {
-                    lo,
-                    hi,
-                    spline: fitted.spline,
-                    winding: fitted.winding,
-                    error: fitted.error,
-                    contact_error: fitted.contact_error,
-                    limit: Some(DomainLimit::Singular),
-                    spans: Cache::new(),
-                    hulls: Cache::new(),
-                });
+                return Some(SectionFit::new(lo, hi, fitted, Some(DomainLimit::Singular)));
             }
         }
         None
@@ -2986,11 +3051,33 @@ impl BlendSurface {
     /// u lies within the data ([`Self::data_range`]), within the parameter resolution of its ends: the surface has no
     /// points beyond them, and its domain says so ([`SurfaceEval::domain`]).
     fn fitted(&self, u: f64, order: usize) -> [SectionPoint; 4] {
+        let (chunk, at) = self.located(u);
+        let mut d = chunk.spline.derivatives_at(at, order);
+        if self.is_closed() {
+            d[0] = d[0] + chunk.winding * periods_between(at, u, self.t1 - self.t0);
+        }
+        d
+    }
+
+    /// The centre and the axes of the fitted cross section at u and their derivatives by u up to `order`
+    /// ([`Self::fitted`] without the contact points, [`SectionShape`]), from which the surface is evaluated.
+    ///
+    /// # Preconditions
+    /// As for [`Self::fitted`].
+    fn shaped(&self, u: f64, order: usize) -> [SectionShape; 4] {
+        let (chunk, at) = self.located(u);
+        chunk.shape.derivatives_at(at, order)
+    }
+
+    /// The chunk that holds u and the place of u in it: for a closed edge u reduced to the period of the core, else u
+    /// held to the range of its chunk (within the parameter resolution of an end of the data that end).
+    ///
+    /// # Preconditions
+    /// As for [`Self::fitted`].
+    fn located(&self, u: f64) -> (&SectionFit, f64) {
         let (chunk, reduced) = self.chunk_at(u);
         if self.is_closed() {
-            let mut d = chunk.spline.derivatives_at(reduced, order);
-            d[0] = d[0] + chunk.winding * periods_between(reduced, u, self.t1 - self.t0);
-            return d;
+            return (chunk, reduced);
         }
         let (lo, hi) = self.data_range();
         assert!(
@@ -2998,13 +3085,13 @@ impl BlendSurface {
             "a blend surface is evaluated within its data [{lo}, {hi}], got u = {u}; the data end with {:?}",
             self.fits.ends
         );
-        let u = clamp_exact(
+        let at = clamp_exact(
             reduced,
             chunk.lo,
             chunk.hi,
             "a parameter clamped into the range of a chunk, whose ends are the ends of the fit",
         );
-        chunk.spline.derivatives_at(u, order)
+        (chunk, at)
     }
 
     /// A bound of |S_uv| over [u0, u1] and the whole turn of v: how fast the tangents of the circles turn along u.
@@ -3142,7 +3229,7 @@ impl BlendSurface {
     /// # Cost
     /// One evaluation of the fit.
     fn local_circle(&self, u: f64) -> SectionCircle {
-        self.section_line(&self.fitted(u, 0)[0])
+        self.section_line(&self.shaped(u, 0)[0])
     }
 
     /// The exact cross section at u, in the space of the definition: Newton from the fitted contact points; beyond an
@@ -3251,7 +3338,7 @@ impl BlendSurface {
             let Some(a) = (if self.is_chord() { axis } else { -axis }).normalized() else {
                 return false;
             };
-            let rate = self.fitted(u, 1)[1];
+            let rate = self.shaped(u, 1)[1];
             let wave = Wave::new(rate.centre.dot(a), rate.x.dot(a), rate.y.dot(a));
             let (vl, vr) = (c.contacts[0].v, c.contacts[1].v);
             let forward = if self.is_chord() {
@@ -4225,7 +4312,7 @@ fn nearest_solution(known: &BTreeMap<i64, Solution>, u: f64) -> Solution {
 /// # Cost
 /// A sine and a cosine per order in v, O(order²) operations on vectors, no allocation.
 fn section_derivatives(
-    fitted: &[SectionPoint; 4],
+    fitted: &[SectionShape; 4],
     v: f64,
     order: usize,
     chord: bool,
@@ -4233,17 +4320,20 @@ fn section_derivatives(
     vector: impl Fn(Vec3) -> Vec3,
 ) -> SurfaceDerivatives {
     let mut d = SurfaceDerivatives::new(order);
+    // The sine and the cosine once for all orders; a chord has none.
+    let turn = (!chord).then(|| sin_cos(v));
     for (i, pi) in fitted.iter().enumerate().take(order + 1) {
         for j in 0..=order - i {
-            let mut value = if chord {
-                match j {
+            let mut value = match turn {
+                None => match j {
                     0 => pi.x * v,
                     1 => pi.x,
                     _ => Vec3::ZERO,
+                },
+                Some(sc) => {
+                    let (c, s) = cos_sin_derivative_of(sc, j);
+                    pi.x * c + pi.y * s
                 }
-            } else {
-                let (c, s) = cos_sin_derivative(v, j);
-                pi.x * c + pi.y * s
             };
             if j == 0 {
                 value = value + pi.centre;
@@ -4268,7 +4358,7 @@ fn quarters(vs: &[f64]) -> Vec<(f64, f64)> {
 impl SurfaceEval for BlendSurface {
     /// M(u) + cos v · X(u) + sin v · Y(u) from the fit, with the placement.
     fn eval(&self, u: f64, v: f64) -> Vec3 {
-        let p = self.fitted(u, 0)[0];
+        let p = self.shaped(u, 0)[0];
         if self.is_chord() {
             return self.placement.apply_point(p.centre + p.x * v);
         }
@@ -4279,7 +4369,7 @@ impl SurfaceEval for BlendSurface {
     /// v ([`section_derivatives`]), with the placement.
     fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
         section_derivatives(
-            &self.fitted(u, order),
+            &self.shaped(u, order),
             v,
             order,
             self.is_chord(),
@@ -4308,7 +4398,7 @@ impl SurfaceEval for BlendSurface {
     /// # Cost
     /// One evaluation of the first derivatives of the fit, a sine and a cosine.
     fn area_density(&self, u: f64, v: f64) -> f64 {
-        let [p, rate, ..] = self.fitted(u, 1);
+        let [p, rate, ..] = self.shaped(u, 1);
         let (radius, along_u, along_v) = if self.is_chord() {
             // The normal of the chord away from its centre takes the place of the radius.
             (p.y, rate.centre + rate.x * v, p.x)

@@ -355,7 +355,17 @@ pub fn sin_cos(x: f64) -> (f64, f64) {
 /// with the same argument, which it then merges into one call.
 #[inline]
 pub fn cos_sin_derivative(x: f64, k: usize) -> (f64, f64) {
-    let (s, c) = sin_cos(x);
+    cos_sin_derivative_of(sin_cos(x), k)
+}
+
+/// The k-th derivatives of cosine and sine at an angle whose sine and cosine are `(s, c)` ([`sin_cos`]): what
+/// [`cos_sin_derivative`] gives at that angle, for a caller that asks several orders at one angle and takes the sine
+/// and the cosine once.
+///
+/// # Cost
+/// O(1), no evaluation of a sine.
+#[inline]
+pub fn cos_sin_derivative_of((s, c): (f64, f64), k: usize) -> (f64, f64) {
     match k % 4 {
         0 => (c, s),
         1 => (-s, c),

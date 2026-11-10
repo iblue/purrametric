@@ -45,7 +45,7 @@ mod trigonometric;
 pub use exponential::{exp, exp2, ln, log2, log10, pow};
 pub use inverse::{ACOS_ERROR_ULPS, ASIN_ERROR_ULPS, ATAN2_ERROR_ULPS, acos, asin, atan, atan2};
 pub use root::{cbrt, sqrt};
-pub use trigonometric::{SIN_COS_ERROR_ULPS, cos, cos_sin_derivative, sin, sin_cos, tan};
+pub use trigonometric::{SIN_COS_ERROR_ULPS, cos, cos_sin_derivative, cos_sin_derivative_of, sin, sin_cos, tan};
 
 /// The exponent of the smallest normal `f64`.
 const MIN_EXPONENT: i32 = f64::MIN_EXP - 1;
