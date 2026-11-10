@@ -1,8 +1,12 @@
 description = """
-The plane z = 0 as a bicubic NURBS patch over [0, 1]² with x = u, y = v, against an upright wall through the line
-y = 0.5 + 0.001 · (x − 0.5), a bicubic NURBS patch too (the general way): the branch, the line on z = 0, crosses the line v = 0.5 of the patch, the rim of its first quarters, at 0.06° (a slope of 10⁻³ in the plane).
-Where both patches are leaves, their rims are intersected with the other patch with the reach of the tolerance: the
-branch must not fall between the rims. 1 transversal piece over the whole patch, its ends on the sides x = 0 and x = 1.
+The plane z = 0 as a bicubic NURBS patch over x in [0, 1] and y in [−1.5, 2.5] (u = x, v = (y + 1.5) / 4), against a
+quarter of a cylinder of radius 1 as a rational NURBS patch (the general way), its axis 0.6 above the plane and parallel
+to it, its lower quarter cutting the plane at 53° in the line y = 0.5 + 0.001 · (x − 0.5). The normals of the
+quarter turn by 90° and take in the normal of the plane reversed, so that the subdivision splits both patches, the
+plane first, as the larger, and across its longer side, at v = 0.5; the branch crosses the line v = 0.5 of the plane patch, the rim of its first halves, at 0.06° (a slope of 10⁻³ in the plane). Where both nodes of a
+leaf have patches, their rims are intersected with the patch of the other node with the reach of the tolerance: the
+branch must not fall between the rims. 1 transversal piece over the whole plane patch, its ends on its sides x = 0 and
+x = 1.
 """
 
 [a]
@@ -15,10 +19,10 @@ degree = [3, 3]
 u_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
 v_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
 points = [
-  [[0.0, 0.0, 0.0], [0.0, 0.3333333333333333, 0.0], [0.0, 0.6666666666666666, 0.0], [0.0, 1.0, 0.0]],
-  [[0.3333333333333333, 0.0, 0.0], [0.3333333333333333, 0.3333333333333333, 0.0], [0.3333333333333333, 0.6666666666666666, 0.0], [0.3333333333333333, 1.0, 0.0]],
-  [[0.6666666666666666, 0.0, 0.0], [0.6666666666666666, 0.3333333333333333, 0.0], [0.6666666666666666, 0.6666666666666666, 0.0], [0.6666666666666666, 1.0, 0.0]],
-  [[1.0, 0.0, 0.0], [1.0, 0.3333333333333333, 0.0], [1.0, 0.6666666666666666, 0.0], [1.0, 1.0, 0.0]],
+  [[0.0, -1.5, 0.0], [0.0, -0.16666666666666674, 0.0], [0.0, 1.1666666666666665, 0.0], [0.0, 2.5, 0.0]],
+  [[0.3333333333333333, -1.5, 0.0], [0.3333333333333333, -0.16666666666666674, 0.0], [0.3333333333333333, 1.1666666666666665, 0.0], [0.3333333333333333, 2.5, 0.0]],
+  [[0.6666666666666666, -1.5, 0.0], [0.6666666666666666, -0.16666666666666674, 0.0], [0.6666666666666666, 1.1666666666666665, 0.0], [0.6666666666666666, 2.5, 0.0]],
+  [[1.0, -1.5, 0.0], [1.0, -0.16666666666666674, 0.0], [1.0, 1.1666666666666665, 0.0], [1.0, 2.5, 0.0]],
 ]
 
 [b]
@@ -27,15 +31,14 @@ polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
 
 [b.surface]
 type = "nurbs"
-degree = [3, 3]
-u_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
-v_knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+degree = [1, 2]
+u_knots = [0.0, 0.0, 1.0, 1.0]
+v_knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
 points = [
-  [[-0.25, 0.49925, -0.5], [-0.25, 0.49925, -0.16666666666666669], [-0.25, 0.49925, 0.16666666666666663], [-0.25, 0.49925, 0.5]],
-  [[0.25, 0.49975, -0.5], [0.25, 0.49975, -0.16666666666666669], [0.25, 0.49975, 0.16666666666666663], [0.25, 0.49975, 0.5]],
-  [[0.75, 0.50025, -0.5], [0.75, 0.50025, -0.16666666666666669], [0.75, 0.50025, 0.16666666666666663], [0.75, 0.50025, 0.5]],
-  [[1.25, 0.50075, -0.5], [1.25, 0.50075, -0.16666666666666669], [1.25, 0.50075, 0.16666666666666663], [1.25, 0.50075, 0.5]],
+  [[-0.24920000039999968, -0.3007496000003, -0.4], [-0.2501999999, 0.6992499000000749, -0.4], [-0.2501999999, 0.6992499000000749, 0.6]],
+  [[1.2507999996000003, -0.29924960000030004, -0.4], [1.2498000001, 0.700749900000075, -0.4], [1.2498000001, 0.700749900000075, 0.6]],
 ]
+weights = [[1.0, 0.7071067811865476, 1.0], [1.0, 0.7071067811865476, 1.0]]
 
 [expect]
 pieces = 1
@@ -46,9 +49,9 @@ points = 2
 curve = { type = "line", origin = [0.0, 0.4995, 0.0], direction = [1.0, 0.001, 0.0] }
 range = [0.0, 1.000000499999875]
 
-# The first measurement; the roots of both patches are a leaf.
+# The first measurement (release, under load), the class of 5 ms.
 [budget]
-surface_evaluations = 360
-subdivision_pairs = 1
-newton_solves = 33
+surface_evaluations = 600
+subdivision_pairs = 29
+newton_solves = 49
 time_ms = 10.0
