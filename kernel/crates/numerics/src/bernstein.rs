@@ -301,10 +301,14 @@ pub fn bernstein_product<P: VectorSpace>(f: &[f64], g: &[P], out: &mut [P]) {
 /// its derivatives in x up to `order`: place k of the result is the k-th derivative; those above `order`, or above the
 /// degree, are zero, and the result ends after M places. Horner's scheme on the polynomial and on each derivative.
 ///
-/// Decision: one pass of Horner per order, on a copy of the coefficients, not the generalized scheme that takes all
-/// orders in one pass over a slice. That one has fewer multiplications, but on a quintic of seven coordinates it took
-/// 18 % longer per evaluation of first or second order in an intersection curve (92 against 78 ns, 99 against 84 ns),
-/// the hottest use of this function.
+/// Decision: one pass of Horner per order, not the generalized scheme that takes all orders in one pass over a slice.
+/// That one has fewer multiplications, but on a quintic of seven coordinates it took 18 % longer per evaluation of
+/// first or second order in an intersection curve (92 against 78 ns, 99 against 84 ns), the hottest use of this
+/// function. Each coefficient of the k-th derivative is formed where Horner's scheme takes it, c_{j+k} · (j + k) · … ·
+/// (j + 1) multiplied in the order of k differentiations of the coefficients, so that the result has the bits of
+/// differentiating a copy k times. Rejected: that copy, whose moves of whole arrays of points cost more than the few
+/// products of the low orders asked (a sixteenth of the profile of the part tests on the thirteen coordinates of a
+/// blend).
 ///
 /// # Preconditions
 /// N > 0.
@@ -318,18 +322,15 @@ pub fn power_derivatives<P: VectorSpace, const N: usize, const M: usize>(
 ) -> [P; M] {
     assert!(N > 0, "a polynomial has a coefficient");
     let mut out = [P::ZERO; M];
-    let mut c = *power;
     for (k, slot) in out.iter_mut().enumerate().take(order.min(N - 1) + 1) {
-        // c holds the coefficients of the k-th derivative, of degree n − k.
+        // The k-th derivative has degree n = N − 1 − k and the coefficients c_{j+k} · (j + k) · … · (j + 1).
         let n = N - 1 - k;
-        let mut value = c[n];
+        let coefficient = |j: usize| (j + 1..=j + k).rev().fold(power[j + k], |c, m| c * m as f64);
+        let mut value = coefficient(n);
         for j in (0..n).rev() {
-            value = value * x + c[j];
+            value = value * x + coefficient(j);
         }
         *slot = value;
-        for j in 0..n {
-            c[j] = c[j + 1] * (j + 1) as f64;
-        }
     }
     out
 }

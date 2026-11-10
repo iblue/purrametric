@@ -4362,7 +4362,8 @@ impl SurfaceEval for BlendSurface {
         if self.is_chord() {
             return self.placement.apply_point(p.centre + p.x * v);
         }
-        self.placement.apply_point(p.centre + p.x * cos(v) + p.y * sin(v))
+        let (sin_v, cos_v) = sin_cos(v);
+        self.placement.apply_point(p.centre + p.x * cos_v + p.y * sin_v)
     }
 
     /// ∂uⁱ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + cos⁽ʲ⁾ v · X⁽ⁱ⁾ + sin⁽ʲ⁾ v · Y⁽ⁱ⁾, the derivatives of the fit in u and of the circle in
