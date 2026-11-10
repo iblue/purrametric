@@ -7,9 +7,8 @@ use std::cmp::Ordering;
 use std::hash::Hasher;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box3, Comparison, LINEAR_RESOLUTION, Mat3, PARAMETER_RESOLUTION, Transform, Vec2,
-    Vec3, atan2, ball_half_angle, classify, compare_exact, compare_with_tolerance, cos_sin_derivative, larger_exact,
-    largest_exact, sin_cos,
+    ANGULAR_RESOLUTION, BitHash, Box3, Comparison, LINEAR_RESOLUTION, Mat3, Transform, Vec2, Vec3, atan2,
+    ball_half_angle, classify, compare_exact, cos_sin_derivative, larger_exact, largest_exact, sin_cos,
 };
 
 /// A coordinate system in space: an origin and three unit axes, pairwise perpendicular.
@@ -29,11 +28,11 @@ pub struct Frame {
     mirrored: bool,
 }
 
-/// Asserts that a transform is a rigid motion: scale 1 within [`PARAMETER_RESOLUTION`]. A scaling would change the
-/// length parameters of the geometry and every curve in the parameter plane on it.
+/// Asserts that a transform is a rigid motion ([`Transform::is_rigid`]). A scaling would change the length parameters
+/// of the geometry and every curve in the parameter plane on it.
 pub(crate) fn assert_rigid(t: &Transform) {
     assert!(
-        compare_with_tolerance(t.scale(), 1.0, PARAMETER_RESOLUTION) == Comparison::Within,
+        t.is_rigid(),
         "geometry is transformed by rigid motions only, got the scale {}",
         t.scale()
     );
@@ -132,11 +131,48 @@ impl Frame {
         if self.mirrored { -1.0 } else { 1.0 }
     }
 
+    /// The right-handed frame with the origin and the x and y axes of this one: this frame itself, or for a mirrored
+    /// one the frame with the z axis turned around, z = x × y. For geometry that x and y define alone (a plane, a
+    /// circle, an ellipse): the points at every parameter stay, and the z axis becomes what its users read it as, the
+    /// normal S_u × S_v of the plane and the axis the curve runs counterclockwise about.
+    ///
+    /// # Returns
+    /// A frame that is not mirrored, with σ = 1.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_numerics::{Transform, Vec3};
+    ///
+    /// // Mirrored in the plane x = 0, the frame of the world keeps z but is left-handed: −x × y = −z.
+    /// let world = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let image = world.transformed(&Transform::from_reflection(Vec3::ZERO, Vec3::X));
+    /// assert!(image.is_mirrored());
+    /// let right_handed = image.right_handed();
+    /// assert!(!right_handed.is_mirrored());
+    /// assert_eq!((right_handed.x(), right_handed.y(), right_handed.z()), (-Vec3::X, Vec3::Y, -Vec3::Z));
+    /// assert_eq!(world.right_handed(), world);
+    /// ```
+    pub fn right_handed(&self) -> Frame {
+        if self.mirrored {
+            Frame {
+                z: -self.z,
+                mirrored: false,
+                ..*self
+            }
+        } else {
+            *self
+        }
+    }
+
     /// The image under `t`: the origin with `apply_point`, the axes with `apply_vector`, `mirrored` toggled if `t`
     /// reflects.
     ///
     /// # Preconditions
-    /// `t` is a rigid motion (scale 1 within [`PARAMETER_RESOLUTION`]).
+    /// `t` is a rigid motion ([`Transform::is_rigid`]).
     pub fn transformed(&self, t: &Transform) -> Frame {
         assert_rigid(t);
         Frame {

@@ -77,7 +77,10 @@ pub(crate) fn conic_speed_bound(a: f64, b: f64, t0: f64, t1: f64) -> UpperBound 
 /// The ellipse around the origin of `frame` with the semi-axis `major` a along x and `minor` b along y. Periodic with
 /// 2π.
 ///
-/// Invariant: a ≥ b > 0, both finite. Established by [`Ellipse::new`].
+/// Invariant: a ≥ b > 0, both finite; the frame is right-handed, so the ellipse runs counterclockwise about its z axis.
+/// Established by [`Ellipse::new`].
+///
+/// Decision: an ellipse has no mirrored frame, for the reason a plane has none ([`crate::Plane`]).
 ///
 /// # Cost
 /// 120 bytes, `Copy`.
@@ -89,10 +92,31 @@ pub struct Ellipse {
 }
 
 impl Ellipse {
-    /// The ellipse of `frame` with the semi-axes `major` and `minor`.
+    /// The ellipse about the origin of `frame` in the plane of its x and y axes with the semi-axes `major` along x
+    /// and `minor` along y, C(t) = o + a·cos t·x + b·sin t·y. A mirrored frame is taken right-handed
+    /// ([`Frame::right_handed`]): the same points at the same parameters.
+    ///
+    /// # Parameters
+    /// - `frame`: the centre and the directions x and y of the semi-axes; its z axis is the axis the ellipse runs
+    ///   counterclockwise about, or that axis turned around if the frame is mirrored.
+    /// - `major`: the semi-axis a along x, in model units.
+    /// - `minor`: the semi-axis b along y, in model units.
+    ///
+    /// # Returns
+    /// The ellipse, with a right-handed frame.
     ///
     /// # Preconditions
     /// `major` ≥ `minor` > 0, both finite.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CurveEval, Ellipse, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let ellipse = Ellipse::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 3.0, 1.0);
+    /// assert_eq!(ellipse.eval(0.0), Vec3::new(3.0, 0.0, 0.0));
+    /// assert!(ellipse.eval(std::f64::consts::FRAC_PI_2).dist(Vec3::new(0.0, 1.0, 0.0)) < 1e-12);
+    /// ```
     pub fn new(frame: Frame, major: f64, minor: f64) -> Ellipse {
         assert!(
             compare_exact(major, minor, "semi-axes as given, checked as the invariant of the type") != Ordering::Less
@@ -101,7 +125,11 @@ impl Ellipse {
                 && major.is_finite(),
             "the semi-axes of an ellipse satisfy major >= minor > 0, got {major} and {minor}"
         );
-        Ellipse { frame, major, minor }
+        Ellipse {
+            frame: frame.right_handed(),
+            major,
+            minor,
+        }
     }
 
     /// The frame: origin in the centre, x along the major axis, z the normal of the plane.

@@ -22,9 +22,15 @@ use crate::periodic::single_span;
 use crate::singularity::Singularity;
 use crate::surface::Surface;
 
-/// The whole plane through the origin of `frame`, spanned by its x and y axes. The normal is σ·z.
+/// The whole plane through the origin of `frame`, spanned by its x and y axes. The normal is z.
 ///
-/// Invariant: those of [`Frame`]. Established by [`Plane::new`].
+/// Invariant: those of [`Frame`], and the frame is right-handed: its z axis is the normal S_u × S_v = x × y.
+/// Established by [`Plane::new`].
+///
+/// Decision: a plane has no mirrored frame. Its points and its parameters follow from the origin, x and y alone, so
+/// the z axis of a mirrored frame would be the normal turned around, a second form of the same plane that everyone
+/// reading the z axis as the normal gets wrong. The image of a plane under a reflection keeps its parameters and
+/// turns its normal, as the image of every surface does ([`SurfaceEval::transformed`]).
 ///
 /// # Cost
 /// 104 bytes, `Copy`.
@@ -34,12 +40,32 @@ pub struct Plane {
 }
 
 impl Plane {
-    /// The plane of `frame`.
+    /// The plane through the origin of `frame` spanned by its x and y axes, with them as its parameter axes. A mirrored
+    /// frame is taken right-handed ([`Frame::right_handed`]): the same points at the same parameters.
+    ///
+    /// # Parameters
+    /// - `frame`: the origin (u = v = 0) and the directions of u and v; its z axis is the normal, or the normal
+    ///   turned around if the frame is mirrored.
+    ///
+    /// # Returns
+    /// The plane, with a right-handed frame.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane, SurfaceEval};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let plane = Plane::new(Frame::new(Vec3::new(0.0, 0.0, 2.0), Vec3::Z, Vec3::X).expect("not parallel"));
+    /// assert_eq!(plane.eval(3.0, 4.0), Vec3::new(3.0, 4.0, 2.0));
+    /// assert_eq!(plane.normal(3.0, 4.0), plane.frame().z());
+    /// ```
     pub fn new(frame: Frame) -> Plane {
-        Plane { frame }
+        Plane {
+            frame: frame.right_handed(),
+        }
     }
 
-    /// The frame: origin, the parameter axes x and y, the normal axis z.
+    /// The frame: origin, the parameter axes x and y, the normal z = x × y.
     pub fn frame(&self) -> &Frame {
         &self.frame
     }
@@ -98,7 +124,7 @@ impl SurfaceEval for Plane {
     }
 
     fn normal(&self, _u: f64, _v: f64) -> Vec3 {
-        self.frame.z() * self.frame.sigma()
+        self.frame.z()
     }
 
     fn periods(&self) -> (Option<f64>, Option<f64>) {
@@ -184,15 +210,14 @@ impl AnalyticSurface for Plane {
         true
     }
 
-    /// The normal σ·z, the gradient everywhere.
+    /// The normal z, the gradient everywhere.
     fn gradient_cone(&self, _bounds: &Box3) -> NormalCone {
         NormalCone::rounded(self.normal(0.0, 0.0), 0.0)
     }
 
-    /// σ·h with (a, b, h) the local coordinates of `p`, gradient σ·z. Smooth everywhere.
+    /// h with (a, b, h) the local coordinates of `p`, gradient z. Smooth everywhere.
     fn signed_distance(&self, p: Vec3) -> (f64, Vec3) {
-        let sigma = self.frame.sigma();
-        (sigma * self.frame.local(p).z, self.frame.z() * sigma)
+        (self.frame.local(p).z, self.frame.z())
     }
 
     /// (a, b), the local coordinates of `p`.

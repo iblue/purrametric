@@ -2215,17 +2215,23 @@ mod tests {
     }
 
     #[test]
-    fn the_cylinder_of_a_mirrored_circle_keeps_its_parametrization() {
+    fn the_cylinder_of_a_circle_given_in_a_mirrored_frame_keeps_its_parametrization() {
+        // A circle holds its frame right-handed: given in a mirrored one, it runs the same way about the axis turned
+        // around. Its cylinder stands on that frame, so that u is the parameter of the circle and the normal points
+        // away from the axis; v then runs against the vector.
         let f = frame();
         let mirrored = Frame::from_axes(f.origin(), f.y(), f.x(), f.z());
-        let circle = Curve::Circle(Circle::new(mirrored, 1.0));
+        let circle = Circle::new(mirrored, 1.0);
+        assert_eq!(*circle.frame(), Frame::from_axes(f.origin(), f.y(), f.x(), -f.z()));
+        let curve = Curve::Circle(circle);
         let vector = f.z();
-        let e = extrude(&circle, vector, LINEAR_RESOLUTION);
+        let e = extrude(&curve, vector, LINEAR_RESOLUTION);
         let Surface::Cylinder(c) = &e.surface else {
             panic!("a circle along its axis sweeps a cylinder");
         };
-        assert_eq!(*c, Cylinder::new(mirrored, 1.0));
-        check(&circle, vector, &e, 1e-12);
+        assert_eq!(*c, Cylinder::new(*circle.frame(), 1.0));
+        assert!(!c.frame().is_mirrored());
+        check(&curve, vector, &e, 1e-12);
     }
 
     /// The curve on the surface by its curve in the parameter plane lies on `curve` within the fit over [t0, t1].

@@ -4,7 +4,7 @@
 
 use std::f64::consts::PI;
 
-use pm_numerics::{Box2, Box3, Mat3, Transform, UpperBound, Vec2, Vec3, cos};
+use pm_numerics::{Box2, Box3, Transform, UpperBound, Vec2, Vec3, cos};
 
 use crate::eval::{AnalyticSurface, CurveEval, PCurveEval, SurfaceEval};
 use crate::intersection_curve::{IntersectionCurve, Side, SurfacePair};
@@ -116,10 +116,7 @@ pub(crate) fn motion() -> Transform {
 
 /// A reflection in the plane x = 1.
 pub(crate) fn reflection() -> Transform {
-    Transform::new(
-        Mat3::from_rows(Vec3::new(-1.0, 0.0, 0.0), Vec3::Y, Vec3::Z),
-        Vec3::new(2.0, 0.0, 0.0),
-    )
+    Transform::from_reflection(Vec3::X, Vec3::X)
 }
 
 fn close3(a: Vec3, b: Vec3, scale: f64) -> bool {

@@ -5,9 +5,11 @@
 //! analytically of a sphere; it is therefore no transform but an operation that rebuilds geometry.
 //!
 //! Comparisons with operators: the Gram matrix of the linear part against the definition of a similarity, the factor of
-//! a scale, and the sign of the determinant of a transform that preserves or mirrors.
+//! a scale, and the sign of the determinant of a transform that preserves or mirrors. The scale of a rigid motion is
+//! measured and compared with its tolerance.
 
-use crate::accuracy::ANGULAR_RESOLUTION;
+use crate::accuracy::{ANGULAR_RESOLUTION, PARAMETER_RESOLUTION};
+use crate::compare::{Comparison, compare_with_tolerance};
 use crate::math::sin_cos;
 use crate::matrix3::Mat3;
 use crate::vector::Vec3;
@@ -118,6 +120,47 @@ impl Transform {
         }
     }
 
+    /// The reflection in the plane through `point` with the normal `normal`: p ↦ p − 2 ((p − point) · n) n for the
+    /// unit normal n, the Householder matrix I − 2 n nᵀ as the linear part. Applied twice it is the identity. For a
+    /// normal along an axis of the world the linear part is exact: a diagonal of 1 and one −1.
+    ///
+    /// # Parameters
+    /// - `point`: a point of the mirror plane, in model units; it stays where it is.
+    /// - `normal`: the normal of the mirror plane, of any length and either sense: both senses give the same
+    ///   reflection.
+    ///
+    /// # Returns
+    /// The reflection, a rigid motion that mirrors ([`Transform::is_mirror`]).
+    ///
+    /// # Preconditions
+    /// `normal` is not zero.
+    ///
+    /// # Cost
+    /// O(1), one square root.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Transform, Vec3};
+    ///
+    /// // The plane x = 1: a point two to its right lands two to its left, a point of the plane stays.
+    /// let mirror = Transform::from_reflection(Vec3::new(1.0, 0.0, 0.0), Vec3::X);
+    /// assert_eq!(mirror.apply_point(Vec3::new(3.0, 4.0, 5.0)), Vec3::new(-1.0, 4.0, 5.0));
+    /// assert_eq!(mirror.apply_point(Vec3::new(1.0, 7.0, 0.0)), Vec3::new(1.0, 7.0, 0.0));
+    /// assert!(mirror.is_mirror());
+    /// ```
+    pub fn from_reflection(point: Vec3, normal: Vec3) -> Transform {
+        let Some(n) = normal.normalized() else {
+            panic!("the normal of a mirror plane must not be zero");
+        };
+        // Each row is the axis less twice its part along the normal: a product of zero leaves the entry exactly as
+        // the identity has it.
+        let row = |axis: Vec3, along: f64| axis - n * (2.0 * along);
+        Transform {
+            linear: Mat3::from_rows(row(Vec3::X, n.x), row(Vec3::Y, n.y), row(Vec3::Z, n.z)),
+            translation: n * (2.0 * point.dot(n)),
+        }
+    }
+
     /// The linear part: rotation or reflection times scale.
     pub fn linear(&self) -> Mat3 {
         self.linear
@@ -160,6 +203,29 @@ impl Transform {
     /// The scaling factor s > 0.
     pub fn scale(&self) -> f64 {
         self.linear.column(0).length()
+    }
+
+    /// True if the transform is a rigid motion, a rotation or a reflection with a translation: its scale is 1 within
+    /// [`PARAMETER_RESOLUTION`]. Only a rigid motion keeps the lengths that the parameters of the geometry are, so
+    /// only it carries a curve or a surface into one with the same parametrization.
+    ///
+    /// # Returns
+    /// Whether lengths stay; a reflection is rigid.
+    ///
+    /// # Cost
+    /// O(1), one square root.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Transform, Vec3};
+    ///
+    /// assert!(Transform::from_rotation(Vec3::Z, 0.3).is_rigid());
+    /// assert!(Transform::from_reflection(Vec3::ZERO, Vec3::X).is_rigid());
+    /// // A scaling changes every length.
+    /// assert!(!Transform::from_scale(2.0).is_rigid());
+    /// ```
+    pub fn is_rigid(&self) -> bool {
+        compare_with_tolerance(self.scale(), 1.0, PARAMETER_RESOLUTION) == Comparison::Within
     }
 
     /// The inverse transform. For a similarity the inverse of the linear part is its transpose divided by s².
@@ -250,6 +316,63 @@ mod tests {
         let m = Transform::new(mirror, Vec3::ZERO);
         assert!(m.is_mirror());
         assert_eq!(m.apply_point(Vec3::new(2.0, 1.0, 0.0)), Vec3::new(-2.0, 1.0, 0.0));
+    }
+
+    #[test]
+    fn a_reflection_mirrors_across_its_plane_and_undoes_itself() {
+        let point = Vec3::new(1.0, -2.0, 0.5);
+        let normal = Vec3::new(1.0, 2.0, -2.0);
+        let m = Transform::from_reflection(point, normal);
+        assert!(m.is_mirror());
+        assert!(m.is_rigid());
+        let n = normal.normalized().expect("not zero");
+        // A point of the plane stays, a point off it lands as far behind the plane as it lay in front of it.
+        let in_plane = point + n.cross(Vec3::X) * 3.0;
+        assert!(close(m.apply_point(in_plane), in_plane));
+        let p = Vec3::new(4.0, 0.3, -7.0);
+        let image = m.apply_point(p);
+        assert!(((image - point).dot(n) + (p - point).dot(n)).abs() <= 1e-12);
+        assert!(close(image - n * (image - point).dot(n), p - n * (p - point).dot(n)));
+        assert!(close(m.apply_point(image), p));
+        assert!(close(m.then(&m).apply_point(p), p));
+        // The sense and the length of the normal do not count.
+        assert!(close(
+            Transform::from_reflection(point, normal * -3.0).apply_point(p),
+            image
+        ));
+    }
+
+    #[test]
+    fn a_reflection_in_a_plane_of_the_axes_is_exact() {
+        let m = Transform::from_reflection(Vec3::ZERO, Vec3::Y);
+        assert_eq!(m.linear(), Mat3::from_rows(Vec3::X, -Vec3::Y, Vec3::Z));
+        assert_eq!(m.translation(), Vec3::ZERO);
+        // The general form against the special one: the matrix of the test of `new` with its translation.
+        let general = Transform::from_reflection(Vec3::new(1.0, 5.0, -3.0), Vec3::X);
+        let by_hand = Transform::new(
+            Mat3::from_rows(Vec3::new(-1.0, 0.0, 0.0), Vec3::Y, Vec3::Z),
+            Vec3::new(2.0, 0.0, 0.0),
+        );
+        assert_eq!(general, by_hand);
+    }
+
+    #[test]
+    #[should_panic(expected = "normal of a mirror plane")]
+    fn a_reflection_without_a_normal_is_a_bug() {
+        Transform::from_reflection(Vec3::ZERO, Vec3::ZERO);
+    }
+
+    #[test]
+    fn only_a_motion_without_scale_is_rigid() {
+        let motion = Transform::from_rotation(Vec3::new(1.0, 2.0, 3.0), 0.7)
+            .then(&Transform::from_translation(Vec3::new(5.0, -1.0, 2.0)));
+        assert!(motion.is_rigid());
+        assert!(Transform::IDENTITY.is_rigid());
+        assert!(!motion.then(&Transform::from_scale(1.0 + 1e-6)).is_rigid());
+        assert!(
+            Transform::from_scale(-1.0).is_rigid(),
+            "a point reflection keeps lengths"
+        );
     }
 
     #[test]

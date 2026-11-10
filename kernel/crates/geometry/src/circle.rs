@@ -22,7 +22,11 @@ use crate::periodic::{angle_span_at, angle_spans};
 /// The circle around the origin of `frame` in the plane of x and y, with the given radius, running from x towards y.
 /// Periodic with 2π.
 ///
-/// Invariant: `radius` > 0 and finite. Established by [`Circle::new`].
+/// Invariant: `radius` > 0 and finite; the frame is right-handed, so the circle runs counterclockwise about its z axis.
+/// Established by [`Circle::new`].
+///
+/// Decision: a circle has no mirrored frame, for the reason a plane has none ([`crate::Plane`]): x and y define it
+/// alone, and the z axis of a mirrored frame would be the axis of its sense turned around.
 ///
 /// # Cost
 /// 112 bytes, `Copy`.
@@ -33,17 +37,41 @@ pub struct Circle {
 }
 
 impl Circle {
-    /// The circle of `frame` with `radius`.
+    /// The circle about the origin of `frame` in the plane of its x and y axes with `radius`, C(t) = o + ρ·(cos t·x +
+    /// sin t·y). A mirrored frame is taken right-handed ([`Frame::right_handed`]): the same points at the same
+    /// parameters.
+    ///
+    /// # Parameters
+    /// - `frame`: the centre, the direction x of t = 0 and the direction y of t = π/2; its z axis is the axis the
+    ///   circle runs counterclockwise about, or that axis turned around if the frame is mirrored.
+    /// - `radius`: the radius ρ, in model units.
+    ///
+    /// # Returns
+    /// The circle, with a right-handed frame.
     ///
     /// # Preconditions
     /// `radius` > 0 and finite.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, CurveEval, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let circle = Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 2.0);
+    /// assert_eq!(circle.eval(0.0), Vec3::new(2.0, 0.0, 0.0));
+    /// // A quarter turn on, counterclockwise about z.
+    /// assert!(circle.eval(std::f64::consts::FRAC_PI_2).dist(Vec3::new(0.0, 2.0, 0.0)) < 1e-12);
+    /// ```
     pub fn new(frame: Frame, radius: f64) -> Circle {
         assert!(
             compare_exact(radius, 0.0, "a radius as given, checked as the invariant of the type") == Ordering::Greater
                 && radius.is_finite(),
             "the radius of a circle is positive, got {radius}"
         );
-        Circle { frame, radius }
+        Circle {
+            frame: frame.right_handed(),
+            radius,
+        }
     }
 
     /// The circle about the axis of `frame` at the height `height` along z with the radius `radius`, its axes those of
