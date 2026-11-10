@@ -73,6 +73,13 @@
 //! points of the snapshot are evaluated afterwards. Every run builds the surfaces anew, so that no cache of an earlier
 //! run (the chunks of a fit, the nodes of a traced curve) makes a later one cheaper.
 //!
+//! **Checks of every test.** Besides its expectations every test checks two properties of the intersection that hold
+//! for every pair: the **symmetry**, b with a gives the result of a with b with the roles swapped; and the
+//! **divisibility**, the intersection of the surfaces over the region of the faces and over its two halves, divided at
+//! the middle of the longer side of the range of a, gives the same pieces once those of the halves are joined at the
+//! line of the split. Both compare the topology of the results with their points within the tolerance of the
+//! intersection (see the functions `symmetry` and `divisibility` for what they leave out).
+//!
 //! **Budgets.** The budgets of the tests of the repository are the measurements of their first version: a counter
 //! rounded up to a round number at most 10 % above it, a time rounded up and at least [`crate::PERF_MIN_TIME`]. The
 //! work on the performance of the intersection lowers them step by step, down to the 30 ms a whole round may take.
@@ -93,9 +100,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pm_errors::{Bug, BugPayload};
-use pm_face_algorithms::FaceIntersection;
 use pm_face_algorithms::prelude::*;
-use pm_geometric_algorithms::{BranchEnds, Contact, Hints, IntersectionBranch, IntersectionError, PointKind};
+use pm_face_algorithms::{FaceIntersection, FacePiece};
+use pm_geometric_algorithms::prelude::*;
+use pm_geometric_algorithms::{
+    BranchEnds, Contact, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, PointKind, SearchRegion,
+    SurfaceIntersection,
+};
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, ChainPiece, Circle, Cone, Curve, CurveChain, CurveEval,
     Cylinder, Ellipse, ExtrusionSurface, Frame, GuidedLoftSurface, KnotVector, Law, Line, Line2, LoftAnchor, LoftBlend,
@@ -103,7 +114,7 @@ use pm_geometry::{
     Plane, Sample, SectionMap, Sphere, Surface, SweepSurface, Torus, Twist,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{BitHash, StableHasher, Vec2, Vec3, compare_exact, equal_exact, part_bounds};
+use pm_numerics::{BitHash, Box2, StableHasher, Vec2, Vec3, compare_exact, equal_exact, part_bounds};
 use pm_operations::prelude::*;
 use pm_protocol::testing::{
     FeatureTime, IntersectionOutcome, IntersectionSnapshot, IntersectionTestResult, PieceContact, PieceEnds,
@@ -249,6 +260,35 @@ impl IntersectionTest {
     }
 }
 
+/// Where the parameter range of a is divided for the check of divisibility: at the parameter `at` of the direction
+/// `axis` (0 for u, 1 for v).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Split {
+    axis: usize,
+    at: f64,
+}
+
+impl Split {
+    /// The split of `range` at the middle of its longer side, u on a tie.
+    fn of(range: Box2) -> Split {
+        let size = range.max - range.min;
+        let axis = match compare_exact(size.x, size.y, "sides of a range of parameters, a choice of the check") {
+            Ordering::Less => 1,
+            Ordering::Equal | Ordering::Greater => 0,
+        };
+        Split {
+            axis,
+            at: (range.min.component(axis) + range.max.component(axis)) / 2.0,
+        }
+    }
+
+    /// The halves of `range` on either side of the split, the lower first.
+    fn halves(&self, range: Box2) -> [Box2; 2] {
+        let (low, high) = range.split(self.axis, self.at);
+        [low, high]
+    }
+}
+
 /// One intersection of the faces of a test: its result, or the bug it aborted with; the recording of the trace; the
 /// time of the call.
 struct Intersected {
@@ -269,12 +309,14 @@ impl TestRunner {
 
     /// Builds the sheets of the test and intersects their faces three times, with the trace at `Spans` (the counters
     /// of the result), at `Off` (the time) and at `Full`, each in a world built anew; checks that the three give the
-    /// same result, checks the expectations and the budget, forms the snapshot and compares it with the approved one.
+    /// same result, checks the expectations, the symmetry and the divisibility (see the module) and the
+    /// budget, forms the snapshot and compares it with the approved one.
     ///
     /// # Cost
     /// Three builds of the sheets and three intersections (the one without a trace [`crate::PERF_RUNS`] times in a
     /// release build where the run checks times and the test has a time budget), the third with every event of the
-    /// trace.
+    /// trace; for the checks two builds more, the faces intersected the other way round and their surfaces three times,
+    /// none of them counted or timed.
     pub fn run_intersection(&self, test: &IntersectionTest) -> IntersectionTestResult {
         let failed = |reason: String| IntersectionTestResult {
             test: test.name.clone(),
@@ -314,6 +356,8 @@ impl TestRunner {
             }
         }
         failures.extend(test.file.expect.iter().flat_map(|e| e.violations(&outcome)));
+        failures.extend(symmetry(test, &main));
+        failures.extend(divisibility(test));
         let snapshot = IntersectionSnapshot {
             test: test.name.clone(),
             outcome,
@@ -357,15 +401,377 @@ impl TestRunner {
 /// # Errors
 /// A text for the developer if the sheets cannot be built, or their building aborts.
 fn intersect(test: &IntersectionTest, level: TraceLevel) -> Result<Intersected, String> {
+    ask(test, level, false)
+}
+
+/// Builds the sheets of `test` and intersects a with b, or b with a where `swapped`, once with the trace at `level`,
+/// inside the boundary of bugs; the result of b with a read back with the roles swapped (the known branches swapped on
+/// the way in).
+///
+/// # Errors
+/// A text for the developer if the sheets cannot be built, or their building aborts.
+fn ask(test: &IntersectionTest, level: TraceLevel, swapped: bool) -> Result<Intersected, String> {
     let (world, [a, b]) = Bug::guard(|| test.sheets())
         .map_err(|bug| format!("building the sheets aborts with the bug {:?}: {}", bug.kind, bug.detail))??;
-    let hints = test.hints()?;
+    let mut hints = test.hints()?;
+    let (first, second) = if swapped { (b, a) } else { (a, b) };
+    if swapped {
+        hints.known = hints.known.iter().map(IntersectionBranch::swapped).collect();
+    }
     let start = monotonic_clock();
     let (result, record) = Trace::record(level, INTERSECT.to_string(), monotonic_clock, || {
-        Bug::guard(|| world.face(a).intersect(world.face(b), &hints))
+        Bug::guard(|| world.face(first).intersect(world.face(second), &hints))
     });
     let nanos = monotonic_clock().saturating_sub(start);
+    let result = if swapped {
+        result.map(|r| r.map(swapped_roles))
+    } else {
+        result
+    };
     Ok(Intersected { result, record, nanos })
+}
+
+/// The intersection `x` of two faces with the roles of both swapped: the curves of each piece in the parameter planes
+/// and the parameters of each point.
+fn swapped_roles(x: FaceIntersection) -> FaceIntersection {
+    FaceIntersection {
+        pieces: x
+            .pieces
+            .into_iter()
+            .map(|p| FacePiece {
+                pcurve_a: p.pcurve_b,
+                pcurve_b: p.pcurve_a,
+                ..p
+            })
+            .collect(),
+        points: x
+            .points
+            .into_iter()
+            .map(|p| IntersectionPoint {
+                uv_a: p.uv_b,
+                uv_b: p.uv_a,
+                ..p
+            })
+            .collect(),
+    }
+}
+
+/// The check of symmetry: b with a gives the topology of a with b (`main`, the result read back with the roles
+/// swapped), its points within the tolerance of the intersection ([`Topology`]). Nothing to check where a with b fails,
+/// which the test reports already; b with a must not fail where it does not.
+///
+/// Deviation: the topology within the tolerance, not the same bits. The search makes choices on ties by the order of
+/// the pair (which side is split or enters by its signed distance, which start point is traced first), and b with a
+/// gives other bits than a with b in eleven of the thirteen first tests of the repository, a closed form among them.
+/// One order for every pair at the entry of the intersection makes the bits equal by construction, but it changes
+/// the bits of every intersection asked the other way round, and the cost of the search depends on the order: the
+/// round touching its support took 939 Newton solves instead of 167 with the plane first. Which order the search takes
+/// and how its cost is made independent of it is open; until then the check holds what both orders must share.
+fn symmetry(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
+    let Ok(Ok(given)) = &main.result else {
+        return Vec::new();
+    };
+    let swapped = match ask(test, TraceLevel::Off, true) {
+        Ok(Intersected {
+            result: Ok(Ok(swapped)),
+            ..
+        }) => swapped,
+        Ok(other) => return vec![failure(format!("b with a: {}", summary(&outcome(&other))))],
+        Err(reason) => return vec![failure(format!("b with a: {reason}"))],
+    };
+    let tol = match tolerance(test) {
+        Ok(tol) => tol,
+        Err(reason) => return vec![failure(reason)],
+    };
+    let same = Topology::of(&[given.into()], tol)
+        .and_then(|given| given.matches(&Topology::of(&[(&swapped).into()], tol)?, tol, true));
+    match same {
+        Ok(()) => Vec::new(),
+        Err(reason) => vec![failure(format!("b with a differs from a with b: {reason}"))],
+    }
+}
+
+/// The tolerance with which the faces of `test` are intersected
+/// ([`pm_face_algorithms::FaceAlgorithmsFaceRef::intersection_tolerance`]).
+///
+/// # Errors
+/// A text for the developer if the sheets cannot be built.
+fn tolerance(test: &IntersectionTest) -> Result<f64, String> {
+    let (world, [a, b]) = test.sheets()?;
+    Ok(world.face(a).intersection_tolerance(world.face(b)))
+}
+
+/// The check of divisibility: the intersection of the surfaces of the faces over the region of the intersection of
+/// the faces ([`pm_face_algorithms::FaceAlgorithmsFaceRef::search_region`]), and over the two halves of that region
+/// divided at the middle of the longer side of the range of a ([`Split::of`]); the pieces of both halves joined where
+/// they end at the same point of the line of the split form the topology of the whole, its points within the tolerance
+/// of the intersection ([`Topology`]). Nothing to check where the faces have no region; a failure of the whole or of a
+/// half is one.
+///
+/// Decision: the regions of the surfaces, not halves of the face a. A branch on the line of the split lies on the
+/// boundary of both halves of a face, which the intersection of faces refuses as an edge the questions of the edges
+/// did not find (two squares crossing in a line through the middle of one of them); on the rim of a region it is a
+/// branch as any other.
+///
+/// Deviation: without the points `Touching`. Their place is determined only to the zone of their touch, which the
+/// result does not carry, and a touch on the line of the split is found by both halves: a torus touching a plane on
+/// that line gave a point in each half, 9·10⁻⁵ apart within a zone of 4.5·10⁻³, against one of the whole. Where the
+/// result carries the band in which the surfaces touch, the points become comparable.
+fn divisibility(test: &IntersectionTest) -> Vec<TestFailure> {
+    let checked = || -> Result<(), String> {
+        let (world, [a, b]) = test.sheets()?;
+        let (a, b) = (world.face(a), world.face(b));
+        let hints = test.hints()?;
+        let Some(region) = a.search_region(b, &hints) else {
+            return Ok(());
+        };
+        let tol = a.intersection_tolerance(b);
+        let split = Split::of(region.uv_a);
+        let intersect = |uv_a: Box2| {
+            let region = SearchRegion { uv_a, ..region };
+            Bug::guard(|| a.surface().intersect(b.surface(), &region, &hints, tol))
+                .map_err(|bug| format!("aborts with the bug {:?}", bug.kind))?
+                .map_err(|e| format!("fails with {e:?}"))
+        };
+        let whole = intersect(region.uv_a).map_err(|e| format!("the surfaces over the region: {e}"))?;
+        let [low, high] = split.halves(region.uv_a).map(intersect);
+        let (low, high) = (
+            low.map_err(|e| format!("the surfaces over the lower half: {e}"))?,
+            high.map_err(|e| format!("the surfaces over the upper half: {e}"))?,
+        );
+        let whole = Topology::of(&[(&whole).into()], tol)?;
+        let halves = Topology::of(&[(&low).into(), (&high).into()], tol)?;
+        whole
+            .matches(&halves, tol, false)
+            .map_err(|e| format!("divided at {} = {}: {e}", ["u", "v"][split.axis], split.at))
+    };
+    checked().err().map(failure).into_iter().collect()
+}
+
+/// The topology of an intersection for the checks of symmetry and divisibility: the pieces as edges between their end
+/// points, a point at which one piece of each half of a divided region ends (and that is no point of the
+/// hints: the end of a piece at the line of the split) dissolved into the edge through it; the closed pieces and the
+/// cycles of edges counted; the points that end no piece kept, the points `Touching` apart.
+#[derive(Debug, Default)]
+struct Topology {
+    closed: usize,
+    edges: Vec<[Vec3; 2]>,
+    isolated: Vec<Vec3>,
+    touches: Vec<Vec3>,
+}
+
+/// What a [`Topology`] reads of an intersection of faces or of surfaces: the ends of its pieces and its points.
+struct Ends<'x> {
+    /// Per piece its ends and its point at the middle of its range.
+    pieces: Vec<(BranchEnds, Vec3)>,
+    points: &'x [IntersectionPoint],
+}
+
+impl<'x> From<&'x FaceIntersection> for Ends<'x> {
+    fn from(x: &'x FaceIntersection) -> Ends<'x> {
+        Ends {
+            pieces: x
+                .pieces
+                .iter()
+                .map(|p| (p.ends, p.curve.eval((p.t0 + p.t1) / 2.0)))
+                .collect(),
+            points: &x.points,
+        }
+    }
+}
+
+impl<'x> From<&'x SurfaceIntersection> for Ends<'x> {
+    fn from(x: &'x SurfaceIntersection) -> Ends<'x> {
+        Ends {
+            pieces: x
+                .branches
+                .iter()
+                .map(|b| (b.ends, b.curve.eval((b.t0 + b.t1) / 2.0)))
+                .collect(),
+            points: &x.points,
+        }
+    }
+}
+
+/// A point of a [`Topology`] while it is formed: its position, whether it is a point of the hints or a point
+/// `Touching`, and per part of the intersection how many pieces end there.
+#[derive(Debug)]
+struct TopologyNode {
+    position: Vec3,
+    hint: bool,
+    touching: bool,
+    ends: [usize; 2],
+}
+
+impl TopologyNode {
+    /// True if the node is the end of one piece of each half and no point of the hints: a piece of the whole crosses
+    /// the line of the split there.
+    fn dissolved(&self) -> bool {
+        !self.hint && self.ends == [1, 1]
+    }
+}
+
+impl Topology {
+    /// The topology of the intersections `parts`: one whole, or the two halves of a divided region, joined where a
+    /// piece of each ends at the same point; points within `tol` of each other are one.
+    ///
+    /// # Preconditions
+    /// One or two parts.
+    ///
+    /// # Errors
+    /// A text for the developer where a chain of joined pieces does not have two ends or none.
+    fn of(parts: &[Ends<'_>], tol: f64) -> Result<Topology, String> {
+        assert!(
+            (1..=2).contains(&parts.len()),
+            "a topology of one whole or two halves, got {} parts",
+            parts.len()
+        );
+        let mut topology = Topology::default();
+        let mut nodes: Vec<TopologyNode> = Vec::new();
+        let mut edges: Vec<[usize; 2]> = Vec::new();
+        // Per edge the part it comes from and the point at its middle.
+        let mut from: Vec<(usize, Vec3)> = Vec::new();
+        for (k, x) in parts.iter().enumerate() {
+            let mut node = |p: &IntersectionPoint, end: usize| {
+                let i = match nodes.iter().position(|q| p.position.coincides(q.position, tol)) {
+                    Some(i) => i,
+                    None => {
+                        nodes.push(TopologyNode {
+                            position: p.position,
+                            hint: false,
+                            touching: false,
+                            ends: [0, 0],
+                        });
+                        nodes.len() - 1
+                    }
+                };
+                nodes[i].hint |= p.hint.is_some();
+                nodes[i].touching |= p.kind == PointKind::Touching;
+                nodes[i].ends[k] += end;
+                i
+            };
+            let mut ended = vec![false; x.points.len()];
+            for &(ends, middle) in &x.pieces {
+                match ends {
+                    BranchEnds::Closed => topology.closed += 1,
+                    BranchEnds::Open(s, e) => {
+                        (ended[s], ended[e]) = (true, true);
+                        edges.push([node(&x.points[s], 1), node(&x.points[e], 1)]);
+                        from.push((k, middle));
+                    }
+                }
+            }
+            for (p, _) in x.points.iter().zip(&ended).filter(|(_, ended)| !**ended) {
+                node(p, 0);
+            }
+        }
+        // A branch along the line of the split lies in both halves: a piece of the upper half with the ends and the
+        // middle of a piece of the lower half is that piece once.
+        let (mut kept, mut taken) = (vec![true; edges.len()], vec![false; edges.len()]);
+        for f in (0..edges.len()).filter(|&f| from[f].0 == 1) {
+            let same = |e: &usize| {
+                let [(p, q), (r, t)] = [edges[*e], edges[f]].map(|[x, y]| (x.min(y), x.max(y)));
+                from[*e].0 == 0 && !taken[*e] && (p, q) == (r, t) && from[*e].1.coincides(from[f].1, tol)
+            };
+            if let Some(e) = (0..edges.len()).find(same) {
+                (taken[e], kept[f]) = (true, false);
+                for n in edges[f] {
+                    nodes[n].ends[1] -= 1;
+                }
+            }
+        }
+        let edges: Vec<[usize; 2]> = edges
+            .into_iter()
+            .zip(kept)
+            .filter(|(_, k)| *k)
+            .map(|(e, _)| e)
+            .collect();
+        // The chains of edges through the dissolved nodes, each named by the edge of the least index in it.
+        let mut chain: Vec<usize> = (0..edges.len()).collect();
+        let root = |chain: &[usize], mut i: usize| {
+            while chain[i] != i {
+                i = chain[i];
+            }
+            i
+        };
+        for n in (0..nodes.len()).filter(|&n| nodes[n].dissolved()) {
+            let incident: Vec<usize> = (0..edges.len()).filter(|&e| edges[e].contains(&n)).collect();
+            // One edge of each half; an edge that ends at the node both ways would be one half's.
+            let [e, f] = incident[..] else {
+                unreachable!("a dissolved node ends one piece of each half")
+            };
+            let (x, y) = (root(&chain, e), root(&chain, f));
+            chain[x.max(y)] = x.min(y);
+        }
+        for c in (0..edges.len()).filter(|&e| root(&chain, e) == e) {
+            let ends: Vec<usize> = (0..edges.len())
+                .filter(|&e| root(&chain, e) == c)
+                .flat_map(|e| edges[e])
+                .filter(|&n| !nodes[n].dissolved())
+                .collect();
+            match ends[..] {
+                [] => topology.closed += 1,
+                [s, e] => topology.edges.push([nodes[s].position, nodes[e].position]),
+                _ => {
+                    let at: Vec<Vec3> = ends.iter().map(|&n| nodes[n].position).collect();
+                    return Err(format!("a chain of pieces with the ends {at:?}"));
+                }
+            }
+        }
+        for n in nodes.iter().filter(|n| n.ends == [0, 0]) {
+            if n.touching && !n.hint {
+                topology.touches.push(n.position);
+            } else {
+                topology.isolated.push(n.position);
+            }
+        }
+        Ok(topology)
+    }
+
+    /// Ok where `other` has as many closed pieces as this one, and its edges and the points that end no piece are
+    /// those of this one, each within `tol`; the points `Touching` among them only where `touches`.
+    ///
+    /// # Errors
+    /// A text for the developer naming the first difference.
+    fn matches(&self, other: &Topology, tol: f64, touches: bool) -> Result<(), String> {
+        if self.closed != other.closed {
+            return Err(format!("{} closed pieces instead of {}", other.closed, self.closed));
+        }
+        let mut left: Vec<[Vec3; 2]> = other.edges.clone();
+        for &[p, q] in &self.edges {
+            let found = left.iter().position(|&[r, s]| {
+                (p.coincides(r, tol) && q.coincides(s, tol)) || (p.coincides(s, tol) && q.coincides(r, tol))
+            });
+            match found {
+                Some(i) => {
+                    left.remove(i);
+                }
+                None => return Err(format!("no piece from {p:?} to {q:?}")),
+            }
+        }
+        if let Some([p, q]) = left.first() {
+            return Err(format!("a piece from {p:?} to {q:?} more"));
+        }
+        let points = [
+            (&self.isolated, &other.isolated, true),
+            (&self.touches, &other.touches, touches),
+        ];
+        for (mine, theirs, _) in points.into_iter().filter(|(.., compared)| *compared) {
+            let mut left = theirs.clone();
+            for p in mine {
+                match left.iter().position(|q| p.coincides(*q, tol)) {
+                    Some(i) => {
+                        left.remove(i);
+                    }
+                    None => return Err(format!("no point at {p:?}")),
+                }
+            }
+            if let Some(p) = left.first() {
+                return Err(format!("a point at {p:?} more"));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The result of an intersection as the snapshot keeps it.
@@ -487,6 +893,17 @@ fn hash(x: &Intersected) -> String {
     format!("{:016x}", h.finish())
 }
 
+/// The outcome `o` in a few words: the counts of pieces and points, or the failure.
+fn summary(o: &IntersectionOutcome) -> String {
+    match o {
+        IntersectionOutcome::Intersected { pieces, points } => {
+            format!("{} pieces, {} points", pieces.len(), points.len())
+        }
+        IntersectionOutcome::Failed { error, .. } => format!("fails with {error}"),
+        IntersectionOutcome::Bug { kind } => format!("aborts with the bug {kind}"),
+    }
+}
+
 /// What differs between the new snapshot and the approved one, and the counters that grew beyond their tolerance.
 /// Without an approved snapshot the only change is `new`.
 fn compare(new: &IntersectionSnapshot, approved: Option<&IntersectionSnapshot>) -> (Vec<String>, Vec<TestFailure>) {
@@ -494,13 +911,6 @@ fn compare(new: &IntersectionSnapshot, approved: Option<&IntersectionSnapshot>) 
         return (vec!["new".to_string()], vec![]);
     };
     let mut changes = Vec::new();
-    let summary = |o: &IntersectionOutcome| match o {
-        IntersectionOutcome::Intersected { pieces, points } => {
-            format!("{} pieces, {} points", pieces.len(), points.len())
-        }
-        IntersectionOutcome::Failed { error, .. } => format!("fails with {error}"),
-        IntersectionOutcome::Bug { kind } => format!("aborts with the bug {kind}"),
-    };
     let (was, is) = (summary(&old.outcome), summary(&new.outcome));
     if was != is {
         changes.push(format!("{was} → {is}"));
@@ -1492,6 +1902,114 @@ mod tests {
             assert_eq!(built, kind);
         }
         fs::remove_dir_all(&dir).expect("removes");
+    }
+
+    #[test]
+    fn a_range_is_divided_at_the_middle_of_its_longer_side() {
+        let range = |x0: f64, y0: f64, x1: f64, y1: f64| Box2::new(Vec2::new(x0, y0), Vec2::new(x1, y1));
+        let wide = range(0.0, -1.0, 10.0, 1.0);
+        let split = Split::of(wide);
+        assert_eq!((split.axis, split.at), (0, 5.0));
+        assert_eq!(
+            split.halves(wide),
+            [range(0.0, -1.0, 5.0, 1.0), range(5.0, -1.0, 10.0, 1.0)]
+        );
+        let tall = Split::of(range(0.0, 0.0, 1.0, 4.0));
+        assert_eq!((tall.axis, tall.at), (1, 2.0));
+        // On a tie u.
+        assert_eq!(Split::of(range(0.0, 0.0, 2.0, 2.0)).axis, 0);
+    }
+
+    /// The point `p` of an intersection, on no hint.
+    fn point(p: Vec3, kind: PointKind) -> IntersectionPoint {
+        IntersectionPoint {
+            position: p,
+            uv_a: Vec2::ZERO,
+            uv_b: Vec2::ZERO,
+            kind,
+            hint: None,
+        }
+    }
+
+    /// An intersection of faces of the pieces from `from` through `via` to `to` (quadratic curves through `via` at the
+    /// middle of their range) between its points, or of a closed piece where `from` and `to` are the same, and the
+    /// points `Touching` of `touches`.
+    fn pieces(ends: &[(Vec3, Vec3, Vec3)], touches: &[Vec3]) -> FaceIntersection {
+        let mut x = FaceIntersection::default();
+        let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("clamped knots"));
+        for &(from, via, to) in ends {
+            // The quadratic Bézier curve through `via` at the middle: B(1/2) = (P₀ + 2 P₁ + P₂) / 4. A closed piece is
+            // only counted; its curve runs straight from `from` to `via`.
+            let (control, end) = if from == to {
+                ((from + via) * 0.5, via)
+            } else {
+                (via * 2.0 - (from + to) * 0.5, to)
+            };
+            let curve = NurbsCurve::new(knots.clone(), vec![from, control, end], Vec::new()).expect("a quadratic");
+            let piece_ends = if from == to {
+                BranchEnds::Closed
+            } else {
+                x.points.push(point(from, PointKind::Boundary(None)));
+                x.points.push(point(to, PointKind::Boundary(None)));
+                BranchEnds::Open(x.points.len() - 2, x.points.len() - 1)
+            };
+            x.pieces.push(FacePiece {
+                curve: Curve::Nurbs(Arc::new(curve)),
+                pcurve_a: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+                pcurve_b: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+                t0: 0.0,
+                t1: 1.0,
+                ends: piece_ends,
+                contact: Contact::Transversal,
+                deviation: 0.0,
+                known: None,
+            });
+        }
+        x.points.extend(touches.iter().map(|&p| point(p, PointKind::Touching)));
+        x
+    }
+
+    #[test]
+    fn the_pieces_of_two_halves_joined_at_the_split_have_the_topology_of_the_whole() {
+        const TOL: f64 = 1e-5;
+        let topology = |parts: &[&FaceIntersection]| {
+            let ends: Vec<Ends<'_>> = parts.iter().map(|&x| x.into()).collect();
+            Topology::of(&ends, TOL).expect("a topology")
+        };
+        let at = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+        let (p, q, r) = (at(0.0, 0.0), at(1.0, 0.0), at(2.0, 0.0));
+        let whole = topology(&[&pieces(&[(p, q, r)], &[])]);
+        let (low, high) = (
+            pieces(&[(p, at(0.5, 0.0), q)], &[]),
+            pieces(&[(q, at(1.5, 0.0), r)], &[]),
+        );
+        let halves = topology(&[&low, &high]);
+        assert_eq!(halves.edges.len(), 1);
+        assert!(whole.matches(&halves, TOL, true).is_ok());
+        // A gap at the split: the halves end apart, two pieces where the whole has one.
+        let apart = pieces(&[(at(1.0, 1e-3), at(1.5, 0.0), r)], &[]);
+        assert!(whole.matches(&topology(&[&low, &apart]), TOL, true).is_err());
+        // A loop across the split: two pieces of the halves that close.
+        let (s, t) = (at(1.0, 1.0), at(1.0, -1.0));
+        let loop_halves = topology(&[
+            &pieces(&[(s, at(0.0, 0.0), t)], &[]),
+            &pieces(&[(t, at(2.0, 0.0), s)], &[]),
+        ]);
+        assert_eq!((loop_halves.closed, loop_halves.edges.len()), (1, 0));
+        assert!(
+            topology(&[&pieces(&[(p, q, p)], &[])])
+                .matches(&loop_halves, TOL, true)
+                .is_ok()
+        );
+        // A piece along the line of the split, in both halves, is one piece.
+        let along = pieces(&[(s, q, t)], &[]);
+        let both = topology(&[&along, &along]);
+        assert_eq!((both.closed, both.edges.len()), (0, 1));
+        assert!(topology(&[&along]).matches(&both, TOL, true).is_ok());
+        // Points `Touching` count only where asked for.
+        let touched = topology(&[&pieces(&[(p, q, r)], &[s])]);
+        assert!(touched.matches(&halves, TOL, false).is_ok());
+        assert!(touched.matches(&halves, TOL, true).is_err());
     }
 
     #[test]

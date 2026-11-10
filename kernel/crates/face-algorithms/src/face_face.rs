@@ -46,7 +46,7 @@ fn pair_tolerance(a: f64, b: f64) -> f64 {
     larger_tolerance(a, b) + LINEAR_RESOLUTION
 }
 
-/// See [`crate::FaceAlgorithmsFaceRef::intersect`].
+/// See [`crate::FaceAlgorithmsFaceRef::search_region`], with the tolerance `tol` of the pair ([`tolerance`]).
 ///
 /// The range in space of the search is the common part of the boxes of both faces, each grown by the tolerance; if
 /// that is empty, the box of the points `through` grown by the tolerance. Decision (the boxes were intersected first
@@ -60,23 +60,31 @@ fn pair_tolerance(a: f64, b: f64) -> f64 {
 /// boxes decide by an ulp whether the faces are searched; dropping pieces that short, which hides a contradiction
 /// where a piece lies along an edge; and growing the boxes of the faces themselves, which every other search reads as
 /// well.
-pub(crate) fn intersect(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints) -> Result<FaceIntersection, IntersectionError> {
-    Trace::count(Counter::FaceIntersections, 1);
-    let (through, known) = (&hints.through, &hints.known);
-    let tol = tolerance(a, b);
+pub(crate) fn search_region(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints, tol: f64) -> Option<SearchRegion> {
     let space = a.space_box().expanded(tol).intersection(&b.space_box().expanded(tol));
-    if space.is_empty() && known.is_empty() && through.is_empty() {
-        return Ok(FaceIntersection::default());
+    if space.is_empty() && hints.known.is_empty() && hints.through.is_empty() {
+        return None;
     }
     let space = if space.is_empty() {
-        Box3::from_points(through.iter().copied()).expanded(tol)
+        Box3::from_points(hints.through.iter().copied()).expanded(tol)
     } else {
         space
     };
-    let region = SearchRegion {
+    Some(SearchRegion {
         uv_a: a.uv_box(),
         uv_b: b.uv_box(),
         space,
+    })
+}
+
+/// See [`crate::FaceAlgorithmsFaceRef::intersect`]: the intersection of the surfaces over the region of
+/// [`search_region`], its pieces kept by the faces.
+pub(crate) fn intersect(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints) -> Result<FaceIntersection, IntersectionError> {
+    Trace::count(Counter::FaceIntersections, 1);
+    let known = &hints.known;
+    let tol = tolerance(a, b);
+    let Some(region) = search_region(a, b, hints, tol) else {
+        return Ok(FaceIntersection::default());
     };
     let x = a.surface().intersect(b.surface(), &region, hints, tol)?;
     let mut pieces = Vec::new();

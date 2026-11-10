@@ -12,7 +12,7 @@ use pm_geometry::{
     Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, Surface, Torus,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, Range, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, LaneSpec, LoopSpec, VertexId, World};
 
@@ -1297,6 +1297,36 @@ fn a_point_just_beyond_a_corner_has_the_same_class_in_every_periodic_copy() {
             }
         }
     }
+}
+
+#[test]
+fn two_faces_are_searched_over_their_ranges_and_the_common_part_of_their_boxes_with_their_tolerance() {
+    let mut world = World::new();
+    let square =
+        |world: &mut World, lo: f64, hi: f64| polygon_sheet(world, &[&[(lo, lo), (hi, lo), (hi, hi), (lo, hi)]]);
+    let (a, b, apart) = (
+        square(&mut world, 0.0, 1.0),
+        square(&mut world, 0.5, 2.0),
+        square(&mut world, 3.0, 4.0),
+    );
+    let (fa, fb) = (world.face(a), world.face(b));
+    // Edges without a tolerance of their own have the linear resolution; the pair adds it once more.
+    let tol = fa.intersection_tolerance(fb);
+    assert_eq!(tol, 2.0 * LINEAR_RESOLUTION);
+    let region = fa.search_region(fb, &Hints::default()).expect("overlapping boxes");
+    assert_eq!((region.uv_a, region.uv_b), (fa.uv_box(), fb.uv_box()));
+    let common = Box3::new(Vec3::new(0.5, 0.5, 0.0), Vec3::new(1.0, 1.0, 0.0)).expanded(tol);
+    assert!(region.space.min.dist(common.min) < 1e-15 && region.space.max.dist(common.max) < 1e-15);
+    // Apart: nothing to search, unless a point of the hints gives the place.
+    let fc = world.face(apart);
+    assert!(fa.search_region(fc, &Hints::default()).is_none());
+    let at = Vec3::new(2.0, 2.0, 0.0);
+    let hinted = Hints {
+        through: vec![at],
+        ..Hints::default()
+    };
+    let region = fa.search_region(fc, &hinted).expect("a point of the hints");
+    assert!(region.space.contains(at) && region.space.diagonal() < 4.0 * tol);
 }
 
 #[test]

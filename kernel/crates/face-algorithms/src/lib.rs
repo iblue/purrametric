@@ -37,7 +37,7 @@ pub use lanes::LaneIndex;
 
 use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveIntersection, GeometricAlgorithmsCurve, Hints, IntersectionBranch, IntersectionError,
-    IntersectionPoint, Orientation,
+    IntersectionPoint, Orientation, SearchRegion,
 };
 use pm_geometry::{Curve, Line, PCurve, Plane};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3, floored_tolerance};
@@ -457,6 +457,24 @@ pub trait FaceAlgorithmsFaceRef {
     /// contradict each other).
     fn intersect(self, other: FaceRef<'_>, hints: &Hints) -> Result<FaceIntersection, IntersectionError>;
 
+    /// The tolerance with which [`FaceAlgorithmsFaceRef::intersect`] intersects this face and `other` and decides
+    /// whether they lie on each other: the largest tolerance of the edges of both plus the linear resolution. Points
+    /// of their intersection within it of each other are one.
+    ///
+    /// # Cost
+    /// O(lanes of both faces).
+    fn intersection_tolerance(self, other: FaceRef<'_>) -> f64;
+
+    /// The region over which [`FaceAlgorithmsFaceRef::intersect`] intersects the surfaces of this face (a) and `other`
+    /// (b) with the hints `hints`: the ranges of both faces in their parameter planes, and in space the common part of
+    /// the boxes of both faces, each grown by the tolerance of the pair
+    /// ([`FaceAlgorithmsFaceRef::intersection_tolerance`]), or where that is empty the box of the points `through`
+    /// grown by it. None where there is nothing to search: the boxes apart, and neither points nor known branches.
+    ///
+    /// # Cost
+    /// The boxes of both faces in space and in their parameter planes, O(lanes).
+    fn search_region(self, other: FaceRef<'_>, hints: &Hints) -> Option<SearchRegion>;
+
     /// Whether this face and `other` lie on each other in their common region, which the branches of `ring` bound:
     /// the largest distance of the surface of the smaller face from that of the other, over the points inside it whose
     /// projection lies inside the other, sampled over the box of the curves of `ring` on it (grown to the poles the
@@ -798,6 +816,14 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn intersect(self, other: FaceRef<'_>, hints: &Hints) -> Result<FaceIntersection, IntersectionError> {
         face_face::intersect(self, other, hints)
+    }
+
+    fn intersection_tolerance(self, other: FaceRef<'_>) -> f64 {
+        face_face::tolerance(self, other)
+    }
+
+    fn search_region(self, other: FaceRef<'_>, hints: &Hints) -> Option<SearchRegion> {
+        face_face::search_region(self, other, hints, face_face::tolerance(self, other))
     }
 
     fn coincidence(
