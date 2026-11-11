@@ -96,10 +96,10 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "BandParts": 9,
+        "BandParts": 3,
         "CandidatePairs": 37,
         "Classifications": 288,
-        "CurveEvaluations": 85493,
+        "CurveEvaluations": 85487,
         "CurveSurfaceIntersections": 25,
         "FaceIntersections": 9,
         "Fits": 5,
