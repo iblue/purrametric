@@ -1091,35 +1091,37 @@ fn a_line_near_a_cylinder_patch_is_apart_then_touches_then_crosses_twice() {
 /// the top of the extrusion within the tolerance over long stretches (C4 of the plan of the intersections).
 const PARAMETER_LINE_TEST: &str = "bugs/report-021225-fillet-r49-of-the-top-of-an-extrusion-beside-a-guided-loft";
 
-/// The most parts of the band one intersection of a curve with a plane takes in [`PARAMETER_LINE_TEST`]: 1,024, the
-/// budget of the test, about ten percent above the most measured (a few hundred on a curve on the guided loft whose
-/// Taylor pieces are short), and a quarter of the limit at which the band gives up, against the 65,536 parts at which
-/// the isolation by a Lipschitz constant gave up on these lines before the band.
-const PARAMETER_LINE_PARTS: u64 = 1024;
+/// The most projections one intersection of a curve on the guided loft with the plane takes in
+/// [`PARAMETER_LINE_TEST`]: 32, the budget of the test, about ten percent above the most measured (25), where the
+/// isolation by a Lipschitz constant ran to its limit of 65,536 parts on these lines before the general way decided
+/// them.
+const PARAMETER_LINE_PROJECTIONS: u64 = 32;
 
 #[test]
-fn the_parameter_lines_within_the_tolerance_of_a_plane_are_decided_as_a_whole_by_the_band() {
-    // C4: in the part of the bug report, the curves on the guided loft against the plane of the top take the band,
-    // which decides a stretch along the plane within the tolerance as one part (the section the part test checks
-    // through its bodies), each with few parts, none near the limit of the band.
+fn the_parameter_lines_within_the_tolerance_of_a_plane_are_decided_as_a_whole() {
+    // C4: in the part of the bug report, the curves on the guided loft against the plane of the top are decided as a
+    // whole by the general way (the section the part test checks through its bodies), each with a few projections and
+    // no isolation. Deviation: by the probes, not by the band, which a curve on a surface does not take (its Taylor
+    // pieces are bounded through the loose bounds of the guided loft: 377 parts and 13 ms on the longest line).
     let calls = TestRunner::new(repository_parts(), Timing::Reported)
         .calls(&part_test(PARAMETER_LINE_TEST))
         .expect("the part regenerates");
-    let banded: Vec<_> = calls
+    let general: Vec<_> = calls
         .iter()
-        .filter(|c| c.objects == ["Surface", "Plane"] && c.way == Some("Band"))
+        .filter(|c| c.objects == ["Surface", "Plane"] && c.way.is_some())
         .collect();
     assert!(
-        !banded.is_empty(),
-        "the lines on the guided loft against the plane take the band"
+        !general.is_empty(),
+        "the lines on the guided loft against the plane take the general way"
     );
-    for call in banded {
-        let parts = call.counters.get(pm_trace::Counter::BandParts);
+    for call in general {
+        let projections = call.counters.get(pm_trace::Counter::Projections);
         assert!(
-            parts <= PARAMETER_LINE_PARTS,
-            "{} in {}: {parts} parts of the band",
+            projections <= PARAMETER_LINE_PROJECTIONS,
+            "{} in {}: {projections} projections, {:?}",
             call.feature,
-            call.test
+            call.test,
+            call.counters
         );
     }
 }

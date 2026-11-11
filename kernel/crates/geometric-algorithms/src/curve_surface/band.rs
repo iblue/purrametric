@@ -57,11 +57,22 @@ impl Job<'_> {
     /// The enclosures of the band of the curve against the surface, where the band is the general way (see the
     /// module): the surface has a signed distance, and the curve Taylor pieces over its range with a finite bound of its
     /// speed, which sets the width below which a piece is not halved: the minimum size of a node along the curve, not
-    /// below the parameter resolution. Empty where the band does not apply.
+    /// below the parameter resolution. Empty where the band does not apply, and for a curve on a surface.
+    ///
+    /// Decision: not for a curve on a surface (a parameter line of a procedural surface, a contact curve), whose Taylor
+    /// pieces bound their deviation through the bounds of the higher derivatives of that surface by the chain rule.
+    /// Those bounds are loose (risk 3 of the plan), so a piece decides within the band only where it is very short,
+    /// and each costs the bounds of the surface over it: over all part tests the band took 5,064 such calls from 74 to
+    /// 1,418 ms, 51 of them above 5 ms (a parameter line of a guided loft along the plane of the top of an extrusion
+    /// 377 parts and 13 ms, where nine probes decide it in 0.6 ms; a line on a torus 1,049 parts and 30 ms). The probes
+    /// decide them until the bounds of the procedural surfaces are tight enough (see the gate of the band in the plan).
     ///
     /// # Cost
     /// A Taylor piece and the bounds of the derivatives of the curve over the range.
     pub(super) fn band_gap(&self) -> Option<Gap<'_>> {
+        if matches!(self.curve, Curve::Surface(_)) {
+            return None;
+        }
         let implicit = self.surface.implicit()?;
         // A curve without bounds of its higher derivatives has no Taylor pieces anywhere: the probes decide.
         self.curve.approximate(self.t0, self.t1)?;

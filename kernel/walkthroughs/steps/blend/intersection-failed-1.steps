@@ -790,7 +790,7 @@ ssi.skip | start at [-29.186447524456014, 3.8680700302325874, 38.09294231323783]
 ssi.skip | start at [-32.855294241636045, 4.1535466573478095, 35.679409666135776] lies on a branch already traced
 ssi.skip | start at [-48.282106672498436, 1.2671455882694125, 20.317980442343764] lies on a branch already traced
 ssi.skip | start at [-57.35058328538619, -13.949504762469129, 3.971036906065438] lies on a branch already traced
-ssi.skip | start at [-59.86668634255379, -26.033506276889632, 0.2184364296933925] lies on a branch already traced
+ssi.skip | start at [-59.8666863416992, -26.033506275832636, 0.218436432107044] lies on a branch already traced
 ssi.skip | start at [-60.515896468262575, -29.89392954268652, 0.0] lies on a branch already traced
 ssi.skip | start at [-61.7746376121991, -38.383519744061296, 1.072465191406522] lies on a branch already traced
 ssi.skip | start at [-62.4874683175899, -45.72824358034769, 3.971036905902125] lies on a branch already traced
@@ -950,11 +950,11 @@ ssi.rim | circle r=28.3 along v over [-1.5708, 0.0000] at u = -286.3602, f = d �
 ssi.roots | 666 rims of leaves, 151 zeros of the distance along them
 ssi.clean | 158 start points, 157 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
-0: |r| = 1.297e-13
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9998
-ssi.guide | ahead: 750 nodes, step width 0.032 .. 1.389, ended by Boundary(326.70909674535835, None)
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Singular(0.0, Vec3 { x: -64.87406434255422, y: -121.8100807460897, z: 1.2967404927621828e-13 })
-ssi.skip | start at [-64.87406434255422, -121.8100807460897, 1.2967404927621828e-13] its guide takes no step from its seed one way: traced after the others
+0: |r| = 2.160e-10
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 4.441e-16, sin θ = 0.9998
+ssi.guide | ahead: 750 nodes, step width 0.032 .. 1.389, ended by Boundary(326.70909674498114, None)
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Singular(0.0, Vec3 { x: -64.87406434288108, y: -121.81008074590146, z: 2.159601386608756e-10 })
+ssi.skip | start at [-64.87406434288108, -121.81008074590146, 2.1596058275008545e-10] its guide takes no step from its seed one way: traced after the others
 num.newton | 2 unknowns, target 1.00e-8
 0: |r| = 3.081e-12
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 6.941e-11, sin θ = 0.9998
@@ -1016,7 +1016,7 @@ ssi.skip | start at [-77.8172246811093, -106.57349940561232, -1.7763568394002505
 ssi.skip | start at [-78.1492085687621, -105.67618965202976, 0.0] lies on a branch already traced
 ssi.skip | start at [-78.43940193550392, -104.81166921800859, 1.7763568394002505e-15] lies on a branch already traced
 ssi.skip | start at [-78.69230232283125, -103.97878537264573, -8.881784197001252e-16] lies on a branch already traced
-ssi.skip | start at [-76.40689267599683, -80.5539639776831, 9.819020263535094e-9] lies on a branch already traced
+ssi.skip | start at [-76.40689267656518, -80.55396397237703, 1.0302869668521453e-13] lies on a branch already traced
 ssi.skip | start at [-59.94370438375644, -26.129588847065108, -3.861007513705772e-9] lies on a branch already traced
 ssi.skip | start at [-58.40284114643404, -19.413767397995567, 8.881784197001252e-16] lies on a branch already traced
 ssi.skip | start at [-57.88101516793067, -17.905911487418667, -3.552713678800501e-15] lies on a branch already traced
@@ -1121,7 +1121,7 @@ ssi.skip | start at [66.40921354798763, -23.813271019634804, 0.0] lies on a bran
 ssi.skip | start at [66.91018206316994, -31.962141487128463, 0.0] lies on a branch already traced
 ssi.skip | start at [66.73513088289081, -34.14202137550968, -9.059490935214853e-10] lies on a branch already traced
 ssi.skip | start at [56.08058705782491, -82.72267172501304, 3.552713678800501e-15] lies on a branch already traced
-ssi.skip | start at [-64.87406434255422, -121.8100807460897, 1.2967404927621828e-13] lies on a branch already traced
+ssi.skip | start at [-64.87406434288108, -121.81008074590146, 2.1596058275008545e-10] lies on a branch already traced
 ssi.classify | λ₁ = 0.02384, λ₂ = 0.03534, λ₁·λ₂ > 0, w₁ = 0.0290, w₂ = 0.0238, gap 4.50e-14: Uncertain, Q definite, but a branch ends here
 ssi.singular | 1 candidates, classified as []
 ssi.assemble | 8 branches, points [Junction, Junction, Junction, Junction, Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None)]

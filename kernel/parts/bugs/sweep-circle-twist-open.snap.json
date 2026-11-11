@@ -68,21 +68,20 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "BandParts": 117,
         "CandidatePairs": 257,
         "Classifications": 386,
-        "CurveEvaluations": 229365,
+        "CurveEvaluations": 229128,
         "CurveSurfaceIntersections": 145,
         "FaceIntersections": 30,
         "Fits": 8,
         "NewtonSolves": 12155,
         "NewtonSteps": 23171,
         "NotConverged": 294,
-        "Projections": 5333,
+        "Projections": 5673,
         "QuadratureIntervals": 16,
-        "RootSteps": 1207,
+        "RootSteps": 1051,
         "SubdivisionPairs": 60,
-        "SurfaceEvaluations": 172981,
+        "SurfaceEvaluations": 172957,
         "SurfaceIntersections": 30
       }
     }

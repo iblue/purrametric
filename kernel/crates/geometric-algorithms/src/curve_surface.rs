@@ -186,7 +186,19 @@ pub(crate) fn closed_form(curve: &Curve, surface: &Surface, t0: f64, t1: f64, uv
     if closed.is_some() {
         pm_trace::Trace::count(pm_trace::Counter::CurveSurfaceIntersections, 1);
     }
-    closed
+    closed.map(|x| x.map(constructed))
+}
+
+/// The result `x` of a closed form with every point and section [`Origin::Constructed`]: it follows from the
+/// positions of the curve and the surface, not from a measurement within the tolerance.
+fn constructed(mut x: CurveSurfaceIntersection) -> CurveSurfaceIntersection {
+    for p in &mut x.points {
+        p.origin = Origin::Constructed;
+    }
+    for s in &mut x.sections {
+        s.origin = Origin::Constructed;
+    }
+    x
 }
 
 /// The result of a closed form of a curve against a surface; empty where the position of the pair has none, which
@@ -286,7 +298,10 @@ impl<'g> Job<'g> {
         Trace::span(
             Span::CurveSurfaceIntersection(self.curve.variant_name(), self.surface.variant_name()),
             Module::GeometricAlgorithms,
-            || self.closed_form().unwrap_or_else(|| self.general()),
+            || match self.closed_form() {
+                Some(closed) => closed.map(constructed),
+                None => self.general(),
+            },
         )
     }
 
@@ -561,7 +576,8 @@ impl<'g> Job<'g> {
     }
 
     /// The point at t with `contact` if t lies in the range and the foot of the point inside `uv`, within the
-    /// tolerance of the surface.
+    /// tolerance of the surface; its origin the distance as measured, either sign (a closed form makes it
+    /// [`Origin::Constructed`], see [`constructed`]).
     fn located(&self, t: f64, contact: Contact) -> Option<CurveSurfacePoint> {
         let t = representative_in(t, self.t0, self.t1, self.curve.period())?;
         let position = self.curve.eval(t);
@@ -577,7 +593,7 @@ impl<'g> Job<'g> {
             position,
             contact,
             zone: Range::point(t),
-            origin: Origin::Constructed,
+            origin: Origin::Within(Range::new(-distance, distance)),
         })
     }
 
@@ -1339,11 +1355,7 @@ impl<'g> Job<'g> {
                 let contact = found
                     .contact
                     .unwrap_or_else(|| self.contact(found.point.t, found.point.uv));
-                CurveSurfacePoint {
-                    contact,
-                    origin: self.measured(&found.point),
-                    ..found.point
-                }
+                CurveSurfacePoint { contact, ..found.point }
             })
             .collect();
         Ok(self.finish(points, Vec::new()))
@@ -1439,16 +1451,6 @@ impl<'g> Job<'g> {
             }
         }
         Ok(())
-    }
-
-    /// The origin of a point the probes found: within the tolerance, with the distance of the point from the surface at
-    /// its foot as measured, either sign.
-    ///
-    /// # Cost
-    /// One evaluation of the surface.
-    fn measured(&self, point: &CurveSurfacePoint) -> Origin {
-        let distance = point.position.dist(self.surface.eval(point.uv.x, point.uv.y));
-        Origin::Within(Range::new(-distance, distance))
     }
 
     /// Where the curve, from the start value t on the surface (its foot at `foot`) towards the start value `toward`,
