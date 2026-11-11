@@ -1056,7 +1056,7 @@ impl GeometricAlgorithmsCurve for Curve {
         from: f64,
         target: f64,
     ) -> Result<CurveContinuation, DomainLimit> {
-        march::continued_on(self, carriers, from, target)
+        march::continued_on(self, carriers, (from, target), None)
     }
 
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {

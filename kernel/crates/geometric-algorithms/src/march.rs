@@ -489,12 +489,16 @@ pub(crate) fn implicit_side(a: &Surface, b: &Surface) -> Option<Side> {
     }
 }
 
-/// See [`crate::GeometricAlgorithmsCurve::continued_on`].
+/// See [`crate::GeometricAlgorithmsCurve::continued_on`]; `begun`: the data first continued where `curve` is an
+/// earlier continuation of them (see [`TracedBranch::continuation`]), with their pcurves in the order of `carriers`.
+///
+/// # Preconditions
+/// `begun` holds NURBS data and their pcurves, which `curve` continues.
 pub(crate) fn continued_on(
     curve: &Curve,
     carriers: [&Carrier<'_>; 2],
-    from: f64,
-    target: f64,
+    (from, target): (f64, f64),
+    begun: Option<&CurveContinuation>,
 ) -> Result<CurveContinuation, DomainLimit> {
     let upper = compare_parameters(target, from) == Comparison::Greater;
     let (lo, hi) = if upper { (from, target) } else { (target, from) };
@@ -564,12 +568,22 @@ pub(crate) fn continued_on(
     let ordered = if swap { [b, a] } else { [a, b] };
     let implicit = implicit_side(&sa, &sb);
     let pair = SurfacePair::new(sa, sb, implicit);
+    let begun = begun.map(|o| match (&o.curve, &o.pcurves) {
+        (Curve::Nurbs(c), [PCurve::Nurbs2(a), PCurve::Nurbs2(b)]) => {
+            let [a, b] = if swap { [b, a] } else { [a, b] };
+            (c.as_ref(), [a.as_ref(), b.as_ref()])
+        }
+        _ => panic!(
+            "the data first continued are NURBS data with their pcurves, got {}",
+            o.curve
+        ),
+    });
     let piece = TracedBranch::continuation(
         pair,
         c,
         [ordered[0].as_ref(), ordered[1].as_ref()],
-        usize::from(upper),
-        target,
+        (usize::from(upper), target),
+        begun,
     )?;
     let [p0, p1] = piece.pcurves;
     let [pa, pb] = if swap { [p1, p0] } else { [p0, p1] };
@@ -630,7 +644,8 @@ impl Continuation for IntersectionContinuation {
             pcurve: known.pcurves[k].clone(),
         };
         let (a, b) = (carrier(0), carrier(1));
-        continued_on(&known.curve, [&a, &b], at, target)
+        // An answer before continues the known curve: the branch comes back to the known data, not to that answer.
+        continued_on(&known.curve, [&a, &b], (at, target), from.map(|_| &self.known))
     }
 }
 
@@ -1877,6 +1892,10 @@ pub(crate) struct TracedBranch {
     pair: SurfacePair,
     seed: GuideNode,
     closed: bool,
+    /// The node an open branch closes at when it comes back to it ([`DomainLimit::Loop`]) where it is not the seed:
+    /// for a continuation the far end of the data it continues, where the continued curve would lie on them again
+    /// ([`TracedBranch::continuation`]).
+    returns_to: Option<GuideNode>,
     /// Per end of the branch (behind, ahead): the length in t of the zone at a singular end in which the surfaces
     /// only touch within the tolerance; empty where they cut across up to the end.
     zones: [Option<TouchZone>; 2],
@@ -1959,7 +1978,11 @@ impl SpanPieces {
 impl PartialEq for TracedBranch {
     /// Equal definitions: the caches follow from them.
     fn eq(&self, other: &TracedBranch) -> bool {
-        self.pair == other.pair && self.seed == other.seed && self.closed == other.closed && self.zones == other.zones
+        self.pair == other.pair
+            && self.seed == other.seed
+            && self.closed == other.closed
+            && self.returns_to == other.returns_to
+            && self.zones == other.zones
     }
 }
 
@@ -2076,8 +2099,10 @@ impl TracedBranch {
         if self.closed && direction == Direction::Behind {
             return None;
         }
+        // The node the branch closes at when it comes back; a guide starts away from it unless it starts there.
+        let back = self.returns_to.unwrap_or(self.seed);
         let (start, mut away, steps) = match previous {
-            None => (self.seed, false, GUIDE_FIRST_CHUNK_STEPS),
+            None => (self.seed, self.returns_to.is_some(), GUIDE_FIRST_CHUNK_STEPS),
             Some(c) if c.limit.is_some() || c.closes => return None,
             Some(c) => (
                 *c.nodes.last().expect("a chunk has a node"),
@@ -2126,8 +2151,8 @@ impl TracedBranch {
                 break;
             }
             let h = pair.step_width(&next);
-            let gap = next.position.dist(self.seed.position);
-            // Back at the seed: the last step ends exactly on it, in space and in the parameter planes. A node closer
+            let gap = next.position.dist(back.position);
+            // Back at the seed (or at the node it returns to, `back`): the last step ends exactly on it, in space and in the parameter planes. A node closer
             // to it than the smallest step gives way to it, so that no two nodes come closer than that. The smallest
             // step, the next step width and the angle of a step are bounds of the march, not measurements at their
             // edge: the bound is the decision.
@@ -2146,7 +2171,7 @@ impl TracedBranch {
             // less than MARCH_MAX_ANGLE, so the seed lies far ahead. Rejected: measuring `away` against the largest
             // step width so far, which a width that grows after the guide is away would pass as well.
             let ahead = match classify(
-                (self.seed.position - before.position).dot(before.tangent) * sign,
+                (back.position - before.position).dot(before.tangent) * sign,
                 LINEAR_RESOLUTION,
             ) {
                 Comparison::Greater => true,
@@ -2161,7 +2186,7 @@ impl TracedBranch {
             // loop a second time, its ring edge and both loops at it twice around. Rejected: the distance against the
             // width, which let that step pass the seed; the distance against the reach alone, which also closes where
             // the next step ends short of the seed, with a last step longer than the width instead of one more step.
-            let along = (self.seed.position - next.position).dot(next.tangent) * sign;
+            let along = (back.position - next.position).dot(next.tangent) * sign;
             let reaches = compare_exact(
                 along,
                 h,
@@ -2176,20 +2201,20 @@ impl TracedBranch {
                 && ahead
                 && reaches
                 && compare_exact(
-                    next.tangent.angle(self.seed.tangent),
+                    next.tangent.angle(back.tangent),
                     MARCH_MAX_ANGLE,
                     "a turn against the bound of the march",
                 ) == Ordering::Less;
-            let seed = near.then(|| pair.unrolled(self.seed.point(), &before.point()));
+            let seed = near.then(|| pair.unrolled(back.point(), &before.point()));
             if let Some(seed) = seed.filter(|seed| pair.within_step(&next.point(), seed)) {
                 if !gives_way {
                     nodes.push(next);
                 }
                 nodes.push(GuideNode {
-                    t: before.t + sign * step_length(&before, seed.position, self.seed.tangent),
+                    t: before.t + sign * step_length(&before, seed.position, back.tangent),
                     uv_a: seed.uv_a,
                     uv_b: seed.uv_b,
-                    ..self.seed
+                    ..back
                 });
                 closes = true;
                 if !self.closed {
@@ -3317,6 +3342,7 @@ impl TracedBranch {
             pair,
             seed,
             closed,
+            returns_to: None,
             zones,
             ahead: ChainCache::new(),
             behind: ChainCache::new(),
@@ -3341,7 +3367,10 @@ impl TracedBranch {
     /// zone within its length, that end on both surfaces within the tolerance.
     pub(crate) fn with_touch_zones(&self, zones: [Option<TouchZone>; 2]) -> TracedBranch {
         assert!(!self.closed, "zones of touch belong to an open branch");
-        TracedBranch::defined(self.pair.clone(), self.seed, false, zones)
+        TracedBranch {
+            returns_to: self.returns_to,
+            ..TracedBranch::defined(self.pair.clone(), self.seed, false, zones)
+        }
     }
 
     /// The zones of touch at the ends (behind, ahead), see [`TracedBranch::with_touch_zones`].
@@ -3636,14 +3665,18 @@ impl TracedBranch {
     /// ([`DomainLimit::Loop`]); never a shorter continuation. [`DomainLimit::Singular`] also where the data of the
     /// continuation are not proven regular.
     ///
+    /// `first`: the data first continued, with their pcurves on a and b, where `curve` continues an earlier
+    /// continuation of them; empty where `curve` holds the data themselves. The branch comes back to them at their far
+    /// end, and ends there with [`DomainLimit::Loop`].
+    ///
     /// # Cost
     /// Tracing and refining the guide from the end to the target, and the data over it: about 0.3 KB per node.
     pub(crate) fn continuation(
         pair: SurfacePair,
         curve: &NurbsCurve,
         pcurves: [&NurbsCurve2; 2],
-        end: usize,
-        target: f64,
+        (end, target): (usize, f64),
+        first: Option<(&NurbsCurve, [&NurbsCurve2; 2])>,
     ) -> Result<BranchCurves, DomainLimit> {
         let domain = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
         let range = domain.range.expect("data of a branch have a range");
@@ -3666,21 +3699,38 @@ impl TracedBranch {
             compare_parameters(target, t_end) == outwards,
             "a continuation reaches beyond the end of the data, got {target} from {t_end} at end {end}"
         );
-        let jet = curve.derivatives_at(t_end, 2);
-        let [a, b] = pcurves.map(|c| c.derivatives_at(t_end, 2));
-        let first = GuideNode {
-            t: 0.0,
-            position: jet[0],
-            tangent: jet[1],
-            curvature: jet[2],
-            uv_a: a[0],
-            uv_b: b[0],
-            rate_a: a[1],
-            rate_b: b[1],
-            accel_a: a[2],
-            accel_b: b[2],
+        // The node of `data` at t, its 2-jet on the curve and on both pcurves, at t − t_end of the continuation.
+        let node_at = |(curve, pcurves): (&NurbsCurve, [&NurbsCurve2; 2]), t: f64| {
+            let jet = curve.derivatives_at(t, 2);
+            let [a, b] = pcurves.map(|c| c.derivatives_at(t, 2));
+            GuideNode {
+                t: t - t_end,
+                position: jet[0],
+                tangent: jet[1],
+                curvature: jet[2],
+                uv_a: a[0],
+                uv_b: b[0],
+                rate_a: a[1],
+                rate_b: b[1],
+                accel_a: a[2],
+                accel_b: b[2],
+            }
         };
-        let traced = TracedBranch::defined(pair, first, false, [None, None]);
+        let first = first.unwrap_or((curve, pcurves));
+        let whole = first
+            .0
+            .domain(f64::NEG_INFINITY, f64::INFINITY)
+            .range
+            .expect("data of a branch have a range");
+        let t_far = if end == 0 { whole.hi() } else { whole.lo() };
+        // Decision: the continuation closes at the far end of the data first continued, not at its own first node. A
+        // branch that comes back around its loop meets the data there first, and beyond it would lie on them again;
+        // traced from the end, it came back to its first node only after a whole loop more, where the branch traced
+        // from its seed had ended at the seed.
+        let traced = TracedBranch {
+            returns_to: Some(node_at(first, t_far)),
+            ..TracedBranch::defined(pair, node_at((curve, pcurves), t_end), false, [None, None])
+        };
         let reach = target - t_end;
         let (lo, hi) = if end == 0 { (reach, 0.0) } else { (0.0, reach) };
         let found = traced.domain(lo, hi);
@@ -3961,8 +4011,27 @@ mod tests {
     ) -> (BranchCurves, Result<BranchCurves, DomainLimit>) {
         let data = curve.curves(t0, t1, [DomainLimit::EndOfData; 2]).expect("regular");
         let [a, b] = &data.pcurves;
-        let piece = TracedBranch::continuation(curve.pair.clone(), &data.curve, [a, b], end, target);
+        let piece = TracedBranch::continuation(curve.pair.clone(), &data.curve, [a, b], (end, target), None);
         (data, piece)
+    }
+
+    #[test]
+    fn a_continuation_around_a_loop_ends_where_it_comes_back_to_the_data_it_continues() {
+        // The loop of the crossed cylinders, traced from its seed, comes back to it after a period. Data from 0.5 to
+        // 3.5 continued ahead come back to their start at 0.5 + period: short of it the continuation reaches, beyond
+        // it the branch would lie on the data again and ends there with a loop. Before, it ran on to its own first
+        // node, a period beyond the end of the data.
+        let curve = crossed_cylinders();
+        let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
+        assert_eq!(d.end, Some(DomainLimit::Loop), "{d:?}");
+        let period = d.range.expect("the loop has a range").hi();
+        let (_, short) = continued(&curve, (0.5, 3.5), 1, 0.5 + period - 1.0);
+        assert!(short.is_ok(), "{:?}", short.err());
+        let (_, beyond) = continued(&curve, (0.5, 3.5), 1, 0.5 + period + 1.0);
+        assert_eq!(beyond.err(), Some(DomainLimit::Loop));
+        // Behind, symmetrically: the data come back to their end at 3.5 − period.
+        let (_, behind) = continued(&curve, (0.5, 3.5), 0, 3.5 - period - 1.0);
+        assert_eq!(behind.err(), Some(DomainLimit::Loop));
     }
 
     #[test]
@@ -4067,7 +4136,7 @@ mod tests {
             .curves(t1 - 1.0, t1, [DomainLimit::EndOfData, DomainLimit::Pole])
             .expect("regular");
         let [a, b] = &data.pcurves;
-        let piece = TracedBranch::continuation(curve.pair.clone(), &data.curve, [a, b], 1, t1 + 1.0);
+        let piece = TracedBranch::continuation(curve.pair.clone(), &data.curve, [a, b], (1, t1 + 1.0), None);
         assert_eq!(piece.err(), Some(DomainLimit::Pole));
     }
 
@@ -4097,7 +4166,7 @@ mod tests {
                 pcurve: lane(cylinder),
             },
         ];
-        let continued = continued_on(&line, [&carriers[0], &carriers[1]], 1.0, 5.0).expect("a line goes on");
+        let continued = continued_on(&line, [&carriers[0], &carriers[1]], (1.0, 5.0), None).expect("a line goes on");
         assert_eq!(continued.curve, line);
         assert_eq!(
             continued.pcurves,
@@ -4124,7 +4193,7 @@ mod tests {
             },
         ];
         let curve = Curve::Nurbs(Arc::new(data.curve));
-        let continued = continued_on(&curve, [&carriers[0], &carriers[1]], 3.5, 9.0).expect("reaches");
+        let continued = continued_on(&curve, [&carriers[0], &carriers[1]], (3.5, 9.0), None).expect("reaches");
         assert_eq!(continued.curve, Curve::Nurbs(Arc::new(piece.curve)));
         let [pa, pb] = piece.pcurves;
         assert_eq!(
@@ -4132,11 +4201,11 @@ mod tests {
             [PCurve::Nurbs2(Arc::new(pa)), PCurve::Nurbs2(Arc::new(pb))]
         );
         // Within the data nothing is continued: the curve itself.
-        let within = continued_on(&curve, [&carriers[0], &carriers[1]], 0.0, 3.5).expect("within the data");
+        let within = continued_on(&curve, [&carriers[0], &carriers[1]], (0.0, 3.5), None).expect("within the data");
         assert_eq!(within.curve, curve);
         // The carriers in the other order (the lanes of an edge in the order of its faces, a mirror image): n_b × n_a
         // points against the parameter of the data, and the pair is taken the other way round, with the same bits.
-        let swapped = continued_on(&curve, [&carriers[1], &carriers[0]], 3.5, 9.0).expect("reaches either way");
+        let swapped = continued_on(&curve, [&carriers[1], &carriers[0]], (3.5, 9.0), None).expect("reaches either way");
         assert_eq!(swapped.curve, continued.curve);
         assert_eq!(
             swapped.pcurves,
@@ -4163,7 +4232,7 @@ mod tests {
             },
         ];
         let curve = Curve::Nurbs(Arc::new(data.curve));
-        let continued = continued_on(&curve, [&carriers[0], &carriers[1]], t1, t1 + 1.0);
+        let continued = continued_on(&curve, [&carriers[0], &carriers[1]], (t1, t1 + 1.0), None);
         assert_eq!(continued.err(), Some(DomainLimit::Pole));
     }
 
