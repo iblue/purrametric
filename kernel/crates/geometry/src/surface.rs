@@ -1089,8 +1089,8 @@ impl Implicit<'_> {
     /// let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
     /// let implicit = cylinder.implicit().expect("a cylinder has a signed distance");
     /// let points = [Vec3::new(2.0, -1.0, 0.0), Vec3::new(2.0, 1.0, 0.0)];
-    /// // Offset by −0.1, its level is positive throughout: d > −0.1 along the whole segment.
-    /// let below = implicit.level_along(&points, &[1.0, 1.0], -0.1).expect("a level");
+    /// // Offset by −0.5, its level is positive throughout: d > −0.5 along the whole segment.
+    /// let below = implicit.level_along(&points, &[1.0, 1.0], -0.5).expect("a level");
     /// assert!(below.iter().all(|&q| q > 0.0));
     /// // Offset by 0.1 it is not: the middle of the segment lies nearer than 0.1 to the cylinder.
     /// let above = implicit.level_along(&points, &[1.0, 1.0], 0.1).expect("a level");

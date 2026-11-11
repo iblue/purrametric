@@ -127,8 +127,8 @@ ssi.skip | start at [-507.16217210592214, -91.43572357155249, 3.813838134192338e
 ssi.skip | start at [-507.3021619993652, -91.95452178568556, 3.80940279320896e-11] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 6 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
-blend.C2 | 2 cuts: piece 0 x Face(FaceId(3)), piece 0 x Face(FaceId(3)); 11 points
-blend.C3 | 11 points in 8 groups
+blend.C2 | 2 cuts: piece 0 x Face(FaceId(3)), piece 0 x Face(FaceId(3)); 12 points
+blend.C3 | 12 points in 8 groups
 blend.C4 | 2 strips: [FaceId(20), FaceId(24)]
 blend.C5 | rerouted {FaceId(3)}, lost {FaceId(20), FaceId(24)}
 blend.C6 | 3 regions, 1 kept

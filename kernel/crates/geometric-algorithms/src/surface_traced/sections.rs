@@ -608,7 +608,8 @@ impl Search<'_> {
     }
 
     /// The places in [lo, hi] (`range`) where the rim line `line` crosses the other side, X, as the roots of a
-    /// polynomial, where the line is a parameter line of a blend surface and X a plane, a sphere or a cylinder: a line
+    /// polynomial, where the line is a parameter line of a blend surface and X a surface with a level along it (a plane,
+    /// a sphere, a cylinder, a torus, a cone where the piece lies on its half, see [`Implicit::level_along`]): a line
     /// of constant v per span of the fit over the range ([`BlendSurface::line_pieces`]), a cross section per quarter of
     /// the turn ([`BlendSurface::cross_pieces`], the place v of a root from its parameter on the arc), both exact on
     /// the fit, and the level of X along each piece ([`Implicit::level_along`]), whose changes of sign
