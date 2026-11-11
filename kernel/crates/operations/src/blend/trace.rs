@@ -950,6 +950,9 @@ struct ContinuationSearch<'a> {
     /// Its curve beyond the vertex over `on_edge` ([`beyond_vertex`]): the curve of the edge, extended across the end
     /// of its data where they end before.
     curve: Curve,
+    /// The curves of the lanes of the edge extended with `curve` across the end of its data, in the order of the
+    /// lanes ([`extended_lanes`]); empty where `curve` is the curve of the edge.
+    lanes: Option<[PCurve; 2]>,
     /// Its parameter at the vertex.
     s_v: f64,
     /// The range of its curve searched: from the vertex as far as the sheet reaches, beyond the vertex.
@@ -1084,6 +1087,7 @@ impl<'a> ContinuationSearch<'a> {
             position: hit.position,
             edge: self.edge.id(),
             curve: self.curve.clone(),
+            lanes: self.lanes.clone(),
             tol: larger_tolerance(tol, cut.tolerance()),
             across: Some(Box::new(Across {
                 smooth,
@@ -1097,6 +1101,13 @@ impl<'a> ContinuationSearch<'a> {
             })),
         }))
     }
+}
+
+/// The curves of the lanes of `e` that come with `extended`, its curve beyond its vertex ([`beyond_vertex`]): those of
+/// the continuation where it extends the curve across the end of its data, so that nothing is fitted where the
+/// continuation brings them; empty where `extended` is the curve of the edge itself.
+fn extended_lanes(e: EdgeRef<'_>, extended: &CurveContinuation) -> Option<[PCurve; 2]> {
+    (extended.curve != *e.curve()).then(|| extended.pcurves.clone())
 }
 
 /// The curve of the edge `e` beyond its vertex at `s_v` (its start where `at_start`) over the arc length `length`, with
@@ -5458,6 +5469,9 @@ struct Continued {
     /// The curve of the edge over [s_v, s] ([`beyond_vertex`]): extended across the end of its data where they end
     /// before s.
     curve: Curve,
+    /// The curves of the lanes of the edge extended with `curve` across the end of its data, in the order of the
+    /// lanes ([`extended_lanes`]); empty where `curve` is the curve of the edge.
+    lanes: Option<[PCurve; 2]>,
     /// The tolerance of the meeting: the largest of the deviation of the contact curve, the tolerance of the edge and
     /// the linear resolution.
     tol: f64,
@@ -5501,6 +5515,9 @@ struct Pierced {
     /// The curve of the edge over [s_v, s] ([`beyond_vertex`]): extended across the end of its data where they end
     /// before s.
     curve: Curve,
+    /// The curves of the lanes of the edge extended with `curve` across the end of its data, in the order of the
+    /// lanes ([`extended_lanes`]); empty where `curve` is the curve of the edge.
+    lanes: Option<[PCurve; 2]>,
     /// The point there.
     position: Vec3,
     /// The tolerance of the meeting, at least the linear resolution.
@@ -6201,6 +6218,7 @@ impl<'w> Builder<'w> {
             end: Some(corners[1]),
             tol: larger_tolerance(piece.contact_tolerance(0), piece.contact_tolerance(1)),
             kind,
+            lanes: None,
         });
         self.curves.len() - 1
     }
@@ -7202,6 +7220,7 @@ impl<'w> Builder<'w> {
                 s_v: found.s_v,
                 s: found.s,
                 curve: found.curve.clone(),
+                lanes: found.lanes.clone(),
                 position: found.position,
                 tol: found.tol,
                 on: CornerOn::Edge(edge, at),
@@ -7628,6 +7647,7 @@ impl<'w> Builder<'w> {
                 s_v: c.s_v,
                 s: c.s,
                 curve: c.curve.clone(),
+                lanes: c.lanes.clone(),
                 position: c.position,
                 tol: c.tol,
                 on: CornerOn::Nothing,
@@ -7639,6 +7659,7 @@ impl<'w> Builder<'w> {
             s_v: c.s_v,
             s: c.s,
             curve: c.curve.clone(),
+            lanes: c.lanes.clone(),
             position: across.position,
             tol: across.tol,
             on: CornerOn::Edge(across.smooth, across.r),
@@ -7658,6 +7679,7 @@ impl<'w> Builder<'w> {
             end: Some(end),
             tol: cut.tolerance(),
             kind: SheetCurveKind::ExtensionAcross(c.edge, [(across.onto, cut.pcurve_b), (across.grows, cut.pcurve_a)]),
+            lanes: None,
         });
         Ok(Some((c.t, corner)))
     }
@@ -7717,6 +7739,7 @@ impl<'w> Builder<'w> {
             s_v: c.s_v,
             s: c.s,
             curve: c.curve.clone(),
+            lanes: c.lanes.clone(),
             position: c.position,
             tol: c.tol,
             on,
@@ -7872,6 +7895,7 @@ impl<'w> Builder<'w> {
             end: Some(end),
             tol: floored_tolerance(e.tolerance()),
             kind: SheetCurveKind::Extension(e.id()),
+            lanes: c.lanes.clone(),
         });
         corner
     }
@@ -8109,6 +8133,7 @@ impl<'w> Builder<'w> {
             s_v,
             s: p.t,
             curve: beyond.curve.clone(),
+            lanes: extended_lanes(x, &beyond),
             position: p.position,
             tol,
             on: CornerOn::Nothing,
@@ -8250,6 +8275,7 @@ impl<'w> Builder<'w> {
             within,
             end: if k == 0 { edge.t0() } else { edge.t1() },
             edge: e,
+            lanes: extended_lanes(e, &beyond),
             curve: beyond.curve,
             s_v,
             on_edge,
@@ -8286,6 +8312,7 @@ impl<'w> Builder<'w> {
             position: p.position,
             edge: e.id(),
             curve: search.curve.clone(),
+            lanes: search.lanes.clone(),
             tol,
             across: None,
         }))
@@ -8718,6 +8745,7 @@ impl<'w> Builder<'w> {
                         end: Some(end),
                         tol: floored_tolerance(e.tolerance()),
                         kind: SheetCurveKind::OnEdge(x),
+                        lanes: None,
                     }
                 }
                 None => {
@@ -8740,6 +8768,7 @@ impl<'w> Builder<'w> {
                         end: Some(end),
                         tol: larger_tolerance(tol, rim.deviation),
                         kind: SheetCurveKind::EndOn(support.id(), rim.on_support),
+                        lanes: None,
                     }
                 }
             };
@@ -8969,6 +8998,7 @@ impl<'w> Builder<'w> {
                     end: Some(to),
                     tol,
                     kind: SheetCurveKind::Contact(face_id, on_support),
+                    lanes: None,
                 });
                 uses.push(SheetUse {
                     curve: index,
@@ -9110,6 +9140,7 @@ impl<'w> Builder<'w> {
             end: Some(end_corner),
             tol: floored_tolerance(larger_tolerance(plane_deviation, sphere_deviation)),
             kind: SheetCurveKind::EndOn(plane, on_plane),
+            lanes: None,
         });
         Ok(SheetUse {
             curve: self.curves.len() - 1,
@@ -9485,6 +9516,7 @@ impl<'w> Builder<'w> {
             end,
             tol: contact.tolerance(),
             kind,
+            lanes: None,
         });
         SheetUse {
             curve: self.curves.len() - 1,
@@ -9537,6 +9569,7 @@ impl<'w> Builder<'w> {
                     end,
                     tol,
                     kind: SheetCurveKind::OnEdge(edge),
+                    lanes: None,
                 });
                 self.curves.len() - 1
             }
@@ -9589,6 +9622,7 @@ impl<'w> Builder<'w> {
             end: None,
             tol,
             kind: SheetCurveKind::OnEdge(edge),
+            lanes: None,
         });
         Ok(SheetUse {
             curve: self.curves.len() - 1,
@@ -9663,6 +9697,7 @@ impl<'w> Builder<'w> {
             end,
             tol,
             kind: SheetCurveKind::OnEdge(edge),
+            lanes: None,
         });
         Ok(SheetUse {
             curve: self.curves.len() - 1,

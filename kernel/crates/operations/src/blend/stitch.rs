@@ -955,9 +955,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         let x = world.edge(e);
         if traced.inner.iter().any(|(_, k)| ends.contains(k)) {
             let owner = extension_owner(traced, i);
-            for l in x.lanes() {
+            for (k, l) in x.lanes().enumerate() {
                 let pcurve = c
-                    .continued_lane(&sheet.corners, l.face().surface(), l.pcurve())
+                    .continued_lane(&sheet.corners, l.face().surface(), (l.pcurve(), k))
                     .map_err(|why| failed(traced.pieces[owner].edge, SewPartner::Edge(e), why))?;
                 for piece in pieces_of(&split_pieces, curve_edges[i]) {
                     if !wedged.contains(&piece) {
@@ -995,10 +995,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         };
         // The curves of the lanes of the edge on both faces, continued over the range of the continuation.
         let lane_on = |f: FaceId| -> Result<Option<PCurve>, BlendError> {
-            let Some(l) = x.lane_in(f) else {
+            let Some((k, l)) = x.lanes().enumerate().find(|(_, l)| l.face().id() == f) else {
                 return Ok(None);
             };
-            c.continued_lane(&sheet.corners, l.face().surface(), l.pcurve())
+            c.continued_lane(&sheet.corners, l.face().surface(), (l.pcurve(), k))
                 .map(Some)
                 .map_err(|why| failed(traced.pieces[owner[&contact]].edge, SewPartner::Edge(e), why))
         };
@@ -1637,8 +1637,15 @@ pub(super) fn merge_extension(
     // The curve of the extension: the curve of the edge itself where it goes on, otherwise that curve extended across
     // the end of its data, which the edge takes as it grows.
     let curve = world.edge(extension).curve().clone();
+    let extended = curve != *edge.curve();
     let mut pcurves = Vec::with_capacity(edge.lanes().count());
     for lane in edge.lanes() {
+        // Extended across the end of the data of the edge: the lane of the extension in the same face carries the
+        // curve of the continuation over the same parameter, which holds over the grown range.
+        if extended && let Some(along) = world.edge(extension).lane_in(lane.face().id()) {
+            pcurves.push(along.pcurve().clone());
+            continue;
+        }
         let (pcurve, deviation) = curve.continued_pcurve(lane.face().surface(), lane.pcurve(), grown, held, tol)?;
         tol = larger_tolerance(tol, deviation);
         pcurves.push(pcurve);
@@ -5968,6 +5975,7 @@ mod tests {
             end: None,
             tol: pm_numerics::LINEAR_RESOLUTION,
             kind: SheetCurveKind::Cross,
+            lanes: None,
         };
         let piece = |edge, z: f64| SheetPiece {
             cell: super::super::BlendCell::Blend(edge),

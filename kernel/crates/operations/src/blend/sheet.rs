@@ -77,6 +77,10 @@ pub(super) struct SheetCurve {
     pub tol: f64,
     /// What the curve is.
     pub kind: SheetCurveKind,
+    /// For a continuation of an edge ([`SheetCurveKind::Extension`]) across the end of the data of its curve: the
+    /// curves of the lanes of that edge, in their order, extended with the curve
+    /// ([`pm_face_algorithms::FaceAlgorithmsEdgeRef::extended_beyond`]) over the same parameter. Empty elsewhere.
+    pub lanes: Option<[PCurve; 2]>,
 }
 
 /// What a curve of the sheet is.
@@ -118,7 +122,8 @@ pub(super) enum SheetCurveKind {
 
 impl SheetCurve {
     /// The curve on `surface` of this continuation of an edge ([`SheetCurveKind::Extension`]), from `lane`, the curve
-    /// of the lane of that edge (or of a piece of it) in a face on `surface`: continued over the range of the
+    /// of the lane of that edge (or of a piece of it) in a face on `surface`, the k-th lane of the edge: the k-th curve
+    /// of `lanes` where the continuation extends the edge across the end of its data; otherwise continued over the range of the
     /// continuation from its end at the vertex of the edge, its corner on that vertex in `corners`
     /// ([`GeometricAlgorithmsCurve::continued_pcurve`] within the tolerance of the continuation). The curve of a lane
     /// holds beyond its edge only where it is exact; a fitted one is fitted again over the continuation.
@@ -135,12 +140,16 @@ impl SheetCurve {
         &self,
         corners: &[SheetCorner],
         surface: &Surface,
-        lane: &PCurve,
+        (lane, k): (&PCurve, usize),
     ) -> Result<PCurve, IntersectionError> {
         assert!(
             matches!(self.kind, SheetCurveKind::Extension(_)),
             "only a continuation of an edge continues the curve of its lane"
         );
+        // Extended with the curve across the end of the data of the edge: the curve of the lane comes with it.
+        if let Some(lanes) = &self.lanes {
+            return Ok(lanes[k].clone());
+        }
         let at_vertex = |corner: Option<usize>| corner.is_some_and(|k| matches!(corners[k].on, CornerOn::Vertex(_)));
         let at = if at_vertex(self.start) {
             self.t0
