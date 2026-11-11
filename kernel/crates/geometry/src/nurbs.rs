@@ -349,17 +349,18 @@ impl<P: InnerProductSpace> Nurbs<P> {
         self
     }
 
-    /// The same curve on `knots`, a knot vector equal to its own, shared: several curves over one parameter (a curve
-    /// in space and its curves in the parameter planes of the surfaces it lies on) keep one knot vector.
+    /// The same curve on `knots`, a knot vector with its own knots, shared: several curves over one parameter (a curve
+    /// in space and its curves in the parameter planes of the surfaces it lies on) keep one knot vector, and with it
+    /// its spans ([`KnotVector::with_parts_per_interval`]).
     ///
     /// # Parameters
-    /// - `knots`: the knot vector to share, equal to that of the curve.
+    /// - `knots`: the knot vector to share, with the knots of the curve.
     ///
     /// # Returns
     /// The same curve, its knots shared with `knots`.
     ///
     /// # Preconditions
-    /// `knots` equals the knots of the curve.
+    /// `knots` has the degree, the knots and the periodicity of the knots of the curve.
     ///
     /// # Cost
     /// O(knots) for the check of the precondition; the curve moved.
@@ -381,8 +382,8 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// ```
     pub fn on_knots(mut self, knots: &Arc<KnotVector>) -> Nurbs<P> {
         assert!(
-            **knots == *self.knots,
-            "a curve shares only a knot vector equal to its own"
+            *knots.as_ref() == self.knots.with_parts_per_interval(knots.parts_per_interval()),
+            "a curve shares only a knot vector with its own knots"
         );
         self.knots = Arc::clone(knots);
         self
@@ -1516,8 +1517,11 @@ impl<P: InnerProductSpace + BitHash> BitHash for Nurbs<P> {
             w.bit_hash(state);
         }
         self.winding.bit_hash(state);
-        // A bounded end with its reason; a continued end is what a curve does without one, so that the hash of a
-        // continued curve stays the hash of its data.
+        // The spans per knot interval where its creator set them, and a bounded end with its reason: what a curve has
+        // without either is the default, so that the hash of such a curve stays the hash of its data.
+        if self.knots.parts_per_interval() != KnotVector::parts_for_degree(self.knots.degree()) {
+            (self.knots.parts_per_interval() as u64).bit_hash(state);
+        }
         for end in &self.ends {
             if let Some(CurveEnd::Bounded(limit)) = end {
                 (*limit as u64).bit_hash(state);

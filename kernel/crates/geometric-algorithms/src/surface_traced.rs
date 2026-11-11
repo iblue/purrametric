@@ -4064,6 +4064,18 @@ impl<'s> Search<'s> {
         let Some((start, end)) = ends else {
             let closed = Arc::new(TracedBranch::new(self.pair.clone(), seed, true));
             let period = closed.period().expect("a closed branch has a period");
+            // The pieces of the loop reach around it, unless they end before (a piece that is not regular, where the
+            // guide runs through a point at which the surfaces touch, or an exact point not found): then the loop runs
+            // into a singular point there, and the branch is open, from that point around the loop to it.
+            let reach = closed.reach_ahead(period);
+            if compare_exact(
+                reach,
+                period,
+                "the reach of the pieces against the period, both of one guide",
+            ) == Ordering::Less
+            {
+                return self.around_from(&open, reach - period, reach);
+            }
             return Ok((Some(raw(&closed, 0.0, period, true, [None, None])?), Vec::new()));
         };
         let (t0, t1) = (start.t, end.t);
@@ -4130,6 +4142,29 @@ impl<'s> Search<'s> {
         ))
     }
 
+    /// The open branch of `open` (the open trace of a loop) over [t0, t1], one period from a singular point of the loop
+    /// around to it, where the pieces of the closed loop end (see [`Search::branch_with`]): both ends at that point,
+    /// as far as the pieces of the open trace reach towards it each way.
+    ///
+    /// # Errors
+    /// Those of [`raw`].
+    ///
+    /// # Cost
+    /// The pieces of the open trace over the period, one way built anew.
+    fn around_from(
+        &self,
+        open: &Arc<TracedBranch>,
+        t0: f64,
+        t1: f64,
+    ) -> Result<(Option<Raw>, Vec<(usize, Vec3)>), IntersectionError> {
+        let Some(range) = open.domain(t0, t1).range.filter(|r| !is_sliver(r.lo(), r.hi())) else {
+            return Ok((None, Vec::new()));
+        };
+        let (lo, hi) = (range.lo(), range.hi());
+        let singular = vec![(1, open.eval(hi)), (0, open.eval(lo))];
+        Ok((Some(raw(open, lo, hi, false, [None, None])?), singular))
+    }
+
     /// Reads the guide of `curve` in `direction` until it leaves the parameter ranges of the region or ends. The
     /// curve reaches only as far as its pieces: where those of a span of the guide cannot be built (the corrector
     /// finds no exact point between two of its nodes, e.g. on the rim of a surface that is not continued beyond it),
@@ -4174,12 +4209,8 @@ impl<'s> Search<'s> {
             }
             let last = chunk.nodes()[chunk.nodes().len() - 1];
             // Back at the seed, which the chunk says: the reason Loop alone is also the end of the range of a surface
-            // after a period, a bound like any other. The pieces must reach it: where they end before (an exact point
-            // not found, a piece that is not regular), the branch ends there, at a singular point.
+            // after a period, a bound like any other.
             if chunk.closes() {
-                if let Some((end, at)) = self.cut(curve, direction, k, last.t) {
-                    return Stop::Singular(end, at);
-                }
                 return Stop::Loop;
             }
             match chunk.limit() {
@@ -7966,11 +7997,19 @@ mod tests {
                 }
             }
         }
-        // The implicit way gives up at the limit of its pieces: the pieces still open are undecided regions.
+        // The implicit way gives up at the limit of its pieces: the pieces still open are undecided regions. Its branches
+        // run into the points where the tubes touch (z = ±r), where their pieces end (a piece through such a point is
+        // not regular), and it gives up there too.
         search.way = Way::Implicit(Side::A);
         let gave_up = search.traced(&hints).expect("undecided regions, no failure");
         assert!(!gave_up.uncertain.is_empty());
-        assert!(gave_up.uncertain.iter().all(|r| r.reason == UncertainReason::PairLimit));
+        for r in &gave_up.uncertain {
+            let at_touch = (r.space.center().z.abs() - 2.032).abs() < 1e-3;
+            assert!(
+                r.reason == UncertainReason::PairLimit || (r.reason == UncertainReason::Tracing && at_touch),
+                "{r:?}"
+            );
+        }
     }
 
     /// One branch of the result touches, along the circle of the tube of radius `r` about `centre`.

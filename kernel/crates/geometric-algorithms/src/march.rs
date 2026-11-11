@@ -233,6 +233,12 @@ const RETURN_DISTANCE_STEPS: f64 = 2.0;
 /// coordinates: the sums of the residual round each by about one unit in the last place, and a few of them add up.
 const CORRECTOR_ROUNDING: f64 = 16.0;
 
+/// The spans of the data of a branch per piece ([`pm_geometry::KnotVector::with_parts_per_interval`]): one. A piece
+/// turns its tangent by at most [`MARCH_MAX_ANGLE`], so each coordinate has hardly an extremum on it, far fewer than
+/// the rule of the degree assumes for a quintic of any shape (two spans); one span per piece is what sampling,
+/// quadrature and the searches on the curve took before the branch was data.
+const SPANS_PER_PIECE: usize = 1;
+
 /// One of the two surfaces of an intersection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Side {
@@ -3175,15 +3181,12 @@ impl TracedBranch {
             &beziers.iter().map(|q| q.map(|j| j.b)).collect::<Vec<_>>(),
             closing(winding_b),
         )?;
-        let knots = Arc::clone(curve.knots());
+        let knots = Arc::new(curve.knots().with_parts_per_interval(SPANS_PER_PIECE));
+        let (curve, a, b) = (curve.on_knots(&knots), a.on_knots(&knots), b.on_knots(&knots));
         let (curve, a, b) = if self.closed {
-            (curve, a.on_knots(&knots), b.on_knots(&knots))
+            (curve, a, b)
         } else {
-            (
-                curve.bounded(limits),
-                a.on_knots(&knots).bounded(limits),
-                b.on_knots(&knots).bounded(limits),
-            )
+            (curve.bounded(limits), a.bounded(limits), b.bounded(limits))
         };
         Ok(BranchCurves { curve, pcurves: [a, b] })
     }

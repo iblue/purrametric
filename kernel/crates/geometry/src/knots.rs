@@ -216,15 +216,18 @@ pub fn remove_knot(
 /// Invariants: 1 ≤ degree ≤ [`MAX_NURBS_DEGREE`]; the knots do not fall; open: both end knots have the multiplicity
 /// degree + 1, periodic: k_0 < k_N; the range is not empty; every inner knot (periodic: every knot, k_0 joined with
 /// k_N) has a multiplicity of at most degree − 2; different knots differ by more than the parameter resolution; there
-/// are at least degree + 1 control points. Established by [`KnotVector::new`].
+/// are at least degree + 1 control points; a knot interval is divided into at least one span. Established by
+/// [`KnotVector::new`] and [`KnotVector::with_parts_per_interval`].
 ///
 /// # Cost
-/// The knots on the heap, 8 bytes each, plus 32 bytes; shared between the curves of a fit.
+/// The knots on the heap, 8 bytes each, plus 40 bytes; shared between the curves of a fit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnotVector {
     degree: usize,
     knots: Vec<f64>,
     periodic: bool,
+    /// The spans per knot interval ([`KnotVector::parts_per_interval`]).
+    parts: usize,
 }
 
 /// The basis functions that do not vanish at a parameter, with their derivatives.
@@ -319,7 +322,38 @@ impl KnotVector {
             degree,
             knots,
             periodic,
+            parts: KnotVector::parts_for_degree(degree),
         })
+    }
+
+    /// The same knots with each knot interval divided into `parts` spans instead of the parts the rule of the degree
+    /// gives ([`KnotVector::parts_for_degree`]): for a creator that knows its pieces have fewer extrema than that rule
+    /// assumes, e.g. the pieces of a traced branch, each of which turns by at most a tenth of a radian, as one span.
+    ///
+    /// # Parameters
+    /// - `parts`: the spans per knot interval, at least 1.
+    ///
+    /// # Returns
+    /// The knot vector with its knot intervals divided so.
+    ///
+    /// # Preconditions
+    /// `parts` ≥ 1.
+    ///
+    /// # Cost
+    /// A copy of the knots.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::KnotVector;
+    ///
+    /// // A quintic over one interval: two spans by the rule of its degree, one where its creator knows better.
+    /// let knots = KnotVector::new(5, vec![0.0; 6].into_iter().chain([1.0; 6]).collect(), false).expect("valid");
+    /// assert_eq!(knots.parts_per_interval(), 2);
+    /// assert_eq!(knots.with_parts_per_interval(1).parts_per_interval(), 1);
+    /// ```
+    pub fn with_parts_per_interval(&self, parts: usize) -> KnotVector {
+        assert!(parts >= 1, "a knot interval is at least one span");
+        KnotVector { parts, ..self.clone() }
     }
 
     /// The degree.
@@ -456,11 +490,12 @@ impl KnotVector {
         (b0 - a0, b1 - a1)
     }
 
-    /// The number of equal parts a knot interval is divided into as spans: m = max(1, ⌈(p − 1) / (r − 1)⌉) with r =
-    /// [`SPAN_REFERENCE_DEGREE`], so that a span has on average no more extrema than a cubic one (a polynomial of
-    /// degree p has at most p − 1 extrema per coordinate).
+    /// The number of equal parts a knot interval is divided into as spans: by default m = max(1, ⌈(p − 1) / (r − 1)⌉)
+    /// with r = [`SPAN_REFERENCE_DEGREE`], so that a span has on average no more extrema than a cubic one (a polynomial
+    /// of degree p has at most p − 1 extrema per coordinate); what its creator set otherwise
+    /// ([`KnotVector::with_parts_per_interval`]).
     pub fn parts_per_interval(&self) -> usize {
-        KnotVector::parts_for_degree(self.degree)
+        self.parts
     }
 
     /// The number of equal parts a polynomial piece of `degree` is divided into as spans, see
