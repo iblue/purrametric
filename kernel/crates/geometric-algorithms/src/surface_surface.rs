@@ -873,7 +873,7 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, TAU};
     use std::sync::Arc;
 
-    use pm_geometry::{Cylinder, Ellipse, ExtrusionSurface, Frame, Line2, Sphere};
+    use pm_geometry::{Carrier, Cylinder, Ellipse, ExtrusionSurface, Frame, Line2, Sphere};
     use pm_numerics::Box3;
     use pm_numerics::FIT_ACCURACY;
     use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2};
@@ -1836,5 +1836,94 @@ mod tests {
             assert!(d <= reach, "{p:?} lies {d} from the branch over the larger region");
         }
         assert_eq!(x.points.len(), y.points.len(), "both end where they leave their region");
+    }
+
+    /// The bicubic-by-quadratic Bézier patch z = y² + x³ over x, y ∈ [−1, 1] (x = 2u − 1, y = 2v − 1): the plane z = 0
+    /// cuts it in the cusp y² = −x³, two branches y = ±(−x)^{3/2} for x ≤ 0 that meet at the origin, where the patch
+    /// touches the plane; for x > 0 the surfaces do not meet.
+    fn cusp_patch() -> Surface {
+        let knots = |degree: usize| {
+            let mut k = vec![0.0; degree + 1];
+            k.extend(std::iter::repeat_n(1.0, degree + 1));
+            Arc::new(pm_geometry::KnotVector::new(degree, k, false).expect("valid knots"))
+        };
+        // The Bézier coefficients of x(u) and x(u)³ of degree 3, of y(v) and y(v)² of degree 2.
+        let (x, cube) = ([-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0], [-1.0, 1.0, -1.0, 1.0]);
+        let (y, square) = ([-1.0, 0.0, 1.0], [1.0, -1.0, 1.0]);
+        let mut points = Vec::new();
+        for i in 0..4 {
+            for j in 0..3 {
+                points.push(Vec3::new(x[i], y[j], cube[i] + square[j]));
+            }
+        }
+        let weights = vec![1.0; points.len()];
+        let nurbs = pm_geometry::NurbsSurface::new(knots(3), knots(2), points, weights).expect("a regular surface");
+        Surface::Nurbs(Arc::new(nurbs))
+    }
+
+    /// How far beyond the end of the data at x = −0.2 the first continuation in
+    /// [`a_continuation_where_the_surfaces_part`] reaches along the branch: short of the cusp, about 0.22 away.
+    const SHORT_OF_THE_CUSP: f64 = 0.1;
+
+    /// How far beyond the same end the second continuation reaches: well beyond the cusp.
+    const BEYOND_THE_CUSP: f64 = 1.0;
+
+    #[test]
+    fn a_continuation_where_the_surfaces_part() {
+        // F4: the branches of the cusp traced over x ∈ [−0.8, −0.2], each continued beyond its end at x = −0.2 towards
+        // the cusp. Short of it the continuation is data of its own on both surfaces (the general case); beyond it the
+        // surfaces touch and then part, and the continuation fails with the reason the branch ends there, a singular
+        // point, as the blend reports it (`CannotExtend`): no shorter continuation, no failure to converge. The patch
+        // comes first among the carriers, the plane first in the pair that traced the branch (its canonical order): the
+        // continuation follows the tangent of the data whatever the order of the carriers.
+        let (patch, plane) = (cusp_patch(), plane(Vec3::ZERO, Vec3::Z));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.1, 0.0), Vec2::new(0.4, 1.0)),
+            uv_b: Box2::new(Vec2::new(-2.0, -2.0), Vec2::new(2.0, 2.0)),
+            space: Box3::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 2.0)),
+        };
+        let x = intersect(&patch, &plane, &region, &Hints::default());
+        assert_eq!(x.branches.len(), 2, "{x:?}");
+        for branch in &x.branches {
+            let carriers = [
+                Carrier {
+                    surface: &patch,
+                    pcurve: branch.pcurve_a.clone(),
+                },
+                Carrier {
+                    surface: &plane,
+                    pcurve: branch.pcurve_b.clone(),
+                },
+            ];
+            // The end towards the cusp, and the direction of the parameter there.
+            let (from, ahead) = if branch.curve.eval(branch.t1).x > branch.curve.eval(branch.t0).x {
+                (branch.t1, 1.0)
+            } else {
+                (branch.t0, -1.0)
+            };
+            let short = branch
+                .curve
+                .continued_on([&carriers[0], &carriers[1]], from, from + ahead * SHORT_OF_THE_CUSP)
+                .expect("the branch goes on short of the cusp");
+            let end = short.curve.eval(from + ahead * SHORT_OF_THE_CUSP);
+            for (k, carrier) in carriers.iter().enumerate() {
+                let uv = short.pcurves[k].eval(from + ahead * SHORT_OF_THE_CUSP);
+                assert!(carrier.surface.eval(uv.x, uv.y).coincides(end, FIT_ACCURACY));
+            }
+            assert!(end.x < 0.0, "short of the cusp: {end:?}");
+            // The order of the carriers is not the order in which the branch was traced (the plane first, the pair in
+            // its canonical order): the same continuation the other way round, its curves in the parameter planes
+            // swapped.
+            let swapped = branch
+                .curve
+                .continued_on([&carriers[1], &carriers[0]], from, from + ahead * SHORT_OF_THE_CUSP)
+                .expect("the same continuation");
+            assert_eq!(swapped.curve, short.curve);
+            assert_eq!(swapped.pcurves, [short.pcurves[1].clone(), short.pcurves[0].clone()]);
+            let beyond = branch
+                .curve
+                .continued_on([&carriers[0], &carriers[1]], from, from + ahead * BEYOND_THE_CUSP);
+            assert_eq!(beyond.err(), Some(DomainLimit::Singular));
+        }
     }
 }
