@@ -18,6 +18,8 @@ pub enum SolveError {
     NotConverged,
     /// The Jacobian or the system of equations is singular.
     Singular,
+    /// The start is not a point the caller holds ([`Newton::solve_held`]): no iterate is taken from it.
+    Unheld,
 }
 
 /// Most steps of each phase of Gauss-Newton: of restoring, and of sliding towards the anchor.
@@ -217,11 +219,15 @@ impl Newton {
     /// Jacobian whether the point is one the caller holds (e.g. on the sheet of a surface where its start lies, see the
     /// corrector of an intersection), and a step to a point it does not hold is shrunk like one that does not improve.
     ///
+    /// Decision: a start the caller does not hold is an error of its own, found by the evaluation at the start that
+    /// Newton makes anyway, so that the caller need not ask beforehand and can start again from a place it holds.
+    ///
     /// # Preconditions
-    /// As for [`Newton::solve_within`]; the start is held.
+    /// As for [`Newton::solve_within`].
     ///
     /// # Errors
-    /// As for [`Newton::solve_within`]; [`SolveError::NotConverged`] also where no held step improves.
+    /// As for [`Newton::solve_within`]; [`SolveError::NotConverged`] also where no held step improves;
+    /// [`SolveError::Unheld`] where the start is not held.
     ///
     /// # Cost
     /// As for [`Newton::solve_within`].
@@ -366,10 +372,16 @@ impl Newton {
         );
         Trace::count(Counter::NewtonSolves, 1);
         let mut x = start;
-        let (mut value, mut jacobian) = first.unwrap_or_else(|| {
-            let (v, j, _) = f(&x);
-            (v, j)
-        });
+        let (mut value, mut jacobian) = match first {
+            Some(given) => given,
+            None => {
+                let (v, j, held) = f(&x);
+                if !held {
+                    return Err(SolveError::Unheld);
+                }
+                (v, j)
+            }
+        };
         let mut norm = max_abs(&value);
         for _ in 0..steps {
             if norm < target {
@@ -739,6 +751,18 @@ mod tests {
             (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
         );
         assert!(held.is_err() || held.is_ok_and(|x| x[0] > 0.0), "{held:?}");
+        // From a start it does not hold, here the root −2 itself, no iterate is taken: the caller starts elsewhere.
+        let unheld = Newton::solve_held(
+            |x: &[f64; 1]| {
+                let (v, j) = f(x);
+                (v, j, x[0] > 0.0)
+            },
+            [-2.0],
+            bounds,
+            1e-12,
+            (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
+        );
+        assert_eq!(unheld, Err(SolveError::Unheld));
     }
     use crate::accuracy::{MODEL_EXTENT, SKETCH_TARGET};
     use crate::math::{cos, log2, sin, sqrt};

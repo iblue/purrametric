@@ -937,10 +937,10 @@ impl SurfacePair {
     /// intersection on those sheets, never one on the other sheet of a fold.
     ///
     /// # Preconditions
-    /// As for [`SurfacePair::correct`]; the start lies on the sheets.
+    /// As for [`SurfacePair::correct`].
     ///
     /// # Errors
-    /// [`SolveError`] if Newton does not converge to [`CORRECTOR_TARGET`] on the sheets.
+    /// [`SolveError`] if Newton does not converge to [`CORRECTOR_TARGET`] on the sheets; [`SolveError::Unheld`] where the start does not lie on them.
     ///
     /// # Cost
     /// As for [`SurfacePair::correct`], and a cross product per side and iterate from derivatives the corrector has.
@@ -2865,8 +2865,8 @@ impl TracedBranch {
     /// As for [`TracedBranch::exact_on`].
     ///
     /// # Cost
-    /// As for [`TracedBranch::exact_on`], the orientations of both surfaces at the chord and at the start, and a cross
-    /// product per side and iterate of Newton.
+    /// As for [`TracedBranch::exact_on`], the orientations at the chord of the surfaces that can fold, a cross product
+    /// per side and iterate of Newton, and a second corrector where the start lies off the sheet.
     fn exact_on_sheets(&self, piece: &[GuideNode; 2], t: f64) -> Result<GuidePoint, SolveError> {
         if self.in_zone(t) {
             return self.exact_on(piece, t);
@@ -2878,25 +2878,20 @@ impl TracedBranch {
             uv_b: chord[1],
         };
         let sheet = self.pair.orientations(&on_chord);
-        // The start is that of `exact_on` where it lies on the sheet, as the held corrector requires; where it lies on
-        // the other sheet of a fold, or on the fold, the chord itself, which lies on the sheet by its definition.
+        // The start is that of `exact_on`; where it lies on the other sheet of a fold, or on the fold, which the held
+        // corrector reports without a step, the chord itself, which lies on the sheet by its definition.
         let inverse = |s: &Surface, uv: Vec2, chord: Vec2| s.uv_of(near.position, chord).unwrap_or(uv);
-        let inverted = GuidePoint {
-            position: near.position,
-            uv_a: inverse(&self.pair.a, near.uv_a, chord[0]),
-            uv_b: inverse(&self.pair.b, near.uv_b, chord[1]),
-        };
-        let held = self.pair.orientations(&inverted);
-        let start_on = |k: usize, uv: Vec2, chord: Vec2| match (sheet[k], held[k]) {
-            (Some(sheet), Some(cross)) if !on_sheet(cross, sheet) => chord,
-            (Some(_), None) => chord,
-            _ => uv,
-        };
         let start = (
-            start_on(0, inverted.uv_a, chord[0]),
-            start_on(1, inverted.uv_b, chord[1]),
+            inverse(&self.pair.a, near.uv_a, chord[0]),
+            inverse(&self.pair.b, near.uv_b, chord[1]),
         );
-        let exact = self.pair.correct_on_sheets(near.position, tangent, start, sheet)?;
+        let exact = match self.pair.correct_on_sheets(near.position, tangent, start, sheet) {
+            Err(SolveError::Unheld) => self
+                .pair
+                .correct_on_sheets(near.position, tangent, (chord[0], chord[1]), sheet),
+            other => other,
+        };
+        let exact = exact?;
         Ok(GuidePoint {
             uv_a: self.pair.off_pole(Side::A, exact.uv_a, near.uv_a),
             uv_b: self.pair.off_pole(Side::B, exact.uv_b, near.uv_b),
