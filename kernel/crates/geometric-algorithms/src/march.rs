@@ -2878,8 +2878,10 @@ impl TracedBranch {
             uv_b: chord[1],
         };
         let sheet = self.pair.orientations(&on_chord);
-        // The start is that of `exact_on`; where it lies on the other sheet of a fold, or on the fold, which the held
-        // corrector reports without a step, the chord itself, which lies on the sheet by its definition.
+        // The choice of an admissible start, not a second attempt without a condition: the predicted point (that of
+        // `exact_on`) where it lies on the sheet, otherwise the chord, which lies on it by its definition; Newton held
+        // on the sheet from either. Whether the predicted point lies on it the held corrector tells without a step
+        // (`SolveError::Unheld`).
         let inverse = |s: &Surface, uv: Vec2, chord: Vec2| s.uv_of(near.position, chord).unwrap_or(uv);
         let start = (
             inverse(&self.pair.a, near.uv_a, chord[0]),
