@@ -235,6 +235,41 @@ impl Box2 {
             max: self.max + d,
         }
     }
+
+    /// The box with a direction without width widened about its middle to the width of the other direction, so that
+    /// it has a width in both; the box itself where it has a width in both; empty where it has none in either. E.g.
+    /// the region over which the bounds of the higher derivatives of a surface are asked for a curve along a parameter
+    /// line, whose box in the parameter plane has no width across it.
+    ///
+    /// # Preconditions
+    /// The box is not empty and finite.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Box2, Vec2};
+    ///
+    /// // A segment along x of length 2 becomes a square of side 2 about it.
+    /// let line = Box2::new(Vec2::new(1.0, 3.0), Vec2::new(3.0, 3.0));
+    /// assert_eq!(line.with_width(), Some(Box2::new(Vec2::new(1.0, 2.0), Vec2::new(3.0, 4.0))));
+    /// assert_eq!(Box2::from_point(Vec2::new(1.0, 3.0)).with_width(), None);
+    /// ```
+    pub fn with_width(&self) -> Option<Box2> {
+        assert!(
+            !self.is_empty() && self.is_finite(),
+            "a box widened to a width is finite and not empty, got {self:?}"
+        );
+        let size = self.max - self.min;
+        let grown = |d: Vec2| Box2::new(self.min - d, self.max + d);
+        match (size.x == 0.0, size.y == 0.0) {
+            (false, false) => Some(*self),
+            (true, true) => None,
+            (true, false) => Some(grown(Vec2::new(size.y / 2.0, 0.0))),
+            (false, true) => Some(grown(Vec2::new(0.0, size.x / 2.0))),
+        }
+    }
 }
 
 /// An axis-aligned cuboid in space, e.g. a bounding box.
@@ -552,6 +587,31 @@ mod tests {
             Vec2::new(2.0, 1e300),
             "beyond an end, unbounded in the other"
         );
+    }
+
+    #[test]
+    fn a_box_without_width_in_one_direction_is_widened_to_the_width_of_the_other() {
+        // A box with a width in both stays as it is, the general case of the widening.
+        let wide = Box2::new(Vec2::new(-1.0, 2.0), Vec2::new(3.0, 2.5));
+        assert_eq!(wide.with_width(), Some(wide));
+        // Along y of length 4: widened by 2 to each side in x, about the line.
+        let along_y = Box2::new(Vec2::new(5.0, -1.0), Vec2::new(5.0, 3.0));
+        assert_eq!(
+            along_y.with_width(),
+            Some(Box2::new(Vec2::new(3.0, -1.0), Vec2::new(7.0, 3.0)))
+        );
+        // A widened box holds the box it was widened from.
+        let along_x = Box2::new(Vec2::new(0.5, 7.0), Vec2::new(1.5, 7.0));
+        let grown = along_x.with_width().expect("a width along x");
+        assert!(grown.contains(along_x.min) && grown.contains(along_x.max));
+        assert!(grown.max.y - grown.min.y == 1.0);
+        assert_eq!(Box2::from_point(Vec2::new(2.0, 2.0)).with_width(), None);
+    }
+
+    #[test]
+    #[should_panic(expected = "finite and not empty")]
+    fn only_a_finite_box_is_widened_to_a_width() {
+        let _ = Box2::empty().with_width();
     }
 
     #[test]

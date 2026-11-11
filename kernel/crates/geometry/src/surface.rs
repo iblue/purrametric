@@ -445,20 +445,7 @@ impl Surface {
         if !wide(region.min.x, region.max.x) || !wide(region.min.y, region.max.y) {
             return None;
         }
-        let range = self.domain(region).range;
-        let same = |a: f64, b: f64| {
-            compare_exact(
-                a,
-                b,
-                "a region against its part in the domain, the same bits where it lies wholly inside",
-            ) == Ordering::Equal
-        };
-        let inside = !range.is_empty()
-            && same(range.min.x, region.min.x)
-            && same(range.max.x, region.max.x)
-            && same(range.min.y, region.min.y)
-            && same(range.max.y, region.max.y);
-        if !inside {
+        if !self.domain(region).is_whole(region) {
             return None;
         }
         let exact = |patch: Option<Patch>| patch.map(|p| exact_approximation(p, self.normal_cone(region)));

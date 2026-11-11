@@ -8,7 +8,9 @@
 //! - **Conservative.** The range may be smaller than where the geometry is truly regular, never larger.
 //! - **Composite types report the bound of their part**, e.g. an extrusion ends where its profile ends.
 
-use pm_numerics::{Box2, Comparison, Range, Vec2, classify, compare_parameters};
+use std::cmp::Ordering;
+
+use pm_numerics::{Box2, Comparison, Range, Vec2, classify, compare_exact, compare_parameters};
 
 use crate::eval::SurfaceEval;
 use crate::intersection_curve::MARCH_STEPS_PER_SPAN;
@@ -162,6 +164,46 @@ impl Domain {
     /// Why the range ends at `side`.
     pub fn limit(&self, side: SurfaceSide) -> Option<DomainLimit> {
         self.limits[side.index()]
+    }
+
+    /// True if the range is the whole of `within`, bit for bit: the surface is defined and regular over all of the
+    /// request, so that every method that takes a region in the domain may be asked over it (e.g. the bounds of the
+    /// higher derivatives). A request that reaches an end of the surface exactly is whole, with the limit of that end.
+    ///
+    /// # Parameters
+    /// - `within`: the request this domain was computed for.
+    ///
+    /// # Returns
+    /// False where the range is empty or ends inside the request at any side.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Domain;
+    /// use pm_numerics::{Box2, Vec2};
+    ///
+    /// let request = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 2.0));
+    /// assert!(Domain::unlimited(request).is_whole(request));
+    /// // A surface that ends at v = 1 covers only half of it.
+    /// let cut = Domain { range: Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)), limits: [None; 4] };
+    /// assert!(!cut.is_whole(request));
+    /// ```
+    pub fn is_whole(&self, within: Box2) -> bool {
+        let same = |a: f64, b: f64| {
+            compare_exact(
+                a,
+                b,
+                "a region against its part in the domain, the same bits where it lies wholly inside",
+            ) == Ordering::Equal
+        };
+        let range = self.range;
+        !range.is_empty()
+            && same(range.min.x, within.min.x)
+            && same(range.max.x, within.max.x)
+            && same(range.min.y, within.min.y)
+            && same(range.max.y, within.max.y)
     }
 
     /// The bounds the surface puts on a search for a point of it, e.g. a Newton in its parameters: `range` at each side
@@ -421,6 +463,24 @@ mod tests {
             Box2::new(Vec2::new(f64::NEG_INFINITY, -2.0), Vec2::new(3.0, f64::INFINITY))
         );
         assert_eq!(Domain::unlimited(range).bounds(), Box2::unbounded());
+    }
+
+    #[test]
+    fn a_domain_is_whole_only_where_its_range_is_the_request_at_every_side() {
+        // A cone ends at its apex: a request beyond the apex is cut there, one before it is whole, and one that reaches
+        // the apex exactly is whole, with the limit of the apex.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cone = Surface::Cone(crate::Cone::new(frame, 1.0, std::f64::consts::FRAC_PI_6));
+        let request = |v0: f64| Box2::new(Vec2::new(0.0, v0), Vec2::new(1.0, 3.0));
+        assert!(cone.domain(request(-1.0)).is_whole(request(-1.0)));
+        assert!(!cone.domain(request(-5.0)).is_whole(request(-5.0)));
+        let apex = cone.domain(request(-5.0)).range.min.y;
+        let reaching = cone.domain(request(apex));
+        assert!(reaching.is_whole(request(apex)));
+        assert!(reaching.limit(SurfaceSide::VMin).is_some());
+        // A request the surface does not reach at all is not whole.
+        let beyond = Box2::new(Vec2::new(0.0, -9.0), Vec2::new(1.0, -8.0));
+        assert!(!cone.domain(beyond).is_whole(beyond));
     }
 
     #[test]
