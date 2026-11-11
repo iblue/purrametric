@@ -34,6 +34,8 @@ use std::fmt;
 use std::hash::Hasher;
 use std::sync::Arc;
 
+use pm_cache::KeyedCache;
+
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Range, SolveError,
     Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, larger_exact,
@@ -242,6 +244,41 @@ pub struct Nurbs<P> {
     weights: Vec<f64>,
     winding: P,
     ends: [Option<CurveEnd<P>>; 2],
+    extractions: Arc<Extractions<P>>,
+}
+
+/// The knot intervals of a curve in Bernstein form, each extracted on its first use and kept: every box, extent and
+/// bound over a range reads them, and a curve asked over many ranges (the spans of a projection, the leaves of a
+/// search) extracted every interval again each time.
+///
+/// Decision: kept with the curve, shared by its clones, and no part of its value (== and the hash ignore it). The data
+/// of an intersection replaced curves that kept the boxes of their pieces; without this, the cliff support of a round
+/// along such data spent 55 % of a fillet extracting the same intervals (bug report r25, 0.46 s on main, 3.1 s without).
+///
+/// Invariant: an interval kept is the extraction of the knots, points and weights of its curve. Established by
+/// [`Nurbs::extracted`]; every construction that changes them starts with an empty store.
+///
+/// # Cost
+/// A map node and one segment per interval asked, about 0.5 KB each.
+struct Extractions<P>(KeyedCache<usize, Segment<P>>);
+
+impl<P: Copy> Default for Extractions<P> {
+    fn default() -> Extractions<P> {
+        Extractions(KeyedCache::new())
+    }
+}
+
+/// A store of derived values is no part of the value.
+impl<P> PartialEq for Extractions<P> {
+    fn eq(&self, _: &Extractions<P>) -> bool {
+        true
+    }
+}
+
+impl<P> fmt::Debug for Extractions<P> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Extractions")
+    }
 }
 
 /// A NURBS curve in space.
@@ -305,6 +342,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
             weights,
             winding,
             ends: [None, None],
+            extractions: Arc::default(),
         };
         curve.check_regular()?;
         curve.ends = curve.extensions().map(|e| e.map(CurveEnd::Continued));
@@ -718,6 +756,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
             weights: self.weights.clone(),
             winding: vector(self.winding),
             ends: self.ends.map(|e| e.map(|e| e.mapped(&point, &vector))),
+            extractions: Arc::default(),
         }
     }
 
@@ -743,11 +782,17 @@ impl<P: InnerProductSpace> Nurbs<P> {
             weights: self.weights.clone(),
             winding: vector(self.winding),
             ends: self.ends.map(|e| e.map(|e| e.mapped(&point, &vector))),
+            extractions: Arc::default(),
         }
     }
 
     /// The knot interval `span` (of the range, periodic in [0, N)) in Bernstein form.
     fn extracted(&self, span: usize) -> Segment<P> {
+        self.extractions.0.get_or_build(span, || self.extract(span))
+    }
+
+    /// [`Nurbs::extracted`] computed.
+    fn extract(&self, span: usize) -> Segment<P> {
         Segment::extracted(
             &self.knots,
             span,
@@ -1051,6 +1096,7 @@ impl Nurbs<f64> {
             weights: Vec::new(),
             winding: 0.0,
             ends: [None, None],
+            extractions: Arc::default(),
         };
         function.ends = function
             .extensions_by(Extension::unfolding)
