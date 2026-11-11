@@ -1086,7 +1086,7 @@ struct Motion<T: JetScalar, const N: usize> {
 /// # Cost
 /// 160 bytes on the stack.
 struct MotionBounds {
-    /// |M⁽ᵏ⁾| in the operator norm, bounded by the Frobenius norm.
+    /// |M⁽ᵏ⁾| in the operator norm, bounded through the Gram matrix of its columns ([`UpperBound::matrix_norm_over`]).
     map: [UpperBound; 5],
     /// |A⁽ᵏ⁾| of the anchor after the move, A = P + δ̄.
     anchor: [UpperBound; 5],
@@ -1217,7 +1217,7 @@ type OrderRanges = [[Range; 3]; 5];
 /// About 700 bytes.
 #[derive(Debug)]
 struct MotionRow {
-    /// |M⁽ᵏ⁾| in the operator norm, bounded by the Frobenius norm.
+    /// |M⁽ᵏ⁾| in the operator norm, bounded through the Gram matrix of its columns ([`UpperBound::matrix_norm_over`]).
     map: [UpperBound; 5],
     /// |A⁽ᵏ⁾| of the anchor after the move.
     anchor: [UpperBound; 5],
@@ -1813,8 +1813,9 @@ impl GuidedLoftSurface {
 
     /// Bounds over `region` of the motion and its derivatives in v up to the order N − 1 (∞ above), by interval
     /// arithmetic on jets of that order ([`GuidedLoftSurface::motion`]) with the ranges of the weights
-    /// ([`weight_ranges`]) and the enclosures of the deviations ([`Deviation::enclosure`]): of the matrix M by the
-    /// Frobenius norm of its columns, of the anchor after the move A = P + δ̄, of the rest c = r_a + f (r_b − r_a) over
+    /// ([`weight_ranges`]) and the enclosures of the deviations ([`Deviation::enclosure`]): of the matrix M by its
+    /// operator norm over the ranges of its columns ([`UpperBound::matrix_norm_over`]; for a rotation times a scale the
+    /// scale, where the Frobenius norm was √3 times it), of the anchor after the move A = P + δ̄, of the rest c = r_a + f (r_b − r_a) over
     /// the fractions f of the region and of ∂u c = (f₁ − f₀)(r_b − r_a); 0 for the rests where there are none.
     ///
     /// # Preconditions
@@ -1882,9 +1883,8 @@ impl GuidedLoftSurface {
         };
         let anchor = motion.anchor.plus(motion.moved);
         for k in 0..N {
-            // The Frobenius norm: the length of the nine entries of the columns.
-            let [a, b, c] = std::array::from_fn(|j| motion.map[j].ranges(k));
-            row.map[k] = UpperBound::length_over([a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]]);
+            // The operator norm over the ranges of the columns: |M⁽ᵏ⁾ x| ≤ the bound · |x| for every x.
+            row.map[k] = UpperBound::matrix_norm_over(std::array::from_fn(|j| motion.map[j].ranges(k)));
             row.anchor[k] = UpperBound::length_over(anchor.ranges(k));
         }
         row.rest = motion.rest.map(|(ra, rb)| {

@@ -429,6 +429,42 @@ impl UpperBound {
             _ => UpperBound(crate::math::sqrt(sum).next_up()),
         }
     }
+
+    /// An upper bound of the operator norm of every 3 × 3 matrix M whose columns lie in `columns` (`columns[j][i]` holds
+    /// the entry in row i of column j): a b with |M x| ≤ b · |x| for every x. The square root of a bound of the largest
+    /// eigenvalue of the Gram matrix G = Mᵀ M, whose entries are the dot products of the columns over ranges: the
+    /// smaller of the bound of Gershgorin, the largest of G_ii + Σⱼ≠ᵢ |G_ij|, and the trace of G, the square of the
+    /// Frobenius norm. For a rotation times a scale s, whose columns are orthogonal, the Gram matrix is s² I and the
+    /// bound s, where the Frobenius norm is √3 · s; never above the Frobenius norm.
+    ///
+    /// # Cost
+    /// Six dot products of ranges, some twenty operations rounded up and a square root.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Range, UpperBound};
+    ///
+    /// // A rotation by a quarter turn about z, scaled by 2: the norm 2, not the Frobenius norm 2√3.
+    /// let p = |x: f64| Range::point(x);
+    /// let columns = [[p(0.0), p(2.0), p(0.0)], [p(-2.0), p(0.0), p(0.0)], [p(0.0), p(0.0), p(2.0)]];
+    /// let b = UpperBound::matrix_norm_over(columns).value();
+    /// assert!(b >= 2.0 && b < 2.0 + 1e-12);
+    /// ```
+    pub fn matrix_norm_over(columns: [[Range; 3]; 3]) -> UpperBound {
+        let dot = |a: [Range; 3], b: [Range; 3]| a[0].times(b[0]).plus(a[1].times(b[1])).plus(a[2].times(b[2]));
+        let gram: [[Range; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| dot(columns[i], columns[j])));
+        // The diagonal of G is a sum of squares, so its upper ends are not negative.
+        let diagonal = |i: usize| UpperBound(gram[i][i].hi().max(0.0));
+        let gershgorin = (0..3)
+            .map(|i| {
+                (0..3)
+                    .filter(|&j| j != i)
+                    .fold(diagonal(i), |sum, j| sum + UpperBound(gram[i][j].largest_magnitude()))
+            })
+            .fold(UpperBound::ZERO, UpperBound::larger);
+        let trace = diagonal(0) + diagonal(1) + diagonal(2);
+        gershgorin.smaller(trace).root()
+    }
 }
 
 impl Add for UpperBound {
@@ -555,6 +591,43 @@ impl LowerBound {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_norm_of_a_matrix_over_ranges_bounds_every_matrix_of_them_and_a_rotation_by_its_scale() {
+        // A rotation about a tilted axis times 3, its entries widened by 10⁻¹²: the bound within 10⁻⁹ of 3.
+        let (c, s) = (0.6, 0.8);
+        let rotation = [[c, s, 0.0], [-s * 0.6, c * 0.6, 0.8], [s * 0.8, -c * 0.8, 0.6]];
+        let columns = rotation.map(|col| col.map(|x| Range::around(3.0 * x, 1e-12)));
+        let b = UpperBound::matrix_norm_over(columns).value();
+        assert!((3.0..3.0 + 1e-9).contains(&b), "{b}");
+        // Matrices of the ranges: the bound holds |M x| ≤ b |x| for many x, and lies below the Frobenius norm.
+        let ranges = [
+            [Range::new(1.0, 1.5), Range::new(-0.2, 0.3), Range::new(0.0, 2.0)],
+            [Range::new(-1.0, 0.5), Range::new(2.0, 2.5), Range::new(-0.1, 0.1)],
+            [Range::new(0.3, 0.4), Range::new(-3.0, -2.0), Range::new(1.0, 1.0)],
+        ];
+        let b = UpperBound::matrix_norm_over(ranges).value();
+        let frobenius = UpperBound::length_over::<9>(std::array::from_fn(|k| ranges[k / 3][k % 3])).value();
+        assert!(b <= frobenius, "{b} {frobenius}");
+        for k in 0..64 {
+            let pick = |r: Range, bit: usize| if (k >> (bit % 6)) & 1 == 0 { r.lo() } else { r.hi() };
+            let m: [[f64; 3]; 3] = std::array::from_fn(|j| std::array::from_fn(|i| pick(ranges[j][i], 3 * j + i)));
+            for x in [
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [0.6, -0.48, 0.64],
+                [-0.3, 0.9, 0.3],
+            ] {
+                let y: [f64; 3] = std::array::from_fn(|i| (0..3).map(|j| m[j][i] * x[j]).sum());
+                let (ly, lx) = (
+                    crate::math::sqrt(y.iter().map(|v| v * v).sum::<f64>()),
+                    crate::math::sqrt(x.iter().map(|v| v * v).sum::<f64>()),
+                );
+                assert!(ly <= b * lx * (1.0 + 1e-12), "{ly} > {b} · {lx}");
+            }
+        }
+    }
 
     #[test]
     fn a_step_outward_encloses_the_exact_sum_and_product() {

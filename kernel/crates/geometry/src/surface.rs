@@ -544,8 +544,8 @@ impl Surface {
     /// `region` is finite and not empty.
     ///
     /// # Cost
-    /// Where the box has no width across: per side one domain and the singular lines of the surface over the widened
-    /// box (one allocation each).
+    /// Where the box has no width across: one domain and the singular lines of the surface over the widened box (one
+    /// allocation), for the side of falling parameter again where the rising side does not reach the whole width.
     ///
     /// # Examples
     /// ```
@@ -655,7 +655,14 @@ impl Surface {
             }
             (end - at).abs()
         };
-        let (rising, falling) = (reach(1.0), reach(-1.0));
+        // The falling side can only tie with a rising side that reaches the whole width, and a tie takes the rising.
+        let rising = reach(1.0);
+        let full = compare_exact(
+            rising,
+            width,
+            "a reach against the width it is cut from: all of it or less",
+        ) != Ordering::Less;
+        let falling = if full { 0.0 } else { reach(-1.0) };
         let side = match compare_exact(
             rising,
             falling,
