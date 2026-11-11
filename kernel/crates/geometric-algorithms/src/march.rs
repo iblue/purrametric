@@ -2578,6 +2578,19 @@ impl TracedBranch {
                 cut = true;
                 break;
             };
+            // Where a surface folds near the piece the corrector from the guide can converge on the other sheet of the
+            // fold, whose node turns against the piece: the exact point corrected from the chord of the nodes instead,
+            // where its node fits between them ([`TracedBranch::on_chord`]).
+            let fits = |q: &GuidePoint| {
+                self.pair
+                    .node(*q, middle)
+                    .is_none_or(|n| fits_between(&from, &n, &to, direction.sign()))
+            };
+            let exact = if fits(&exact) {
+                exact
+            } else {
+                self.on_chord(&piece, middle).filter(fits).unwrap_or(exact)
+            };
             let joint = Joint {
                 xyz: exact.position,
                 a: exact.uv_a,
@@ -2631,6 +2644,23 @@ impl TracedBranch {
             errors.reverse();
         }
         Some((GuideSpline::new(&done), errors, cut))
+    }
+
+    /// The exact point at t of `piece` corrected from (u, v) on the chord of its nodes instead of the guide:
+    /// where a surface folds near the piece (the band of a blend surface whose u runs fast across the edge), the
+    /// corrector from (u, v) of the guide can converge on the other sheet of the fold, from the chord on the sheet of
+    /// the nodes. Empty where the corrector does not converge.
+    ///
+    /// # Cost
+    /// One corrector.
+    fn on_chord(&self, piece: &[GuideNode; 2], t: f64) -> Option<GuidePoint> {
+        let [n0, n1] = piece;
+        let (near, tangent, _) = TracedBranch::guide_at(piece, t);
+        let f = (t - n0.t) / (n1.t - n0.t);
+        let along = |a: Vec2, b: Vec2| a + (b - a) * f;
+        self.pair
+            .correct(near.position, tangent, along(n0.uv_a, n1.uv_a), along(n0.uv_b, n1.uv_b))
+            .ok()
     }
 
     /// The last node between `from` and the parameter `beyond` of `piece` whose tangent runs with those of the piece
