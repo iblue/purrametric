@@ -1792,7 +1792,44 @@ mod tests {
             checked >= 8,
             "the piece lies on the half of most of the cones, {checked}"
         );
+        // Everything but the constants exact: the frame along the axes, points with integer coordinates, no offset. The
+        // local coordinates and the weights are exact, so the coefficients differ from the exact ones only by the
+        // constants of the cone. This does not tell the constants as ranges from the numbers of `sin_cos` as points:
+        // the outward step of every product covers the unit of the constant in all of 17,964 cones searched (three
+        // pieces, four radii, half angles every thousandth up to 1.5), so that difference is tested on the constants
+        // themselves (`the_constants_of_a_cone_over_ranges_hold_its_sine_and_cosine_to_more_places`).
+        let axes = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let whole = [
+            Vec3::new(5.0, 0.0, 0.0),
+            Vec3::new(6.0, 1.0, 1.0),
+            Vec3::new(7.0, -1.0, 2.0),
+            Vec3::new(8.0, 2.0, 3.0),
+        ];
+        let mut exact_checked = 0;
+        for k in 1..=EXACT_CONE_ANGLES {
+            let half_angle = f64::from(k) * 0.01;
+            let cone = Surface::Cone(Cone::new(axes, 3.0, half_angle));
+            let implicit = cone.implicit().expect("a half cone");
+            let mut ranges = [Range::point(0.0); LEVEL_POINTS];
+            let mut precise = [Dd::constant(0.0); LEVEL_POINTS];
+            let Some(n) = implicit.level_along(&whole, &[1.0; 4], 0.0, &mut ranges) else {
+                continue;
+            };
+            implicit
+                .level_along(&whole, &[1.0; 4], 0.0, &mut precise)
+                .expect("the same level");
+            for (r, x) in ranges[..n].iter().zip(&precise[..n]) {
+                let above = x.minus(Dd::constant(r.lo())).sign();
+                let below = Dd::constant(r.hi()).minus(*x).sign();
+                assert!(above >= 0.0 && below >= 0.0, "{half_angle}: {x:?} outside {r:?}");
+            }
+            exact_checked += 1;
+        }
+        assert!(exact_checked > 0, "the piece lies on the half of the cones");
     }
+
+    /// The half angles, in hundredths of a radian, of the cones whose levels the exact case checks: up to 1.5.
+    const EXACT_CONE_ANGLES: i32 = 150;
 
     #[test]
     fn the_level_along_a_quintic_has_the_sign_and_the_zeros_of_the_signed_distance() {
