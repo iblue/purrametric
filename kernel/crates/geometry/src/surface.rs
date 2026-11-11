@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use pm_numerics::{
     BitHash, Box2, Box3, Comparison, Lipschitz, Mat3, Newton, SolveError, Transform, Vec2, Vec3, bernstein_product,
-    classify, compare_exact, compare_parameters, larger_exact, parameter_step, same_parameter, smaller_exact, sqrt,
+    classify, compare_exact, compare_parameters, larger_exact, parameter_step, same_parameter, sin_cos, smaller_exact,
+    sqrt,
 };
 use pm_trace::{Counter, Trace};
 
@@ -1040,25 +1041,62 @@ impl Implicit<'_> {
 
     /// The Bernstein coefficients over [0, 1] of a polynomial q(C(t)) along the rational piece C with the Bernstein
     /// points `points` and the positive weights `weights` (all one for a polynomial piece) that has the zeros and the
-    /// signs of the signed distance along it ([`Implicit::signed_distance`]), times a positive factor. With L = w ·
-    /// ℓ(C) the homogeneous coordinates (a, b, h, w) in the frame of the surface (ℓ affine, so the coefficients of w ·
-    /// ℓ(C) are wᵢ · ℓ(Pᵢ)), of degree n: σ · h for a plane (the distance times w, degree n); σ · (|L|² − r² · w²) for
-    /// a sphere and σ · (a² + b² − r² · w²) for a cylinder (degree 2n: the distance times w² · (ρ + r)); for a torus
-    /// with R > r, σ · ((|L|² + (R² − r²) · w²)² − 4R² · w² · (a² + b²)) (degree 4n), which is w⁴ times ((ρ − R)² + h²
-    /// − r²) · ((ρ + R)² + h² − r²), the second factor at least R² − r² > 0. Empty for a cone, whose quadric holds both
-    /// of its halves.
+    /// signs of d − c along it, d the signed distance ([`Implicit::signed_distance`]) and c the `offset`, times a
+    /// positive factor: the level of the surface offset by c, whose signed distance is d − c. With L = w · ℓ(C) the
+    /// homogeneous coordinates (a, b, h, w) in the frame of the surface (ℓ affine, so the coefficients of w · ℓ(C) are
+    /// wᵢ · ℓ(Pᵢ)), of degree n: σ · h − c · w for a plane (d − c times w, degree n). With r′ = r + σ · c the radius of
+    /// the offset (of the tube for a torus): σ · (|L|² − r′² · w²) for a sphere and σ · (a² + b² − r′² · w²) for a
+    /// cylinder (degree 2n: d − c times w² · (ρ + r′)); for a torus with R > r′, σ · ((|L|² + (R² − r′²) · w²)² − 4R² ·
+    /// w² · (a² + b²)) (degree 4n), which is w⁴ times ((ρ − R)² + h² − r′²) · ((ρ + R)² + h² − r′²), the second factor
+    /// at least R² − r′² > 0. Where r′ ≤ 0 the offset surface is no more than the axis, the centre or the middle circle,
+    /// and d − c has the sign σ wherever it does not vanish: the coefficients σ · w² (degree 2n). For a half cone of
+    /// the half angle α, d = σ · (cos α · (ρ − R) − sin α · z), the offset is the half cone of the radius R′ = R + σ ·
+    /// c / cos α at z = 0, and σ · (cos²α · (a² + b²) − (cos α · R′ · w + sin α · h)²) (degree 2n) is d − c times
+    /// σ · w² · cos α · (ρ + R′ + z · tan α); the second factor is positive where the offset half cone has a positive
+    /// radius R′ + z · tan α, which holds over the piece where it holds at every point of its hull (the coefficients
+    /// cos α · R′ · wᵢ + sin α · hᵢ are positive). Empty for a cone where the piece may reach the other half of its
+    /// quadric, and for a torus whose offset tube reaches its axis (r′ ≥ R).
     ///
     /// For intersecting a parameter line of a fitted surface that is a polynomial or a rational piece per span (the
     /// lines of a blend surface) with the implicit surface as the roots of a polynomial, exactly on the fit, where a
-    /// sampled signed distance needs the isolation by a Lipschitz constant.
+    /// sampled signed distance needs the isolation by a Lipschitz constant; with an offset, for the band of a curve
+    /// within a tolerance of the surface, whose sides are the offsets by ±τ.
+    ///
+    /// # Parameters
+    /// - `points`: the Bernstein points of the piece, homogeneous (times their weights) for a rational one.
+    /// - `weights`: the weights of the points, all one for a polynomial piece.
+    /// - `offset`: c, the value of the signed distance whose level is asked, in mm; 0 for the surface itself.
+    ///
+    /// # Returns
+    /// The coefficients, with the sign of d − c along the piece wherever it does not vanish; empty where the type has no
+    /// level.
     ///
     /// # Preconditions
-    /// `points` and `weights` have the same length, 1 to [`PIECE_POINTS`]; the weights are positive.
+    /// `points` and `weights` have the same length, 1 to [`PIECE_POINTS`]; the weights are positive; `offset` is
+    /// finite.
     ///
     /// # Cost
     /// n + 1 local coordinates and up to nine products of polynomials of degree up to 2n ([`bernstein_product`]); one
     /// allocation.
-    pub fn level_along(&self, points: &[Vec3], weights: &[f64]) -> Option<Vec<f64>> {
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Cylinder, Frame, Surface};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A segment at x = 2 across the cylinder of radius 2 about z, tangent to it: d ≥ 0 along it, zero at its middle.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+    /// let implicit = cylinder.implicit().expect("a cylinder has a signed distance");
+    /// let points = [Vec3::new(2.0, -1.0, 0.0), Vec3::new(2.0, 1.0, 0.0)];
+    /// // Offset by −0.1, its level is positive throughout: d > −0.1 along the whole segment.
+    /// let below = implicit.level_along(&points, &[1.0, 1.0], -0.1).expect("a level");
+    /// assert!(below.iter().all(|&q| q > 0.0));
+    /// // Offset by 0.1 it is not: the middle of the segment lies nearer than 0.1 to the cylinder.
+    /// let above = implicit.level_along(&points, &[1.0, 1.0], 0.1).expect("a level");
+    /// assert!(above.iter().any(|&q| q < 0.0));
+    /// ```
+    pub fn level_along(&self, points: &[Vec3], weights: &[f64], offset: f64) -> Option<Vec<f64>> {
         assert!(
             !points.is_empty() && points.len() == weights.len() && points.len() <= PIECE_POINTS,
             "a level is asked along a piece of 1 to {PIECE_POINTS} points with their weights, got {} and {}",
@@ -1093,24 +1131,65 @@ impl Implicit<'_> {
             sum
         };
         let degree_two = 2 * n + 1;
+        // The radius of the offset surface, and the level of an offset that leaves no surface: the sign σ times w².
+        let offset_radius = |frame: &Frame, radius: f64| radius + frame.sigma() * offset;
+        let collapsed = |frame: &Frame| -> Vec<f64> {
+            square(&weights[..=n])[..degree_two]
+                .iter()
+                .map(|&x| frame.sigma() * x)
+                .collect()
+        };
+        let gone = |radius: f64| {
+            compare_exact(
+                radius,
+                0.0,
+                "the radius of an offset surface as computed: at or below zero it is no surface",
+            ) != Ordering::Greater
+        };
         match self {
             Implicit::Plane(plane) => {
                 let f = plane.frame();
-                Some(local(f)[2][..=n].iter().map(|&h| f.sigma() * h).collect())
+                Some(
+                    local(f)[2][..=n]
+                        .iter()
+                        .zip(weights)
+                        .map(|(&h, &w)| f.sigma() * h - offset * w)
+                        .collect(),
+                )
             }
             Implicit::Sphere(sphere) => {
                 let f = sphere.frame();
-                let q = quadric(f, 3, sphere.radius() * sphere.radius());
+                let r = offset_radius(f, sphere.radius());
+                if gone(r) {
+                    return Some(collapsed(f));
+                }
+                let q = quadric(f, 3, r * r);
                 Some(q[..degree_two].iter().map(|&x| f.sigma() * x).collect())
             }
             Implicit::Cylinder(cylinder) => {
                 let f = cylinder.frame();
-                let q = quadric(f, 2, cylinder.radius() * cylinder.radius());
+                let r = offset_radius(f, cylinder.radius());
+                if gone(r) {
+                    return Some(collapsed(f));
+                }
+                let q = quadric(f, 2, r * r);
                 Some(q[..degree_two].iter().map(|&x| f.sigma() * x).collect())
             }
             Implicit::Torus(torus) => {
                 let f = torus.frame();
-                let (major, minor) = (torus.major(), torus.minor());
+                let (major, minor) = (torus.major(), offset_radius(f, torus.minor()));
+                if gone(minor) {
+                    return Some(collapsed(f));
+                }
+                if compare_exact(
+                    minor,
+                    major,
+                    "the radius of the offset tube against that of the middle circle: from there on the tube holds the \
+                     axis",
+                ) != Ordering::Less
+                {
+                    return None;
+                }
                 // |L|² + (R² − r²) · w²: the quadric of the sphere of radius √(r² − R²), a negative r² for R > r.
                 let s = quadric(f, 3, minor * minor - major * major);
                 let across = quadric(f, 2, 0.0);
@@ -1122,7 +1201,32 @@ impl Implicit<'_> {
                 let factor = 4.0 * major * major;
                 Some((0..degree_four).map(|k| f.sigma() * (ss[k] - factor * aw[k])).collect())
             }
-            Implicit::Cone(_) => None,
+            Implicit::Cone(cone) => {
+                let f = cone.frame();
+                let (s, c) = sin_cos(cone.half_angle());
+                let r = cone.radius() + f.sigma() * offset / c;
+                let l = local(f);
+                // cos α · R′ · w + sin α · h: the radius of the offset half cone at the height of each point of the
+                // hull, times cos α · w; positive at every point, the hull lies on its own half.
+                let mut along = [0.0; PIECE_POINTS];
+                for k in 0..=n {
+                    along[k] = c * r * weights[k] + s * l[2][k];
+                    if compare_exact(
+                        along[k],
+                        0.0,
+                        "a coefficient of the radius of the offset half cone, a bound of it, against zero",
+                    ) != Ordering::Greater
+                    {
+                        return None;
+                    }
+                }
+                let (radial, squared) = (quadric(f, 2, 0.0), square(&along[..=n]));
+                Some(
+                    (0..degree_two)
+                        .map(|k| f.sigma() * (c * c * radial[k] - squared[k]))
+                        .collect(),
+                )
+            }
         }
     }
 
@@ -1150,14 +1254,55 @@ impl Implicit<'_> {
     /// the second order of a distance along a surface (d ∘ S): zero for a plane, whose distance is affine; σ · (Π − n ·
     /// nᵀ) / ρ for a cylinder and a sphere, d = σ · (ρ − r) with ρ = |Π(p − o)|, Π the projection along the axis (I − a ·
     /// aᵀ) or the identity, n the unit direction of Π(p − o): the Hessian of a norm, |x|″ = (I − n · nᵀ) / |x|, taken
-    /// through the orthogonal projection Π. Empty for a cone and a torus, and where `p` lies on the axis or in the
-    /// centre (ρ = 0), where d is not smooth.
+    /// through the orthogonal projection Π. For a half cone, d = σ · (cos α · ρ − sin α · z − cos α · R), the
+    /// cylinder's times cos α. For a torus, d = σ · (e − r) with e = |w|, w = (ρ − R, z) the place in the half plane
+    /// through the axis relative to the middle circle: σ · ((n · nᵀ + z · zᵀ − g · gᵀ) / e + (ρ − R) / (e · ρ) · φ · φᵀ),
+    /// n the radial and φ the azimuthal direction, g the gradient; the first term is the Hessian of |w| in the half
+    /// plane, the second the turn of the radial direction about the axis (∂²ρ along φ is 1 / ρ). Empty where `p` lies
+    /// on the axis or in the centre (ρ = 0) or on the middle circle of a torus (e = 0), where d is not smooth.
     ///
     /// # Cost
     /// One signed distance and a 3 × 3 matrix, O(1).
     pub fn second_derivative(&self, p: Vec3) -> Option<Mat3> {
-        if let Implicit::Plane(_) = self {
-            return Some(Mat3 { values: [0.0; 9] });
+        let positive = |x: f64| {
+            compare_exact(
+                x,
+                0.0,
+                "a length as computed: only 0 is the axis, the centre or the middle circle",
+            ) == Ordering::Greater
+        };
+        match self {
+            Implicit::Plane(_) => return Some(Mat3 { values: [0.0; 9] }),
+            Implicit::Cone(cone) => {
+                let frame = cone.frame();
+                let (rho, n) = frame.radial_of(frame.local(p));
+                if !positive(rho) {
+                    return None;
+                }
+                let (_, c) = sin_cos(cone.half_angle());
+                let (axis, sigma) = (frame.z(), frame.sigma());
+                let column = |e: Vec3| (e - axis * axis.dot(e) - n * n.dot(e)) * (sigma * c / rho);
+                return Some(Mat3::from_columns(column(Vec3::X), column(Vec3::Y), column(Vec3::Z)));
+            }
+            Implicit::Torus(torus) => {
+                let frame = torus.frame();
+                let l = frame.local(p);
+                let (rho, n) = frame.radial_of(l);
+                let (a, h) = (rho - torus.major(), l.z);
+                let e = Vec2::new(a, h).length();
+                if !positive(rho) || !positive(e) {
+                    return None;
+                }
+                let (axis, sigma) = (frame.z(), frame.sigma());
+                let g = (n * a + axis * h) * (1.0 / e);
+                let phi = axis.cross(n);
+                let column = |x: Vec3| {
+                    (n * n.dot(x) + axis * axis.dot(x) - g * g.dot(x)) * (sigma / e)
+                        + phi * (phi.dot(x) * sigma * a / (e * rho))
+                };
+                return Some(Mat3::from_columns(column(Vec3::X), column(Vec3::Y), column(Vec3::Z)));
+            }
+            Implicit::Cylinder(_) | Implicit::Sphere(_) => {}
         }
         let (sigma, rho, n, axis) = self.radial_part(p)?;
         if compare_exact(rho, 0.0, "a length as computed: only 0 is the axis or the centre") != Ordering::Greater {
@@ -1176,8 +1321,12 @@ impl Implicit<'_> {
     /// norm φ = |x| at ρ = |x| are φ″[h, h] = (1 − s²) / ρ and φ‴[h, h, h] = −3s · (1 − s²) / ρ² for a unit h with
     /// s = n · h, at most 1 / ρ and 2 / (√3 · ρ²) (at s = 1 / √3); the norm of a symmetric form is its largest value on
     /// the diagonal, and the orthogonal projection Π does not lengthen h. ρ changes by at most as much as the point
-    /// moves, so over the box it is at least ρ at its centre less half its diagonal. Empty for a cone and a torus, and
-    /// where the box may reach the axis or the centre.
+    /// moves, so over the box it is at least ρ at its centre less half its diagonal. For a half cone the cylinder's
+    /// bounds times cos α. For a torus, d = σ · (|w| − r) with w = (ρ − R, z) (see [`Implicit::second_derivative`]):
+    /// |Dw| ≤ 1 (ρ and z change along orthogonal directions), |D²w| ≤ 1 / ρ and |D³w| ≤ 2 / (√3 · ρ²) (those of ρ), and
+    /// the derivatives of |·| at e = |w| are at most 1, 1 / e and 2 / (√3 · e²); by the chain rule K₂ = 1 / e + 1 / ρ
+    /// and K₃ = 2 / (√3 · e²) + 3 / (e · ρ) + 2 / (√3 · ρ²), with ρ and e at least their values at the centre less half
+    /// the diagonal. Empty where the box may reach the axis, the centre or the middle circle of a torus.
     ///
     /// # Preconditions
     /// `bounds` is finite and not empty.
@@ -1185,20 +1334,41 @@ impl Implicit<'_> {
     /// # Cost
     /// One distance from the axis or the centre, O(1).
     pub fn higher_derivative_bounds(&self, bounds: &Box3) -> Option<(f64, f64)> {
-        if let Implicit::Plane(_) = self {
-            return Some((0.0, 0.0));
+        let reach = bounds.diagonal() / 2.0;
+        // A lower bound of a distance over the box from that at its centre, empty where it may vanish.
+        let least = |at_centre: f64| {
+            let least = at_centre - reach;
+            (compare_exact(
+                least,
+                0.0,
+                "a lower bound of the distance from the axis, the centre or the middle circle, against 0: a bound",
+            ) == Ordering::Greater)
+                .then_some(least)
+        };
+        let norm = |rho: f64| (1.0 / rho, 2.0 / (sqrt(3.0) * rho * rho));
+        match self {
+            Implicit::Plane(_) => Some((0.0, 0.0)),
+            Implicit::Cone(cone) => {
+                let frame = cone.frame();
+                let rho = least(frame.local(bounds.center()).radial_distance())?;
+                let (_, c) = sin_cos(cone.half_angle());
+                let (k2, k3) = norm(rho);
+                Some((c * k2, c * k3))
+            }
+            Implicit::Torus(torus) => {
+                let frame = torus.frame();
+                let l = frame.local(bounds.center());
+                let rho_centre = l.radial_distance();
+                let rho = least(rho_centre)?;
+                let e = least(Vec2::new(rho_centre - torus.major(), l.z).length())?;
+                let ((ke2, ke3), (kr2, kr3)) = (norm(e), norm(rho));
+                Some((ke2 + kr2, ke3 + 3.0 * ke2 * kr2 + kr3))
+            }
+            Implicit::Cylinder(_) | Implicit::Sphere(_) => {
+                let (_, rho, _, _) = self.radial_part(bounds.center())?;
+                Some(norm(least(rho)?))
+            }
         }
-        let (_, rho, _, _) = self.radial_part(bounds.center())?;
-        let least = rho - bounds.diagonal() / 2.0;
-        if compare_exact(
-            least,
-            0.0,
-            "a lower bound of the distance from the axis or the centre, against 0: a bound",
-        ) != Ordering::Greater
-        {
-            return None;
-        }
-        Some((1.0 / least, 2.0 / (sqrt(3.0) * least * least)))
     }
 
     /// True if every point of `bounds` lies farther than `accuracy` from the whole surface (its whole domain, not a
@@ -1352,13 +1522,15 @@ mod tests {
     #[test]
     fn the_level_along_a_quintic_has_the_sign_and_the_zeros_of_the_signed_distance() {
         // The special case against the general one: the level at samples of the quintic against the signed distance
-        // there, of the same sign, and zero where the distance is; none for a cone.
+        // there, less the offset, of the same sign, and zero where it is; for the surface itself, offsets on both
+        // sides and an offset that leaves nothing of a sphere, a cylinder or a torus (a radius below zero).
         let tilted = Frame::new(Vec3::new(0.5, -1.0, 0.3), Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("a frame");
         let surfaces = [
             Surface::Plane(Plane::new(tilted)),
             Surface::Sphere(Sphere::new(tilted, 2.0)),
             Surface::Cylinder(Cylinder::new(tilted, 1.5)),
             Surface::Torus(Torus::new(tilted, 3.0, 1.0)),
+            Surface::Cone(Cone::new(tilted, 3.0, 0.3)),
         ];
         let points = [
             Vec3::new(-4.0, 0.0, 0.0),
@@ -1370,23 +1542,35 @@ mod tests {
         ];
         for s in &surfaces {
             let implicit = s.implicit().expect("implicit");
-            let level = implicit.level_along(&points, &[1.0; 6]).expect("a level");
-            let mut changes = 0;
-            let mut last = 0.0;
-            for i in 0..=400 {
-                let t = f64::from(i) / 400.0;
-                let (p, _) = pm_numerics::bernstein_value_and_slope(&points, t);
-                let (value, _) = pm_numerics::bernstein_value_and_slope(&level, t);
-                let (d, _) = implicit.signed_distance(p);
-                if d.abs() > 1e-6 {
-                    assert_eq!(value > 0.0, d > 0.0, "{s} at {t}: {value} against {d}");
-                    if last != 0.0 && (d > 0.0) != (last > 0.0) {
-                        changes += 1;
+            for offset in [0.0, -0.3, 0.2, -2.5] {
+                let Some(level) = implicit.level_along(&points, &[1.0; 6], offset) else {
+                    // Only a cone, whose offset may have its apex amid the piece.
+                    assert!(matches!(s, Surface::Cone(_)), "{s} offset by {offset}");
+                    continue;
+                };
+                let mut changes = 0;
+                let mut last = 0.0;
+                for i in 0..=400 {
+                    let t = f64::from(i) / 400.0;
+                    let (p, _) = pm_numerics::bernstein_value_and_slope(&points, t);
+                    let (value, _) = pm_numerics::bernstein_value_and_slope(&level, t);
+                    let d = implicit.signed_distance(p).0 - offset;
+                    if d.abs() > 1e-6 {
+                        assert_eq!(
+                            value > 0.0,
+                            d > 0.0,
+                            "{s} offset by {offset} at {t}: {value} against {d}"
+                        );
+                        if last != 0.0 && (d > 0.0) != (last > 0.0) {
+                            changes += 1;
+                        }
+                        last = d;
                     }
-                    last = d;
+                }
+                if offset == 0.0 {
+                    assert!(changes > 0, "{s}: the quintic crosses the surface");
                 }
             }
-            assert!(changes > 0, "{s}: the quintic crosses the surface");
         }
         // A rational piece: a quarter of a circle of radius 3 about the origin of the frame, which crosses the sphere,
         // the cylinder and the torus.
@@ -1398,9 +1582,9 @@ mod tests {
         ]
         .map(|p| tilted.to_world().apply_point(p));
         let weights = [1.0, w, 1.0];
-        for s in &surfaces[1..] {
+        for s in &surfaces[1..4] {
             let implicit = s.implicit().expect("implicit");
-            let level = implicit.level_along(&arc, &weights).expect("a level");
+            let level = implicit.level_along(&arc, &weights, 0.0).expect("a level");
             for i in 0..=100 {
                 let t = f64::from(i) / 100.0;
                 let homogeneous: Vec<Vec3> = arc.iter().zip(weights).map(|(&p, w)| p * w).collect();
@@ -1413,8 +1597,19 @@ mod tests {
                 }
             }
         }
+        // A piece of the cone that reaches below its apex has no level: its quadric holds the other half there.
         let cone = Surface::Cone(Cone::new(tilted, 1.0, 0.3));
-        assert_eq!(cone.implicit().expect("implicit").level_along(&points, &[1.0; 6]), None);
+        let below = [Vec3::new(0.0, 0.0, -10.0), Vec3::new(1.0, 0.0, 2.0)].map(|p| tilted.to_world().apply_point(p));
+        assert_eq!(
+            cone.implicit().expect("implicit").level_along(&below, &[1.0; 2], 0.0),
+            None
+        );
+        // A torus whose offset tube reaches its axis has none either.
+        let torus = Surface::Torus(Torus::new(tilted, 3.0, 1.0));
+        assert_eq!(
+            torus.implicit().expect("implicit").level_along(&points, &[1.0; 6], 2.5),
+            None
+        );
     }
 
     /// The cone with its apex at v = 0: the step in u has the length 0 there, exactly.
@@ -2039,10 +2234,9 @@ mod tests {
         for surface in surfaces {
             let implicit = surface.implicit().expect("an analytic surface with a distance");
             for &p in &points {
-                let Some(hessian) = implicit.second_derivative(p) else {
-                    assert!(matches!(surface, Surface::Cone(_) | Surface::Torus(_)), "{surface}");
-                    continue;
-                };
+                let hessian = implicit
+                    .second_derivative(p)
+                    .expect("off the axis and the middle circle");
                 // H · h is the change of the gradient along h, by central differences.
                 for &h in &directions {
                     let change = (implicit.signed_distance(p + h * STEP).1 - implicit.signed_distance(p - h * STEP).1)

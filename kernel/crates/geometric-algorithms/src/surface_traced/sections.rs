@@ -672,13 +672,13 @@ impl Search<'_> {
         match line.axis {
             ParameterAxis::U => {
                 for (a, b, points) in blend.line_pieces(line.at, lo, hi) {
-                    let coefficients = level.level_along(&points, &points.map(|_| 1.0))?;
+                    let coefficients = level.level_along(&points, &points.map(|_| 1.0), 0.0)?;
                     scan(Polynomial::from_bernstein(&coefficients, a, b), &|u| u)?;
                 }
             }
             ParameterAxis::V => {
                 for piece in blend.cross_pieces(line.at, lo, hi) {
-                    let coefficients = level.level_along(&piece.points, &piece.weights)?;
+                    let coefficients = level.level_along(&piece.points, &piece.weights, 0.0)?;
                     scan(Polynomial::from_bernstein(&coefficients, 0.0, 1.0), &|t| piece.place(t))?;
                 }
             }
@@ -955,7 +955,7 @@ struct SecondOrder {
 
 impl SecondOrder {
     /// The second order of ∂f/∂v over the cell `cell` of the blend surface `surface` against the implicit surface
-    /// `implicit`, with `boxed` a box that holds S(K). Empty where it does not apply: on a cone or a torus, a blend of
+    /// `implicit`, with `boxed` a box that holds S(K). Empty where it does not apply: a blend of
     /// chords, a box that may reach the axis or the centre of the distance, or bounds that are not finite.
     ///
     /// # Cost
