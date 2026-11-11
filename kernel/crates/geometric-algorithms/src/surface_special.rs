@@ -31,11 +31,8 @@ use crate::surface_surface::{Geometry, Unclosed};
 use crate::surface_traced::traced_from;
 use crate::{Contact, Hints, IntersectionPoint, PointKind, SearchRegion};
 
-/// The special case of the pair, see the module; empty if its position is none of them. Every unordered pair once, in
-/// the canonical order of the intersection.
-///
-/// # Preconditions
-/// The variant of `a` comes no later than that of `b` (the canonical order of the pair).
+/// The special case of the pair, see the module; empty if its position is none of them. Every unordered pair once, the
+/// reverse order swapped.
 ///
 /// # Errors
 /// [`Unclosed::Traced`] where a curve does not lie in a plane within the resolutions its exact curve there needs;
@@ -54,6 +51,9 @@ pub(crate) fn special(
         (Surface::Plane(p), Surface::Torus(t)) => plane_torus(pair, p, t, tol),
         (Surface::Cylinder(x), Surface::Cylinder(y)) => cylinders(pair, x, y, tol),
         (Surface::Cone(x), Surface::Cone(y)) => cones(pair, x, y, tol),
+        (Surface::Cylinder(_) | Surface::Cone(_) | Surface::Torus(_), Surface::Plane(_)) => {
+            Ok(special(b, a, &region.swapped(), hints, tol)?.map(Geometry::swapped))
+        }
         _ => Ok(None),
     }
 }
@@ -796,7 +796,7 @@ mod tests {
         let s = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 1.0));
         let c = cone();
         assert!(
-            special(&c, &s, &region(&c, &s), &Hints::default(), TOL)
+            special(&s, &c, &region(&s, &c), &Hints::default(), TOL)
                 .expect("no failure")
                 .is_none()
         );

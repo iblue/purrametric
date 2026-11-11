@@ -28,15 +28,13 @@
 //! a point of the closed form or of tracing within the tolerance of a hint point is that point, not a second one.
 
 use std::cmp::Ordering;
-use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_geometry::{
     Curve, CurveEval, DomainLimit, Line, PCurve, PCurveEval, Plane, Surface, SurfaceEval, representative_from,
 };
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, Range, Vec3, bit_order, classify, compare_exact, compare_parameters,
-    first_order_reach, larger_exact,
+    Box2, Box3, Comparison, Range, Vec3, classify, compare_exact, compare_parameters, first_order_reach, larger_exact,
 };
 
 use crate::curve_distance::{is_longer_than, project};
@@ -52,9 +50,7 @@ use crate::{
     Orientation, PointKind, SearchRegion, SurfaceIntersection, UncertainRegion,
 };
 
-/// See [`crate::GeometricAlgorithmsSurface::intersect`]. The pair is taken in its canonical order
-/// ([`canonical_order`]): b with a runs as a with b and swaps the roles of the result back, so both give the same
-/// result bit for bit, with the roles swapped, at the same cost.
+/// See [`crate::GeometricAlgorithmsSurface::intersect`]. Every unordered pair once, the earlier variant first.
 pub(crate) fn intersect(
     a: &Surface,
     b: &Surface,
@@ -71,79 +67,6 @@ pub(crate) fn intersect(
         "a search region has parameter ranges and a finite range in space, got {region:?}"
     );
     pm_trace::Trace::count(pm_trace::Counter::SurfaceIntersections, 1);
-    match canonical_order(a, b, region, hints) {
-        Ordering::Greater => Ok(ordered(b, a, &region.swapped(), &hints.swapped(), tol)?.swapped()),
-        Ordering::Less | Ordering::Equal => ordered(a, b, region, hints, tol),
-    }
-}
-
-/// The canonical order of the pair of an intersection: `Greater` where b is taken first, i.e. where the intersection
-/// runs as b with a and swaps the roles of its result back ([`SurfaceIntersection::swapped`], the one place where a
-/// result changes its roles).
-///
-/// The order: the variant of the surface (in the order of declaration of [`Surface`]), then the bits of each side
-/// ([`bit_order`] of a [`Side`]): its surface, its parameter range in `region` and the curves of the known branches on
-/// it. A total order of the values alone, not of addresses, of the order of creation or of the caller: whichever order
-/// the pair is asked in, the search runs on the same inputs in the same order. `Equal` only where both sides have the
-/// same bits; then swapping changes no input, and the order is moot. A blend surface counts by its definition, as its
-/// bits and `==` do: two of the same definition but different windows have the same data over the region of a search.
-///
-/// Decision: the variant first, so that the closed forms see every unordered pair of variants in one order, the
-/// earlier variant first, and need no swap of their own. Then the bits, because nothing else orders two surfaces of
-/// one variant without measuring them, and a measured order (by size, by place) needs a tolerance and can tie. The
-/// parameter range and the known branches are the rest of the input that differs between the sides; the points of the
-/// hints and the space are common to both. Rejected: the order of the caller, in which b with a gave other bits than
-/// a with b in eleven of the thirteen first tests of intersections, a closed form among them, and cost differently
-/// (the round touching its support 939 Newton solves with the plane first, 167 with the round first); and an order by
-/// address, which changes from run to run.
-///
-/// # Cost
-/// O(1) for surfaces of different variants; otherwise a pass over the bits of each side, and an allocation of the
-/// bytes of each where their hashes are equal (in practice: the same surface over the same range).
-fn canonical_order(a: &Surface, b: &Surface, region: &SearchRegion, hints: &Hints) -> Ordering {
-    a.variant_index().cmp(&b.variant_index()).then_with(|| {
-        let side = |surface, range, pcurve| Side {
-            surface,
-            range,
-            known: &hints.known,
-            pcurve,
-        };
-        bit_order(
-            &side(a, region.uv_a, |k| &k.pcurve_a),
-            &side(b, region.uv_b, |k| &k.pcurve_b),
-        )
-    })
-}
-
-/// One side of the pair as [`canonical_order`] compares it: the surface, its parameter range, and the curves of the
-/// known branches on it (`pcurve` picks the curve of this side from a branch).
-struct Side<'s> {
-    surface: &'s Surface,
-    range: Box2,
-    known: &'s [IntersectionBranch],
-    pcurve: fn(&IntersectionBranch) -> &PCurve,
-}
-
-impl BitHash for Side<'_> {
-    /// The surface, the range, the number of known branches, then the curve of each on this side.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.surface.bit_hash(state);
-        self.range.bit_hash(state);
-        (self.known.len() as u64).bit_hash(state);
-        for k in self.known {
-            (self.pcurve)(k).bit_hash(state);
-        }
-    }
-}
-
-/// [`intersect`] of a pair in its canonical order, inside the span of the call.
-fn ordered(
-    a: &Surface,
-    b: &Surface,
-    region: &SearchRegion,
-    hints: &Hints,
-    tol: f64,
-) -> Result<SurfaceIntersection, IntersectionError> {
     pm_trace::Trace::span(
         pm_trace::Span::SurfaceIntersection(a.variant_name(), b.variant_name()),
         pm_trace::Module::GeometricAlgorithms,
@@ -151,7 +74,7 @@ fn ordered(
     )
 }
 
-/// [`intersect`] of a pair in its canonical order, after its preconditions, inside the span of the call.
+/// [`intersect`] after its preconditions, inside the span of the call.
 fn intersect_within(
     a: &Surface,
     b: &Surface,
@@ -294,7 +217,8 @@ pub(crate) struct Raw {
     pub(crate) deviation: f64,
     /// The branch as tracing found it, where it was traced: the search that traced it reads its guide and its zones
     /// of touch again (where two branches cross, a branch is traced again with its end fixed there). Empty for a
-    /// closed form. The data are `curve` and the curves in the parameter planes.
+    /// closed form, and after the roles of the surfaces were swapped, since the tracing works in its own order and
+    /// nothing after the search reads it. The data are `curve` and the curves in the parameter planes.
     pub(crate) traced: Option<Arc<TracedBranch>>,
 }
 
@@ -336,18 +260,37 @@ pub(crate) struct Geometry {
     pub(crate) uncertain: Vec<UncertainRegion>,
 }
 
+impl Geometry {
+    /// The same with the roles of a and b swapped.
+    pub(crate) fn swapped(self) -> Geometry {
+        Geometry {
+            branches: self
+                .branches
+                .into_iter()
+                .map(|r| Raw {
+                    pcurve_a: r.pcurve_b,
+                    pcurve_b: r.pcurve_a,
+                    traced: None,
+                    ..r
+                })
+                .collect(),
+            regions: self.regions,
+            points: self
+                .points
+                .into_iter()
+                .map(|p| IntersectionPoint {
+                    uv_a: p.uv_b,
+                    uv_b: p.uv_a,
+                    ..p
+                })
+                .collect(),
+            uncertain: self.uncertain.iter().map(UncertainRegion::swapped).collect(),
+        }
+    }
+}
+
 /// The closed form of the pair, see the module: the families and the special cases in their order.
-///
-/// # Preconditions
-/// The pair is in its canonical order ([`canonical_order`]), so the variant of a comes no later than that of b: each
-/// family and special case takes every unordered pair of variants in that one order.
 fn closed_form(a: &Surface, b: &Surface, region: &SearchRegion, hints: &Hints, tol: f64) -> Result<Geometry, Unclosed> {
-    assert!(
-        a.variant_index() <= b.variant_index(),
-        "a closed form takes a pair in its canonical order, got {} with {}",
-        a.variant_name(),
-        b.variant_name()
-    );
     if matches!(a, Surface::Nurbs(_)) || matches!(b, Surface::Nurbs(_)) {
         return Err(Unclosed::Traced);
     }
