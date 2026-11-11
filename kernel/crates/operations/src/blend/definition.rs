@@ -15,7 +15,7 @@ use pm_numerics::{
 };
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, World};
 
-use super::trace::edge_blend;
+use super::trace::{Continuations, edge_blend};
 use super::{BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, MixedOrder};
 
 /// A chain of edges the blend treats as one: tangential at every vertex inside, of one convexity and one cross
@@ -557,8 +557,15 @@ fn grow(
                 // not fold: otherwise the chain ends before it, as for any failed check.
                 Ok(opening)
                     if opening.run_outs != [false, false]
-                        && edge_blend(world, f, &blended.section, blended.opening.convex, opening.run_outs)
-                            .map_or(true, |b| b.band_folds(world.edge(f).t0(), world.edge(f).t1()).is_some()) =>
+                        && edge_blend(
+                            world,
+                            f,
+                            &blended.section,
+                            blended.opening.convex,
+                            opening.run_outs,
+                            &Continuations::new(),
+                        )
+                        .map_or(true, |b| b.band_folds(world.edge(f).t0(), world.edge(f).t1()).is_some()) =>
                 {
                     let at_end = world.edge(e).end().is_some_and(|x| x.id() == v);
                     refused.insert((e, at_end), BlendError::Unsupported(BlendUnsupported::RunOut(f)));

@@ -45,6 +45,7 @@
 //! than the radius) is trimmed at its apex, where its cross curves meet as at a pole; the blends beside it meet each
 //! other below the apex, from the crossing of their contact curves on the support of the fold ([`trimmed_folds`]).
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
@@ -270,17 +271,23 @@ pub(super) struct EdgeBlended {
 ///
 /// # Cost
 /// Folded O(1); otherwise the fit of the blend surface over the edge and its check for running backwards.
-pub(super) fn blend_of_edge(world: &World, edge: EdgeId, chain: &Chain) -> Result<EdgeBlended, BlendError> {
+pub(super) fn blend_of_edge(
+    world: &World,
+    edge: EdgeId,
+    chain: &Chain,
+    along: &Continuations,
+) -> Result<EdgeBlended, BlendError> {
     let e = world.edge(edge);
     let [left, right] = support_lanes(e, chain.convex);
     let run_outs = chain.run_outs[&edge];
-    let blended =
-        edge_blend(world, edge, &chain.section_along(edge), chain.convex, run_outs).map_err(|why| match why {
+    let blended = edge_blend(world, edge, &chain.section_along(edge), chain.convex, run_outs, along).map_err(
+        |why| match why {
             BlendSurfaceError::NoSection(_) if run_outs != [false, false] => {
                 BlendError::Unsupported(BlendUnsupported::RunOut(edge))
             }
             _ => surface_failure(edge, why),
-        })?;
+        },
+    )?;
     let apex = match blended.band_folds(e.t0(), e.t1()) {
         None => None,
         Some(t) => Some(blended.apex().ok_or(BlendError::TooBig(edge, t))?),
@@ -327,6 +334,7 @@ pub(super) fn edge_blend(
     section: &Arc<BlendSection>,
     convex: bool,
     run_outs: [bool; 2],
+    along: &Continuations,
 ) -> Result<Blended, BlendSurfaceError> {
     let e = world.edge(edge);
     let [left, right] = support_lanes(e, convex);
@@ -352,14 +360,44 @@ pub(super) fn edge_blend(
         true,
         start,
         Some(left.inward(e.t0()) + right.inward(e.t0())),
-        continuation_of(e),
+        along.of(e),
     )
 }
 
-/// What continues the blended edge `e` beyond the ends of the data of its curve, for a blend surface along it there
-/// ([`FaceAlgorithmsEdgeRef::continuation`]); empty where the curve goes on as it is.
-fn continuation_of(e: EdgeRef<'_>) -> Option<Arc<dyn Continuation>> {
-    e.continuation().map(|c| Arc::new(c) as Arc<dyn Continuation>)
+/// The continuations of the edges beyond the ends of the data of their curves
+/// ([`FaceAlgorithmsEdgeRef::continuation`]), one per edge for the whole trace of a round, made as they are first
+/// asked for: every blend surface and every support of a ball along an edge holds the same one, which traces its
+/// branch once ([`pm_geometric_algorithms::IntersectionContinuation`]).
+///
+/// Invariant: each entry is the continuation of its edge in the World the trace reads, which does not change while
+/// the trace runs. Established by [`Continuations::of`].
+///
+/// # Cost
+/// A map entry per edge asked for, and what its continuation traces.
+pub(super) struct Continuations {
+    of_edge: RefCell<BTreeMap<EdgeId, Option<Arc<dyn Continuation>>>>,
+}
+
+impl Continuations {
+    /// None asked for yet.
+    pub(super) fn new() -> Continuations {
+        Continuations {
+            of_edge: RefCell::new(BTreeMap::new()),
+        }
+    }
+
+    /// What continues the edge `e` beyond the ends of the data of its curve, for an object built along it there;
+    /// empty where the curve goes on as it is. The same for every question about the same edge.
+    ///
+    /// # Cost
+    /// A map lookup; the continuation made once per edge.
+    fn of(&self, e: EdgeRef<'_>) -> Option<Arc<dyn Continuation>> {
+        self.of_edge
+            .borrow_mut()
+            .entry(e.id())
+            .or_insert_with(|| e.continuation().map(|c| Arc::new(c) as Arc<dyn Continuation>))
+            .clone()
+    }
 }
 
 /// The lanes of the blended edge `e` in its supports, left and right ([`SupportSide`]): the face of the lane along the
@@ -2778,8 +2816,9 @@ pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> 
     let mut farther = BTreeMap::new();
     let mut first = None;
     let mut options = options.clone();
+    let along = Continuations::new();
     loop {
-        match trace_reaching(world, chains, &options, &farther) {
+        match trace_reaching(world, chains, &options, &farther, &along) {
             Ok(Attempt::Done(mut tracing)) => {
                 if let Tracing::Traced(traced) = &mut tracing {
                     traced.reached_farther = first;
@@ -2862,6 +2901,7 @@ fn trace_reaching(
     chains: &[Chain],
     options: &BlendOptions,
     farther: &BTreeMap<(EdgeId, usize), f64>,
+    along: &Continuations,
 ) -> Result<Attempt, BlendError> {
     let mut edges: Vec<(usize, EdgeId)> = Vec::new();
     for (c, chain) in chains.iter().enumerate() {
@@ -2875,7 +2915,7 @@ fn trace_reaching(
     let mut standing: Vec<(usize, EdgeId, BlendError)> = Vec::new();
     let mut rolling = Vec::with_capacity(edges.len());
     for &(c, edge) in &edges {
-        match blend_of_edge(world, edge, &chains[c]) {
+        match blend_of_edge(world, edge, &chains[c], along) {
             Ok(blend) => {
                 blends.push(blend);
                 rolling.push((c, edge));
@@ -3025,12 +3065,12 @@ fn trace_reaching(
     step_extended(world, &traced);
     if let Some((edge, failure)) = change_supports(
         world,
-        chains,
+        (options, chains),
         &mut traced,
         &mut ends,
         &mut builder.crossings,
         &mut builder.bounded,
-        options,
+        along,
     )? {
         return Ok(Attempt::NoRoll(edge, failure));
     }
@@ -3482,12 +3522,12 @@ fn beyond_joints(
 /// those of [`walk_beyond`].
 fn change_supports(
     world: &World,
-    chains: &[Chain],
+    (options, chains): (&BlendOptions, &[Chain]),
     traced: &mut Vec<TracedPiece>,
     ends: &mut Vec<[PieceEnd; 2]>,
     known: &mut BTreeMap<(usize, usize), Vec<Crossing>>,
     bounded: &mut BTreeMap<(EdgeId, usize), DomainLimit>,
-    options: &BlendOptions,
+    along: &Continuations,
 ) -> Result<Option<(EdgeId, BlendError)>, BlendError> {
     let mut i = 0;
     let mut cleared: BTreeSet<(usize, usize)> = BTreeSet::new();
@@ -3495,16 +3535,16 @@ fn change_supports(
     let mut asked: BTreeMap<usize, Changes> = BTreeMap::new();
     while i < traced.len() {
         if matches!(ends[i][0], PieceEnd::Around) {
-            let around = changes(world, (options, chains), &traced[i], true)?;
+            let around = changes(world, (options, chains), &traced[i], true, along)?;
             if let Some(at) = ring_opening(&traced[i], &around.changes) {
                 open_ring(&mut traced[i], at)?;
                 ends[i] = [PieceEnd::Joint(i, 1), PieceEnd::Joint(i, 0)];
                 // Asked again over the opened range, whose ends lie at the change: the piece is split as any other,
                 // without first rolling it along a cliff edge whole.
-                asked.insert(i, changes(world, (options, chains), &traced[i], false)?);
+                asked.insert(i, changes(world, (options, chains), &traced[i], false, along)?);
                 continue;
             }
-            match cliff_from_start(world, (options, chains), &traced[i])? {
+            match cliff_from_start(world, (options, chains), &traced[i], along)? {
                 Some(rolled) => traced[i] = rolled,
                 None => {
                     // The ring stays as it is: its crossings are those its loops ask for.
@@ -3520,7 +3560,7 @@ fn change_supports(
         // whose floor and wall are both narrower than the concave round of their edge: the ball rolls along both rims).
         if !asked.contains_key(&i) {
             for _ in 0..2 {
-                let Some(rolled) = cliff_from_start(world, (options, chains), &traced[i])? else {
+                let Some(rolled) = cliff_from_start(world, (options, chains), &traced[i], along)? else {
                     break;
                 };
                 traced[i] = rolled;
@@ -3528,7 +3568,7 @@ fn change_supports(
         }
         let Changes { changes, crossings } = match asked.remove(&i) {
             Some(known) => known,
-            None => changes(world, (options, chains), &traced[i], false)?,
+            None => changes(world, (options, chains), &traced[i], false, along)?,
         };
         let Some(change) = first_change(&changes) else {
             if let Some(k) = run_to_free_end(&traced[i], &ends[i], &crossings)
@@ -3566,15 +3606,7 @@ fn change_supports(
         }
         // The part outside the old support lies after the crossing where the contact curve leaves it.
         let upper = matches!(change.kind, Transition::Leaving);
-        let walked = walk_beyond(
-            world,
-            (options, chains),
-            &chains[piece.chain],
-            piece,
-            change,
-            upper,
-            bounded,
-        );
+        let walked = walk_beyond(world, (options, chains), piece, change, upper, bounded, along);
         // Where the ball does not get on along an edge it was sent along by the table of overflows, not named by the
         // caller, that is the wish of the table, and the blend notches over the edge (a peg on the top whose foot the
         // contact curve runs into, the round going on below it, and the wall of the peg growing down to it). Rejected:
@@ -3854,12 +3886,13 @@ fn replace_piece(traced: &mut Vec<TracedPiece>, ends: &mut Vec<[PieceEnd; 2]>, i
 fn walk_beyond(
     world: &World,
     rules: (&BlendOptions, &[Chain]),
-    chain: &Chain,
     piece: &TracedPiece,
     change: Change,
     upper: bool,
     bounded: &mut BTreeMap<(EdgeId, usize), DomainLimit>,
+    along: &Continuations,
 ) -> Result<Beyond, BlendError> {
+    let chain = &rules.1[piece.chain];
     let e = world.edge(piece.edge);
     let edge_range = piece.edge_range(world);
     let leaving = if upper {
@@ -3871,13 +3904,13 @@ fn walk_beyond(
     let mut supports = piece.supports;
     let mut rolls_on = piece.rolls_on;
     let mut at = change;
-    let mut kept_seed = support_place(world, piece, 1 - change.side, change.t);
+    let mut kept_seed = support_place(world, piece, 1 - change.side, change.t, along);
     loop {
         supports[at.side] = at.beyond;
         rolls_on[at.side] = at.rolls_on;
         let support = |side: usize| match rolls_on[side] {
             Some(edge) => BlendSupport::Curve(Arc::new(
-                cliff_support(world, supports[side], edge).expect("a rolled piece has a supported cliff curve"),
+                cliff_support(world, supports[side], edge, along).expect("a rolled piece has a supported cliff curve"),
             )),
             None => {
                 let face = world.face(supports[side]);
@@ -3906,7 +3939,7 @@ fn walk_beyond(
                 false,
                 BlendStart::Section(at.t, seeds),
                 None,
-                continuation_of(e),
+                along.of(e),
             )
             .map(|b| b.extended(window.0, window.1))
         };
@@ -3926,7 +3959,7 @@ fn walk_beyond(
         if let Some((back, on_support)) = at.comes_back {
             let blended = blend(toward(back)).map_err(|why| surface_failure(piece.edge, why))?;
             let rolled = rolled_piece(piece, blended, toward(back), supports, rolls_on)?;
-            kept_seed = support_place(world, &rolled, 1 - at.side, back);
+            kept_seed = support_place(world, &rolled, 1 - at.side, back, along);
             out.push(rolled);
             at = Change {
                 side: at.side,
@@ -3946,12 +3979,12 @@ fn walk_beyond(
             let target = if on_edge { piece_end } else { range_end };
             let found = reaches_towards(at.t, target, piece.width).find_map(|end| {
                 let part = rolled_part(piece, blend(toward(end)).ok()?, toward(end), supports, rolls_on).ok()?;
-                let asked = changes(world, rules, &part, false).ok()?;
+                let asked = changes(world, rules, &part, false, along).ok()?;
                 next_change(&asked, at.t, leaving, ahead).map(|next| (part, next))
             });
             if let Some((part, next)) = found {
                 let rolled = rolled_piece(piece, part.blended, toward(next.t), supports, rolls_on)?;
-                kept_seed = support_place(world, &rolled, 1 - next.side, next.t);
+                kept_seed = support_place(world, &rolled, 1 - next.side, next.t, along);
                 out.push(rolled);
                 at = next;
                 continue;
@@ -4052,7 +4085,7 @@ fn walk_beyond(
                 last: None,
             });
         };
-        let asked = changes(world, rules, &reaching, false)?;
+        let asked = changes(world, rules, &reaching, false, along)?;
         let next = next_change(&asked, at.t, leaving, ahead);
         let Some(next) = next else {
             // Beyond the end of the chain the sheet need not reach farther than where its contact curves are ended:
@@ -4069,7 +4102,7 @@ fn walk_beyond(
             });
         };
         let rolled = rolled_piece(piece, reaching.blended, toward(next.t), supports, rolls_on)?;
-        kept_seed = support_place(world, &rolled, 1 - next.side, next.t);
+        kept_seed = support_place(world, &rolled, 1 - next.side, next.t, along);
         out.push(rolled);
         at = next;
     }
@@ -4227,6 +4260,7 @@ fn cliff_from_start(
     world: &World,
     (options, chains): (&BlendOptions, &[Chain]),
     piece: &TracedPiece,
+    along: &Continuations,
 ) -> Result<Option<TracedPiece>, BlendError> {
     let e = world.edge(piece.edge);
     let (t0, t1) = piece.edge_range(world);
@@ -4306,7 +4340,7 @@ fn cliff_from_start(
         let stands_on = match beyond {
             Some(face) => StandsOn::Face(face),
             None => StandsOn::Edge(Arc::new(
-                cliff_support(world, support, crossed)
+                cliff_support(world, support, crossed, along)
                     .ok_or(BlendError::Unsupported(BlendUnsupported::Overflow(piece.edge, crossed)))?,
             )),
         };
@@ -4333,7 +4367,7 @@ fn cliff_from_start(
                 let towards = (point + e.curve().eval(u)) * 0.5;
                 face.surface().project(towards, face.uv_box()).0
             }
-            None => support_place(world, piece, kept, u),
+            None => support_place(world, piece, kept, u, along),
         };
         let mut rolls_on = piece.rolls_on;
         let mut supports = piece.supports;
@@ -4353,7 +4387,7 @@ fn cliff_from_start(
             }
             if let Some(rolled) = piece.rolls_on[k] {
                 return BlendSupport::Curve(Arc::new(
-                    cliff_support(world, piece.supports[k], rolled)
+                    cliff_support(world, piece.supports[k], rolled, along)
                         .expect("a rolled piece has a supported cliff curve"),
                 ));
             }
@@ -4372,7 +4406,7 @@ fn cliff_from_start(
                 false,
                 BlendStart::Section(at, seeds),
                 None,
-                continuation_of(e),
+                along.of(e),
             )
         };
         // Backwards from the middle in steps that double: a blend that does not get there stops at the first step it
@@ -4454,14 +4488,14 @@ fn next_change(asked: &Changes, from: f64, leaving: Transition, ahead: Compariso
 ///
 /// # Cost
 /// A point of a curve; on an edge a projection and the frame of the curve.
-fn support_place(world: &World, piece: &TracedPiece, side: usize, u: f64) -> Vec2 {
+fn support_place(world: &World, piece: &TracedPiece, side: usize, u: f64, along: &Continuations) -> Vec2 {
     let contact = piece.contact(side);
     match piece.rolls_on[side] {
         None => contact.on_support.eval(u),
         Some(edge) => {
             let e = world.edge(edge);
             let (s, _) = e.curve().project(contact.curve.eval(u), e.t0(), e.t1());
-            cliff_support(world, piece.supports[side], edge)
+            cliff_support(world, piece.supports[side], edge, along)
                 .expect("a rolled piece has a supported cliff curve")
                 .place(s, piece.blended.centre_at(u))
         }
@@ -4479,7 +4513,7 @@ fn support_place(world: &World, piece: &TracedPiece, side: usize, u: f64) -> Vec
 ///
 /// # Cost
 /// The tangents of the edge at its ends and its domain.
-fn cliff_support(world: &World, face: FaceId, edge: EdgeId) -> Option<CurveSupport> {
+fn cliff_support(world: &World, face: FaceId, edge: EdgeId, along: &Continuations) -> Option<CurveSupport> {
     let (face, e) = (world.face(face), world.edge(edge));
     // Decision kept from when the reach of every curve was its domain over all parameters, which a surface curve
     // cannot give (it needs a finite window): a ball does not roll along a surface curve. The window removed that
@@ -4496,10 +4530,8 @@ fn cliff_support(world: &World, face: FaceId, edge: EdgeId) -> Option<CurveSuppo
     let (curve, surface, pcurve) = (e.curve().clone(), face.surface().clone(), lane.pcurve().clone());
     // Beyond the ends of the data of an intersection the ball rolls on along their continuation, as far as a search
     // for its contact point reaches ([`CurveSupport::continued`]).
-    Some(match e.continuation() {
-        Some(continuation) => {
-            CurveSupport::continued(curve, surface, pcurve, e.t0()..e.t1(), Arc::new(continuation), k)
-        }
+    Some(match along.of(e) {
+        Some(continuation) => CurveSupport::continued(curve, surface, pcurve, e.t0()..e.t1(), continuation, k),
         None => CurveSupport::new(curve, surface, pcurve, e.t0()..e.t1()),
     })
 }
@@ -4708,6 +4740,7 @@ fn cliff_at(
     side: usize,
     crossing: &Crossing,
     (t, lane_t): (f64, f64),
+    along: &Continuations,
 ) -> Option<Change> {
     let support = piece.supports[side];
     let [span] = &crossing.lanes[..] else {
@@ -4748,7 +4781,7 @@ fn cliff_at(
     {
         return None;
     }
-    let curve = cliff_support(world, support, edge.id())?;
+    let curve = cliff_support(world, support, edge.id(), along)?;
     Some(Change {
         side,
         t,
@@ -4963,6 +4996,7 @@ fn changes(
     rules: (&BlendOptions, &[Chain]),
     piece: &TracedPiece,
     around: bool,
+    along: &Continuations,
 ) -> Result<Changes, BlendError> {
     let mut out = Vec::new();
     let mut all: [Vec<Crossing>; 2] = [Vec::new(), Vec::new()];
@@ -5032,7 +5066,7 @@ fn changes(
             let Some((t, lane_t)) = change_place(crossing, from_end, piece.range) else {
                 continue;
             };
-            if let Some(change) = cliff_at(world, rules, piece, side, crossing, (t, lane_t)) {
+            if let Some(change) = cliff_at(world, rules, piece, side, crossing, (t, lane_t), along) {
                 out.push(change);
                 continue;
             }
@@ -10402,10 +10436,10 @@ mod tests {
     use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 
     use super::{
-        BlendError, BlendSurfaceError, BlendUnsupported, Builder, Change, Containment, CornerOn, Corners, PieceEnd,
-        PiecePlace, PieceRim, SheetCurveKind, Traced, TracedPiece, Tracing, blend_of_edge, cap_reach, caps_beyond_end,
-        change_place, cliff_support, end_widths, first_change, in_a_point, is_own_end, left_along_edge, on_edge_within,
-        support_change, surface_failure, trace,
+        BlendError, BlendSurfaceError, BlendUnsupported, Builder, Change, Containment, Continuations, CornerOn,
+        Corners, PieceEnd, PiecePlace, PieceRim, SheetCurveKind, Traced, TracedPiece, Tracing, blend_of_edge,
+        cap_reach, caps_beyond_end, change_place, cliff_support, end_widths, first_change, in_a_point, is_own_end,
+        left_along_edge, on_edge_within, support_change, surface_failure, trace,
     };
     use crate::blend::BlendOptions;
     use crate::blend::definition::chains;
@@ -10494,12 +10528,12 @@ mod tests {
             .edges()
             .find(|edge| matches!(edge.curve(), Curve::Surface(_)))
             .expect("the surface curve");
-        assert!(cliff_support(&world, face.id(), edge.id()).is_none());
+        assert!(cliff_support(&world, face.id(), edge.id(), &Continuations::new()).is_none());
         let line = face
             .edges()
             .find(|edge| matches!(edge.curve(), Curve::Line(_)))
             .expect("a regular line");
-        assert!(cliff_support(&world, face.id(), line.id()).is_some());
+        assert!(cliff_support(&world, face.id(), line.id(), &Continuations::new()).is_some());
     }
 
     /// Phase B of the round of radius [`RADIUS`] of the top edge along x at y = 0 of the cube of edge 10: one piece, a
@@ -11224,7 +11258,7 @@ mod tests {
         let mut world = World::new();
         let (body, cap) = rounded_mouth(&mut world);
         let (chain, front) = cap_edge_chain(&world, body, cap);
-        let blend = blend_of_edge(&world, cap, &chain).expect("the blend of the cap edge");
+        let blend = blend_of_edge(&world, cap, &chain, &Continuations::new()).expect("the blend of the cap edge");
         let widths = end_widths(&world, cap, &blend).expect("the widths at its ends");
         let k = usize::from(world.edge(cap).end().is_some_and(|v| v.id() == front));
         let reach = cap_reach(&world, cap, k, &blend, widths[k]).expect("the end has cross sections");
@@ -11251,7 +11285,7 @@ mod tests {
             .iter()
             .find(|&&x| x != cap)
             .expect("the chain runs on along the top of the pocket");
-        let blend = blend_of_edge(&world, last, &chain).expect("the blend of the last edge");
+        let blend = blend_of_edge(&world, last, &chain, &Continuations::new()).expect("the blend of the last edge");
         let widths = end_widths(&world, last, &blend).expect("the widths at its ends");
         let back = usize::from(world.edge(last).end().is_some_and(|v| v.point().x > 10.0));
         let reach = cap_reach(&world, last, back, &blend, widths[back]).expect("the end has cross sections");
@@ -11283,7 +11317,7 @@ mod tests {
             skip_unblendable: false,
         };
         let found = chains(&world, body, &[spec], |_| false).expect("the top edge can be rounded");
-        let blend = blend_of_edge(&world, top, &found[0]).expect("the blend of the top edge");
+        let blend = blend_of_edge(&world, top, &found[0], &Continuations::new()).expect("the blend of the top edge");
         let widths = end_widths(&world, top, &blend).expect("the widths at its ends");
         let k = usize::from(
             world
@@ -11317,7 +11351,7 @@ mod tests {
         let mut world = World::new();
         let (body, cap) = rounded_mouth(&mut world);
         let (chain, front) = cap_edge_chain(&world, body, cap);
-        let blend = blend_of_edge(&world, cap, &chain).expect("the blend of the cap edge");
+        let blend = blend_of_edge(&world, cap, &chain, &Continuations::new()).expect("the blend of the cap edge");
         let e = world.edge(cap);
         let piece = TracedPiece {
             edge: cap,
