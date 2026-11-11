@@ -1792,7 +1792,8 @@ pub(crate) fn continued_pcurve(
     );
     // A curve in the parameter plane whose data end before the range (that of an intersection edge, whose curve in
     // space was continued beyond them) holds nothing there: it is fitted over the range.
-    let defined = pcurve.domain(t0, t1).range == Some(pm_numerics::Range::new(t0, t1));
+    let domain = pcurve.domain(t0, t1);
+    let defined = domain.range.is_some() && domain.start.is_none() && domain.end.is_none();
     if defined {
         let deviation = check::deviation_on_surface(curve, surface, pcurve, t0, t1);
         // The deviation of the curve held against the tolerance: within it the curve stays.

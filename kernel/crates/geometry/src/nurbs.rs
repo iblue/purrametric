@@ -439,7 +439,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
         let joined = Nurbs::from_c2_quintics(&breaks, &pieces, None)?;
         let knots = Arc::new(joined.knots.with_parts_per_interval(self.knots.parts_per_interval()));
         let mut joined = joined.on_knots(&knots);
-        joined.ends = [self.ends[0].clone(), next.ends[1].clone()];
+        joined.ends = [self.ends[0], next.ends[1]];
         Ok(joined)
     }
 

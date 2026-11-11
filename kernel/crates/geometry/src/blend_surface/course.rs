@@ -319,7 +319,13 @@ impl<'s> Course<'s> {
             } else {
                 (t0, t)
             };
-        if std::ptr::eq(curve, self.edge()) && self.edge().domain(lo, hi).range == Some(Range::new(lo, hi)) {
+        let on_edge = self.edge().domain(lo, hi);
+        // The edge reaches the whole stretch where its domain names no end within it.
+        if std::ptr::eq(curve, self.edge())
+            && on_edge.range.is_some()
+            && on_edge.start.is_none()
+            && on_edge.end.is_none()
+        {
             return self.edge().arc_length_from(t0, t, order);
         }
         let mut out = curve.arc_length_from(t, t, order)?;

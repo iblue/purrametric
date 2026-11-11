@@ -8,7 +8,9 @@ use pm_geometric_algorithms::{
     Contact, CurveIntersection, CurveSurfaceIntersection, CurveSurfacePoint, IntersectionContinuation,
     IntersectionError,
 };
-use pm_geometry::{Carrier, Curve, CurveContinuation, CurveEval, DomainLimit, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{
+    Carrier, Curve, CurveContinuation, CurveEval, DomainLimit, PCurve, PCurveEval, Surface, SurfaceEval,
+};
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SINGULAR_PIVOT, Vec2, Vec3, clamp_exact,
     classify as classify_value, compare_exact, compare_parameters, compare_with_tolerance, first_order_reach,
