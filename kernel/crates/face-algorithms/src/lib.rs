@@ -285,18 +285,6 @@ pub struct FacePiece {
 }
 
 impl FacePiece {
-    /// The piece with the roles of the faces swapped: its curves in the parameter planes exchanged.
-    ///
-    /// # Cost
-    /// A clone of the piece.
-    pub fn swapped(&self) -> FacePiece {
-        FacePiece {
-            pcurve_a: self.pcurve_b.clone(),
-            pcurve_b: self.pcurve_a.clone(),
-            ..self.clone()
-        }
-    }
-
     /// The tolerance of the piece: its stored deviation, at least the linear resolution, as for the branches of the
     /// geometric algorithms.
     ///
@@ -319,24 +307,6 @@ pub struct FaceIntersection {
     /// The regions the intersection of the surfaces left undecided, each beside one of the faces (see
     /// [`settle_uncertain`]): they fell away, and are kept to tell how often that happens.
     pub uncertain: Vec<UncertainRegion>,
-}
-
-impl FaceIntersection {
-    /// The intersection with the roles of the faces swapped, as b with a gives it where a with b gives `self`: the
-    /// curves of the pieces in the parameter planes and the parameters of the points exchanged, the undecided regions
-    /// swapped and sorted again with the points that name them following ([`UncertainRegion::swapped_all`],
-    /// [`IntersectionPoint::swapped`]), the same rule as for the intersection of the surfaces.
-    ///
-    /// # Cost
-    /// A clone of the intersection.
-    pub fn swapped(&self) -> FaceIntersection {
-        let (uncertain, index) = UncertainRegion::swapped_all(&self.uncertain);
-        FaceIntersection {
-            pieces: self.pieces.iter().map(FacePiece::swapped).collect(),
-            points: self.points.iter().map(|p| p.swapped(&index)).collect(),
-            uncertain,
-        }
-    }
 }
 
 /// What [`FaceAlgorithmsFaceRef::shares_surface`] reads of a face besides its surface and facing, each a pass over

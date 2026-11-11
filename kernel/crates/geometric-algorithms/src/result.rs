@@ -411,27 +411,6 @@ impl UncertainRegion {
         }
     }
 
-    /// The regions `regions` of one result ([`UncertainRegion::merged`]) with the roles of a and b swapped: each
-    /// swapped ([`UncertainRegion::swapped`]) and sorted again, since their order is that of the rectangles on a.
-    /// Returns them with, per region given, its index among them, for the points that name it
-    /// ([`IntersectionPoint::swapped`]). The one place of this rule for every result that holds such regions.
-    ///
-    /// # Preconditions
-    /// `regions` are merged and sorted, as a result holds them: no two meet on both surfaces.
-    ///
-    /// # Cost
-    /// That of [`UncertainRegion::merged`], which merges nothing here.
-    pub fn swapped_all(regions: &[UncertainRegion]) -> (Vec<UncertainRegion>, Vec<usize>) {
-        let swapped: Vec<UncertainRegion> = regions.iter().map(UncertainRegion::swapped).collect();
-        let (sorted, index) = UncertainRegion::merged(&swapped);
-        assert_eq!(
-            sorted.len(),
-            regions.len(),
-            "the regions of a result are merged already, so swapping merges none"
-        );
-        (sorted, index)
-    }
-
     /// True if the rectangles of both regions touch or overlap on both surfaces: then a point may lie in both, and
     /// they are one region.
     fn meets(&self, other: &UncertainRegion) -> bool {
@@ -536,29 +515,6 @@ pub struct IntersectionPoint {
     pub kind: PointKind,
     /// The index in [`Hints::through`] if the point is one of them.
     pub hint: Option<usize>,
-}
-
-impl IntersectionPoint {
-    /// The point with the roles of the surfaces swapped: its parameters exchanged, and a point
-    /// [`PointKind::Uncertain`] naming its region by the index `regions` gives it among the swapped regions
-    /// ([`UncertainRegion::swapped_all`]).
-    ///
-    /// # Preconditions
-    /// A point `Uncertain(i)` has an entry `regions[i]`.
-    ///
-    /// # Cost
-    /// O(1).
-    pub fn swapped(&self, regions: &[usize]) -> IntersectionPoint {
-        IntersectionPoint {
-            uv_a: self.uv_b,
-            uv_b: self.uv_a,
-            kind: match self.kind {
-                PointKind::Uncertain(i) => PointKind::Uncertain(regions[i]),
-                kind @ (PointKind::Touching | PointKind::Junction | PointKind::Boundary(_)) => kind,
-            },
-            ..*self
-        }
-    }
 }
 
 /// Where a branch ends.
@@ -666,9 +622,22 @@ impl SurfaceIntersection {
     /// exchanged; the orientation of the regions stays; the rectangles of the undecided regions exchanged and sorted
     /// again (see [`UncertainRegion::merged`]), the points that name them following.
     pub fn swapped(&self) -> SurfaceIntersection {
-        let (uncertain, index) = UncertainRegion::swapped_all(&self.uncertain);
+        let swapped: Vec<UncertainRegion> = self.uncertain.iter().map(UncertainRegion::swapped).collect();
+        let (uncertain, index) = UncertainRegion::merged(&swapped);
         SurfaceIntersection {
-            points: self.points.iter().map(|p| p.swapped(&index)).collect(),
+            points: self
+                .points
+                .iter()
+                .map(|p| IntersectionPoint {
+                    uv_a: p.uv_b,
+                    uv_b: p.uv_a,
+                    kind: match p.kind {
+                        PointKind::Uncertain(i) => PointKind::Uncertain(index[i]),
+                        kind @ (PointKind::Touching | PointKind::Junction | PointKind::Boundary(_)) => kind,
+                    },
+                    ..*p
+                })
+                .collect(),
             branches: self.branches.iter().map(IntersectionBranch::swapped).collect(),
             regions: self.regions.clone(),
             uncertain,
