@@ -2651,6 +2651,16 @@ impl TracedBranch {
     /// corrector from (u, v) of the guide can converge on the other sheet of the fold, from the chord on the sheet of
     /// the nodes. Empty where the corrector does not converge.
     ///
+    /// Open (2026-11-11), not yet the structural rule: the condition is that the exact point lies on the sheet of its
+    /// nodes, and a box in the parameter planes does not express it near a fold. Tried: the corrector held in the box of
+    /// the Bézier points of the piece, grown by its bend (r18: the box 0.30 wide in u for nodes 0.074 apart, because the
+    /// rates of (u, v) grow without bound towards the fold, held the other sheet 0.08 beyond the nodes), and in the box
+    /// of the nodes grown by the second order (the same: |(u, v)″| grows likewise); holding every corrector in such a
+    /// box also changed the path of Newton near the touch of the tubes of a mitre (an undecided region). What tells the
+    /// sheets apart is the orientation of the surface (the normal reverses across a fold), which no box of parameters
+    /// holds. Until a corrector held to the sheet exists, this second start stays, without proof that it finds the sheet
+    /// of the nodes; where it does not, the pieces end ([`TracedBranch::last_running_with`]).
+    ///
     /// # Cost
     /// One corrector.
     fn on_chord(&self, piece: &[GuideNode; 2], t: f64) -> Option<GuidePoint> {
