@@ -474,7 +474,8 @@ impl PieceOnSurface {
     ///
     /// # Errors
     /// [`NoProof::BeyondDomain`] where the box of the points in the parameter plane, widened to a width in both
-    /// directions where it has none in one ([`Box2::with_width`]), does not lie wholly in the domain of the surface;
+    /// directions where it has none in one, to the side into the domain and not across a joint
+    /// ([`SurfaceEval::region_about_line`]), does not lie wholly in the domain of the surface;
     /// [`NoProof::NoBound`] where the surface has no bounds of its higher derivatives over it; [`NoProof::Joint`]
     /// where those of the fourth order are not finite there.
     ///
@@ -602,12 +603,13 @@ impl PieceOnSurface {
             self.space.iter().all(|p| p.is_finite()) && self.plane.iter().all(|p| p.is_finite()),
             "the Bézier points of a piece on a surface are finite, got {self:?}"
         );
-        let region = Box2::from_points(self.plane).with_width().unwrap_or_else(|| {
-            panic!(
-                "a piece on a surface moves in its parameter plane, got its points all at {:?}",
-                self.plane[0]
-            )
-        });
+        let points = Box2::from_points(self.plane);
+        assert!(
+            points.with_width().is_some(),
+            "a piece on a surface moves in its parameter plane, got its points all at {:?}",
+            self.plane[0]
+        );
+        let region = surface.region_about_line(points).ok_or(NoProof::BeyondDomain)?;
         if !surface.domain(region).is_whole(region) {
             return Err(NoProof::BeyondDomain);
         }

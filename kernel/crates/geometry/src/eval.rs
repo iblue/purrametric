@@ -8,8 +8,8 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, OrientedBox, PARAMETER_RESOLUTION, Quadrature, Range,
-    SolveError, Transform, UpperBound, Vec2, Vec3, classify, compare_exact, equal_exact, larger_exact, parameter_step,
-    part_bounds, smaller_exact,
+    SolveError, Transform, UpperBound, Vec2, Vec3, classify, compare_exact, compare_parameters, equal_exact,
+    larger_exact, parameter_step, part_bounds, smaller_exact,
 };
 
 use crate::analytic_box::box3;
@@ -21,7 +21,7 @@ use crate::derivatives::{CurveDerivatives, PCurveDerivatives, SurfaceDerivatives
 use crate::domain::{CurveDomain, Domain, ParameterAxis};
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
-use crate::singularity::Singularity;
+use crate::singularity::{Singularity, SingularityKind};
 use crate::surface::Surface;
 
 /// The points per span and direction of the grid over which [`SurfaceEval::parameter_scales`] takes the largest
@@ -458,6 +458,169 @@ pub trait SurfaceEval {
     /// O(lines in `region`) after what the type needs to know its pieces there (the knots of a NURBS, the spans of its
     /// parts); one allocation.
     fn singularities(&self, region: Box2) -> Vec<Singularity>;
+
+    /// The region over which bounds of the derivatives of the surface are asked for a curve on it whose box in the
+    /// parameter plane is `region`: the box itself where it has a width in both directions; for a parameter line,
+    /// whose box has none across it, the box widened across to the width of its length ([`Box2::with_width`]), but to
+    /// one side only: into the domain of the surface, and not over a line across which a derivative may jump or that
+    /// contracts to a point ([`SurfaceEval::singularities`], a seam does not count), where it stops; of the two sides
+    /// the one that reaches farther, the side of rising parameter where both reach as far.
+    ///
+    /// Why one side holds: the bounds of a surface over a region hold at every point of it, and every region that
+    /// holds the line holds its points, so the bounds over the region on either side hold along the line. Widened over
+    /// both sides, the region of a line that lies on a joint (the rims of faces lie on knots, on the joins of the
+    /// pieces of a fit, on the nodes of a loft or on the guides of a guided loft) reaches across the joint, where the
+    /// higher derivatives may jump and their bounds are ∞; on one side they are those of one piece.
+    ///
+    /// # Returns
+    /// The region; empty where the box has no width in either direction or the line has no room on either side (it
+    /// lies outside the domain, or a joint lies on both sides within the parameter resolution).
+    ///
+    /// # Preconditions
+    /// `region` is finite and not empty.
+    ///
+    /// # Cost
+    /// Where the box has no width across: one domain and the singular lines of the surface over the widened box (one
+    /// allocation), for the side of falling parameter again where the rising side does not reach the whole width.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane, Surface, SurfaceEval};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// // The u line at v = 1 from u = 0 to 2: widened by its length to the side of rising v.
+    /// let line = Box2::new(Vec2::new(0.0, 1.0), Vec2::new(2.0, 1.0));
+    /// assert_eq!(plane.region_about_line(line), Some(Box2::new(Vec2::new(0.0, 1.0), Vec2::new(2.0, 3.0))));
+    /// ```
+    fn region_about_line(&self, region: Box2) -> Option<Box2> {
+        let widened = region.with_width()?;
+        // The direction across the line: the one the widening grew.
+        let across = match compare_exact(
+            widened.min.x,
+            region.min.x,
+            "a box against itself widened: the direction it was not widened in keeps its bits",
+        ) {
+            Ordering::Equal => 1,
+            Ordering::Less | Ordering::Greater => 0,
+        };
+        if across == 1
+            && compare_exact(
+                widened.min.y,
+                region.min.y,
+                "a box against itself widened: the direction it was not widened in keeps its bits",
+            ) == Ordering::Equal
+        {
+            return Some(region);
+        }
+        let at = region.min.component(across);
+        let width = widened.max.component(across) - widened.min.component(across);
+        let axis = if across == 0 {
+            ParameterAxis::V
+        } else {
+            ParameterAxis::U
+        };
+        let with_across = |lo: f64, hi: f64| {
+            let (mut min, mut max) = (region.min, region.max);
+            match across {
+                0 => (min.x, max.x) = (lo, hi),
+                _ => (min.y, max.y) = (lo, hi),
+            }
+            Box2::new(min, max)
+        };
+        // How far the region reaches from the line to the side `side` (+1 or −1): up to its width, the end of the
+        // domain or the first line across which a derivative may jump, whichever comes first.
+        let reach = |side: f64| -> f64 {
+            let far = at + side * width;
+            let candidate = if side > 0.0 {
+                with_across(at, far)
+            } else {
+                with_across(far, at)
+            };
+            let domain = self.domain(candidate).range;
+            if domain.is_empty() {
+                return 0.0;
+            }
+            let (lo, hi) = (domain.min.component(across), domain.max.component(across));
+            // The line itself lies in the domain within the parameter resolution.
+            let holds = |a: f64, b: f64| compare_parameters(a, b) != Comparison::Greater;
+            if !(holds(lo, at) && holds(at, hi)) {
+                return 0.0;
+            }
+            let mut end = if side > 0.0 {
+                smaller_exact(
+                    hi,
+                    far,
+                    "the end of the domain and of the widening, both bounds of the region",
+                )
+            } else {
+                larger_exact(
+                    lo,
+                    far,
+                    "the end of the domain and of the widening, both bounds of the region",
+                )
+            };
+            for line in self.singularities(candidate) {
+                if line.axis != axis || line.kind == SingularityKind::Seam {
+                    continue;
+                }
+                // A line beyond the parameter resolution of this one and before the end stops the region there.
+                let beyond = match side > 0.0 {
+                    true => compare_parameters(line.at, at) == Comparison::Greater,
+                    false => compare_parameters(line.at, at) == Comparison::Less,
+                };
+                let before = match side > 0.0 {
+                    true => {
+                        compare_exact(
+                            line.at,
+                            end,
+                            "a singular line against the end of the region, both bounds",
+                        ) == Ordering::Less
+                    }
+                    false => {
+                        compare_exact(
+                            line.at,
+                            end,
+                            "a singular line against the end of the region, both bounds",
+                        ) == Ordering::Greater
+                    }
+                };
+                if beyond && before {
+                    end = line.at;
+                }
+            }
+            (end - at).abs()
+        };
+        // The falling side can only tie with a rising side that reaches the whole width, and a tie takes the rising.
+        let rising = reach(1.0);
+        let full = compare_exact(
+            rising,
+            width,
+            "a reach against the width it is cut from: all of it or less",
+        ) != Ordering::Less;
+        let falling = if full { 0.0 } else { reach(-1.0) };
+        let side = match compare_exact(
+            rising,
+            falling,
+            "the reaches of the two sides as computed: the larger one is taken, a tie takes the rising side",
+        ) {
+            Ordering::Less => -1.0,
+            Ordering::Equal | Ordering::Greater => 1.0,
+        };
+        let length = larger_exact(
+            rising,
+            falling,
+            "the reaches of the two sides as computed, the larger one taken",
+        );
+        if compare_exact(length, 0.0, "a reach as computed: none leaves no region") != Ordering::Greater {
+            return None;
+        }
+        Some(if side > 0.0 {
+            with_across(at, at + length)
+        } else {
+            with_across(at - length, at)
+        })
+    }
 
     /// The poles of the surface over its whole domain, the lines that contract to one point ([`Singularity`] of the
     /// kind [`crate::SingularityKind::Pole`]), in the canonical order: at most one per side of its domain, a fixed

@@ -1700,7 +1700,9 @@ fn the_cost_of_a_proof_per_piece() {
             std::hint::black_box(p.remainder_on(&s).expect("a piece in a smooth cell"));
         });
         let bounds = timed(&|p| {
-            let region = Box2::from_points(p.plane).with_width().expect("a piece moves");
+            let region = s
+                .region_about_line(Box2::from_points(p.plane))
+                .expect("a piece in the domain");
             std::hint::black_box(s.higher_derivative_bounds(region));
         });
         let evaluation = timed(&|p| {
