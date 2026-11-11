@@ -56,17 +56,19 @@ mod triangulation;
 pub use align::LoopPiece;
 pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft};
 pub use flatten::Flattened;
+pub use march::IntersectionContinuation;
 pub use result::{
-    BranchEnds, CoincidentRegion, Contact, CurveContinuation, CurveIntersection, CurveOverlap, CurvePoint,
-    CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch,
-    IntersectionError, IntersectionPoint, Orientation, PointKind, SearchRegion, SurfaceIntersection, UncertainReason,
-    UncertainRegion,
+    BranchEnds, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint, CurveSurfaceIntersection,
+    CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch, IntersectionError,
+    IntersectionPoint, Orientation, PointKind, SearchRegion, SurfaceIntersection, UncertainReason, UncertainRegion,
 };
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 
-use pm_geometry::{Carrier, Curve, CurveEval, DomainLimit, Frame, Line, PCurve, Plane, Surface, Twist};
+use pm_geometry::{
+    Carrier, Curve, CurveContinuation, CurveEval, DomainLimit, Frame, Line, PCurve, Plane, Surface, Twist,
+};
 use std::cmp::Ordering;
 
 use pm_numerics::{

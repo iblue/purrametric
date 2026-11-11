@@ -60,9 +60,9 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{
     BLEND_MARCH_HALVINGS, BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface,
-    BlendSurfaceError, Blended, Circle, ContactCurve, Curve, CurveEval, CurveSupport, DomainLimit, Frame, Line, Line2,
-    PCurve, PCurveEval, Plane, Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry,
-    covers_period, rest_of_period,
+    BlendSurfaceError, Blended, Circle, ContactCurve, Continuation, Curve, CurveEval, CurveSupport, DomainLimit, Frame,
+    Line, Line2, PCurve, PCurveEval, Plane, Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide,
+    Symmetry, covers_period, rest_of_period,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range,
@@ -352,7 +352,14 @@ pub(super) fn edge_blend(
         true,
         start,
         Some(left.inward(e.t0()) + right.inward(e.t0())),
+        continuation_of(e),
     )
+}
+
+/// What continues the blended edge `e` beyond the ends of the data of its curve, for a blend surface along it there
+/// ([`FaceAlgorithmsEdgeRef::continuation`]); empty where the curve goes on as it is.
+fn continuation_of(e: EdgeRef<'_>) -> Option<Arc<dyn Continuation>> {
+    e.continuation().map(|c| Arc::new(c) as Arc<dyn Continuation>)
 }
 
 /// The lanes of the blended edge `e` in its supports, left and right ([`SupportSide`]): the face of the lane along the
@@ -3843,15 +3850,16 @@ fn walk_beyond(
         let range_end = if upper { piece.range.1 } else { piece.range.0 };
         let window = sheet_window(e.curve(), edge_range, toward(range_end), piece.width);
         let blend = |(lo, hi): (f64, f64)| {
-            Surface::blend(
+            Surface::blend_opening(
                 &support(0),
                 &support(1),
                 &chain.section_along(piece.edge),
                 e.curve(),
-                lo,
-                hi,
+                (lo, hi),
                 false,
                 BlendStart::Section(at.t, seeds),
+                None,
+                continuation_of(e),
             )
             .map(|b| b.extended(window.0, window.1))
         };
@@ -4308,15 +4316,16 @@ fn cliff_from_start(
         // A blend starts at a cross section at an end of its range: first from the middle back to the start of the
         // piece.
         let blend = |range: (f64, f64), at: f64, seeds: [Vec2; 2]| {
-            Surface::blend(
+            Surface::blend_opening(
                 &support_of(0),
                 &support_of(1),
                 &chain.section_along(piece.edge),
                 e.curve(),
-                range.0,
-                range.1,
+                range,
                 false,
                 BlendStart::Section(at, seeds),
+                None,
+                continuation_of(e),
             )
         };
         // Backwards from the middle in steps that double: a blend that does not get there stops at the first step it

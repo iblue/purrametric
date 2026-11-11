@@ -88,14 +88,12 @@ use std::cmp::Ordering;
 use std::ops::{Add, Mul, Sub};
 use std::sync::Arc;
 
-use crate::CurveContinuation;
-
 use pm_cache::{Cache, ChainCache};
 use pm_geometry::{
-    Carrier, Coefficients, Curve, CurveDomain, CurveEval, DomainLimit, MAX_DERIVATIVE_ORDER, Nurbs, NurbsCurve,
-    NurbsCurve2, NurbsError, PCurve, PCurveEval, PIECE_POINTS, ParameterAxis, Pieces, Segment, Surface,
-    SurfaceDerivatives, SurfaceEval, SurfaceSide, hermite_points, periods_between, periods_up_to, polynomial,
-    power_form, representative_from,
+    Carrier, Coefficients, Continuation, Curve, CurveContinuation, CurveDomain, CurveEval, DomainLimit,
+    MAX_DERIVATIVE_ORDER, Nurbs, NurbsCurve, NurbsCurve2, NurbsError, PCurve, PCurveEval, PIECE_POINTS, ParameterAxis,
+    Pieces, Segment, Surface, SurfaceDerivatives, SurfaceEval, SurfaceSide, hermite_points, periods_between,
+    periods_up_to, polynomial, power_form, representative_from,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS, LINEAR_RESOLUTION,
@@ -547,6 +545,61 @@ pub(crate) fn continued_on(
         curve: Curve::Nurbs(Arc::new(piece.curve)),
         pcurves: [PCurve::Nurbs2(Arc::new(pa)), PCurve::Nurbs2(Arc::new(pb))],
     })
+}
+
+/// The continuation of a curve that lies on two surfaces, the curve of an edge between its faces, beyond the ends of
+/// its data ([`Continuation`]), for an object built along it: each answer traced from the end of the data of the curve
+/// or of an answer before, with its 2-jet as the first node ([`crate::GeometricAlgorithmsCurve::continued_on`]).
+///
+/// Invariant: `known` lies on `surfaces` with its curves in their parameter planes. Established by its creator.
+///
+/// # Cost
+/// The curve and its curves (shared) and the two surfaces (cheap to clone); nothing is kept between answers.
+#[derive(Debug)]
+pub struct IntersectionContinuation {
+    known: CurveContinuation,
+    surfaces: [Surface; 2],
+}
+
+impl IntersectionContinuation {
+    /// The continuation of `curve`, which lies on the surfaces of `carriers` with their curves.
+    ///
+    /// # Preconditions
+    /// `curve` lies on both surfaces with the curves of the carriers at its parameter.
+    pub fn new(curve: Curve, carriers: [(Surface, PCurve); 2]) -> IntersectionContinuation {
+        let [(a, pa), (b, pb)] = carriers;
+        IntersectionContinuation {
+            known: CurveContinuation {
+                curve,
+                pcurves: [pa, pb],
+            },
+            surfaces: [a, b],
+        }
+    }
+}
+
+impl Continuation for IntersectionContinuation {
+    fn beyond(
+        &self,
+        from: Option<&CurveContinuation>,
+        end: usize,
+        target: f64,
+    ) -> Result<CurveContinuation, DomainLimit> {
+        let known = from.unwrap_or(&self.known);
+        let domain = known.curve.domain(f64::NEG_INFINITY, f64::INFINITY);
+        let range = domain.range.expect("a curve that is continued has a domain");
+        let at = if end == 0 { range.lo() } else { range.hi() };
+        assert!(
+            at.is_finite(),
+            "a curve is continued beyond an end of its data, got the end {end} of a curve without one"
+        );
+        let carrier = |k: usize| Carrier {
+            surface: &self.surfaces[k],
+            pcurve: known.pcurves[k].clone(),
+        };
+        let (a, b) = (carrier(0), carrier(1));
+        continued_on(&known.curve, [&a, &b], at, target)
+    }
 }
 
 /// The step of tracing from a node: the next node, or the end of the branch.
@@ -3809,6 +3862,74 @@ mod tests {
         let curve = Curve::Nurbs(Arc::new(data.curve));
         let continued = continued_on(&curve, [&carriers[0], &carriers[1]], t1, t1 + 1.0);
         assert_eq!(continued.err(), Some(DomainLimit::Pole));
+    }
+
+    /// A round of radius 3 between the crossed cylinders along the data of their branch over [−2.5, 3.5], inside the
+    /// cup and outside the tool: an intersection edge bounded where its data end, continued by the intersection beyond
+    /// them; without the continuation where `continued` is false.
+    fn round_along_the_data_of_a_branch(continued: bool) -> pm_geometry::BlendSurface {
+        use pm_geometry::{BlendSection, BlendStart, BlendSupport, BlendSurface, Law, NormalSide};
+        let branch = crossed_cylinders();
+        let data = branch.curves(-2.5, 3.5, [DomainLimit::EndOfData; 2]).expect("regular");
+        let [a, b] = data.pcurves;
+        let (pa, pb) = (PCurve::Nurbs2(Arc::new(a)), PCurve::Nurbs2(Arc::new(b)));
+        let seeds = [pa.eval(-2.5), pb.eval(-2.5)];
+        let (sa, sb) = (
+            branch.pair.surface(Side::A).clone(),
+            branch.pair.surface(Side::B).clone(),
+        );
+        let edge = Curve::Nurbs(Arc::new(data.curve));
+        let continuation = IntersectionContinuation::new(edge.clone(), [(sa.clone(), pa), (sb.clone(), pb)]);
+        BlendSurface::new_continued(
+            BlendSupport::Surface(sa, NormalSide::Negative),
+            BlendSupport::Surface(sb, NormalSide::Positive),
+            Arc::new(BlendSection::Circular(Law::Constant(3.0))),
+            edge,
+            (-2.5, 3.5),
+            BlendStart::Edge(seeds),
+            continued.then(|| Arc::new(continuation) as Arc<dyn pm_geometry::Continuation>),
+        )
+        .expect("a ball of radius 3 fits between the cylinders along the branch")
+    }
+
+    #[test]
+    fn a_blend_along_the_data_of_a_branch_extends_beyond_them_with_the_same_bits_whatever_was_extended_before() {
+        let b = round_along_the_data_of_a_branch(true);
+        // Beyond both ends of the data of the edge, at once and in steps: the same pieces of the edge, the same
+        // chunks, bit for bit; the narrower window keeps its bits in the wider one.
+        let at_once = b.extended(-9.0, 10.0);
+        let in_steps = b.extended(-4.0, 5.0).extended(-4.0, 10.0).extended(-9.0, 6.0);
+        assert_eq!(in_steps.data_range(), at_once.data_range());
+        let (lo, hi) = at_once.data_range();
+        assert!(
+            lo < -9.0 && hi > 10.0,
+            "the data reach the window beyond the edge: {:?}",
+            (lo, hi)
+        );
+        for k in 0..=200 {
+            let u = lo + (hi - lo) * f64::from(k) / 200.0;
+            assert_eq!(
+                in_steps.derivatives(u, 0.3, 2),
+                at_once.derivatives(u, 0.3, 2),
+                "at {u}"
+            );
+        }
+        let narrow = b.extended(-4.0, 5.0);
+        let (nlo, nhi) = narrow.data_range();
+        for k in 0..=64 {
+            let u = nlo + (nhi - nlo) * f64::from(k) / 64.0;
+            assert_eq!(at_once.derivatives(u, 0.3, 2), narrow.derivatives(u, 0.3, 2), "at {u}");
+        }
+        // One surface, with data over more or less of it.
+        assert_eq!(at_once, b);
+        assert_eq!(in_steps, narrow);
+        // Without the continuation the data of the blend end where those of the edge end, for that reason: the edge has
+        // no data beyond, not the blend no cross section.
+        let bare = round_along_the_data_of_a_branch(false).extended(-9.0, 10.0);
+        let d = bare.domain(pm_numerics::Box2::new(Vec2::new(-9.0, -1.0), Vec2::new(10.0, 1.0)));
+        assert_eq!(d.limit(pm_geometry::SurfaceSide::UMin), Some(DomainLimit::EndOfData));
+        assert_eq!(d.limit(pm_geometry::SurfaceSide::UMax), Some(DomainLimit::EndOfData));
+        assert_eq!((d.range.min.x, d.range.max.x), (-2.5, 3.5));
     }
 
     #[test]

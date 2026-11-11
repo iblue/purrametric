@@ -101,7 +101,7 @@ use crate::bernstein::{Coordinates, Patch, cross_product_cone, derivative_coeffi
 use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law, MIN_CHORD_WIDTH, SupportSide};
 use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, line, points, stations};
 use crate::circle::Circle;
-use crate::curve::Curve;
+use crate::curve::{Continuation, Curve};
 use crate::curve_support::CurveSupport;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
@@ -121,10 +121,12 @@ use crate::singularity::{C2_JOINT_ORDER, Singularity, across, canonical, joints_
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
+use course::{Course, EdgeBeyond};
 use pm_numerics::CORRECTOR_TARGET;
 
 #[cfg(test)]
 mod chord_tests;
+mod course;
 mod nearest;
 mod spine;
 mod tube;
@@ -859,6 +861,10 @@ pub struct BlendSurface {
     /// [`BlendSurface::new`]: every evaluation asks.
     closed: bool,
     fits: Arc<BlendFits>,
+    /// What continues the edge beyond the ends of the data of its curve, with the pieces asked of it: part of the data
+    /// like the chunks of the fit, not of the definition. Empty where its creator gave no continuation: the edge then
+    /// ends where its data end.
+    beyond: Option<Arc<EdgeBeyond>>,
     placement: Transform,
     /// The values that depend on the placement, kept after their first use; empty for a new placement.
     placed: Arc<PlacedValues>,
@@ -1162,6 +1168,42 @@ impl BlendSurface {
         t1: f64,
         start: BlendStart,
     ) -> Result<BlendSurface, BlendSurfaceError> {
+        BlendSurface::new_continued(left, right, section, edge, (t0, t1), start, None)
+    }
+
+    /// [`BlendSurface::new`] along an edge that `continuation` continues beyond the ends of the data of its curve (the
+    /// data of an intersection, bounded where they end): the cross sections there, of the range or of an extension
+    /// ([`BlendSurface::extended`]), lie along the pieces it gives, which the surface keeps with its data. The
+    /// definition holds the edge as built: the surface is the same (==, its hash) whatever it was extended to.
+    ///
+    /// Decision: the continuation is part of the data, not of the definition. A blend of an intersection edge beyond its
+    /// end is the same surface as the one over the edge alone; the pieces beyond follow from the definition alone, each
+    /// up to an end it fixes (the end of [t0, t1], the outer ends of the chunks), so that a wider window keeps the bits
+    /// of a narrower one, stepwise as at once. Rejected: an edge curve joined with its continuation in the definition,
+    /// whose surface would differ with every reach someone asked for.
+    ///
+    /// # Preconditions
+    /// As for [`BlendSurface::new`]; `continuation` continues `edge`.
+    ///
+    /// # Errors
+    /// As for [`BlendSurface::new`]; [`BlendSurfaceError::NoSection`] also where the edge cannot be continued up to an
+    /// end of [t0, t1].
+    ///
+    /// # Cost
+    /// As for [`BlendSurface::new`], and the pieces of the continuation over [t0, t1] beyond the data of the edge.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the parameters of a blend surface, its start and what continues its edge"
+    )]
+    pub fn new_continued(
+        left: BlendSupport,
+        right: BlendSupport,
+        section: Arc<BlendSection>,
+        edge: Curve,
+        (t0, t1): (f64, f64),
+        start: BlendStart,
+        continuation: Option<Arc<dyn Continuation>>,
+    ) -> Result<BlendSurface, BlendSurfaceError> {
         assert!(
             compare_exact(
                 t0,
@@ -1184,10 +1226,9 @@ impl BlendSurface {
             },
             "a blend surface starts at a cross section at an end of [{t0}, {t1}], got {start:?}"
         );
-        let length = match section.as_ref() {
-            BlendSection::Circular(law) if law.is_constant() => 0.0,
-            BlendSection::Circular(_) => edge.length(t0, t1).map_err(|_| BlendSurfaceError::NoSection(t0))?,
-            BlendSection::Chamfer(..) => 0.0,
+        let measured = match section.as_ref() {
+            BlendSection::Circular(law) => !law.is_constant(),
+            BlendSection::Chamfer(..) => false,
         };
         let offset_scale = match section.as_ref() {
             BlendSection::Circular(_) => [1.0, 1.0],
@@ -1217,7 +1258,7 @@ impl BlendSurface {
             t0,
             t1,
             start,
-            length,
+            length: 0.0,
             run_outs: [None, None],
             // An end one period on from the start within the parameter resolution is that end.
             closed: edge_period.is_some_and(|p| match compare_parameters(t1, t0 + p) {
@@ -1225,10 +1266,17 @@ impl BlendSurface {
                 Comparison::Less => false,
             }),
             fits: Arc::new(BlendFits::default()),
+            beyond: continuation.map(|c| Arc::new(EdgeBeyond::new(c))),
             placement: Transform::IDENTITY,
             placed: Arc::new(PlacedValues::default()),
             offset_scale,
         };
+        if measured {
+            surface.length = surface
+                .course()
+                .length(t0, t1)
+                .map_err(|_| BlendSurfaceError::NoSection(t0))?;
+        }
         if let BlendStart::RunOuts(r) = start {
             for (k, end) in r.ends.iter().enumerate() {
                 if let Some(seeds) = end
@@ -1290,6 +1338,12 @@ impl BlendSurface {
             // The area of the offset per area of the support is the product of 1 − s·κ over both principal directions.
             classify(du.cross(dv).length() / speed, ANGULAR_RESOLUTION) != Comparison::Greater
         })
+    }
+
+    /// The edge as the cross sections read it: its curve, continued beyond the ends of its data where a continuation
+    /// is given ([`BlendSurface::new_continued`]).
+    fn course(&self) -> Course<'_> {
+        Course::of(self)
     }
 
     /// The limit of the cross section at the run-out at u, if u is an end of the range where the surface runs out.
@@ -1365,7 +1419,7 @@ impl BlendSurface {
     fn run_out_section(&self, k: usize, seeds: [Vec2; 2], first: Solution) -> Result<RunOutSection, SolveError> {
         let (end, breaks) = (
             if k == 0 { self.t0 } else { self.t1 },
-            self.edge.spans(self.t0, self.t1),
+            self.course().spans(self.t0, self.t1),
         );
         // Through the breaks between the start of the march and the end of the range, then the cross sections beside the
         // end from the far one in.
@@ -1632,7 +1686,7 @@ impl BlendSurface {
         {
             return Ok([law.at(0.0), 0.0, 0.0]);
         }
-        let [s, speed, speed_rate, _] = self.edge.arc_length_from(self.t0, u, 2)?;
+        let [s, speed, speed_rate, _] = self.course().arc_length_from(self.t0, u, 2)?;
         let f = s / self.length;
         let slope = law.derivative(f);
         Ok([law.at(f), slope * speed / self.length, slope * speed_rate / self.length])
@@ -1650,7 +1704,7 @@ impl BlendSurface {
         let (sa, sb) = (self.sigma(0) * r[0], self.sigma(1) * r[0]);
         let ca = a.point + a.normal * sa;
         let cb = b.point + b.normal * sb;
-        let ed = self.edge.derivatives(u, 2);
+        let ed = self.course().derivatives(u, 2);
         let speed = ed.at(1).length();
         let t = ed.at(1) * (1.0 / speed);
         let t_rate = (ed.at(2) - t * t.dot(ed.at(2))) * (1.0 / speed);
@@ -2017,7 +2071,7 @@ impl BlendSurface {
             Ok((point, q))
         };
         let ((a, qa), (_, qb)) = (bend(0)?, bend(1)?);
-        let ed = self.edge.derivatives(s.u, 3);
+        let ed = self.course().derivatives(s.u, 3);
         let (e0, e1, e2, e3) = (ed.at(0), ed.at(1), ed.at(2), ed.at(3));
         let speed = e1.length();
         let t = e1 * (1.0 / speed);
@@ -2132,7 +2186,7 @@ impl BlendSurface {
         let centre_rate = s.ball_rate + a_rate * c + a * c_rate;
         let rho = sqrt(r * r - c * c);
         let rho_rate = (r * r1 - c * c_rate) / rho;
-        let ed = self.edge.derivatives(s.u, 1);
+        let ed = self.course().derivatives(s.u, 1);
         let (to_edge, to_edge_rate) = (ed.at(0) - centre, ed.at(1) - centre_rate);
         let along = a.dot(to_edge);
         let w = to_edge - a * along;
@@ -2247,7 +2301,7 @@ impl BlendSurface {
             return Err(SolveError::NotConverged);
         }
         let a = s.ball_rate * (1.0 / speed);
-        let Some(tangent) = self.edge.derivative(s.u).normalized() else {
+        let Some(tangent) = self.course().derivative(s.u).normalized() else {
             return Err(SolveError::NotConverged);
         };
         // The ball moves forward along the edge by more than the linear resolution over the radius, the extent of
@@ -2264,7 +2318,7 @@ impl BlendSurface {
         }
         let rho = sqrt(s.radius * s.radius - c * c);
         let centre = s.ball + a * c;
-        let to_edge = self.edge.eval(s.u) - centre;
+        let to_edge = self.course().eval(s.u) - centre;
         let e = (to_edge - a * a.dot(to_edge))
             .normalized()
             .ok_or(SolveError::NotConverged)?;
@@ -2566,7 +2620,7 @@ impl BlendSurface {
             }
         };
         let mut nodes: BTreeMap<i64, [SectionPoint; 2]> = BTreeMap::new();
-        let breaks = self.edge.spans(lo, hi);
+        let breaks = self.course().spans(lo, hi);
         let (start_join, end_join) = match join {
             Some((j, true)) => (Some(j), None),
             Some((j, false)) => (None, Some(j)),
@@ -2730,7 +2784,7 @@ impl BlendSurface {
         };
         let first = self.first().map_err(|_| at)?;
         self.cross_section(&first).map_err(|_| at)?;
-        let breaks = self.edge.spans(self.t0, self.t1);
+        let breaks = self.course().spans(self.t0, self.t1);
         let (marched, stop) = match self.start {
             BlendStart::RunOuts(_) => self.march_both_ways(&breaks, first),
             BlendStart::Edge(_) | BlendStart::Section(..) => self.march_breaks(&breaks, first),
@@ -2839,7 +2893,7 @@ impl BlendSurface {
         );
         let mut limit = None;
         let (lo, hi) = if ahead { (inner, outer) } else { (outer, inner) };
-        let domain = self.edge.domain(lo, hi);
+        let domain = self.course().domain(lo, hi);
         // Nothing of the range on the edge: the edge ended before it.
         let reach = domain.range?;
         // The domain is the range cut to the reach of the edge, so its ends are those of the range where the edge
@@ -2863,7 +2917,7 @@ impl BlendSurface {
             outer = reach.lo();
             limit = domain.start;
         }
-        if let Some(period) = self.edge.period() {
+        if let Some(period) = self.course().period() {
             // An end within the parameter resolution of a period on from the other end of the range is that end.
             let once_around = |end: f64| match compare_parameters(outer, end) {
                 Comparison::Within => true,
@@ -2890,7 +2944,7 @@ impl BlendSurface {
         let join = ([at[0], at[1], at[2]], ahead);
         let range = |o: f64| if ahead { (inner, o) } else { (o, inner) };
         let (a, b) = range(outer);
-        let (mut marched, stop) = self.march_breaks(&self.edge.spans(a, b), start);
+        let (mut marched, stop) = self.march_breaks(&self.course().spans(a, b), start);
         if let Some((bad, _)) = stop {
             // The cross sections end in the span before `bad`: the chunk ends at the last of them.
             let good = marched[marched.len() - 1];
@@ -3028,6 +3082,18 @@ impl BlendSurface {
                     break;
                 }
                 let index = if ahead { chunks.len() - core } else { core + 1 };
+                // Where the course of the edge ends at the end of the data, the data end with its reason: the end of the
+                // data of the edge where nothing continues it, or why its continuation does not go on.
+                let course = if ahead {
+                    self.course().domain(end, self.chunk_end(ahead, index))
+                } else {
+                    self.course().domain(self.chunk_end(ahead, index), end)
+                };
+                let reach = course.range.map(|r| if ahead { r.hi() } else { r.lo() });
+                if reach.is_none_or(|r| same_parameter(r, end)) {
+                    ends[k] = Some(if ahead { course.end } else { course.start }.unwrap_or(DomainLimit::NoSection));
+                    break;
+                }
                 match self.chunk(ahead, &outermost, self.chunk_end(ahead, index)) {
                     Some(chunk) => {
                         ends[k] = Some(chunk.limit.unwrap_or(DomainLimit::EndOfData));
@@ -3399,7 +3465,7 @@ impl BlendSurface {
     /// The domain of the edge at u (for an intersection curve its tracing up to u, on first use), then one Newton;
     /// beyond the data a march and a cross section per break of the edge up to u.
     pub fn section_at(&self, u: f64) -> Result<CrossSection, BlendSurfaceError> {
-        if self.edge.domain(u, u).range.is_none() {
+        if self.course().domain(u, u).range.is_none() {
             return Err(BlendSurfaceError::NoSection(u));
         }
         let (lo, hi) = self.data_range();
@@ -3424,9 +3490,9 @@ impl BlendSurface {
                     .solve(end, [fitted.left.x, fitted.left.y, fitted.right.x, fitted.right.y])
                     .map_err(|_| BlendSurfaceError::NoSection(u))?;
                 let breaks = if ahead {
-                    self.edge.spans(end, u)
+                    self.course().spans(end, u)
                 } else {
-                    self.edge.spans(u, end)
+                    self.course().spans(u, end)
                 };
                 match self.march_breaks(&breaks, start) {
                     (marched, None) => Ok(marched[marched.len() - 1]),

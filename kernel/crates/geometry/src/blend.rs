@@ -22,7 +22,7 @@ use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, curve_line, lin
 use crate::circle::Circle;
 use crate::circle2::Circle2;
 use crate::cone::Cone;
-use crate::curve::Curve;
+use crate::curve::{Continuation, Curve};
 use crate::curve_support::CurveSupport;
 use crate::cylinder::Cylinder;
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
@@ -1111,16 +1111,18 @@ impl Surface {
         on_supports: bool,
         start: BlendStart,
     ) -> Result<Blended, BlendSurfaceError> {
-        Surface::blend_opening(left, right, section, edge, (t0, t1), on_supports, start, None)
+        Surface::blend_opening(left, right, section, edge, (t0, t1), on_supports, start, None, None)
     }
 
     /// [`Surface::blend`] of an edge that opens towards `opening` at t0: the direction from the edge between its two
     /// faces, which of two balls that touch both supports equally near the edge lie on that side. Where the supports
     /// are tangent along the edge (a blade of material between a plane and a cylinder), the surfaces go on beyond the
-    /// edge, and the ball beside the faces lies as near as the one between them; only the faces tell them apart.
+    /// edge, and the ball beside the faces lies as near as the one between them; only the faces tell them apart. A
+    /// blend surface along an edge that `continuation` continues beyond the ends of the data of its curve lies along
+    /// its pieces there ([`BlendSurface::new_continued`]).
     ///
     /// # Preconditions
-    /// As for [`Surface::blend`].
+    /// As for [`Surface::blend`]; `continuation` continues `edge`.
     ///
     /// # Errors
     /// As for [`Surface::blend`].
@@ -1140,6 +1142,7 @@ impl Surface {
         on_supports: bool,
         start: BlendStart,
         opening: Option<Vec3>,
+        continuation: Option<Arc<dyn Continuation>>,
     ) -> Result<Blended, BlendSurfaceError> {
         // A ball rolling along a curve that keeps its distance from the edge (the rim of a bore beside the outer rim of
         // a ring) folds as well: the curve is a point in the plane of the cross section. Which of the two balls through
@@ -1166,14 +1169,14 @@ impl Surface {
         Trace::step(Module::Geometry, "fold.declined", || {
             (format!("{declined:?}"), vec![curve_line("blended-edge", edge, t0, t1)])
         });
-        let surface = BlendSurface::new(
+        let surface = BlendSurface::new_continued(
             left.clone(),
             right.clone(),
             section.clone(),
             edge.clone(),
-            t0,
-            t1,
+            (t0, t1),
             start,
+            continuation,
         )?;
         Blended::new(surface)
     }
@@ -3872,6 +3875,7 @@ mod tests {
                 true,
                 SEEDS,
                 Some(opening),
+                None,
             )
             .expect("builds");
             let height = sqrt(2.9 * 2.9 - 2.3 * 2.3);

@@ -14,7 +14,7 @@ use crate::approximation::{CurveApproximation, taylor_segment};
 use crate::bernstein::length_of;
 use crate::circle::Circle;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER};
-use crate::domain::CurveDomain;
+use crate::domain::{CurveDomain, DomainLimit};
 use crate::ellipse::Ellipse;
 use crate::eval::CurveEval;
 use crate::frame::{Frame, assert_rigid};
@@ -59,6 +59,48 @@ pub struct Carrier<'s> {
     pub surface: &'s Surface,
     /// The curve in the parameter plane of `surface`.
     pub pcurve: PCurve,
+}
+
+/// A curve that lies on two surfaces, with its curves in their parameter planes at its parameter: e.g. the
+/// continuation of the curve of an edge beyond an end of its range ([`Continuation`]).
+///
+/// Invariant: surface(pcurves[k](t)) is the point of `curve` at t on the k-th of the two surfaces, within the deviation
+/// of their construction, over the domain of `curve`. Established by its creator.
+///
+/// # Cost
+/// Three curves (cheap to clone, shared where they hold data).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurveContinuation {
+    /// The curve in space.
+    pub curve: Curve,
+    /// The curves in the parameter planes of the two surfaces.
+    pub pcurves: [PCurve; 2],
+}
+
+/// Continues a curve that lies on two surfaces beyond the end of its data: the curve of an edge, an intersection of
+/// the surfaces of its faces, for an object built along it beyond its end (a blend surface). The edge stays as it is;
+/// the object keeps what it asked for. A lower layer than the intersection names the question, the intersection
+/// answers it.
+///
+/// Invariant: the same question gives the same bits, whoever asked what before: an answer depends only on the curve
+/// the continuation was made for and the arguments. Established by the implementation.
+pub trait Continuation: fmt::Debug + Send + Sync + std::panic::RefUnwindSafe + std::panic::UnwindSafe {
+    /// The curve beyond its end `end` (0 its start, 1 its end) up to the parameter `target`, from the end of the data
+    /// of the curve itself (`from` empty) or from the far end of an answer given before (`from`): a curve with its
+    /// curves on the two surfaces over [end, target] (or [target, end]), starting with the 2-jet of what it continues.
+    ///
+    /// # Preconditions
+    /// `target` lies beyond that end by more than the parameter resolution; `from` is an answer of this continuation
+    /// for the same `end`.
+    ///
+    /// # Errors
+    /// The reason why the curve does not reach `target` ([`DomainLimit`]); never a shorter answer.
+    fn beyond(
+        &self,
+        from: Option<&CurveContinuation>,
+        end: usize,
+        target: f64,
+    ) -> Result<CurveContinuation, DomainLimit>;
 }
 
 /// Forwards a method to the variant.

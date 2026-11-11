@@ -266,21 +266,6 @@ impl CurveSurfaceSection {
     }
 }
 
-/// A curve that lies on two surfaces beyond an end of its range, with its curves in their parameter planes
-/// ([`crate::GeometricAlgorithmsCurve::continued_on`]): the curve itself where it goes on there, otherwise data of their
-/// own from that end to the target.
-///
-/// Invariant: the three curves share the parameter of the curve they continue, reach the target from the end, and
-/// start with the 2-jet of that curve at the end (the same curve, or data whose first node is that 2-jet). Established
-/// by [`crate::GeometricAlgorithmsCurve::continued_on`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct CurveContinuation {
-    /// The curve in space.
-    pub curve: Curve,
-    /// The curves in the parameter planes of the two surfaces, in the order of the carriers asked.
-    pub pcurves: [PCurve; 2],
-}
-
 /// The result of the intersection of a curve with a surface.
 ///
 /// Invariant: `points` ascend by t, `sections` by t0, and they do not overlap; no point lies in a section (its ends
