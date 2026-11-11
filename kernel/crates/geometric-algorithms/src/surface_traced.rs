@@ -5502,13 +5502,29 @@ impl<'s> Search<'s> {
             let Some(mut piece) = walked else {
                 return Err(IntersectionError::NotConverged(p.position));
             };
+            // A part that comes back around its loop to the crossing runs from the crossing once around to it: both its
+            // ends lie there.
+            let (singular, fixed_at) = if piece.closed {
+                let (t, _) = project(&piece.curve, p.position, piece.t0, piece.t1);
+                let period = piece.t1 - piece.t0;
+                piece = Raw {
+                    t0: t,
+                    t1: t + period,
+                    closed: false,
+                    ..piece
+                };
+                (vec![(0, p.position), (1, p.position)], [true; 2])
+            } else {
+                (singular, at_crossing)
+            };
             let (near, far): (Vec<_>, Vec<_>) = singular
                 .into_iter()
-                .partition(|&(e, q)| at_crossing[e] && q.coincides(p.position, self.tol));
-            if (0..2).any(|e| at_crossing[e] && !near.iter().any(|&(x, _)| x == e)) {
-                return Err(IntersectionError::NotConverged(p.position));
-            }
-            piece.ends = [0, 1].map(|e| if at_crossing[e] { None } else { r.ends[e] });
+                .partition(|&(e, q)| fixed_at[e] && q.coincides(p.position, self.tol));
+            // An end towards the crossing that runs into another singular point instead (an arc of the loop from one
+            // point where the surfaces touch to the next) is an arc of the intersection as well: it ends at that point,
+            // which is resolved as every candidate is.
+            let at_crossing = [0, 1].map(|e| near.iter().any(|&(x, _)| x == e));
+            piece.ends = [0, 1].map(|e| if at_crossing[e] || fixed_at[e] { None } else { r.ends[e] });
             built.push((piece, at_crossing, far));
         }
         if built.is_empty() {
@@ -8078,19 +8094,28 @@ mod tests {
         }
         // The implicit way gives up at the limit of its pieces: the pieces still open are undecided regions, and no
         // others. Its loops run through the points where the tubes touch (z = ±r), where n_a × n_b reverses; the
-        // pieces end within the shortest step before such a point, and the crossings resolve there as on the way of
-        // the tubes.
+        // pieces end within the shortest step before such a point, and the crossings resolve there: the arcs between
+        // them, from one such point to the next or once around to the same, end at their crossings.
         search.way = Way::Implicit(Side::A);
         let gave_up = search.traced(&hints).expect("undecided regions, no failure");
         assert!(!gave_up.uncertain.is_empty());
-        // Open: two of the four crossings are not resolved yet (a part traced from beside one with its end fixed there
-        // comes back around its loop or ends at another of these points); each is an undecided region.
-        for r in &gave_up.uncertain {
-            let at_touch = (r.space.center().z.abs() - 2.032).abs() < 1e-3;
-            assert!(
-                r.reason == UncertainReason::PairLimit || (r.reason == UncertainReason::Tracing && at_touch),
-                "{r:?}"
-            );
+        assert!(
+            gave_up.uncertain.iter().all(|r| r.reason == UncertainReason::PairLimit),
+            "{:?}",
+            gave_up.uncertain
+        );
+        // Against the special case: every crossing of the way of the tubes is a junction of the implicit way, or lies
+        // in a region where it gave up.
+        for x in found.points.iter().filter(|p| p.kind == PointKind::Junction) {
+            let junction = gave_up
+                .points
+                .iter()
+                .any(|p| p.kind == PointKind::Junction && p.position.dist(x.position) < 1e-3);
+            let given_up = gave_up
+                .uncertain
+                .iter()
+                .any(|r| r.space.expanded(1e-3).contains(x.position));
+            assert!(junction || given_up, "the crossing {:?}", x.position);
         }
     }
 
