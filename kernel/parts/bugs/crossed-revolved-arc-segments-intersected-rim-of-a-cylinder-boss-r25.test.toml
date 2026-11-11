@@ -1,11 +1,13 @@
 description = "Bug report 2026-11-01-234649: the crossed revolved circular segments of bug report 2026-10-28-191302, intersected; a circle of radius 34.08 on Right extruded 71 and added; the rim of the end face of the cylinder boss rounded with r = 25 (Fillet 24). When reported, Fillet 24 aborted with a bug: a ball rolling along a cliff edge, an intersection curve, asked for its contact point at t = 248 on that curve, far beyond its end (the Newton of the cross section left the curve). The round now fails cleanly."
 
 # Not checked by hand: the body is the one before Fillet 24, the values are the kernel's. What counts is that the
-# fillet fails with an error of its own instead of aborting.
+# fillet fails with an error of its own instead of aborting. Since the continuation of an edge ends where it comes
+# back to its own data (DomainLimit::Loop), the sheet ends there, nothing caps it before, and the round is too big for
+# its edge (TooBig); before, the continuation ran on over the edge itself and the sewing found no closed loop.
 
 [fails]
 feature = "Fillet 24"
-error = "Operation.Blend.Unclosed"
+error = "Operation.Blend.TooBig"
 
 [[bodies]]
 name = "Revolve 1 · Body()"

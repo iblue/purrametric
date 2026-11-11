@@ -7091,6 +7091,14 @@ impl<'w> Builder<'w> {
                     // edge of the support at the vertex ends it there (Beyond), and the face beyond that edge grows
                     // up to the sheet.
                     let uncapped = match self.bounded.get(&(piece.edge, k)) {
+                        // Bounded where the continuation of the edge comes back to the edge itself, and capped by
+                        // nothing before: the blend needs more of the edge than its loop has, and beyond the sheet
+                        // would lie over the edge. The round does not fit, as for a ball too big for its edge; not a
+                        // continuation that ends. Rejected: CannotExtend with the reason, which names a cause that
+                        // is none (the continuation reaches as far as the loop).
+                        Some(&DomainLimit::Loop) => {
+                            BlendError::TooBig(piece.edge, if k == 0 { out[at].t0 } else { out[at].t1 })
+                        }
                         Some(&limit) => BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit),
                         None => BlendError::NoCap(v),
                     };
