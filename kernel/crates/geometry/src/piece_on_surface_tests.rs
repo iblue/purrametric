@@ -921,18 +921,29 @@ fn no_number_where_the_surface_gives_no_bound() {
     assert_eq!(piece.deviation_on(&sphere), Err(NoProof::BeyondDomain));
 }
 
-/// Up to the apex of a cone and the pole of a sphere the map of the parameters stays smooth and only the normal fails:
-/// a piece that ends there has its proof, as one on the pole of a lemon, and it holds. The cone has its apex at v = −2.
+/// Up to the apex of a cone, the pole of a sphere and the pole of a lemon (a spindle torus) the map of the parameters
+/// stays smooth and only the normal fails: a piece that ends there has its proof, and it holds; one across the pole
+/// of the lemon has none. The cone has its apex at v = −2.
 #[test]
 fn a_piece_up_to_an_apex_or_a_pole_has_its_proof() {
     let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.2, 0.1, 1.0), Vec3::X).expect("a frame");
     let cone = Surface::Cone(Cone::new(frame, 1.0, FRAC_PI_6));
     let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
+    let lemon = Torus::new(frame, 1.0, 2.0);
+    let pole = lemon.spindle_end();
+    let lemon = Surface::Torus(lemon);
     let apex = cone.domain(region(0.0, 1.0, -10.0, 0.0)).range.min.y;
+    let across = PieceOnSurface {
+        space: [Vec3::ZERO; PIECE_POINTS],
+        plane: std::array::from_fn(|i| Vec2::new(0.5, pole - 0.3 + i as f64 / 10.0)),
+    };
+    assert_eq!(across.deviation_on(&lemon), Err(NoProof::BeyondDomain));
     for (s, from, to) in [
         (&cone, Vec2::new(0.3, -1.5), Vec2::new(0.6, apex)),
         (&sphere, Vec2::new(0.3, 1.2), Vec2::new(0.9, FRAC_PI_2)),
         (&sphere, Vec2::new(4.0, -1.0), Vec2::new(4.2, -FRAC_PI_2)),
+        (&lemon, Vec2::new(0.3, pole - 0.3), Vec2::new(0.6, pole)),
+        (&lemon, Vec2::new(5.0, 0.2 - pole), Vec2::new(5.4, -pole)),
     ] {
         let piece = piece_along(s, |t| {
             let bend = Vec2::new(0.1, 0.0);

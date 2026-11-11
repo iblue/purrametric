@@ -480,8 +480,8 @@ impl CurveEval for SurfaceCurve {
     /// fourth ones ([`SurfaceEval::higher_derivative_bounds`]). A line in the parameter plane asks for the derivatives
     /// of the surface along its direction only. Empty where the curve in the parameter plane or the surface has no
     /// bounds over the box, and on a surface the searches do not take by Taylor patches
-    /// ([`Surface::has_taylor_patches`]): a curve on a plane, a cylinder, a cone or a sphere stays on the ways of those
-    /// surfaces, whose closed forms decide it.
+    /// ([`Surface::has_taylor_patches`]): a curve on a plane, a cylinder, a cone or a sphere gets no Taylor pieces, so
+    /// that the searches take it as they did before those surfaces had bounds.
     ///
     /// Decision: the bounds of the surface over the box of the curve in the parameter plane, the region the chain rule
     /// needs, not over its spans: the box of a span of the curve is all the bounds can know of where it runs. Rejected:

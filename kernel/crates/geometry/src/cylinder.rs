@@ -175,8 +175,8 @@ impl SurfaceEval for Cylinder {
     /// In closed form: S = o + ρ·r(u) + v·z, so ∂uⁱ S = ρ·r⁽ⁱ⁾(u) and every derivative of the second order and above
     /// with a v vanishes. r⁽ⁱ⁾(u) is ±cos u·x ± sin u·y, at most as long as the axes stretch a unit vector
     /// ([`Frame::stretch_bound`], 1 up to their rounding): |∂u³ S| and |∂u⁴ S| ≤ ρ times that, rounded up, the rest 0.
-    /// Finite everywhere. A cylinder enters an intersection by its closed forms and its signed distance and has no
-    /// Taylor patches ([`Surface::approximate`]); these bounds serve the proof of a curve on it.
+    /// Finite everywhere. The searches take a cylinder by its exact surface, not by Taylor patches
+    /// ([`Surface::has_taylor_patches`]); these bounds serve the proof of a curve on it.
     fn higher_derivative_bounds(&self, _region: Box2) -> Option<HigherDerivativeBounds> {
         let along = UpperBound::new(self.radius) * self.frame.stretch_bound();
         let zero = UpperBound::ZERO;

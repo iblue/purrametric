@@ -190,9 +190,9 @@ impl SurfaceEval for Plane {
         Some(Vec2::new(self.frame.x().length(), self.frame.y().length()))
     }
 
-    /// Zero: S is linear in (u, v), every derivative of the second order and above vanishes, exactly. A plane enters
-    /// an intersection by its closed forms and its signed distance and has no Taylor patches
-    /// ([`Surface::approximate`]); these bounds serve the proof of a curve on it.
+    /// Zero: S is linear in (u, v), every derivative of the second order and above vanishes, exactly. The searches take
+    /// a plane by its exact surface, not by Taylor patches ([`Surface::has_taylor_patches`]); these bounds serve the
+    /// proof of a curve on it.
     fn higher_derivative_bounds(&self, _region: Box2) -> Option<HigherDerivativeBounds> {
         Some(HigherDerivativeBounds {
             third: [UpperBound::ZERO; 4],

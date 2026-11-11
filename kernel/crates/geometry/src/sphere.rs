@@ -342,8 +342,8 @@ impl SurfaceEval for Sphere {
     /// i ≥ 1 ρ·B times the largest |cos v| (j even) or |sin v| (j odd) over [v0, v1] ([`Wave::enclosure`], rounded
     /// outward), so that the derivatives along the parallels shrink towards a pole. Finite everywhere, also at the
     /// poles, where the map of the parameters stays smooth and only the normal fails; beyond them lies no domain, where
-    /// no region is asked. A sphere enters an intersection by its closed forms and its signed distance and has no
-    /// Taylor patches ([`Surface::approximate`]); these bounds serve the proof of a curve on it.
+    /// no region is asked. The searches take a sphere by its exact surface, not by Taylor patches
+    /// ([`Surface::has_taylor_patches`]); these bounds serve the proof of a curve on it.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         let (v0, v1) = (region.min.y, region.max.y);
         let largest = |wave: Wave| UpperBound::new(wave.enclosure(v0, v1).largest_magnitude());
