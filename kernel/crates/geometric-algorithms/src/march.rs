@@ -536,11 +536,43 @@ pub(crate) fn continued_on(
                 .unwrap_or(DomainLimit::EndOfData));
         }
     };
-    let (sa, sb) = (carriers[0].surface.clone(), carriers[1].surface.clone());
+    // The guide runs along n_a × n_b: the pair in the order whose cross product points along the parameter of the
+    // data at their end, the order of the carriers or the other. The data of an edge need not run that way: an edge
+    // keeps the direction of its curve, which a mirror image or the order of the faces of its lanes reverses.
+    let t_end = {
+        let r = c
+            .domain(f64::NEG_INFINITY, f64::INFINITY)
+            .range
+            .expect("data of a branch have a range");
+        if upper { r.hi() } else { r.lo() }
+    };
+    let normal = |k: usize, uv: Vec2| carriers[k].surface.normal(uv.x, uv.y);
+    let (ua, ub) = (a.eval(t_end), b.eval(t_end));
+    let along = c.derivative(t_end).normalized().ok_or(DomainLimit::Singular)?;
+    let cross = normal(0, ua)
+        .cross(normal(1, ub))
+        .normalized()
+        .ok_or(DomainLimit::Singular)?;
+    let swap = match along.side_within(cross, 1.0, ANGULAR_RESOLUTION) {
+        Comparison::Greater => false,
+        Comparison::Less => true,
+        // The surfaces touch at the end: no direction of their intersection, nothing to continue.
+        Comparison::Within => return Err(DomainLimit::Singular),
+    };
+    let (first, second) = if swap { (1, 0) } else { (0, 1) };
+    let (sa, sb) = (carriers[first].surface.clone(), carriers[second].surface.clone());
+    let ordered = if swap { [b, a] } else { [a, b] };
     let implicit = implicit_side(&sa, &sb);
     let pair = SurfacePair::new(sa, sb, implicit);
-    let piece = TracedBranch::continuation(pair, c, [a, b], usize::from(upper), target)?;
-    let [pa, pb] = piece.pcurves;
+    let piece = TracedBranch::continuation(
+        pair,
+        c,
+        [ordered[0].as_ref(), ordered[1].as_ref()],
+        usize::from(upper),
+        target,
+    )?;
+    let [p0, p1] = piece.pcurves;
+    let [pa, pb] = if swap { [p1, p0] } else { [p0, p1] };
     Ok(CurveContinuation {
         curve: Curve::Nurbs(Arc::new(piece.curve)),
         pcurves: [PCurve::Nurbs2(Arc::new(pa)), PCurve::Nurbs2(Arc::new(pb))],
@@ -3839,6 +3871,14 @@ mod tests {
         // Within the data nothing is continued: the curve itself.
         let within = continued_on(&curve, [&carriers[0], &carriers[1]], 0.0, 3.5).expect("within the data");
         assert_eq!(within.curve, curve);
+        // The carriers in the other order (the lanes of an edge in the order of its faces, a mirror image): n_b × n_a
+        // points against the parameter of the data, and the pair is taken the other way round, with the same bits.
+        let swapped = continued_on(&curve, [&carriers[1], &carriers[0]], 3.5, 9.0).expect("reaches either way");
+        assert_eq!(swapped.curve, continued.curve);
+        assert_eq!(
+            swapped.pcurves,
+            [continued.pcurves[1].clone(), continued.pcurves[0].clone()]
+        );
     }
 
     #[test]
