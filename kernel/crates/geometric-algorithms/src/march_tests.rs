@@ -4,8 +4,8 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use pm_geometry::{
-    AnalyticSurface, Circle, Cone, Curve, CurveEval, Cylinder, ExtrusionSurface, Frame, KnotVector, Line, NurbsSurface,
-    PCurve, PCurveEval, PIECE_DEGREE, Plane, Sphere, SweepSurface, Torus, Twist,
+    AnalyticSurface, Circle, Cone, Curve, CurveEval, Cylinder, Ellipse, ExtrusionSurface, Frame, KnotVector, Line,
+    NurbsSurface, PCurve, PCurveEval, PIECE_DEGREE, Plane, Sphere, SweepSurface, Torus, Twist,
 };
 use pm_numerics::{Box2, CORRECTOR_TARGET, FIT_ACCURACY, cbrt, sqrt, tan};
 
@@ -1459,4 +1459,100 @@ fn the_data_of_a_branch_hold_three_control_points_and_three_knots_per_node() {
     );
     let bytes = data.curve.points().len() * DATA_BYTES_PER_POINT + knots.knots().len() * 8;
     assert!(bytes < DATA_BUDGET_BYTES, "{bytes} bytes for {pieces} pieces");
+}
+
+/// The semi-axes of the spine of [`folded_sweep_and_plane`], an ellipse about the origin in the plane z = 0: 2 along x,
+/// 1 along y. Its radius of curvature runs from 0.5 at the ends of the major axis to 4 at those of the minor one, so
+/// that a profile reaching 1 inwards crosses the centres of curvature at four places.
+const FOLD_SPINE_AXES: (f64, f64) = (2.0, 1.0);
+
+/// The height of the plane of [`folded_sweep_and_plane`]: the profile, rising at half a right angle, reaches it 1
+/// inwards of the spine, between the least and the largest radius of curvature of the spine.
+const FOLD_PLANE_HEIGHT: f64 = 1.0;
+
+/// The places at which the pieces of the branch of [`folded_sweep_and_plane`] are checked to lie on the sheet of its
+/// seed: a few per piece over the dozens of pieces of the branch, so that a piece on the other sheet shows.
+const FOLD_SAMPLES: usize = 400;
+
+/// The sweep of a line along an ellipse that folds, and a plane that cuts it beside its folds. The profile is the line
+/// through the end (2, 0, 0) of the major axis rising inwards at half a right angle; swept without a twist, it lies at
+/// v in the plane of the normal N and the binormal z of the spine, and S_v = |P′|·(1 − κ(v)·x)·T with x the reach of
+/// the point along N: the sweep folds where the profile crosses the centre of curvature of the spine, x = ρ(v). The plane
+/// z = 1 cuts it along the line u = √2 of the profile, x = 1: on one sheet where ρ(v) > 1, about the ends of the minor
+/// axis, on the other about the ends of the major axis, and it crosses the folds at sin² v = (2^(2/3) − 1) / 3, where
+/// the curve in space has a cusp and runs back beside itself on the other sheet. The plane is a.
+fn folded_sweep_and_plane() -> SurfacePair {
+    let (a, b) = FOLD_SPINE_AXES;
+    let spine = Curve::Ellipse(Ellipse::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+        a,
+        b,
+    ));
+    let rising = Vec3::new(-1.0, 0.0, 1.0).normalized().expect("not zero");
+    let profile = Curve::Line(Line::new(Vec3::new(a, 0.0, 0.0), rising));
+    let sweep = SweepSurface::new(profile, spine, Vec3::Z, 0.0, Twist::Rate(0.0));
+    let plane = Frame::new(Vec3::new(0.0, 0.0, FOLD_PLANE_HEIGHT), Vec3::Z, Vec3::X).expect("not parallel");
+    SurfacePair::new(
+        Surface::Plane(Plane::new(plane)),
+        Surface::Sweep(Arc::new(sweep)),
+        Some(Side::A),
+    )
+}
+
+/// The orientation S_u × S_v of the sweep of `pair` at `uv`, by which its sheets are told apart.
+fn orientation_of_the_sweep(pair: &SurfacePair, uv: Vec2) -> Vec3 {
+    let d = pair.surface(Side::B).derivatives(uv.x, uv.y, 1);
+    d.at(1, 0).cross(d.at(0, 1))
+}
+
+#[test]
+fn a_branch_towards_the_fold_of_a_sweep_is_refined_on_the_sheet_of_its_nodes_up_to_the_end_of_its_guide() {
+    // From (0, 0, 1) over the end of the minor axis, the branch of `folded_sweep_and_plane` runs both ways towards a
+    // fold. Near it the cut on the other sheet runs back beside the branch, closer the nearer the fold, and a corrector
+    // started from the guide converged there (the tangent reversed); the pieces then ended at the last node before,
+    // short of the end of the guide. Held on the sheet at the chord of its nodes, every exact point of a piece lies on
+    // the sheet of the nodes, the pieces reach the end of the guide each way, and the data over the whole branch are
+    // regular.
+    let pair = folded_sweep_and_plane();
+    let near = Vec3::new(0.0, 0.0, FOLD_PLANE_HEIGHT);
+    let reach = FOLD_PLANE_HEIGHT * std::f64::consts::SQRT_2;
+    let start = pair
+        .correct(near, Vec3::X, Vec2::ZERO, Vec2::new(reach, FRAC_PI_2))
+        .expect("the seed lies on both surfaces");
+    let sheet = orientation_of_the_sweep(&pair, start.uv_b);
+    let branch = TracedBranch::new(pair, start, false);
+    let d = branch.domain(f64::NEG_INFINITY, f64::INFINITY);
+    let range = d.range.expect("the branch reaches beyond its seed");
+    for (direction, end) in [(Direction::Ahead, range.hi()), (Direction::Behind, range.lo())] {
+        let chunks: Vec<&GuideChunk> = (0..).map_while(|k| branch.chunk(direction, k)).collect();
+        let last = chunks
+            .iter()
+            .rev()
+            .find_map(|c| c.nodes.last())
+            .expect("a guide has nodes");
+        for chunk in &chunks {
+            for pair_of_nodes in chunk.nodes.windows(2) {
+                let piece = if direction == Direction::Ahead {
+                    [pair_of_nodes[0], pair_of_nodes[1]]
+                } else {
+                    [pair_of_nodes[1], pair_of_nodes[0]]
+                };
+                let middle = (piece[0].t + piece[1].t) / 2.0;
+                let exact = branch
+                    .exact_on_sheets(&piece, middle)
+                    .expect("an exact point between two nodes on one sheet");
+                let on = orientation_of_the_sweep(&branch.pair, exact.uv_b);
+                assert!(on.dot(sheet) > 0.0, "at {middle} on the other sheet: {:?}", exact.uv_b);
+            }
+        }
+        assert_eq!(end, last.t, "{direction:?}: the pieces reach the end of the guide");
+    }
+    for i in 0..=FOLD_SAMPLES {
+        let t = through(range.lo(), range.hi(), i, FOLD_SAMPLES);
+        let on = orientation_of_the_sweep(&branch.pair, uv_on(&branch, Side::B, t));
+        assert!(on.dot(sheet) > 0.0, "the pieces at {t} on the other sheet");
+    }
+    branch
+        .curves(range.lo(), range.hi(), [DomainLimit::EndOfData; 2])
+        .expect("the data of the whole branch are regular");
 }
