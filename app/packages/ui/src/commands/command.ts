@@ -151,21 +151,30 @@ export function matches(shortcut: Shortcut, press: KeyPress): boolean {
   );
 }
 
-/** The key that deletes, the one shortcut that is no letter. */
+/** The key that deletes. */
 export const DELETE_KEY = 'delete';
+
+/** The space bar, as a key event names it: the space character. */
+export const SPACE_KEY = ' ';
 
 /**
  * A shortcut as the `aria-keyshortcuts` attribute names it, e.g. `Control+Shift+Z`: the modifiers, then the key; the
  * key with Ctrl is given as Control, as the attribute has no name for a key that stands for Cmd on a Mac as well.
  */
 export function ariaKeyShortcuts(shortcut: Shortcut): string {
-  const name = shortcut.key === DELETE_KEY ? 'Delete' : shortcut.key.toUpperCase();
+  const name =
+    shortcut.key === DELETE_KEY ? 'Delete' : shortcut.key === SPACE_KEY ? 'Space' : shortcut.key.toUpperCase();
   return [...(shortcut.ctrl ? ['Control'] : []), ...(shortcut.shift ? ['Shift'] : []), name].join('+');
 }
 
 /** The text of a shortcut in the language of `t`, e.g. `Ctrl+Z`: each modifier combined with the rest. */
 export function shortcutText(shortcut: Shortcut, t: Translate): string {
-  const name = shortcut.key === DELETE_KEY ? t('key.delete') : shortcut.key.toUpperCase();
+  const name =
+    shortcut.key === DELETE_KEY
+      ? t('key.delete')
+      : shortcut.key === SPACE_KEY
+        ? t('key.space')
+        : shortcut.key.toUpperCase();
   const shifted = shortcut.shift ? t('key.combination', { modifier: t('key.shift'), key: name }) : name;
   return shortcut.ctrl ? t('key.combination', { modifier: t('key.ctrl'), key: shifted }) : shifted;
 }

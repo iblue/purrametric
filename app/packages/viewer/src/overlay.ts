@@ -4,7 +4,7 @@
 // renderer.
 import type { NameId } from '@purrametric/protocol';
 
-import type { AxisLabels, OverlayContext, OverlayPainter, ScreenPoint, Vec3 } from './api';
+import type { AxisLabels, OverlayContext, OverlayPainter, ScreenPoint, StandardView, Vec3 } from './api';
 import type { ScreenProjection } from './camera/camera';
 import { paintDebugMarkers } from './debug-overlay';
 import { EMPHASIS_NONE, entryFor } from './emphasis';
@@ -26,6 +26,15 @@ import {
 } from './render/palette';
 import type { DebugGeometry } from './scene/debug-geometry';
 import type { PickPoint } from './scene/view-geometry';
+import { paintViewSelector, type SelectorFace } from './view-selector';
+
+/** The view selector as a frame shows it. */
+export interface ShownSelector {
+  /** Its faces on the screen, farthest first. */
+  readonly faces: readonly SelectorFace[];
+  /** The view whose face is drawn in the colour of the hover, or none. */
+  readonly highlighted: StandardView | null;
+}
 
 /** What the overlay of a frame shows besides the painters. */
 export interface OverlayScene {
@@ -44,6 +53,8 @@ export interface OverlayScene {
   readonly axisLabels: AxisLabels | null;
   /** The place of an error to mark, in world coordinates, or none. */
   readonly errorMarker: Vec3 | null;
+  /** The view selector, or none while it is not shown. */
+  readonly selector: ShownSelector | null;
 }
 
 /** The axes of the world, along which the origin mark points. */
@@ -174,9 +185,9 @@ function clearOverlay(context: CanvasRenderingContext2D): void {
 /**
  * Clears the overlay and draws a frame of it: dots on the emphasized vertices and the points to pick, the triad of the
  * axes, the origin of the world if shown, the markers of the debug values, then the painters in the order they were
- * added, each with its own state of the 2D context, and last the marker of the place of an error, which nothing
- * covers. Everything is drawn in CSS pixels, each `pixelRatio` device pixels of the canvas. A marker behind the camera
- * is left out.
+ * added, each with its own state of the 2D context, the view selector over all of them, as it surrounds the model, and
+ * last the marker of the place of an error, which nothing covers. Everything is drawn in CSS pixels, each `pixelRatio`
+ * device pixels of the canvas. A marker behind the camera is left out.
  *
  * # Preconditions
  * `overlay` draws on the overlay's canvas with `projection`, the projection of the frame; `scene.pixel` is the world
@@ -226,6 +237,9 @@ export function paintOverlay(
     context.save();
     painter(overlay);
     context.restore();
+  }
+  if (scene.selector !== null) {
+    paintViewSelector(context, scene.selector.faces, scene.selector.highlighted);
   }
   const marked = scene.errorMarker === null ? null : overlay.project(scene.errorMarker);
   if (marked !== null) {

@@ -18,6 +18,7 @@ import type {
   Vec3,
   Viewer,
   ViewerCanvases,
+  ViewSelector,
 } from './api';
 import { CameraAnimation } from './camera/camera-animation';
 import type { CameraPose, Viewport } from './camera/camera';
@@ -37,6 +38,7 @@ import {
 } from './camera/camera';
 import { worldToFrame } from './math/frame';
 import { pointOnRay, rayPlane } from './math/ray';
+import { check } from './bug';
 import { Navigation } from './navigation';
 import { overlayContext, paintOverlay, projectForOverlay } from './overlay';
 import { pick } from './pick/picking';
@@ -47,6 +49,7 @@ import { PlaneBuffers, ViewBuffers } from './render/view-buffers';
 import { type ReferenceOverlay, Scene } from './scene/scene';
 import type { DebugGeometry } from './scene/debug-geometry';
 import type { TriangleSides, ViewGeometry } from './scene/view-geometry';
+import { SelectorCube, type SelectorFace, selectorViewAt } from './view-selector';
 
 /** Every kind of object the viewer can pick; all are pickable until the UI restricts them. */
 const ALL_PICK_KINDS: readonly PickKind[] = [
@@ -101,6 +104,24 @@ export function fitDrawingBuffer(canvas: { width: number; height: number }, size
   return changed;
 }
 
+/**
+ * The view selector while the viewer shows it. Its cube is not kept: every frame surrounds what a fit shows then, so
+ * that it follows a model that changes meanwhile.
+ */
+interface ShownViewSelector {
+  /** Where the pointer is on the view and whether it reaches behind the nearest face; none while it is elsewhere. */
+  pointer: { readonly at: ScreenPoint; readonly behind: boolean } | null;
+  /** The view of the face under the pointer in the frame drawn last, which is drawn in the colour of the hover. */
+  highlighted: StandardView | null;
+  /**
+   * Where the camera looked from before it made room for the selector, to return there when the selector closes; none
+   * once the camera was moved on purpose, which then stays.
+   */
+  before: CameraPose | null;
+  /** Tells the UI the view of the face a frame found under the pointer, when it is another than before. */
+  readonly pointed: (view: StandardView | null) => void;
+}
+
 /** The viewer. Invariant: until disposed, the GPU copies are brought up to date with the scene before each frame. */
 class ViewerImpl implements Viewer {
   private readonly scene = new Scene();
@@ -131,6 +152,8 @@ class ViewerImpl implements Viewer {
   /** The size of a pixel the listeners were told last; none before the first frame. */
   private toldPixel: number | null = null;
   private navigation: Navigation | null = null;
+  /** The view selector while it is shown. */
+  private selector: ShownViewSelector | null = null;
   private frameRequest: number | null = null;
 
   /**
@@ -274,6 +297,40 @@ class ViewerImpl implements Viewer {
     this.animateTo(fitPose(standardOrientation(view), this.scene.fitPoints(), this.viewport));
   }
 
+  showViewSelector(pointed: (view: StandardView | null) => void): ViewSelector {
+    check(this.selector === null, 'the view selector is shown once at a time');
+    const shown: ShownViewSelector = { pointer: null, highlighted: null, before: this.pose, pointed };
+    this.selector = shown;
+    // The selector is larger than the model it surrounds: the camera makes room for it, looking as it did.
+    this.glideTo(this.selectorCube().fit(this.pose.orientation, this.viewport));
+    return {
+      viewAt: (at, behind) =>
+        this.selector === shown ? selectorViewAt(this.selectorFaces(this.currentPose()), at, behind) : null,
+      point: (at, behind) => {
+        if (this.selector !== shown) {
+          return null;
+        }
+        shown.pointer = at === null ? null : { at, behind };
+        const view = this.selectorViewUnderPointer(shown, this.selectorFaces(this.currentPose()));
+        if (shown.highlighted !== view) {
+          shown.highlighted = view;
+          this.requestRender();
+        }
+        return view;
+      },
+      close: () => {
+        if (this.selector !== shown) {
+          return;
+        }
+        this.selector = null;
+        if (shown.before !== null) {
+          this.glideTo(shown.before);
+        }
+        this.requestRender();
+      },
+    };
+  }
+
   lookAt(frame: Revived<FrameView>): void {
     this.animateTo(fitPose(frameOrientation(frame), this.scene.fitPoints(), this.viewport));
   }
@@ -283,7 +340,7 @@ class ViewerImpl implements Viewer {
   }
 
   camera(): CameraState {
-    const { orientation, target, height } = this.pose;
+    const { orientation, target, height } = this.selector?.before ?? this.pose;
     return { orientation: [...orientation], target, height };
   }
 
@@ -322,6 +379,7 @@ class ViewerImpl implements Viewer {
         this.setPose(zoomAt(this.currentPose(), this.viewport, at, factor));
       },
       center: () => ({ x: this.viewport.width / 2, y: this.viewport.height / 2 }),
+      altNavigates: () => this.selector === null,
     });
   }
 
@@ -365,6 +423,7 @@ class ViewerImpl implements Viewer {
     }
     this.navigation?.dispose();
     this.navigation = null;
+    this.selector = null;
     for (const { buffers } of this.buffers.values()) {
       buffers.dispose();
     }
@@ -384,6 +443,7 @@ class ViewerImpl implements Viewer {
 
   /** Moves the camera at once, ending a transition. */
   private setPose(pose: CameraPose): void {
+    this.keepCamera();
     this.animation = null;
     this.pose = pose;
     this.requestRender();
@@ -391,9 +451,40 @@ class ViewerImpl implements Viewer {
 
   /** Moves the camera to `pose` in a smooth transition. */
   private animateTo(pose: CameraPose): void {
+    this.keepCamera();
+    this.glideTo(pose);
+  }
+
+  /**
+   * Starts the smooth transition to `pose` without telling the view selector: for its own framing, which is not a move
+   * of the user's, and for the two moves of the user's above.
+   */
+  private glideTo(pose: CameraPose): void {
     this.animation = new CameraAnimation(this.currentPose(), pose, performance.now());
     this.pose = pose;
     this.requestRender();
+  }
+
+  /** Notes that the camera is moved on purpose: a view selector that is shown leaves it where it is when it closes. */
+  private keepCamera(): void {
+    if (this.selector !== null) {
+      this.selector.before = null;
+    }
+  }
+
+  /** The cube of the view selector around what a fit shows now. */
+  private selectorCube(): SelectorCube {
+    return new SelectorCube(this.scene.fitPoints());
+  }
+
+  /** The faces of the view selector on the screen for a pose, farthest first. */
+  private selectorFaces(pose: CameraPose): readonly SelectorFace[] {
+    return this.selectorCube().faces(pose, this.viewport);
+  }
+
+  /** The view of the face among `faces` under the pointer of a shown selector, or none beside them or without one. */
+  private selectorViewUnderPointer(shown: ShownViewSelector, faces: readonly SelectorFace[]): StandardView | null {
+    return shown.pointer === null ? null : selectorViewAt(faces, shown.pointer.at, shown.pointer.behind);
   }
 
   /**
@@ -497,6 +588,13 @@ class ViewerImpl implements Viewer {
       debug: this.prepareDebug(),
     });
 
+    // The camera may have moved under a pointer that rests: the face under it is found again for every frame.
+    const selector = this.selector;
+    const selectorFaces = selector === null ? [] : this.selectorFaces(pose);
+    const pointedBefore = selector?.highlighted ?? null;
+    if (selector !== null) {
+      selector.highlighted = this.selectorViewUnderPointer(selector, selectorFaces);
+    }
     const projection = new ScreenProjection(pose, this.viewport);
     const pixel = pixelSize(pose, this.viewport);
     if (pixel !== this.toldPixel) {
@@ -521,9 +619,14 @@ class ViewerImpl implements Viewer {
         originShown: this.originShown,
         axisLabels: this.axisLabels,
         errorMarker: this.errorMarker,
+        selector: selector === null ? null : { faces: selectorFaces, highlighted: selector.highlighted },
       },
       this.painters,
     );
+    // Told last, with the frame drawn: what the UI does about it may ask the viewer for anything.
+    if (selector !== null && selector.highlighted !== pointedBefore) {
+      selector.pointed(selector.highlighted);
+    }
   }
 }
 

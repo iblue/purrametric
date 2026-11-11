@@ -304,6 +304,10 @@ describe('the commands', () => {
     expect(ariaKeyShortcuts({ key: 'z', ctrl: true, shift: false })).toBe('Control+Z');
     expect(ariaKeyShortcuts({ key: 'f11', ctrl: false, shift: true })).toBe('Shift+F11');
     expect(ariaKeyShortcuts({ key: 'delete', ctrl: true, shift: true })).toBe('Control+Shift+Delete');
+    expect(ariaKeyShortcuts({ key: ' ', ctrl: false, shift: false })).toBe('Space');
+    expect(shortcutText({ key: ' ', ctrl: false, shift: false }, (key) => translate('de', key))).toBe(
+      translate('de', 'key.space'),
+    );
   });
 });
 

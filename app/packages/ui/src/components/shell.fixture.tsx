@@ -24,7 +24,9 @@ import type {
   OverlayPainter,
   PickHit,
   ScreenPoint,
+  StandardView,
   Viewer,
+  ViewSelector,
 } from '@purrametric/viewer/api';
 import { silentContext } from '@purrametric/viewer/testing';
 import { render } from '@testing-library/react';
@@ -407,6 +409,34 @@ export class ViewerDouble implements Viewer {
   addOverlay(painter: OverlayPainter): () => void {
     this.#painters.add(painter);
     return () => this.#painters.delete(painter);
+  }
+  /**
+   * The views of the faces of the view selector under the pointer, wherever it is: of the nearest face, and of the
+   * nearest that is seen from inside. None beside the faces, as the double starts.
+   */
+  selectorFaces: { readonly front: StandardView | null; readonly behind: StandardView | null } = {
+    front: null,
+    behind: null,
+  };
+  /** The view of the face the selector highlights: the one under the pointer when it was last told where that is. */
+  selectorHighlight: StandardView | null = null;
+  /** Tells the UI that the camera moved another face under the resting pointer; none while no selector is shown. */
+  selectorPointed: ((view: StandardView | null) => void) | null = null;
+  showViewSelector(pointed: (view: StandardView | null) => void): ViewSelector {
+    this.calls.push('showViewSelector');
+    this.selectorPointed = pointed;
+    return {
+      viewAt: (_at, behind) => (behind ? this.selectorFaces.behind : this.selectorFaces.front),
+      point: (at, behind) => {
+        const { front, behind: back } = this.selectorFaces;
+        this.selectorHighlight = at === null ? null : behind ? back : front;
+        return this.selectorHighlight;
+      },
+      close: () => {
+        this.calls.push('closeViewSelector');
+        this.selectorPointed = null;
+      },
+    };
   }
   showStandardView(view: string): void {
     this.calls.push(`showStandardView ${view}`);

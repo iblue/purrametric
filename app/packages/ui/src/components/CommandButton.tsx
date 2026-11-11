@@ -1,6 +1,6 @@
 // A command as a button: its icon, label and tooltip with the shortcut, disabled when the command is, pressed when
 // it is active. The bars show the icon alone; the command toolbar and the menus show the label beside it.
-import { type CommandContext, shortcutText } from '../commands/command';
+import { ariaKeyShortcuts, type CommandContext, shortcutText } from '../commands/command';
 import { commandById } from '../commands/registry';
 import { Icon } from '../icons';
 
@@ -38,6 +38,7 @@ export function CommandButton({ id, context, look }: CommandButtonProps) {
       disabled={!command.enabled(context)}
       title={title}
       aria-label={label}
+      aria-keyshortcuts={command.shortcut ? ariaKeyShortcuts(command.shortcut) : undefined}
       aria-pressed={command.active(context)}
       onClick={() => command.run(context)}
     >

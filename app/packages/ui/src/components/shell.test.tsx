@@ -619,29 +619,24 @@ describe('Viewport', () => {
     await waitFor(() => expect(viewer.displayStyle).toBe('shadedWithEdgesAndTriangles'));
   });
 
-  it('lists the standard views below their HUD button with their labels, until a press outside or Escape', async () => {
+  it('shows the view selector from its HUD button, until a click on one of its faces or beside them', async () => {
     const viewer = new ViewerDouble();
     const { app, container } = renderShell({ viewer });
     await row(feature('Sketch', 1));
-    const menu = screen.getByRole('button', { name: t('view.orientation') });
-    fireEvent.click(menu);
-    expect(menu.getAttribute('aria-expanded')).toBe('true');
-    const front = screen.getByRole('button', { name: t('view.front') });
-    expect(front.textContent).toBe(t('view.front'));
-    expect(front.parentElement?.classList).toContain('hud-menu');
-    // A press on the model closes the list without selecting what lies under the pointer.
+    const button = screen.getByRole('button', { name: t('view.selector') });
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    // A click beside the faces puts the selector away without selecting what lies under the pointer.
     viewer.hit = { kind: 'face', name: 13, point: [0, 0, 0] };
     fireEvent.pointerDown(overlayOf(container), { button: 0, clientX: 300, clientY: 300 });
-    expect(menu.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByRole('button', { name: t('view.front') })).toBeNull();
+    expect(button.getAttribute('aria-pressed')).toBe('false');
     expect(app.store.getState().selection).toEqual([]);
-    fireEvent.click(menu);
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(menu.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(menu);
-    fireEvent.click(screen.getByRole('button', { name: t('view.front') }));
+    fireEvent.click(button);
+    viewer.selectorFaces = { front: 'front', behind: 'back' };
+    fireEvent.pointerDown(overlayOf(container), { button: 0, clientX: 300, clientY: 300 });
     expect(viewer.calls).toContain('showStandardView front');
-    expect(menu.getAttribute('aria-expanded')).toBe('false');
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    expect(app.store.getState().selection).toEqual([]);
   });
 
   it('selects what the viewer picks under a click', async () => {

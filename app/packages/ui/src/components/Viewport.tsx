@@ -15,14 +15,8 @@ import {
 } from 'react';
 
 import { currentCommandContext, runShortcut } from '../commands/current-context';
-import { SEPARATOR } from '../commands/command';
-import {
-  DISPLAY_STYLE_COMMANDS,
-  displayStyleIcon,
-  PLANE_MENU,
-  STANDARD_VIEW_COMMANDS,
-  VIEW_MENU,
-} from '../commands/registry';
+import { SEPARATOR, SPACE_KEY } from '../commands/command';
+import { DISPLAY_STYLE_COMMANDS, displayStyleIcon, PLANE_MENU, VIEW_MENU } from '../commands/registry';
 import type { CommandContext } from '../commands/command';
 import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
@@ -41,12 +35,15 @@ import { commandAction } from './PageHeader';
 import { RequestLog } from './RequestLog';
 import { Toasts } from './Toasts';
 import { useCommandContext } from './use-commands';
+import { useViewSelector, ViewSelectorTag } from './ViewSelector';
 import { forgetCamera, restoredSketchOpened } from '../view-memory';
 
 /** Whether a key event belongs to a text field, where keys are typed and are no commands. */
 function typing(target: EventTarget | null): boolean {
   return (
-    target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
+    target instanceof Element &&
+    target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]') !==
+      null
   );
 }
 
@@ -58,6 +55,7 @@ function pointerInput(event: ReactPointerEvent | ReactMouseEvent): PointerInput 
     button: event.button,
     toggle: event.ctrlKey || event.metaKey || event.shiftKey,
     suppressSnap: event.ctrlKey || event.metaKey,
+    behind: event.altKey,
   };
 }
 
@@ -268,16 +266,26 @@ function useController(viewer: Viewer | null): RefObject<ModeController | null> 
   return controller;
 }
 
+/** The controllers of the 3D view: that of the mode, and that of the view selector while it is shown. */
+interface Controllers {
+  readonly mode: RefObject<ModeController | null>;
+  readonly selector: RefObject<ModeController | null>;
+}
+
+/**
+ * The controller the pointer, the wheel and the keys of the view go to now: that of the view selector while it is
+ * shown, which takes the view from the mode, else that of the mode; none before there is one.
+ */
+function activeController({ mode, selector }: Controllers): ModeController | null {
+  return selector.current ?? mode.current;
+}
+
 /**
  * Passes turns of the wheel over the overlay to the controller first; one it handles (e.g. over the knob of a mark)
  * does not reach the viewer's navigation, which would zoom. The listener sits on the viewport in the capture phase, so
  * that it runs before the navigation's on the overlay, and is not passive, so that it can keep the page from scrolling.
  */
-function useWheel(
-  viewport: HTMLElement | null,
-  overlay: HTMLCanvasElement | null,
-  controller: RefObject<ModeController | null>,
-) {
+function useWheel(viewport: HTMLElement | null, overlay: HTMLCanvasElement | null, controllers: Controllers) {
   useEffect(() => {
     if (viewport === null || overlay === null) {
       return;
@@ -292,22 +300,32 @@ function useWheel(
         deltaY: event.deltaY,
         deltaMode: event.deltaMode,
       };
-      if (controller.current?.wheel(input) === true) {
+      if (activeController(controllers)?.wheel(input) === true) {
         event.preventDefault();
         event.stopPropagation();
       }
     };
     viewport.addEventListener('wheel', listener, { capture: true, passive: false });
     return () => viewport.removeEventListener('wheel', listener, { capture: true });
-  }, [viewport, overlay, controller]);
+  }, [viewport, overlay, controllers]);
 }
 
 /** Passes keys to the controller first, then to the shortcuts of the commands. */
-function useKeyboard(controller: RefObject<ModeController | null>) {
+function useKeyboard(controllers: Controllers) {
   const { app, ui, environment, debugger: debug, partTests, bugReporter } = useUiContext();
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
-      if (typing(event.target) || ui.getState().dimension) {
+      if (event.defaultPrevented || event.isComposing || typing(event.target) || ui.getState().dimension) {
+        return;
+      }
+      // Space belongs to a focused control, which it presses; held down, it must not show and hide the view selector
+      // in turn.
+      if (
+        event.key === SPACE_KEY &&
+        (event.repeat ||
+          (event.target instanceof Element &&
+            event.target.closest('button, a[href], summary, [role="button"], dialog, [role="dialog"]') !== null))
+      ) {
         return;
       }
       if (event.key === 'Escape' && ui.getState().menu) {
@@ -315,14 +333,14 @@ function useKeyboard(controller: RefObject<ModeController | null>) {
         return;
       }
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
-      const handled = plain && (controller.current?.keyDown({ key: event.key }) ?? false);
+      const handled = plain && (activeController(controllers)?.keyDown({ key: event.key }) ?? false);
       if (handled || runShortcut(event, currentCommandContext(app, ui, environment, debug, partTests, bugReporter))) {
         event.preventDefault();
       }
     };
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);
-  }, [app, ui, environment, debug, partTests, bugReporter, controller]);
+  }, [app, ui, environment, debug, partTests, bugReporter, controllers]);
 }
 
 /** OK and Cancel of the mode at the corner of the view: the commands that end it, as on its page. */
@@ -420,7 +438,7 @@ function Hud() {
     <div className="hud">
       <CommandButton id="fit" context={context} look="hud" />
       <CommandButton id="normalTo" context={context} look="hud" />
-      <HudMenu context={context} label="view.orientation" icon="views" commands={STANDARD_VIEW_COMMANDS} />
+      <CommandButton id="viewSelector" context={context} look="hud" />
       <HudMenu
         context={context}
         label="view.displayStyle"
@@ -488,10 +506,14 @@ export function Viewport() {
   const viewer = useViewer(model, overlay);
   const menu = useContextMenu(viewer);
   const controller = useController(viewer);
+  // Where the pointer was last seen on the view, for what comes to act under a pointer that rests.
+  const pointer = useRef<PointerInput | null>(null);
+  const selector = useViewSelector(viewer, overlay, controller, pointer);
+  const controllers = useMemo(() => ({ mode: controller, selector }), [controller, selector]);
   useViewerState(viewer);
   useDebugDrawing(viewer);
-  useKeyboard(controller);
-  useWheel(section, overlay, controller);
+  useKeyboard(controllers);
+  useWheel(section, overlay, controllers);
   const logOpen = useUi((state) => state.logOpen);
   return (
     <section className="viewport" ref={setSection} aria-label={t('viewport.label')}>
@@ -499,17 +521,26 @@ export function Viewport() {
       <canvas
         className="overlay"
         ref={setOverlay}
+        tabIndex={0}
+        aria-label={t('viewport.label')}
         onPointerDown={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
           menu.down(event);
-          controller.current?.pointerDown(pointerInput(event));
+          activeController(controllers)?.pointerDown(pointerInput(event));
         }}
-        onPointerMove={(event) => controller.current?.pointerMove(pointerInput(event))}
+        onPointerMove={(event) => {
+          pointer.current = pointerInput(event);
+          activeController(controllers)?.pointerMove(pointer.current);
+        }}
         onPointerUp={(event) => {
-          controller.current?.pointerUp(pointerInput(event));
+          activeController(controllers)?.pointerUp(pointerInput(event));
           menu.up(event);
         }}
-        onPointerLeave={() => controller.current?.pointerLeave()}
-        onDoubleClick={(event) => controller.current?.doubleClick(pointerInput(event))}
+        onPointerLeave={() => {
+          pointer.current = null;
+          activeController(controllers)?.pointerLeave();
+        }}
+        onDoubleClick={(event) => activeController(controllers)?.doubleClick(pointerInput(event))}
         onContextMenu={(event) => event.preventDefault()}
       />
       {!createViewer && <div className="viewport-missing">{t('viewport.missing')}</div>}
@@ -521,6 +552,7 @@ export function Viewport() {
       <BusyBadge />
       <DebugHoverCard />
       <DimensionEditor />
+      <ViewSelectorTag />
       {logOpen && <RequestLog />}
     </section>
   );

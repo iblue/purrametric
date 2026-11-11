@@ -321,6 +321,42 @@ export const TRIAD_LABEL_FONT = 'bold 11px system-ui, sans-serif';
 /** How far beyond the end of an axis of the triad its label sits, in CSS pixels. */
 export const TRIAD_LABEL_GAP = 8;
 
+/**
+ * The colour of the faces of the view selector: a slate grey between the near-black of the edges and the background, so
+ * that the faces read as panes of glass on the bright background and over the model alike.
+ */
+export const SELECTOR_COLOR: Vec3 = rgb(0x4a5568);
+
+/**
+ * The opacity of a face on the selector's cube: faint, because the model is seen through two of them (the front and
+ * the back of the cube) and must keep its own colours.
+ */
+export const SELECTOR_OPACITY = 0.08;
+
+/**
+ * The opacity of a side that lies apart from the selector's cube: clearly more than `SELECTOR_OPACITY`, so that it
+ * reads as a face of its own on the background, where nothing else tells it from the cube.
+ */
+export const SELECTOR_APART_OPACITY = 0.22;
+
+/** The colour of the borders of the selector's faces: that of the model's edges, which they stand beside. */
+export const SELECTOR_OUTLINE_COLOR: Vec3 = EDGE;
+
+/** The opacity of the borders of the selector's faces: a little less than the model's edges, which stay the darker. */
+export const SELECTOR_OUTLINE_OPACITY = 0.8;
+
+/** The width of the borders of the selector's faces: that of a plain edge of the model (`EDGE_WIDTHS`). */
+export const SELECTOR_OUTLINE_WIDTH = 1.25;
+
+/** The colour of the selector's face under the pointer: that of the hover, as everywhere in the view. */
+export const SELECTOR_HOVER_COLOR: Vec3 = HOVER;
+
+/** The opacity of the selector's face under the pointer: enough to find it at once, the model still showing through. */
+export const SELECTOR_HOVER_OPACITY = 0.45;
+
+/** The width of the border of the selector's face under the pointer: that of every emphasized line. */
+export const SELECTOR_HOVER_WIDTH = EMPHASIZED_WIDTH;
+
 /** The largest value of a CSS colour channel. */
 const CSS_CHANNEL_MAX = 255;
 

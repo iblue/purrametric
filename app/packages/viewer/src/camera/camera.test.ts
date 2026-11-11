@@ -5,7 +5,7 @@ import type { StandardView, Vec3 } from '../api';
 import { transformPoint } from '../testing/transform';
 import { rotate } from '../math/quat';
 import { pointOnRay } from '../math/ray';
-import { addScaled, dot, length, sub, X_AXIS, Y_AXIS, Z_AXIS } from '../math/vec3';
+import { addScaled, cross, dot, length, scale, sub, X_AXIS, Y_AXIS, Z_AXIS } from '../math/vec3';
 import { ViewerBug } from '../bug';
 import { CameraAnimation, TRANSITION_MILLISECONDS } from './camera-animation';
 import type { CameraPose, Viewport } from './camera';
@@ -25,6 +25,8 @@ import {
   poseOf,
   ScreenProjection,
   screenRay,
+  STANDARD_VIEW_DIRECTIONS,
+  STANDARD_VIEWS,
   standardOrientation,
   viewProjectionMatrix,
   zoomAt,
@@ -33,6 +35,11 @@ import {
 const PRECISION = 6;
 const VIEWPORT: Viewport = { width: 800, height: 600 };
 const POSE: CameraPose = { orientation: standardOrientation('isometric'), target: [10, -5, 3], height: 120 };
+
+/** How many sides of the model a direction of view shows: its components that are not 0. */
+function sides(direction: Vec3): number {
+  return direction.filter((component) => component !== 0).length;
+}
 
 describe('standard views', () => {
   const cases: readonly [StandardView, Vec3, Vec3][] = [
@@ -56,6 +63,50 @@ describe('standard views', () => {
     expect(basis.back).toEqual(near([third, -third, third], PRECISION));
     expect(dot(basis.up, Z_AXIS)).toBeGreaterThan(0);
     expect(dot(basis.right, Y_AXIS)).toBeCloseTo(dot(basis.right, X_AXIS), PRECISION);
+  });
+
+  it('names every direction with components −1, 0 or 1 once: 6 to one side, 12 between two, 8 between three', () => {
+    const directions = STANDARD_VIEWS.map((view) => STANDARD_VIEW_DIRECTIONS[view]);
+    expect(new Set(directions.map((direction) => direction.join())).size).toBe(3 ** 3 - 1);
+    expect(directions.every((direction) => direction.every((component) => Math.abs(component) <= 1))).toBe(true);
+    expect(directions.filter((direction) => sides(direction) === 1)).toHaveLength(2 * 3);
+    expect(directions.filter((direction) => sides(direction) === 2)).toHaveLength(12);
+    expect(directions.filter((direction) => sides(direction) === 3)).toHaveLength(2 ** 3);
+  });
+
+  it.each(STANDARD_VIEWS)(
+    '%s looks against its direction, without a reflection, z as near to up as it can be',
+    (view) => {
+      const direction = STANDARD_VIEW_DIRECTIONS[view];
+      const orientation = standardOrientation(view);
+      const { back, up, right } = cameraBasis({ ...INITIAL_POSE, orientation });
+      expect(Math.hypot(...orientation)).toBeCloseTo(1, PRECISION);
+      expect(back).toEqual(near(scale(direction, 1 / length(direction)), PRECISION));
+      expect(cross(right, up)).toEqual(near(back, PRECISION));
+      expect(dot(right, Z_AXIS)).toBeCloseTo(0, PRECISION);
+      // Along the z axis nothing of z is left to be up; everywhere else it points up on the screen.
+      const alongZ = direction[0] === 0 && direction[1] === 0;
+      expect(dot(up, Z_AXIS)).toBeCloseTo(
+        alongZ ? 0 : Math.hypot(direction[0], direction[1]) / length(direction),
+        PRECISION,
+      );
+      // Every side the view shows is seen at the same angle.
+      const shown = [X_AXIS, Y_AXIS, Z_AXIS].filter((_, axis) => direction[axis] !== 0);
+      for (const axis of shown) {
+        expect(Math.abs(dot(axis, back))).toBeCloseTo(1 / Math.sqrt(shown.length), PRECISION);
+      }
+    },
+  );
+
+  it('shows the three world axes equally long in the isometric views', () => {
+    const isometric = STANDARD_VIEWS.filter((view) => STANDARD_VIEW_DIRECTIONS[view].every((c) => c !== 0));
+    expect(isometric).toHaveLength(2 ** 3);
+    for (const view of isometric) {
+      const { up, right } = cameraBasis({ ...INITIAL_POSE, orientation: standardOrientation(view) });
+      for (const axis of [X_AXIS, Y_AXIS, Z_AXIS]) {
+        expect(Math.hypot(dot(axis, right), dot(axis, up))).toBeCloseTo(Math.sqrt(2 / 3), PRECISION);
+      }
+    }
   });
 
   it('looks at a frame from the side of its normal, its y axis up', () => {

@@ -35,7 +35,13 @@ function recording(takes: { move: boolean; down: boolean }, dragging = false) {
   return { controller, calls };
 }
 
-const INPUT: PointerInput = { screen: { x: 0, y: 0 }, button: 0, toggle: false, suppressSnap: false };
+const INPUT: PointerInput = {
+  screen: { x: 0, y: 0 },
+  button: 0,
+  toggle: false,
+  suppressSnap: false,
+  behind: false,
+};
 
 describe('combinedHandles', () => {
   it('gives a move to the first that takes it, and the ones after it forget what they hovered', () => {

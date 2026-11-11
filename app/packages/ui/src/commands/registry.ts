@@ -14,7 +14,7 @@ import { OFFSET_PAGE, offsetDraft } from '../modes/sketch/dimensions';
 import { derivationOps, derivationSources, deletionOps } from '../modes/sketch/selection-ops';
 import { lookupSketch } from '../modes/sketch/sketch-model';
 import type { SketchToolId } from '../modes/sketch/tools';
-import type { CommandTab } from '../ui-store';
+import { type CommandTab, VIEW_SELECTOR_SHOWN } from '../ui-store';
 import {
   type Command,
   command,
@@ -24,6 +24,7 @@ import {
   inModel,
   key,
   SEPARATOR,
+  SPACE_KEY,
   type Shortcut,
 } from './command';
 
@@ -36,7 +37,7 @@ const STEP_OUT_SHORTCUT: Shortcut = { key: 'f11', ctrl: false, shift: true };
  */
 export const PART_FILE_EXTENSION = '.purr';
 
-/** The standard views of the view menu and the HUD, in this order. */
+/** The standard views of the view menu, in this order; the view selector offers all of them. */
 const STANDARD_VIEWS = ['front', 'top', 'right', 'isometric'] as const;
 
 /** The icon of each standard view: the cube with the face the view looks at in the accent. */
@@ -48,7 +49,7 @@ const STANDARD_VIEW_ICONS: Readonly<Record<(typeof STANDARD_VIEWS)[number], Icon
 };
 
 /** The commands that turn the view to a standard view, in the order of `STANDARD_VIEWS`. */
-export const STANDARD_VIEW_COMMANDS: readonly string[] = STANDARD_VIEWS.map((view) => `view.${view}`);
+const STANDARD_VIEW_COMMANDS: readonly string[] = STANDARD_VIEWS.map((view) => `view.${view}`);
 
 /** The display styles of the HUD, in this order: from the most to the least drawn of the faces. */
 const DISPLAY_STYLES: readonly DisplayStyle[] = [
@@ -476,6 +477,16 @@ function menuPlaneFrame({ state, uiState }: CommandContext): Revived<FrameView> 
 
 const VIEW_COMMANDS: readonly Command[] = [
   command({
+    id: 'viewSelector',
+    icon: 'views',
+    label: 'view.selector',
+    tip: 'tip.viewSelector',
+    shortcut: key(SPACE_KEY),
+    enabled: ({ viewer }) => viewer !== null,
+    active: ({ uiState }) => uiState.viewSelector !== null,
+    run: ({ ui, uiState }) => ui.setState({ viewSelector: uiState.viewSelector === null ? VIEW_SELECTOR_SHOWN : null }),
+  }),
+  command({
     id: 'fit',
     icon: 'fit',
     label: 'command.fit',
@@ -795,5 +806,8 @@ export const FEATURE_MENU: readonly string[] = [
  */
 export const PLANE_MENU: readonly string[] = ['lookAtPlane'];
 
-/** The commands of the context menu of the 3D view, by mode. */
-export const VIEW_MENU: readonly string[] = ['fit', ...STANDARD_VIEW_COMMANDS];
+/**
+ * The commands of the context menu of the 3D view, in every mode: the fit, the view selector with all standard views,
+ * and the most used of them directly.
+ */
+export const VIEW_MENU: readonly string[] = ['fit', 'viewSelector', SEPARATOR, ...STANDARD_VIEW_COMMANDS];

@@ -2,7 +2,7 @@
 // sketcher's tool, the active selection field of a page, menus and editors. Nothing here is sent to the kernel.
 import type { BasePlane } from '@purrametric/protocol';
 import type { Held, SafeStorage } from '@purrametric/store';
-import type { CameraState, DebugHit, DisplayStyle, ScreenPoint, Viewer } from '@purrametric/viewer/api';
+import type { CameraState, DebugHit, DisplayStyle, ScreenPoint, StandardView, Viewer } from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { wireValue } from './features/expression';
@@ -36,6 +36,18 @@ export interface DebugHover {
   readonly hit: DebugHit;
   readonly at: ScreenPoint;
 }
+
+/** The view selector while the 3D view shows it. */
+export interface ViewSelectorState {
+  /**
+   * The view of the selector's face under the pointer and where the pointer is, in CSS pixels of the viewport, for the
+   * tag that names the view; none while the pointer is beside the faces.
+   */
+  readonly hover: { readonly view: StandardView; readonly at: ScreenPoint } | null;
+}
+
+/** The view selector as it is first shown: the pointer on none of its faces yet. */
+export const VIEW_SELECTOR_SHOWN: ViewSelectorState = { hover: null };
 
 /** What the left column shows on the Debug tab: the debugger, or the part tests. */
 export type DebugColumn = 'debugger' | 'tests';
@@ -80,6 +92,8 @@ export interface UiState {
   /** The pointer in the open sketch's coordinates, for the status bar. */
   readonly cursor: readonly [number, number, number] | null;
   readonly menu: ContextMenu | null;
+  /** The view selector while the 3D view shows it, or none; never restored across a reload. */
+  readonly viewSelector: ViewSelectorState | null;
   readonly dimension: DimensionEditing | null;
   /** The 3D view once the viewport created it, or none. */
   readonly viewer: Viewer | null;
@@ -230,6 +244,7 @@ export function createUiStore(
     massDensity: DEFAULT_DENSITY,
     cursor: null,
     menu: null,
+    viewSelector: null,
     dimension: null,
     viewer: null,
     viewerUnavailable: false,

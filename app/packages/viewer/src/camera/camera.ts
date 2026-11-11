@@ -83,13 +83,23 @@ const TARGET_DEPTH_FACTOR = 2;
 /** Depth beyond twice the target's distance, in millimetres: the base planes around the origin stay in range. */
 const DEPTH_MARGIN = 1000;
 
+/**
+ * The right, up and back directions of a camera with the given orientation, in world coordinates.
+ *
+ * # Preconditions
+ * `orientation` is a unit quaternion.
+ */
+export function orientationBasis(orientation: Quat): CameraBasis {
+  return {
+    right: rotate(orientation, X_AXIS),
+    up: rotate(orientation, Y_AXIS),
+    back: rotate(orientation, Z_AXIS),
+  };
+}
+
 /** The camera's right, up and back directions in world coordinates. */
 export function cameraBasis(pose: CameraPose): CameraBasis {
-  return {
-    right: rotate(pose.orientation, X_AXIS),
-    up: rotate(pose.orientation, Y_AXIS),
-    back: rotate(pose.orientation, Z_AXIS),
-  };
+  return orientationBasis(pose.orientation);
 }
 
 /** The world size of one CSS pixel, in millimetres. */
@@ -267,8 +277,7 @@ export function fitPose(orientation: Quat, points: readonly Vec3[], viewport: Vi
   if (points.length === 0) {
     return { orientation, target: ZERO, height: INITIAL_HEIGHT };
   }
-  const right = rotate(orientation, X_AXIS);
-  const up = rotate(orientation, Y_AXIS);
+  const { right, up } = orientationBasis(orientation);
   const mean = scale(
     points.reduce((sum, p) => add(sum, p), ZERO),
     1 / points.length,
@@ -290,24 +299,79 @@ export function fitPose(orientation: Quat, points: readonly Vec3[], viewport: Vi
   return { orientation, target, height };
 }
 
-/** The directions of the standard views: towards the viewer, and up on the screen. */
-const STANDARD_DIRECTIONS: Readonly<Record<StandardView, { readonly back: Vec3; readonly up: Vec3 }>> = {
-  front: { back: [0, -1, 0], up: Z_AXIS },
-  back: { back: Y_AXIS, up: Z_AXIS },
-  left: { back: [-1, 0, 0], up: Z_AXIS },
-  right: { back: X_AXIS, up: Z_AXIS },
-  top: { back: Z_AXIS, up: Y_AXIS },
-  bottom: { back: [0, 0, -1], up: [0, -1, 0] },
-  isometric: { back: [1, -1, 1], up: Z_AXIS },
-};
+/** The outward normals of the six sides of the model: its front faces −y, its right +x, its top +z. */
+const FRONT: Vec3 = [0, -1, 0];
+const BACK: Vec3 = Y_AXIS;
+const LEFT: Vec3 = [-1, 0, 0];
+const RIGHT: Vec3 = X_AXIS;
+const TOP: Vec3 = Z_AXIS;
+const BOTTOM: Vec3 = [0, 0, -1];
+
+/** The direction from between sides of the model: the sum of their normals. */
+function between(...sides: readonly Vec3[]): Vec3 {
+  return sides.reduce((sum, side) => add(sum, side), ZERO);
+}
 
 /**
- * The orientation of a standard view. The world's z axis is up (the normal of the Top plane); the front view looks
- * along +y onto the Front plane (normal −y), the isometric one from front, right and top.
+ * The direction towards the viewer of each standard view: the sum of the outward normals of the sides of the model it
+ * shows. Every component is therefore −1, 0 or 1, and as many are not 0 as the view shows sides: one for a view
+ * straight at a side, two for a view from between two sides, three for an isometric view. The 26 views are all the
+ * directions of this form.
+ */
+export const STANDARD_VIEW_DIRECTIONS: Readonly<Record<StandardView, Vec3>> = {
+  front: FRONT,
+  back: BACK,
+  left: LEFT,
+  right: RIGHT,
+  top: TOP,
+  bottom: BOTTOM,
+  frontLeft: between(FRONT, LEFT),
+  frontRight: between(FRONT, RIGHT),
+  backLeft: between(BACK, LEFT),
+  backRight: between(BACK, RIGHT),
+  frontTop: between(FRONT, TOP),
+  frontBottom: between(FRONT, BOTTOM),
+  backTop: between(BACK, TOP),
+  backBottom: between(BACK, BOTTOM),
+  leftTop: between(LEFT, TOP),
+  leftBottom: between(LEFT, BOTTOM),
+  rightTop: between(RIGHT, TOP),
+  rightBottom: between(RIGHT, BOTTOM),
+  isometric: between(FRONT, RIGHT, TOP),
+  isometricFrontLeftTop: between(FRONT, LEFT, TOP),
+  isometricBackRightTop: between(BACK, RIGHT, TOP),
+  isometricBackLeftTop: between(BACK, LEFT, TOP),
+  isometricFrontRightBottom: between(FRONT, RIGHT, BOTTOM),
+  isometricFrontLeftBottom: between(FRONT, LEFT, BOTTOM),
+  isometricBackRightBottom: between(BACK, RIGHT, BOTTOM),
+  isometricBackLeftBottom: between(BACK, LEFT, BOTTOM),
+};
+
+/** The standard views, in the order of [`STANDARD_VIEW_DIRECTIONS`]: one side, two sides, three sides. */
+// `Object.keys` forgets the keys of the record it lists.
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+export const STANDARD_VIEWS = Object.keys(STANDARD_VIEW_DIRECTIONS) as readonly StandardView[];
+
+/**
+ * What is up on the screen in the two views that look along the world's z axis, where z cannot be: the back of the
+ * model in the top view and its front in the bottom view, as if the front view were tipped forwards or backwards.
+ */
+const UP_ALONG_Z: Readonly<Partial<Record<StandardView, Vec3>>> = { top: BACK, bottom: FRONT };
+
+/**
+ * The orientation of a standard view: it looks against the view's direction of [`STANDARD_VIEW_DIRECTIONS`], with the
+ * world's z axis (the normal of the Top plane) as near to up on the screen as the direction allows, also when the model
+ * is seen from below. The front view thus looks along +y onto the Front plane (normal −y); a view from between two or
+ * three sides shows each of them at the same angle, so `isometric` shows front, right and top alike.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * Constant.
  */
 export function standardOrientation(view: StandardView): Quat {
-  const { back, up } = STANDARD_DIRECTIONS[view];
-  return lookingAlong(back, up);
+  return lookingAlong(STANDARD_VIEW_DIRECTIONS[view], UP_ALONG_Z[view] ?? Z_AXIS);
 }
 
 /** The orientation that looks straight at the plane z = 0 of a frame from the side of its normal, its y axis up. */

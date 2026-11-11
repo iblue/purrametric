@@ -18,6 +18,8 @@ export interface PointerInput {
   readonly toggle: boolean;
   /** Whether snapping is suppressed (Ctrl or Cmd held), in a mode that snaps. */
   readonly suppressSnap: boolean;
+  /** Whether the pointer reaches for what lies behind the nearest object under it (Alt held), where that means something. */
+  readonly behind: boolean;
 }
 
 /** A turn of the wheel over the 3D view. */

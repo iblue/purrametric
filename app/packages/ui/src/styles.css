@@ -884,6 +884,19 @@ button {
   background: #cfe2fb;
   border-color: #9cc1f2;
 }
+/* The tag at the pointer that names the view of the face of the view selector under it. */
+.view-selector-tag {
+  position: absolute;
+  z-index: 20;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  box-shadow: 0 4px 14px rgba(10, 16, 23, 0.18);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .confirm {
   position: absolute;
   top: 8px;

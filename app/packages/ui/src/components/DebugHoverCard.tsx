@@ -8,8 +8,8 @@ import { debugCssColor } from '@purrametric/viewer/api';
 import { useUi } from '../context';
 import { useShownDebugValues } from './debug-values';
 
-/** How far the card keeps from the pointer, in CSS pixels: clear of the cursor's arrow. */
-export const DEBUG_HOVER_OFFSET = 14;
+/** How far a card at the pointer keeps from it, in CSS pixels, to the right and down: clear of the cursor's arrow. */
+export const POINTER_CARD_OFFSET = 14;
 
 /** An object as the kernel writes its ID, e.g. `EdgeId(16)`. */
 export function objectId(object: DebugObject): string {
@@ -35,7 +35,7 @@ export function DebugHoverCard() {
     <div
       className="debug-hover"
       role="tooltip"
-      style={{ left: hover.at.x + DEBUG_HOVER_OFFSET, top: hover.at.y + DEBUG_HOVER_OFFSET }}
+      style={{ left: hover.at.x + POINTER_CARD_OFFSET, top: hover.at.y + POINTER_CARD_OFFSET }}
     >
       <div className="debug-hover-value">
         <span className="debug-swatch" style={{ background: debugCssColor(hover.hit.value) }} />

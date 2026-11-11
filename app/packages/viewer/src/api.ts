@@ -98,8 +98,67 @@ export interface DebugHit {
   readonly point: Vec3;
 }
 
-/** The standard directions of view. */
-export type StandardView = 'front' | 'back' | 'top' | 'bottom' | 'left' | 'right' | 'isometric';
+/**
+ * The directions the viewer can turn the view to by name, 26 in all: straight at one of the six sides of the model
+ * (`front` … `bottom`), from between two adjacent sides, which are then seen at the same angle (`frontTop`: front and
+ * top), and from between three (the isometric views: `isometric` from front, right and top, the others named by their
+ * sides). The world's z axis stays as near to up on the screen as the direction allows.
+ */
+export type StandardView =
+  | 'front'
+  | 'back'
+  | 'left'
+  | 'right'
+  | 'top'
+  | 'bottom'
+  | 'frontLeft'
+  | 'frontRight'
+  | 'backLeft'
+  | 'backRight'
+  | 'frontTop'
+  | 'frontBottom'
+  | 'backTop'
+  | 'backBottom'
+  | 'leftTop'
+  | 'leftBottom'
+  | 'rightTop'
+  | 'rightBottom'
+  | 'isometric'
+  | 'isometricFrontLeftTop'
+  | 'isometricBackRightTop'
+  | 'isometricBackLeftTop'
+  | 'isometricFrontRightBottom'
+  | 'isometricFrontLeftBottom'
+  | 'isometricBackRightBottom'
+  | 'isometricBackLeftBottom';
+
+/**
+ * The view selector while the viewer shows it (see [`Viewer.showViewSelector`]): a cube around the model with its edges
+ * and corners cut off, one face for each standard view. Invariant: after `close` the other methods do nothing and find
+ * nothing.
+ */
+export interface ViewSelector {
+  /**
+   * The view of the face of the selector under a screen position, or none beside its faces: of the face nearest to the
+   * viewer, or with `behind` of the nearest one that is seen from inside (a face at the back of the cube, or a side
+   * moved apart from it), which a face in front may cover.
+   *
+   * # Cost
+   * Constant: the 26 faces are laid out for the camera of the moment.
+   */
+  viewAt(at: ScreenPoint, behind: boolean): StandardView | null;
+  /**
+   * Says where the pointer is on the view, and whether it reaches behind the nearest face (as `behind` of `viewAt`), or
+   * with none that it is not on the view. The face under it is drawn in the colour of the hover, and stays the one
+   * under the pointer while the camera moves under it. Returns the view of that face, or none beside the faces.
+   */
+  point(at: ScreenPoint | null, behind: boolean): StandardView | null;
+  /**
+   * Removes the selector. The camera glides back to where it was when the selector was shown, unless it was moved
+   * meanwhile (by the navigation, a standard view, a fit): then it stays.
+   */
+  close(): void;
+}
 
 /**
  * How the model's faces and edges are drawn. `shadedWithEdges`: the faces shaded, the edges on them where no face lies
@@ -213,11 +272,33 @@ export interface Viewer {
   addOverlay(painter: OverlayPainter): () => void;
   /** Turns the camera to look along a standard direction and fits the model. */
   showStandardView(view: StandardView): void;
+  /**
+   * Shows the view selector around what a fit shows (the model, or without one the planes) and glides the camera back,
+   * keeping its direction, until the whole selector is seen. The selector is drawn above everything else of the view
+   * and turns with it; while it is shown, Alt with the left button does not move the view (the UI reaches the faces at
+   * the back with it, see [`ViewSelector.viewAt`]). What a click on a face does is the UI's part.
+   *
+   * `pointed` is called with the view of the face under the pointer, or none, whenever a frame finds another face
+   * under the pointer than the one before: the camera moved under a pointer that rests (see [`ViewSelector.point`]).
+   *
+   * # Preconditions
+   * No selector is shown.
+   *
+   * # Errors
+   * Throws `ViewerBug` if a selector is shown already.
+   *
+   * # Cost
+   * Constant per frame, whatever the size of the model: 26 faces of at most eight corners.
+   */
+  showViewSelector(pointed: (view: StandardView | null) => void): ViewSelector;
   /** Turns the camera to look straight at the plane of a frame, from the side of its normal. */
   lookAt(frame: Revived<FrameView>): void;
   /** Fits the camera to the visible model. */
   fit(): void;
-  /** Where the camera looks from, at the end of a running transition. */
+  /**
+   * Where the camera looks from, at the end of a running transition. While the view selector is shown and the camera
+   * was not moved, this is where it looked from before: the framing of the selector is not a view of the user's.
+   */
   camera(): CameraState;
   /**
    * Calls `listener` with the size of one CSS pixel on the model, in millimetres, at once and on every frame in which it
