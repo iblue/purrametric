@@ -426,6 +426,21 @@ impl BlendError {
         matches!(self, BlendError::Unclosed(_) | BlendError::NotManifold(_))
     }
 
+    /// The place on its edge where a ball does not fit ([`BlendError::TooBig`], [`BlendError::CannotRunOut`]), where the
+    /// curve of the edge is defined there: a blend along the data of an intersection can fail on their continuation
+    /// beyond them, which the edge does not hold. Empty for other failures and for an edge no longer in `world`.
+    ///
+    /// # Cost
+    /// The domain of the curve at the place and one evaluation.
+    pub fn place_on_edge(&self, world: &World) -> Option<Vec3> {
+        let (BlendError::TooBig(e, t) | BlendError::CannotRunOut(e, t)) = self else {
+            return None;
+        };
+        world.edges().try_get(*e)?;
+        let curve = world.edge(*e).curve();
+        curve.domain(*t, *t).range.map(|_| curve.eval(*t))
+    }
+
     /// Whether the failure may come from a ball that does not fit an older round in its way: it found no closed faces,
     /// broke through what it should have rolled over, found no ball or cap where the older round lies, or reached
     /// something the sheet does not resolve there. Not an answer about the body as a whole, a radius below the minimum
@@ -460,11 +475,9 @@ fn step_failed(world: &World, e: &BlendError) {
             | BlendError::Consumed(x)
             | BlendError::ConsumesBody(x)
             | BlendError::SplitsBody(x) => edges.push(*x),
-            BlendError::TooBig(x, t) | BlendError::CannotRunOut(x, t) => {
+            BlendError::TooBig(x, _) | BlendError::CannotRunOut(x, _) => {
                 edges.push(*x);
-                if world.edges().try_get(*x).is_some() {
-                    points.push(world.edge(*x).curve().eval(*t));
-                }
+                points.extend(e.place_on_edge(world));
             }
             BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => vertices.push(*v),
             BlendError::Overflow(a, b) => edges.extend([*a, *b]),

@@ -8,7 +8,6 @@
 
 use std::collections::BTreeMap;
 
-use pm_geometry::CurveEval;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{ANGULAR_RESOLUTION, Vec3};
 use pm_operations::{BlendCell, BlendError, BlendUnsupported, ExtendTarget, SewPartner};
@@ -254,10 +253,9 @@ pub(crate) fn blend_failure(world: &World, error: BlendError) -> FeatureError {
         BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => {
             (vec![world.vertex_name(*v)], None)
         }
-        BlendError::TooBig(e, t) | BlendError::CannotRunOut(e, t) => (
-            vec![world.edge_name(*e)],
-            world.edges().try_get(*e).map(|_| world.edge(*e).curve().eval(*t)),
-        ),
+        BlendError::TooBig(e, _) | BlendError::CannotRunOut(e, _) => {
+            (vec![world.edge_name(*e)], error.place_on_edge(world))
+        }
         BlendError::IntersectionFailed(c, partner, why) => {
             let partner = match *partner {
                 SewPartner::Face(f) => world.face_name(f),
