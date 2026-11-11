@@ -150,7 +150,20 @@ impl Job<'_> {
         self.curve
             .domain(self.t0 - reach, self.t1 + reach)
             .range
-            .map_or((self.t0, self.t1), |r| (r.lo().min(self.t0), r.hi().max(self.t1)))
+            .map_or((self.t0, self.t1), |r| {
+                (
+                    smaller_exact(
+                        r.lo(),
+                        self.t0,
+                        "the domain and the range, both of the curve; a tie the same",
+                    ),
+                    larger_exact(
+                        r.hi(),
+                        self.t1,
+                        "the domain and the range, both of the curve; a tie the same",
+                    ),
+                )
+            })
     }
 
     /// The points and sections of the parts of the band `parts`, see the module.
