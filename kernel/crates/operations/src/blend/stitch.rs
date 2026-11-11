@@ -51,7 +51,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, PointKind, SearchRegion,
 };
-use pm_geometry::{Curve, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{Carrier, Curve, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING,
@@ -116,6 +116,25 @@ struct SewCut {
 }
 
 impl SewCut {
+    /// The surfaces the cut lies on by its construction, the piece and the other, with its curves in their parameter
+    /// planes: what a question of the cut against one of them knows of it
+    /// ([`GeometricAlgorithmsCurve::intersect_surface_knowing`]).
+    ///
+    /// # Cost
+    /// Two clones of a curve in the parameter plane.
+    fn carriers(&self) -> [Carrier<'_>; 2] {
+        [
+            Carrier {
+                surface: &self.surfaces[0],
+                pcurve: self.on_piece.clone(),
+            },
+            Carrier {
+                surface: &self.surfaces[1],
+                pcurve: self.on_other.clone(),
+            },
+        ]
+    }
+
     /// The point at the end of this cut that the hit `hit` of it on `surface` (over the range `uv`) is one touch with,
     /// if any: the hit only touches, and from it to that end the cut stays within its tolerance of the surface.
     ///
@@ -2313,12 +2332,13 @@ fn cut_pieces(
                 {
                     continue;
                 }
-                let x = match cut.curve.intersect_surface(
+                let x = match cut.curve.intersect_surface_knowing(
                     &other.blended.surface,
                     cut.t0,
                     cut.t1,
                     other_region,
                     cut.deviation,
+                    &cut.carriers(),
                 ) {
                     Ok(x) => x,
                     // The cut lies within the tolerance of the other piece over its whole range: a stretch of it
@@ -2517,10 +2537,14 @@ fn triple_points(
             if !along.intersects(&third.blended.surface.bounding_box(region)) {
                 continue;
             }
-            let x = match cut
-                .curve
-                .intersect_surface(&third.blended.surface, cut.t0, cut.t1, region, cut.deviation)
-            {
+            let x = match cut.curve.intersect_surface_knowing(
+                &third.blended.surface,
+                cut.t0,
+                cut.t1,
+                region,
+                cut.deviation,
+                &cut.carriers(),
+            ) {
                 Ok(x) => x,
                 // The cut lies on the third piece within the tolerance over its whole range: no place of its own.
                 Err(IntersectionError::Unsupported(_)) => continue,
