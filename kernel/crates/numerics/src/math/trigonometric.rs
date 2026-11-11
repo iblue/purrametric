@@ -14,6 +14,7 @@ use super::{
     alternating_inverse_factorials_double, polynomial, power_of_two, round_to_integer,
 };
 use crate::exact::{fast_two_sum, two_product, two_sum};
+use crate::jet::JetScalar;
 
 /// The largest magnitude reduced in pieces (Cody and Waite): its multiple k of π/2 stays below 2²⁰, so that k times a
 /// piece of 33 bits is exact. Depends on the pieces of [`HALF_PI_PIECES`].
@@ -360,19 +361,36 @@ pub fn cos_sin_derivative(x: f64, k: usize) -> (f64, f64) {
 
 /// The k-th derivatives of cosine and sine at an angle whose sine and cosine are `(s, c)` ([`sin_cos`]): what
 /// [`cos_sin_derivative`] gives at that angle, for a caller that asks several orders at one angle and takes the sine
-/// and the cosine once.
+/// and the cosine once. Over every arithmetic of [`JetScalar`], the signs changed exactly (`scaled(-1.0)`): over
+/// ranges of the sine and the cosine over an interval of angles ranges of their derivatives over it; and for any pair
+/// that repeats as the cosine and the sine do, as a value and its derivative turned by a quarter turn
+/// (r⁽ᵏ⁾ = r(t + kπ/2), with r in the place of the cosine and −r′ in that of the sine). The one place of these signs.
 ///
 /// # Cost
 /// O(1), no evaluation of a sine.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{Range, cos_sin_derivative_of};
+///
+/// assert_eq!(cos_sin_derivative_of((0.5, 0.8), 1), (-0.5, 0.8));
+/// let (c, s) = cos_sin_derivative_of((Range::new(0.1, 0.2), Range::new(0.9, 1.0)), 2);
+/// assert_eq!((c, s), (Range::new(-1.0, -0.9), Range::new(-0.2, -0.1)));
+/// ```
 #[inline]
-pub fn cos_sin_derivative_of((s, c): (f64, f64), k: usize) -> (f64, f64) {
-    match k % 4 {
+pub fn cos_sin_derivative_of<T: JetScalar>((s, c): (T, T), k: usize) -> (T, T) {
+    let minus = |x: T| x.scaled(-1.0);
+    match k % QUARTER_TURNS {
         0 => (c, s),
-        1 => (-s, c),
-        2 => (-c, -s),
-        _ => (s, -c),
+        1 => (minus(s), c),
+        2 => (minus(c), minus(s)),
+        _ => (s, minus(c)),
     }
 }
+
+/// The orders after which the derivatives of the cosine and the sine repeat: four quarter turns. Follows from the
+/// mathematics.
+const QUARTER_TURNS: usize = 4;
 
 /// Tangent of an angle in radians: the quotient of the sine and the cosine of one reduction. NaN for ±∞ and NaN.
 ///

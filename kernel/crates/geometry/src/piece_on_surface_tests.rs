@@ -936,6 +936,29 @@ fn the_exact_way_takes_an_offset_as_it_is() {
     }
 }
 
+/// Without enclosures the tight bounds of the higher derivatives are the cheap ones
+/// ([`SurfaceEval::tight_higher_derivative_bounds`]): a sweep wrapped as a type without enclosures, which with them
+/// has tighter ones.
+#[test]
+fn a_type_without_enclosures_has_its_cheap_bounds_as_the_tight_ones() {
+    let s = Surface::Sweep(Arc::new(twisted_ring()));
+    let without = Recording {
+        surface: s.clone(),
+        places: RefCell::new(Vec::new()),
+        enclosed: Enclosed::Without,
+    };
+    let region = Box2::new(Vec2::new(0.5, 0.3), Vec2::new(0.9, 0.6));
+    assert_eq!(without.derivative_enclosures(region), None);
+    assert_eq!(
+        without.tight_higher_derivative_bounds(region),
+        s.higher_derivative_bounds(region)
+    );
+    assert_ne!(
+        s.tight_higher_derivative_bounds(region),
+        s.higher_derivative_bounds(region)
+    );
+}
+
 /// The surfaces whose partial derivatives are enclosed per coordinate, for the general way with signs: the sweep of
 /// the tests, which encloses them itself, and the bicubic NURBS surface through the fixture [`patch_enclosures`],
 /// without its exact pieces.
@@ -944,7 +967,11 @@ fn enclosed_types() -> Vec<(&'static str, Recording, Box2)> {
         .into_iter()
         .filter(|(name, ..)| *name == "sweep" || *name == "bicubic NURBS")
         .map(|(name, surface, range)| {
-            let enclosed = name == "bicubic NURBS";
+            let enclosed = if name == "bicubic NURBS" {
+                Enclosed::FromPatches
+            } else {
+                Enclosed::AsWrapped
+            };
             (
                 name,
                 Recording {
@@ -1015,7 +1042,7 @@ fn the_signed_chain_rule_meets_the_fourth_derivative_of_polynomials_exactly() {
         let wrapped = Recording {
             surface: s.clone(),
             places: RefCell::new(Vec::new()),
-            enclosed: true,
+            enclosed: Enclosed::FromPatches,
         };
         let mut piece = polynomial_piece(&s, &u, &v);
         piece.space = [piece.space[0]; PIECE_POINTS];
@@ -1042,7 +1069,7 @@ fn the_signed_enclosure_cancels_what_cancels() {
         let wrapped = Recording {
             surface: s.clone(),
             places: RefCell::new(Vec::new()),
-            enclosed: true,
+            enclosed: Enclosed::FromPatches,
         };
         let mut piece = polynomial_piece(&s, &u, &v);
         let k = exact(&u, &v);
@@ -1494,13 +1521,24 @@ fn patch_enclosures(s: &Surface, region: Box2) -> Option<crate::DerivativeEnclos
     }))
 }
 
-/// A surface that records where it is evaluated, and answers every question as the surface it wraps; with
-/// `enclosed`, a NURBS surface without its exact pieces and with enclosures of its partial derivatives per coordinate
-/// from its patches ([`patch_enclosures`]), so that the general way with signs is taken on a polynomial.
+/// Which enclosures of the partial derivatives a [`Recording`] gives.
+#[derive(Clone, Copy, PartialEq)]
+enum Enclosed {
+    /// Those of the surface it wraps.
+    AsWrapped,
+    /// Those of the patches of a NURBS surface ([`patch_enclosures`]), and no exact pieces, so that the general way
+    /// with signs is taken on a polynomial.
+    FromPatches,
+    /// None: a type without enclosures, whatever the surface wrapped has.
+    Without,
+}
+
+/// A surface that records where it is evaluated, and answers every question as the surface it wraps, but for its
+/// enclosures ([`Enclosed`]).
 struct Recording {
     surface: Surface,
     places: RefCell<Vec<Vec2>>,
-    enclosed: bool,
+    enclosed: Enclosed,
 }
 
 impl Recording {
@@ -1580,17 +1618,18 @@ impl SurfaceEval for Recording {
     }
 
     fn exact_piece(&self, region: Box2) -> Option<(crate::Patch, pm_numerics::UpperBound)> {
-        if self.enclosed {
+        if self.enclosed == Enclosed::FromPatches {
             return None;
         }
         self.surface.exact_piece(region)
     }
 
     fn derivative_enclosures(&self, region: Box2) -> Option<crate::DerivativeEnclosures> {
-        if self.enclosed {
-            return patch_enclosures(&self.surface, region);
+        match self.enclosed {
+            Enclosed::AsWrapped => self.surface.derivative_enclosures(region),
+            Enclosed::FromPatches => patch_enclosures(&self.surface, region),
+            Enclosed::Without => None,
         }
-        self.surface.derivative_enclosures(region)
     }
 
     fn transformed(&self, t: &Transform) -> Surface {
@@ -1609,7 +1648,7 @@ fn the_surface_is_evaluated_at_the_two_ends_only() {
             let recording = Recording {
                 surface: s.clone(),
                 places: RefCell::new(Vec::new()),
-                enclosed: false,
+                enclosed: Enclosed::AsWrapped,
             };
             let (through, direct) = if general {
                 (piece.remainder_on(&recording), piece.remainder_on(&s))

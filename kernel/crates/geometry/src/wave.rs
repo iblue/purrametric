@@ -5,7 +5,10 @@
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 
-use pm_numerics::{Comparison, Range, UpperBound, Vec2, acos, atan2, compare_exact, compare_with_tolerance, sin_cos};
+use pm_numerics::{
+    Comparison, Range, UpperBound, Vec2, acos, atan2, compare_exact, compare_with_tolerance, cos_sin_derivative_of,
+    sin_cos,
+};
 
 use crate::periodic::covers_period;
 
@@ -132,8 +135,8 @@ impl Wave {
     }
 
     /// Ranges of cos⁽ʲ⁾ t and sin⁽ʲ⁾ t for every t in [t0, t1], j = 0 … 4 (entry j, cosine first): the enclosures of
-    /// the cosine and the sine ([`Wave::enclosure`]) and their exact sign changes, cos′ = −sin, sin′ = cos. For the
-    /// derivatives of the analytic surfaces in their angle of latitude.
+    /// the cosine and the sine ([`Wave::enclosure`]) and their exact sign changes ([`cos_sin_derivative_of`]). For
+    /// the derivatives of the analytic surfaces in their angle of latitude.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite.
@@ -152,8 +155,26 @@ impl Wave {
     pub fn cosine_sine_enclosures(t0: f64, t1: f64) -> [[Range; 2]; 5] {
         let c = Wave::new(0.0, 1.0, 0.0).enclosure(t0, t1);
         let s = Wave::new(0.0, 0.0, 1.0).enclosure(t0, t1);
-        let minus = |r: Range| r.scaled(-1.0);
-        [[c, s], [minus(s), c], [minus(c), minus(s)], [s, minus(c)], [c, s]]
+        std::array::from_fn(|j| {
+            let (cosine, sine) = cos_sin_derivative_of((s, c), j);
+            [cosine, sine]
+        })
+    }
+
+    /// The derivative by t, −p·sin t + q·cos t: the wave (0, q, −p), exact.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Wave;
+    ///
+    /// // 2 + 3 cos t + 4 sin t has the derivative 4 cos t − 3 sin t.
+    /// let d = Wave::new(2.0, 3.0, 4.0).derivative();
+    /// assert_eq!(d, Wave::new(0.0, 4.0, -3.0));
+    /// assert!((d.at(0.3) - (4.0 * 0.3_f64.cos() - 3.0 * 0.3_f64.sin())).abs() < 1e-15);
+    /// ```
+    #[inline]
+    pub fn derivative(self) -> Wave {
+        Wave::new(0.0, self.sin, -self.cos)
     }
 
     /// A range that holds the values for t in [t0, t1] of the wave of the numbers as they stand, rounded outward: the

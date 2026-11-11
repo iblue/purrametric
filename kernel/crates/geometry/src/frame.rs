@@ -11,13 +11,9 @@ use crate::wave::Wave;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box3, Comparison, JetScalar, LINEAR_RESOLUTION, Mat3, Range, Transform, UpperBound,
-    Vec2, Vec3, atan2, ball_half_angle, classify, compare_exact, cos_sin_derivative, larger_exact, largest_exact,
-    sin_cos,
+    Vec2, Vec3, atan2, ball_half_angle, classify, compare_exact, cos_sin_derivative, cos_sin_derivative_of,
+    larger_exact, largest_exact, sin_cos,
 };
-
-/// The orders after which the derivatives of the cosine and the sine repeat: four quarter turns, r⁽ᵏ⁾(t) = r(t +
-/// kπ/2). Follows from the mathematics.
-const QUARTER_TURNS: usize = 4;
 
 /// A coordinate system in space: an origin and three unit axes, pairwise perpendicular.
 ///
@@ -360,44 +356,43 @@ impl Frame {
         self.in_plane(Vec2::new(c, s))
     }
 
-    /// Ranges of the coordinates of r⁽ᵏ⁾(t), the k-th derivative of the radial direction r(t) = cos t·x + sin t·y,
-    /// for every t in [t0, t1]: per coordinate the [`Wave`] of the coefficients of x and y turned by k quarter turns
-    /// (r⁽ᵏ⁾(t) = r(t + kπ/2), exact sign changes of the stored axes), its enclosure rounded outward
-    /// ([`Wave::enclosure`]), which holds the exact values for the axes as stored.
+    /// Ranges of the coordinates of the radial direction r(t) = cos t·x + sin t·y and of its derivative r′(t) for
+    /// every t in [t0, t1]: per coordinate the [`Wave`] of the stored axes and its derivative ([`Wave::derivative`]),
+    /// each enclosed and rounded outward ([`Wave::enclosure`]), which holds the exact values for the axes as stored.
+    /// The higher derivatives repeat these with signs ([`cos_sin_derivative_of`]).
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite.
     ///
     /// # Cost
-    /// Three enclosures of a wave, six sines and cosines.
+    /// Six enclosures of a wave, twelve sines and cosines.
     ///
     /// # Examples
     /// ```
     /// use pm_geometry::Frame;
     /// use pm_numerics::Vec3;
     ///
-    /// // Over a quarter turn from x the radial direction runs from x to y: its x coordinate falls from 1 to 0.
+    /// // Over a quarter turn from x the radial direction runs from x to y: its x coordinate falls from 1 to 0, and
+    /// // its derivative −sin t·x + cos t·y has the x coordinate −sin t, from 0 to −1.
     /// let f = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
-    /// let r = f.radial_derivative_enclosure(0.0, std::f64::consts::FRAC_PI_2, 0);
+    /// let [r, slope] = f.radial_enclosures(0.0, std::f64::consts::FRAC_PI_2);
     /// assert!(r[0].lo() <= 0.0 && r[0].hi() >= 1.0 && r[0].hi() < 1.0 + 1e-15);
+    /// assert!(slope[0].lo() <= -1.0 && slope[0].hi() >= 0.0 && slope[0].lo() > -1.0 - 1e-15);
     /// ```
-    pub fn radial_derivative_enclosure(&self, t0: f64, t1: f64, k: usize) -> [Range; 3] {
-        std::array::from_fn(|c| {
-            let (x, y) = (self.x.component(c), self.y.component(c));
-            let (p, q) = match k % QUARTER_TURNS {
-                0 => (x, y),
-                1 => (y, -x),
-                2 => (-x, -y),
-                _ => (-y, x),
-            };
-            Wave::new(0.0, p, q).enclosure(t0, t1)
-        })
+    pub fn radial_enclosures(&self, t0: f64, t1: f64) -> [[Range; 3]; 2] {
+        let waves: [Wave; 3] = std::array::from_fn(|c| Wave::new(0.0, self.x.component(c), self.y.component(c)));
+        [
+            waves.map(|w| w.enclosure(t0, t1)),
+            waves.map(|w| w.derivative().enclosure(t0, t1)),
+        ]
     }
 
     /// Enclosures over [u0, u1] × V of the partial derivatives of a surface of revolution about the axis of the frame,
     /// S(u, v) = o + A(v)·r(u) + B(v)·z: ∂uⁱ ∂vʲ S = A⁽ʲ⁾(v)·r⁽ⁱ⁾(u) + δᵢ₀·B⁽ʲ⁾(v)·z per coordinate, on ranges
     /// ([`DerivativeEnclosures`]). `along[j]` holds A⁽ʲ⁾(v) and `height[j]` holds B⁽ʲ⁾(v) for every v in V, j = 0 … 4;
-    /// the parts in u from [`Frame::radial_derivative_enclosure`], r⁽ⁱ⁺²⁾ = −r⁽ⁱ⁾. The products of ranges of u and of
+    /// the parts in u from r and r′ ([`Frame::radial_enclosures`]), which repeat as the cosine and the sine do: r⁽ⁱ⁾ is
+    /// the first entry of [`cos_sin_derivative_of`] with r in the place of the cosine and −r′ in that of the sine. The
+    /// products of ranges of u and of
     /// v hold every pair, the box being their product. The one place of the derivatives of the cylinder, the cone, the
     /// sphere and the torus.
     ///
@@ -414,17 +409,9 @@ impl Frame {
         along: [Range; 5],
         height: [Range; 5],
     ) -> DerivativeEnclosures {
-        let radial = [
-            self.radial_derivative_enclosure(u0, u1, 0),
-            self.radial_derivative_enclosure(u0, u1, 1),
-        ];
-        let r = |i: usize| {
-            let base = radial[i % 2];
-            if i % QUARTER_TURNS >= 2 {
-                base.map(|c| c.scaled(-1.0))
-            } else {
-                base
-            }
+        let [radial, slope] = self.radial_enclosures(u0, u1);
+        let r = |i: usize| -> [Range; 3] {
+            std::array::from_fn(|c| cos_sin_derivative_of((slope[c].scaled(-1.0), radial[c]), i).0)
         };
         let z = Range::coordinates_of(self.z);
         DerivativeEnclosures::from_fn(|i, j| {
