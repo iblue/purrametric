@@ -87,8 +87,9 @@
 //! the side their surfaces face; and the
 //! **divisibility**, the intersection of the surfaces over the region of the faces and over its two halves, divided at
 //! the middle of the longer side of the range of a, gives the same pieces once those of the halves are joined at the
-//! line of the split. All compare the topology of the results with their points within the tolerance of the
-//! intersection (see the functions `symmetry`, `reflection` and `divisibility` for what they leave out). Two more: the
+//! line of the split. The symmetry compares the bits, since the intersection takes both orders of a pair as one; the
+//! other two compare the topology of the results with their points within the tolerance of the intersection (see the
+//! functions `symmetry`, `reflection` and `divisibility` for what they leave out). Two more: the
 //! undecided regions the intersection of the surfaces dropped beside the faces are as many as `uncertain` in `[expect]`
 //! says, none without it; and a result without a piece, a point and such a region is empty indeed: where one surface
 //! has a signed distance, its sign over a grid on the other face changes nowhere (see the function `proven_empty`).
@@ -118,7 +119,7 @@ use pm_face_algorithms::{Containment, FaceIntersection, FacePiece};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, Contact, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, PointKind, SearchRegion,
-    SurfaceIntersection, UncertainRegion,
+    SurfaceIntersection,
 };
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, ChainPiece, Circle, Cone, Curve, CurveChain, CurveEval,
@@ -489,8 +490,9 @@ pub(crate) fn built(test: &IntersectionTest) -> Result<(World, [FaceId; 2]), Str
 }
 
 /// Intersects the faces `[a, b]` of `world` with `hints`, a with b, or b with a where `swapped`, once with the trace
-/// at `level`, inside the boundary of bugs; the result of b with a read back with the roles swapped (the known
-/// branches swapped on the way in). The time is that of the call alone.
+/// at `level`, inside the boundary of bugs; the result of b with a read back with the roles swapped
+/// ([`FaceIntersection::swapped`], the known branches swapped on the way in by [`Hints::swapped`]). The time is that of
+/// the call alone.
 pub(crate) fn ask_in(
     world: &World,
     [a, b]: [FaceId; 2],
@@ -498,48 +500,19 @@ pub(crate) fn ask_in(
     level: TraceLevel,
     swapped: bool,
 ) -> Intersected {
-    let mut hints = hints.clone();
     let (first, second) = if swapped { (b, a) } else { (a, b) };
-    if swapped {
-        hints.known = hints.known.iter().map(IntersectionBranch::swapped).collect();
-    }
+    let hints = if swapped { hints.swapped() } else { hints.clone() };
     let start = monotonic_clock();
     let (result, record) = Trace::record(level, INTERSECT.to_string(), monotonic_clock, || {
         Bug::guard(|| world.face(first).intersect(world.face(second), &hints))
     });
     let nanos = monotonic_clock().saturating_sub(start);
     let result = if swapped {
-        result.map(|r| r.map(swapped_roles))
+        result.map(|r| r.map(|x| x.swapped()))
     } else {
         result
     };
     Intersected { result, record, nanos }
-}
-
-/// The intersection `x` of two faces with the roles of both swapped: the curves of each piece in the parameter planes
-/// and the parameters of each point.
-fn swapped_roles(x: FaceIntersection) -> FaceIntersection {
-    FaceIntersection {
-        pieces: x
-            .pieces
-            .into_iter()
-            .map(|p| FacePiece {
-                pcurve_a: p.pcurve_b,
-                pcurve_b: p.pcurve_a,
-                ..p
-            })
-            .collect(),
-        points: x
-            .points
-            .into_iter()
-            .map(|p| IntersectionPoint {
-                uv_a: p.uv_b,
-                uv_b: p.uv_a,
-                ..p
-            })
-            .collect(),
-        uncertain: x.uncertain.iter().map(UncertainRegion::swapped).collect(),
-    }
 }
 
 /// The failure where the intersection `main` of the faces of `test` dropped another number of undecided regions beside
@@ -900,40 +873,59 @@ fn closed_form(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> 
     }
 }
 
-/// The check of symmetry: b with a gives the topology of a with b (`main`, the result read back with the roles
-/// swapped), its points within the tolerance of the intersection ([`Topology`]). Nothing to check where a with b fails,
-/// which the test reports already; b with a must not fail where it does not.
+/// The check of symmetry: b with a gives the result of a with b (`main`) with the roles swapped, bit for bit: read
+/// back with the roles swapped ([`FaceIntersection::swapped`]), its pieces, points and undecided regions have the bits
+/// of those of a with b, and where a with b fails, b with a fails with the same error at the same place. The
+/// intersection takes every pair in one canonical order and swaps the roles of the result back, so both orders run the
+/// same search (S13). Nothing to check where a with b aborts with a bug, which the test reports already.
 ///
-/// Deviation: the topology within the tolerance, not the same bits. The search makes choices on ties by the order of
-/// the pair (which side is split or enters by its signed distance, which start point is traced first), and b with a
-/// gives other bits than a with b in eleven of the thirteen first tests of the repository, a closed form among them.
-/// One order for every pair at the entry of the intersection makes the bits equal by construction, but it changes
-/// the bits of every intersection asked the other way round, and the cost of the search depends on the order: the
-/// round touching its support took 939 Newton solves instead of 167 with the plane first. Which order the search takes
-/// and how its cost is made independent of it is open; until then the check holds what both orders must share.
+/// Where the bits differ, the failure names the topology as well (within the tolerance, [`Topology`]), to tell a
+/// difference in the last bits from one in the pieces.
 pub(crate) fn symmetry(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
-    let Ok(Ok(given)) = &main.result else {
+    if main.result.is_err() {
         return Vec::new();
-    };
+    }
     let swapped = match ask(test, TraceLevel::Off, true) {
-        Ok(Intersected {
-            result: Ok(Ok(swapped)),
-            ..
-        }) => swapped,
-        Ok(other) => return vec![failure(format!("b with a: {}", summary(&outcome(&other))))],
+        Ok(swapped) => swapped,
         Err(reason) => return vec![failure(format!("b with a: {reason}"))],
     };
-    let (world, [a, b]) = match test.sheets() {
-        Ok(sheets) => sheets,
-        Err(reason) => return vec![failure(reason)],
-    };
-    let places = Places::of(world.face(a), world.face(b));
-    let same = Topology::of(&[given.into()], &places)
-        .and_then(|given| given.matches(&Topology::of(&[(&swapped).into()], &places)?, places.tol, true));
-    match same {
-        Ok(()) => Vec::new(),
-        Err(reason) => vec![failure(format!("b with a differs from a with b: {reason}"))],
+    if hash(main) == hash(&swapped) && uncertain_bits(main) == uncertain_bits(&swapped) {
+        return Vec::new();
     }
+    let topology = match (&main.result, &swapped.result) {
+        (Ok(Ok(given)), Ok(Ok(other))) => match test.sheets() {
+            Ok((world, [a, b])) => {
+                let places = Places::of(world.face(a), world.face(b));
+                match Topology::of(&[given.into()], &places)
+                    .and_then(|given| given.matches(&Topology::of(&[other.into()], &places)?, places.tol, true))
+                {
+                    Ok(()) => "the same topology within the tolerance".to_string(),
+                    Err(reason) => reason,
+                }
+            }
+            Err(reason) => reason,
+        },
+        _ => format!("{} against {}", summary(&outcome(main)), summary(&outcome(&swapped))),
+    };
+    vec![failure(format!("b with a has other bits than a with b: {topology}"))]
+}
+
+/// The hash of the bits of the undecided regions of the result of `x`, which [`hash`] leaves to the counts of the
+/// snapshot: per region its rectangles, its box and its reason; empty where the intersection fails.
+fn uncertain_bits(x: &Intersected) -> Option<u64> {
+    let Ok(Ok(found)) = &x.result else {
+        return None;
+    };
+    let mut h = StableHasher::new();
+    (found.uncertain.len() as u64).bit_hash(&mut h);
+    for r in &found.uncertain {
+        r.uv_a.bit_hash(&mut h);
+        r.uv_b.bit_hash(&mut h);
+        r.space.min.bit_hash(&mut h);
+        r.space.max.bit_hash(&mut h);
+        (r.reason as u64).bit_hash(&mut h);
+    }
+    Some(h.finish())
 }
 
 /// The reflection of the check of reflection, in the plane x = 0: it negates one coordinate exactly, so the images of

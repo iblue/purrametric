@@ -1540,6 +1540,31 @@ fn a_piece_grazing_the_boundary_of_a_face_at_its_middle_lies_outside_by_its_othe
 }
 
 #[test]
+fn b_with_a_is_a_with_b_with_the_roles_swapped_bit_for_bit() {
+    // A strip of a cylinder of radius 10 about z crosses the plane z = 0 in an arc inside a square on the plane: one
+    // piece with its two ends. Asked the other way round, the intersection gives the same result with the roles
+    // swapped, every bit of it, since the pair is taken in one canonical order either way.
+    let mut world = World::new();
+    let strip = mantle_strip(&mut world, 10.0, 0.3, (-0.5, 1.0), false);
+    let square = polygon_sheet(&mut world, &[&[(8.0, -2.0), (12.0, -2.0), (12.0, 5.0), (8.0, 5.0)]]);
+    let (a, b) = (world.face(strip), world.face(square));
+    let x = a.intersect(b, &Hints::default()).expect("an arc across the square");
+    assert_eq!(x.pieces.len(), 1, "{:?}", x.pieces);
+    let y = b.intersect(a, &Hints::default()).expect("the same arc");
+    assert_eq!(y.swapped(), x);
+    assert_eq!(x.swapped().swapped(), x);
+    let bits = |f: &FaceIntersection| {
+        f.pieces
+            .iter()
+            .flat_map(|p| [p.t0, p.t1, p.deviation])
+            .chain(f.points.iter().flat_map(|p| [p.uv_a.x, p.uv_a.y, p.uv_b.x, p.uv_b.y]))
+            .map(f64::to_bits)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(bits(&y.swapped()), bits(&x));
+}
+
+#[test]
 fn a_piece_along_the_boundary_of_a_face_from_a_point_of_the_hints_is_the_touch_there() {
     // A strip of a cylinder of radius 10 about z, 0.0015 wide in u, crosses the plane z = 0 in an arc from (10, 0, 0)
     // 0.015 long. A face on the plane outside the cylinder has its side x = 10 along the tangent at that end of the
