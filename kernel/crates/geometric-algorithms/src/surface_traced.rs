@@ -4110,9 +4110,21 @@ impl<'s> Search<'s> {
             // it for a singular point.
             return Ok((None, singular));
         }
-        let walked = Raw {
-            uncertain,
-            ..raw(&open, t0, t1, false, limits)?
+        // The data of the walked branch only where they are kept (no zone, or the zones leave no piece) or the
+        // direction away from a crossing needs a point of them; that the data are regular is asked of the pieces
+        // ([`TracedBranch::first_unproven`]), the error of [`raw`] where they are not.
+        if open.first_unproven(t0, t1).is_some() {
+            return Err(IntersectionError::NotConverged(open.eval(t0)));
+        }
+        let mut walked: Option<Raw> = None;
+        let walked_data = |walked: &mut Option<Raw>| -> Result<Raw, IntersectionError> {
+            if walked.is_none() {
+                *walked = Some(Raw {
+                    uncertain,
+                    ..raw(&open, t0, t1, false, limits)?
+                });
+            }
+            Ok(walked.clone().expect("built above"))
         };
         let mut zones = preset;
         for &(index, p) in &singular {
@@ -4124,7 +4136,13 @@ impl<'s> Search<'s> {
                 continue;
             }
             let halves = self.crossing_directions(&c);
-            if let Some(d) = self.away(&walked, index, c.position)
+            // As [`Search::away`] on the walked data: towards the first node of the guide away from the crossing, or
+            // the middle of the data where no node lies there.
+            let towards = match self.node_away_on(&open, (t0, t1), index, c.position, self.tol) {
+                Some(n) => n.position,
+                None => walked_data(&mut walked)?.curve.eval((t0 + t1) / 2.0),
+            };
+            if let Some(d) = (towards - c.position).normalized()
                 && let Some(&(_, length)) = halves.iter().min_by(|x, y| {
                     compare_exact(
                         x.0.angle(d),
@@ -4137,7 +4155,7 @@ impl<'s> Search<'s> {
             }
         }
         if zones == preset {
-            return Ok((Some(walked), singular));
+            return Ok((Some(walked_data(&mut walked)?), singular));
         }
         let zoned = Arc::new(open.with_touch_zones(zones));
         // The guide stays, but the pieces in a zone are built anew, and the corrector may give out before them: the
@@ -4145,7 +4163,7 @@ impl<'s> Search<'s> {
         // Where the zones leave no piece at all the curve has no parameter left, and the branch stays as it was walked.
         let reach = zoned.domain(t0, t1);
         let Some(range) = reach.range.filter(|r| !is_sliver(r.lo(), r.hi())) else {
-            return Ok((Some(walked), singular));
+            return Ok((Some(walked_data(&mut walked)?), singular));
         };
         let limits = [reach.start.or(limits[0]), reach.end.or(limits[1])];
         Ok((
@@ -5634,10 +5652,16 @@ impl<'s> Search<'s> {
     /// `end` (0 its start, 1 its end), without evaluating its pieces, which are not built in a zone of touch yet; none
     /// if no node lies there.
     fn node_away(&self, r: &Raw, end: usize, p: Vec3, beyond: f64) -> Option<GuideNode> {
-        let Some(curve) = &r.traced else {
-            return None;
-        };
-        let (from, to) = if end == 0 { (r.t0, r.t1) } else { (r.t1, r.t0) };
+        let curve = r.traced.as_ref()?;
+        self.node_away_on(curve, (r.t0, r.t1), end, p, beyond)
+    }
+
+    /// [`Search::node_away`] on the branch `curve` over the range `r` (its ends in the order of the piece).
+    ///
+    /// # Cost
+    /// The chunks of the guide up to the range, built as far as they are not yet; no piece is built.
+    fn node_away_on(&self, curve: &TracedBranch, r: (f64, f64), end: usize, p: Vec3, beyond: f64) -> Option<GuideNode> {
+        let (from, to) = if end == 0 { (r.0, r.1) } else { (r.1, r.0) };
         let mut best: Option<(f64, GuideNode)> = None;
         let period = curve.period();
         for direction in [Direction::Ahead, Direction::Behind] {
@@ -5646,7 +5670,7 @@ impl<'s> Search<'s> {
                     break;
                 };
                 for n in chunk.nodes() {
-                    let t = period.map_or(n.t, |q| pm_geometry::representative_from(n.t, r.t0, q));
+                    let t = period.map_or(n.t, |q| pm_geometry::representative_from(n.t, r.0, q));
                     let inside = compare_exact(
                         (t - from) * (to - from),
                         0.0,
@@ -5675,14 +5699,14 @@ impl<'s> Search<'s> {
                     Direction::Ahead => {
                         compare_exact(
                             last,
-                            larger_exact(r.t0, r.t1, "parameters of the guide and ends of a piece on its curve"),
+                            larger_exact(r.0, r.1, "parameters of the guide and ends of a piece on its curve"),
                             "parameters of the guide and ends of a piece on its curve",
                         ) != Ordering::Less
                     }
                     Direction::Behind => {
                         compare_exact(
                             last,
-                            smaller_exact(r.t0, r.t1, "parameters of the guide and ends of a piece on its curve"),
+                            smaller_exact(r.0, r.1, "parameters of the guide and ends of a piece on its curve"),
                             "parameters of the guide and ends of a piece on its curve",
                         ) != Ordering::Greater
                     }
