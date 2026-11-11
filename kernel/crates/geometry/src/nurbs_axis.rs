@@ -103,7 +103,7 @@ pub(crate) enum Place {
 }
 
 /// One direction of a NURBS: its knots and per end the length ℓ of the transition of the extension, empty where the
-/// direction is not continued (periodic, or a pole of a surface).
+/// direction is not continued (periodic, a pole of a surface, or a bounded end of a curve).
 ///
 /// Invariant: a periodic direction has no transitions; every length is positive. Established by its creator, the curve
 /// or the surface, from the widths of the knot intervals at the ends.
@@ -141,10 +141,12 @@ impl Axis<'_> {
 
     /// Where t lies: in the range (periodic: reduced, an end of an open range included) or beyond an end. A t beyond an
     /// end that is not continued by at most the parameter resolution is that end: parameters within the resolution of
-    /// each other are the same parameter, and a curve in the parameter plane that ends at the pole reaches it rounded.
+    /// each other are the same parameter, and a curve in the parameter plane that ends at the pole reaches it rounded,
+    /// as does a parameter computed for the end of a bounded curve.
     ///
     /// # Preconditions
-    /// t lies in the range, within the parameter resolution of it, or beyond an end that is continued.
+    /// t lies in the range, within the parameter resolution of it, or beyond an end that is continued: beyond a pole of
+    /// a surface and beyond a bounded end of a curve nothing is defined.
     pub(crate) fn place(&self, t: f64) -> Place {
         if self.knots.is_periodic() {
             return Place::Inside(self.knots.reduce(t));
@@ -173,7 +175,8 @@ impl Axis<'_> {
         }
         assert!(
             self.transition[end.index()].is_some(),
-            "a NURBS is not continued beyond a pole, got the parameter {t} outside [{lo}, {hi}]"
+            "a NURBS is evaluated beyond an end it is not continued at (a pole, a bounded end), got the parameter {t} \
+             outside [{lo}, {hi}]"
         );
         Place::Beyond(end, s)
     }

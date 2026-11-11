@@ -9,6 +9,15 @@
 //! straight on. The extension is C2 at the end and at the end of the transition, in the parametrization, and runs on
 //! as long as it is regular (see [`Nurbs::domain`]); at the start the same with s = t_min − t and D = −C′(t_min).
 //!
+//! Decision: whether an open curve is continued is a property of the curve, per end, established by its creator. Every
+//! curve its creator knows as a whole (a file, a fit of a profile) is continued, as above. A curve whose data end where
+//! its creator stopped computing it ([`Nurbs::bounded`]: a branch of an intersection over the region of its search)
+//! ends there with the reason ([`DomainLimit`], [`DomainLimit::EndOfData`] where the object goes on beyond the data):
+//! its domain ends there, and evaluating it beyond is a violated precondition, never a point of a ray beside the
+//! surfaces it lies on. Rejected: the end on the edge that uses the curve, since a curve is evaluated without an edge
+//! too (the result of an intersection, the support of a blend); a type of its own for such a curve, which would repeat
+//! the evaluation, the boxes and the intersections of this one.
+//!
 //! Boxes and cones come from the pieces in Bernstein form ([`Segment`]): the knot intervals extracted, the transition
 //! a cubic, the ray a line. A piece lies in the hull of its coefficients, and its derivative in the cone of the
 //! coefficients of its derivative.
@@ -187,25 +196,54 @@ impl<P: InnerProductSpace> Extension<P> {
     }
 }
 
+/// How an open curve behaves beyond one end of its range of knots: continued by its extension, or ending there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CurveEnd<P> {
+    /// The curve runs on beyond the end by its extension (see the module).
+    Continued(Extension<P>),
+    /// The curve ends here, for the reason given: its domain ends, and nothing is evaluated beyond.
+    Bounded(DomainLimit),
+}
+
+impl<P: InnerProductSpace> CurveEnd<P> {
+    /// The extension of a continued end, empty at a bounded one.
+    fn extension(&self) -> Option<&Extension<P>> {
+        match self {
+            CurveEnd::Continued(e) => Some(e),
+            CurveEnd::Bounded(_) => None,
+        }
+    }
+
+    /// The same end under an affine map: a continued end with its extension mapped, a bounded one as it is.
+    fn mapped<Q: InnerProductSpace>(&self, point: impl Fn(P) -> Q, vector: impl Fn(P) -> Q) -> CurveEnd<Q> {
+        match self {
+            CurveEnd::Continued(e) => CurveEnd::Continued(e.mapped(point, vector)),
+            CurveEnd::Bounded(limit) => CurveEnd::Bounded(*limit),
+        }
+    }
+}
+
 /// A rational B-spline curve with control points of type P: [`NurbsCurve`] in space, [`NurbsCurve2`] in the
 /// parameter plane.
 ///
 /// Invariants: those of [`KnotVector`]; as many control points as the knots count; no weights or one positive weight
 /// per control point; regular (the derivative vanishes nowhere in the range of the knots), except a function of one
 /// variable built by [`Nurbs::function`], whose graph is regular whatever its derivative does; a winding only in a
-/// periodic direction; open curves carry the extension at both ends. Established by [`Nurbs::new`], [`Nurbs::wound`]
-/// and [`Nurbs::function`], kept by the rigid motions and shifts, which map every control point affinely.
+/// periodic direction; an open curve has its behaviour at each end, continued by the extension or bounded with a
+/// reason (see the module), a periodic one none. Established by [`Nurbs::new`], [`Nurbs::wound`] and
+/// [`Nurbs::function`] (continued) and by [`Nurbs::bounded`]; kept by the rigid motions and shifts, which map every
+/// control point affinely.
 ///
 /// # Cost
-/// The shared knots, 8 bytes per weight and the control points on the heap, plus two extensions; about 0.7 KB for a
-/// fit with 20 control points in space.
+/// The shared knots, 8 bytes per weight and the control points on the heap, plus the two ends; about 0.7 KB for a fit
+/// with 20 control points in space.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Nurbs<P> {
     knots: Arc<KnotVector>,
     points: Vec<P>,
     weights: Vec<f64>,
     winding: P,
-    ends: [Option<Extension<P>>; 2],
+    ends: [Option<CurveEnd<P>>; 2],
 }
 
 /// A NURBS curve in space.
@@ -271,8 +309,57 @@ impl<P: InnerProductSpace> Nurbs<P> {
             ends: [None, None],
         };
         curve.check_regular()?;
-        curve.ends = curve.extensions();
+        curve.ends = curve.extensions().map(|e| e.map(CurveEnd::Continued));
         Ok(curve)
+    }
+
+    /// The same curve ending at both ends of its range of knots, for the reasons `limits` (start, end): its domain ends
+    /// there with them, and evaluating it beyond is a violated precondition (see the module). Within the range nothing
+    /// changes, to the bit.
+    ///
+    /// # Parameters
+    /// - `limits`: why the curve ends at the start and at the end of its range, e.g. [`DomainLimit::EndOfData`] where
+    ///   the object it describes goes on beyond the data.
+    ///
+    /// # Returns
+    /// The bounded curve.
+    ///
+    /// # Preconditions
+    /// The curve is open.
+    ///
+    /// # Cost
+    /// O(1), the data moved.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{DomainLimit, NurbsCurve2, PCurveEval};
+    /// use pm_numerics::Vec2;
+    ///
+    /// // A straight quintic over [0, 5], bounded where its data end: the domain of the whole line is its range.
+    /// let points: [Vec2; 6] = std::array::from_fn(|k| Vec2::new(k as f64, 2.0));
+    /// let curve = NurbsCurve2::from_c2_quintics(&[0.0, 5.0], &[points], None)
+    ///     .expect("regular")
+    ///     .bounded([DomainLimit::EndOfData; 2]);
+    /// let domain = PCurveEval::domain(&curve, f64::NEG_INFINITY, f64::INFINITY);
+    /// let range = domain.range.expect("the range of the knots");
+    /// assert_eq!((range.lo(), range.hi()), (0.0, 5.0));
+    /// assert_eq!(domain.end, Some(DomainLimit::EndOfData));
+    /// ```
+    pub fn bounded(mut self, limits: [DomainLimit; 2]) -> Nurbs<P> {
+        assert!(!self.knots.is_periodic(), "only an open curve has ends to bound");
+        self.ends = limits.map(|limit| Some(CurveEnd::Bounded(limit)));
+        self
+    }
+
+    /// The ends of `ends` that are bounded, put on this curve of the same range: for a curve rebuilt from the data of
+    /// another one, whose bounds it keeps.
+    fn bounded_like(mut self, ends: &[Option<CurveEnd<P>>; 2]) -> Nurbs<P> {
+        for (end, of) in self.ends.iter_mut().zip(ends) {
+            if let Some(CurveEnd::Bounded(limit)) = of {
+                *end = Some(CurveEnd::Bounded(*limit));
+            }
+        }
+        self
     }
 
     /// The quintic B-spline of Bézier pieces joined C2, without a fit: the same curve within the rounding of its data,
@@ -408,7 +495,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
     fn axis(&self) -> Axis<'_> {
         Axis {
             knots: &self.knots,
-            transition: self.ends.map(|e| e.map(|e| e.length)),
+            transition: self.ends.map(|e| e.and_then(|e| e.extension().map(|e| e.length))),
         }
     }
 
@@ -509,8 +596,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
             }
             Place::Beyond(end, s) => (end, s),
         };
-        let e = self.ends[end.index()].expect("an open curve has its extensions");
-        let d = e.at(s);
+        let d = self.extension(end).at(s);
         let mut out = [P::ZERO; MAX_DERIVATIVE_ORDER + 1];
         for k in 0..=order {
             out[k] = if k % 2 == 1 { d[k] * end.sign() } else { d[k] };
@@ -612,7 +698,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
                     visit(&self.extracted(span), (a, b), self.winding * piece.turn);
                 }
                 Kind::Transition(end) => {
-                    let e = self.ends[end.index()].expect("an open curve has its extensions");
+                    let e = self.extension(end);
                     let q = e.transition();
                     let s = match end {
                         End::Min => {
@@ -758,9 +844,9 @@ impl<P: InnerProductSpace> Nurbs<P> {
         self.axis().span_at(t)
     }
 
-    /// The part of [t0, t1] in which the curve is defined and regular: periodic everything; open the range of the
-    /// knots and the extension as far as it is regular, ending with [`DomainLimit::Folds`] beyond. A request wholly
-    /// beyond a fold has an empty range and that limit.
+    /// The part of [t0, t1] in which the curve is defined and regular: periodic everything; open per end up to a
+    /// bounded end, ending there with its reason, or over the extension as far as it is regular, ending with
+    /// [`DomainLimit::Folds`] beyond. A request wholly beyond such an end has an empty range and that limit.
     ///
     /// # Preconditions
     /// t0 ≤ t1, neither is NaN.
@@ -768,26 +854,43 @@ impl<P: InnerProductSpace> Nurbs<P> {
         if self.knots.is_periodic() {
             return CurveDomain::unlimited(t0, t1);
         }
-        let [start, end] = self.ends.map(|e| e.expect("an open curve has its extensions"));
         let (lo, hi) = self.knots.range();
-        let (from, to) = (lo - start.reach, hi + end.reach);
-        // An end of the request within the parameter resolution of the fold reaches it, and the end of the domain is
-        // the fold; an extension regular for every s folds nowhere.
-        let folds_before = from.is_finite()
+        // Per end where the domain ends and why: at a bounded end, or where the extension folds; an extension regular
+        // for every s ends nowhere.
+        let [(from, start), (to, end)] = [(End::Min, lo), (End::Max, hi)].map(|(side, at)| {
+            match self.ends[side.index()].expect("an open curve has its behaviour at both ends") {
+                CurveEnd::Bounded(limit) => (at, limit),
+                CurveEnd::Continued(e) => (at + side.sign() * e.reach, DomainLimit::Folds),
+            }
+        });
+        // An end of the request within the parameter resolution of an end of the domain reaches it, and the end of the
+        // domain is that end.
+        let ends_before = from.is_finite()
             && match compare_parameters(t0, from) {
                 Comparison::Less | Comparison::Within => true,
                 Comparison::Greater => false,
             };
-        let folds_after = to.is_finite()
+        let ends_after = to.is_finite()
             && match compare_parameters(t1, to) {
                 Comparison::Within | Comparison::Greater => true,
                 Comparison::Less => false,
             };
         CurveDomain {
             range: Range::new(t0, t1).meet_exact(Range::new(from, to)),
-            start: folds_before.then_some(DomainLimit::Folds),
-            end: folds_after.then_some(DomainLimit::Folds),
+            start: ends_before.then_some(start),
+            end: ends_after.then_some(end),
         }
+    }
+
+    /// The extension at the continued end `end`.
+    ///
+    /// # Preconditions
+    /// The curve is open and continued at `end`: only there does a parameter lie beyond the range ([`Axis::place`]).
+    fn extension(&self, end: End) -> &Extension<P> {
+        self.ends[end.index()]
+            .as_ref()
+            .and_then(CurveEnd::extension)
+            .expect("a parameter lies beyond an end only where an open curve is continued")
     }
 
     /// The period of a closed curve: periodic without winding.
@@ -877,7 +980,9 @@ impl Nurbs<f64> {
             winding: 0.0,
             ends: [None, None],
         };
-        function.ends = function.extensions_by(Extension::unfolding);
+        function.ends = function
+            .extensions_by(Extension::unfolding)
+            .map(|e| e.map(CurveEnd::Continued));
         Ok(function)
     }
 
@@ -1063,7 +1168,7 @@ impl NurbsCurve2 {
     /// O(n), one allocation.
     pub fn held_in(self, bounds: Box2) -> Result<NurbsCurve2, NurbsError> {
         let points = self.points.iter().map(|&p| bounds.held(p)).collect();
-        Nurbs::wound(self.knots.clone(), points, self.weights.clone(), self.winding)
+        Ok(Nurbs::wound(self.knots.clone(), points, self.weights.clone(), self.winding)?.bounded_like(&self.ends))
     }
 }
 
@@ -1399,6 +1504,13 @@ impl<P: InnerProductSpace + BitHash> BitHash for Nurbs<P> {
             w.bit_hash(state);
         }
         self.winding.bit_hash(state);
+        // A bounded end with its reason; a continued end is what a curve does without one, so that the hash of a
+        // continued curve stays the hash of its data.
+        for end in &self.ends {
+            if let Some(CurveEnd::Bounded(limit)) = end {
+                (*limit as u64).bit_hash(state);
+            }
+        }
     }
 }
 
@@ -1716,6 +1828,91 @@ mod tests {
         assert_eq!(CurveEval::principal_range(&c, 5.0, 6.0), None);
         // Before an end that does not fold the curve goes on without limit.
         assert_eq!(c.domain(-6.0, -5.0).range, Some(Range::new(-6.0, -5.0)));
+    }
+
+    #[test]
+    fn a_nurbs_curve_that_continues_behaves_as_before() {
+        // A curve its creator knows as a whole, as from a file, runs on beyond its knots by the extension B + s · D +
+        // φ(s) · E with the data at the end: the same bits as that rule, and its domain beyond names no limit.
+        let c = curve();
+        let (lo, hi) = c.knots().range();
+        let (first, last) = c.knots().end_widths();
+        for (end, sign, width) in [(lo, -1.0, first), (hi, 1.0, last)] {
+            let d = c.derivatives_at(end, 2);
+            let (base, outward, bend) = (d[0], d[1] * sign, d[2]);
+            for step in [1e-9, 0.25, 0.999, 1.0, 1.5, 40.0] {
+                // s as the curve reads it from the parameter, rounded.
+                let t = end + sign * step;
+                let s = (t - end) * sign;
+                let phi = fade(s, EXTENSION_TRANSITION_SPANS * width)[0];
+                assert_eq!(
+                    Nurbs::eval(&c, t),
+                    base + outward * s + bend * phi,
+                    "at s = {s} beyond {end}"
+                );
+            }
+        }
+        assert_eq!(c.domain(-1e6, 1e6), CurveDomain::unlimited(-1e6, 1e6));
+    }
+
+    #[test]
+    fn a_bounded_curve_is_the_same_curve_over_its_range_and_ends_at_it() {
+        let c = curve();
+        let bounded = c.clone().bounded([DomainLimit::Pole, DomainLimit::EndOfData]);
+        for k in 0..=40 {
+            let t = 4.0 * f64::from(k) / 40.0;
+            assert_eq!(bounded.derivatives_at(t, 3), c.derivatives_at(t, 3), "at {t}");
+        }
+        // The domain ends at the knots with the reasons, also for a request beyond them; within it nothing ends.
+        let whole = bounded.domain(f64::NEG_INFINITY, f64::INFINITY);
+        assert_eq!(
+            (whole.range, whole.start, whole.end),
+            (
+                Some(Range::new(0.0, 4.0)),
+                Some(DomainLimit::Pole),
+                Some(DomainLimit::EndOfData)
+            )
+        );
+        assert_eq!(bounded.domain(1.0, 3.0), CurveDomain::unlimited(1.0, 3.0));
+        let beyond = bounded.domain(5.0, 6.0);
+        assert_eq!(
+            (beyond.range, beyond.start, beyond.end),
+            (None, None, Some(DomainLimit::EndOfData))
+        );
+        // A parameter a rounding beyond an end is that end: within the parameter resolution parameters are one.
+        let rounded = 4.0 + 0.5 * parameter_resolution_at(4.0);
+        assert_eq!(Nurbs::eval(&bounded, rounded), Nurbs::eval(&c, 4.0));
+        // The bounds of a moved curve stay.
+        let moved = CurveEval::transformed(&bounded, &Transform::from_translation(Vec3::new(1.0, 2.0, 3.0)));
+        assert_eq!(moved.domain(-1.0, 5.0).range, Some(Range::new(0.0, 4.0)));
+        // The bounds are a part of the definition: of its hash and its equality.
+        assert_ne!(bounded, c);
+        let hash = |n: &NurbsCurve| {
+            let mut h = pm_numerics::StableHasher::new();
+            n.bit_hash(&mut h);
+            h.finish()
+        };
+        assert_ne!(hash(&bounded), hash(&c));
+    }
+
+    #[test]
+    #[should_panic(expected = "beyond an end it is not continued at")]
+    fn evaluating_a_bounded_curve_beyond_its_end_is_a_violated_precondition() {
+        let bounded = curve().bounded([DomainLimit::EndOfData; 2]);
+        Nurbs::eval(&bounded, 4.0 + 1e-6);
+    }
+
+    #[test]
+    fn a_curve_held_in_a_box_keeps_its_bounds() {
+        let k = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0 + 1e-8), Vec2::new(2.0, 0.0)];
+        let curve = NurbsCurve2::new(k, points, Vec::new())
+            .expect("regular")
+            .bounded([DomainLimit::EndOfData; 2]);
+        let held = curve
+            .held_in(Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(3.0, 1.0)))
+            .expect("still regular");
+        assert_eq!(PCurveEval::domain(&held, -5.0, 5.0).end, Some(DomainLimit::EndOfData));
     }
 
     /// The Bézier points of a C3 quintic spline through a smooth curve, with its breaks.
