@@ -4070,6 +4070,18 @@ impl<'s> Search<'s> {
             // that the tangent n_a × n_b of a node beyond it points back) has a piece that is not regular and no
             // closed data: it is open, from the far node of that piece around the loop to its near node, both ends at
             // that singular point, which the classification of the singular points resolves as before.
+            // The pieces of the loop reach around it, unless they end before: an exact point between two nodes is not
+            // found, or its node lies on another sheet of a surface. Then the loop runs into a singular point there,
+            // and the branch is open, from that point around the loop to it.
+            let reach = closed.reach_ahead(period);
+            if compare_exact(
+                reach,
+                period,
+                "the reach of the pieces against the period, both of one guide",
+            ) == Ordering::Less
+            {
+                return self.around_from(&open, reach - period, reach);
+            }
             return match data_of(&closed, 0.0, period, true, [None, None]) {
                 Ok(raw) => Ok((Some(raw), Vec::new())),
                 Err(NurbsError::Singular(at)) => {
@@ -8064,16 +8076,15 @@ mod tests {
                 }
             }
         }
-        // The implicit way gives up at the limit of its pieces: the pieces still open are undecided regions. Its loops
-        // run through the points where the tubes touch (z = ±r), where the tangent n_a × n_b of the node beyond points
-        // back: the piece there is no regular curve (hooks of 1.8·10⁻⁴, 3.6·10⁻³ and 2.9·10⁻² mm on chords of 7·10⁻³
-        // to 5.7·10⁻² mm), and the loops end there. Two of these crossings are not resolved: a part traced from
-        // beside one with its end fixed there comes back around its loop, or ends at another such point, instead of
-        // at the crossing. Each is an undecided region, where data through the hook would be off by more than the
-        // tolerance.
+        // The implicit way gives up at the limit of its pieces: the pieces still open are undecided regions, and no
+        // others. Its loops run through the points where the tubes touch (z = ±r), where n_a × n_b reverses; the
+        // pieces end within the shortest step before such a point, and the crossings resolve there as on the way of
+        // the tubes.
         search.way = Way::Implicit(Side::A);
         let gave_up = search.traced(&hints).expect("undecided regions, no failure");
         assert!(!gave_up.uncertain.is_empty());
+        // Open: two of the four crossings are not resolved yet (a part traced from beside one with its end fixed there
+        // comes back around its loop or ends at another of these points); each is an undecided region.
         for r in &gave_up.uncertain {
             let at_touch = (r.space.center().z.abs() - 2.032).abs() < 1e-3;
             assert!(

@@ -1709,6 +1709,29 @@ impl TouchZone {
     }
 }
 
+/// True if the tangent of `node` runs with that of `other`: they turn by less than a right angle, beyond the angular
+/// resolution. On the other sheet of a fold of a surface the tangent n_a × n_b is reversed.
+fn runs_with(node: &GuideNode, other: &GuideNode) -> bool {
+    classify(node.tangent.dot(other.tangent), ANGULAR_RESOLUTION) == Comparison::Greater
+}
+
+/// The invariant of the nodes of a guide, checked as a node is added after `from` in the direction of travel `sign`:
+/// it advances along the tangent of `from` (Δp · T not behind by more than the linear resolution) and its tangent
+/// turns from that of `from` by less than a right angle. A node that runs against its predecessor makes the piece
+/// between them a hook, whose data are no regular curve: a violation is a bug of the tracing.
+fn assert_advances(from: &GuideNode, to: &GuideNode, sign: f64) {
+    let along = (to.position - from.position).dot(from.tangent * sign);
+    assert!(
+        classify(along, LINEAR_RESOLUTION) != Comparison::Less && runs_with(to, from),
+        "a node of a guide advances along the tangent of the one before: from t = {} to t = {}, {along:e} along it, the \
+         tangents {:?} and {:?}",
+        from.t,
+        to.t,
+        from.tangent,
+        to.tangent
+    );
+}
+
 /// True if the point `to` lies ahead of `from` along the direction `direction` by more than the linear resolution:
 /// (to − from) · direction against it. Within it the point lies beside `from`, not ahead.
 fn lies_ahead(from: Vec3, to: Vec3, direction: Vec3) -> bool {
@@ -2523,6 +2546,8 @@ impl TracedBranch {
         let mut pending = vec![nodes[i + 1]];
         let mut errors = Vec::new();
         let mut cut = false;
+        // The pieces end before the end of the span, at a point where the tangent reverses.
+        let mut ends_early = false;
         while let Some(&to) = pending.last() {
             let from = done[done.len() - 1];
             // The piece with its nodes ascending in t.
@@ -2555,14 +2580,31 @@ impl TracedBranch {
                 ) == Ordering::Greater
                 && let Some(node) = self.pair.node(exact, middle)
             {
+                // A node whose tangent turns against those of the piece lies beyond a point where n_a × n_b reverses:
+                // the step between the nodes ran across a point where the surfaces touch (where two branches cross, the
+                // guide steps over the crossing onto the other branch), or the corrector converged on the other sheet
+                // of a fold of a blend surface (u 0.035 beyond the node before it, the tangent turned by π). The pieces
+                // end at the last node before that point that runs with the piece, found within the shortest step by
+                // halving, and nothing beyond it is refined.
+                if !piece.iter().all(|n| runs_with(&node, n)) {
+                    let last = self.last_running_with(&piece, &from, middle);
+                    pending.clear();
+                    if let Some(last) = last {
+                        pending.push(last);
+                    }
+                    ends_early = true;
+                    continue;
+                }
                 pending.push(node);
                 continue;
             }
             let gap = self.pair.b.eval(exact.uv_b.x, exact.uv_b.y).dist(exact.position);
             errors.push(deviation + gap);
+            assert_advances(&from, &to, direction.sign());
             done.push(to);
             pending.pop();
         }
+        cut |= ends_early;
         if done.len() < 2 {
             return None;
         }
@@ -2571,6 +2613,33 @@ impl TracedBranch {
             errors.reverse();
         }
         Some((GuideSpline::new(&done), errors, cut))
+    }
+
+    /// The last node between `from` and the parameter `beyond` of `piece` whose tangent runs with those of the piece
+    /// ([`runs_with`]), at an exact point of the piece (see [`TracedBranch::exact_on`]): `beyond` holds a node that
+    /// turns against them, and the halving narrows the place where n_a × n_b reverses down to twice
+    /// [`MARCH_MIN_STEP`], the bound of the refinement. Empty where no node beyond `from` runs with the piece within
+    /// that bound.
+    ///
+    /// # Cost
+    /// One exact point and one node per halving: about log₂ of the piece over the shortest step.
+    fn last_running_with(&self, piece: &[GuideNode; 2], from: &GuideNode, beyond: f64) -> Option<GuideNode> {
+        let (mut last, mut far) = (None::<GuideNode>, beyond);
+        let near = |last: &Option<GuideNode>| last.map_or(from.t, |n| n.t);
+        while compare_exact(
+            (far - near(&last)).abs(),
+            2.0 * MARCH_MIN_STEP,
+            "the length of a piece against the bound of the refinement",
+        ) == Ordering::Greater
+        {
+            let t = (near(&last) + far) / 2.0;
+            let node = self.exact_on(piece, t).ok().and_then(|q| self.pair.node(q, t));
+            match node {
+                Some(n) if piece.iter().all(|p| runs_with(&n, p)) => last = Some(n),
+                _ => far = t,
+            }
+        }
+        last
     }
 
     /// The period of a closed branch and the winding of (u, v) over it.
@@ -3139,6 +3208,12 @@ impl TracedBranch {
             start,
             end,
         }
+    }
+
+    /// How far the pieces reach ahead towards `until` (see [`TracedBranch::reach`]): on a closed branch, whether its
+    /// pieces go once around.
+    pub(crate) fn reach_ahead(&self, until: f64) -> f64 {
+        self.reach(Direction::Ahead, until).0
     }
 
     /// The range of the piece that holds t, between two nodes of the refined guide.
