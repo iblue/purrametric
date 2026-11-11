@@ -581,6 +581,83 @@ impl Curve {
         }
     }
 
+    /// Enclosures of C⁽ᵏ⁾(t) per coordinate for every t in [t0, t1], k = 1 … 5 (entry k − 1), with signs, in the
+    /// centred form: the value at the middle m of the range ([`Range::middle`]) within the bound of the next order
+    /// times the reach from m (the mean value theorem), the first also within the box of the derivative
+    /// ([`CurveEval::derivative_box`]), the fifth symmetric about 0 from its bound ([`Curve::fifth_derivative_bound`]).
+    /// Where the fifth has no finite bound (a curve on a surface, which bounds its derivatives up to the fourth order
+    /// only; a curve across a join where only the fourth or the fifth may jump), the fourth is symmetric about 0 from
+    /// its own bound, which holds it on both sides of such a join, and the fifth is the whole line. As in the Taylor patches, the error of the evaluations at the middle, some units in
+    /// the last place, is not added. For the enclosures of the partial derivatives of the surfaces built on curves
+    /// ([`crate::SurfaceEval::derivative_enclosures`]). Empty where a bound up to the fourth order is missing or not
+    /// finite over the range, where a third derivative may jump (a knot of a cubic), and for the curves of the types
+    /// without bounds.
+    ///
+    /// Decision: the centred form, which falls with the width of the range to the values at a point, against the
+    /// bounds of the lengths, which do not; exact on a line, whose bounds above the first order are 0.
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range.
+    /// - `t1`: its end.
+    ///
+    /// # Returns
+    /// The five enclosures, or nothing where the type has no bounds up to the fourth order that are finite here.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite, in the domain.
+    ///
+    /// # Cost
+    /// The derivatives at the middle up to the fourth, the bounds over the range up to the fifth and the box of the
+    /// first; no allocation beyond theirs.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, CurveEval, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // On the circle of radius 2 about z the second derivative at t = 0.05 is −2·(cos t, sin t, 0): its x
+    /// // coordinate, about −2, lies in the enclosure over [0, 0.1].
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let e = circle.derivative_enclosures(0.0, 0.1).expect("bounds of a circle");
+    /// let second = circle.derivatives(0.05, 2).at(2);
+    /// assert!(e[1][0].lo() <= second.x && second.x <= e[1][0].hi());
+    /// ```
+    pub fn derivative_enclosures(&self, t0: f64, t1: f64) -> Option<[[Range; 3]; 5]> {
+        let [_, b2, b3, b4] = self.derivative_bounds_to_fourth(t0, t1)?;
+        if ![b2, b3, b4].iter().all(|b| b.is_finite()) {
+            return None;
+        }
+        let b5 = self
+            .fifth_derivative_bound(t0, t1)
+            .map(UpperBound::new)
+            .filter(|b| b.is_finite());
+        let symmetric = |b: UpperBound| [Range::new(-b.value(), b.value()); 3];
+        let range = Range::new(t0, t1);
+        let m = range.middle();
+        let reach = range.reach_from(m);
+        let centred = |value: Vec3, next: UpperBound| -> [Range; 3] {
+            let spread = (next * reach).value();
+            std::array::from_fn(|k| Range::around(value.component(k), spread))
+        };
+        let d = self.derivatives(m, MAX_DERIVATIVE_ORDER);
+        // The fourth in the centred form where the fifth has a bound and the closed form a value at the middle.
+        let fourth = b5.and_then(|b| Some(centred(self.fourth_derivative(m)?, b)));
+        let first_box = self.derivative_box(t0, t1);
+        let around = centred(d.at(1), b2);
+        let first = std::array::from_fn(|k| {
+            let boxed = Range::new(first_box.min.component(k), first_box.max.component(k));
+            boxed.meet_exact(around[k]).unwrap_or(boxed)
+        });
+        Some([
+            first,
+            centred(d.at(2), b3),
+            centred(d.at(3), b4),
+            fourth.unwrap_or_else(|| symmetric(b4)),
+            b5.map_or([Range::ALL; 3], symmetric),
+        ])
+    }
+
     /// A range that surely holds the signed curvature κ = (C′ × C″) · `normal` / |C′|³ over [t0, t1] of a curve in a
     /// plane with the unit normal `normal`: positive where the curve turns counterclockwise seen against `normal`.
     /// Exact on a line (0), a circle (±1/ρ) and an ellipse (ab / D^(3/2) with D = a²·sin² t + b²·cos² t, whose range is
@@ -669,6 +746,111 @@ mod tests {
     use pm_numerics::Quadrature;
 
     use super::*;
+
+    /// The places at which [`the_enclosures_of_the_derivatives_hold_them_and_meet_them_on_a_quartic`] samples a range,
+    /// its ends included.
+    const ENCLOSURE_PLACES: usize = 33;
+
+    /// The rounding allowed between a derivative as evaluated and its enclosure, relative to its size: some units in
+    /// the last place of the evaluation, which the centred form does not add.
+    const ENCLOSURE_SLACK: f64 = 1e-12;
+
+    /// The enclosures of the derivatives of a curve hold them, with signs, over a range: on a line, a circle, an
+    /// ellipse and a quartic polynomial t ↦ (t⁴, t, 0) as a NURBS curve of one piece, the fourth too (as the closed form
+    /// gives it). On the quartic the centred form meets C‴ = 24 t exactly over [0, 0.1]: C‴(0.05) ± |C⁗| · 0.05 =
+    /// [0, 2.4], so that a spread taken from the wrong order fails. Across the knot of a cubic, where its third
+    /// derivative jumps, there are none. A curve on a torus, without a bound of the fifth order, has them up to the
+    /// fourth, that from its bound.
+    #[test]
+    fn the_enclosures_of_the_derivatives_hold_them_and_meet_them_on_a_quartic() {
+        let frame = Frame::new(Vec3::new(1.0, -0.5, 0.2), Vec3::new(0.2, -0.3, 1.0), Vec3::X).expect("a frame");
+        let knots = Arc::new(
+            crate::KnotVector::new(4, vec![0.0; 5].into_iter().chain([1.0; 5]).collect(), false).expect("knots"),
+        );
+        // t⁴ in the Bernstein basis of degree 4 is B₄, t is (0, ¼, ½, ¾, 1).
+        let points = (0..=4)
+            .map(|i| Vec3::new(if i == 4 { 1.0 } else { 0.0 }, i as f64 / 4.0, 0.0))
+            .collect();
+        let quartic = Curve::Nurbs(Arc::new(NurbsCurve::new(knots, points, Vec::new()).expect("a quartic")));
+        let curves = [
+            (
+                Curve::Line(Line::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.6, 0.0, 0.8))),
+                (-1.0, 2.0),
+            ),
+            (Curve::Circle(Circle::new(frame, 2.0)), (0.3, 1.1)),
+            (Curve::Ellipse(Ellipse::new(frame, 3.0, 1.2)), (4.0, 4.6)),
+            (quartic.clone(), (0.0, 0.1)),
+            (quartic.clone(), (0.4, 0.9)),
+        ];
+        for (c, (t0, t1)) in curves {
+            let e = c.derivative_enclosures(t0, t1).expect("bounds up to the fifth order");
+            for i in 0..ENCLOSURE_PLACES {
+                let t = t0 + (t1 - t0) * i as f64 / (ENCLOSURE_PLACES - 1) as f64;
+                let d = c.derivatives(t, MAX_DERIVATIVE_ORDER);
+                let values = [
+                    d.at(1),
+                    d.at(2),
+                    d.at(3),
+                    c.fourth_derivative(t).expect("a closed form"),
+                ];
+                for (k, value) in values.iter().enumerate() {
+                    for (coordinate, range) in e[k].iter().enumerate() {
+                        let x = value.component(coordinate);
+                        let slack = ENCLOSURE_SLACK * (1.0 + value.length());
+                        assert!(
+                            range.lo() <= x + slack && x - slack <= range.hi(),
+                            "{c:?} over [{t0}, {t1}]: order {} coordinate {coordinate} at {t}: {x} outside {range:?}",
+                            k + 1
+                        );
+                    }
+                }
+            }
+        }
+        let third = quartic.derivative_enclosures(0.0, 0.1).expect("bounds of a quartic")[2][0];
+        assert!(
+            third.lo().abs() <= ENCLOSURE_SLACK && (third.hi() - 2.4).abs() <= ENCLOSURE_SLACK,
+            "{third:?}"
+        );
+        let cubic_knots = Arc::new(
+            crate::KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("knots"),
+        );
+        let cubic_points = (0..5).map(|i| Vec3::new(i as f64, ((i * i) % 3) as f64, 0.0)).collect();
+        let cubic = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(cubic_knots, cubic_points, Vec::new()).expect("a cubic"),
+        ));
+        assert_eq!(cubic.derivative_enclosures(0.4, 0.6), None);
+        assert!(cubic.derivative_enclosures(0.1, 0.4).is_some());
+        // A loxodrome on a torus as a curve on it, which bounds its derivatives up to the fourth order (from the
+        // Taylor patches of the torus) but not the fifth: the fourth from its bound, symmetric, the fifth the whole
+        // line, the rest in the centred form.
+        let torus = Surface::Torus(crate::Torus::new(frame, 5.0, 2.0));
+        let line = PCurve::Line2(crate::Line2::new(
+            pm_numerics::Vec2::new(0.3, -1.0),
+            pm_numerics::Vec2::new(1.0, 0.5),
+        ));
+        let on = Curve::Surface(Arc::new(SurfaceCurve::new(torus, line)));
+        let (t0, t1) = (0.2, 0.9);
+        assert_eq!(on.fifth_derivative_bound(t0, t1), None);
+        let e = on.derivative_enclosures(t0, t1).expect("bounds up to the fourth order");
+        let b4 = on.derivative_bounds_to_fourth(t0, t1).expect("bounds")[3].value();
+        assert_eq!(e[3], [Range::new(-b4, b4); 3]);
+        assert_eq!(e[4], [Range::ALL; 3]);
+        for i in 0..ENCLOSURE_PLACES {
+            let t = t0 + (t1 - t0) * i as f64 / (ENCLOSURE_PLACES - 1) as f64;
+            let d = on.derivatives(t, MAX_DERIVATIVE_ORDER);
+            for (k, value) in [d.at(1), d.at(2), d.at(3)].iter().enumerate() {
+                for (coordinate, range) in e[k].iter().enumerate() {
+                    let x = value.component(coordinate);
+                    let slack = ENCLOSURE_SLACK * (1.0 + value.length());
+                    assert!(
+                        range.lo() <= x + slack && x - slack <= range.hi(),
+                        "order {} at {t}: {x}",
+                        k + 1
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_curve_on_a_surface_is_carried_by_its_surface_and_others_by_none() {

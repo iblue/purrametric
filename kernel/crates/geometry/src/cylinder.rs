@@ -5,7 +5,8 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Transform, UpperBound, Vec2, Vec3, classify, compare_exact,
+    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, classify,
+    compare_exact,
 };
 
 use crate::analytic_box::{box3, conic_box, plus3, sweep3};
@@ -14,7 +15,7 @@ use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, ParameterAxis};
-use crate::eval::{AnalyticSurface, SurfaceEval};
+use crate::eval::{AnalyticSurface, DerivativeEnclosures, SurfaceEval};
 use crate::frame::Frame;
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
@@ -186,6 +187,24 @@ impl SurfaceEval for Cylinder {
         })
     }
 
+    /// S = o + ρ·r(u) + v·z: a surface of revolution ([`Frame::revolution_enclosures`]) with A = ρ and B = v, so
+    /// ∂uⁱ S = ρ·r⁽ⁱ⁾(u) over the range of u, S_v = z, the rest 0. Finite everywhere.
+    fn derivative_enclosures(&self, region: Box2) -> Option<DerivativeEnclosures> {
+        let zero = Range::point(0.0);
+        let along = [Range::point(self.radius), zero, zero, zero, zero];
+        let height = [
+            Range::new(region.min.y, region.max.y),
+            Range::point(1.0),
+            zero,
+            zero,
+            zero,
+        ];
+        Some(
+            self.frame
+                .revolution_enclosures(region.min.x, region.max.x, along, height),
+        )
+    }
+
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         Some(match axis {
@@ -268,6 +287,17 @@ mod tests {
         }
         let r = Box2::new(Vec2::new(0.1, -1.0), Vec2::new(0.4, 2.0));
         assert!(Surface::Cylinder(c).approximate(r).is_none());
+    }
+
+    /// The enclosures of the partial derivatives hold them with their signs over the regions of the bounds and shrink
+    /// with the region.
+    #[test]
+    fn the_enclosures_of_a_cylinder_hold_its_derivatives_and_shrink_with_the_region() {
+        let c = cylinder();
+        for (u0, u1, v0, v1) in [(0.1, 0.4, -1.0, 2.0), (0.0, TAU, -5.0, 5.0), (2.0, 2.01, 0.3, 0.31)] {
+            check_derivative_enclosures(&c, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+        }
+        check_enclosures_shrink(&c, Box2::new(Vec2::new(0.1, -1.0), Vec2::new(0.4, 2.0)));
     }
 
     fn cylinder() -> Cylinder {

@@ -16,7 +16,7 @@ use crate::bernstein::Patch;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, ParameterAxis, SurfaceSide};
-use crate::eval::{CurveEval, SurfaceEval, scale_grid};
+use crate::eval::{CurveEval, DerivativeEnclosures, SurfaceEval, scale_grid};
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
 use crate::periodic::single_span;
@@ -288,6 +288,18 @@ impl SurfaceEval for ExtrusionSurface {
         })
     }
 
+    /// ∂uⁱ S = P⁽ⁱ⁾(u) from the enclosures of the profile over the range of u ([`Curve::derivative_enclosures`]), S_v =
+    /// d, every other 0. Empty where the profile has none, where a third derivative of it may jump among them.
+    fn derivative_enclosures(&self, region: Box2) -> Option<DerivativeEnclosures> {
+        let profile = self.profile.derivative_enclosures(region.min.x, region.max.x)?;
+        let direction = Range::coordinates_of(self.direction);
+        Some(DerivativeEnclosures::from_fn(|i, j| match (i, j) {
+            (_, 0) => profile[i - 1],
+            (0, 1) => direction,
+            _ => [Range::point(0.0); 3],
+        }))
+    }
+
     /// (the bound of the profile over [u0, u1], 1): S_u = P′(u) and S_v = d, a unit vector. Empty where the profile
     /// has no bound.
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
@@ -336,6 +348,25 @@ mod tests {
         let frame = Frame::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(-0.2, 0.4, 1.0), Vec3::Y).expect("not parallel");
         let direction = Vec3::new(0.3, 0.1, 1.0).normalized().expect("not zero");
         ExtrusionSurface::new(Curve::Ellipse(Ellipse::new(frame, 3.0, 1.2)), direction)
+    }
+
+    /// The enclosures of the partial derivatives hold them with their signs on the extrusion of an ellipse and of a
+    /// cubic within one of its pieces, and shrink with the region; across the knot of the cubic, where its third
+    /// derivative jumps, there are none.
+    #[test]
+    fn the_enclosures_of_an_extrusion_hold_its_derivatives_and_end_at_a_jump_of_the_third() {
+        let e = extrusion();
+        check_derivative_enclosures(&e, Box2::new(Vec2::new(0.5, -1.0), Vec2::new(1.4, 2.0)));
+        check_enclosures_shrink(&e, Box2::new(Vec2::new(0.5, -1.0), Vec2::new(1.4, 2.0)));
+        let cubic = ExtrusionSurface::new(
+            Curve::Nurbs(Arc::new(crate::approximation_tests::cubic_profile())),
+            Vec3::new(0.0, 0.6, 0.8),
+        );
+        check_enclosures_shrink(&cubic, Box2::new(Vec2::new(0.05, -1.0), Vec2::new(0.45, 1.0)));
+        assert_eq!(
+            cubic.derivative_enclosures(Box2::new(Vec2::new(0.4, 0.0), Vec2::new(0.6, 1.0))),
+            None
+        );
     }
 
     #[test]

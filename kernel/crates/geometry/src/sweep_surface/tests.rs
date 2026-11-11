@@ -700,15 +700,3 @@ fn the_enclosures_of_the_derivatives_hold_them_by_sign_and_narrow_with_the_regio
         }
     }
 }
-
-#[test]
-fn a_type_without_enclosures_has_its_cheap_bounds_as_the_tight_ones() {
-    let profile = oblique_about(&line_spine(), 0.5);
-    let e = ExtrusionSurface::new(profile, Vec3::new(0.6, 0.8, 0.0));
-    let region = Box2::new(Vec2::new(0.5, -0.2), Vec2::new(1.1, 0.2));
-    assert_eq!(e.derivative_enclosures(region), None);
-    assert_eq!(
-        e.tight_higher_derivative_bounds(region),
-        e.higher_derivative_bounds(region)
-    );
-}
