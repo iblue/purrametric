@@ -651,7 +651,7 @@ mod tests {
         ];
         for f in frames {
             let bound = f.stretch_bound().value();
-            assert!(bound >= 1.0 && bound < 1.0 + 1e-14, "{bound}");
+            assert!((1.0..1.0 + 1e-14).contains(&bound), "{bound}");
             for i in 0..=32 {
                 for j in 0..=32 {
                     let (theta, phi) = (
