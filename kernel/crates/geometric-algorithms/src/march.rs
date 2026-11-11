@@ -3639,6 +3639,50 @@ impl TracedBranch {
         placement: Option<(f64, [f64; 2])>,
     ) -> Result<BranchCurves, NurbsError> {
         let origin = placement.map_or(0.0, |(origin, _)| origin);
+        let (mut breaks, beziers, windings) = self.data_pieces(t0, t1, origin);
+        if let Some((_, [lo, hi])) = placement {
+            let last = breaks.len() - 1;
+            breaks[0] = lo;
+            breaks[last] = hi;
+        }
+        let [winding_a, winding_b] = windings;
+        let closing = |winding: Vec2| self.closed.then_some(winding);
+        let curve = Nurbs::from_c2_quintics(
+            &breaks,
+            &beziers.iter().map(|q| q.map(|j| j.xyz)).collect::<Vec<_>>(),
+            self.closed.then_some(Vec3::ZERO),
+        )?;
+        let a = Nurbs::from_c2_quintics(
+            &breaks,
+            &beziers.iter().map(|q| q.map(|j| j.a)).collect::<Vec<_>>(),
+            closing(winding_a),
+        )?;
+        let b = Nurbs::from_c2_quintics(
+            &breaks,
+            &beziers.iter().map(|q| q.map(|j| j.b)).collect::<Vec<_>>(),
+            closing(winding_b),
+        )?;
+        let knots = Arc::new(curve.knots().with_parts_per_interval(SPANS_PER_PIECE));
+        let (curve, a, b) = (curve.on_knots(&knots), a.on_knots(&knots), b.on_knots(&knots));
+        let (curve, a, b) = if self.closed {
+            (curve, a, b)
+        } else {
+            (curve.bounded(limits), a.bounded(limits), b.bounded(limits))
+        };
+        Ok(BranchCurves { curve, pcurves: [a, b] })
+    }
+
+    /// The Bézier pieces of the data over [t0, t1] ([`TracedBranch::curves`]) with their breaks moved by `origin`, and
+    /// the windings of the curves in the parameter planes per period of a closed branch: the pieces of the refined
+    /// guide over the range, those at its ends cut to it, without a part of a piece within the parameter resolution of
+    /// an end; a range within the parameter resolution as a whole the piece that holds its middle.
+    ///
+    /// # Preconditions
+    /// As for [`TracedBranch::curves`].
+    ///
+    /// # Cost
+    /// The pieces over the range, built as far as they are not yet; a cut per piece at an end; two allocations.
+    fn data_pieces(&self, t0: f64, t1: f64, origin: f64) -> (Vec<f64>, Vec<Coefficients<Joint>>, [Vec2; 2]) {
         let mut breaks: Vec<f64> = Vec::new();
         let mut beziers: Vec<Coefficients<Joint>> = Vec::new();
         let whole = |lo: f64, hi: f64| {
@@ -3703,36 +3747,33 @@ impl TracedBranch {
             "the data of a branch over [{from}, {to}] lie in its reach, got the pieces over {:?}",
             (breaks.first(), breaks.last())
         );
-        if let Some((_, [lo, hi])) = placement {
-            let last = breaks.len() - 1;
-            breaks[0] = lo;
-            breaks[last] = hi;
-        }
-        let [winding_a, winding_b] = windings;
-        let closing = |winding: Vec2| self.closed.then_some(winding);
-        let curve = Nurbs::from_c2_quintics(
-            &breaks,
-            &beziers.iter().map(|q| q.map(|j| j.xyz)).collect::<Vec<_>>(),
-            self.closed.then_some(Vec3::ZERO),
-        )?;
-        let a = Nurbs::from_c2_quintics(
-            &breaks,
-            &beziers.iter().map(|q| q.map(|j| j.a)).collect::<Vec<_>>(),
-            closing(winding_a),
-        )?;
-        let b = Nurbs::from_c2_quintics(
-            &breaks,
-            &beziers.iter().map(|q| q.map(|j| j.b)).collect::<Vec<_>>(),
-            closing(winding_b),
-        )?;
-        let knots = Arc::new(curve.knots().with_parts_per_interval(SPANS_PER_PIECE));
-        let (curve, a, b) = (curve.on_knots(&knots), a.on_knots(&knots), b.on_knots(&knots));
-        let (curve, a, b) = if self.closed {
-            (curve, a, b)
-        } else {
-            (curve.bounded(limits), a.bounded(limits), b.bounded(limits))
-        };
-        Ok(BranchCurves { curve, pcurves: [a, b] })
+        (breaks, beziers, windings)
+    }
+
+    /// A parameter in the first piece of the data over [t0, t1] ([`TracedBranch::data_pieces`]) whose curve in space or
+    /// in a parameter plane is not proven regular ([`Segment::unproven_regularity`]); empty where all are. The question
+    /// the data over the range answer with [`NurbsError::Singular`] ([`TracedBranch::curves`]), asked of the pieces
+    /// without building the data.
+    ///
+    /// Decision: the pieces, not the data. The search asks whether the part of a branch about its seed is regular
+    /// ([`crate::surface_traced`]), and building the data for it converted the pieces and proved the regularity of three
+    /// curves over the range for each piece it cut off. The pieces are the data within the rounding of the conversion,
+    /// and their regularity is that of the data.
+    ///
+    /// # Preconditions
+    /// As for [`TracedBranch::curves`].
+    ///
+    /// # Cost
+    /// The pieces over the range, and the proof of regularity of three Bézier pieces per piece.
+    pub(crate) fn first_unproven(&self, t0: f64, t1: f64) -> Option<f64> {
+        let (breaks, beziers, _) = self.data_pieces(t0, t1, 0.0);
+        beziers.iter().enumerate().find_map(|(i, q)| {
+            let (lo, hi) = (breaks[i], breaks[i + 1]);
+            Segment::polynomial(lo, hi, &q.map(|j| j.xyz))
+                .unproven_regularity()
+                .or_else(|| Segment::polynomial(lo, hi, &q.map(|j| j.a)).unproven_regularity())
+                .or_else(|| Segment::polynomial(lo, hi, &q.map(|j| j.b)).unproven_regularity())
+        })
     }
 
     /// The branch that continues the data of a branch of the intersection of the surfaces of `pair` (`curve` in
@@ -4117,6 +4158,17 @@ mod tests {
         let piece = TracedBranch::continuing(curve.pair.clone(), &data.curve, [a, b], end)
             .and_then(|(branch, t_end)| branch.continued_data(t_end, end, (t_end, target)));
         (data, piece)
+    }
+
+    #[test]
+    fn the_pieces_answer_the_regularity_of_the_data_without_building_them() {
+        // Over ranges of whole pieces, cut ones and one within a piece: the pieces are proven regular exactly where the
+        // data over the range are (the general case, which builds and checks them), and the data are the same after.
+        let curve = crossed_cylinders();
+        for (t0, t1) in [(-2.5, 3.5), (0.0, 1.0), (-0.3, 0.2), (1.25, 1.2500001), (-6.0, 6.0)] {
+            let data = curve.curves(t0, t1, [DomainLimit::EndOfData; 2]);
+            assert_eq!(curve.first_unproven(t0, t1).is_none(), data.is_ok(), "[{t0}, {t1}]");
+        }
     }
 
     #[test]

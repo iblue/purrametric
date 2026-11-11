@@ -6173,7 +6173,7 @@ fn swapped(p: GuidePoint) -> GuidePoint {
 /// ends[0].t ≤ 0 ≤ ends[1].t, within the domain of `open`.
 ///
 /// # Cost
-/// The data of the part once per piece cut off, each a NURBS curve and two pcurves over the part.
+/// The proof of regularity of the pieces of the part once per piece cut off ([`TracedBranch::first_unproven`]).
 fn regular_about_seed(open: &TracedBranch, ends: [End; 2]) -> Option<[End; 2]> {
     let [mut start, mut end] = ends;
     while compare_exact(
@@ -6181,9 +6181,9 @@ fn regular_about_seed(open: &TracedBranch, ends: [End; 2]) -> Option<[End; 2]> {
         end.t,
         "the ends of a walk, equal where the guide takes no step",
     ) == Ordering::Less
-        && let Err(NurbsError::Singular(at)) = open.curves(start.t, end.t, [DomainLimit::EndOfData; 2])
+        && let Some(at) = open.first_unproven(start.t, end.t)
     {
-        let (lo, hi) = open.piece_around(at.x);
+        let (lo, hi) = open.piece_around(at);
         let side = |t: f64| compare_exact(t, 0.0, "a node of the guide against the seed at exactly 0");
         let singular_at = |t: f64| End {
             t,
