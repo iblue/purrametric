@@ -358,7 +358,7 @@ fn line(turn: Turn, v: f64) -> Lift {
 fn lift(s: &Surface, axis: &Axis, circle: &Curve, v: f64) -> Result<Lift, Unclosed> {
     Ok(match s {
         Surface::Plane(p) => {
-            if !lies_in_plane(circle, p) {
+            if !lies_in_plane(circle, p, 0.0, TAU) {
                 return Err(Unclosed::Traced);
             }
             Lift::Exact(on_plane(circle, p))
@@ -726,6 +726,29 @@ mod tests {
         assert_eq!(x.points.len(), 1);
         assert_eq!(x.points[0].kind, PointKind::Touching);
         assert!(x.points[0].position.dist(Vec3::new(0.0, 0.0, 3.0)) < 1e-9);
+    }
+
+    #[test]
+    fn a_plane_across_the_axis_tilted_within_the_resolution_touches_a_torus_in_its_circle() {
+        // A torus touched by the plane across its axis at the height of its tube, the plane tilted by 3.75·10⁻¹¹ as the
+        // side of a sweep from the residues of a sketch (bug report 2026-11-11-155044): the closed form, the circle of
+        // the major radius as a tangential branch, as for the plane without the tilt.
+        let torus = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 8.0, 2.0));
+        let touch = |tilt: f64| {
+            let plane = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 2.0), Vec3::new(tilt, 0.0, 1.0))));
+            axial(&plane, &torus, &region(&plane, &torus), TOL)
+                .expect("a closed form")
+                .expect("a common axis")
+        };
+        for tilt in [0.0, 3.75e-11] {
+            let x = touch(tilt);
+            assert_eq!(x.branches.len(), 1, "{x:?}");
+            assert_eq!(x.branches[0].contact, Contact::Tangential);
+            let Curve::Circle(c) = &x.branches[0].curve else {
+                panic!("a circle, got {:?}", x.branches[0].curve);
+            };
+            assert!((c.radius() - 8.0).abs() < 1e-9 && c.frame().origin().dist(Vec3::new(0.0, 0.0, 2.0)) < 1e-9);
+        }
     }
 
     #[test]

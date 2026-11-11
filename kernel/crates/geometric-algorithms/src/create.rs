@@ -18,8 +18,8 @@ use pm_geometry::{
     SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist, periods_between, representative_from,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
-    compare_with_tolerance, equal_exact, larger_exact, part_bound, sin_cos, smaller_exact,
+    Box2, Comparison, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
+    compare_with_tolerance, equal_exact, larger_exact, largest_exact, part_bound, sin_cos, smaller_exact,
 };
 
 use crate::curve_distance::is_longer_than;
@@ -570,7 +570,7 @@ fn guided_plane(sections: &[LoftSection], ends: [Rail<'_>; 2], tol: f64) -> Opti
         match end {
             Rail::Guide(g) => {
                 let (curve, t0, t1) = g.curve()?;
-                let pcurve = in_plane(&curve, &plane)?;
+                let pcurve = in_plane(&curve, &plane, t0, t1)?;
                 *rail = (curve, t0, t1, pcurve);
             }
             Rail::Kept => {}
@@ -1189,43 +1189,77 @@ fn revolve_line(line: &Line, t0: f64, t1: f64, frame: &Frame, angle: f64, tol: f
     (Surface::Cone(cone), start, end)
 }
 
-/// True if the curve lies in `plane` within the resolutions the exact conversion into its parameter plane needs: a
-/// line with its origin on the plane within the linear resolution and its direction in the plane within the angular
-/// resolution, a conic with its centre on the plane and its axis parallel to the normal likewise, a NURBS curve with
-/// every control point on the plane within the linear resolution (it lies in their hull, its extension in their
-/// plane). Never an intersection curve or a curve on a surface: their images in the parameter plane are no exact
-/// curve of a type with control points or a closed form.
-pub(crate) fn lies_in_plane(curve: &Curve, plane: &Plane) -> bool {
+/// True if the curve over [t0, t1] lies in `plane` within the linear resolution, so that its exact conversion into
+/// the parameter plane ([`on_plane`]) is the same curve: the largest distance of a point of the curve from the plane
+/// ([`height_bound`]) is at most the linear resolution. Never an intersection curve or a curve on a surface: their
+/// images in the parameter plane are no exact curve of a type with control points or a closed form.
+///
+/// Decision: the distance of the points, by the rule for directions: a tilt counts by the lever over which it acts
+/// (the radius of a conic, the range of a line), against the linear resolution, below which two points are one. The
+/// conversion moves each point of the curve onto the plane, by its distance from it; within the linear resolution
+/// that moves no point to another, and the curve in the parameter plane is the curve. Between that and the tolerance
+/// of the caller a curve lies on the plane but its conversion is not the same curve, and the caller fits the section
+/// (the curve × surface intersection does, [`crate::GeometricAlgorithmsCurve::pcurve_on`]); beyond the tolerance it
+/// does not lie on the plane. Rejected: the angle of a direction against the angular resolution alone, without its
+/// lever. The side faces of a sweep stand on planes tilted by some 10⁻¹¹ from the residues of the solver of a sketch
+/// (10⁻¹⁰ to 10⁻⁹ mm over its size), so that a circle of a torus across its axis, touching such a plane, lay in it
+/// within 6·10⁻¹⁰ mm and still not in it by the angle: its intersection went the way of tracing and failed.
+///
+/// # Preconditions
+/// t0 ≤ t1, both finite for a line; the range of a closed curve may be a whole period.
+pub(crate) fn lies_in_plane(curve: &Curve, plane: &Plane, t0: f64, t1: f64) -> bool {
+    height_bound(curve, plane, t0, t1).is_some_and(|height| match classify(height, LINEAR_RESOLUTION) {
+        // A bound of a distance is not negative; within the linear resolution the points lie on the plane.
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    })
+}
+
+/// The largest distance from `plane` of the points of the curve over [t0, t1], an upper bound: for a line the larger
+/// of its heights at the ends of the range (the height along a line is linear); for a circle the height h of its
+/// centre plus r · |z × n| (its points rise by r · cos and r · sin against the two axes in its plane, whose
+/// projections onto the normal n add up to |z × n|); for an ellipse the same with the major radius; for a NURBS curve
+/// the largest height of a control point (it lies in their hull). The range counts only for a line: the conversion
+/// of a conic or a NURBS curve takes the whole curve. Empty for an intersection curve or a curve on a surface.
+///
+/// # Preconditions
+/// t0 ≤ t1, both finite for a line.
+fn height_bound(curve: &Curve, plane: &Plane, t0: f64, t1: f64) -> Option<f64> {
     let f = plane.frame();
-    let (height, tilt) = match curve {
-        Curve::Intersection(_) | Curve::Surface(_) => return false,
-        Curve::Nurbs(n) => {
-            return n
-                .points()
-                .iter()
-                .all(|&p| classify(f.local(p).z, LINEAR_RESOLUTION) == Comparison::Within);
+    let height = |p: Vec3| f.local(p).z.abs();
+    let tilted = |frame: &Frame, size: f64| height(frame.origin()) + size * frame.z().cross(f.z()).length();
+    match curve {
+        Curve::Intersection(_) | Curve::Surface(_) => None,
+        Curve::Nurbs(n) => Some(largest_exact(
+            n.points().iter().map(|&p| height(p)),
+            0.0,
+            "distances of control points, the largest of which bounds the curve",
+        )),
+        Curve::Line(line) => {
+            assert!(
+                t0.is_finite() && t1.is_finite(),
+                "a line lies in a plane over a bounded range, got [{t0}, {t1}]"
+            );
+            Some(larger_exact(
+                height(line.eval(t0)),
+                height(line.eval(t1)),
+                "the heights at the ends of a line, the larger of which bounds it",
+            ))
         }
-        Curve::Line(line) => (f.local(line.origin()).z, line.direction().dot(f.z()).abs()),
-        Curve::Circle(circle) => (
-            f.local(circle.frame().origin()).z,
-            circle.frame().z().cross(f.z()).length(),
-        ),
-        Curve::Ellipse(ellipse) => (
-            f.local(ellipse.frame().origin()).z,
-            ellipse.frame().z().cross(f.z()).length(),
-        ),
-    };
-    classify(height, LINEAR_RESOLUTION) == Comparison::Within
-        && classify(tilt, ANGULAR_RESOLUTION) == Comparison::Within
+        Curve::Circle(circle) => Some(tilted(circle.frame(), circle.radius())),
+        Curve::Ellipse(ellipse) => Some(tilted(ellipse.frame(), ellipse.major())),
+    }
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::on_plane`]: the line, circle or ellipse in the coordinates of the plane; a
 /// NURBS curve with its control points in those coordinates, the same knots and weights, exact because the map into
 /// the plane is affine.
 pub(crate) fn on_plane(curve: &Curve, plane: &Plane) -> PCurve {
+    // The precondition at the origin for a line (the range [0, 0]), whose range the conversion does not know; for
+    // every other curve as a whole, which the range does not change.
     assert!(
-        lies_in_plane(curve, plane),
-        "the curve does not lie in the plane within the resolutions: {curve:?}"
+        lies_in_plane(curve, plane, 0.0, 0.0),
+        "the curve does not lie in the plane within the linear resolution: {curve:?}"
     );
     match curve {
         Curve::Line(line) => plane.line_on_plane(line),
@@ -1255,8 +1289,8 @@ pub(crate) fn on_plane(curve: &Curve, plane: &Plane) -> PCurve {
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::in_plane`].
-pub(crate) fn in_plane(curve: &Curve, plane: &Plane) -> Option<PCurve> {
-    lies_in_plane(curve, plane).then(|| on_plane(curve, plane))
+pub(crate) fn in_plane(curve: &Curve, plane: &Plane, t0: f64, t1: f64) -> Option<PCurve> {
+    lies_in_plane(curve, plane, t0, t1).then(|| on_plane(curve, plane))
 }
 
 /// The longitude of a point at a pole of `surface` as the limit along a curve leaving the pole in `direction`: the
@@ -2198,20 +2232,70 @@ mod tests {
         let plane = Plane::new(frame());
         let f = plane.frame();
         let circle = Curve::Circle(Circle::new(Frame::from_axes(f.origin(), f.x(), f.y(), f.z()), 1.5));
-        assert_eq!(circle.in_plane(&plane), Some(on_plane(&circle, &plane)));
+        assert_eq!(circle.in_plane(&plane, 0.0, TAU), Some(on_plane(&circle, &plane)));
     }
 
     #[test]
-    fn in_plane_is_empty_for_a_tilted_or_lifted_curve() {
+    fn in_plane_is_empty_for_a_curve_whose_points_leave_the_plane_beyond_the_resolution() {
         let plane = Plane::new(frame());
         let f = plane.frame();
-        let tilted = Frame::new(f.origin(), f.z() + f.x() * 1e-9, f.x()).expect("not parallel");
+        // Tilted so that its rim rises 1.5 times the resolution, or lifted by 100 times it.
+        let tilted = Frame::new(f.origin(), f.z() + f.x() * LINEAR_RESOLUTION, f.x()).expect("not parallel");
         let lifted = Frame::from_axes(f.origin() + f.z() * 1e-3, f.x(), f.y(), f.z());
         for frame in [tilted, lifted] {
-            assert_eq!(Curve::Circle(Circle::new(frame, 1.5)).in_plane(&plane), None);
+            assert_eq!(Curve::Circle(Circle::new(frame, 1.5)).in_plane(&plane, 0.0, TAU), None);
         }
         let side = Curve::Line(Line::new(f.origin(), f.z()));
-        assert_eq!(side.in_plane(&plane), None);
+        assert_eq!(side.in_plane(&plane, 0.0, 1.0), None);
+    }
+
+    #[test]
+    fn a_tilt_counts_by_its_lever() {
+        let plane = Plane::new(frame());
+        let f = plane.frame();
+        // A circle tilted by 4·10⁻¹¹, as a plane of a sweep from the residues of a sketch: 6.4·10⁻¹⁰ off with a radius
+        // of 16, in the plane.
+        let slight = Frame::new(f.origin(), f.z() + f.x() * 4e-11, f.x()).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(slight, 16.0));
+        assert_eq!(circle.in_plane(&plane, 0.0, TAU), Some(on_plane(&circle, &plane)));
+        // A line tilted by 10⁻⁷ lies in the plane over a range of 1 (10⁻⁷ off) but not over one of 1000 (10⁻⁴).
+        let rising = Curve::Line(Line::new(
+            f.origin(),
+            (f.x() + f.z() * 1e-7).normalized().expect("not zero"),
+        ));
+        assert!(rising.in_plane(&plane, 0.0, 1.0).is_some());
+        assert_eq!(rising.in_plane(&plane, 0.0, 1000.0), None);
+    }
+
+    #[test]
+    fn a_tilted_circle_leaves_the_plane_once_its_rim_rises_beyond_the_resolution() {
+        // Tilts of a circle of radius 2 from half to twice the one at which its rim rises by the resolution: in the
+        // plane up to it, out of it beyond, with exactly one change.
+        let plane = Plane::new(frame());
+        let f = plane.frame();
+        let radius = 2.0;
+        let limit = LINEAR_RESOLUTION / radius;
+        let steps = 16;
+        let inside: Vec<bool> = (0..=steps)
+            .map(|k| {
+                let tilt = limit * (0.5 + 1.5 * k as f64 / steps as f64);
+                let axis = (f.z() + f.x() * tilt).normalized().expect("not zero");
+                let frame = Frame::new(f.origin(), axis, f.x()).expect("not parallel");
+                Curve::Circle(Circle::new(frame, radius))
+                    .in_plane(&plane, 0.0, TAU)
+                    .is_some()
+            })
+            .collect();
+        let changes = inside.windows(2).filter(|w| w[0] != w[1]).count();
+        assert!(inside[0] && !inside[steps] && changes == 1, "{inside:?}");
+        // The change lies at the limit: the step before it at most there, the one after above it.
+        let first_out = inside.iter().position(|x| !x).expect("a step out of the plane");
+        let at = |k: usize| 0.5 + 1.5 * k as f64 / steps as f64;
+        assert!(
+            at(first_out - 1) <= 1.0 && at(first_out) > 1.0,
+            "the change at {}",
+            at(first_out)
+        );
     }
 
     #[test]

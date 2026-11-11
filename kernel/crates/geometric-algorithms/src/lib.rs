@@ -183,13 +183,32 @@ pub trait GeometricAlgorithmsCurve {
     /// The curve lies in the plane within the linear resolution.
     fn on_plane(&self, plane: &Plane) -> PCurve;
 
-    /// The curve in the parameter plane of `plane` with the same parameter, exact as [`Self::on_plane`], if it lies
-    /// in the plane within the resolutions the exact conversion needs (a line or conic with its origin on the plane
-    /// within the linear resolution and its direction or axis within the angular resolution, a NURBS curve with every
-    /// control point on the plane); empty otherwise, e.g. for an intersection curve or a curve read from a file whose
-    /// axis is tilted by more than the angular resolution. Whoever needs a curve in the parameter plane in any case
-    /// fits one with [`Self::pcurve_on`] where this is empty.
-    fn in_plane(&self, plane: &Plane) -> Option<PCurve>;
+    /// The curve in the parameter plane of `plane` with the same parameter, exact as [`Self::on_plane`], if over
+    /// [t0, t1] every point of it lies within the linear resolution of the plane, so that the conversion is the same
+    /// curve: a tilt counts by its lever, the radius of a conic or the range of a line, as the rule for directions has
+    /// it; a NURBS curve with every control point on the plane. Empty otherwise, e.g. for an intersection curve or a
+    /// curve whose points leave the plane by more than the linear resolution. Whoever needs a curve in the parameter
+    /// plane in any case fits one with [`Self::pcurve_on`] where this is empty.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite for a line; the range of a closed curve may be a whole period. Only a line reads it: the
+    /// conversion of a conic or a NURBS curve takes the whole curve.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::TAU;
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Frame, Plane};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// // Tilted by 4·10⁻¹¹ with a radius of 16: its points lie 6.4·10⁻¹⁰ off the plane, within the resolution.
+    /// let axis = Vec3::new(4e-11, 0.0, 1.0);
+    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, axis, Vec3::X).expect("not parallel"), 16.0));
+    /// assert!(circle.in_plane(&plane, 0.0, TAU).is_some());
+    /// ```
+    fn in_plane(&self, plane: &Plane, t0: f64, t1: f64) -> Option<PCurve>;
 
     /// The curve in the parameter plane of `surface` (one with an inverse: analytic, NURBS, sweep or loft) on which the
     /// curve lies, over [t0, t1], with the same parameter, where it has no closed form (e.g. an ellipse on a cylinder):
@@ -928,8 +947,8 @@ impl GeometricAlgorithmsCurve for Curve {
         create::on_plane(self, plane)
     }
 
-    fn in_plane(&self, plane: &Plane) -> Option<PCurve> {
-        create::in_plane(self, plane)
+    fn in_plane(&self, plane: &Plane, t0: f64, t1: f64) -> Option<PCurve> {
+        create::in_plane(self, plane, t0, t1)
     }
 
     fn project(&self, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {

@@ -529,7 +529,10 @@ fn revolves(world: &World, matching: &Matching, guides: &[SheetGuide], g: usize)
         return false;
     };
     let plane = Plane::new(meridian);
-    guide.pieces().iter().all(|p| p.curve.in_plane(&plane).is_some())
+    guide
+        .pieces()
+        .iter()
+        .all(|p| p.curve.in_plane(&plane, p.t0, p.t1).is_some())
 }
 
 /// True if the loft surface is regular over `region`: its normal cone there excludes the zero, or it does over each

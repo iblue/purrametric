@@ -8712,7 +8712,7 @@ impl<'w> Builder<'w> {
         }
         let surface = Surface::Plane(section.plane);
         let on_plane = |c: &SheetCurve| -> Result<PCurve, BlendError> {
-            match c.curve.in_plane(&section.plane) {
+            match c.curve.in_plane(&section.plane, c.t0, c.t1) {
                 Some(pcurve) => Ok(pcurve),
                 None => c
                     .curve

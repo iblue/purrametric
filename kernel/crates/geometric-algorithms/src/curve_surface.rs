@@ -736,7 +736,7 @@ impl<'g> Job<'g> {
                         }
                         self.whole(plane.line_on_plane(line), highest)
                     }
-                    _ => match in_plane(self.curve, plane) {
+                    _ => match in_plane(self.curve, plane, self.t0, self.t1) {
                         Some(pcurve) => self.whole(pcurve, highest),
                         None if !self.general_position => return None,
                         None => {
@@ -2537,16 +2537,36 @@ mod tests {
 
     #[test]
     fn a_conic_within_the_tolerance_of_a_plane_but_not_its_resolution_gets_a_fitted_section() {
-        // Tilted by 10⁻⁹ against the plane: within the tolerance, but beyond the angular resolution of the exact
-        // conversion.
-        let tilted = Curve::Circle(Circle::new(
-            Frame::new(Vec3::new(1.0, 2.0, 0.0), Vec3::new(1e-9, 0.0, 1.0), Vec3::X).expect("not parallel"),
-            1.5,
-        ));
-        let x = intersect(&tilted, &ground(), (0.0, TAU), region());
-        assert_eq!(x.sections.len(), 1, "{x:?}");
-        assert!(matches!(x.sections[0].pcurve, PCurve::Nurbs2(_)));
-        fitted_on_both(&tilted, &ground(), &x.sections[0]);
+        // A tolerance of ten times the resolution, and a circle of radius 1.5 tilted so that its rim rises by half,
+        // three times and twenty times the resolution: exact in the plane, within the tolerance but beyond the
+        // resolution of the exact conversion (fitted), beside the plane (two crossings).
+        let tol = 10.0 * LINEAR_RESOLUTION;
+        let tilted = |rise: f64| {
+            let axis = Vec3::new(rise * LINEAR_RESOLUTION / 1.5, 0.0, 1.0);
+            Curve::Circle(Circle::new(
+                Frame::new(Vec3::new(1.0, 2.0, 0.0), axis, Vec3::X).expect("not parallel"),
+                1.5,
+            ))
+        };
+        let x = |c: &Curve| intersect_surface(c, &ground(), 0.0, TAU, region(), tol).expect("closed form");
+        let exact = x(&tilted(0.5));
+        assert_eq!(exact.sections.len(), 1, "{exact:?}");
+        assert!(matches!(exact.sections[0].pcurve, PCurve::Circle2(_)), "{exact:?}");
+        let curve = tilted(3.0);
+        let fitted = x(&curve);
+        assert_eq!(fitted.sections.len(), 1, "{fitted:?}");
+        let section = &fitted.sections[0];
+        assert!(matches!(section.pcurve, PCurve::Nurbs2(_)), "{fitted:?}");
+        // The fit holds the curve within the deviation of the section, which lies within the tolerance.
+        assert!(section.deviation <= tol, "{section:?}");
+        for k in 0..=64 {
+            let t = section.t0 + (section.t1 - section.t0) * (k as f64 / 64.0);
+            let uv = section.pcurve.eval(t);
+            let d = ground().eval(uv.x, uv.y).dist(curve.eval(t));
+            assert!(d <= section.tolerance(), "at {t}: {d} beyond {}", section.tolerance());
+        }
+        let beside = x(&tilted(20.0));
+        assert!(beside.sections.is_empty() && beside.points.len() == 2, "{beside:?}");
     }
 
     #[test]

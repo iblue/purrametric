@@ -92,7 +92,7 @@ fn ellipse_of(plane: &Plane, cylinder: &Cylinder) -> Option<Ellipse> {
 /// # Errors
 /// [`Unclosed::Traced`] where the curve does not lie in the plane within the resolutions.
 fn on_plane_and(curve: &Curve, plane: &Plane, curved: Lift) -> Result<[Lift; 2], Unclosed> {
-    if !lies_in_plane(curve, plane) {
+    if !lies_in_plane(curve, plane, 0.0, TAU) {
         return Err(Unclosed::Traced);
     }
     Ok([Lift::Exact(on_plane(curve, plane)), curved])
@@ -134,7 +134,7 @@ fn generators(
     cone_is_a: bool,
     cone: &Cone,
     ds: &[Vec3],
-    other: impl Fn(&Curve) -> Result<Lift, Unclosed>,
+    other: impl Fn(&Curve, f64) -> Result<Lift, Unclosed>,
     contact: Contact,
     geometry: &mut Geometry,
 ) -> Result<(), Unclosed> {
@@ -162,7 +162,7 @@ fn generators(
             Vec2::new(local.azimuth(), cone.apex_v()),
             Vec2::Y,
         )));
-        let on_other = other(&line)?;
+        let on_other = other(&line, reach)?;
         let lifts = if cone_is_a {
             [&on_cone, &on_other]
         } else {
@@ -247,8 +247,8 @@ fn plane_cone(
         // within the tolerance of the touch, which split the face of the plane into a sliver.
         let slack = 2.0 * (sin / cos) * tol / s;
         let (ds, contact) = common_directions(z, cos, n, 0.0, slack);
-        let lift = |curve: &Curve| -> Result<Lift, Unclosed> {
-            if !lies_in_plane(curve, plane) {
+        let lift = |curve: &Curve, reach: f64| -> Result<Lift, Unclosed> {
+            if !lies_in_plane(curve, plane, 0.0, reach) {
                 return Err(Unclosed::Traced);
             }
             Ok(Lift::Exact(on_plane(curve, plane)))
@@ -429,7 +429,7 @@ fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result
     }
     for (u, circle) in &circles {
         assert!(
-            lies_in_plane(circle, plane),
+            lies_in_plane(circle, plane, 0.0, TAU),
             "a circle about the axis moved into the plane lies in it: {circle:?}"
         );
         let on_torus = Lift::Exact(PCurve::Line2(Line2::new(Vec2::new(*u, 0.0), Vec2::Y)));
@@ -457,7 +457,7 @@ fn cones(pair: Pair<'_>, x: &Cone, y: &Cone, tol: f64) -> Result<Option<Geometry
     let (_, cy) = sin_cos(y.half_angle());
     let (ds, contact) = common_directions(zx, cx, zy, cy, ANGULAR_RESOLUTION);
     let mut geometry = Geometry::default();
-    let on_y = |line: &Curve| -> Result<Lift, Unclosed> {
+    let on_y = |line: &Curve, _reach: f64| -> Result<Lift, Unclosed> {
         let Curve::Line(l) = line else {
             unreachable!("a generator is a line")
         };

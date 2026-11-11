@@ -175,7 +175,7 @@ fn bands_at(world: &World, apex: VertexId) -> Option<Vec<Band>> {
 /// surface does not hold it within the linear resolution.
 fn straight_on(surface: &Surface, curve: &Curve, length: f64) -> Option<(PCurve, f64)> {
     let (pcurve, fit) = match surface {
-        Surface::Plane(plane) => (curve.in_plane(plane)?, 0.0),
+        Surface::Plane(plane) => (curve.in_plane(plane, 0.0, length)?, 0.0),
         _ => curve.pcurve_on(surface, 0.0, length, false).ok()?,
     };
     let deviation = curve.deviation_on_surface(surface, &pcurve, 0.0, length);
@@ -218,7 +218,7 @@ fn cut_apex(world: &mut World, apex: VertexId, bands: &[Band], convex: bool, nam
         // On the sheet of the lane it follows in its loop: a cone has its seam somewhere.
         let begin = on_band.eval(0.0);
         let on_band = on_band.shifted(surface.unrolled(begin, world.lane(band.from).start_uv()) - begin);
-        let on_corner = curve.in_plane(&plane)?;
+        let on_corner = curve.in_plane(&plane, 0.0, length)?;
         let tol = floored_tolerance(larger_tolerance(
             deviation,
             larger_tolerance(start.tolerance(), end.tolerance()),

@@ -323,9 +323,6 @@ fn across_plane(plane: &Plane, b: &Surface, region: &SearchRegion, tol: f64) -> 
     let curve = moved_profile(e, p0, region, tol)?;
     let v = (p0 - e.profile().eval(0.0)).dot(n) / d.dot(n);
     let period = e.profile().period();
-    if !lies_in_plane(&curve, plane) {
-        return Err(Unclosed::Traced);
-    }
     let (t0, t1, closed) = match period {
         Some(p) if covers_period(uv.min.x, uv.max.x, p) => {
             let start = if uv.min.x.is_finite() { uv.min.x } else { 0.0 };
@@ -339,6 +336,9 @@ fn across_plane(plane: &Plane, b: &Surface, region: &SearchRegion, tol: f64) -> 
             (uv.min.x, uv.max.x, false)
         }
     };
+    if !lies_in_plane(&curve, plane, t0, t1) {
+        return Err(Unclosed::Traced);
+    }
     if !curve.bounding_box(t0, t1).intersects(&region.space) {
         return Ok(Geometry::default());
     }

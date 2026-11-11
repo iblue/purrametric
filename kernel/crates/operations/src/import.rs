@@ -678,7 +678,7 @@ fn closes_by_itself(surface: &Surface) -> bool {
 fn lane_curve(spec: &BoundarySpec, e: usize, t0: f64, t1: f64, surface: &Surface) -> Result<PCurve, IntersectionError> {
     let edge = &spec.edges[e];
     if let Surface::Plane(plane) = surface
-        && let Some(pcurve) = edge.curve.in_plane(plane)
+        && let Some(pcurve) = edge.curve.in_plane(plane, t0, t1)
     {
         return Ok(pcurve);
     }
