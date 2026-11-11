@@ -48,11 +48,12 @@
 //! basis of a fit) adds the rounding of its conversion.
 //!
 //! **No proof** ([`NoProof`]): where the box of the curve in the parameter plane leaves the domain of the surface,
-//! where the surface has no bounds of its higher derivatives over it (an analytic type without them, a guided loft
-//! across a joint of its guide, a sweep across a join of the pieces of its spine), and where those of the fourth order
-//! are not finite (a knot of a NURBS, a node of a loft, a join of the pieces of a fit within the box): no number then.
-//! A piece that lies in one piece of each surface, its nodes on the lines across which a derivative may jump, has a
-//! proof wherever its surface has bounds.
+//! where the surface has no bounds of its higher derivatives over it (a guided loft across a joint of its guide, a
+//! sweep across a join of the pieces of its spine, an extrusion of a curve without bounds), and where those of the
+//! fourth order are not finite (a knot of a NURBS, a node of a loft, a join of the pieces of a fit within the box): no
+//! number then. A piece that lies in one piece of each surface, its nodes on the lines across which a derivative may
+//! jump, has a proof wherever its surface has bounds; every type has them, the analytic ones up to their poles and
+//! apexes, across which lies no domain.
 //!
 //! Decision: here in `pm-geometry`, beside the certificate of a Taylor patch ([`crate::approximation`]). The proof
 //! rests on the bounds of the higher derivatives of the surfaces, the chain rule of a curve on a surface and the
@@ -156,8 +157,8 @@ pub enum NoProof {
     /// points stick out, or one across the apex of a cone.
     BeyondDomain,
     /// The surface has no bounds of its higher derivatives over the box ([`SurfaceEval::higher_derivative_bounds`]):
-    /// a type without them (a plane, a cylinder, a cone, a sphere), a guided loft across a joint of the chain of its
-    /// guide, a sweep across a join of the pieces of its spine, a curve without bounds as a profile.
+    /// a guided loft across a joint of the chain of its guide, a sweep across a join of the pieces of its spine, a
+    /// curve without bounds as a profile.
     NoBound,
     /// The bounds of the fourth derivatives of the surface are not finite over the box: a third derivative may jump
     /// within it, at a knot of a NURBS surface, a node of a loft or a join of the pieces of a fit.
