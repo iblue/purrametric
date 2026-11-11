@@ -1,5 +1,6 @@
-description = "A planned loop leaves every path to a probe degenerate: the sewing fails without a bug."
+description = "A planned loop left every path to a probe degenerate, and the sewing failed without a bug (Unclosed). Since the continuation of an edge ends where it comes back to its own data, the chamfer is built: the extension of an edge whose intersection is a circle of 31.4 mm asked 29.8 mm beyond its end and ran on over the edge itself, so that the sheet lay over itself; now it ends at 23.2 mm with the reason Loop, and the faces at the vertex cap the sheet before."
 
-[fails]
-feature = "Chamfer 1"
-error = "Operation.Blend.Unclosed"
+# Checked: the check of the bodies and the same result with the trace off and full (the runner); the chamfer of 0.4
+# against the edges it chamfers, 29 edges of 269.3 mm in its chains (measured in the kernel): an isosceles chamfer
+# of 0.4 on edges at right angles removes 0.08 mm³ and 0.234 mm² per mm, 21.5 mm³ and 63.0 mm² for them, against
+# 21.74 mm³ and 62.49 mm² measured (the corners and the arcs make the rest).
