@@ -4,12 +4,13 @@ use std::cmp::Ordering;
 use std::hash::Hasher;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Transform, UpperBound, Vec2, Vec3,
+    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3,
     classify, compare_exact,
 };
 
 use crate::analytic_box::{box3, plus3, segment, sweep3};
 use crate::approximation::HigherDerivativeBounds;
+use crate::bernstein::Patch;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, ParameterAxis};
@@ -193,6 +194,28 @@ impl SurfaceEval for Plane {
     /// Zero: S is linear in (u, v), every derivative of the second order and above vanishes, exactly. The searches take
     /// a plane by its exact surface, not by Taylor patches ([`Surface::has_taylor_patches`]); these bounds serve the
     /// proof of a curve on it.
+    /// The bilinear patch over `region` with the points of the plane at its corners, o + x·u + y·v: the plane itself,
+    /// which is affine. Each corner is computed on ranges, rounded outward, and stored as the middle of its ranges; the
+    /// bound of the distance is the largest reach of those ranges from their middles.
+    fn exact_piece(&self, region: Box2) -> Option<(Patch, UpperBound)> {
+        let f = &self.frame;
+        let mut patch = Patch::new(1, 1, region, false);
+        let mut reach = UpperBound::ZERO;
+        for (i, u) in [region.min.x, region.max.x].into_iter().enumerate() {
+            for (j, v) in [region.min.y, region.max.y].into_iter().enumerate() {
+                let along = |axis: Vec3, t: f64| Range::coordinates_of(axis).map(|c| c.times(Range::point(t)));
+                let (o, du, dv) = (Range::coordinates_of(f.origin()), along(f.x(), u), along(f.y(), v));
+                let corner: [Range; 3] = std::array::from_fn(|k| o[k].plus(du[k]).plus(dv[k]));
+                let middle = corner.map(|c| (c.lo() + c.hi()) / 2.0);
+                let off: [Range; 3] = std::array::from_fn(|k| Range::point(corner[k].reach_from(middle[k]).value()));
+                reach = reach.larger(UpperBound::length_over(off));
+                let at = patch.index(i, j);
+                patch.points[at] = Vec3::new(middle[0], middle[1], middle[2]);
+            }
+        }
+        Some((patch, reach))
+    }
+
     fn higher_derivative_bounds(&self, _region: Box2) -> Option<HigherDerivativeBounds> {
         Some(HigherDerivativeBounds {
             third: [UpperBound::ZERO; 4],

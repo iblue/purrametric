@@ -305,6 +305,19 @@ impl NurbsSurface {
     /// assert!(point.dist(s.eval(0.3, 0.6)) < 1e-15);
     /// ```
     pub fn exact_patch(&self, region: Box2) -> Option<Patch> {
+        let (pu, pv) = self.single_piece(region)?;
+        let mut patch = self.patch(&pu, &pv);
+        // The part of a periodic direction lies in the range of the knots; the polynomial is the same over the region.
+        patch.region = region;
+        Some(patch)
+    }
+
+    /// The pieces in u and in v of positive width that `region` meets, where it meets one in each direction and both
+    /// are bounded: the one piece of the surface `region` lies in; empty otherwise.
+    ///
+    /// # Cost
+    /// The pieces of both axes over `region`; two short lists.
+    fn single_piece(&self, region: Box2) -> Option<(Piece, Piece)> {
         let [au, av] = self.axes();
         let wide = |p: &Piece| {
             let (a, b) = p.part();
@@ -325,13 +338,7 @@ impl NurbsSurface {
         let ([pu], [pv]) = (along_u.as_slice(), along_v.as_slice()) else {
             return None;
         };
-        if !pu.is_bounded() || !pv.is_bounded() {
-            return None;
-        }
-        let mut patch = self.patch(pu, pv);
-        // The part of a periodic direction lies in the range of the knots; the polynomial is the same over the region.
-        patch.region = region;
-        Some(patch)
+        (pu.is_bounded() && pv.is_bounded()).then_some((*pu, *pv))
     }
 
     /// The control point (i, j), indices of periodic directions taken modulo the count.
@@ -1323,6 +1330,16 @@ impl SurfaceEval for NurbsSurface {
             });
         });
         Some(bound)
+    }
+
+    /// The piece of the surface that holds `region`, whole over its knot intervals, as extracted from the control
+    /// points; the surface is that piece over it, so the bound of the distance is 0. Empty where `region` meets more
+    /// than one piece in a direction or a ray, and where it lies a period beyond the range of the knots, where the
+    /// rectangle of the piece moved by the period would round.
+    fn exact_piece(&self, region: Box2) -> Option<(Patch, UpperBound)> {
+        let (pu, pv) = self.single_piece(region)?;
+        let unmoved = |shift: f64| compare_exact(shift, 0.0, "a shift by whole periods, 0 or not") == Ordering::Equal;
+        (unmoved(pu.shift) && unmoved(pv.shift)).then(|| (self.whole_patch(&pu, &pv), UpperBound::ZERO))
     }
 
     /// The largest bounds of the mixed derivatives of the pieces over `region` ([`Patch::derivative_bounds_to_fourth`]:

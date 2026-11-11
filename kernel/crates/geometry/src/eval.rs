@@ -14,6 +14,7 @@ use pm_numerics::{
 
 use crate::analytic_box::box3;
 use crate::approximation::HigherDerivativeBounds;
+use crate::bernstein::Patch;
 use crate::chart::Chart;
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, PCurveDerivatives, SurfaceDerivatives};
@@ -602,6 +603,23 @@ pub trait SurfaceEval {
     /// # Cost
     /// Per type one pass over the parts of `region`, as for [`SurfaceEval::derivative_bounds`].
     fn higher_derivative_bounds(&self, _region: Box2) -> Option<HigherDerivativeBounds> {
+        None
+    }
+
+    /// The surface over `region` as one polynomial or rational patch in Bernstein form, whole (not cut to `region`, so
+    /// that no subdivision rounds its points), whose rectangle holds `region`, with a bound of how far the surface
+    /// lies from the patch over it: the rounding of the points where the type computes them; 0 for a piece of a NURBS
+    /// surface as extracted from its control points (the rounding of the extraction is not added, as for its exact
+    /// approximations). Empty where the type has no such patch over `region` (the default): a region across a knot,
+    /// every type that is no polynomial or rational map of its parameters. For the proof of a curve on the surface,
+    /// whose deviation from it is then itself a polynomial ([`crate::PieceOnSurface`]).
+    ///
+    /// # Preconditions
+    /// `region` lies in the domain, is bounded and has a width in both directions.
+    ///
+    /// # Cost
+    /// Per type the extraction of one piece, no allocation beyond what the type needs to find its pieces.
+    fn exact_piece(&self, _region: Box2) -> Option<(Patch, UpperBound)> {
         None
     }
 

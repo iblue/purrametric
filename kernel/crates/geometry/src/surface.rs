@@ -169,6 +169,10 @@ impl SurfaceEval for Surface {
         each!(self, s => s.higher_derivative_bounds(region))
     }
 
+    fn exact_piece(&self, region: Box2) -> Option<(Patch, UpperBound)> {
+        each!(self, s => s.exact_piece(region))
+    }
+
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         each!(self, s => s.spans(region))
     }
