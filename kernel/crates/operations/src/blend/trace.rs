@@ -1157,7 +1157,12 @@ fn extended_lanes(e: EdgeRef<'_>, extended: &CurveContinuation) -> Option<[PCurv
 /// # Cost
 /// One evaluation of the first derivative; where the data end within the reach, the continuation of the edge up to
 /// it and the joins.
-fn beyond_vertex(e: EdgeRef<'_>, s_v: f64, length: f64, at_start: bool) -> Option<(CurveContinuation, (f64, f64))> {
+pub(super) fn beyond_vertex(
+    e: EdgeRef<'_>,
+    s_v: f64,
+    length: f64,
+    at_start: bool,
+) -> Option<(CurveContinuation, (f64, f64))> {
     let reach = e.curve().parameter_reach(s_v, length);
     let target = if at_start { s_v - reach } else { s_v + reach };
     let own = || {

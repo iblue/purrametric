@@ -30,11 +30,10 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::settle_uncertain;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, Hints, SearchRegion};
-use pm_geometry::{BlendSection, CurveEval, PCurve, PCurveEval, SurfaceEval};
+use pm_geometry::{BlendSection, Carrier, CurveEval, PCurve, PCurveEval, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_with_tolerance, floored_tolerance,
@@ -45,6 +44,7 @@ use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, LaneId, VertexId
 
 use super::definition::Chain;
 use super::stitch::{PlannedLane, align, merge_extension};
+use super::trace::beyond_vertex;
 
 /// How far the search for a sharp edge goes beyond the round on top of it, as a multiple of the radius of the round:
 /// the sharp vertex lies r · tan(θ/2) beyond the end of the contact curve, with θ the turning angle of the faces, and
@@ -311,12 +311,23 @@ fn sharp_vertex(
     let e = world.edge(edge);
     let at_start = e.start().map(|v| v.id()) == Some(p);
     let (t_p, _) = e.leaving(p);
-    let range = e.curve().defined_reach(t_p, SHARP_EDGE_REACH * radius, at_start)?;
+    // The edge grows beyond p along its curve, or along its continuation where its data end before the reach, with
+    // the curves of its lanes, as the sheet of a blend grows along an edge ([`beyond_vertex`]).
+    let (along, range) = beyond_vertex(e, t_p, SHARP_EDGE_REACH * radius, at_start)?;
     let other = world.face(beyond);
     let tol = floored_tolerance(e.tolerance());
     let region = other.surface().grown_range(other.uv_box(), SHARP_EDGE_REACH * radius);
-    let hits = e
-        .intersect_surface(other.surface(), range.0, range.1, region, tol)
+    let carriers: Vec<Carrier<'_>> = e
+        .lanes()
+        .zip(&along.pcurves)
+        .map(|(lane, pcurve)| Carrier {
+            surface: lane.face().surface(),
+            pcurve: pcurve.clone(),
+        })
+        .collect();
+    let hits = along
+        .curve
+        .intersect_surface_knowing(other.surface(), range.0, range.1, region, tol, &carriers)
         .ok()?;
     let from_p = |t: f64| (t - t_p).abs();
     let hit = hits.points.iter().min_by(|a, b| {
@@ -347,20 +358,13 @@ fn sharp_vertex(
     };
     work.stands_for.entry(vertex).or_insert(p);
     let e = world.edge(edge);
-    let grown = if at_start { (t, e.t1()) } else { (e.t0(), t) };
-    let held = if at_start { e.t1() } else { e.t0() };
-    let mut pcurves = BTreeMap::new();
-    let mut tol = tol;
-    for lane in e.lanes() {
-        let face = lane.face();
-        let (pcurve, deviation) = e
-            .curve()
-            .continued_pcurve(face.surface(), lane.pcurve(), grown, held, tol)
-            .ok()?;
-        tol = larger_tolerance(tol, deviation);
-        pcurves.insert(face.id(), pcurve);
-    }
-    let (curve, name, smooth) = (e.curve().clone(), e.name().cloned(), e.is_smooth());
+    // The curves of the lanes are those of the curve along which the edge grows: no fit.
+    let pcurves: BTreeMap<FaceId, PCurve> = e
+        .lanes()
+        .zip(&along.pcurves)
+        .map(|(lane, pcurve)| (lane.face().id(), pcurve.clone()))
+        .collect();
+    let (curve, name, smooth) = (along.curve.clone(), e.name().cloned(), e.is_smooth());
     let range = if at_start { (t, t_p) } else { (t_p, t) };
     let (start, end) = if at_start { (vertex, p) } else { (p, vertex) };
     let grown_edge = world.add_edge(curve, range.0, range.1, Some(start), Some(end), Some(tol), name);
