@@ -5,11 +5,12 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2,
+    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, UpperBound, Vec2, Vec3, atan2,
     ball_half_angle, classify, compare_exact, cos_sin_derivative, largest_exact, sin_cos,
 };
 
 use crate::analytic_box::{box3, conic_box, union3};
+use crate::approximation::HigherDerivativeBounds;
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
@@ -335,6 +336,28 @@ impl SurfaceEval for Sphere {
         Some(Vec2::new(self.radius * cosine.largest_magnitude(), self.radius))
     }
 
+    /// In closed form: S = o + ρ·(cos v·r(u) + sin v·z), so ∂uⁱ ∂vʲ S = ρ·cos⁽ʲ⁾(v)·r⁽ⁱ⁾(u) for i ≥ 1, ±ρ cos v or
+    /// ±ρ sin v times ±cos u·x ± sin u·y, and ρ·(cos⁽ʲ⁾(v)·r(u) + sin⁽ʲ⁾(v)·z) for i = 0, a unit combination of the axes.
+    /// With B the stretch of the axes ([`Frame::stretch_bound`], 1 up to their rounding): |∂vʲ S| ≤ ρ·B, and for
+    /// i ≥ 1 ρ·B times the largest |cos v| (j even) or |sin v| (j odd) over [v0, v1] ([`Wave::enclosure`], rounded
+    /// outward), so that the derivatives along the parallels shrink towards a pole. Finite everywhere, also at the
+    /// poles, where the map of the parameters stays smooth and only the normal fails; beyond them lies no domain, where
+    /// no region is asked. A sphere enters an intersection by its closed forms and its signed distance and has no
+    /// Taylor patches ([`Surface::approximate`]); these bounds serve the proof of a curve on it.
+    fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
+        let (v0, v1) = (region.min.y, region.max.y);
+        let largest = |wave: Wave| UpperBound::new(wave.enclosure(v0, v1).largest_magnitude());
+        let whole = UpperBound::new(self.radius) * self.frame.stretch_bound();
+        let (even, odd) = (
+            whole * largest(Wave::new(0.0, 1.0, 0.0)),
+            whole * largest(Wave::new(0.0, 0.0, 1.0)),
+        );
+        Some(HigherDerivativeBounds {
+            third: [whole, even, odd, even],
+            fourth: [whole, odd, even, odd, even],
+        })
+    }
+
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         match axis {
@@ -439,6 +462,26 @@ mod tests {
     use super::*;
     use crate::domain::SurfaceSide;
     use crate::test_support::*;
+
+    #[test]
+    fn the_bounds_of_the_higher_derivatives_of_a_sphere_hold_up_to_its_poles_and_it_takes_no_patches() {
+        let s = sphere();
+        for (u0, u1, v0, v1) in [
+            (0.1, 0.4, -0.3, 0.8),
+            (0.0, TAU, -FRAC_PI_2, FRAC_PI_2),
+            (2.0, 2.05, FRAC_PI_2 - 0.05, FRAC_PI_2),
+            (5.0, 5.3, -FRAC_PI_2, -1.2),
+        ] {
+            check_higher_derivative_bounds(&s, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+        }
+        // Towards a pole the derivatives along the parallels shrink with cos v.
+        let near = s
+            .higher_derivative_bounds(Box2::new(Vec2::new(2.0, FRAC_PI_2 - 0.05), Vec2::new(2.05, FRAC_PI_2)))
+            .expect("bounds of a sphere");
+        assert!(near.fourth[4].value() < 0.06 * s.radius && near.fourth[0].value() >= s.radius);
+        let r = Box2::new(Vec2::new(0.1, -0.3), Vec2::new(0.4, 0.8));
+        assert!(Surface::Sphere(s).approximate(r).is_none());
+    }
 
     fn sphere() -> Sphere {
         Sphere::new(

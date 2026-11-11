@@ -7,8 +7,9 @@ use std::cmp::Ordering;
 use std::hash::Hasher;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box3, Comparison, JetScalar, LINEAR_RESOLUTION, Mat3, Range, Transform, Vec2, Vec3,
-    atan2, ball_half_angle, classify, compare_exact, cos_sin_derivative, larger_exact, largest_exact, sin_cos,
+    ANGULAR_RESOLUTION, BitHash, Box3, Comparison, JetScalar, LINEAR_RESOLUTION, Mat3, Range, Transform, UpperBound,
+    Vec2, Vec3, atan2, ball_half_angle, classify, compare_exact, cos_sin_derivative, larger_exact, largest_exact,
+    sin_cos,
 };
 
 /// A coordinate system in space: an origin and three unit axes, pairwise perpendicular.
@@ -123,6 +124,40 @@ impl Frame {
     /// True if the frame is left-handed, z = −(x × y), after a reflection.
     pub fn is_mirrored(&self) -> bool {
         self.mirrored
+    }
+
+    /// An upper bound of |a·x + b·y + c·z| for every unit vector (a, b, c): the largest singular value of the axes as
+    /// stored, 1 up to their rounding and the tolerance of their invariant. With A the matrix of the axes,
+    /// |A w|² = wᵀ G w ≤ λ_max(G) |w|² for the Gram matrix G = Aᵀ A, and by the theorem of Gershgorin λ_max(G) ≤
+    /// max_i (G_ii + Σ_{j≠i} |G_ij|); every scalar product on ranges, rounded outward, the root up. E.g. the length of
+    /// every derivative of the radial direction cos u · x + sin u · y, or of cos v · r(u) + sin v · z, which bound the
+    /// derivatives of the analytic surfaces of revolution.
+    ///
+    /// # Returns
+    /// The bound, exactly 1 for axes that are exactly unit and perpendicular.
+    ///
+    /// # Cost
+    /// Nine scalar products on ranges and a root.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let exact = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    /// assert_eq!(exact.stretch_bound().value(), 1.0);
+    /// let oblique = Frame::new(Vec3::ZERO, Vec3::new(0.0, 0.6, 0.8), Vec3::new(1.0, 0.3, 0.1)).expect("a frame");
+    /// assert!(oblique.stretch_bound().value() >= 1.0 && oblique.stretch_bound().value() < 1.0 + 1e-14);
+    /// ```
+    pub fn stretch_bound(&self) -> UpperBound {
+        let axes = [self.x, self.y, self.z].map(Range::coordinates_of);
+        let dot = |a: &[Range; 3], b: &[Range; 3]| a[0].times(b[0]).plus(a[1].times(b[1])).plus(a[2].times(b[2]));
+        let row = |i: usize| -> UpperBound {
+            axes.iter()
+                .map(|other| UpperBound::new(dot(&axes[i], other).largest_magnitude()))
+                .sum()
+        };
+        (0..3).map(row).fold(UpperBound::ZERO, UpperBound::larger).root()
     }
 
     /// σ of the formulas of the analytic types: 1 for a right-handed frame, −1 for a mirrored one. The normal of a
@@ -599,6 +634,45 @@ mod tests {
     use pm_numerics::Mat3;
 
     use super::*;
+
+    #[test]
+    fn the_stretch_bound_holds_every_unit_combination_of_the_axes() {
+        // Against dense samples of unit vectors, the general case of the bound, for oblique, transformed and mirrored
+        // frames; exactly 1 for the axes of space.
+        let frames = [
+            Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("a frame"),
+            Frame::new(Vec3::ZERO, Vec3::new(0.0, 0.6, 0.8), Vec3::new(1.0, 0.3, 0.1)).expect("a frame"),
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X)
+                .expect("a frame")
+                .transformed(&Transform::from_rotation(Vec3::new(1.0, 2.0, 3.0), 0.7)),
+            Frame::new(Vec3::ZERO, Vec3::new(0.3, 0.1, 1.0), Vec3::Y)
+                .expect("a frame")
+                .transformed(&Transform::from_reflection(Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0))),
+        ];
+        for f in frames {
+            let bound = f.stretch_bound().value();
+            assert!(bound >= 1.0 && bound < 1.0 + 1e-14, "{bound}");
+            for i in 0..=32 {
+                for j in 0..=32 {
+                    let (theta, phi) = (
+                        std::f64::consts::PI * i as f64 / 32.0,
+                        4.0 * FRAC_PI_2 * j as f64 / 32.0,
+                    );
+                    let ((st, ct), (sp, cp)) = (sin_cos(theta), sin_cos(phi));
+                    let w = Vec3::new(st * cp, st * sp, ct);
+                    let image = f.x() * w.x + f.y() * w.y + f.z() * w.z;
+                    assert!(image.length() <= bound * (1.0 + 1e-15), "{image:?} for {w:?}");
+                }
+            }
+        }
+        assert_eq!(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X)
+                .expect("a frame")
+                .stretch_bound()
+                .value(),
+            1.0
+        );
+    }
 
     #[test]
     fn the_local_coordinates_over_numbers_are_those_of_the_frame_and_over_ranges_hold_them() {

@@ -479,7 +479,9 @@ impl CurveEval for SurfaceCurve {
     /// the middle of the box and the bounds of the third ones ([`second_derivative_bounds`]), of the third and the
     /// fourth ones ([`SurfaceEval::higher_derivative_bounds`]). A line in the parameter plane asks for the derivatives
     /// of the surface along its direction only. Empty where the curve in the parameter plane or the surface has no
-    /// bounds over the box.
+    /// bounds over the box, and on a surface the searches do not take by Taylor patches
+    /// ([`Surface::has_taylor_patches`]): a curve on a plane, a cylinder, a cone or a sphere stays on the ways of those
+    /// surfaces, whose closed forms decide it.
     ///
     /// Decision: the bounds of the surface over the box of the curve in the parameter plane, the region the chain rule
     /// needs, not over its spans: the box of a span of the curve is all the bounds can know of where it runs. Rejected:
@@ -493,6 +495,9 @@ impl CurveEval for SurfaceCurve {
     /// region about as wide as the piece is long, which shrinks with the piece. Rejected: a width of the parameter
     /// resolution, whose hodographs would carry the rounding of the coefficients divided by it.
     fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
+        if !self.surface.has_taylor_patches() {
+            return None;
+        }
         let inner = self.pcurve.derivative_bounds_to_fourth(t0, t1)?;
         let region = self.pcurve.bounding_box(t0, t1).with_width()?;
         let first = self.surface.derivative_bounds(region)?;

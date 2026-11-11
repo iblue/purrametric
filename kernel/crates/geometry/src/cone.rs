@@ -6,11 +6,12 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, classify,
-    compare_exact, compare_with_tolerance, larger_exact, sin_cos,
+    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3,
+    classify, compare_exact, compare_with_tolerance, larger_exact, sin_cos,
 };
 
 use crate::analytic_box::{box3, conic_box, union3};
+use crate::approximation::HigherDerivativeBounds;
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
@@ -268,6 +269,29 @@ impl SurfaceEval for Cone {
         Some(Vec2::new(rho, 1.0))
     }
 
+    /// In closed form: S = o + ρ(v)·r(u) + v·cos α·z with ρ(v) = r + v·sin α (the sine as the evaluation computes it),
+    /// so ∂uⁱ S = ρ(v)·r⁽ⁱ⁾(u), ∂uⁱ ∂v S = sin α·r⁽ⁱ⁾(u) for i ≥ 1, and every derivative with v twice vanishes. r⁽ⁱ⁾(u)
+    /// is ±cos u·x ± sin u·y, at most as long as the axes stretch a unit vector ([`Frame::stretch_bound`]):
+    /// |∂u³ S|, |∂u⁴ S| ≤ max |ρ(v)| over [v0, v1] (at an end, ρ is linear; on ranges, rounded outward) times that,
+    /// |∂u² ∂v S|, |∂u³ ∂v S| ≤ sin α times that, the rest 0. Finite everywhere, also at the apex, where the map of the
+    /// parameters stays smooth and only the normal fails; beyond the apex lies the other nappe, outside the domain,
+    /// where no region is asked. A cone enters an intersection by its closed forms and its signed distance and has no
+    /// Taylor patches ([`Surface::approximate`]); these bounds serve the proof of a curve on it.
+    fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
+        let (s, _) = sin_cos(self.half_angle);
+        let rho = Range::new(region.min.y, region.max.y)
+            .scaled(s)
+            .plus(Range::point(self.radius))
+            .largest_magnitude();
+        let stretch = self.frame.stretch_bound();
+        let (along, across) = (UpperBound::new(rho) * stretch, UpperBound::new(s) * stretch);
+        let zero = UpperBound::ZERO;
+        Some(HigherDerivativeBounds {
+            third: [zero, zero, across, along],
+            fourth: [zero, zero, zero, across, along],
+        })
+    }
+
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         let (s, c) = sin_cos(self.half_angle);
@@ -360,6 +384,25 @@ mod tests {
     use super::*;
     use crate::domain::SurfaceSide;
     use crate::test_support::*;
+
+    #[test]
+    fn the_bounds_of_the_higher_derivatives_of_a_cone_hold_up_to_its_apex_and_it_takes_no_patches() {
+        let c = cone();
+        let apex = c
+            .domain(Box2::new(Vec2::new(0.0, -100.0), Vec2::new(1.0, 0.0)))
+            .range
+            .min
+            .y;
+        for (u0, u1, v0, v1) in [
+            (0.1, 0.4, -1.0, 2.0),
+            (0.0, TAU, apex, 3.0),
+            (2.0, 2.05, apex, apex + 0.05),
+        ] {
+            check_higher_derivative_bounds(&c, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+        }
+        let r = Box2::new(Vec2::new(0.1, -1.0), Vec2::new(0.4, 2.0));
+        assert!(Surface::Cone(c).approximate(r).is_none());
+    }
 
     fn cone() -> Cone {
         Cone::new(

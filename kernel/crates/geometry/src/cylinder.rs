@@ -4,9 +4,12 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec2, Vec3, classify, compare_exact};
+use pm_numerics::{
+    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Transform, UpperBound, Vec2, Vec3, classify, compare_exact,
+};
 
 use crate::analytic_box::{box3, conic_box, plus3, sweep3};
+use crate::approximation::HigherDerivativeBounds;
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
@@ -169,6 +172,20 @@ impl SurfaceEval for Cylinder {
         Some(Vec2::new(self.radius, 1.0))
     }
 
+    /// In closed form: S = o + ρ·r(u) + v·z, so ∂uⁱ S = ρ·r⁽ⁱ⁾(u) and every derivative of the second order and above
+    /// with a v vanishes. r⁽ⁱ⁾(u) is ±cos u·x ± sin u·y, at most as long as the axes stretch a unit vector
+    /// ([`Frame::stretch_bound`], 1 up to their rounding): |∂u³ S| and |∂u⁴ S| ≤ ρ times that, rounded up, the rest 0.
+    /// Finite everywhere. A cylinder enters an intersection by its closed forms and its signed distance and has no
+    /// Taylor patches ([`Surface::approximate`]); these bounds serve the proof of a curve on it.
+    fn higher_derivative_bounds(&self, _region: Box2) -> Option<HigherDerivativeBounds> {
+        let along = UpperBound::new(self.radius) * self.frame.stretch_bound();
+        let zero = UpperBound::ZERO;
+        Some(HigherDerivativeBounds {
+            third: [zero, zero, zero, along],
+            fourth: [zero, zero, zero, zero, along],
+        })
+    }
+
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         Some(match axis {
@@ -242,6 +259,16 @@ impl BitHash for Cylinder {
 mod tests {
     use super::*;
     use crate::test_support::*;
+
+    #[test]
+    fn the_bounds_of_the_higher_derivatives_of_a_cylinder_hold_and_it_takes_no_patches() {
+        let c = cylinder();
+        for (u0, u1, v0, v1) in [(0.1, 0.4, -1.0, 2.0), (0.0, TAU, -5.0, 5.0), (2.0, 2.01, 0.3, 0.31)] {
+            check_higher_derivative_bounds(&c, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+        }
+        let r = Box2::new(Vec2::new(0.1, -1.0), Vec2::new(0.4, 2.0));
+        assert!(Surface::Cylinder(c).approximate(r).is_none());
+    }
 
     fn cylinder() -> Cylinder {
         Cylinder::new(
