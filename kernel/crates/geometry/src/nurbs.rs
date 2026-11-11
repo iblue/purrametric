@@ -38,8 +38,8 @@ use pm_cache::KeyedCache;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Range, SolveError,
-    Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, larger_exact,
-    largest_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
+    Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, equal_exact,
+    larger_exact, largest_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::bernstein::{Coordinates, SEGMENT_CAPACITY, Segment, cone_of, derivative_coefficient_ranges, length_of};
@@ -797,16 +797,21 @@ impl<P: InnerProductSpace> Nurbs<P> {
         }
     }
 
-    /// The knot interval `span` (of the range, periodic in [0, N)) in Bernstein form.
-    fn extracted(&self, span: usize) -> Segment<P> {
-        let kept = self.extractions.0.get_or_build(span, || {
+    /// The kept Bernstein points (and weights) of the knot interval `span` ([`Extractions`]), extracted on first use.
+    fn kept(&self, span: usize) -> Kept<P> {
+        self.extractions.0.get_or_build(span, || {
             let s = self.extract(span);
             let n = s.degree + 1;
             Kept {
                 points: s.points[..n].into(),
                 weights: s.rational.then(|| s.weights[..n].into()),
             }
-        });
+        })
+    }
+
+    /// The knot interval `span` (of the range, periodic in [0, N)) in Bernstein form.
+    fn extracted(&self, span: usize) -> Segment<P> {
+        let kept = self.kept(span);
         let (a, b) = (self.knots.knot(span as isize), self.knots.knot(span as isize + 1));
         let mut segment = Segment::empty(self.knots.degree(), a, b, kept.weights.is_some());
         segment.points[..kept.points.len()].copy_from_slice(&kept.points);
@@ -888,6 +893,85 @@ impl<P: InnerProductSpace> Nurbs<P> {
                         P::ZERO,
                     );
                 }
+            }
+        });
+        reach
+    }
+
+    /// Visits the points of the hulls of the pieces of the curve over [t0, t1] ([`Nurbs::pieces`]), each moved by its
+    /// shift: the same points as the hulls of those pieces. Of a whole knot interval of a curve that is not rational
+    /// they are its kept Bernstein points themselves ([`Extractions`]), read in place; a piece is built only for an
+    /// interval cut by the range, for a rational one, a transition or a ray.
+    ///
+    /// Decision: the boxes of a curve from the kept points of its intervals, not from a piece built per interval. A
+    /// projection onto a curve asks the boxes of all its spans ([`CurveEval::span_boxes`]), and the data of an
+    /// intersection have hundreds; building a piece of 0.7 KB twice per span (the interval copied out of the store, then
+    /// cut to the part, which a whole interval leaves as it is) made the boxes of the part tests that project most a
+    /// sixth of their time. The points are the same, so are the boxes, to the bit.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1; a periodic range is finite.
+    ///
+    /// # Cost
+    /// O(degree) per knot interval and a lookup in the store; a piece of the stack per cut interval.
+    pub(crate) fn hull_points(&self, t0: f64, t1: f64, mut visit: impl FnMut(P)) -> Reach {
+        let rational = !self.weights.is_empty();
+        let axis = self.axis();
+        let (t0, t1) = match self.period() {
+            Some(period) if covers_period(t0, t1, period) => {
+                let (k0, _) = self.knots.range();
+                (k0, k0 + period)
+            }
+            _ => (t0, t1),
+        };
+        let mut reach = Reach::Bounded;
+        axis.pieces(t0, t1, |piece| {
+            let (a, b) = piece.part();
+            if let Kind::Interval(span) = piece.kind {
+                let shift = self.winding * piece.turn;
+                let whole = equal_exact(
+                    &(a, b),
+                    &(self.knots.knot(span as isize), self.knots.knot(span as isize + 1)),
+                    "a part of an interval against its knots, which a whole interval takes as they are",
+                );
+                if whole && !rational {
+                    for &p in self.kept(span).points.iter() {
+                        visit(p + shift);
+                    }
+                } else {
+                    for p in self.extracted(span).subdivided(a, b).hull() {
+                        visit(p + shift);
+                    }
+                }
+                return;
+            }
+            let s = match piece.kind {
+                Kind::Interval(_) => unreachable!("an interval is visited above"),
+                Kind::Transition(end) => {
+                    let e = self.extension(end);
+                    let q = e.transition();
+                    match end {
+                        End::Min => {
+                            Segment::polynomial(axis.end(end) - e.length, axis.end(end), &[q[3], q[2], q[1], q[0]])
+                        }
+                        End::Max => Segment::polynomial(axis.end(end), axis.end(end) + e.length, &q),
+                    }
+                }
+                Kind::Ray(_) => {
+                    if !piece.is_bounded() {
+                        reach = Reach::Unbounded;
+                    }
+                    let (a, b) = piece.representative().part();
+                    Segment::polynomial(a, b, &[self.eval(a), self.eval(b)])
+                }
+            };
+            let (a, b) = if matches!(piece.kind, Kind::Ray(_)) {
+                piece.representative().part()
+            } else {
+                (a, b)
+            };
+            for p in s.subdivided(a, b).hull() {
+                visit(p);
             }
         });
         reach
@@ -1484,9 +1568,7 @@ impl CurveEval for NurbsCurve {
     /// extraction and the subdivision; unbounded where a ray reaches to infinity.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box3 {
         let mut b = Box3::empty();
-        let reach = self.pieces(t0, t1, |s, shift| {
-            b = b.union(&Box3::from_points(s.hull().map(|p| p + shift)));
-        });
+        let reach = self.hull_points(t0, t1, |p| b = b.union(&Box3::from_points([p])));
         match reach {
             Reach::Bounded => b.expanded(LINEAR_RESOLUTION),
             Reach::Unbounded => Box3::new(
@@ -1500,20 +1582,18 @@ impl CurveEval for NurbsCurve {
     /// where a ray reaches to infinity.
     fn extent_along(&self, t0: f64, t1: f64, d: Vec3) -> (f64, f64) {
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        let reach = self.pieces(t0, t1, |s, shift| {
-            for p in s.hull() {
-                let x = (p + shift).dot(d);
-                lo = smaller_exact(
-                    lo,
-                    x,
-                    "extents of the hulls, the outermost of which bound them; a tie changes nothing",
-                );
-                hi = larger_exact(
-                    hi,
-                    x,
-                    "extents of the hulls, the outermost of which bound them; a tie changes nothing",
-                );
-            }
+        let reach = self.hull_points(t0, t1, |p| {
+            let x = p.dot(d);
+            lo = smaller_exact(
+                lo,
+                x,
+                "extents of the hulls, the outermost of which bound them; a tie changes nothing",
+            );
+            hi = larger_exact(
+                hi,
+                x,
+                "extents of the hulls, the outermost of which bound them; a tie changes nothing",
+            );
         });
         match reach {
             Reach::Bounded => {
@@ -1603,9 +1683,7 @@ impl PCurveEval for NurbsCurve2 {
     /// coordinate; unbounded where a ray reaches to infinity.
     fn bounding_box(&self, t0: f64, t1: f64) -> Box2 {
         let mut b = Box2::empty();
-        let reach = self.pieces(t0, t1, |s, shift| {
-            b = b.union(&Box2::from_points(s.hull().map(|p| p + shift)));
-        });
+        let reach = self.hull_points(t0, t1, |p| b = b.union(&Box2::from_points([p])));
         match reach {
             Reach::Bounded => {
                 let size = largest_exact(
@@ -2031,6 +2109,44 @@ mod tests {
             h.finish()
         };
         assert_eq!(hash(&used), hash(&fresh));
+    }
+
+    #[test]
+    fn the_hull_of_kept_intervals_is_that_of_the_pieces_to_the_bit() {
+        // The box from the kept points of whole intervals (the special case) against the hulls of the pieces built and
+        // cut to the range (the general case), over ranges of whole intervals, of cut ones and of a mix; and the same
+        // again after other questions of the curve.
+        let curve = NurbsCurve::from_c2_quintics(
+            &[0.0, 1.0, 3.0, 3.5],
+            &[
+                parabola_piece(0.0, 1.0),
+                parabola_piece(1.0, 3.0),
+                parabola_piece(3.0, 3.5),
+            ],
+            None,
+        )
+        .expect("regular");
+        let by_pieces = |t0: f64, t1: f64| {
+            let mut b = Box3::empty();
+            curve.pieces(t0, t1, |s, shift| {
+                b = b.union(&Box3::from_points(s.hull().map(|p| p + shift)))
+            });
+            b.expanded(LINEAR_RESOLUTION)
+        };
+        let ranges = [(0.0, 3.5), (1.0, 3.0), (0.2, 2.7), (0.5, 0.9), (3.0, 3.5)];
+        let first: Vec<Box3> = ranges
+            .iter()
+            .map(|&(a, b)| CurveEval::bounding_box(&curve, a, b))
+            .collect();
+        for (&(a, b), got) in ranges.iter().zip(&first) {
+            assert_eq!(*got, by_pieces(a, b), "[{a}, {b}]");
+        }
+        curve.derivatives_at(2.2, 3);
+        let again: Vec<Box3> = ranges
+            .iter()
+            .map(|&(a, b)| CurveEval::bounding_box(&curve, a, b))
+            .collect();
+        assert_eq!(again, first);
     }
 
     /// The Bézier points over [a, b] of the parabola (t, t², 0) raised to degree 5: the blossoms at a taken 5 − k
