@@ -1979,8 +1979,10 @@ pub(crate) struct TracedBranch {
     /// Per end of the branch (behind, ahead): the length in t of the zone at a singular end in which the surfaces
     /// only touch within the tolerance; empty where they cut across up to the end.
     zones: [Option<TouchZone>; 2],
-    ahead: ChainCache<GuideChunk>,
-    behind: ChainCache<GuideChunk>,
+    /// The chunks of the guide per direction, shared with a branch made from this one by other zones where they leave
+    /// the guide in that direction the same ([`TracedBranch::with_touch_zones`]).
+    ahead: Arc<ChainCache<GuideChunk>>,
+    behind: Arc<ChainCache<GuideChunk>>,
     pieces_ahead: ChainCache<PieceChunk>,
     pieces_behind: ChainCache<PieceChunk>,
     closure: Cache<Closure>,
@@ -3446,8 +3448,8 @@ impl TracedBranch {
             closed,
             returns_to: None,
             zones,
-            ahead: ChainCache::new(),
-            behind: ChainCache::new(),
+            ahead: Arc::new(ChainCache::new()),
+            behind: Arc::new(ChainCache::new()),
             pieces_ahead: ChainCache::new(),
             pieces_behind: ChainCache::new(),
             closure: Cache::new(),
@@ -3465,15 +3467,33 @@ impl TracedBranch {
     /// A creator that knows a crossing before it traces a branch towards it gives the zone with its end fixed from the
     /// start: the guide then ends there also where tracing passes the crossing (see [`TouchZone::end`]).
     ///
+    /// Decision: in a direction where neither branch fixes the end of its zone, or both fix the same zone, the guide
+    /// is the same (only a fixed end moves where it ends), and the new branch shares the chunks of this one there
+    /// instead of tracing them again: a branch of a blend and a plane traced its guide over [−25.3, 0] a second time
+    /// for a zone of 0.005 at its other end (arc-slot r27, Fillet 20: 169 of 505 marching steps). The pieces are
+    /// built anew, since the zones change them.
+    ///
     /// # Preconditions
     /// The branch is open; a zone only at an end where it runs into a singular point or passes the fixed end of the
     /// zone within its length, that end on both surfaces within the tolerance.
+    ///
+    /// # Cost
+    /// Two pointers where the guide is shared; nothing traced.
     pub(crate) fn with_touch_zones(&self, zones: [Option<TouchZone>; 2]) -> TracedBranch {
         assert!(!self.closed, "zones of touch belong to an open branch");
-        TracedBranch {
+        let mut zoned = TracedBranch {
             returns_to: self.returns_to,
             ..TracedBranch::defined(self.pair.clone(), self.seed, false, zones)
+        };
+        // The guide depends on a zone only through its fixed end (and then its length).
+        let fixed = |zone: Option<TouchZone>| zone.filter(|z| z.end.is_some());
+        if fixed(self.zones[Direction::Behind.index()]) == fixed(zones[Direction::Behind.index()]) {
+            zoned.behind = Arc::clone(&self.behind);
         }
+        if fixed(self.zones[Direction::Ahead.index()]) == fixed(zones[Direction::Ahead.index()]) {
+            zoned.ahead = Arc::clone(&self.ahead);
+        }
+        zoned
     }
 
     /// The zones of touch at the ends (behind, ahead), see [`TracedBranch::with_touch_zones`].

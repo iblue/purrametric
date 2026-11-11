@@ -395,6 +395,52 @@ fn a_zone_of_touch_traces_towards_the_other_end_only_up_to_its_border() {
     }
 }
 
+#[test]
+fn a_branch_with_zones_shares_the_guide_it_leaves_the_same_and_has_the_bits_of_one_traced_anew() {
+    // The crossed cylinders traced open, then with zones without fixed ends: the guide is shared in both directions,
+    // nothing is traced again, and every point has the bits of the same zones on a branch traced anew. A zone with a
+    // fixed end ahead is no longer the same guide there, only behind.
+    let (cup, tool) = crossed();
+    let pair = SurfacePair::new(cup, tool, Some(Side::A));
+    let start = seed(&pair, crossed_start());
+    let open = TracedBranch::new(pair.clone(), start, false);
+    let d = open.domain(f64::NEG_INFINITY, f64::INFINITY).range.expect("a branch");
+    let zones = [
+        Some(TouchZone { length: 0.5, end: None }),
+        Some(TouchZone {
+            length: 0.25,
+            end: None,
+        }),
+    ];
+    let (zoned, record) = pm_trace::Trace::record(
+        pm_trace::TraceLevel::Spans,
+        "Test".to_string(),
+        pm_trace::monotonic_clock,
+        || {
+            let zoned = open.with_touch_zones(zones);
+            let _ = zoned.domain(d.lo(), d.hi());
+            zoned
+        },
+    );
+    let steps = record.expect("recorded").counters.get(pm_trace::Counter::MarchingSteps);
+    assert_eq!(steps, 0, "the guide is shared, nothing traced again");
+    assert!(Arc::ptr_eq(&zoned.ahead, &open.ahead) && Arc::ptr_eq(&zoned.behind, &open.behind));
+    let anew = TracedBranch::new(pair.clone(), start, false).with_touch_zones(zones);
+    for k in 0..=8 {
+        let t = d.lo() + (d.hi() - d.lo()) * f64::from(k) / 8.0;
+        assert_eq!(zoned.eval(t), anew.eval(t), "at {t}");
+    }
+    let end = open.exact(d.hi()).expect("the end of the branch lies on both surfaces");
+    let fixed = open.with_touch_zones([
+        None,
+        Some(TouchZone {
+            length: 0.25,
+            end: Some(end),
+        }),
+    ]);
+    assert!(!Arc::ptr_eq(&fixed.ahead, &open.ahead) && Arc::ptr_eq(&fixed.behind, &open.behind));
+}
+
 /// The lobe of the figure eight of a torus (R = 3, r = 1) about z and a cylinder of radius 2 + `gap` about the
 /// parallel axis through (2, 0, 0), traced from a point on it with both ends fixed at the crossing (4, 0, 0), where
 /// the cylinder touches the outside of the tube for `gap` = 0; with the domain of the curve.
