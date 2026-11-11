@@ -159,20 +159,21 @@
     {
       "feature": "Fillet 27",
       "counters": {
+        "BandParts": 5,
         "BlendSections": 22,
         "Classifications": 39,
-        "CurveEvaluations": 18008,
+        "CurveEvaluations": 18004,
         "CurveSurfaceIntersections": 25,
         "Fits": 6,
         "LeafCopies": 16,
         "MarchingSteps": 256,
         "NewtonSolves": 1015,
         "NewtonSteps": 675,
-        "Projections": 1623,
+        "Projections": 1587,
         "QuadratureIntervals": 1562,
-        "RootSteps": 2170,
+        "RootSteps": 2182,
         "SubdivisionPairs": 205,
-        "SurfaceEvaluations": 17242,
+        "SurfaceEvaluations": 17213,
         "SurfaceIntersections": 4
       }
     }

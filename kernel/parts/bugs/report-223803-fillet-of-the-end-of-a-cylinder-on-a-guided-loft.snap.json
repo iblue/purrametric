@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "a26d6b2fa0e4dcc5",
+  "hash": "1527fb78ce2954b7",
   "bodies": [
     {
       "name": "Loft 1 · Body()",
@@ -16,8 +16,8 @@
       "volume": 535553.0090572746,
       "area": 40133.64994909567,
       "centroid": [
-        -9.537216614524457,
-        -0.9905838437360024,
+        -9.537216614524455,
+        -0.9905838437360039,
         56.9374669983583
       ],
       "min": [
@@ -97,9 +97,10 @@
     {
       "feature": "Extrude 2",
       "counters": {
+        "BandParts": 24,
         "CandidatePairs": 39,
         "Classifications": 30,
-        "CurveEvaluations": 75412,
+        "CurveEvaluations": 75511,
         "CurveSurfaceIntersections": 17,
         "FaceIntersections": 18,
         "LeafCopies": 15,
@@ -107,11 +108,11 @@
         "NewtonSolves": 859,
         "NewtonSteps": 1327,
         "NotConverged": 2,
-        "Projections": 1350,
+        "Projections": 1272,
         "QuadratureIntervals": 97,
         "RootSteps": 542,
         "SubdivisionPairs": 362,
-        "SurfaceEvaluations": 17792,
+        "SurfaceEvaluations": 17749,
         "SurfaceIntersections": 18
       }
     },

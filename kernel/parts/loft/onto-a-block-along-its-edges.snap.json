@@ -75,9 +75,10 @@
     {
       "feature": "Loft 1",
       "counters": {
+        "BandParts": 136,
         "CandidatePairs": 150,
         "Classifications": 170,
-        "CurveEvaluations": 44189,
+        "CurveEvaluations": 45107,
         "CurveSurfaceIntersections": 56,
         "FaceIntersections": 17,
         "Fits": 8,
@@ -86,11 +87,11 @@
         "NewtonSolves": 1248,
         "NewtonSteps": 836,
         "NotConverged": 38,
-        "Projections": 1386,
+        "Projections": 1316,
         "QuadratureIntervals": 7,
         "RootSteps": 29,
         "SubdivisionPairs": 19,
-        "SurfaceEvaluations": 22722,
+        "SurfaceEvaluations": 23018,
         "SurfaceIntersections": 17
       }
     }

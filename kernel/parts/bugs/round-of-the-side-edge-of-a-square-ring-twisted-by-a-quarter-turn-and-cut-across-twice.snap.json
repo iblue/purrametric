@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "f3f2d1dca100d9d1",
+  "hash": "3c27ca4056907d9d",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 24,
       "vertices": 16,
       "genus": 0,
-      "volume": 5582519.081883942,
-      "area": 218052.32435980797,
+      "volume": 5582519.081883943,
+      "area": 218052.324359808,
       "centroid": [
-        125.47108156848425,
+        125.47108156848424,
         -182.92036800368533,
-        -0.000012799542627315447
+        -0.000012799542623141702
       ],
       "min": [
         -88.89906353420375,
@@ -51,12 +51,12 @@
       "edges": 24,
       "vertices": 16,
       "genus": 0,
-      "volume": 5582519.081434634,
-      "area": 218052.32434000273,
+      "volume": 5582519.081434952,
+      "area": 218052.3243400348,
       "centroid": [
-        -125.47108157142692,
-        -182.92036799006425,
-        0.000012793819108222748
+        -125.47108157140276,
+        -182.92036799005484,
+        0.00001279381721203815
       ],
       "min": [
         -395.83077947311523,
@@ -66,7 +66,7 @@
       "max": [
         294.1553909982339,
         304.64580069326655,
-        79.71392657660788
+        79.71392657660762
       ],
       "faceNames": [
         "Extrude 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›) ‹Extrude 1: Twin, Rank 1›",
@@ -114,42 +114,44 @@
     {
       "feature": "Extrude 1",
       "counters": {
+        "BandParts": 94,
         "CandidatePairs": 4,
-        "Classifications": 106,
-        "CurveEvaluations": 40774,
+        "Classifications": 105,
+        "CurveEvaluations": 40303,
         "CurveSurfaceIntersections": 55,
         "FaceIntersections": 2,
         "LeafCopies": 11,
         "MarchingSteps": 128,
-        "NewtonSolves": 1621,
-        "NewtonSteps": 1892,
+        "NewtonSolves": 1599,
+        "NewtonSteps": 1893,
         "NotConverged": 17,
-        "Projections": 2696,
+        "Projections": 2189,
         "QuadratureIntervals": 104,
-        "RootSteps": 1315,
+        "RootSteps": 1163,
         "SubdivisionPairs": 104,
-        "SurfaceEvaluations": 21684,
+        "SurfaceEvaluations": 21196,
         "SurfaceIntersections": 2
       }
     },
     {
       "feature": "Fillet 3",
       "counters": {
+        "BandParts": 160,
         "BlendSections": 2018,
         "Classifications": 184,
-        "CurveEvaluations": 382764,
+        "CurveEvaluations": 381813,
         "CurveSurfaceIntersections": 230,
         "Fits": 50,
         "LeafCopies": 68,
         "MarchingSteps": 2475,
-        "NewtonSolves": 12920,
-        "NewtonSteps": 13162,
+        "NewtonSolves": 12792,
+        "NewtonSteps": 12983,
         "NotConverged": 3,
-        "Projections": 14931,
-        "QuadratureIntervals": 2657,
-        "RootSteps": 112480,
+        "Projections": 14273,
+        "QuadratureIntervals": 2664,
+        "RootSteps": 113231,
         "SubdivisionPairs": 13062,
-        "SurfaceEvaluations": 297322,
+        "SurfaceEvaluations": 297791,
         "SurfaceIntersections": 28
       }
     }

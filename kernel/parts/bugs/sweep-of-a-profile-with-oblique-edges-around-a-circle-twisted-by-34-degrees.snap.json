@@ -71,9 +71,10 @@
     {
       "feature": "Sweep 1",
       "counters": {
+        "BandParts": 162,
         "CandidatePairs": 503,
         "Classifications": 433,
-        "CurveEvaluations": 200703,
+        "CurveEvaluations": 201011,
         "CurveSurfaceIntersections": 283,
         "FaceIntersections": 55,
         "Fits": 12,
@@ -81,11 +82,11 @@
         "NewtonSolves": 8514,
         "NewtonSteps": 10236,
         "NotConverged": 526,
-        "Projections": 8534,
+        "Projections": 8028,
         "QuadratureIntervals": 20,
-        "RootSteps": 1844,
+        "RootSteps": 2060,
         "SubdivisionPairs": 90,
-        "SurfaceEvaluations": 99982,
+        "SurfaceEvaluations": 99952,
         "SurfaceIntersections": 55
       }
     }

@@ -90,20 +90,21 @@
     {
       "feature": "Fillet 7",
       "counters": {
+        "BandParts": 24,
         "BlendSections": 301,
         "Classifications": 18,
-        "CurveEvaluations": 22552,
+        "CurveEvaluations": 22601,
         "CurveSurfaceIntersections": 30,
         "Fits": 5,
         "LeafCopies": 20,
         "MarchingSteps": 216,
         "NewtonSolves": 1116,
         "NewtonSteps": 1390,
-        "Projections": 1277,
+        "Projections": 1206,
         "QuadratureIntervals": 916,
-        "RootSteps": 776,
+        "RootSteps": 808,
         "SubdivisionPairs": 1464,
-        "SurfaceEvaluations": 46685,
+        "SurfaceEvaluations": 46720,
         "SurfaceIntersections": 3
       }
     }

@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "a9ba4105055211ab",
+  "hash": "c61725b262631ab1",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -16,8 +16,8 @@
       "volume": 335087.82870180847,
       "area": 33669.062879370395,
       "centroid": [
-        0.6338632339937622,
-        15.107183437638058,
+        0.6338632339937667,
+        15.107183437638056,
         16.583089874033067
       ],
       "min": [
@@ -86,9 +86,10 @@
     {
       "feature": "Extrude 1",
       "counters": {
+        "BandParts": 85,
         "CandidatePairs": 15,
         "Classifications": 33,
-        "CurveEvaluations": 59362,
+        "CurveEvaluations": 59395,
         "CurveSurfaceIntersections": 38,
         "FaceIntersections": 6,
         "LeafCopies": 7,
@@ -96,9 +97,9 @@
         "NewtonSolves": 1390,
         "NewtonSteps": 1804,
         "NotConverged": 49,
-        "Projections": 1931,
+        "Projections": 1791,
         "QuadratureIntervals": 1150,
-        "RootSteps": 1962,
+        "RootSteps": 1946,
         "SubdivisionPairs": 1499,
         "SurfaceEvaluations": 88938,
         "SurfaceIntersections": 6
