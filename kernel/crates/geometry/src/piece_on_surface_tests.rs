@@ -666,6 +666,10 @@ fn polynomial_piece(s: &Surface, u: &[f64], v: &[f64]) -> PieceOnSurface {
     }
 }
 
+/// The exact |(S ∘ a)⁗| at s = 1 of a case of [`the_chain_rule_meets_the_fourth_derivative_of_polynomials_exactly`],
+/// from the coefficients of u(s) and v(s) in the power basis.
+type Exact = fn(&[f64], &[f64]) -> f64;
+
 /// The chain rule of the fourth order meets |(S ∘ a)⁗| exactly where every factor of every term it bounds is constant
 /// over the piece or largest at its end, all with one sign: polynomial patches whose only derivatives of an order are
 /// constant, and polynomial curves in the parameter plane with positive coefficients. Each case addresses its terms
@@ -676,18 +680,18 @@ fn polynomial_piece(s: &Surface, u: &[f64], v: &[f64]) -> PieceOnSurface {
 #[test]
 fn the_chain_rule_meets_the_fourth_derivative_of_polynomials_exactly() {
     // (u, v) and the coordinates of S: the part in x carries the derivatives tested, y and z keep the patch regular.
-    let cases: Vec<(&str, Surface, [Vec<f64>; 2], Box<dyn Fn(&[f64], &[f64]) -> f64>)> = vec![
+    let cases: Vec<(&str, Surface, [Vec<f64>; 2], Exact)> = vec![
         (
             "DS[a⁗] along u: S = (2u, 3v, 0), u quartic",
             patch(1, 1, |i, j| Vec3::new(2.0 * i as f64, 3.0 * j as f64, 0.0)),
             [vec![0.1, 0.1, 0.1, 0.1, 0.1], vec![0.5]],
-            Box::new(|u, _| 2.0 * fourth_at_one(u)),
+            |u, _| 2.0 * fourth_at_one(u),
         ),
         (
             "DS[a⁗] along v: S = (2u, 3v, 0), v quartic",
             patch(1, 1, |i, j| Vec3::new(2.0 * i as f64, 3.0 * j as f64, 0.0)),
             [vec![0.5], vec![0.1, 0.1, 0.1, 0.1, 0.1]],
-            Box::new(|_, v| 3.0 * fourth_at_one(v)),
+            |_, v| 3.0 * fourth_at_one(v),
         ),
         (
             "D⁴S[a′⁴] along u: S = (u⁴, v, u), u linear",
@@ -695,7 +699,7 @@ fn the_chain_rule_meets_the_fourth_derivative_of_polynomials_exactly() {
                 Vec3::new(if i == 4 { 1.0 } else { 0.0 }, j as f64, i as f64 / 4.0)
             }),
             [vec![0.1, 0.8], vec![0.5]],
-            Box::new(|u, _| fourth_at_one(&product(&product(u, u), &product(u, u)))),
+            |u, _| fourth_at_one(&product(&product(u, u), &product(u, u))),
         ),
         (
             "D⁴S[a′⁴] along v: S = (v⁴, u, v), v linear",
@@ -703,7 +707,7 @@ fn the_chain_rule_meets_the_fourth_derivative_of_polynomials_exactly() {
                 Vec3::new(if j == 4 { 1.0 } else { 0.0 }, i as f64, j as f64 / 4.0)
             }),
             [vec![0.5], vec![0.1, 0.8]],
-            Box::new(|_, v| fourth_at_one(&product(&product(v, v), &product(v, v)))),
+            |_, v| fourth_at_one(&product(&product(v, v), &product(v, v))),
         ),
         (
             "6 D³S[a′, a′, a″] + 3 D²S[a″, a″] + 4 D²S[a′, a‴] along u: S = (u³, v, u), u cubic",
@@ -711,7 +715,7 @@ fn the_chain_rule_meets_the_fourth_derivative_of_polynomials_exactly() {
                 Vec3::new(if i == 3 { 1.0 } else { 0.0 }, j as f64, i as f64 / 3.0)
             }),
             [vec![0.1, 0.2, 0.15, 0.1], vec![0.5]],
-            Box::new(|u, _| fourth_at_one(&product(&product(u, u), u))),
+            |u, _| fourth_at_one(&product(&product(u, u), u)),
         ),
         (
             "the same along v: S = (v³, u, v), v cubic",
@@ -719,13 +723,13 @@ fn the_chain_rule_meets_the_fourth_derivative_of_polynomials_exactly() {
                 Vec3::new(if j == 3 { 1.0 } else { 0.0 }, i as f64, j as f64 / 3.0)
             }),
             [vec![0.5], vec![0.1, 0.2, 0.15, 0.1]],
-            Box::new(|_, v| fourth_at_one(&product(&product(v, v), v))),
+            |_, v| fourth_at_one(&product(&product(v, v), v)),
         ),
         (
             "3 D²S[a″, a″] + 4 D²S[a′, a‴] through S_uv: S = (uv, u, v), u and v cubic",
             patch(1, 1, |i, j| Vec3::new((i * j) as f64, i as f64, j as f64)),
             [vec![0.1, 0.2, 0.15, 0.1], vec![0.2, 0.1, 0.2, 0.1]],
-            Box::new(|u, v| fourth_at_one(&product(u, v))),
+            |u, v| fourth_at_one(&product(u, v)),
         ),
     ];
     for (name, s, [u, v], exact) in &cases {
