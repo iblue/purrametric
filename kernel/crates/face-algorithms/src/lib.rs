@@ -37,10 +37,10 @@ pub use face_face::settle_uncertain;
 pub use lanes::LaneIndex;
 
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, CurveIntersection, CurveSurfaceIntersection, GeometricAlgorithmsCurve, Hints,
-    IntersectionBranch, IntersectionError, IntersectionPoint, Orientation, SearchRegion, UncertainRegion,
+    BranchEnds, Contact, CurveContinuation, CurveIntersection, CurveSurfaceIntersection, GeometricAlgorithmsCurve,
+    Hints, IntersectionBranch, IntersectionError, IntersectionPoint, Orientation, SearchRegion, UncertainRegion,
 };
-use pm_geometry::{Curve, Line, PCurve, Plane, Surface};
+use pm_geometry::{Curve, DomainLimit, Line, PCurve, Plane, Surface};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3, floored_tolerance};
 use pm_oriented_geometry::{OrientedFaceRef, PlannedFace};
 use pm_topology::{BodyRef, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexRef};
@@ -732,6 +732,23 @@ pub trait FaceAlgorithmsEdgeRef {
         tol: f64,
     ) -> Result<CurveSurfaceIntersection, IntersectionError>;
 
+    /// The curve of the edge beyond its end `end` (0 at t0, 1 at t1) up to the parameter `reach`, with the curves of
+    /// its two lanes, as the intersection of the surfaces of their faces
+    /// ([`pm_geometric_algorithms::GeometricAlgorithmsCurve::continued_on`]): the curve of the edge itself where it goes
+    /// on there (a closed form), otherwise data of their own from the end of its data, whose first node is the 2-jet of
+    /// the curves of the edge there. The edge stays as it is; whoever asks keeps the answer for the operation.
+    ///
+    /// # Preconditions
+    /// The edge has two lanes in different faces; `reach` lies beyond the end by more than the parameter resolution.
+    ///
+    /// # Errors
+    /// As for [`pm_geometric_algorithms::GeometricAlgorithmsCurve::continued_on`]: the reason why the curve cannot go
+    /// on up to `reach`, never a shorter continuation.
+    ///
+    /// # Cost
+    /// O(1) where the curve goes on; otherwise tracing from the end of its data to `reach`.
+    fn continue_beyond(self, end: usize, reach: f64) -> Result<CurveContinuation, DomainLimit>;
+
     /// The parameter of the point of the edge nearest to `point`, over the range of the edge, and the distance
     /// between them; see [`pm_geometric_algorithms::GeometricAlgorithmsCurve::project`].
     ///
@@ -990,6 +1007,10 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
         tol: f64,
     ) -> Result<CurveSurfaceIntersection, IntersectionError> {
         lower::intersect_surface(self, surface, (t0, t1), uv, tol)
+    }
+
+    fn continue_beyond(self, end: usize, reach: f64) -> Result<CurveContinuation, DomainLimit> {
+        lower::continue_beyond(self, end, reach)
     }
 
     fn project(self, point: Vec3) -> (f64, f64) {

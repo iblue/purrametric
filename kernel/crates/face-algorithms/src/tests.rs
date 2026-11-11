@@ -568,6 +568,21 @@ fn the_edges_of_a_box_and_a_cylinder_are_convex() {
 }
 
 #[test]
+fn an_edge_on_a_closed_form_is_its_own_continuation() {
+    // The edges of a box are lines on two planes: they go on beyond both ends, and nothing is intersected.
+    let mut world = World::new();
+    let body = unit(&mut world);
+    for edge in world.body(body).edges() {
+        for (end, reach) in [(0, edge.t0() - 1.0), (1, edge.t1() + 1.0)] {
+            let continued = edge.continue_beyond(end, reach).expect("a line goes on");
+            assert_eq!(&continued.curve, edge.curve());
+            let lanes: Vec<_> = edge.lanes().map(|l| l.pcurve().clone()).collect();
+            assert_eq!(continued.pcurves.to_vec(), lanes);
+        }
+    }
+}
+
+#[test]
 fn a_concave_edge_bends_into_the_material() {
     // The cut edge of a box from which another one is removed: the step of an L, built as one face meeting another at
     // a hollow edge. The faces of two unit cubes stacked with an offset are enough: the edge between the top of the

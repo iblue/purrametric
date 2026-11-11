@@ -57,15 +57,16 @@ pub use align::LoopPiece;
 pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft};
 pub use flatten::Flattened;
 pub use result::{
-    BranchEnds, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint, CurveSurfaceIntersection,
-    CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch, IntersectionError,
-    IntersectionPoint, Orientation, PointKind, SearchRegion, SurfaceIntersection, UncertainReason, UncertainRegion,
+    BranchEnds, CoincidentRegion, Contact, CurveContinuation, CurveIntersection, CurveOverlap, CurvePoint,
+    CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch,
+    IntersectionError, IntersectionPoint, Orientation, PointKind, SearchRegion, SurfaceIntersection, UncertainReason,
+    UncertainRegion,
 };
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 
-use pm_geometry::{Carrier, Curve, CurveEval, Frame, Line, PCurve, Plane, Surface, Twist};
+use pm_geometry::{Carrier, Curve, CurveEval, DomainLimit, Frame, Line, PCurve, Plane, Surface, Twist};
 use std::cmp::Ordering;
 
 use pm_numerics::{
@@ -489,6 +490,34 @@ pub trait GeometricAlgorithmsCurve {
         tol: f64,
         known: &[Carrier<'_>],
     ) -> Result<CurveSurfaceIntersection, IntersectionError>;
+
+    /// The curve beyond `from`, an end of the range it is used over, up to `target`, as the intersection of the
+    /// surfaces of `carriers` it lies on, with its curves in their parameter planes. Where the curve and the curves of
+    /// both carriers go on up to the target (a closed form, a NURBS curve continued at that end), they are the answer
+    /// and nothing is intersected. Where the curve is the data of a branch of an intersection that end at the end of
+    /// their data ([`DomainLimit::EndOfData`]) before the target, the answer is data of their own from that end of the
+    /// data to the target, traced with the 2-jet of the three curves there as the first node (see the module `march`);
+    /// the same question gives the same bits.
+    ///
+    /// # Preconditions
+    /// The curve lies on the surfaces of `carriers` with their curves at its parameter; `target` lies beyond `from` by
+    /// more than the parameter resolution, `from` within the domain of the three curves.
+    ///
+    /// # Errors
+    /// The reason why the curve or a curve of a carrier ends before the target where that end is not the end of data
+    /// of an intersection (a pole, a singular point, a NURBS that is not surely regular beyond its knots); the reason
+    /// why the intersection traced from the end of the data does not reach the target (the range of a surface ends,
+    /// the surfaces stop meeting or touch: [`DomainLimit::Singular`]). Never a shorter continuation.
+    ///
+    /// # Cost
+    /// O(1) where the curves go on; otherwise tracing from the end of the data to the target, about 0.3 KB per node of
+    /// the data built.
+    fn continued_on(
+        &self,
+        carriers: [&Carrier<'_>; 2],
+        from: f64,
+        target: f64,
+    ) -> Result<CurveContinuation, DomainLimit>;
 
     /// The parameters of a polyline on the curve over [t0, t1], ascending, with t0 and t1: so dense that every chord
     /// deviates from the curve by at most `chord` and, with `angle`, the tangents at the ends of every chord differ
@@ -1011,6 +1040,15 @@ impl GeometricAlgorithmsCurve for Curve {
         known: &[Carrier<'_>],
     ) -> Result<CurveSurfaceIntersection, IntersectionError> {
         curve_surface::intersect_surface_knowing(self, surface, t0, t1, uv, tol, known)
+    }
+
+    fn continued_on(
+        &self,
+        carriers: [&Carrier<'_>; 2],
+        from: f64,
+        target: f64,
+    ) -> Result<CurveContinuation, DomainLimit> {
+        march::continued_on(self, carriers, from, target)
     }
 
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {

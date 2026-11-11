@@ -233,7 +233,9 @@ mod sections;
 mod tubes;
 
 use crate::curve_distance::{is_longer_than, project, project_from, samples};
-use crate::march::{Condition, Direction, GuideNode, GuidePoint, Side, SurfacePair, TouchZone, TracedBranch};
+use crate::march::{
+    Condition, Direction, GuideNode, GuidePoint, Side, SurfacePair, TouchZone, TracedBranch, implicit_side,
+};
 use crate::patch_tree::{LEAF_RIM_PLACE_SHARE, NodeBounds, RIM_BAND_FACTOR, Tree};
 use crate::surface_distance::{self, OntoSurface};
 use crate::surface_lift::{Lift, Lifted, Pair, emit, shallow, within};
@@ -5925,17 +5927,6 @@ fn split_at(branches: &mut Vec<Raw>, b: usize, t: f64, moved: &mut Vec<[(usize, 
     let beyond = branches.len() - 1;
     moved.push([(b, 1), (beyond, 1)]);
     vec![(b, 1), (beyond, 0)]
-}
-
-/// The side that enters by its signed distance: the surface with one, of both the one with the earlier variant, on
-/// equal variants a.
-fn implicit_side(a: &Surface, b: &Surface) -> Option<Side> {
-    match (a.implicit().is_some(), b.implicit().is_some()) {
-        (true, true) if b.variant_index() < a.variant_index() => Some(Side::B),
-        (true, _) => Some(Side::A),
-        (false, true) => Some(Side::B),
-        (false, false) => None,
-    }
 }
 
 /// The side P of the blend surface where the way along the cross sections applies (see the module [`sections`]), with

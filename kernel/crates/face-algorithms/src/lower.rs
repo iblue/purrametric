@@ -5,9 +5,9 @@
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    Contact, CurveIntersection, CurveSurfaceIntersection, CurveSurfacePoint, IntersectionError,
+    Contact, CurveContinuation, CurveIntersection, CurveSurfaceIntersection, CurveSurfacePoint, IntersectionError,
 };
-use pm_geometry::{Carrier, CurveEval, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{Carrier, CurveEval, DomainLimit, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SINGULAR_PIVOT, Vec2, Vec3, clamp_exact,
     classify as classify_value, compare_exact, compare_parameters, compare_with_tolerance, first_order_reach,
@@ -218,6 +218,22 @@ pub(crate) fn intersect_surface(
         })
         .collect();
     edge.curve().intersect_surface_knowing(surface, t0, t1, uv, tol, &lanes)
+}
+
+/// See [`crate::FaceAlgorithmsEdgeRef::continue_beyond`].
+pub(crate) fn continue_beyond(edge: EdgeRef<'_>, end: usize, reach: f64) -> Result<CurveContinuation, DomainLimit> {
+    let carriers: Vec<Carrier<'_>> = edge
+        .lanes()
+        .map(|lane| Carrier {
+            surface: lane.face().surface(),
+            pcurve: lane.pcurve().clone(),
+        })
+        .collect();
+    let [first, second] = carriers.as_slice() else {
+        panic!("an edge that is continued has two lanes, got {}", carriers.len());
+    };
+    let from = if end == 0 { edge.t0() } else { edge.t1() };
+    edge.curve().continued_on([first, second], from, reach)
 }
 
 /// See [`crate::FaceAlgorithmsEdgeRef::intersect_face`].

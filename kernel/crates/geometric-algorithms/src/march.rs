@@ -88,11 +88,14 @@ use std::cmp::Ordering;
 use std::ops::{Add, Mul, Sub};
 use std::sync::Arc;
 
+use crate::CurveContinuation;
+
 use pm_cache::{Cache, ChainCache};
 use pm_geometry::{
-    Coefficients, CurveDomain, DomainLimit, MAX_DERIVATIVE_ORDER, Nurbs, NurbsCurve, NurbsCurve2, NurbsError,
-    PIECE_POINTS, ParameterAxis, Pieces, Segment, Surface, SurfaceDerivatives, SurfaceEval, SurfaceSide,
-    hermite_points, periods_between, periods_up_to, polynomial, power_form, representative_from,
+    Carrier, Coefficients, Curve, CurveDomain, CurveEval, DomainLimit, MAX_DERIVATIVE_ORDER, Nurbs, NurbsCurve,
+    NurbsCurve2, NurbsError, PCurve, PCurveEval, PIECE_POINTS, ParameterAxis, Pieces, Segment, Surface,
+    SurfaceDerivatives, SurfaceEval, SurfaceSide, hermite_points, periods_between, periods_up_to, polynomial,
+    power_form, representative_from,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS, LINEAR_RESOLUTION,
@@ -475,6 +478,75 @@ pub struct SurfacePair {
     a: Surface,
     b: Surface,
     implicit: Option<Side>,
+}
+
+/// The side that enters by its signed distance: the surface with one, of both the one with the earlier variant, on
+/// equal variants a.
+pub(crate) fn implicit_side(a: &Surface, b: &Surface) -> Option<Side> {
+    match (a.implicit().is_some(), b.implicit().is_some()) {
+        (true, true) if b.variant_index() < a.variant_index() => Some(Side::B),
+        (true, _) => Some(Side::A),
+        (false, true) => Some(Side::B),
+        (false, false) => None,
+    }
+}
+
+/// See [`crate::GeometricAlgorithmsCurve::continued_on`].
+pub(crate) fn continued_on(
+    curve: &Curve,
+    carriers: [&Carrier<'_>; 2],
+    from: f64,
+    target: f64,
+) -> Result<CurveContinuation, DomainLimit> {
+    let upper = compare_parameters(target, from) == Comparison::Greater;
+    let (lo, hi) = if upper { (from, target) } else { (target, from) };
+    // The end of each curve towards the target: where it ends before it, with its reason.
+    let ending = |d: CurveDomain| -> Option<DomainLimit> {
+        let range = d.range?;
+        let (reached, why) = if upper {
+            (range.hi(), d.end)
+        } else {
+            (range.lo(), d.start)
+        };
+        let short = if upper {
+            compare_parameters(reached, hi) == Comparison::Less
+        } else {
+            compare_parameters(reached, lo) == Comparison::Greater
+        };
+        short.then(|| why.expect("a domain that ends before the request names its reason"))
+    };
+    let ends = [
+        ending(curve.domain(lo, hi)),
+        ending(carriers[0].pcurve.domain(lo, hi)),
+        ending(carriers[1].pcurve.domain(lo, hi)),
+    ];
+    if ends == [None; 3] {
+        return Ok(CurveContinuation {
+            curve: curve.clone(),
+            pcurves: [carriers[0].pcurve.clone(), carriers[1].pcurve.clone()],
+        });
+    }
+    let (c, a, b) = match (curve, &carriers[0].pcurve, &carriers[1].pcurve) {
+        (Curve::Nurbs(c), PCurve::Nurbs2(a), PCurve::Nurbs2(b)) if ends == [Some(DomainLimit::EndOfData); 3] => {
+            (c, a, b)
+        }
+        _ => {
+            return Err(ends
+                .into_iter()
+                .flatten()
+                .find(|&why| why != DomainLimit::EndOfData)
+                .unwrap_or(DomainLimit::EndOfData));
+        }
+    };
+    let (sa, sb) = (carriers[0].surface.clone(), carriers[1].surface.clone());
+    let implicit = implicit_side(&sa, &sb);
+    let pair = SurfacePair::new(sa, sb, implicit);
+    let piece = TracedBranch::continuation(pair, c, [a, b], usize::from(upper), target)?;
+    let [pa, pb] = piece.pcurves;
+    Ok(CurveContinuation {
+        curve: Curve::Nurbs(Arc::new(piece.curve)),
+        pcurves: [PCurve::Nurbs2(Arc::new(pa)), PCurve::Nurbs2(Arc::new(pb))],
+    })
 }
 
 /// The step of tracing from a node: the next node, or the end of the branch.
@@ -3074,6 +3146,26 @@ impl TracedBranch {
     /// The pieces over the range, built as far as they are not yet; a conversion to Bézier form per piece and the proof
     /// of regularity of three curves ([`Nurbs::new`]); four allocations.
     pub(crate) fn curves(&self, t0: f64, t1: f64, limits: [DomainLimit; 2]) -> Result<BranchCurves, NurbsError> {
+        self.placed_curves(t0, t1, limits, None)
+    }
+
+    /// [`TracedBranch::curves`], with the parameter of the data moved by `placement` (origin, [lo, hi]): t of the guide
+    /// becomes t + origin, and the ends of the data are lo and hi themselves, which t0 + origin and t1 + origin give up
+    /// to the rounding of the sum. Without a placement the data take t of the guide.
+    ///
+    /// # Preconditions
+    /// As for [`TracedBranch::curves`]; lo and hi within the parameter resolution of t0 + origin and t1 + origin.
+    ///
+    /// # Errors
+    /// As for [`TracedBranch::curves`].
+    fn placed_curves(
+        &self,
+        t0: f64,
+        t1: f64,
+        limits: [DomainLimit; 2],
+        placement: Option<(f64, [f64; 2])>,
+    ) -> Result<BranchCurves, NurbsError> {
+        let origin = placement.map_or(0.0, |(origin, _)| origin);
         let mut breaks: Vec<f64> = Vec::new();
         let mut beziers: Vec<Coefficients<Joint>> = Vec::new();
         let whole = |lo: f64, hi: f64| {
@@ -3125,19 +3217,24 @@ impl TracedBranch {
                     *slot = p + moved;
                 }
                 if breaks.is_empty() {
-                    breaks.push(lo + piece.offset);
+                    breaks.push(lo + piece.offset + origin);
                 }
-                breaks.push(hi + piece.offset);
+                breaks.push(hi + piece.offset + origin);
                 beziers.push(bezier);
             }
         }
         // The pieces reach the range, a precondition: a range beyond the reach of the branch has no data there.
         let reached = |end: Option<&f64>, at: f64| end.is_some_and(|&e| same_parameter(e, at));
         assert!(
-            reached(breaks.first(), from) && reached(breaks.last(), to),
+            reached(breaks.first(), from + origin) && reached(breaks.last(), to + origin),
             "the data of a branch over [{from}, {to}] lie in its reach, got the pieces over {:?}",
             (breaks.first(), breaks.last())
         );
+        if let Some((_, [lo, hi])) = placement {
+            let last = breaks.len() - 1;
+            breaks[0] = lo;
+            breaks[last] = hi;
+        }
         let [winding_a, winding_b] = windings;
         let closing = |winding: Vec2| self.closed.then_some(winding);
         let curve = Nurbs::from_c2_quintics(
@@ -3163,6 +3260,94 @@ impl TracedBranch {
             (curve.bounded(limits), a.bounded(limits), b.bounded(limits))
         };
         Ok(BranchCurves { curve, pcurves: [a, b] })
+    }
+
+    /// The continuation of the data of a branch of the intersection of the surfaces of `pair` (`curve` in space,
+    /// `pcurves` on a and b) beyond their end `end` (0 the start, 1 the end) up to `target`: data of their own, bounded
+    /// at both ends ([`DomainLimit::EndOfData`]), over [t_end, target] (or [target, t_end] at the start), traced from the
+    /// end with its 2-jet as the first node over the same parameter. The data start with that 2-jet bitwise: their
+    /// first node is the position, the derivative and the second derivative of `curve` and of both `pcurves` at the
+    /// end, the same bits, and the data end at `target` itself. A pure function of its arguments: the same question
+    /// gives the same bits, nothing is kept.
+    ///
+    /// Decision: the continuation is traced from the end of the data, with their 2-jet as its first node, not from the
+    /// seed of the branch: the data are all that is left of the branch, and a continuation that starts with their 2-jet
+    /// joins them C2, whatever traced them. Rejected: continuing every branch at
+    /// its creation, which traces for every edge what few consumers ever ask for; and replacing the curve of an edge in
+    /// the World by a longer one, which changes an edge of the model for a question about its surroundings.
+    ///
+    /// # Preconditions
+    /// The three curves are bounded at `end` (not continued), over one parameter, with the pcurves on a and b of
+    /// `pair`; `target` lies beyond the end by more than the parameter resolution.
+    ///
+    /// # Errors
+    /// The reason of the end of the data where it is not [`DomainLimit::EndOfData`] (a pole, a singular point of the
+    /// branch): beyond it there is nothing to continue. Else the reason why the branch traced from the end does not
+    /// reach the target: the range of a surface ends (its reason, e.g. [`DomainLimit::EndOfData`] where a surface holds
+    /// no data beyond), the surfaces stop meeting or touch ([`DomainLimit::Singular`]), it comes back to the end
+    /// ([`DomainLimit::Loop`]); never a shorter continuation. [`DomainLimit::Singular`] also where the data of the
+    /// continuation are not proven regular.
+    ///
+    /// # Cost
+    /// Tracing and refining the guide from the end to the target, and the data over it: about 0.3 KB per node.
+    pub(crate) fn continuation(
+        pair: SurfacePair,
+        curve: &NurbsCurve,
+        pcurves: [&NurbsCurve2; 2],
+        end: usize,
+        target: f64,
+    ) -> Result<BranchCurves, DomainLimit> {
+        let domain = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
+        let range = domain.range.expect("data of a branch have a range");
+        let (t_end, limit) = if end == 0 {
+            (range.lo(), domain.start)
+        } else {
+            (range.hi(), domain.end)
+        };
+        match limit {
+            Some(DomainLimit::EndOfData) => {}
+            Some(other) => return Err(other),
+            None => panic!("the data of a branch are bounded at the end that is continued, got a continued end {end}"),
+        }
+        let outwards = if end == 0 {
+            Comparison::Less
+        } else {
+            Comparison::Greater
+        };
+        assert!(
+            compare_parameters(target, t_end) == outwards,
+            "a continuation reaches beyond the end of the data, got {target} from {t_end} at end {end}"
+        );
+        let jet = curve.derivatives_at(t_end, 2);
+        let [a, b] = pcurves.map(|c| c.derivatives_at(t_end, 2));
+        let first = GuideNode {
+            t: 0.0,
+            position: jet[0],
+            tangent: jet[1],
+            curvature: jet[2],
+            uv_a: a[0],
+            uv_b: b[0],
+            rate_a: a[1],
+            rate_b: b[1],
+            accel_a: a[2],
+            accel_b: b[2],
+        };
+        let traced = TracedBranch::defined(pair, first, false, [None, None]);
+        let reach = target - t_end;
+        let (lo, hi) = if end == 0 { (reach, 0.0) } else { (0.0, reach) };
+        let found = traced.domain(lo, hi);
+        let (far, why) = if end == 0 { (lo, found.start) } else { (hi, found.end) };
+        let reaches = found.range.is_some_and(|r| {
+            let outer = if end == 0 { r.lo() } else { r.hi() };
+            same_parameter(outer, far)
+        });
+        if !reaches {
+            return Err(why.unwrap_or(DomainLimit::Singular));
+        }
+        let ends = if end == 0 { [target, t_end] } else { [t_end, target] };
+        traced
+            .placed_curves(lo, hi, [DomainLimit::EndOfData; 2], Some((t_end, ends)))
+            .map_err(|_| DomainLimit::Singular)
     }
 }
 
@@ -3416,6 +3601,214 @@ mod tests {
             (d.range, d.end),
             (Some(Range::new(t1 - 1.0, t1)), Some(DomainLimit::Pole))
         );
+    }
+
+    /// The data of `curve` over [t0, t1], bounded at both ends where the data end, and their continuation beyond the
+    /// end `end` up to `target`.
+    fn continued(
+        curve: &TracedBranch,
+        (t0, t1): (f64, f64),
+        end: usize,
+        target: f64,
+    ) -> (BranchCurves, Result<BranchCurves, DomainLimit>) {
+        let data = curve.curves(t0, t1, [DomainLimit::EndOfData; 2]).expect("regular");
+        let [a, b] = &data.pcurves;
+        let piece = TracedBranch::continuation(curve.pair.clone(), &data.curve, [a, b], end, target);
+        (data, piece)
+    }
+
+    #[test]
+    fn a_continuation_starts_with_the_two_jet_of_the_data_and_ends_at_the_target() {
+        // Both ends, each between two nodes of the guide: the end of the data is no node of their own guide.
+        for (end, target) in [(1, 9.0), (0, -8.5)] {
+            let (data, piece) = continued(&crossed_cylinders(), (-2.5, 3.5), end, target);
+            let piece = piece.expect("the loop goes on far beyond");
+            let t_end = if end == 0 { -2.5 } else { 3.5 };
+            let d = pm_geometry::CurveEval::domain(&piece.curve, f64::NEG_INFINITY, f64::INFINITY);
+            let expected = if end == 0 {
+                Range::new(target, t_end)
+            } else {
+                Range::new(t_end, target)
+            };
+            assert_eq!(
+                d.range,
+                Some(expected),
+                "end {end}: the parameter of the data, up to the target itself"
+            );
+            assert_eq!(
+                (d.start, d.end),
+                (Some(DomainLimit::EndOfData), Some(DomainLimit::EndOfData))
+            );
+            // The position is the first control point, the same bits; the derivatives come back from the control
+            // points up to their rounding.
+            let jet = data.curve.derivatives_at(t_end, 2);
+            let own = piece.curve.derivatives_at(t_end, 2);
+            assert_eq!(own[0], jet[0], "end {end}: the point of the data");
+            for k in 1..=2 {
+                assert!(
+                    own[k].coincides(jet[k], 1e-9),
+                    "end {end}, derivative {k}: {:?} {:?}",
+                    own[k],
+                    jet[k]
+                );
+            }
+            for side in 0..2 {
+                let jet = data.pcurves[side].derivatives_at(t_end, 2);
+                let own = piece.pcurves[side].derivatives_at(t_end, 2);
+                assert_eq!(own[0], jet[0], "end {end}, pcurve {side}");
+                for k in 1..=2 {
+                    assert!(
+                        own[k].coincides(jet[k], 1e-9),
+                        "end {end}, pcurve {side}, derivative {k}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_same_continuation_twice_has_the_same_bits() {
+        let (_, first) = continued(&crossed_cylinders(), (-2.5, 3.5), 1, 9.0);
+        let (_, second) = continued(&crossed_cylinders(), (-2.5, 3.5), 1, 9.0);
+        let (first, second) = (first.expect("reaches"), second.expect("reaches"));
+        assert_eq!(first.curve, second.curve);
+        assert_eq!(first.pcurves, second.pcurves);
+    }
+
+    #[test]
+    fn a_continuation_follows_the_branch_traced_from_its_seed() {
+        // The general case: the branch over the whole range at once. The continuation of the data over a part of it is
+        // the same intersection: its points lie on both surfaces as the corrector gives them, and on the branch.
+        let whole = crossed_cylinders();
+        for (end, target) in [(1, 9.0), (0, -8.5)] {
+            let (_, piece) = continued(&whole, (-2.5, 3.5), end, target);
+            let piece = piece.expect("reaches");
+            let (lo, hi) = if end == 0 { (target, -2.5) } else { (3.5, target) };
+            for k in 0..=16 {
+                let t = pm_numerics::part_bound(lo, hi, 16, k);
+                let p = piece.curve.eval(t);
+                for (side, uv) in [(Side::A, piece.pcurves[0].eval(t)), (Side::B, piece.pcurves[1].eval(t))] {
+                    let on = whole.pair.surface(side).eval(uv.x, uv.y);
+                    assert!(
+                        on.coincides(p, FIT_ACCURACY),
+                        "end {end}, t = {t}: {} off {side:?}",
+                        on.dist(p)
+                    );
+                }
+                // The same parameter up to how the lengths of the two guides differ: the point of the whole branch at t
+                // lies near.
+                let q = whole.eval(t);
+                assert!(
+                    q.coincides(p, 1e-6),
+                    "end {end}, t = {t}: {} from the branch",
+                    q.dist(p)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_continuation_beyond_a_pole_fails_with_the_pole() {
+        let curve = line_to_the_apex_of_a_cone();
+        let t1 = end_of_the_reach(&curve);
+        // From data that end before the apex: the trace runs into it.
+        let (_, piece) = continued(&curve, (t1 - 1.0, t1 - 0.5), 1, t1 + 1.0);
+        assert_eq!(piece.err(), Some(DomainLimit::Pole));
+        // From data that end at the apex: nothing beyond to continue.
+        let data = curve
+            .curves(t1 - 1.0, t1, [DomainLimit::EndOfData, DomainLimit::Pole])
+            .expect("regular");
+        let [a, b] = &data.pcurves;
+        let piece = TracedBranch::continuation(curve.pair.clone(), &data.curve, [a, b], 1, t1 + 1.0);
+        assert_eq!(piece.err(), Some(DomainLimit::Pole));
+    }
+
+    #[test]
+    fn a_curve_that_goes_on_is_its_own_continuation() {
+        // The line x = 2, y = 0 of the plane y = 0 and the cylinder of radius 2 about z: a closed form, which goes on
+        // beyond any end, with its lines in both parameter planes. Nothing is traced.
+        let branch = line_of_a_plane_and_a_cylinder();
+        let (plane, cylinder) = (branch.pair.surface(Side::A), branch.pair.surface(Side::B));
+        let line = Curve::Line(pm_geometry::Line::new(Vec3::new(2.0, 0.0, 0.0), Vec3::Z));
+        let on = |s: &Surface, z: f64| {
+            s.implicit()
+                .expect("analytic")
+                .uv_of(Vec3::new(2.0, 0.0, z), Vec2::ZERO)
+        };
+        let lane = |s: &Surface| {
+            let (p, q) = (on(s, 0.0), on(s, 1.0));
+            PCurve::Line2(pm_geometry::Line2::new(p, q - p))
+        };
+        let carriers = [
+            Carrier {
+                surface: plane,
+                pcurve: lane(plane),
+            },
+            Carrier {
+                surface: cylinder,
+                pcurve: lane(cylinder),
+            },
+        ];
+        let continued = continued_on(&line, [&carriers[0], &carriers[1]], 1.0, 5.0).expect("a line goes on");
+        assert_eq!(continued.curve, line);
+        assert_eq!(
+            continued.pcurves,
+            [carriers[0].pcurve.clone(), carriers[1].pcurve.clone()]
+        );
+    }
+
+    #[test]
+    fn the_data_of_a_branch_go_on_as_their_continuation() {
+        // The general case through the curves of an edge: the data in space and in both parameter planes, bounded where
+        // the data end. The same bits as the continuation of the data themselves.
+        let branch = crossed_cylinders();
+        let (data, piece) = continued(&branch, (-2.5, 3.5), 1, 9.0);
+        let piece = piece.expect("reaches");
+        let [a, b] = data.pcurves;
+        let carriers = [
+            Carrier {
+                surface: branch.pair.surface(Side::A),
+                pcurve: PCurve::Nurbs2(Arc::new(a)),
+            },
+            Carrier {
+                surface: branch.pair.surface(Side::B),
+                pcurve: PCurve::Nurbs2(Arc::new(b)),
+            },
+        ];
+        let curve = Curve::Nurbs(Arc::new(data.curve));
+        let continued = continued_on(&curve, [&carriers[0], &carriers[1]], 3.5, 9.0).expect("reaches");
+        assert_eq!(continued.curve, Curve::Nurbs(Arc::new(piece.curve)));
+        let [pa, pb] = piece.pcurves;
+        assert_eq!(
+            continued.pcurves,
+            [PCurve::Nurbs2(Arc::new(pa)), PCurve::Nurbs2(Arc::new(pb))]
+        );
+        // Within the data nothing is continued: the curve itself.
+        let within = continued_on(&curve, [&carriers[0], &carriers[1]], 0.0, 3.5).expect("within the data");
+        assert_eq!(within.curve, curve);
+    }
+
+    #[test]
+    fn data_that_end_at_a_pole_have_no_continuation() {
+        let branch = line_to_the_apex_of_a_cone();
+        let t1 = end_of_the_reach(&branch);
+        let data = branch
+            .curves(t1 - 1.0, t1, [DomainLimit::EndOfData, DomainLimit::Pole])
+            .expect("regular");
+        let [a, b] = data.pcurves;
+        let carriers = [
+            Carrier {
+                surface: branch.pair.surface(Side::A),
+                pcurve: PCurve::Nurbs2(Arc::new(a)),
+            },
+            Carrier {
+                surface: branch.pair.surface(Side::B),
+                pcurve: PCurve::Nurbs2(Arc::new(b)),
+            },
+        ];
+        let curve = Curve::Nurbs(Arc::new(data.curve));
+        let continued = continued_on(&curve, [&carriers[0], &carriers[1]], t1, t1 + 1.0);
+        assert_eq!(continued.err(), Some(DomainLimit::Pole));
     }
 
     #[test]
