@@ -328,6 +328,20 @@ pub struct Hints {
     pub touching: Vec<usize>,
 }
 
+impl Hints {
+    /// The hints with the roles of a and b swapped: the known branches swapped ([`IntersectionBranch::swapped`]); the
+    /// points of `through` and `touching` lie on both surfaces and stay.
+    ///
+    /// # Cost
+    /// A clone of the hints.
+    pub fn swapped(&self) -> Hints {
+        Hints {
+            known: self.known.iter().map(IntersectionBranch::swapped).collect(),
+            ..self.clone()
+        }
+    }
+}
+
 /// What kind of point of an intersection of two surfaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PointKind {
@@ -796,6 +810,37 @@ mod tests {
         assert_eq!(y.points[0].kind, PointKind::Uncertain(1));
         assert_eq!(y.ending_at(1).collect::<Vec<_>>(), vec![0]);
         assert_eq!(y.swapped(), x);
+    }
+
+    #[test]
+    fn swapped_hints_swap_the_curves_of_their_known_branches_and_keep_their_points() {
+        let (curve, pcurve) = line();
+        let other = PCurve::Line2(pm_geometry::Line2::new(Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0)));
+        let hints = Hints {
+            through: vec![Vec3::ZERO, Vec3::X],
+            known: vec![IntersectionBranch {
+                curve,
+                pcurve_a: pcurve.clone(),
+                pcurve_b: other.clone(),
+                t0: 0.0,
+                t1: 1.0,
+                ends: BranchEnds::Open(0, 1),
+                contact: Contact::Tangential,
+                deviation: 0.0,
+            }],
+            touching: vec![1],
+        };
+        let swapped = hints.swapped();
+        assert_eq!(
+            (swapped.through.clone(), swapped.touching.clone()),
+            (hints.through.clone(), vec![1])
+        );
+        assert_eq!(swapped.known[0], hints.known[0].swapped());
+        assert_eq!(
+            (&swapped.known[0].pcurve_a, &swapped.known[0].pcurve_b),
+            (&other, &pcurve)
+        );
+        assert_eq!(swapped.swapped(), hints);
     }
 
     #[test]

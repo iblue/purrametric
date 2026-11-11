@@ -76,7 +76,7 @@ pub use bernstein::{
     BERNSTEIN_CAPACITY, InnerProductSpace, VectorSpace, bernstein_product, bernstein_split_left, bernstein_split_right,
     bernstein_to_power, bernstein_value_and_slope, binomial, power_derivatives, power_to_bernstein,
 };
-pub use bit_hash::BitHash;
+pub use bit_hash::{BitHash, bit_order};
 pub use bound::{LowerBound, UpperBound};
 pub use box_tree::{BOX_TREE_LEAF, BoxTree, NearestFirst};
 pub use boxes::{Box2, Box3, is_finite_range};

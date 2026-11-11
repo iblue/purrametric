@@ -43,8 +43,12 @@ fn is_straight(s: &Surface) -> bool {
 }
 
 /// The family of the parallel direction for a pair of straight surfaces, and the special case of a plane perpendicular
-/// to the direction of an extrusion; empty for every other pair or position. Every unordered pair once: a plane or a
-/// cylinder against a cylinder or an extrusion, an extrusion against an extrusion, the reverse order swapped.
+/// to the direction of an extrusion; empty for every other pair or position. Every unordered pair once, in the
+/// canonical order of the intersection: a plane or a cylinder against a cylinder or an extrusion, an extrusion against
+/// an extrusion.
+///
+/// # Preconditions
+/// The variant of `a` comes no later than that of `b` (the canonical order of the pair).
 ///
 /// # Errors
 /// [`Unclosed::Traced`] where a section or a moved profile has no exact form; [`Unclosed::Failed`] if the
@@ -58,10 +62,7 @@ pub(crate) fn parallel(
     if !is_straight(a) || !is_straight(b) || matches!((a, b), (Surface::Plane(_), Surface::Plane(_))) {
         return Ok(None);
     }
-    if direction_of(b).is_none() || (matches!(a, Surface::Extrusion(_)) && matches!(b, Surface::Cylinder(_))) {
-        return Ok(parallel(b, a, &region.swapped(), tol)?.map(Geometry::swapped));
-    }
-    let d = direction_of(b).expect("b is a cylinder or an extrusion");
+    let d = direction_of(b).expect("b is a cylinder or an extrusion: a plane comes first, and two planes are excluded");
     let size = region.space.diagonal();
     let along_d = |u: Vec3| u.is_parallel_within(d, size, tol);
     match a {
