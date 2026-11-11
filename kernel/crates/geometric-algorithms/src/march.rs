@@ -1715,6 +1715,24 @@ fn runs_with(node: &GuideNode, other: &GuideNode) -> bool {
     classify(node.tangent.dot(other.tangent), ANGULAR_RESOLUTION) == Comparison::Greater
 }
 
+/// True if `to` lies ahead of `from` in the direction of travel `sign` along the tangent of `from`: not behind it by
+/// more than the linear resolution.
+fn advances(from: &GuideNode, to: &GuideNode, sign: f64) -> bool {
+    classify(
+        (to.position - from.position).dot(from.tangent * sign),
+        LINEAR_RESOLUTION,
+    ) != Comparison::Less
+}
+
+/// True if the refined node `node` fits between `from` and `to`, consecutive in the direction of travel `sign`: its
+/// tangent runs with both ([`runs_with`]), it advances from `from`, and `to` advances from it ([`advances`]). A
+/// node beyond a point where n_a × n_b reverses turns against them; one pulled onto an arm of the intersection that
+/// turns away near a point where the surfaces nearly touch (the guide runs on into the critical point, the arm bends
+/// back before it) lies behind `from` or beyond `to`.
+fn fits_between(from: &GuideNode, node: &GuideNode, to: &GuideNode, sign: f64) -> bool {
+    runs_with(node, from) && runs_with(node, to) && advances(from, node, sign) && advances(node, to, sign)
+}
+
 /// The invariant of the nodes of a guide, checked as a node is added after `from` in the direction of travel `sign`:
 /// it advances along the tangent of `from` (Δp · T not behind by more than the linear resolution) and its tangent
 /// turns from that of `from` by less than a right angle. A node that runs against its predecessor makes the piece
@@ -1722,7 +1740,7 @@ fn runs_with(node: &GuideNode, other: &GuideNode) -> bool {
 fn assert_advances(from: &GuideNode, to: &GuideNode, sign: f64) {
     let along = (to.position - from.position).dot(from.tangent * sign);
     assert!(
-        classify(along, LINEAR_RESOLUTION) != Comparison::Less && runs_with(to, from),
+        advances(from, to, sign) && runs_with(to, from),
         "a node of a guide advances along the tangent of the one before: from t = {} to t = {}, {along:e} along it, the \
          tangents {:?} and {:?}",
         from.t,
@@ -2586,8 +2604,8 @@ impl TracedBranch {
                 // of a fold of a blend surface (u 0.035 beyond the node before it, the tangent turned by π). The pieces
                 // end at the last node before that point that runs with the piece, found within the shortest step by
                 // halving, and nothing beyond it is refined.
-                if !piece.iter().all(|n| runs_with(&node, n)) {
-                    let last = self.last_running_with(&piece, &from, middle);
+                if !fits_between(&from, &node, &to, direction.sign()) {
+                    let last = self.last_running_with(&piece, &from, middle, direction.sign());
                     pending.clear();
                     if let Some(last) = last {
                         pending.push(last);
@@ -2623,7 +2641,7 @@ impl TracedBranch {
     ///
     /// # Cost
     /// One exact point and one node per halving: about log₂ of the piece over the shortest step.
-    fn last_running_with(&self, piece: &[GuideNode; 2], from: &GuideNode, beyond: f64) -> Option<GuideNode> {
+    fn last_running_with(&self, piece: &[GuideNode; 2], from: &GuideNode, beyond: f64, sign: f64) -> Option<GuideNode> {
         let (mut last, mut far) = (None::<GuideNode>, beyond);
         let near = |last: &Option<GuideNode>| last.map_or(from.t, |n| n.t);
         while compare_exact(
@@ -2635,7 +2653,11 @@ impl TracedBranch {
             let t = (near(&last) + far) / 2.0;
             let node = self.exact_on(piece, t).ok().and_then(|q| self.pair.node(q, t));
             match node {
-                Some(n) if piece.iter().all(|p| runs_with(&n, p)) => last = Some(n),
+                Some(n)
+                    if piece.iter().all(|p| runs_with(&n, p)) && advances(last.as_ref().unwrap_or(from), &n, sign) =>
+                {
+                    last = Some(n)
+                }
                 _ => far = t,
             }
         }
