@@ -89,11 +89,12 @@ const FALL_HALVINGS: usize = 3;
 const QUALITY_TARGET: (f64, f64) = (8.0, 64.0);
 
 /// The limits held per type where its bounds lie above [`QUALITY_TARGET`], median and largest, the part above it
-/// rounded up from the measurement to two significant digits, so that they get no worse unnoticed: the sweep (60 in
-/// the median, 587 at most), the loft (8.16 in the median) and the guided loft (126 at most). Their cause is the bounds
-/// of the higher derivatives of those types over the box of a piece, interval arithmetic of their constructions.
-const QUALITY_ABOVE_TARGET: [(&str, f64, f64); 3] =
-    [("sweep", 60.0, 590.0), ("loft", 8.2, 64.0), ("guided loft", 8.0, 130.0)];
+/// rounded up from the measurement to two significant digits, so that they get no worse unnoticed: the loft (8.09 in
+/// the median) and the guided loft (124 at most). Their cause is the bounds of the higher derivatives of those types
+/// over the box of a piece, the sums of magnitudes of their interval arithmetic; their enclosures per coordinate
+/// ([`SurfaceEval::derivative_enclosures`]) narrow them and come with them. The sweep has its enclosure and lies within
+/// the target (2.74 in the median, 35.2 at most).
+const QUALITY_ABOVE_TARGET: [(&str, f64, f64); 2] = [("loft", 8.1, 64.0), ("guided loft", 8.0, 130.0)];
 
 /// The most halvings [`halvings_to`] takes before it fails: eight, twice the most a piece of a step of tracing needs by
 /// the general way (four), and a bound that falls with the fourth power falls by 16⁸ ≈ 4·10⁹ over them. Each halving
@@ -504,18 +505,33 @@ fn part(track: Track, a: f64, b: f64) -> impl Fn(f64) -> [Vec2; 3] {
     }
 }
 
+/// The bound by which [`halvings_to`] halves a piece.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    /// The general way, the remainder with bounds of lengths ([`PieceOnSurface::remainder_on`]).
+    General,
+    /// The way [`PieceOnSurface::deviation_on`] takes.
+    Chosen,
+    /// The best a signed enclosure of E⁗ could reach: ρ of the general way and the measured sup |E⁗| in place of the
+    /// sum of the bounds of |(S ∘ a)⁗| and |C⁗|. An estimate, not a bound: the measurement errs by its tolerance
+    /// ([`difference_tolerance`]), and any enclosure lies above the measured supremum.
+    Ideal,
+}
+
 /// How often the part [a, b] of `track` on `s` is halved until the bound of every piece is at most `target`, each
 /// half a piece of its own between exact nodes, as the refinement of the proof halves a piece: 0 where the bound of
-/// the piece holds the target already. By the way [`PieceOnSurface::deviation_on`] takes, or by the general way alone
-/// (`general`). Fails at [`MOST_HALVINGS`].
-fn halvings_to(s: &Surface, track: Track, (a, b): (f64, f64), target: f64, general: bool, depth: usize) -> usize {
+/// the piece holds the target already. By the way `way` ([`Way`]). Fails at [`MOST_HALVINGS`].
+fn halvings_to(s: &Surface, track: Track, (a, b): (f64, f64), target: f64, way: Way, depth: usize) -> usize {
     let piece = piece_along(s, part(track, a, b));
-    let proof = if general {
-        piece.remainder_on(s)
-    } else {
-        piece.deviation_on(s)
+    let bound = match way {
+        Way::General => remainder(&piece, s).0,
+        Way::Chosen => piece
+            .deviation_on(s)
+            .expect("a part of a piece in a smooth cell")
+            .bound
+            .value(),
+        Way::Ideal => remainder(&piece, s).1.ends.value() + measured_fourth(s, &piece).2 / 384.0,
     };
-    let bound = proof.expect("a part of a piece in a smooth cell").bound.value();
     if bound <= target {
         return 0;
     }
@@ -524,7 +540,7 @@ fn halvings_to(s: &Surface, track: Track, (a, b): (f64, f64), target: f64, gener
         "halved {MOST_HALVINGS} times, and the bound {bound} of [{a}, {b}] is still above {target}"
     );
     let middle = (a + b) / 2.0;
-    let half = |range: (f64, f64)| halvings_to(s, track, range, target, general, depth + 1);
+    let half = |range: (f64, f64)| halvings_to(s, track, range, target, way, depth + 1);
     1 + half((a, middle)).max(half((middle, b)))
 }
 
@@ -853,14 +869,16 @@ fn the_exact_way_takes_an_offset_as_it_is() {
 #[test]
 fn quality() {
     println!(
-        "{:<22} {:>8} {:>8} | {:>5} {:>5} {:>5} {:>5} | {:>4} {:>9} {:>9} {:>9} | {:>6} {:>8} {:>6}",
+        "{:<22} {:>8} {:>8} | {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} | {:>4} {:>9} {:>9} {:>9} | {:>6} {:>8} {:>6}",
         "type",
         "M_S med",
         "M_S max",
         "fit",
         "fit'",
+        "fit*",
         "lin",
         "lin'",
+        "lin*",
         "meas",
         "ratio med",
         "ratio max",
@@ -882,13 +900,15 @@ fn quality() {
         let steps: Vec<Track> = (0..PIECES)
             .map(|k| track_turning(&s, cell, PIECE_SEED, k, MARCH_TARGET_ANGLE))
             .collect();
-        let halvings = |target: f64, general: bool| {
+        let halvings = |target: f64, way: Way| {
             let counts: Vec<f64> = steps
                 .iter()
-                .map(|&track| halvings_to(&s, track, (0.0, 1.0), target, general, 0) as f64)
+                .map(|&track| halvings_to(&s, track, (0.0, 1.0), target, way, 0) as f64)
                 .collect();
+            // The pieces per step after the halvings, 2ʰ, on average: what the budget of the nodes of a branch counts.
+            let pieces = counts.iter().map(|&h| pm_numerics::exp2(h)).sum::<f64>() / counts.len() as f64;
             let (median, largest) = median_and_largest(counts).expect("pieces");
-            format!("{median:.0}/{largest:.0}")
+            format!("{median:.0}/{largest:.0} {pieces:.2}")
         };
         let measurable: Vec<Measurement> = ms
             .iter()
@@ -902,12 +922,14 @@ fn quality() {
             median_and_largest(measurable.iter().map(|m| m.general / m.gap).collect()).unwrap_or((f64::NAN, f64::NAN));
         let chosen_median = of(&|m| m.deviation.bound.value() / m.gap);
         println!(
-            "{name:<22} {surface_median:>8.2} {surface_largest:>8.2} | {:>5} {:>5} {:>5} {:>5} | {:>4} \
+            "{name:<22} {surface_median:>8.2} {surface_largest:>8.2} | {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} | {:>4} \
              {ratio_median:>9.2e} {ratio_largest:>9.2e} {chosen_median:>9.2e} | {:>6.3} {:>8.1} {:>6.1}",
-            halvings(FIT_ACCURACY, true),
-            halvings(FIT_ACCURACY, false),
-            halvings(LINEAR_RESOLUTION, true),
-            halvings(LINEAR_RESOLUTION, false),
+            halvings(FIT_ACCURACY, Way::General),
+            halvings(FIT_ACCURACY, Way::Chosen),
+            halvings(FIT_ACCURACY, Way::Ideal),
+            halvings(LINEAR_RESOLUTION, Way::General),
+            halvings(LINEAR_RESOLUTION, Way::Chosen),
+            halvings(LINEAR_RESOLUTION, Way::Ideal),
             measurable.len(),
             of(&|m| m.terms.curve_fourth.value() / m.curve_fourth),
             of(&|m| (m.surface_fourth + m.curve_fourth) / m.deviation_fourth),
@@ -1230,6 +1252,10 @@ impl SurfaceEval for Recording {
 
     fn exact_piece(&self, region: Box2) -> Option<(crate::Patch, pm_numerics::UpperBound)> {
         self.surface.exact_piece(region)
+    }
+
+    fn derivative_enclosures(&self, region: Box2) -> Option<crate::DerivativeEnclosures> {
+        self.surface.derivative_enclosures(region)
     }
 
     fn transformed(&self, t: &Transform) -> Surface {

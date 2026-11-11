@@ -24,8 +24,9 @@
 //!   of C (its fourth hodograph): at most the larger length of the two.
 //! - **(S ∘ a)⁗** by the rule of Faà di Bruno in two variables ([`composed_surface_bounds`]) from bounds of the
 //!   partial derivatives of S of the orders 1 to 4 over the box B of the Bézier points of a, which holds a(s) (the
-//!   convex hull), and the bounds per coordinate of a⁽ᵏ⁾ from the hodographs of a. The orders 3 and 4 are those of the
-//!   surface over B ([`SurfaceEval::higher_derivative_bounds`]), the same source as its Taylor patches. The orders 2
+//!   convex hull), and the bounds per coordinate of a⁽ᵏ⁾ from the hodographs of a. The orders 3 and 4 are the
+//!   tightest bounds the surface gives over B ([`SurfaceEval::tight_higher_derivative_bounds`]: those of its Taylor
+//!   patches, narrowed by its enclosures per coordinate where it has them). The orders 2
 //!   and 1 come from the ends, without an evaluation inside: by the mean value theorem along the segment from an end e
 //!   to a point p of B (convex, and it holds e), |S_uu(p)| ≤ |S_uu(e)| + |S_uuu| r_u + |S_uuv| r_v with r the reach of
 //!   B from e in each coordinate ([`second_derivative_bounds`], which holds from any point of the region with the
@@ -397,7 +398,8 @@ impl PieceOnSurface {
     ///
     /// # Cost
     /// Two evaluations of the surface up to the second order, at the ends, and no other; one domain and one call of
-    /// [`SurfaceEval::higher_derivative_bounds`] over the box; the hodographs of both pieces on ranges, O(degree²)
+    /// [`SurfaceEval::tight_higher_derivative_bounds`] over the box (or of [`SurfaceEval::exact_piece`] and the
+    /// composition of the exact way, see [`ProofWay::Exact`]); the hodographs of both pieces on ranges, O(degree²)
     /// operations each, and the chain rule, some 200 operations. No allocation here; what the surface allocates for
     /// its bounds it allocates.
     ///
@@ -471,7 +473,7 @@ impl PieceOnSurface {
     /// # Errors
     /// [`NoProof::NoBound`] and [`NoProof::Joint`] as for [`PieceOnSurface::deviation_on`].
     fn remainder_over<S: SurfaceEval + ?Sized>(&self, surface: &S, region: Box2) -> Result<PieceDeviation, NoProof> {
-        let bounds = surface.higher_derivative_bounds(region).ok_or(NoProof::NoBound)?;
+        let bounds = surface.tight_higher_derivative_bounds(region).ok_or(NoProof::NoBound)?;
         if !bounds.third.iter().chain(&bounds.fourth).all(|b| b.is_finite()) {
             return Err(NoProof::Joint);
         }
