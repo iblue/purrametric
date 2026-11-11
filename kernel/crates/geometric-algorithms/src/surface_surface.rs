@@ -1926,4 +1926,35 @@ mod tests {
             assert_eq!(beyond.err(), Some(DomainLimit::Singular));
         }
     }
+
+    #[test]
+    fn the_data_of_a_branch_on_a_plane_lie_in_it_and_have_their_exact_image() {
+        // The intersection curve was a type of its own, which no plane held; its data are a NURBS curve whose control
+        // points lie on the plane where the branch does, so the curve has its image in the plane exactly, as any
+        // NURBS curve in a plane. The general case: the image lies on the curve of the branch in the plane of the
+        // intersection within the accuracy of the data.
+        let (blend, cut, region, _) = traced_pair();
+        let x = intersect(&blend, &cut, &region, &Hints::default());
+        let Surface::Plane(plane) = &cut else {
+            unreachable!("the cut of the pair is a plane")
+        };
+        for branch in &x.branches {
+            assert!(matches!(branch.curve, Curve::Nurbs(_)), "data");
+            let image = branch.curve.in_plane(plane).expect("the data lie in the plane");
+            assert!(matches!(image, PCurve::Nurbs2(_)), "the exact image of a NURBS curve");
+            for k in 0..=BRANCH_SAMPLES {
+                let t = branch.t0 + (branch.t1 - branch.t0) * k as f64 / BRANCH_SAMPLES as f64;
+                let (exact, traced) = (image.eval(t), branch.pcurve_b.eval(t));
+                assert!(
+                    plane
+                        .eval(exact.x, exact.y)
+                        .coincides(branch.curve.eval(t), LINEAR_RESOLUTION)
+                );
+                assert!(
+                    (exact - traced).length() <= FIT_ACCURACY,
+                    "{t}: {exact:?} against {traced:?}"
+                );
+            }
+        }
+    }
 }
