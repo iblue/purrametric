@@ -968,12 +968,16 @@ impl SurfacePair {
     }
 
     /// The orientations S_u × S_v of a and b at the point `p`, by which a sheet of each surface is told from the other
-    /// sheet of a fold ([`on_sheet`]); empty for a surface without a normal there (at a pole).
+    /// sheet of a fold ([`on_sheet`]); empty for a surface without a normal there (at a pole), and for one whose type
+    /// cannot fold ([`Surface::can_fold`]), which has one sheet: nothing to hold it to.
     ///
     /// # Cost
-    /// The first derivatives of both surfaces.
+    /// The first derivatives of each surface that can fold; nothing for the others.
     pub(crate) fn orientations(&self, p: &GuidePoint) -> Sheets {
         let orientation = |s: &Surface, uv: Vec2| {
+            if !s.can_fold() {
+                return None;
+            }
             let d = s.derivatives(uv.x, uv.y, 1);
             d.at(1, 0).cross(d.at(0, 1)).normalized()
         };
