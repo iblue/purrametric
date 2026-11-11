@@ -275,8 +275,8 @@ impl SurfaceEval for Cone {
     /// |∂u³ S|, |∂u⁴ S| ≤ max |ρ(v)| over [v0, v1] (at an end, ρ is linear; on ranges, rounded outward) times that,
     /// |∂u² ∂v S|, |∂u³ ∂v S| ≤ sin α times that, the rest 0. Finite everywhere, also at the apex, where the map of the
     /// parameters stays smooth and only the normal fails; beyond the apex lies the other nappe, outside the domain,
-    /// where no region is asked. A cone enters an intersection by its closed forms and its signed distance and has no
-    /// Taylor patches ([`Surface::approximate`]); these bounds serve the proof of a curve on it.
+    /// where no region is asked. The searches take a cone by its exact surface, not by Taylor patches
+    /// ([`Surface::has_taylor_patches`]); these bounds serve the proof of a curve on it.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         let (s, _) = sin_cos(self.half_angle);
         let rho = Range::new(region.min.y, region.max.y)
