@@ -15,7 +15,8 @@ use std::sync::Arc;
 
 use pm_cache::ChainCache;
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, Placement, Vec2, Vec3, atan2, classify, compare_exact, same_parameter, sin_cos,
+    ANGULAR_RESOLUTION, Comparison, Placement, Vec2, Vec3, atan2, classify, compare_exact, equal_exact, same_parameter,
+    sin_cos,
 };
 
 use crate::curve::{Continuation, Curve, CurveContinuation};
@@ -98,7 +99,11 @@ impl PartialEq for CurveSupport {
         self.curve == o.curve
             && self.surface == o.surface
             && self.pcurve == o.pcurve
-            && self.reference == o.reference
+            && equal_exact(
+                &self.reference,
+                &o.reference,
+                "the reference of the frames of a definition, a value it was made with, not a measurement",
+            )
             && self.whole_turn == o.whole_turn
     }
 }
