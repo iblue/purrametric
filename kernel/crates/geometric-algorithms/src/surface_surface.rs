@@ -879,7 +879,7 @@ mod tests {
     use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2};
 
     use super::*;
-    use crate::surface_test_support::{frame, plane};
+    use crate::surface_test_support::{frame, growing_blend, plane};
     use crate::{DistanceCheck, GeometricAlgorithmsCurve, GeometricAlgorithmsSurface};
 
     const TOL: f64 = LINEAR_RESOLUTION;
@@ -1719,5 +1719,122 @@ mod tests {
             });
             assert!(whole, "a rail from {p:?} to {q:?}");
         }
+    }
+
+    /// The steps of the parameter at which [`a_larger_region_extends_the_same_branch`] compares two branches: dense
+    /// enough to see a piece of another curve between them.
+    const BRANCH_SAMPLES: usize = 64;
+
+    /// A traced pair of the tests below: the blend of growing radius between a front and a top plane, cut by an oblique
+    /// plane (the pair of the comparison of the ways in the tests of tracing), with the region over which they are
+    /// asked: u of the blend over the first half of its edge, which cuts the branch off at x = 5 on its way down the band
+    /// from x = 4 to 5.8, v over its band; and a larger region about it, which does not.
+    fn traced_pair() -> (Surface, Surface, SearchRegion, SearchRegion) {
+        let normal = Vec3::new(1.0, 0.4, 0.3).normalized().expect("not zero");
+        let (blend, cut) = (growing_blend(), plane(Vec3::new(5.0, 1.0, 9.0), normal));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.0, -2.0), Vec2::new(5.0, 2.0)),
+            uv_b: Box2::new(Vec2::new(-10.0, -10.0), Vec2::new(10.0, 10.0)),
+            space: Box3::new(Vec3::new(-10.0, -10.0, 0.0), Vec3::new(20.0, 10.0, 20.0)),
+        };
+        let larger = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-4.0, -2.0), Vec2::new(14.0, 2.0)),
+            uv_b: Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0)),
+            space: Box3::new(Vec3::new(-20.0, -20.0, -10.0), Vec3::new(30.0, 20.0, 30.0)),
+        };
+        (blend, cut, region, larger)
+    }
+
+    /// The bits of an intersection, by its debug form: every number in its shortest form that reads back to the same
+    /// bits, so two results print the same only with the same bits.
+    fn bits(x: &SurfaceIntersection) -> String {
+        format!("{x:?}")
+    }
+
+    #[test]
+    fn b_with_a_is_a_with_b_with_the_roles_swapped_bit_for_bit() {
+        // A traced pair, with a known branch among the hints so that the swap of the hints counts; a closed form
+        // (two cylinders of equal radius whose axes cross); and two planes, one variant on both sides, ordered by
+        // their bits. Each asked both ways: the same bits with the roles swapped.
+        let (blend, cut, traced, _) = traced_pair();
+        let x = intersect(&blend, &cut, &traced, &Hints::default());
+        assert!(!x.branches.is_empty(), "{x:?}");
+        let known = Hints {
+            through: Vec::new(),
+            known: vec![IntersectionBranch {
+                ends: BranchEnds::Closed,
+                ..x.branches[0].clone()
+            }],
+            touching: Vec::new(),
+        };
+        let crossed = (
+            Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::X), 2.0)),
+            Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Y), 2.0)),
+        );
+        let planes = (plane(Vec3::ZERO, Vec3::Z), plane(Vec3::ZERO, Vec3::Y));
+        let cases = [
+            (&blend, &cut, traced, Hints::default()),
+            (&blend, &cut, traced, known),
+            (
+                &crossed.0,
+                &crossed.1,
+                around(around(region(10.0), true, false), false, true),
+                Hints::default(),
+            ),
+            (&planes.0, &planes.1, region(1.0), Hints::default()),
+        ];
+        for (a, b, r, hints) in &cases {
+            let given = a.intersect(b, r, hints, TOL);
+            let asked = b.intersect(a, &r.swapped(), &hints.swapped(), TOL);
+            assert_eq!(
+                format!("{:?}", asked.map(|y| bits(&y.swapped()))),
+                format!("{:?}", given.map(|x| bits(&x))),
+                "{} with {}",
+                b.variant_name(),
+                a.variant_name()
+            );
+        }
+    }
+
+    #[test]
+    fn the_result_does_not_depend_on_earlier_questions() {
+        // The same intersection of surfaces built anew, and of surfaces of the same values asked before: evaluated
+        // elsewhere, intersected over a larger region, intersected the other way round. Every bit the same.
+        let (blend, cut, region, larger) = traced_pair();
+        let fresh = bits(&intersect(&blend, &cut, &region, &Hints::default()));
+        let (blend, cut, _, _) = traced_pair();
+        for (u, v) in [(-3.0, 1.5), (12.0, -1.0), (5.0, 0.0)] {
+            let _ = (blend.eval(u, v), blend.normal(u, v), cut.eval(u, v));
+        }
+        let _ = intersect(&blend, &cut, &larger, &Hints::default());
+        let _ = intersect(&cut, &blend, &larger.swapped(), &Hints::default());
+        assert_eq!(bits(&intersect(&blend, &cut, &region, &Hints::default())), fresh);
+    }
+
+    #[test]
+    fn a_larger_region_extends_the_same_branch() {
+        // The intersection over a region and over a larger one around it: as many branches, and within the region the
+        // branch of the larger one runs on that of the smaller within the tolerance and its deviation, the same curve,
+        // only longer.
+        let (blend, cut, region, larger) = traced_pair();
+        let (x, y) = (
+            intersect(&blend, &cut, &region, &Hints::default()),
+            intersect(&blend, &cut, &larger, &Hints::default()),
+        );
+        assert_eq!(x.branches.len(), 1, "{x:?}");
+        assert_eq!(y.branches.len(), 1, "{y:?}");
+        let (small, large) = (&x.branches[0], &y.branches[0]);
+        assert!(
+            large.t1 - large.t0 > small.t1 - small.t0,
+            "longer over the larger region"
+        );
+        let reach = small.tolerance() + large.tolerance();
+        for k in 0..=BRANCH_SAMPLES {
+            let t = small.t0 + (small.t1 - small.t0) * k as f64 / BRANCH_SAMPLES as f64;
+            let p = small.curve.eval(t);
+            let (_, d) = large.curve.project(p, large.t0, large.t1);
+            assert!(d <= reach, "{p:?} lies {d} from the branch over the larger region");
+        }
+        assert_eq!(x.points.len(), y.points.len(), "both end where they leave their region");
     }
 }

@@ -1564,6 +1564,45 @@ fn b_with_a_is_a_with_b_with_the_roles_swapped_bit_for_bit() {
     assert_eq!(bits(&y.swapped()), bits(&x));
 }
 
+/// How far beyond an end of its data [`evaluating_beyond_the_range_is_a_violated_precondition`] evaluates a curve:
+/// 10⁻⁶, far more than the parameter resolution within which a parameter is the end, far less than any piece.
+const BEYOND_THE_DATA: f64 = 1e-6;
+
+#[test]
+fn evaluating_beyond_the_range_is_a_violated_precondition() {
+    // A torus (R = 5, r = 1) of one face, its axis tilted from z about y, cut by a band of the plane z = 0, |x| ≤ 1,
+    // across the two places where its tube crosses that plane at y = ±5: traced
+    // (no closed form takes a plane oblique to the axis of a torus), the pieces end where the curves leave the band.
+    // The curve of each piece is the data of its branch, bounded at both ends: evaluated at them it gives the ends of
+    // the data, beyond them it aborts with its precondition and gives no point on a ray.
+    let mut world = World::new();
+    let axis = Vec3::new(0.3, 0.0, 1.0).normalized().expect("not zero");
+    let body = one_face(
+        &mut world,
+        Torus::new(Frame::new(Vec3::ZERO, axis, Vec3::Y).expect("not parallel"), 5.0, 1.0),
+    );
+    let band = polygon_sheet(&mut world, &[&[(-1.0, -7.0), (1.0, -7.0), (1.0, 7.0), (-1.0, 7.0)]]);
+    let torus = world.face(box_face(&world, body, 0));
+    let x = torus
+        .intersect(world.face(band), &Hints::default())
+        .expect("traced pieces");
+    assert!(!x.pieces.is_empty(), "{x:?}");
+    for piece in &x.pieces {
+        let Curve::Nurbs(curve) = &piece.curve else {
+            panic!("traced, so the data of its branch: {:?}", piece.curve);
+        };
+        let domain = CurveEval::domain(curve.as_ref(), f64::NEG_INFINITY, f64::INFINITY);
+        assert!(domain.start.is_some() && domain.end.is_some(), "bounded: {domain:?}");
+        let (lo, hi) = domain.range.expect("the range of the data").ends();
+        assert!(lo <= piece.t0 && piece.t1 <= hi, "the piece lies in the data");
+        let _ = (piece.curve.eval(lo), piece.curve.eval(hi));
+        for t in [lo - BEYOND_THE_DATA, hi + BEYOND_THE_DATA] {
+            let beyond = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| piece.curve.eval(t)));
+            assert!(beyond.is_err(), "{t} beyond [{lo}, {hi}] gave {beyond:?}");
+        }
+    }
+}
+
 #[test]
 fn a_piece_along_the_boundary_of_a_face_from_a_point_of_the_hints_is_the_touch_there() {
     // A strip of a cylinder of radius 10 about z, 0.0015 wide in u, crosses the plane z = 0 in an arc from (10, 0, 0)
