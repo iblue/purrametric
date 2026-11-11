@@ -384,8 +384,17 @@ impl Surface {
     /// period ([`Nurbs::fit_closed`]). With the largest deviation measured. E.g. the contact curve of a blend on its
     /// support, where the parameters of its points are known but the curve has no closed form in them.
     ///
+    /// Over the range of `breaks` the curve lies in the domain of the surface: its control points are held at the ends
+    /// beyond which the surface is not evaluated ([`Surface::held_at_ends`]: the data of a blend surface, the poles of
+    /// a NURBS surface), and the curve lies in their convex hull; the deviation is measured on the held curve
+    /// ([`Nurbs::fit_held`]). Where `exact` runs along such an end, the cubic between exact points could otherwise reach
+    /// beyond it by its error: the curve of a cliff edge on a blend whose data end at the end of its edge reached
+    /// 3.8·10⁻¹⁰ beyond them, and the check of the sheet evaluated the blend there. Nothing moves on a surface without
+    /// such ends.
+    ///
     /// # Preconditions
-    /// As for [`Nurbs::fit`]; with `winding`, exact(t + period) is exact(t) + winding.
+    /// As for [`Nurbs::fit`]; `exact` gives places in the domain of the surface; with `winding`, exact(t + period) is
+    /// exact(t) + winding, along a direction in which the domain has no end.
     ///
     /// # Errors
     /// As for [`Nurbs::fit`]: [`SolveError::NotConverged`] where the refinement cannot reach the accuracy, e.g. at a
@@ -400,9 +409,11 @@ impl Surface {
         exact: impl Fn(f64) -> Result<Vec2, SolveError>,
     ) -> Result<(PCurve, f64), SolveError> {
         let deviation = |_, f: Vec2, e: Vec2| self.eval(f.x, f.y).dist(self.eval(e.x, e.y));
+        let domain = self.held_at_ends(Box2::unbounded());
+        let hold = |p: Vec2| domain.held(p);
         let (curve, error) = match winding {
-            Some(w) => Nurbs::fit_closed(breaks, w, exact, deviation)?,
-            None => Nurbs::fit(breaks, exact, deviation)?,
+            Some(w) => Nurbs::fit_closed_held(breaks, w, hold, exact, deviation)?,
+            None => Nurbs::fit_held(breaks, hold, exact, deviation)?,
         };
         Ok((PCurve::Nurbs2(Arc::new(curve)), error))
     }

@@ -323,8 +323,9 @@ enum Layout<P> {
     Periodic(P),
 }
 
-/// The fit of [`Nurbs::fit`] and [`Nurbs::fit_closed`]: start knots at `breaks`, refined until it meets
-/// [`FIT_ACCURACY`]; with the largest deviation measured.
+/// The fit of [`Nurbs::fit_held`] and [`Nurbs::fit_closed_held`]: start knots at `breaks`, refined until it meets
+/// [`FIT_ACCURACY`] with its free control points held by `hold`; with the largest deviation measured on the held
+/// spline.
 ///
 /// # Preconditions
 /// `breaks` ascend (at least two).
@@ -334,6 +335,7 @@ enum Layout<P> {
 fn refine<P: FitPoint>(
     breaks: Vec<f64>,
     layout: Layout<P>,
+    hold: impl Fn(P) -> P,
     exact: impl Fn(f64) -> Result<P, SolveError>,
     deviation: impl Fn(f64, P, P) -> f64,
 ) -> Result<(Nurbs<P>, f64), SolveError> {
@@ -375,7 +377,11 @@ fn refine<P: FitPoint>(
             }
         }
         samples.push((ts[n], places.exact(spans[n])?));
-        let solved = least_squares(&knots, &points, offset, free, &samples)?;
+        // Held before anything is measured, so that the deviation of the spline that is returned holds the move.
+        let solved: Vec<P> = least_squares(&knots, &points, offset, free, &samples)?
+            .into_iter()
+            .map(&hold)
+            .collect();
         let spline = match layout {
             Layout::Open => {
                 let control: Vec<P> = points.iter().map(|p| p.value(&solved)).collect();
@@ -504,7 +510,30 @@ impl<P: FitPoint> Nurbs<P> {
         exact: impl Fn(f64) -> Result<P, SolveError>,
         deviation: impl Fn(f64, P, P) -> f64,
     ) -> Result<(Nurbs<P>, f64), SolveError> {
-        refine(breaks, Layout::Open, exact, deviation)
+        Nurbs::fit_held(breaks, |p| p, exact, deviation)
+    }
+
+    /// [`Nurbs::fit`] with every control point held by `hold` before the deviation is measured, e.g. into the domain
+    /// of the surface in whose parameter plane the curve lies: the curve lies in the convex hull of its control points,
+    /// so it stays where they are held, and the deviation measured, the error of the fit, holds the move. The special
+    /// case `hold` = identity is [`Nurbs::fit`].
+    ///
+    /// # Preconditions
+    /// As for [`Nurbs::fit`]; `hold` maps every point into a convex set and leaves the points of the set as they are,
+    /// and `exact` gives points of the set.
+    ///
+    /// # Errors
+    /// As for [`Nurbs::fit`].
+    ///
+    /// # Cost
+    /// As for [`Nurbs::fit`], and `hold` per control point and round.
+    pub fn fit_held(
+        breaks: Vec<f64>,
+        hold: impl Fn(P) -> P,
+        exact: impl Fn(f64) -> Result<P, SolveError>,
+        deviation: impl Fn(f64, P, P) -> f64,
+    ) -> Result<(Nurbs<P>, f64), SolveError> {
+        refine(breaks, Layout::Open, hold, exact, deviation)
     }
 
     /// The same for a closed curve over one period, the range of `breaks`: a periodic B-spline that moves by
@@ -521,7 +550,29 @@ impl<P: FitPoint> Nurbs<P> {
         exact: impl Fn(f64) -> Result<P, SolveError>,
         deviation: impl Fn(f64, P, P) -> f64,
     ) -> Result<(Nurbs<P>, f64), SolveError> {
-        refine(breaks, Layout::Periodic(winding), exact, deviation)
+        Nurbs::fit_closed_held(breaks, winding, |p| p, exact, deviation)
+    }
+
+    /// [`Nurbs::fit_closed`] with the free control points held by `hold` before the deviation is measured, see
+    /// [`Nurbs::fit_held`]; the points of the other periods are those moved by the winding.
+    ///
+    /// # Preconditions
+    /// As for [`Nurbs::fit_held`]; the set `hold` maps onto is unbounded along the winding, so that the points moved by
+    /// it stay in the set.
+    ///
+    /// # Errors
+    /// As for [`Nurbs::fit`].
+    ///
+    /// # Cost
+    /// As for [`Nurbs::fit_held`].
+    pub fn fit_closed_held(
+        breaks: Vec<f64>,
+        winding: P,
+        hold: impl Fn(P) -> P,
+        exact: impl Fn(f64) -> Result<P, SolveError>,
+        deviation: impl Fn(f64, P, P) -> f64,
+    ) -> Result<(Nurbs<P>, f64), SolveError> {
+        refine(breaks, Layout::Periodic(winding), hold, exact, deviation)
     }
 }
 
@@ -736,6 +787,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_fit_held_in_a_half_plane_stays_in_it_and_held_by_nothing_is_the_fit() {
+        // A curve that starts on the line x = 0 running along it: the unheld cubic starts beyond it by its error. Held
+        // in x ≥ 0, every control point lies there and the error measured on the held spline meets the accuracy. The
+        // general case held by the identity is the fit, bit for bit, open and closed.
+        let along = |t: f64| Vec2::new(1.0 - cos(t), 0.3 + 0.2 * t);
+        let measure = |_: f64, f: Vec2, e: Vec2| (f - e).length();
+        let half_plane = |p: Vec2| Vec2::new(p.x.max(0.0), p.y);
+        let (held, error) = Nurbs::fit_held(breaks(2, 1.0), half_plane, |t| Ok(along(t)), measure).expect("smooth");
+        assert!(error <= FIT_ACCURACY, "{error}");
+        assert!(held.points().iter().all(|p| p.x >= 0.0), "{:?}", held.points());
+        let (free, _) = Nurbs::fit(breaks(2, 1.0), |t| Ok(along(t)), measure).expect("smooth");
+        assert!(
+            free.points().iter().any(|p| p.x < 0.0),
+            "the case holds a point: {:?}",
+            free.points()
+        );
+        let identity = |p: Vec2| p;
+        assert_eq!(
+            Nurbs::fit_held(breaks(2, 1.0), identity, |t| Ok(along(t)), measure),
+            Nurbs::fit(breaks(2, 1.0), |t| Ok(along(t)), measure)
+        );
+        let plane = |t: f64| Vec2::new(t, 0.4 * sin(2.0 * t));
+        let winding = Vec2::new(TAU, 0.0);
+        assert_eq!(
+            Nurbs::fit_closed_held(breaks(4, TAU), winding, identity, |t| Ok(plane(t)), measure),
+            Nurbs::fit_closed(breaks(4, TAU), winding, |t| Ok(plane(t)), measure)
+        );
     }
 
     #[test]

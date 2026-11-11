@@ -6566,6 +6566,41 @@ mod tests {
         box_round().extended(-2.0, 12.0).eval(12.6, 0.3);
     }
 
+    /// The places of the curve on [`box_round`] that starts at the end u = 0 of its data running along it: u = 1 − cos t,
+    /// v = 0.3 + 0.2·t over [0, 1], as the curve of a cliff edge on a blend whose data end where its edge ends and where
+    /// the cliff meets the cross section there.
+    fn along_the_end_of_the_data(t: f64) -> Vec2 {
+        Vec2::new(1.0 - pm_numerics::cos(t), 0.3 + 0.2 * t)
+    }
+
+    #[test]
+    fn a_curve_fitted_into_the_parameter_plane_of_a_blend_from_the_end_of_its_data_stays_in_them() {
+        // The cubic fit through those places, unheld, starts 7.7·10⁻⁹ beyond u = 0, its first control point: the check
+        // of a sheet evaluated the blend at such a place. Held, every control point lies in the data, so the curve
+        // does, and it meets the accuracy measured on the held curve.
+        let s = Surface::Blend(Arc::new(box_round()));
+        let (lo, hi) = (0.0, 10.0);
+        let (pcurve, error) = s
+            .fit_pcurve(vec![0.0, 0.5, 1.0], None, |t| Ok(along_the_end_of_the_data(t)))
+            .expect("a smooth curve fits");
+        assert!(error <= pm_numerics::FIT_ACCURACY, "{error:e}");
+        let PCurve::Nurbs2(fitted) = &pcurve else {
+            panic!("a fit, got {pcurve:?}");
+        };
+        for p in fitted.points() {
+            assert!(p.x >= lo && p.x <= hi, "a control point beyond the data: {p:?}");
+        }
+        for k in 0..=64 {
+            let t = f64::from(k) / 64.0;
+            let (f, e) = (pcurve.eval(t), along_the_end_of_the_data(t));
+            assert!(f.x >= lo, "at {t} beyond the data: {f:?}");
+            assert!(
+                s.eval(f.x, f.y).dist(s.eval(e.x, e.y)) <= error + crate::FIT_TRUE_ACCURACY,
+                "at {t}"
+            );
+        }
+    }
+
     #[test]
     fn evaluating_a_blend_surface_within_the_resolution_of_its_window_is_at_its_end() {
         let b = box_round();
