@@ -88,7 +88,7 @@ use std::cmp::Ordering;
 use std::ops::{Add, Mul, Sub};
 use std::sync::{Arc, OnceLock};
 
-use pm_cache::{Cache, ChainCache};
+use pm_cache::{Cache, ChainCache, KeyedCache};
 use pm_geometry::{
     Carrier, Coefficients, Continuation, Curve, CurveContinuation, CurveDomain, CurveEval, DomainLimit,
     MAX_DERIVATIVE_ORDER, Nurbs, NurbsCurve, NurbsCurve2, NurbsError, PCurve, PCurveEval, PIECE_POINTS, ParameterAxis,
@@ -99,7 +99,7 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS, LINEAR_RESOLUTION,
     MIN_FEATURE_FACTOR, MODEL_EXTENT, NEWTON_MAX_STEPS, Newton, PARAMETER_RESOLUTION, Range, SolveError, Vec2, Vec3,
     VectorSpace, asin, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, is_sliver,
-    larger_exact, largest_exact, same_parameter, sin, smaller_exact,
+    larger_exact, largest_exact, same_parameter, sin, smaller_exact, total_order_key,
 };
 
 /// The turn of the tangent a step of tracing aims at, in rad: θ in the step width h = θ / |κ|. The predictor of second
@@ -1985,6 +1985,9 @@ pub(crate) struct TracedBranch {
     pieces_behind: ChainCache<PieceChunk>,
     closure: Cache<Closure>,
     zone_ranges: Cache<[Option<(f64, f64)>; 2]>,
+    /// The data over the ranges asked for, bounded by the end of the data at both ends ([`TracedBranch::curves`]),
+    /// by the keys of their ends ([`total_order_key`]).
+    data: KeyedCache<(i64, i64), Result<Arc<BranchCurves>, NurbsError>>,
 }
 
 /// The pieces of the curve over chunk `index` of the guide, built span by span: span i runs between nodes i and i + 1
@@ -3427,6 +3430,7 @@ impl TracedBranch {
             pieces_behind: ChainCache::new(),
             closure: Cache::new(),
             zone_ranges: Cache::new(),
+            data: KeyedCache::new(),
         }
     }
 
@@ -3596,11 +3600,26 @@ impl TracedBranch {
     /// nearly stands still, beside a pole); the other errors of [`Nurbs::from_c2_quintics`] do not occur, the nodes of
     /// a guide lying far more than the parameter resolution apart.
     ///
+    /// Decision: the data bounded by the end of the data at both ends are built once per range and kept with the
+    /// branch; another question over the same range shares them (a clone of their points, the intervals already
+    /// extracted in them). The search asks the same range several times (whether the part about the seed is regular,
+    /// the data of the result, again at a junction), and each build proved the regularity of three curves anew: in the
+    /// rounds of a plate of four lobes about 59 000 intervals extracted for that. Rejected: the data with other limits
+    /// kept as well, which the search asks once.
+    ///
     /// # Cost
-    /// The pieces over the range, built as far as they are not yet; a conversion to Bézier form per piece and the proof
-    /// of regularity of three curves ([`Nurbs::new`]); four allocations.
+    /// The pieces over the range, built as far as they are not yet; once per range a conversion to Bézier form per
+    /// piece and the proof of regularity of three curves ([`Nurbs::new`]), kept with the branch (about 0.3 KB per node
+    /// and its extracted intervals); then a clone of the points per question.
     pub(crate) fn curves(&self, t0: f64, t1: f64, limits: [DomainLimit; 2]) -> Result<BranchCurves, NurbsError> {
-        self.placed_curves(t0, t1, limits, None)
+        if limits != [DomainLimit::EndOfData; 2] {
+            return self.placed_curves(t0, t1, limits, None);
+        }
+        let key = (total_order_key(t0), total_order_key(t1));
+        let data = self
+            .data
+            .get_or_build(key, || self.placed_curves(t0, t1, limits, None).map(Arc::new))?;
+        Ok(BranchCurves::clone(&data))
     }
 
     /// [`TracedBranch::curves`], with the parameter of the data moved by `placement` (origin, [lo, hi]): t of the guide
