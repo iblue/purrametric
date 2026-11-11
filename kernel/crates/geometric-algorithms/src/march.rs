@@ -2734,8 +2734,8 @@ impl TracedBranch {
     }
 
     /// The exact point at t of `piece` ([`TracedBranch::exact_on`]) on the sheets of its nodes: the corrector held on
-    /// the sheet of each surface where both nodes lie ([`SurfacePair::correct_on_sheets`]). In a zone of touch the foot
-    /// of the guide, as there.
+    /// the sheet of each surface at the chord of the two nodes in its parameter plane ([`SurfacePair::correct_on_sheets`]).
+    /// In a zone of touch the foot of the guide, as there.
     ///
     /// Decision: the sheet as the condition of the point, not a box of parameters nor a second start. The surfaces of a
     /// fold (a blend surface whose u runs fast across the edge) meet at it in two sheets with opposite orientations,
@@ -2747,35 +2747,49 @@ impl TracedBranch {
     /// corrector from (u, v) on the chord of the nodes, which found the sheet in the cases seen but without a reason
     /// that it must.
     ///
+    /// Decision: the sheet is the orientation at the chord at t, not at the nodes. The march ends at a fold
+    /// ([`SurfacePair::folds_at`]), so the nodes and the chord between them, which cannot overshoot them, lie on one
+    /// sheet; the orientation there is that of the sheet near the point sought, also where the normal turns along a
+    /// long piece. Rejected: the orientations at the nodes, which tell a fold from a turn only where the normal turns
+    /// by less than a right angle between them: the cap of a twisted tool cuts its side along the profile, a straight
+    /// branch along which the normal of the side turns by nearly a half turn; its pieces are long (450 mm), the
+    /// normals at their nodes stood more than a right angle apart, and the branch ended at its seed on a fold that is
+    /// none.
+    ///
     /// # Errors
-    /// As for [`TracedBranch::exact_on`]; also where the two nodes lie on different sheets of a surface (the piece
-    /// crosses a fold, which the march ends at, [`SurfacePair::folds_at`]).
+    /// As for [`TracedBranch::exact_on`].
     ///
     /// # Cost
-    /// As for [`TracedBranch::exact_on`], the orientations of both surfaces at both nodes, and a cross product per side
-    /// and iterate of Newton.
+    /// As for [`TracedBranch::exact_on`], the orientations of both surfaces at the chord and at the start, and a cross
+    /// product per side and iterate of Newton.
     fn exact_on_sheets(&self, piece: &[GuideNode; 2], t: f64) -> Result<GuidePoint, SolveError> {
         if self.in_zone(t) {
             return self.exact_on(piece, t);
         }
-        // The sheet of each surface where its nodes lie; at a node without a normal (a pole) that of the other one, and
-        // none where neither has one.
-        let [first, second] = [
-            self.pair.orientations(&piece[0].point()),
-            self.pair.orientations(&piece[1].point()),
-        ];
-        let mut sheet = [None; 2];
-        for k in 0..2 {
-            sheet[k] = match (first[k], second[k]) {
-                (Some(a), Some(b)) if !on_sheet(b, a) => return Err(SolveError::NotConverged),
-                (a, b) => a.or(b),
-            };
-        }
         let (near, tangent, chord) = TracedBranch::guide_at(piece, t);
+        let on_chord = GuidePoint {
+            position: near.position,
+            uv_a: chord[0],
+            uv_b: chord[1],
+        };
+        let sheet = self.pair.orientations(&on_chord);
+        // The start is that of `exact_on` where it lies on the sheet, as the held corrector requires; where it lies on
+        // the other sheet of a fold, or on the fold, the chord itself, which lies on the sheet by its definition.
         let inverse = |s: &Surface, uv: Vec2, chord: Vec2| s.uv_of(near.position, chord).unwrap_or(uv);
+        let inverted = GuidePoint {
+            position: near.position,
+            uv_a: inverse(&self.pair.a, near.uv_a, chord[0]),
+            uv_b: inverse(&self.pair.b, near.uv_b, chord[1]),
+        };
+        let held = self.pair.orientations(&inverted);
+        let start_on = |k: usize, uv: Vec2, chord: Vec2| match (sheet[k], held[k]) {
+            (Some(sheet), Some(cross)) if !on_sheet(cross, sheet) => chord,
+            (Some(_), None) => chord,
+            _ => uv,
+        };
         let start = (
-            inverse(&self.pair.a, near.uv_a, chord[0]),
-            inverse(&self.pair.b, near.uv_b, chord[1]),
+            start_on(0, inverted.uv_a, chord[0]),
+            start_on(1, inverted.uv_b, chord[1]),
         );
         let exact = self.pair.correct_on_sheets(near.position, tangent, start, sheet)?;
         Ok(GuidePoint {

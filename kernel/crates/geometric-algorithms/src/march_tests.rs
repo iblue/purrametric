@@ -1112,6 +1112,50 @@ fn a_branch_running_off_a_twisted_sweep_ends_where_its_exact_points_end_not_at_i
 }
 
 #[test]
+fn a_straight_branch_along_which_the_normal_of_a_twisted_sweep_turns_by_more_than_a_right_angle_is_refined_whole() {
+    // The plane y = 0 across the spine cuts the side of `twisted_side_and_plane` along its profile, the line x = 1. The
+    // normal of the side along it is −X + 0.1·z·Y: it turns by nearly a half turn from one end to the other, by more
+    // than a right angle from z = −20 to z = 10 and beyond. The branch is straight, so the steps of the march are
+    // long, and the normals at the nodes of one piece point apart; the branch is not ended at the middle of a piece as
+    // if a fold lay between them.
+    let sweep = SweepSurface::new(
+        Curve::Line(Line::new(Vec3::new(1.0, 0.0, -1.0), Vec3::Z)),
+        Curve::Line(Line::new(Vec3::ZERO, Vec3::Y)),
+        Vec3::Z,
+        0.0,
+        Twist::Rate(0.1),
+    );
+    let frame = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).expect("not parallel");
+    let pair = SurfacePair::new(
+        Surface::Plane(Plane::new(frame)),
+        Surface::Sweep(Arc::new(sweep)),
+        Some(Side::A),
+    );
+    let near = Vec3::new(1.0, 0.0, -20.0);
+    let on_plane = pair
+        .surface(Side::A)
+        .implicit()
+        .expect("analytic")
+        .uv_of(near, Vec2::ZERO);
+    let start = pair
+        .correct(near, Vec3::Z, on_plane, Vec2::new(-19.0, 0.0))
+        .expect("the point lies on both surfaces");
+    let line = TracedBranch::new(pair, start, false);
+    let d = line.domain(f64::NEG_INFINITY, f64::INFINITY);
+    let range = d.range.expect("the branch reaches beyond its seed");
+    assert!(range.lo() < -100.0 && range.hi() > 100.0, "{d:?}");
+    for i in 0..=20 {
+        let t = through(-100.0, 100.0, i, 20);
+        let p = line.eval(t);
+        let off = (p.x - 1.0).abs() + p.y.abs();
+        assert!(
+            off <= 2.0 * FIT_ACCURACY,
+            "at {t} the branch lies {off} off the line: {p:?}"
+        );
+    }
+}
+
+#[test]
 fn the_end_where_an_exact_point_fails_is_the_same_however_far_the_curve_was_asked_before() {
     // In one go: the whole reach. Step by step: the reach asked out to ever farther t each way, every answer short of
     // the end, before the whole reach is asked. Both end at the same parameter for the same reason, and the point at
