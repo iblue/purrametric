@@ -8,7 +8,7 @@ use pm_geometric_algorithms::{
     Contact, CurveIntersection, CurveSurfaceIntersection, CurveSurfacePoint, IntersectionContinuation,
     IntersectionError,
 };
-use pm_geometry::{Carrier, CurveContinuation, CurveEval, DomainLimit, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{Carrier, Curve, CurveContinuation, CurveEval, DomainLimit, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SINGULAR_PIVOT, Vec2, Vec3, clamp_exact,
     classify as classify_value, compare_exact, compare_parameters, compare_with_tolerance, first_order_reach,
@@ -253,7 +253,11 @@ pub(crate) fn extended_beyond(edge: EdgeRef<'_>, end: usize, reach: f64) -> Resu
 
 /// See [`crate::FaceAlgorithmsEdgeRef::continuation`].
 pub(crate) fn continuation(edge: EdgeRef<'_>) -> Option<IntersectionContinuation> {
-    let data = edge.curve().domain(f64::NEG_INFINITY, f64::INFINITY);
+    // Only the data of an intersection end where nobody asked for more and are continued by intersecting.
+    let Curve::Nurbs(data) = edge.curve() else {
+        return None;
+    };
+    let data = data.domain(f64::NEG_INFINITY, f64::INFINITY);
     if ![data.start, data.end].contains(&Some(DomainLimit::EndOfData)) {
         return None;
     }
