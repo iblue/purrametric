@@ -15,7 +15,7 @@ use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, DomainLimit, ParameterAxis};
-use crate::eval::{AnalyticSurface, SurfaceEval};
+use crate::eval::{AnalyticSurface, DerivativeEnclosures, SurfaceEval};
 use crate::frame::Frame;
 use crate::normal_cone::NormalCone;
 use crate::periodic::{ANGLE_SPAN, angle_spans, contains_angle, unroll};
@@ -358,6 +358,20 @@ impl SurfaceEval for Sphere {
         })
     }
 
+    /// S = o + ρ·(cos v·r(u) + sin v·z): a surface of revolution ([`Frame::revolution_enclosures`]) with A = ρ·cos v
+    /// and B = ρ·sin v, their derivatives over the range of v ([`Wave::cosine_sine_enclosures`]). Finite everywhere,
+    /// also at the poles, as the bounds.
+    fn derivative_enclosures(&self, region: Box2) -> Option<DerivativeEnclosures> {
+        let d = Wave::cosine_sine_enclosures(region.min.y, region.max.y);
+        let radius = Range::point(self.radius);
+        let along = d.map(|[c, _]| radius.times(c));
+        let height = d.map(|[_, s]| radius.times(s));
+        Some(
+            self.frame
+                .revolution_enclosures(region.min.x, region.max.x, along, height),
+        )
+    }
+
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         match axis {
@@ -462,6 +476,22 @@ mod tests {
     use super::*;
     use crate::domain::SurfaceSide;
     use crate::test_support::*;
+
+    /// The enclosures of the partial derivatives hold them with their signs over the regions of the bounds, up to the
+    /// poles, and shrink with the region.
+    #[test]
+    fn the_enclosures_of_a_sphere_hold_its_derivatives_up_to_its_poles_and_shrink_with_the_region() {
+        let s = sphere();
+        for (u0, u1, v0, v1) in [
+            (0.1, 0.4, -0.3, 0.8),
+            (0.0, TAU, -FRAC_PI_2, FRAC_PI_2),
+            (2.0, 2.05, FRAC_PI_2 - 0.05, FRAC_PI_2),
+            (5.0, 5.3, -FRAC_PI_2, -1.2),
+        ] {
+            check_derivative_enclosures(&s, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+        }
+        check_enclosures_shrink(&s, Box2::new(Vec2::new(0.1, -0.3), Vec2::new(0.4, 0.8)));
+    }
 
     #[test]
     fn the_bounds_of_the_higher_derivatives_of_a_sphere_hold_up_to_its_poles_and_it_takes_no_patches() {

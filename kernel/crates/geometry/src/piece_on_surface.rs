@@ -459,9 +459,9 @@ impl PieceOnSurface {
     /// Two evaluations of the surface up to the second order, at the ends, and no other; one domain and one call of
     /// [`SurfaceEval::higher_derivative_bounds`] and one of [`SurfaceEval::derivative_enclosures`] over the box (or of
     /// [`SurfaceEval::exact_piece`] and the composition of the exact way, see [`ProofWay::Exact`]); the hodographs of
-    /// both pieces on ranges, O(degree²) operations each, and the chain rule, some 200 operations, on ranges once more
-    /// where the surface has enclosures (on a sweep 5 µs of 27, its enclosures 15 µs). No allocation here; what the
-    /// surface allocates for its bounds it allocates.
+    /// both pieces on ranges once, O(degree²) operations each, and the chain rule, some 200 operations, on ranges once
+    /// more where the surface has enclosures (2 to 3 µs; on a cylinder 6.3 µs in all against 3.1 without, of which
+    /// 0.9 µs its enclosures). No allocation here; what the surface allocates for its bounds it allocates.
     ///
     /// # Examples
     /// ```
@@ -553,9 +553,15 @@ impl PieceOnSurface {
             surface.derivatives(last.x, last.y, 2),
         ];
         let rho = self.end_interpolation(&ends);
-        let surface_fourth = self.surface_fourth(region, bounds.third, bounds.fourth, &ends);
-        let curve_fourth = self.space_fourth();
-        let signed_fourth = enclosures.map(|e| UpperBound::length_over(self.signed_fourth(&e)));
+        // The hodographs of both pieces once, for the bounds of the lengths and for the signs.
+        let rates = self.plane_ranges();
+        let space = self.space_fourth_coefficients();
+        let surface_fourth = self.surface_fourth(region, bounds.third, bounds.fourth, &ends, &rates);
+        let curve_fourth = space
+            .iter()
+            .fold(UpperBound::ZERO, |l, c| l.larger(UpperBound::length_over(*c)));
+        let curve = std::array::from_fn(|d| space[0][d].union(space[1][d]));
+        let signed_fourth = enclosures.map(|e| UpperBound::length_over(self.signed_fourth(&e, &rates, curve)));
         // Both bound |E⁗|; the smaller holds.
         let fourth = signed_fourth.map_or(surface_fourth + curve_fourth, |signed| {
             signed.smaller(surface_fourth + curve_fourth)
@@ -575,51 +581,67 @@ impl PieceOnSurface {
     /// di Bruno, D⁴S[a′⁴] + 6 D³S[a′, a′, a″] + 3 D²S[a″, a″] + 4 D²S[a′, a‴] + DS[a⁗], each form expanded over the
     /// choices of the coordinate u or v of each vector as with bounds ([`composed_surface_bounds`]), but on ranges: the
     /// partial derivatives over the box from `enclosures`, the derivatives of a per coordinate as the hulls of the
-    /// coefficients of its hodographs ([`PieceOnSurface::plane_ranges`]); then C⁗ as the hull of the coefficients of the
-    /// fourth hodograph of the curve in space subtracted, coordinate by coordinate, before any length is taken. So the
+    /// coefficients of its hodographs, `rates` ([`PieceOnSurface::plane_ranges`]); then `curve` ∋ C⁗, the hull of the
+    /// coefficients of the fourth hodograph of the curve in space, subtracted coordinate by coordinate before any
+    /// length is taken. So the
     /// two cancel up to their variation over the piece, where bounds of their lengths add; every operation rounded
     /// outward.
     ///
+    /// The rule is gathered by partial derivative: (S ∘ a)⁗ = Σ ∂uⁱ ∂vʲ S · Fᵢⱼ with Fᵢⱼ the sum of the products of the
+    /// rates of a that the terms put on it, a range of numbers; then one product of ranges per partial and coordinate.
+    /// The sums of the factors come first, which on ranges is never wider than a product per term (A·p + B·p ⊇
+    /// (A + B)·p) and takes fewer products.
+    ///
     /// # Cost
-    /// The forms of the orders 1 to 4, 20 choices of products of ranges (equal vectors grouped) and three coordinates
-    /// each, some 250 operations on ranges; no allocation.
-    fn signed_fourth(&self, enclosures: &DerivativeEnclosures) -> [Range; 3] {
-        let rates = self.plane_ranges();
-        // A form Dᵐ S applied to groups of equal vectors, (rates, count): the choices of u or v per vector, those of a
-        // group counted by k, the number of u in it, with the multiplicity C(count, k), so that equal products are
-        // computed once.
-        let form = |groups: &[([Range; 2], usize)]| -> [Range; 3] {
+    /// Some 25 products for the factors, from the powers of the rates, and 42 products and sums for the 14 partial
+    /// derivatives in three coordinates; no allocation.
+    fn signed_fourth(
+        &self,
+        enclosures: &DerivativeEnclosures,
+        rates: &[[Range; 2]; ORDERS - 1],
+        curve: [Range; 3],
+    ) -> [Range; 3] {
+        let [g1, g2, g3, g4] = *rates;
+        // F[i][j], the factor of ∂uⁱ ∂vʲ S.
+        let mut factors = [[Range::point(0.0); ORDERS]; ORDERS];
+        // A form Dᵐ S on groups of equal vectors, (rates, count), times `weight`: per group the choices counted by k,
+        // the number of u in it, with the multiplicity C(count, k) and the powers of the two rates computed once.
+        let mut add = |groups: &[([Range; 2], usize)], weight: f64| {
+            let powers = |rate: Range, count: usize| {
+                let mut p = [Range::point(1.0); ORDERS];
+                for k in 1..=count {
+                    p[k] = p[k - 1].times(rate);
+                }
+                p
+            };
             let m: usize = groups.iter().map(|(_, count)| count).sum();
             let choices: usize = groups.iter().map(|(_, count)| count + 1).product();
-            (0..choices).fold([Range::point(0.0); 3], |sum, choice| {
-                let (mut factor, mut us, mut rest) = (Range::point(1.0), 0, choice);
-                for (rate, count) in groups {
+            let mut table = [[[Range::point(1.0); ORDERS]; 2]; 2];
+            for (g, (rate, count)) in groups.iter().enumerate() {
+                table[g] = [powers(rate[0], *count), powers(rate[1], *count)];
+            }
+            for choice in 0..choices {
+                let (mut factor, mut us, mut rest) = (Range::point(weight), 0, choice);
+                for (g, (_, count)) in groups.iter().enumerate() {
                     let k = rest % (count + 1);
                     rest /= count + 1;
-                    for d in 0..*count {
-                        factor = factor.times(if d < k { rate[0] } else { rate[1] });
-                    }
-                    factor = factor.scaled(binomial(*count, k));
+                    let product = table[g][0][k].times(table[g][1][count - k]);
+                    factor = factor.times(product).scaled(binomial(*count, k));
                     us += k;
                 }
-                let partial = enclosures.at(us, m - us);
-                std::array::from_fn(|c| sum[c].plus(partial[c].times(factor)))
-            })
+                factors[us][m - us] = factors[us][m - us].plus(factor);
+            }
         };
-        let [g1, g2, g3, g4] = rates;
-        let terms = [
-            (1.0, form(&[(g1, 4)])),
-            (6.0, form(&[(g1, 2), (g2, 1)])),
-            (3.0, form(&[(g2, 2)])),
-            (4.0, form(&[(g1, 1), (g3, 1)])),
-            (1.0, form(&[(g4, 1)])),
-        ];
-        let curve = self.space_range_of_fourth();
+        add(&[(g1, 4)], 1.0);
+        add(&[(g1, 2), (g2, 1)], 6.0);
+        add(&[(g2, 2)], 3.0);
+        add(&[(g1, 1), (g3, 1)], 4.0);
+        add(&[(g4, 1)], 1.0);
         std::array::from_fn(|c| {
-            terms
-                .iter()
-                .fold(Range::point(0.0), |sum, (weight, term)| {
-                    sum.plus(term[c].scaled(*weight))
+            (1..ORDERS)
+                .flat_map(|order| (0..=order).map(move |i| (i, order - i)))
+                .fold(Range::point(0.0), |sum, (i, j)| {
+                    sum.plus(enclosures.at(i, j)[c].times(factors[i][j]))
                 })
                 .minus(curve[c])
         })
@@ -644,21 +666,18 @@ impl PieceOnSurface {
         ranges
     }
 
-    /// The range of C⁗ over the piece in s per coordinate, with signs: the hull of the two coefficients of the fourth
-    /// hodograph of the Bézier points in space on ranges ([`derivative_coefficient_ranges`]).
-    fn space_range_of_fourth(&self) -> [Range; 3] {
+    /// The ranges of the coordinates of the two coefficients of the fourth hodograph of the Bézier points in space
+    /// ([`derivative_coefficient_ranges`]): C⁗ over the piece in s is their convex combination; the larger of their
+    /// lengths bounds |C⁗|, their hull holds it per coordinate with signs.
+    fn space_fourth_coefficients(&self) -> [[Range; 3]; 2] {
         let points = self.space.map(Range::coordinates_of);
-        let mut range = [Range::point(0.0); 3];
+        let mut fourth = [[Range::point(0.0); 3]; 2];
         derivative_coefficient_ranges::<3, ORDERS>(&points, UNIT, UNIT, |k, coefficients| {
             if k == ORDERS - 1 {
-                range = std::array::from_fn(|d| {
-                    coefficients[1..]
-                        .iter()
-                        .fold(coefficients[0][d], |hull, c| hull.union(c[d]))
-                });
+                fourth = [coefficients[0], coefficients[1]];
             }
         });
-        range
+        fourth
     }
 
     /// The bound of the exact way over the patch `patch` of the surface, which lies within `reach` of the surface
@@ -860,13 +879,15 @@ impl PieceOnSurface {
     /// A bound of |(S ∘ a)⁗| over the piece in s, by the chain rule in two variables ([`composed_surface_bounds`]):
     /// the partial derivatives of the orders 1 and 2 over `region` from the derivatives `ends` at the two ends
     /// ([`lower_order_bounds`]), those of the orders 3 and 4 the bounds `third` and `fourth` of the surface over it,
-    /// and the derivatives of a per coordinate from its hodographs ([`PieceOnSurface::plane_rates`]).
+    /// and the derivatives of a per coordinate as the largest magnitudes of the ranges `rates` of its hodographs
+    /// ([`PieceOnSurface::plane_ranges`]).
     fn surface_fourth(
         &self,
         region: Box2,
         third: [UpperBound; 4],
         fourth: [UpperBound; 5],
         ends: &[SurfaceDerivatives; 2],
+        rates: &[[Range; 2]; ORDERS - 1],
     ) -> UpperBound {
         let at = [self.plane[0], self.plane[PIECE_DEGREE]];
         let ([su, sv], [uu, uv, vv]) = lower_order_bounds(region, third, ends, at);
@@ -878,43 +899,9 @@ impl PieceOnSurface {
             [t0, t1, t2, t3, zero],
             fourth,
         ];
-        let [.., of_fourth_order] = composed_surface_bounds(partials, self.plane_rates());
+        let rates = rates.map(|[u, v]| Vec2::new(u.largest_magnitude(), v.largest_magnitude()));
+        let [.., of_fourth_order] = composed_surface_bounds(partials, rates);
         of_fourth_order
-    }
-
-    /// Bounds of |u⁽ᵏ⁾| and |v⁽ᵏ⁾| of the curve in the parameter plane over s ∈ [0, 1] for k = 1 … 4 (entry k − 1):
-    /// per coordinate the largest magnitude of the coefficients of its k-th hodograph on ranges
-    /// ([`derivative_coefficient_ranges`]), which hold the derivative as convex combinations, rounded outward.
-    fn plane_rates(&self) -> [Vec2; ORDERS - 1] {
-        let points = self.plane.map(|p| [Range::point(p.x), Range::point(p.y)]);
-        let mut rates = [Vec2::ZERO; ORDERS - 1];
-        derivative_coefficient_ranges::<2, ORDERS>(&points, UNIT, UNIT, |k, coefficients| {
-            if k == 0 {
-                return;
-            }
-            let largest = |d: usize| {
-                coefficients.iter().fold(UpperBound::ZERO, |l, c| {
-                    l.larger(UpperBound::new(c[d].largest_magnitude()))
-                })
-            };
-            rates[k - 1] = Vec2::new(largest(0).value(), largest(1).value());
-        });
-        rates
-    }
-
-    /// A bound of |C⁗| over the piece in s: the larger length of the two coefficients of the fourth hodograph of the
-    /// Bézier points in space on ranges ([`derivative_coefficient_ranges`]), rounded up.
-    fn space_fourth(&self) -> UpperBound {
-        let points = self.space.map(Range::coordinates_of);
-        let mut bound = UpperBound::ZERO;
-        derivative_coefficient_ranges::<3, ORDERS>(&points, UNIT, UNIT, |k, coefficients| {
-            if k == ORDERS - 1 {
-                bound = coefficients
-                    .iter()
-                    .fold(UpperBound::ZERO, |l, c| l.larger(UpperBound::length_over(*c)));
-            }
-        });
-        bound
     }
 }
 

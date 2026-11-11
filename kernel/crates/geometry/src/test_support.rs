@@ -716,6 +716,95 @@ pub(crate) fn check_singularities(s: &impl SurfaceEval, region: Box2) -> Vec<cra
     lines
 }
 
+/// The places per direction at which [`check_derivative_enclosures`] samples a region, its ends included.
+const ENCLOSURE_PLACES: usize = 9;
+
+/// The quarters of a region over which [`check_enclosures_shrink`] follows the widest enclosure.
+const ENCLOSURE_QUARTERINGS: usize = 4;
+
+/// The largest share of the widest enclosure over a region that remains over its quarter: about a half, as the
+/// enclosures in the centred form or of a wave fall with the width of the region; three quarters with room, as for
+/// the sweep.
+const ENCLOSURE_FALL: f64 = 0.75;
+
+/// The enclosures of the partial derivatives over `region` ([`SurfaceEval::derivative_enclosures`]) hold every
+/// coordinate, with its sign, of the derivatives at [`ENCLOSURE_PLACES`]² places of the region: those up to the third
+/// order as evaluated, within [`BOUND_SLACK`] relative to their size; the fourth as central difference quotients of
+/// the third, within [`DIFFERENCE_TOLERANCE`] relative to the size of the third. Returns the width of the widest
+/// range.
+pub(crate) fn check_derivative_enclosures(s: &impl SurfaceEval, region: Box2) -> f64 {
+    let e = s.derivative_enclosures(region).expect("enclosures");
+    let (wu, wv) = (region.max.x - region.min.x, region.max.y - region.min.y);
+    let n = ENCLOSURE_PLACES - 1;
+    let holds = |r: pm_numerics::Range, x: f64, slack: f64, what: String| {
+        assert!(r.lo() <= x + slack && x - slack <= r.hi(), "{what}: {x} outside {r:?}");
+    };
+    for a in 0..=n {
+        for b in 0..=n {
+            let u = region.min.x + wu * a as f64 / n as f64;
+            let v = region.min.y + wv * b as f64 / n as f64;
+            let d = s.derivatives(u, v, 3);
+            let mut third = 0.0_f64;
+            for order in 1..=3 {
+                for i in 0..=order {
+                    let x = d.at(i, order - i);
+                    if order == 3 {
+                        third = third.max(x.length());
+                    }
+                    for k in 0..3 {
+                        let what = format!("∂u^{i} ∂v^{} coordinate {k} at ({u}, {v})", order - i);
+                        holds(
+                            e.at(i, order - i)[k],
+                            x.component(k),
+                            BOUND_SLACK * (1.0 + x.length()),
+                            what,
+                        );
+                    }
+                }
+            }
+            let (hu, hv) = (STEP * wu, STEP * wv);
+            let (du_plus, du_minus) = (s.derivatives(u + hu, v, 3), s.derivatives(u - hu, v, 3));
+            let (dv_plus, dv_minus) = (s.derivatives(u, v + hv, 3), s.derivatives(u, v - hv, 3));
+            for i in 0..=4 {
+                let x = if i == 0 {
+                    (dv_plus.at(0, 3) - dv_minus.at(0, 3)) * (0.5 / hv)
+                } else {
+                    (du_plus.at(i - 1, 4 - i) - du_minus.at(i - 1, 4 - i)) * (0.5 / hu)
+                };
+                for k in 0..3 {
+                    let what = format!("∂u^{i} ∂v^{} coordinate {k} at ({u}, {v})", 4 - i);
+                    let slack = DIFFERENCE_TOLERANCE * (1.0 + third + x.length());
+                    holds(e.at(i, 4 - i)[k], x.component(k), slack, what);
+                }
+            }
+        }
+    }
+    (1..=4)
+        .flat_map(|order| (0..=order).map(move |i| (i, order - i)))
+        .flat_map(|(i, j)| e.at(i, j))
+        .map(|r| r.hi() - r.lo())
+        .fold(0.0, f64::max)
+}
+
+/// The enclosures hold the derivatives ([`check_derivative_enclosures`]) over `region` and over its quarters towards
+/// its middle, [`ENCLOSURE_QUARTERINGS`] times, and the widest of them falls to at most [`ENCLOSURE_FALL`] of itself
+/// per quartering: they shrink with the region to the values at a point.
+pub(crate) fn check_enclosures_shrink(s: &impl SurfaceEval, region: Box2) {
+    let mut region = region;
+    let mut before = check_derivative_enclosures(s, region);
+    for _ in 0..ENCLOSURE_QUARTERINGS {
+        let c = region.center();
+        let half = Vec2::new((region.max.x - region.min.x) / 4.0, (region.max.y - region.min.y) / 4.0);
+        region = Box2::new(c - half, c + half);
+        let width = check_derivative_enclosures(s, region);
+        assert!(
+            width <= ENCLOSURE_FALL * before,
+            "the enclosures over a quarter, {width}, against {before}"
+        );
+        before = width;
+    }
+}
+
 /// A number in double-double arithmetic, hi + lo with |lo| at most half a unit of hi: about 106 bits, the reference
 /// against which the levels over ranges are checked. Dekker's splitting and products, no fused operation.
 #[derive(Clone, Copy, Debug)]

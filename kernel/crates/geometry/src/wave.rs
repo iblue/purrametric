@@ -131,6 +131,31 @@ impl Wave {
         range
     }
 
+    /// Ranges of cos⁽ʲ⁾ t and sin⁽ʲ⁾ t for every t in [t0, t1], j = 0 … 4 (entry j, cosine first): the enclosures of
+    /// the cosine and the sine ([`Wave::enclosure`]) and their exact sign changes, cos′ = −sin, sin′ = cos. For the
+    /// derivatives of the analytic surfaces in their angle of latitude.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite.
+    ///
+    /// # Cost
+    /// Two enclosures, four sines and cosines.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Wave;
+    ///
+    /// // Over [0, 0.1] the cosine lies near 1, its second derivative −cos near −1, the sine's first derivative near 1.
+    /// let d = Wave::cosine_sine_enclosures(0.0, 0.1);
+    /// assert!(d[0][0].hi() >= 1.0 && d[2][0].lo() <= -1.0 && d[1][1].hi() >= 1.0);
+    /// ```
+    pub fn cosine_sine_enclosures(t0: f64, t1: f64) -> [[Range; 2]; 5] {
+        let c = Wave::new(0.0, 1.0, 0.0).enclosure(t0, t1);
+        let s = Wave::new(0.0, 0.0, 1.0).enclosure(t0, t1);
+        let minus = |r: Range| r.scaled(-1.0);
+        [[c, s], [minus(s), c], [minus(c), minus(s)], [s, minus(c)], [c, s]]
+    }
+
     /// A range that holds the values for t in [t0, t1] of the wave of the numbers as they stand, rounded outward: the
     /// values at the ends ([`Range::sine_cosine`], within the error bound of the sine and the cosine) and, where the
     /// range may contain them ([`Wave::extremes`]), the extremes c ± R with R = √(p² + q²) rounded up, cut to c ± R,

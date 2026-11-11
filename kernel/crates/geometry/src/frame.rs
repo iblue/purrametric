@@ -6,11 +6,18 @@
 use std::cmp::Ordering;
 use std::hash::Hasher;
 
+use crate::eval::DerivativeEnclosures;
+use crate::wave::Wave;
+
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box3, Comparison, JetScalar, LINEAR_RESOLUTION, Mat3, Range, Transform, UpperBound,
     Vec2, Vec3, atan2, ball_half_angle, classify, compare_exact, cos_sin_derivative, larger_exact, largest_exact,
     sin_cos,
 };
+
+/// The orders after which the derivatives of the cosine and the sine repeat: four quarter turns, r⁽ᵏ⁾(t) = r(t +
+/// kπ/2). Follows from the mathematics.
+const QUARTER_TURNS: usize = 4;
 
 /// A coordinate system in space: an origin and three unit axes, pairwise perpendicular.
 ///
@@ -351,6 +358,82 @@ impl Frame {
     pub fn radial_derivative(&self, angle: f64, k: usize) -> Vec3 {
         let (c, s) = cos_sin_derivative(angle, k);
         self.in_plane(Vec2::new(c, s))
+    }
+
+    /// Ranges of the coordinates of r⁽ᵏ⁾(t), the k-th derivative of the radial direction r(t) = cos t·x + sin t·y,
+    /// for every t in [t0, t1]: per coordinate the [`Wave`] of the coefficients of x and y turned by k quarter turns
+    /// (r⁽ᵏ⁾(t) = r(t + kπ/2), exact sign changes of the stored axes), its enclosure rounded outward
+    /// ([`Wave::enclosure`]), which holds the exact values for the axes as stored.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite.
+    ///
+    /// # Cost
+    /// Three enclosures of a wave, six sines and cosines.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_numerics::Vec3;
+    ///
+    /// // Over a quarter turn from x the radial direction runs from x to y: its x coordinate falls from 1 to 0.
+    /// let f = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    /// let r = f.radial_derivative_enclosure(0.0, std::f64::consts::FRAC_PI_2, 0);
+    /// assert!(r[0].lo() <= 0.0 && r[0].hi() >= 1.0 && r[0].hi() < 1.0 + 1e-15);
+    /// ```
+    pub fn radial_derivative_enclosure(&self, t0: f64, t1: f64, k: usize) -> [Range; 3] {
+        std::array::from_fn(|c| {
+            let (x, y) = (self.x.component(c), self.y.component(c));
+            let (p, q) = match k % QUARTER_TURNS {
+                0 => (x, y),
+                1 => (y, -x),
+                2 => (-x, -y),
+                _ => (-y, x),
+            };
+            Wave::new(0.0, p, q).enclosure(t0, t1)
+        })
+    }
+
+    /// Enclosures over [u0, u1] × V of the partial derivatives of a surface of revolution about the axis of the frame,
+    /// S(u, v) = o + A(v)·r(u) + B(v)·z: ∂uⁱ ∂vʲ S = A⁽ʲ⁾(v)·r⁽ⁱ⁾(u) + δᵢ₀·B⁽ʲ⁾(v)·z per coordinate, on ranges
+    /// ([`DerivativeEnclosures`]). `along[j]` holds A⁽ʲ⁾(v) and `height[j]` holds B⁽ʲ⁾(v) for every v in V, j = 0 … 4;
+    /// the parts in u from [`Frame::radial_derivative_enclosure`], r⁽ⁱ⁺²⁾ = −r⁽ⁱ⁾. The products of ranges of u and of
+    /// v hold every pair, the box being their product. The one place of the derivatives of the cylinder, the cone, the
+    /// sphere and the torus.
+    ///
+    /// # Preconditions
+    /// u0 ≤ u1, both finite; the ranges hold what they name over V.
+    ///
+    /// # Cost
+    /// Two enclosures of the radial direction (twelve sines and cosines) and some 100 operations on ranges; no
+    /// allocation.
+    pub fn revolution_enclosures(
+        &self,
+        u0: f64,
+        u1: f64,
+        along: [Range; 5],
+        height: [Range; 5],
+    ) -> DerivativeEnclosures {
+        let radial = [
+            self.radial_derivative_enclosure(u0, u1, 0),
+            self.radial_derivative_enclosure(u0, u1, 1),
+        ];
+        let r = |i: usize| {
+            let base = radial[i % 2];
+            if i % QUARTER_TURNS >= 2 {
+                base.map(|c| c.scaled(-1.0))
+            } else {
+                base
+            }
+        };
+        let z = Range::coordinates_of(self.z);
+        DerivativeEnclosures::from_fn(|i, j| {
+            let ri = r(i);
+            std::array::from_fn(|c| {
+                let term = along[j].times(ri[c]);
+                if i == 0 { term.plus(height[j].times(z[c])) } else { term }
+            })
+        })
     }
 
     /// The unit direction at `azimuth` about the axis and `elevation` above the plane of x and y:

@@ -16,7 +16,7 @@ use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, DomainLimit, ParameterAxis};
-use crate::eval::{AnalyticSurface, SurfaceEval};
+use crate::eval::{AnalyticSurface, DerivativeEnclosures, SurfaceEval};
 use crate::frame::Frame;
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
@@ -292,6 +292,26 @@ impl SurfaceEval for Cone {
         })
     }
 
+    /// S = o + (ρ + v·sin α)·r(u) + v·cos α·z with the sine and the cosine as the evaluation computes them: a surface
+    /// of revolution ([`Frame::revolution_enclosures`]) with A = ρ + v·sin α and B = v·cos α over the range of v, A′ =
+    /// sin α, B′ = cos α, the rest 0. Finite everywhere, also at the apex, as the bounds.
+    fn derivative_enclosures(&self, region: Box2) -> Option<DerivativeEnclosures> {
+        let (s, c) = sin_cos(self.half_angle);
+        let (zero, v) = (Range::point(0.0), Range::new(region.min.y, region.max.y));
+        let along = [
+            v.scaled(s).plus(Range::point(self.radius)),
+            Range::point(s),
+            zero,
+            zero,
+            zero,
+        ];
+        let height = [v.scaled(c), Range::point(c), zero, zero, zero];
+        Some(
+            self.frame
+                .revolution_enclosures(region.min.x, region.max.x, along, height),
+        )
+    }
+
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         let (s, c) = sin_cos(self.half_angle);
@@ -384,6 +404,26 @@ mod tests {
     use super::*;
     use crate::domain::SurfaceSide;
     use crate::test_support::*;
+
+    /// The enclosures of the partial derivatives hold them with their signs over the regions of the bounds, up to the
+    /// apex, and shrink with the region.
+    #[test]
+    fn the_enclosures_of_a_cone_hold_its_derivatives_up_to_its_apex_and_shrink_with_the_region() {
+        let c = cone();
+        let apex = c
+            .domain(Box2::new(Vec2::new(0.0, -100.0), Vec2::new(1.0, 0.0)))
+            .range
+            .min
+            .y;
+        for (u0, u1, v0, v1) in [
+            (0.1, 0.4, -1.0, 2.0),
+            (0.0, TAU, apex, 3.0),
+            (2.0, 2.05, apex, apex + 0.05),
+        ] {
+            check_derivative_enclosures(&c, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+        }
+        check_enclosures_shrink(&c, Box2::new(Vec2::new(0.1, -1.0), Vec2::new(0.4, 2.0)));
+    }
 
     #[test]
     fn the_bounds_of_the_higher_derivatives_of_a_cone_hold_up_to_its_apex_and_it_takes_no_patches() {
