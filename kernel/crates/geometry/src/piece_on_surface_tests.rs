@@ -21,11 +21,15 @@ use crate::{
     NurbsCurve2, PCurve, ParameterAxis, PieceDeviation, PieceOnSurface, Plane, Singularity, Sphere, Surface,
     SurfaceCurve, SurfaceDerivatives, SurfaceEval, Torus,
 };
-use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, MARCH_TARGET_ANGLE};
+use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION};
 
 fn region(u0: f64, u1: f64, v0: f64, v1: f64) -> Box2 {
     Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))
 }
+
+/// The turn of the tangent over one piece, in rad, as tracing bounds it: a tenth, the largest realistic piece whose
+/// deviation the tests prove.
+const STEP_TURN: f64 = 0.1;
 
 /// The seed of the pieces the tests draw: any fixed number, fixed so that every run checks the same pieces.
 const PIECE_SEED: u64 = 0x7_2026;
@@ -34,7 +38,7 @@ const PIECE_SEED: u64 = 0x7_2026;
 const PIECES: u64 = 64;
 
 /// The halvings of the turn of the tangent of a piece in space from that of a step of tracing
-/// ([`MARCH_TARGET_ANGLE`]) down to the shortest piece drawn, an eighth of it: the pieces of a step and of three
+/// ([`STEP_TURN`]) down to the shortest piece drawn, an eighth of it: the pieces of a step and of three
 /// refinements of it.
 const PIECE_HALVINGS: u64 = 3;
 
@@ -231,10 +235,10 @@ fn draw(seed: u64, k: u64, quantity: u64) -> u64 {
 }
 
 /// The track `k` drawn from `seed` in `cell` on `s` ([`track_turning`]), whose tangent in space turns by the turn of
-/// a step of tracing ([`MARCH_TARGET_ANGLE`]) halved 0 to [`PIECE_HALVINGS`] times, as a step of tracing and its
+/// a step of tracing ([`STEP_TURN`]) halved 0 to [`PIECE_HALVINGS`] times, as a step of tracing and its
 /// refinements end.
 fn drawn_track(s: &impl SurfaceEval, cell: Box2, seed: u64, k: u64) -> Track {
-    let target = MARCH_TARGET_ANGLE / (1_u64 << (draw(seed, k, 0) % (PIECE_HALVINGS + 1))) as f64;
+    let target = STEP_TURN / (1_u64 << (draw(seed, k, 0) % (PIECE_HALVINGS + 1))) as f64;
     track_turning(s, cell, seed, k, target)
 }
 
@@ -472,7 +476,7 @@ fn the_bound_holds_at_a_thousand_places_of_every_piece() {
 /// N3 (a): per type the bound M_S of |(S ∘ a)⁗| against its measured size, median and largest over the drawn pieces,
 /// within [`QUALITY_TARGET`] or, where a type lies above, the limit held for it ([`QUALITY_ABOVE_TARGET`]). Printed
 /// with `--nocapture`, as the prediction of the cost of the proof and the report of its quality: the halvings of the
-/// pieces of a step of tracing ([`MARCH_TARGET_ANGLE`]), one in each drawn place and direction, until every part is
+/// pieces of a step of tracing ([`STEP_TURN`]), one in each drawn place and direction, until every part is
 /// proven within [`FIT_ACCURACY`] and within the linear resolution, median and largest; the ratio of
 /// the bound to the measured deviation over the pieces whose deviation lies above the rounding ([`MEASURABLE_ULPS`]),
 /// median and largest; and the factors of that ratio, each as the median: M_C against the measured |C⁗|, the sum of
@@ -495,7 +499,7 @@ fn quality() {
         // The halvings of the pieces of a step of tracing, one per drawn place and direction.
         let cell = smooth_cell(&s, range);
         let steps: Vec<Track> = (0..PIECES)
-            .map(|k| track_turning(&s, cell, PIECE_SEED, k, MARCH_TARGET_ANGLE))
+            .map(|k| track_turning(&s, cell, PIECE_SEED, k, STEP_TURN))
             .collect();
         let halvings = |target: f64| {
             let counts: Vec<f64> = steps
@@ -544,7 +548,7 @@ fn quality() {
 #[test]
 fn the_bound_falls_with_the_fourth_power_of_the_length() {
     for (name, s, range) in every_type() {
-        let mut track = track_turning(&s, smooth_cell(&s, range), PIECE_SEED, 0, MARCH_TARGET_ANGLE);
+        let mut track = track_turning(&s, smooth_cell(&s, range), PIECE_SEED, 0, STEP_TURN);
         let mut before: Option<(f64, f64)> = None;
         for halving in 0..=FALL_HALVINGS {
             let piece = piece_on(&s, &track);

@@ -98,13 +98,6 @@ pub const MAX_LOCAL_TOL: f64 = MAX_LOCAL_TOL_FACTOR * LINEAR_RESOLUTION;
 /// Factor of [`MAX_LOCAL_TOL`] over [`LINEAR_RESOLUTION`].
 const MAX_LOCAL_TOL_FACTOR: f64 = 100.0;
 
-/// The turn of the tangent a step of tracing aims at, in rad: θ in the step width h = θ / |κ|. The predictor of second
-/// order then meets the branch within about h · θ²/6 ≈ h/600, Newton needs few steps, and the corrector may move p by
-/// h · θ = h/10, sixty times more than expected, before the step counts as a jump to another branch. A full circle
-/// gets about 63 nodes. It stands with the accuracies and not with tracing because the geometry, below tracing, sizes
-/// the pieces whose deviation on a surface it proves by the same step.
-pub const MARCH_TARGET_ANGLE: f64 = 0.1;
-
 /// Factor of the minimum size of an edge, a face or a distance over its tolerance (at least over
 /// [`LINEAR_RESOLUTION`]).
 ///
