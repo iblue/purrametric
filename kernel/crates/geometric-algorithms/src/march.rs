@@ -2518,13 +2518,7 @@ impl TracedBranch {
         *self.zone_ranges.get_or_build(|| {
             [Direction::Behind, Direction::Ahead].map(|direction| {
                 let zone = self.zones[direction.index()]?;
-                let nodes = self.nodes_from_end(direction);
-                let end = nodes[0];
-                let border = nodes
-                    .iter()
-                    .copied()
-                    .find(|t| !zone.holds((t - end).abs()))
-                    .unwrap_or(nodes[nodes.len() - 1]);
+                let (end, border) = self.zone_border(direction, zone);
                 Some((
                     smaller_exact(end, border, "t of two nodes of the guide, ordered; a tie is one node"),
                     larger_exact(end, border, "t of two nodes of the guide, ordered; a tie is one node"),
@@ -2533,31 +2527,59 @@ impl TracedBranch {
         })
     }
 
-    /// t of the nodes of the guide of an open branch from its end in `direction` to its other end.
+    /// The end of the guide of an open branch in `direction` and the border of `zone` there: the first node from that
+    /// end towards the other end at least the length of the zone away, the other end itself if there is none.
+    ///
+    /// Decision: the guide towards the other end is traced only as far as the border. Collecting every node of the
+    /// guide first traced it to its other end, which can lie far beyond the part of the branch in use: a branch of a
+    /// blend and a plane over [−25.3, 2.5] with a zone of 0.005 at its end ahead traced 458 nodes behind, to t = −211,
+    /// to find the border two nodes from the end. The border is the same node either way: the nodes are those of the
+    /// definition, in the same order.
     ///
     /// # Cost
-    /// One pass over the guide, which it traces as far as it is not yet.
-    fn nodes_from_end(&self, direction: Direction) -> Vec<f64> {
-        let mut out = Vec::new();
-        for first in [direction, direction.opposite()] {
-            let mut chain = Vec::new();
-            for k in 0.. {
-                let Some(chunk) = self.chunk(first, k) else {
-                    break;
-                };
-                chain.extend(chunk.nodes.iter().map(|n| n.t));
-                if chunk.limit.is_some() {
-                    break;
+    /// The guide in `direction` to its end, which the end needs; towards the other end only up to the border.
+    fn zone_border(&self, direction: Direction, zone: TouchZone) -> (f64, f64) {
+        let own = self.chain_nodes(direction);
+        let end = *own.last().expect("a guide has its seed");
+        let outside = |t: f64| !zone.holds((t - end).abs());
+        if let Some(&border) = own.iter().rev().find(|&&t| outside(t)) {
+            return (end, border);
+        }
+        // The seed is the first node of both chains, and it lies within the zone: the other chain from its next node.
+        let mut last = own[0];
+        for k in 0.. {
+            let Some(chunk) = self.chunk(direction.opposite(), k) else {
+                break;
+            };
+            for t in chunk.nodes.iter().map(|n| n.t).skip(usize::from(k == 0)) {
+                if outside(t) {
+                    return (end, t);
                 }
+                last = t;
             }
-            if first == direction {
-                out.extend(chain.into_iter().rev());
-            } else {
-                // The seed is the first node of both chains.
-                out.extend(chain.into_iter().skip(1));
+            if chunk.limit.is_some() {
+                break;
             }
         }
-        out
+        (end, last)
+    }
+
+    /// t of the nodes of the guide in `direction`, from the seed to its end.
+    ///
+    /// # Cost
+    /// The guide in `direction`, which it traces as far as it is not yet.
+    fn chain_nodes(&self, direction: Direction) -> Vec<f64> {
+        let mut chain = Vec::new();
+        for k in 0.. {
+            let Some(chunk) = self.chunk(direction, k) else {
+                break;
+            };
+            chain.extend(chunk.nodes.iter().map(|n| n.t));
+            if chunk.limit.is_some() {
+                break;
+            }
+        }
+        chain
     }
 
     /// The exact point at t between `nodes`: the point of the guide pulled onto both surfaces in the plane

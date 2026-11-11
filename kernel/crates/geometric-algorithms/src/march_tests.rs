@@ -358,6 +358,43 @@ fn zones_of_touch_take_the_foot_of_the_guide_and_belong_to_the_definition() {
     }
 }
 
+#[test]
+fn a_zone_of_touch_traces_towards_the_other_end_only_up_to_its_border() {
+    // The crossed cylinders traced open with a zone ahead only: its border lies on the guide ahead, and nothing is
+    // traced behind for it. The general way: every node of the guide from the end ahead to the end behind, the first
+    // at least the length of the zone from the end; with a zone longer than the guide the end behind.
+    let (cup, tool) = crossed();
+    let pair = SurfacePair::new(cup, tool, Some(Side::A));
+    let start = seed(&pair, crossed_start());
+    let whole = TracedBranch::new(pair.clone(), start, false);
+    let mut nodes = whole.chain_nodes(Direction::Ahead);
+    nodes.reverse();
+    nodes.extend(whole.chain_nodes(Direction::Behind).into_iter().skip(1));
+    let end = nodes[0];
+    for length in [0.5, 1e6] {
+        let zone = TouchZone { length, end: None };
+        let zoned = TracedBranch::new(pair.clone(), start, false).with_touch_zones([None, Some(zone)]);
+        let [behind, ahead] = zoned.zone_ranges();
+        assert_eq!(behind, None);
+        let border = nodes
+            .iter()
+            .copied()
+            .find(|t| !zone.holds((t - end).abs()))
+            .unwrap_or(nodes[nodes.len() - 1]);
+        assert_eq!(
+            ahead,
+            Some((border.min(end), border.max(end))),
+            "zone of length {length}"
+        );
+        if length < 1.0 {
+            assert!(
+                zoned.behind.built(0).is_none(),
+                "nothing traced behind for a border ahead"
+            );
+        }
+    }
+}
+
 /// The lobe of the figure eight of a torus (R = 3, r = 1) about z and a cylinder of radius 2 + `gap` about the
 /// parallel axis through (2, 0, 0), traced from a point on it with both ends fixed at the crossing (4, 0, 0), where
 /// the cylinder touches the outside of the tube for `gap` = 0; with the domain of the curve.
