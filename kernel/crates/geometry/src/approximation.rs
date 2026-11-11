@@ -585,13 +585,14 @@ pub(crate) fn composed_bounds(outer: [UpperBound; 4], inner: [UpperBound; 4]) ->
     ]
 }
 
-/// Bounds of |S_uu|, |S_uv| and |S_vv| over a region, in this order, from the derivatives `middle` at its middle (up to
-/// the second order at least) and the bounds `third` of the third ones over it (`third[i]` bounds |∂uⁱ ∂v³⁻ⁱ S|), with
-/// the half widths `a` in u and `b` in v: a second derivative at p differs from that at the middle by at most the
-/// bounds of its derivatives along u and along v times the half widths, by the mean value theorem along the segment
-/// from the middle to p, the second derivatives being Lipschitz with the bounds of the third ones
+/// Bounds of |S_uu|, |S_uv| and |S_vv| over a region, in this order, from the derivatives `middle` at a point p₀ of the
+/// region (up to the second order at least; the callers take its middle) and the bounds `third` of the third ones over
+/// it (`third[i]` bounds |∂uⁱ ∂v³⁻ⁱ S|), with `a` and `b` bounds of |u − u₀| and |v − v₀| over the region (about the
+/// middle its half widths): a second derivative at p differs from that at p₀ by at most the bounds of its derivatives
+/// along u and along v times those distances, by the mean value theorem along the segment from p₀ to p, which the
+/// region holds as a rectangle, the second derivatives being Lipschitz with the bounds of the third ones
 /// ([`HigherDerivativeBounds`]). A direction without width adds nothing, also with a bound of ∞
-/// ([`pm_numerics::product_of_bounds`]). Rounded up: the lengths at the middle and every operation ([`UpperBound`]).
+/// ([`pm_numerics::product_of_bounds`]). Rounded up: the lengths at p₀ and every operation ([`UpperBound`]).
 ///
 /// # Preconditions
 /// `middle` holds the second derivatives.

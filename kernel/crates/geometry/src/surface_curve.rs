@@ -581,18 +581,21 @@ impl CurveEval for SurfaceCurve {
     /// the bounds of the curve in space from its own Taylor pieces, which would need the bounds asked for here.
     ///
     /// Decision: a box without width in one direction (a line along u or v) widened in it to the width it has in the
-    /// other ([`pm_numerics::Box2::with_width`]): the bounds of the higher derivatives of a surface are asked over a
-    /// region with a width in both directions (a blend surface takes the hodographs of its fit over the range of u,
-    /// which divide by its width), and the bounds over the wider region hold over the line. The partial derivatives
-    /// across the line enter the chain rule times a derivative of 0 and fall away; those along it are bounded over a
-    /// region about as wide as the piece is long, which shrinks with the piece. Rejected: a width of the parameter
-    /// resolution, whose hodographs would carry the rounding of the coefficients divided by it.
+    /// other, to one side only, into the domain and not across a joint ([`Surface::region_about_line`]): the bounds of
+    /// the higher derivatives of a surface are asked over a region with a width in both directions (a blend surface
+    /// takes the hodographs of its fit over the range of u, which divide by its width), and the bounds over the wider
+    /// region hold over the line. The partial derivatives across the line enter the chain rule times a derivative of 0
+    /// and fall away; those along it are bounded over a region about as wide as the piece is long, which shrinks with
+    /// the piece. Rejected: a width of the parameter resolution, whose hodographs would carry the rounding of the
+    /// coefficients divided by it; the widening to both sides, which for a line on a joint (the parameter lines of C4
+    /// on the rims of a guided loft) reached across it, made the bounds of the fourth derivatives ∞ and the Taylor
+    /// pieces of the line quadratic, whose deviation falls only with the third power of their length.
     fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
         if !self.surface.has_taylor_patches() {
             return None;
         }
         let inner = self.pcurve.derivative_bounds_to_fourth(t0, t1)?;
-        let region = self.pcurve.bounding_box(t0, t1).with_width()?;
+        let region = self.surface.region_about_line(self.pcurve.bounding_box(t0, t1))?;
         let first = self.surface.derivative_bounds(region)?;
         let higher = self.surface.higher_derivative_bounds(region)?;
         let middle = region.center();

@@ -34,6 +34,7 @@ use crate::periodic::{covers_period, periods_between, representative_from};
 use crate::pieces::{PIECE_POINTS, SQUARED_DEGREE, SQUARED_POINTS};
 use crate::plane::Plane;
 use crate::singularity::Singularity;
+use crate::singularity::SingularityKind;
 use crate::sphere::Sphere;
 use crate::sweep_surface::SweepSurface;
 use crate::torus::Torus;
@@ -520,6 +521,162 @@ impl Surface {
             | Surface::Loft(_)
             | Surface::GuidedLoft(_) => true,
         }
+    }
+
+    /// The region over which bounds of the derivatives of the surface are asked for a curve on it whose box in the
+    /// parameter plane is `region`: the box itself where it has a width in both directions; for a parameter line,
+    /// whose box has none across it, the box widened across to the width of its length ([`Box2::with_width`]), but to
+    /// one side only: into the domain of the surface, and not over a line across which a derivative may jump or that
+    /// contracts to a point ([`SurfaceEval::singularities`], a seam does not count), where it stops; of the two sides
+    /// the one that reaches farther, the side of rising parameter where both reach as far.
+    ///
+    /// Why one side holds: the bounds of a surface over a region hold at every point of it, and every region that
+    /// holds the line holds its points, so the bounds over the region on either side hold along the line. Widened over
+    /// both sides, the region of a line that lies on a joint (the rims of faces lie on knots, on the joins of the
+    /// pieces of a fit, on the nodes of a loft or on the guides of a guided loft) reaches across the joint, where the
+    /// higher derivatives may jump and their bounds are ∞; on one side they are those of one piece.
+    ///
+    /// # Returns
+    /// The region; empty where the box has no width in either direction or the line has no room on either side (it
+    /// lies outside the domain, or a joint lies on both sides within the parameter resolution).
+    ///
+    /// # Preconditions
+    /// `region` is finite and not empty.
+    ///
+    /// # Cost
+    /// Where the box has no width across: per side one domain and the singular lines of the surface over the widened
+    /// box (one allocation each).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// // The u line at v = 1 from u = 0 to 2: widened by its length to the side of rising v.
+    /// let line = Box2::new(Vec2::new(0.0, 1.0), Vec2::new(2.0, 1.0));
+    /// assert_eq!(plane.region_about_line(line), Some(Box2::new(Vec2::new(0.0, 1.0), Vec2::new(2.0, 3.0))));
+    /// ```
+    pub fn region_about_line(&self, region: Box2) -> Option<Box2> {
+        let widened = region.with_width()?;
+        // The direction across the line: the one the widening grew.
+        let across = match compare_exact(
+            widened.min.x,
+            region.min.x,
+            "a box against itself widened: the direction it was not widened in keeps its bits",
+        ) {
+            Ordering::Equal => 1,
+            Ordering::Less | Ordering::Greater => 0,
+        };
+        if across == 1
+            && compare_exact(
+                widened.min.y,
+                region.min.y,
+                "a box against itself widened: the direction it was not widened in keeps its bits",
+            ) == Ordering::Equal
+        {
+            return Some(region);
+        }
+        let at = region.min.component(across);
+        let width = widened.max.component(across) - widened.min.component(across);
+        let axis = if across == 0 {
+            ParameterAxis::V
+        } else {
+            ParameterAxis::U
+        };
+        let with_across = |lo: f64, hi: f64| {
+            let (mut min, mut max) = (region.min, region.max);
+            match across {
+                0 => (min.x, max.x) = (lo, hi),
+                _ => (min.y, max.y) = (lo, hi),
+            }
+            Box2::new(min, max)
+        };
+        // How far the region reaches from the line to the side `side` (+1 or −1): up to its width, the end of the
+        // domain or the first line across which a derivative may jump, whichever comes first.
+        let reach = |side: f64| -> f64 {
+            let far = at + side * width;
+            let candidate = if side > 0.0 {
+                with_across(at, far)
+            } else {
+                with_across(far, at)
+            };
+            let domain = self.domain(candidate).range;
+            if domain.is_empty() {
+                return 0.0;
+            }
+            let (lo, hi) = (domain.min.component(across), domain.max.component(across));
+            // The line itself lies in the domain within the parameter resolution.
+            let holds = |a: f64, b: f64| compare_parameters(a, b) != Comparison::Greater;
+            if !(holds(lo, at) && holds(at, hi)) {
+                return 0.0;
+            }
+            let mut end = if side > 0.0 {
+                smaller_exact(
+                    hi,
+                    far,
+                    "the end of the domain and of the widening, both bounds of the region",
+                )
+            } else {
+                larger_exact(
+                    lo,
+                    far,
+                    "the end of the domain and of the widening, both bounds of the region",
+                )
+            };
+            for line in self.singularities(candidate) {
+                if line.axis != axis || line.kind == SingularityKind::Seam {
+                    continue;
+                }
+                // A line beyond the parameter resolution of this one and before the end stops the region there.
+                let beyond = match side > 0.0 {
+                    true => compare_parameters(line.at, at) == Comparison::Greater,
+                    false => compare_parameters(line.at, at) == Comparison::Less,
+                };
+                let before = match side > 0.0 {
+                    true => {
+                        compare_exact(
+                            line.at,
+                            end,
+                            "a singular line against the end of the region, both bounds",
+                        ) == Ordering::Less
+                    }
+                    false => {
+                        compare_exact(
+                            line.at,
+                            end,
+                            "a singular line against the end of the region, both bounds",
+                        ) == Ordering::Greater
+                    }
+                };
+                if beyond && before {
+                    end = line.at;
+                }
+            }
+            (end - at).abs()
+        };
+        let (rising, falling) = (reach(1.0), reach(-1.0));
+        let side = match compare_exact(
+            rising,
+            falling,
+            "the reaches of the two sides as computed: the larger one is taken, a tie takes the rising side",
+        ) {
+            Ordering::Less => -1.0,
+            Ordering::Equal | Ordering::Greater => 1.0,
+        };
+        let length = larger_exact(
+            rising,
+            falling,
+            "the reaches of the two sides as computed, the larger one taken",
+        );
+        if compare_exact(length, 0.0, "a reach as computed: none leaves no region") != Ordering::Greater {
+            return None;
+        }
+        Some(if side > 0.0 {
+            with_across(at, at + length)
+        } else {
+            with_across(at - length, at)
+        })
     }
 
     /// True for the analytic types, plane, cylinder, cone, sphere and torus: their evaluations, enclosures and
@@ -1830,6 +1987,55 @@ mod tests {
 
     /// The half angles, in hundredths of a radian, of the cones whose levels the exact case checks: up to 1.5.
     const EXACT_CONE_ANGLES: i32 = 150;
+
+    #[test]
+    fn the_region_about_a_line_stays_on_one_side_of_a_joint_and_in_the_domain() {
+        // A bicubic patch over [0, 1]² with a simple knot at u = 1/2, across which the third derivative in u jumps;
+        // heights that change the third derivative there.
+        let cubic_with_knot =
+            Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
+        let cubic = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
+        let heights = [0.0, 1.0, -1.0, 2.0, 0.5];
+        let points = (0..5)
+            .flat_map(|i| (0..4).map(move |j| Vec3::new(i as f64, j as f64, heights[i] * (1.0 + 0.1 * j as f64))))
+            .collect();
+        let patch = Surface::Nurbs(Arc::new(
+            NurbsSurface::new(cubic_with_knot, cubic, points, Vec::new()).expect("regular"),
+        ));
+        let v_line = |u: f64| Box2::new(Vec2::new(u, 0.0), Vec2::new(u, 1.0));
+        // On the knot: both sides reach as far, to the end of the domain and of the knot; the rising side is taken,
+        // and the bounds of the fourth derivatives over it are finite, where over both sides they are not.
+        let on_knot = patch.region_about_line(v_line(0.5)).expect("a region");
+        assert_eq!(on_knot, Box2::new(Vec2::new(0.5, 0.0), Vec2::new(1.0, 1.0)));
+        let one_side = patch.higher_derivative_bounds(on_knot).expect("bounds");
+        assert!(one_side.fourth.iter().all(|b| b.is_finite()), "{one_side:?}");
+        let both = v_line(0.5).with_width().expect("a width");
+        let across = patch.higher_derivative_bounds(both).expect("bounds");
+        assert!(!across.fourth.iter().all(|b| b.is_finite()), "{across:?}");
+        // Beside the knot: the side away from it reaches farther.
+        assert_eq!(
+            patch.region_about_line(v_line(0.4)),
+            Some(Box2::new(Vec2::new(0.0, 0.0), Vec2::new(0.4, 1.0)))
+        );
+        // At the last knot: in the domain (which the patch extends beyond its knots) and not across the knot at 1/2.
+        let at_end = patch.region_about_line(v_line(1.0)).expect("a region");
+        assert!(
+            at_end.min.x >= 0.5 && at_end.min.x <= 1.0 && at_end.max.x >= 1.0,
+            "{at_end:?}"
+        );
+        assert!(patch.domain(at_end).is_whole(at_end), "{at_end:?}");
+        // A box with a width in both directions is its own region; a point has none.
+        let wide = Box2::new(Vec2::new(0.1, 0.2), Vec2::new(0.3, 0.6));
+        assert_eq!(patch.region_about_line(wide), Some(wide));
+        assert_eq!(patch.region_about_line(Box2::from_point(Vec2::new(0.2, 0.2))), None);
+        // A u line on a plane: the full width to the side of rising v.
+        let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+        let u_line = Box2::new(Vec2::new(-1.0, 2.0), Vec2::new(3.0, 2.0));
+        assert_eq!(
+            plane.region_about_line(u_line),
+            Some(Box2::new(Vec2::new(-1.0, 2.0), Vec2::new(3.0, 6.0)))
+        );
+    }
 
     #[test]
     fn the_level_along_a_quintic_has_the_sign_and_the_zeros_of_the_signed_distance() {
