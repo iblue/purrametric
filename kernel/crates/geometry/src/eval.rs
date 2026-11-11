@@ -528,15 +528,11 @@ pub trait SurfaceEval {
             }
             Box2::new(min, max)
         };
-        // How far the region reaches from the line to the side `side` (+1 or −1): up to its width, the end of the
-        // domain or the first line across which a derivative may jump, whichever comes first.
-        let reach = |side: f64| -> f64 {
-            let far = at + side * width;
-            let candidate = if side > 0.0 {
-                with_across(at, far)
-            } else {
-                with_across(far, at)
-            };
+        // How far the region reaches from the line to the side of rising (`up`) or of falling parameter: up to its
+        // width, the end of the domain or the first line across which a derivative may jump, whichever comes first.
+        let reach = |up: bool| -> f64 {
+            let far = if up { at + width } else { at - width };
+            let candidate = if up { with_across(at, far) } else { with_across(far, at) };
             let domain = self.domain(candidate).range;
             if domain.is_empty() {
                 return 0.0;
@@ -547,7 +543,7 @@ pub trait SurfaceEval {
             if !(holds(lo, at) && holds(at, hi)) {
                 return 0.0;
             }
-            let mut end = if side > 0.0 {
+            let mut end = if up {
                 smaller_exact(
                     hi,
                     far,
@@ -560,31 +556,23 @@ pub trait SurfaceEval {
                     "the end of the domain and of the widening, both bounds of the region",
                 )
             };
+            // The order of a line beyond this one, and of one before the end, on this side.
+            let (outward, inward) = if up {
+                (Comparison::Greater, Ordering::Less)
+            } else {
+                (Comparison::Less, Ordering::Greater)
+            };
             for line in self.singularities(candidate) {
                 if line.axis != axis || line.kind == SingularityKind::Seam {
                     continue;
                 }
                 // A line beyond the parameter resolution of this one and before the end stops the region there.
-                let beyond = match side > 0.0 {
-                    true => compare_parameters(line.at, at) == Comparison::Greater,
-                    false => compare_parameters(line.at, at) == Comparison::Less,
-                };
-                let before = match side > 0.0 {
-                    true => {
-                        compare_exact(
-                            line.at,
-                            end,
-                            "a singular line against the end of the region, both bounds",
-                        ) == Ordering::Less
-                    }
-                    false => {
-                        compare_exact(
-                            line.at,
-                            end,
-                            "a singular line against the end of the region, both bounds",
-                        ) == Ordering::Greater
-                    }
-                };
+                let beyond = compare_parameters(line.at, at) == outward;
+                let before = compare_exact(
+                    line.at,
+                    end,
+                    "a singular line against the end of the region, both bounds",
+                ) == inward;
                 if beyond && before {
                     end = line.at;
                 }
@@ -592,21 +580,18 @@ pub trait SurfaceEval {
             (end - at).abs()
         };
         // The falling side can only tie with a rising side that reaches the whole width, and a tie takes the rising.
-        let rising = reach(1.0);
+        let rising = reach(true);
         let full = compare_exact(
             rising,
             width,
             "a reach against the width it is cut from: all of it or less",
         ) != Ordering::Less;
-        let falling = if full { 0.0 } else { reach(-1.0) };
-        let side = match compare_exact(
+        let falling = if full { 0.0 } else { reach(false) };
+        let up = compare_exact(
             rising,
             falling,
             "the reaches of the two sides as computed: the larger one is taken, a tie takes the rising side",
-        ) {
-            Ordering::Less => -1.0,
-            Ordering::Equal | Ordering::Greater => 1.0,
-        };
+        ) != Ordering::Less;
         let length = larger_exact(
             rising,
             falling,
@@ -615,7 +600,7 @@ pub trait SurfaceEval {
         if compare_exact(length, 0.0, "a reach as computed: none leaves no region") != Ordering::Greater {
             return None;
         }
-        Some(if side > 0.0 {
+        Some(if up {
             with_across(at, at + length)
         } else {
             with_across(at - length, at)
