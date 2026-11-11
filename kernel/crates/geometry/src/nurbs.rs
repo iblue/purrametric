@@ -253,14 +253,25 @@ pub struct Nurbs<P> {
 ///
 /// Decision: kept with the curve, shared by its clones, and no part of its value (== and the hash ignore it). The data
 /// of an intersection replaced curves that kept the boxes of their pieces; without this, the cliff support of a round
-/// along such data spent 55 % of a fillet extracting the same intervals (bug report r25, 0.46 s on main, 3.1 s without).
+/// along such data spent 55 % of a fillet extracting the same intervals (r25 of the crossed revolved arcs: 3.1 s, 0.55 s
+/// with it, 0.46 s on main). Kept compact: the p + 1 Bernstein points of an interval, its weights only for a rational
+/// curve, not the whole [`Segment`] (0.74 KB).
 ///
 /// Invariant: an interval kept is the extraction of the knots, points and weights of its curve. Established by
 /// [`Nurbs::extracted`]; every construction that changes them starts with an empty store.
 ///
 /// # Cost
-/// A map node and one segment per interval asked, about 0.5 KB each.
-struct Extractions<P>(KeyedCache<usize, Segment<P>>);
+/// Per interval asked a map node and its p + 1 points: about 0.2 KB for a quintic in space, as much as its data (D7:
+/// 3 control points and one knot of multiplicity 3 per interval, about 0.1 KB in space); nothing until an interval is
+/// asked. Thread-safe: each interval is built at most once ([`KeyedCache`]).
+struct Extractions<P>(KeyedCache<usize, Kept<P>>);
+
+/// An interval kept by [`Extractions`]: its Bernstein points, and its weights where the curve is rational.
+#[derive(Clone)]
+struct Kept<P> {
+    points: Arc<[P]>,
+    weights: Option<Arc<[f64]>>,
+}
 
 impl<P: Copy> Default for Extractions<P> {
     fn default() -> Extractions<P> {
@@ -788,7 +799,21 @@ impl<P: InnerProductSpace> Nurbs<P> {
 
     /// The knot interval `span` (of the range, periodic in [0, N)) in Bernstein form.
     fn extracted(&self, span: usize) -> Segment<P> {
-        self.extractions.0.get_or_build(span, || self.extract(span))
+        let kept = self.extractions.0.get_or_build(span, || {
+            let s = self.extract(span);
+            let n = s.degree + 1;
+            Kept {
+                points: s.points[..n].into(),
+                weights: s.rational.then(|| s.weights[..n].into()),
+            }
+        });
+        let (a, b) = (self.knots.knot(span as isize), self.knots.knot(span as isize + 1));
+        let mut segment = Segment::empty(self.knots.degree(), a, b, kept.weights.is_some());
+        segment.points[..kept.points.len()].copy_from_slice(&kept.points);
+        if let Some(w) = &kept.weights {
+            segment.weights[..w.len()].copy_from_slice(w);
+        }
+        segment
     }
 
     /// [`Nurbs::extracted`] computed.
@@ -1974,6 +1999,38 @@ mod tests {
             }
         }
         assert_eq!(c.domain(-1e6, 1e6), CurveDomain::unlimited(-1e6, 1e6));
+    }
+
+    #[test]
+    fn the_intervals_kept_change_nothing_of_the_curve() {
+        // A curve whose intervals were extracted and kept, against the same curve built anew (the general case): the
+        // same boxes and points to the bit, equal, the same hash.
+        let make = || {
+            NurbsCurve::from_c2_quintics(
+                &[0.0, 1.0, 3.0],
+                &[parabola_piece(0.0, 1.0), parabola_piece(1.0, 3.0)],
+                None,
+            )
+            .expect("regular")
+        };
+        let (used, fresh) = (make(), make());
+        let boxes = |c: &NurbsCurve| {
+            (
+                CurveEval::bounding_box(c, 0.2, 2.7),
+                CurveEval::bounding_box(c, 0.0, 3.0),
+            )
+        };
+        let first = boxes(&used);
+        assert_eq!(boxes(&used), first, "the second time from the kept intervals");
+        assert_eq!(boxes(&fresh), first);
+        assert_eq!(used.derivatives_at(1.7, 2), fresh.derivatives_at(1.7, 2));
+        assert_eq!(used, fresh);
+        let hash = |n: &NurbsCurve| {
+            let mut h = pm_numerics::StableHasher::new();
+            n.bit_hash(&mut h);
+            h.finish()
+        };
+        assert_eq!(hash(&used), hash(&fresh));
     }
 
     /// The Bézier points over [a, b] of the parabola (t, t², 0) raised to degree 5: the blossoms at a taken 5 − k
