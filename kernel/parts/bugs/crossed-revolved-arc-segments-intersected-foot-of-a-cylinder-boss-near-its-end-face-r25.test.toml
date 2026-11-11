@@ -7,10 +7,14 @@ description = "Bug report 2026-11-01-234524: the crossed revolved circular segme
 # the dome rolls along the ridge as a cliff edge there.
 # With regular curve-support frames, tracing no longer stops at a singular frame and diagnoses the oversized
 # radius instead. The body before the failing feature and its complete geometry hash remain unchanged.
+# Since the continuation of an edge ends where it reaches its data again: the walk beyond the end of the chain asks
+# the edge of the round (EdgeId 52, data over [-150.04, 9.04]) to reach 119 mm beyond its end, and its intersection
+# closes 86.5 mm beyond it, where it would run on over its own data; the round fails there with CannotExtend (Loop)
+# before the retry that ended with TooBig, when the curve went on over its edge up to the seed of its branch.
 
 [fails]
 feature = "Fillet 23"
-error = "Operation.Blend.TooBig"
+error = "Operation.Blend.CannotExtend"
 
 [[bodies]]
 name = "Revolve 1 · Body()"
