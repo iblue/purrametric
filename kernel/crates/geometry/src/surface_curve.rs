@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, Range, SolveError, Transform, UpperBound, Vec2, Vec3, compare_exact,
-    compare_parameters, is_finite_range, is_sliver, part_at, part_bound, same_parameter, total_order_key,
+    BitHash, Box3, Comparison, Range, SolveError, Transform, UpperBound, Vec2, Vec3, compare_exact, compare_parameters,
+    is_finite_range, is_sliver, part_at, part_bound, same_parameter, total_order_key,
 };
 
 use crate::approximation::{composed_surface_bounds, half_widths, second_derivative_bounds};
@@ -376,21 +376,6 @@ impl SurfaceCurve {
     }
 }
 
-/// `region` with a direction without width widened about its middle to the width of the other direction, so that it
-/// has a width in both (the bounds of the higher derivatives of a [`SurfaceCurve`]); empty where it has none in
-/// either.
-fn with_width(region: Box2) -> Option<Box2> {
-    let size = region.max - region.min;
-    let flat = |w: f64| compare_exact(w, 0.0, "a width of a box as computed: only none is no width") == Ordering::Equal;
-    let grown = |d: Vec2| Box2::new(region.min - d, region.max + d);
-    match (flat(size.x), flat(size.y)) {
-        (false, false) => Some(region),
-        (true, true) => None,
-        (true, false) => Some(grown(Vec2::new(size.y / 2.0, 0.0))),
-        (false, true) => Some(grown(Vec2::new(0.0, size.x / 2.0))),
-    }
-}
-
 impl CurveEval for SurfaceCurve {
     fn eval(&self, t: f64) -> Vec3 {
         let uv = self.pcurve.eval(t);
@@ -494,22 +479,27 @@ impl CurveEval for SurfaceCurve {
     /// the middle of the box and the bounds of the third ones ([`second_derivative_bounds`]), of the third and the
     /// fourth ones ([`SurfaceEval::higher_derivative_bounds`]). A line in the parameter plane asks for the derivatives
     /// of the surface along its direction only. Empty where the curve in the parameter plane or the surface has no
-    /// bounds over the box.
+    /// bounds over the box, and on a surface the searches do not take by Taylor patches
+    /// ([`Surface::has_taylor_patches`]): a curve on a plane, a cylinder, a cone or a sphere stays on the ways of those
+    /// surfaces, whose closed forms decide it.
     ///
     /// Decision: the bounds of the surface over the box of the curve in the parameter plane, the region the chain rule
     /// needs, not over its spans: the box of a span of the curve is all the bounds can know of where it runs. Rejected:
     /// the bounds of the curve in space from its own Taylor pieces, which would need the bounds asked for here.
     ///
     /// Decision: a box without width in one direction (a line along u or v) widened in it to the width it has in the
-    /// other ([`with_width`]): the bounds of the higher derivatives of a surface are asked over a region with a width
-    /// in both directions (a blend surface takes the hodographs of its fit over the range of u, which divide by its
-    /// width), and the bounds over the wider region hold over the line. The partial derivatives across the line enter
-    /// the chain rule times a derivative of 0 and fall away; those along it are bounded over a region about as wide as
-    /// the piece is long, which shrinks with the piece. Rejected: a width of the parameter resolution, whose hodographs
-    /// would carry the rounding of the coefficients divided by it.
+    /// other ([`pm_numerics::Box2::with_width`]): the bounds of the higher derivatives of a surface are asked over a
+    /// region with a width in both directions (a blend surface takes the hodographs of its fit over the range of u,
+    /// which divide by its width), and the bounds over the wider region hold over the line. The partial derivatives
+    /// across the line enter the chain rule times a derivative of 0 and fall away; those along it are bounded over a
+    /// region about as wide as the piece is long, which shrinks with the piece. Rejected: a width of the parameter
+    /// resolution, whose hodographs would carry the rounding of the coefficients divided by it.
     fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
+        if !self.surface.has_taylor_patches() {
+            return None;
+        }
         let inner = self.pcurve.derivative_bounds_to_fourth(t0, t1)?;
-        let region = with_width(self.pcurve.bounding_box(t0, t1))?;
+        let region = self.pcurve.bounding_box(t0, t1).with_width()?;
         let first = self.surface.derivative_bounds(region)?;
         let higher = self.surface.higher_derivative_bounds(region)?;
         let middle = region.center();

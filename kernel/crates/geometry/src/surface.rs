@@ -445,24 +445,12 @@ impl Surface {
         if !wide(region.min.x, region.max.x) || !wide(region.min.y, region.max.y) {
             return None;
         }
-        let range = self.domain(region).range;
-        let same = |a: f64, b: f64| {
-            compare_exact(
-                a,
-                b,
-                "a region against its part in the domain, the same bits where it lies wholly inside",
-            ) == Ordering::Equal
-        };
-        let inside = !range.is_empty()
-            && same(range.min.x, region.min.x)
-            && same(range.max.x, region.max.x)
-            && same(range.min.y, region.min.y)
-            && same(range.max.y, region.max.y);
-        if !inside {
+        if !self.has_taylor_patches() || !self.domain(region).is_whole(region) {
             return None;
         }
         let exact = |patch: Option<Patch>| patch.map(|p| exact_approximation(p, self.normal_cone(region)));
         match self {
+            // No patches, see `has_taylor_patches`.
             Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) => None,
             // The spindle torus has no signed distance and is searched by its patches; its own cone knows its poles.
             Surface::Torus(t) => taylor_patch(t, region).map(|a| Approximation {
@@ -475,6 +463,42 @@ impl Surface {
             Surface::Sweep(s) => taylor_patch(s.as_ref(), region),
             Surface::Loft(s) => taylor_patch(s.as_ref(), region),
             Surface::GuidedLoft(s) => taylor_patch(s.as_ref(), region),
+        }
+    }
+
+    /// True for the types that the searches take by their Taylor patches ([`Surface::approximate`]) and whose curves
+    /// they take by Taylor pieces ([`crate::SurfaceCurve`]): every type but the plane, the cylinder, the cone and the
+    /// sphere, which enter an intersection by their closed forms and their signed distance. Those four have bounds of
+    /// their higher derivatives all the same ([`SurfaceEval::higher_derivative_bounds`]), for the proof of the
+    /// deviation of a curve on them ([`crate::PieceOnSurface`]); having bounds does not make a type take patches.
+    ///
+    /// Decision: the choice of the way of a search as a property of the type, apart from its bounds. Before the four
+    /// had bounds, their absence decided it; giving them bounds would have switched the curves on them silently to
+    /// Taylor pieces and changed the searches of curves against surfaces, a change to be decided and measured of its
+    /// own.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane, Surface, Torus};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    /// assert!(!Surface::Plane(Plane::new(frame)).has_taylor_patches());
+    /// assert!(Surface::Torus(Torus::new(frame, 3.0, 1.0)).has_taylor_patches());
+    /// ```
+    pub fn has_taylor_patches(&self) -> bool {
+        match self {
+            Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) => false,
+            Surface::Torus(_)
+            | Surface::Nurbs(_)
+            | Surface::Extrusion(_)
+            | Surface::Blend(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_) => true,
         }
     }
 

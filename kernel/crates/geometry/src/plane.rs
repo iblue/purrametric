@@ -4,11 +4,12 @@ use std::cmp::Ordering;
 use std::hash::Hasher;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec2, Vec3, classify,
-    compare_exact,
+    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Transform, UpperBound, Vec2, Vec3,
+    classify, compare_exact,
 };
 
 use crate::analytic_box::{box3, plus3, segment, sweep3};
+use crate::approximation::HigherDerivativeBounds;
 use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, ParameterAxis};
@@ -189,6 +190,16 @@ impl SurfaceEval for Plane {
         Some(Vec2::new(self.frame.x().length(), self.frame.y().length()))
     }
 
+    /// Zero: S is linear in (u, v), every derivative of the second order and above vanishes, exactly. A plane enters
+    /// an intersection by its closed forms and its signed distance and has no Taylor patches
+    /// ([`Surface::approximate`]); these bounds serve the proof of a curve on it.
+    fn higher_derivative_bounds(&self, _region: Box2) -> Option<HigherDerivativeBounds> {
+        Some(HigherDerivativeBounds {
+            third: [UpperBound::ZERO; 4],
+            fourth: [UpperBound::ZERO; 5],
+        })
+    }
+
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         let f = &self.frame;
         Some(match axis {
@@ -251,6 +262,17 @@ mod tests {
 
     fn plane() -> Plane {
         Plane::new(Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.2, -0.3, 1.0), Vec3::X).expect("not parallel"))
+    }
+
+    #[test]
+    fn the_higher_derivatives_of_a_plane_vanish_and_it_takes_no_patches() {
+        let p = plane();
+        let r = Box2::new(Vec2::new(-3.0, 0.5), Vec2::new(4.0, 2.0));
+        check_higher_derivative_bounds(&p, r);
+        let b = p.higher_derivative_bounds(r).expect("bounds of a plane");
+        assert!(b.third.iter().chain(&b.fourth).all(|x| *x == UpperBound::ZERO));
+        // Having bounds does not make it take Taylor patches.
+        assert!(Surface::Plane(p).approximate(r).is_none());
     }
 
     fn region() -> Box2 {

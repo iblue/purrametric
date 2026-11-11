@@ -97,16 +97,10 @@ use pm_geometry::{
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS, LINEAR_RESOLUTION,
-    MIN_FEATURE_FACTOR, MODEL_EXTENT, NEWTON_MAX_STEPS, Newton, PARAMETER_RESOLUTION, Range, SolveError, Vec2, Vec3,
-    VectorSpace, asin, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, is_sliver,
-    larger_exact, largest_exact, same_parameter, sin, smaller_exact,
+    MARCH_TARGET_ANGLE, MIN_FEATURE_FACTOR, MODEL_EXTENT, NEWTON_MAX_STEPS, Newton, PARAMETER_RESOLUTION, Range,
+    SolveError, Vec2, Vec3, VectorSpace, asin, clamp_exact, classify, compare_exact, compare_parameters,
+    compare_with_tolerance, is_sliver, larger_exact, largest_exact, same_parameter, sin, smaller_exact,
 };
-
-/// The turn of the tangent a step of tracing aims at, in rad: θ in the step width h = θ / |κ|. The predictor of second
-/// order then meets the branch within about h · θ²/6 ≈ h/600, Newton needs few steps, and the corrector may move p by
-/// h · θ = h/10, sixty times more than expected, before the step counts as a jump to another branch. A full circle
-/// gets about 63 nodes.
-pub const MARCH_TARGET_ANGLE: f64 = 0.1;
 
 /// How much further the tangent may turn over a step than [`MARCH_TARGET_ANGLE`] before the step is halved, as a factor.
 ///

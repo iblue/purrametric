@@ -83,6 +83,9 @@ mod nurbs_surface;
 mod nurbs_surface_tests;
 mod pcurve;
 mod periodic;
+mod piece_on_surface;
+#[cfg(test)]
+mod piece_on_surface_tests;
 mod pieces;
 mod plane;
 mod singularity;
@@ -151,6 +154,7 @@ pub use periodic::{
     clamp_periodic, contains_angle, covers_period, periods_between, periods_from, periods_meeting, periods_up_to,
     representative_from, representative_in, representative_up_to, rest_of_period, unroll,
 };
+pub use piece_on_surface::{NoProof, PieceDeviation, PieceOnSurface};
 pub use pieces::{Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, Pieces, hermite_points, polynomial, power_form};
 pub use plane::Plane;
 pub use singularity::{C1_JOINT_ORDER, C2_JOINT_ORDER, Singularity, SingularityKind};

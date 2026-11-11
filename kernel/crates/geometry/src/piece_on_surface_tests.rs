@@ -1,0 +1,919 @@
+//! The certified deviation of a quintic piece on a surface ([`PieceOnSurface::deviation_on`]) per type of surface:
+//! the bound holds at dense samples of pieces built as tracing builds them, it falls with the fourth power of the
+//! length of the piece, the bound of the surface part of its fourth derivative is held against that derivative per
+//! type, it gives no number where the surface has no bound, it carries what the ends add, it holds at the edge of the
+//! model space, and it evaluates the surface at the two ends of the piece only.
+
+use std::cell::RefCell;
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_6, TAU};
+use std::hash::Hasher;
+use std::sync::Arc;
+use std::time::Instant;
+
+use pm_numerics::{Box2, Box3, StableHasher, Transform, Vec2, Vec3, bernstein_value_and_slope};
+
+use crate::approximation_tests::{
+    circle, cubic_profile, loft, rational_quarter, rim_round, tilted_segment, twisted_ring, wave,
+};
+use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, hermite_points};
+use crate::{
+    Cone, Curve, CurveEval, Cylinder, Domain, ExtrusionSurface, Frame, KnotVector, NoProof, NormalCone, NurbsCurve,
+    NurbsCurve2, PCurve, ParameterAxis, PieceDeviation, PieceOnSurface, Plane, Singularity, Sphere, Surface,
+    SurfaceCurve, SurfaceDerivatives, SurfaceEval, Torus,
+};
+use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, MARCH_TARGET_ANGLE};
+
+fn region(u0: f64, u1: f64, v0: f64, v1: f64) -> Box2 {
+    Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))
+}
+
+/// The seed of the pieces the tests draw: any fixed number, fixed so that every run checks the same pieces.
+const PIECE_SEED: u64 = 0x7_2026;
+
+/// The pieces drawn per surface: enough lengths, turns and places that a bound that fails somewhere fails in one.
+const PIECES: u64 = 64;
+
+/// The halvings of the turn of the tangent of a piece in space from that of a step of tracing
+/// ([`MARCH_TARGET_ANGLE`]) down to the shortest piece drawn, an eighth of it: the pieces of a step and of three
+/// refinements of it.
+const PIECE_HALVINGS: u64 = 3;
+
+/// The places per piece at which the deviation is measured, its ends included: a thousand.
+const MEASURED_PLACES: usize = 1000;
+
+/// The part of a cell kept free at each side when a piece is placed in it: a twentieth, so that the box of the Bézier
+/// points of the curve in the parameter plane, which reaches a little beyond the curve, stays in the cell.
+const CELL_MARGIN: f64 = 0.05;
+
+/// The least and the largest turn of a drawn piece in the parameter plane, in rad, about the cell scaled to a unit
+/// square: from nearly straight to a turn of more than a step of tracing.
+const TURNS: (f64, f64) = (0.2, 1.2);
+
+/// The step of the central difference quotients of the third derivatives with which the fourth ones are measured, in
+/// the local parameter of a piece: small against the piece, large against the rounding of the third derivatives.
+const FOURTH_STEP: f64 = 1e-3;
+
+/// The places per piece at which the fourth derivatives are measured, between the steps at both ends.
+const FOURTH_PLACES: usize = 64;
+
+/// The slack of a measured deviation against its bound, in units of the spacing of the numbers at the size of the
+/// point: the two evaluations the measurement compares, of the surface and of the Bézier points of the piece, round
+/// each operation along the way of a point (de Boor or a placement, de Casteljau over six points). The bound holds
+/// the exact deviation; what this slack absorbs is the rounding of the measurement, which no bound can remove.
+const EVALUATION_ULPS: f64 = 64.0;
+
+/// The least measured deviation that enters the ratio of the bound to it, in units of the spacing of the numbers at
+/// the size of the point: a thousand, so that the rounding of the measurement ([`EVALUATION_ULPS`]) changes the ratio
+/// by less than a tenth. Below it the deviation is the rounding of the data, and the ratio says nothing of the bound.
+const MEASURABLE_ULPS: f64 = 1024.0;
+
+/// The corner of the model space the surfaces are moved to: 4·10⁵ mm along every axis, near the edge of the model
+/// space, where a unit in the last place of a coordinate is about 6·10⁻¹¹ mm.
+const EDGE: f64 = 4.0e5;
+
+/// The least and the largest factor by which the bound falls per halving of a piece: about sixteen, the fourth power
+/// of two, as the hodographs of the piece scale with the powers of its length. Less where the ends, which do not fall,
+/// carry a part of the bound; more where the bounds of the higher derivatives of a procedural surface shrink with the
+/// box of the piece as well. Measured over three halvings of a piece of a step of tracing per type: 16.05 to 21.2.
+const FALL: (f64, f64) = (15.0, 24.0);
+
+/// The halvings over which the fall of the bound is checked: three, from a piece of a step of tracing to an eighth.
+const FALL_HALVINGS: usize = 3;
+
+/// The quality of the bounds of a surface that its pieces are held to: the bound M_S of |(S ∘ a)⁗| against the
+/// measured sup |(S ∘ a)⁗| over each piece, at most eight in the median and 64 at most over the drawn pieces. What
+/// lies above is the looseness of the bounds of the higher derivatives of that type and the chain rule, not of the
+/// method; the ratio of the whole bound to the measured deviation is no measure of the bounds (the bounds of the
+/// fourth derivatives of S ∘ a and of C nearly cancel in E⁗, see [`crate::piece_on_surface`]) and is only printed.
+const QUALITY_TARGET: (f64, f64) = (8.0, 64.0);
+
+/// The limits held per type where its bounds lie above [`QUALITY_TARGET`], median and largest, the part above it
+/// rounded up from the measurement to two significant digits, so that they get no worse unnoticed: the sweep (60 in
+/// the median, 587 at most), the loft (8.16 in the median) and the guided loft (126 at most). Their cause is the bounds
+/// of the higher derivatives of those types over the box of a piece, interval arithmetic of their constructions.
+const QUALITY_ABOVE_TARGET: [(&str, f64, f64); 3] =
+    [("sweep", 60.0, 590.0), ("loft", 8.2, 64.0), ("guided loft", 8.0, 130.0)];
+
+/// The halvings of a piece at which [`halvings_to`] stops: a piece of a step of tracing of a few millimetres halved so
+/// often lies far below the least step of tracing, which ends the refinement; enough for every piece drawn.
+const MOST_HALVINGS: usize = 24;
+
+/// One surface of every type, all of which have bounds of their higher derivatives, with the range of its parameter
+/// plane in which its pieces are drawn: the surfaces of the tests of the Taylor patches, a ring torus, and a plane, a
+/// cylinder, a cone and a sphere, placed obliquely, away from the apex and the poles.
+fn every_type() -> Vec<(&'static str, Surface, Box2)> {
+    let frame = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.0, 0.6, 0.8), Vec3::X).expect("a frame");
+    vec![
+        ("plane", Surface::Plane(Plane::new(frame)), region(-5.0, 5.0, -3.0, 4.0)),
+        (
+            "cylinder",
+            Surface::Cylinder(Cylinder::new(frame, 2.5)),
+            region(0.0, TAU, -3.0, 3.0),
+        ),
+        (
+            "cone",
+            Surface::Cone(Cone::new(frame, 1.5, 0.5)),
+            region(0.0, TAU, -1.5, 3.0),
+        ),
+        (
+            "sphere",
+            Surface::Sphere(Sphere::new(frame, 4.0)),
+            region(0.0, TAU, -1.2, 1.2),
+        ),
+        (
+            "bicubic NURBS",
+            Surface::Nurbs(Arc::new(wave())),
+            region(0.0, 1.0, 0.0, 1.0),
+        ),
+        (
+            "rational NURBS",
+            Surface::Nurbs(Arc::new(rational_quarter())),
+            region(0.0, 1.0, 0.0, 1.0),
+        ),
+        (
+            "extrusion of a circle",
+            Surface::Extrusion(Arc::new(ExtrusionSurface::new(circle(0.0, 5.0), Vec3::Z))),
+            region(0.0, 6.0, -2.0, 3.0),
+        ),
+        (
+            "extrusion of a cubic",
+            Surface::Extrusion(Arc::new(ExtrusionSurface::new(
+                Curve::Nurbs(Arc::new(cubic_profile())),
+                Vec3::new(0.0, 0.6, 0.8),
+            ))),
+            region(0.0, 1.0, -2.0, 3.0),
+        ),
+        (
+            "blend",
+            Surface::Blend(Arc::new(rim_round())),
+            region(0.0, 2.0, -1.0, 1.0),
+        ),
+        (
+            "sweep",
+            Surface::Sweep(Arc::new(twisted_ring())),
+            region(0.0, TAU, 0.0, TAU),
+        ),
+        ("loft", Surface::Loft(Arc::new(loft())), region(0.0, 1.0, 0.0, 2.0)),
+        (
+            "guided loft",
+            Surface::GuidedLoft(Arc::new(tilted_segment())),
+            region(0.0, 1.0, 0.0, 2.0),
+        ),
+        (
+            "torus",
+            Surface::Torus(Torus::new(frame, 10.0, 2.0)),
+            region(0.0, TAU, 0.0, TAU),
+        ),
+    ]
+}
+
+/// The widest cell of `range` between the singular lines of `s` in it ([`SurfaceEval::singularities`]): per direction
+/// the widest interval between two neighbouring lines or the ends of the range, within which no derivative jumps, so
+/// that a piece drawn in it lies in one piece of the surface.
+fn smooth_cell(s: &Surface, range: Box2) -> Box2 {
+    let lines = s.singularities(range);
+    let widest = |k: usize| {
+        let mut cuts: Vec<f64> = vec![range.min.component(k), range.max.component(k)];
+        cuts.extend(lines.iter().filter(|l: &&Singularity| l.across() == k).map(|l| l.at));
+        cuts.sort_by(f64::total_cmp);
+        cuts.windows(2)
+            .map(|w| (w[0], w[1]))
+            .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))
+            .expect("a range has a width")
+    };
+    let ((u0, u1), (v0, v1)) = (widest(0), widest(1));
+    region(u0, u1, v0, v1)
+}
+
+/// A circular arc in the parameter plane over t ∈ [0, 1], drawn in a unit square and mapped onto a cell: the curve of
+/// a piece in the parameter plane, as smooth as a branch and not a polynomial, so that its quintic is not exact.
+#[derive(Clone, Copy, Debug)]
+struct Track {
+    cell: Box2,
+    centre: Vec2,
+    radius: f64,
+    start: f64,
+    turn: f64,
+}
+
+impl Track {
+    /// The point, the first and the second derivative by t at t.
+    fn at(&self, t: f64) -> [Vec2; 3] {
+        let size = self.cell.max - self.cell.min;
+        let scale = |p: Vec2| Vec2::new(p.x * size.x, p.y * size.y);
+        let angle = self.start + self.turn * t;
+        let (s, c) = (pm_numerics::sin(angle), pm_numerics::cos(angle));
+        let r = self.radius;
+        [
+            self.cell.min + scale(self.centre + Vec2::new(c, s) * r),
+            scale(Vec2::new(-s, c) * (r * self.turn)),
+            scale(Vec2::new(c, s) * (-r * self.turn * self.turn)),
+        ]
+    }
+
+    /// The track of half the length from the same start: the first half, parametrized over [0, 1] again.
+    fn halved(&self) -> Track {
+        Track {
+            radius: self.radius,
+            turn: self.turn / 2.0,
+            ..*self
+        }
+    }
+}
+
+/// The draw `quantity` of piece `k` from `seed`: a hash of the three ([`StableHasher`]), deterministic.
+fn draw(seed: u64, k: u64, quantity: u64) -> u64 {
+    let mut h = StableHasher::new();
+    for word in [seed, k, quantity] {
+        h.write_u64(word);
+    }
+    h.finish()
+}
+
+/// The track `k` drawn from `seed` in `cell` on `s` ([`track_turning`]), whose tangent in space turns by the turn of
+/// a step of tracing ([`MARCH_TARGET_ANGLE`]) halved 0 to [`PIECE_HALVINGS`] times, as a step of tracing and its
+/// refinements end.
+fn drawn_track(s: &impl SurfaceEval, cell: Box2, seed: u64, k: u64) -> Track {
+    let target = MARCH_TARGET_ANGLE / (1_u64 << (draw(seed, k, 0) % (PIECE_HALVINGS + 1))) as f64;
+    track_turning(s, cell, seed, k, target)
+}
+
+/// The track `k` drawn from `seed` in `cell` on `s`: an arc of half the side of the cell scaled to a unit square, with
+/// a turn there within [`TURNS`], a direction and a place drawn evenly where it fits within the margins; then
+/// shortened from its start until the tangent of its image in space turns by at most `target`, in rad.
+/// Deterministic: the draws are hashes of the seed, the piece and the quantity ([`draw`]).
+fn track_turning(s: &impl SurfaceEval, cell: Box2, seed: u64, k: u64, target: f64) -> Track {
+    let draw = |quantity: u64| draw(seed, k, quantity);
+    // The 53 high bits of a hash as a fraction in [0, 1), exact in a double.
+    let fraction = |bits: u64| (bits >> 11) as f64 / (1_u64 << 53) as f64;
+    let turn = (TURNS.0 + (TURNS.1 - TURNS.0) * fraction(draw(1))) * if draw(2) % 2 == 0 { 1.0 } else { -1.0 };
+    let start = TAU * fraction(draw(3));
+    let unit = Track {
+        cell: region(0.0, 1.0, 0.0, 1.0),
+        centre: Vec2::ZERO,
+        radius: 0.5 / turn.abs(),
+        start,
+        turn,
+    };
+    // The box of the arc about the origin, from dense samples, and a place where it fits.
+    let points: Vec<Vec2> = (0..=64).map(|i| unit.at(i as f64 / 64.0)[0]).collect();
+    let b = Box2::from_points(points);
+    let room = 1.0 - 2.0 * CELL_MARGIN;
+    let place =
+        |k: usize, d: u64| CELL_MARGIN + (room - (b.max - b.min).component(k)) * fraction(draw(d)) - b.min.component(k);
+    let mut track = Track {
+        cell,
+        centre: Vec2::new(place(0, 4), place(1, 5)),
+        ..unit
+    };
+    // The turn in space grows about as the length; a few rounds bring it to the target from above.
+    for _ in 0..SHORTENINGS {
+        let turned = turn_in_space(s, &track);
+        if turned <= target {
+            break;
+        }
+        track.turn *= target / turned;
+    }
+    track
+}
+
+/// The rounds in which [`track_turning`] shortens a track to the turn it aims at: the turn in space is about
+/// proportional to the length, so each round comes close, and four leave it within a few percent.
+const SHORTENINGS: usize = 4;
+
+/// The places at which the turn of the tangent in space along a track is summed ([`turn_in_space`]).
+const TURN_PLACES: usize = 32;
+
+/// The turn of the tangent of the image of `track` on `s` in space, in rad: the sum of the angles between the
+/// tangents at [`TURN_PLACES`] + 1 places.
+fn turn_in_space(s: &impl SurfaceEval, track: &Track) -> f64 {
+    let tangent = |t: f64| {
+        let [p, d1, _] = track.at(t);
+        let d = s.derivatives(p.x, p.y, 1);
+        d.at(1, 0) * d1.x + d.at(0, 1) * d1.y
+    };
+    (0..TURN_PLACES)
+        .map(|i| {
+            let (a, b) = (
+                tangent(i as f64 / TURN_PLACES as f64),
+                tangent((i + 1) as f64 / TURN_PLACES as f64),
+            );
+            pm_numerics::atan2(a.cross(b).length(), a.dot(b))
+        })
+        .sum()
+}
+
+/// The piece over [0, 1] of `track` on `s` ([`piece_along`]).
+fn piece_on(s: &impl SurfaceEval, track: &Track) -> PieceOnSurface {
+    piece_along(s, |t| track.at(t))
+}
+
+/// The piece over [0, 1] of the curve `curve` in the parameter plane of `s` (its point, first and second derivative
+/// at t), built as tracing builds the piece between two nodes: the nodes exactly on the surface, the rates and
+/// accelerations of the curve in space from those in the parameter plane by the chain rule (S_u u′ + S_v v′ = C′),
+/// both curves the quintics after Hermite from the value and the first two derivatives at both nodes
+/// ([`hermite_points`]).
+fn piece_along(s: &impl SurfaceEval, curve: impl Fn(f64) -> [Vec2; 3]) -> PieceOnSurface {
+    let node = |t: f64| {
+        let [p, d1, d2] = curve(t);
+        let d = s.derivatives(p.x, p.y, 2);
+        let space = [
+            d.at(0, 0),
+            d.at(1, 0) * d1.x + d.at(0, 1) * d1.y,
+            d.at(2, 0) * (d1.x * d1.x)
+                + d.at(1, 1) * (2.0 * d1.x * d1.y)
+                + d.at(0, 2) * (d1.y * d1.y)
+                + d.at(1, 0) * d2.x
+                + d.at(0, 1) * d2.y,
+        ];
+        (space, [p, d1, d2])
+    };
+    let ((space0, plane0), (space1, plane1)) = (node(0.0), node(1.0));
+    PieceOnSurface {
+        space: hermite_points(1.0, space0, space1),
+        plane: hermite_points(1.0, plane0, plane1),
+    }
+}
+
+/// The largest deviation |S(a(s)) − C(s)| of `piece` on `s` at [`MEASURED_PLACES`] places, its ends included, and
+/// the largest magnitude of a coordinate of a point there.
+fn measured(s: &impl SurfaceEval, piece: &PieceOnSurface) -> (f64, f64) {
+    let (mut gap, mut size) = (0.0_f64, 0.0_f64);
+    for i in 0..MEASURED_PLACES {
+        let x = i as f64 / (MEASURED_PLACES - 1) as f64;
+        let (a, _) = bernstein_value_and_slope(&piece.plane, x);
+        let (c, _) = bernstein_value_and_slope(&piece.space, x);
+        let p = s.eval(a.x, a.y);
+        gap = gap.max(p.dist(c));
+        size = size.max(p.x.abs()).max(p.y.abs()).max(p.z.abs());
+    }
+    (gap, size)
+}
+
+/// The spacing of the numbers at the size `size`: a unit in the last place there.
+fn spacing(size: f64) -> f64 {
+    size.max(1.0) * f64::EPSILON
+}
+
+/// The knots of a quintic over [0, 1] without inner knots: a NURBS with the Bézier points of a piece as its control
+/// points is the piece, for its derivatives.
+fn quintic_knots() -> Arc<KnotVector> {
+    let mut knots = vec![0.0; PIECE_DEGREE + 1];
+    knots.extend([1.0; PIECE_DEGREE + 1]);
+    Arc::new(KnotVector::new(PIECE_DEGREE, knots, false).expect("a clamped quintic"))
+}
+
+/// What one drawn piece gives: its bound and the measured quantities the bound is compared with.
+#[derive(Clone, Copy, Debug)]
+struct Measurement {
+    deviation: PieceDeviation,
+    /// The largest measured deviation at [`MEASURED_PLACES`] places.
+    gap: f64,
+    /// The largest magnitude of a coordinate of the piece.
+    size: f64,
+    /// The largest measured |(S ∘ a)⁗|, |C⁗| and |E⁗| = |(S ∘ a)⁗ − C⁗| over the piece.
+    surface_fourth: f64,
+    curve_fourth: f64,
+    deviation_fourth: f64,
+}
+
+/// The fourth derivatives of S ∘ a, of C and of their difference E measured at [`FOURTH_PLACES`] places of `piece`,
+/// as central difference quotients of the third derivatives by the chain rule of a curve on a surface
+/// ([`SurfaceCurve`]); the largest magnitude of each. The plane, the cylinder, the cone and the sphere give a curve on
+/// them no bounds, but its derivatives all the same.
+fn measured_fourth(s: &Surface, piece: &PieceOnSurface) -> (f64, f64, f64) {
+    let plane = NurbsCurve2::new(quintic_knots(), piece.plane.to_vec(), Vec::new()).expect("a quintic piece");
+    let on = SurfaceCurve::new(s.clone(), PCurve::Nurbs2(Arc::new(plane)));
+    let space = NurbsCurve::new(quintic_knots(), piece.space.to_vec(), Vec::new()).expect("a quintic piece");
+    let third = |x: f64| (on.derivatives(x, 3).at(3), space.derivatives(x, 3).at(3));
+    let (mut on_surface, mut in_space, mut gap) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for j in 0..FOURTH_PLACES {
+        let x = FOURTH_STEP + (1.0 - 2.0 * FOURTH_STEP) * j as f64 / (FOURTH_PLACES - 1) as f64;
+        let ((a_plus, c_plus), (a_minus, c_minus)) = (third(x + FOURTH_STEP), third(x - FOURTH_STEP));
+        let quotient = |plus: Vec3, minus: Vec3| (plus - minus) * (0.5 / FOURTH_STEP);
+        on_surface = on_surface.max(quotient(a_plus, a_minus).length());
+        in_space = in_space.max(quotient(c_plus, c_minus).length());
+        gap = gap.max(quotient(a_plus - c_plus, a_minus - c_minus).length());
+    }
+    (on_surface, in_space, gap)
+}
+
+/// The bounds and measurements of the [`PIECES`] pieces drawn on `s` within the smooth cell of `range`.
+fn measure(s: &Surface, range: Box2) -> Vec<Measurement> {
+    let cell = smooth_cell(s, range);
+    (0..PIECES)
+        .map(|k| {
+            let track = drawn_track(s, cell, PIECE_SEED, k);
+            let piece = piece_on(s, &track);
+            let deviation = piece
+                .deviation_on(s)
+                .unwrap_or_else(|why| panic!("no proof of piece {k} in {cell:?}: {why:?}"));
+            let (gap, size) = measured(s, &piece);
+            let (surface_fourth, curve_fourth, deviation_fourth) = measured_fourth(s, &piece);
+            Measurement {
+                deviation,
+                gap,
+                size,
+                surface_fourth,
+                curve_fourth,
+                deviation_fourth,
+            }
+        })
+        .collect()
+}
+
+/// The median and the largest of `values`; nothing for none.
+fn median_and_largest(mut values: Vec<f64>) -> Option<(f64, f64)> {
+    values.sort_by(f64::total_cmp);
+    Some((*values.get(values.len() / 2)?, *values.last()?))
+}
+
+/// The part [a, b] of `track`, over [0, 1] again: its point and its derivatives by the new parameter.
+fn part(track: Track, a: f64, b: f64) -> impl Fn(f64) -> [Vec2; 3] {
+    move |t| {
+        let [p, d1, d2] = track.at(a + (b - a) * t);
+        [p, d1 * (b - a), d2 * ((b - a) * (b - a))]
+    }
+}
+
+/// How often the part [a, b] of `track` on `s` is halved until the bound of every piece is at most `target`, each
+/// half a piece of its own between exact nodes, as the refinement of the proof halves a piece: 0 where the bound of
+/// the piece holds the target already. Stops at [`MOST_HALVINGS`].
+fn halvings_to(s: &Surface, track: Track, (a, b): (f64, f64), target: f64, depth: usize) -> usize {
+    let bound = piece_along(s, part(track, a, b))
+        .deviation_on(s)
+        .expect("a part of a piece in a smooth cell")
+        .bound
+        .value();
+    if bound <= target || depth == MOST_HALVINGS {
+        return 0;
+    }
+    let middle = (a + b) / 2.0;
+    1 + halvings_to(s, track, (a, middle), target, depth + 1).max(halvings_to(s, track, (middle, b), target, depth + 1))
+}
+
+/// N1, N2: over [`PIECES`] pieces drawn per type, built as tracing builds them, the measured deviation at a thousand
+/// places of each lies within its bound, up to the rounding of the measurement itself.
+#[test]
+fn the_bound_holds_at_a_thousand_places_of_every_piece() {
+    for (name, s, range) in every_type() {
+        for (k, m) in measure(&s, range).iter().enumerate() {
+            let slack = EVALUATION_ULPS * spacing(m.size);
+            assert!(
+                m.gap <= m.deviation.bound.value() + slack,
+                "{name}, piece {k}: measured {} beyond the bound {:?}",
+                m.gap,
+                m.deviation
+            );
+        }
+    }
+}
+
+/// N3 (a): per type the bound M_S of |(S ∘ a)⁗| against its measured size, median and largest over the drawn pieces,
+/// within [`QUALITY_TARGET`] or, where a type lies above, the limit held for it ([`QUALITY_ABOVE_TARGET`]). Printed
+/// with `--nocapture`, as the prediction of the cost of the proof and the report of its quality: the halvings of the
+/// pieces of a step of tracing ([`MARCH_TARGET_ANGLE`]), one in each drawn place and direction, until every part is
+/// proven within [`FIT_ACCURACY`] and within the linear resolution, median and largest; the ratio of
+/// the bound to the measured deviation over the pieces whose deviation lies above the rounding ([`MEASURABLE_ULPS`]),
+/// median and largest; and the factors of that ratio, each as the median: M_C against the measured |C⁗|, the sum of
+/// the measured |(S ∘ a)⁗| and |C⁗| against the measured |E⁗| (the cancellation no norm bound sees), and the
+/// remainder of the measured |E⁗| against the measured deviation.
+#[test]
+fn quality() {
+    println!(
+        "{:<22} {:>8} {:>8} | {:>5} {:>5} | {:>4} {:>9} {:>9} | {:>6} {:>8} {:>6}",
+        "type", "M_S med", "M_S max", "fit", "lin", "meas", "ratio med", "ratio max", "M_C", "sum/E4", "E4/d"
+    );
+    for (name, s, range) in every_type() {
+        let ms = measure(&s, range);
+        let (surface_median, surface_largest) = median_and_largest(
+            ms.iter()
+                .map(|m| m.deviation.surface_fourth.value() / m.surface_fourth)
+                .collect(),
+        )
+        .expect("pieces");
+        // The halvings of the pieces of a step of tracing, one per drawn place and direction.
+        let cell = smooth_cell(&s, range);
+        let steps: Vec<Track> = (0..PIECES)
+            .map(|k| track_turning(&s, cell, PIECE_SEED, k, MARCH_TARGET_ANGLE))
+            .collect();
+        let halvings = |target: f64| {
+            let counts: Vec<f64> = steps
+                .iter()
+                .map(|&track| halvings_to(&s, track, (0.0, 1.0), target, 0) as f64)
+                .collect();
+            let (median, largest) = median_and_largest(counts).expect("pieces");
+            format!("{median:.0}/{largest:.0}")
+        };
+        let measurable: Vec<Measurement> = ms
+            .iter()
+            .copied()
+            .filter(|m| m.gap > MEASURABLE_ULPS * spacing(m.size))
+            .collect();
+        let of = |f: &dyn Fn(&Measurement) -> f64| {
+            median_and_largest(measurable.iter().map(f).collect()).map_or(f64::NAN, |(median, _)| median)
+        };
+        let (ratio_median, ratio_largest) =
+            median_and_largest(measurable.iter().map(|m| m.deviation.bound.value() / m.gap).collect())
+                .unwrap_or((f64::NAN, f64::NAN));
+        println!(
+            "{name:<22} {surface_median:>8.2} {surface_largest:>8.2} | {:>5} {:>5} | {:>4} {ratio_median:>9.2e} \
+             {ratio_largest:>9.2e} | {:>6.3} {:>8.1} {:>6.1}",
+            halvings(FIT_ACCURACY),
+            halvings(LINEAR_RESOLUTION),
+            measurable.len(),
+            of(&|m| m.deviation.curve_fourth.value() / m.curve_fourth),
+            of(&|m| (m.surface_fourth + m.curve_fourth) / m.deviation_fourth),
+            of(&|m| m.deviation_fourth / 384.0 / m.gap),
+        );
+        let (held_median, held_largest) = QUALITY_ABOVE_TARGET
+            .iter()
+            .find(|(n, ..)| *n == name)
+            .map_or(QUALITY_TARGET, |&(_, median, largest)| (median, largest));
+        assert!(
+            surface_median <= held_median && surface_largest <= held_largest,
+            "{name}: the bound of (S ∘ a)⁗ is {surface_median} times the measured in the median, {surface_largest} at \
+             most, beyond the limits {held_median}, {held_largest}"
+        );
+    }
+}
+
+/// Per type the bound of a piece of a step of tracing falls by about sixteen per halving of the piece ([`FALL`]), over
+/// [`FALL_HALVINGS`] halvings; the measured deviation, printed with `--nocapture`, falls by about 64 while it lies
+/// above the rounding.
+#[test]
+fn the_bound_falls_with_the_fourth_power_of_the_length() {
+    for (name, s, range) in every_type() {
+        let mut track = track_turning(&s, smooth_cell(&s, range), PIECE_SEED, 0, MARCH_TARGET_ANGLE);
+        let mut before: Option<(f64, f64)> = None;
+        for halving in 0..=FALL_HALVINGS {
+            let piece = piece_on(&s, &track);
+            let bound = piece.deviation_on(&s).expect("a piece in a smooth cell").bound.value();
+            let (gap, _) = measured(&s, &piece);
+            if let Some((bound_before, gap_before)) = before {
+                let fall = bound_before / bound;
+                println!(
+                    "{name}, halving {halving}: bound {bound:.3e} falls by {fall:.2}, measured {gap:.3e} by {:.1}",
+                    gap_before / gap
+                );
+                assert!(
+                    FALL.0 <= fall && fall <= FALL.1,
+                    "{name}: the bound falls by {fall} at halving {halving}"
+                );
+            }
+            before = Some((bound, gap));
+            track = track.halved();
+        }
+    }
+}
+
+/// The piece of the straight line from `from` to `to` in the parameter plane of `s`, built as [`piece_along`] builds
+/// it.
+fn straight(s: &impl SurfaceEval, from: Vec2, to: Vec2) -> PieceOnSurface {
+    piece_along(s, |t| [from + (to - from) * t, to - from, Vec2::ZERO])
+}
+
+/// The six Bézier points of a quintic in the parameter plane that starts and ends at u = 1.9, but bulges out to
+/// u ≈ 2.01 in between, rising in v from 0 to 0.5: its box reaches beyond u = 2.
+const BULGE: [(f64, f64); PIECE_POINTS] = [
+    (1.9, 0.0),
+    (1.95, 0.1),
+    (2.05, 0.2),
+    (2.05, 0.3),
+    (1.95, 0.4),
+    (1.9, 0.5),
+];
+
+#[test]
+fn no_number_where_the_surface_gives_no_bound() {
+    // Across the knot u = 0.5 of a bicubic NURBS surface and across the node v = 1 of a loft a third derivative may
+    // jump: the fourth ones are not bounded.
+    let w = Surface::Nurbs(Arc::new(wave()));
+    let across = straight(&w, Vec2::new(0.4, 0.3), Vec2::new(0.6, 0.7));
+    assert_eq!(across.deviation_on(&w), Err(NoProof::Joint));
+    let l = Surface::Loft(Arc::new(loft()));
+    let across = straight(&l, Vec2::new(0.3, 0.8), Vec2::new(0.4, 1.2));
+    assert_eq!(across.deviation_on(&l), Err(NoProof::Joint));
+    // Within one knot interval on either side: a proof, the general case of which the knot is the exception.
+    assert!(
+        straight(&w, Vec2::new(0.1, 0.3), Vec2::new(0.4, 0.7))
+            .deviation_on(&w)
+            .is_ok()
+    );
+    assert!(
+        straight(&w, Vec2::new(0.6, 0.3), Vec2::new(0.9, 0.7))
+            .deviation_on(&w)
+            .is_ok()
+    );
+    // A sweep along a cubic across the join of its pieces has no bounds of its higher derivatives there.
+    let spine = Curve::Nurbs(Arc::new(cubic_profile()));
+    let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("a frame");
+    let profile = Curve::Circle(crate::Circle::new(
+        Frame::new(Vec3::ZERO, Vec3::new(1.0, 2.0, 0.0), Vec3::Z).expect("a frame"),
+        0.2,
+    ));
+    let sweep = Surface::Sweep(Arc::new(crate::SweepSurface::new(
+        profile,
+        spine,
+        Vec3::Z,
+        0.0,
+        crate::Twist::Rate(0.0),
+    )));
+    let across = straight(&sweep, Vec2::new(0.2, 0.4), Vec2::new(0.4, 0.6));
+    assert_eq!(across.deviation_on(&sweep), Err(NoProof::NoBound));
+    // A piece whose ends lie on a blend surface but whose Bézier points reach beyond the end of its data, u = 2.
+    let b = Surface::Blend(Arc::new(rim_round()));
+    let plane = BULGE.map(|(u, v)| Vec2::new(u, v));
+    let ends = [plane[0], plane[PIECE_DEGREE]].map(|p| b.eval(p.x, p.y));
+    let beyond = PieceOnSurface {
+        space: std::array::from_fn(|i| ends[0] + (ends[1] - ends[0]) * (i as f64 / PIECE_DEGREE as f64)),
+        plane,
+    };
+    assert_eq!(beyond.deviation_on(&b), Err(NoProof::BeyondDomain));
+    // A piece across the apex of a cone at v = −2: beyond its domain before any bound is asked.
+    let cone = Surface::Cone(Cone::new(frame, 1.0, FRAC_PI_6));
+    let piece = PieceOnSurface {
+        space: [Vec3::ZERO; PIECE_POINTS],
+        plane: std::array::from_fn(|i| Vec2::new(0.5, -1.5 - i as f64 / 5.0)),
+    };
+    assert_eq!(piece.deviation_on(&cone), Err(NoProof::BeyondDomain));
+    // A meridian of a sphere across its pole: beyond its domain as well.
+    let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
+    let piece = PieceOnSurface {
+        space: [Vec3::ZERO; PIECE_POINTS],
+        plane: std::array::from_fn(|i| Vec2::new(0.5, 1.3 + i as f64 / 10.0)),
+    };
+    assert_eq!(piece.deviation_on(&sphere), Err(NoProof::BeyondDomain));
+}
+
+/// Up to the apex of a cone and the pole of a sphere the map of the parameters stays smooth and only the normal fails:
+/// a piece that ends there has its proof, as one on the pole of a lemon, and it holds. The cone has its apex at v = −2.
+#[test]
+fn a_piece_up_to_an_apex_or_a_pole_has_its_proof() {
+    let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.2, 0.1, 1.0), Vec3::X).expect("a frame");
+    let cone = Surface::Cone(Cone::new(frame, 1.0, FRAC_PI_6));
+    let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
+    let apex = cone.domain(region(0.0, 1.0, -10.0, 0.0)).range.min.y;
+    for (s, from, to) in [
+        (&cone, Vec2::new(0.3, -1.5), Vec2::new(0.6, apex)),
+        (&sphere, Vec2::new(0.3, 1.2), Vec2::new(0.9, FRAC_PI_2)),
+        (&sphere, Vec2::new(4.0, -1.0), Vec2::new(4.2, -FRAC_PI_2)),
+    ] {
+        let piece = piece_along(s, |t| {
+            let bend = Vec2::new(0.1, 0.0);
+            [
+                from + (to - from) * t + bend * (t * (1.0 - t)),
+                to - from + bend * (1.0 - 2.0 * t),
+                bend * -2.0,
+            ]
+        });
+        let d = piece.deviation_on(s).expect("a proof up to the apex or the pole");
+        let (gap, size) = measured(s, &piece);
+        assert!(
+            gap <= d.bound.value() + EVALUATION_ULPS * spacing(size),
+            "{s}: {gap} beyond {d:?}"
+        );
+    }
+}
+
+/// The offset by which [`the_ends_carry_a_deviation_into_the_bound`] moves the curve in space off the surface, in mm.
+const OFFSET: Vec3 = Vec3::new(3e-4, -2e-4, 1e-4);
+
+#[test]
+fn the_ends_carry_a_deviation_into_the_bound() {
+    let (_, s, range) = every_type().pop().expect("the torus");
+    let piece = piece_on(&s, &drawn_track(&s, smooth_cell(&s, range), PIECE_SEED, 3));
+    let base = piece.deviation_on(&s).expect("a piece in a smooth cell");
+    let d = OFFSET.length();
+    // The whole curve moved: E(0) and E(1) are the offset, the slopes stay; ρ is the offset, up to the rounding of the
+    // moved points and the ρ of the piece itself, and the inside of the bound stays what it was.
+    let moved = PieceOnSurface {
+        space: piece.space.map(|p| p + OFFSET),
+        ..piece
+    };
+    let rigid = moved.deviation_on(&s).expect("a piece in a smooth cell");
+    let slack = 64.0 * spacing(piece.space[0].length());
+    assert!(
+        rigid.ends.value() >= d && rigid.ends.value() <= d + base.ends.value() + slack,
+        "{rigid:?} for an offset of {d}"
+    );
+    assert_eq!(rigid.surface_fourth, base.surface_fourth);
+    let curve_change = (rigid.curve_fourth.value() - base.curve_fourth.value()).abs();
+    assert!(curve_change <= 1e-9 * base.curve_fourth.value() + slack);
+    let (gap, size) = measured(&s, &moved);
+    assert!(gap >= d - base.bound.value() && gap <= rigid.bound.value() + EVALUATION_ULPS * spacing(size));
+    // Only the first point moved: E(0) is the offset and E′(0) five times it, ρ = |d| (1 + 4/27 · 5); the curve bends
+    // there, and the fourth derivative of C grows by 120 times the offset of its first point.
+    let mut start = piece;
+    start.space[0] = start.space[0] + OFFSET;
+    let bent = start.deviation_on(&s).expect("a piece in a smooth cell");
+    let expected = d * (1.0 + 4.0 / 27.0 * 5.0);
+    assert!(
+        (bent.ends.value() - expected).abs() <= base.ends.value() + slack,
+        "{bent:?}, expected the ends {expected}"
+    );
+    assert!(bent.curve_fourth.value() >= 120.0 * d - base.curve_fourth.value());
+    let (gap, size) = measured(&s, &start);
+    assert!(gap >= d - base.bound.value() && gap <= bent.bound.value() + EVALUATION_ULPS * spacing(size));
+}
+
+/// The pieces per type at the edge of the model space ([`the_bound_holds_at_the_edge_of_the_model_space`]).
+const EDGE_PIECES: u64 = 16;
+
+/// N8: every type moved to the edge of the model space ([`EDGE`]): the bound of each piece holds at a thousand places,
+/// up to the rounding of the measurement, which grows with the coordinates. Where the deviation is the rounding of the
+/// data (most pieces of a step of tracing there), the bound carries that rounding through the ends and the fourth
+/// hodograph of the Bézier points in space; printed with `--nocapture`.
+#[test]
+fn the_bound_holds_at_the_edge_of_the_model_space() {
+    let moved = Transform::from_translation(Vec3::new(EDGE, EDGE, EDGE));
+    for (name, s, range) in every_type() {
+        let far = s.transformed(&moved);
+        let cell = smooth_cell(&s, range);
+        let (mut largest_near, mut largest_far) = (0.0_f64, 0.0_f64);
+        for k in 0..EDGE_PIECES {
+            let track = drawn_track(&s, cell, PIECE_SEED, k);
+            let near = piece_on(&s, &track).deviation_on(&s).expect("a piece in a smooth cell");
+            let piece = piece_on(&far, &track);
+            let d = piece.deviation_on(&far).expect("a piece in a smooth cell");
+            let (gap, size) = measured(&far, &piece);
+            assert!(
+                gap <= d.bound.value() + EVALUATION_ULPS * spacing(size),
+                "{name}, piece {k} at the edge: measured {gap} beyond the bound {d:?}"
+            );
+            largest_near = largest_near.max(near.bound.value());
+            largest_far = largest_far.max(d.bound.value());
+        }
+        println!("{name}: largest bound {largest_near:.3e} at the origin, {largest_far:.3e} at the edge");
+    }
+}
+
+/// A surface that records where it is evaluated, and answers every question as the surface it wraps.
+struct Recording {
+    surface: Surface,
+    places: RefCell<Vec<Vec2>>,
+}
+
+impl Recording {
+    fn record(&self, u: f64, v: f64) {
+        self.places.borrow_mut().push(Vec2::new(u, v));
+    }
+}
+
+impl SurfaceEval for Recording {
+    fn eval(&self, u: f64, v: f64) -> Vec3 {
+        self.record(u, v);
+        self.surface.eval(u, v)
+    }
+
+    fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
+        self.record(u, v);
+        self.surface.derivatives(u, v, order)
+    }
+
+    fn normal(&self, u: f64, v: f64) -> Vec3 {
+        self.record(u, v);
+        self.surface.normal(u, v)
+    }
+
+    fn area_density(&self, u: f64, v: f64) -> f64 {
+        self.record(u, v);
+        self.surface.area_density(u, v)
+    }
+
+    fn is_same_place(&self, a: Vec2, b: Vec2, reach: f64) -> bool {
+        self.record(a.x, a.y);
+        self.surface.is_same_place(a, b, reach)
+    }
+
+    fn periods(&self) -> (Option<f64>, Option<f64>) {
+        self.surface.periods()
+    }
+
+    fn domain(&self, within: Box2) -> Domain {
+        self.surface.domain(within)
+    }
+
+    fn bounding_box(&self, region: Box2) -> Box3 {
+        self.surface.bounding_box(region)
+    }
+
+    fn normal_cone(&self, region: Box2) -> NormalCone {
+        self.surface.normal_cone(region)
+    }
+
+    fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
+        self.surface.spans(region)
+    }
+
+    fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
+        self.surface.derivative_bounds(region)
+    }
+
+    fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
+        self.surface.parameter_line(axis, at)
+    }
+
+    fn singularities(&self, region: Box2) -> Vec<Singularity> {
+        self.surface.singularities(region)
+    }
+
+    fn poles(&self) -> Vec<Singularity> {
+        self.surface.poles()
+    }
+
+    fn span_widths(&self, u: f64, v: f64) -> Vec2 {
+        self.surface.span_widths(u, v)
+    }
+
+    fn higher_derivative_bounds(&self, region: Box2) -> Option<crate::HigherDerivativeBounds> {
+        self.surface.higher_derivative_bounds(region)
+    }
+
+    fn transformed(&self, t: &Transform) -> Surface {
+        self.surface.transformed(t)
+    }
+}
+
+/// The surface is evaluated at the first and the last point of the curve in the parameter plane and nowhere else, per
+/// type, and the bound through the recording surface has the same bits as without it.
+#[test]
+fn the_surface_is_evaluated_at_the_two_ends_only() {
+    for (name, s, range) in every_type() {
+        let piece = piece_on(&s, &drawn_track(&s, smooth_cell(&s, range), PIECE_SEED, 1));
+        let recording = Recording {
+            surface: s.clone(),
+            places: RefCell::new(Vec::new()),
+        };
+        assert_eq!(piece.deviation_on(&recording), piece.deviation_on(&s), "{name}");
+        assert_eq!(
+            *recording.places.borrow(),
+            vec![piece.plane[0], piece.plane[PIECE_DEGREE]],
+            "{name}"
+        );
+    }
+}
+
+/// The runs over all pieces of a type that [`the_cost_of_a_proof_per_piece`] times: enough for a time of some
+/// milliseconds per type.
+const TIMING_RUNS: usize = 20;
+
+/// The time of a proof per piece and type, against an evaluation of the surface up to the second order and a Taylor
+/// patch over the box of the piece in the parameter plane, for the report of its cost; run in release with
+/// `--nocapture` to see it. Nothing is asserted about the time, which depends on the machine.
+#[test]
+fn the_cost_of_a_proof_per_piece() {
+    for (name, s, range) in every_type() {
+        let cell = smooth_cell(&s, range);
+        let pieces: Vec<PieceOnSurface> = (0..PIECES)
+            .map(|k| piece_on(&s, &drawn_track(&s, cell, PIECE_SEED, k)))
+            .collect();
+        let timed = |f: &dyn Fn(&PieceOnSurface)| {
+            let start = Instant::now();
+            for _ in 0..TIMING_RUNS {
+                for p in &pieces {
+                    f(p);
+                }
+            }
+            start.elapsed().as_secs_f64() * 1e6 / (TIMING_RUNS * pieces.len()) as f64
+        };
+        let proof = timed(&|p| {
+            std::hint::black_box(p.deviation_on(&s).expect("a piece in a smooth cell"));
+        });
+        let bounds = timed(&|p| {
+            let region = Box2::from_points(p.plane).with_width().expect("a piece moves");
+            std::hint::black_box(s.higher_derivative_bounds(region));
+        });
+        let evaluation = timed(&|p| {
+            std::hint::black_box(s.derivatives(p.plane[0].x, p.plane[0].y, 2));
+        });
+        let patch = timed(&|p| {
+            std::hint::black_box(s.approximate(Box2::from_points(p.plane)));
+        });
+        println!(
+            "{name:<22} proof {proof:>6.2} µs per piece, of which the bounds of the surface {bounds:>6.2} µs; an \
+             evaluation to the second order {evaluation:>6.2} µs, a Taylor patch over the box {patch:>6.2} µs"
+        );
+    }
+}
+
+#[test]
+#[should_panic(expected = "moves in its parameter plane")]
+fn a_piece_that_stands_still_in_the_parameter_plane_is_no_piece_on_a_surface() {
+    let s = Surface::Nurbs(Arc::new(wave()));
+    let p = s.eval(0.2, 0.3);
+    let piece = PieceOnSurface {
+        space: [p; PIECE_POINTS],
+        plane: [Vec2::new(0.2, 0.3); PIECE_POINTS],
+    };
+    let _ = piece.deviation_on(&s);
+}
+
+#[test]
+#[should_panic(expected = "are finite")]
+fn a_piece_has_finite_points() {
+    let s = Surface::Nurbs(Arc::new(wave()));
+    let mut piece = straight(&s, Vec2::new(0.1, 0.2), Vec2::new(0.3, 0.4));
+    piece.space[2].y = f64::NAN;
+    let _ = piece.deviation_on(&s);
+}
