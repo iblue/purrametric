@@ -420,9 +420,9 @@ mod tests {
             (0.0, TAU, apex, 3.0),
             (2.0, 2.05, apex, apex + 0.05),
         ] {
-            check_derivative_enclosures(&c, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+            check_derivative_enclosures(&c, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)), 4);
         }
-        check_enclosures_shrink(&c, Box2::new(Vec2::new(0.1, -1.0), Vec2::new(0.4, 2.0)));
+        check_enclosures_shrink(&c, Box2::new(Vec2::new(0.1, -1.0), Vec2::new(0.4, 2.0)), 4);
     }
 
     #[test]

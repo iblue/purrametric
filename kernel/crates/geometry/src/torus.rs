@@ -507,9 +507,9 @@ mod tests {
     fn the_enclosures_of_a_torus_hold_its_derivatives_and_shrink_with_the_region() {
         for torus in [Torus::new(frame(), 5.0, 2.0), Torus::new(frame(), 1.0, 2.0)] {
             for (u0, u1, v0, v1) in [(0.3, 0.35, -2.0, -1.95), (-1.0, 2.5, 0.5, 1.5), (0.0, TAU, -1.0, 1.0)] {
-                check_derivative_enclosures(&torus, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+                check_derivative_enclosures(&torus, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)), 4);
             }
-            check_enclosures_shrink(&torus, Box2::new(Vec2::new(0.2, -0.5), Vec2::new(1.0, 0.9)));
+            check_enclosures_shrink(&torus, Box2::new(Vec2::new(0.2, -0.5), Vec2::new(1.0, 0.9)), 4);
         }
     }
 

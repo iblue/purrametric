@@ -10,8 +10,8 @@ use std::time::Instant;
 use pm_numerics::{Box2, StableHasher, UpperBound, Vec2, Vec3};
 
 use crate::test_support::{
-    check_approximation, check_approximation_at, check_curve_bounds_to_fourth, check_higher_derivative_bounds,
-    falling_by, shrinking,
+    check_approximation, check_approximation_at, check_curve_bounds_to_fourth, check_enclosures_shrink,
+    check_higher_derivative_bounds, falling_by, shrinking,
 };
 use crate::{
     Approximation, BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveChain, CurveEval,
@@ -294,6 +294,13 @@ fn the_higher_bounds_of_every_type_hold_their_derivatives() {
     let w = wave();
     check_higher_derivative_bounds(&w, region(0.1, 0.4, 0.2, 0.9));
     check_higher_derivative_bounds(&w, region(0.1, 0.9, 0.2, 0.9));
+}
+
+#[test]
+fn the_enclosures_of_the_derivatives_of_a_loft_hold_them_by_sign_and_shrink_with_the_region() {
+    // Those up to the third order shrink with the region; those of the fourth keep the width of the bounds of the
+    // highest orders of the sections and the blend, which nothing centres.
+    check_enclosures_shrink(&loft(), region(0.1, 0.3, 0.2, 0.7), 3);
 }
 
 /// The bounds of the third and fourth derivatives over the regions of [`bounds_hold_on_dense_samples`], per type that

@@ -488,9 +488,9 @@ mod tests {
             (2.0, 2.05, FRAC_PI_2 - 0.05, FRAC_PI_2),
             (5.0, 5.3, -FRAC_PI_2, -1.2),
         ] {
-            check_derivative_enclosures(&s, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+            check_derivative_enclosures(&s, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)), 4);
         }
-        check_enclosures_shrink(&s, Box2::new(Vec2::new(0.1, -0.3), Vec2::new(0.4, 0.8)));
+        check_enclosures_shrink(&s, Box2::new(Vec2::new(0.1, -0.3), Vec2::new(0.4, 0.8)), 4);
     }
 
     #[test]

@@ -295,9 +295,9 @@ mod tests {
     fn the_enclosures_of_a_cylinder_hold_its_derivatives_and_shrink_with_the_region() {
         let c = cylinder();
         for (u0, u1, v0, v1) in [(0.1, 0.4, -1.0, 2.0), (0.0, TAU, -5.0, 5.0), (2.0, 2.01, 0.3, 0.31)] {
-            check_derivative_enclosures(&c, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+            check_derivative_enclosures(&c, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)), 4);
         }
-        check_enclosures_shrink(&c, Box2::new(Vec2::new(0.1, -1.0), Vec2::new(0.4, 2.0)));
+        check_enclosures_shrink(&c, Box2::new(Vec2::new(0.1, -1.0), Vec2::new(0.4, 2.0)), 4);
     }
 
     fn cylinder() -> Cylinder {

@@ -366,13 +366,13 @@ mod tests {
     #[test]
     fn the_enclosures_of_an_extrusion_hold_its_derivatives_and_end_at_a_jump_of_the_third() {
         let e = extrusion();
-        check_derivative_enclosures(&e, Box2::new(Vec2::new(0.5, -1.0), Vec2::new(1.4, 2.0)));
-        check_enclosures_shrink(&e, Box2::new(Vec2::new(0.5, -1.0), Vec2::new(1.4, 2.0)));
+        check_derivative_enclosures(&e, Box2::new(Vec2::new(0.5, -1.0), Vec2::new(1.4, 2.0)), 4);
+        check_enclosures_shrink(&e, Box2::new(Vec2::new(0.5, -1.0), Vec2::new(1.4, 2.0)), 4);
         let cubic = ExtrusionSurface::new(
             Curve::Nurbs(Arc::new(crate::approximation_tests::cubic_profile())),
             Vec3::new(0.0, 0.6, 0.8),
         );
-        check_enclosures_shrink(&cubic, Box2::new(Vec2::new(0.05, -1.0), Vec2::new(0.45, 1.0)));
+        check_enclosures_shrink(&cubic, Box2::new(Vec2::new(0.05, -1.0), Vec2::new(0.45, 1.0)), 4);
         assert_eq!(
             cubic.derivative_enclosures(Box2::new(Vec2::new(0.4, 0.0), Vec2::new(0.6, 1.0))),
             None

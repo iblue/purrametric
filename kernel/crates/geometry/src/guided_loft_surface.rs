@@ -67,7 +67,7 @@ use crate::curve::Curve;
 use crate::curve_chain::CurveChain;
 use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
-use crate::eval::{FirstOrderEnclosures, SurfaceEval, oriented_box_with};
+use crate::eval::{DerivativeEnclosures, FirstOrderEnclosures, SurfaceEval, oriented_box_with};
 use crate::line2::Line2;
 use crate::loft_surface::{LoftBlend, LoftSurface, SectionRanges};
 use crate::normal_cone::NormalCone;
@@ -659,22 +659,54 @@ impl Deviation {
     }
 
     /// Enclosures of the deviation and of its derivatives up to the order N − 1 over [v0, v1]: the box of the guide
-    /// over the range of its run, its derivative box times the range of the slope of the run, the higher ones symmetric
-    /// about 0 from their bounds ([`Deviation::higher_bounds`]), less the weighted points ([`weighted_ranges`]) with
-    /// the ranges `weights` of the weights over [v0, v1] ([`weight_ranges`]). Empty where N > 2 and the guide has no
-    /// bounds of its higher derivatives over the range.
-    fn enclosure<const N: usize>(&self, weights: &[[Range; N]], v0: f64, v1: f64) -> Option<Jet3<Range, N>> {
+    /// over the range of its run, its derivative box times the range of the slope of the run; the higher ones in the
+    /// form `form` ([`HigherOrders`]) from their bounds ([`Deviation::higher_bounds`]); less the weighted points
+    /// ([`weighted_ranges`]) with the ranges `weights` of the weights over [v0, v1] ([`weight_ranges`]). Empty where
+    /// N > 2 and the guide has no bounds of its higher derivatives over the range.
+    ///
+    /// # Cost
+    /// Boxes of the guide and its bounds over the range; centred, its derivatives at the middle as well.
+    fn enclosure<const N: usize>(
+        &self,
+        weights: &[[Range; N]],
+        v0: f64,
+        v1: f64,
+        form: HigherOrders,
+    ) -> Option<Jet3<Range, N>> {
         let t = self.run.value_range(v0, v1);
         let higher = if N > 2 {
             self.higher_bounds(v0, v1)?.map(UpperBound::value)
         } else {
             [0.0; 4]
         };
+        // G ∘ t and its derivatives up to the order 3 at the middle, for the centred form.
+        let middle = v0 + (v1 - v0) / 2.0;
+        let reach = Range::new(v0, v1).reach_from(middle);
+        let centred = N > 2 && form == HigherOrders::Centred;
+        let centre = if centred {
+            let run = self.run.derivatives_at(middle, 3);
+            let inner: [f64; 4] = std::array::from_fn(|k| run[k]);
+            let c = self.chain.derivatives(inner[0], 3);
+            composed(std::array::from_fn(|k| c.at(k)), inner)
+        } else {
+            [Vec3::ZERO; 4]
+        };
         let along = std::array::from_fn(|k| match k {
             0 => ranges_of(&self.chain.bounding_box(t.lo(), t.hi())),
             1 => {
                 let speed = self.run.slope_range(v0, v1);
                 ranges_of(&self.chain.derivative_box(t.lo(), t.hi())).map(|r| r.times(speed))
+            }
+            2 | 3 if centred => {
+                let symmetric = Range::new(-higher[k - 1], higher[k - 1]);
+                let spread = UpperBound::new(higher[k]) * reach;
+                std::array::from_fn(|i| {
+                    if !spread.is_finite() {
+                        return symmetric;
+                    }
+                    let centred = Range::around(centre[k].component(i), spread.value());
+                    centred.meet_exact(symmetric).unwrap_or(centred)
+                })
             }
             _ => [Range::new(-higher[k - 1], higher[k - 1]); 3],
         });
@@ -1075,6 +1107,24 @@ struct Motion<T: JetScalar, const N: usize> {
     map: [Jet3<T, N>; 3],
     /// The rests r_a and r_b; none for a ring and where the map carries every anchor.
     rest: Option<(Jet3<T, N>, Jet3<T, N>)>,
+}
+
+/// How the enclosure of a deviation takes the derivatives of the orders 2 and higher of a guide over a range
+/// ([`Deviation::enclosure`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HigherOrders {
+    /// Symmetric about 0 from their bounds: no evaluation, but as wide however narrow the range.
+    Symmetric,
+    /// The orders 2 and 3 in the centred form, their values at the middle m of the range within the bound of the next
+    /// order times the reach from m (the mean value theorem), met with the symmetric range; the fourth symmetric, for
+    /// want of a bound of the fifth. As in the Taylor patches, the error of the evaluation at the middle is not added.
+    ///
+    /// Decision: centred for the enclosures of the derivatives of the surface
+    /// ([`GuidedLoftSurface::derivative_enclosures`]), which narrow with the region only so; symmetric for its cheap
+    /// bounds, which the search uses: centred they were tighter by a quarter (a bound of the fourth derivative of S ∘ a
+    /// against the measured 4.1 for 5.4 in the median), but the counters of the part tests with guided lofts moved by
+    /// a few percent either way, and the search keeps its bounds.
+    Centred,
 }
 
 /// Bounds over a region of the motion of a guided loft and of its derivatives in v, entry k the k-th
@@ -1664,7 +1714,7 @@ impl GuidedLoftSurface {
         let motion = self.motion(
             |values| weighted_ranges(&weights, values),
             |d| {
-                d.enclosure(&weights, v0, v1)
+                d.enclosure(&weights, v0, v1, HigherOrders::Symmetric)
                     .expect("the value and the slope of a guide are enclosed without bounds of higher derivatives")
             },
         );
@@ -1811,6 +1861,71 @@ impl GuidedLoftSurface {
         Some((HigherDerivativeBounds { third, fourth }, smooth))
     }
 
+    /// Enclosures over `region` of the coordinates of every ∂uⁱ ∂vʲ S with 1 ≤ i + j ≤ 4 of S = A + M X + c (see
+    /// [`GuidedLoftSurface::bounds_of_piece`]): ∂uⁱ ∂vʲ S = Σₖ C(j, k) M⁽ʲ⁻ᵏ⁾ ∂uⁱ ∂vᵏ X + δᵢ₀ (A⁽ʲ⁾ + c⁽ʲ⁾) + δᵢ₁ ∂u c⁽ʲ⁾,
+    /// every term a range per coordinate: the motion on jets of five ranges ([`GuidedLoftSurface::motion`] with
+    /// [`Deviation::enclosure`], centred), X = L − P by its ranges ([`LoftSurface::relative_derivative_ranges`]).
+    /// Empty where a node of the weights or a joint of a guide lies in the range of v ([`GuidedLoftSurface::row_guides`])
+    /// or a section has no bounds of the fourth order over the range of u.
+    ///
+    /// Decision: the whole sums over ranges, against the bounds of the terms by their lengths
+    /// ([`GuidedLoftSurface::bounds_of_piece`]), whose floor does not fall with the region because the terms of the
+    /// rule of Leibniz cancel. Over the pieces of the proof of a piece on the guided loft of the tests, the bound of
+    /// ∂u ∂v³ S against the measured fell from 5.1 to 1.0 in the median, that of ∂v³ S from 2.1 to 1.1 (at most 22 to
+    /// 2.1); that of ∂v⁴ S stays at 2.1 in the median and 22 at most, the fourth of a guide being symmetric.
+    ///
+    /// # Cost
+    /// The motion on jets of five ranges (some thousand products of ranges), the ranges of X and some five hundred
+    /// operations on ranges: 1.1 to 1.4 times the cheap bounds, 25 to 75 µs per region on the guided lofts of the
+    /// tests.
+    fn enclosed_derivatives(&self, region: Box2) -> Option<DerivativeEnclosures> {
+        let (v0, v1) = (region.min.y, region.max.y);
+        if !self.row_guides(v0, v1)? {
+            return None;
+        }
+        let weights = weight_ranges::<5>(self.loft.blend(), v0, v1);
+        let motion = self.motion(
+            |values| weighted_ranges(&weights, values),
+            |d| {
+                d.enclosure(&weights, v0, v1, HigherOrders::Centred)
+                    .expect("every guide has bounds over the range, which the rows of the guides tell")
+            },
+        );
+        // ∂uⁱ ∂vᵏ X of X = L − P over ranges.
+        let x = self.loft.relative_derivative_ranges(region, |m| self.anchor[m])?;
+        let (f, slope) = self.fraction_ranges(region);
+        let anchor = motion.anchor.plus(motion.moved);
+        Some(DerivativeEnclosures::from_fn(|i, j| {
+            let mut sum = [Range::point(0.0); 3];
+            for (k, xs) in x[i].iter().enumerate().take(j + 1) {
+                let factor = binomial(j, k);
+                for (column, xc) in motion.map.iter().zip(xs) {
+                    let entries = column.ranges(j - k);
+                    for (slot, e) in sum.iter_mut().zip(entries) {
+                        *slot = slot.plus(e.times(*xc).scaled(factor));
+                    }
+                }
+            }
+            if i == 0 {
+                let a = anchor.ranges(j);
+                for (slot, r) in sum.iter_mut().zip(a) {
+                    *slot = slot.plus(r);
+                }
+            }
+            if let Some((ra, rb)) = motion.rest {
+                let (start, difference) = (ra.ranges(j), rb.minus(ra).ranges(j));
+                for (c, slot) in sum.iter_mut().enumerate() {
+                    match i {
+                        0 => *slot = slot.plus(start[c]).plus(f.times(difference[c])),
+                        1 => *slot = slot.plus(slope.times(difference[c])),
+                        _ => {}
+                    }
+                }
+            }
+            sum
+        }))
+    }
+
     /// Bounds over `region` of the motion and its derivatives in v up to the order N − 1 (∞ above), by interval
     /// arithmetic on jets of that order ([`GuidedLoftSurface::motion`]) with the ranges of the weights
     /// ([`weight_ranges`]) and the enclosures of the deviations ([`Deviation::enclosure`]): of the matrix M by its
@@ -1872,7 +1987,7 @@ impl GuidedLoftSurface {
         let motion = self.motion(
             |values| weighted_ranges(&weights, values),
             |d| {
-                d.enclosure(&weights, v0, v1)
+                d.enclosure(&weights, v0, v1, HigherOrders::Symmetric)
                     .expect("the guides have bounds over the region, the precondition")
             },
         );
@@ -2212,6 +2327,17 @@ impl SurfaceEval for GuidedLoftSurface {
     /// 2⁷ − 1 pieces where the map turns far.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         bounds_over_halves(region, ENCLOSURE_HALVINGS, &|piece| self.bounds_of_piece(piece))
+    }
+
+    /// ∂uⁱ ∂vʲ S of S = A + M X + c over ranges per coordinate ([`GuidedLoftSurface::enclosed_derivatives`]), the sums
+    /// of the rule of Leibniz as ranges, so that the terms M⁽ʲ⁻ᵏ⁾ ∂vᵏ X, which cancel where the guides run straight, are
+    /// not added by their lengths.
+    ///
+    /// # Cost
+    /// The motion on jets of five ranges per coordinate and the sections over the range of u; see
+    /// [`GuidedLoftSurface::enclosed_derivatives`].
+    fn derivative_enclosures(&self, region: Box2) -> Option<DerivativeEnclosures> {
+        self.enclosed_derivatives(region)
     }
 
     /// The curve of the line on this surface, each with the parameter of the surface: the moved curves have no type of

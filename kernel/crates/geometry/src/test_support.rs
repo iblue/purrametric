@@ -687,8 +687,8 @@ const ENCLOSURE_FALL: f64 = 0.75;
 /// coordinate, with its sign, of the derivatives at [`ENCLOSURE_PLACES`]² places of the region: those up to the third
 /// order as evaluated, within [`BOUND_SLACK`] relative to their size; the fourth as central difference quotients of
 /// the third, within [`DIFFERENCE_TOLERANCE`] relative to the size of the third. Returns the width of the widest
-/// range.
-pub(crate) fn check_derivative_enclosures(s: &impl SurfaceEval, region: Box2) -> f64 {
+/// range of the orders 1 to `through`.
+pub(crate) fn check_derivative_enclosures(s: &impl SurfaceEval, region: Box2, through: usize) -> f64 {
     let e = s.derivative_enclosures(region).expect("enclosures");
     let (wu, wv) = (region.max.x - region.min.x, region.max.y - region.min.y);
     let n = ENCLOSURE_PLACES - 1;
@@ -735,7 +735,7 @@ pub(crate) fn check_derivative_enclosures(s: &impl SurfaceEval, region: Box2) ->
             }
         }
     }
-    (1..=4)
+    (1..=through)
         .flat_map(|order| (0..=order).map(move |i| (i, order - i)))
         .flat_map(|(i, j)| e.at(i, j))
         .map(|r| r.hi() - r.lo())
@@ -744,15 +744,17 @@ pub(crate) fn check_derivative_enclosures(s: &impl SurfaceEval, region: Box2) ->
 
 /// The enclosures hold the derivatives ([`check_derivative_enclosures`]) over `region` and over its quarters towards
 /// its middle, [`ENCLOSURE_QUARTERINGS`] times, and the widest of them falls to at most [`ENCLOSURE_FALL`] of itself
-/// per quartering: they shrink with the region to the values at a point.
-pub(crate) fn check_enclosures_shrink(s: &impl SurfaceEval, region: Box2) {
+/// per quartering: they shrink with the region to the values at a point. Those of the orders 1 to `through`: a type
+/// whose highest order is built from bounds of lengths that nothing centres (the sweep, whose fourth takes the fifth
+/// derivative of the spine symmetric about 0) passes 3.
+pub(crate) fn check_enclosures_shrink(s: &impl SurfaceEval, region: Box2, through: usize) {
     let mut region = region;
-    let mut before = check_derivative_enclosures(s, region);
+    let mut before = check_derivative_enclosures(s, region, through);
     for _ in 0..ENCLOSURE_QUARTERINGS {
         let c = region.center();
         let half = Vec2::new((region.max.x - region.min.x) / 4.0, (region.max.y - region.min.y) / 4.0);
         region = Box2::new(c - half, c + half);
-        let width = check_derivative_enclosures(s, region);
+        let width = check_derivative_enclosures(s, region, through);
         assert!(
             width <= ENCLOSURE_FALL * before,
             "the enclosures over a quarter, {width}, against {before}"

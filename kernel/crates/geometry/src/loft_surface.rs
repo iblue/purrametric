@@ -39,7 +39,7 @@ use crate::bernstein::{cone_of, derivative_coefficient_ranges, magnitude_of};
 use crate::curve::Curve;
 use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SurfaceSide};
-use crate::eval::{CurveEval, SurfaceEval};
+use crate::eval::{CurveEval, DerivativeEnclosures, SurfaceEval};
 use crate::knots::KnotVector;
 use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
@@ -1646,6 +1646,85 @@ impl LoftSurface {
         Some(bounds)
     }
 
+    /// Ranges of the coordinates of ∂uⁱ ∂vᵏ X over `region` for i + k ≤ 4 (entry `[i][k]`), X = Σⱼ Lⱼ(v) (Cⱼ(u) −
+    /// aⱼ) the loft about the points `about(j)` (Cⱼ the section j, aⱼ its point, 0 for the loft itself): from the
+    /// ranges of the derivatives of the weights over the range of v ([`Nurbs::derivative_ranges`]) and of the sections
+    /// over the range of u, a section by its box, its derivative ranges ([`LoftSection::derivative_ranges`]), the
+    /// orders 2 and 3 in the centred form (the values at the middle of the range of u within the bound of the next
+    /// order times the reach from it, met with the range symmetric about 0 from their own bound), the fourth symmetric;
+    /// summed about the ranges of section 0 (Σ Lⱼ = 1, Σ Lⱼ⁽ᵏ⁾ = 0 for k ≥ 1), so that a wide range of a weight multiplies
+    /// only the spread of the sections. As in the Taylor patches, the error of the evaluations at the middle is not
+    /// added. Empty where a section has no finite bound of the fourth order over the range of u or a weight is rational.
+    ///
+    /// Addition: the enclosures of the derivatives of a loft and of a guided loft
+    /// ([`SurfaceEval::derivative_enclosures`]).
+    ///
+    /// # Preconditions
+    /// `region` is bounded and lies in the domain.
+    ///
+    /// # Cost
+    /// Per section its bounds and its derivatives at the middle of the range of u, per weight its ranges, and O(25 ·
+    /// sections) operations on ranges; two allocations. About 6 to 7 µs for a loft of three sections, twice its cheap
+    /// bounds ([`LoftSurface::relative_derivative_bounds`]).
+    pub(crate) fn relative_derivative_ranges(
+        &self,
+        region: Box2,
+        about: impl Fn(usize) -> Vec3,
+    ) -> Option<[[[Range; 3]; 5]; 5]> {
+        let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+        let um = u0 + (u1 - u0) / 2.0;
+        let hu = Range::new(u0, u1).reach_from(um);
+        let mut sections = Vec::with_capacity(self.sections.len());
+        for (j, section) in self.sections.iter().enumerate() {
+            let [_, b2, b3, b4] = section.derivative_bounds_to_fourth(u0, u1)?;
+            if ![b2, b3, b4].iter().all(|b| b.is_finite()) {
+                return None;
+            }
+            let at = section.derivatives(um, 3);
+            let centred = |value: Vec3, own: UpperBound, next: UpperBound| -> [Range; 3] {
+                let spread = (next * hu).value();
+                std::array::from_fn(|k| {
+                    let c = Range::around(value.component(k), spread);
+                    c.meet_exact(Range::new(-own.value(), own.value())).unwrap_or(c)
+                })
+            };
+            let (b, a) = (section.bounding_box(u0, u1), about(j));
+            let value: [Range; 3] = std::array::from_fn(|k| {
+                Range::new(b.min.component(k), b.max.component(k)).minus(Range::point(a.component(k)))
+            });
+            sections.push([
+                value,
+                section.derivative_ranges(u0, u1),
+                centred(at[2], b2, b3),
+                centred(at[3], b3, b4),
+                [Range::new(-b4.value(), b4.value()); 3],
+            ]);
+        }
+        let weights: Vec<[Range; 5]> = self
+            .blend
+            .weights()
+            .iter()
+            .map(|w| w.derivative_ranges::<5>(v0, v1))
+            .collect::<Option<_>>()?;
+        let middle = |r: Range| r.lo() + (r.hi() - r.lo()) / 2.0;
+        Some(std::array::from_fn(|i| {
+            let reference: [f64; 3] = std::array::from_fn(|c| middle(sections[0][i][c]));
+            std::array::from_fn(|k| {
+                let mut sum: [Range; 3] =
+                    std::array::from_fn(|c| Range::point(if k == 0 { reference[c] } else { 0.0 }));
+                if i + k > 4 {
+                    return [Range::ALL; 3];
+                }
+                for (section, w) in sections.iter().zip(&weights) {
+                    for (c, slot) in sum.iter_mut().enumerate() {
+                        *slot = slot.plus(w[k].times(section[i][c].minus(Range::point(reference[c]))));
+                    }
+                }
+                sum
+            })
+        }))
+    }
+
     /// The range the definition of the surface gives, without its continuation: [0, 1] along the pieces times
     /// [v₀, vₙ] from the first section to the last. A side face of a loft spans it.
     ///
@@ -2100,6 +2179,18 @@ impl SurfaceEval for LoftSurface {
             third: std::array::from_fn(|i| b[i][3 - i]),
             fourth: std::array::from_fn(|i| b[i][4 - i]),
         })
+    }
+
+    /// ∂uⁱ ∂vʲ S = Σₘ Lₘ⁽ʲ⁾ Cₘ⁽ⁱ⁾ per coordinate over ranges ([`LoftSurface::relative_derivative_ranges`] about the origin),
+    /// the sum over the sections as ranges, so that sections whose terms cancel are not added by their lengths: over
+    /// the pieces of the proof of a piece on the loft of the tests, the bounds of the third and fourth derivatives
+    /// against the measured fell from 1.6 to 8.4 in the median (at most 29) to 1.0 to 1.7 (at most 3.5).
+    ///
+    /// # Cost
+    /// That of [`LoftSurface::relative_derivative_ranges`].
+    fn derivative_enclosures(&self, region: Box2) -> Option<DerivativeEnclosures> {
+        let x = self.relative_derivative_ranges(region, |_| Vec3::ZERO)?;
+        Some(DerivativeEnclosures::from_fn(|i, j| x[i][j]))
     }
 
     /// The v line at u is Σₖ Nₖ(v) · Qₖ with Qₖ = Σⱼ cⱼₖ · Pⱼ(u) and cⱼₖ the coefficients of the weights: a NURBS curve

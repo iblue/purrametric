@@ -946,6 +946,16 @@ fn the_bounds_of_the_higher_derivatives_hold_over_small_regions_and_whole_faces(
 }
 
 #[test]
+fn the_enclosures_of_the_derivatives_hold_them_by_sign_and_shrink_with_the_region() {
+    // Every bounded guided loft of the tests over its region within one span and its quarters: those up to the third
+    // order shrink with the region; those of the fourth keep the width of the bounds of the highest orders, which
+    // nothing centres.
+    for (s, small) in bounded() {
+        check_enclosures_shrink(&s, small, 3);
+    }
+}
+
+#[test]
 fn a_guide_across_a_joint_of_its_chain_has_no_bounds_and_alone_on_a_piece_it_has() {
     // At the joint of the line and the arc the second derivatives of the surface jump.
     let s = chained();
