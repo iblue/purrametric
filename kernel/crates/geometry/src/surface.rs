@@ -633,17 +633,32 @@ impl Surface {
         }
     }
 
-    /// True if the surface may fold over itself somewhere in its domain off its poles, S_u × S_v vanishing along a curve
-    /// and turning over: only a blend surface, whose ball may run along a path of its centre bent more tightly than its
-    /// radius, which folds the band of its cross sections facing the centre of curvature of that path while its contact
-    /// points move on. The others are regular by their definition: the analytic types everywhere but at their poles, a
-    /// NURBS by the proof of its constructor over its knots and by its domain beyond them, which ends where the
-    /// extension could fold, an extrusion by the precondition on its profile (P′ × d ≠ 0), and a sweep surface and a
-    /// loft surface, guided or not, by the regularity their creators establish where they are used.
+    /// True if the parametrization of the surface may fold over itself somewhere in its domain off its poles, S_u × S_v
+    /// vanishing along a curve and turning over, by the definition of its type: a blend surface, whose ball may run
+    /// along a path of its centre bent more tightly than its radius, which folds the band of its cross sections facing
+    /// the centre of curvature of that path while its contact points move on; a sweep surface, whose profile folds
+    /// where 1 − κ·x = 0 (κ the curvature of the spine, x the distance of the profile from it towards the centre of
+    /// curvature) or where the twist turns it faster than it advances; a loft surface, guided or not, whose sections
+    /// may cross each other between them. Their regularity where they are used is a precondition of their creators,
+    /// not a property of the type. The others are regular by their definition: the analytic types everywhere but at
+    /// their poles, a NURBS by the proof of its constructor over its knots and by its domain beyond them, which ends
+    /// where the extension could fold, and an extrusion by the precondition on its profile that its constructor
+    /// establishes (P′ × d ≠ 0).
     ///
-    /// Addition: the check of the faces for folds asks only where the type allows one.
+    /// Decision: the property of the type, not of the instance. Whether a sweep folds within its domain would need a
+    /// bound of 1 − κ·x over it; the types that cannot fold answer without evaluating, which is what their callers (the
+    /// check of faces for folds, the corrector held on a sheet) save.
     pub fn can_fold(&self) -> bool {
-        matches!(self, Surface::Blend(_))
+        match self {
+            Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) => true,
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Torus(_)
+            | Surface::Nurbs(_)
+            | Surface::Extrusion(_) => false,
+        }
     }
 
     /// The move along a pole by which the boundary of a region in the parameter plane runs from `end`, where one of
@@ -2281,7 +2296,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_blend_surface_can_fold() {
+    fn the_types_whose_definition_allows_a_fold_can_fold() {
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         let profile = crate::Curve::Circle(crate::Circle::new(frame, 3.0));
         let regular = [
@@ -2311,6 +2326,27 @@ mod tests {
         )
         .expect("a cross section everywhere");
         assert!(Surface::Blend(Arc::new(round)).can_fold());
+        // A sweep of a line along a circle folds where the line reaches the centre of the circle (1 − κ·x = 0), a loft
+        // where its sections cross: both by their definition, whatever an instance does.
+        let spine = crate::Curve::Circle(crate::Circle::new(frame, 2.0));
+        let line = crate::Curve::Line(crate::Line::new(Vec3::new(2.0, 0.0, 0.0), Vec3::X));
+        let sweep = crate::SweepSurface::new(line, spine, Vec3::Z, 0.0, crate::Twist::Rate(0.0));
+        assert!(Surface::Sweep(Arc::new(sweep)).can_fold());
+        let half = |z: f64| {
+            let frame = Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+            crate::loft_surface::LoftSection::new(
+                crate::Curve::Circle(crate::Circle::new(frame, 3.0)),
+                crate::loft_surface::SectionMap::Affine {
+                    t_start: 0.0,
+                    t_end: PI,
+                },
+            )
+        };
+        let loft = Surface::Loft(Arc::new(crate::loft_surface::LoftSurface::new(
+            vec![half(0.0), half(2.0)],
+            crate::loft_surface::LoftBlend::new(&[0.0, 2.0]),
+        )));
+        assert!(loft.can_fold());
     }
 
     #[test]
