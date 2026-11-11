@@ -957,16 +957,43 @@ impl SweepMotion {
 
     /// Bounds of |ω⁽ᵏ⁾| for k = 0 … 3 over [v0, v1] of the angular velocity ω = θ′·T + α′·B of the frame (see
     /// [`Moving`]): θ′·T = rate·P′ and α′ = w / q with w = (P′ × P″) · B and q = P′ · P′, so ω⁽ᵏ⁾ = rate·P⁽ᵏ⁺¹⁾ +
-    /// α′⁽ᵏ⁾·B, by interval arithmetic on jets of the order 3: P′ from the box of the derivative of the spine, P″ …
-    /// P⁽⁵⁾ symmetric about 0 from the bounds `higher` of their lengths. ∞ where the box of P′ holds the origin, so
-    /// that q encloses 0.
+    /// α′⁽ᵏ⁾·B, by interval arithmetic on jets of the order 3: P′ from the box of the derivative of the spine; P″ …
+    /// P⁽⁴⁾ in the centred form, their values at the middle within the bound of the next order (in `higher`, those of
+    /// the lengths of P″ … P⁽⁵⁾) times the reach from it, met with the range symmetric about 0 from their own bound;
+    /// P⁽⁵⁾ symmetric. ∞ where the box of P′ holds the origin, so that q encloses 0. As in the Taylor patches, the error
+    /// of the evaluation at the middle is not added.
+    ///
+    /// Decision: the centred form for P″ … P⁽⁴⁾. Symmetric about 0 from their bounds alone they made the derivatives
+    /// of ω large where ω is constant (a circular spine), and the bounds of ∂vᵏ S of a twisted ring 80 times the
+    /// measured; centred they fall with the width of the range to the values at its middle.
     fn angular_velocity_bounds(&self, v0: f64, v1: f64, higher: [UpperBound; 4]) -> [UpperBound; 4] {
         let symmetric = |b: UpperBound| [Range::new(-b.value(), b.value()); 3];
         let d = self.spine.derivative_box(v0, v1);
         let first = std::array::from_fn(|k| Range::new(d.min.component(k), d.max.component(k)));
-        let p1: Jet3<Range, 4> =
-            Jet3::of_ranges([first, symmetric(higher[0]), symmetric(higher[1]), symmetric(higher[2])]);
-        let p2: Jet3<Range, 4> = Jet3::of_ranges(higher.map(symmetric));
+        let middle = v0 + (v1 - v0) / 2.0;
+        let reach = Range::new(v0, v1).reach_from(middle);
+        let at = self.spine.derivatives(middle, 3);
+        let fourth = self.spine.fourth_derivative(middle);
+        // P⁽ᵏ⁾ for k = 2, 3, 4: centred where its value at the middle and the bound of the next order are known.
+        let centred = |value: Option<Vec3>, own: UpperBound, next: UpperBound| -> [Range; 3] {
+            let around = symmetric(own);
+            let spread = next * reach;
+            match value {
+                Some(value) if spread.is_finite() => std::array::from_fn(|k| {
+                    let c = Range::around(value.component(k), spread.value());
+                    c.meet_exact(around[k]).unwrap_or(c)
+                }),
+                _ => around,
+            }
+        };
+        let p = [
+            centred(Some(at.at(2)), higher[0], higher[1]),
+            centred(Some(at.at(3)), higher[1], higher[2]),
+            centred(fourth, higher[2], higher[3]),
+            symmetric(higher[3]),
+        ];
+        let p1: Jet3<Range, 4> = Jet3::of_ranges([first, p[0], p[1], p[2]]);
+        let p2: Jet3<Range, 4> = Jet3::of_ranges(p);
         let b = Jet3::constant(<[f64; 3]>::from(self.binormal).map(Range::point));
         let turn = p1.cross(p2).dot(b).over(p1.dot(p1));
         let omega = p1.times(Jet::constant(Range::point(self.rate()))).plus(b.times(turn));

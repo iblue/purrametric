@@ -943,7 +943,9 @@ fn the_exact_way_takes_an_offset_as_it_is() {
 
 /// Without enclosures the tight bounds of the higher derivatives are the cheap ones
 /// ([`SurfaceEval::tight_higher_derivative_bounds`]): a sweep wrapped as a type without enclosures, which with them
-/// has tighter ones.
+/// has tighter ones over a region of a tenth in both directions. Over a wider one the cheap bounds of the twisted
+/// ring, whose angular velocity takes the derivatives of the spine centred, are already below the lengths of the
+/// enclosures, which add the ranges of the columns of the frame coordinate by coordinate.
 #[test]
 fn a_type_without_enclosures_has_its_cheap_bounds_as_the_tight_ones() {
     let s = Surface::Sweep(Arc::new(twisted_ring()));
@@ -952,7 +954,7 @@ fn a_type_without_enclosures_has_its_cheap_bounds_as_the_tight_ones() {
         places: RefCell::new(Vec::new()),
         enclosed: Enclosed::Without,
     };
-    let region = Box2::new(Vec2::new(0.5, 0.3), Vec2::new(0.9, 0.6));
+    let region = Box2::new(Vec2::new(0.5, 0.3), Vec2::new(0.6, 0.4));
     assert_eq!(without.derivative_enclosures(region), None);
     assert_eq!(
         without.tight_higher_derivative_bounds(region),
