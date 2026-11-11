@@ -134,7 +134,8 @@ pub use domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SEARCH_WINDOW_
 pub use ellipse::Ellipse;
 pub use ellipse2::Ellipse2;
 pub use eval::{
-    AnalyticSurface, CurveEval, FirstOrderEnclosures, PCurveEval, ParameterScales, SCALE_SAMPLES, SurfaceEval,
+    AnalyticSurface, CurveEval, DerivativeEnclosures, FirstOrderEnclosures, PCurveEval, ParameterScales, SCALE_SAMPLES,
+    SurfaceEval,
 };
 pub use extrusion::ExtrusionSurface;
 pub use fit::{

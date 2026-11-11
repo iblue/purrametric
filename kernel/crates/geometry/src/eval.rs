@@ -623,12 +623,132 @@ pub trait SurfaceEval {
         None
     }
 
+    /// Enclosures over `region` of every partial derivative of the orders 1 to 4, per coordinate, each operation
+    /// rounded outward ([`DerivativeEnclosures`]): signed ranges, not bounds of lengths, so that a consumer can form the
+    /// derivatives of a composition as ranges and let terms cancel that bounds of their lengths add. Empty where the
+    /// type gives none (the default) or cannot over `region` (a derivative of the fourth order may jump in it).
+    ///
+    /// Decision: an interface of its own beside [`SurfaceEval::higher_derivative_bounds`], not a tighter form of those
+    /// bounds. The search by Taylor patches ([`Surface::approximate`]) takes the cheap bounds of the lengths: on a
+    /// twisted sweep the enclosures made a Taylor patch 1.9 times as costly and the pairs of the subdivision fell in one
+    /// of 26 part tests. Consumers that halve a piece or a cell for a loose bound, at more than the cost of an
+    /// enclosure per halving, take these: the proof of a piece on a surface, the band of two surfaces.
+    ///
+    /// # Preconditions
+    /// `region` lies in the domain, is bounded and not empty.
+    ///
+    /// # Cost
+    /// Per type; on a twisted sweep about 6 µs per region, 2.4 times its bounds of the lengths (measured by `eval_bench`).
+    fn derivative_enclosures(&self, _region: Box2) -> Option<DerivativeEnclosures> {
+        None
+    }
+
+    /// Bounds of the partial derivatives of the third and the fourth order over `region` as tight as the type gives
+    /// them: per entry the smaller of [`SurfaceEval::higher_derivative_bounds`] and the length of the enclosure
+    /// ([`SurfaceEval::derivative_enclosures`]); the bounds of the lengths alone where the type has no enclosure. Empty
+    /// where the type has no bounds. Never above [`SurfaceEval::higher_derivative_bounds`].
+    ///
+    /// # Preconditions
+    /// Those of [`SurfaceEval::higher_derivative_bounds`].
+    ///
+    /// # Cost
+    /// Those of both; for the consumers of [`SurfaceEval::derivative_enclosures`].
+    fn tight_higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
+        let cheap = self.higher_derivative_bounds(region)?;
+        let Some(enclosures) = self.derivative_enclosures(region) else {
+            return Some(cheap);
+        };
+        Some(HigherDerivativeBounds {
+            third: std::array::from_fn(|i| cheap.third[i].smaller(enclosures.length(i, 3 - i))),
+            fourth: std::array::from_fn(|i| cheap.fourth[i].smaller(enclosures.length(i, 4 - i))),
+        })
+    }
+
     /// The image under `t` with the same parametrization: `eval(u, v)` of the result is `t.apply_point(eval(u, v))`.
     /// The normal stays S_u × S_v of the image, so a reflection turns it against the image of the old normal.
     ///
     /// # Preconditions
     /// `t` is a rigid motion (scale 1 within the parameter resolution), a reflection allowed.
     fn transformed(&self, t: &Transform) -> Surface;
+}
+
+/// Enclosures of the partial derivatives ∂uⁱ ∂vʲ S of the orders 1 ≤ i + j ≤ 4 of a surface over a region, a range per
+/// coordinate ([`SurfaceEval::derivative_enclosures`]).
+///
+/// Invariant: every range holds its coordinate of the derivative at every point of the region of the exact surface
+/// as evaluated, after the rounding of its computation. Established by the types that compute them.
+///
+/// # Cost
+/// 14 derivatives of three ranges, 672 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DerivativeEnclosures {
+    /// Entry (i + j − 1)(i + j) / 2 + i − 1 … : the derivatives order by order, i ascending within one order; see
+    /// [`DerivativeEnclosures::index`].
+    ranges: [[Range; 3]; DERIVATIVE_ENCLOSURES],
+}
+
+/// The number of the partial derivatives of the orders 1 to 4 of a function of two variables: 2 + 3 + 4 + 5.
+const DERIVATIVE_ENCLOSURES: usize = 14;
+
+impl DerivativeEnclosures {
+    /// The enclosures `enclose(i, j)` of ∂uⁱ ∂vʲ S for every 1 ≤ i + j ≤ 4.
+    ///
+    /// # Preconditions
+    /// Every range holds its derivative over the region, as the invariant says.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::DerivativeEnclosures;
+    /// use pm_numerics::Range;
+    ///
+    /// // The plane S(u, v) = (u, v, 0): S_u = (1, 0, 0), S_v = (0, 1, 0), every higher derivative 0.
+    /// let plane = DerivativeEnclosures::from_fn(|i, j| match (i, j) {
+    ///     (1, 0) => [Range::point(1.0), Range::point(0.0), Range::point(0.0)],
+    ///     (0, 1) => [Range::point(0.0), Range::point(1.0), Range::point(0.0)],
+    ///     _ => [Range::point(0.0); 3],
+    /// });
+    /// assert_eq!(plane.at(0, 1)[1], Range::point(1.0));
+    /// assert_eq!(plane.length(2, 1).value(), 0.0);
+    /// ```
+    pub fn from_fn(enclose: impl Fn(usize, usize) -> [Range; 3]) -> DerivativeEnclosures {
+        let mut ranges = [[Range::point(0.0); 3]; DERIVATIVE_ENCLOSURES];
+        for n in 1..=4 {
+            for i in 0..=n {
+                ranges[Self::index(i, n - i)] = enclose(i, n - i);
+            }
+        }
+        DerivativeEnclosures { ranges }
+    }
+
+    /// The place of ∂uⁱ ∂vʲ S: those of the lower orders first, then i ascending.
+    ///
+    /// # Preconditions
+    /// 1 ≤ i + j ≤ 4.
+    fn index(i: usize, j: usize) -> usize {
+        let n = i + j;
+        assert!(
+            (1..=4).contains(&n),
+            "a derivative of the orders 1 to 4 is enclosed, asked ({i}, {j})"
+        );
+        (n * (n + 1)) / 2 - 1 + i
+    }
+
+    /// The ranges of the coordinates of ∂uⁱ ∂vʲ S.
+    ///
+    /// # Preconditions
+    /// 1 ≤ i + j ≤ 4.
+    pub fn at(&self, i: usize, j: usize) -> [Range; 3] {
+        self.ranges[Self::index(i, j)]
+    }
+
+    /// A bound of the length of ∂uⁱ ∂vʲ S over the region, from its ranges, rounded up
+    /// ([`UpperBound::length_over`]).
+    ///
+    /// # Preconditions
+    /// 1 ≤ i + j ≤ 4.
+    pub fn length(&self, i: usize, j: usize) -> UpperBound {
+        UpperBound::length_over(self.at(i, j))
+    }
 }
 
 /// A curve t → (x, y, z).

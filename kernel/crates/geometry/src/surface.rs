@@ -21,7 +21,7 @@ use crate::curve::Curve;
 use crate::cylinder::Cylinder;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, ParameterAxis};
-use crate::eval::{AnalyticSurface, FirstOrderEnclosures, SurfaceEval, each_enclosure};
+use crate::eval::{AnalyticSurface, DerivativeEnclosures, FirstOrderEnclosures, SurfaceEval, each_enclosure};
 use crate::extrusion::ExtrusionSurface;
 use crate::frame::{Frame, assert_rigid};
 use crate::guided_loft_surface::GuidedLoftSurface;
@@ -171,6 +171,10 @@ impl SurfaceEval for Surface {
 
     fn exact_piece(&self, region: Box2) -> Option<(Patch, UpperBound)> {
         each!(self, s => s.exact_piece(region))
+    }
+
+    fn derivative_enclosures(&self, region: Box2) -> Option<DerivativeEnclosures> {
+        each!(self, s => s.derivative_enclosures(region))
     }
 
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
