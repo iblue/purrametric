@@ -817,13 +817,76 @@ impl SurfacePair {
         within: [Box2; 2],
         budget: (usize, usize),
     ) -> Result<GuidePoint, SolveError> {
+        self.correct_held(start, condition, (within, None), budget)
+    }
+
+    /// [`SurfacePair::correct_in`] with Newton also held on a sheet of each surface where `sheet` gives one: the
+    /// orientation S_u × S_v (a, b) of the sheet, which every iterate keeps ([`on_sheet`]); a step onto the other sheet
+    /// of a fold is shrunk like one that does not improve ([`Newton::solve_held`]).
+    fn correct_held(
+        &self,
+        start: GuidePoint,
+        condition: Condition,
+        (within, sheet): ([Box2; 2], Option<Sheets>),
+        budget: (usize, usize),
+    ) -> Result<GuidePoint, SolveError> {
         match (self.implicit, condition) {
-            (Some(implicit), Condition::Plane { .. }) => self.reduced(implicit, start, condition, (within, budget)),
-            (Some(implicit), Condition::Parameter { side, .. }) if side != implicit => {
-                self.reduced(implicit, start, condition, (within, budget))
+            (Some(implicit), Condition::Plane { .. }) => {
+                self.reduced(implicit, start, condition, (within, sheet, budget))
             }
-            _ => self.full(start, condition, (within, budget)),
+            (Some(implicit), Condition::Parameter { side, .. }) if side != implicit => {
+                self.reduced(implicit, start, condition, (within, sheet, budget))
+            }
+            _ => self.full(start, condition, (within, sheet, budget)),
         }
+    }
+
+    /// The corrector of [`SurfacePair::correct`] held on the sheets `sheet` (the orientations S_u × S_v of a and b
+    /// where the point belongs, see [`SurfacePair::orientations`]; a surface without one is not held): a point of the
+    /// intersection on those sheets, never one on the other sheet of a fold.
+    ///
+    /// # Preconditions
+    /// As for [`SurfacePair::correct`]; the start lies on the sheets.
+    ///
+    /// # Errors
+    /// [`SolveError`] if Newton does not converge to [`CORRECTOR_TARGET`] on the sheets.
+    ///
+    /// # Cost
+    /// As for [`SurfacePair::correct`], and a cross product per side and iterate from derivatives the corrector has.
+    pub(crate) fn correct_on_sheets(
+        &self,
+        near: Vec3,
+        tangent: Vec3,
+        (uv_a, uv_b): (Vec2, Vec2),
+        sheet: Sheets,
+    ) -> Result<GuidePoint, SolveError> {
+        let start = GuidePoint {
+            position: near,
+            uv_a,
+            uv_b,
+        };
+        self.correct_held(
+            start,
+            Condition::Plane {
+                point: near,
+                normal: tangent,
+            },
+            ([Box2::unbounded(); 2], Some(sheet)),
+            (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
+        )
+    }
+
+    /// The orientations S_u × S_v of a and b at the point `p`, by which a sheet of each surface is told from the other
+    /// sheet of a fold ([`on_sheet`]); empty for a surface without a normal there (at a pole).
+    ///
+    /// # Cost
+    /// The first derivatives of both surfaces.
+    pub(crate) fn orientations(&self, p: &GuidePoint) -> Sheets {
+        let orientation = |s: &Surface, uv: Vec2| {
+            let d = s.derivatives(uv.x, uv.y, 1);
+            d.at(1, 0).cross(d.at(0, 1)).normalized()
+        };
+        [orientation(&self.a, p.uv_a), orientation(&self.b, p.uv_b)]
     }
 
     /// `start` with its places on both surfaces held at the ends beyond which they are not evaluated
@@ -869,7 +932,7 @@ impl SurfacePair {
         &self,
         start: GuidePoint,
         condition: Condition,
-        (within, budget): ([Box2; 2], (usize, usize)),
+        (within, sheet, budget): ([Box2; 2], Option<Sheets>, (usize, usize)),
     ) -> Result<GuidePoint, SolveError> {
         let target = self.target(self.held_at_ends(start));
         let (ra, rb) = (
@@ -887,7 +950,7 @@ impl SurfacePair {
                 "a start value clamped into the bounds of Newton, whose ends are the bounds",
             )
         });
-        let x = Newton::solve_within(
+        let x = Newton::solve_held(
             |x: &[f64; 4]| {
                 let da = self.a.derivatives(x[0], x[1], 1);
                 let db = self.b.derivatives(x[2], x[3], 1);
@@ -909,7 +972,10 @@ impl SurfacePair {
                         jacobian[3][i] = 1.0;
                     }
                 }
-                (value, jacobian)
+                let held = sheet.is_none_or(|[na, nb]| {
+                    na.is_none_or(|n| on_sheet(au.cross(av), n)) && nb.is_none_or(|n| on_sheet(bu.cross(bv), n))
+                });
+                (value, jacobian, held)
             },
             x0,
             (lower, upper),
@@ -932,7 +998,7 @@ impl SurfacePair {
         implicit: Side,
         start: GuidePoint,
         condition: Condition,
-        (within, budget): ([Box2; 2], (usize, usize)),
+        (within, sheet, budget): ([Box2; 2], Option<Sheets>, (usize, usize)),
     ) -> Result<GuidePoint, SolveError> {
         let target = self.target(self.held_at_ends(start));
         let distance = self
@@ -962,7 +1028,11 @@ impl SurfacePair {
                 "a start value clamped into the bounds of Newton, whose ends are the bounds",
             ),
         ];
-        let x = Newton::solve_within(
+        let side_index = match side {
+            Side::A => 0,
+            Side::B => 1,
+        };
+        let x = Newton::solve_held(
             |x: &[f64; 2]| {
                 let d = s.derivatives(x[0], x[1], 1);
                 let p = d.at(0, 0);
@@ -976,7 +1046,9 @@ impl SurfacePair {
                         (x[axis.index()] - value, row)
                     }
                 };
-                ([f, g], [[gradient.dot(su), gradient.dot(sv)], row])
+                // The surface with a signed distance has no fold: its sheet is the parametric one's alone.
+                let held = sheet.is_none_or(|n| n[side_index].is_none_or(|n| on_sheet(su.cross(sv), n)));
+                ([f, g], [[gradient.dot(su), gradient.dot(sv)], row], held)
             },
             x0,
             (lower, upper),
@@ -1709,19 +1781,47 @@ impl TouchZone {
     }
 }
 
+/// The sheets of a and b a corrector is held on: the orientation S_u × S_v of each (a unit vector), empty for a surface
+/// that is not held (no normal where its points are taken from, e.g. at a pole).
+type Sheets = [Option<Vec3>; 2];
+
+/// True if a point with the orientation `cross` = S_u × S_v of a surface lies on the sheet of the orientation `sheet`
+/// (a unit vector): they point to the same side by more than the angular resolution. Within it, or where the
+/// orientation vanishes, the point lies on the fold between two sheets, which belongs to neither: no point of a piece
+/// on one sheet.
+fn on_sheet(cross: Vec3, sheet: Vec3) -> bool {
+    match cross.normalized() {
+        Some(c) => match c.side_within(sheet, 1.0, ANGULAR_RESOLUTION) {
+            Comparison::Greater => true,
+            Comparison::Less | Comparison::Within => false,
+        },
+        None => false,
+    }
+}
+
 /// True if the tangent of `node` runs with that of `other`: they turn by less than a right angle, beyond the angular
 /// resolution. On the other sheet of a fold of a surface the tangent n_a × n_b is reversed.
 fn runs_with(node: &GuideNode, other: &GuideNode) -> bool {
-    classify(node.tangent.dot(other.tangent), ANGULAR_RESOLUTION) == Comparison::Greater
+    // Two unit tangents: their product against the angular resolution. Within it they stand at a right angle, and the
+    // piece between them turns by a quarter: no step of the march does that, and the node does not run with the other.
+    match classify(node.tangent.dot(other.tangent), ANGULAR_RESOLUTION) {
+        Comparison::Greater => true,
+        Comparison::Less | Comparison::Within => false,
+    }
 }
 
 /// True if `to` lies ahead of `from` in the direction of travel `sign` along the tangent of `from`: not behind it by
 /// more than the linear resolution.
 fn advances(from: &GuideNode, to: &GuideNode, sign: f64) -> bool {
-    classify(
+    // A length along the tangent against the linear resolution: within it the nodes lie at one place along it, which a
+    // node at a fixed end of a zone may (it gives way to the end), and that is no step back.
+    match classify(
         (to.position - from.position).dot(from.tangent * sign),
         LINEAR_RESOLUTION,
-    ) != Comparison::Less
+    ) {
+        Comparison::Greater | Comparison::Within => true,
+        Comparison::Less => false,
+    }
 }
 
 /// True if the refined node `node` fits between `from` and `to`, consecutive in the direction of travel `sign`: its
@@ -2573,23 +2673,10 @@ impl TracedBranch {
             let [n0, n1] = piece;
             let middle = (n0.t + n1.t) / 2.0;
             let [interpolated, ..] = polynomial(&piece_polynomial(&n0, &n1), 0.5, 0);
-            let Ok(exact) = self.exact_on(&piece, middle) else {
+            let Ok(exact) = self.exact_on_sheets(&piece, middle) else {
                 // The pieces end at the node before this piece in the direction of travel.
                 cut = true;
                 break;
-            };
-            // Where a surface folds near the piece the corrector from the guide can converge on the other sheet of the
-            // fold, whose node turns against the piece: the exact point corrected from the chord of the nodes instead,
-            // where its node fits between them ([`TracedBranch::on_chord`]).
-            let fits = |q: &GuidePoint| {
-                self.pair
-                    .node(*q, middle)
-                    .is_none_or(|n| fits_between(&from, &n, &to, direction.sign()))
-            };
-            let exact = if fits(&exact) {
-                exact
-            } else {
-                self.on_chord(&piece, middle).filter(fits).unwrap_or(exact)
             };
             let joint = Joint {
                 xyz: exact.position,
@@ -2646,31 +2733,56 @@ impl TracedBranch {
         Some((GuideSpline::new(&done), errors, cut))
     }
 
-    /// The exact point at t of `piece` corrected from (u, v) on the chord of its nodes instead of the guide:
-    /// where a surface folds near the piece (the band of a blend surface whose u runs fast across the edge), the
-    /// corrector from (u, v) of the guide can converge on the other sheet of the fold, from the chord on the sheet of
-    /// the nodes. Empty where the corrector does not converge.
+    /// The exact point at t of `piece` ([`TracedBranch::exact_on`]) on the sheets of its nodes: the corrector held on
+    /// the sheet of each surface where both nodes lie ([`SurfacePair::correct_on_sheets`]). In a zone of touch the foot
+    /// of the guide, as there.
     ///
-    /// Open (2026-11-11), not yet the structural rule: the condition is that the exact point lies on the sheet of its
-    /// nodes, and a box in the parameter planes does not express it near a fold. Tried: the corrector held in the box of
-    /// the Bézier points of the piece, grown by its bend (r18: the box 0.30 wide in u for nodes 0.074 apart, because the
-    /// rates of (u, v) grow without bound towards the fold, held the other sheet 0.08 beyond the nodes), and in the box
-    /// of the nodes grown by the second order (the same: |(u, v)″| grows likewise); holding every corrector in such a
-    /// box also changed the path of Newton near the touch of the tubes of a mitre (an undecided region). What tells the
-    /// sheets apart is the orientation of the surface (the normal reverses across a fold), which no box of parameters
-    /// holds. Until a corrector held to the sheet exists, this second start stays, without proof that it finds the sheet
-    /// of the nodes; where it does not, the pieces end ([`TracedBranch::last_running_with`]).
+    /// Decision: the sheet as the condition of the point, not a box of parameters nor a second start. The surfaces of a
+    /// fold (a blend surface whose u runs fast across the edge) meet at it in two sheets with opposite orientations,
+    /// and the corrector from the guide converged on the other sheet (u 0.035 beyond the node before it, the tangent
+    /// n_a × n_b reversed), the piece between that point and its neighbours a hook. A box in the parameter planes does
+    /// not tell the sheets apart near a fold, where the rates of (u, v) grow without bound (r18: the box of the piece
+    /// 0.30 wide in u for nodes 0.074 apart held the other sheet 0.08 beyond them). Held on the sheet, Newton shrinks a
+    /// step that would cross the fold, and converges on the sheet of the nodes or not at all. Rejected: a second
+    /// corrector from (u, v) on the chord of the nodes, which found the sheet in the cases seen but without a reason
+    /// that it must.
+    ///
+    /// # Errors
+    /// As for [`TracedBranch::exact_on`]; also where the two nodes lie on different sheets of a surface (the piece
+    /// crosses a fold, which the march ends at, [`SurfacePair::folds_at`]).
     ///
     /// # Cost
-    /// One corrector.
-    fn on_chord(&self, piece: &[GuideNode; 2], t: f64) -> Option<GuidePoint> {
-        let [n0, n1] = piece;
-        let (near, tangent, _) = TracedBranch::guide_at(piece, t);
-        let f = (t - n0.t) / (n1.t - n0.t);
-        let along = |a: Vec2, b: Vec2| a + (b - a) * f;
-        self.pair
-            .correct(near.position, tangent, along(n0.uv_a, n1.uv_a), along(n0.uv_b, n1.uv_b))
-            .ok()
+    /// As for [`TracedBranch::exact_on`], the orientations of both surfaces at both nodes, and a cross product per side
+    /// and iterate of Newton.
+    fn exact_on_sheets(&self, piece: &[GuideNode; 2], t: f64) -> Result<GuidePoint, SolveError> {
+        if self.in_zone(t) {
+            return self.exact_on(piece, t);
+        }
+        // The sheet of each surface where its nodes lie; at a node without a normal (a pole) that of the other one, and
+        // none where neither has one.
+        let [first, second] = [
+            self.pair.orientations(&piece[0].point()),
+            self.pair.orientations(&piece[1].point()),
+        ];
+        let mut sheet = [None; 2];
+        for k in 0..2 {
+            sheet[k] = match (first[k], second[k]) {
+                (Some(a), Some(b)) if !on_sheet(b, a) => return Err(SolveError::NotConverged),
+                (a, b) => a.or(b),
+            };
+        }
+        let (near, tangent, chord) = TracedBranch::guide_at(piece, t);
+        let inverse = |s: &Surface, uv: Vec2, chord: Vec2| s.uv_of(near.position, chord).unwrap_or(uv);
+        let start = (
+            inverse(&self.pair.a, near.uv_a, chord[0]),
+            inverse(&self.pair.b, near.uv_b, chord[1]),
+        );
+        let exact = self.pair.correct_on_sheets(near.position, tangent, start, sheet)?;
+        Ok(GuidePoint {
+            uv_a: self.pair.off_pole(Side::A, exact.uv_a, near.uv_a),
+            uv_b: self.pair.off_pole(Side::B, exact.uv_b, near.uv_b),
+            ..exact
+        })
     }
 
     /// The last node between `from` and the parameter `beyond` of `piece` whose tangent runs with those of the piece
@@ -2691,7 +2803,7 @@ impl TracedBranch {
         ) == Ordering::Greater
         {
             let t = (near(&last) + far) / 2.0;
-            let node = self.exact_on(piece, t).ok().and_then(|q| self.pair.node(q, t));
+            let node = self.exact_on_sheets(piece, t).ok().and_then(|q| self.pair.node(q, t));
             match node {
                 Some(n)
                     if piece.iter().all(|p| runs_with(&n, p)) && advances(last.as_ref().unwrap_or(from), &n, sign) =>

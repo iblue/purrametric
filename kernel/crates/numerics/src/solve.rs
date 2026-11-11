@@ -138,14 +138,17 @@ impl Newton {
     /// assert!((x[0] - 1.414_213_562).abs() < 1e-8 && (x[1] - 1.414_213_562).abs() < 1e-8);
     /// ```
     pub fn solve<const N: usize>(
-        f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
+        mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
         start: [f64; N],
         lower: [f64; N],
         upper: [f64; N],
         target: f64,
     ) -> Result<[f64; N], SolveError> {
         Self::solve_traced(
-            f,
+            |x: &[f64; N]| {
+                let (v, j) = f(x);
+                (v, j, true)
+            },
             None,
             start,
             (lower, upper),
@@ -186,7 +189,44 @@ impl Newton {
     /// assert!((x[0] - 1.414_213_562).abs() < 1e-8);
     /// ```
     pub fn solve_within<const N: usize>(
-        f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
+        mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
+        start: [f64; N],
+        (lower, upper): ([f64; N], [f64; N]),
+        target: f64,
+        budget: (usize, usize),
+    ) -> Result<[f64; N], SolveError> {
+        let (steps, shrinks) = budget;
+        assert!(
+            (1..=NEWTON_MAX_STEPS).contains(&steps) && shrinks <= GN_MAX_SHRINKS,
+            "Newton takes 1 to NEWTON_MAX_STEPS steps and at most GN_MAX_SHRINKS shrinkings, got {budget:?}"
+        );
+        Self::solve_traced(
+            |x: &[f64; N]| {
+                let (v, j) = f(x);
+                (v, j, true)
+            },
+            None,
+            start,
+            (lower, upper),
+            target,
+            budget,
+        )
+    }
+
+    /// [`Newton::solve_within`] where every iterate must be held by the caller: `f` gives with the value and the
+    /// Jacobian whether the point is one the caller holds (e.g. on the sheet of a surface where its start lies, see the
+    /// corrector of an intersection), and a step to a point it does not hold is shrunk like one that does not improve.
+    ///
+    /// # Preconditions
+    /// As for [`Newton::solve_within`]; the start is held.
+    ///
+    /// # Errors
+    /// As for [`Newton::solve_within`]; [`SolveError::NotConverged`] also where no held step improves.
+    ///
+    /// # Cost
+    /// As for [`Newton::solve_within`].
+    pub fn solve_held<const N: usize>(
+        f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N], bool),
         start: [f64; N],
         (lower, upper): ([f64; N], [f64; N]),
         target: f64,
@@ -236,7 +276,7 @@ impl Newton {
     /// assert!((x[0] - 1.414_213_562).abs() < 1e-8);
     /// ```
     pub fn solve_from<const N: usize>(
-        f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
+        mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
         first: ([f64; N], [[f64; N]; N]),
         start: [f64; N],
         lower: [f64; N],
@@ -244,7 +284,10 @@ impl Newton {
         target: f64,
     ) -> Result<[f64; N], SolveError> {
         Self::solve_traced(
-            f,
+            |x: &[f64; N]| {
+                let (v, j) = f(x);
+                (v, j, true)
+            },
             Some(first),
             start,
             (lower, upper),
@@ -256,7 +299,7 @@ impl Newton {
     /// The iteration with the step of the trace around it, from the system at `start` if it is known, with at most
     /// `budget` = (steps, shrinkings per step).
     fn solve_traced<const N: usize>(
-        mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
+        mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N], bool),
         first: Option<([f64; N], [[f64; N]; N])>,
         start: [f64; N],
         (lower, upper): ([f64; N], [f64; N]),
@@ -303,7 +346,7 @@ impl Newton {
 
     /// [`Newton::solve_traced`] without a step of the trace.
     fn solve_quietly<const N: usize>(
-        mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
+        mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N], bool),
         first: Option<([f64; N], [[f64; N]; N])>,
         start: [f64; N],
         (lower, upper): ([f64; N], [f64; N]),
@@ -323,7 +366,10 @@ impl Newton {
         );
         Trace::count(Counter::NewtonSolves, 1);
         let mut x = start;
-        let (mut value, mut jacobian) = first.unwrap_or_else(|| f(&x));
+        let (mut value, mut jacobian) = first.unwrap_or_else(|| {
+            let (v, j, _) = f(&x);
+            (v, j)
+        });
         let mut norm = max_abs(&value);
         for _ in 0..steps {
             if norm < target {
@@ -352,9 +398,11 @@ impl Newton {
                 for i in 0..N {
                     candidate[i] = (x[i] + step[i]).clamp(lower[i], upper[i]);
                 }
-                let (v, j) = f(&candidate);
+                let (v, j, held) = f(&candidate);
                 let n = max_abs(&v);
-                if n < norm {
+                // A candidate the caller does not hold (e.g. on another sheet of a surface) is refused like one that
+                // does not improve: the step is shrunk.
+                if held && n < norm {
                     (x, value, jacobian, norm) = (candidate, v, j, n);
                     improved = true;
                     break;
@@ -671,6 +719,27 @@ mod tests {
     use pm_trace::{TraceLevel, monotonic_clock};
 
     use super::*;
+
+    #[test]
+    fn a_held_newton_stays_where_the_caller_holds_it() {
+        // x³ − 4x from 1: the first full step lands on the root −2 (the general case). Held to x > 0 the steps are
+        // shrunk where they would leave it, and Newton does not take that root.
+        let f = |x: &[f64; 1]| ([x[0] * x[0] * x[0] - 4.0 * x[0]], [[3.0 * x[0] * x[0] - 4.0]]);
+        let bounds = ([-10.0], [10.0]);
+        let free = Newton::solve_within(f, [1.0], bounds, 1e-12, (NEWTON_MAX_STEPS, GN_MAX_SHRINKS)).expect("a root");
+        assert!((free[0] + 2.0).abs() < 1e-9, "{free:?}");
+        let held = Newton::solve_held(
+            |x: &[f64; 1]| {
+                let (v, j) = f(x);
+                (v, j, x[0] > 0.0)
+            },
+            [1.0],
+            bounds,
+            1e-12,
+            (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
+        );
+        assert!(held.is_err() || held.is_ok_and(|x| x[0] > 0.0), "{held:?}");
+    }
     use crate::accuracy::{MODEL_EXTENT, SKETCH_TARGET};
     use crate::math::{cos, log2, sin, sqrt};
 
