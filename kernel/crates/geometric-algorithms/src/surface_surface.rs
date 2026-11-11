@@ -816,13 +816,13 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, TAU};
     use std::sync::Arc;
 
-    use pm_geometry::{Cylinder, Ellipse, ExtrusionSurface, Frame, Line2, Sphere};
+    use pm_geometry::{Carrier, Cylinder, Ellipse, ExtrusionSurface, Frame, Line2, Sphere};
     use pm_numerics::Box3;
     use pm_numerics::FIT_ACCURACY;
     use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2};
 
     use super::*;
-    use crate::surface_test_support::{frame, plane};
+    use crate::surface_test_support::{frame, growing_blend, plane};
     use crate::{DistanceCheck, GeometricAlgorithmsCurve, GeometricAlgorithmsSurface};
 
     const TOL: f64 = LINEAR_RESOLUTION;
@@ -1661,6 +1661,197 @@ mod tests {
                 (p.dist(ends[i]) < 1e-6 && q.dist(ends[j]) < 1e-6) || (p.dist(ends[j]) < 1e-6 && q.dist(ends[i]) < 1e-6)
             });
             assert!(whole, "a rail from {p:?} to {q:?}");
+        }
+    }
+
+    /// The steps of the parameter at which [`a_larger_region_extends_the_same_branch`] compares two branches: dense
+    /// enough to see a piece of another curve between them.
+    const BRANCH_SAMPLES: usize = 64;
+
+    /// A traced pair of the tests below: the blend of growing radius between a front and a top plane, cut by an oblique
+    /// plane (the pair of the comparison of the ways in the tests of tracing), with the region over which they are
+    /// asked: u of the blend over the first half of its edge, which cuts the branch off at x = 5 on its way down the band
+    /// from x = 4 to 5.8, v over its band; and a larger region about it, which does not.
+    fn traced_pair() -> (Surface, Surface, SearchRegion, SearchRegion) {
+        let normal = Vec3::new(1.0, 0.4, 0.3).normalized().expect("not zero");
+        let (blend, cut) = (growing_blend(), plane(Vec3::new(5.0, 1.0, 9.0), normal));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.0, -2.0), Vec2::new(5.0, 2.0)),
+            uv_b: Box2::new(Vec2::new(-10.0, -10.0), Vec2::new(10.0, 10.0)),
+            space: Box3::new(Vec3::new(-10.0, -10.0, 0.0), Vec3::new(20.0, 10.0, 20.0)),
+        };
+        let larger = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-4.0, -2.0), Vec2::new(14.0, 2.0)),
+            uv_b: Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0)),
+            space: Box3::new(Vec3::new(-20.0, -20.0, -10.0), Vec3::new(30.0, 20.0, 30.0)),
+        };
+        (blend, cut, region, larger)
+    }
+
+    /// The bits of an intersection, by its debug form: every number in its shortest form that reads back to the same
+    /// bits, so two results print the same only with the same bits.
+    fn bits(x: &SurfaceIntersection) -> String {
+        format!("{x:?}")
+    }
+
+    #[test]
+    fn the_result_does_not_depend_on_earlier_questions() {
+        // The same intersection of surfaces built anew, and of surfaces of the same values asked before: evaluated
+        // elsewhere, intersected over a larger region, intersected the other way round. Every bit the same.
+        let (blend, cut, region, larger) = traced_pair();
+        let fresh = bits(&intersect(&blend, &cut, &region, &Hints::default()));
+        let (blend, cut, _, _) = traced_pair();
+        for (u, v) in [(-3.0, 1.5), (12.0, -1.0), (5.0, 0.0)] {
+            let _ = (blend.eval(u, v), blend.normal(u, v), cut.eval(u, v));
+        }
+        let _ = intersect(&blend, &cut, &larger, &Hints::default());
+        let _ = intersect(&cut, &blend, &larger.swapped(), &Hints::default());
+        assert_eq!(bits(&intersect(&blend, &cut, &region, &Hints::default())), fresh);
+    }
+
+    #[test]
+    fn a_larger_region_extends_the_same_branch() {
+        // The intersection over a region and over a larger one around it: as many branches, and within the region the
+        // branch of the larger one runs on that of the smaller within the tolerance and its deviation, the same curve,
+        // only longer.
+        let (blend, cut, region, larger) = traced_pair();
+        let (x, y) = (
+            intersect(&blend, &cut, &region, &Hints::default()),
+            intersect(&blend, &cut, &larger, &Hints::default()),
+        );
+        assert_eq!(x.branches.len(), 1, "{x:?}");
+        assert_eq!(y.branches.len(), 1, "{y:?}");
+        let (small, large) = (&x.branches[0], &y.branches[0]);
+        assert!(
+            large.t1 - large.t0 > small.t1 - small.t0,
+            "longer over the larger region"
+        );
+        let reach = small.tolerance() + large.tolerance();
+        for k in 0..=BRANCH_SAMPLES {
+            let t = small.t0 + (small.t1 - small.t0) * k as f64 / BRANCH_SAMPLES as f64;
+            let p = small.curve.eval(t);
+            let (_, d) = large.curve.project(p, large.t0, large.t1);
+            assert!(d <= reach, "{p:?} lies {d} from the branch over the larger region");
+        }
+        assert_eq!(x.points.len(), y.points.len(), "both end where they leave their region");
+    }
+
+    /// The bicubic-by-quadratic Bézier patch z = y² + x³ over x, y ∈ [−1, 1] (x = 2u − 1, y = 2v − 1): the plane z = 0
+    /// cuts it in the cusp y² = −x³, two branches y = ±(−x)^{3/2} for x ≤ 0 that meet at the origin, where the patch
+    /// touches the plane; for x > 0 the surfaces do not meet.
+    fn cusp_patch() -> Surface {
+        let knots = |degree: usize| {
+            let mut k = vec![0.0; degree + 1];
+            k.extend(std::iter::repeat_n(1.0, degree + 1));
+            Arc::new(pm_geometry::KnotVector::new(degree, k, false).expect("valid knots"))
+        };
+        // The Bézier coefficients of x(u) and x(u)³ of degree 3, of y(v) and y(v)² of degree 2.
+        let (x, cube) = ([-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0], [-1.0, 1.0, -1.0, 1.0]);
+        let (y, square) = ([-1.0, 0.0, 1.0], [1.0, -1.0, 1.0]);
+        let mut points = Vec::new();
+        for i in 0..4 {
+            for j in 0..3 {
+                points.push(Vec3::new(x[i], y[j], cube[i] + square[j]));
+            }
+        }
+        let weights = vec![1.0; points.len()];
+        let nurbs = pm_geometry::NurbsSurface::new(knots(3), knots(2), points, weights).expect("a regular surface");
+        Surface::Nurbs(Arc::new(nurbs))
+    }
+
+    /// How far beyond the end of the data at x = −0.2 the first continuation in
+    /// [`a_continuation_where_the_surfaces_part`] reaches along the branch: short of the cusp, about 0.22 away.
+    const SHORT_OF_THE_CUSP: f64 = 0.1;
+
+    /// How far beyond the same end the second continuation reaches: well beyond the cusp.
+    const BEYOND_THE_CUSP: f64 = 1.0;
+
+    #[test]
+    fn a_continuation_where_the_surfaces_part() {
+        // F4: the branches of the cusp traced over x ∈ [−0.8, −0.2], each continued beyond its end at x = −0.2 towards
+        // the cusp. Short of it the continuation is data of its own on both surfaces (the general case); beyond it the
+        // surfaces touch and then part, and the continuation fails with the reason the branch ends there, a singular
+        // point, as the blend reports it (`CannotExtend`): no shorter continuation, no failure to converge. Asked with
+        // the carriers in either order, the continuation follows the tangent of the data: the same curve, its curves in
+        // the parameter planes swapped.
+        let (patch, plane) = (cusp_patch(), plane(Vec3::ZERO, Vec3::Z));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.1, 0.0), Vec2::new(0.4, 1.0)),
+            uv_b: Box2::new(Vec2::new(-2.0, -2.0), Vec2::new(2.0, 2.0)),
+            space: Box3::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 2.0)),
+        };
+        let x = intersect(&patch, &plane, &region, &Hints::default());
+        assert_eq!(x.branches.len(), 2, "{x:?}");
+        for branch in &x.branches {
+            let carriers = [
+                Carrier {
+                    surface: &patch,
+                    pcurve: branch.pcurve_a.clone(),
+                },
+                Carrier {
+                    surface: &plane,
+                    pcurve: branch.pcurve_b.clone(),
+                },
+            ];
+            // The end towards the cusp, and the direction of the parameter there.
+            let (from, ahead) = if branch.curve.eval(branch.t1).x > branch.curve.eval(branch.t0).x {
+                (branch.t1, 1.0)
+            } else {
+                (branch.t0, -1.0)
+            };
+            let short = branch
+                .curve
+                .continued_on([&carriers[0], &carriers[1]], from, from + ahead * SHORT_OF_THE_CUSP)
+                .expect("the branch goes on short of the cusp");
+            let end = short.curve.eval(from + ahead * SHORT_OF_THE_CUSP);
+            for (k, carrier) in carriers.iter().enumerate() {
+                let uv = short.pcurves[k].eval(from + ahead * SHORT_OF_THE_CUSP);
+                assert!(carrier.surface.eval(uv.x, uv.y).coincides(end, FIT_ACCURACY));
+            }
+            assert!(end.x < 0.0, "short of the cusp: {end:?}");
+            // The carriers the other way round, against the order in which the branch was traced: the same
+            // continuation, its curves in the parameter planes swapped.
+            let swapped = branch
+                .curve
+                .continued_on([&carriers[1], &carriers[0]], from, from + ahead * SHORT_OF_THE_CUSP)
+                .expect("the same continuation");
+            assert_eq!(swapped.curve, short.curve);
+            assert_eq!(swapped.pcurves, [short.pcurves[1].clone(), short.pcurves[0].clone()]);
+            let beyond = branch
+                .curve
+                .continued_on([&carriers[0], &carriers[1]], from, from + ahead * BEYOND_THE_CUSP);
+            assert_eq!(beyond.err(), Some(DomainLimit::Singular));
+        }
+    }
+
+    #[test]
+    fn the_data_of_a_branch_on_a_plane_lie_in_it_and_have_their_exact_image() {
+        // The intersection curve was a type of its own, which no plane held; its data are a NURBS curve whose control
+        // points lie on the plane where the branch does, so the curve has its image in the plane exactly, as any
+        // NURBS curve in a plane. The general case: the image lies on the curve of the branch in the plane of the
+        // intersection within the accuracy of the data.
+        let (blend, cut, region, _) = traced_pair();
+        let x = intersect(&blend, &cut, &region, &Hints::default());
+        let Surface::Plane(plane) = &cut else {
+            unreachable!("the cut of the pair is a plane")
+        };
+        for branch in &x.branches {
+            assert!(matches!(branch.curve, Curve::Nurbs(_)), "data");
+            let image = branch.curve.in_plane(plane).expect("the data lie in the plane");
+            assert!(matches!(image, PCurve::Nurbs2(_)), "the exact image of a NURBS curve");
+            for k in 0..=BRANCH_SAMPLES {
+                let t = branch.t0 + (branch.t1 - branch.t0) * k as f64 / BRANCH_SAMPLES as f64;
+                let (exact, traced) = (image.eval(t), branch.pcurve_b.eval(t));
+                assert!(
+                    plane
+                        .eval(exact.x, exact.y)
+                        .coincides(branch.curve.eval(t), LINEAR_RESOLUTION)
+                );
+                assert!(
+                    (exact - traced).length() <= FIT_ACCURACY,
+                    "{t}: {exact:?} against {traced:?}"
+                );
+            }
         }
     }
 }

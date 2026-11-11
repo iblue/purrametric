@@ -88,7 +88,9 @@
 //! **divisibility**, the intersection of the surfaces over the region of the faces and over its two halves, divided at
 //! the middle of the longer side of the range of a, gives the same pieces once those of the halves are joined at the
 //! line of the split. All compare the topology of the results with their points within the tolerance of the
-//! intersection (see the functions `symmetry`, `reflection` and `divisibility` for what they leave out). Two more: the
+//! intersection (see the functions `symmetry`, `reflection` and `divisibility` for what they leave out). The **data**
+//! of every traced piece are what tracing promises: quintic B-splines over one set of knots, C2, bounded at the ends
+//! of an open piece, built again by their constructors (see the function `data_of_branches`). Two more: the
 //! undecided regions the intersection of the surfaces dropped beside the faces are as many as `uncertain` in `[expect]`
 //! says, none without it; and a result without a piece, a point and such a region is empty indeed: where one surface
 //! has a signed distance, its sign over a grid on the other face changes nowhere (see the function `proven_empty`).
@@ -420,6 +422,7 @@ impl TestRunner {
         failures.extend(uncertain(test, &main));
         failures.extend(proven_empty(test, &main));
         failures.extend(closed_form(test, &main));
+        failures.extend(data_of_branches(&main));
         failures.extend(symmetry(test, &main));
         failures.extend(reflection(test, &main));
         failures.extend(divisibility(test));
@@ -897,6 +900,122 @@ fn closed_form(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> 
     match expect.closed_form(found, world.face(a).intersection_tolerance(world.face(b))) {
         Ok(failures) => failures,
         Err(reason) => vec![failure(reason)],
+    }
+}
+
+/// The degree of the data of a traced branch (D1): quintic pieces, the degree of its Hermite pieces from the 2-jets of
+/// its nodes.
+const DATA_DEGREE: usize = 5;
+
+/// The multiplicity of a knot between two pieces of the data of a traced branch (D1): the degree less 2, so that the
+/// curves are C2 at the nodes.
+const DATA_INNER_MULTIPLICITY: usize = DATA_DEGREE - 2;
+
+/// The check of the data of the traced branches (D1): every piece of the result `main` whose curve and both curves in
+/// the parameter planes are NURBS is data of tracing, and is
+///
+/// - of degree [`DATA_DEGREE`], not rational, all three curves over the same knots;
+/// - C2: every knot inside of multiplicity [`DATA_INNER_MULTIPLICITY`], an open curve clamped at its ends;
+/// - open with both ends bounded (its domain ends at both with a reason) where the piece is open, periodic where it is
+///   closed;
+/// - built again from its knots, control points, weights and winding by the constructor of its type, which proves
+///   its invariants (the regularity among them).
+///
+/// A closed form gives the curves of its definitions instead: a line, a circle or an ellipse, or a profile moved into a
+/// plane with a line of constant parameter on the extrusion; those are no data and are not checked. Nothing to check
+/// where the intersection fails, which the test reports already.
+fn data_of_branches(main: &Intersected) -> Vec<TestFailure> {
+    let Ok(Ok(found)) = &main.result else {
+        return Vec::new();
+    };
+    found
+        .pieces
+        .iter()
+        .enumerate()
+        .filter_map(|(i, piece)| {
+            data_violation(piece).map(|reason| failure(format!("the data of the piece {i}: {reason}")))
+        })
+        .collect()
+}
+
+/// What the piece `piece` violates of the rules of [`data_of_branches`], the first rule broken; empty where it keeps
+/// them or is no data of tracing.
+fn data_violation(piece: &FacePiece) -> Option<String> {
+    let (Curve::Nurbs(curve), PCurve::Nurbs2(on_a), PCurve::Nurbs2(on_b)) =
+        (&piece.curve, &piece.pcurve_a, &piece.pcurve_b)
+    else {
+        return None;
+    };
+    let knots = curve.knots();
+    if knots.degree() != DATA_DEGREE || curve.is_rational() {
+        return Some(format!(
+            "a curve of degree {}, rational: {}, not a quintic B-spline",
+            knots.degree(),
+            curve.is_rational()
+        ));
+    }
+    for (side, pcurve) in [("a", on_a), ("b", on_b)] {
+        if pcurve.knots().as_ref() != knots.as_ref() || pcurve.is_rational() {
+            return Some(format!(
+                "the curve on {side} has other knots than the curve, or weights"
+            ));
+        }
+    }
+    // The runs of equal knots: the ends of an open curve clamped, every node inside of the inner multiplicity. A
+    // periodic curve lists one period k_0 … k_N, and k_N is k_0 a period on: the node at k_0 holds both runs, less the
+    // one knot k_N that closes the period.
+    let mut runs: Vec<usize> = Vec::new();
+    let mut last = None;
+    for &k in knots.knots() {
+        match last {
+            Some(l) if equal_exact(&k, &l, "knots of one vector, equal where a node repeats them") => {
+                *runs.last_mut().expect("a run started at the first knot") += 1;
+            }
+            _ => runs.push(1),
+        }
+        last = Some(k);
+    }
+    let inner = if knots.is_periodic() {
+        let mut nodes = runs[..runs.len() - 1].to_vec();
+        nodes[0] += runs[runs.len() - 1] - 1;
+        nodes
+    } else {
+        runs[1..runs.len() - 1].to_vec()
+    };
+    let clamped = knots.is_periodic() || (runs[0] == DATA_DEGREE + 1 && runs[runs.len() - 1] == DATA_DEGREE + 1);
+    if !clamped || inner.iter().any(|&m| m != DATA_INNER_MULTIPLICITY) {
+        return Some(format!("knots of the multiplicities {runs:?}, not C2 quintic pieces"));
+    }
+    match piece.ends {
+        BranchEnds::Open(..) => {
+            let domain = CurveEval::domain(curve.as_ref(), f64::NEG_INFINITY, f64::INFINITY);
+            if knots.is_periodic() || domain.start.is_none() || domain.end.is_none() {
+                return Some(format!(
+                    "an open piece whose curve is not bounded at both ends: {:?}, {:?}",
+                    domain.start, domain.end
+                ));
+            }
+        }
+        BranchEnds::Closed if !knots.is_periodic() => return Some("a closed piece on an open curve".to_string()),
+        BranchEnds::Closed => {}
+    }
+    let built = NurbsCurve::wound(
+        knots.clone(),
+        curve.points().to_vec(),
+        curve.weights().to_vec(),
+        curve.winding(),
+    );
+    let rebuilt = |c: &NurbsCurve2| {
+        NurbsCurve2::wound(
+            c.knots().clone(),
+            c.points().to_vec(),
+            c.weights().to_vec(),
+            c.winding(),
+        )
+    };
+    match (built, rebuilt(on_a), rebuilt(on_b)) {
+        (Ok(_), Ok(_), Ok(_)) => None,
+        (Err(e), ..) | (_, Err(e), _) | (.., Err(e)) => Some(format!("a curve fails its construction: {e:?}")),
     }
 }
 
@@ -3245,6 +3364,67 @@ mod tests {
             "{:?}",
             result.failures
         );
+        fs::remove_dir_all(&dir).expect("removes");
+    }
+
+    #[test]
+    fn traced_branches_are_bounded_quintic_data_and_closed_forms_are_not_checked() {
+        // A flat bilinear NURBS patch in z = 0 against the plane x = 0.5: traced (no closed form takes a NURBS), one
+        // open piece across the patch, its data quintic, C2, bounded at both ends.
+        let dir = directory("data");
+        let patch = "facing = \"outward\"\npolygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]\n\
+                     surface = { type = \"nurbs\", degree = [1, 1], u_knots = [0.0, 0.0, 1.0, 1.0], \
+                     v_knots = [0.0, 0.0, 1.0, 1.0], \
+                     points = [[[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]], [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]] }\n";
+        let text = format!(
+            "description = \"a patch and a plane\"\n[a]\n{patch}[b]\n{}",
+            square("[0.5, 0.0, 0.0]", "[1.0, 0.0, 0.0]", 2.0)
+        );
+        let tests = written(&dir, "data", &text);
+        let main = intersect(&tests[0], TraceLevel::Off).expect("sheets");
+        let Ok(Ok(found)) = &main.result else {
+            panic!("the patch and the plane intersect");
+        };
+        assert_eq!(found.pieces.len(), 1, "{found:?}");
+        let piece = &found.pieces[0];
+        assert!(matches!(piece.curve, Curve::Nurbs(_)), "traced, so data");
+        assert_eq!(data_violation(piece), None);
+        assert!(data_of_branches(&main).is_empty());
+        // The same curve continued at its ends, as a NURBS built from its knots and points: no data of an open branch.
+        let Curve::Nurbs(curve) = &piece.curve else {
+            unreachable!("checked above")
+        };
+        let continued = NurbsCurve::new(curve.knots().clone(), curve.points().to_vec(), Vec::new()).expect("regular");
+        let unbounded = FacePiece {
+            curve: Curve::Nurbs(Arc::new(continued)),
+            ..piece.clone()
+        };
+        let reason = data_violation(&unbounded).expect("a violation");
+        assert!(reason.contains("not bounded"), "{reason}");
+        // On other knots than its curves in the parameter planes.
+        let elsewhere = KnotVector::new(
+            DATA_DEGREE,
+            curve.knots().knots().iter().map(|k| 2.0 * k).collect(),
+            false,
+        )
+        .expect("knots");
+        let moved = NurbsCurve::new(Arc::new(elsewhere), curve.points().to_vec(), Vec::new())
+            .expect("regular")
+            .bounded([DomainLimit::EndOfData; 2]);
+        let other_knots = FacePiece {
+            curve: Curve::Nurbs(Arc::new(moved)),
+            ..piece.clone()
+        };
+        assert!(
+            data_violation(&other_knots)
+                .expect("a violation")
+                .contains("other knots")
+        );
+        // A closed form: the line of two crossing squares is no data and is not checked.
+        let tests = written(&dir, "cross", &crossing(1.0, ""));
+        let main = intersect(&tests[0], TraceLevel::Off).expect("sheets");
+        assert!(matches!(&main.result, Ok(Ok(x)) if matches!(x.pieces[0].curve, Curve::Line(_))));
+        assert!(data_of_branches(&main).is_empty());
         fs::remove_dir_all(&dir).expect("removes");
     }
 

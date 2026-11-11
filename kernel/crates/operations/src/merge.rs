@@ -22,7 +22,7 @@ use pm_numerics::{
     larger_tolerance, part_bounds, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeId, FaceId, VertexId, VertexRef, World};
+use pm_topology::{EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
 
 use crate::imprint::align_loops;
 
@@ -93,13 +93,13 @@ pub(crate) fn close_empty_faces(world: &mut World, edges: &[EdgeId]) -> Vec<Edge
         let Some(moved) = moved else {
             continue;
         };
-        let (curve, range, tol) = {
+        let (range, tol) = {
             let e = world.edge(a);
             let tol = larger_tolerance(e.tolerance(), world.edge(b).tolerance());
-            (e.curve().clone(), (e.t0(), e.t1()), tol)
+            ((e.t0(), e.t1()), tol)
         };
         let beyond = world.face(moved);
-        let Some(pcurve) = section(&curve, range, beyond.surface(), beyond.uv_box(), tol) else {
+        let Some(pcurve) = section(world.edge(a), range, beyond.surface(), beyond.uv_box(), tol) else {
             continue;
         };
         world.remove_face(f);
@@ -254,16 +254,32 @@ fn curves_on(world: &World, keep: FaceId, remove: FaceId) -> Option<Vec<PCurve>>
                 return Some(p.pcurve().clone());
             }
             let e = lane.edge();
-            section(e.curve(), (e.t0(), e.t1()), k.surface(), uv, e.tolerance())
+            section(e, (e.t0(), e.t1()), k.surface(), uv, e.tolerance())
         })
         .collect()
 }
 
-/// The curve in the parameter plane of `surface` of `curve` over `range`, if the curve lies on it over the whole
-/// range within `tol` by the closed forms of curve × surface; the faces of the surface count with the linear
-/// resolution, as in the boolean. `uv` is the range of the face, which bounds the points the intersection drops.
-pub(crate) fn section(curve: &Curve, (t0, t1): (f64, f64), surface: &Surface, uv: Box2, tol: f64) -> Option<PCurve> {
-    let x = curve
+/// The curve in the parameter plane of `surface` of the curve of `edge` over `range`, if the curve lies on it over the
+/// whole range within `tol`: by the curve of a lane of the edge whose face lies on `surface` (the topology knows the
+/// surfaces the curve of an edge lies on, the curve does not, e.g. the data of an intersection), otherwise by the
+/// closed forms of curve × surface ([`FaceAlgorithmsEdgeRef::intersect_surface`]); the faces of the surface count
+/// with the linear resolution, as in the boolean. `uv` is the range of the face, which bounds the points the
+/// intersection drops.
+///
+/// Decision: the edge, not its curve alone. Data of an intersection on a procedural surface have no section by curve
+/// × surface (no inverse to fit on), and on an analytic one a fit where the lane has the curve already: two faces on
+/// a sweep cut by a plane stayed apart. Rejected: carriers of the curve itself, which data do not keep.
+///
+/// # Preconditions
+/// `range` lies in the domain of the curve of the edge and of the curves of its lanes.
+pub(crate) fn section(
+    edge: EdgeRef<'_>,
+    (t0, t1): (f64, f64),
+    surface: &Surface,
+    uv: Box2,
+    tol: f64,
+) -> Option<PCurve> {
+    let x = edge
         .intersect_surface(surface, t0, t1, uv, tol + LINEAR_RESOLUTION)
         .ok()?;
     match x.sections.as_slice() {
@@ -350,7 +366,7 @@ pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
             pcurves.push(lane.pcurve().clone());
             continue;
         }
-        let Some(pcurve) = section(k.curve(), range, face.surface(), face.uv_box(), tol) else {
+        let Some(pcurve) = section(k, range, face.surface(), face.uv_box(), tol) else {
             return;
         };
         pcurves.push(pcurve);
@@ -485,4 +501,82 @@ fn continuation(world: &World, vertex: VertexId, keep: EdgeId, other: EdgeId) ->
         }
     }
     Some((t, false))
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_geometry::Surface;
+    use pm_numerics::Vec3;
+
+    use super::*;
+    use crate::sweep_tests::square_ring_cut_by;
+
+    /// The twisted square ring less a block across its path, and the edges where a face of the block meets a side
+    /// face: the data of an intersection of a plane with a sweep, which no closed form of curve × surface gives.
+    fn ring_cut_across() -> (World, Vec<EdgeId>) {
+        let mut world = World::new();
+        let (body, _) = square_ring_cut_by(&mut world, Vec3::new(-0.2, -3.0, -3.0), Vec3::new(0.2, 3.0, 3.0));
+        let data: Vec<EdgeId> = world
+            .body(body)
+            .edges()
+            .filter(|e| e.lanes().any(|l| matches!(l.face().surface(), Surface::Sweep(_))))
+            .filter(|e| e.lanes().any(|l| matches!(l.face().surface(), Surface::Plane(_))))
+            .map(|e| e.id())
+            .collect();
+        (world, data)
+    }
+
+    #[test]
+    fn the_section_of_an_edge_of_data_on_the_surface_of_one_of_its_faces_is_the_curve_of_its_lane() {
+        // On the sweep curve × surface has no section (no inverse to fit on), on the plane it would fit one: the lanes
+        // know the curves, and the section is the curve of the lane over the whole edge, up to whole periods of the
+        // surface (it starts at the representative from which a fit would unroll).
+        let (world, data) = ring_cut_across();
+        assert!(!data.is_empty());
+        for e in data {
+            let edge = world.edge(e);
+            assert!(matches!(edge.curve(), Curve::Nurbs(_)), "the data of an intersection");
+            for lane in edge.lanes() {
+                let face = lane.face();
+                let found = section(
+                    edge,
+                    (edge.t0(), edge.t1()),
+                    face.surface(),
+                    face.uv_box(),
+                    edge.tolerance(),
+                )
+                .expect("a section over the whole edge");
+                assert!(
+                    moved_by_periods(lane.pcurve(), &found, edge.t0(), face.surface()).is_some(),
+                    "{e:?} on {}: {found:?}",
+                    face.surface()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_edge_of_data_split_and_merged_at_its_vertex_is_the_edge_it_was() {
+        // The pieces of one curve: the merge takes the far end of the other piece exactly and keeps the curves of the
+        // lanes, as for any curve; the data are asked only within their range.
+        let (mut world, data) = ring_cut_across();
+        let e = data[0];
+        let (curve, range, pcurves) = {
+            let edge = world.edge(e);
+            let pcurves: Vec<PCurve> = edge.lanes().map(|l| l.pcurve().clone()).collect();
+            (edge.curve().clone(), (edge.t0(), edge.t1()), pcurves)
+        };
+        let middle = (range.0 + range.1) / 2.0;
+        let vertex = world.add_vertex(curve.eval(middle), None, None);
+        world.split_edge(e, middle, vertex).expect("a piece beyond the middle");
+        assert_eq!(world.vertex(vertex).edges().count(), 2);
+        merge_edges_at(&mut world, vertex);
+        assert!(
+            world.vertices().try_get(vertex).is_none(),
+            "the vertex went with the merge"
+        );
+        let edge = world.edge(e);
+        assert_eq!((edge.curve(), (edge.t0(), edge.t1())), (&curve, range));
+        assert_eq!(edge.lanes().map(|l| l.pcurve().clone()).collect::<Vec<_>>(), pcurves);
+    }
 }

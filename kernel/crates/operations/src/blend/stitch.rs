@@ -4192,8 +4192,7 @@ fn rim_links(world: &World, t: &RimTables<'_>) -> (Vec<RimLink>, BTreeMap<FaceId
                     }
                     let tol = floored_tolerance(x.tolerance());
                     let region = face.surface().grown_range(face.uv_box(), face.space_box().diagonal());
-                    let Some(pcurve) = crate::merge::section(x.curve(), (x.t0(), x.t1()), face.surface(), region, tol)
-                    else {
+                    let Some(pcurve) = crate::merge::section(x, (x.t0(), x.t1()), face.surface(), region, tol) else {
                         continue;
                     };
                     links.push(RimLink {

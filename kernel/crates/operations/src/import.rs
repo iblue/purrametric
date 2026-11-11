@@ -1200,6 +1200,48 @@ mod tests {
     }
 
     #[test]
+    fn an_edge_rebuilt_from_an_intersection_takes_its_data_and_measures_only_within_them() {
+        use std::sync::Arc;
+
+        use pm_geometry::{KnotVector, NurbsCurve};
+
+        // The bent edge from the pole of the wedge, rebuilt from the intersection of its faces (a patch and a plane,
+        // traced): its curve is the data of the branch, bounded at both ends, the edge over their range. The distance
+        // of the curve of the file from it is measured over the data alone, and the solid is that of the straight
+        // edge, as before the intersection gave data.
+        let mut spec = wedge();
+        let end = spec.vertices[1];
+        let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+        let beside = end.cross(Vec3::Z).normalized().expect("not parallel");
+        let out = (beside - Vec3::Z).normalized().expect("not zero");
+        let middle = end * 0.5 + out * (4.0 * MAX_LOCAL_TOL);
+        let bent = NurbsCurve::new(Arc::new(knots), vec![Vec3::ZERO, middle, end], Vec::new()).expect("regular");
+        let bent = Curve::Nurbs(Arc::new(bent));
+        spec.edges[0].curve = bent.clone();
+        let mut world = World::new();
+        let ids = world.import_solids(&spec, named).expect("imported");
+        assert!(world.deep_check(Some(ids[0])).is_empty());
+        let edge = world
+            .body(ids[0])
+            .edges()
+            .find(|x| x.name() == named(ImportCell::Edge(0)).as_ref())
+            .expect("the edge");
+        let Curve::Nurbs(data) = edge.curve() else {
+            panic!("the data of the intersection, got {:?}", edge.curve());
+        };
+        let domain = CurveEval::domain(data.as_ref(), f64::NEG_INFINITY, f64::INFINITY);
+        assert!(domain.start.is_some() && domain.end.is_some(), "bounded: {domain:?}");
+        let (lo, hi) = domain.range.expect("a range").ends();
+        assert!(lo <= edge.t0() && edge.t1() <= hi);
+        assert!(matches!(
+            bent.max_distance_to_curve(edge.curve(), 0.0, 1.0, MAX_CURVE_APPROXIMATION),
+            DistanceCheck::Within(_)
+        ));
+        let volume = world.body(ids[0]).mass_properties(1e-9).expect("converges").volume;
+        assert!((volume - 1.0 / 3.0).abs() < 1e-6, "{volume}");
+    }
+
+    #[test]
     fn a_curve_farther_from_the_meeting_of_its_faces_than_an_approximation_stays_out_of_tolerance() {
         let (spec, e) = bent(2.0 * MAX_CURVE_APPROXIMATION);
         let error = World::new().import_solids(&spec, named).expect_err("fails");
