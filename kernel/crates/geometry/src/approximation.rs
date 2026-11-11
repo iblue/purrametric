@@ -585,32 +585,33 @@ pub(crate) fn composed_bounds(outer: [UpperBound; 4], inner: [UpperBound; 4]) ->
     ]
 }
 
-/// Bounds of |S_uu|, |S_uv| and |S_vv| over a region, in this order, from the derivatives `middle` at a point p₀ of the
-/// region (up to the second order at least; the callers take its middle) and the bounds `third` of the third ones over
-/// it (`third[i]` bounds |∂uⁱ ∂v³⁻ⁱ S|), with `a` and `b` bounds of |u − u₀| and |v − v₀| over the region (about the
-/// middle its half widths): a second derivative at p differs from that at p₀ by at most the bounds of its derivatives
-/// along u and along v times those distances, by the mean value theorem along the segment from p₀ to p, which the
-/// region holds as a rectangle, the second derivatives being Lipschitz with the bounds of the third ones
-/// ([`HigherDerivativeBounds`]). A direction without width adds nothing, also with a bound of ∞
-/// ([`pm_numerics::product_of_bounds`]). Rounded up: the lengths at p₀ and every operation ([`UpperBound`]).
+/// Bounds of |S_uu|, |S_uv| and |S_vv| over a region, in this order, from the derivatives `point` at a point p₀ of the
+/// region (up to the second order at least; the Taylor patches take its middle, the proof of a piece an end) and the
+/// bounds `third` of the third ones over it (`third[i]` bounds |∂uⁱ ∂v³⁻ⁱ S|), with `reach_u` and `reach_v` bounds of
+/// |u − u₀| and |v − v₀| over the region, its reaches from p₀ (about the middle its half widths): a second derivative
+/// at p differs from that at p₀ by at most the bounds of its derivatives along u and along v times those reaches, by
+/// the mean value theorem along the segment from p₀ to p, which the region holds as a rectangle, the second
+/// derivatives being Lipschitz with the bounds of the third ones ([`HigherDerivativeBounds`]). A direction without
+/// width adds nothing, also with a bound of ∞ ([`pm_numerics::product_of_bounds`]). Rounded up: the lengths at p₀ and
+/// every operation ([`UpperBound`]).
 ///
 /// # Preconditions
-/// `middle` holds the second derivatives.
+/// `point` holds the second derivatives at a point of the region.
 ///
 /// # Cost
 /// O(1).
 pub(crate) fn second_derivative_bounds(
-    middle: &SurfaceDerivatives,
+    point: &SurfaceDerivatives,
     third: [UpperBound; 4],
-    a: UpperBound,
-    b: UpperBound,
+    reach_u: UpperBound,
+    reach_v: UpperBound,
 ) -> [f64; 3] {
     let t = third;
-    let at = |i: usize, j: usize| UpperBound::length(middle.at(i, j));
+    let at = |i: usize, j: usize| UpperBound::length(point.at(i, j));
     [
-        at(2, 0) + t[3] * a + t[2] * b,
-        at(1, 1) + t[2] * a + t[1] * b,
-        at(0, 2) + t[1] * a + t[0] * b,
+        at(2, 0) + t[3] * reach_u + t[2] * reach_v,
+        at(1, 1) + t[2] * reach_u + t[1] * reach_v,
+        at(0, 2) + t[1] * reach_u + t[0] * reach_v,
     ]
     .map(UpperBound::value)
 }
