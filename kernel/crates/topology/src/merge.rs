@@ -9,7 +9,7 @@
 //! Names: a merged face or edge gets [`Name::merged_or_single`] from the names of both, so that a reference to either
 //! finds it; an edge new in the feature has no name yet and contributes none. The topology forms no other name.
 
-use pm_geometry::PCurve;
+use pm_geometry::{Curve, PCurve};
 use pm_naming::Name;
 use pm_numerics::{Comparison, compare_parameters};
 
@@ -240,6 +240,42 @@ impl World {
     /// # Cost
     /// O(length of the loops of the lanes + edges of the far vertex).
     pub fn merge_edges_at(&mut self, vertex: VertexId, keep: EdgeId, t: f64, pcurves: Vec<PCurve>, tol: f64) {
+        self.merge_at(vertex, keep, t, None, pcurves, tol);
+    }
+
+    /// [`World::merge_edges_at`] where the curve of `keep` does not reach the grown range (the data of an
+    /// intersection, which end where they end): `keep` takes `curve`, its curve extended across the end of its data
+    /// beyond the vertex, the geometry of the edge that grows there.
+    ///
+    /// # Preconditions
+    /// As for [`World::merge_edges_at`]; `curve` is the curve of `keep` over its range up to the rounding of its
+    /// data, at the same parameter, and reaches t. That it does is the caller's geometric decision, which the geometric
+    /// check verifies.
+    ///
+    /// # Cost
+    /// As for [`World::merge_edges_at`].
+    pub fn merge_edges_at_along(
+        &mut self,
+        vertex: VertexId,
+        keep: EdgeId,
+        t: f64,
+        curve: Curve,
+        pcurves: Vec<PCurve>,
+        tol: f64,
+    ) {
+        self.merge_at(vertex, keep, t, Some(curve), pcurves, tol);
+    }
+
+    /// [`World::merge_edges_at`], with the curve of `keep` replaced by `curve` where given.
+    fn merge_at(
+        &mut self,
+        vertex: VertexId,
+        keep: EdgeId,
+        t: f64,
+        curve: Option<Curve>,
+        pcurves: Vec<PCurve>,
+        tol: f64,
+    ) {
         let v = self.vertices.get(vertex);
         let names: Vec<Name> = v.name.iter().cloned().collect();
         let fail = |detail: &str| -> ! { local_invariant(&names, detail.to_string()) };
@@ -315,6 +351,9 @@ impl World {
         e.tol = tol;
         e.smooth = k.smooth && o.smooth;
         e.name = (!names.is_empty()).then(|| Name::merged_or_single(names));
+        if let Some(curve) = curve {
+            e.curve = curve;
+        }
     }
 
     /// Turns a closed edge alone at its vertex into a ring edge: the vertex goes, the edge keeps its range, lanes,

@@ -1790,11 +1790,16 @@ pub(crate) fn continued_pcurve(
         compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") != Ordering::Less,
         "a tolerance is not negative, got {tol}"
     );
-    let deviation = check::deviation_on_surface(curve, surface, pcurve, t0, t1);
-    // The deviation of the curve held against the tolerance: within it the curve stays.
-    match classify(deviation, tol) {
-        Comparison::Less | Comparison::Within => return Ok((pcurve.clone(), deviation)),
-        Comparison::Greater => {}
+    // A curve in the parameter plane whose data end before the range (that of an intersection edge, whose curve in
+    // space was continued beyond them) holds nothing there: it is fitted over the range.
+    let defined = pcurve.domain(t0, t1).range == Some(pm_numerics::Range::new(t0, t1));
+    if defined {
+        let deviation = check::deviation_on_surface(curve, surface, pcurve, t0, t1);
+        // The deviation of the curve held against the tolerance: within it the curve stays.
+        match classify(deviation, tol) {
+            Comparison::Less | Comparison::Within => return Ok((pcurve.clone(), deviation)),
+            Comparison::Greater => {}
+        }
     }
     let (fitted, _) = pcurve_on(curve, surface, t0, t1, false)?;
     let (pu, pv) = surface.periods();

@@ -750,6 +750,22 @@ pub trait FaceAlgorithmsEdgeRef {
     /// O(1) where the curve goes on; otherwise tracing from the end of its data to `reach`.
     fn continue_beyond(self, end: usize, reach: f64) -> Result<CurveContinuation, DomainLimit>;
 
+    /// The curve of the edge with the curves of its two lanes, extended beyond its end `end` up to the parameter
+    /// `reach`: as they are where they go on there; otherwise joined with the continuation
+    /// ([`FaceAlgorithmsEdgeRef::continue_beyond`], [`CurveContinuation::joined`]) into one curve across the end of
+    /// their data, the geometry of an object that grows along the edge beyond its vertex. The edge stays as it is.
+    ///
+    /// # Preconditions
+    /// As for [`FaceAlgorithmsEdgeRef::continue_beyond`].
+    ///
+    /// # Errors
+    /// As for [`FaceAlgorithmsEdgeRef::continue_beyond`]; [`DomainLimit::Singular`] where the joined data cannot be
+    /// proven regular.
+    ///
+    /// # Cost
+    /// That of [`FaceAlgorithmsEdgeRef::continue_beyond`] and of the joins.
+    fn extended_beyond(self, end: usize, reach: f64) -> Result<CurveContinuation, DomainLimit>;
+
     /// The continuation of the curve of the edge beyond the ends of its data, for an object built along it beyond them
     /// (a blend surface): with the curves of its two lanes on the surfaces of their faces, as
     /// [`FaceAlgorithmsEdgeRef::continue_beyond`] asks it. Empty where the curve ends at neither end where its data
@@ -1025,6 +1041,10 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
 
     fn continue_beyond(self, end: usize, reach: f64) -> Result<CurveContinuation, DomainLimit> {
         lower::continue_beyond(self, end, reach)
+    }
+
+    fn extended_beyond(self, end: usize, reach: f64) -> Result<CurveContinuation, DomainLimit> {
+        lower::extended_beyond(self, end, reach)
     }
 
     fn continuation(self) -> Option<IntersectionContinuation> {

@@ -1634,15 +1634,20 @@ pub(super) fn merge_extension(
         (t1, (edge.t0(), t1), edge.t0())
     };
     let mut tol = larger_tolerance(edge.tolerance(), world.edge(extension).tolerance());
+    // The curve of the extension: the curve of the edge itself where it goes on, otherwise that curve extended across
+    // the end of its data, which the edge takes as it grows.
+    let curve = world.edge(extension).curve().clone();
     let mut pcurves = Vec::with_capacity(edge.lanes().count());
     for lane in edge.lanes() {
-        let (pcurve, deviation) =
-            edge.curve()
-                .continued_pcurve(lane.face().surface(), lane.pcurve(), grown, held, tol)?;
+        let (pcurve, deviation) = curve.continued_pcurve(lane.face().surface(), lane.pcurve(), grown, held, tol)?;
         tol = larger_tolerance(tol, deviation);
         pcurves.push(pcurve);
     }
-    world.merge_edges_at(v, piece, far, pcurves, tol);
+    if curve == *edge.curve() {
+        world.merge_edges_at(v, piece, far, pcurves, tol);
+    } else {
+        world.merge_edges_at_along(v, piece, far, curve, pcurves, tol);
+    }
     Ok(())
 }
 

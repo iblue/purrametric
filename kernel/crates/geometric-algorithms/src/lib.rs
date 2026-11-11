@@ -220,7 +220,8 @@ pub trait GeometricAlgorithmsCurve {
     /// surface that holds at `at` (the curve of a lane, at the end of its edge from which the range reaches beyond it):
     /// `pcurve` itself where it lies within `tol` of the curve over the whole range as [`Self::deviation_on_surface`]
     /// measures it (an exact curve, which is defined beyond its edge), otherwise the fit of [`Self::pcurve_on`] over
-    /// the range (a fitted curve holds only over the range it was fitted over), moved by whole periods of the surface
+    /// the range (a fitted curve holds only over the range it was fitted over, and the data of an intersection end
+    /// where they end, before the range of a curve continued beyond them), moved by whole periods of the surface
     /// to where `pcurve` lies at `at`. With its deviation as [`Self::deviation_on_surface`] measures it.
     ///
     /// # Preconditions

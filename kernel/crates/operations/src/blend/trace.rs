@@ -60,9 +60,9 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{
     BLEND_MARCH_HALVINGS, BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface,
-    BlendSurfaceError, Blended, Circle, ContactCurve, Continuation, Curve, CurveEval, CurveSupport, DomainLimit, Frame,
-    Line, Line2, PCurve, PCurveEval, Plane, Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide,
-    Symmetry, covers_period, rest_of_period,
+    BlendSurfaceError, Blended, Carrier, Circle, ContactCurve, Continuation, Curve, CurveContinuation, CurveEval,
+    CurveSupport, DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, SupportSide, Surface,
+    SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range,
@@ -947,6 +947,9 @@ struct ContinuationSearch<'a> {
     end: f64,
     /// The edge continued.
     edge: EdgeRef<'a>,
+    /// Its curve beyond the vertex over `on_edge` ([`beyond_vertex`]): the curve of the edge, extended across the end
+    /// of its data where they end before.
+    curve: Curve,
     /// Its parameter at the vertex.
     s_v: f64,
     /// The range of its curve searched: from the vertex as far as the sheet reaches, beyond the vertex.
@@ -1017,8 +1020,7 @@ impl<'a> ContinuationSearch<'a> {
             let tol = larger_tolerance(self.edge.tolerance(), smooth.tolerance());
             let (s0, s1) = self.on_edge;
             let x = self
-                .edge
-                .curve()
+                .curve
                 .intersect_curve(smooth.curve(), s0, s1, smooth.t0(), smooth.t1(), tol)
                 .map_err(|why| (super::SewPartner::Edge(smooth.id()), why))?;
             for p in x.points.into_iter().filter(|p| self.beyond(p.t)) {
@@ -1081,6 +1083,7 @@ impl<'a> ContinuationSearch<'a> {
             s_v: self.s_v,
             position: hit.position,
             edge: self.edge.id(),
+            curve: self.curve.clone(),
             tol: larger_tolerance(tol, cut.tolerance()),
             across: Some(Box::new(Across {
                 smooth,
@@ -1093,6 +1096,39 @@ impl<'a> ContinuationSearch<'a> {
                 forward,
             })),
         }))
+    }
+}
+
+/// The curve of the edge `e` beyond its vertex at `s_v` (its start where `at_start`) over the arc length `length`, with
+/// the curves of its lanes, and the range of the parameter from the vertex outwards: extended across the end of its
+/// data where they end before ([`FaceAlgorithmsEdgeRef::extended_beyond`]); where the edge cannot be continued that far
+/// (its branch ends nearer behind the vertex: the surfaces part, or one of them ends), as far as its data reach, which
+/// is where the branch of the intersection ends. None if nothing lies beyond the vertex.
+///
+/// # Cost
+/// One evaluation of the first derivative; where the data end within the reach, the continuation of the edge up to
+/// it and the joins.
+fn beyond_vertex(e: EdgeRef<'_>, s_v: f64, length: f64, at_start: bool) -> Option<(CurveContinuation, (f64, f64))> {
+    let reach = e.curve().parameter_reach(s_v, length);
+    let target = if at_start { s_v - reach } else { s_v + reach };
+    let own = || {
+        let lanes: Vec<PCurve> = e.lanes().map(|l| l.pcurve().clone()).collect();
+        let pcurves: [PCurve; 2] = lanes.try_into().ok()?;
+        let (t0, t1) = e.curve().defined_reach(s_v, length, at_start)?;
+        Some((
+            CurveContinuation {
+                curve: e.curve().clone(),
+                pcurves,
+            },
+            (t0, t1),
+        ))
+    };
+    if same_parameter(target, s_v) || e.lanes().count() != 2 {
+        return own();
+    }
+    match e.extended_beyond(usize::from(!at_start), target) {
+        Ok(extended) => Some((extended, if at_start { (target, s_v) } else { (s_v, target) })),
+        Err(_) => own(),
     }
 }
 
@@ -5419,6 +5455,9 @@ struct Continued {
     position: Vec3,
     /// The edge.
     edge: EdgeId,
+    /// The curve of the edge over [s_v, s] ([`beyond_vertex`]): extended across the end of its data where they end
+    /// before s.
+    curve: Curve,
     /// The tolerance of the meeting: the largest of the deviation of the contact curve, the tolerance of the edge and
     /// the linear resolution.
     tol: f64,
@@ -5451,7 +5490,7 @@ struct Across {
 
 /// Where the continuation of an edge beyond its vertex reaches the sheet: the end of a curve of the sheet
 /// ([`SheetCurveKind::Extension`], [`Builder::add_extension`]).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Pierced {
     /// The edge.
     edge: EdgeId,
@@ -5459,6 +5498,9 @@ struct Pierced {
     s_v: f64,
     /// The parameter on the curve of the edge where it reaches the sheet.
     s: f64,
+    /// The curve of the edge over [s_v, s] ([`beyond_vertex`]): extended across the end of its data where they end
+    /// before s.
+    curve: Curve,
     /// The point there.
     position: Vec3,
     /// The tolerance of the meeting, at least the linear resolution.
@@ -7159,6 +7201,7 @@ impl<'w> Builder<'w> {
                 edge: found.edge,
                 s_v: found.s_v,
                 s: found.s,
+                curve: found.curve.clone(),
                 position: found.position,
                 tol: found.tol,
                 on: CornerOn::Edge(edge, at),
@@ -7584,6 +7627,7 @@ impl<'w> Builder<'w> {
                 edge: c.edge,
                 s_v: c.s_v,
                 s: c.s,
+                curve: c.curve.clone(),
                 position: c.position,
                 tol: c.tol,
                 on: CornerOn::Nothing,
@@ -7594,6 +7638,7 @@ impl<'w> Builder<'w> {
             edge: c.edge,
             s_v: c.s_v,
             s: c.s,
+            curve: c.curve.clone(),
             position: across.position,
             tol: across.tol,
             on: CornerOn::Edge(across.smooth, across.r),
@@ -7671,6 +7716,7 @@ impl<'w> Builder<'w> {
             edge: c.edge,
             s_v: c.s_v,
             s: c.s,
+            curve: c.curve.clone(),
             position: c.position,
             tol: c.tol,
             on,
@@ -7819,7 +7865,7 @@ impl<'w> Builder<'w> {
             (c.s, c.s_v, corner, at_v)
         };
         self.curves.push(SheetCurve {
-            curve: e.curve().clone(),
+            curve: c.curve.clone(),
             t0,
             t1,
             start: Some(start),
@@ -8019,15 +8065,22 @@ impl<'w> Builder<'w> {
     fn pierced_beyond(&self, piece: &TracedPiece, x: EdgeRef<'_>, v: VertexId) -> Result<Option<Pierced>, BlendError> {
         let at_start = x.start().is_some_and(|w| w.id() == v);
         let s_v = if at_start { x.t0() } else { x.t1() };
-        let Some((s0, s1)) = x
-            .curve()
-            .defined_reach(s_v, BLEND_EXTENSION_LIMIT * piece.width, at_start)
-        else {
+        let Some((beyond, (s0, s1))) = beyond_vertex(x, s_v, BLEND_EXTENSION_LIMIT * piece.width, at_start) else {
             return Ok(None);
         };
         let tol = floored_tolerance(x.tolerance());
-        let hits = x
-            .intersect_surface(&piece.blended.surface, s0, s1, piece.band(), tol)
+        let faces: Vec<FaceRef<'_>> = x.lanes().map(|l| l.face()).collect();
+        let carriers: Vec<Carrier<'_>> = faces
+            .iter()
+            .zip(&beyond.pcurves)
+            .map(|(f, pcurve)| Carrier {
+                surface: f.surface(),
+                pcurve: pcurve.clone(),
+            })
+            .collect();
+        let hits = beyond
+            .curve
+            .intersect_surface_knowing(&piece.blended.surface, s0, s1, piece.band(), tol, &carriers)
             .map_err(|why| {
                 BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Edge(x.id()), why)
             })?;
@@ -8055,6 +8108,7 @@ impl<'w> Builder<'w> {
             edge: x.id(),
             s_v,
             s: p.t,
+            curve: beyond.curve.clone(),
             position: p.position,
             tol,
             on: CornerOn::Nothing,
@@ -8187,9 +8241,7 @@ impl<'w> Builder<'w> {
             // crosses strictly inside.
             Comparison::Within | Comparison::Greater => return Ok(None),
         }
-        // The edge of a boolean on a traced intersection: its branch may end nearer behind the vertex than the
-        // extension.
-        let Some(on_edge) = e.curve().defined_reach(s_v, length, at_start) else {
+        let Some((beyond, on_edge)) = beyond_vertex(e, s_v, length, at_start) else {
             return Ok(None);
         };
         let search = ContinuationSearch {
@@ -8198,6 +8250,7 @@ impl<'w> Builder<'w> {
             within,
             end: if k == 0 { edge.t0() } else { edge.t1() },
             edge: e,
+            curve: beyond.curve,
             s_v,
             on_edge,
             outwards: if at_start {
@@ -8216,7 +8269,7 @@ impl<'w> Builder<'w> {
             .contact
             .curve
             .intersect_curve(
-                e.curve(),
+                &search.curve,
                 on_contact.0,
                 on_contact.1,
                 search.on_edge.0,
@@ -8232,6 +8285,7 @@ impl<'w> Builder<'w> {
             s_v,
             position: p.position,
             edge: e.id(),
+            curve: search.curve.clone(),
             tol,
             across: None,
         }))

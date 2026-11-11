@@ -77,6 +77,47 @@ pub struct CurveContinuation {
     pub pcurves: [PCurve; 2],
 }
 
+impl CurveContinuation {
+    /// This curve with `next`, a continuation of it beyond its end `end` (0 its start, 1 its end), as one curve with one
+    /// curve on each surface ([`crate::Nurbs::joined`]): the geometry of an object that grows along both, e.g. an edge
+    /// extended beyond its vertex. Itself where `next` is this curve, which goes on as it is.
+    ///
+    /// # Preconditions
+    /// `next` continues this curve at `end` with its 2-jet ([`Continuation`]); where it is another curve, both are the
+    /// data of an intersection (NURBS curves in space and in the parameter planes).
+    ///
+    /// # Errors
+    /// As for [`crate::Nurbs::joined`].
+    ///
+    /// # Cost
+    /// O(1) where `next` is this curve; otherwise the joins of the three curves.
+    pub fn joined(&self, next: &CurveContinuation, end: usize) -> Result<CurveContinuation, crate::NurbsError> {
+        if next == self {
+            return Ok(self.clone());
+        }
+        let (first, second) = if end == 1 { (self, next) } else { (next, self) };
+        let (Curve::Nurbs(a), Curve::Nurbs(b)) = (&first.curve, &second.curve) else {
+            panic!(
+                "only the data of an intersection join their continuation, got {} and {}",
+                first.curve, second.curve
+            );
+        };
+        let curve = Curve::Nurbs(Arc::new(a.joined(b)?));
+        let mut pcurves = Vec::with_capacity(2);
+        for k in 0..2 {
+            let (PCurve::Nurbs2(a), PCurve::Nurbs2(b)) = (&first.pcurves[k], &second.pcurves[k]) else {
+                panic!("only the data of an intersection join their continuation, the curves in the parameter planes");
+            };
+            pcurves.push(PCurve::Nurbs2(Arc::new(a.joined(b)?)));
+        }
+        let [pa, pb]: [PCurve; 2] = pcurves.try_into().expect("two curves in the parameter planes");
+        Ok(CurveContinuation {
+            curve,
+            pcurves: [pa, pb],
+        })
+    }
+}
+
 /// Continues a curve that lies on two surfaces beyond the end of its data: the curve of an edge, an intersection of
 /// the surfaces of its faces, for an object built along it beyond its end (a blend surface). The edge stays as it is;
 /// the object keeps what it asked for. A lower layer than the intersection names the question, the intersection

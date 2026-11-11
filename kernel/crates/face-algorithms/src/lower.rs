@@ -237,6 +237,20 @@ pub(crate) fn continue_beyond(edge: EdgeRef<'_>, end: usize, reach: f64) -> Resu
     edge.curve().continued_on([first, second], from, reach)
 }
 
+/// See [`crate::FaceAlgorithmsEdgeRef::extended_beyond`].
+pub(crate) fn extended_beyond(edge: EdgeRef<'_>, end: usize, reach: f64) -> Result<CurveContinuation, DomainLimit> {
+    let piece = continue_beyond(edge, end, reach)?;
+    let lanes: Vec<PCurve> = edge.lanes().map(|lane| lane.pcurve().clone()).collect();
+    let Ok(pcurves) = <[PCurve; 2]>::try_from(lanes) else {
+        panic!("an edge that is continued has two lanes");
+    };
+    let own = CurveContinuation {
+        curve: edge.curve().clone(),
+        pcurves,
+    };
+    own.joined(&piece, end).map_err(|_| DomainLimit::Singular)
+}
+
 /// See [`crate::FaceAlgorithmsEdgeRef::continuation`].
 pub(crate) fn continuation(edge: EdgeRef<'_>) -> Option<IntersectionContinuation> {
     let data = edge.curve().domain(f64::NEG_INFINITY, f64::INFINITY);

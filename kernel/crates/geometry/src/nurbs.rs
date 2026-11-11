@@ -389,6 +389,60 @@ impl<P: InnerProductSpace> Nurbs<P> {
         self
     }
 
+    /// The curve followed by `next`, as one quintic B-spline joined C2 where `next` starts: the Bézier pieces of both
+    /// over their knot intervals, in order, through [`Nurbs::from_c2_quintics`], so the same curve as the two parts up
+    /// to the rounding of that conversion; with the behaviour of this curve at its start and of `next` at its end, and
+    /// the parts per interval of this curve. E.g. the curve of an edge, an intersection, with a continuation of it
+    /// beyond its end that starts with its 2-jet, as the geometry of an object that grows along both.
+    ///
+    /// # Preconditions
+    /// Both curves are open, not rational, of degree 5 with knots of multiplicity at most 3 inside (C2 quintics as
+    /// [`Nurbs::from_c2_quintics`] builds them); `next` starts where this curve ends, at the same parameter and point,
+    /// with the same first and second derivatives up to their rounding.
+    ///
+    /// # Errors
+    /// As for [`Nurbs::from_c2_quintics`].
+    ///
+    /// # Cost
+    /// One extraction per knot interval of both curves and the conversion, O(intervals); the control points anew.
+    pub fn joined(&self, next: &Nurbs<P>) -> Result<Nurbs<P>, NurbsError> {
+        for c in [self, next] {
+            assert!(
+                !c.knots.is_periodic() && c.weights.is_empty() && c.knots.degree() == PIECE_DEGREE,
+                "only open quintics that are not rational join, got degree {} periodic {} rational {}",
+                c.knots.degree(),
+                c.knots.is_periodic(),
+                !c.weights.is_empty()
+            );
+        }
+        let ((_, end), (start, _)) = (self.knots.range(), next.knots.range());
+        assert!(
+            compare_exact(end, start, "the joint of two curves, one parameter as both give it") == Ordering::Equal,
+            "a curve joins one that starts where it ends, got {end} and {start}"
+        );
+        let mut breaks: Vec<f64> = Vec::new();
+        let mut pieces: Vec<Coefficients<P>> = Vec::new();
+        for c in [self, next] {
+            for (span, a, b) in c.knots.intervals() {
+                if breaks.is_empty() {
+                    breaks.push(a);
+                }
+                breaks.push(b);
+                let segment = c.extracted(span);
+                let mut points = [P::ZERO; PIECE_POINTS];
+                for (slot, point) in points.iter_mut().zip(segment.hull()) {
+                    *slot = point;
+                }
+                pieces.push(points);
+            }
+        }
+        let joined = Nurbs::from_c2_quintics(&breaks, &pieces, None)?;
+        let knots = Arc::new(joined.knots.with_parts_per_interval(self.knots.parts_per_interval()));
+        let mut joined = joined.on_knots(&knots);
+        joined.ends = [self.ends[0].clone(), next.ends[1].clone()];
+        Ok(joined)
+    }
+
     /// The ends of `ends` that are bounded, put on this curve of the same range: for a curve rebuilt from the data of
     /// another one, whose bounds it keeps.
     fn bounded_like(mut self, ends: &[Option<CurveEnd<P>>; 2]) -> Nurbs<P> {
@@ -1869,6 +1923,58 @@ mod tests {
             }
         }
         assert_eq!(c.domain(-1e6, 1e6), CurveDomain::unlimited(-1e6, 1e6));
+    }
+
+    /// The Bézier points over [a, b] of the parabola (t, t², 0) raised to degree 5: the blossoms at a taken 5 − k
+    /// times and b taken k times, the mean of the arguments for t and the mean of their pairwise products for t².
+    fn parabola_piece(a: f64, b: f64) -> [Vec3; 6] {
+        std::array::from_fn(|k| {
+            let (n, m) = ((5 - k) as f64, k as f64);
+            let sum = n * a + m * b;
+            let squares = n * a * a + m * b * b;
+            Vec3::new(sum / 5.0, (sum * sum - squares) / 20.0, 0.0)
+        })
+    }
+
+    #[test]
+    fn a_curve_joined_with_one_that_starts_with_its_two_jet_is_both_up_to_rounding() {
+        // The parabola as one curve over [0, 3] (the general case), and as two curves over [0, 1] and [1, 3] with
+        // their own ends, joined.
+        let whole = NurbsCurve::from_c2_quintics(
+            &[0.0, 1.0, 3.0],
+            &[parabola_piece(0.0, 1.0), parabola_piece(1.0, 3.0)],
+            None,
+        )
+        .expect("regular");
+        let first = NurbsCurve::from_c2_quintics(&[0.0, 1.0], &[parabola_piece(0.0, 1.0)], None)
+            .expect("regular")
+            .bounded([DomainLimit::Pole, DomainLimit::EndOfData]);
+        let second = NurbsCurve::from_c2_quintics(&[1.0, 3.0], &[parabola_piece(1.0, 3.0)], None)
+            .expect("regular")
+            .bounded([DomainLimit::EndOfData, DomainLimit::Singular]);
+        let joined = first.joined(&second).expect("regular");
+        assert_eq!(joined.knots().knots(), whole.knots().knots());
+        for k in 0..=30 {
+            let t = 3.0 * f64::from(k) / 30.0;
+            let (a, b) = (joined.derivatives_at(t, 2), whole.derivatives_at(t, 2));
+            for d in 0..=2 {
+                assert!(
+                    a[d].coincides(b[d], 1e-12),
+                    "at {t}, derivative {d}: {:?} {:?}",
+                    a[d],
+                    b[d]
+                );
+            }
+        }
+        let d = CurveEval::domain(&joined, f64::NEG_INFINITY, f64::INFINITY);
+        assert_eq!(
+            (d.range, d.start, d.end),
+            (
+                Some(Range::new(0.0, 3.0)),
+                Some(DomainLimit::Pole),
+                Some(DomainLimit::Singular)
+            )
+        );
     }
 
     #[test]
