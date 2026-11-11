@@ -1212,7 +1212,6 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .iter()
         .flat_map(|&f| world.face(f).edges().map(|e| e.id()))
         .collect();
-    let mut links = links;
     let rim = RimTables {
         crossing: &crossing,
         strip_edges: &strip_edges,

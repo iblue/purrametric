@@ -97,7 +97,7 @@ fn through(t0: f64, t1: f64, i: usize, n: usize) -> f64 {
 fn assert_on_both(curve: &TracedBranch, t: f64) {
     let p = curve.eval(t);
     for side in [Side::A, Side::B] {
-        let uv = uv_on(&curve, side, t);
+        let uv = uv_on(curve, side, t);
         let on = curve.pair.surface(side).eval(uv.x, uv.y);
         assert!(on.dist(p) <= 2.0 * FIT_ACCURACY, "{side:?} at {t}: {}", on.dist(p));
     }

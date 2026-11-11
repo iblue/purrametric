@@ -776,6 +776,10 @@ enum Stop {
     Uncertain(f64, usize),
 }
 
+/// What tracing from a seed gives ([`Search::branch`]): the branch as data, none where the guide takes no step from the
+/// seed either way; with the ends (0 its start, 1 its end) where it runs into a singular point, and that point.
+type Walked = (Option<Raw>, Vec<(usize, Vec3)>);
+
 /// The part of the step (lo, hi) of a walk in `direction` before `end`, where the curve ends: the step up to `end` if
 /// `end` lies within it, the whole step if beyond it, empty if `end` lies at its start or before it.
 ///
@@ -4027,7 +4031,7 @@ impl<'s> Search<'s> {
     /// on the direction n_a × n_b alone, and with a and b swapped the walk ahead came back and the branch was closed.
     /// Rejected: an open branch from the exit ahead around to the seed, which as the end of the walk behind is no point
     /// of exit, and which ends at a bound the loop does not cross.
-    fn branch(&self, seed: GuidePoint) -> Result<(Option<Raw>, Vec<(usize, Vec3)>), IntersectionError> {
+    fn branch(&self, seed: GuidePoint) -> Result<Walked, IntersectionError> {
         self.branch_with(seed, [None, None])
     }
 
@@ -4035,11 +4039,7 @@ impl<'s> Search<'s> {
     /// branch is traced, fixed at that crossing, where the guide ends also if tracing passes the crossing instead of
     /// running into it (see [`TouchZone::end`]). A singular end with a preset zone keeps it; the others get theirs as
     /// in [`Search::branch`].
-    fn branch_with(
-        &self,
-        seed: GuidePoint,
-        preset: [Option<TouchZone>; 2],
-    ) -> Result<(Option<Raw>, Vec<(usize, Vec3)>), IntersectionError> {
+    fn branch_with(&self, seed: GuidePoint, preset: [Option<TouchZone>; 2]) -> Result<Walked, IntersectionError> {
         // A seed where the surfaces do not cut across: they touch along a curve no closed form gives, e.g. a torus and
         // a cylinder tangent along a circle, where another branch meets it.
         if self.pair.node(seed, 0.0).is_none() {
@@ -4151,12 +4151,7 @@ impl<'s> Search<'s> {
     ///
     /// # Cost
     /// The pieces of the open trace over the period, one way built anew.
-    fn around_from(
-        &self,
-        open: &Arc<TracedBranch>,
-        t0: f64,
-        t1: f64,
-    ) -> Result<(Option<Raw>, Vec<(usize, Vec3)>), IntersectionError> {
+    fn around_from(&self, open: &Arc<TracedBranch>, t0: f64, t1: f64) -> Result<Walked, IntersectionError> {
         let Some(range) = open.domain(t0, t1).range.filter(|r| !is_sliver(r.lo(), r.hi())) else {
             return Ok((None, Vec::new()));
         };
