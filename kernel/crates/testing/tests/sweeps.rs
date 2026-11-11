@@ -7,6 +7,11 @@
 //! fine sweeps run about 15 minutes, so they are ignored by default and run before every push:
 //! `cargo test -p pm-testing --test sweeps -- --ignored`.
 
+use std::sync::Arc;
+
+use pm_geometric_algorithms::GeometricAlgorithmsCurve;
+use pm_geometry::{Curve, CurveEval, Line2, PCurve, Surface, SurfaceCurve};
+use pm_numerics::{Box2, ISOLATION_MAX_PARTS, LINEAR_RESOLUTION, MODEL_EXTENT, Vec2};
 use pm_protocol::testing::TestOutcome;
 use pm_testing::{PartTest, SweepPoint, TestRunner, Timing, repository_parts};
 
@@ -1099,13 +1104,76 @@ const PARAMETER_LINE_PROJECTIONS: u64 = 32;
 
 #[test]
 fn the_parameter_lines_within_the_tolerance_of_a_plane_are_decided_as_a_whole() {
-    // C4: in the part of the bug report, the curves on the guided loft against the plane of the top are decided as a
-    // whole by the general way (the section the part test checks through its bodies), each with a few projections and
-    // no isolation. Deviation: by the probes, not by the band, which a curve on a surface does not take (its Taylor
-    // pieces are bounded through the loose bounds of the guided loft: 377 parts and 13 ms on the longest line).
-    let calls = TestRunner::new(repository_parts(), Timing::Reported)
-        .calls(&part_test(PARAMETER_LINE_TEST))
-        .expect("the part regenerates");
+    // C4: in the part of the bug report, the parameter lines at the rims of the faces of the guided loft that run within
+    // the tolerance of the plane of a face are one section over their whole range against it, with no point, and are
+    // decided without the isolation by a Lipschitz constant (far fewer evaluations of the curve than its limit of
+    // parts); every call of a curve on the guided loft against a plane takes a few projections. Not yet held by the
+    // band, open until phase 5c: a curve on a surface takes the probes (its Taylor pieces are bounded through the
+    // loose bounds of the guided loft: 377 parts and 13 ms on the longest line).
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test(PARAMETER_LINE_TEST);
+    let part = runner.regenerated(&test).expect("the part regenerates");
+    let mut lines = 0;
+    for at in 0..=part.features().len() {
+        let Some(state) = part.state_before(at) else {
+            continue;
+        };
+        let world = state.world();
+        let faces: Vec<_> = world.faces().iter().map(|(id, _)| world.face(id)).collect();
+        let planes: Vec<_> = faces
+            .iter()
+            .filter(|f| matches!(f.surface(), Surface::Plane(_)))
+            .map(|f| f.surface())
+            .collect();
+        for face in faces.iter().filter(|f| matches!(f.surface(), Surface::GuidedLoft(_))) {
+            let Some(uv) = face.lanes().map(|lane| lane.uv_box()).reduce(|a, b| a.union(&b)) else {
+                continue;
+            };
+            for (line, t0, t1) in rim_lines(face.surface(), uv) {
+                for &plane in &planes {
+                    let implicit = plane.implicit().expect("a plane has a signed distance");
+                    let within = (0..=PARAMETER_LINE_SAMPLES).all(|k| {
+                        let t = t0 + (t1 - t0) * k as f64 / PARAMETER_LINE_SAMPLES as f64;
+                        implicit.signed_distance(line.eval(t)).0.abs() <= LINEAR_RESOLUTION
+                    });
+                    if !within {
+                        continue;
+                    }
+                    lines += 1;
+                    let wide = Box2::new(
+                        Vec2::new(-MODEL_EXTENT, -MODEL_EXTENT),
+                        Vec2::new(MODEL_EXTENT, MODEL_EXTENT),
+                    );
+                    let (x, record) = pm_trace::Trace::record(
+                        pm_trace::TraceLevel::Spans,
+                        "C4".to_string(),
+                        pm_trace::monotonic_clock,
+                        || line.intersect_surface(plane, t0, t1, wide, LINEAR_RESOLUTION),
+                    );
+                    let x = x.expect("decided");
+                    assert!(x.points.is_empty(), "at feature {at}: {x:?}");
+                    assert_eq!(x.sections.len(), 1, "at feature {at}: {x:?}");
+                    assert!(
+                        x.sections[0].t0 == t0 && x.sections[0].t1 == t1,
+                        "at feature {at}: {x:?}"
+                    );
+                    let evaluations = record
+                        .expect("recorded")
+                        .counters
+                        .get(pm_trace::Counter::CurveEvaluations);
+                    assert!(
+                        evaluations < ISOLATION_MAX_PARTS as u64,
+                        "at feature {at}: {evaluations} evaluations of the line"
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        lines > 0,
+        "the guided loft has parameter lines within the tolerance of a plane"
+    );
+    let calls = runner.calls(&test).expect("the part regenerates");
     let general: Vec<_> = calls
         .iter()
         .filter(|c| c.objects == ["Surface", "Plane"] && c.way.is_some())
@@ -1124,4 +1192,26 @@ fn the_parameter_lines_within_the_tolerance_of_a_plane_are_decided_as_a_whole() 
             call.counters
         );
     }
+}
+
+/// The samples along a parameter line at which [`the_parameter_lines_within_the_tolerance_of_a_plane_are_decided_as_a_whole`]
+/// asks whether it lies within the tolerance of a plane: 64, enough to tell a line along the plane from one that
+/// leaves it within a face.
+const PARAMETER_LINE_SAMPLES: usize = 64;
+
+/// The four parameter lines of `surface` at the rims of the box `uv`, each as a curve on the surface with its range:
+/// u = const along v and v = const along u, the parameter that of the line.
+fn rim_lines(surface: &Surface, uv: Box2) -> Vec<(Curve, f64, f64)> {
+    let line = |origin: Vec2, direction: Vec2| {
+        Curve::Surface(Arc::new(SurfaceCurve::new(
+            surface.clone(),
+            PCurve::Line2(Line2::new(origin, direction)),
+        )))
+    };
+    vec![
+        (line(Vec2::new(uv.min.x, 0.0), Vec2::new(0.0, 1.0)), uv.min.y, uv.max.y),
+        (line(Vec2::new(uv.max.x, 0.0), Vec2::new(0.0, 1.0)), uv.min.y, uv.max.y),
+        (line(Vec2::new(0.0, uv.min.y), Vec2::new(1.0, 0.0)), uv.min.x, uv.max.x),
+        (line(Vec2::new(0.0, uv.max.y), Vec2::new(1.0, 0.0)), uv.min.x, uv.max.x),
+    ]
 }

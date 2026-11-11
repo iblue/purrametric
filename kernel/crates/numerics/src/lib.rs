@@ -73,10 +73,11 @@ pub use accuracy::{
     larger_tolerance, largest_tolerance, parameter_resolution_at, parameter_step, same_parameter, second_order_angle,
     second_order_reach, total_order_key, touch_zone,
 };
-pub use band::{BAND_MAX_PARTS, Band, BandError, BandPart, Verdict};
+pub use band::{BAND_MAX_PARTS, Band, BandBounds, BandError, BandPart, Verdict};
 pub use bernstein::{
-    BERNSTEIN_CAPACITY, InnerProductSpace, VectorSpace, bernstein_product, bernstein_split_left, bernstein_split_right,
-    bernstein_to_power, bernstein_value_and_slope, binomial, power_derivatives, power_to_bernstein,
+    BERNSTEIN_CAPACITY, InnerProductSpace, VectorSpace, bernstein_product, bernstein_product_of, bernstein_split_left,
+    bernstein_split_right, bernstein_to_power, bernstein_value_and_slope, binomial, power_derivatives,
+    power_to_bernstein,
 };
 pub use bit_hash::BitHash;
 pub use bound::{LowerBound, UpperBound};

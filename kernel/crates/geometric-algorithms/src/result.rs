@@ -226,11 +226,14 @@ impl CurveIntersection {
 /// and regions of a touch), so that both carry their origin alike.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Origin {
-    /// From the construction: a closed form of the pair, a relation of the objects (a curve that lies on a surface
-    /// because it was made on it), or a hint of the caller.
+    /// Known from the construction without a measurement: a relation of the objects (a curve that lies on a surface
+    /// because it was made on it), a hint of the caller, or a contact of a closed form that does not depend on the
+    /// tolerance (a clearly transversal crossing inside the range).
     Constructed,
-    /// Decided within the tolerance: `gap` holds the signed distance of the objects at the point or over the part, an
-    /// enclosure where the band decided it and the value as measured where the probes did.
+    /// Decided against the tolerance, also by a closed form (a touch, a section, a curve that ends within the
+    /// tolerance of a surface): `gap` holds the signed distance of the objects at the point or over the part, an
+    /// enclosure rounded outward where the band or a closed form decided it (its value or its distance widened by the
+    /// accuracy), and the value as measured where the probes did.
     Within(Range),
 }
 

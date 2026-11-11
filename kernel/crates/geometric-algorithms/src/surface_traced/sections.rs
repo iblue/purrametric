@@ -24,8 +24,8 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use pm_geometry::{
-    BlendSurface, DISTANCE_LIPSCHITZ, GuidePoint, Implicit, NormalCone, ParameterAxis, Side, Surface, SurfaceEval,
-    Torus,
+    BlendSurface, DISTANCE_LIPSCHITZ, GuidePoint, Implicit, LEVEL_POINTS, NormalCone, ParameterAxis, Side, Surface,
+    SurfaceEval, Torus,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, Lipschitz, Polynomial, Range, Vec2, Vec3, atan2, classify,
@@ -673,14 +673,18 @@ impl Search<'_> {
         match line.axis {
             ParameterAxis::U => {
                 for (a, b, points) in blend.line_pieces(line.at, lo, hi) {
-                    let coefficients = level.level_along(&points, &points.map(|_| 1.0), 0.0)?;
-                    scan(Polynomial::from_bernstein(&coefficients, a, b), &|u| u)?;
+                    let mut coefficients = [0.0; LEVEL_POINTS];
+                    let count = level.level_along(&points, &points.map(|_| 1.0), 0.0, &mut coefficients)?;
+                    scan(Polynomial::from_bernstein(&coefficients[..count], a, b), &|u| u)?;
                 }
             }
             ParameterAxis::V => {
                 for piece in blend.cross_pieces(line.at, lo, hi) {
-                    let coefficients = level.level_along(&piece.points, &piece.weights, 0.0)?;
-                    scan(Polynomial::from_bernstein(&coefficients, 0.0, 1.0), &|t| piece.place(t))?;
+                    let mut coefficients = [0.0; LEVEL_POINTS];
+                    let count = level.level_along(&piece.points, &piece.weights, 0.0, &mut coefficients)?;
+                    scan(Polynomial::from_bernstein(&coefficients[..count], 0.0, 1.0), &|t| {
+                        piece.place(t)
+                    })?;
                 }
             }
         }
@@ -965,6 +969,7 @@ impl SecondOrder {
     fn of(surface: &Surface, implicit: Implicit<'_>, cell: &Cell, boxed: &Box3) -> Option<SecondOrder> {
         let (along, turning) = cell.bounds.second?;
         let (k2, k3) = implicit.higher_derivative_bounds(boxed)?;
+        let (k2, k3) = (k2.value(), k3.value());
         let piece = cell.piece;
         let m = piece.center();
         let (hu, hv) = ((piece.max.x - piece.min.x) / 2.0, (piece.max.y - piece.min.y) / 2.0);

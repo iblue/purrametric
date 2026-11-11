@@ -10,6 +10,7 @@
 use std::f64::consts::PI;
 use std::ops::{Add, Mul, Sub};
 
+use crate::jet::JetScalar;
 use crate::vector::{Vec2, Vec3};
 
 /// A vector space over `f64`: what a coefficient of a polynomial in Bernstein form needs, e.g. a point in the plane
@@ -264,6 +265,13 @@ pub fn bernstein_to_power<P: VectorSpace>(bernstein: &[P], power: &mut [P]) {
     }
 }
 
+/// The weight of f_i · g_j in the coefficient k = i + j of the product of two polynomials in Bernstein form of the
+/// degrees m and n, as the numerator binom(m, i) · binom(n, j) and the denominator binom(m + n, k), both exact numbers:
+/// the one formula of [`bernstein_product`] and [`bernstein_product_of`].
+fn product_weight(m: usize, n: usize, i: usize, j: usize) -> (f64, f64) {
+    (binomial(m, i) * binomial(n, j), binomial(m + n, i + j))
+}
+
 /// Writes the Bernstein coefficients of the product of the scalar polynomial `f` and the polynomial `g`, both in
 /// Bernstein form over the same interval, of the degrees m = len(f) − 1 and n = len(g) − 1, to `out[..m + n + 1]`:
 /// (f · g)_k = Σ_{i+j=k} binom(m, i) · binom(n, j) / binom(m + n, k) · f_i · g_j.
@@ -274,27 +282,65 @@ pub fn bernstein_to_power<P: VectorSpace>(bernstein: &[P], power: &mut [P]) {
 /// # Cost
 /// O(m · n) operations, no allocation.
 pub fn bernstein_product<P: VectorSpace>(f: &[f64], g: &[P], out: &mut [P]) {
-    assert!(
-        !f.is_empty() && !g.is_empty(),
-        "a product of polynomials in Bernstein form has factors"
-    );
-    let (m, n) = (f.len() - 1, g.len() - 1);
-    assert!(
-        out.len() > m + n,
-        "the product of degree {} needs {} places, got {}",
-        m + n,
-        m + n + 1,
-        out.len()
-    );
+    let (m, n) = product_degrees(f.len(), g.len(), out.len());
     for slot in out.iter_mut().take(m + n + 1) {
         *slot = P::ZERO;
     }
     for (i, &fi) in f.iter().enumerate() {
         for (j, &gj) in g.iter().enumerate() {
-            let c = binomial(m, i) * binomial(n, j) / binomial(m + n, i + j);
+            let (num, den) = product_weight(m, n, i, j);
+            let c = num / den;
             out[i + j] = out[i + j] + gj * (fi * c);
         }
     }
+}
+
+/// [`bernstein_product`] of two scalar polynomials over any arithmetic of [`JetScalar`]: numbers, with the same
+/// bits as [`bernstein_product`], or ranges, whose products and quotients round outward, so that the coefficients
+/// over ranges hold those of the exact product (the quotient of the binomials is taken in the arithmetic).
+///
+/// # Preconditions
+/// As for [`bernstein_product`].
+///
+/// # Cost
+/// O(m · n) operations of the arithmetic, no allocation.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{Range, bernstein_product_of};
+///
+/// // (1 − s + s) · (1 − s + s) over ranges: the coefficients of 1, each a range that holds 1.
+/// let one = [Range::point(1.0), Range::point(1.0)];
+/// let mut out = [Range::point(0.0); 3];
+/// bernstein_product_of(&one, &one, &mut out);
+/// assert!(out.iter().all(|c| c.lo() <= 1.0 && 1.0 <= c.hi()));
+/// ```
+pub fn bernstein_product_of<S: JetScalar>(f: &[S], g: &[S], out: &mut [S]) {
+    let (m, n) = product_degrees(f.len(), g.len(), out.len());
+    for slot in out.iter_mut().take(m + n + 1) {
+        *slot = S::constant(0.0);
+    }
+    for (i, &fi) in f.iter().enumerate() {
+        for (j, &gj) in g.iter().enumerate() {
+            let (num, den) = product_weight(m, n, i, j);
+            let c = S::constant(num).over(S::constant(den));
+            out[i + j] = out[i + j].plus(gj.times(fi.times(c)));
+        }
+    }
+}
+
+/// The degrees (m, n) of two factors of `f` and `g` places and the check of the places `out` of their product.
+fn product_degrees(f: usize, g: usize, out: usize) -> (usize, usize) {
+    assert!(f > 0 && g > 0, "a product of polynomials in Bernstein form has factors");
+    let (m, n) = (f - 1, g - 1);
+    assert!(
+        out > m + n,
+        "the product of degree {} needs {} places, got {}",
+        m + n,
+        m + n + 1,
+        out
+    );
+    (m, n)
 }
 
 /// The value at `x` of the polynomial with the coefficients `power` in the power basis (`power[i]` belongs to xⁱ) and
@@ -519,6 +565,23 @@ mod tests {
             let x = k as f64 / 10.0;
             let product = bernstein_value_and_slope(&g, x).0 * bernstein_value_and_slope(&f, x).0;
             assert!((bernstein_value_and_slope(&out, x).0 - product).length() < 1e-14);
+        }
+    }
+
+    #[test]
+    fn a_product_over_ranges_holds_the_product_over_numbers_and_over_numbers_is_the_same() {
+        use crate::range::Range;
+        let f = [1.0, 3.0, 2.0];
+        let g = [0.1, -1.0 / 3.0];
+        let mut numbers = [0.0; 4];
+        bernstein_product(&f, &g, &mut numbers);
+        let mut same = [0.0; 4];
+        bernstein_product_of(&f, &g, &mut same);
+        assert_eq!(numbers, same);
+        let mut ranges = [Range::point(0.0); 4];
+        bernstein_product_of(&f.map(Range::point), &g.map(Range::point), &mut ranges);
+        for (r, x) in ranges.iter().zip(numbers) {
+            assert!(r.lo() <= x && x <= r.hi() && r.hi() - r.lo() <= 1e-15, "{r:?} {x}");
         }
     }
 

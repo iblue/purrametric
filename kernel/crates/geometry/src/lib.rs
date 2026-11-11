@@ -160,11 +160,12 @@ pub use periodic::{
     clamp_periodic, contains_angle, covers_period, periods_between, periods_from, periods_meeting, periods_up_to,
     representative_from, representative_in, representative_up_to, rest_of_period, unroll,
 };
+pub use pieces::PIECE_POINTS;
 pub use plane::Plane;
 pub use singularity::{C1_JOINT_ORDER, C2_JOINT_ORDER, Singularity, SingularityKind};
 pub use sinusoid2::Sinusoid2;
 pub use sphere::Sphere;
-pub use surface::{DISTANCE_LIPSCHITZ, Implicit, Surface};
+pub use surface::{Bounded, DISTANCE_LIPSCHITZ, Implicit, LEVEL_POINTS, Surface};
 pub use surface_curve::SurfaceCurve;
 pub use sweep_surface::{SWEEP_SPAN_ANGLE, SweepMotion, SweepSurface, Twist};
 pub use torus::Torus;

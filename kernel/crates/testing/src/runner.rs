@@ -458,6 +458,19 @@ impl TestRunner {
             .collect())
     }
 
+    /// Regenerates the part of `test` once without a trace and returns it, for a test that looks at its geometry (its
+    /// states through [`Part::state_before`], the current one through [`Part::current`]). Neither expectations nor
+    /// snapshots are checked: the run of the test does that.
+    ///
+    /// # Errors
+    /// A text for the developer if the part file cannot be read or is refused.
+    ///
+    /// # Cost
+    /// One regeneration of the part.
+    pub fn regenerated(&self, test: &PartTest) -> Result<Part, String> {
+        Ok(self.regenerate_measured(test, TraceLevel::Off)?.part)
+    }
+
     /// Reads the part of `test` and regenerates it once with the trace at `level` on the monotonic clock.
     fn regenerate_measured(&self, test: &PartTest, level: TraceLevel) -> Result<Regenerated, String> {
         let PartSource::File(path) = &test.source;

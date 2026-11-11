@@ -1,40 +1,36 @@
-//! The band of a function g of one variable: the closed set where |g| ≤ τ, decided by enclosures of g over parts of
-//! its range, and the result of each connected part of it. For the intersection of a curve with a surface, g the
-//! signed distance of the curve from the surface along its parameter and τ the tolerance: where the curve comes within
-//! the tolerance of the surface, it lies on it by the tolerance model, and what is left to decide is the structure of
-//! each part of the band, never a side of the noise.
+//! The band of a function g of one variable over a range: the closed set where |g| ≤ τ, decided by enclosures of g
+//! over parts of the range, and the result of each connected part of it. For the intersection of a curve with a
+//! surface, g the signed distance of the curve from the surface along its parameter and τ the tolerance: where the
+//! curve comes within the tolerance of the surface, it lies on it by the tolerance model, and what is left to decide is
+//! the structure of each part of the band, never a side of the noise.
 //!
 //! **Parts.** The range is halved, the left half first, until the caller's enclosure proves for a part ([`Verdict`])
 //! that g lies above τ or below −τ over it (no band there), within [−τ, τ] (band), that g is monotone over it, or that
 //! g″ keeps its sign over it (at most one extremum, the root of g′, which splits the part into two monotone ones). A
-//! monotone part is resolved by the exact values of g at its ends: each end lies below, in or above the band, and
-//! where the ends lie on different levels, the borders of the band between them are the roots of g ∓ τ. A part that
+//! monotone part is resolved by the exact values of g at its ends: g lies between them, so the part lies wholly in the
+//! band exactly where both values do; otherwise the borders of the band in it are the roots of g ∓ τ. A part that
 //! nothing proves when it is no wider than the width asked is undecided, and so is the band: the search fails there
-//! ([`BandError::Undecided`]).
+//! ([`BandError::Undecided`]), as it fails beyond [`BAND_MAX_PARTS`] parts and where a root search fails. A failure is
+//! never an empty result.
 //!
 //! **The borders belong to the band.** A value of g within the accuracy of ±τ counts as in the band, the closed set:
 //! the explicit treatment of a value that does not lie clearly on one side of the bound. Both readings describe the
 //! same set within the tolerance, and the rule fixes which one holds, so that a sweep of g across the bound changes the
 //! result once.
 //!
-//! **Beyond the range.** A part of the band that reaches an end of the range is followed beyond it, as far as g is
-//! defined (the outer range), until it meets a border: its result is a property of g, not of where the range ends (a
-//! curve that ends on a surface it touches touches it there, and one that ends where it crosses it crosses it). The
-//! search beyond an end grows by doubling from the length of the last piece; where it cannot decide a part there, the
-//! part of the band ends at the end of what was decided, as it would at an end of the outer range. The caller keeps
-//! what lies in its range.
+//! **Result per connected part of the band** ([`BandPart`]). A border is where g crosses −τ or +τ inside the range; an
+//! end of the range is no border. Only g over the range counts: nothing beyond it is evaluated.
 //!
-//! **Result per connected part of the band** ([`BandPart`]). A border is where g crosses −τ or +τ; an end of the range
-//! searched is no border.
-//!
+//! - The part covers the whole range: g lies within the band over it, a lying part.
 //! - Borders of both signs: a crossing, at the zero of g between them.
-//! - Otherwise, where g is proven monotone over the part (a passage through the band at an end of the range): a
-//!   crossing at its zero in the part, at the end where g lies there within the accuracy of zero; nothing where g ends
-//!   within the band before it reaches zero.
-//! - Otherwise, where g″ is proven not to vanish over the part: a touch at the extremum of g where g′ changes its sign
-//!   over the part, else the passage above.
-//! - Otherwise, and for a part that covers the whole range asked for, wherever its borders lie beyond it: the function
-//!   lies within the band over the part, a lying part.
+//! - Borders of one sign: a touch at the extremum of g where g″ is proven not to vanish over the part, a lying part
+//!   otherwise.
+//! - One border, the other side the end of the range (g within the band there): never nothing. A crossing at the zero
+//!   of g where g changes its sign over the part; otherwise, where g is proven monotone over the part, a crossing at
+//!   the end of the range (the curve ends on the surface within the tolerance); otherwise, where g″ is proven not to
+//!   vanish and the extremum lies in the part (g′ changes its sign over it, or vanishes at the end within the accuracy
+//!   over the width), a touch at the extremum; otherwise a lying part. So a sweep of the value of g at the end changes
+//!   the result exactly where it crosses ±τ.
 //!
 //! Nothing here compares a size of the band against a bound: what a part is follows from its borders and from what is
 //! proven of g over it.
@@ -42,7 +38,9 @@
 //! Decision: the result of a part from the borders and the proofs over the whole part, not from its length or from the
 //! depth of g. A short part of the band may be a lying part (a curve that leaves a surface where its curvature
 //! vanishes), a long one a touch (a flat curve along a curved surface whose curvatures differ). Rejected: a lying part
-//! only where the part is longer than a bound, which makes the result of a sweep jump at a bound that names nothing.
+//! only where the part is longer than a bound, which makes the result of a sweep jump at a bound that names nothing;
+//! following a part beyond an end of the range to find its other border, which makes the result depend on how far it
+//! is followed and evaluates g where it may not be defined.
 
 use std::cmp::Ordering;
 
@@ -64,30 +62,33 @@ pub enum Verdict {
     Within(Range),
     /// g′ does not vanish over the part: g is strictly monotone there.
     Monotone,
-    /// g″ does not vanish over the part: g′ is strictly monotone, so g has at most one extremum there.
-    Curved,
+    /// g″ does not vanish over the part and has the sign given (`Greater` or `Less`): g′ is strictly monotone, so g
+    /// has at most one extremum there.
+    Curved(Ordering),
     /// Nothing proven: the part is halved.
     Open,
 }
 
-/// The result of a connected part of the band, see the module.
+/// The result of a connected part of the band, see the module. A zone is the part of the band that holds the point,
+/// between its borders or an end of the range, found by root searches of g ∓ τ: a proven enclosure of where g lies
+/// within the band about the point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BandPart {
-    /// g crosses zero at `t`; `zone` is the part of the band about it.
+    /// g crosses zero at `t`, or the range ends at `t` within the band where g is monotone towards zero.
     Crossing {
-        /// The zero of g.
+        /// The zero of g, or the end of the range.
         t: f64,
         /// The part of the band that holds the crossing.
         zone: (f64, f64),
     },
-    /// g has its extremum at `t`, of the value `gap`, within the band; `zone` is the part of the band about it.
+    /// g has its extremum at `t` within the band; `zone` is the part of the band about it.
     Touch {
         /// The extremum of g.
         t: f64,
         /// The part of the band that holds the touch.
         zone: (f64, f64),
-        /// g at the extremum.
-        gap: f64,
+        /// A range that holds g at the extremum: its value widened by the accuracy.
+        gap: Range,
     },
     /// g lies within the band over [t0, t1], in the range `gap`.
     Lying {
@@ -95,7 +96,7 @@ pub enum BandPart {
         t0: f64,
         /// The end of the part.
         t1: f64,
-        /// A range that holds g over the part.
+        /// A range that holds g over the part: the hull of the enclosures of its pieces.
         gap: Range,
     },
 }
@@ -124,13 +125,27 @@ pub enum BandError {
     },
 }
 
-/// The most parts one search of the band visits before it gives up ([`BandError::PartLimit`]): 4,096. A part is cut
-/// where its enclosure cannot decide it; along a stretch that lies within the band the parts are as long as the
-/// enclosure stays within τ over them, about the length over which the enclosure of g gains τ, and about a crossing or
-/// a touch of the band they shrink with log₂ of the range over the width asked. A search that needs more cuts g into
-/// parts much shorter than its enclosures promise, a sign of an enclosure that does not converge; the limit bounds the
-/// work at some milliseconds. The same order as the places of one clip of a curve against a patch.
+/// The most parts one search of the band visits, and the most it halves to prove the sign of g″ over one part of the
+/// band, before it gives up ([`BandError::PartLimit`]): 4,096. A part is cut where its enclosure cannot decide it;
+/// along a stretch that lies within the band the parts are as long as the enclosure stays within τ over them, and
+/// about a crossing or a touch of the band they shrink with log₂ of the range over the width asked. A search that needs
+/// more cuts g into parts much shorter than its enclosures promise, a sign of an enclosure that does not converge; the
+/// limit bounds the work at some milliseconds. The same order as the places of one clip of a curve against a patch.
 pub const BAND_MAX_PARTS: usize = 4096;
+
+/// The bounds of one search of the band.
+///
+/// Invariant: `tau` > 0, `accuracy` ≥ 0, `width` > 0, all finite. Checked by [`Band::find`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BandBounds {
+    /// τ, the half width of the band, in the unit of g.
+    pub tau: f64,
+    /// The accuracy to which the caller's g gives g and its roots are refined: a value within it of ±τ counts as in the
+    /// band, of 0 as a zero.
+    pub accuracy: f64,
+    /// The width of a part below which an undecided part is not halved any more, in the unit of the parameter.
+    pub width: f64,
+}
 
 /// Where a value of g lies against the band.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +158,8 @@ enum Level {
     Above,
 }
 
-/// What lies beside a part of the band where it ends: a border at −τ or +τ, or an end of the range.
+/// What lies beside a part of the band where it ends: a border at −τ or +τ, an end of the range, or (while the
+/// stretches are joined) the next stretch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Border {
     /// g crosses −τ there.
@@ -159,15 +175,32 @@ enum Border {
 /// A piece of the range as the halving decides it, in ascending order.
 #[derive(Clone, Copy, Debug)]
 enum Piece {
-    /// g lies beyond the band over the part.
+    /// g lies beyond the band over the piece.
     Out,
     /// g lies within the band over [t0, t1], in the range.
     In { t0: f64, t1: f64, range: Range },
-    /// g is monotone over [a.0, b.0], with its values at both ends.
-    Monotone { a: (f64, f64), b: (f64, f64) },
+    /// g is monotone over [a.0, b.0], with its values at both ends, and the sign of g″ over it where a verdict proved
+    /// one.
+    Monotone {
+        a: (f64, f64),
+        b: (f64, f64),
+        curved: Option<Ordering>,
+    },
 }
 
-/// A stretch of the band within one piece, with what lies beside it and whether g is monotone over it.
+impl Piece {
+    /// The range of the parameter of a piece within the band; empty for one beyond it.
+    fn span(&self) -> Option<(f64, f64)> {
+        match *self {
+            Piece::Out => None,
+            Piece::In { t0, t1, .. } => Some((t0, t1)),
+            Piece::Monotone { a, b, .. } => Some((a.0, b.0)),
+        }
+    }
+}
+
+/// A stretch of the band within one piece, or several joined, with what lies beside it, whether g is monotone over it,
+/// and the pieces it was made of.
 #[derive(Clone, Copy, Debug)]
 struct Stretch {
     t0: f64,
@@ -175,124 +208,107 @@ struct Stretch {
     before: Border,
     after: Border,
     gap: Range,
-    /// The direction of g over the stretch where it is monotone there: `Greater` rising, `Less` falling.
+    /// The direction of g over the stretch where a verdict proved g′ ≠ 0 over all of it: `Greater` rising, `Less`
+    /// falling.
     monotone: Option<Ordering>,
-    /// The crossing of a monotone piece that passes the whole band, found with the piece: its zero and zone.
-    crossing: Option<(f64, (f64, f64))>,
+    /// The indices of the first and the last piece of the stretch.
+    pieces: (usize, usize),
 }
 
 /// The search of the band of a function of one variable.
 pub enum Band {}
 
 impl Band {
-    /// The connected parts of the band {|g| ≤ τ} of g over [lo, hi], each with its result, ascending (see the module);
-    /// a part that reaches an end of the range followed beyond it within `outer`.
+    /// The connected parts of the band {|g| ≤ τ} of g over [lo, hi], each with its result, ascending (see the module).
     ///
     /// # Parameters
-    /// - `range`: (lo, hi), the range of the parameter.
-    /// - `outer`: the range over which g is defined, at least `range`; a part of the band that reaches an end of
-    ///   `range` is followed into it. Equal to `range` where nothing lies beyond.
-    /// - `bounds`: (τ, the accuracy, the width): τ the half width of the band, in the unit of g; the accuracy to which
-    ///   `g` gives g and its roots are refined, a value within it of ±τ counts as in the band; the width of a part
-    ///   below which an undecided part is not halved any more, in the unit of the parameter.
+    /// - `range`: (lo, hi), the range of the parameter. Nothing outside it is evaluated.
+    /// - `bounds`: τ, the accuracy of g and the width below which an undecided part is not halved.
     /// - `verdict`: what an enclosure of g proves over a part [a, b] ([`Verdict`]). Called once per part.
     /// - `g`: g at t with its slope g′(t), exactly as far as the accuracy goes.
     /// - `slope`: g′ at t with its slope g″(t); the slope only proposes Newton steps of the search of an extremum, so a
     ///   rough one costs steps, not correctness.
     /// - `curved`: the sign of g″ where it is proven over the whole of [a, b], `Equal` where nothing is proven; asked
-    ///   for the parts of the band that need it, halved down to the width.
+    ///   for the pieces of a part of the band whose verdict did not prove it, halved down to the width.
     ///
     /// # Returns
-    /// The parts of the band in ascending order; empty where g stays beyond τ over the whole range. A part that was
-    /// followed beyond the range may lie partly or wholly outside it.
+    /// The parts of the band in ascending order; empty where g stays beyond τ over the whole range.
     ///
     /// # Preconditions
-    /// lo < hi, both finite; `outer` holds [lo, hi], its ends finite or infinite; τ > 0, accuracy ≥ 0, width > 0;
-    /// every verdict holds for g (a verdict that does not is a bug of the caller, and a part of the band may be lost).
+    /// lo < hi, both finite; the bounds hold their invariant; every verdict holds for g (a verdict that does not is a
+    /// bug of the caller, and a part of the band may be lost).
     ///
     /// # Errors
     /// [`BandError::Undecided`] where no verdict decides a part of at most the width; [`BandError::PartLimit`] beyond
-    /// [`BAND_MAX_PARTS`] parts within the range; [`BandError::NotConverged`] where a root search fails, only for values
-    /// that are not numbers. Beyond the range none: the part of the band ends where the search there stops.
+    /// [`BAND_MAX_PARTS`] parts, also in the proof of the sign of g″ over a part of the band;
+    /// [`BandError::NotConverged`] where a root search fails, only for values that are not numbers.
     ///
     /// # Cost
     /// One verdict per part visited; two values of g per monotone part (one shared with its neighbour), a search of a
-    /// root of g′ per curved part, of g per crossing and of g ∓ τ per border of another part; per part of the band
-    /// without a border of each sign the proofs of `curved`, from the whole part down to the width; beyond an end of the
-    /// range, the parts of about log₂ of the reach of the band beyond it over the last piece. A few allocations for the
-    /// pieces and the result.
+    /// root of g′ per curved part, of g ∓ τ per border and of g or g′ per point; the proofs of `curved` over the pieces
+    /// of a part of the band without borders of both signs where no verdict proved it. A few allocations for the pieces
+    /// and the result.
     ///
     /// # Examples
     /// ```
-    /// use pm_numerics::{Band, BandPart, Range, Verdict};
+    /// use pm_numerics::{Band, BandBounds, BandPart, Verdict};
     ///
     /// // g(t) = t² − 0.25 over [−1, 1] with τ = 0.5: a parabola that dips 0.25 below zero, within the band from
-    /// // −√0.75 to √0.75 and above it beyond. g″ = 2 everywhere: one touch at t = 0 with the gap −0.25.
+    /// // −√0.75 to √0.75 and above it beyond. g″ = 2 everywhere: one touch at t = 0.
     /// let tau = 0.5;
-    /// let g = |t: f64| (t * t - 0.25, 2.0 * t);
     /// let verdict = |a: f64, b: f64| {
-    ///     // The least t² over [a, b]: 0 where the part holds 0, else the smaller square. g″ = 2 > 0 everywhere.
+    ///     // The least t² over [a, b]: 0 where the part holds 0, else the smaller square.
     ///     let low = if a <= 0.0 && b >= 0.0 { 0.0 } else { (a * a).min(b * b) };
-    ///     if low - 0.25 > tau { Verdict::Above } else { Verdict::Curved }
+    ///     if low - 0.25 > tau { Verdict::Above } else { Verdict::Curved(std::cmp::Ordering::Greater) }
     /// };
+    /// let bounds = BandBounds { tau, accuracy: 1e-12, width: 1e-6 };
     /// let parts = Band::find(
     ///     (-1.0, 1.0),
-    ///     (-1.0, 1.0),
-    ///     (tau, 1e-12, 1e-6),
+    ///     bounds,
     ///     verdict,
-    ///     g,
+    ///     |t| (t * t - 0.25, 2.0 * t),
     ///     |t| (2.0 * t, 2.0),
     ///     |_, _| std::cmp::Ordering::Greater,
     /// )
     /// .expect("g is decided everywhere");
     /// assert_eq!(parts.len(), 1);
     /// let BandPart::Touch { t, gap, zone } = parts[0] else { panic!("a touch") };
-    /// assert!(t.abs() < 1e-9 && (gap + 0.25).abs() < 1e-12);
+    /// assert!(t.abs() < 1e-9 && gap.lo() <= -0.25 && gap.hi() >= -0.25);
     /// assert!((zone.0 + 0.75f64.sqrt()).abs() < 1e-9 && (zone.1 - 0.75f64.sqrt()).abs() < 1e-9);
     /// ```
     pub fn find(
         range: (f64, f64),
-        outer: (f64, f64),
-        bounds: (f64, f64, f64),
+        bounds: BandBounds,
         mut verdict: impl FnMut(f64, f64) -> Verdict,
         g: impl Fn(f64) -> (f64, f64),
         slope: impl Fn(f64) -> (f64, f64),
-        curved: impl FnMut(f64, f64) -> Ordering,
+        mut curved: impl FnMut(f64, f64) -> Ordering,
     ) -> Result<Vec<BandPart>, BandError> {
         let (lo, hi) = range;
-        let (tau, accuracy, width) = bounds;
+        let BandBounds { tau, accuracy, width } = bounds;
         assert!(
             lo < hi && lo.is_finite() && hi.is_finite(),
             "a band is sought over a finite range lo < hi, got [{lo}, {hi}]"
         );
         assert!(
-            outer.0 <= lo && hi <= outer.1,
-            "the outer range of a band holds its range, got {outer:?} and [{lo}, {hi}]"
+            tau > 0.0 && accuracy >= 0.0 && width > 0.0 && tau.is_finite() && accuracy.is_finite() && width.is_finite(),
+            "a band needs a finite τ > 0, accuracy ≥ 0 and width > 0, got {bounds:?}"
         );
-        assert!(
-            tau > 0.0 && accuracy >= 0.0 && width > 0.0,
-            "a band needs τ > 0, an accuracy ≥ 0 and a width > 0, got {tau}, {accuracy} and {width}"
-        );
-        let mut search = Search {
-            range,
+        let search = Search {
             lo,
             hi,
             tau,
             accuracy,
             width,
         };
-        let mut pieces = search.pieces((lo, hi), &mut verdict, &g, &slope)?;
-        search.beyond(&mut pieces, outer, &mut verdict, &g, &slope);
+        let pieces = search.pieces(&mut verdict, &g, &slope)?;
         let stretches = search.stretches(&pieces, &g)?;
-        search.parts(&stretches, &g, &slope, curved)
+        search.parts(&stretches, &pieces, &g, &slope, &mut curved)
     }
 }
 
 /// The constants of one search.
 struct Search {
-    /// The range asked for.
-    range: (f64, f64),
-    /// The range searched: the range asked for, grown where a part of the band was followed beyond it.
     lo: f64,
     hi: f64,
     tau: f64,
@@ -312,70 +328,10 @@ impl Search {
         }
     }
 
-    /// True if the band goes on beyond the start (`at_end` false) or the end of the pieces `pieces`: the piece there
-    /// lies within the band, or is monotone with its value there in it.
-    fn open_at(&self, pieces: &[Piece], at_end: bool) -> bool {
-        let piece = if at_end { pieces.last() } else { pieces.first() };
-        match piece {
-            Some(Piece::In { .. }) => true,
-            Some(Piece::Monotone { a, b }) => self.level(if at_end { b.1 } else { a.1 }) == Level::In,
-            Some(Piece::Out) | None => false,
-        }
-    }
-
-    /// The length of the piece at the start (`at_end` false) or the end of `pieces`; the whole range where it is beyond
-    /// the band.
-    fn length_at(&self, pieces: &[Piece], at_end: bool) -> f64 {
-        let piece = if at_end { pieces.last() } else { pieces.first() };
-        match piece {
-            Some(Piece::In { t0, t1, .. }) => t1 - t0,
-            Some(Piece::Monotone { a, b }) => b.0 - a.0,
-            Some(Piece::Out) | None => self.hi - self.lo,
-        }
-    }
-
-    /// The pieces `pieces` of the range extended beyond its ends into `outer` while the band goes on there (see the
-    /// module): by steps that double from the length of the last piece, each searched alone; a step that cannot be
-    /// decided ends the extension. The range of the search becomes what was searched.
-    fn beyond(
-        &mut self,
-        pieces: &mut Vec<Piece>,
-        outer: (f64, f64),
-        verdict: &mut impl FnMut(f64, f64) -> Verdict,
-        g: &impl Fn(f64) -> (f64, f64),
-        slope: &impl Fn(f64) -> (f64, f64),
-    ) {
-        for at_end in [false, true] {
-            let mut step = self.length_at(pieces, at_end);
-            loop {
-                let (from, to) = if at_end {
-                    (self.hi, (self.hi + step).min(outer.1))
-                } else {
-                    ((self.lo - step).max(outer.0), self.lo)
-                };
-                if from >= to || !self.open_at(pieces, at_end) {
-                    break;
-                }
-                let Ok(more) = self.pieces((from, to), verdict, g, slope) else {
-                    break;
-                };
-                if at_end {
-                    pieces.extend(more);
-                    self.hi = to;
-                } else {
-                    pieces.splice(0..0, more);
-                    self.lo = from;
-                }
-                step *= 2.0;
-            }
-        }
-    }
-
-    /// The pieces of [lo, hi] in ascending order, each decided by a verdict; a curved part split at the extremum of g
-    /// into monotone pieces.
+    /// The pieces of the range in ascending order, each decided by a verdict; a curved part split at the extremum of
+    /// g into monotone pieces.
     fn pieces(
         &self,
-        (lo, hi): (f64, f64),
         verdict: &mut impl FnMut(f64, f64) -> Verdict,
         g: &impl Fn(f64) -> (f64, f64),
         slope: &impl Fn(f64) -> (f64, f64),
@@ -387,7 +343,7 @@ impl Search {
             Some((s, v)) if s == t => v,
             _ => g(t).0,
         };
-        let mut stack = vec![(lo, hi)];
+        let mut stack = vec![(self.lo, self.hi)];
         let mut visited = 0usize;
         while let Some((a, b)) = stack.pop() {
             visited += 1;
@@ -401,13 +357,18 @@ impl Search {
                 Verdict::Monotone => {
                     let (va, vb) = (value(last, a), g(b).0);
                     last = Some((b, vb));
-                    pieces.push(Piece::Monotone { a: (a, va), b: (b, vb) });
+                    pieces.push(Piece::Monotone {
+                        a: (a, va),
+                        b: (b, vb),
+                        curved: None,
+                    });
                 }
-                Verdict::Curved => {
+                Verdict::Curved(sign) => {
                     let (sa, sb) = (slope(a), slope(b));
                     let va = value(last, a);
                     let vb = g(b).0;
                     last = Some((b, vb));
+                    let curved = Some(sign);
                     let extremum = if Roots::brackets(sa.0, sb.0) {
                         let t = Roots::find_in_from(slope, (a, sa), (b, sb), 0.0)
                             .map_err(|_| BandError::NotConverged { t0: a, t1: b })?;
@@ -418,10 +379,22 @@ impl Search {
                     match extremum {
                         Some(t) => {
                             let vt = g(t).0;
-                            pieces.push(Piece::Monotone { a: (a, va), b: (t, vt) });
-                            pieces.push(Piece::Monotone { a: (t, vt), b: (b, vb) });
+                            pieces.push(Piece::Monotone {
+                                a: (a, va),
+                                b: (t, vt),
+                                curved,
+                            });
+                            pieces.push(Piece::Monotone {
+                                a: (t, vt),
+                                b: (b, vb),
+                                curved,
+                            });
                         }
-                        None => pieces.push(Piece::Monotone { a: (a, va), b: (b, vb) }),
+                        None => pieces.push(Piece::Monotone {
+                            a: (a, va),
+                            b: (b, vb),
+                            curved,
+                        }),
                     }
                 }
                 Verdict::Open => {
@@ -458,11 +431,12 @@ impl Search {
         Roots::find_in(shifted, a, b, self.accuracy).map_err(|_| BandError::NotConverged { t0: a, t1: b })
     }
 
-    /// The stretches of the band of the pieces `pieces`, in ascending order, with what lies beside each.
+    /// The stretches of the band of the pieces `pieces`, in ascending order, with what lies beside each: a monotone
+    /// piece lies wholly in the band where both its values do, and otherwise between its borders.
     fn stretches(&self, pieces: &[Piece], g: &impl Fn(f64) -> (f64, f64)) -> Result<Vec<Stretch>, BandError> {
         let mut out: Vec<Stretch> = Vec::new();
         let tau = self.tau;
-        for piece in pieces {
+        for (k, piece) in pieces.iter().enumerate() {
             match *piece {
                 Piece::Out => {}
                 Piece::In { t0, t1, range } => out.push(Stretch {
@@ -472,39 +446,43 @@ impl Search {
                     after: Border::Open,
                     gap: range,
                     monotone: None,
-                    crossing: None,
+                    pieces: (k, k),
                 }),
-                Piece::Monotone { a, b } => {
+                Piece::Monotone { a, b, curved } => {
                     let (la, lb) = (self.level(a.1), self.level(b.1));
-                    let direction = if b.1 > a.1 { Ordering::Greater } else { Ordering::Less };
-                    if let (Level::Below, Level::Above) | (Level::Above, Level::Below) = (la, lb) {
-                        out.push(self.passing(g, a, b, (la, lb))?);
+                    if la == lb && la != Level::In {
                         continue;
                     }
-                    let side = |level: Level| match level {
-                        Level::Below => -tau,
-                        Level::Above | Level::In => tau,
+                    let direction = if b.1 > a.1 { Ordering::Greater } else { Ordering::Less };
+                    let bound = |level: Level| if level == Level::Below { -tau } else { tau };
+                    let (t0, before, v0) = match la {
+                        Level::In => (a.0, Border::Open, a.1),
+                        Level::Below => (self.border(g, a, b, -tau)?, Border::Below, -tau),
+                        Level::Above => (self.border(g, a, b, tau)?, Border::Above, tau),
                     };
-                    let (t0, before) = match la {
-                        Level::In => (a.0, Border::Open),
-                        Level::Below | Level::Above if la == lb => continue,
-                        Level::Below => (self.border(g, a, b, side(la))?, Border::Below),
-                        Level::Above => (self.border(g, a, b, side(la))?, Border::Above),
+                    let (t1, after, v1) = match lb {
+                        Level::In => (b.0, Border::Open, b.1),
+                        Level::Below | Level::Above => {
+                            let level = bound(lb);
+                            let border = if lb == Level::Below {
+                                Border::Below
+                            } else {
+                                Border::Above
+                            };
+                            (self.border(g, a, b, level)?, border, level)
+                        }
                     };
-                    let (t1, after) = match lb {
-                        Level::In => (b.0, Border::Open),
-                        Level::Below => (self.border(g, a, b, side(lb))?, Border::Below),
-                        Level::Above => (self.border(g, a, b, side(lb))?, Border::Above),
-                    };
-                    let clip = |v: f64| v.clamp(-tau, tau);
                     out.push(Stretch {
                         t0,
                         t1,
                         before,
                         after,
-                        gap: Range::spanning(clip(a.1), clip(b.1)),
-                        monotone: Some(direction),
-                        crossing: None,
+                        gap: Range::spanning(v0, v1)
+                            .union(Range::around(v0, self.accuracy))
+                            .union(Range::around(v1, self.accuracy)),
+                        // Proven monotone only where a verdict said so: a piece cut at an extremum has g′ = 0 there.
+                        monotone: curved.is_none().then_some(direction),
+                        pieces: (k, k),
                     });
                 }
             }
@@ -512,47 +490,15 @@ impl Search {
         Ok(out)
     }
 
-    /// The stretch of a monotone piece from one side of the band to the other, levels `levels` at its ends `a` and `b`
-    /// (with the values of g there): a crossing by itself, at the zero of g, found by one search. Its zone reaches τ /
-    /// |g′| to each side of the zero, the first order of the borders, clipped to the piece: the uncertainty of the place
-    /// of a crossing, without a search for each border.
-    fn passing(
-        &self,
-        g: &impl Fn(f64) -> (f64, f64),
-        a: (f64, f64),
-        b: (f64, f64),
-        levels: (Level, Level),
-    ) -> Result<Stretch, BandError> {
-        let t = Roots::find_in(g, a.0, b.0, self.accuracy).map_err(|_| BandError::NotConverged { t0: a.0, t1: b.0 })?;
-        let slope = g(t).1.abs();
-        let reach = if slope > 0.0 { self.tau / slope } else { f64::INFINITY };
-        let zone = ((t - reach).max(a.0), (t + reach).min(b.0));
-        let border = |level: Level| {
-            if level == Level::Below {
-                Border::Below
-            } else {
-                Border::Above
-            }
-        };
-        Ok(Stretch {
-            t0: zone.0,
-            t1: zone.1,
-            before: border(levels.0),
-            after: border(levels.1),
-            gap: Range::new(-self.tau, self.tau),
-            monotone: Some(if b.1 > a.1 { Ordering::Greater } else { Ordering::Less }),
-            crossing: Some((t, zone)),
-        })
-    }
-
     /// The parts of the band from its stretches: those that meet where both go on joined, an open side at an end of
     /// the range its end, and each part decided as the module describes.
     fn parts(
         &self,
         stretches: &[Stretch],
+        pieces: &[Piece],
         g: &impl Fn(f64) -> (f64, f64),
         slope: &impl Fn(f64) -> (f64, f64),
-        mut curved: impl FnMut(f64, f64) -> Ordering,
+        curved: &mut impl FnMut(f64, f64) -> Ordering,
     ) -> Result<Vec<BandPart>, BandError> {
         let mut joined: Vec<Stretch> = Vec::new();
         for s in stretches {
@@ -561,6 +507,7 @@ impl Search {
                     last.t1 = s.t1;
                     last.after = s.after;
                     last.gap = last.gap.union(s.gap);
+                    last.pieces.1 = s.pieces.1;
                     last.monotone = match (last.monotone, s.monotone) {
                         (Some(x), Some(y)) if x == y => Some(x),
                         _ => None,
@@ -587,7 +534,7 @@ impl Search {
                     self.beside(g, part.t1)
                 };
             }
-            if let Some(decided) = self.decided(&part, g, slope, &mut curved)? {
+            if let Some(decided) = self.decided(&part, pieces, g, slope, curved)? {
                 parts.push(decided);
             }
         }
@@ -600,11 +547,12 @@ impl Search {
         if g(t).0 < 0.0 { Border::Below } else { Border::Above }
     }
 
-    /// The result of the part of the band `part`, see the module; empty where g passes the band without reaching
-    /// zero in the range.
+    /// The result of the part of the band `part`, see the module; empty only for a part of no width between borders
+    /// of both signs, which the pieces beside it decide.
     fn decided(
         &self,
         part: &Stretch,
+        pieces: &[Piece],
         g: &impl Fn(f64) -> (f64, f64),
         slope: &impl Fn(f64) -> (f64, f64),
         curved: &mut impl FnMut(f64, f64) -> Ordering,
@@ -615,53 +563,74 @@ impl Search {
             t1: part.t1,
             gap: part.gap,
         };
-        if part.t0 <= self.range.0 && part.t1 >= self.range.1 {
-            // The function lies within the band over the whole range asked for: whatever it does beyond, over the
-            // range it lies, as the borders of the part lie outside it.
+        if part.t0 == self.lo && part.t1 == self.hi {
             return Ok(Some(lying));
         }
         if part.t0 >= part.t1 {
-            // A part of no width: g reaches a border at its extremum and turns back, a touch with the gap ±τ; the
-            // borders belong to the band.
-            return Ok(match (part.before, part.after) {
-                (Border::Below, Border::Below) | (Border::Above, Border::Above) => Some(BandPart::Touch {
-                    t: part.t0,
-                    zone,
-                    gap: g(part.t0).0,
-                }),
-                _ => None,
-            });
-        }
-        if let Some((t, zone)) = part.crossing {
-            return Ok(Some(BandPart::Crossing { t, zone }));
+            // A part of no width: g reaches a border at its extremum and turns back, a touch with the gap ±τ (the
+            // borders belong to the band); or it reaches the band just at an end of the range, a part at the end.
+            return match (part.before, part.after) {
+                (Border::Below, Border::Below) | (Border::Above, Border::Above) => {
+                    Ok(Some(self.touch(g, part.t0, zone)))
+                }
+                (Border::End, _) | (_, Border::End) => self.at_end(part, pieces, g, slope, curved).map(Some),
+                _ => Ok(None),
+            };
         }
         match (part.before, part.after) {
-            (Border::Below, Border::Above) | (Border::Above, Border::Below) => {
-                return self.crossing(g, zone).map(Some);
+            (Border::Below, Border::Above) | (Border::Above, Border::Below) => self.crossing(g, zone).map(Some),
+            (Border::Below, Border::Below) | (Border::Above, Border::Above) => {
+                if self.curved_over(part, pieces, curved)? == Ordering::Equal {
+                    return Ok(Some(lying));
+                }
+                Ok(Some(match self.extremum(slope, zone, None)? {
+                    Some(t) => self.touch(g, t, zone),
+                    None => lying,
+                }))
             }
-            (Border::End, Border::End) => return Ok(Some(lying)),
-            _ => {}
+            (Border::End, _) | (_, Border::End) => self.at_end(part, pieces, g, slope, curved).map(Some),
+            (Border::Open, _) | (_, Border::Open) => {
+                unreachable!("every open side of a part is closed before it is decided")
+            }
         }
-        if part.monotone.is_some() {
-            return self.passage(g, zone);
-        }
-        let sign = self.curved_over(part.t0, part.t1, curved);
-        if sign == Ordering::Equal {
-            return Ok(Some(lying));
-        }
-        let (sa, sb) = (slope(part.t0), slope(part.t1));
-        if Roots::brackets(sa.0, sb.0) {
-            let t =
-                Roots::find_in_from(slope, (part.t0, sa), (part.t1, sb), 0.0).map_err(|_| BandError::NotConverged {
-                    t0: part.t0,
-                    t1: part.t1,
-                })?;
-            return Ok(Some(BandPart::Touch { t, zone, gap: g(t).0 }));
-        }
-        self.passage(g, zone)
     }
 
-    /// The crossing of a part of the band whose borders lie on both sides: the zero of g between them.
+    /// The result of a part of the band with a border on one side and the end of the range on the other (see the
+    /// module): never nothing.
+    fn at_end(
+        &self,
+        part: &Stretch,
+        pieces: &[Piece],
+        g: &impl Fn(f64) -> (f64, f64),
+        slope: &impl Fn(f64) -> (f64, f64),
+        curved: &mut impl FnMut(f64, f64) -> Ordering,
+    ) -> Result<BandPart, BandError> {
+        let zone = (part.t0, part.t1);
+        let end = if part.after == Border::End { part.t1 } else { part.t0 };
+        let (va, vb) = (g(part.t0), g(part.t1));
+        if Roots::brackets(va.0, vb.0) {
+            return self.crossing(g, zone);
+        }
+        if part.monotone.is_some() {
+            return Ok(BandPart::Crossing { t: end, zone });
+        }
+        let sign = self.curved_over(part, pieces, curved)?;
+        if sign == Ordering::Equal {
+            return Ok(BandPart::Lying {
+                t0: part.t0,
+                t1: part.t1,
+                gap: part.gap,
+            });
+        }
+        match self.extremum(slope, zone, Some(end))? {
+            Some(t) => Ok(self.touch(g, t, zone)),
+            // g″ keeps its sign and g′ does not change it over the part: g is monotone over it.
+            None => Ok(BandPart::Crossing { t: end, zone }),
+        }
+    }
+
+    /// The crossing of a part of the band whose borders lie on both sides, or of a part at an end of the range over
+    /// which g changes its sign: the zero of g in it.
     fn crossing(&self, g: &impl Fn(f64) -> (f64, f64), zone: (f64, f64)) -> Result<BandPart, BandError> {
         let (a, b) = zone;
         let (va, vb) = (g(a), g(b));
@@ -676,47 +645,91 @@ impl Search {
         Ok(BandPart::Crossing { t, zone })
     }
 
-    /// A part of the band over which g is monotone and that reaches an end of the range: a crossing where g changes
-    /// its sign over it or lies within the accuracy of zero at an end of it, nothing otherwise.
-    fn passage(&self, g: &impl Fn(f64) -> (f64, f64), zone: (f64, f64)) -> Result<Option<BandPart>, BandError> {
-        let (a, b) = zone;
-        let (va, vb) = (g(a), g(b));
-        if Roots::brackets(va.0, vb.0) {
-            let t = Roots::find_in_from(g, (a, va), (b, vb), self.accuracy)
-                .map_err(|_| BandError::NotConverged { t0: a, t1: b })?;
-            return Ok(Some(BandPart::Crossing { t, zone }));
+    /// The touch at the extremum t of a part of the band, with the value of g there widened by the accuracy.
+    fn touch(&self, g: &impl Fn(f64) -> (f64, f64), t: f64, zone: (f64, f64)) -> BandPart {
+        BandPart::Touch {
+            t,
+            zone,
+            gap: Range::around(g(t).0, self.accuracy),
         }
-        let at_zero = |v: f64| classify(v, self.accuracy) == Comparison::Within;
-        Ok(match (at_zero(va.0), at_zero(vb.0)) {
-            (true, _) => Some(BandPart::Crossing { t: a, zone }),
-            (false, true) => Some(BandPart::Crossing { t: b, zone }),
-            (false, false) => None,
-        })
     }
 
-    /// The sign of g″ where `curved` proves it over the whole of [a, b], the interval halved down to the width where a
-    /// part is not proven; `Equal` where a part at the width is not proven or two parts have different signs.
-    fn curved_over(&self, a: f64, b: f64, curved: &mut impl FnMut(f64, f64) -> Ordering) -> Ordering {
+    /// The extremum of g in the part `zone` over which g″ keeps its sign: the root of g′ where it changes its sign
+    /// over the part; at `end`, an end of the range, where g′ vanishes there within the accuracy over the width (the
+    /// change of g over the narrowest part is below the accuracy); empty otherwise.
+    fn extremum(
+        &self,
+        slope: &impl Fn(f64) -> (f64, f64),
+        (a, b): (f64, f64),
+        end: Option<f64>,
+    ) -> Result<Option<f64>, BandError> {
+        let (sa, sb) = (slope(a), slope(b));
+        if Roots::brackets(sa.0, sb.0) {
+            let t = Roots::find_in_from(slope, (a, sa), (b, sb), 0.0)
+                .map_err(|_| BandError::NotConverged { t0: a, t1: b })?;
+            return Ok(Some(t));
+        }
+        Ok(end.filter(|&e| classify(slope(e).0 * self.width, self.accuracy) == Comparison::Within))
+    }
+
+    /// The sign of g″ over the part `part` where it is proven over all of it, from the verdicts of its pieces where
+    /// they proved it and from `curved` over the others, each halved down to the width where it is not proven;
+    /// `Equal` where a piece at the width is not proven or two pieces have different signs.
+    ///
+    /// # Errors
+    /// [`BandError::PartLimit`] beyond [`BAND_MAX_PARTS`] proofs.
+    fn curved_over(
+        &self,
+        part: &Stretch,
+        pieces: &[Piece],
+        curved: &mut impl FnMut(f64, f64) -> Ordering,
+    ) -> Result<Ordering, BandError> {
         let mut sign = Ordering::Equal;
-        let mut stack = vec![(a, b)];
-        let mut visited = 0usize;
-        while let Some((c, d)) = stack.pop() {
-            visited += 1;
-            if visited > BAND_MAX_PARTS {
-                return Ordering::Equal;
+        let agree = |s: Ordering, sign: &mut Ordering| {
+            if *sign == Ordering::Equal || s == *sign {
+                *sign = s;
+                true
+            } else {
+                false
             }
-            match curved(c, d) {
-                Ordering::Equal if d - c <= self.width => return Ordering::Equal,
-                Ordering::Equal => {
-                    let m = c + (d - c) / 2.0;
-                    stack.push((m, d));
-                    stack.push((c, m));
+        };
+        let mut visited = 0usize;
+        for piece in &pieces[part.pieces.0..=part.pieces.1] {
+            let Some((p0, p1)) = piece.span() else {
+                continue;
+            };
+            let (c0, c1) = (p0.max(part.t0), p1.min(part.t1));
+            if c0 >= c1 {
+                continue;
+            }
+            if let Piece::Monotone { curved: Some(s), .. } = piece {
+                if !agree(*s, &mut sign) {
+                    return Ok(Ordering::Equal);
                 }
-                s if sign == Ordering::Equal || s == sign => sign = s,
-                _ => return Ordering::Equal,
+                continue;
+            }
+            let mut stack = vec![(c0, c1)];
+            while let Some((c, d)) = stack.pop() {
+                visited += 1;
+                if visited > BAND_MAX_PARTS {
+                    return Err(BandError::PartLimit { t: c });
+                }
+                match curved(c, d) {
+                    Ordering::Equal if d - c <= self.width => return Ok(Ordering::Equal),
+                    Ordering::Equal => {
+                        let m = c + (d - c) / 2.0;
+                        stack.push((m, d));
+                        stack.push((c, m));
+                    }
+                    s => {
+                        if !agree(s, &mut sign) {
+                            return Ok(Ordering::Equal);
+                        }
+                    }
+                }
             }
         }
-        sign
+        Ok(sign)
     }
 }
 
@@ -742,65 +755,86 @@ mod tests {
                 Verdict::Within(r)
             } else if slope(a, b).lo() > 0.0 || slope(a, b).hi() < 0.0 {
                 Verdict::Monotone
-            } else if bend(a, b).lo() > 0.0 || bend(a, b).hi() < 0.0 {
-                Verdict::Curved
+            } else if bend(a, b).lo() > 0.0 {
+                Verdict::Curved(Ordering::Greater)
+            } else if bend(a, b).hi() < 0.0 {
+                Verdict::Curved(Ordering::Less)
             } else {
                 Verdict::Open
             }
         }
     }
 
-    /// The parabola g = t² + c over [−1, 1] with τ, searched with exact enclosures.
-    fn parabola(c: f64, tau: f64) -> Result<Vec<BandPart>, BandError> {
-        let squares = |a: f64, b: f64| {
-            let low = if a <= 0.0 && b >= 0.0 { 0.0 } else { (a * a).min(b * b) };
-            Range::new(low, (a * a).max(b * b))
-        };
+    /// The bounds of most tests: τ = 10⁻³, an accuracy far below it and a fine width.
+    fn bounds(tau: f64) -> BandBounds {
+        BandBounds {
+            tau,
+            accuracy: 1e-13,
+            width: 1e-9,
+        }
+    }
+
+    /// The squares of [a, b]: from 0 where it holds 0, else from the smaller square, to the larger.
+    fn squares(a: f64, b: f64) -> Range {
+        let low = if a <= 0.0 && b >= 0.0 { 0.0 } else { (a * a).min(b * b) };
+        Range::new(low, (a * a).max(b * b))
+    }
+
+    /// The parabola g = s · (t² + c) over [lo, hi] with τ, searched with exact enclosures: s = 1 a minimum, s = −1 a
+    /// maximum.
+    fn parabola(c: f64, s: f64, tau: f64, (lo, hi): (f64, f64)) -> Result<Vec<BandPart>, BandError> {
         Band::find(
-            (-1.0, 1.0),
-            (-1.0, 1.0),
-            (tau, 1e-13, 1e-9),
+            (lo, hi),
+            bounds(tau),
             verdict_of(
                 tau,
                 move |a, b| {
-                    let s = squares(a, b);
-                    Range::new(s.lo() + c, s.hi() + c)
+                    let q = squares(a, b);
+                    Range::spanning(s * (q.lo() + c), s * (q.hi() + c))
                 },
-                |a, b| Range::new(2.0 * a, 2.0 * b),
-                |_, _| Range::point(2.0),
+                move |a, b| Range::spanning(s * 2.0 * a, s * 2.0 * b),
+                move |_, _| Range::point(2.0 * s),
             ),
-            move |t| (t * t + c, 2.0 * t),
-            |t| (2.0 * t, 2.0),
-            |_, _| Ordering::Greater,
+            move |t| (s * (t * t + c), s * 2.0 * t),
+            move |t| (s * 2.0 * t, s * 2.0),
+            move |_, _| if s > 0.0 { Ordering::Greater } else { Ordering::Less },
         )
     }
 
     #[test]
     fn a_parabola_beyond_the_band_has_none_and_one_reaching_it_touches() {
         let tau = 1e-3;
-        assert_eq!(parabola(2.0 * tau, tau).expect("decided"), Vec::new());
+        assert_eq!(parabola(2.0 * tau, 1.0, tau, (-1.0, 1.0)).expect("decided"), Vec::new());
         for c in [tau, 0.5 * tau, 0.0, -0.5 * tau, -tau] {
-            let parts = parabola(c, tau).expect("decided");
-            assert_eq!(parts.len(), 1, "{c}: {parts:?}");
-            let BandPart::Touch { t, gap, .. } = parts[0] else {
-                panic!("{c}: {parts:?}")
-            };
-            assert!(t.abs() < 1e-9 && (gap - c).abs() < 1e-12, "{c}: {parts:?}");
+            for s in [1.0, -1.0] {
+                // s = −1: the same as a maximum, the touch from below.
+                let parts = parabola(c, s, tau, (-1.0, 1.0)).expect("decided");
+                assert_eq!(parts.len(), 1, "{c} {s}: {parts:?}");
+                let BandPart::Touch { t, gap, .. } = parts[0] else {
+                    panic!("{c} {s}: {parts:?}")
+                };
+                assert!(
+                    t.abs() < 1e-9 && gap.lo() <= s * c && s * c <= gap.hi(),
+                    "{c} {s}: {parts:?}"
+                );
+            }
         }
     }
 
     #[test]
-    fn a_parabola_through_the_band_crosses_twice() {
+    fn a_parabola_through_the_band_crosses_twice_rising_and_falling() {
         let tau = 1e-3;
-        let parts = parabola(-0.25, tau).expect("decided");
-        assert_eq!(parts.len(), 2, "{parts:?}");
-        for (part, root) in parts.iter().zip([-0.5, 0.5]) {
-            let BandPart::Crossing { t, zone } = *part else {
-                panic!("{parts:?}")
-            };
-            assert!((t - root).abs() < 1e-9, "{parts:?}");
-            // The zone reaches from g = −τ to g = τ: τ / |g′| to each side, |g′| = 1 there.
-            assert!((zone.1 - zone.0 - 2.0 * tau).abs() < 1e-5, "{zone:?}");
+        for s in [1.0, -1.0] {
+            let parts = parabola(-0.25, s, tau, (-1.0, 1.0)).expect("decided");
+            assert_eq!(parts.len(), 2, "{parts:?}");
+            for (part, root) in parts.iter().zip([-0.5, 0.5]) {
+                let BandPart::Crossing { t, zone } = *part else {
+                    panic!("{parts:?}")
+                };
+                assert!((t - root).abs() < 1e-9, "{parts:?}");
+                // The zone reaches from g = −τ to g = τ, the borders found: τ / |g′| to each side, |g′| = 1 there.
+                assert!((zone.1 - zone.0 - 2.0 * tau).abs() < 1e-5, "{zone:?}");
+            }
         }
     }
 
@@ -812,7 +846,7 @@ mod tests {
         let mut kinds = Vec::new();
         for k in -16..=16 {
             let c = f64::from(k) * tau / 8.0;
-            let parts = parabola(c, tau).expect("decided");
+            let parts = parabola(c, 1.0, tau, (-1.0, 1.0)).expect("decided");
             let kind = match parts.as_slice() {
                 [] => 0,
                 [BandPart::Touch { .. }] => 1,
@@ -831,89 +865,99 @@ mod tests {
     }
 
     #[test]
-    fn a_line_through_the_band_crosses_once_and_one_ending_in_it_crosses_at_its_end_or_not() {
+    fn a_flat_monotone_crossing_lies_only_in_its_borders() {
+        // g = ε (t − ½) + 80 τ (t − ½)³ over [0, 1] with ε = τ / 100: g′ ≥ ε > 0, but |g| at the ends is about 10 τ.
+        // A zone of the first order about the zero, τ / g′(½) = 100, would cover the range; the borders hold the zone
+        // to where |g| = τ, about ½ ± 0.23, and the part is a crossing at ½.
         let tau = 1e-3;
-        let line = |offset: f64| {
-            Band::find(
-                (0.0, 1.0),
-                (0.0, 1.0),
-                (tau, 1e-13, 1e-9),
-                verdict_of(
-                    tau,
-                    move |a, b| Range::new(a + offset, b + offset),
-                    |_, _| Range::point(1.0),
-                    |_, _| Range::point(0.0),
-                ),
-                move |t| (t + offset, 1.0),
-                |_| (1.0, 0.0),
-                |_, _| Ordering::Equal,
-            )
-            .expect("decided")
+        let eps = tau / 100.0;
+        let g = move |t: f64| {
+            let x = t - 0.5;
+            (eps * x + 80.0 * tau * x * x * x, eps + 240.0 * tau * x * x)
         };
-        // From −0.5 to 0.5: one crossing at 0.5.
-        let parts = line(-0.5);
-        assert!(matches!(parts.as_slice(), [BandPart::Crossing { t, .. }] if (t - 0.5).abs() < 1e-12));
-        // Ending at 0 exactly: a crossing at the end.
-        let parts = line(-1.0);
+        let parts = Band::find(
+            (0.0, 1.0),
+            bounds(tau),
+            verdict_of(
+                tau,
+                move |a, b| Range::new(g(a).0, g(b).0),
+                |_, _| Range::point(eps),
+                |_, _| Range::new(-1.0, 1.0),
+            ),
+            g,
+            move |t| (g(t).1, 480.0 * tau * (t - 0.5)),
+            |_, _| Ordering::Equal,
+        )
+        .expect("decided");
+        assert_eq!(parts.len(), 1, "{parts:?}");
+        let BandPart::Crossing { t, zone } = parts[0] else {
+            panic!("{parts:?}")
+        };
+        assert!((t - 0.5).abs() < 1e-9, "{parts:?}");
+        for border in [zone.0, zone.1] {
+            assert!((g(border).0.abs() - tau).abs() < 1e-12, "{zone:?}");
+        }
+    }
+
+    /// A line ending at the value `c` over [0, 1]: g = c + (1 − t), falling towards its end.
+    fn ending(c: f64, tau: f64) -> Vec<BandPart> {
+        Band::find(
+            (0.0, 1.0),
+            bounds(tau),
+            verdict_of(
+                tau,
+                move |a, b| Range::new(c + 1.0 - b, c + 1.0 - a),
+                |_, _| Range::point(-1.0),
+                |_, _| Range::point(0.0),
+            ),
+            move |t| (c + 1.0 - t, -1.0),
+            |_| (-1.0, 0.0),
+            |_, _| Ordering::Equal,
+        )
+        .expect("decided")
+    }
+
+    #[test]
+    fn a_sweep_of_the_value_at_the_end_changes_the_result_where_it_crosses_the_band_and_never_gives_nothing_in_it() {
+        // c > τ: the line ends above the band, nothing. c ≤ τ: one crossing, at the zero where the line reaches it
+        // in the range, at the end of the range where it ends within the band above zero (the curve ends on the
+        // surface within the tolerance).
+        let tau = 1e-3;
+        let mut kinds = Vec::new();
+        for k in -16..=16 {
+            let c = f64::from(k) * tau / 8.0;
+            let parts = ending(c, tau);
+            match parts.as_slice() {
+                [] => assert!(c > tau, "{c}: nothing within the band"),
+                [BandPart::Crossing { t, .. }] => {
+                    assert!(c <= tau, "{c}: {parts:?}");
+                    let expected = if c <= 0.0 { 1.0 + c } else { 1.0 };
+                    assert!((t - expected).abs() < 1e-9, "{c}: {parts:?}");
+                }
+                other => panic!("{c}: {other:?}"),
+            }
+            kinds.push(parts.len());
+        }
+        assert_eq!(kinds.windows(2).filter(|w| w[0] != w[1]).count(), 1, "{kinds:?}");
+    }
+
+    #[test]
+    fn a_line_ending_on_zero_crosses_at_its_end_and_lies_on_no_section() {
+        let parts = ending(0.0, 1e-3);
         assert!(
             matches!(parts.as_slice(), [BandPart::Crossing { t, .. }] if *t == 1.0),
             "{parts:?}"
         );
-        // Ending within the band below zero: nothing.
-        assert_eq!(line(-1.0 - tau / 2.0), Vec::new());
-        // Starting within the band above zero and rising: nothing either.
-        assert_eq!(line(tau / 2.0), Vec::new());
     }
 
     #[test]
-    fn a_touch_or_a_crossing_at_an_end_of_the_range_is_followed_beyond_it() {
-        // g = t² over [−1, 0]: the extremum lies at the end. Followed into [−1, 1] it is a touch there; without room
-        // beyond, the band ends at the end of the range, where g is zero: a crossing, as for a line ending on zero.
-        let tau = 1e-3;
-        let find = |outer: (f64, f64)| {
-            Band::find(
-                (-1.0, 0.0),
-                outer,
-                (tau, 1e-13, 1e-9),
-                verdict_of(
-                    tau,
-                    |a: f64, b: f64| {
-                        let low = if a <= 0.0 && b >= 0.0 { 0.0 } else { (a * a).min(b * b) };
-                        Range::new(low, (a * a).max(b * b))
-                    },
-                    |a, b| Range::new(2.0 * a, 2.0 * b),
-                    |_, _| Range::point(2.0),
-                ),
-                |t| (t * t, 2.0 * t),
-                |t| (2.0 * t, 2.0),
-                |_, _| Ordering::Greater,
-            )
-            .expect("decided")
-        };
-        let followed = find((-1.0, 1.0));
+    fn a_touch_at_the_end_of_the_range_is_a_touch_there() {
+        // g = t² + τ/2 over [−1, 0]: the extremum at the end, g′ = 0 there, within the band above zero.
+        let parts = parabola(0.5e-3, 1.0, 1e-3, (-1.0, 0.0));
+        let parts = parts.expect("decided");
         assert!(
-            matches!(followed.as_slice(), [BandPart::Touch { t, .. }] if t.abs() < 1e-9),
-            "{followed:?}"
-        );
-        let cut = find((-1.0, 0.0));
-        assert!(
-            matches!(cut.as_slice(), [BandPart::Crossing { t, .. }] if *t == 0.0),
-            "{cut:?}"
-        );
-        // g = t over [−1, 0] ends on zero and crosses it beyond: a crossing at the end either way.
-        let line = Band::find(
-            (-1.0, 0.0),
-            (-1.0, 1.0),
-            (tau, 1e-13, 1e-9),
-            verdict_of(tau, Range::new, |_, _| Range::point(1.0), |_, _| Range::point(0.0)),
-            |t| (t, 1.0),
-            |_| (1.0, 0.0),
-            |_, _| Ordering::Equal,
-        )
-        .expect("decided");
-        assert!(
-            matches!(line.as_slice(), [BandPart::Crossing { t, .. }] if t.abs() < 1e-12),
-            "{line:?}"
+            matches!(parts.as_slice(), [BandPart::Touch { t, .. }] if *t == 0.0),
+            "{parts:?}"
         );
     }
 
@@ -922,8 +966,7 @@ mod tests {
         let tau = 1e-3;
         let parts = Band::find(
             (0.0, 1.0),
-            (0.0, 1.0),
-            (tau, 1e-13, 1e-9),
+            bounds(tau),
             |_, _| Verdict::Within(Range::new(-1e-4, 1e-4)),
             |_| (0.0, 0.0),
             |_| (0.0, 0.0),
@@ -945,12 +988,10 @@ mod tests {
         // g = 0 for t ≤ 0 and t³ beyond, over [−1, 1], τ = 10⁻³: within the band up to t = 0.1, where g″ = 6t does not
         // keep away from zero: a lying part, no touch.
         let tau = 1e-3;
-        let g = |t: f64| if t <= 0.0 { (0.0, 0.0) } else { (t * t * t, 3.0 * t * t) };
         let cube = |t: f64| if t <= 0.0 { 0.0 } else { t * t * t };
         let parts = Band::find(
             (-1.0, 1.0),
-            (-1.0, 1.0),
-            (tau, 1e-13, 1e-9),
+            bounds(tau),
             verdict_of(
                 tau,
                 move |a, b| Range::new(cube(a), cube(b)),
@@ -967,7 +1008,7 @@ mod tests {
                     )
                 },
             ),
-            g,
+            move |t| if t <= 0.0 { (0.0, 0.0) } else { (t * t * t, 3.0 * t * t) },
             move |t| if t <= 0.0 { (0.0, 0.0) } else { (3.0 * t * t, 6.0 * t) },
             |a, _| if a > 0.0 { Ordering::Greater } else { Ordering::Equal },
         )
@@ -983,13 +1024,85 @@ mod tests {
     fn an_undecided_part_fails_the_band() {
         let err = Band::find(
             (0.0, 1.0),
-            (0.0, 1.0),
-            (1e-3, 0.0, 0.25),
+            BandBounds {
+                tau: 1e-3,
+                accuracy: 0.0,
+                width: 0.25,
+            },
             |_, b| if b <= 0.5 { Verdict::Above } else { Verdict::Open },
             |_| (1.0, 0.0),
             |_| (0.0, 0.0),
             |_, _| Ordering::Equal,
         );
         assert_eq!(err, Err(BandError::Undecided { t0: 0.5, t1: 0.75 }));
+    }
+
+    #[test]
+    fn too_many_parts_fail_the_band_also_in_the_proof_of_the_curvature() {
+        // A verdict that decides only parts of a ten-thousandth, some 16,000 of them.
+        let parts = Band::find(
+            (0.0, 1.0),
+            BandBounds {
+                tau: 1e-3,
+                accuracy: 0.0,
+                width: 1e-300,
+            },
+            |a, b| if b - a > 1e-4 { Verdict::Open } else { Verdict::Above },
+            |_| (1.0, 0.0),
+            |_| (0.0, 0.0),
+            |_, _| Ordering::Equal,
+        );
+        assert!(matches!(parts, Err(BandError::PartLimit { .. })), "{parts:?}");
+        // Within the band over [0, ½], above it beyond: the proof of g″ over the part holds only on parts of a
+        // ten-thousandth.
+        let parts = Band::find(
+            (0.0, 1.0),
+            BandBounds {
+                tau: 1e-3,
+                accuracy: 0.0,
+                width: 1e-300,
+            },
+            |a, b| {
+                if b <= 0.5 {
+                    Verdict::Within(Range::point(0.0))
+                } else if a >= 0.5 {
+                    Verdict::Above
+                } else {
+                    Verdict::Open
+                }
+            },
+            |t| (if t <= 0.5 { 0.0 } else { 1.0 }, 0.0),
+            |_| (0.0, 0.0),
+            |c, d| {
+                if d - c > 1e-4 {
+                    Ordering::Equal
+                } else {
+                    Ordering::Greater
+                }
+            },
+        );
+        assert!(matches!(parts, Err(BandError::PartLimit { .. })), "{parts:?}");
+    }
+
+    #[test]
+    fn a_root_search_that_meets_no_number_fails_the_band() {
+        // Monotone from below to above the band, but g is no number inside: the search of the border fails.
+        let tau = 1e-3;
+        let g = |t: f64| {
+            if t <= 0.0 || t >= 1.0 {
+                (t - 0.5, 1.0)
+            } else {
+                (f64::NAN, 1.0)
+            }
+        };
+        let parts = Band::find(
+            (0.0, 1.0),
+            bounds(tau),
+            |_, _| Verdict::Monotone,
+            g,
+            |_| (1.0, 0.0),
+            |_, _| Ordering::Equal,
+        );
+        assert!(matches!(parts, Err(BandError::NotConverged { .. })), "{parts:?}");
     }
 }

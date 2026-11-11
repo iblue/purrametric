@@ -4,48 +4,55 @@
 //! the band.
 //!
 //! **Enclosures over a piece.** Each piece of the curve has its polynomial Taylor piece B with certified bounds δ of
-//! |C − B| and δ′ of |C′ − B′| ([`Curve::approximate`]); d is 1-Lipschitz, so g lies within δ of d ∘ B. In this order:
+//! |C − B| and δ′ of |C′ − B′| ([`Curve::approximate`]); d is 1-Lipschitz, so g lies within δ of d ∘ B. Every bound
+//! is rounded outward. In this order:
 //!
-//! - **Beyond the band:** the distance at the middle of the box of B, less half its diagonal and δ, above τ (or the
-//!   other way below −τ); otherwise the level of the surface offset by τ + δ along B ([`Implicit::level_along`]), a
-//!   polynomial with the sign of d ∘ B − (τ + δ), all of whose Bernstein coefficients are positive (likewise below by
-//!   −τ − δ).
-//! - **Within it:** the levels offset by ±(τ − δ) along B with the signs that put d ∘ B within τ − δ, where δ < τ. The
-//!   level of a curve that lies on the surface is about constant along it, so its coefficients decide at once where a
-//!   bound of the first or the second order of d would need pieces as short as √(τ · r).
+//! - **By the first order:** the range of d over the box of B ([`Implicit::distance_over`]) widened by δ: above τ,
+//!   below −τ, or within [−τ, τ].
+//! - **By the levels:** the level of the surface offset by τ + δ along B ([`Implicit::level_along`] over ranges), a
+//!   polynomial with the sign of d ∘ B − (τ + δ), all of whose Bernstein coefficients are positive: beyond the band
+//!   (likewise below by −τ − δ); the levels offset by ±(τ − δ) with the signs that put d ∘ B within τ − δ, where
+//!   δ < τ: within it. The level of a curve that lies on the surface is about constant along it, so its coefficients
+//!   decide at once where a bound of the first or the second order of d would need pieces as short as √(τ · r).
 //! - **Monotone:** g′ = ∇d(C) · C′ keeps its sign, ∇d in the cone of the gradients over the box of B grown by δ and C′
 //!   within δ′ of the hull of the hodograph of B (`monotone` of the implicit way of two surfaces).
 //! - **Curved:** g″ = ∇d · C″ + C′ᵀ D²d C′ keeps its sign: its value at the middle m, within h · (L₃ + 3 L₁ L₂ K₂ +
 //!   L₁³ K₃) over the piece (g‴ = ∇d · C‴ + 3 C″ᵀ D²d C′ + D³d[C′, C′, C′]), h the half width, Lₖ the bounds of |C⁽ᵏ⁾|
 //!   ([`pm_geometry::CurveEval::derivative_bounds_to_fourth`]) and K₂, K₃ those of D²d and D³d over the box
-//!   ([`Implicit::higher_derivative_bounds`]); where the surface has them (a plane, a cylinder, a sphere).
+//!   ([`Implicit::higher_derivative_bounds`]); where the surface has them (a plane, a cylinder, a sphere, a cone, a
+//!   torus off its axis and its middle circle).
 //!
-//! **Result.** A crossing of the band is a point `Transversal` at the zero of g, a touch a point `Tangential` at the
-//! extremum of g, each with the part of the band as its zone; a lying part a section with its curve in the parameter
-//! plane fitted, its deviation the largest |g| at the start values of the part, as the probes measure it. A point
-//! keeps only where its foot lies in the range of the face, as every point of the intersection; a section is not
-//! clipped (see the module above). A part the enclosures cannot decide at the minimum size of a node fails the
-//! intersection with [`IntersectionError::NotConverged`] at its middle, which a caller that searches a region turns
-//! into an undecided region of its rim; so does a search beyond [`pm_numerics::BAND_MAX_PARTS`] parts.
+//! **Result.** Only the range of the job counts: the band is not followed beyond its ends (see [`pm_numerics::Band`]
+//! for the rule at an end). A crossing of the band is a point `Transversal` at the zero of g, or at the end of the
+//! range where the curve ends within the band; a touch a point `Tangential` at the extremum of g; each with the part
+//! of the band as its zone. A lying part is a section with its curve in the parameter plane fitted, its deviation the
+//! largest |g| at the start values of the part, as the probes measure it. A point keeps only where its foot lies in
+//! the range of the face, as every point of the intersection; a section is not clipped (see the module above). Every
+//! result is decided against τ: its origin is `Within` with the enclosure of g (at a point its value widened by the
+//! accuracy of g, over a section the hull of the enclosures of its pieces). A part the enclosures cannot decide at the
+//! minimum size of a node fails the intersection with [`IntersectionError::NotConverged`] at its middle, which a caller
+//! that searches a region turns into an undecided region of its rim; so does a search beyond
+//! [`pm_numerics::BAND_MAX_PARTS`] parts. A failure is never an empty result.
 //!
 //! Deviation (5.7 of the plan, "a section of the curve as the undecided region"): no undecided sections in the result
 //! of a curve against a surface. Its callers read points and sections and would take an undecided section for
 //! nothing; a failure at its place is what every caller already handles, and the intersection of two surfaces makes
 //! it an undecided region of the rim it searched.
 //!
-//! Decision: the band for every curve with Taylor pieces against every surface with a signed distance, where the
-//! closed forms do not decide: one way that decides crossings, touches and sections by enclosures. Rejected: the
-//! signed distance at start values and the walks along the curve from a point on the surface, which decided a touch
-//! by two samples beside it and a section only over the whole range, and which miss a dip between two start values
-//! that the halving by the turn of the normal does not resolve. A curve without Taylor pieces (an intersection curve)
-//! keeps the probes until it is a NURBS curve with bounds.
+//! Decision: the band for every curve with Taylor pieces of its own bounds against every surface with a signed
+//! distance, where the closed forms do not decide: one way that decides crossings, touches and sections by
+//! enclosures. Rejected: the signed distance at start values and the walks along the curve from a point on the
+//! surface, which decided a touch by two samples beside it and a section only over the whole range, and which miss a
+//! dip between two start values that the halving by the turn of the normal does not resolve. A curve without Taylor
+//! pieces (an intersection curve) and, until the bounds of the procedural surfaces are tight enough, a curve on a
+//! surface keep the probes (see [`Job::band_gap`]).
 
 use std::cmp::Ordering;
 
-use pm_geometry::{Curve, CurveApproximation, CurveEval, Implicit};
+use pm_geometry::{Curve, CurveApproximation, CurveEval, Implicit, LEVEL_POINTS, PIECE_POINTS};
 use pm_numerics::{
-    Band, BandError, BandPart, Box3, LowerBound, MIN_FEATURE_FACTOR, Placement, Range, UpperBound, Vec3, Verdict,
-    compare_exact, is_sliver, larger_exact, largest_exact, parameter_resolution_at, smaller_exact,
+    Band, BandBounds, BandError, BandPart, Box3, LowerBound, MIN_FEATURE_FACTOR, Range, UpperBound, Vec3, Verdict,
+    compare_exact, is_sliver, largest_exact, parameter_resolution_at,
 };
 
 use super::Job;
@@ -55,22 +62,24 @@ use crate::{Contact, CurveSurfaceIntersection, CurveSurfacePoint, IntersectionEr
 
 impl Job<'_> {
     /// The enclosures of the band of the curve against the surface, where the band is the general way (see the
-    /// module): the surface has a signed distance, and the curve Taylor pieces over its range with a finite bound of its
-    /// speed, which sets the width below which a piece is not halved: the minimum size of a node along the curve, not
-    /// below the parameter resolution. Empty where the band does not apply, and for a curve on a surface.
+    /// module): the surface has a signed distance, and the curve Taylor pieces over its range from bounds of its own
+    /// ([`Curve::has_own_derivative_bounds`]) with a finite bound of its speed, which sets the width below which a
+    /// piece is not halved: the minimum size of a node along the curve, not below [`WIDTH_RESOLUTIONS`] parameter
+    /// resolutions. Empty where the band does not apply.
     ///
-    /// Decision: not for a curve on a surface (a parameter line of a procedural surface, a contact curve), whose Taylor
-    /// pieces bound their deviation through the bounds of the higher derivatives of that surface by the chain rule.
-    /// Those bounds are loose (risk 3 of the plan), so a piece decides within the band only where it is very short,
-    /// and each costs the bounds of the surface over it: over all part tests the band took 5,064 such calls from 74 to
-    /// 1,418 ms, 51 of them above 5 ms (a parameter line of a guided loft along the plane of the top of an extrusion
-    /// 377 parts and 13 ms, where nine probes decide it in 0.6 ms; a line on a torus 1,049 parts and 30 ms). The probes
-    /// decide them until the bounds of the procedural surfaces are tight enough (see the gate of the band in the plan).
+    /// Decision (until phase 5c of the plan): not for a curve whose bounds are borrowed, a curve on a surface (a
+    /// parameter line of a procedural surface, a contact curve), whose Taylor pieces bound their deviation through
+    /// the bounds of the higher derivatives of that surface by the chain rule. Those bounds are loose (risk 3 of the
+    /// plan), so a piece decides within the band only where it is very short, and each costs the bounds of the
+    /// surface over it: over all part tests the band took 5,064 such calls from 74 to 1,418 ms, 51 of them above 5 ms
+    /// (a parameter line of a guided loft along the plane of the top of an extrusion 377 parts and 13 ms, where nine
+    /// probes decide it in 0.6 ms; a line on a torus 1,049 parts and 30 ms). The probes decide them, an interim state
+    /// until phase 5c tightens the bounds of the procedural surfaces.
     ///
     /// # Cost
     /// A Taylor piece and the bounds of the derivatives of the curve over the range.
     pub(super) fn band_gap(&self) -> Option<Gap<'_>> {
-        if matches!(self.curve, Curve::Surface(_)) {
+        if !self.curve.has_own_derivative_bounds() {
             return None;
         }
         let implicit = self.surface.implicit()?;
@@ -89,7 +98,7 @@ impl Job<'_> {
         let width = largest_exact(
             [
                 MIN_FEATURE_FACTOR * self.tol / speed,
-                2.0 * parameter_resolution_at(magnitude),
+                WIDTH_RESOLUTIONS * parameter_resolution_at(magnitude),
             ],
             0.0,
             "the width of a piece and the resolution, the larger of which bounds the halving; a tie changes nothing",
@@ -110,60 +119,30 @@ impl Job<'_> {
     /// values that are not numbers); those of [`Job::fitted`] for a section.
     ///
     /// # Cost
-    /// Per piece of the band its Taylor piece, a distance and up to four levels, the cone of the gradients over its
-    /// box, and where it is curved the derivatives of the curve and of the distance at its middle; per border, crossing
-    /// and touch a root search on the exact curve; per section its fit.
+    /// Per piece of the band its Taylor piece, a range of the distance over a box and up to four levels over ranges,
+    /// the cone of the gradients over its box, and where it is curved the derivatives of the curve and of the distance
+    /// at its middle; per border, crossing and touch a root search on the exact curve; per section its fit. No
+    /// allocation per piece.
     pub(super) fn banded(&self, gap: &Gap<'_>) -> Result<CurveSurfaceIntersection, IntersectionError> {
-        let implicit = gap.implicit;
-        let (g, bend) = distance_along(self.curve, implicit);
+        let (g, bend) = distance_along(self.curve, gap.implicit);
         let slope = |t: f64| {
             let (_, s) = g(t);
             (s, bend(t))
         };
+        let bounds = BandBounds {
+            tau: self.tol,
+            accuracy: PROJECTION_TARGET,
+            width: gap.width,
+        };
         let parts = Band::find(
             (self.t0, self.t1),
-            self.outer(),
-            (self.tol, PROJECTION_TARGET, gap.width),
+            bounds,
             |a, b| gap.verdict(a, b),
             &g,
             slope,
             |a, b| gap.curved(a, b),
         );
         self.results_of_band(parts, &g)
-    }
-
-    /// The range over which the band follows a part beyond the range of the job: as far again as the range is long
-    /// ([`BAND_REACH`]) beyond each end, where the curve is defined ([`CurveEval::domain`]). A part that reaches beyond
-    /// that, or beyond the curve's Taylor pieces, ends there (see [`pm_numerics::Band::find`]).
-    ///
-    /// Decision: a reach of the length of the range, not the way to the model space that the walks along the curve
-    /// took to decide the contact of a point at an end. The band beyond an end decides only how a part that reaches the
-    /// end continues, a touch or a crossing within a band part's width of it; a part that stays within the band for as
-    /// long as the range is lies along the surface there, and following it to the model space cost a parameter line of
-    /// a guided loft along the plane it lies in two million evaluations of the curve (thirteen times those of the
-    /// feature) for the same results.
-    ///
-    /// # Cost
-    /// The domain of the curve.
-    fn outer(&self) -> (f64, f64) {
-        let reach = BAND_REACH * (self.t1 - self.t0);
-        self.curve
-            .domain(self.t0 - reach, self.t1 + reach)
-            .range
-            .map_or((self.t0, self.t1), |r| {
-                (
-                    smaller_exact(
-                        r.lo(),
-                        self.t0,
-                        "the domain and the range, both of the curve; a tie the same",
-                    ),
-                    larger_exact(
-                        r.hi(),
-                        self.t1,
-                        "the domain and the range, both of the curve; a tie the same",
-                    ),
-                )
-            })
     }
 
     /// The points and sections of the parts of the band `parts`, see the module.
@@ -180,36 +159,21 @@ impl Job<'_> {
             BandError::Undecided { t0, t1 } | BandError::NotConverged { t0, t1 } => fail(t0 + (t1 - t0) / 2.0),
             BandError::PartLimit { t } => fail(t),
         })?;
+        // The enclosure of g at a point of the band: its value widened by the accuracy of g.
+        let at = |t: f64| Range::around(g(t).0, PROJECTION_TARGET);
         let mut points = Vec::new();
         let mut sections = Vec::new();
         for part in parts {
             match part {
                 BandPart::Crossing { t, zone } => {
-                    points.extend(self.banded_point(t, zone, Contact::Transversal, g));
+                    points.extend(self.banded_point(t, zone, Contact::Transversal, at(t)));
                 }
-                BandPart::Touch { t, zone, .. } => {
-                    points.extend(self.banded_point(t, zone, Contact::Tangential, g));
+                BandPart::Touch { t, zone, gap } => {
+                    points.extend(self.banded_point(t, zone, Contact::Tangential, gap));
                 }
                 BandPart::Lying { t0, t1, gap } => {
-                    // The part of the section in the range; one that only reaches the range at an end is the point
-                    // where the curve ends on the surface.
-                    let (t0, t1) = (
-                        larger_exact(
-                            t0,
-                            self.t0,
-                            "the start of a section against that of the range, ends of pieces",
-                        ),
-                        smaller_exact(
-                            t1,
-                            self.t1,
-                            "the end of a section against that of the range, ends of pieces",
-                        ),
-                    );
-                    if compare_exact(t0, t1, "the ends of a section cut to the range") == Ordering::Greater {
-                        continue;
-                    }
                     if is_sliver(t0, t1) {
-                        points.extend(self.banded_point(t0, (t0, t1), Contact::Transversal, g));
+                        points.extend(self.banded_point(t0, (t0, t1), Contact::Transversal, gap));
                         continue;
                     }
                     // The deviation as the probes measure it, the largest |g| at the start values of the part.
@@ -227,29 +191,14 @@ impl Job<'_> {
         Ok(self.finish(points, sections))
     }
 
-    /// The point of the band at t with `contact`, the part `zone` of the band about it and the gap g(t) as its origin;
-    /// empty where its foot lies outside the range of the face ([`Job::located`]). A point beyond an end of the range
-    /// (the band followed beyond it) whose part of the band reaches into the range is the point at that end: the curve
-    /// meets the surface there within the tolerance, and the end is the place of the part that the range holds; a
-    /// point whose part lies wholly beyond the range is dropped.
-    fn banded_point(
-        &self,
-        t: f64,
-        zone: (f64, f64),
-        contact: Contact,
-        g: &impl Fn(f64) -> (f64, f64),
-    ) -> Option<CurveSurfacePoint> {
-        let point = self.located(t, contact).or_else(|| {
-            let end = match compare_exact(t, self.t0, "a point against the start of the range, a found parameter") {
-                Ordering::Less => self.t0,
-                Ordering::Equal | Ordering::Greater => self.t1,
-            };
-            let reaches = Range::new(zone.0, zone.1).holds(end) == Placement::Within;
-            reaches.then(|| self.located(end, contact)).flatten()
-        })?;
+    /// The point of the band at t with `contact`, the part `zone` of the band about it and the enclosure `gap` of g
+    /// there as its origin; empty where its foot lies outside the range of the face ([`Job::located`]), as every point
+    /// of the intersection.
+    fn banded_point(&self, t: f64, zone: (f64, f64), contact: Contact, gap: Range) -> Option<CurveSurfacePoint> {
+        let point = self.located(t, contact)?;
         Some(CurveSurfacePoint {
             zone: Range::new(zone.0, zone.1),
-            origin: Origin::Within(Range::point(g(point.t).0)),
+            origin: Origin::Within(gap),
             ..point
         })
     }
@@ -268,70 +217,97 @@ impl Gap<'_> {
     /// What the enclosures of g prove over [a, b], see the module.
     ///
     /// # Cost
-    /// A Taylor piece, a distance, up to four levels and a cone of the gradients.
+    /// A Taylor piece, a range of the distance over a box, up to four levels over ranges and a cone of the gradients;
+    /// the proof of the curvature where nothing else decides. No allocation.
     fn verdict(&self, a: f64, b: f64) -> Verdict {
         let Some(piece) = self.curve.approximate(a, b) else {
             return Verdict::Open;
         };
         let tau = self.tol;
         let deviation = piece.deviation;
-        let segment = &piece.segment;
-        let hull = Box3::from_points(segment.hull());
-        // Beyond the band by the first order: d is 1-Lipschitz, so over the box it lies within half its diagonal of d
-        // at its middle.
-        let (middle, _) = self.implicit.signed_distance(hull.center());
-        let reach = (UpperBound::new(hull.diagonal() / 2.0) + UpperBound::new(deviation)).value();
-        if compare_exact(
-            middle - reach,
-            tau,
-            "a certified lower bound of g against τ: the bound is the decision",
-        ) == Ordering::Greater
-        {
+        // d is 1-Lipschitz: g lies within δ of d over the box of the Taylor piece.
+        let hull = Box3::from_points(piece.segment.hull());
+        let enclosure = self.implicit.distance_over(&hull).plus(Range::around(0.0, deviation));
+        let (lo, hi) = (
+            compare_exact(
+                enclosure.lo(),
+                tau,
+                "a certified lower bound of g against τ: the bound is the decision",
+            ),
+            compare_exact(
+                enclosure.hi(),
+                -tau,
+                "a certified upper bound of g against −τ: the bound is the decision",
+            ),
+        );
+        if lo == Ordering::Greater {
             return Verdict::Above;
         }
-        if compare_exact(
-            middle + reach,
-            -tau,
-            "a certified upper bound of g against −τ: the bound is the decision",
-        ) == Ordering::Less
-        {
+        if hi == Ordering::Less {
             return Verdict::Below;
         }
-        if let Some(verdict) = self.by_levels(&piece) {
+        let band = Range::new(-tau, tau);
+        let inside = compare_exact(
+            enclosure.lo(),
+            -tau,
+            "a certified lower bound of g against −τ: the bound is the decision",
+        ) != Ordering::Less
+            && compare_exact(
+                enclosure.hi(),
+                tau,
+                "a certified upper bound of g against τ: the bound is the decision",
+            ) != Ordering::Greater;
+        if inside {
+            return Verdict::Within(enclosure);
+        }
+        // The enclosure meets the band (it is neither above nor below it); cut to it, it holds g where the levels put
+        // g within the band.
+        if let Some(verdict) = self.by_levels(&piece, enclosure.meet_exact(band).unwrap_or(band)) {
             return verdict;
         }
-        if monotone(self.implicit, segment, deviation, piece.slope_deviation) {
+        if monotone(self.implicit, &piece.segment, deviation, piece.slope_deviation) {
             return Verdict::Monotone;
         }
-        if self.curved(a, b) != Ordering::Equal {
-            return Verdict::Curved;
+        match self.curved(a, b) {
+            Ordering::Equal => Verdict::Open,
+            sign => Verdict::Curved(sign),
         }
-        Verdict::Open
     }
 
-    /// The verdicts of the levels of the offsets of the surface along the Taylor piece `piece` (see the module):
-    /// beyond the band, within it, or empty where they decide neither or the surface has no level.
+    /// The verdicts of the levels of the offsets of the surface along the Taylor piece `piece` over ranges (see the
+    /// module): beyond the band, within it in the range `within` (the enclosure of the first order cut to the band),
+    /// or empty where they decide neither or the surface has no level.
     ///
     /// # Cost
-    /// Up to four levels, each O(degree²) products of polynomials.
-    fn by_levels(&self, piece: &CurveApproximation) -> Option<Verdict> {
+    /// Up to four levels over ranges, each O(degree²) products of polynomials of ranges; no allocation.
+    fn by_levels(&self, piece: &CurveApproximation, within: Range) -> Option<Verdict> {
         let tau = self.tol;
         let deviation = piece.deviation;
         // A Taylor piece is polynomial: its Bernstein points are those of its hull, its weights one.
-        let points: Vec<Vec3> = piece.segment.hull().collect();
-        let weights = vec![1.0; points.len()];
-        let (points, weights) = (points.as_slice(), weights.as_slice());
-        // A coefficient against 0, a bound of the level along the piece: the bound is the decision, and a coefficient
-        // of 0 lets the piece reach the offset surface.
-        let sign = |c: f64| compare_exact(c, 0.0, "a coefficient of a level, a bound of it, against zero");
-        let all = |coefficients: &[f64], keep: &dyn Fn(Ordering) -> bool| coefficients.iter().all(|&c| keep(sign(c)));
+        let mut points = [Vec3::ZERO; PIECE_POINTS];
+        let mut count = 0;
+        for p in piece.segment.hull() {
+            assert!(
+                count < PIECE_POINTS,
+                "a Taylor piece is at most cubic, within the places of a piece"
+            );
+            points[count] = p;
+            count += 1;
+        }
+        let ones = [1.0; PIECE_POINTS];
+        let (points, weights) = (&points[..count], &ones[..count]);
+        let mut level = [Range::point(0.0); LEVEL_POINTS];
+        // Whether every coefficient of the level offset by `offset`, a range, satisfies `keep`; empty where the
+        // surface has no level along the piece.
+        let mut all = |offset: f64, keep: fn(Range) -> bool| -> Option<bool> {
+            let n = self.implicit.level_along(points, weights, offset, &mut level)?;
+            Some(level[..n].iter().all(|&c| keep(c)))
+        };
         let outer = (UpperBound::new(tau) + UpperBound::new(deviation)).value();
-        let above = self.implicit.level_along(points, weights, outer)?;
-        if all(&above, &|s| s == Ordering::Greater) {
+        if all(outer, |c| sign(c.lo()) == Ordering::Greater)? {
             return Some(Verdict::Above);
         }
-        let below = self.implicit.level_along(points, weights, -outer)?;
-        if all(&below, &|s| s == Ordering::Less) {
+        if all(-outer, |c| sign(c.hi()) == Ordering::Less)? {
             return Some(Verdict::Below);
         }
         let inner = LowerBound::new(tau).minus(UpperBound::new(deviation)).value();
@@ -343,12 +319,8 @@ impl Gap<'_> {
         {
             return None;
         }
-        let high = self.implicit.level_along(points, weights, inner)?;
-        if !all(&high, &|s| s != Ordering::Greater) {
-            return None;
-        }
-        let low = self.implicit.level_along(points, weights, -inner)?;
-        all(&low, &|s| s != Ordering::Less).then_some(Verdict::Within(Range::new(-tau, tau)))
+        let high = all(inner, |c| sign(c.hi()) != Ordering::Greater)?;
+        (high && all(-inner, |c| sign(c.lo()) != Ordering::Less)?).then_some(Verdict::Within(within))
     }
 
     /// The sign of g″ where it is proven over [a, b], see the module; `Equal` where it is not, or the surface has no
@@ -375,11 +347,10 @@ impl Gap<'_> {
             return Ordering::Equal;
         };
         let value = gradient.dot(c2) + c1.dot(hessian * c1);
-        let third = l3 + UpperBound::new(3.0) * l1 * l2 * UpperBound::new(k2) + l1 * l1 * l1 * UpperBound::new(k3);
+        let third = l3 + UpperBound::new(3.0) * l1 * l2 * k2 + l1 * l1 * l1 * k3;
         // The value at the middle carries the rounding of its products, at most a few units in the last place of the
         // magnitude of its terms.
-        let magnitude =
-            UpperBound::new(c2.length()) + UpperBound::length(c1) * UpperBound::length(c1) * UpperBound::new(k2);
+        let magnitude = UpperBound::new(c2.length()) + UpperBound::length(c1) * UpperBound::length(c1) * k2;
         let rounding = UpperBound::new(CURVED_ROUNDINGS * f64::EPSILON / 2.0) * magnitude;
         let spread = (third * h + rounding).value();
         if compare_exact(
@@ -402,11 +373,20 @@ impl Gap<'_> {
     }
 }
 
-/// How far beyond each end of its range the band of a curve follows a part that reaches the end, in lengths of the
-/// range: one. Far enough to find the other border of a touch or a crossing at the end, whose part is far shorter than
-/// a range in which the curve meets the surface at all; a part longer than that lies along the surface beyond the end
-/// as well. See [`Job::outer`].
-const BAND_REACH: f64 = 1.0;
+/// The sign of a bound of a coefficient of a level: the bound is the decision, and a bound of 0 lets the piece reach
+/// the offset surface.
+fn sign(bound: f64) -> Ordering {
+    compare_exact(
+        bound,
+        0.0,
+        "a bound of a coefficient of a level, against zero: the bound is the decision",
+    )
+}
+
+/// The least width of a part of the band, in parameter resolutions at the larger magnitude of the ends of the range:
+/// two, so that the halves of the narrowest part that is still halved are each at least one resolution wide and their
+/// ends distinct parameters.
+const WIDTH_RESOLUTIONS: f64 = 2.0;
 
 /// The rounding of g″ at the middle of a piece in units of half the spacing of the numbers about its magnitude: 32.
 /// Its value ∇d · C″ + C′ᵀ D²d C′ takes three products and two sums for the first term, nine products, six sums and
@@ -541,7 +521,11 @@ mod tests {
             (point.zone.hi() - point.zone.lo() - 2.0 * half).abs() < 0.01 * half,
             "{point:?}"
         );
-        assert_eq!(closed.points[0].origin, Origin::Constructed);
+        // The closed form decides the touch against the tolerance as well: within it, the distance at the point.
+        let Origin::Within(gap) = closed.points[0].origin else {
+            panic!("a touch is decided within the tolerance: {:?}", closed.points[0])
+        };
+        assert!(gap.lo() <= 0.0 && gap.hi() >= 0.0 && gap.hi() <= TOL, "{gap:?}");
     }
 
     #[test]
@@ -591,14 +575,13 @@ mod tests {
     }
 
     /// The most parts of the band a section of 100 mm within the tolerance of a plane, a cylinder or a sphere takes:
-    /// 115, the budget of the test of its cost (the gate of the band in one dimension), 10 % above the measurement: 3
-    /// on the plane (one part over the range and one beyond each end, where the band follows the line), 105 on the
-    /// cylinder and the sphere, where the Taylor pieces of the rational quarter circle are no finer than its deviation
-    /// allows (about a tenth of the range) and the band follows the circle beyond the ends of the arc.
-    const SECTION_PARTS: u64 = 115;
+    /// 96, the budget of the test of its cost (the gate of the band in one dimension), 10 % above the measurement: 1
+    /// on the plane (one part over the range), 87 on the cylinder and the sphere, where the Taylor pieces of the
+    /// rational quarter circle are no finer than its deviation allows (about a tenth of the range).
+    const SECTION_PARTS: u64 = 96;
 
     /// The most parts of the band one touch takes, the line touching the cylinder of C1: 3, as measured: the whole line
-    /// is one curved part (the second derivative of the distance along it keeps its sign), split at its extremum, and
+    /// is undecided, each half a monotone or a curved part with the extremum of the distance at its end, and
     /// the ends of the range lie beyond the band on both sides.
     const TOUCH_PARTS: u64 = 3;
 
@@ -629,7 +612,10 @@ mod tests {
                 x.sections[0].t0 == range.0 && x.sections[0].t1 == range.1,
                 "{name}: {x:?}"
             );
-            assert!(parts <= SECTION_PARTS, "{name}: {parts} parts of the band");
+            assert!(
+                (1..=SECTION_PARTS).contains(&parts),
+                "{name}: {parts} parts of the band"
+            );
         }
     }
 
@@ -639,7 +625,7 @@ mod tests {
         let (a, b) = (Vec3::new(-5.0, RADIUS, 0.0), Vec3::new(5.0, RADIUS, 0.0));
         let (parts, x) = counted(&nurbs_line(a, b), &cylinder(), (0.0, a.dist(b)), turn());
         assert_eq!(x.points.len(), 1, "{x:?}");
-        assert!(parts <= TOUCH_PARTS, "{parts} parts of the band");
+        assert!((1..=TOUCH_PARTS).contains(&parts), "{parts} parts of the band");
     }
 
     /// The curve z = 0 for x ≤ 0 and z = c · x³ for x > 0 over x ∈ [−1, 1], as a cubic B-spline with a simple knot at 0
@@ -657,6 +643,102 @@ mod tests {
         Curve::Nurbs(Arc::new(
             NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
         ))
+    }
+
+    /// The points of a result as (t, contact) and its sections as (t0, t1).
+    type Summary = (Vec<(f64, Contact)>, Vec<(f64, f64)>);
+
+    /// The points and sections of a result as (t, contact) and (t0, t1).
+    fn summary(x: &CurveSurfaceIntersection) -> Summary {
+        (
+            x.points.iter().map(|p| (p.t, p.contact)).collect(),
+            x.sections.iter().map(|s| (s.t0, s.t1)).collect(),
+        )
+    }
+
+    #[test]
+    fn a_line_ending_at_a_plane_or_a_cylinder_meets_it_exactly_while_its_end_lies_within_the_band() {
+        // The end of a line swept from 2τ beyond the surface to 2τ before it, in steps of τ/8: the band gives one point
+        // `Transversal` while the end lies within τ of the surface or the line crosses it, at the zero where the line
+        // reaches the surface and at the end where it ends within τ of it, and nothing beyond; never a section, never
+        // nothing within the band. Against a plane obliquely, against a cylinder radially.
+        let plane = Surface::Plane(Plane::new(axes()));
+        let radial = Vec3::new(0.6, 0.8, 0.0);
+        for k in -16..=16 {
+            let c = f64::from(k) * TOL / 8.0;
+            let cases = [
+                (
+                    "plane",
+                    Vec3::new(0.0, 0.0, 5.0),
+                    Vec3::new(3.0, 0.0, c),
+                    &plane,
+                    wide(),
+                ),
+                (
+                    "cylinder",
+                    radial * (RADIUS + 5.0),
+                    radial * (RADIUS + c),
+                    &cylinder(),
+                    turn(),
+                ),
+            ];
+            for (name, a, b, surface, uv) in cases {
+                let length = a.dist(b);
+                let banded = intersect(&nurbs_line(a, b), surface, length, uv);
+                let closed = intersect(&line(a, b), surface, length, uv);
+                assert!(banded.sections.is_empty(), "{name} {c}: {banded:?}");
+                if c > TOL {
+                    assert!(banded.points.is_empty(), "{name} {c}: {banded:?}");
+                } else {
+                    assert_eq!(banded.points.len(), 1, "{name} {c}: {banded:?}");
+                    let p = banded.points[0];
+                    assert_eq!(p.contact, Contact::Transversal, "{name} {c}: {p:?}");
+                    // The zero lies at the length of the line less the overshoot c along it, the end where the line
+                    // ends above the surface.
+                    let zero = length * (5.0 / (5.0 - c));
+                    let expected = if c > 0.0 { length } else { zero };
+                    assert!((p.t - expected).abs() < 1e-9, "{name} {c}: {p:?} against {expected}");
+                }
+                // The closed forms keep their rule: a point where the line reaches the surface, nothing where it ends
+                // within τ above it without reaching it (0 < c ≤ τ); there the band and they differ.
+                if c > 0.0 && c <= TOL {
+                    assert_eq!(summary(&closed), (Vec::new(), Vec::new()), "{name} {c}");
+                } else {
+                    let (band, form) = (summary(&banded), summary(&closed));
+                    assert_eq!(band.0.len(), form.0.len(), "{name} {c}: {band:?} {form:?}");
+                    for (x, y) in band.0.iter().zip(&form.0) {
+                        assert!((x.0 - y.0).abs() < 1e-9 && x.1 == y.1, "{name} {c}: {band:?} {form:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_touching_a_cylinder_at_its_end_touches_it_there() {
+        // The tangent of C1 ending at its point of contact: one point `Tangential` at the end, from the band as from
+        // the closed form.
+        let (a, b) = (Vec3::new(-5.0, RADIUS, 0.0), Vec3::new(0.0, RADIUS, 0.0));
+        for x in [
+            intersect(&nurbs_line(a, b), &cylinder(), 5.0, turn()),
+            intersect(&line(a, b), &cylinder(), 5.0, turn()),
+        ] {
+            assert_eq!(summary(&x), (vec![(5.0, Contact::Tangential)], Vec::new()), "{x:?}");
+        }
+    }
+
+    #[test]
+    fn a_point_of_the_band_whose_foot_lies_outside_the_face_is_dropped() {
+        // A line through the plane z = 0 at x = 20: one point over the plane, none over a range of the plane that ends
+        // at x = 10; the band does not move it to the nearest place of the range.
+        let (a, b) = (Vec3::new(-30.0, 0.0, -1.0), Vec3::new(70.0, 0.0, 1.0));
+        let length = a.dist(b);
+        let plane = Surface::Plane(Plane::new(axes()));
+        let curve = nurbs_line(a, b);
+        assert_eq!(intersect(&curve, &plane, length, wide()).points.len(), 1);
+        let short = Box2::new(Vec2::new(-200.0, -200.0), Vec2::new(10.0, 200.0));
+        let x = intersect(&curve, &plane, length, short);
+        assert_eq!(summary(&x), (Vec::new(), Vec::new()), "{x:?}");
     }
 
     #[test]

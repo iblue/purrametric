@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use std::hash::Hasher;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box3, Comparison, LINEAR_RESOLUTION, Mat3, Transform, Vec2, Vec3, atan2,
+    ANGULAR_RESOLUTION, BitHash, Box3, Comparison, LINEAR_RESOLUTION, Mat3, Range, Transform, Vec2, Vec3, atan2,
     ball_half_angle, classify, compare_exact, cos_sin_derivative, larger_exact, largest_exact, sin_cos,
 };
 
@@ -197,6 +197,42 @@ impl Frame {
     pub fn local(&self, p: Vec3) -> Vec3 {
         let d = p - self.origin;
         Vec3::new(d.dot(self.x), d.dot(self.y), d.dot(self.z))
+    }
+
+    /// The ranges of the coordinates in this frame ([`Frame::local`]) of the points of the box `bounds`, each operation
+    /// rounded outward: per axis e the range of (p − origin) · e over the box, which a linear function takes at its
+    /// corners, so that each range is the exact one up to the rounding. For bounds of a function of the local
+    /// coordinates over a box (a distance from an axis or a centre).
+    ///
+    /// # Preconditions
+    /// `bounds` is not empty.
+    ///
+    /// # Cost
+    /// Nine products and sums of ranges, O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_numerics::{Box3, Vec3};
+    ///
+    /// let frame = Frame::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+    /// let [x, _, z] = frame.local_ranges(&Box3::new(Vec3::new(2.0, 0.0, -1.0), Vec3::new(3.0, 1.0, 1.0)));
+    /// assert!(x.lo() <= 1.0 && x.hi() >= 2.0 && z.lo() <= -1.0 && z.hi() >= 1.0);
+    /// ```
+    pub fn local_ranges(&self, bounds: &Box3) -> [Range; 3] {
+        assert!(
+            !bounds.is_empty(),
+            "the local ranges of a box are asked of a box that is not empty"
+        );
+        [self.x, self.y, self.z].map(|e| {
+            (0..3)
+                .map(|k| {
+                    Range::new(bounds.min.component(k), bounds.max.component(k))
+                        .minus(Range::point(self.origin.component(k)))
+                        .scaled(e.component(k))
+                })
+                .fold(Range::point(0.0), Range::plus)
+        })
     }
 
     /// The coordinates of the direction `d` in this frame: (d · x, d · y, d · z), without the origin.
@@ -534,6 +570,37 @@ mod tests {
     use pm_numerics::Mat3;
 
     use super::*;
+
+    #[test]
+    fn the_local_ranges_of_a_box_hold_the_local_coordinates_of_its_points_and_are_tight_at_its_corners() {
+        let frame = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("a frame");
+        let bounds = Box3::new(Vec3::new(-1.0, 0.5, 2.0), Vec3::new(3.0, 1.5, 2.5));
+        let ranges = frame.local_ranges(&bounds);
+        let mut seen = [(f64::INFINITY, f64::NEG_INFINITY); 3];
+        for k in 0..8 {
+            let pick = |bit: usize, lo: f64, hi: f64| if k & bit == 0 { lo } else { hi };
+            let corner = Vec3::new(
+                pick(1, bounds.min.x, bounds.max.x),
+                pick(2, bounds.min.y, bounds.max.y),
+                pick(4, bounds.min.z, bounds.max.z),
+            );
+            let local = frame.local(corner);
+            for (axis, (range, seen)) in ranges.iter().zip(seen.iter_mut()).enumerate() {
+                let c = local.component(axis);
+                assert!(
+                    range.lo() <= c + 1e-12 && c - 1e-12 <= range.hi(),
+                    "{axis}: {c} outside {range:?}"
+                );
+                *seen = (seen.0.min(c), seen.1.max(c));
+            }
+        }
+        for (range, seen) in ranges.iter().zip(seen) {
+            assert!(
+                (range.lo() - seen.0).abs() < 1e-12 && (range.hi() - seen.1).abs() < 1e-12,
+                "{range:?}"
+            );
+        }
+    }
 
     fn close(a: Vec3, b: Vec3) -> bool {
         a.coincides(b, 1e-12)

@@ -7,9 +7,9 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, Lipschitz, Mat3, Newton, SolveError, Transform, Vec2, Vec3, bernstein_product,
-    classify, compare_exact, compare_parameters, larger_exact, parameter_step, same_parameter, sin_cos, smaller_exact,
-    sqrt,
+    BitHash, Box2, Box3, Comparison, JetScalar, Lipschitz, LowerBound, Mat3, Newton, Range, SolveError, Transform,
+    UpperBound, Vec2, Vec3, bernstein_product_of, classify, compare_exact, compare_parameters, larger_exact,
+    parameter_step, same_parameter, sin_cos, smaller_exact,
 };
 use pm_trace::{Counter, Trace};
 
@@ -962,6 +962,35 @@ pub(crate) fn foot<S: SurfaceEval + ?Sized>(
     Ok(Vec2::new(x[0], x[1]))
 }
 
+/// A number below √3 for the bound 2 / (√3 · ρ²) of the third derivative of a norm, rounded up: 1.732, less than
+/// √3 = 1.7320508… also as the number it is stored as. Follows from the mathematics.
+const SQRT_3_BELOW: f64 = 1.732;
+
+/// The number of places of the coefficients of a level along a piece ([`Implicit::level_along`]): those of a quartic of
+/// a quintic, degree twenty, the most a level needs (a torus).
+pub const LEVEL_POINTS: usize = QUARTIC_POINTS;
+
+/// An arithmetic for the levels of [`Implicit::level_along`]: [`JetScalar`] with the least value it stands for, the
+/// number itself or the lower end of a range, for the choices that must hold for every value of a range.
+pub trait Bounded: JetScalar {
+    /// The least value the scalar stands for.
+    fn least(self) -> f64;
+}
+
+impl Bounded for f64 {
+    /// The number itself.
+    fn least(self) -> f64 {
+        self
+    }
+}
+
+impl Bounded for Range {
+    /// The lower end.
+    fn least(self) -> f64 {
+        self.lo()
+    }
+}
+
 /// A Lipschitz constant in space of a signed distance ([`Implicit::signed_distance`] and the distances the geometric
 /// algorithms build like it): a distance from a set changes by at most as much as the point moves (the triangle
 /// inequality), and the closed form of the cone, which is a distance only near its half, has a unit gradient wherever
@@ -1062,41 +1091,56 @@ impl Implicit<'_> {
     /// sampled signed distance needs the isolation by a Lipschitz constant; with an offset, for the band of a curve
     /// within a tolerance of the surface, whose sides are the offsets by ±τ.
     ///
+    /// Over any arithmetic of [`JetScalar`]: over numbers as computed, over ranges ([`Range`]) rounded outward, so that
+    /// each coefficient holds that of the exact level of the piece as given, a bound of it after the rounding. The
+    /// choice of the formula (an offset that leaves no surface, a torus whose offset tube reaches its axis, a cone whose
+    /// hull reaches the other half) is taken on the numbers, conservatively for the cone: its coefficients of the
+    /// radius of the offset half cone must be positive at their least ([`Bounded::least`]).
+    ///
     /// # Parameters
     /// - `points`: the Bernstein points of the piece, homogeneous (times their weights) for a rational one.
     /// - `weights`: the weights of the points, all one for a polynomial piece.
     /// - `offset`: c, the value of the signed distance whose level is asked, in mm; 0 for the surface itself.
+    /// - `out`: where the coefficients go, the first of them as many as the result says.
     ///
     /// # Returns
-    /// The coefficients, with the sign of d − c along the piece wherever it does not vanish; empty where the type has no
-    /// level.
+    /// The number of the coefficients in `out`, with the sign of d − c along the piece wherever it does not vanish;
+    /// empty where the type has no level.
     ///
     /// # Preconditions
     /// `points` and `weights` have the same length, 1 to [`PIECE_POINTS`]; the weights are positive; `offset` is
     /// finite.
     ///
     /// # Cost
-    /// n + 1 local coordinates and up to nine products of polynomials of degree up to 2n ([`bernstein_product`]); one
-    /// allocation.
+    /// n + 1 local coordinates and up to nine products of polynomials of degree up to 2n
+    /// ([`bernstein_product_of`]), in the arithmetic of `S`; no allocation.
     ///
     /// # Examples
     /// ```
-    /// use pm_geometry::{Cylinder, Frame, Surface};
-    /// use pm_numerics::Vec3;
+    /// use pm_geometry::{Cylinder, Frame, LEVEL_POINTS, Surface};
+    /// use pm_numerics::{Range, Vec3};
     ///
     /// // A segment at x = 2 across the cylinder of radius 2 about z, tangent to it: d ≥ 0 along it, zero at its middle.
     /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
     /// let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
     /// let implicit = cylinder.implicit().expect("a cylinder has a signed distance");
     /// let points = [Vec3::new(2.0, -1.0, 0.0), Vec3::new(2.0, 1.0, 0.0)];
-    /// // Offset by −0.5, its level is positive throughout: d > −0.5 along the whole segment.
-    /// let below = implicit.level_along(&points, &[1.0, 1.0], -0.5).expect("a level");
-    /// assert!(below.iter().all(|&q| q > 0.0));
+    /// // Offset by −0.5, its level is positive throughout: d > −0.5 along the whole segment, also after the rounding.
+    /// let mut below = [Range::point(0.0); LEVEL_POINTS];
+    /// let n = implicit.level_along(&points, &[1.0, 1.0], -0.5, &mut below).expect("a level");
+    /// assert!(below[..n].iter().all(|q| q.lo() > 0.0));
     /// // Offset by 0.1 it is not: the middle of the segment lies nearer than 0.1 to the cylinder.
-    /// let above = implicit.level_along(&points, &[1.0, 1.0], 0.1).expect("a level");
-    /// assert!(above.iter().any(|&q| q < 0.0));
+    /// let mut above = [0.0; LEVEL_POINTS];
+    /// let n = implicit.level_along(&points, &[1.0, 1.0], 0.1, &mut above).expect("a level");
+    /// assert!(above[..n].iter().any(|&q| q < 0.0));
     /// ```
-    pub fn level_along(&self, points: &[Vec3], weights: &[f64], offset: f64) -> Option<Vec<f64>> {
+    pub fn level_along<S: Bounded>(
+        &self,
+        points: &[Vec3],
+        weights: &[f64],
+        offset: f64,
+        out: &mut [S; LEVEL_POINTS],
+    ) -> Option<usize> {
         assert!(
             !points.is_empty() && points.len() == weights.len() && points.len() <= PIECE_POINTS,
             "a level is asked along a piece of 1 to {PIECE_POINTS} points with their weights, got {} and {}",
@@ -1104,40 +1148,59 @@ impl Implicit<'_> {
             weights.len()
         );
         let n = points.len() - 1;
-        // The homogeneous local coordinates and the weights as polynomials of degree n, and products of degree 2n.
+        let zero = S::constant(0.0);
+        let number = S::constant;
+        // The homogeneous local coordinates w · ((p − o) · e) and the weights as polynomials of degree n, and products
+        // of degree 2n, in the arithmetic of S: the same operations as `Frame::local`.
         let local = |frame: &Frame| {
-            let mut out = [[0.0; PIECE_POINTS]; 3];
+            let mut out = [[zero; PIECE_POINTS]; 3];
             for (k, (&p, &w)) in points.iter().zip(weights).enumerate() {
-                let l = frame.local(p) * w;
-                out[0][k] = l.x;
-                out[1][k] = l.y;
-                out[2][k] = l.z;
+                let o = frame.origin();
+                let d = [
+                    number(p.x).minus(number(o.x)),
+                    number(p.y).minus(number(o.y)),
+                    number(p.z).minus(number(o.z)),
+                ];
+                for (slot, axis) in out.iter_mut().zip([frame.x(), frame.y(), frame.z()]) {
+                    let dot = d[0]
+                        .times(number(axis.x))
+                        .plus(d[1].times(number(axis.y)))
+                        .plus(d[2].times(number(axis.z)));
+                    slot[k] = dot.times(number(w));
+                }
             }
             out
         };
-        let square = |x: &[f64]| {
-            let mut out = [0.0; SQUARED_POINTS];
-            bernstein_product(x, x, &mut out[..2 * x.len() - 1]);
+        let w: [S; PIECE_POINTS] = std::array::from_fn(|k| if k <= n { number(weights[k]) } else { zero });
+        let square = |x: &[S]| {
+            let mut out = [zero; SQUARED_POINTS];
+            bernstein_product_of(x, x, &mut out[..2 * x.len() - 1]);
             out
         };
-        let quadric = |frame: &Frame, coordinates: usize, r2: f64| {
+        let quadric = |frame: &Frame, coordinates: usize, r2: S| {
             let l = local(frame);
-            let mut sum = square(&weights[..=n]).map(|x| -r2 * x);
+            let mut sum = square(&w[..=n]).map(|x| number(0.0).minus(r2).times(x));
             for c in l.iter().take(coordinates) {
                 for (s, x) in sum.iter_mut().zip(square(&c[..=n])) {
-                    *s += x;
+                    *s = s.plus(x);
                 }
             }
             sum
         };
         let degree_two = 2 * n + 1;
-        // The radius of the offset surface, and the level of an offset that leaves no surface: the sign σ times w².
-        let offset_radius = |frame: &Frame, radius: f64| radius + frame.sigma() * offset;
-        let collapsed = |frame: &Frame| -> Vec<f64> {
-            square(&weights[..=n])[..degree_two]
-                .iter()
-                .map(|&x| frame.sigma() * x)
-                .collect()
+        let write = |out: &mut [S; LEVEL_POINTS], sigma: f64, values: &[S]| {
+            for (slot, &v) in out.iter_mut().zip(values) {
+                *slot = v.scaled(sigma);
+            }
+            values.len()
+        };
+        // The radius of the offset surface (in the arithmetic and as a number for the choice of the formula), and the
+        // level of an offset that leaves no surface: the sign σ times w².
+        let offset_radius = |frame: &Frame, radius: f64| {
+            (
+                number(radius).plus(number(frame.sigma() * offset)),
+                radius + frame.sigma() * offset,
+            )
         };
         let gone = |radius: f64| {
             compare_exact(
@@ -1149,40 +1212,37 @@ impl Implicit<'_> {
         match self {
             Implicit::Plane(plane) => {
                 let f = plane.frame();
-                Some(
-                    local(f)[2][..=n]
-                        .iter()
-                        .zip(weights)
-                        .map(|(&h, &w)| f.sigma() * h - offset * w)
-                        .collect(),
-                )
+                let h = local(f)[2];
+                for k in 0..=n {
+                    out[k] = h[k].scaled(f.sigma()).minus(w[k].scaled(offset));
+                }
+                Some(n + 1)
             }
             Implicit::Sphere(sphere) => {
                 let f = sphere.frame();
-                let r = offset_radius(f, sphere.radius());
-                if gone(r) {
-                    return Some(collapsed(f));
+                let (r, near) = offset_radius(f, sphere.radius());
+                if gone(near) {
+                    return Some(write(out, f.sigma(), &square(&w[..=n])[..degree_two]));
                 }
-                let q = quadric(f, 3, r * r);
-                Some(q[..degree_two].iter().map(|&x| f.sigma() * x).collect())
+                Some(write(out, f.sigma(), &quadric(f, 3, r.times(r))[..degree_two]))
             }
             Implicit::Cylinder(cylinder) => {
                 let f = cylinder.frame();
-                let r = offset_radius(f, cylinder.radius());
-                if gone(r) {
-                    return Some(collapsed(f));
+                let (r, near) = offset_radius(f, cylinder.radius());
+                if gone(near) {
+                    return Some(write(out, f.sigma(), &square(&w[..=n])[..degree_two]));
                 }
-                let q = quadric(f, 2, r * r);
-                Some(q[..degree_two].iter().map(|&x| f.sigma() * x).collect())
+                Some(write(out, f.sigma(), &quadric(f, 2, r.times(r))[..degree_two]))
             }
             Implicit::Torus(torus) => {
                 let f = torus.frame();
-                let (major, minor) = (torus.major(), offset_radius(f, torus.minor()));
-                if gone(minor) {
-                    return Some(collapsed(f));
+                let (minor, near) = offset_radius(f, torus.minor());
+                let major = torus.major();
+                if gone(near) {
+                    return Some(write(out, f.sigma(), &square(&w[..=n])[..degree_two]));
                 }
                 if compare_exact(
-                    minor,
+                    near,
                     major,
                     "the radius of the offset tube against that of the middle circle: from there on the tube holds the \
                      axis",
@@ -1191,41 +1251,44 @@ impl Implicit<'_> {
                     return None;
                 }
                 // |L|² + (R² − r²) · w²: the quadric of the sphere of radius √(r² − R²), a negative r² for R > r.
-                let s = quadric(f, 3, minor * minor - major * major);
-                let across = quadric(f, 2, 0.0);
-                let w2 = square(&weights[..=n]);
-                let (mut ss, mut aw) = ([0.0; QUARTIC_POINTS], [0.0; QUARTIC_POINTS]);
+                let big = number(major).times(number(major));
+                let s = quadric(f, 3, minor.times(minor).minus(big));
+                let across = quadric(f, 2, zero);
+                let w2 = square(&w[..=n]);
+                let (mut ss, mut aw) = ([zero; QUARTIC_POINTS], [zero; QUARTIC_POINTS]);
                 let degree_four = 4 * n + 1;
-                bernstein_product(&s[..degree_two], &s[..degree_two], &mut ss[..degree_four]);
-                bernstein_product(&w2[..degree_two], &across[..degree_two], &mut aw[..degree_four]);
-                let factor = 4.0 * major * major;
-                Some((0..degree_four).map(|k| f.sigma() * (ss[k] - factor * aw[k])).collect())
+                bernstein_product_of(&s[..degree_two], &s[..degree_two], &mut ss[..degree_four]);
+                bernstein_product_of(&w2[..degree_two], &across[..degree_two], &mut aw[..degree_four]);
+                let factor = big.scaled(4.0);
+                for k in 0..degree_four {
+                    out[k] = ss[k].minus(factor.times(aw[k])).scaled(f.sigma());
+                }
+                Some(degree_four)
             }
             Implicit::Cone(cone) => {
                 let f = cone.frame();
-                let (s, c) = sin_cos(cone.half_angle());
-                let r = cone.radius() + f.sigma() * offset / c;
+                let (sine, cosine) = sin_cos(cone.half_angle());
+                let r = number(cone.radius()).plus(number(f.sigma() * offset / cosine));
                 let l = local(f);
                 // cos α · R′ · w + sin α · h: the radius of the offset half cone at the height of each point of the
                 // hull, times cos α · w; positive at every point, the hull lies on its own half.
-                let mut along = [0.0; PIECE_POINTS];
+                let mut along = [zero; PIECE_POINTS];
                 for k in 0..=n {
-                    along[k] = c * r * weights[k] + s * l[2][k];
+                    along[k] = number(cosine).times(r).times(w[k]).plus(l[2][k].scaled(sine));
                     if compare_exact(
-                        along[k],
+                        along[k].least(),
                         0.0,
-                        "a coefficient of the radius of the offset half cone, a bound of it, against zero",
+                        "the least of a coefficient of the radius of the offset half cone, a bound of it, against zero",
                     ) != Ordering::Greater
                     {
                         return None;
                     }
                 }
-                let (radial, squared) = (quadric(f, 2, 0.0), square(&along[..=n]));
-                Some(
-                    (0..degree_two)
-                        .map(|k| f.sigma() * (c * c * radial[k] - squared[k]))
-                        .collect(),
-                )
+                let (radial, squared) = (quadric(f, 2, zero), square(&along[..=n]));
+                for k in 0..degree_two {
+                    out[k] = radial[k].scaled(cosine * cosine).minus(squared[k]).scaled(f.sigma());
+                }
+                Some(degree_two)
             }
         }
     }
@@ -1315,59 +1378,148 @@ impl Implicit<'_> {
         Some(Mat3::from_columns(column(Vec3::X), column(Vec3::Y), column(Vec3::Z)))
     }
 
+    /// A range that holds the signed distance ([`Implicit::signed_distance`]) at every point of the box `bounds`, every
+    /// operation rounded outward: from the ranges of the local coordinates of the box ([`Frame::local_ranges`]), d of
+    /// the formula of each type over ranges: the local z for a plane; σ · (ρ − r) with ρ between
+    /// the least and the largest length of the radial coordinates for a cylinder and a sphere; σ · (cos α · (ρ − R) −
+    /// sin α · z) for a half cone; σ · (e − r) with e = |(ρ − R, z)| for a torus. Wider than the exact range where the
+    /// coordinates are correlated (a box not along the frame), never narrower.
+    ///
+    /// # Preconditions
+    /// `bounds` is finite and not empty.
+    ///
+    /// # Cost
+    /// The local ranges of the box and a few operations on ranges, O(1); no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Cylinder, Frame, Surface};
+    /// use pm_numerics::{Box3, Vec3};
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+    /// let implicit = cylinder.implicit().expect("a cylinder has a signed distance");
+    /// // The box from radius 3 to 4 along x: the distance from 1 to the corner at √(16 + 1) − 2.
+    /// let d = implicit.distance_over(&Box3::new(Vec3::new(3.0, -1.0, 0.0), Vec3::new(4.0, 1.0, 1.0)));
+    /// assert!(d.lo() <= 1.0 && d.lo() > 0.99 && d.hi() >= 17f64.sqrt() - 2.0);
+    /// ```
+    pub fn distance_over(&self, bounds: &Box3) -> Range {
+        assert!(
+            !bounds.is_empty(),
+            "a distance over a box is asked over a box that is not empty"
+        );
+        let length = |coordinates: &[Range]| match coordinates {
+            [x, y] => Range::new(
+                LowerBound::length_over([*x, *y]).value(),
+                UpperBound::length_over([*x, *y]).value(),
+            ),
+            [x, y, z] => Range::new(
+                LowerBound::length_over([*x, *y, *z]).value(),
+                UpperBound::length_over([*x, *y, *z]).value(),
+            ),
+            _ => unreachable!("lengths of two or three coordinates"),
+        };
+        let radial = |frame: &Frame, coordinates: usize, radius: f64| {
+            let local = frame.local_ranges(bounds);
+            length(&local[..coordinates])
+                .minus(Range::point(radius))
+                .scaled(frame.sigma())
+        };
+        match self {
+            Implicit::Plane(plane) => plane.frame().local_ranges(bounds)[2],
+            Implicit::Cylinder(cylinder) => radial(cylinder.frame(), 2, cylinder.radius()),
+            Implicit::Sphere(sphere) => radial(sphere.frame(), 3, sphere.radius()),
+            Implicit::Cone(cone) => {
+                let frame = cone.frame();
+                let [x, y, z] = frame.local_ranges(bounds);
+                let (sine, cosine) = Range::sine_cosine(cone.half_angle());
+                let rho = length(&[x, y]).minus(Range::point(cone.radius()));
+                rho.times(cosine).minus(z.times(sine)).scaled(frame.sigma())
+            }
+            Implicit::Torus(torus) => {
+                let frame = torus.frame();
+                let [x, y, z] = frame.local_ranges(bounds);
+                let across = length(&[x, y]).minus(Range::point(torus.major()));
+                length(&[across, z])
+                    .minus(Range::point(torus.minor()))
+                    .scaled(frame.sigma())
+            }
+        }
+    }
+
     /// Bounds (K₂, K₃) of the norms of the second and third derivatives of the signed distance over `bounds`: |D²d[a,
     /// b]| ≤ K₂ · |a| · |b| and |D³d[a, b, c]| ≤ K₃ · |a| · |b| · |c| at every point of the box. Zero for a plane. For
     /// a cylinder and a sphere, d = σ · (|Π(p − o)| − r) (see [`Implicit::second_derivative`]): the derivatives of the
     /// norm φ = |x| at ρ = |x| are φ″[h, h] = (1 − s²) / ρ and φ‴[h, h, h] = −3s · (1 − s²) / ρ² for a unit h with
     /// s = n · h, at most 1 / ρ and 2 / (√3 · ρ²) (at s = 1 / √3); the norm of a symmetric form is its largest value on
     /// the diagonal, and the orthogonal projection Π does not lengthen h. ρ changes by at most as much as the point
-    /// moves, so over the box it is at least ρ at its centre less half its diagonal. For a half cone the cylinder's
+    /// moves, so over the box it is at least ρ at its centre less the reach of the box from the centre, every operation
+    /// rounded outward (the local coordinates of the centre as ranges, [`LowerBound::length_over`]). For a half cone
+    /// the cylinder's
     /// bounds times cos α. For a torus, d = σ · (|w| − r) with w = (ρ − R, z) (see [`Implicit::second_derivative`]):
     /// |Dw| ≤ 1 (ρ and z change along orthogonal directions), |D²w| ≤ 1 / ρ and |D³w| ≤ 2 / (√3 · ρ²) (those of ρ), and
     /// the derivatives of |·| at e = |w| are at most 1, 1 / e and 2 / (√3 · e²); by the chain rule K₂ = 1 / e + 1 / ρ
-    /// and K₃ = 2 / (√3 · e²) + 3 / (e · ρ) + 2 / (√3 · ρ²), with ρ and e at least their values at the centre less half
-    /// the diagonal. Empty where the box may reach the axis, the centre or the middle circle of a torus.
+    /// and K₃ = 2 / (√3 · e²) + 3 / (e · ρ) + 2 / (√3 · ρ²), with ρ and e at least their values at the centre less
+    /// the reach. Empty where the box may reach the axis, the centre or the middle circle of a torus. Every bound rounded up,
+    /// so that it holds for the surface as stored, not only in exact arithmetic.
     ///
     /// # Preconditions
     /// `bounds` is finite and not empty.
     ///
     /// # Cost
-    /// One distance from the axis or the centre, O(1).
-    pub fn higher_derivative_bounds(&self, bounds: &Box3) -> Option<(f64, f64)> {
-        let reach = bounds.diagonal() / 2.0;
-        // A lower bound of a distance over the box from that at its centre, empty where it may vanish.
-        let least = |at_centre: f64| {
-            let least = at_centre - reach;
+    /// The local coordinates of the centre as ranges (nine products of ranges) and O(1) bounds.
+    pub fn higher_derivative_bounds(&self, bounds: &Box3) -> Option<(UpperBound, UpperBound)> {
+        assert!(
+            !bounds.is_empty(),
+            "bounds of derivatives are asked over a box that is not empty"
+        );
+        // The centre of the box as computed, the ranges of its local coordinates (a few units wide) and the reach of the
+        // box from it, all rounded outward: a distance over the box is at least that at the centre less the reach.
+        let centre = bounds.center();
+        let local = |frame: &Frame| frame.local_ranges(&Box3::from_point(centre));
+        let reach = UpperBound::length_over::<3>(std::array::from_fn(|k| {
+            Range::new(bounds.min.component(k), bounds.max.component(k)).minus(Range::point(centre.component(k)))
+        }));
+        // A lower bound of a distance over the box from one at the centre, empty where it may vanish.
+        let positive = |at_centre: LowerBound| {
+            let least = at_centre.minus(reach);
             (compare_exact(
-                least,
+                least.value(),
                 0.0,
                 "a lower bound of the distance from the axis, the centre or the middle circle, against 0: a bound",
             ) == Ordering::Greater)
                 .then_some(least)
         };
-        let norm = |rho: f64| (1.0 / rho, 2.0 / (sqrt(3.0) * rho * rho));
+        // 1 / ρ and 2 / (√3 · ρ²), rounded up.
+        let norm = |rho: LowerBound| {
+            let k2 = UpperBound::new(1.0).over(rho);
+            let k3 = UpperBound::new(2.0).over(LowerBound::new(SQRT_3_BELOW).times(rho.times(rho)));
+            (k2, k3)
+        };
         match self {
-            Implicit::Plane(_) => Some((0.0, 0.0)),
+            Implicit::Plane(_) => Some((UpperBound::ZERO, UpperBound::ZERO)),
             Implicit::Cone(cone) => {
-                let frame = cone.frame();
-                let rho = least(frame.local(bounds.center()).radial_distance())?;
-                let (_, c) = sin_cos(cone.half_angle());
+                let [x, y, _] = local(cone.frame());
+                let rho = positive(LowerBound::length_over([x, y]))?;
+                let (_, c) = Range::sine_cosine(cone.half_angle());
                 let (k2, k3) = norm(rho);
-                Some((c * k2, c * k3))
+                let cosine = UpperBound::new(c.largest_magnitude());
+                Some((k2 * cosine, k3 * cosine))
             }
             Implicit::Torus(torus) => {
-                let frame = torus.frame();
-                let l = frame.local(bounds.center());
-                let rho_centre = l.radial_distance();
-                let rho = least(rho_centre)?;
-                let e = least(Vec2::new(rho_centre - torus.major(), l.z).length())?;
+                let [x, y, z] = local(torus.frame());
+                let low = LowerBound::length_over([x, y]);
+                let rho = positive(low)?;
+                let radial = Range::new(low.value(), UpperBound::length_over([x, y]).value());
+                let e = positive(LowerBound::length_over([radial.minus(Range::point(torus.major())), z]))?;
                 let ((ke2, ke3), (kr2, kr3)) = (norm(e), norm(rho));
-                Some((ke2 + kr2, ke3 + 3.0 * ke2 * kr2 + kr3))
+                Some((ke2 + kr2, ke3 + UpperBound::new(3.0) * ke2 * kr2 + kr3))
             }
-            Implicit::Cylinder(_) | Implicit::Sphere(_) => {
-                let (_, rho, _, _) = self.radial_part(bounds.center())?;
-                Some(norm(least(rho)?))
+            Implicit::Cylinder(cylinder) => {
+                let [x, y, _] = local(cylinder.frame());
+                Some(norm(positive(LowerBound::length_over([x, y]))?))
             }
+            Implicit::Sphere(sphere) => Some(norm(positive(LowerBound::length_over(local(sphere.frame())))?)),
         }
     }
 
@@ -1543,17 +1695,28 @@ mod tests {
         for s in &surfaces {
             let implicit = s.implicit().expect("implicit");
             for offset in [0.0, -0.3, 0.2, -2.5] {
-                let Some(level) = implicit.level_along(&points, &[1.0; 6], offset) else {
+                let mut buffer = [0.0; LEVEL_POINTS];
+                let Some(count) = implicit.level_along(&points, &[1.0; 6], offset, &mut buffer) else {
                     // Only a cone, whose offset may have its apex amid the piece.
                     assert!(matches!(s, Surface::Cone(_)), "{s} offset by {offset}");
                     continue;
                 };
+                // Over ranges the same coefficients, each held by a range a few units in the last place wide.
+                let mut ranges = [Range::point(0.0); LEVEL_POINTS];
+                assert_eq!(
+                    implicit.level_along(&points, &[1.0; 6], offset, &mut ranges),
+                    Some(count)
+                );
+                for (r, &x) in ranges[..count].iter().zip(&buffer[..count]) {
+                    assert!(r.lo() <= x && x <= r.hi(), "{s}: {x} outside {r:?}");
+                    assert!(r.hi() - r.lo() <= 1e-9 * (1.0 + x.abs()), "{s}: {r:?} too wide");
+                }
                 let mut changes = 0;
                 let mut last = 0.0;
                 for i in 0..=400 {
                     let t = f64::from(i) / 400.0;
                     let (p, _) = pm_numerics::bernstein_value_and_slope(&points, t);
-                    let (value, _) = pm_numerics::bernstein_value_and_slope(&level, t);
+                    let (value, _) = pm_numerics::bernstein_value_and_slope(&buffer[..count], t);
                     let d = implicit.signed_distance(p).0 - offset;
                     if d.abs() > 1e-6 {
                         assert_eq!(
@@ -1584,13 +1747,15 @@ mod tests {
         let weights = [1.0, w, 1.0];
         for s in &surfaces[1..4] {
             let implicit = s.implicit().expect("implicit");
-            let level = implicit.level_along(&arc, &weights, 0.0).expect("a level");
+            let mut buffer = [0.0; LEVEL_POINTS];
+            let count = implicit.level_along(&arc, &weights, 0.0, &mut buffer).expect("a level");
+            let level = &buffer[..count];
             for i in 0..=100 {
                 let t = f64::from(i) / 100.0;
                 let homogeneous: Vec<Vec3> = arc.iter().zip(weights).map(|(&p, w)| p * w).collect();
                 let (h, _) = pm_numerics::bernstein_value_and_slope(&homogeneous, t);
                 let (wt, _) = pm_numerics::bernstein_value_and_slope(&weights, t);
-                let (value, _) = pm_numerics::bernstein_value_and_slope(&level, t);
+                let (value, _) = pm_numerics::bernstein_value_and_slope(level, t);
                 let (d, _) = implicit.signed_distance(h * (1.0 / wt));
                 if d.abs() > 1e-6 {
                     assert_eq!(value > 0.0, d > 0.0, "{s} along the arc at {t}: {value} against {d}");
@@ -1601,13 +1766,18 @@ mod tests {
         let cone = Surface::Cone(Cone::new(tilted, 1.0, 0.3));
         let below = [Vec3::new(0.0, 0.0, -10.0), Vec3::new(1.0, 0.0, 2.0)].map(|p| tilted.to_world().apply_point(p));
         assert_eq!(
-            cone.implicit().expect("implicit").level_along(&below, &[1.0; 2], 0.0),
+            cone.implicit()
+                .expect("implicit")
+                .level_along(&below, &[1.0; 2], 0.0, &mut [0.0; LEVEL_POINTS]),
             None
         );
         // A torus whose offset tube reaches its axis has none either.
         let torus = Surface::Torus(Torus::new(tilted, 3.0, 1.0));
         assert_eq!(
-            torus.implicit().expect("implicit").level_along(&points, &[1.0; 6], 2.5),
+            torus
+                .implicit()
+                .expect("implicit")
+                .level_along(&points, &[1.0; 6], 2.5, &mut [0.0; LEVEL_POINTS]),
             None
         );
     }
@@ -2217,6 +2387,45 @@ mod tests {
     }
 
     #[test]
+    fn the_distance_over_a_box_holds_the_distance_at_its_points_and_is_tight_for_a_small_box() {
+        let flipped = Frame::new(Vec3::new(1.0, -2.0, 0.5), -Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("a frame");
+        let mut surfaces = analytic_surfaces().to_vec();
+        surfaces.extend([
+            Surface::Cylinder(Cylinder::new(flipped, 3.0)),
+            Surface::Sphere(Sphere::new(flipped, 4.0)),
+        ]);
+        let centres = [
+            Vec3::new(4.0, 1.0, -2.0),
+            Vec3::new(-3.0, 0.5, 6.0),
+            Vec3::new(0.1, 0.2, 0.3),
+        ];
+        for surface in &surfaces {
+            let Some(implicit) = surface.implicit() else {
+                continue;
+            };
+            for &c in &centres {
+                for half in [1e-6, 0.3, 2.0] {
+                    let boxed = Box3::from_point(c).expanded(half);
+                    let range = implicit.distance_over(&boxed);
+                    for k in 0..27 {
+                        let at = |i: usize| [-half, 0.0, half][(k / i) % 3];
+                        let p = c + Vec3::new(at(1), at(3), at(9));
+                        let (d, _) = implicit.signed_distance(p);
+                        assert!(
+                            range.lo() <= d + 1e-12 && d - 1e-12 <= range.hi(),
+                            "{surface} at {p:?}: {d} {range:?}"
+                        );
+                    }
+                    // About as wide as the box: d is 1-Lipschitz, the enclosure over ranges a few times that.
+                    if half < 1e-3 {
+                        assert!(range.hi() - range.lo() <= 10.0 * half, "{surface} {range:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_second_derivative_of_the_distance_is_that_of_its_gradient_and_its_bounds_hold_over_a_box() {
         let flipped = Frame::new(Vec3::new(1.0, -2.0, 0.5), -Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("a frame");
         let mut surfaces = analytic_surfaces().to_vec();
@@ -2249,6 +2458,7 @@ mod tests {
                 let (k2, k3) = implicit
                     .higher_derivative_bounds(&boxed)
                     .expect("the box is off the axis");
+                let (k2, k3) = (k2.value(), k3.value());
                 for &q in &[p, p + Vec3::new(0.4, -0.3, 0.2), p - Vec3::new(0.1, 0.45, -0.3)] {
                     let at = implicit.second_derivative(q).expect("off the axis");
                     for &h in &directions {
@@ -2274,8 +2484,15 @@ mod tests {
         let plane = Surface::Plane(Plane::new(axis));
         assert_eq!(
             plane.implicit().expect("a plane").higher_derivative_bounds(&across),
-            Some((0.0, 0.0))
+            Some((UpperBound::ZERO, UpperBound::ZERO))
         );
+        // A torus: none over a box about a point of its middle circle, nor about its axis; a bound beside both.
+        let torus = Surface::Torus(Torus::new(axis, 3.0, 1.0));
+        let implicit = torus.implicit().expect("a torus");
+        let about = |p: Vec3| implicit.higher_derivative_bounds(&Box3::from_point(p).expanded(0.1));
+        assert_eq!(about(Vec3::new(3.0, 0.0, 0.0)), None);
+        assert_eq!(about(Vec3::new(0.0, 0.0, 0.5)), None);
+        assert!(about(Vec3::new(3.5, 0.0, 0.0)).is_some());
     }
 
     #[test]

@@ -1133,11 +1133,16 @@ pub(crate) fn divisibility(test: &IntersectionTest) -> Vec<TestFailure> {
 /// it; and every crossing (`Transversal`) of the line is such a point. The intersection of a curve and a surface is the
 /// special case, and the leaving of a piece the general one: both find the same crossings of the rim.
 ///
-/// Deviation: a touch of a rim line is no point where a piece leaves, and a region with an undecided part has pieces
-/// that end at it: the touches are left out of the second direction, a result with an undecided region is not
-/// checked. The second direction asks for a point of the intersection of the surfaces at the place of the crossing,
-/// of any kind: a rim through a pole meets the pieces that end there, at a corner they leave on the other rim. A rim
-/// line that is unbounded or contracts to a point has no curve to intersect.
+/// Deviation: a touch of a rim line is no point where a piece leaves: the touches are left out of the second
+/// direction. The second direction asks for a point of the intersection of the surfaces within the tolerance of the
+/// crossing, of any kind, not for a `Boundary` point on that rim: a rim through a pole or an apex meets the pieces that
+/// end there with the parameter of their own line, and at a corner of the region a piece leaves on the other rim.
+/// Asked against a `Boundary` point of the same rim, nine of the tests of intersections fail: four through a pole or
+/// an apex (`branch-through-the-apex-of-a-cone`, `branch-through-the-pole-of-a-sphere`, `-of-a-revolved-patch`,
+/// `branches-ending-at-the-apex-of-a-revolved-patch`) and five with a crossing of a rim that the pieces meet elsewhere
+/// (`nurbs-against-a-cylinder-leaving-a-half-past-its-corner`, `plane-cutting-a-cone-in-a-conic-that-leaves-a-half-and-
+/// comes-back`, `two-cylinders-of-equal-radius-with-crossing-axes`, `touch-beside-the-face-within-its-box`,
+/// `touch-inside-the-face`). A rim line that is unbounded or contracts to a point has no curve to intersect.
 fn rims(test: &IntersectionTest) -> Vec<TestFailure> {
     let checked = || -> Result<(), String> {
         let (world, [a, b]) = test.sheets()?;
@@ -1150,9 +1155,6 @@ fn rims(test: &IntersectionTest) -> Vec<TestFailure> {
         let Ok(Ok(x)) = surfaces(a, b, &region, &hints) else {
             return Ok(());
         };
-        if !x.uncertain.is_empty() {
-            return Ok(());
-        }
         let sides = [
             (a.surface(), region.uv_a, b.surface(), region.uv_b, false),
             (b.surface(), region.uv_b, a.surface(), region.uv_a, true),
@@ -1183,9 +1185,7 @@ fn rims(test: &IntersectionTest) -> Vec<TestFailure> {
                     let holds = |range: Range, t: f64| range.holds(t) == Placement::Within;
                     let meets = |p: &IntersectionPoint, q: &CurveSurfacePoint| {
                         let along = own(p).component(k);
-                        holds(q.zone, along)
-                            || same_parameter(along, q.t)
-                            || within(p.position.dist(q.position), 2.0 * tol)
+                        holds(q.zone, along) || same_parameter(along, q.t) || within(p.position.dist(q.position), tol)
                     };
                     for p in &leaving {
                         let along = own(p).component(k);
@@ -1204,7 +1204,7 @@ fn rims(test: &IntersectionTest) -> Vec<TestFailure> {
                     // The other way round by the place alone: where the rim passes a pole, the piece ends at the pole
                     // with the parameter of its own line there, and at a corner it leaves on the other rim.
                     for q in line.points.iter().filter(|q| q.contact == Contact::Transversal) {
-                        if !x.points.iter().any(|p| within(p.position.dist(q.position), 2.0 * tol)) {
+                        if !x.points.iter().any(|p| within(p.position.dist(q.position), tol)) {
                             return Err(format!(
                                 "the rim {axis:?} = {at} of {} crosses the other surface at {:?}, where no piece \
                                  leaves the region",

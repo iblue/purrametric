@@ -73,7 +73,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MIN_FEATURE_FACTOR, MODEL_EXTENT, OrientedBox, Placement,
-    Range, Roots, Transform, Vec2, Vec3, classify, compare_exact, is_finite_range, is_sliver, larger_exact,
+    Range, Roots, Transform, UpperBound, Vec2, Vec3, classify, compare_exact, is_finite_range, is_sliver, larger_exact,
     largest_exact, part_bound, same_parameter, smaller_exact, sqrt,
 };
 
@@ -186,19 +186,7 @@ pub(crate) fn closed_form(curve: &Curve, surface: &Surface, t0: f64, t1: f64, uv
     if closed.is_some() {
         pm_trace::Trace::count(pm_trace::Counter::CurveSurfaceIntersections, 1);
     }
-    closed.map(|x| x.map(constructed))
-}
-
-/// The result `x` of a closed form with every point and section [`Origin::Constructed`]: it follows from the
-/// positions of the curve and the surface, not from a measurement within the tolerance.
-fn constructed(mut x: CurveSurfaceIntersection) -> CurveSurfaceIntersection {
-    for p in &mut x.points {
-        p.origin = Origin::Constructed;
-    }
-    for s in &mut x.sections {
-        s.origin = Origin::Constructed;
-    }
-    x
+    closed.map(|x| x.map(|x| job.with_origins(x)))
 }
 
 /// The result of a closed form of a curve against a surface; empty where the position of the pair has none, which
@@ -299,10 +287,47 @@ impl<'g> Job<'g> {
             Span::CurveSurfaceIntersection(self.curve.variant_name(), self.surface.variant_name()),
             Module::GeometricAlgorithms,
             || match self.closed_form() {
-                Some(closed) => closed.map(constructed),
+                Some(closed) => closed.map(|x| self.with_origins(x)),
                 None => self.general(),
             },
         )
+    }
+
+    /// The result `x` of a closed form with the origin of each point and section ([`Origin`]): `Constructed` for a
+    /// transversal point inside the range, a simple root of the closed form that follows from the positions of the
+    /// curve and the surface; `Within` for what the closed form decides against the tolerance: a tangential point (a
+    /// distance classified against τ), a transversal point at an end of the range (a curve that ends within τ of the
+    /// surface) and a section (a curve that lies within τ of the surface). Its gap is an enclosure of the signed
+    /// distance: at a point its value where the surface has a signed distance
+    /// ([`pm_geometry::Implicit::signed_distance`]),
+    /// otherwise the distance of its projection, over a section its deviation; each widened by the target of the
+    /// projection, the accuracy to which the closed forms place their results.
+    ///
+    /// # Cost
+    /// A signed distance, or a projection where the surface has none, per tangential point and per point at an end.
+    fn with_origins(&self, mut x: CurveSurfaceIntersection) -> CurveSurfaceIntersection {
+        let around = |distance: f64| {
+            Range::around(
+                0.0,
+                (UpperBound::new(distance) + UpperBound::new(PROJECTION_TARGET)).value(),
+            )
+        };
+        let implicit = self.surface.implicit();
+        let gap = |position: Vec3| match &implicit {
+            Some(implicit) => Range::around(implicit.signed_distance(position).0, PROJECTION_TARGET),
+            None => around(self.projected(position).1),
+        };
+        for p in &mut x.points {
+            let at_end = same_parameter(p.t, self.t0) || same_parameter(p.t, self.t1);
+            p.origin = match p.contact {
+                Contact::Transversal if !at_end => Origin::Constructed,
+                Contact::Transversal | Contact::Tangential => Origin::Within(gap(p.position)),
+            };
+        }
+        for s in &mut x.sections {
+            s.origin = Origin::Within(around(s.deviation));
+        }
+        x
     }
 
     /// The closed form of the pair in its position, see the module; empty where the general way decides. Every pair
@@ -2997,7 +3022,8 @@ mod tests {
         assert!(closed(&skew, &torus, whole_torus).is_none());
         let monotone = |c: &Curve, s: &Surface, uv: Box2| job(c, s, (0.0, 10.0), uv).closed_form();
         for (c, s, uv) in [(&tilted, &cylinder(), around()), (&skew, &torus, whole_torus)] {
-            let x = constructed(monotone(c, s, uv).expect("a closed form").expect("converges"));
+            let x =
+                job(c, s, (0.0, 10.0), uv).with_origins(monotone(c, s, uv).expect("a closed form").expect("converges"));
             assert_eq!(x, intersect(c, s, (0.0, 10.0), uv), "{c:?} on {s:?}");
         }
         // Against a spindle torus, which has no signed distance, not even that: the general way decides.
