@@ -2997,7 +2997,7 @@ mod tests {
         assert!(closed(&skew, &torus, whole_torus).is_none());
         let monotone = |c: &Curve, s: &Surface, uv: Box2| job(c, s, (0.0, 10.0), uv).closed_form();
         for (c, s, uv) in [(&tilted, &cylinder(), around()), (&skew, &torus, whole_torus)] {
-            let x = monotone(c, s, uv).expect("a closed form").expect("converges");
+            let x = constructed(monotone(c, s, uv).expect("a closed form").expect("converges"));
             assert_eq!(x, intersect(c, s, (0.0, 10.0), uv), "{c:?} on {s:?}");
         }
         // Against a spindle torus, which has no signed distance, not even that: the general way decides.

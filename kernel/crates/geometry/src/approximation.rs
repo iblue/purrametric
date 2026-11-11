@@ -1095,6 +1095,13 @@ mod tests {
                 let t = t0 + (t1 - t0) * k as f64 / 20.0;
                 let off = curve.eval(t).dist(a.segment.value(t));
                 assert!(off <= a.deviation + 1e-12, "{off} > {} at {t}", a.deviation);
+                // The derivative of the piece within its slope deviation of that of the curve.
+                let slope = curve.derivative(t).dist(a.segment.value_and_derivative(t).1);
+                assert!(
+                    slope <= a.slope_deviation + 1e-12,
+                    "{slope} > {} at {t}",
+                    a.slope_deviation
+                );
             }
             if curve == &circle {
                 // Halving the range lowers the bound by the fourth power of two.
