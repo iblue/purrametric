@@ -75,14 +75,18 @@ const MEASURABLE_ULPS: f64 = 1024.0;
 /// space, where a unit in the last place of a coordinate is about 6·10⁻¹¹ mm.
 const EDGE: f64 = 4.0e5;
 
-/// The least and the largest factor by which the bound falls per halving of a piece: about sixteen, the fourth power
-/// of two, as the hodographs of the piece scale with the powers of its length. Less where the ends, which do not fall,
-/// carry a part of the bound; more where the bounds of the higher derivatives of a procedural surface shrink with the
-/// box of the piece as well, and up to 32, the fifth power, where the enclosure of E⁗ with signs decides
-/// ([`RemainderTerms::signed_fourth`]): its width falls with the variation of E⁗ over the piece. Measured over three
-/// halvings of a piece of a step of tracing per type: 16.05 to 21.2 by the bounds of lengths, 36.7 on the sweep with
-/// signs at the first halving (where the enclosure takes over from the bounds of lengths).
-const FALL: (f64, f64) = (15.0, 40.0);
+/// The least and the largest factor by which the bound falls per halving of a piece by the bounds of lengths: about
+/// sixteen, the fourth power of two, as the hodographs of the piece scale with the powers of its length. Less where
+/// the ends, which do not fall, carry a part of the bound; more where the bounds of the higher derivatives of a
+/// procedural surface shrink with the box of the piece as well. Measured over three halvings of a piece of a step of
+/// tracing per type: 16.05 to 21.2.
+const FALL: (f64, f64) = (15.0, 24.0);
+
+/// As [`FALL`] where the surface encloses its partial derivatives and the enclosure of E⁗ with signs may decide
+/// ([`RemainderTerms::signed_fourth`]): its width falls with the variation of E⁗ over the piece, up to 32, the fifth
+/// power of two, and more where it takes over from the bounds of lengths between two halvings. Measured on the sweep:
+/// 36.7 at the first halving.
+const FALL_SIGNED: (f64, f64) = (15.0, 40.0);
 
 /// The halvings over which the fall of the bound is checked: three, from a piece of a step of tracing to an eighth.
 const FALL_HALVINGS: usize = 3;
@@ -837,7 +841,8 @@ const EXACT_TYPES: [&str; 3] = ["plane", "bicubic NURBS", "rational NURBS"];
 const EXACT_SLACK: f64 = 32.0;
 
 /// The exact way, a special case of the proof, against the general one, per type that has it, at every drawn piece:
-/// it is taken, it is never above the general way, it holds the measured deviation, and it lies within
+/// it is taken, it is never above the general way at these pieces (on far shorter ones it may be, at its rounding,
+/// [`the_exact_way_lies_above_the_general_one_only_at_its_rounding`]), it holds the measured deviation, and it lies within
 /// [`EXACT_SLACK`] of it (or of the rounding where the deviation lies below that), so that a composition that
 /// overstates the deviation fails as well as one that misses it.
 #[test]
@@ -861,6 +866,45 @@ fn the_exact_way_holds_the_deviation_closely_and_never_lies_above_the_general_on
             let ratio = bound / m.gap.max(floor);
             assert!(ratio <= EXACT_SLACK, "{name}, piece {k}: {bound} for {}", m.gap);
         }
+    }
+}
+
+/// How far the exact way may lie above the general one ([`ProofWay::Exact`]): where it does, at its floor, the counted
+/// rounding of the composition over the whole patch, measured at most 8.6·10⁻¹² mm on the patches of the tests; a
+/// ten-thousandth of [`FIT_ACCURACY`], 10⁻¹⁰ mm, holds that with room and lies four orders below the finest target,
+/// so that the choice of the way decides no halving.
+const EXACT_ABOVE_GENERAL: f64 = FIT_ACCURACY / 1e4;
+
+/// The halvings of a piece of a step of tracing over which the exact way is compared with the general one down to
+/// its floor: sixteen, a piece of 1/65 536 of a step, where the general way lies at the rounding of the evaluation.
+const FLOOR_HALVINGS: usize = 16;
+
+/// The exact way lies above the general one only at the level of its own rounding, below [`EXACT_ABOVE_GENERAL`]:
+/// pieces of a step of tracing halved [`FLOOR_HALVINGS`] times on every type that has the exact way, until the
+/// general way falls below the floor of the exact one. Where it does not, it never lies above.
+#[test]
+fn the_exact_way_lies_above_the_general_one_only_at_its_rounding() {
+    for (name, s, range) in every_type().into_iter().filter(|(n, ..)| EXACT_TYPES.contains(n)) {
+        let cell = smooth_cell(&s, range);
+        let mut above = 0;
+        for k in 0..PIECES / 8 {
+            let mut track = drawn_track(&s, cell, PIECE_SEED, k);
+            for halving in 0..=FLOOR_HALVINGS {
+                let piece = piece_on(&s, &track);
+                let exact = piece.deviation_on(&s).expect("a piece in a smooth cell");
+                assert!(matches!(exact.way, ProofWay::Exact), "{name}, piece {k}");
+                let (exact, general) = (exact.bound.value(), remainder(&piece, &s).0);
+                if exact > general {
+                    above += 1;
+                    assert!(
+                        exact <= EXACT_ABOVE_GENERAL,
+                        "{name}, piece {k}, halving {halving}: {exact} above the general way {general}"
+                    );
+                }
+                track = track.halved();
+            }
+        }
+        println!("{name}: the exact way above the general one at {above} of the halved pieces");
     }
 }
 
@@ -1112,7 +1156,8 @@ fn quality() {
     }
 }
 
-/// Per type the bound of a piece of a step of tracing falls by about sixteen per halving of the piece ([`FALL`]), over
+/// Per type the bound of a piece of a step of tracing falls by about sixteen per halving of the piece ([`FALL`],
+/// [`FALL_SIGNED`] where the surface has enclosures), over
 /// [`FALL_HALVINGS`] halvings; the measured deviation, printed with `--nocapture`, falls by about 64 while it lies
 /// above the rounding.
 #[test]
@@ -1122,16 +1167,21 @@ fn the_bound_falls_with_the_fourth_power_of_the_length() {
         let mut before: Option<(f64, f64)> = None;
         for halving in 0..=FALL_HALVINGS {
             let piece = piece_on(&s, &track);
-            let bound = remainder(&piece, &s).0;
+            let (bound, terms) = remainder(&piece, &s);
             let (gap, _) = measured(&s, &piece);
             if let Some((bound_before, gap_before)) = before {
                 let fall = bound_before / bound;
+                let limits = if terms.signed_fourth.is_some() {
+                    FALL_SIGNED
+                } else {
+                    FALL
+                };
                 println!(
                     "{name}, halving {halving}: bound {bound:.3e} falls by {fall:.2}, measured {gap:.3e} by {:.1}",
                     gap_before / gap
                 );
                 assert!(
-                    FALL.0 <= fall && fall <= FALL.1,
+                    limits.0 <= fall && fall <= limits.1,
                     "{name}: the bound falls by {fall} at halving {halving}"
                 );
             }
@@ -1145,6 +1195,49 @@ fn the_bound_falls_with_the_fourth_power_of_the_length() {
 /// it.
 fn straight(s: &impl SurfaceEval, from: Vec2, to: Vec2) -> PieceOnSurface {
     piece_along(s, |t| [from + (to - from) * t, to - from, Vec2::ZERO])
+}
+
+/// A sweep of a cubic profile with the knot u = 0.5, where it is C² and its third derivative jumps, about the circle
+/// of radius 5: the profile in the normal plane of the circle at its start, as in [`twisted_ring`].
+fn sweep_of_a_joint() -> Surface {
+    let points = [(0.0, 0.0), (0.2, 0.4), (0.6, 0.5), (0.8, 0.1), (1.2, 0.2)]
+        .map(|(x, z)| Vec3::new(5.0 + x, 0.0, z))
+        .to_vec();
+    let profile = NurbsCurve::new(crate::approximation_tests::clamped(3, &[0.5]), points, Vec::new()).expect("a cubic");
+    Surface::Sweep(Arc::new(crate::SweepSurface::new(
+        Curve::Nurbs(Arc::new(profile)),
+        circle(0.0, 5.0),
+        Vec3::Z,
+        0.0,
+        crate::Twist::Rate(0.0),
+    )))
+}
+
+/// Across a joint where a third derivative may jump, the enclosures of the partial derivatives are empty and the proof
+/// says `Joint`: the remainder of the fourth order needs a continuous third derivative, and a range of the fourth
+/// from both sides of the joint would make it finite where it does not hold. Within one piece of the profile the
+/// enclosures are there and narrow the bounds, the general case of which the joint is the exception.
+#[test]
+fn no_enclosure_and_no_proof_across_a_jump_of_the_third_derivative() {
+    let s = sweep_of_a_joint();
+    let across = Box2::from_points([Vec2::new(0.4, 0.3), Vec2::new(0.6, 0.5)]);
+    let bounds = s.higher_derivative_bounds(across).expect("bounds of a sweep");
+    assert!(
+        !bounds.fourth.iter().all(|b| b.is_finite()),
+        "the fourth order across the joint"
+    );
+    assert_eq!(s.derivative_enclosures(across), None);
+    let piece = straight(&s, Vec2::new(0.4, 0.3), Vec2::new(0.6, 0.5));
+    assert_eq!(piece.deviation_on(&s), Err(NoProof::Joint));
+    for (from, to) in [(0.1, 0.4), (0.6, 0.9)] {
+        let within = Box2::from_points([Vec2::new(from, 0.3), Vec2::new(to, 0.5)]);
+        assert!(s.derivative_enclosures(within).is_some(), "within [{from}, {to}]");
+        let piece = straight(&s, Vec2::new(from, 0.3), Vec2::new(to, 0.5));
+        let ProofWay::Remainder(terms) = piece.deviation_on(&s).expect("a proof within a piece").way else {
+            panic!("the general way on a sweep");
+        };
+        assert!(terms.signed_fourth.is_some(), "within [{from}, {to}]");
+    }
 }
 
 /// The six Bézier points of a quintic in the parameter plane that starts and ends at u = 1.9, but bulges out to

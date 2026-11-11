@@ -626,7 +626,11 @@ pub trait SurfaceEval {
     /// Enclosures over `region` of every partial derivative of the orders 1 to 4, per coordinate, each operation
     /// rounded outward ([`DerivativeEnclosures`]): signed ranges, not bounds of lengths, so that a consumer can form the
     /// derivatives of a composition as ranges and let terms cancel that bounds of their lengths add. Empty where the
-    /// type gives none (the default) or cannot over `region` (a derivative of the fourth order may jump in it).
+    /// type gives none (the default), and wherever a derivative of the third order may jump in `region`: there the
+    /// fourth has no bound (∞ in [`SurfaceEval::higher_derivative_bounds`]), and a range of its values on either side
+    /// of the joint would make a remainder of the fourth order finite that does not hold. A jump of the fourth order
+    /// alone, the third continuous, is allowed: the ranges then hold its values from both sides, which is what such a
+    /// remainder needs.
     ///
     /// Decision: an interface of its own beside [`SurfaceEval::higher_derivative_bounds`], not a tighter form of those
     /// bounds. The search by Taylor patches ([`Surface::approximate`]) takes the cheap bounds of the lengths: on a
@@ -638,7 +642,9 @@ pub trait SurfaceEval {
     /// `region` lies in the domain, is bounded and not empty.
     ///
     /// # Cost
-    /// Per type; on a twisted sweep about 6 µs per region, 2.4 times its bounds of the lengths (measured by `eval_bench`).
+    /// Per type. On the twisted ring of the tests, over the boxes of the pieces of a step of tracing, 14.6 µs per region
+    /// against 7.6 µs for the whole proof of a piece without them (release, median of six runs of the test of the cost
+    /// of a proof per piece, the difference of the proof with and without enclosures).
     fn derivative_enclosures(&self, _region: Box2) -> Option<DerivativeEnclosures> {
         None
     }
@@ -650,6 +656,11 @@ pub trait SurfaceEval {
     ///
     /// # Preconditions
     /// Those of [`SurfaceEval::higher_derivative_bounds`].
+    ///
+    /// For a consumer that needs the bounds alone: the band of two surfaces, which halves cells for a loose bound of
+    /// the second order. The proof of a piece ([`crate::PieceOnSurface`]) does not take it: it needs the enclosures
+    /// themselves for the signs and the bounds before narrowing to decide a joint, and forms the same from both
+    /// ([`DerivativeEnclosures::narrow`]) without computing them twice.
     ///
     /// # Cost
     /// Those of both; for the consumers of [`SurfaceEval::derivative_enclosures`].
@@ -673,7 +684,8 @@ pub trait SurfaceEval {
 /// coordinate ([`SurfaceEval::derivative_enclosures`]).
 ///
 /// Invariant: every range holds its coordinate of the derivative at every point of the region of the exact surface
-/// as evaluated, after the rounding of its computation. Established by the types that compute them.
+/// as evaluated, after the rounding of its computation (at a jump of the fourth order its values from both sides); no
+/// derivative of the third order jumps in the region. Established by the types that compute them.
 ///
 /// # Cost
 /// 14 derivatives of three ranges, 672 bytes, `Copy`.

@@ -1411,7 +1411,9 @@ impl SurfaceEval for SweepSurface {
     /// so that R⁽ʲ⁾ q and P⁽ʲ⁾, which cancel along a curved spine, are not added by their lengths.
     ///
     /// # Cost
-    /// About 6 µs per region on a twisted sweep, 2.4 times [`SurfaceEval::higher_derivative_bounds`]; no allocation.
+    /// On the twisted ring of the tests over the boxes of the pieces of a step of tracing 14.6 µs per region, measured
+    /// in release as the difference of the proof of a piece ([`crate::PieceOnSurface::deviation_on`]) with and without
+    /// them, the median of six runs; no allocation.
     fn derivative_enclosures(&self, region: Box2) -> Option<DerivativeEnclosures> {
         self.enclosed_derivatives(region)
     }

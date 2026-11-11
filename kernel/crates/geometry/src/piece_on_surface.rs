@@ -119,10 +119,13 @@ const MOST_COMPOSED_DEGREE: usize = 50;
 /// The places of a polynomial of the exact way: one more than its largest degree.
 const COMPOSED_PLACES: usize = MOST_COMPOSED_DEGREE + 1;
 
-/// An absolute bound of what the subnormal numbers add to a coefficient of the exact way: a rounding below 2⁻¹⁰²² errs
-/// by up to half the least subnormal number, 2⁻¹⁰⁷⁵, and a coefficient of a composition of degree 50 passes fewer than
-/// 2²⁰ operations (the products of two forms of degree 50 have 51² terms, summed over at most eleven rows), so at most
-/// 2⁻¹⁰⁵⁵ = 2⁻¹⁰²² · 2⁻⁵² · 2¹⁹. Follows from the format and [`MOST_COMPOSED_DEGREE`].
+/// What the subnormal numbers add to a coefficient of the exact way per unit of the factors that multiply an error
+/// later: a product that rounds below 2⁻¹⁰²² errs by up to half the least subnormal number, 2⁻¹⁰⁷⁵, absolutely (a sum
+/// of subnormal numbers is exact), and a coefficient of a composition of degree 50 passes fewer than 2²⁰ operations
+/// (the products of two forms of degree 50 have 51² terms, summed over at most eleven rows), so at most 2⁻¹⁰⁵⁵ =
+/// 2⁻¹⁰²² · 2⁻⁵² · 2¹⁹ before the factors of the later products, which can raise each error by their magnitudes; the
+/// exact way multiplies it by a bound of their product ([`ExactParts::underflow`]). Follows from the format and
+/// [`MOST_COMPOSED_DEGREE`].
 const COMPOSED_UNDERFLOW: f64 = f64::MIN_POSITIVE * f64::EPSILON * (1u64 << 19) as f64;
 
 /// A polynomial of the exact way in Bernstein form over s ∈ [0, 1], with what bounds its rounding: its coefficients
@@ -207,36 +210,27 @@ fn sum<P: VectorSpace>(terms: impl Iterator<Item = Composed<P>>) -> Composed<P> 
 /// The coefficients of W·E and of W of the exact way ([`PieceOnSurface::exact_bound`]) as composed from the inputs as
 /// computed, and how far the rounding of those inputs moves them.
 ///
-/// Invariant: every coefficient of the exact W·E lies within `moved` of the composition of the inputs as computed,
-/// which [`Composed`] bounds; every coefficient of the exact W within `weight_moved` of its composition. Established
-/// by [`PieceOnSurface::exact_deviation`].
+/// Invariant: at every s ∈ [0, 1] the exact W·E lies within `moved` of the polynomial composed of the inputs as
+/// taken, whose coefficients [`Composed`] bounds, and the exact W within `weight_moved` of its own; a bound of the
+/// values, not of the coefficients, which is what the bound of the exact way needs (the largest coefficient bounds the
+/// values of the composition as taken). Established by [`PieceOnSurface::exact_deviation`].
 struct ExactParts {
     deviation: Composed<Vec3>,
     weight: Option<Composed<f64>>,
     moved: UpperBound,
     weight_moved: UpperBound,
+    /// What the subnormal numbers add to any coefficient of both: [`COMPOSED_UNDERFLOW`] times a bound of the product
+    /// of the magnitudes of the factors that can multiply an error after it arises, at least 1 each: the binomials of
+    /// the basis in u and in v, p and q factors of the local parameters t or 1 − t, a point of the patch, a weight
+    /// and a point of the curve.
+    underflow: UpperBound,
 }
 
-/// The coefficient `value` widened by its counted rounding, 2 · `roundings` · u · `size` and what the subnormal
-/// numbers add ([`Composed`], [`COMPOSED_UNDERFLOW`]), rounded outward.
-fn counted(value: f64, size: f64, roundings: usize) -> Range {
+/// The coefficient `value` widened by its counted rounding, 2 · `roundings` · u · `size`, and by `underflow`, what
+/// the subnormal numbers add ([`Composed`], [`ExactParts::underflow`]), rounded outward.
+fn counted(value: f64, size: f64, roundings: usize, underflow: UpperBound) -> Range {
     let unit = UpperBound::new(roundings as f64 * f64::EPSILON);
-    Range::around(
-        value,
-        (UpperBound::new(size) * unit + UpperBound::new(COMPOSED_UNDERFLOW)).value(),
-    )
-}
-
-/// The middle of a range as computed: the number it is taken at.
-fn middle(r: Range) -> f64 {
-    (r.lo() + r.hi()) / 2.0
-}
-
-/// An upper bound of how far a point within the ranges `ranges` lies from `point`.
-fn reach_of(ranges: [Range; 3], point: Vec3) -> UpperBound {
-    UpperBound::length_over::<3>(std::array::from_fn(|k| {
-        Range::point(ranges[k].reach_from(point.component(k)).value())
-    }))
+    Range::around(value, (UpperBound::new(size) * unit + underflow).value())
 }
 
 /// The difference `a` − `b` coefficient by coefficient: one rounding on top of the more of the two, the sizes added.
@@ -251,6 +245,53 @@ fn difference<P: VectorSpace>(a: &Composed<P>, b: &Composed<P>) -> Composed<P> {
         out.size[k] = a.size[k] + b.size[k];
     }
     out.roundings = a.roundings.max(b.roundings) + 1;
+    out
+}
+
+/// The largest difference of neighbouring values of the control net of `patch` along u (`along_u`) or v, times the
+/// degree in that direction, rounded up: a bound of the derivative in that local parameter of the polynomial whose
+/// coefficients `value` gives per index of the net ([`Patch::index`]), from the hodograph of its Bernstein form.
+///
+/// # Cost
+/// One difference per pair of neighbours, (p + 1)(q + 1) at most; no allocation, `value` inlined.
+fn net_slope(patch: &Patch, along_u: bool, value: impl Fn(usize) -> [f64; 3]) -> UpperBound {
+    let (p, q) = patch.degrees();
+    let (rows, columns, degree) = if along_u { (p, q + 1, p) } else { (p + 1, q, q) };
+    let mut largest = UpperBound::ZERO;
+    for i in 0..rows {
+        for j in 0..columns {
+            let (a, b) = if along_u {
+                ((i + 1, j), (i, j))
+            } else {
+                ((i, j + 1), (i, j))
+            };
+            let (x, y) = (value(patch.index(a.0, a.1)), value(patch.index(b.0, b.1)));
+            let d: [Range; 3] = std::array::from_fn(|c| Range::point(x[c]).minus(Range::point(y[c])));
+            largest = largest.larger(UpperBound::length_over(d));
+        }
+    }
+    largest * UpperBound::new(degree as f64)
+}
+
+/// The row i of `patch` along v composed with the piece: Σⱼ Hᵢⱼ Bⱼ(v̂(s)) with Hᵢⱼ = `point` of its index and the
+/// Bernstein polynomials `basis` of v̂ ([`basis`]), one product and q sums on top of the basis, counted as in
+/// [`Composed`].
+///
+/// # Cost
+/// (q + 1)(5q + 1) products and sums of points; no allocation, `point` inlined.
+fn row_along_v(patch: &Patch, basis: &[Composed<f64>], i: usize, point: impl Fn(usize) -> Vec3) -> Composed<Vec3> {
+    let q = patch.degrees().1;
+    let magnitudes = |x: Vec3| Vec3::new(x.x.abs(), x.y.abs(), x.z.abs());
+    let mut out = Composed::zero(PIECE_DEGREE * q);
+    for (j, b) in basis.iter().enumerate().take(q + 1) {
+        let h = point(patch.index(i, j));
+        for k in 0..=out.degree {
+            out.value[k] = out.value[k] + h * b.value[k];
+            out.size[k] = out.size[k] + magnitudes(h) * b.size[k];
+        }
+        out.roundings = out.roundings.max(b.roundings + 2);
+    }
+    out.roundings += q;
     out
 }
 
@@ -334,6 +375,14 @@ pub enum ProofWay {
     /// The surface over the box of the piece is one polynomial or rational patch ([`SurfaceEval::exact_piece`]), so
     /// the deviation, times the weight of the patch along the piece, is a polynomial: bounded by its Bernstein
     /// coefficients, without a remainder.
+    ///
+    /// Taken wherever the surface has the patch, without the general way beside it. Its bound does not fall below
+    /// its counted rounding, which scales with the control points of the whole patch, not with the piece: about
+    /// 10⁻¹¹ mm on a patch of some millimetres. On pieces so short that the general way lies below that, the exact
+    /// way lies above it, both certified. Decision: the smaller of both is not taken, because that would double the
+    /// cost of every proof on a patch (12 to 33 µs for the general way against 14 for the exact one) to gain below
+    /// 10⁻¹⁰ mm, four orders under the finest target of a caller ([`crate::FIT_ACCURACY`]), where no halving is
+    /// decided; the proof has no target of its own to compute the general way only where it would.
     Exact,
     /// The remainder of the cubic Hermite interpolation of the deviation, the general way.
     Remainder(RemainderTerms),
@@ -491,11 +540,13 @@ impl PieceOnSurface {
     /// order.
     fn remainder_over<S: SurfaceEval + ?Sized>(&self, surface: &S, region: Box2) -> Result<PieceDeviation, NoProof> {
         let cheap = surface.higher_derivative_bounds(region).ok_or(NoProof::NoBound)?;
-        let enclosures = surface.derivative_enclosures(region);
-        let bounds = enclosures.as_ref().map_or(cheap, |e| e.narrow(cheap));
-        if !bounds.third.iter().chain(&bounds.fourth).all(|b| b.is_finite()) {
+        // A joint is decided by the bounds, before any enclosure narrows them: an enclosure is empty where a third
+        // derivative may jump, and the bounds say so by ∞ whatever an enclosure would give.
+        if !cheap.third.iter().chain(&cheap.fourth).all(|b| b.is_finite()) {
             return Err(NoProof::Joint);
         }
+        let enclosures = surface.derivative_enclosures(region);
+        let bounds = enclosures.as_ref().map_or(cheap, |e| e.narrow(cheap));
         let (first, last) = (self.plane[0], self.plane[PIECE_DEGREE]);
         let ends = [
             surface.derivatives(first.x, first.y, 2),
@@ -635,7 +686,7 @@ impl PieceOnSurface {
         let parts = self.exact_deviation(patch)?;
         let largest = (0..=parts.deviation.degree).fold(UpperBound::ZERO, |l, k| {
             let (value, size) = (parts.deviation.value[k], parts.deviation.size[k]);
-            let c = |x: f64, s: f64| counted(x, s, parts.deviation.roundings);
+            let c = |x: f64, s: f64| counted(x, s, parts.deviation.roundings, parts.underflow);
             l.larger(UpperBound::length_over([
                 c(value.x, size.x),
                 c(value.y, size.y),
@@ -648,7 +699,7 @@ impl PieceOnSurface {
                 let least = (0..=w.degree).fold(f64::INFINITY, |l, k| {
                     smaller_exact(
                         l,
-                        counted(w.value[k], w.size[k], w.roundings).lo(),
+                        counted(w.value[k], w.size[k], w.roundings, parts.underflow).lo(),
                         "lower ends of the coefficients of the weight, the least of which bounds it; a tie changes \
                          nothing",
                     )
@@ -680,7 +731,7 @@ impl PieceOnSurface {
             let ranges = self
                 .plane
                 .map(|a| Range::point(a.component(k)).minus(Range::point(lo)).over(width));
-            let middles = ranges.map(|t| (t.lo() + t.hi()) / 2.0);
+            let middles = ranges.map(Range::middle);
             let off = (0..PIECE_POINTS).fold(UpperBound::ZERO, |l, i| l.larger(ranges[i].reach_from(middles[i])));
             (middles, off)
         };
@@ -696,39 +747,20 @@ impl PieceOnSurface {
                 let w = Range::point(patch.weights[at]);
                 let h = Range::coordinates_of(patch.points[at]);
                 let moved: [Range; 3] = std::array::from_fn(|c| h[c].minus(w.times(origin[c])));
-                points[at] = Vec3::new(middle(moved[0]), middle(moved[1]), middle(moved[2]));
-                moved_by = moved_by.larger(reach_of(moved, points[at]));
+                points[at] = Vec3::new(moved[0].middle(), moved[1].middle(), moved[2].middle());
+                moved_by = moved_by.larger(Range::reach_of_coordinates(moved, points[at]));
             }
         }
         let mut curve = [Vec3::ZERO; PIECE_POINTS];
         let mut curve_moved_by = UpperBound::ZERO;
         for (slot, c) in curve.iter_mut().zip(self.space) {
             let moved: [Range; 3] = std::array::from_fn(|k| Range::point(c.component(k)).minus(origin[k]));
-            *slot = Vec3::new(middle(moved[0]), middle(moved[1]), middle(moved[2]));
-            curve_moved_by = curve_moved_by.larger(reach_of(moved, *slot));
+            *slot = Vec3::new(moved[0].middle(), moved[1].middle(), moved[2].middle());
+            curve_moved_by = curve_moved_by.larger(Range::reach_of_coordinates(moved, *slot));
         }
-        // The derivatives of the moved points and of the weights in each local parameter: d times the largest
-        // difference of neighbours, rounded up.
-        let slope = |along_u: bool, value: &dyn Fn(usize) -> [f64; 3]| -> UpperBound {
-            let (rows, columns, degree) = if along_u { (p, q + 1, p) } else { (p + 1, q, q) };
-            let mut largest = UpperBound::ZERO;
-            for i in 0..rows {
-                for j in 0..columns {
-                    let (a, b) = if along_u {
-                        ((i + 1, j), (i, j))
-                    } else {
-                        ((i, j + 1), (i, j))
-                    };
-                    let (x, y) = (value(patch.index(a.0, a.1)), value(patch.index(b.0, b.1)));
-                    let d: [Range; 3] = std::array::from_fn(|c| Range::point(x[c]).minus(Range::point(y[c])));
-                    largest = largest.larger(UpperBound::length_over(d));
-                }
-            }
-            largest * UpperBound::new(degree as f64)
-        };
         let point = |at: usize| [points[at].x, points[at].y, points[at].z];
         let weight_of = |at: usize| [patch.weights[at], 0.0, 0.0];
-        let weight_moved = slope(true, &weight_of) * off_u + slope(false, &weight_of) * off_v;
+        let weight_moved = net_slope(patch, true, weight_of) * off_u + net_slope(patch, false, weight_of) * off_v;
         let farthest = curve
             .iter()
             .fold(UpperBound::ZERO, |l, c| l.larger(UpperBound::length(*c)))
@@ -739,27 +771,18 @@ impl PieceOnSurface {
                 l.larger(UpperBound::new(patch.weights[patch.index(i, j)]))
             });
         // W·E = N − W·C moves with t by the derivatives of N and of W times C.
-        let local_moved = (slope(true, &point) + slope(true, &weight_of) * farthest) * off_u
-            + (slope(false, &point) + slope(false, &weight_of) * farthest) * off_v;
+        let local_moved = (net_slope(patch, true, point) + net_slope(patch, true, weight_of) * farthest) * off_u
+            + (net_slope(patch, false, point) + net_slope(patch, false, weight_of) * farthest) * off_v;
         let magnitudes = |x: Vec3| Vec3::new(x.x.abs(), x.y.abs(), x.z.abs());
-        // A row along v for each i: Σⱼ Hᵢⱼ Bⱼ(v̂), one product and q sums on top of the basis.
-        let row = |i: usize, point: &dyn Fn(usize) -> Vec3| -> Composed<Vec3> {
-            let mut out = Composed::zero(PIECE_DEGREE * q);
-            for (j, b) in v.iter().enumerate().take(q + 1) {
-                let h = point(patch.index(i, j));
-                for k in 0..=out.degree {
-                    out.value[k] = out.value[k] + h * b.value[k];
-                    out.size[k] = out.size[k] + magnitudes(h) * b.size[k];
-                }
-                out.roundings = out.roundings.max(b.roundings + 2);
-            }
-            out.roundings += q;
-            out
-        };
-        let numerator = sum((0..=p).map(|i| product(&u[i], &row(i, &|at| points[at]))));
+        let numerator = sum((0..=p).map(|i| product(&u[i], &row_along_v(patch, &v, i, |at| points[at]))));
         let moved_curve = Composed::exact(&curve, &curve.map(magnitudes));
         let (deviation, weight) = if rational {
-            let weights = sum((0..=p).map(|i| product(&u[i], &row(i, &|at| Vec3::new(patch.weights[at], 0.0, 0.0)))));
+            let weights = sum((0..=p).map(|i| {
+                product(
+                    &u[i],
+                    &row_along_v(patch, &v, i, |at| Vec3::new(patch.weights[at], 0.0, 0.0)),
+                )
+            }));
             let weight = Composed {
                 value: weights.value.map(|w| w.x),
                 size: weights.size.map(|w| w.x),
@@ -777,11 +800,39 @@ impl PieceOnSurface {
             );
             (difference(&numerator, &raised), None)
         };
+        // The factors that can multiply an error of a product after it arises, each at least 1: the binomials of the
+        // basis, the local parameters and their complements, a point of the patch, a weight, a point of the curve.
+        let at_least_one = |l: UpperBound, x: f64| l.larger(UpperBound::new(x.abs()));
+        let local_factor = |t: &[f64; PIECE_POINTS]| {
+            t.iter().fold(UpperBound::new(1.0), |l, &t| {
+                l.larger(UpperBound::new(t.abs())).larger(UpperBound::new(
+                    Range::point(1.0).minus(Range::point(t)).largest_magnitude(),
+                ))
+            })
+        };
+        let power = |b: UpperBound, k: usize| (0..k).fold(UpperBound::new(1.0), |l, _| l * b);
+        let largest_point =
+            (0..=p)
+                .flat_map(|i| (0..=q).map(move |j| (i, j)))
+                .fold(UpperBound::new(1.0), |l, (i, j)| {
+                    let h = points[patch.index(i, j)];
+                    at_least_one(at_least_one(at_least_one(l, h.x), h.y), h.z)
+                });
+        let largest_curve = curve.iter().fold(UpperBound::new(1.0), |l, c| {
+            at_least_one(at_least_one(at_least_one(l, c.x), c.y), c.z)
+        });
+        let amplification = UpperBound::new(binomial(p, p / 2) * binomial(q, q / 2))
+            * power(local_factor(&tu), p)
+            * power(local_factor(&tv), q)
+            * largest_point
+            * largest_weight.larger(UpperBound::new(1.0))
+            * largest_curve;
         Some(ExactParts {
             deviation,
             weight,
             moved: moved_by + largest_weight * curve_moved_by + local_moved,
             weight_moved: if rational { weight_moved } else { UpperBound::ZERO },
+            underflow: UpperBound::new(COMPOSED_UNDERFLOW) * amplification,
         })
     }
 
@@ -1244,15 +1295,35 @@ mod tests {
     /// 2⁻¹⁰⁶ · 2⁷ · 2¹⁰ = 2⁻⁸⁹; the comparisons with it allow that much.
     const DOUBLE_DOUBLE_ROUNDING: f64 = 1.0 / (1u128 << 89) as f64;
 
-    /// The rounding of the inputs of the exact way moves the coefficients by at most what it claims for it: the exact
+    /// The places s at which [`the_inputs_as_taken_move_the_deviation_by_at_most_their_bound`] compares the values:
+    /// 257, a step of 1/256 over [0, 1], ends included.
+    const MOVED_PLACES: usize = 257;
+
+    /// The value at `s` of the polynomial in Bernstein form with the coefficients `c`, in double-double arithmetic: the
+    /// sum of c_k binom(n, k) sᵏ (1 − s)ⁿ⁻ᵏ.
+    fn bernstein_at(c: &[Dd], s: f64) -> Dd {
+        let n = c.len() - 1;
+        let (t, rest) = (Dd::constant(s), Dd::constant(1.0).minus(Dd::constant(s)));
+        let power = |x: Dd, k: usize| (0..k).fold(Dd::constant(1.0), |p, _| p.times(x));
+        c.iter().enumerate().fold(Dd::constant(0.0), |sum, (k, &ck)| {
+            sum.plus(
+                ck.times(Dd::constant(binomial(n, k)))
+                    .times(power(t, k))
+                    .times(power(rest, n - k)),
+            )
+        })
+    }
+
+    /// The rounding of the inputs of the exact way moves the deviation by at most what it claims for it: the exact
     /// composition (in double-double arithmetic) of the inputs as the way takes them (the local parameters at the
     /// middles of their ranges, the points and the curve moved by the first point of the curve, each at the middle of
-    /// its range) lies within `moved` of the exact composition of the inputs themselves, coefficient by coefficient,
-    /// and that of the weights within `weight_moved`. The terms are of the size of the rounding of the data, far below
-    /// the counted rounding of the composition, so only this comparison shows that they are carried.
+    /// its range) lies within `moved` of the exact composition of the inputs themselves, as values at
+    /// [`MOVED_PLACES`] places, and that of the weights within `weight_moved`: the claim of [`ExactParts`], which
+    /// bounds values, not coefficients (the translation leaves W·E as a function unchanged, not its coefficients one
+    /// by one). The terms are of the size of the rounding of the data, far below the counted rounding of the
+    /// composition, so only this comparison shows that they are carried.
     #[test]
     fn the_inputs_as_taken_move_the_deviation_by_at_most_their_bound() {
-        let middle_of = |r: Range| (r.lo() + r.hi()) / 2.0;
         for (s, piece, patch) in rounding_cases() {
             let parts = piece.exact_deviation(&patch).expect("a degree within the capacity");
             let r = patch.region();
@@ -1260,16 +1331,16 @@ mod tests {
                 let width = Range::point(hi).minus(Range::point(lo));
                 piece
                     .plane
-                    .map(|a| middle_of(Range::point(a.component(k)).minus(Range::point(lo)).over(width)))
+                    .map(|a| Range::middle(Range::point(a.component(k)).minus(Range::point(lo)).over(width)))
             };
             let (tu, tv) = (local(0, r.min.x, r.max.x), local(1, r.min.y, r.max.y));
             let origin = Range::coordinates_of(piece.space[0]);
             let moved = |h: Vec3, w: f64| {
                 let h = Range::coordinates_of(h);
                 Vec3::new(
-                    middle_of(h[0].minus(Range::point(w).times(origin[0]))),
-                    middle_of(h[1].minus(Range::point(w).times(origin[1]))),
-                    middle_of(h[2].minus(Range::point(w).times(origin[2]))),
+                    Range::middle(h[0].minus(Range::point(w).times(origin[0]))),
+                    Range::middle(h[1].minus(Range::point(w).times(origin[1]))),
+                    Range::middle(h[2].minus(Range::point(w).times(origin[2]))),
                 )
             };
             let (p, q) = patch.degrees();
@@ -1292,29 +1363,90 @@ mod tests {
             };
             let (as_taken, weight_as_taken) = deviation_in::<Dd>(&taken_piece, &taken);
             let (itself, weight_itself) = deviation_in::<Dd>(&piece, &patch);
+            let gap = |a: Dd, b: Dd| ((a.hi - b.hi) + (a.lo - b.lo)).abs();
+            let coordinate = |c: &[[Dd; 3]], k: usize| c.iter().map(|x| x[k]).collect::<Vec<Dd>>();
             let mut largest = 0.0_f64;
-            for (a, b) in as_taken.iter().zip(&itself) {
-                for c in 0..3 {
-                    let gap = ((a[c].hi - b[c].hi) + (a[c].lo - b[c].lo)).abs();
-                    largest = largest.max(gap);
+            for place in 0..MOVED_PLACES {
+                let at = place as f64 / (MOVED_PLACES - 1) as f64;
+                let moved_by = pm_numerics::sqrt(
+                    (0..3)
+                        .map(|k| {
+                            gap(
+                                bernstein_at(&coordinate(&as_taken, k), at),
+                                bernstein_at(&coordinate(&itself, k), at),
+                            )
+                        })
+                        .fold(0.0_f64, |sum, g| sum + g * g),
+                );
+                largest = largest.max(moved_by);
+                assert!(
+                    moved_by <= parts.moved.value() + DOUBLE_DOUBLE_ROUNDING,
+                    "{s}: the inputs move the deviation at s = {at} by {moved_by}, beyond {:?}",
+                    parts.moved
+                );
+                if !weight_itself.is_empty() {
+                    let w = gap(bernstein_at(&weight_as_taken, at), bernstein_at(&weight_itself, at));
                     assert!(
-                        gap <= parts.moved.value() + DOUBLE_DOUBLE_ROUNDING,
-                        "{s}: the inputs move a coefficient by {gap}, beyond {:?}",
-                        parts.moved
+                        w <= parts.weight_moved.value() + DOUBLE_DOUBLE_ROUNDING,
+                        "{s}: the inputs move the weight at s = {at} by {w}"
                     );
                 }
-            }
-            for (a, b) in weight_as_taken.iter().zip(&weight_itself) {
-                let gap = ((a.hi - b.hi) + (a.lo - b.lo)).abs();
-                assert!(
-                    gap <= parts.weight_moved.value() + DOUBLE_DOUBLE_ROUNDING,
-                    "{s}: the inputs move a weight by {gap}"
-                );
             }
             assert!(
                 largest > DOUBLE_DOUBLE_ROUNDING,
                 "{s}: the rounding of the inputs moves nothing here; the case shows nothing"
             );
+        }
+    }
+
+    /// The places per direction at which [`the_slope_of_a_net_bounds_the_derivative_of_its_patch`] samples a patch.
+    const SLOPE_PLACES: usize = 11;
+
+    /// The rounding of a derivative of a patch as evaluated ([`Patch::derivatives_at`]) in units of the largest
+    /// coordinate of its points: de Casteljau rounds a few times per level and the differences of points of the size
+    /// of the model space lose their leading digits; 16 holds that for the patches of the cases (the plane at 4·10⁵).
+    const SLOPE_EVALUATION_ULPS: f64 = 16.0;
+
+    /// The slope of a control net in a local parameter bounds the derivative of its patch in it, and meets it where
+    /// the patch is linear in that parameter with equal differences: x = i on a patch of degree 3 in u gives 3 û, whose
+    /// derivative 3 is the slope, the differences 1 times the degree. On the polynomial patches of the cases, sampled.
+    #[test]
+    fn the_slope_of_a_net_bounds_the_derivative_of_its_patch() {
+        let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.5));
+        let mut linear = Patch::new(3, 2, region, false);
+        for i in 0..=3 {
+            for j in 0..=2 {
+                let at = linear.index(i, j);
+                linear.points[at] = Vec3::new(i as f64, (j * j) as f64, 0.25 * (i * j) as f64);
+            }
+        }
+        let x_of = |at: usize| [linear.points[at].x, 0.0, 0.0];
+        assert_eq!(net_slope(&linear, true, x_of).value(), 3.0);
+        assert_eq!(net_slope(&linear, false, x_of).value(), 0.0);
+        for (s, _, patch) in rounding_cases().into_iter().filter(|(_, _, p)| !p.is_rational()) {
+            let r = patch.region();
+            let (wu, wv) = (r.max.x - r.min.x, r.max.y - r.min.y);
+            let point = |at: usize| [patch.points[at].x, patch.points[at].y, patch.points[at].z];
+            let (along_u, along_v) = (
+                net_slope(&patch, true, point).value(),
+                net_slope(&patch, false, point).value(),
+            );
+            let (p, q) = patch.degrees();
+            let largest = (0..=p)
+                .flat_map(|i| (0..=q).map(move |j| (i, j)))
+                .fold(0.0_f64, |l, (i, j)| l.max(patch.point(i, j).length()));
+            let slack = SLOPE_EVALUATION_ULPS * f64::EPSILON * largest;
+            for a in 0..SLOPE_PLACES {
+                for b in 0..SLOPE_PLACES {
+                    let (x, y) = (
+                        a as f64 / (SLOPE_PLACES - 1) as f64,
+                        b as f64 / (SLOPE_PLACES - 1) as f64,
+                    );
+                    let (_, su, sv) = patch.derivatives_at(r.min.x + x * wu, r.min.y + y * wv);
+                    assert!((su * wu).length() <= along_u + slack, "{s}: along u at ({x}, {y})");
+                    assert!((sv * wv).length() <= along_v + slack, "{s}: along v at ({x}, {y})");
+                }
+            }
         }
     }
 

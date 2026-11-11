@@ -437,6 +437,54 @@ impl Range {
         Range::new(root_down(at_least_zero(self.lo)), root_up(at_least_zero(self.hi)))
     }
 
+    /// The middle of the range as computed, (lo + hi) / 2 rounded to nearest: the one number that stands for the range
+    /// where a computation takes a value. It lies within the range (the rounding is monotone); how far the range
+    /// reaches from it is [`Range::reach_from`].
+    ///
+    /// # Preconditions
+    /// Both ends are finite and their sum does not overflow.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Range;
+    ///
+    /// assert_eq!(Range::new(1.0, 2.0).middle(), 1.5);
+    /// assert_eq!(Range::point(0.1).middle(), 0.1);
+    /// ```
+    #[inline]
+    pub fn middle(self) -> f64 {
+        let m = (self.lo + self.hi) / 2.0;
+        assert!(
+            m.is_finite(),
+            "the middle of a range with finite ends, got [{}, {}]",
+            self.lo,
+            self.hi
+        );
+        m
+    }
+
+    /// An upper bound of how far a point whose coordinates lie in `ranges` lies from `point`, rounded up: the length
+    /// of the reaches of the coordinates from those of `point` ([`Range::reach_from`], [`UpperBound::length_over`]),
+    /// e.g. how far a point computed on ranges lies from their middles ([`Range::middle`]), the number taken for it.
+    ///
+    /// # Preconditions
+    /// The coordinates of `point` are finite.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Range, Vec3};
+    ///
+    /// let ranges = [Range::new(0.0, 2.0), Range::new(-1.0, 1.0), Range::point(5.0)];
+    /// let reach = Range::reach_of_coordinates(ranges, Vec3::new(1.0, 0.0, 5.0));
+    /// assert!(reach.value() >= 2.0_f64.sqrt());
+    /// ```
+    #[inline]
+    pub fn reach_of_coordinates(ranges: [Range; 3], point: Vec3) -> UpperBound {
+        UpperBound::length_over::<3>(std::array::from_fn(|k| {
+            Range::point(ranges[k].reach_from(point.component(k)).value())
+        }))
+    }
+
     /// An upper bound of |s − `centre`| for every s in the range, rounded up: the larger distance of the ends from the
     /// centre, e.g. the half width of a region about its middle as computed.
     ///
@@ -645,6 +693,41 @@ mod tests {
     /// The range a step outward of [lo, hi]: what the arithmetic of ranges gives where the ends it rounds are exact.
     fn outward(lo: f64, hi: f64) -> Range {
         Range::new(lo.next_down(), hi.next_up())
+    }
+
+    #[test]
+    fn the_middle_lies_within_the_range_and_is_the_rounded_mean() {
+        assert_eq!(Range::new(-3.0, 5.0).middle(), 1.0);
+        assert_eq!(Range::point(-0.7).middle(), -0.7);
+        // Where the mean rounds, the middle still lies within the range: the two neighbours of 1.
+        let tight = Range::new(1.0, 1.0_f64.next_up());
+        let m = tight.middle();
+        assert!(tight.lo() <= m && m <= tight.hi());
+        // Ends of opposite sign and far apart.
+        let wide = Range::new(-1e300, 1e-300);
+        assert!(wide.lo() <= wide.middle() && wide.middle() <= wide.hi());
+    }
+
+    #[test]
+    #[should_panic(expected = "finite ends")]
+    fn a_range_without_finite_ends_has_no_middle() {
+        let _ = Range::new(0.0, f64::INFINITY).middle();
+    }
+
+    #[test]
+    fn the_reach_of_coordinates_holds_every_point_of_their_box() {
+        let ranges = [Range::new(-1.0, 2.0), Range::new(0.5, 0.75), Range::new(-4.0, -3.0)];
+        let point = Vec3::new(0.0, 0.6, -3.5);
+        let reach = Range::reach_of_coordinates(ranges, point);
+        // The farthest corner: (2, 0.75, −4) or (2, 0.75, −3), 2 + 0.15 + 0.5 apart per coordinate.
+        let farthest = Vec3::new(2.0, 0.75, -4.0) - point;
+        assert!(reach.value() >= farthest.length());
+        assert!(reach.value() <= farthest.length() * (1.0 + 1e-15));
+        // From a point within ranges of one point each: 0.
+        assert_eq!(
+            Range::reach_of_coordinates(Range::coordinates_of(point), point).value(),
+            0.0
+        );
     }
 
     #[test]
