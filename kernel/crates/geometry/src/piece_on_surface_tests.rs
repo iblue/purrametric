@@ -10,7 +10,7 @@ use std::hash::Hasher;
 use std::sync::Arc;
 use std::time::Instant;
 
-use pm_numerics::{Box2, Box3, StableHasher, Transform, Vec2, Vec3, bernstein_value_and_slope};
+use pm_numerics::{Box2, Box3, Range, StableHasher, Transform, Vec2, Vec3, bernstein_value_and_slope};
 
 use crate::FIT_ACCURACY;
 use crate::approximation_tests::{
@@ -75,8 +75,11 @@ const EDGE: f64 = 4.0e5;
 /// The least and the largest factor by which the bound falls per halving of a piece: about sixteen, the fourth power
 /// of two, as the hodographs of the piece scale with the powers of its length. Less where the ends, which do not fall,
 /// carry a part of the bound; more where the bounds of the higher derivatives of a procedural surface shrink with the
-/// box of the piece as well. Measured over three halvings of a piece of a step of tracing per type: 16.05 to 21.2.
-const FALL: (f64, f64) = (15.0, 24.0);
+/// box of the piece as well, and up to 32, the fifth power, where the enclosure of E⁗ with signs decides
+/// ([`RemainderTerms::signed_fourth`]): its width falls with the variation of E⁗ over the piece. Measured over three
+/// halvings of a piece of a step of tracing per type: 16.05 to 21.2 by the bounds of lengths, 36.7 on the sweep with
+/// signs at the first halving (where the enclosure takes over from the bounds of lengths).
+const FALL: (f64, f64) = (15.0, 40.0);
 
 /// The halvings over which the fall of the bound is checked: three, from a piece of a step of tracing to an eighth.
 const FALL_HALVINGS: usize = 3;
@@ -400,12 +403,21 @@ struct Measurement {
     deviation_fourth: f64,
 }
 
-/// The fourth derivatives of S ∘ a and of their difference E = S ∘ a − C measured at [`FOURTH_PLACES`] places of
-/// `piece`, as central difference quotients of the third derivatives by the chain rule of a curve on a surface
-/// ([`SurfaceCurve`]); the largest magnitude of each, and for S ∘ a the largest value that surely lies below its
-/// fourth derivative ([`difference_tolerance`]). The plane, the cylinder, the cone and the sphere give a curve on them
-/// no bounds, but its derivatives all the same.
-fn measured_fourth(s: &Surface, piece: &PieceOnSurface) -> (f64, f64, f64) {
+/// The fourth derivatives of S ∘ a and of E = S ∘ a − C measured over a piece ([`measured_fourth`]): the largest
+/// magnitude of each, and the largest value that surely lies below it ([`difference_tolerance`]).
+#[derive(Clone, Copy, Debug)]
+struct Fourth {
+    surface: f64,
+    surface_least: f64,
+    deviation: f64,
+    deviation_least: f64,
+}
+
+/// The fourth derivatives of S ∘ a and of E = S ∘ a − C measured at [`FOURTH_PLACES`] places of `piece`, as central
+/// difference quotients of the third derivatives by the chain rule of a curve on a surface ([`SurfaceCurve`]), with
+/// two steps for their tolerance ([`Fourth`]). The plane, the cylinder, the cone and the sphere give a curve on them no
+/// bounds, but its derivatives all the same.
+fn measured_fourth(s: &Surface, piece: &PieceOnSurface) -> Fourth {
     let plane = NurbsCurve2::new(quintic_knots(), piece.plane.to_vec(), Vec::new()).expect("a quintic piece");
     let on = SurfaceCurve::new(s.clone(), PCurve::Nurbs2(Arc::new(plane)));
     let space = NurbsCurve::new(quintic_knots(), piece.space.to_vec(), Vec::new()).expect("a quintic piece");
@@ -419,16 +431,26 @@ fn measured_fourth(s: &Surface, piece: &PieceOnSurface) -> (f64, f64, f64) {
             size,
         )
     };
-    let (mut on_surface, mut least, mut gap) = (0.0_f64, 0.0_f64, 0.0_f64);
+    let mut out = Fourth {
+        surface: 0.0,
+        surface_least: 0.0,
+        deviation: 0.0,
+        deviation_least: 0.0,
+    };
     for j in 0..FOURTH_PLACES {
         let x = FOURTH_STEP + (1.0 - 2.0 * FOURTH_STEP) * j as f64 / (FOURTH_PLACES - 1) as f64;
-        let (coarse, _, _) = quotient(x, FOURTH_STEP);
-        let (fine, deviation, size) = quotient(x, FOURTH_STEP / 2.0);
-        on_surface = on_surface.max(fine.length());
-        least = least.max(fine.length() - difference_tolerance(coarse, fine, size));
-        gap = gap.max(deviation.length());
+        let (coarse, coarse_deviation, _) = quotient(x, FOURTH_STEP);
+        let (fine, fine_deviation, size) = quotient(x, FOURTH_STEP / 2.0);
+        out.surface = out.surface.max(fine.length());
+        out.surface_least = out
+            .surface_least
+            .max(fine.length() - difference_tolerance(coarse, fine, size));
+        out.deviation = out.deviation.max(fine_deviation.length());
+        out.deviation_least = out
+            .deviation_least
+            .max(fine_deviation.length() - difference_tolerance(coarse_deviation, fine_deviation, size));
     }
-    (on_surface, least, gap)
+    out
 }
 
 /// The tolerance of a central difference quotient `fine` of step h/2 of the third derivative g‴, of size at most
@@ -472,7 +494,12 @@ fn measure(s: &Surface, range: Box2) -> Vec<Measurement> {
                 .deviation_on(s)
                 .unwrap_or_else(|why| panic!("no proof of piece {k} in {cell:?}: {why:?}"));
             let (gap, size) = measured(s, &piece);
-            let (surface_fourth, surface_least, deviation_fourth) = measured_fourth(s, &piece);
+            let Fourth {
+                surface: surface_fourth,
+                surface_least,
+                deviation: deviation_fourth,
+                ..
+            } = measured_fourth(s, &piece);
             let (curve_fourth, curve_rounding) = curve_fourth(&piece);
             let (general, terms) = remainder(&piece, s);
             Measurement {
@@ -530,7 +557,7 @@ fn halvings_to(s: &Surface, track: Track, (a, b): (f64, f64), target: f64, way: 
             .expect("a part of a piece in a smooth cell")
             .bound
             .value(),
-        Way::Ideal => remainder(&piece, s).1.ends.value() + measured_fourth(s, &piece).2 / 384.0,
+        Way::Ideal => remainder(&piece, s).1.ends.value() + measured_fourth(s, &piece).deviation / 384.0,
     };
     if bound <= target {
         return 0;
@@ -713,17 +740,12 @@ fn polynomial_piece(s: &Surface, u: &[f64], v: &[f64]) -> PieceOnSurface {
 /// from the coefficients of u(s) and v(s) in the power basis.
 type Exact = fn(&[f64], &[f64]) -> f64;
 
-/// The chain rule of the fourth order meets |(S ∘ a)⁗| exactly where every factor of every term it bounds is constant
-/// over the piece or largest at its end, all with one sign: polynomial patches whose only derivatives of an order are
-/// constant, and polynomial curves in the parameter plane with positive coefficients. Each case addresses its terms
-/// of (S ∘ a)⁗ = D⁴S[a′⁴] + 6 D³S[a′, a′, a″] + 3 D²S[a″, a″] + 4 D²S[a′, a‴] + DS[a⁗], in u and in v, so that a
-/// wrong coefficient or a swapped index of a partial derivative changes M_S away from the exact value, which comes
-/// from the composition of the polynomials, not from the rule. The bounds of the lower orders from the ends are exact
-/// here too: their derivatives are constant or linear and rise from the start of the piece.
-#[test]
-fn the_chain_rule_meets_the_fourth_derivative_of_polynomials_exactly() {
-    // (u, v) and the coordinates of S: the part in x carries the derivatives tested, y and z keep the patch regular.
-    let cases: Vec<(&str, Surface, [Vec<f64>; 2], Exact)> = vec![
+/// The cases of the chain rule: a patch, the coefficients of u(s) and v(s) in the power basis, and the exact
+/// |(S ∘ a)⁗| at s = 1. Each addresses its terms of (S ∘ a)⁗ = D⁴S[a′⁴] + 6 D³S[a′, a′, a″] + 3 D²S[a″, a″] +
+/// 4 D²S[a′, a‴] + DS[a⁗], in u and in v; the part in x carries the derivatives tested, y and z keep the patch
+/// regular.
+fn chain_rule_cases() -> Vec<(&'static str, Surface, [Vec<f64>; 2], Exact)> {
+    vec![
         (
             "DS[a⁗] along u: S = (2u, 3v, 0), u quartic",
             patch(1, 1, |i, j| Vec3::new(2.0 * i as f64, 3.0 * j as f64, 0.0)),
@@ -774,7 +796,20 @@ fn the_chain_rule_meets_the_fourth_derivative_of_polynomials_exactly() {
             [vec![0.1, 0.2, 0.15, 0.1], vec![0.2, 0.1, 0.2, 0.1]],
             |u, v| fourth_at_one(&product(u, v)),
         ),
-    ];
+    ]
+}
+
+/// The chain rule of the fourth order meets |(S ∘ a)⁗| exactly where every factor of every term it bounds is constant
+/// over the piece or largest at its end, all with one sign: polynomial patches whose only derivatives of an order are
+/// constant, and polynomial curves in the parameter plane with positive coefficients. Each case addresses its terms
+/// of (S ∘ a)⁗ = D⁴S[a′⁴] + 6 D³S[a′, a′, a″] + 3 D²S[a″, a″] + 4 D²S[a′, a‴] + DS[a⁗], in u and in v, so that a
+/// wrong coefficient or a swapped index of a partial derivative changes M_S away from the exact value, which comes
+/// from the composition of the polynomials, not from the rule. The bounds of the lower orders from the ends are exact
+/// here too: their derivatives are constant or linear and rise from the start of the piece.
+#[test]
+fn the_chain_rule_meets_the_fourth_derivative_of_polynomials_exactly() {
+    // (u, v) and the coordinates of S: the part in x carries the derivatives tested, y and z keep the patch regular.
+    let cases = chain_rule_cases();
     for (name, s, [u, v], exact) in &cases {
         let piece = polynomial_piece(s, u, v);
         let m = remainder(&piece, s).1.surface_fourth.value();
@@ -853,6 +888,133 @@ fn the_exact_way_takes_an_offset_as_it_is() {
         assert!(
             bound >= d && bound <= (d + base) * ratio + 1e-12,
             "{name}: {bound} for an offset of {d}"
+        );
+    }
+}
+
+/// The surfaces whose partial derivatives are enclosed per coordinate, for the general way with signs: the sweep of
+/// the tests, which encloses them itself, and the bicubic NURBS surface through the fixture [`patch_enclosures`],
+/// without its exact pieces.
+fn enclosed_types() -> Vec<(&'static str, Recording, Box2)> {
+    every_type()
+        .into_iter()
+        .filter(|(name, ..)| *name == "sweep" || *name == "bicubic NURBS")
+        .map(|(name, surface, range)| {
+            let enclosed = name == "bicubic NURBS";
+            (
+                name,
+                Recording {
+                    surface,
+                    places: RefCell::new(Vec::new()),
+                    enclosed,
+                },
+                range,
+            )
+        })
+        .collect()
+}
+
+/// The signed enclosure of E⁗ holds it at every drawn piece of every type that encloses its partial derivatives: its
+/// length reaches the measured sup |E⁗| less the tolerance of the measurement; it is taken where it lies below
+/// M_S + M_C, and the bound holds the measured deviation.
+#[test]
+fn the_signed_enclosure_holds_the_fourth_derivative_of_the_deviation() {
+    for (name, wrapped, range) in enclosed_types() {
+        let s = &wrapped.surface;
+        let cell = smooth_cell(s, range);
+        let mut below = 0;
+        for k in 0..PIECES {
+            let piece = piece_on(s, &drawn_track(s, cell, PIECE_SEED, k));
+            let d = piece.deviation_on(&wrapped).expect("a piece in a smooth cell");
+            let ProofWay::Remainder(terms) = d.way else {
+                panic!("{name}: the general way where the surface has enclosures");
+            };
+            let signed = terms.signed_fourth.expect("enclosures").value();
+            let fourth = measured_fourth(s, &piece);
+            assert!(
+                signed >= fourth.deviation_least,
+                "{name}, piece {k}: the signed enclosure {signed} below the measured |E⁗| {} (surely above {})",
+                fourth.deviation,
+                fourth.deviation_least
+            );
+            if signed < terms.surface_fourth.value() + terms.curve_fourth.value() {
+                below += 1;
+            }
+            // Never above the bound by the lengths alone, which the enclosure only narrows.
+            let lengths =
+                terms.ends + (terms.surface_fourth + terms.curve_fourth).over(pm_numerics::LowerBound::new(384.0));
+            assert!(
+                d.bound.value() <= lengths.value(),
+                "{name}, piece {k}: {d:?} above {lengths:?}"
+            );
+            let (gap, size) = measured(s, &piece);
+            assert!(
+                gap <= d.bound.value() + EVALUATION_ULPS * spacing(size),
+                "{name}, piece {k}"
+            );
+        }
+        assert!(
+            below > 0,
+            "{name}: the signed enclosure is never below the sum of the bounds"
+        );
+    }
+}
+
+/// With signs the chain rule meets (S ∘ a)⁗ of polynomial patches and curves exactly where every factor of every term
+/// is constant over the piece or largest at its end, all with one sign, as the bounds do: the cases of
+/// [`the_chain_rule_meets_the_fourth_derivative_of_polynomials_exactly`] through enclosures of the patches, with a
+/// curve in space that stands still (C⁗ = 0), so that the length of the enclosure of E⁗ is the largest |(S ∘ a)⁗|,
+/// at s = 1. A wrong coefficient, a swapped index or a sign of the signed rule changes it.
+#[test]
+fn the_signed_chain_rule_meets_the_fourth_derivative_of_polynomials_exactly() {
+    for (name, s, [u, v], exact) in chain_rule_cases() {
+        let wrapped = Recording {
+            surface: s.clone(),
+            places: RefCell::new(Vec::new()),
+            enclosed: true,
+        };
+        let mut piece = polynomial_piece(&s, &u, &v);
+        piece.space = [piece.space[0]; PIECE_POINTS];
+        let terms = remainder(&piece, &wrapped).1;
+        let signed = terms.signed_fourth.expect("enclosures of a patch").value();
+        let expected = exact(&u, &v);
+        assert!(
+            (signed - expected).abs() <= 1e-9 * expected,
+            "{name}: the signed enclosure gives {signed} against the exact |(S ∘ a)⁗| = {expected}"
+        );
+    }
+}
+
+/// Where (S ∘ a)⁗ is constant over the piece (the cases of the first and the fourth term of the chain rule: a linear
+/// map along a quartic, a quartic map along a line), a curve in space whose fourth derivative is that constant (C =
+/// C₀ + K s⁴ / 24 along its direction) cancels it: the signed enclosure of E⁗ is 0 up to the rounding of the
+/// enclosures, where the bounds of the lengths add to 2 |K|. A rule that adds C⁗ instead of subtracting it fails here.
+#[test]
+fn the_signed_enclosure_cancels_what_cancels() {
+    // The direction of the constant (S ∘ a)⁗ of the first four cases, all with positive coefficients: S_u u⁗ along x,
+    // S_v v⁗ along y, ∂u⁴S u′⁴ and ∂v⁴S v′⁴ along x.
+    let directions = [Vec3::X, Vec3::Y, Vec3::X, Vec3::X];
+    for ((name, s, [u, v], exact), direction) in chain_rule_cases().into_iter().zip(directions) {
+        let wrapped = Recording {
+            surface: s.clone(),
+            places: RefCell::new(Vec::new()),
+            enclosed: true,
+        };
+        let mut piece = polynomial_piece(&s, &u, &v);
+        let k = exact(&u, &v);
+        let mut power = [Vec3::ZERO; PIECE_POINTS];
+        power[0] = piece.space[0];
+        power[4] = direction * (k / 24.0);
+        pm_numerics::power_to_bernstein(&power, &mut piece.space);
+        let terms = remainder(&piece, &wrapped).1;
+        let signed = terms.signed_fourth.expect("enclosures of a patch").value();
+        assert!(
+            signed <= 1e-9 * k,
+            "{name}: the signed enclosure {signed} where C⁗ cancels (S ∘ a)⁗ = {k}"
+        );
+        assert!(
+            terms.surface_fourth.value() + terms.curve_fourth.value() >= 2.0 * k * (1.0 - 1e-9),
+            "{name}"
         );
     }
 }
@@ -1168,10 +1330,84 @@ fn the_bound_holds_at_the_edge_of_the_model_space() {
     }
 }
 
-/// A surface that records where it is evaluated, and answers every question as the surface it wraps.
+/// The rounding margin of the enclosures of [`patch_enclosures`], relative to the largest control point: the cut of
+/// the patch to the region and the differences of its points round each a few times; 2⁻⁴⁰ holds that with room for
+/// the patches of the tests (control points up to about 10, differences of order 4).
+const PATCH_ENCLOSURE_MARGIN: f64 = 1.0 / (1u64 << 40) as f64;
+
+/// Enclosures per coordinate of the partial derivatives ∂uⁱ ∂vʲ S of a NURBS surface without weights over `region`,
+/// from its patch cut to the region: the hulls of the coefficients of the derivative patches, d!/(d − i)! / wⁱ times
+/// the differences of the control points of the order i along u (and j along v), on ranges, widened by
+/// [`PATCH_ENCLOSURE_MARGIN`]. A fixture of the tests, for the general way with signs on a polynomial; empty where
+/// the surface has no such patch over `region`.
+fn patch_enclosures(s: &Surface, region: Box2) -> Option<crate::DerivativeEnclosures> {
+    let Surface::Nurbs(nurbs) = s else {
+        return None;
+    };
+    let patch = nurbs.exact_patch(region)?;
+    if patch.is_rational() {
+        return None;
+    }
+    let (p, q) = patch.degrees();
+    let r = patch.region();
+    let (wu, wv) = (r.max.x - r.min.x, r.max.y - r.min.y);
+    let largest = (0..=p)
+        .flat_map(|i| (0..=q).map(move |j| (i, j)))
+        .fold(0.0_f64, |l, (i, j)| l.max(patch.point(i, j).length()));
+    let margin = PATCH_ENCLOSURE_MARGIN * largest.max(1.0);
+    Some(crate::DerivativeEnclosures::from_fn(|du, dv| {
+        if du > p || dv > q {
+            return [Range::point(0.0); 3];
+        }
+        // The differences of the order (du, dv) of the control points on ranges.
+        let mut net: Vec<Vec<[Range; 3]>> = (0..=p)
+            .map(|i| (0..=q).map(|j| Range::coordinates_of(patch.point(i, j))).collect())
+            .collect();
+        for _ in 0..du {
+            net = (0..net.len() - 1)
+                .map(|i| {
+                    (0..net[i].len())
+                        .map(|j| std::array::from_fn(|c| net[i + 1][j][c].minus(net[i][j][c])))
+                        .collect()
+                })
+                .collect();
+        }
+        for _ in 0..dv {
+            net = net
+                .iter()
+                .map(|row| {
+                    (0..row.len() - 1)
+                        .map(|j| std::array::from_fn(|c| row[j + 1][c].minus(row[j][c])))
+                        .collect()
+                })
+                .collect();
+        }
+        let falling = |d: usize, k: usize| (0..k).map(|m| (d - m) as f64).product::<f64>();
+        let scale = (0..du).fold(Range::point(falling(p, du) * falling(q, dv)), |f, _| {
+            f.over(Range::point(wu))
+        });
+        let scale = (0..dv).fold(scale, |f, _| f.over(Range::point(wv)));
+        // The rounding of the cut points, carried through the differences (2^(du + dv) of them) and the scale.
+        let margin = margin * (1u64 << (du + dv)) as f64 * scale.largest_magnitude();
+        std::array::from_fn(|c| {
+            let hull = net
+                .iter()
+                .flatten()
+                .map(|x| x[c].times(scale))
+                .reduce(Range::union)
+                .expect("a net has points");
+            Range::new(hull.lo() - margin, hull.hi() + margin)
+        })
+    }))
+}
+
+/// A surface that records where it is evaluated, and answers every question as the surface it wraps; with
+/// `enclosed`, a NURBS surface without its exact pieces and with enclosures of its partial derivatives per coordinate
+/// from its patches ([`patch_enclosures`]), so that the general way with signs is taken on a polynomial.
 struct Recording {
     surface: Surface,
     places: RefCell<Vec<Vec2>>,
+    enclosed: bool,
 }
 
 impl Recording {
@@ -1251,10 +1487,16 @@ impl SurfaceEval for Recording {
     }
 
     fn exact_piece(&self, region: Box2) -> Option<(crate::Patch, pm_numerics::UpperBound)> {
+        if self.enclosed {
+            return None;
+        }
         self.surface.exact_piece(region)
     }
 
     fn derivative_enclosures(&self, region: Box2) -> Option<crate::DerivativeEnclosures> {
+        if self.enclosed {
+            return patch_enclosures(&self.surface, region);
+        }
         self.surface.derivative_enclosures(region)
     }
 
@@ -1274,6 +1516,7 @@ fn the_surface_is_evaluated_at_the_two_ends_only() {
             let recording = Recording {
                 surface: s.clone(),
                 places: RefCell::new(Vec::new()),
+                enclosed: false,
             };
             let (through, direct) = if general {
                 (piece.remainder_on(&recording), piece.remainder_on(&s))

@@ -655,12 +655,9 @@ pub trait SurfaceEval {
     /// Those of both; for the consumers of [`SurfaceEval::derivative_enclosures`].
     fn tight_higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         let cheap = self.higher_derivative_bounds(region)?;
-        let Some(enclosures) = self.derivative_enclosures(region) else {
-            return Some(cheap);
-        };
-        Some(HigherDerivativeBounds {
-            third: std::array::from_fn(|i| cheap.third[i].smaller(enclosures.length(i, 3 - i))),
-            fourth: std::array::from_fn(|i| cheap.fourth[i].smaller(enclosures.length(i, 4 - i))),
+        Some(match self.derivative_enclosures(region) {
+            Some(enclosures) => enclosures.narrow(cheap),
+            None => cheap,
         })
     }
 
@@ -748,6 +745,35 @@ impl DerivativeEnclosures {
     /// 1 ≤ i + j ≤ 4.
     pub fn length(&self, i: usize, j: usize) -> UpperBound {
         UpperBound::length_over(self.at(i, j))
+    }
+
+    /// `bounds` narrowed by these enclosures: per entry the smaller of the bound and the length of the enclosure
+    /// ([`DerivativeEnclosures::length`]), so never above `bounds`. The one place where the two meet, for
+    /// [`SurfaceEval::tight_higher_derivative_bounds`] and for consumers that take the enclosures themselves as well.
+    ///
+    /// # Preconditions
+    /// `bounds` and the enclosures hold over the same region.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{DerivativeEnclosures, HigherDerivativeBounds};
+    /// use pm_numerics::{Range, UpperBound};
+    ///
+    /// // An enclosure of every derivative within [−1, 2] per coordinate: length at most √12 ≈ 3.46.
+    /// let enclosures = DerivativeEnclosures::from_fn(|_, _| [Range::new(-1.0, 2.0); 3]);
+    /// let bounds = HigherDerivativeBounds {
+    ///     third: [UpperBound::new(10.0); 4],
+    ///     fourth: [UpperBound::new(1.0); 5],
+    /// };
+    /// let narrowed = enclosures.narrow(bounds);
+    /// assert!(narrowed.third[0].value() < 3.5);
+    /// assert_eq!(narrowed.fourth[0].value(), 1.0);
+    /// ```
+    pub fn narrow(&self, bounds: HigherDerivativeBounds) -> HigherDerivativeBounds {
+        HigherDerivativeBounds {
+            third: std::array::from_fn(|i| bounds.third[i].smaller(self.length(i, 3 - i))),
+            fourth: std::array::from_fn(|i| bounds.fourth[i].smaller(self.length(i, 4 - i))),
+        }
     }
 }
 

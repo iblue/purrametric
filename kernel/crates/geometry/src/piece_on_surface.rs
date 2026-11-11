@@ -32,7 +32,11 @@
 //!   B from e in each coordinate ([`second_derivative_bounds`], which holds from any point of the region with the
 //!   reaches from it), and then |S_u(p)| ≤ |S_u(e)| + |S_uu| r_u + |S_uv| r_v with the bounds of the second order over
 //!   B; the smaller bound of the two ends.
-//! - M = bound of |(S ∘ a)⁗| + bound of |C⁗|.
+//! - M = bound of |(S ∘ a)⁗| + bound of |C⁗|; where the surface encloses its partial derivatives per coordinate
+//!   ([`SurfaceEval::derivative_enclosures`]), the smaller of that and the length of an enclosure of E⁗ with signs: the
+//!   same rule on ranges, the derivatives of a as the hulls of the coefficients of its hodographs, C⁗ subtracted per
+//!   coordinate before the length ([`RemainderTerms::signed_fourth`]). Bounds of lengths add the two parts where they
+//!   cancel; the enclosure leaves their variation over the piece.
 //!
 //! The local parameter: a piece over [t₀, t₁] of its own parameter t of length h is the same piece over s = (t − t₀)
 //! / h, d/ds = h d/dt, and M h⁴ / 384 with M a bound in t is the number M / 384 with M a bound in s. So the piece is
@@ -86,7 +90,7 @@ use pm_numerics::{
 use crate::approximation::{composed_surface_bounds, second_derivative_bounds};
 use crate::bernstein::{PATCH_CAPACITY, Patch, derivative_coefficient_ranges};
 use crate::derivatives::SurfaceDerivatives;
-use crate::eval::SurfaceEval;
+use crate::eval::{DerivativeEnclosures, SurfaceEval};
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS};
 
 /// The divisor of the remainder of the cubic Hermite interpolation over [0, 1]: 4! = 24 of the divided difference of
@@ -335,13 +339,14 @@ pub enum ProofWay {
     Remainder(RemainderTerms),
 }
 
-/// The terms of the bound of the general way, ρ + (M_S + M_C) / 384, each operation rounded up.
+/// The terms of the bound of the general way, ρ + M / 384 with M the smaller of M_S + M_C and the length of the
+/// signed enclosure of E⁗ where there is one, each operation rounded up.
 ///
 /// Invariant: every term bounds what it names for the piece as given and the surface as evaluated at its ends.
 /// Established by [`PieceOnSurface::deviation_on`].
 ///
 /// # Cost
-/// 24 bytes, `Copy`.
+/// 40 bytes, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RemainderTerms {
     /// ρ, the largest magnitude of the cubic Hermite interpolation of the deviation and its slope at both ends, in mm:
@@ -354,6 +359,11 @@ pub struct RemainderTerms {
     pub surface_fourth: UpperBound,
     /// M_C, a bound of |C⁗| over the piece in s, in mm, from the Bézier points of the curve in space: the other part.
     pub curve_fourth: UpperBound,
+    /// The length of the signed enclosure of E⁗ over the piece in s, in mm, where the surface encloses its partial
+    /// derivatives per coordinate ([`SurfaceEval::derivative_enclosures`]): (S ∘ a)⁗ and C⁗ subtracted as ranges
+    /// before the length, so that they cancel where bounds of their lengths add. The bound takes the smaller of it and
+    /// M_S + M_C.
+    pub signed_fourth: Option<UpperBound>,
 }
 
 /// Why a [`PieceOnSurface`] has no proof of its deviation: the surface gives no bound over the box of the piece in its
@@ -398,10 +408,11 @@ impl PieceOnSurface {
     ///
     /// # Cost
     /// Two evaluations of the surface up to the second order, at the ends, and no other; one domain and one call of
-    /// [`SurfaceEval::tight_higher_derivative_bounds`] over the box (or of [`SurfaceEval::exact_piece`] and the
-    /// composition of the exact way, see [`ProofWay::Exact`]); the hodographs of both pieces on ranges, O(degree²)
-    /// operations each, and the chain rule, some 200 operations. No allocation here; what the surface allocates for
-    /// its bounds it allocates.
+    /// [`SurfaceEval::higher_derivative_bounds`] and one of [`SurfaceEval::derivative_enclosures`] over the box (or of
+    /// [`SurfaceEval::exact_piece`] and the composition of the exact way, see [`ProofWay::Exact`]); the hodographs of
+    /// both pieces on ranges, O(degree²) operations each, and the chain rule, some 200 operations, on ranges once more
+    /// where the surface has enclosures (on a sweep 5 µs of 27, its enclosures 15 µs). No allocation here; what the
+    /// surface allocates for its bounds it allocates.
     ///
     /// # Examples
     /// ```
@@ -468,12 +479,20 @@ impl PieceOnSurface {
         Ok(region)
     }
 
-    /// The general way over `region` (see the module): ρ + (M_S + M_C) / 384.
+    /// The general way over `region` (see the module): ρ + M / 384, M the smaller of M_S + M_C and the length of the
+    /// signed enclosure of E⁗ where the surface encloses its partial derivatives.
     ///
     /// # Errors
     /// [`NoProof::NoBound`] and [`NoProof::Joint`] as for [`PieceOnSurface::deviation_on`].
+    ///
+    /// # Cost
+    /// The bounds of the surface over `region`, its enclosures once where it has them (taken for the bounds and for
+    /// the signs alike, as [`SurfaceEval::tight_higher_derivative_bounds`] narrows them), two evaluations to the second
+    /// order.
     fn remainder_over<S: SurfaceEval + ?Sized>(&self, surface: &S, region: Box2) -> Result<PieceDeviation, NoProof> {
-        let bounds = surface.tight_higher_derivative_bounds(region).ok_or(NoProof::NoBound)?;
+        let cheap = surface.higher_derivative_bounds(region).ok_or(NoProof::NoBound)?;
+        let enclosures = surface.derivative_enclosures(region);
+        let bounds = enclosures.as_ref().map_or(cheap, |e| e.narrow(cheap));
         if !bounds.third.iter().chain(&bounds.fourth).all(|b| b.is_finite()) {
             return Err(NoProof::Joint);
         }
@@ -485,14 +504,110 @@ impl PieceOnSurface {
         let rho = self.end_interpolation(&ends);
         let surface_fourth = self.surface_fourth(region, bounds.third, bounds.fourth, &ends);
         let curve_fourth = self.space_fourth();
+        let signed_fourth = enclosures.map(|e| UpperBound::length_over(self.signed_fourth(&e)));
+        // Both bound |E⁗|; the smaller holds.
+        let fourth = signed_fourth.map_or(surface_fourth + curve_fourth, |signed| {
+            signed.smaller(surface_fourth + curve_fourth)
+        });
         Ok(PieceDeviation {
-            bound: rho + (surface_fourth + curve_fourth).over(LowerBound::new(HERMITE_REMAINDER_DIVISOR)),
+            bound: rho + fourth.over(LowerBound::new(HERMITE_REMAINDER_DIVISOR)),
             way: ProofWay::Remainder(RemainderTerms {
                 ends: rho,
                 surface_fourth,
                 curve_fourth,
+                signed_fourth,
             }),
         })
+    }
+
+    /// An enclosure of E⁗ = (S ∘ a)⁗ − C⁗ over the piece in s, per coordinate, with signs: (S ∘ a)⁗ by the rule of Faà
+    /// di Bruno, D⁴S[a′⁴] + 6 D³S[a′, a′, a″] + 3 D²S[a″, a″] + 4 D²S[a′, a‴] + DS[a⁗], each form expanded over the
+    /// choices of the coordinate u or v of each vector as with bounds ([`composed_surface_bounds`]), but on ranges: the
+    /// partial derivatives over the box from `enclosures`, the derivatives of a per coordinate as the hulls of the
+    /// coefficients of its hodographs ([`PieceOnSurface::plane_ranges`]); then C⁗ as the hull of the coefficients of the
+    /// fourth hodograph of the curve in space subtracted, coordinate by coordinate, before any length is taken. So the
+    /// two cancel up to their variation over the piece, where bounds of their lengths add; every operation rounded
+    /// outward.
+    ///
+    /// # Cost
+    /// The forms of the orders 1 to 4, 20 choices of products of ranges (equal vectors grouped) and three coordinates
+    /// each, some 250 operations on ranges; no allocation.
+    fn signed_fourth(&self, enclosures: &DerivativeEnclosures) -> [Range; 3] {
+        let rates = self.plane_ranges();
+        // A form Dᵐ S applied to groups of equal vectors, (rates, count): the choices of u or v per vector, those of a
+        // group counted by k, the number of u in it, with the multiplicity C(count, k), so that equal products are
+        // computed once.
+        let form = |groups: &[([Range; 2], usize)]| -> [Range; 3] {
+            let m: usize = groups.iter().map(|(_, count)| count).sum();
+            let choices: usize = groups.iter().map(|(_, count)| count + 1).product();
+            (0..choices).fold([Range::point(0.0); 3], |sum, choice| {
+                let (mut factor, mut us, mut rest) = (Range::point(1.0), 0, choice);
+                for (rate, count) in groups {
+                    let k = rest % (count + 1);
+                    rest /= count + 1;
+                    for d in 0..*count {
+                        factor = factor.times(if d < k { rate[0] } else { rate[1] });
+                    }
+                    factor = factor.scaled(binomial(*count, k));
+                    us += k;
+                }
+                let partial = enclosures.at(us, m - us);
+                std::array::from_fn(|c| sum[c].plus(partial[c].times(factor)))
+            })
+        };
+        let [g1, g2, g3, g4] = rates;
+        let terms = [
+            (1.0, form(&[(g1, 4)])),
+            (6.0, form(&[(g1, 2), (g2, 1)])),
+            (3.0, form(&[(g2, 2)])),
+            (4.0, form(&[(g1, 1), (g3, 1)])),
+            (1.0, form(&[(g4, 1)])),
+        ];
+        let curve = self.space_range_of_fourth();
+        std::array::from_fn(|c| {
+            terms
+                .iter()
+                .fold(Range::point(0.0), |sum, (weight, term)| {
+                    sum.plus(term[c].scaled(*weight))
+                })
+                .minus(curve[c])
+        })
+    }
+
+    /// The ranges of u⁽ᵏ⁾ and v⁽ᵏ⁾ of the curve in the parameter plane over s ∈ [0, 1] for k = 1 … 4 (entry k − 1),
+    /// with signs: per coordinate the hull of the coefficients of its k-th hodograph on ranges
+    /// ([`derivative_coefficient_ranges`]), which holds the derivative as their convex combination, rounded outward.
+    fn plane_ranges(&self) -> [[Range; 2]; ORDERS - 1] {
+        let points = self.plane.map(|p| [Range::point(p.x), Range::point(p.y)]);
+        let mut ranges = [[Range::point(0.0); 2]; ORDERS - 1];
+        derivative_coefficient_ranges::<2, ORDERS>(&points, UNIT, UNIT, |k, coefficients| {
+            if k == 0 {
+                return;
+            }
+            ranges[k - 1] = std::array::from_fn(|d| {
+                coefficients[1..]
+                    .iter()
+                    .fold(coefficients[0][d], |hull, c| hull.union(c[d]))
+            });
+        });
+        ranges
+    }
+
+    /// The range of C⁗ over the piece in s per coordinate, with signs: the hull of the two coefficients of the fourth
+    /// hodograph of the Bézier points in space on ranges ([`derivative_coefficient_ranges`]).
+    fn space_range_of_fourth(&self) -> [Range; 3] {
+        let points = self.space.map(Range::coordinates_of);
+        let mut range = [Range::point(0.0); 3];
+        derivative_coefficient_ranges::<3, ORDERS>(&points, UNIT, UNIT, |k, coefficients| {
+            if k == ORDERS - 1 {
+                range = std::array::from_fn(|d| {
+                    coefficients[1..]
+                        .iter()
+                        .fold(coefficients[0][d], |hull, c| hull.union(c[d]))
+                });
+            }
+        });
+        range
     }
 
     /// The bound of the exact way over the patch `patch` of the surface, which lies within `reach` of the surface
