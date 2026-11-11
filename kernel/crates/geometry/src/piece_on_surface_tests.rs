@@ -95,9 +95,11 @@ const QUALITY_TARGET: (f64, f64) = (8.0, 64.0);
 const QUALITY_ABOVE_TARGET: [(&str, f64, f64); 3] =
     [("sweep", 60.0, 590.0), ("loft", 8.2, 64.0), ("guided loft", 8.0, 130.0)];
 
-/// The halvings of a piece at which [`halvings_to`] stops: a piece of a step of tracing of a few millimetres halved so
-/// often lies far below the least step of tracing, which ends the refinement; enough for every piece drawn.
-const MOST_HALVINGS: usize = 24;
+/// The most halvings [`halvings_to`] takes before it fails: eight, twice the most a piece of a step of tracing needs by
+/// the general way (four), and a bound that falls with the fourth power falls by 16⁸ ≈ 4·10⁹ over them. Each halving
+/// doubles the pieces, so the limit bounds the work at 2⁸ proofs per piece: a bound that does not fall (a wrong one)
+/// fails the test at the limit instead of halving without end.
+const MOST_HALVINGS: usize = 8;
 
 /// One surface of every type, all of which have bounds of their higher derivatives, with the range of its parameter
 /// plane in which its pieces are drawn: the surfaces of the tests of the Taylor patches, a ring torus, and a plane, a
@@ -505,7 +507,7 @@ fn part(track: Track, a: f64, b: f64) -> impl Fn(f64) -> [Vec2; 3] {
 /// How often the part [a, b] of `track` on `s` is halved until the bound of every piece is at most `target`, each
 /// half a piece of its own between exact nodes, as the refinement of the proof halves a piece: 0 where the bound of
 /// the piece holds the target already. By the way [`PieceOnSurface::deviation_on`] takes, or by the general way alone
-/// (`general`). Stops at [`MOST_HALVINGS`].
+/// (`general`). Fails at [`MOST_HALVINGS`].
 fn halvings_to(s: &Surface, track: Track, (a, b): (f64, f64), target: f64, general: bool, depth: usize) -> usize {
     let piece = piece_along(s, part(track, a, b));
     let proof = if general {
@@ -514,9 +516,13 @@ fn halvings_to(s: &Surface, track: Track, (a, b): (f64, f64), target: f64, gener
         piece.deviation_on(s)
     };
     let bound = proof.expect("a part of a piece in a smooth cell").bound.value();
-    if bound <= target || depth == MOST_HALVINGS {
+    if bound <= target {
         return 0;
     }
+    assert!(
+        depth < MOST_HALVINGS,
+        "halved {MOST_HALVINGS} times, and the bound {bound} of [{a}, {b}] is still above {target}"
+    );
     let middle = (a + b) / 2.0;
     let half = |range: (f64, f64)| halvings_to(s, track, range, target, general, depth + 1);
     1 + half((a, middle)).max(half((middle, b)))

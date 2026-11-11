@@ -832,28 +832,29 @@ fn lower_order_bounds(
 mod tests {
     use std::sync::Arc;
 
-    use pm_numerics::{Vec2, bernstein_product_of};
+    use pm_numerics::{JetScalar, Vec2, bernstein_product_of};
 
     use super::*;
     use crate::approximation_tests::{rational_quarter, wave};
+    use crate::test_support::Dd;
     use crate::{Frame, Plane, Surface};
 
-    /// The product of two Bernstein forms on ranges, rounded outward.
-    fn times(f: &[Range], g: &[Range]) -> Vec<Range> {
-        let mut out = vec![Range::point(0.0); f.len() + g.len() - 1];
+    /// The product of two Bernstein forms in the arithmetic `S` ([`bernstein_product_of`]).
+    fn times<S: JetScalar>(f: &[S], g: &[S]) -> Vec<S> {
+        let mut out = vec![S::constant(0.0); f.len() + g.len() - 1];
         bernstein_product_of(f, g, &mut out);
         out
     }
 
-    /// The basis of [`basis`] on ranges: Bᵢ(t(s)) with t = (x − lo) / (hi − lo), every operation rounded outward.
-    fn basis_on_ranges(x: [f64; PIECE_POINTS], (lo, hi): (f64, f64), degree: usize) -> Vec<Vec<Range>> {
-        let width = Range::point(hi).minus(Range::point(lo));
-        let t: Vec<Range> = x
+    /// The basis of [`basis`] in the arithmetic `S`: Bᵢ(t(s)) with t = (x − lo) / (hi − lo) itself, not as computed.
+    fn basis_in<S: JetScalar>(x: [f64; PIECE_POINTS], (lo, hi): (f64, f64), degree: usize) -> Vec<Vec<S>> {
+        let width = S::constant(hi).minus(S::constant(lo));
+        let t: Vec<S> = x
             .iter()
-            .map(|&x| Range::point(x).minus(Range::point(lo)).over(width))
+            .map(|&x| S::constant(x).minus(S::constant(lo)).over(width))
             .collect();
-        let rest: Vec<Range> = t.iter().map(|&t| Range::point(1.0).minus(t)).collect();
-        let power = |f: &[Range], k: usize| (0..k).fold(vec![Range::point(1.0)], |p, _| times(&p, f));
+        let rest: Vec<S> = t.iter().map(|&t| S::constant(1.0).minus(t)).collect();
+        let power = |f: &[S], k: usize| (0..k).fold(vec![S::constant(1.0)], |p, _| times(&p, f));
         (0..=degree)
             .map(|i| {
                 times(&power(&t, i), &power(&rest, degree - i))
@@ -864,27 +865,28 @@ mod tests {
             .collect()
     }
 
-    /// The coefficients of W·E and of W of [`PieceOnSurface::exact_deviation`] on ranges, rounded outward: the general
-    /// case its counted rounding is checked against.
-    fn deviation_on_ranges(piece: &PieceOnSurface, patch: &Patch) -> (Vec<[Range; 3]>, Vec<Range>) {
+    /// The coefficients of W·E and of W of [`PieceOnSurface::exact_deviation`] in the arithmetic `S`, from the inputs
+    /// themselves (not moved, the local parameters not taken as computed): the reference its counted rounding is
+    /// checked against, on ranges rounded outward or in double-double arithmetic.
+    fn deviation_in<S: JetScalar>(piece: &PieceOnSurface, patch: &Patch) -> (Vec<[S; 3]>, Vec<S>) {
         let (p, q) = patch.degrees();
         let r = patch.region();
-        let u = basis_on_ranges(piece.plane.map(|a| a.x), (r.min.x, r.max.x), p);
-        let v = basis_on_ranges(piece.plane.map(|a| a.y), (r.min.y, r.max.y), q);
+        let u: Vec<Vec<S>> = basis_in(piece.plane.map(|a| a.x), (r.min.x, r.max.x), p);
+        let v: Vec<Vec<S>> = basis_in(piece.plane.map(|a| a.y), (r.min.y, r.max.y), q);
         // Coordinate 3 is the weight.
-        let along = |c: usize| -> Vec<Range> {
-            let mut sum: Option<Vec<Range>> = None;
+        let along = |c: usize| -> Vec<S> {
+            let mut sum: Option<Vec<S>> = None;
             for (i, ui) in u.iter().enumerate() {
-                let row: Vec<Range> = (0..v[0].len())
+                let row: Vec<S> = (0..v[0].len())
                     .map(|k| {
-                        (0..=q).fold(Range::point(0.0), |s, j| {
+                        (0..=q).fold(S::constant(0.0), |s, j| {
                             let at = patch.index(i, j);
                             let h = if c < 3 {
                                 patch.points[at].component(c)
                             } else {
                                 patch.weights[at]
                             };
-                            s.plus(v[j][k].times(Range::point(h)))
+                            s.plus(v[j][k].times(S::constant(h)))
                         })
                     })
                     .collect();
@@ -897,10 +899,10 @@ mod tests {
             sum.expect("a patch has rows")
         };
         let weight = along(3);
-        let curve = |c: usize| -> Vec<Range> { piece.space.iter().map(|x| Range::point(x.component(c))).collect() };
-        let ones = |d: usize| vec![Range::point(1.0); d + 1];
+        let curve = |c: usize| -> Vec<S> { piece.space.iter().map(|x| S::constant(x.component(c))).collect() };
+        let ones = |d: usize| vec![S::constant(1.0); d + 1];
         let n = PIECE_DEGREE * (p + q);
-        let coordinates: Vec<Vec<Range>> = (0..3)
+        let coordinates: Vec<Vec<S>> = (0..3)
             .map(|c| {
                 let (raised, subtracted) = if patch.is_rational() {
                     (times(&along(c), &ones(PIECE_DEGREE)), times(&weight, &curve(c)))
@@ -916,54 +918,301 @@ mod tests {
         (deviation, weight)
     }
 
-    /// The counted rounding of the exact way holds the composition on ranges, coefficient by coefficient: on a bicubic
-    /// NURBS patch, a rational one and a plane, for a piece that turns across each, its curve in space moved off the
-    /// surface. The range holds the exact coefficient, and so does the computed one widened by its counted rounding
-    /// and what the rounding of the inputs moves it: the two must meet. (The range itself is wider than the rounding,
-    /// interval arithmetic overestimates, so it cannot be asked to lie within it.)
-    #[test]
-    fn the_counted_rounding_of_the_exact_way_holds_the_composition_on_ranges() {
+    /// The cases of the tests of the rounding: a bicubic NURBS patch, a rational one and a plane, each with a piece
+    /// that turns across it, its curve in space moved off the surface, and a piece of the plane far from the origin.
+    fn rounding_cases() -> Vec<(Surface, PieceOnSurface, Patch)> {
         let frame = Frame::new(Vec3::new(3.0, -1.0, 2.0), Vec3::new(0.3, 0.2, 1.0), Vec3::X).expect("a frame");
-        let surfaces = [
-            Surface::Nurbs(Arc::new(wave())),
-            Surface::Nurbs(Arc::new(rational_quarter())),
-            Surface::Plane(Plane::new(frame)),
-        ];
+        let far = Frame::new(Vec3::new(4e5, 4e5, 4e5), Vec3::new(0.3, 0.2, 1.0), Vec3::X).expect("a frame");
         let plane: [Vec2; PIECE_POINTS] = std::array::from_fn(|i| {
             let s = i as f64 / PIECE_DEGREE as f64;
             Vec2::new(0.1 + 0.3 * s, 0.1 + 0.2 * s + 0.15 * s * (1.0 - s))
         });
-        for s in &surfaces {
+        [
+            Surface::Nurbs(Arc::new(wave())),
+            Surface::Nurbs(Arc::new(rational_quarter())),
+            Surface::Plane(Plane::new(frame)),
+            Surface::Plane(Plane::new(far)),
+        ]
+        .into_iter()
+        .map(|s| {
             let space = plane.map(|a| s.eval(a.x, a.y) + Vec3::new(1e-4, -2e-4, 3e-4));
-            let piece = PieceOnSurface { space, plane };
-            let region = Box2::from_points(plane);
-            let (patch, _) = s.exact_piece(region).expect("one piece of the surface");
+            let (patch, _) = s
+                .exact_piece(Box2::from_points(plane))
+                .expect("one piece of the surface");
+            (s, PieceOnSurface { space, plane }, patch)
+        })
+        .collect()
+    }
+
+    /// The counted claim of a coefficient of [`PieceOnSurface::exact_deviation`]: its rounding (2 K u times its size and
+    /// the subnormal numbers) and what the rounding of the inputs moves it.
+    fn claim(size: f64, roundings: usize, moved: UpperBound) -> f64 {
+        size * roundings as f64 * f64::EPSILON + COMPOSED_UNDERFLOW + moved.value()
+    }
+
+    /// The counted rounding of the exact way meets the composition on ranges, coefficient by coefficient. The range
+    /// holds the exact coefficient, and so does the computed one widened by its claim ([`claim`]): the two must meet.
+    /// (The range itself is wider than the rounding, interval arithmetic overestimates, so it cannot be asked to lie
+    /// within the claim; the comparison with double-double arithmetic below can.)
+    #[test]
+    fn the_counted_rounding_of_the_exact_way_meets_the_composition_on_ranges() {
+        for (s, piece, patch) in rounding_cases() {
             let parts = piece.exact_deviation(&patch).expect("a degree within the capacity");
-            let (deviation, weight) = (parts.deviation, parts.weight);
-            let (on_ranges, weight_on_ranges) = deviation_on_ranges(&piece, &patch);
-            assert_eq!(deviation.degree + 1, on_ranges.len(), "{s}");
-            let err = |size: f64, roundings: usize| size * roundings as f64 * f64::EPSILON + COMPOSED_UNDERFLOW;
+            let (on_ranges, weight_on_ranges) = deviation_in::<Range>(&piece, &patch);
+            assert_eq!(parts.deviation.degree + 1, on_ranges.len(), "{s}");
             for (k, exact) in on_ranges.iter().enumerate() {
-                for c in 0..3 {
-                    let (value, size) = (deviation.value[k].component(c), deviation.size[k].component(c));
-                    let gap = exact[c].distance_to(value);
+                for (c, range) in exact.iter().enumerate() {
+                    let (value, size) = (
+                        parts.deviation.value[k].component(c),
+                        parts.deviation.size[k].component(c),
+                    );
+                    let allowed = claim(size, parts.deviation.roundings, parts.moved);
                     assert!(
-                        gap <= err(size, deviation.roundings) + parts.moved.value(),
-                        "{s}, coefficient {k}, coordinate {c}: {:?} against {value} ± {}",
-                        exact[c],
-                        err(size, deviation.roundings)
+                        range.distance_to(value) <= allowed,
+                        "{s}, coefficient {k}, coordinate {c}: {range:?} against {value} ± {allowed}"
                     );
                 }
             }
-            if let Some(w) = weight {
+            if let Some(w) = parts.weight {
                 for (k, exact) in weight_on_ranges.iter().enumerate() {
-                    let reach = exact.reach_from(w.value[k]).value();
+                    let allowed = claim(w.size[k], w.roundings, parts.weight_moved);
+                    assert!(exact.distance_to(w.value[k]) <= allowed, "{s}, weight {k}");
+                }
+            }
+        }
+    }
+
+    /// The counted rounding of the exact way holds the composition in double-double arithmetic (about 106 bits, whose
+    /// own error lies far below the rounding counted), coefficient by coefficient: the error of every computed
+    /// coefficient lies within its claim ([`claim`]). The claim is a worst case over the terms, K roundings each at
+    /// the largest size, and the true error a sum of errors of mixed signs: printed with `--nocapture`, the worst
+    /// coefficient reaches about a thousandth of its claim, so this test finds a count far too low, not one too low by
+    /// a small factor; that one the count of the paths finds ([`roundings_along_the_program`]).
+    #[test]
+    fn the_counted_rounding_of_the_exact_way_holds_the_composition_in_double_double() {
+        for (s, piece, patch) in rounding_cases() {
+            let parts = piece.exact_deviation(&patch).expect("a degree within the capacity");
+            let (reference, weight_reference) = deviation_in::<Dd>(&piece, &patch);
+            let mut largest_share = 0.0_f64;
+            for (k, exact) in reference.iter().enumerate() {
+                for (c, dd) in exact.iter().enumerate() {
+                    let value = parts.deviation.value[k].component(c);
+                    let error = ((value - dd.hi) - dd.lo).abs();
+                    let allowed = claim(
+                        parts.deviation.size[k].component(c),
+                        parts.deviation.roundings,
+                        parts.moved,
+                    );
                     assert!(
-                        reach <= err(w.size[k], w.roundings) + parts.weight_moved.value(),
+                        error <= allowed,
+                        "{s}, coefficient {k}, coordinate {c}: error {error} beyond {allowed}"
+                    );
+                    largest_share = largest_share.max(error / allowed);
+                }
+            }
+            if let Some(w) = parts.weight {
+                for (k, dd) in weight_reference.iter().enumerate() {
+                    let error = ((w.value[k] - dd.hi) - dd.lo).abs();
+                    assert!(
+                        error <= claim(w.size[k], w.roundings, parts.weight_moved),
                         "{s}, weight {k}"
                     );
                 }
             }
+            println!("{s}: the worst coefficient reaches {largest_share:.4} of its claim");
+        }
+    }
+
+    /// The roundings of the coefficients of a product of Bernstein forms with the roundings `f` and `g` per
+    /// coefficient, counted along the program of [`bernstein_product`]: a term of coefficient k passes those of fᵢ
+    /// and gⱼ, the quotient of the weight and two products, and every sum into coefficient k after it, at most as many
+    /// as the terms of k.
+    fn product_paths(f: &[usize], g: &[usize]) -> Vec<usize> {
+        let mut out = vec![0; f.len() + g.len() - 1];
+        let mut terms = vec![0; out.len()];
+        for (i, a) in f.iter().enumerate() {
+            for (j, b) in g.iter().enumerate() {
+                out[i + j] = out[i + j].max(a + b + 3);
+                terms[i + j] += 1;
+            }
+        }
+        out.iter().zip(&terms).map(|(o, t)| o + t).collect()
+    }
+
+    /// The roundings of every coefficient of W·E and of W along the program of [`PieceOnSurface::exact_deviation`] for
+    /// a patch of the degrees (`p`, `q`), counted coefficient by coefficient in the order of its operations,
+    /// independently of the bookkeeping of [`Composed`]: the local parameters as inputs, 1 − t one rounding, the
+    /// powers and the basis by products and a factor, a row by products with the points and q + 1 sums, the numerator
+    /// by products and their sums in order, the curve raised, and the difference.
+    fn roundings_along_the_program(p: usize, q: usize, rational: bool) -> (usize, usize) {
+        let basis = |d: usize| -> Vec<Vec<usize>> {
+            let (t, rest) = (vec![0; PIECE_POINTS], vec![1; PIECE_POINTS]);
+            let power = |f: &[usize], k: usize| (0..k).fold(vec![0], |acc, _| product_paths(&acc, f));
+            (0..=d)
+                .map(|i| {
+                    product_paths(&power(&t, i), &power(&rest, d - i))
+                        .iter()
+                        .map(|r| r + 1)
+                        .collect()
+                })
+                .collect()
+        };
+        let (u, v) = (basis(p), basis(q));
+        let row: Vec<usize> = (0..v[0].len())
+            .map(|k| v.iter().map(|b| b[k] + 1).max().expect("a row has terms") + q + 1)
+            .collect();
+        let numerator: Vec<usize> = {
+            let terms: Vec<Vec<usize>> = u.iter().map(|ui| product_paths(ui, &row)).collect();
+            // In the order of the sum: the first term as it is, every later one added with one rounding.
+            (0..terms[0].len())
+                .map(|k| terms[1..].iter().fold(terms[0][k], |acc, t| acc.max(t[k]) + 1))
+                .collect()
+        };
+        let curve = vec![0; PIECE_POINTS];
+        let n = PIECE_DEGREE * (p + q);
+        let (raised, subtracted) = if rational {
+            (
+                product_paths(&[0; PIECE_POINTS], &numerator),
+                product_paths(&numerator, &curve),
+            )
+        } else {
+            (numerator.clone(), product_paths(&vec![0; n - PIECE_DEGREE + 1], &curve))
+        };
+        let deviation = raised
+            .iter()
+            .zip(&subtracted)
+            .map(|(a, b)| a.max(b) + 1)
+            .max()
+            .expect("coefficients");
+        (deviation, numerator.into_iter().max().expect("coefficients"))
+    }
+
+    /// The count of roundings that [`Composed`] carries is at least the count along the program, coefficient by
+    /// coefficient, for patches of every degree the exact way takes, polynomial and rational: the bookkeeping misses
+    /// no rounding. A count too low by a small factor, which no comparison of values shows, fails here.
+    #[test]
+    fn the_carried_count_of_roundings_holds_the_count_along_the_program() {
+        for rational in [false, true] {
+            for p in 1..=MOST_PATCH_DEGREE {
+                for q in 1..=MOST_PATCH_DEGREE {
+                    let n = PIECE_DEGREE * (p + q);
+                    if n + if rational { PIECE_DEGREE } else { 0 } > MOST_COMPOSED_DEGREE {
+                        continue;
+                    }
+                    let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+                    let patch = Patch::new(p, q, region, rational);
+                    let plane: [Vec2; PIECE_POINTS] =
+                        std::array::from_fn(|i| Vec2::new(0.1 + 0.1 * i as f64, 0.2 + 0.05 * i as f64));
+                    let piece = PieceOnSurface {
+                        space: [Vec3::ZERO; PIECE_POINTS],
+                        plane,
+                    };
+                    let parts = piece.exact_deviation(&patch).expect("a degree within the capacity");
+                    let (deviation, weight) = roundings_along_the_program(p, q, rational);
+                    assert!(
+                        parts.deviation.roundings >= deviation,
+                        "({p}, {q}), {rational}: {} < {deviation}",
+                        parts.deviation.roundings
+                    );
+                    if let Some(w) = parts.weight {
+                        assert!(w.roundings >= weight, "({p}, {q}), weight: {} < {weight}", w.roundings);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The error of a coefficient of the composition in double-double arithmetic: some hundred operations of a relative
+    /// error of 2⁻¹⁰⁶ each on coefficients of the size of the cases (up to about 10³ with the patch far out), so below
+    /// 2⁻¹⁰⁶ · 2⁷ · 2¹⁰ = 2⁻⁸⁹; the comparisons with it allow that much.
+    const DOUBLE_DOUBLE_ROUNDING: f64 = 1.0 / (1u128 << 89) as f64;
+
+    /// The rounding of the inputs of the exact way moves the coefficients by at most what it claims for it: the exact
+    /// composition (in double-double arithmetic) of the inputs as the way takes them (the local parameters at the
+    /// middles of their ranges, the points and the curve moved by the first point of the curve, each at the middle of
+    /// its range) lies within `moved` of the exact composition of the inputs themselves, coefficient by coefficient,
+    /// and that of the weights within `weight_moved`. The terms are of the size of the rounding of the data, far below
+    /// the counted rounding of the composition, so only this comparison shows that they are carried.
+    #[test]
+    fn the_inputs_as_taken_move_the_deviation_by_at_most_their_bound() {
+        let middle_of = |r: Range| (r.lo() + r.hi()) / 2.0;
+        for (s, piece, patch) in rounding_cases() {
+            let parts = piece.exact_deviation(&patch).expect("a degree within the capacity");
+            let r = patch.region();
+            let local = |k: usize, lo: f64, hi: f64| {
+                let width = Range::point(hi).minus(Range::point(lo));
+                piece
+                    .plane
+                    .map(|a| middle_of(Range::point(a.component(k)).minus(Range::point(lo)).over(width)))
+            };
+            let (tu, tv) = (local(0, r.min.x, r.max.x), local(1, r.min.y, r.max.y));
+            let origin = Range::coordinates_of(piece.space[0]);
+            let moved = |h: Vec3, w: f64| {
+                let h = Range::coordinates_of(h);
+                Vec3::new(
+                    middle_of(h[0].minus(Range::point(w).times(origin[0]))),
+                    middle_of(h[1].minus(Range::point(w).times(origin[1]))),
+                    middle_of(h[2].minus(Range::point(w).times(origin[2]))),
+                )
+            };
+            let (p, q) = patch.degrees();
+            let mut taken = Patch::new(
+                p,
+                q,
+                Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)),
+                patch.is_rational(),
+            );
+            for i in 0..=p {
+                for j in 0..=q {
+                    let at = patch.index(i, j);
+                    taken.points[at] = moved(patch.points[at], patch.weights[at]);
+                    taken.weights[at] = patch.weights[at];
+                }
+            }
+            let taken_piece = PieceOnSurface {
+                space: piece.space.map(|c| moved(c, 1.0)),
+                plane: std::array::from_fn(|k| Vec2::new(tu[k], tv[k])),
+            };
+            let (as_taken, weight_as_taken) = deviation_in::<Dd>(&taken_piece, &taken);
+            let (itself, weight_itself) = deviation_in::<Dd>(&piece, &patch);
+            let mut largest = 0.0_f64;
+            for (a, b) in as_taken.iter().zip(&itself) {
+                for c in 0..3 {
+                    let gap = ((a[c].hi - b[c].hi) + (a[c].lo - b[c].lo)).abs();
+                    largest = largest.max(gap);
+                    assert!(
+                        gap <= parts.moved.value() + DOUBLE_DOUBLE_ROUNDING,
+                        "{s}: the inputs move a coefficient by {gap}, beyond {:?}",
+                        parts.moved
+                    );
+                }
+            }
+            for (a, b) in weight_as_taken.iter().zip(&weight_itself) {
+                let gap = ((a.hi - b.hi) + (a.lo - b.lo)).abs();
+                assert!(
+                    gap <= parts.weight_moved.value() + DOUBLE_DOUBLE_ROUNDING,
+                    "{s}: the inputs move a weight by {gap}"
+                );
+            }
+            assert!(
+                largest > DOUBLE_DOUBLE_ROUNDING,
+                "{s}: the rounding of the inputs moves nothing here; the case shows nothing"
+            );
+        }
+    }
+
+    /// The distance of the surface from its exact piece enters the bound whole: with it the bound of the exact way is
+    /// that without it plus the distance, rounded up.
+    #[test]
+    fn the_distance_of_an_exact_piece_enters_the_bound() {
+        let reach = UpperBound::new(1e-3);
+        for (s, piece, patch) in rounding_cases() {
+            let without = piece.exact_bound(&patch, UpperBound::ZERO).expect("a bound").value();
+            let with = piece.exact_bound(&patch, reach).expect("a bound").value();
+            assert!(
+                with >= without + reach.value() * (1.0 - f64::EPSILON),
+                "{s}: {with} against {without}"
+            );
         }
     }
 }
