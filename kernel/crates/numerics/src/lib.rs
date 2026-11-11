@@ -89,7 +89,7 @@ pub use compare::{
 };
 pub use graphs::bridges;
 pub use hasher::{SplitMix64, StableHasher};
-pub use jet::{Jet, Jet3, JetScalar, composed};
+pub use jet::{Bounded, Jet, Jet3, JetScalar, composed};
 pub use linalg::{
     Cholesky, Matrix, MatrixBlock, QR, SINGULAR_PIVOT, SymmetricEigen2, SymmetricEnvelope, Vector, max_abs,
 };

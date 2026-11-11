@@ -397,7 +397,7 @@ const CURVED_ROUNDINGS: f64 = 32.0;
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{FRAC_1_SQRT_2, TAU};
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
     use std::sync::Arc;
 
     use pm_geometry::{Cylinder, Frame, KnotVector, Line, NurbsCurve, NurbsSurface, Plane, Surface};
@@ -490,6 +490,16 @@ mod tests {
     /// A turn of a cylinder and 400 mm along its axis.
     fn turn() -> Box2 {
         Box2::new(Vec2::new(0.0, -200.0), Vec2::new(TAU, 200.0))
+    }
+
+    /// Two turns about the axis of a sphere from the south to the north pole.
+    fn sphere_range() -> Box2 {
+        Box2::new(Vec2::new(-TAU, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2))
+    }
+
+    /// Two turns of a torus in both directions.
+    fn torus_range() -> Box2 {
+        Box2::new(Vec2::new(-TAU, -TAU), Vec2::new(TAU, TAU))
     }
 
     #[test]
@@ -699,8 +709,9 @@ mod tests {
                     let expected = if c > 0.0 { length } else { zero };
                     assert!((p.t - expected).abs() < 1e-9, "{name} {c}: {p:?} against {expected}");
                 }
-                // The closed forms keep their rule: a point where the line reaches the surface, nothing where it ends
-                // within τ above it without reaching it (0 < c ≤ τ); there the band and they differ.
+                // Deviation, open (5d of the plan): the closed forms give nothing where the line ends within τ above
+                // the surface without reaching it (0 < c ≤ τ), where the band gives the point at the end; elsewhere
+                // both give the same (see `the_closed_forms_at_the_ends_of_the_range_against_the_rule_of_the_band`).
                 if c > 0.0 && c <= TOL {
                     assert_eq!(summary(&closed), (Vec::new(), Vec::new()), "{name} {c}");
                 } else {
@@ -710,6 +721,213 @@ mod tests {
                         assert!((x.0 - y.0).abs() < 1e-9 && x.1 == y.1, "{name} {c}: {band:?} {form:?}");
                     }
                 }
+            }
+        }
+    }
+
+    /// What a closed form gives for a curve that ends within 2τ of a surface, against the rule of the band at the ends.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum AtTheEnd {
+        /// The result the rule asks for: one point `Transversal` where the end lies within τ, at the zero where the
+        /// curve reaches the surface, nothing beyond τ.
+        AsTheRule,
+        /// Nothing where the end lies within τ of the surface without the curve reaching it (0 < g ≤ τ at the end).
+        NothingWithinTheBand,
+    }
+
+    /// A curve of the closed forms over its range that ends with the signed distance `c` from its surface, with the
+    /// surface and its range: built per value of `c`.
+    type Ending = fn(f64) -> (Curve, (f64, f64), Surface, Box2);
+
+    /// The circle of radius 3 about (5, 0, 0) in the plane z = 0 from the angle 0, where it lies 8 from the z axis, to
+    /// the angle where it lies `rho` from it: a conic whose distance from an axis falls monotonically along it.
+    fn circle_to(rho: f64) -> (Curve, (f64, f64)) {
+        let frame = Frame::new(Vec3::new(5.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+        // |(5, 0) + 3 (cos t, sin t)|² = 34 + 30 cos t.
+        let end = pm_numerics::acos((rho * rho - 34.0) / 30.0);
+        (Curve::Circle(pm_geometry::Circle::new(frame, 3.0)), (0.0, end))
+    }
+
+    /// The line from 5 beyond `rho` to `rho` from the z axis along the direction (0.6, 0.8, 0) in the plane z = 0.
+    fn line_to(rho: f64) -> (Curve, (f64, f64)) {
+        let radial = Vec3::new(0.6, 0.8, 0.0);
+        (line(radial * (rho + 5.0), radial * rho), (0.0, 5.0))
+    }
+
+    /// The radius of the sphere, the cylinder and the tube of the torus, and of the cone at z = 0, in the tests of the
+    /// ends of the closed forms.
+    const END_RADIUS: f64 = 6.0;
+
+    /// The major radius of the torus of the tests of the ends of the closed forms.
+    const END_MAJOR: f64 = 4.0;
+
+    /// The half angle of the cone of the tests of the ends of the closed forms.
+    const END_HALF_ANGLE: f64 = 0.3;
+
+    #[test]
+    fn the_closed_forms_at_the_ends_of_the_range_against_the_rule_of_the_band() {
+        // Deviation, open (5d of the plan): the end of a curve swept from 2τ beyond the surface to 2τ before it, in
+        // steps of τ/8, through every closed form that decides an end. Where the curve reaches the surface or ends
+        // beyond τ the closed forms give what the band gives; where it ends within τ of the surface without reaching
+        // it, the band gives a point `Transversal` at the end (9.2.3), and the closed forms marked so give nothing.
+        // This test records which do, until 5d decides. The values of c lie between the multiples of τ/8, so that
+        // none of them lies on ±τ or on 0, where the rounding of the construction would decide.
+        let cases: [(&str, Ending, AtTheEnd); 10] = [
+            (
+                "line × plane",
+                |c| {
+                    let curve = line(Vec3::new(0.0, 0.0, 5.0), Vec3::new(3.0, 0.0, c));
+                    let length = Vec3::new(3.0, 0.0, c - 5.0).length();
+                    (curve, (0.0, length), Surface::Plane(Plane::new(axes())), wide())
+                },
+                AtTheEnd::NothingWithinTheBand,
+            ),
+            (
+                "circle × plane",
+                |c| {
+                    // The circle of radius 5 about (0, 0, 3) in the plane y = 0, from the angle where it lies c above
+                    // the plane z = 0 up to the angle 0.
+                    let frame = Frame::new(Vec3::new(0.0, 0.0, 3.0), -Vec3::Y, Vec3::X).expect("not parallel");
+                    let start = pm_numerics::asin((c - 3.0) / 5.0);
+                    let curve = Curve::Circle(pm_geometry::Circle::new(frame, 5.0));
+                    (curve, (start, 0.0), Surface::Plane(Plane::new(axes())), wide())
+                },
+                AtTheEnd::NothingWithinTheBand,
+            ),
+            (
+                "line × cylinder",
+                |c| {
+                    let (curve, range) = line_to(END_RADIUS + c);
+                    (
+                        curve,
+                        range,
+                        Surface::Cylinder(Cylinder::new(axes(), END_RADIUS)),
+                        turn(),
+                    )
+                },
+                AtTheEnd::NothingWithinTheBand,
+            ),
+            (
+                "circle × cylinder",
+                |c| {
+                    let (curve, range) = circle_to(END_RADIUS + c);
+                    (
+                        curve,
+                        range,
+                        Surface::Cylinder(Cylinder::new(axes(), END_RADIUS)),
+                        turn(),
+                    )
+                },
+                AtTheEnd::AsTheRule,
+            ),
+            (
+                "line × sphere",
+                |c| {
+                    let (curve, range) = line_to(END_RADIUS + c);
+                    let sphere = Surface::Sphere(pm_geometry::Sphere::new(axes(), END_RADIUS));
+                    (curve, range, sphere, sphere_range())
+                },
+                AtTheEnd::AsTheRule,
+            ),
+            (
+                "circle × sphere",
+                |c| {
+                    let (curve, range) = circle_to(END_RADIUS + c);
+                    let sphere = Surface::Sphere(pm_geometry::Sphere::new(axes(), END_RADIUS));
+                    (curve, range, sphere, sphere_range())
+                },
+                AtTheEnd::NothingWithinTheBand,
+            ),
+            (
+                "line × cone",
+                |c| {
+                    let (curve, range) = line_to(END_RADIUS + c / pm_numerics::cos(END_HALF_ANGLE));
+                    let cone = Surface::Cone(pm_geometry::Cone::new(axes(), END_RADIUS, END_HALF_ANGLE));
+                    (curve, range, cone, turn())
+                },
+                AtTheEnd::AsTheRule,
+            ),
+            (
+                "circle × cone",
+                |c| {
+                    let (curve, range) = circle_to(END_RADIUS + c / pm_numerics::cos(END_HALF_ANGLE));
+                    let cone = Surface::Cone(pm_geometry::Cone::new(axes(), END_RADIUS, END_HALF_ANGLE));
+                    (curve, range, cone, turn())
+                },
+                AtTheEnd::NothingWithinTheBand,
+            ),
+            (
+                "line × torus",
+                |c| {
+                    let (curve, range) = line_to(END_MAJOR + 2.0 + c);
+                    let torus = Surface::Torus(pm_geometry::Torus::new(axes(), END_MAJOR, 2.0));
+                    (curve, range, torus, torus_range())
+                },
+                AtTheEnd::AsTheRule,
+            ),
+            (
+                "circle × torus",
+                |c| {
+                    let (curve, range) = circle_to(END_MAJOR + 2.0 + c);
+                    let torus = Surface::Torus(pm_geometry::Torus::new(axes(), END_MAJOR, 2.0));
+                    (curve, range, torus, torus_range())
+                },
+                AtTheEnd::NothingWithinTheBand,
+            ),
+        ];
+        for (name, ending, expected) in cases {
+            for k in -16..16 {
+                let c = (f64::from(k) + 0.5) * TOL / 8.0;
+                let (curve, (t0, t1), surface, uv) = ending(c);
+                let x = curve.intersect_surface(&surface, t0, t1, uv, TOL).expect("decided");
+                assert!(x.sections.is_empty(), "{name} {c}: {x:?}");
+                let point = match expected {
+                    AtTheEnd::AsTheRule => c <= TOL,
+                    AtTheEnd::NothingWithinTheBand => c <= 0.0,
+                };
+                if !point {
+                    assert!(x.points.is_empty(), "{name} {c}: {x:?}");
+                    continue;
+                }
+                assert_eq!(x.points.len(), 1, "{name} {c}: {x:?}");
+                let p = x.points[0];
+                assert_eq!(p.contact, Contact::Transversal, "{name} {c}: {p:?}");
+                // Where the curve ends within the band above the surface, the point is the end.
+                if c > 0.0 {
+                    assert!(
+                        p.t == t0 || p.t == t1,
+                        "{name} {c}: {p:?} not at an end of [{t0}, {t1}]"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_probes_give_nothing_where_a_curve_ends_within_the_band_without_reaching_the_surface() {
+        // Deviation, open (5d of the plan): the general way before the band, the probes, which a curve on a surface
+        // still takes (as every curve did on main before phase 5b), decides an end like the closed forms: a point
+        // where the curve reaches the surface, nothing where it ends within τ above it. A line on a tilted plane, as a
+        // curve on that plane, against the plane z = 0, its end swept as in the tests of the band.
+        let plane = Surface::Plane(Plane::new(axes()));
+        for k in -16..16 {
+            let c = (f64::from(k) + 0.5) * TOL / 8.0;
+            let (a, b) = (Vec3::new(0.0, 0.0, 5.0), Vec3::new(3.0, 0.0, c));
+            let length = a.dist(b);
+            let frame = Frame::new(a, Vec3::Y, (b - a).normalized().expect("a direction")).expect("not parallel");
+            let pcurve = pm_geometry::PCurve::Line2(pm_geometry::Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+            let curve = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(
+                Surface::Plane(Plane::new(frame)),
+                pcurve,
+            )));
+            assert!(!curve.has_own_derivative_bounds(), "the curve takes the probes");
+            let x = intersect(&curve, &plane, length, wide());
+            assert!(x.sections.is_empty(), "{c}: {x:?}");
+            if c > 0.0 {
+                assert!(x.points.is_empty(), "{c}: {x:?}");
+            } else {
+                assert_eq!(summary(&x).0.len(), 1, "{c}: {x:?}");
+                assert_eq!(x.points[0].contact, Contact::Transversal, "{c}: {x:?}");
             }
         }
     }

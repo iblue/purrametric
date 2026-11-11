@@ -7,8 +7,8 @@ use std::cmp::Ordering;
 use std::hash::Hasher;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box3, Comparison, LINEAR_RESOLUTION, Mat3, Range, Transform, Vec2, Vec3, atan2,
-    ball_half_angle, classify, compare_exact, cos_sin_derivative, larger_exact, largest_exact, sin_cos,
+    ANGULAR_RESOLUTION, BitHash, Box3, Comparison, JetScalar, LINEAR_RESOLUTION, Mat3, Range, Transform, Vec2, Vec3,
+    atan2, ball_half_angle, classify, compare_exact, cos_sin_derivative, larger_exact, largest_exact, sin_cos,
 };
 
 /// A coordinate system in space: an origin and three unit axes, pairwise perpendicular.
@@ -193,10 +193,45 @@ impl Frame {
         Transform::new(Mat3::from_columns(self.x, self.y, self.z), self.origin)
     }
 
-    /// The coordinates of `p` in this frame: ((p − origin) · x, (p − origin) · y, (p − origin) · z).
+    /// The coordinates of `p` in this frame: ((p − origin) · x, (p − origin) · y, (p − origin) · z), as
+    /// [`Frame::local_of`] computes them over numbers.
+    #[inline]
     pub fn local(&self, p: Vec3) -> Vec3 {
-        let d = p - self.origin;
-        Vec3::new(d.dot(self.x), d.dot(self.y), d.dot(self.z))
+        let [a, b, c] = self.local_of([p.x, p.y, p.z]);
+        Vec3::new(a, b, c)
+    }
+
+    /// The coordinates in this frame of the point with the coordinates `p` in the arithmetic `S`: per axis e,
+    /// (p − origin) · e, the differences first and the products summed from x to z. The one place of this conversion:
+    /// over numbers it is [`Frame::local`], over ranges it encloses the local coordinates of every point of the ranges
+    /// ([`Frame::local_ranges`]), each operation rounded outward.
+    ///
+    /// # Cost
+    /// Three differences, nine products and six sums of the arithmetic; no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_numerics::{Range, Vec3};
+    ///
+    /// let frame = Frame::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+    /// assert_eq!(frame.local_of([3.0, 2.0, -1.0]), [2.0, 2.0, -1.0]);
+    /// let [x, _, _] = frame.local_of([Range::new(2.0, 3.0), Range::point(0.0), Range::point(0.0)]);
+    /// assert!(x.lo() <= 1.0 && x.hi() >= 2.0);
+    /// ```
+    #[inline]
+    pub fn local_of<S: JetScalar>(&self, p: [S; 3]) -> [S; 3] {
+        let o = self.origin;
+        let d = [
+            p[0].minus(S::constant(o.x)),
+            p[1].minus(S::constant(o.y)),
+            p[2].minus(S::constant(o.z)),
+        ];
+        [self.x, self.y, self.z].map(|e| {
+            d[0].times(S::constant(e.x))
+                .plus(d[1].times(S::constant(e.y)))
+                .plus(d[2].times(S::constant(e.z)))
+        })
     }
 
     /// The ranges of the coordinates in this frame ([`Frame::local`]) of the points of the box `bounds`, each operation
@@ -224,15 +259,9 @@ impl Frame {
             !bounds.is_empty(),
             "the local ranges of a box are asked of a box that is not empty"
         );
-        [self.x, self.y, self.z].map(|e| {
-            (0..3)
-                .map(|k| {
-                    Range::new(bounds.min.component(k), bounds.max.component(k))
-                        .minus(Range::point(self.origin.component(k)))
-                        .scaled(e.component(k))
-                })
-                .fold(Range::point(0.0), Range::plus)
-        })
+        self.local_of(std::array::from_fn(|k| {
+            Range::new(bounds.min.component(k), bounds.max.component(k))
+        }))
     }
 
     /// The coordinates of the direction `d` in this frame: (d · x, d · y, d · z), without the origin.
@@ -570,6 +599,20 @@ mod tests {
     use pm_numerics::Mat3;
 
     use super::*;
+
+    #[test]
+    fn the_local_coordinates_over_numbers_are_those_of_the_frame_and_over_ranges_hold_them() {
+        let frame = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("a frame");
+        for p in [Vec3::new(0.3, -7.1, 2.25), Vec3::new(1e3, 0.1, -4.0)] {
+            let numbers = frame.local_of([p.x, p.y, p.z]);
+            let d = p - frame.origin();
+            assert_eq!(numbers, [d.dot(frame.x()), d.dot(frame.y()), d.dot(frame.z())]);
+            let ranges = frame.local_of([p.x, p.y, p.z].map(Range::point));
+            for (r, x) in ranges.iter().zip(numbers) {
+                assert!(r.lo() <= x && x <= r.hi(), "{x} outside {r:?}");
+            }
+        }
+    }
 
     #[test]
     fn the_local_ranges_of_a_box_hold_the_local_coordinates_of_its_points_and_are_tight_at_its_corners() {

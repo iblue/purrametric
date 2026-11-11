@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use pm_geometric_algorithms::GeometricAlgorithmsCurve;
 use pm_geometry::{Curve, CurveEval, Line2, PCurve, Surface, SurfaceCurve};
-use pm_numerics::{Box2, ISOLATION_MAX_PARTS, LINEAR_RESOLUTION, MODEL_EXTENT, Vec2};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Vec2};
 use pm_protocol::testing::TestOutcome;
 use pm_testing::{PartTest, SweepPoint, TestRunner, Timing, repository_parts};
 
@@ -1106,10 +1106,10 @@ const PARAMETER_LINE_PROJECTIONS: u64 = 32;
 fn the_parameter_lines_within_the_tolerance_of_a_plane_are_decided_as_a_whole() {
     // C4: in the part of the bug report, the parameter lines at the rims of the faces of the guided loft that run within
     // the tolerance of the plane of a face are one section over their whole range against it, with no point, and are
-    // decided without the isolation by a Lipschitz constant (far fewer evaluations of the curve than its limit of
-    // parts); every call of a curve on the guided loft against a plane takes a few projections. Not yet held by the
-    // band, open until phase 5c: a curve on a surface takes the probes (its Taylor pieces are bounded through the
-    // loose bounds of the guided loft: 377 parts and 13 ms on the longest line).
+    // decided without the isolation by a Lipschitz constant (no part of it counted); every call of a curve on the
+    // guided loft against a plane takes a few projections. Not yet held by the band, open until phase 5c: a curve on a
+    // surface takes the probes (its Taylor pieces are bounded through the loose bounds of the guided loft: 377 parts
+    // and 13 ms on the longest line).
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let test = part_test(PARAMETER_LINE_TEST);
     let part = runner.regenerated(&test).expect("the part regenerates");
@@ -1157,13 +1157,13 @@ fn the_parameter_lines_within_the_tolerance_of_a_plane_are_decided_as_a_whole() 
                         x.sections[0].t0 == t0 && x.sections[0].t1 == t1,
                         "at feature {at}: {x:?}"
                     );
-                    let evaluations = record
+                    let isolated = record
                         .expect("recorded")
                         .counters
-                        .get(pm_trace::Counter::CurveEvaluations);
-                    assert!(
-                        evaluations < ISOLATION_MAX_PARTS as u64,
-                        "at feature {at}: {evaluations} evaluations of the line"
+                        .get(pm_trace::Counter::IsolationParts);
+                    assert_eq!(
+                        isolated, 0,
+                        "at feature {at}: the line is isolated over {isolated} parts"
                     );
                 }
             }

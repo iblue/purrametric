@@ -299,9 +299,9 @@ impl<'g> Job<'g> {
     /// distance classified against τ), a transversal point at an end of the range (a curve that ends within τ of the
     /// surface) and a section (a curve that lies within τ of the surface). Its gap is an enclosure of the signed
     /// distance: at a point its value where the surface has a signed distance
-    /// ([`pm_geometry::Implicit::signed_distance`]),
-    /// otherwise the distance of its projection, over a section its deviation; each widened by the target of the
-    /// projection, the accuracy to which the closed forms place their results.
+    /// ([`pm_geometry::Implicit::signed_distance`]), otherwise the distance of its projection, over a section its
+    /// deviation; each widened by the target of the projection, the accuracy to which the closed forms place their
+    /// results.
     ///
     /// # Cost
     /// A signed distance, or a projection where the surface has none, per tangential point and per point at an end.

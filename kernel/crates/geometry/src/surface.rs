@@ -7,7 +7,7 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, JetScalar, Lipschitz, LowerBound, Mat3, Newton, Range, SolveError, Transform,
+    BitHash, Bounded, Box2, Box3, Comparison, Lipschitz, LowerBound, Mat3, Newton, Range, SolveError, Transform,
     UpperBound, Vec2, Vec3, bernstein_product_of, classify, compare_exact, compare_parameters, larger_exact,
     parameter_step, same_parameter, sin_cos, smaller_exact,
 };
@@ -962,34 +962,9 @@ pub(crate) fn foot<S: SurfaceEval + ?Sized>(
     Ok(Vec2::new(x[0], x[1]))
 }
 
-/// A number below √3 for the bound 2 / (√3 · ρ²) of the third derivative of a norm, rounded up: 1.732, less than
-/// √3 = 1.7320508… also as the number it is stored as. Follows from the mathematics.
-const SQRT_3_BELOW: f64 = 1.732;
-
 /// The number of places of the coefficients of a level along a piece ([`Implicit::level_along`]): those of a quartic of
 /// a quintic, degree twenty, the most a level needs (a torus).
 pub const LEVEL_POINTS: usize = QUARTIC_POINTS;
-
-/// An arithmetic for the levels of [`Implicit::level_along`]: [`JetScalar`] with the least value it stands for, the
-/// number itself or the lower end of a range, for the choices that must hold for every value of a range.
-pub trait Bounded: JetScalar {
-    /// The least value the scalar stands for.
-    fn least(self) -> f64;
-}
-
-impl Bounded for f64 {
-    /// The number itself.
-    fn least(self) -> f64 {
-        self
-    }
-}
-
-impl Bounded for Range {
-    /// The lower end.
-    fn least(self) -> f64 {
-        self.lo()
-    }
-}
 
 /// A Lipschitz constant in space of a signed distance ([`Implicit::signed_distance`] and the distances the geometric
 /// algorithms build like it): a distance from a set changes by at most as much as the point moves (the triangle
@@ -1091,11 +1066,11 @@ impl Implicit<'_> {
     /// sampled signed distance needs the isolation by a Lipschitz constant; with an offset, for the band of a curve
     /// within a tolerance of the surface, whose sides are the offsets by ±τ.
     ///
-    /// Over any arithmetic of [`JetScalar`]: over numbers as computed, over ranges ([`Range`]) rounded outward, so that
-    /// each coefficient holds that of the exact level of the piece as given, a bound of it after the rounding. The
-    /// choice of the formula (an offset that leaves no surface, a torus whose offset tube reaches its axis, a cone whose
-    /// hull reaches the other half) is taken on the numbers, conservatively for the cone: its coefficients of the
-    /// radius of the offset half cone must be positive at their least ([`Bounded::least`]).
+    /// Over any arithmetic of [`Bounded`]: over numbers as computed, over ranges ([`Range`]) rounded outward, also the
+    /// constants of the cone ([`Bounded::sine_cosine`]), so that each coefficient holds that of the exact level of the
+    /// piece as given, a bound of it after the rounding. The choice of the formula (an offset that leaves no surface, a
+    /// torus whose offset tube reaches its axis) is taken on the numbers; for the cone conservatively: its coefficients
+    /// of the radius of the offset half cone must be positive at their least ([`Bounded::least`]).
     ///
     /// # Parameters
     /// - `points`: the Bernstein points of the piece, homogeneous (times their weights) for a rational one.
@@ -1155,18 +1130,9 @@ impl Implicit<'_> {
         let local = |frame: &Frame| {
             let mut out = [[zero; PIECE_POINTS]; 3];
             for (k, (&p, &w)) in points.iter().zip(weights).enumerate() {
-                let o = frame.origin();
-                let d = [
-                    number(p.x).minus(number(o.x)),
-                    number(p.y).minus(number(o.y)),
-                    number(p.z).minus(number(o.z)),
-                ];
-                for (slot, axis) in out.iter_mut().zip([frame.x(), frame.y(), frame.z()]) {
-                    let dot = d[0]
-                        .times(number(axis.x))
-                        .plus(d[1].times(number(axis.y)))
-                        .plus(d[2].times(number(axis.z)));
-                    slot[k] = dot.times(number(w));
+                let local = frame.local_of([p.x, p.y, p.z].map(number));
+                for (slot, coordinate) in out.iter_mut().zip(local) {
+                    slot[k] = coordinate.times(number(w));
                 }
             }
             out
@@ -1267,14 +1233,15 @@ impl Implicit<'_> {
             }
             Implicit::Cone(cone) => {
                 let f = cone.frame();
-                let (sine, cosine) = sin_cos(cone.half_angle());
-                let r = number(cone.radius()).plus(number(f.sigma() * offset / cosine));
+                // The constants of the cone in the arithmetic: over ranges they hold the exact sine and cosine.
+                let (sine, cosine) = S::sine_cosine(cone.half_angle());
+                let r = number(cone.radius()).plus(number(f.sigma() * offset).over(cosine));
                 let l = local(f);
                 // cos α · R′ · w + sin α · h: the radius of the offset half cone at the height of each point of the
                 // hull, times cos α · w; positive at every point, the hull lies on its own half.
                 let mut along = [zero; PIECE_POINTS];
                 for k in 0..=n {
-                    along[k] = number(cosine).times(r).times(w[k]).plus(l[2][k].scaled(sine));
+                    along[k] = cosine.times(r).times(w[k]).plus(l[2][k].times(sine));
                     if compare_exact(
                         along[k].least(),
                         0.0,
@@ -1286,7 +1253,10 @@ impl Implicit<'_> {
                 }
                 let (radial, squared) = (quadric(f, 2, zero), square(&along[..=n]));
                 for k in 0..degree_two {
-                    out[k] = radial[k].scaled(cosine * cosine).minus(squared[k]).scaled(f.sigma());
+                    out[k] = radial[k]
+                        .times(cosine.times(cosine))
+                        .minus(squared[k])
+                        .scaled(f.sigma());
                 }
                 Some(degree_two)
             }
@@ -1493,7 +1463,7 @@ impl Implicit<'_> {
         // 1 / ρ and 2 / (√3 · ρ²), rounded up.
         let norm = |rho: LowerBound| {
             let k2 = UpperBound::new(1.0).over(rho);
-            let k3 = UpperBound::new(2.0).over(LowerBound::new(SQRT_3_BELOW).times(rho.times(rho)));
+            let k3 = UpperBound::new(2.0).over(LowerBound::new(3.0).root().times(rho.times(rho)));
             (k2, k3)
         };
         match self {
@@ -1581,7 +1551,7 @@ impl BitHash for Surface {
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-    use pm_numerics::{LINEAR_RESOLUTION, cos, sin_cos};
+    use pm_numerics::{JetScalar, LINEAR_RESOLUTION, cos, sin_cos};
 
     use super::*;
     use crate::frame::Frame;
@@ -1669,6 +1639,181 @@ mod tests {
         let tori = |g: Frame, minor: f64| Surface::Torus(Torus::new(g, 3.0, minor));
         none(tori(f, 0.6), tori(f, 0.5));
         none(cylinders(f, 1.5), Surface::Sphere(Sphere::new(f, 1.5)));
+    }
+
+    /// A number in double-double arithmetic, hi + lo with |lo| at most half a unit of hi: about 106 bits, the reference
+    /// against which the levels over ranges are checked. Dekker's splitting and products, no fused operation.
+    #[derive(Clone, Copy, Debug)]
+    struct Dd {
+        hi: f64,
+        lo: f64,
+    }
+
+    impl Dd {
+        /// a + b exactly as a sum and its rounding error.
+        fn two_sum(a: f64, b: f64) -> Dd {
+            let s = a + b;
+            let bb = s - a;
+            Dd {
+                hi: s,
+                lo: (a - (s - bb)) + (b - bb),
+            }
+        }
+
+        /// The halves of a number whose products are exact (Dekker).
+        fn split(a: f64) -> (f64, f64) {
+            let c = 134_217_729.0 * a;
+            let hi = c - (c - a);
+            (hi, a - hi)
+        }
+
+        /// a · b exactly as a product and its rounding error.
+        fn two_product(a: f64, b: f64) -> Dd {
+            let p = a * b;
+            let ((ah, al), (bh, bl)) = (Dd::split(a), Dd::split(b));
+            Dd {
+                hi: p,
+                lo: ((ah * bh - p) + ah * bl + al * bh) + al * bl,
+            }
+        }
+
+        /// hi + lo renormalized.
+        fn normal(hi: f64, lo: f64) -> Dd {
+            let s = hi + lo;
+            Dd {
+                hi: s,
+                lo: lo - (s - hi),
+            }
+        }
+
+        /// The sign of the number.
+        fn sign(self) -> f64 {
+            if self.hi != 0.0 { self.hi } else { self.lo }
+        }
+    }
+
+    impl JetScalar for Dd {
+        fn constant(value: f64) -> Dd {
+            Dd { hi: value, lo: 0.0 }
+        }
+
+        fn plus(self, other: Dd) -> Dd {
+            let s = Dd::two_sum(self.hi, other.hi);
+            Dd::normal(s.hi, s.lo + self.lo + other.lo)
+        }
+
+        fn minus(self, other: Dd) -> Dd {
+            self.plus(Dd {
+                hi: -other.hi,
+                lo: -other.lo,
+            })
+        }
+
+        fn times(self, other: Dd) -> Dd {
+            let p = Dd::two_product(self.hi, other.hi);
+            Dd::normal(p.hi, p.lo + self.hi * other.lo + self.lo * other.hi)
+        }
+
+        fn scaled(self, factor: f64) -> Dd {
+            self.times(Dd::constant(factor))
+        }
+
+        fn over(self, other: Dd) -> Dd {
+            let q1 = self.hi / other.hi;
+            let r = self.minus(other.scaled(q1));
+            let q2 = r.hi / other.hi;
+            let r = r.minus(other.scaled(q2));
+            let q3 = r.hi / other.hi;
+            Dd::normal(q1, q2).plus(Dd::constant(q3))
+        }
+
+        fn root(self) -> Dd {
+            let x = Dd::constant(pm_numerics::sqrt(self.hi));
+            x.plus(self.minus(x.times(x)).over(x.scaled(2.0)))
+        }
+    }
+
+    impl Bounded for Dd {
+        fn least(self) -> f64 {
+            self.hi
+        }
+
+        /// The Taylor series to well below the last place of a double-double, for |angle| < π / 2.
+        fn sine_cosine(angle: f64) -> (Dd, Dd) {
+            let x = Dd::constant(angle);
+            let x2 = x.times(x);
+            let (mut sine, mut cosine) = (x, Dd::constant(1.0));
+            let (mut odd, mut even) = (x, Dd::constant(1.0));
+            for k in 1..30 {
+                let k = f64::from(k);
+                odd = odd.times(x2).over(Dd::constant(-(2.0 * k) * (2.0 * k + 1.0)));
+                even = even.times(x2).over(Dd::constant(-(2.0 * k - 1.0) * (2.0 * k)));
+                sine = sine.plus(odd);
+                cosine = cosine.plus(even);
+            }
+            (sine, cosine)
+        }
+    }
+
+    #[test]
+    fn the_constants_of_a_cone_over_ranges_hold_its_sine_and_cosine_to_more_places() {
+        // The sine and the cosine of the half angle as the level over ranges takes them hold the values of the
+        // double-double series, where the numbers of `sin_cos` alone, one unit in the last place off, would not.
+        for k in 1..1500 {
+            let angle = f64::from(k) * 0.001;
+            let (sine, cosine) = <Range as Bounded>::sine_cosine(angle);
+            let (s, c) = <Dd as Bounded>::sine_cosine(angle);
+            for (r, x) in [(sine, s), (cosine, c)] {
+                let above = x.minus(Dd::constant(r.lo())).sign();
+                let below = Dd::constant(r.hi()).minus(x).sign();
+                assert!(above >= 0.0 && below >= 0.0, "{angle}: {x:?} outside {r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_level_of_a_cone_over_ranges_holds_the_level_in_a_more_precise_arithmetic() {
+        // The constants of the cone (sine and cosine of its half angle, the radius of its offset) enter the level over
+        // ranges as ranges: every coefficient holds the one computed in double-double arithmetic, with the sine and
+        // the cosine of the half angle as stored to about 106 bits, for cones of several half angles and offsets.
+        let tilted = Frame::new(Vec3::new(0.5, -1.0, 0.3), Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("a frame");
+        let points = [
+            Vec3::new(5.0, 0.3, 0.4),
+            Vec3::new(5.5, 1.0, 0.9),
+            Vec3::new(6.0, -0.5, 1.3),
+            Vec3::new(6.5, 0.7, 1.6),
+            Vec3::new(7.0, 0.1, 2.2),
+            Vec3::new(7.4, 0.4, 2.5),
+        ];
+        let local = points.map(|p| tilted.global(p));
+        let mut checked = 0;
+        for half_angle in [0.1, 0.3, std::f64::consts::FRAC_PI_4, 1.2] {
+            let cone = Surface::Cone(Cone::new(tilted, 2.0, half_angle));
+            let implicit = cone.implicit().expect("a half cone");
+            for offset in [0.0, 0.3, -0.7] {
+                let mut ranges = [Range::point(0.0); LEVEL_POINTS];
+                let mut precise = [Dd::constant(0.0); LEVEL_POINTS];
+                let n = implicit.level_along(&local, &[1.0; 6], offset, &mut ranges);
+                let m = implicit.level_along(&local, &[1.0; 6], offset, &mut precise);
+                assert_eq!(n, m, "{half_angle} {offset}");
+                let Some(n) = n else {
+                    continue;
+                };
+                for (r, x) in ranges[..n].iter().zip(&precise[..n]) {
+                    let above = x.minus(Dd::constant(r.lo())).sign();
+                    let below = Dd::constant(r.hi()).minus(*x).sign();
+                    assert!(
+                        above >= 0.0 && below >= 0.0,
+                        "{half_angle} {offset}: {x:?} outside {r:?}"
+                    );
+                }
+                checked += 1;
+            }
+        }
+        assert!(
+            checked >= 8,
+            "the piece lies on the half of most of the cones, {checked}"
+        );
     }
 
     #[test]

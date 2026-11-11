@@ -265,11 +265,42 @@ pub fn bernstein_to_power<P: VectorSpace>(bernstein: &[P], power: &mut [P]) {
     }
 }
 
-/// The weight of f_i · g_j in the coefficient k = i + j of the product of two polynomials in Bernstein form of the
-/// degrees m and n, as the numerator binom(m, i) · binom(n, j) and the denominator binom(m + n, k), both exact numbers:
-/// the one formula of [`bernstein_product`] and [`bernstein_product_of`].
-fn product_weight(m: usize, n: usize, i: usize, j: usize) -> (f64, f64) {
-    (binomial(m, i) * binomial(n, j), binomial(m + n, i + j))
+/// The product of two polynomials in Bernstein form over the same interval, the one algorithm of
+/// [`bernstein_product`] and [`bernstein_product_of`]: `out[..m + n + 1]` set to `zero`, then for every pair (i, j)
+/// `out[i + j]` replaced by `term(out[i + j], f_i, g_j, numerator, denominator)`, with the weight of f_i · g_j in the
+/// coefficient k = i + j as the numerator binom(m, i) · binom(n, j) and the denominator binom(m + n, k), both exact
+/// numbers; `term` adds f_i · g_j times the weight in the arithmetic of the caller.
+///
+/// # Preconditions
+/// `f` and `g` are not empty; `out` has at least m + n + 1 places.
+fn product_into<F: Copy, G: Copy, O: Copy>(
+    f: &[F],
+    g: &[G],
+    out: &mut [O],
+    zero: O,
+    term: impl Fn(O, F, G, f64, f64) -> O,
+) {
+    assert!(
+        !f.is_empty() && !g.is_empty(),
+        "a product of polynomials in Bernstein form has factors"
+    );
+    let (m, n) = (f.len() - 1, g.len() - 1);
+    assert!(
+        out.len() > m + n,
+        "the product of degree {} needs {} places, got {}",
+        m + n,
+        m + n + 1,
+        out.len()
+    );
+    for slot in out.iter_mut().take(m + n + 1) {
+        *slot = zero;
+    }
+    for (i, &fi) in f.iter().enumerate() {
+        for (j, &gj) in g.iter().enumerate() {
+            let (numerator, denominator) = (binomial(m, i) * binomial(n, j), binomial(m + n, i + j));
+            out[i + j] = term(out[i + j], fi, gj, numerator, denominator);
+        }
+    }
 }
 
 /// Writes the Bernstein coefficients of the product of the scalar polynomial `f` and the polynomial `g`, both in
@@ -282,17 +313,9 @@ fn product_weight(m: usize, n: usize, i: usize, j: usize) -> (f64, f64) {
 /// # Cost
 /// O(m · n) operations, no allocation.
 pub fn bernstein_product<P: VectorSpace>(f: &[f64], g: &[P], out: &mut [P]) {
-    let (m, n) = product_degrees(f.len(), g.len(), out.len());
-    for slot in out.iter_mut().take(m + n + 1) {
-        *slot = P::ZERO;
-    }
-    for (i, &fi) in f.iter().enumerate() {
-        for (j, &gj) in g.iter().enumerate() {
-            let (num, den) = product_weight(m, n, i, j);
-            let c = num / den;
-            out[i + j] = out[i + j] + gj * (fi * c);
-        }
-    }
+    product_into(f, g, out, P::ZERO, |sum, fi, gj, numerator, denominator| {
+        sum + gj * (fi * (numerator / denominator))
+    });
 }
 
 /// [`bernstein_product`] of two scalar polynomials over any arithmetic of [`JetScalar`]: numbers, with the same
@@ -316,31 +339,9 @@ pub fn bernstein_product<P: VectorSpace>(f: &[f64], g: &[P], out: &mut [P]) {
 /// assert!(out.iter().all(|c| c.lo() <= 1.0 && 1.0 <= c.hi()));
 /// ```
 pub fn bernstein_product_of<S: JetScalar>(f: &[S], g: &[S], out: &mut [S]) {
-    let (m, n) = product_degrees(f.len(), g.len(), out.len());
-    for slot in out.iter_mut().take(m + n + 1) {
-        *slot = S::constant(0.0);
-    }
-    for (i, &fi) in f.iter().enumerate() {
-        for (j, &gj) in g.iter().enumerate() {
-            let (num, den) = product_weight(m, n, i, j);
-            let c = S::constant(num).over(S::constant(den));
-            out[i + j] = out[i + j].plus(gj.times(fi.times(c)));
-        }
-    }
-}
-
-/// The degrees (m, n) of two factors of `f` and `g` places and the check of the places `out` of their product.
-fn product_degrees(f: usize, g: usize, out: usize) -> (usize, usize) {
-    assert!(f > 0 && g > 0, "a product of polynomials in Bernstein form has factors");
-    let (m, n) = (f - 1, g - 1);
-    assert!(
-        out > m + n,
-        "the product of degree {} needs {} places, got {}",
-        m + n,
-        m + n + 1,
-        out
-    );
-    (m, n)
+    product_into(f, g, out, S::constant(0.0), |sum, fi, gj, numerator, denominator| {
+        sum.plus(gj.times(fi.times(S::constant(numerator).over(S::constant(denominator)))))
+    });
 }
 
 /// The value at `x` of the polynomial with the coefficients `power` in the power basis (`power[i]` belongs to xⁱ) and

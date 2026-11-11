@@ -57,6 +57,8 @@ pub enum Counter {
     /// Numerics: parts of the range of a function that the search of its band decides by an enclosure, e.g. the pieces
     /// of a curve against a surface.
     BandParts,
+    /// Numerics: parts of a range that the isolation of the zeros of a function by a Lipschitz constant visits.
+    IsolationParts,
     /// Numerics: subintervals, cells or triangles of the adaptive quadrature.
     QuadratureIntervals,
     /// Arena: leaves copied while writing (path copying), a measure of the memory a feature newly occupies.
@@ -86,6 +88,7 @@ impl Counter {
         Counter::GaussNewtonSteps,
         Counter::RootSteps,
         Counter::BandParts,
+        Counter::IsolationParts,
         Counter::QuadratureIntervals,
         Counter::LeafCopies,
     ];
@@ -124,6 +127,7 @@ impl Counter {
             Counter::GaussNewtonSteps => "GaussNewtonSteps",
             Counter::RootSteps => "RootSteps",
             Counter::BandParts => "BandParts",
+            Counter::IsolationParts => "IsolationParts",
             Counter::QuadratureIntervals => "QuadratureIntervals",
             Counter::LeafCopies => "LeafCopies",
         }

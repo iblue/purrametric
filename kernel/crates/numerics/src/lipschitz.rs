@@ -403,6 +403,7 @@ impl Lipschitz {
             if visited > ISOLATION_MAX_PARTS {
                 return Err(SolveError::NotConverged);
             }
+            pm_trace::Trace::count(pm_trace::Counter::IsolationParts, 1);
             let half = (part.t1 - part.t0) / 2.0;
             let tm = part.t0 + half;
             let reach = reach_of(part.t0, part.t1, tm);
@@ -842,11 +843,20 @@ mod tests {
             visits += 1;
             (1e-7, 0.0)
         };
-        assert_eq!(
-            Lipschitz::isolate(f, 0.0, 1.0, 1.0, 1e-6, 1e-13),
-            Err(SolveError::NotConverged)
+        let (result, record) = pm_trace::Trace::record(
+            pm_trace::TraceLevel::Spans,
+            "isolation".to_string(),
+            pm_trace::monotonic_clock,
+            || Lipschitz::isolate(f, 0.0, 1.0, 1.0, 1e-6, 1e-13),
         );
+        assert_eq!(result, Err(SolveError::NotConverged));
         assert!(visits <= ISOLATION_MAX_PARTS + 2, "{visits}");
+        // Every part visited is counted, up to the limit.
+        let parts = record
+            .expect("recorded")
+            .counters
+            .get(pm_trace::Counter::IsolationParts);
+        assert_eq!(parts, ISOLATION_MAX_PARTS as u64);
     }
 
     #[test]
