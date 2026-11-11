@@ -1709,32 +1709,20 @@ pub(crate) fn pcurve_on(
     let table = unrolled(curve, surface, t0, t1)?;
     let exact =
         |t: f64| -> Result<Vec2, SolveError> { Ok(inverse_at(curve, surface, t, t0, t1, Some(reference(&table, t)))) };
-    // The fit of a curve that ends on a side the surface does not continue (a pole) overshoots it by the accuracy of the
-    // fit; what the fit measures, and the curve, stay on the surface.
-    let bounds = surface_bounds(surface);
-    let deviation = |_: f64, fitted: Vec2, exact: Vec2| {
-        let fitted = bounds.map_or(fitted, |b| b.held(fitted));
-        surface.eval(fitted.x, fitted.y).dist(surface.eval(exact.x, exact.y))
-    };
+    // The fit holds its control points in the domain of the surface (a pole of a NURBS surface, the end of the data of
+    // a blend surface), which a curve that ends on or runs along such an end would overshoot by the accuracy of the
+    // fit; what it measures is the held curve.
     let breaks = fit_breaks(curve, t0, t1);
-    let fitted = if closed {
+    let winding = closed.then(|| {
         let (_, first) = table[0];
         let (_, last) = table[table.len() - 1];
         let (pu, pv) = surface.periods();
         let turns = |from: f64, to: f64, period: Option<f64>| period.map_or(0.0, |p| periods_between(from, to, p) * p);
-        let winding = Vec2::new(turns(first.x, last.x, pu), turns(first.y, last.y, pv));
-        NurbsCurve2::fit_closed(breaks, winding, exact, deviation)
-    } else {
-        NurbsCurve2::fit(breaks, exact, deviation)
-    };
-    let (pcurve, error) = fitted.map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))?;
-    let pcurve = match bounds {
-        Some(b) => pcurve
-            .held_in(b)
-            .map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))?,
-        None => pcurve,
-    };
-    Ok((PCurve::Nurbs2(Arc::new(pcurve)), error))
+        Vec2::new(turns(first.x, last.x, pu), turns(first.y, last.y, pv))
+    });
+    surface
+        .fit_pcurve(breaks, winding, exact)
+        .map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))
 }
 
 /// The breaks of the fit of [`pcurve_on`] over [t0, t1]: the boundaries of the spans of the curve, without one that
@@ -1764,12 +1752,6 @@ fn fit_breaks(curve: &Curve, t0: f64, t1: f64) -> Vec<f64> {
     }
     breaks.push(t1);
     breaks
-}
-
-/// The range in the parameter plane a curve on `surface` stays in: the domain of a NURBS surface, whose evaluation ends
-/// at a side it does not continue; empty on the others, which evaluate everywhere.
-fn surface_bounds(surface: &Surface) -> Option<Box2> {
-    matches!(surface, Surface::Nurbs(_)).then(|| surface.domain(Box2::unbounded()).bounds())
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::continued_pcurve`].
@@ -3354,5 +3336,41 @@ mod tests {
         for (curve, s0, s1, known) in &l.rails {
             agree(curve, known, (*s0, *s1));
         }
+    }
+
+    /// A triangle as a bilinear NURBS surface: (0, 0, 0) and (1, 0, 0) at v = 0, the apex (0, 1, 0) for both at
+    /// v = 1, a pole the surface does not continue. v is y.
+    fn triangle_with_a_pole() -> Surface {
+        let knots = || Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid"));
+        let apex = Vec3::new(0.0, 1.0, 0.0);
+        let points = vec![Vec3::ZERO, apex, Vec3::X, apex];
+        Surface::Nurbs(Arc::new(
+            pm_geometry::NurbsSurface::new(knots(), knots(), points, Vec::new()).expect("regular"),
+        ))
+    }
+
+    #[test]
+    fn a_curve_fitted_from_a_pole_is_the_fit_of_the_surface_held_in_its_domain() {
+        // A circle of radius 0.5 tangent to the side u = 0 at the apex runs from the pole into the triangle; v = y is no
+        // polynomial in its parameter, and the cubic through its inverse reaches beyond v = 1 by its error. The curve on
+        // the surface is the fit of the surface over the inverse ([`Surface::fit_pcurve`]): its control points held at
+        // the pole and its error measured on the curve it returns. Before, a fit of its own held the places it measured
+        // and the control points only after, and reported the error of a curve it did not return (2.3·10⁻⁷ for 2.8·10⁻⁷).
+        let triangle = triangle_with_a_pole();
+        let radius = 0.5;
+        let frame = Frame::new(Vec3::new(radius, 1.0, 0.0), Vec3::Z, -Vec3::X).expect("not parallel");
+        let arc = Curve::Circle(pm_geometry::Circle::new(frame, radius));
+        let (t0, t1) = (0.0, 1.0);
+        let fitted = pcurve_on(&arc, &triangle, t0, t1, false).expect("a smooth curve");
+        let table = unrolled(&arc, &triangle, t0, t1).expect("the inverse along the curve");
+        let exact = |t: f64| Ok(inverse_at(&arc, &triangle, t, t0, t1, Some(reference(&table, t))));
+        let general = triangle
+            .fit_pcurve(fit_breaks(&arc, t0, t1), None, exact)
+            .expect("a smooth curve");
+        assert_eq!(fitted, general);
+        let PCurve::Nurbs2(curve) = &fitted.0 else {
+            panic!("a fit, got {:?}", fitted.0);
+        };
+        assert!(curve.points().iter().all(|p| p.y <= 1.0), "{:?}", curve.points());
     }
 }

@@ -201,7 +201,8 @@ pub trait GeometricAlgorithmsCurve {
     /// from the point before), unrolled along it (a periodic coordinate runs on across the seam), fitted until it lies
     /// within [`pm_numerics::FIT_ACCURACY`] in space. At a pole at an end of the range the longitude is the limit along
     /// the curve. `closed`: the range is one period of the curve, and the result is periodic with the winding of the
-    /// unrolled coordinates over it. With the largest deviation of the fit, measured in space.
+    /// unrolled coordinates over it. With the largest deviation of the fit, measured in space. The fit is that of the
+    /// surface ([`pm_geometry::Surface::fit_pcurve`]), which holds the curve in the domain of the surface, at a pole.
     ///
     /// # Preconditions
     /// The surface is analytic, a NURBS, a sweep or a loft surface; the curve lies on it within the linear resolution
