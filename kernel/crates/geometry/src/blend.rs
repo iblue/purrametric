@@ -1776,6 +1776,25 @@ fn contact_point(support: &Surface, position: Vec3, e: Vec3, v: f64) -> ContactP
 }
 
 impl Blended {
+    /// The length of the blended edge `edge` over [t0, t1] as the blend reads it: for a blend surface along its course,
+    /// continued beyond the data of the curve of the edge ([`BlendSurface::edge_length`]); for a folded one, whose
+    /// edge goes on as it is, along the curve.
+    ///
+    /// # Preconditions
+    /// `edge` is the edge the blend was built along; [t0, t1] lies in its domain as the blend reads it.
+    ///
+    /// # Errors
+    /// As for [`CurveEval::length`].
+    ///
+    /// # Cost
+    /// That of [`CurveEval::length`].
+    pub fn edge_length(&self, edge: &Curve, t0: f64, t1: f64) -> Result<f64, SolveError> {
+        match &self.surface {
+            Surface::Blend(b) => b.edge_length(t0, t1),
+            _ => edge.length(t0, t1),
+        }
+    }
+
     /// The blend with `normal_reversed` decided from the normal of its surface at the shoulder point against e, its
     /// steps drawn over [t0, t1].
     fn facing_decided(mut self, t0: f64, t1: f64) -> Blended {

@@ -1556,6 +1556,22 @@ impl BlendSurface {
         &self.edge
     }
 
+    /// The length of the blended edge over [t0, t1] as the cross sections read it: along its curve, and beyond the end
+    /// of the data of its curve along the continuation the surface holds ([`BlendSurface::new_continued`]).
+    ///
+    /// # Preconditions
+    /// [t0, t1] lies in the domain of the edge as the surface reads it, as far as the continuation reaches.
+    ///
+    /// # Errors
+    /// As for [`CurveEval::length`].
+    ///
+    /// # Cost
+    /// That of [`CurveEval::length`] over the parts; beyond the data the pieces of the continuation up to t1, on first
+    /// use.
+    pub fn edge_length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
+        self.course().length(t0, t1)
+    }
+
     /// The range of the blended edge on its curve.
     pub fn range(&self) -> (f64, f64) {
         (self.t0, self.t1)

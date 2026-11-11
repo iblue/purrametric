@@ -2871,12 +2871,15 @@ fn joined_closely(world: &World, traced: &Traced, i: usize, j: usize) -> bool {
         let (a, b) = piece.range;
         // A measured length: within the linear resolution of the width of the strip it does not surely reach it, and
         // counts as below it (short, joined through, not cut).
-        world.edge(piece.edge).curve().length(a, b).is_ok_and(|length| {
-            match compare_with_tolerance(length, piece.width, LINEAR_RESOLUTION) {
-                Comparison::Less | Comparison::Within => true,
-                Comparison::Greater => false,
-            }
-        })
+        piece
+            .blended
+            .edge_length(world.edge(piece.edge).curve(), a, b)
+            .is_ok_and(
+                |length| match compare_with_tolerance(length, piece.width, LINEAR_RESOLUTION) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                },
+            )
     };
     let target = crosses(j);
     let mut seen: BTreeSet<usize> = BTreeSet::from([i]);
