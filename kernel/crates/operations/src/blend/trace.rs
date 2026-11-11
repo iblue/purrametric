@@ -3877,8 +3877,7 @@ fn walk_beyond(
         rolls_on[at.side] = at.rolls_on;
         let support = |side: usize| match rolls_on[side] {
             Some(edge) => BlendSupport::Curve(Arc::new(
-                cliff_support(world, supports[side], edge, cliff_reach(piece))
-                    .expect("a rolled piece has a supported cliff curve"),
+                cliff_support(world, supports[side], edge).expect("a rolled piece has a supported cliff curve"),
             )),
             None => {
                 let face = world.face(supports[side]);
@@ -4307,7 +4306,7 @@ fn cliff_from_start(
         let stands_on = match beyond {
             Some(face) => StandsOn::Face(face),
             None => StandsOn::Edge(Arc::new(
-                cliff_support(world, support, crossed, cliff_reach(piece))
+                cliff_support(world, support, crossed)
                     .ok_or(BlendError::Unsupported(BlendUnsupported::Overflow(piece.edge, crossed)))?,
             )),
         };
@@ -4354,7 +4353,7 @@ fn cliff_from_start(
             }
             if let Some(rolled) = piece.rolls_on[k] {
                 return BlendSupport::Curve(Arc::new(
-                    cliff_support(world, piece.supports[k], rolled, cliff_reach(piece))
+                    cliff_support(world, piece.supports[k], rolled)
                         .expect("a rolled piece has a supported cliff curve"),
                 ));
             }
@@ -4462,24 +4461,16 @@ fn support_place(world: &World, piece: &TracedPiece, side: usize, u: f64) -> Vec
         Some(edge) => {
             let e = world.edge(edge);
             let (s, _) = e.curve().project(contact.curve.eval(u), e.t0(), e.t1());
-            cliff_support(world, piece.supports[side], edge, cliff_reach(piece))
+            cliff_support(world, piece.supports[side], edge)
                 .expect("a rolled piece has a supported cliff curve")
                 .place(s, piece.blended.centre_at(u))
         }
     }
 }
 
-/// How far beyond the vertices of its cliff edge the ball of `piece` may roll: as far as the sheet reaches beyond the
-/// ends of a chain ([`BLEND_EXTENSION_LIMIT`] widths of the strip), the same for every question about the piece, so
-/// that its support is one curve.
-fn cliff_reach(piece: &TracedPiece) -> f64 {
-    BLEND_EXTENSION_LIMIT * piece.width
-}
-
 /// The support by the edge `edge` of the face `face`: the curve of the edge with its curve on the surface of the
 /// face, the contact point sought within the domain of the curve ([`CurveSupport::reach`]). A curve that ends where
-/// its data end (the branch of an intersection) is extended across that end over the arc length `reach`
-/// ([`extended_both_ways`]).
+/// its data end (the branch of an intersection) goes on along its continuation ([`CurveSupport::continued`]).
 ///
 /// Empty for a surface curve (see the decision in the code).
 ///
@@ -4488,7 +4479,7 @@ fn cliff_reach(piece: &TracedPiece) -> f64 {
 ///
 /// # Cost
 /// The tangents of the edge at its ends and its domain.
-fn cliff_support(world: &World, face: FaceId, edge: EdgeId, reach: f64) -> Option<CurveSupport> {
+fn cliff_support(world: &World, face: FaceId, edge: EdgeId) -> Option<CurveSupport> {
     let (face, e) = (world.face(face), world.edge(edge));
     // Decision kept from when the reach of every curve was its domain over all parameters, which a surface curve
     // cannot give (it needs a finite window): a ball does not roll along a surface curve. The window removed that
@@ -4501,57 +4492,15 @@ fn cliff_support(world: &World, face: FaceId, edge: EdgeId, reach: f64) -> Optio
         .lanes()
         .position(|l| l.face().id() == face.id())
         .expect("an edge a ball rolls along bounds its support, the precondition");
-    // The ball rolls along the edge beyond its vertices as far as the sheet reaches: a curve across the ends of the
-    // data of an intersection, joined with its continuation there, the geometry of the support that grows with it.
-    let extended = extended_both_ways(e, reach);
-    let pcurve = match &extended {
-        Some(x) => x.pcurves[k].clone(),
-        None => e.lanes().nth(k).expect("the lane found above").pcurve().clone(),
-    };
-    Some(CurveSupport::new(
-        extended.map_or_else(|| e.curve().clone(), |x| x.curve),
-        face.surface().clone(),
-        pcurve,
-        e.t0()..e.t1(),
-    ))
-}
-
-/// The curve of the edge `e` with the curves of its two lanes, extended beyond both of its vertices over the arc length
-/// `reach` where the data of its curve end before ([`FaceAlgorithmsEdgeRef::extended_beyond`], then the continuation of
-/// that at the other end joined to it, [`CurveContinuation::joined`]); at an end where the edge cannot be continued that
-/// far it ends where its data end. Empty where the edge does not have two lanes or its curve goes on as it is.
-///
-/// # Cost
-/// The continuations of the edge at both ends up to the reach and the joins, where its data end before.
-fn extended_both_ways(e: EdgeRef<'_>, reach: f64) -> Option<CurveContinuation> {
-    if e.lanes().count() != 2 || e.continuation().is_none() {
-        return None;
-    }
-    let lanes: Vec<PCurve> = e.lanes().map(|l| l.pcurve().clone()).collect();
-    let own = CurveContinuation {
-        curve: e.curve().clone(),
-        pcurves: lanes.try_into().ok()?,
-    };
-    let target = |at: f64, backwards: bool| {
-        let d = e.curve().parameter_reach(at, reach);
-        if backwards { at - d } else { at + d }
-    };
-    let before = e.extended_beyond(0, target(e.t0(), true)).unwrap_or(own);
-    let faces: Vec<FaceRef<'_>> = e.lanes().map(|l| l.face()).collect();
-    let carriers: Vec<Carrier<'_>> = faces
-        .iter()
-        .zip(&before.pcurves)
-        .map(|(f, pcurve)| Carrier {
-            surface: f.surface(),
-            pcurve: pcurve.clone(),
-        })
-        .collect();
-    let piece = before
-        .curve
-        .continued_on([&carriers[0], &carriers[1]], e.t1(), target(e.t1(), false));
-    Some(match piece {
-        Ok(piece) => before.joined(&piece, 1).unwrap_or(before),
-        Err(_) => before,
+    let lane = e.lanes().nth(k).expect("the lane found above");
+    let (curve, surface, pcurve) = (e.curve().clone(), face.surface().clone(), lane.pcurve().clone());
+    // Beyond the ends of the data of an intersection the ball rolls on along their continuation, as far as a search
+    // for its contact point reaches ([`CurveSupport::continued`]).
+    Some(match e.continuation() {
+        Some(continuation) => {
+            CurveSupport::continued(curve, surface, pcurve, e.t0()..e.t1(), Arc::new(continuation), k)
+        }
+        None => CurveSupport::new(curve, surface, pcurve, e.t0()..e.t1()),
     })
 }
 
@@ -4799,7 +4748,7 @@ fn cliff_at(
     {
         return None;
     }
-    let curve = cliff_support(world, support, edge.id(), cliff_reach(piece))?;
+    let curve = cliff_support(world, support, edge.id())?;
     Some(Change {
         side,
         t,
@@ -10545,12 +10494,12 @@ mod tests {
             .edges()
             .find(|edge| matches!(edge.curve(), Curve::Surface(_)))
             .expect("the surface curve");
-        assert!(cliff_support(&world, face.id(), edge.id(), 1.0).is_none());
+        assert!(cliff_support(&world, face.id(), edge.id()).is_none());
         let line = face
             .edges()
             .find(|edge| matches!(edge.curve(), Curve::Line(_)))
             .expect("a regular line");
-        assert!(cliff_support(&world, face.id(), line.id(), 1.0).is_some());
+        assert!(cliff_support(&world, face.id(), line.id()).is_some());
     }
 
     /// Phase B of the round of radius [`RADIUS`] of the top edge along x at y = 0 of the cube of edge 10: one piece, a

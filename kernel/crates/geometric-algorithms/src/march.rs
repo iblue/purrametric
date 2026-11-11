@@ -4113,7 +4113,10 @@ mod tests {
     fn two_traces_from_one_seed_over_adjacent_ranges_are_one_curve() {
         // Two intersections of the same pair from the same seed, each over its own range (two faces of one surface, cut
         // apart at the seed): the same curve, joined, as the data of one trace over both ranges (the general case).
-        let (behind, ahead) = (triple(&crossed_cylinders(), -2.5, 0.0), triple(&crossed_cylinders(), 0.0, 3.5));
+        let (behind, ahead) = (
+            triple(&crossed_cylinders(), -2.5, 0.0),
+            triple(&crossed_cylinders(), 0.0, 3.5),
+        );
         assert!(behind.continues(&ahead, 1));
         let joined = behind.joined(&ahead, 1).expect("regular");
         let whole = triple(&crossed_cylinders(), -2.5, 3.5);

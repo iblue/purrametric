@@ -8,11 +8,18 @@
 //! The curve is an edge of a face, so its contact points lie on the boundary of that face: a contact curve on this
 //! support has its curve on the surface of the face like one on a support by a surface, by the curve of the edge on it.
 
+use std::cmp::Ordering;
+use std::fmt;
 use std::ops::Range;
+use std::sync::Arc;
 
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec2, Vec3, atan2, classify, same_parameter, sin_cos};
+use pm_cache::ChainCache;
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, Placement, Vec2, Vec3, atan2, classify, compare_exact, same_parameter, sin_cos,
+};
 
-use crate::curve::Curve;
+use crate::curve::{Continuation, Curve, CurveContinuation};
+use crate::domain::DomainLimit;
 use crate::eval::{CurveEval, PCurveEval};
 use crate::pcurve::PCurve;
 use crate::surface::Surface;
@@ -45,10 +52,13 @@ impl Moving {
 /// The curve a blend rolls on, with the frame the angle φ is measured in.
 ///
 /// Invariant: `reference` is a unit vector, not parallel to the tangent of `curve` over the range of the blend; `pcurve`
-/// is `curve` on `surface`, in the parameter of `curve`; `reach` is the domain of `curve` (see [`CurveSupport::reach`]),
-/// which holds the range of the blend; `whole_turn` says whether the range of the blend
-/// is a whole turn of a closed curve. Established by [`CurveSupport::new`] from an edge of a face.
-#[derive(Clone, Debug, PartialEq)]
+/// is `curve` on `surface`, in the parameter of `curve`; `reach` is the domain of `curve` with the pieces of `beyond`
+/// (see [`CurveSupport::reach`]), which holds the range of the blend; `whole_turn` says whether the range of the blend
+/// is a whole turn of a closed curve. `beyond` continues `curve` at each end of its data, piece k from the end of piece
+/// k − 1 (of the data for k = 0) up to `stride` farther ([`CurveSupport::extended`]): part of the data of the support,
+/// not of its definition, so that == and the hash do not depend on them. Established by [`CurveSupport::new`] and
+/// [`CurveSupport::continued`] from an edge of a face, and kept by [`CurveSupport::extended`].
+#[derive(Clone)]
 pub struct CurveSupport {
     curve: Curve,
     surface: Surface,
@@ -56,6 +66,41 @@ pub struct CurveSupport {
     reference: Vec3,
     reach: pm_numerics::Range,
     whole_turn: bool,
+    beyond: Option<Arc<Beyond>>,
+}
+
+/// What continues the curve of a support beyond the ends of its data, with the pieces built so far.
+///
+/// Invariant: piece k at an end reaches from the end of piece k − 1 (of the data of the curve for k = 0) `stride`
+/// farther, and carries the curve on the surface of the support as its curve number `lane`; an error ends the chain
+/// with the reason why the curve does not reach that far. So every piece follows from the definition alone, whoever
+/// asked how far before. Established by [`CurveSupport::piece`], which builds the pieces in order.
+struct Beyond {
+    continuation: Arc<dyn Continuation>,
+    lane: usize,
+    stride: f64,
+    pieces: [ChainCache<Result<Arc<CurveContinuation>, DomainLimit>>; 2],
+}
+
+impl fmt::Debug for CurveSupport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CurveSupport")
+            .field("curve", &self.curve)
+            .field("surface", &self.surface)
+            .field("reach", &self.reach)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The same support: the same definition, whatever pieces of its continuation it holds.
+impl PartialEq for CurveSupport {
+    fn eq(&self, o: &CurveSupport) -> bool {
+        self.curve == o.curve
+            && self.surface == o.surface
+            && self.pcurve == o.pcurve
+            && self.reference == o.reference
+            && self.whole_turn == o.whole_turn
+    }
 }
 
 /// A support by a curve at (s, φ): the point and the unit normal with their derivatives, in the form of a support by a
@@ -122,7 +167,142 @@ impl CurveSupport {
             curve,
             surface,
             pcurve,
+            beyond: None,
         }
+    }
+
+    /// [`CurveSupport::new`] for an edge whose curve `continuation` continues beyond the ends of its data (the data of
+    /// an intersection), with `pcurve` its curve number `lane` on the surfaces of the continuation: beyond its data the
+    /// support goes on along pieces of the continuation, each as long as `range` in the parameter of the curve, built as
+    /// a search for a contact point reaches them ([`CurveSupport::window`]).
+    ///
+    /// Decision: the pieces follow from the definition alone (each from the end of the one before, the length of the
+    /// range farther) and are built where a search asks, not over a reach guessed beforehand. The contact point of a
+    /// ball that rolls along a cliff edge can travel farther along it than the blend reaches beyond its chain (136 mm
+    /// along the cliff for a piece of a round along a circle of radius 34). Rejected: a support extended over a fixed
+    /// reach before the blend is built.
+    ///
+    /// # Preconditions
+    /// As for [`CurveSupport::new`]; `continuation` continues `curve`, `lane` < 2, `range` is not empty.
+    ///
+    /// # Cost
+    /// As for [`CurveSupport::new`]; the pieces of the continuation as they are reached.
+    pub fn continued(
+        curve: Curve,
+        surface: Surface,
+        pcurve: PCurve,
+        range: Range<f64>,
+        continuation: Arc<dyn Continuation>,
+        lane: usize,
+    ) -> CurveSupport {
+        let stride = range.end - range.start;
+        let mut support = CurveSupport::new(curve, surface, pcurve, range);
+        support.beyond = Some(Arc::new(Beyond {
+            continuation,
+            lane,
+            stride,
+            pieces: [ChainCache::new(), ChainCache::new()],
+        }));
+        support
+    }
+
+    /// Piece k of the continuation at `end` (0 before, 1 beyond), built with those before it if they are not yet.
+    fn piece<'b>(
+        &self,
+        beyond: &'b Beyond,
+        end: usize,
+        k: usize,
+    ) -> Option<&'b Result<Arc<CurveContinuation>, DomainLimit>> {
+        let data = self.reach;
+        beyond.pieces[end].get(k, |previous| {
+            let (from, at) = match previous {
+                None => (None, if end == 0 { data.lo() } else { data.hi() }),
+                Some(Ok(piece)) => {
+                    let r = piece
+                        .curve
+                        .domain(f64::NEG_INFINITY, f64::INFINITY)
+                        .range
+                        .expect("a piece has a domain");
+                    (Some(piece.as_ref()), if end == 0 { r.lo() } else { r.hi() })
+                }
+                Some(Err(_)) => return None,
+            };
+            let target = if end == 0 {
+                at - beyond.stride
+            } else {
+                at + beyond.stride
+            };
+            Some(beyond.continuation.beyond(from, end, target).map(Arc::new))
+        })
+    }
+
+    /// The range of s in which a contact point is sought from s: the reach of the curve ([`Self::reach`]), and beyond
+    /// an end of its data the pieces of its continuation up to one stride beyond s, built as far as needed, or up to
+    /// where the continuation ends. Depends on s and the definition alone, never on what was asked before.
+    ///
+    /// # Cost
+    /// O(1) without a continuation or within the data; otherwise the pieces up to one stride beyond s, built once.
+    pub fn window(&self, s: f64) -> pm_numerics::Range {
+        let Some(beyond) = &self.beyond else {
+            return self.reach;
+        };
+        let reach_of = |end: usize| -> f64 {
+            let wanted = if end == 0 { s - beyond.stride } else { s + beyond.stride };
+            let mut at = if end == 0 { self.reach.lo() } else { self.reach.hi() };
+            let outwards = if end == 0 { Ordering::Less } else { Ordering::Greater };
+            let short = |at: f64| {
+                compare_exact(
+                    wanted,
+                    at,
+                    "the end of a window against the end of the pieces, both of the parameter of one curve",
+                ) == outwards
+            };
+            let mut k = 0;
+            while short(at) {
+                match self.piece(beyond, end, k) {
+                    Some(Ok(piece)) => {
+                        let r = piece
+                            .curve
+                            .domain(f64::NEG_INFINITY, f64::INFINITY)
+                            .range
+                            .expect("a piece has a domain");
+                        at = if end == 0 { r.lo() } else { r.hi() };
+                        k += 1;
+                    }
+                    Some(Err(_)) | None => break,
+                }
+            }
+            at
+        };
+        pm_numerics::Range::new(reach_of(0), reach_of(1))
+    }
+
+    /// The curve and its curve on the surface that hold s: the data of the curve, or the piece of the continuation
+    /// that holds s beyond them.
+    ///
+    /// # Preconditions
+    /// s lies in a window of the support ([`Self::window`]).
+    fn holding(&self, s: f64) -> (&Curve, &PCurve) {
+        let Some(beyond) = &self.beyond else {
+            return (&self.curve, &self.pcurve);
+        };
+        let end = match self.reach.holds(s) {
+            Placement::Before => 0,
+            Placement::Beyond => 1,
+            Placement::Within => return (&self.curve, &self.pcurve),
+        };
+        for k in 0.. {
+            match self.piece(beyond, end, k) {
+                Some(Ok(piece)) => {
+                    let r = piece.curve.domain(f64::NEG_INFINITY, f64::INFINITY).range;
+                    if r.is_some_and(|r| r.holds(s) == Placement::Within) {
+                        return (&piece.curve, &piece.pcurves[beyond.lane]);
+                    }
+                }
+                Some(Err(_)) | None => break,
+            }
+        }
+        (&self.curve, &self.pcurve)
     }
 
     /// The curve.
@@ -167,9 +347,17 @@ impl CurveSupport {
         &self.surface
     }
 
+    /// The point of the curve at s: on its data, or on the piece of its continuation that holds s.
+    ///
+    /// # Preconditions
+    /// s lies in a window of the support ([`Self::window`]).
+    pub fn point(&self, s: f64) -> Vec3 {
+        self.holding(s).0.eval(s)
+    }
+
     /// (u, v) on [`Self::surface`] of the point of the curve at s.
     pub fn on_surface(&self, s: f64) -> Vec2 {
-        self.pcurve.eval(s)
+        self.holding(s).1.eval(s)
     }
 
     /// (s, φ) of the contact point at s of a ball with the centre `centre`.
@@ -187,7 +375,7 @@ impl CurveSupport {
     /// # Cost
     /// The derivatives of the curve up to the third order.
     pub(crate) fn at(&self, s: f64, phi: f64) -> CurvePoint {
-        let d = self.curve.derivatives(s, 3);
+        let d = self.holding(s).0.derivatives(s, 3);
         let (c1, c2, c3) = (d.at(1), d.at(2), d.at(3));
         let t = Moving::unit(c1, c2, c3);
         let r = self.reference;
