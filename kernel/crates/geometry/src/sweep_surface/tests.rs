@@ -611,3 +611,104 @@ fn the_cost_of_the_bounds_of_a_sweep() {
         );
     }
 }
+
+/// The partial derivatives of `s` at (u, v) of the orders 1 to 4, ∂uⁱ ∂vʲ S at `[i + j − 1][i]`: those up to the third
+/// from the evaluation, the fourth by central differences of the third with the step `h` in u and in v.
+fn partials(s: &SweepSurface, u: f64, v: f64, h: f64) -> [[Vec3; 5]; 4] {
+    let d = s.derivatives(u, v, 3);
+    let mut out = [[Vec3::ZERO; 5]; 4];
+    for n in 1..=3 {
+        for (i, slot) in out[n - 1].iter_mut().enumerate().take(n + 1) {
+            *slot = d.at(i, n - i);
+        }
+    }
+    let (pu, mu) = (s.derivatives(u + h, v, 3), s.derivatives(u - h, v, 3));
+    let (pv, mv) = (s.derivatives(u, v + h, 3), s.derivatives(u, v - h, 3));
+    for (i, slot) in out[3].iter_mut().enumerate() {
+        *slot = if i >= 1 {
+            (pu.at(i - 1, 4 - i) - mu.at(i - 1, 4 - i)) * (0.5 / h)
+        } else {
+            (pv.at(0, 3) - mv.at(0, 3)) * (0.5 / h)
+        };
+    }
+    out
+}
+
+#[test]
+fn the_enclosures_of_the_derivatives_hold_them_by_sign_and_narrow_with_the_region() {
+    // Every sweep of the tests and the twisted ring: at 7 × 7 places of a region and of quarters of it the evaluated
+    // derivatives lie in their ranges, coordinate by coordinate (the fourth, from differences, within their error);
+    // the tight bounds are never above the cheap ones; the ranges of the third order narrow with the region.
+    let mut surfaces: Vec<(SweepSurface, f64)> = sweeps();
+    surfaces.push((crate::approximation_tests::twisted_ring(), 1.0));
+    for (s, at) in surfaces {
+        let mut region = Box2::new(Vec2::new(0.5, at - 0.2), Vec2::new(1.1, at + 0.2));
+        let mut width_before: Option<f64> = None;
+        for _ in 0..4 {
+            let Some(e) = s.derivative_enclosures(region) else {
+                region = region.quarters()[1];
+                width_before = None;
+                continue;
+            };
+            for a in 0..7 {
+                for b in 0..7 {
+                    let u = region.min.x + (region.max.x - region.min.x) * f64::from(a) / 6.0;
+                    let v = region.min.y + (region.max.y - region.min.y) * f64::from(b) / 6.0;
+                    let d = partials(&s, u, v, 1e-5);
+                    for n in 1..=4 {
+                        for (i, derivative) in d[n - 1].iter().enumerate().take(n + 1) {
+                            let ranges = e.at(i, n - i);
+                            let slack = if n == 4 {
+                                1e-4 * (1.0 + derivative.length())
+                            } else {
+                                1e-9
+                            };
+                            for (k, r) in ranges.iter().enumerate() {
+                                let x = derivative.component(k);
+                                assert!(
+                                    r.lo() <= x + slack && x - slack <= r.hi(),
+                                    "{s}: ∂u^{i} ∂v^{} coordinate {k} at ({u}, {v}): {x} outside {r:?}",
+                                    n - i
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            let cheap = s.higher_derivative_bounds(region).expect("bounds");
+            let tight = s.tight_higher_derivative_bounds(region).expect("bounds");
+            for i in 0..5 {
+                assert!(tight.fourth[i].value() <= cheap.fourth[i].value(), "{s}");
+            }
+            for i in 0..4 {
+                assert!(tight.third[i].value() <= cheap.third[i].value(), "{s}");
+            }
+            // The widest range of the third derivatives narrows as the region does (those of the fourth order keep
+            // the width of the bounds of the highest orders of spine and profile, which nothing centres).
+            let width = (0..=3)
+                .flat_map(|i| e.at(i, 3 - i))
+                .map(|r| r.hi() - r.lo())
+                .fold(0.0, f64::max);
+            if let Some(before) = width_before {
+                assert!(
+                    width < 0.75 * before,
+                    "{s}: the enclosures of a quarter, {width}, against {before}"
+                );
+            }
+            width_before = Some(width);
+            region = region.quarters()[1];
+        }
+    }
+}
+
+#[test]
+fn a_type_without_enclosures_has_its_cheap_bounds_as_the_tight_ones() {
+    let profile = oblique_about(&line_spine(), 0.5);
+    let e = ExtrusionSurface::new(profile, Vec3::new(0.6, 0.8, 0.0));
+    let region = Box2::new(Vec2::new(0.5, -0.2), Vec2::new(1.1, 0.2));
+    assert_eq!(e.derivative_enclosures(region), None);
+    assert_eq!(
+        e.tight_higher_derivative_bounds(region),
+        e.higher_derivative_bounds(region)
+    );
+}

@@ -131,7 +131,8 @@ pub use domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SEARCH_WINDOW_
 pub use ellipse::Ellipse;
 pub use ellipse2::Ellipse2;
 pub use eval::{
-    AnalyticSurface, CurveEval, FirstOrderEnclosures, PCurveEval, ParameterScales, SCALE_SAMPLES, SurfaceEval,
+    AnalyticSurface, CurveEval, DerivativeEnclosures, FirstOrderEnclosures, PCurveEval, ParameterScales, SCALE_SAMPLES,
+    SurfaceEval,
 };
 pub use extrusion::ExtrusionSurface;
 pub use fit::{
@@ -154,7 +155,7 @@ pub use periodic::{
     clamp_periodic, contains_angle, covers_period, periods_between, periods_from, periods_meeting, periods_up_to,
     representative_from, representative_in, representative_up_to, rest_of_period, unroll,
 };
-pub use piece_on_surface::{NoProof, PieceDeviation, PieceOnSurface};
+pub use piece_on_surface::{NoProof, PieceDeviation, PieceOnSurface, ProofWay, RemainderTerms};
 pub use pieces::{Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, Pieces, hermite_points, polynomial, power_form};
 pub use plane::Plane;
 pub use singularity::{C1_JOINT_ORDER, C2_JOINT_ORDER, Singularity, SingularityKind};

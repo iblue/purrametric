@@ -4,7 +4,7 @@
 
 use std::f64::consts::PI;
 
-use pm_numerics::{Box2, Box3, Transform, UpperBound, Vec2, Vec3, cos};
+use pm_numerics::{Box2, Box3, JetScalar, Transform, UpperBound, Vec2, Vec3, cos};
 
 use crate::eval::{AnalyticSurface, CurveEval, PCurveEval, SurfaceEval};
 use crate::{Frame, MAX_DERIVATIVE_ORDER, NormalCone, Plane, Surface};
@@ -670,4 +670,96 @@ pub(crate) fn check_singularities(s: &impl SurfaceEval, region: Box2) -> Vec<cra
         }
     }
     lines
+}
+
+/// A number in double-double arithmetic, hi + lo with |lo| at most half a unit of hi: about 106 bits, the reference
+/// against which the levels over ranges are checked. Dekker's splitting and products, no fused operation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Dd {
+    pub(crate) hi: f64,
+    pub(crate) lo: f64,
+}
+
+impl Dd {
+    /// a + b exactly as a sum and its rounding error.
+    pub(crate) fn two_sum(a: f64, b: f64) -> Dd {
+        let s = a + b;
+        let bb = s - a;
+        Dd {
+            hi: s,
+            lo: (a - (s - bb)) + (b - bb),
+        }
+    }
+
+    /// The halves of a number whose products are exact (Dekker).
+    pub(crate) fn split(a: f64) -> (f64, f64) {
+        let c = 134_217_729.0 * a;
+        let hi = c - (c - a);
+        (hi, a - hi)
+    }
+
+    /// a · b exactly as a product and its rounding error.
+    pub(crate) fn two_product(a: f64, b: f64) -> Dd {
+        let p = a * b;
+        let ((ah, al), (bh, bl)) = (Dd::split(a), Dd::split(b));
+        Dd {
+            hi: p,
+            lo: ((ah * bh - p) + ah * bl + al * bh) + al * bl,
+        }
+    }
+
+    /// hi + lo renormalized.
+    pub(crate) fn normal(hi: f64, lo: f64) -> Dd {
+        let s = hi + lo;
+        Dd {
+            hi: s,
+            lo: lo - (s - hi),
+        }
+    }
+
+    /// The sign of the number.
+    pub(crate) fn sign(self) -> f64 {
+        if self.hi != 0.0 { self.hi } else { self.lo }
+    }
+}
+
+impl JetScalar for Dd {
+    fn constant(value: f64) -> Dd {
+        Dd { hi: value, lo: 0.0 }
+    }
+
+    fn plus(self, other: Dd) -> Dd {
+        let s = Dd::two_sum(self.hi, other.hi);
+        Dd::normal(s.hi, s.lo + self.lo + other.lo)
+    }
+
+    fn minus(self, other: Dd) -> Dd {
+        self.plus(Dd {
+            hi: -other.hi,
+            lo: -other.lo,
+        })
+    }
+
+    fn times(self, other: Dd) -> Dd {
+        let p = Dd::two_product(self.hi, other.hi);
+        Dd::normal(p.hi, p.lo + self.hi * other.lo + self.lo * other.hi)
+    }
+
+    fn scaled(self, factor: f64) -> Dd {
+        self.times(Dd::constant(factor))
+    }
+
+    fn over(self, other: Dd) -> Dd {
+        let q1 = self.hi / other.hi;
+        let r = self.minus(other.scaled(q1));
+        let q2 = r.hi / other.hi;
+        let r = r.minus(other.scaled(q2));
+        let q3 = r.hi / other.hi;
+        Dd::normal(q1, q2).plus(Dd::constant(q3))
+    }
+
+    fn root(self) -> Dd {
+        let x = Dd::constant(pm_numerics::sqrt(self.hi));
+        x.plus(self.minus(x.times(x)).over(x.scaled(2.0)))
+    }
 }
