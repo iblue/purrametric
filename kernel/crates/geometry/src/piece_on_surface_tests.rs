@@ -372,31 +372,76 @@ struct Measurement {
     gap: f64,
     /// The largest magnitude of a coordinate of the piece.
     size: f64,
-    /// The largest measured |(S ∘ a)⁗|, |C⁗| and |E⁗| = |(S ∘ a)⁗ − C⁗| over the piece.
+    /// The largest measured |(S ∘ a)⁗| over the piece, and a value below it by the tolerance of its measurement: what
+    /// the bound M_S must reach.
     surface_fourth: f64,
+    surface_least: f64,
+    /// The largest |C⁗| over the piece in closed form, and the rounding of its computation.
     curve_fourth: f64,
+    curve_rounding: f64,
+    /// The largest measured |E⁗| = |(S ∘ a)⁗ − C⁗| over the piece.
     deviation_fourth: f64,
 }
 
-/// The fourth derivatives of S ∘ a, of C and of their difference E measured at [`FOURTH_PLACES`] places of `piece`,
-/// as central difference quotients of the third derivatives by the chain rule of a curve on a surface
-/// ([`SurfaceCurve`]); the largest magnitude of each. The plane, the cylinder, the cone and the sphere give a curve on
-/// them no bounds, but its derivatives all the same.
+/// The fourth derivatives of S ∘ a and of their difference E = S ∘ a − C measured at [`FOURTH_PLACES`] places of
+/// `piece`, as central difference quotients of the third derivatives by the chain rule of a curve on a surface
+/// ([`SurfaceCurve`]); the largest magnitude of each, and for S ∘ a the largest value that surely lies below its
+/// fourth derivative ([`difference_tolerance`]). The plane, the cylinder, the cone and the sphere give a curve on them
+/// no bounds, but its derivatives all the same.
 fn measured_fourth(s: &Surface, piece: &PieceOnSurface) -> (f64, f64, f64) {
     let plane = NurbsCurve2::new(quintic_knots(), piece.plane.to_vec(), Vec::new()).expect("a quintic piece");
     let on = SurfaceCurve::new(s.clone(), PCurve::Nurbs2(Arc::new(plane)));
     let space = NurbsCurve::new(quintic_knots(), piece.space.to_vec(), Vec::new()).expect("a quintic piece");
     let third = |x: f64| (on.derivatives(x, 3).at(3), space.derivatives(x, 3).at(3));
-    let (mut on_surface, mut in_space, mut gap) = (0.0_f64, 0.0_f64, 0.0_f64);
+    let quotient = |x: f64, h: f64| {
+        let ((a_plus, c_plus), (a_minus, c_minus)) = (third(x + h), third(x - h));
+        let size = a_plus.length().max(a_minus.length());
+        (
+            (a_plus - a_minus) * (0.5 / h),
+            (a_plus - c_plus - (a_minus - c_minus)) * (0.5 / h),
+            size,
+        )
+    };
+    let (mut on_surface, mut least, mut gap) = (0.0_f64, 0.0_f64, 0.0_f64);
     for j in 0..FOURTH_PLACES {
         let x = FOURTH_STEP + (1.0 - 2.0 * FOURTH_STEP) * j as f64 / (FOURTH_PLACES - 1) as f64;
-        let ((a_plus, c_plus), (a_minus, c_minus)) = (third(x + FOURTH_STEP), third(x - FOURTH_STEP));
-        let quotient = |plus: Vec3, minus: Vec3| (plus - minus) * (0.5 / FOURTH_STEP);
-        on_surface = on_surface.max(quotient(a_plus, a_minus).length());
-        in_space = in_space.max(quotient(c_plus, c_minus).length());
-        gap = gap.max(quotient(a_plus - c_plus, a_minus - c_minus).length());
+        let (coarse, _, _) = quotient(x, FOURTH_STEP);
+        let (fine, deviation, size) = quotient(x, FOURTH_STEP / 2.0);
+        on_surface = on_surface.max(fine.length());
+        least = least.max(fine.length() - difference_tolerance(coarse, fine, size));
+        gap = gap.max(deviation.length());
     }
-    (on_surface, in_space, gap)
+    (on_surface, least, gap)
+}
+
+/// The tolerance of a central difference quotient `fine` of step h/2 of the third derivative g‴, of size at most
+/// `size`, against g⁗, from the quotient `coarse` of step h: the quotient of step h is g⁗ + g⁽⁶⁾ h²/6 + O(h⁴), so the
+/// difference of the two is three quarters of the error of the coarse one and three times that of the fine one
+/// (Richardson), and it is taken whole, three times the estimate; plus the rounding of the two third derivatives,
+/// [`EVALUATION_ULPS`] units each, divided by the step.
+fn difference_tolerance(coarse: Vec3, fine: Vec3, size: f64) -> f64 {
+    (coarse - fine).length() + 2.0 * EVALUATION_ULPS * f64::EPSILON * size / FOURTH_STEP
+}
+
+/// The roundings of a coordinate of the difference of the fourth order of six Bézier points, P₄ − 4P₃ + 6P₂ − 4P₁ +
+/// P₀ and the same one place on: four products by small integers (exact) and four sums, each rounding by at most a
+/// unit of the largest partial sum, at most 16 times the largest point; eight leave room for the second order.
+const DIFFERENCE_ROUNDINGS: f64 = 8.0;
+
+/// The largest |C⁗| over the piece in closed form: C⁗ is linear in s, 5 · 4 · 3 · 2 times a convex combination of the
+/// two differences of the fourth order of the Bézier points, so largest at an end; with the rounding of its
+/// computation ([`DIFFERENCE_ROUNDINGS`] units of 16 times the largest coordinate, times 120).
+fn curve_fourth(piece: &PieceOnSurface) -> (f64, f64) {
+    let p = piece.space;
+    let fourth = |i: usize| p[i + 4] - p[i + 3] * 4.0 + p[i + 2] * 6.0 - p[i + 1] * 4.0 + p[i];
+    let largest = p
+        .iter()
+        .fold(0.0_f64, |l, q| l.max(q.x.abs()).max(q.y.abs()).max(q.z.abs()));
+    let factor = (PIECE_DEGREE * (PIECE_DEGREE - 1) * (PIECE_DEGREE - 2) * (PIECE_DEGREE - 3)) as f64;
+    (
+        factor * fourth(0).length().max(fourth(1).length()),
+        factor * DIFFERENCE_ROUNDINGS * f64::EPSILON * 16.0 * largest * pm_numerics::sqrt(3.0),
+    )
 }
 
 /// The bounds and measurements of the [`PIECES`] pieces drawn on `s` within the smooth cell of `range`.
@@ -410,13 +455,16 @@ fn measure(s: &Surface, range: Box2) -> Vec<Measurement> {
                 .deviation_on(s)
                 .unwrap_or_else(|why| panic!("no proof of piece {k} in {cell:?}: {why:?}"));
             let (gap, size) = measured(s, &piece);
-            let (surface_fourth, curve_fourth, deviation_fourth) = measured_fourth(s, &piece);
+            let (surface_fourth, surface_least, deviation_fourth) = measured_fourth(s, &piece);
+            let (curve_fourth, curve_rounding) = curve_fourth(&piece);
             Measurement {
                 deviation,
                 gap,
                 size,
                 surface_fourth,
+                surface_least,
                 curve_fourth,
+                curve_rounding,
                 deviation_fourth,
             }
         })
@@ -467,6 +515,232 @@ fn the_bound_holds_at_a_thousand_places_of_every_piece() {
                 m.deviation
             );
         }
+    }
+}
+
+/// Each part of the bound holds by itself at every drawn piece of every type, so that an error in one part cannot hide
+/// behind the size of the whole: M_S reaches the measured sup |(S ∘ a)⁗| less the tolerance of its measurement, and
+/// M_C the sup |C⁗| in closed form less its rounding. The whole bound lies three to five orders above the measured
+/// deviation, which would hide a wrong coefficient of the chain rule.
+#[test]
+fn every_part_of_the_bound_holds_its_own_derivative() {
+    for (name, s, range) in every_type() {
+        for (k, m) in measure(&s, range).iter().enumerate() {
+            let d = m.deviation;
+            assert!(
+                d.surface_fourth.value() >= m.surface_least,
+                "{name}, piece {k}: M_S {:?} below the measured |(S ∘ a)⁗| {} (surely above {})",
+                d.surface_fourth,
+                m.surface_fourth,
+                m.surface_least
+            );
+            assert!(
+                d.curve_fourth.value() >= m.curve_fourth - m.curve_rounding,
+                "{name}, piece {k}: M_C {:?} below |C⁗| = {}",
+                d.curve_fourth,
+                m.curve_fourth
+            );
+        }
+    }
+}
+
+/// The places at which [`the_ends_bound_the_interpolation_of_their_deviations`] samples the cubic Hermite
+/// interpolation of the measured deviations at the ends.
+const HERMITE_PLACES: usize = 1000;
+
+/// The size of the offsets by which [`the_ends_bound_the_interpolation_of_their_deviations`] moves the Bézier points
+/// at the ends of a piece off the surface, in mm: far above the rounding of the data, so that ρ is made of them.
+const END_OFFSET: f64 = 1e-4;
+
+/// ρ against the measured deviations at the ends, per type at pieces whose two first and two last Bézier points in
+/// space are moved by drawn offsets, so that E(0), E(1), E′(0) and E′(1) are none of them 0: ρ holds the cubic
+/// Hermite interpolation H of the measured values at a thousand places (the claim it makes), and with it |E(0)| and
+/// |E(1)|; the whole bound holds the measured deviation.
+#[test]
+fn the_ends_bound_the_interpolation_of_their_deviations() {
+    let n = PIECE_DEGREE as f64;
+    for (name, s, range) in every_type() {
+        let cell = smooth_cell(&s, range);
+        for k in 0..EDGE_PIECES {
+            let mut piece = piece_on(&s, &drawn_track(&s, cell, PIECE_SEED, k));
+            let offset = |q: u64| {
+                let unit = |c: u64| (draw(PIECE_SEED, k, 16 + 3 * q + c) >> 11) as f64 / (1_u64 << 53) as f64 - 0.5;
+                Vec3::new(unit(0), unit(1), unit(2)) * (2.0 * END_OFFSET)
+            };
+            // Every other piece moves only its second point: E(0) stays 0 and H = E′(0) · s (1 − s)², whose largest
+            // magnitude is 4/27 |E′(0)|, the weight of the slopes in ρ, reached exactly.
+            let moved: &[usize] = if k % 2 == 0 {
+                &[0, 1, PIECE_DEGREE - 1, PIECE_DEGREE]
+            } else {
+                &[1]
+            };
+            for (q, &i) in moved.iter().enumerate() {
+                piece.space[i] = piece.space[i] + offset(q as u64);
+            }
+            let d = piece.deviation_on(&s).expect("a piece in a smooth cell");
+            // The measured deviation and its slope at an end, from the Bézier points as the proof takes them.
+            let at = |e: usize, (i, j): (usize, usize)| {
+                let (p, a) = (piece.plane[e], piece.plane[i]);
+                let derivatives = s.derivatives(p.x, p.y, 1);
+                let rate = (piece.plane[j] - a) * n;
+                let slope = derivatives.at(1, 0) * rate.x + derivatives.at(0, 1) * rate.y
+                    - (piece.space[j] - piece.space[i]) * n;
+                (derivatives.at(0, 0) - piece.space[e], slope)
+            };
+            let (e0, d0) = at(0, (0, 1));
+            let (e1, d1) = at(PIECE_DEGREE, (PIECE_DEGREE - 1, PIECE_DEGREE));
+            let size = piece.space[0].length().max(1.0);
+            let slack = EVALUATION_ULPS * f64::EPSILON * size;
+            let rho = d.ends.value();
+            assert!(rho >= e0.length().max(e1.length()) - slack, "{name}, piece {k}: {d:?}");
+            for i in 0..HERMITE_PLACES {
+                let x = i as f64 / (HERMITE_PLACES - 1) as f64;
+                let h = e0 * ((1.0 + 2.0 * x) * (1.0 - x) * (1.0 - x))
+                    + d0 * (x * (1.0 - x) * (1.0 - x))
+                    + e1 * (x * x * (3.0 - 2.0 * x))
+                    - d1 * (x * x * (1.0 - x));
+                assert!(
+                    h.length() <= rho + slack,
+                    "{name}, piece {k}: |H({x})| = {} beyond ρ = {rho}",
+                    h.length()
+                );
+            }
+            let (gap, size) = measured(&s, &piece);
+            assert!(
+                gap <= d.bound.value() + EVALUATION_ULPS * spacing(size),
+                "{name}, piece {k}"
+            );
+        }
+    }
+}
+
+/// The product of two polynomials in the power basis (`a[j]` belongs to sʲ).
+fn product(a: &[f64], b: &[f64]) -> Vec<f64> {
+    let mut out = vec![0.0; a.len() + b.len() - 1];
+    for (i, x) in a.iter().enumerate() {
+        for (j, y) in b.iter().enumerate() {
+            out[i + j] += x * y;
+        }
+    }
+    out
+}
+
+/// The fourth derivative at s = 1 of the polynomial with the coefficients `c` in the power basis.
+fn fourth_at_one(c: &[f64]) -> f64 {
+    c.iter()
+        .enumerate()
+        .skip(4)
+        .map(|(k, x)| (k * (k - 1) * (k - 2) * (k - 3)) as f64 * x)
+        .sum()
+}
+
+/// The Bézier patch of the degrees (`p`, `q`) over [0, 1]² with the control points `point(i, j)`, as a NURBS surface.
+fn patch(p: usize, q: usize, point: impl Fn(usize, usize) -> Vec3) -> Surface {
+    let knots = |d: usize| {
+        let mut k = vec![0.0; d + 1];
+        k.extend(std::iter::repeat_n(1.0, d + 1));
+        Arc::new(KnotVector::new(d, k, false).expect("a clamped Bézier knot vector"))
+    };
+    let points = (0..=p)
+        .flat_map(|i| (0..=q).map(move |j| (i, j)))
+        .map(|(i, j)| point(i, j))
+        .collect();
+    Surface::Nurbs(Arc::new(
+        crate::NurbsSurface::new(knots(p), knots(q), points, Vec::new()).expect("a regular patch"),
+    ))
+}
+
+/// The piece whose curve in the parameter plane is the polynomial (u(s), v(s)) with the coefficients `u` and `v` in
+/// the power basis, of degree at most 5, and whose curve in space is its image's Bézier points (any curve in space
+/// serves: the test asks only for M_S).
+fn polynomial_piece(s: &Surface, u: &[f64], v: &[f64]) -> PieceOnSurface {
+    let mut power = [Vec2::ZERO; PIECE_POINTS];
+    for (k, slot) in power.iter_mut().enumerate() {
+        *slot = Vec2::new(u.get(k).copied().unwrap_or(0.0), v.get(k).copied().unwrap_or(0.0));
+    }
+    let mut plane = [Vec2::ZERO; PIECE_POINTS];
+    pm_numerics::power_to_bernstein(&power, &mut plane);
+    PieceOnSurface {
+        space: plane.map(|p| s.eval(p.x, p.y)),
+        plane,
+    }
+}
+
+/// The chain rule of the fourth order meets |(S ∘ a)⁗| exactly where every factor of every term it bounds is constant
+/// over the piece or largest at its end, all with one sign: polynomial patches whose only derivatives of an order are
+/// constant, and polynomial curves in the parameter plane with positive coefficients. Each case addresses its terms
+/// of (S ∘ a)⁗ = D⁴S[a′⁴] + 6 D³S[a′, a′, a″] + 3 D²S[a″, a″] + 4 D²S[a′, a‴] + DS[a⁗], in u and in v, so that a
+/// wrong coefficient or a swapped index of a partial derivative changes M_S away from the exact value, which comes
+/// from the composition of the polynomials, not from the rule. The bounds of the lower orders from the ends are exact
+/// here too: their derivatives are constant or linear and rise from the start of the piece.
+#[test]
+fn the_chain_rule_meets_the_fourth_derivative_of_polynomials_exactly() {
+    // (u, v) and the coordinates of S: the part in x carries the derivatives tested, y and z keep the patch regular.
+    let cases: Vec<(&str, Surface, [Vec<f64>; 2], Box<dyn Fn(&[f64], &[f64]) -> f64>)> = vec![
+        (
+            "DS[a⁗] along u: S = (2u, 3v, 0), u quartic",
+            patch(1, 1, |i, j| Vec3::new(2.0 * i as f64, 3.0 * j as f64, 0.0)),
+            [vec![0.1, 0.1, 0.1, 0.1, 0.1], vec![0.5]],
+            Box::new(|u, _| 2.0 * fourth_at_one(u)),
+        ),
+        (
+            "DS[a⁗] along v: S = (2u, 3v, 0), v quartic",
+            patch(1, 1, |i, j| Vec3::new(2.0 * i as f64, 3.0 * j as f64, 0.0)),
+            [vec![0.5], vec![0.1, 0.1, 0.1, 0.1, 0.1]],
+            Box::new(|_, v| 3.0 * fourth_at_one(v)),
+        ),
+        (
+            "D⁴S[a′⁴] along u: S = (u⁴, v, u), u linear",
+            patch(4, 1, |i, j| {
+                Vec3::new(if i == 4 { 1.0 } else { 0.0 }, j as f64, i as f64 / 4.0)
+            }),
+            [vec![0.1, 0.8], vec![0.5]],
+            Box::new(|u, _| fourth_at_one(&product(&product(u, u), &product(u, u)))),
+        ),
+        (
+            "D⁴S[a′⁴] along v: S = (v⁴, u, v), v linear",
+            patch(1, 4, |i, j| {
+                Vec3::new(if j == 4 { 1.0 } else { 0.0 }, i as f64, j as f64 / 4.0)
+            }),
+            [vec![0.5], vec![0.1, 0.8]],
+            Box::new(|_, v| fourth_at_one(&product(&product(v, v), &product(v, v)))),
+        ),
+        (
+            "6 D³S[a′, a′, a″] + 3 D²S[a″, a″] + 4 D²S[a′, a‴] along u: S = (u³, v, u), u cubic",
+            patch(3, 1, |i, j| {
+                Vec3::new(if i == 3 { 1.0 } else { 0.0 }, j as f64, i as f64 / 3.0)
+            }),
+            [vec![0.1, 0.2, 0.15, 0.1], vec![0.5]],
+            Box::new(|u, _| fourth_at_one(&product(&product(u, u), u))),
+        ),
+        (
+            "the same along v: S = (v³, u, v), v cubic",
+            patch(1, 3, |i, j| {
+                Vec3::new(if j == 3 { 1.0 } else { 0.0 }, i as f64, j as f64 / 3.0)
+            }),
+            [vec![0.5], vec![0.1, 0.2, 0.15, 0.1]],
+            Box::new(|_, v| fourth_at_one(&product(&product(v, v), v))),
+        ),
+        (
+            "3 D²S[a″, a″] + 4 D²S[a′, a‴] through S_uv: S = (uv, u, v), u and v cubic",
+            patch(1, 1, |i, j| Vec3::new((i * j) as f64, i as f64, j as f64)),
+            [vec![0.1, 0.2, 0.15, 0.1], vec![0.2, 0.1, 0.2, 0.1]],
+            Box::new(|u, v| fourth_at_one(&product(u, v))),
+        ),
+    ];
+    for (name, s, [u, v], exact) in &cases {
+        let piece = polynomial_piece(s, u, v);
+        let m = piece
+            .deviation_on(s)
+            .expect("a patch has bounds")
+            .surface_fourth
+            .value();
+        let expected = exact(u, v);
+        assert!(expected > 0.0, "{name}");
+        assert!(
+            (m - expected).abs() <= 1e-12 * expected,
+            "{name}: M_S = {m} against the exact |(S ∘ a)⁗| = {expected}"
+        );
     }
 }
 
