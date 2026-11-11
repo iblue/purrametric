@@ -26,10 +26,15 @@ area = 41343.81904297498
 centroid = [-11.44882264792881, -1.4156342413025953, 56.518605733712036]
 
 # The result changed from one failure to another: the budgets are those of a new test, from its first measurement.
+# Marching steps 1100 instead of 1000 (2026-11-11): the data of an intersection end at the end of its edge, and the
+# blend surfaces of Fillet 4 continue about 40 ends of edges over the blanket window of the sheet, traced anew from
+# the end of the data (Fillet 4: 416 -> 688 steps, 336 of them in the continuations, 176 of these in pieces nothing
+# evaluates); the guide of the traced curve of before reached over the ends anyway. Back to 1000 when the window gives
+# way to the extension at the place of the question, which has to bring the steps of Fillet 4 back below that.
 [budget]
 surface_evaluations = 700000
 subdivision_pairs = 32000
-marching_steps = 1000
+marching_steps = 1100
 newton_solves = 17500
 
 [budget.time_ms]
