@@ -47,7 +47,7 @@ impl Height {
             },
             Curve::Circle(circle) => conic(circle.frame(), circle.radius(), circle.radius()),
             Curve::Ellipse(ellipse) => conic(ellipse.frame(), ellipse.major(), ellipse.minor()),
-            Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => return None,
+            Curve::Nurbs(_) | Curve::Surface(_) => return None,
         })
     }
 
@@ -97,7 +97,7 @@ impl Height {
 pub(crate) fn is_parallel(curve: &Curve, frame: &Frame, size: f64, tol: f64) -> bool {
     let normal = frame.z();
     match curve {
-        Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => false,
+        Curve::Nurbs(_) | Curve::Surface(_) => false,
         Curve::Line(line) => line.direction().is_perpendicular_within(normal, size, tol),
         Curve::Circle(circle) => circle.frame().z().is_parallel_within(normal, size, tol),
         Curve::Ellipse(ellipse) => ellipse.frame().z().is_parallel_within(normal, size, tol),
@@ -174,7 +174,9 @@ mod tests {
 
     use std::sync::Arc;
 
-    use pm_geometry::{Circle, IntersectionCurve, Line, Side, SurfacePair};
+    use pm_geometry::{Circle, DomainLimit, Line};
+
+    use crate::march::{Side, SurfacePair, TracedBranch};
     use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 
     use super::*;
@@ -286,7 +288,7 @@ mod tests {
     }
 
     /// A closed intersection curve: an oblique plane through the origin cuts the cylinder of radius 2 about z in an
-    /// ellipse, traced.
+    /// ellipse, traced, as the data of the branch.
     fn traced_ellipse() -> Curve {
         let normal = Vec3::new(0.0, 1.0, 2.0).normalized().expect("not zero");
         let plane = Surface::Plane(Plane::new(
@@ -302,7 +304,12 @@ mod tests {
                 Vec2::new(0.0, 0.0),
             )
             .expect("on both");
-        Curve::Intersection(Arc::new(IntersectionCurve::new(pair, start, true)))
+        let branch = TracedBranch::new(pair, start, true);
+        let period = branch.period().expect("a closed branch");
+        let data = branch
+            .curves(0.0, period, [DomainLimit::EndOfData; 2])
+            .expect("regular");
+        Curve::Nurbs(Arc::new(data.curve))
     }
 
     #[test]

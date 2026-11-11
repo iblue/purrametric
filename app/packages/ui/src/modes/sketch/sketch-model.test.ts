@@ -61,7 +61,6 @@ describe('outsideKind', () => {
 
   it('takes curves the sketch has no entity for, and curves of no known kind, as nothing', () => {
     expect(outsideKind({ kind: 'edge', curve: 'nurbs', bodies: BODIES })).toBeNull();
-    expect(outsideKind({ kind: 'edge', curve: 'intersection', bodies: BODIES })).toBeNull();
     expect(outsideKind({ kind: 'edge', curve: 'onSurface', bodies: BODIES })).toBeNull();
     expect(outsideKind({ kind: 'sketchCurve', curve: null })).toBeNull();
   });

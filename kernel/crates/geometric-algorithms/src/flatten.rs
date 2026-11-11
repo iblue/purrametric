@@ -84,7 +84,7 @@ pub(crate) fn flatten(curve: &Curve, t0: f64, t1: f64, frame: &Frame, tol: f64) 
             }
         }
         Curve::Ellipse(ellipse) => conic(ellipse.frame(), ellipse.major(), ellipse.minor()),
-        Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => return None,
+        Curve::Nurbs(_) | Curve::Surface(_) => return None,
     })
 }
 
@@ -263,22 +263,5 @@ mod tests {
             flatten(&circle, 0.0, TAU, &ground(), LINEAR_RESOLUTION).expect("a line or a conic has a closed image"),
             Flattened::Circle { .. }
         ));
-    }
-
-    #[test]
-    fn an_intersection_curve_has_no_image_among_the_types() {
-        let normal = Vec3::new(0.0, 1.0, 2.0).normalized().expect("not zero");
-        let plane = pm_geometry::Surface::Plane(pm_geometry::Plane::new(
-            Frame::new(Vec3::ZERO, normal, Vec3::X).expect("not parallel"),
-        ));
-        let cylinder = pm_geometry::Surface::Cylinder(pm_geometry::Cylinder::new(ground(), 2.0));
-        let pair = pm_geometry::SurfacePair::new(plane, cylinder, Some(pm_geometry::Side::A));
-        let start = pair
-            .correct(Vec3::new(2.0, 0.0, 0.0), Vec3::Y, Vec2::new(2.0, 0.0), Vec2::ZERO)
-            .expect("on both");
-        let curve = Curve::Intersection(std::sync::Arc::new(pm_geometry::IntersectionCurve::new(
-            pair, start, true,
-        )));
-        assert_eq!(flatten(&curve, 0.0, 1.0, &ground(), LINEAR_RESOLUTION), None);
     }
 }

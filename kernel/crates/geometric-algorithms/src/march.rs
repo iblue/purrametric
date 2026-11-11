@@ -1,9 +1,9 @@
-//! The intersection curve of two surfaces: the branch of their intersection through a seed point, as far as it
-//! reaches. Its points are found by tracing, which belongs to its definition: the guide, the points of the branch,
-//! grows in chunks as far as someone evaluates the curve, each chunk only from its predecessor. The curve is evaluated
-//! on the pieces between the nodes of the guide, refined where needed, which grow span by span of the guide, as far as
-//! someone evaluates the curve, each span only after its predecessor. So the curve is continued as far as its branch
-//! reaches without anyone extending it, and stays the same immutable object.
+//! Tracing a branch of the intersection of two surfaces: the search ([`crate::surface_traced`]) traces each branch it
+//! finds from its seed over its region in one go, and hands on its data, NURBS curves ([`TracedBranch::curves`]). The
+//! guide, the points of the branch, grows in chunks as far as the search reads it, each chunk only from its
+//! predecessor; the pieces between the nodes of the guide, refined where needed, grow span by span of the guide as far
+//! as the search reads them, each span only after its predecessor. So the branch is traced as far as the search reads
+//! it, and the data of a range are the same bits however far it was read before.
 //!
 //! **Tracing a branch.** A step from a node: the tangent T = n_a × n_b / |n_a × n_b| (with n_a, n_b the normals of a
 //! and b), the curvature vector κ = α · n_a + β · n_b with α + c · β = κ_a and c · α + β = κ_b (c = n_a · n_b, κ_a and
@@ -19,25 +19,31 @@
 //! **The end of a branch**: where its predictor crosses the bound of the range of a surface, at the point of the bound,
 //! with the reason of the surface there; where the step falls below [`MARCH_MIN_STEP`] ([`DomainLimit::Singular`]), at
 //! the critical point of the distance of both surfaces near the last node if Newton finds it within the step; beyond
-//! the model space ([`DomainLimit::ModelExtent`]); after [`MAX_GUIDE_CHUNKS`] chunks of its guide in one direction
-//! ([`DomainLimit::Length`]); and where it comes back to its seed (a node from which the next step
+//! the model space ([`DomainLimit::ModelExtent`]); and where it comes back to its seed (a node from which the next step
 //! reaches the seed: the seed no further along its tangent than the next step width and within the reach of that step;
 //! after the branch had been further than two step widths away, with a tangent within [`MARCH_MAX_ANGLE`] of that at
 //! the seed, the seed ahead of it in the direction of travel, and within a step of the seed in both parameter planes):
 //! a closed branch
 //! then ends exactly on the seed at t = period, an open one with [`DomainLimit::Loop`]. Where the creator fixed the
 //! end of a zone of touch, the branch ends there with [`DomainLimit::Singular`] also where tracing passes it within
-//! the zone ([`TouchZone::end`]). The curve ends where its exact points end: where the exact point within a piece
+//! the zone ([`TouchZone::end`]). The branch ends where its exact points end: where the exact point within a piece
 //! between two nodes cannot be found, at the node before it ([`DomainLimit::Singular`]), however far the guide runs on.
 //!
 //! **The pieces.** Between two nodes the curve and both curves in the parameter planes are one quintic polynomial
 //! after Hermite from the values and the first and second derivatives at both nodes: position, tangent and curvature
 //! vector; (u, v), their rates and their second derivatives. Neighbouring pieces share a node and so join C2, also
 //! across chunks and where a closed branch closes, and a piece depends only on its two nodes, so that every place has
-//! the same bits however far the curve was evaluated. A span of the guide is refined before it is evaluated: where the
+//! the same bits however far the branch was read. A span of the guide is refined before it is read: where the
 //! piece between two nodes deviates at its middle from the exact point there by more than [`FIT_ACCURACY`], the exact
 //! point becomes a node in between ([`SurfacePair::node`]), down to pieces of twice [`MARCH_MIN_STEP`]. The error of
 //! a piece is that of quintic interpolation, O(h⁶), so one check at the middle bounds it and refinement is rare.
+//!
+//! **The data.** Over the range the search keeps, the pieces are a NURBS curve of degree 5 with knots of multiplicity
+//! 3 at the nodes (C2, as the pieces join), one in space and one in each parameter plane on the same knots; the
+//! control points follow from the Bézier points of the pieces without a system to solve. An open branch is bounded at
+//! both ends of the range, with the reason of a surface where its range ends there and [`DomainLimit::EndOfData`]
+//! where the branch goes on beyond the region: evaluating it beyond is a violated precondition, never a point of a ray
+//! beside both surfaces. Whoever needs the branch beyond its data intersects again over a region beyond it.
 //!
 //! **Reduction.** A plane, a cylinder, a sphere, the half of a cone or a torus with R > r can enter by its signed
 //! distance instead of its parametrization (`implicit`): the corrector then solves two unknowns, (u, v) on the other
@@ -49,54 +55,51 @@
 //!   shortens a step to it: Newton shortens a step only within its iterations and then often does not converge, which
 //!   the halving would take for a singular point.
 //! - An open branch ends when it comes back to its seed ([`DomainLimit::Loop`]) and every branch at the edge of the
-//!   model space ([`DomainLimit::ModelExtent`]), instead of running on around its loop or to infinity: so tracing
-//!   ends however far someone asks, e.g. for the whole range of the curve. Beyond one loop an open branch would only
-//!   repeat its points.
-//! - Every branch ends after [`MAX_GUIDE_CHUNKS`] chunks in each direction ([`DomainLimit::Length`]), so that no
-//!   question about the domain traces without bound. The two ends above do not suffice: a branch can wind within the
-//!   model space without ever coming back to its seed in both parameter planes, where a surface repeats itself on its
-//!   extension without having a period. A plane across the extension of a guided loft of half circles, whose u runs on
-//!   around the whole circle, cuts it in a loop that the branch ran around with u growing by 2 per turn, and the
-//!   fillet that asked for the whole branch traced for more than 15 minutes until the memory ran out. Rejected: a
-//!   return to the seed in space alone, which also closes a branch that passes its seed on another sheet of a surface;
-//!   a bound on the length in mm, whose cost depends on the step width and so is unbounded for a tight loop.
+//!   model space ([`DomainLimit::ModelExtent`]), instead of running on around its loop or to infinity. Beyond one loop
+//!   an open branch would only repeat its points.
+//! - A branch is traced as far as its search reads it, over the region of the search, and no further: the walk of the
+//!   search ends where the branch leaves the parameter ranges of the region, and the search asks for more only
+//!   towards an end it fixed (a crossing, [`TouchZone::end`]). The ends above do not bound a branch on their own: a
+//!   branch can wind within the model space without ever coming back to its seed in both parameter planes, where a
+//!   surface repeats itself on its extension without having a period (a plane across the extension of a guided loft of
+//!   half circles, whose u runs on around the whole circle, cuts it in a loop that the branch ran around with u
+//!   growing by 2 per turn, and the fillet that asked for the whole branch traced for more than 15 minutes until the
+//!   memory ran out). Rejected: the most chunks of a guide in each direction with an end of its own (the state before,
+//!   a net for a curve that was traced as far as anyone evaluated it, which the data replace); a return to the seed in
+//!   space alone, which also closes a branch that passes its seed on another sheet of a surface; a bound on the length
+//!   in mm, whose cost depends on the step width and so is unbounded for a tight loop.
 //! - The guide already holds the point and its first two derivatives at every node, so a quintic piece between two
 //!   nodes costs no exact point at all, where a cubic fit needs a dozen exact points per span and a least squares per
 //!   chunk. One piece holds all seven coordinates (the point and both points in the parameter planes), so one
 //!   evaluation gives all three curves.
-//! - The curve ends at the last node before which every exact point was found, not at the start of its chunk, where a
+//! - The branch ends at the last node before which every exact point was found, not at the start of its chunk, where a
 //!   chunk that cannot be refined to its end ended it before: a branch whose curvature vanishes takes steps up to the
 //!   model extent, its chunk reaches far beyond the faces it is asked for, and the corrector gives out out there (on a
 //!   sweep surface of a line twisted along a straight spine). Rejected: bounding the range of such a surface, which is
-//!   unbounded as its definition; tying the step width to the search region, which the curve does not know.
+//!   unbounded as its definition; tying the step width to the search region, which the tracing does not know.
 //! - Zones where the surfaces touch near an end of a branch are not part of the definition: they join with the
 //!   crossings of branches, which the intersection of surfaces does not resolve yet.
+//! - Tracing belongs to the algorithms, the data to the geometry: the curve of a branch is a NURBS curve of the
+//!   geometry, which knows nothing of how it was found, and a change of the steps or bounds of tracing changes new
+//!   intersections, not existing curves. Rejected: a curve of its own that traces itself on demand (the state before),
+//!   whose every evaluation of an edge depended on the tracing, and which ran on as long as anyone asked.
 
 use std::cmp::Ordering;
-use std::fmt;
-use std::hash::Hasher;
 use std::ops::{Add, Mul, Sub};
 use std::sync::Arc;
 
 use pm_cache::{Cache, ChainCache};
-use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, GN_MAX_SHRINKS, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR,
-    MODEL_EXTENT, MODEL_SPACING, NEWTON_MAX_STEPS, Newton, PARAMETER_RESOLUTION, Range, SolveError, TARGET_DIVISOR,
-    Transform, Vec2, Vec3, VectorSpace, asin, clamp_exact, classify, compare_exact, compare_parameters,
-    compare_with_tolerance, equal_exact, larger_exact, largest_exact, same_parameter, sin, smaller_exact,
+use pm_geometry::{
+    Coefficients, CurveDomain, DomainLimit, MAX_DERIVATIVE_ORDER, Nurbs, NurbsCurve, NurbsCurve2, NurbsError,
+    PIECE_POINTS, ParameterAxis, Pieces, Segment, Surface, SurfaceDerivatives, SurfaceEval, SurfaceSide,
+    hermite_points, periods_between, periods_up_to, polynomial, power_form, representative_from,
 };
-
-use crate::bernstein::Segment;
-use crate::curve::Curve;
-use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, PCurveDerivatives, SurfaceDerivatives};
-use crate::domain::{CurveDomain, DomainLimit, ParameterAxis, SurfaceSide};
-use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
-use crate::fit::FIT_ACCURACY;
-use crate::normal_cone::NormalCone;
-use crate::pcurve::PCurve;
-use crate::periodic::{periods_between, periods_up_to, representative_from};
-use crate::pieces::{Coefficients, PIECE_DEGREE, PIECE_POINTS, Pieces, hermite_points, polynomial, power_form};
-use crate::surface::Surface;
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS, LINEAR_RESOLUTION,
+    MIN_FEATURE_FACTOR, MODEL_EXTENT, NEWTON_MAX_STEPS, Newton, PARAMETER_RESOLUTION, Range, SolveError, Vec2, Vec3,
+    VectorSpace, asin, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, is_sliver,
+    larger_exact, largest_exact, same_parameter, sin, smaller_exact,
+};
 
 /// The turn of the tangent a step of tracing aims at, in rad: θ in the step width h = θ / |κ|. The predictor of second
 /// order then meets the branch within about h · θ²/6 ≈ h/600, Newton needs few steps, and the corrector may move p by
@@ -205,13 +208,6 @@ pub const MARCH_JUMP_SPANS: f64 = 2.0 / MARCH_STEPS_PER_SPAN;
 /// [`MARCH_TARGET_ANGLE`] ≈ 63): an intersection of the size of a face needs a few chunks.
 pub const GUIDE_CHUNK_STEPS: usize = 64;
 
-/// The most chunks of the guide of a branch in each direction; the last one ends the branch with
-/// [`DomainLimit::Length`]. 2¹⁰ chunks, all but the first few ([`GUIDE_FIRST_CHUNK_STEPS`]) of [`GUIDE_CHUNK_STEPS`]
-/// steps, are some 65 000 nodes, a thousand turns of a helix at the full turn per step (see [`GUIDE_CHUNK_STEPS`]):
-/// longer than any edge of a body, and with the guide (176 bytes per node) and the pieces (464 bytes per piece) some
-/// 40 MB per direction, which a branch that never ends costs at most.
-pub const MAX_GUIDE_CHUNKS: usize = 1024;
-
 /// The steps in the first chunk of the guide each way; every further chunk has twice the steps of the one before, up
 /// to [`GUIDE_CHUNK_STEPS`]. So tracing runs at most as many steps further than needed as it needed, and never more
 /// than one chunk of the most steps.
@@ -233,12 +229,6 @@ const GUIDE_FIRST_CHUNK_STEPS: usize = 4;
 /// has left the neighbourhood the closing step covers.
 const RETURN_DISTANCE_STEPS: f64 = 2.0;
 
-/// The target of the corrector, in mm: Newton stops when every residual is below it. Two orders of magnitude below
-/// [`FIT_ACCURACY`] (three below the linear resolution), so that the exact points a piece is measured against are
-/// accurate enough; two above the spacing of `f64` numbers at the edge of the model space (about 10⁻¹⁰ mm), so that
-/// Newton reaches it.
-pub const CORRECTOR_TARGET: f64 = FIT_ACCURACY / TARGET_DIVISOR;
-
 /// The residual a solved point reaches at least, in units of the spacing of `f64` numbers at the size of its
 /// coordinates: the sums of the residual round each by about one unit in the last place, and a few of them add up.
 const CORRECTOR_ROUNDING: f64 = 16.0;
@@ -259,11 +249,6 @@ impl Side {
             Side::A => Side::B,
             Side::B => Side::A,
         }
-    }
-
-    /// The side after swapping the roles of a and b if `swapped`.
-    fn swapped_if(self, swapped: bool) -> Side {
-        if swapped { self.other() } else { self }
     }
 }
 
@@ -344,21 +329,6 @@ impl GuidePoint {
             Side::B => GuidePoint { uv_b: uv, ..self },
         }
     }
-
-    /// The point moved by `placement`, with a and b swapped if `swapped`; (u, v) stay, because transformed surfaces
-    /// keep their parametrization.
-    fn placed(self, placement: &Transform, swapped: bool) -> GuidePoint {
-        let (uv_a, uv_b) = if swapped {
-            (self.uv_b, self.uv_a)
-        } else {
-            (self.uv_a, self.uv_b)
-        };
-        GuidePoint {
-            position: placement.apply_point(self.position),
-            uv_a,
-            uv_b,
-        }
-    }
 }
 
 /// A point of the guide: where tracing found the branch, with its derivatives.
@@ -416,21 +386,6 @@ impl GuideNode {
         })
     }
 
-    /// The point of the piece of the guide from this node to `next` at s ∈ [0, 1] (t = `self.t` + s · (`next.t` −
-    /// `self.t`)), with both points in the parameter planes: the interpolation of [`GuideNode::uv_piece`], not an
-    /// exact point of both surfaces.
-    ///
-    /// # Cost
-    /// O(degree) operations on seven coordinates, no allocation.
-    pub fn interpolate(&self, next: &GuideNode, s: f64) -> GuidePoint {
-        let [j, ..] = polynomial(&piece_polynomial(self, next), s, 0);
-        GuidePoint {
-            position: j.xyz,
-            uv_a: j.a,
-            uv_b: j.b,
-        }
-    }
-
     /// The node at a pole of the surface of `side`, where its parameter `axis` is at its bound, reached by a step from
     /// `previous`: the other parameter does not determine the point there, and its rate is the quotient of two
     /// vanishing quantities. Both and the curvature are the limits along the branch, here continued from `previous`
@@ -474,28 +429,6 @@ impl GuideNode {
         match side {
             Side::A => self.accel_a,
             Side::B => self.accel_b,
-        }
-    }
-
-    /// The node moved by `placement`, with a and b swapped if `swapped`.
-    fn placed(self, placement: &Transform, swapped: bool) -> GuideNode {
-        let point = self.point().placed(placement, swapped);
-        let (rate_a, rate_b, accel_a, accel_b) = if swapped {
-            (self.rate_b, self.rate_a, self.accel_b, self.accel_a)
-        } else {
-            (self.rate_a, self.rate_b, self.accel_a, self.accel_b)
-        };
-        GuideNode {
-            t: self.t,
-            position: point.position,
-            tangent: placement.apply_vector(self.tangent),
-            curvature: placement.apply_vector(self.curvature),
-            uv_a: point.uv_a,
-            uv_b: point.uv_b,
-            rate_a,
-            rate_b,
-            accel_a,
-            accel_b,
         }
     }
 }
@@ -573,11 +506,6 @@ impl SurfacePair {
             Side::A => &self.a,
             Side::B => &self.b,
         }
-    }
-
-    /// The side that enters by its signed distance.
-    pub fn implicit(&self) -> Option<Side> {
-        self.implicit
     }
 
     /// The bounds the surface of `side` puts on a Newton that starts at `uv` and converges near it
@@ -1528,7 +1456,7 @@ fn parameter_index(side: Side, axis: ParameterAxis) -> usize {
 /// Invariant: at least one node; the first is the last of the predecessor (or the seed); t grows ahead and falls
 /// behind strictly from node to node; `steps` + 1 nodes unless it is the last chunk or its last node lies in the zone
 /// of a fixed end ([`TracedBranch::in_fixed_zone`]), where it has more; with `limit` or `closes` it is the last chunk; `closes` with a limit only on an
-/// open branch, and then with [`DomainLimit::Loop`]. Established by the tracing of [`IntersectionCurve`].
+/// open branch, and then with [`DomainLimit::Loop`]. Established by the tracing of [`TracedBranch`].
 ///
 /// Decision: whether the guide came back to its seed is `closes` on every branch, not the reason of the end on an open
 /// one. [`DomainLimit::Loop`] is also the reason where the range of a surface ends after a period (a blend surface on
@@ -1547,8 +1475,6 @@ pub struct GuideChunk {
     closes: bool,
     /// The branch has been further than two step widths from its seed by the end of this chunk.
     away: bool,
-    /// The place of the chunk in its direction, 0 for the first after the seed.
-    index: usize,
 }
 
 impl GuideChunk {
@@ -1566,18 +1492,6 @@ impl GuideChunk {
     /// branch; an open branch ends there with [`DomainLimit::Loop`].
     pub fn closes(&self) -> bool {
         self.closes
-    }
-
-    /// The chunk moved by `placement`, with a and b swapped if `swapped`.
-    fn placed(&self, placement: &Transform, swapped: bool) -> GuideChunk {
-        GuideChunk {
-            nodes: self.nodes.iter().map(|n| n.placed(placement, swapped)).collect(),
-            steps: self.steps,
-            limit: self.limit,
-            closes: self.closes,
-            away: self.away,
-            index: self.index,
-        }
     }
 }
 
@@ -1653,9 +1567,9 @@ struct Closure {
 /// caches of its guide and its pieces.
 ///
 /// Invariant: `seed` is a node of both surfaces at t = 0 where they cut across. Established by
-/// [`IntersectionCurve::new`]. The caches only grow, from the definition.
+/// [`TracedBranch::new`]. The caches only grow, from the definition.
 #[derive(Debug)]
-struct TracedBranch {
+pub(crate) struct TracedBranch {
     pair: SurfacePair,
     seed: GuideNode,
     closed: bool,
@@ -1858,13 +1772,12 @@ impl TracedBranch {
         if self.closed && direction == Direction::Behind {
             return None;
         }
-        let (start, mut away, index, steps) = match previous {
-            None => (self.seed, false, 0, GUIDE_FIRST_CHUNK_STEPS),
+        let (start, mut away, steps) = match previous {
+            None => (self.seed, false, GUIDE_FIRST_CHUNK_STEPS),
             Some(c) if c.limit.is_some() || c.closes => return None,
             Some(c) => (
                 *c.nodes.last().expect("a chunk has a node"),
                 c.away,
-                c.index + 1,
                 (2 * c.steps).min(GUIDE_CHUNK_STEPS),
             ),
         };
@@ -1997,16 +1910,12 @@ impl TracedBranch {
                 break;
             }
         }
-        if limit.is_none() && !closes && index + 1 == MAX_GUIDE_CHUNKS {
-            limit = Some(DomainLimit::Length);
-        }
         Some(GuideChunk {
             nodes,
             steps,
             limit,
             closes,
             away,
-            index,
         })
     }
 
@@ -2420,8 +2329,16 @@ impl TracedBranch {
     /// module): the two nodes, and wherever the piece between two deviates at its middle from the exact point there by
     /// more than [`FIT_ACCURACY`], a node at the exact point in between, down to pieces of twice [`MARCH_MIN_STEP`];
     /// with the deviation measured per piece, the distance of the exact points on a and b added (up to the tolerance
-    /// within a zone of touch). Where an exact point between two nodes cannot be found, the pieces end at the node
-    /// before it in the direction of travel, and the flag says so; empty where not even one piece is left.
+    /// within a zone of touch). Where an exact point between two nodes cannot be found, or the piece between them is
+    /// not regular ([`is_regular`]), the pieces end at the node before it in the direction of travel, and the flag says
+    /// so; empty where not even one piece is left.
+    ///
+    /// Decision: an irregular piece ends the pieces as a missing exact point does. The data of a branch are NURBS
+    /// curves, regular by their invariant, and a piece whose derivative may vanish has no regular data: a guide that
+    /// runs through a point where the surfaces touch turns its tangent n_a × n_b about there, and the piece across
+    /// that point runs out and back. Where the pieces end the branch ends at a singular point, which the search
+    /// resolves (a crossing of branches, a touch); before, the curve ran on across it, and the search split it there.
+    /// Rejected: data without the proof of their regularity, which every algorithm on a NURBS curve takes for granted.
     ///
     /// Decision: the curve ends where its exact points end, not at the start of the chunk. A branch with a curvature
     /// that vanishes (on a sweep surface of a line twisted along a straight spine, running off from the spine) takes
@@ -2485,6 +2402,12 @@ impl TracedBranch {
             {
                 pending.push(node);
                 continue;
+            }
+            if !is_regular(&n0, &n1) {
+                // The guide turns back on itself here, as where it runs through a point at which the surfaces touch
+                // (their normals parallel, the tangent n_a × n_b reversing): the pieces end at the node before.
+                cut = true;
+                break;
             }
             let gap = self.pair.b.eval(exact.uv_b.x, exact.uv_b.y).dist(exact.position);
             errors.push(deviation + gap);
@@ -2766,7 +2689,7 @@ impl TracedBranch {
             }
             None => {}
         }
-        panic!("t = {t} lies beyond the reach of the intersection curve");
+        panic!("t = {t} lies beyond the reach of the branch");
     }
 
     /// The span of pieces in `direction` that holds t, see [`TracedBranch::locate`]; empty where the pieces end
@@ -2904,51 +2827,47 @@ fn piece_points(n0: &GuideNode, n1: &GuideNode) -> Coefficients<Joint> {
     hermite_points(n1.t - n0.t, at(n0), at(n1))
 }
 
+/// True if the piece between the nodes `n0` and `n1` (ascending in t) is regular in space and in both parameter planes
+/// ([`Segment::unproven_regularity`]): what the data of a branch, NURBS curves, require of every piece.
+///
+/// # Cost
+/// Three cones of the coefficients of a derivative, O(degree) each; halving only where a derivative turns by almost
+/// π/2 within the piece.
+fn is_regular(n0: &GuideNode, n1: &GuideNode) -> bool {
+    let points = piece_points(n0, n1);
+    Segment::polynomial(n0.t, n1.t, &points.map(|j| j.xyz))
+        .unproven_regularity()
+        .is_none()
+        && Segment::polynomial(n0.t, n1.t, &points.map(|j| j.a))
+            .unproven_regularity()
+            .is_none()
+        && Segment::polynomial(n0.t, n1.t, &points.map(|j| j.b))
+            .unproven_regularity()
+            .is_none()
+}
+
 /// The piece between two nodes in the power basis.
 fn piece_polynomial(n0: &GuideNode, n1: &GuideNode) -> Coefficients<Joint> {
     power_form(&piece_points(n0, n1))
 }
 
-/// A chunk of an intersection curve: the nodes of its refined guide and the quintic piece between each two
-/// ([`piece_points`]), see the module, with the boxes of the pieces.
+/// A span of a branch: the nodes of its refined guide and the quintic piece between each two ([`piece_points`]), see
+/// the module: in the power basis, which the branch evaluates, and as the Bézier points after Hermite, which the data
+/// take ([`TracedBranch::curves`]).
 ///
-/// Invariant: `boxes` has one entry per piece of `pieces`, and piece i lies in `boxes[i]`. Established by
-/// [`GuideSpline::new`].
+/// Decision: the Bézier points kept beside the power basis, not converted back from it. The first and the last point of
+/// a piece are its nodes exactly, so the data end at a node with its bits (a branch that ends at the pole of a sphere
+/// ends on the pole, not a rounding beside it); converted back they would carry the rounding of both conversions.
+///
+/// Invariant: `points` has one entry per piece of `pieces`, the Bézier points from which that piece was built.
+/// Established by [`GuideSpline::new`].
 ///
 /// # Cost
-/// 8 bytes per node and 448 bytes per piece: 336 for its coefficients and 112 for its boxes, which the searches ask for
-/// far more often than they evaluate it.
+/// 8 bytes per node and 672 bytes per piece: 336 for its coefficients and 336 for its Bézier points.
 #[derive(Debug)]
 struct GuideSpline {
     pieces: Pieces<Joint>,
-    boxes: Vec<PieceBox>,
-}
-
-/// The boxes of a piece in space and in both parameter planes: those of its Bézier points, in whose convex hull the
-/// piece lies.
-#[derive(Clone, Copy, Debug)]
-struct PieceBox {
-    xyz: Box3,
-    a: Box2,
-    b: Box2,
-}
-
-/// By how much the box of a piece cut by a range is grown for the rounding of the Bézier points of the cut piece
-/// ([`GuideSpline::space_boxes`]): two splits of de Casteljau, each [`PIECE_DEGREE`] levels of convex combinations, each
-/// rounding a coordinate by at most its spacing, which is at most that at the edge of the model space
-/// ([`MODEL_SPACING`]). The points of the whole piece are those the curve is evaluated from; the cut ones are not, and
-/// the end of a cut piece lay 8·10⁻¹⁵ beside the point of the curve there.
-const CUT_ROUNDING: f64 = 2.0 * PIECE_DEGREE as f64 * MODEL_SPACING;
-
-impl PieceBox {
-    /// The boxes of the piece with the Bézier points `points`.
-    fn of(points: &Coefficients<Joint>) -> PieceBox {
-        PieceBox {
-            xyz: Box3::from_points(points.iter().map(|j| j.xyz)),
-            a: Box2::from_points(points.iter().map(|j| j.a)),
-            b: Box2::from_points(points.iter().map(|j| j.b)),
-        }
-    }
+    points: Vec<Coefficients<Joint>>,
 }
 
 impl GuideSpline {
@@ -2960,136 +2879,64 @@ impl GuideSpline {
         let points: Vec<Coefficients<Joint>> = nodes.windows(2).map(|w| piece_points(&w[0], &w[1])).collect();
         GuideSpline {
             pieces: Pieces::from_bezier(nodes.iter().map(|n| n.t).collect(), &points),
-            boxes: points.iter().map(PieceBox::of).collect(),
+            points,
         }
     }
-
-    /// The boxes of the pieces that meet [lo, hi] ([`Pieces::pieces_over`]).
-    fn boxes(&self, lo: f64, hi: f64) -> &[PieceBox] {
-        &self.boxes[self.pieces.pieces_over(lo, hi)]
-    }
-
-    /// The boxes in space of the pieces that meet [lo, hi]: those kept where [lo, hi] holds the whole piece, and for a
-    /// piece it cuts the box of the Bézier points of the cut piece (de Casteljau, [`Segment::subdivided`]), in whose
-    /// convex hull it lies, grown by [`CUT_ROUNDING`].
-    ///
-    /// Decision: a piece cut by the range boxed by its cut part, not by the whole piece. The pieces of a guide follow
-    /// the turn of the curve and are long where the surfaces are smooth (seven millimetres where a cone cuts a cylinder
-    /// of radius 79), and the intersection of two curves tells by the boxes of the parts of the halving of a span which
-    /// parts lie near the other curve; the box of the whole piece told nothing there. In space only: the boxes of cut
-    /// pieces in the parameter planes, which the classification of points against the boundary of a face compares,
-    /// made 140 more solves fail in the rounds over the tangent chains of a hollow torus. For the parts of a span only
-    /// ([`CurveEval::part_box`]), not for the bounding box of a range, whose results follow from it bit for bit.
-    ///
-    /// # Cost
-    /// A lookup per whole piece; per cut piece a conversion to Bézier points and two steps of de Casteljau on its six
-    /// points, no allocation.
-    fn space_boxes(&self, lo: f64, hi: f64) -> impl Iterator<Item = Box3> + '_ {
-        let breaks = self.pieces.breaks();
-        self.pieces.pieces_over(lo, hi).map(move |i| {
-            let (b0, b1) = (breaks[i], breaks[i + 1]);
-            // A range that holds the whole piece keeps its box; on a tie the cut would be the whole piece.
-            if compare_exact(
-                lo,
-                b0,
-                "the ends of a range against the breaks of the spline, of the same parameter",
-            ) != Ordering::Greater
-                && compare_exact(
-                    b1,
-                    hi,
-                    "the ends of a range against the breaks of the spline, of the same parameter",
-                ) != Ordering::Greater
-            {
-                return self.boxes[i].xyz;
-            }
-            let l = b1 - b0;
-            let (a, b) = (
-                clamp_exact(
-                    (lo - b0) / l,
-                    0.0,
-                    1.0,
-                    "a fraction of a piece clamped to it, whose ends are its ends",
-                ),
-                clamp_exact(
-                    (hi - b0) / l,
-                    0.0,
-                    1.0,
-                    "a fraction of a piece clamped to it, whose ends are its ends",
-                ),
-            );
-            let cut = Segment::polynomial(0.0, 1.0, &self.pieces.bezier(i)).subdivided(
-                a,
-                larger_exact(b, a, "a fraction of a piece clamped to it, whose ends are its ends"),
-            );
-            Box3::from_points(cut.hull().map(|j| j.xyz)).expanded(CUT_ROUNDING)
-        })
-    }
 }
 
-/// The intersection curve of two surfaces: the branch of their intersection through its seed, as far as it reaches,
-/// see the module.
+/// The data of a branch over a range of it, as the search hands them on: the curve in space and its curves in the
+/// parameter planes of both surfaces, NURBS curves of degree 5 over the same knots (see [`TracedBranch::curves`]).
 ///
-/// Invariants: those of its branch; `a` and `b` are the surfaces of the branch in its order (swapped if `swapped`),
-/// moved by `placement`. Established by [`IntersectionCurve::new`], kept by [`IntersectionCurve::swapped`] and
-/// [`CurveEval::transformed`].
+/// Invariant: the three curves share one knot vector, have knots of multiplicity 3 inside (C2) and are bounded at both
+/// ends of an open branch, periodic over its period on a closed one. Established by [`TracedBranch::curves`].
 ///
 /// # Cost
-/// Two surfaces, a pointer to the shared branch, a flag and a transform. The branch holds the guide (176 bytes per
-/// node, about 64 nodes per chunk) and the pieces (464 bytes per piece with its boxes, its break and its deviation,
-/// about one per node, and three allocations per span of the guide); both are built once, on demand, the pieces up to
-/// the span someone asks for.
+/// 9 control points and 3 knots per node of the guide over the range (3 control points per curve), the knots shared:
+/// about 0.3 KB per node.
 #[derive(Clone, Debug)]
-pub struct IntersectionCurve {
-    a: Surface,
-    b: Surface,
-    branch: Arc<TracedBranch>,
-    swapped: bool,
-    placement: Transform,
+pub(crate) struct BranchCurves {
+    /// The curve in space.
+    pub(crate) curve: NurbsCurve,
+    /// The curves in the parameter planes of a and b, with the parameter of `curve`.
+    pub(crate) pcurves: [NurbsCurve2; 2],
 }
 
-impl IntersectionCurve {
+impl TracedBranch {
     /// The branch of the intersection of the surfaces of `pair` through `seed`. `closed`: its creator saw the branch
     /// come back to the seed while tracing it.
     ///
     /// # Preconditions
     /// `seed` lies on both surfaces (as the corrector gives it) and they cut across there; if `closed`, tracing comes
     /// back to the seed.
-    pub fn new(pair: SurfacePair, seed: GuidePoint, closed: bool) -> IntersectionCurve {
+    pub(crate) fn new(pair: SurfacePair, seed: GuidePoint, closed: bool) -> TracedBranch {
         for side in [Side::A, Side::B] {
             let uv = seed.uv(side);
             let on = pair.surface(side).eval(uv.x, uv.y);
             assert!(
                 on.coincides(seed.position, LINEAR_RESOLUTION),
-                "the seed of an intersection curve lies on both surfaces, {} off on {side:?}",
+                "the seed of a branch lies on both surfaces, {} off on {side:?}",
                 on.dist(seed.position)
             );
         }
         let seed = pair
             .node(seed, 0.0)
-            .unwrap_or_else(|| panic!("the surfaces of an intersection curve cut across at its seed {seed:?}"));
-        IntersectionCurve::defined(pair, seed, closed, [None, None])
+            .unwrap_or_else(|| panic!("the surfaces of a branch cut across at its seed {seed:?}"));
+        TracedBranch::defined(pair, seed, closed, [None, None])
     }
 
-    /// The curve of the definition, unplaced.
-    fn defined(pair: SurfacePair, seed: GuideNode, closed: bool, zones: [Option<TouchZone>; 2]) -> IntersectionCurve {
-        let (a, b) = (pair.a.clone(), pair.b.clone());
-        IntersectionCurve {
-            a,
-            b,
-            branch: Arc::new(TracedBranch {
-                pair,
-                seed,
-                closed,
-                zones,
-                ahead: ChainCache::new(),
-                behind: ChainCache::new(),
-                pieces_ahead: ChainCache::new(),
-                pieces_behind: ChainCache::new(),
-                closure: Cache::new(),
-                zone_ranges: Cache::new(),
-            }),
-            swapped: false,
-            placement: Transform::IDENTITY,
+    /// The branch of the definition, with nothing traced yet.
+    fn defined(pair: SurfacePair, seed: GuideNode, closed: bool, zones: [Option<TouchZone>; 2]) -> TracedBranch {
+        TracedBranch {
+            pair,
+            seed,
+            closed,
+            zones,
+            ahead: ChainCache::new(),
+            behind: ChainCache::new(),
+            pieces_ahead: ChainCache::new(),
+            pieces_behind: ChainCache::new(),
+            closure: Cache::new(),
+            zone_ranges: Cache::new(),
         }
     }
 
@@ -3098,260 +2945,44 @@ impl IntersectionCurve {
     /// root of the tolerance over the rate at which their normals turn apart), and the point where the branch ends.
     /// There the exact point is the foot of the guide on a, because the intersection is not defined more precisely
     /// than the tolerance; the corrector would be badly conditioned. Its creator knows the zones only after it has
-    /// classified the singular points, and builds the curve again with them; the guide is the same up to its end.
+    /// classified the singular points, and traces the branch again with them; the guide is the same up to its end.
     /// A creator that knows a crossing before it traces a branch towards it gives the zone with its end fixed from the
     /// start: the guide then ends there also where tracing passes the crossing (see [`TouchZone::end`]).
     ///
     /// # Preconditions
-    /// The branch is open, unplaced and not swapped; a zone only at an end where it runs into a singular point or
-    /// passes the fixed end of the zone within its length, that end on both surfaces within the tolerance.
-    pub fn with_touch_zones(&self, zones: [Option<TouchZone>; 2]) -> IntersectionCurve {
-        assert!(
-            !self.branch.closed
-                && !self.swapped
-                && equal_exact(
-                    &self.placement,
-                    &Transform::IDENTITY,
-                    "the identity as given, the placement of a curve no transform has moved"
-                ),
-            "zones of touch belong to an open branch as it was traced"
-        );
-        IntersectionCurve::defined(self.branch.pair.clone(), self.branch.seed, false, zones)
+    /// The branch is open; a zone only at an end where it runs into a singular point or passes the fixed end of the
+    /// zone within its length, that end on both surfaces within the tolerance.
+    pub(crate) fn with_touch_zones(&self, zones: [Option<TouchZone>; 2]) -> TracedBranch {
+        assert!(!self.closed, "zones of touch belong to an open branch");
+        TracedBranch::defined(self.pair.clone(), self.seed, false, zones)
     }
 
-    /// The zones of touch at the ends (behind, ahead), see [`IntersectionCurve::with_touch_zones`].
-    pub fn touch_zones(&self) -> [Option<TouchZone>; 2] {
-        self.branch.zones
+    /// The zones of touch at the ends (behind, ahead), see [`TracedBranch::with_touch_zones`].
+    pub(crate) fn touch_zones(&self) -> [Option<TouchZone>; 2] {
+        self.zones
     }
 
-    /// True if t lies in a zone of touch at an end of the branch ([`TouchZone`]): there the surfaces do not fix the
-    /// way of the curve across it, only its point on them, so that its way is no measure of what lies beside it.
-    ///
-    /// # Cost
-    /// O(1) after the first call, which finds the ends of the zones on the guide. A branch without zones traces
-    /// nothing.
-    pub fn in_touch_zone(&self, t: f64) -> bool {
-        self.branch.zones.iter().any(Option::is_some) && self.branch.in_zone(t)
-    }
-
-    /// The first surface, in the space of the curve.
-    pub fn a(&self) -> &Surface {
-        &self.a
-    }
-
-    /// The second surface, in the space of the curve.
-    pub fn b(&self) -> &Surface {
-        &self.b
-    }
-
-    /// The surface of `side`, in the space of the curve.
-    pub fn surface(&self, side: Side) -> &Surface {
-        match side {
-            Side::A => &self.a,
-            Side::B => &self.b,
-        }
-    }
-
-    /// True if the branch is closed.
-    pub fn is_closed(&self) -> bool {
-        self.branch.closed
-    }
-
-    /// The seed, at t = 0.
-    pub fn seed(&self) -> GuidePoint {
-        self.branch.seed.point().placed(&self.placement, self.swapped)
-    }
-
-    /// (u, v) on the surface of `side` at t, from the pieces.
+    /// The point of the pieces at t.
     ///
     /// # Preconditions
-    /// t lies in the domain of the curve.
-    pub fn uv(&self, side: Side, t: f64) -> Vec2 {
-        let d = self.branch.joint(t, 0);
-        match side.swapped_if(self.swapped) {
-            Side::A => d[0].a,
-            Side::B => d[0].b,
-        }
-    }
-
-    /// The exact point of the intersection at t: the point of the guide at t pulled onto both surfaces in the plane
-    /// perpendicular to the tangent of the guide. For checks.
-    ///
-    /// # Preconditions
-    /// t lies in the domain of the curve, or beyond its end by at most the parameter resolution.
-    ///
-    /// # Errors
-    /// [`SolveError`] if the corrector does not converge.
-    pub fn exact(&self, t: f64) -> Result<GuidePoint, SolveError> {
-        let branch = &self.branch;
-        let (direction, span, local, turns) = branch.locate_along(t);
-        let chunk = branch
-            .chunk(direction, span.chunk)
-            .expect("the pieces of a span are built from the chunk of the guide with its index");
-        let point = branch.exact_on(&chunk.nodes, local)?;
-        Ok(self.winded(point, turns).placed(&self.placement, self.swapped))
-    }
-
-    /// A point of the branch moved by the winding of `turns` periods on a closed branch.
-    fn winded(&self, point: GuidePoint, turns: f64) -> GuidePoint {
-        if compare_exact(turns, 0.0, "a whole number of periods") == Ordering::Equal {
-            return point;
-        }
-        let c = self.branch.closure();
-        GuidePoint {
-            uv_a: point.uv_a + c.winding_a * turns,
-            uv_b: point.uv_b + c.winding_b * turns,
-            ..point
-        }
-    }
-
-    /// The corrector of the curve (see [`SurfacePair::correct`]), in the space of its branch: position and tangent
-    /// moved there and the result back.
-    ///
-    /// # Errors
-    /// [`SolveError`] if Newton does not converge.
-    pub fn correct(&self, near: Vec3, tangent: Vec3, uv_a: Vec2, uv_b: Vec2) -> Result<GuidePoint, SolveError> {
-        let back = self.placement.inverse();
-        let (uv_a, uv_b) = if self.swapped { (uv_b, uv_a) } else { (uv_a, uv_b) };
-        let p = self
-            .branch
-            .pair
-            .correct(back.apply_point(near), back.apply_vector(tangent), uv_a, uv_b)?;
-        Ok(p.placed(&self.placement, self.swapped))
-    }
-
-    /// The same curve with the roles of a and b swapped: the same branch, so parameter, guide and pieces stay the same
-    /// bits.
-    pub fn swapped(&self) -> IntersectionCurve {
-        IntersectionCurve {
-            a: self.b.clone(),
-            b: self.a.clone(),
-            branch: Arc::clone(&self.branch),
-            swapped: !self.swapped,
-            placement: self.placement,
-        }
-    }
-
-    /// Chunk `k` of the guide in `direction`, traced if it is not yet, in the space and order of the curve. Empty
-    /// beyond the end of the branch, and behind on a closed branch.
-    pub fn guide_chunk(&self, direction: Direction, k: usize) -> Option<GuideChunk> {
-        let chunk = self.branch.chunk(direction, k)?;
-        Some(chunk.placed(&self.placement, self.swapped))
-    }
-
-    /// The largest deviation of the pieces from the exact intersection over [t0, t1]: of the pieces it touches.
-    ///
-    /// # Preconditions
-    /// [t0, t1] lies in the domain of the curve and is finite.
-    pub fn deviation(&self, t0: f64, t1: f64) -> f64 {
-        largest_exact(
-            self.branch
-                .pieces(t0, t1)
-                .iter()
-                .flat_map(|p| p.errors[p.spline.pieces.pieces_over(p.lo, p.hi)].iter().copied()),
-            0.0,
-            "stored deviations, the largest of which bounds all; a tie changes nothing",
-        )
-    }
-
-    /// The curve of `side` in its parameter plane, shared with this curve.
-    pub fn pcurve(self: &Arc<IntersectionCurve>, side: Side) -> IntersectionPCurve {
-        IntersectionPCurve {
-            curve: Arc::clone(self),
-            side,
-            shift: Vec2::ZERO,
-        }
-    }
-
-    /// `b`, a box in the space of the branch, moved by the placement as the box of its eight corners.
-    fn placed(&self, b: Box3) -> Box3 {
-        if equal_exact(
-            &self.placement,
-            &Transform::IDENTITY,
-            "the identity as given, the placement of a curve no transform has moved",
-        ) {
-            b
-        } else {
-            b.transformed(&self.placement)
-        }
-    }
-
-    /// The winding of (u, v) over one period on the surface of `side`; zero on an open branch.
-    fn winding(&self, side: Side) -> Vec2 {
-        if !self.branch.closed {
-            return Vec2::ZERO;
-        }
-        let c = self.branch.closure();
-        match side.swapped_if(self.swapped) {
-            Side::A => c.winding_a,
-            Side::B => c.winding_b,
-        }
-    }
-}
-
-impl PartialEq for IntersectionCurve {
-    /// The same definition in the same space and order.
-    fn eq(&self, other: &IntersectionCurve) -> bool {
-        (Arc::ptr_eq(&self.branch, &other.branch) || self.branch == other.branch)
-            && self.swapped == other.swapped
-            && equal_exact(
-                &self.placement,
-                &other.placement,
-                "a placement compared as a part of a definition",
-            )
-    }
-}
-
-impl CurveEval for IntersectionCurve {
-    fn eval(&self, t: f64) -> Vec3 {
-        self.placement.apply_point(self.branch.joint(t, 0)[0].xyz)
-    }
-
-    fn derivatives(&self, t: f64, order: usize) -> CurveDerivatives {
-        let d = self.branch.joint(t, order);
-        let mut out = CurveDerivatives::new(order);
-        out.set(0, self.placement.apply_point(d[0].xyz));
-        for (k, value) in d.iter().enumerate().take(order + 1).skip(1) {
-            out.set(k, self.placement.apply_vector(value.xyz));
-        }
-        out
+    /// t lies in the domain of the branch, or beyond its end by at most the parameter resolution.
+    pub(crate) fn eval(&self, t: f64) -> Vec3 {
+        self.joint(t, 0)[0].xyz
     }
 
     /// The length of the branch if it is closed.
-    fn period(&self) -> Option<f64> {
-        self.branch.closed.then(|| self.branch.closure().period)
+    pub(crate) fn period(&self) -> Option<f64> {
+        self.closed.then(|| self.closure().period)
     }
 
-    /// The cone of the differences of the Bézier points of the pieces over [t0, t1] (the hodograph of a Bézier piece
-    /// lies in their cone), merged.
-    fn tangent_cone(&self, t0: f64, t1: f64) -> NormalCone {
-        let mut cone: Option<NormalCone> = None;
-        for piece in self.branch.pieces(t0, t1) {
-            let points = piece.spline.pieces.influencing(piece.lo, piece.hi);
-            for w in points.windows(2) {
-                if let Some(d) = self.placement.apply_vector(w[1].xyz - w[0].xyz).normalized() {
-                    let one = NormalCone::rounded(d, 0.0);
-                    cone = Some(cone.map_or(one, |c| c.merged(&one)));
-                }
-            }
-        }
-        cone.unwrap_or_else(NormalCone::all)
-    }
-
-    /// The bound of the hodographs of the pieces over [t0, t1]: the curve is its quintic pieces between the nodes
-    /// (see the module), so the bound is proven, not sampled. The placement is a rigid motion and keeps lengths.
-    fn derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
-        let speed = |piece: &Piece<'_>| piece.spline.pieces.speed_bound(piece.lo, piece.hi, |j| j.xyz.length());
-        Some(largest_exact(
-            self.branch.pieces(t0, t1).iter().map(speed),
-            0.0,
-            "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
-        ))
-    }
-
-    /// The reach of the branch, see [`IntersectionCurve`]; a closed branch everywhere.
-    fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
-        if self.branch.closed {
+    /// The part of [t0, t1] the branch reaches, with the reason where it ends at or before an end of the request: on
+    /// an open branch where its pieces end in each direction ([`TracedBranch::reach`]); a closed branch everywhere.
+    /// Traces and refines up to the ends of the request, none beyond.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, neither is NaN.
+    pub(crate) fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
+        if self.closed {
             return CurveDomain::unlimited(t0, t1);
         }
         // The seed lies at exactly 0, where both directions meet; the reach of a direction is `until` or a node short
@@ -3362,7 +2993,7 @@ impl CurveEval for IntersectionCurve {
             0.0,
             "a parameter against the seed, which lies at exactly 0, where both directions meet",
         ) {
-            Ordering::Greater => self.branch.reach(Direction::Ahead, t1),
+            Ordering::Greater => self.reach(Direction::Ahead, t1),
             Ordering::Equal | Ordering::Less => (t1, None),
         };
         let (lo, start) = match compare_exact(
@@ -3370,7 +3001,7 @@ impl CurveEval for IntersectionCurve {
             0.0,
             "a parameter against the seed, which lies at exactly 0, where both directions meet",
         ) {
-            Ordering::Less => self.branch.reach(Direction::Behind, t0),
+            Ordering::Less => self.reach(Direction::Behind, t0),
             Ordering::Equal | Ordering::Greater => (t0, None),
         };
         CurveDomain {
@@ -3380,358 +3011,192 @@ impl CurveEval for IntersectionCurve {
         }
     }
 
-    /// The boxes of the Bézier points of the pieces over [t0, t1], merged; moved by the placement as a box of the
-    /// eight corners.
-    fn bounding_box(&self, t0: f64, t1: f64) -> Box3 {
-        let mut b = Box3::empty();
-        for piece in self.branch.pieces(t0, t1) {
-            for x in piece.spline.boxes(piece.lo, piece.hi) {
-                b = b.union(&x.xyz);
-            }
-        }
-        self.placed(b)
+    /// How far the pieces reach ahead towards `until` (see [`TracedBranch::reach`]).
+    pub(crate) fn reach_ahead(&self, until: f64) -> f64 {
+        self.reach(Direction::Ahead, until).0
     }
 
-    /// The boxes of the Bézier points of the pieces over [t0, t1], of a piece the range cuts those of the cut piece
-    /// ([`GuideSpline::space_boxes`]), merged; moved by the placement as a box of the eight corners.
-    fn part_box(&self, t0: f64, t1: f64) -> Box3 {
-        let mut b = Box3::empty();
-        for piece in self.branch.pieces(t0, t1) {
-            for x in piece.spline.space_boxes(piece.lo, piece.hi) {
-                b = b.union(&x);
-            }
-        }
-        self.placed(b)
-    }
-
-    /// The nodes of the pieces of the curve in [t0, t1] with t0 and t1: between two of them the curve is a
-    /// polynomial, so that sampling, quadrature and the general ways meet it in smooth pieces.
+    /// The exact point of the intersection at t: the point of the guide at t pulled onto both surfaces in the plane
+    /// perpendicular to the tangent of the guide. For checks, and for a seed on a branch where its guide has no node.
     ///
-    /// # Cost
-    /// The pieces over the range, a binary search per span and the nodes of the pieces over the range; the nodes of a
-    /// span outside the range, which cannot lie inside it, are not visited. One allocation.
-    fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
-        let mut spans = vec![t0];
-        for piece in self.branch.pieces(t0, t1) {
-            let breaks = piece.spline.pieces.breaks();
-            let over = piece.spline.pieces.pieces_over(piece.lo, piece.hi);
-            for &k in &breaks[*over.start()..=*over.end() + 1] {
-                let t = k + piece.offset;
-                // A node within the parameter resolution of an end of the range leaves a sliver to it and is no
-                // boundary: the end is the end.
-                let inside = match (compare_parameters(t, t0), compare_parameters(t, t1)) {
-                    (Comparison::Greater, Comparison::Less) => true,
-                    (Comparison::Less | Comparison::Within, _) | (_, Comparison::Within | Comparison::Greater) => false,
-                };
-                if inside {
-                    spans.push(t);
-                }
-            }
-        }
-        spans.sort_by(|a, b| {
-            compare_exact(
-                *a,
-                *b,
-                "nodes of the curve, sorted exactly: a tolerance would not be transitive",
-            )
-        });
-        spans.dedup();
-        // A range shorter than the parameter resolution keeps its one span; only a range of one point has none.
-        if compare_exact(t1, t0, "the ends of the range as given") == Ordering::Greater {
-            spans.push(t1);
-        }
-        spans
-    }
-
-    /// The piece of the curve that holds t.
-    fn span_at(&self, t: f64) -> (f64, f64) {
-        let (span, local, _) = self.branch.locate(t);
-        let breaks = span.spline.pieces.breaks();
-        let i = span.spline.pieces.piece(local);
-        let offset = t - local;
-        (breaks[i] + offset, breaks[i + 1] + offset)
-    }
-
-    /// By the quadrature of the speed of the pieces.
-    fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
-        self.quadrature_length(t0, t1)
-    }
-
-    /// The same branch, the placement followed by `t` and both surfaces transformed.
-    fn transformed(&self, t: &Transform) -> Curve {
-        Curve::Intersection(Arc::new(IntersectionCurve {
-            a: self.a.transformed(t),
-            b: self.b.transformed(t),
-            branch: Arc::clone(&self.branch),
-            swapped: self.swapped,
-            placement: self.placement.then(t),
-        }))
-    }
-}
-
-impl BitHash for IntersectionCurve {
-    /// The definition: the surfaces of the branch, the seed, closed and the implicit side; then swapped and the
-    /// placement.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        let branch = &self.branch;
-        branch.pair.a.bit_hash(state);
-        branch.pair.b.bit_hash(state);
-        let seed = branch.seed.point();
-        seed.position.bit_hash(state);
-        seed.uv_a.bit_hash(state);
-        seed.uv_b.bit_hash(state);
-        branch.closed.bit_hash(state);
-        for zone in branch.zones {
-            zone.is_some().bit_hash(state);
-            if let Some(z) = zone {
-                z.length.bit_hash(state);
-                z.end.is_some().bit_hash(state);
-                if let Some(end) = z.end {
-                    end.position.bit_hash(state);
-                    end.uv_a.bit_hash(state);
-                    end.uv_b.bit_hash(state);
-                }
-            }
-        }
-        let implicit: Option<u32> = branch.pair.implicit.map(|s| match s {
-            Side::A => 0,
-            Side::B => 1,
-        });
-        implicit.bit_hash(state);
-        self.swapped.bit_hash(state);
-        self.placement.bit_hash(state);
-    }
-}
-
-impl fmt::Display for IntersectionCurve {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "intersection of {} and {}", self.a, self.b)
-    }
-}
-
-/// One side of an intersection curve as a curve in the parameter plane of the surface of that side.
-///
-/// Invariant: those of the curve. Established by [`IntersectionCurve::pcurve`].
-///
-/// # Cost
-/// A pointer to the shared curve, a side and a shift.
-#[derive(Clone, Debug, PartialEq)]
-pub struct IntersectionPCurve {
-    curve: Arc<IntersectionCurve>,
-    side: Side,
-    /// A shift by multiples of the periods of the surface, from aligning. It lies here and not in the curve, because
-    /// two lanes of the same intersection curve on the same surface can be aligned differently.
-    shift: Vec2,
-}
-
-impl IntersectionPCurve {
-    /// The intersection curve.
-    pub fn curve(&self) -> &Arc<IntersectionCurve> {
-        &self.curve
-    }
-
-    /// The side.
-    pub fn side(&self) -> Side {
-        self.side
-    }
-
-    /// The shift by multiples of the periods of the surface.
-    pub fn shift(&self) -> Vec2 {
-        self.shift
-    }
-}
-
-impl PCurveEval for IntersectionPCurve {
-    fn eval(&self, t: f64) -> Vec2 {
-        self.curve.uv(self.side, t) + self.shift
-    }
-
-    fn derivatives(&self, t: f64, order: usize) -> PCurveDerivatives {
-        let curve = &self.curve;
-        let d = curve.branch.joint(t, order);
-        let side = self.side.swapped_if(curve.swapped);
-        let pick = |j: &Joint| match side {
-            Side::A => j.a,
-            Side::B => j.b,
-        };
-        let mut out = PCurveDerivatives::new(order);
-        for (k, value) in d.iter().enumerate().take(order + 1) {
-            out.set(k, if k == 0 { pick(value) + self.shift } else { pick(value) });
-        }
-        out
-    }
-
-    /// The period of the curve if (u, v) do not wind over it: a closed curve in the plane. A curve that winds around a
-    /// periodic surface is no closed curve in the plane.
-    fn period(&self) -> Option<f64> {
-        self.curve.period().filter(|_| {
-            equal_exact(
-                &self.curve.winding(self.side),
-                &Vec2::ZERO,
-                "a winding of whole periods, exactly 0 where there is none",
-            )
-        })
-    }
-
-    /// The period of a closed branch, also where (u, v) wind over it.
-    fn repeat(&self) -> Option<f64> {
-        self.curve.period()
-    }
-
-    /// The winding of (u, v) over one period of a closed branch.
-    fn repeat_shift(&self) -> Option<Vec2> {
-        self.curve.period().map(|_| self.curve.winding(self.side))
-    }
-
-    /// The bounds of the hodographs of the pieces over [t0, t1] in the coordinates of the side; the shift and the
-    /// windings move the curve without changing its derivative.
-    fn derivative_bound(&self, t0: f64, t1: f64) -> Option<Vec2> {
-        let curve = &self.curve;
-        let side = self.side.swapped_if(curve.swapped);
-        let pick = move |j: Joint| match side {
-            Side::A => j.a,
-            Side::B => j.b,
-        };
-        let mut bound = Vec2::ZERO;
-        for piece in curve.branch.pieces(t0, t1) {
-            let (lo, hi) = (piece.lo, piece.hi);
-            bound = Vec2::new(
-                larger_exact(
-                    bound.x,
-                    piece.spline.pieces.speed_bound(lo, hi, |j| pick(j).x.abs()),
-                    "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
-                ),
-                larger_exact(
-                    bound.y,
-                    piece.spline.pieces.speed_bound(lo, hi, |j| pick(j).y.abs()),
-                    "bounds of the pieces, the largest of which bounds all; a tie changes nothing",
-                ),
-            );
-        }
-        Some(bound)
-    }
-
-    fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
-        self.curve.domain(t0, t1)
-    }
-
-    /// The boxes of the pieces over [t0, t1] in the parameter plane, merged and moved by the shift and the windings.
-    fn bounding_box(&self, t0: f64, t1: f64) -> Box2 {
-        let curve = &self.curve;
-        let side = self.side.swapped_if(curve.swapped);
-        let winding = curve.winding(self.side);
-        let mut b = Box2::empty();
-        for piece in curve.branch.pieces(t0, t1) {
-            let moved = self.shift + winding * piece.turns;
-            for x in piece.spline.boxes(piece.lo, piece.hi) {
-                let uv = match side {
-                    Side::A => x.a,
-                    Side::B => x.b,
-                };
-                b = b.union(&uv.translated(moved));
-            }
-        }
-        b
-    }
-
-    fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
-        self.curve.spans(t0, t1)
-    }
-
-    fn span_at(&self, t: f64) -> (f64, f64) {
-        self.curve.span_at(t)
-    }
-
-    /// The boxes of [`PCurveEval::bounding_box`] per span, from one walk over the pieces of the range: each span lies
-    /// in one span of the guide, whose pieces it meets give its box; a span that meets two of them (where a node within
-    /// the parameter resolution of an end of the range fell away, or where an end of the span lies beside a node of
-    /// the guide by the rounding of the period) takes the box of its own range.
+    /// # Preconditions
+    /// t lies in the domain of the branch, or beyond its end by at most the parameter resolution.
     ///
-    /// Decision: a span is compared with the pieces in their own parameter, the parameter of the curve minus their
-    /// offset, as [`TracedBranch::pieces`] cuts the range: in the parameter of the curve the end of the pieces before
-    /// a node of a closed branch rounded onto the start of a span one period on, which in their own parameter lies
-    /// before that node, and the span took the box of the pieces after it only, where its own range takes both.
+    /// # Errors
+    /// [`SolveError`] if the corrector does not converge.
+    pub(crate) fn exact(&self, t: f64) -> Result<GuidePoint, SolveError> {
+        let (direction, span, local, turns) = self.locate_along(t);
+        let chunk = self
+            .chunk(direction, span.chunk)
+            .expect("the pieces of a span are built from the chunk of the guide with its index");
+        let point = self.exact_on(&chunk.nodes, local)?;
+        Ok(self.winded(point, turns))
+    }
+
+    /// A point of the branch moved by the winding of `turns` periods on a closed branch.
+    fn winded(&self, point: GuidePoint, turns: f64) -> GuidePoint {
+        if compare_exact(turns, 0.0, "a whole number of periods") == Ordering::Equal {
+            return point;
+        }
+        let c = self.closure();
+        GuidePoint {
+            uv_a: point.uv_a + c.winding_a * turns,
+            uv_b: point.uv_b + c.winding_b * turns,
+            ..point
+        }
+    }
+
+    /// Chunk `k` of the guide in `direction`, traced if it is not yet. Empty beyond the end of the branch, and behind on
+    /// a closed branch.
+    pub(crate) fn guide_chunk(&self, direction: Direction, k: usize) -> Option<&GuideChunk> {
+        self.chunk(direction, k)
+    }
+
+    /// The largest deviation of the pieces from the exact intersection over [t0, t1]: of the pieces it touches.
     ///
-    /// # Cost
-    /// The spans, the pieces of the range once and per span two binary searches in the nodes of its span of the
-    /// guide; two allocations.
-    fn span_boxes(&self, t0: f64, t1: f64) -> (Vec<f64>, Vec<Box2>) {
-        let spans = self.spans(t0, t1);
-        let curve = &self.curve;
-        let side = self.side.swapped_if(curve.swapped);
-        let winding = curve.winding(self.side);
-        let pieces = curve.branch.pieces(t0, t1);
-        let mut boxes = Vec::with_capacity(spans.len().saturating_sub(1));
-        let mut k = 0;
-        for w in spans.windows(2) {
-            // The end of the pieces against the start of a span, in their own parameter.
-            let ends_before = |p: &Piece<'_>| {
-                compare_exact(
-                    p.hi,
-                    w[0] - p.offset,
-                    "the end of pieces against the start of a span, of the same parameter",
-                ) != Ordering::Greater
-            };
-            while k + 1 < pieces.len() && ends_before(&pieces[k]) {
-                k += 1;
-            }
-            let piece = &pieces[k];
-            let within = compare_exact(
-                w[1] - piece.offset,
-                piece.hi,
-                "the end of a span against that of its pieces, of the same parameter",
-            ) != Ordering::Greater;
-            if !within {
-                boxes.push(self.bounding_box(w[0], w[1]));
-                continue;
-            }
-            let moved = self.shift + winding * piece.turns;
-            let b = piece
-                .spline
-                .boxes(w[0] - piece.offset, w[1] - piece.offset)
+    /// # Preconditions
+    /// [t0, t1] lies in the domain of the branch and is finite.
+    pub(crate) fn deviation_over(&self, t0: f64, t1: f64) -> f64 {
+        largest_exact(
+            self.pieces(t0, t1)
                 .iter()
-                .fold(Box2::empty(), |b, x| {
-                    let uv = match side {
-                        Side::A => x.a,
-                        Side::B => x.b,
-                    };
-                    b.union(&uv.translated(moved))
-                });
-            boxes.push(b);
-        }
-        (spans, boxes)
+                .flat_map(|p| p.errors[p.spline.pieces.pieces_over(p.lo, p.hi)].iter().copied()),
+            0.0,
+            "stored deviations, the largest of which bounds all; a tie changes nothing",
+        )
     }
 
-    fn shifted(&self, d: Vec2) -> PCurve {
-        PCurve::Intersection(IntersectionPCurve {
-            curve: Arc::clone(&self.curve),
-            side: self.side,
-            shift: self.shift + d,
-        })
-    }
-}
-
-impl BitHash for IntersectionPCurve {
-    /// The curve, the side and the shift.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.curve.bit_hash(state);
-        let side: u32 = match self.side {
-            Side::A => 0,
-            Side::B => 1,
+    /// The data of the branch over [t0, t1] (see [`BranchCurves`]): the pieces of its refined guide over the range,
+    /// those at its ends cut to it (de Casteljau, [`Segment::subdivided`]), as NURBS curves of degree 5 with knots of
+    /// multiplicity 3 at the nodes between them ([`Nurbs::from_c2_quintics`]), the curves in the parameter planes on
+    /// the knots of the curve in space. An open branch ends at both ends of the range with `limits` (start, end); a
+    /// closed one is periodic over its period, which `t0` and `t1` then are, its curves in the parameter planes moving
+    /// by their windings per period. Its deviation is that of the pieces ([`TracedBranch::deviation_over`]).
+    ///
+    /// The pieces are the curve within the rounding of the conversion: a NURBS curve evaluates them by its basis
+    /// functions where the branch evaluates them by Horner's scheme, both from the same Bézier points.
+    ///
+    /// Decision: a part of a piece within the parameter resolution of an end of the range is no piece of the data. Its
+    /// points lie within the resolution of the end of the piece beside it, and its knots would lie within the
+    /// resolution of each other, which no knot vector holds; a parameter of the range there is the end of the data
+    /// ([`Nurbs::domain`], the bounded end). A range within the parameter resolution as a whole is the piece that
+    /// holds its middle: there is no shorter piece of the curve.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite, in the domain of the branch: an open branch reaches both; a closed one gives [0, period].
+    ///
+    /// # Errors
+    /// [`NurbsError::Singular`] where the regularity of a curve cannot be proven (a curve in a parameter plane that
+    /// nearly stands still, beside a pole); the other errors of [`Nurbs::from_c2_quintics`] do not occur, the nodes of
+    /// a guide lying far more than the parameter resolution apart.
+    ///
+    /// # Cost
+    /// The pieces over the range, built as far as they are not yet; a conversion to Bézier form per piece and the proof
+    /// of regularity of three curves ([`Nurbs::new`]); four allocations.
+    pub(crate) fn curves(&self, t0: f64, t1: f64, limits: [DomainLimit; 2]) -> Result<BranchCurves, NurbsError> {
+        let mut breaks: Vec<f64> = Vec::new();
+        let mut beziers: Vec<Coefficients<Joint>> = Vec::new();
+        let whole = |lo: f64, hi: f64| {
+            compare_exact(lo, hi, "the ends of a part of a piece as cut from the range") == Ordering::Less
         };
-        side.bit_hash(state);
-        self.shift.bit_hash(state);
+        let short = is_sliver(t0, t1);
+        let (from, to) = if short {
+            // The piece that holds the middle of the range, whole.
+            let (span, local, _) = self.locate((t0 + t1) / 2.0);
+            let i = span.spline.pieces.piece(local);
+            let b = span.spline.pieces.breaks();
+            let offset = (t0 + t1) / 2.0 - local;
+            (b[i] + offset, b[i + 1] + offset)
+        } else {
+            (t0, t1)
+        };
+        let windings = if self.closed {
+            let c = self.closure();
+            [c.winding_a, c.winding_b]
+        } else {
+            [Vec2::ZERO; 2]
+        };
+        for piece in self.pieces(from, to) {
+            let pieces = &piece.spline.pieces;
+            let b = pieces.breaks();
+            let moved = Joint {
+                xyz: Vec3::ZERO,
+                a: windings[0] * piece.turns,
+                b: windings[1] * piece.turns,
+            };
+            for i in pieces.pieces_over(piece.lo, piece.hi) {
+                let lo = larger_exact(
+                    b[i],
+                    piece.lo,
+                    "a break and the start of a range; a tie changes nothing",
+                );
+                let hi = smaller_exact(
+                    b[i + 1],
+                    piece.hi,
+                    "a break and the end of a range; a tie changes nothing",
+                );
+                if !whole(lo, hi) || (!short && is_sliver(lo, hi)) {
+                    continue;
+                }
+                let points = piece.spline.points[i];
+                let cut = Segment::polynomial(b[i], b[i + 1], &points).subdivided(lo, hi);
+                let mut bezier = [Joint::ZERO; PIECE_POINTS];
+                for (slot, p) in bezier.iter_mut().zip(cut.hull()) {
+                    *slot = p + moved;
+                }
+                if breaks.is_empty() {
+                    breaks.push(lo + piece.offset);
+                }
+                breaks.push(hi + piece.offset);
+                beziers.push(bezier);
+            }
+        }
+        // The pieces reach the range, a precondition: a range beyond the reach of the branch has no data there.
+        let reached = |end: Option<&f64>, at: f64| end.is_some_and(|&e| same_parameter(e, at));
+        assert!(
+            reached(breaks.first(), from) && reached(breaks.last(), to),
+            "the data of a branch over [{from}, {to}] lie in its reach, got the pieces over {:?}",
+            (breaks.first(), breaks.last())
+        );
+        let [winding_a, winding_b] = windings;
+        let closing = |winding: Vec2| self.closed.then_some(winding);
+        let curve = Nurbs::from_c2_quintics(
+            &breaks,
+            &beziers.iter().map(|q| q.map(|j| j.xyz)).collect::<Vec<_>>(),
+            self.closed.then_some(Vec3::ZERO),
+        )?;
+        let a = Nurbs::from_c2_quintics(
+            &breaks,
+            &beziers.iter().map(|q| q.map(|j| j.a)).collect::<Vec<_>>(),
+            closing(winding_a),
+        )?;
+        let b = Nurbs::from_c2_quintics(
+            &breaks,
+            &beziers.iter().map(|q| q.map(|j| j.b)).collect::<Vec<_>>(),
+            closing(winding_b),
+        )?;
+        let knots = Arc::clone(curve.knots());
+        let (curve, a, b) = if self.closed {
+            (curve, a.on_knots(&knots), b.on_knots(&knots))
+        } else {
+            (
+                curve.bounded(limits),
+                a.on_knots(&knots).bounded(limits),
+                b.on_knots(&knots).bounded(limits),
+            )
+        };
+        Ok(BranchCurves { curve, pcurves: [a, b] })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Cone, Cylinder, Frame, Plane};
+    use pm_geometry::{Cone, Cylinder, Frame, Plane};
     use pm_numerics::PARAMETER_RESOLUTION;
 
     /// The line x = 2, y = 0 where the plane y = 0 cuts the cylinder of radius 2 about z, from its seed (2, 0, 0).
-    fn line_of_a_plane_and_a_cylinder() -> IntersectionCurve {
+    fn line_of_a_plane_and_a_cylinder() -> TracedBranch {
         let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         let plane = Surface::Plane(Plane::new(
             Frame::new(Vec3::ZERO, Vec3::Y, Vec3::Z).expect("not parallel"),
@@ -3744,12 +3209,12 @@ mod tests {
             uv_a: uv(&plane),
             uv_b: uv(&cylinder),
         };
-        IntersectionCurve::new(SurfacePair::new(plane, cylinder, Some(Side::A)), seed, false)
+        TracedBranch::new(SurfacePair::new(plane, cylinder, Some(Side::A)), seed, false)
     }
 
     /// The loop where a cylinder of radius 50 about z meets one of radius 36 about x, 24.61 off the first axis in y, as
     /// an open branch from its point at x = 0, y = −50 on top: a chunk of the guide of many spans each way.
-    fn crossed_cylinders() -> IntersectionCurve {
+    fn crossed_cylinders() -> TracedBranch {
         let cup = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         let tool = Frame::new(Vec3::new(0.0, -24.61, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
         let pair = SurfacePair::new(
@@ -3766,20 +3231,20 @@ mod tests {
             .normalized()
             .expect("they cut across");
         let seed = pair.correct(near, tangent, uv_a, uv_b).expect("the seed lies on both");
-        IntersectionCurve::new(pair, seed, false)
+        TracedBranch::new(pair, seed, false)
     }
 
     /// The chain of the pieces of the branch of `curve` in `direction`.
-    fn pieces_of(curve: &IntersectionCurve, direction: Direction) -> &ChainCache<PieceChunk> {
+    fn pieces_of(curve: &TracedBranch, direction: Direction) -> &ChainCache<PieceChunk> {
         match direction {
-            Direction::Ahead => &curve.branch.pieces_ahead,
-            Direction::Behind => &curve.branch.pieces_behind,
+            Direction::Ahead => &curve.pieces_ahead,
+            Direction::Behind => &curve.pieces_behind,
         }
     }
 
     /// t of the nodes of chunk 0 of the guide of `curve` in `direction`.
-    fn first_nodes(curve: &IntersectionCurve, direction: Direction) -> Vec<f64> {
-        let nodes = &curve.branch.chunk(direction, 0).expect("a chunk").nodes;
+    fn first_nodes(curve: &TracedBranch, direction: Direction) -> Vec<f64> {
+        let nodes = &curve.chunk(direction, 0).expect("a chunk").nodes;
         assert_eq!(
             nodes.len(),
             GUIDE_FIRST_CHUNK_STEPS + 1,
@@ -3797,7 +3262,7 @@ mod tests {
             let mut steps = GUIDE_FIRST_CHUNK_STEPS;
             let mut last: Option<GuideNode> = None;
             for k in 0.. {
-                let Some(chunk) = curve.branch.chunk(direction, k) else {
+                let Some(chunk) = curve.chunk(direction, k) else {
                     break;
                 };
                 assert_eq!(chunk.steps, steps, "{direction:?} chunk {k}");
@@ -3858,36 +3323,32 @@ mod tests {
             // The nodes of the first four chunks, the first of each but the first the last of the one before.
             let mut nodes = vec![0.0];
             for k in 0..4 {
-                let chunk = stepwise
-                    .branch
-                    .chunk(direction, k)
-                    .expect("a loop of more than four chunks");
+                let chunk = stepwise.chunk(direction, k).expect("a loop of more than four chunks");
                 nodes.extend(chunk.nodes[1..].iter().map(|n| n.t));
             }
             for w in nodes.windows(2) {
                 let t = (w[0] + w[1]) / 2.0;
-                assert_eq!(stepwise.derivatives(t, 2), whole.derivatives(t, 2), "at {t}");
+                assert_eq!(stepwise.joint(t, 2), whole.joint(t, 2), "at {t}");
                 ts.push(t);
                 ts.push(w[1]);
             }
         }
         for &t in &ts {
-            assert_eq!(stepwise.derivatives(t, 2), whole.derivatives(t, 2), "at {t}");
-            assert_eq!(stepwise.uv(Side::B, t), whole.uv(Side::B, t), "at {t}");
+            assert_eq!(stepwise.joint(t, 2), whole.joint(t, 2), "at {t}");
         }
         let (lo, hi) = (range.lo(), range.hi());
         assert_eq!(stepwise.domain(lo, hi).range, Some(range));
-        let spans = whole.spans(lo, hi);
-        assert_eq!(stepwise.spans(lo, hi), spans);
-        for w in spans.windows(2) {
-            assert_eq!(stepwise.part_box(w[0], w[1]), whole.part_box(w[0], w[1]), "over {w:?}");
-            assert_eq!(
-                stepwise.deviation(w[0], w[1]),
-                whole.deviation(w[0], w[1]),
-                "over {w:?}"
-            );
+        for w in ts.windows(2) {
+            let (a, b) = if w[0] < w[1] { (w[0], w[1]) } else { (w[1], w[0]) };
+            assert_eq!(stepwise.deviation_over(a, b), whole.deviation_over(a, b), "over {w:?}");
         }
-        assert_eq!(stepwise.bounding_box(lo, hi), whole.bounding_box(lo, hi));
+        // The data of the whole reach: the same bits.
+        let ends = [DomainLimit::EndOfData; 2];
+        let (x, y) = (
+            stepwise.curves(lo, hi, ends).expect("regular"),
+            whole.curves(lo, hi, ends).expect("regular"),
+        );
+        assert_eq!((x.curve, x.pcurves), (y.curve, y.pcurves));
     }
 
     #[test]
@@ -3897,12 +3358,9 @@ mod tests {
         let curve = crossed_cylinders();
         for (direction, span) in [(Direction::Ahead, 2), (Direction::Behind, 3)] {
             let t = first_nodes(&curve, direction)[3];
-            let holding = curve
-                .branch
-                .span_holding(direction, t)
-                .expect("the node lies on the branch");
+            let holding = curve.span_holding(direction, t).expect("the node lies on the branch");
             assert_eq!((holding.chunk, holding.node), (0, span), "{direction:?}");
-            let (_, span, local, _) = curve.branch.locate_along(t);
+            let (_, span, local, _) = curve.locate_along(t);
             assert_eq!((span.node, local), (holding.node, t));
         }
         // The last node of a chunk: ahead in its last span, behind in the first span of the next chunk.
@@ -3912,7 +3370,6 @@ mod tests {
         ] {
             let nodes = first_nodes(&curve, direction);
             let holding = curve
-                .branch
                 .span_holding(direction, nodes[nodes.len() - 1])
                 .expect("the end of the chunk");
             assert_eq!((holding.chunk, holding.node), (chunk, span), "{direction:?}");
@@ -3923,24 +3380,16 @@ mod tests {
     fn a_seed_belongs_ahead_exactly_where_the_reach_goes_on_ahead() {
         // The general case: the pieces ahead exist, the seed lies ahead and the reach goes on.
         let curve = line_of_a_plane_and_a_cylinder();
-        assert_eq!(curve.branch.direction_of(0.0), Direction::Ahead);
-        assert_eq!(curve.branch.reach(Direction::Ahead, 1.0), (1.0, None));
+        assert_eq!(curve.direction_of(0.0), Direction::Ahead);
+        assert_eq!(curve.reach(Direction::Ahead, 1.0), (1.0, None));
         // The first chunk ahead has nodes but no pieces, as where its refinement fails: simulated by building its
         // link of the pieces empty before anything asks for it. The reach ends the branch at the seed, and the seed
         // belongs behind, where it is evaluated.
         let ended = line_of_a_plane_and_a_cylinder();
-        assert!(ended.branch.pieces_ahead.get(0, |_| None).is_none());
-        assert!(
-            ended
-                .branch
-                .chunk(Direction::Ahead, 0)
-                .is_some_and(|c| c.nodes.len() >= 2)
-        );
-        assert_eq!(ended.branch.direction_of(0.0), Direction::Behind);
-        assert_eq!(
-            ended.branch.reach(Direction::Ahead, 1.0),
-            (0.0, Some(DomainLimit::Singular))
-        );
+        assert!(ended.pieces_ahead.get(0, |_| None).is_none());
+        assert!(ended.chunk(Direction::Ahead, 0).is_some_and(|c| c.nodes.len() >= 2));
+        assert_eq!(ended.direction_of(0.0), Direction::Behind);
+        assert_eq!(ended.reach(Direction::Ahead, 1.0), (0.0, Some(DomainLimit::Singular)));
         let d = ended.domain(-1.0, 1.0);
         assert_eq!(
             (d.range, d.end),
@@ -3951,7 +3400,7 @@ mod tests {
 
     /// The line x = z, y = 0 where the plane y = 0 cuts the cone of half angle π/4 about z with its apex at the
     /// origin, from its seed (1, 0, 1); ahead it ends at the apex, where the cone is singular.
-    fn line_to_the_apex_of_a_cone() -> IntersectionCurve {
+    fn line_to_the_apex_of_a_cone() -> TracedBranch {
         let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         let plane = Surface::Plane(Plane::new(
             Frame::new(Vec3::ZERO, Vec3::Y, Vec3::Z).expect("not parallel"),
@@ -3964,11 +3413,11 @@ mod tests {
             uv_a: uv(&plane),
             uv_b: uv(&cone),
         };
-        IntersectionCurve::new(SurfacePair::new(plane, cone, Some(Side::A)), seed, false)
+        TracedBranch::new(SurfacePair::new(plane, cone, Some(Side::A)), seed, false)
     }
 
     /// The reach of the line to the apex ahead: its end.
-    fn end_of_the_reach(curve: &IntersectionCurve) -> f64 {
+    fn end_of_the_reach(curve: &TracedBranch) -> f64 {
         let d = curve.domain(-1.0, 2.0);
         assert_eq!(
             d.end,
@@ -3979,12 +3428,17 @@ mod tests {
     }
 
     #[test]
-    fn the_defined_reach_ends_with_the_branch() {
+    fn the_data_up_to_the_end_of_the_reach_end_there_with_its_reason() {
         let curve = line_to_the_apex_of_a_cone();
         let t1 = end_of_the_reach(&curve);
-        assert_eq!(curve.defined_reach(t1 - 1.0, 1000.0, false), Some((t1 - 1.0, t1)));
-        // The range it gives can be asked of the curve, which aborts beyond the reach.
-        assert!(!curve.spans(t1 - 1.0, t1).is_empty());
+        let data = curve
+            .curves(t1 - 1.0, t1, [DomainLimit::EndOfData, DomainLimit::Pole])
+            .expect("regular");
+        let d = pm_geometry::CurveEval::domain(&data.curve, f64::NEG_INFINITY, f64::INFINITY);
+        assert_eq!(
+            (d.range, d.end),
+            (Some(Range::new(t1 - 1.0, t1)), Some(DomainLimit::Pole))
+        );
     }
 
     #[test]
@@ -4006,20 +3460,23 @@ mod tests {
         let beside = t1.next_up().next_up();
         assert!(beside > t1 && same_parameter(beside, t1));
         assert_eq!(curve.eval(beside), curve.eval(t1));
-        assert_eq!(curve.uv(Side::A, beside), curve.uv(Side::A, t1));
-        assert_eq!(curve.derivatives(beside, 2), curve.derivatives(t1, 2));
+        assert_eq!(curve.joint(beside, 2), curve.joint(t1, 2));
         // The seed of a branch whose chunk ahead has no pieces is its end ahead: a parameter just above it is the
         // seed.
         let ended = line_of_a_plane_and_a_cylinder();
-        assert!(ended.branch.pieces_ahead.get(0, |_| None).is_none());
+        assert!(ended.pieces_ahead.get(0, |_| None).is_none());
         assert_eq!(ended.eval(PARAMETER_RESOLUTION / 2.0), ended.eval(0.0));
     }
 
     #[test]
-    #[should_panic(expected = "lies beyond the reach of the intersection curve")]
+    #[should_panic(expected = "lies beyond the reach of the branch")]
     fn a_parameter_beyond_the_end_of_the_reach_by_more_than_the_resolution_is_a_bug() {
         let curve = line_to_the_apex_of_a_cone();
         let t1 = end_of_the_reach(&curve);
         let _ = curve.eval(t1 + 1e-3);
     }
 }
+
+#[cfg(test)]
+#[path = "march_tests.rs"]
+mod scenarios;

@@ -18,7 +18,7 @@ use crate::line::Line;
 use crate::test_support::plane;
 
 /// How close the fit comes to the closed form: its accuracy, doubled for the error between the places of measurement.
-const FIT_MATCH: f64 = 2.0 * crate::FIT_ACCURACY;
+const FIT_MATCH: f64 = 2.0 * pm_numerics::FIT_ACCURACY;
 
 /// How close an exact cross section comes to the closed form: the target of Newton.
 const SECTION_MATCH: f64 = LINEAR_RESOLUTION / TARGET_DIVISOR;

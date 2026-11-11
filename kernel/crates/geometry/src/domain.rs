@@ -11,17 +11,16 @@
 use pm_numerics::{Box2, Comparison, Range, Vec2, classify, compare_parameters};
 
 use crate::eval::SurfaceEval;
-use crate::intersection_curve::MARCH_STEPS_PER_SPAN;
 use crate::surface::Surface;
 
 /// How many spans of a surface ([`SurfaceEval::span_widths`]) the window about the start of a search near it reaches in
-/// each direction, within which the ends of the surface bound the search ([`Surface::search_window`]): as far as a step
-/// of tracing moves the parameters of each surface at most, 1 / [`MARCH_STEPS_PER_SPAN`] of a span. The corrector of a
-/// step moves its point by at most [`crate::MARCH_TARGET_ANGLE`] times the step from its start, the predictor, so the
-/// solution lies within a tenth of the window; the rest is room for the path of Newton to it. A larger window would
-/// see no other end for such a search, but on a blend surface fitted in one span over its edge it would reach two edge
-/// lengths beyond the edge. Depends on [`MARCH_STEPS_PER_SPAN`].
-pub const SEARCH_WINDOW_SPANS: f64 = 1.0 / MARCH_STEPS_PER_SPAN;
+/// each direction, within which the ends of the surface bound the search ([`Surface::search_window`]): half a span, as
+/// far as a step of the tracing of an intersection moves the parameters of each surface at most (it crosses a span in
+/// two steps at least). The corrector of such a step moves its point by at most a tenth of the step from its start, the
+/// predictor, so the solution lies within a tenth of the window; the rest is room for the path of Newton to it. A
+/// larger window would see no other end for such a search, but on a blend surface fitted in one span over its edge it
+/// would reach two edge lengths beyond the edge. Depends on nothing else: the tracing keeps its steps within it.
+pub const SEARCH_WINDOW_SPANS: f64 = 0.5;
 
 /// Why the range of a surface or a curve ends at a side.
 ///
@@ -47,11 +46,6 @@ pub enum DomainLimit {
     /// around from the other end of its range: beyond, it would only repeat itself. Its creator builds such a branch
     /// closed; an open one ends there, so that tracing ends on every branch and every blend.
     Loop,
-    /// A branch of an intersection curve has run the most chunks of its guide in one direction
-    /// ([`crate::MAX_GUIDE_CHUNKS`]), far longer than any edge of a body, without another end: it winds within the
-    /// model space without coming back to its seed in both parameter planes, e.g. on the extension of a surface that
-    /// repeats itself without a period. It ends there, so that tracing ends on every branch.
-    Length,
     /// A blend surface has no cross section beyond: the edge is more tightly curved than the radius, the radius changes
     /// faster than the centre moves, or the radius no longer fits between the supports.
     NoSection,

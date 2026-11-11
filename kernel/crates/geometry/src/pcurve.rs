@@ -11,7 +11,6 @@ use crate::derivatives::PCurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::ellipse2::Ellipse2;
 use crate::eval::{PCurveEval, SurfaceEval};
-use crate::intersection_curve::IntersectionPCurve;
 use crate::line2::Line2;
 use crate::nurbs::NurbsCurve2;
 use crate::sinusoid2::Sinusoid2;
@@ -35,8 +34,6 @@ pub enum PCurve {
     Sinusoid2(Sinusoid2),
     /// A NURBS curve, shared.
     Nurbs2(std::sync::Arc<NurbsCurve2>),
-    /// A side of an intersection curve.
-    Intersection(IntersectionPCurve),
 }
 
 /// Forwards a method to the variant.
@@ -48,7 +45,6 @@ macro_rules! each {
             PCurve::Ellipse2($c) => $body,
             PCurve::Sinusoid2($c) => $body,
             PCurve::Nurbs2($c) => $body,
-            PCurve::Intersection($c) => $body,
         }
     };
 }
@@ -158,13 +154,13 @@ impl fmt::Display for PCurve {
             PCurve::Ellipse2(e) => write!(f, "ellipse2 a={} b={}", e.major(), e.minor()),
             PCurve::Sinusoid2(s) => write!(f, "sinusoid2 w={} a={} b={}", s.rate(), s.wave().0, s.wave().1),
             PCurve::Nurbs2(c) => write!(f, "{c}"),
-            PCurve::Intersection(c) => write!(f, "side {:?} of the {}", c.side(), c.curve()),
         }
     }
 }
 
 impl BitHash for PCurve {
-    /// The number of the variant in the order of declaration, then the variant.
+    /// The number of the variant, then the variant. A number is never given to another variant: 5 was the side of an
+    /// intersection curve, whose curves in the parameter planes are NURBS curves now.
     fn bit_hash<H: Hasher>(&self, state: &mut H) {
         let variant: u32 = match self {
             PCurve::Line2(_) => 0,
@@ -172,7 +168,6 @@ impl BitHash for PCurve {
             PCurve::Ellipse2(_) => 2,
             PCurve::Sinusoid2(_) => 3,
             PCurve::Nurbs2(_) => 4,
-            PCurve::Intersection(_) => 5,
         };
         variant.bit_hash(state);
         each!(self, x => x.bit_hash(state));

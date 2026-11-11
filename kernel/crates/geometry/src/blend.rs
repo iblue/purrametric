@@ -27,7 +27,6 @@ use crate::curve_support::CurveSupport;
 use crate::cylinder::Cylinder;
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
 use crate::frame::{Frame, Frame2};
-use crate::intersection_curve::CORRECTOR_TARGET;
 use crate::line::Line;
 use crate::line2::Line2;
 use crate::pcurve::PCurve;
@@ -38,6 +37,7 @@ use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::torus::Torus;
 use crate::wave::{Wave, WaveZeros};
+use pm_numerics::CORRECTOR_TARGET;
 
 /// How near the axis of a folded blend the centre of its ball or a contact point lies on it: half the linear
 /// resolution. On the axis the torus is taken for a sphere and its circle of contact for a pole, one object for what
@@ -649,7 +649,7 @@ impl Symmetry {
                     f.x().cross(f.y()),
                 )))
             }
-            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => None,
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => None,
         }
     }
 
@@ -2988,8 +2988,8 @@ mod tests {
     }
     use crate::cone::Cone;
     use crate::eval::PCurveEval;
-    use crate::fit::FIT_ACCURACY;
     use crate::test_support::plane;
+    use pm_numerics::FIT_ACCURACY;
 
     const R: f64 = 2.0;
 
@@ -3180,13 +3180,13 @@ mod tests {
         for (i, side) in [SupportSide::Left, SupportSide::Right].into_iter().enumerate() {
             let contact = b.contact(side, 0.0, TAU).expect("fits");
             assert!(matches!(contact.on_support, PCurve::Nurbs2(_)), "a fit, not an isoline");
-            assert!(contact.deviation <= crate::FIT_ACCURACY, "{}", contact.deviation);
+            assert!(contact.deviation <= pm_numerics::FIT_ACCURACY, "{}", contact.deviation);
             for k in 0..=64 {
                 let u = TAU * f64::from(k) / 64.0 - 1.0;
                 let p = contact.curve.eval(u);
                 let on = contact.on_support.eval(u);
                 assert!(
-                    supports[i].eval(on.x, on.y).dist(p) <= crate::FIT_ACCURACY,
+                    supports[i].eval(on.x, on.y).dist(p) <= pm_numerics::FIT_ACCURACY,
                     "the curve on the support at {u}"
                 );
                 let s = contact.on_blend.eval(u);
@@ -3221,12 +3221,12 @@ mod tests {
                         .ok_or(SolveError::NotConverged)
                 })
                 .expect("fits");
-            assert!(error <= crate::FIT_ACCURACY, "{error}");
+            assert!(error <= pm_numerics::FIT_ACCURACY, "{error}");
             for k in 0..=64 {
                 let u = TAU * f64::from(k) / 64.0;
                 let (a, f) = (contact.on_support.eval(u), fit.eval(u));
                 let gap = supports[i].eval(a.x, a.y).dist(supports[i].eval(f.x, f.y));
-                assert!(gap <= crate::FIT_ACCURACY, "{gap} at {u}");
+                assert!(gap <= pm_numerics::FIT_ACCURACY, "{gap} at {u}");
             }
         }
     }
@@ -3526,7 +3526,6 @@ mod tests {
             Surface::Plane(crate::Plane::new(frame)),
             PCurve::Circle2(Circle2::new(crate::Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), 19.0)),
             range,
-            || unreachable!("a circle has no window"),
         )
     }
 

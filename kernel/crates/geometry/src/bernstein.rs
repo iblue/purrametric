@@ -741,6 +741,59 @@ impl<P: VectorSpace> Segment<P> {
     }
 }
 
+impl<P: InnerProductSpace> Segment<P> {
+    /// Where the regularity of the piece (its derivative vanishes nowhere over [t0, t1]) stays unproven: none where the
+    /// coefficients of the numerator of its derivative ([`Segment::derivative_coefficients`]) are all non-zero and lie
+    /// in a cone below π/2, or both halves are regular, down to [`crate::REGULARITY_MAX_DEPTH`] halvings; otherwise the
+    /// middle of the first part that stays unproven. A zero coefficient fails even where the others form a cone: at an
+    /// end of the piece it alone carries the derivative, which vanishes there (a cusp at a boundary of halving).
+    ///
+    /// # Returns
+    /// None where the piece is proven regular; else the middle of the first part, in the parameter of the piece, whose
+    /// regularity stays unproven.
+    ///
+    /// # Cost
+    /// The cone of the coefficients of the derivative, O(degree); halving only where the derivative turns by almost
+    /// π/2 within the piece.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Segment;
+    /// use pm_numerics::Vec2;
+    ///
+    /// // A quadratic that runs out and back: its derivative vanishes at the middle.
+    /// let back = Segment::polynomial(0.0, 2.0, &[Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 0.0)]);
+    /// assert!(back.unproven_regularity().is_some());
+    /// let on = Segment::polynomial(0.0, 2.0, &[Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.1), Vec2::new(2.0, 0.0)]);
+    /// assert_eq!(on.unproven_regularity(), None);
+    /// ```
+    pub fn unproven_regularity(&self) -> Option<f64> {
+        self.unproven_below(0)
+    }
+
+    /// [`Segment::unproven_regularity`] of a piece `depth` halvings deep.
+    fn unproven_below(&self, depth: usize) -> Option<f64> {
+        let (coefficients, n) = self.derivative_coefficients();
+        let all_present = coefficients[..n].iter().all(|c| {
+            compare_exact(
+                c.dot(*c),
+                0.0,
+                "a squared length as computed: only a coefficient of length 0 is missing",
+            ) == Ordering::Greater
+        });
+        if all_present && coefficient_cone(coefficients[..n].iter().copied()).is_some() {
+            return None;
+        }
+        let middle = (self.t0 + self.t1) / 2.0;
+        if depth == crate::nurbs::REGULARITY_MAX_DEPTH {
+            return Some(middle);
+        }
+        self.subdivided(self.t0, middle)
+            .unproven_below(depth + 1)
+            .or_else(|| self.subdivided(middle, self.t1).unproven_below(depth + 1))
+    }
+}
+
 impl<P: VectorSpace> Segment<P> {
     /// Bounds of |C⁽ᵏ⁾| over the part [a, b] of the piece for k = 0 … K − 1 (entry k) in the seminorm `norm` of the
     /// ranges of the coordinates of a vector, the value moved by `shift`. A piece that is not rational: the

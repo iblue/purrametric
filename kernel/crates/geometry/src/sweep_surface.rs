@@ -488,7 +488,7 @@ impl SweepSurface {
                 Some(self.curve_on(Surface::Torus(Torus::new(frame, major, radial)), pcurve))
             }
             Curve::Ellipse(_) | Curve::Nurbs(_) => general(),
-            Curve::Intersection(_) | Curve::Surface(_) => unreachable!("the spine is no such curve"),
+            Curve::Surface(_) => unreachable!("the spine is no such curve"),
         }
     }
 
@@ -546,7 +546,7 @@ impl SweepMotion {
         match &spine {
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {}
             Curve::Nurbs(n) => assert!(!n.is_rational(), "the spine of a sweep is no rational NURBS curve"),
-            Curve::Intersection(_) | Curve::Surface(_) => {
+            Curve::Surface(_) => {
                 panic!("the spine of a sweep is a line, a circle, an ellipse or a NURBS curve, got {spine}")
             }
         }
@@ -709,7 +709,7 @@ impl SweepMotion {
             Curve::Line(_) | Curve::Circle(_) => {
                 return self.spine.arc_length_from(self.at, v, order).expect(CONVERGES);
             }
-            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => {}
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => {}
         }
         if let Some(period) = self.spine.period() {
             let n = periods_from(v, self.at, period);
@@ -978,7 +978,7 @@ impl SweepMotion {
                 .signed_curvature_range(a, b, self.binormal)
                 .map_or(f64::INFINITY, Range::largest_magnitude),
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => 0.0,
-            Curve::Intersection(_) | Curve::Surface(_) => unreachable!("the spine is no such curve"),
+            Curve::Surface(_) => unreachable!("the spine is no such curve"),
         };
         let fastest = larger_exact(
             rate,

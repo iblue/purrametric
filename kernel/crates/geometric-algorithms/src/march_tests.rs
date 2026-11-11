@@ -1,25 +1,51 @@
-//! Tests of the intersection curve: tracing, the pieces, the ends of a branch and the views on it (swapped,
-//! transformed, the curves in the parameter planes).
+//! Tests of tracing a branch: the corrector, the guide, the pieces, the ends of a branch and its data.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
-use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{
-    BitHash, Box2, Comparison, LINEAR_RESOLUTION, Range, SolveError, StableHasher, Transform, Vec2, Vec3, cbrt,
-    compare_parameters, sqrt, tan,
+use pm_geometry::{
+    AnalyticSurface, Circle, Cone, Curve, CurveEval, Cylinder, ExtrusionSurface, Frame, KnotVector, Line, NurbsSurface,
+    PCurve, PCurveEval, PIECE_DEGREE, Plane, Sphere, SweepSurface, Torus, Twist,
 };
+use pm_numerics::{Box2, CORRECTOR_TARGET, FIT_ACCURACY, cbrt, sqrt, tan};
 
-use crate::test_support::{
-    check_curve_derivative_bound, check_curve_derivatives, check_pcurve_derivative_bound, motion, reflection,
-    winding_ellipse,
-};
-use crate::{
-    AnalyticSurface, CORRECTOR_TARGET, Circle, Condition, Cone, Curve, CurveDomain, CurveEval, Cylinder, Direction,
-    DomainLimit, ExtrusionSurface, FIT_ACCURACY, Frame, GuidePoint, IntersectionCurve, KnotVector, Line,
-    MARCH_MAX_ANGLE, MARCH_TARGET_ANGLE, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, Side, Sphere, Surface,
-    SurfaceEval, SurfacePair, SweepSurface, Torus, TouchZone, Twist,
-};
+use super::*;
+
+/// (u, v) of the pieces of `branch` at t on the surface of `side`.
+fn uv_on(branch: &TracedBranch, side: Side, t: f64) -> Vec2 {
+    let j = branch.joint(t, 0)[0];
+    match side {
+        Side::A => j.a,
+        Side::B => j.b,
+    }
+}
+
+/// The point of the pieces of `branch` at t with its derivatives up to `order`.
+fn derivatives_on(branch: &TracedBranch, t: f64, order: usize) -> [Vec3; MAX_DERIVATIVE_ORDER + 1] {
+    branch.joint(t, order).map(|j| j.xyz)
+}
+
+/// Step of the central difference quotients of [`check_derivatives`].
+const STEP: f64 = 1e-5;
+
+/// Accepted error of a central difference against the derivative of a piece, relative to the size of the values: the
+/// quotient has an error of the order STEP² plus the rounding over STEP.
+const DIFFERENCE_MATCH: f64 = 1e-6;
+
+/// The first and second derivatives of the pieces of `branch` at t against central differences of the points and of
+/// the first derivatives.
+fn check_derivatives(branch: &TracedBranch, t: f64) {
+    let d = derivatives_on(branch, t, 2);
+    let (before, after) = (derivatives_on(branch, t - STEP, 1), derivatives_on(branch, t + STEP, 1));
+    for k in 1..=2 {
+        let difference = (after[k - 1] - before[k - 1]) * (1.0 / (2.0 * STEP));
+        assert!(
+            difference.dist(d[k]) <= DIFFERENCE_MATCH * (1.0 + d[k].length()),
+            "derivative {k} at {t}: {:?} against {difference:?}",
+            d[k]
+        );
+    }
+}
 
 /// The cup and the tool of a part that did not build: a cylinder of radius 50 about the z axis and one of radius 36
 /// about the x axis, 24.61 off the first axis in y. They meet in one loop through (0, −50, ±z).
@@ -68,11 +94,11 @@ fn through(t0: f64, t1: f64, i: usize, n: usize) -> f64 {
 }
 
 /// Asserts that the curve, both surfaces at its curves in the parameter planes and the exact point agree at t.
-fn assert_on_both(curve: &IntersectionCurve, t: f64) {
+fn assert_on_both(curve: &TracedBranch, t: f64) {
     let p = curve.eval(t);
     for side in [Side::A, Side::B] {
-        let uv = curve.uv(side, t);
-        let on = curve.surface(side).eval(uv.x, uv.y);
+        let uv = uv_on(&curve, side, t);
+        let on = curve.pair.surface(side).eval(uv.x, uv.y);
         assert!(on.dist(p) <= 2.0 * FIT_ACCURACY, "{side:?} at {t}: {}", on.dist(p));
     }
     let exact = curve.exact(t).expect("the corrector converges on the branch");
@@ -154,7 +180,7 @@ fn a_corrector_held_in_windows_finds_the_point_within_them_and_none_beyond() {
 fn an_open_branch_around_a_loop_ends_at_its_seed() {
     let (a, b) = crossed();
     let pair = SurfacePair::new(a, b, Some(Side::A));
-    let curve = IntersectionCurve::new(
+    let curve = TracedBranch::new(
         pair,
         seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
         false,
@@ -183,7 +209,7 @@ fn a_closed_branch_is_periodic_and_lies_on_both_surfaces() {
     let (a, b) = crossed();
     let pair = SurfacePair::new(a, b, Some(Side::A));
     let start = seed(&pair, crossed_start());
-    let curve = IntersectionCurve::new(pair, start, true);
+    let curve = TracedBranch::new(pair, start, true);
     let p = curve.period().expect("a closed branch has a period");
     assert!(p > 100.0, "the loop is long, got {p}");
     for i in 0..=60 {
@@ -192,15 +218,15 @@ fn a_closed_branch_is_periodic_and_lies_on_both_surfaces() {
     // Periodic in space and, without winding, in both parameter planes.
     assert!(curve.eval(0.3).dist(curve.eval(0.3 + p)) < 1e-9);
     assert!(curve.eval(-0.3).dist(curve.eval(p - 0.3)) < 1e-9);
-    assert!((curve.uv(Side::B, 1.0) - curve.uv(Side::B, 1.0 + p)).length() < 1e-9);
+    assert!((uv_on(&curve, Side::B, 1.0) - uv_on(&curve, Side::B, 1.0 + p)).length() < 1e-9);
     // C2 across the seam and across the chunks.
-    let before = curve.derivatives(p - 1e-9, 2);
-    let after = curve.derivatives(1e-9, 2);
+    let before = derivatives_on(&curve, p - 1e-9, 2);
+    let after = derivatives_on(&curve, 1e-9, 2);
     for k in 0..3 {
-        assert!(before.at(k).dist(after.at(k)) < 1e-5, "derivative {k} at the seam");
+        assert!(before[k].dist(after[k]) < 1e-5, "derivative {k} at the seam");
     }
     for t in [0.5, 17.0, 60.0, p - 2.0] {
-        check_curve_derivatives(&curve, t);
+        check_derivatives(&curve, t);
     }
     assert_eq!(curve.domain(-1e9, 1e9), CurveDomain::unlimited(-1e9, 1e9));
 }
@@ -210,7 +236,7 @@ fn the_guide_turns_little_per_step_and_starts_at_the_seed() {
     let (a, b) = crossed();
     let pair = SurfacePair::new(a, b, Some(Side::A));
     let start = seed(&pair, crossed_start());
-    let curve = IntersectionCurve::new(pair, start, true);
+    let curve = TracedBranch::new(pair, start, true);
     let chunk = curve.guide_chunk(Direction::Ahead, 0).expect("a first chunk");
     assert_eq!(chunk.nodes()[0].point(), start);
     for w in chunk.nodes().windows(2) {
@@ -233,7 +259,7 @@ fn a_branch_through_the_pole_of_a_sphere_ends_there() {
     let sphere = Surface::Sphere(Sphere::new(frame, 3.0));
     let pair = SurfacePair::new(plane, sphere, Some(Side::A));
     let start = seed(&pair, Vec3::new(3.0, 0.0, 0.1));
-    let curve = IntersectionCurve::new(pair, start, false);
+    let curve = TracedBranch::new(pair, start, false);
     let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
     assert_eq!((d.start, d.end), (Some(DomainLimit::Pole), Some(DomainLimit::Pole)));
     // From the equator to each pole is a quarter of the great circle.
@@ -262,7 +288,7 @@ fn a_branch_through_the_pole_of_a_sphere_ends_there() {
         (d.range.expect("a branch").lo(), d.range.expect("a branch").lo() + step),
         (d.range.expect("a branch").hi(), d.range.expect("a branch").hi() - step),
     ] {
-        let (at, near) = (curve.uv(Side::B, end), curve.uv(Side::B, inner));
+        let (at, near) = (uv_on(&curve, Side::B, end), uv_on(&curve, Side::B, inner));
         assert!(
             (at.x - near.x).abs() < 1e-6,
             "u {} at the pole, {} beside it",
@@ -297,7 +323,7 @@ fn zones_of_touch_take_the_foot_of_the_guide_and_belong_to_the_definition() {
     let (cup, tool) = crossed();
     let pair = SurfacePair::new(cup, tool, Some(Side::A));
     let start = seed(&pair, crossed_start());
-    let open = IntersectionCurve::new(pair, start, false);
+    let open = TracedBranch::new(pair, start, false);
     assert_eq!(open.touch_zones(), [None, None]);
     let zones = [
         Some(TouchZone { length: 0.5, end: None }),
@@ -308,12 +334,7 @@ fn zones_of_touch_take_the_foot_of_the_guide_and_belong_to_the_definition() {
     ];
     let zoned = open.with_touch_zones(zones);
     assert_eq!(zoned.touch_zones(), zones);
-    let hash = |c: &IntersectionCurve| {
-        let mut h = StableHasher::new();
-        c.bit_hash(&mut h);
-        h.finish()
-    };
-    assert_ne!(hash(&open), hash(&zoned), "the zones belong to the definition");
+    assert!(open != zoned, "the zones belong to the definition");
     // The surfaces cut across here, so the foot of the guide lies on the intersection within the fit as well: the
     // special case (the foot) against the general one (the corrector).
     let d = zoned.domain(f64::NEG_INFINITY, f64::INFINITY);
@@ -328,6 +349,7 @@ fn zones_of_touch_take_the_foot_of_the_guide_and_belong_to_the_definition() {
         let exact = zoned.exact(t).expect("the foot converges");
         assert!(
             zoned
+                .pair
                 .surface(Side::A)
                 .eval(exact.uv_a.x, exact.uv_a.y)
                 .dist(exact.position)
@@ -339,13 +361,13 @@ fn zones_of_touch_take_the_foot_of_the_guide_and_belong_to_the_definition() {
 /// The lobe of the figure eight of a torus (R = 3, r = 1) about z and a cylinder of radius 2 + `gap` about the
 /// parallel axis through (2, 0, 0), traced from a point on it with both ends fixed at the crossing (4, 0, 0), where
 /// the cylinder touches the outside of the tube for `gap` = 0; with the domain of the curve.
-fn lobe_to_the_crossing(gap: f64) -> (IntersectionCurve, CurveDomain) {
+fn lobe_to_the_crossing(gap: f64) -> (TracedBranch, CurveDomain) {
     // The reach of the crossing, beyond the vertex √(2 · gap / |λ|) ≈ 2·10⁻³ of the hyperbola for |gap| = 10⁻⁶.
     lobe_with_zone(gap, 0.05)
 }
 
 /// [`lobe_to_the_crossing`] with zones of the length `length`.
-fn lobe_with_zone(gap: f64, length: f64) -> (IntersectionCurve, CurveDomain) {
+fn lobe_with_zone(gap: f64, length: f64) -> (TracedBranch, CurveDomain) {
     let axis = |origin: Vec3| Frame::new(origin, Vec3::Z, Vec3::X).expect("not parallel");
     let torus = Surface::Torus(Torus::new(axis(Vec3::ZERO), 3.0, 1.0));
     let cylinder = Surface::Cylinder(Cylinder::new(axis(Vec3::new(2.0, 0.0, 0.0)), 2.0 + gap));
@@ -360,7 +382,7 @@ fn lobe_with_zone(gap: f64, length: f64) -> (IntersectionCurve, CurveDomain) {
     // On the lobe at the angle 0.5 about the axis of the cylinder.
     let start = seed(&pair, Vec3::new(3.755, 0.959, 0.483));
     let zone = Some(TouchZone { length, end: Some(end) });
-    let curve = IntersectionCurve::new(pair, start, false).with_touch_zones([zone, zone]);
+    let curve = TracedBranch::new(pair, start, false).with_touch_zones([zone, zone]);
     let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
     (curve, d)
 }
@@ -371,14 +393,14 @@ fn a_zone_of_touch_holds_the_parameters_next_to_its_end_and_no_others() {
     let (curve, d) = lobe_with_zone(0.0, length);
     let range = d.range.expect("a branch");
     let (lo, hi) = (range.lo(), range.hi());
-    assert!(curve.in_touch_zone(lo + length / 4.0));
-    assert!(curve.in_touch_zone(hi - length / 4.0));
-    assert!(!curve.in_touch_zone((lo + hi) / 2.0));
+    assert!(curve.in_zone(lo + length / 4.0));
+    assert!(curve.in_zone(hi - length / 4.0));
+    assert!(!curve.in_zone((lo + hi) / 2.0));
     // A curve without zones has none to hold anything.
     let (cup, tool) = crossed();
     let pair = SurfacePair::new(cup, tool, Some(Side::A));
     let start = seed(&pair, crossed_start());
-    assert!(!IntersectionCurve::new(pair, start, false).in_touch_zone(0.0));
+    assert!(!TracedBranch::new(pair, start, false).in_zone(0.0));
 }
 
 #[test]
@@ -416,9 +438,9 @@ fn a_guide_ends_at_the_fixed_end_of_its_zone_also_where_it_passes_it() {
         // Into the end along the tangent of its last node: the pieces stay on both surfaces within the tolerance of
         // the zone.
         assert!(
-            curve.deviation(d.range.expect("a branch").lo(), d.range.expect("a branch").hi()) <= 1e-5,
+            curve.deviation_over(d.range.expect("a branch").lo(), d.range.expect("a branch").hi()) <= 1e-5,
             "{gap}: {}",
-            curve.deviation(d.range.expect("a branch").lo(), d.range.expect("a branch").hi())
+            curve.deviation_over(d.range.expect("a branch").lo(), d.range.expect("a branch").hi())
         );
     }
 }
@@ -453,9 +475,9 @@ fn a_step_of_tracing_does_not_jump_into_the_zone_of_a_fixed_end() {
         assert!(curve.eval(t).dist(crossing) <= LINEAR_RESOLUTION);
     }
     assert!(
-        curve.deviation(d.range.expect("a branch").lo(), d.range.expect("a branch").hi()) <= 1e-5,
+        curve.deviation_over(d.range.expect("a branch").lo(), d.range.expect("a branch").hi()) <= 1e-5,
         "{}",
-        curve.deviation(d.range.expect("a branch").lo(), d.range.expect("a branch").hi())
+        curve.deviation_over(d.range.expect("a branch").lo(), d.range.expect("a branch").hi())
     );
 }
 
@@ -466,27 +488,7 @@ fn a_closed_branch_has_no_zones_of_touch() {
     let pair = SurfacePair::new(cup, tool, Some(Side::A));
     let start = seed(&pair, crossed_start());
     let zone = TouchZone { length: 1.0, end: None };
-    let _ = IntersectionCurve::new(pair, start, true).with_touch_zones([Some(zone), None]);
-}
-
-#[test]
-fn a_branch_that_winds_without_coming_back_to_its_seed_ends_after_the_most_chunks() {
-    // The branch winds around an ellipse without coming back to its seed in the parameters and stays within the
-    // model space ([`winding_ellipse`]), so only the bound on its chunks ends it.
-    let ellipse = winding_ellipse();
-    assert_eq!(ellipse.a().periods(), (None, None));
-    let d = ellipse.domain(0.0, f64::INFINITY);
-    assert_eq!(d.end, Some(DomainLimit::Length));
-    let last = ellipse
-        .guide_chunk(Direction::Ahead, crate::MAX_GUIDE_CHUNKS - 1)
-        .expect("the last chunk");
-    assert_eq!(last.limit(), Some(DomainLimit::Length));
-    assert!(ellipse.guide_chunk(Direction::Ahead, crate::MAX_GUIDE_CHUNKS).is_none());
-    // Turn after turn on the same ellipse in space, u 2 further each turn.
-    let end = last.nodes()[last.nodes().len() - 1];
-    assert!((end.position.z - 1.0 - end.position.x / 5.0).abs() < CORRECTOR_TARGET);
-    assert!((end.position.x * end.position.x + end.position.y * end.position.y - 9.0).abs() < 1e-6);
-    assert!(end.uv_a.x.abs() > 100.0, "{:?}", end.uv_a);
+    let _ = TracedBranch::new(pair, start, true).with_touch_zones([Some(zone), None]);
 }
 
 #[test]
@@ -501,7 +503,7 @@ fn an_unbounded_branch_ends_at_the_model_extent() {
         Some(Side::A),
     );
     let start = seed(&pair, Vec3::new(1.0, 1.7, 0.0));
-    let line = IntersectionCurve::new(pair, start, false);
+    let line = TracedBranch::new(pair, start, false);
     let d = line.domain(f64::NEG_INFINITY, f64::INFINITY);
     assert_eq!(
         (d.start, d.end),
@@ -544,14 +546,14 @@ fn a_straight_branch_is_traced_in_steps_short_enough_that_its_points_near_the_se
     let start = pair
         .correct(near, tangent, Vec2::new(4.0, at), on_plane)
         .expect("the point lies on both surfaces");
-    let line = IntersectionCurve::new(pair, start, false);
-    let plane = Arc::new(line).pcurve(Side::B);
+    let line = TracedBranch::new(pair, start, false);
+    let plane = |t: f64| uv_on(&line, Side::B, t);
     let (t0, t1) = (-0.6, 0.0);
-    let (a, b) = (plane.eval(t0), plane.eval(t1));
+    let (a, b) = (plane(t0), plane(t1));
     for k in 0..=60 {
         let t = t0 + (t1 - t0) * f64::from(k) / 60.0;
         let straight = a + (b - a) * ((t - t0) / (t1 - t0));
-        let off = (plane.eval(t) - straight).length();
+        let off = (plane(t) - straight).length();
         assert!(off < 1e-12, "at t = {t} the curve on the plane lies {off} off its line");
     }
 }
@@ -594,7 +596,7 @@ fn a_branch_past_the_axis_of_a_twisted_sweep_stays_on_its_sheet() {
     let start = pair
         .correct(near, tangent, Vec2::new(0.0, at), on_cap)
         .expect("the point lies on both surfaces");
-    let line = IntersectionCurve::new(pair, start, false);
+    let line = TracedBranch::new(pair, start, false);
     for direction in [Direction::Ahead, Direction::Behind] {
         let mut k = 0;
         while let Some(chunk) = line.guide_chunk(direction, k) {
@@ -638,13 +640,17 @@ fn a_winding_branch_moves_on_by_its_winding_in_the_parameter_planes() {
         Some(Side::A),
     );
     let start = seed(&pair, Vec3::new(3.0, 0.0, 4.0));
-    let curve = Arc::new(IntersectionCurve::new(pair, start, true));
+    let curve = TracedBranch::new(pair, start, true);
     let p = curve.period().expect("closed");
     assert!(
         (p - TAU * 3.0).abs() < ARC_DEVIATION * p,
         "the circle of radius 3, got {p}"
     );
-    let pcurve = PCurve::Intersection(curve.pcurve(Side::A));
+    let [a, _] = curve
+        .curves(0.0, p, [DomainLimit::EndOfData; 2])
+        .expect("regular")
+        .pcurves;
+    let pcurve = PCurve::Nurbs2(Arc::new(a));
     assert_eq!(
         pcurve.period(),
         None,
@@ -658,180 +664,12 @@ fn a_winding_branch_moves_on_by_its_winding_in_the_parameter_planes() {
         "the winding {winding:?} is the shift over a period"
     );
     for t in [0.0, 1.0, 9.0, p + 2.0] {
-        assert!(pcurve.eval_on(curve.a(), t).dist(curve.eval(t)) <= 2.0 * FIT_ACCURACY);
+        assert!(pcurve.eval_on(curve.pair.surface(Side::A), t).dist(curve.eval(t)) <= 2.0 * FIT_ACCURACY);
         let b = pcurve.bounding_box(t - 0.5, t + 0.5);
         assert!(b.contains(pcurve.eval(t)));
     }
     let shifted = pcurve.shifted(Vec2::new(-TAU, 0.0));
     assert!((shifted.eval(2.0) - pcurve.eval(2.0) - Vec2::new(-TAU, 0.0)).length() < 1e-12);
-}
-
-#[test]
-fn swapping_and_moving_the_curve_keeps_its_points() {
-    let (a, b) = crossed();
-    let pair = SurfacePair::new(a, b, Some(Side::A));
-    let curve = IntersectionCurve::new(
-        pair,
-        seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
-        true,
-    );
-    let swapped = curve.swapped();
-    for t in [0.0, 3.0, 40.0] {
-        assert_eq!(swapped.eval(t), curve.eval(t));
-        assert_eq!(swapped.uv(Side::A, t), curve.uv(Side::B, t));
-        assert_eq!(swapped.uv(Side::B, t), curve.uv(Side::A, t));
-    }
-    for t in [motion(), reflection()] {
-        let Curve::Intersection(moved) = curve.transformed(&t) else {
-            panic!("an intersection curve stays one");
-        };
-        for s in [0.0, 5.0, 77.0] {
-            assert!(moved.eval(s).dist(t.apply_point(curve.eval(s))) < 1e-9);
-            assert_eq!(moved.uv(Side::B, s), curve.uv(Side::B, s));
-            let uv = moved.uv(Side::A, s);
-            assert!(moved.a().eval(uv.x, uv.y).dist(moved.eval(s)) <= 2.0 * FIT_ACCURACY);
-            let exact = moved.exact(s).expect("on the branch");
-            assert!(exact.position.dist(moved.eval(s)) <= 2.0 * FIT_ACCURACY);
-        }
-        let b = moved.bounding_box(0.0, 50.0);
-        for i in 0..=20 {
-            assert!(b.contains(moved.eval(50.0 * i as f64 / 20.0)));
-        }
-    }
-    assert_eq!(
-        curve.transformed(&Transform::IDENTITY),
-        Curve::Intersection(Arc::new(curve.clone()))
-    );
-}
-
-#[test]
-fn boxes_cones_and_spans_hold_the_curve() {
-    let (a, b) = crossed();
-    let curve = IntersectionCurve::new(
-        SurfacePair::new(a, b, Some(Side::A)),
-        seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
-        true,
-    );
-    let (t0, t1) = (-20.0, 35.0);
-    let b = curve.bounding_box(t0, t1);
-    let cone = curve.tangent_cone(t0, t1);
-    for i in 0..=100 {
-        let t = t0 + (t1 - t0) * i as f64 / 100.0;
-        assert!(
-            b.contains(curve.eval(t)),
-            "{t}: {:?} beyond {b:?}, {}",
-            curve.eval(t),
-            b.distance_to(curve.eval(t))
-        );
-        let d = curve.derivative(t).normalized().expect("regular");
-        assert!(cone.contains(d) || cone.is_all());
-    }
-    let spans = curve.spans(t0, t1);
-    assert_eq!((spans[0], spans[spans.len() - 1]), (t0, t1));
-    assert!(spans.windows(2).all(|w| w[0] < w[1]));
-    let (s0, s1) = curve.span_at(3.0);
-    assert!(s0 <= 3.0 && 3.0 < s1 && s1 - s0 < 10.0);
-    assert!(spans.contains(&s0) && spans.contains(&s1), "a span of the spans");
-    let p = curve.period().expect("closed");
-    let length = curve.length(0.0, p).expect("converges");
-    assert!(
-        (length - p).abs() < ARC_DEVIATION * p,
-        "the parameter is about the arc length"
-    );
-    assert!(curve.deviation(t0, t1) <= FIT_ACCURACY);
-}
-
-#[test]
-fn the_spans_of_a_part_are_the_nodes_of_the_whole_inside_it() {
-    // The special case: only the nodes of the pieces over the range are visited. The general one: every node of the
-    // spans of a range around it that lies strictly inside the part, with the ends of the part.
-    let (a, b) = crossed();
-    let curve = IntersectionCurve::new(
-        SurfacePair::new(a, b, Some(Side::A)),
-        seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
-        true,
-    );
-    let whole = curve.spans(-20.0, 35.0);
-    for (t0, t1) in [
-        (-3.3, 4.1),
-        (0.0, 2.0),
-        (whole[2], whole[5]),
-        (7.25, 7.5),
-        (-20.0, 35.0),
-    ] {
-        let mut expected = vec![t0];
-        expected.extend(whole.iter().copied().filter(|&k| {
-            compare_parameters(k, t0) == Comparison::Greater && compare_parameters(k, t1) == Comparison::Less
-        }));
-        expected.push(t1);
-        assert_eq!(curve.spans(t0, t1), expected, "over [{t0}, {t1}]");
-    }
-}
-
-#[test]
-fn the_boxes_of_the_spans_in_a_parameter_plane_are_those_of_each_span() {
-    // The special case: one walk over the pieces. The general one: the box of each span on its own.
-    let (a, b) = crossed();
-    let curve = Arc::new(IntersectionCurve::new(
-        SurfacePair::new(a, b, Some(Side::A)),
-        seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
-        true,
-    ));
-    let period = curve.period().expect("closed");
-    for side in [Side::A, Side::B] {
-        let pcurve = curve.pcurve(side).shifted(Vec2::new(TAU, 0.0));
-        for (t0, t1) in [(-20.0, 35.0), (1.3, 2.9), (period - 3.0, period + 4.0)] {
-            let (spans, boxes) = pcurve.span_boxes(t0, t1);
-            assert_eq!(spans, pcurve.spans(t0, t1));
-            assert_eq!(boxes.len() + 1, spans.len());
-            for (w, b) in spans.windows(2).zip(&boxes) {
-                assert_eq!(*b, pcurve.bounding_box(w[0], w[1]), "over {w:?} on {side:?}");
-            }
-        }
-    }
-}
-
-#[test]
-fn a_span_from_node_to_node_has_the_box_and_the_bound_of_its_own_piece() {
-    // Each span of the loop of `crossed`: its box and the bound of its speed are those of a range strictly inside it,
-    // which meets its piece alone, the general case; neither reaches into the piece before or after it. A range of
-    // one node has the box of the piece before it, which holds the point. The box of a part of the span, of the
-    // Bézier points of the cut piece, holds the curve there and lies in the box of the span, which is that of its
-    // whole piece.
-    let (a, b) = crossed();
-    let curve = IntersectionCurve::new(
-        SurfacePair::new(a, b, Some(Side::A)),
-        seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
-        true,
-    );
-    let spans = curve.spans(-20.0, 35.0);
-    assert!(spans.len() > 4, "{spans:?}");
-    for w in spans[1..spans.len() - 1].windows(2) {
-        let inside = (through(w[0], w[1], 1, 4), through(w[0], w[1], 3, 4));
-        assert_eq!(
-            curve.bounding_box(w[0], w[1]),
-            curve.bounding_box(inside.0, inside.1),
-            "over {w:?}"
-        );
-        let (whole, cut) = (curve.part_box(w[0], w[1]), curve.part_box(inside.0, inside.1));
-        assert_eq!(whole, curve.bounding_box(w[0], w[1]), "over {w:?}");
-        assert_eq!(whole.union(&cut), whole, "over {w:?}");
-        assert!(cut.diagonal() < whole.diagonal(), "over {w:?}");
-        for i in 0..=8 {
-            let t = through(inside.0, inside.1, i, 8);
-            assert!(
-                cut.expanded(1e-12).contains(curve.eval(t)),
-                "{t} beyond the box of {inside:?}"
-            );
-        }
-        assert_eq!(
-            curve.derivative_bound(w[0], w[1]),
-            curve.derivative_bound(inside.0, inside.1),
-            "over {w:?}"
-        );
-        let node = curve.bounding_box(w[0], w[0]);
-        assert!(node.contains(curve.eval(w[0])), "at {}", w[0]);
-    }
 }
 
 #[test]
@@ -843,7 +681,7 @@ fn a_seed_off_the_surfaces_is_a_bug() {
         uv_a: Vec2::ZERO,
         uv_b: Vec2::ZERO,
     };
-    let result = std::panic::catch_unwind(|| IntersectionCurve::new(pair, off, false));
+    let result = std::panic::catch_unwind(|| TracedBranch::new(pair, off, false));
     assert!(result.is_err());
 }
 
@@ -937,18 +775,26 @@ fn the_piece_between_two_nodes_starts_and_ends_at_them_and_lies_in_the_hull_of_i
         Some(Side::A),
     );
     let start = seed(&pair, Vec3::new(3.0, 0.1, 0.0));
-    let curve = IntersectionCurve::new(pair, start, true);
+    let curve = TracedBranch::new(pair, start, true);
     let chunk = curve.guide_chunk(Direction::Ahead, 0).expect("a first chunk");
     let (n0, n1) = (chunk.nodes()[0], chunk.nodes()[1]);
-    assert_eq!(n0.interpolate(&n1, 0.0), n0.point());
-    assert!(n0.interpolate(&n1, 1.0).position.dist(n1.position) < 1e-12);
+    let interpolate = |s: f64| {
+        let [j, ..] = polynomial(&piece_polynomial(&n0, &n1), s, 0);
+        GuidePoint {
+            position: j.xyz,
+            uv_a: j.a,
+            uv_b: j.b,
+        }
+    };
+    assert_eq!(interpolate(0.0), n0.point());
+    assert!(interpolate(1.0).position.dist(n1.position) < 1e-12);
     let points = n0.uv_piece(&n1, Side::B);
     assert_eq!(points[0], n0.uv_b);
     assert!((points[points.len() - 1] - n1.uv_b).length() < 1e-12);
     let hull = pm_numerics::Box2::from_points(points);
     for i in 0..=16 {
         let s = i as f64 / 16.0;
-        let p = n0.interpolate(&n1, s);
+        let p = interpolate(s);
         assert!((p.position.length() - 3.0).abs() < 1e-9, "on the circle at {s}: {p:?}");
         assert!(
             p.position.dist(curve.eval(n0.t + s * (n1.t - n0.t))) < 1e-9,
@@ -969,7 +815,7 @@ fn a_step_of_constant_curvature_runs_at_its_full_width() {
         Some(Side::A),
     );
     let start = seed(&pair, Vec3::new(3.0, 0.1, 0.0));
-    let curve = IntersectionCurve::new(pair, start, true);
+    let curve = TracedBranch::new(pair, start, true);
     let chunk = curve.guide_chunk(Direction::Ahead, 0).expect("a first chunk");
     let nodes = chunk.nodes();
     // A step ends its width along the tangent, so it turns by asin θ. The last step closes on the seed and is shorter.
@@ -992,19 +838,19 @@ fn the_pieces_between_the_nodes_meet_the_circle_far_below_the_accuracy() {
         Some(Side::A),
     );
     let start = seed(&pair, Vec3::new(3.0, 0.1, 0.0));
-    let curve = IntersectionCurve::new(pair, start, true);
+    let curve = TracedBranch::new(pair, start, true);
     let period = curve.period().expect("a closed branch");
     assert!((period - TAU * 3.0).abs() < 1e-6, "{period}");
-    assert!(curve.deviation(0.0, period) <= FIT_ACCURACY);
+    assert!(curve.deviation_over(0.0, period) <= FIT_ACCURACY);
     for i in 0..=997 {
         let t = period * i as f64 / 997.0;
         let p = curve.eval(t);
         assert!((p.length() - 3.0).abs() < 1e-9 && p.z.abs() < 1e-12, "at {t}: {p:?}");
-        let on_plane = curve.uv(Side::A, t);
+        let on_plane = uv_on(&curve, Side::A, t);
         assert!((on_plane.length() - 3.0).abs() < 1e-9, "at {t}: {on_plane:?}");
-        let on_sphere = curve.uv(Side::B, t);
+        let on_sphere = uv_on(&curve, Side::B, t);
         assert!(
-            curve.surface(Side::B).eval(on_sphere.x, on_sphere.y).dist(p) < 1e-9,
+            curve.pair.surface(Side::B).eval(on_sphere.x, on_sphere.y).dist(p) < 1e-9,
             "at {t}"
         );
     }
@@ -1047,34 +893,6 @@ fn the_critical_point_of_a_sphere_on_a_plane_is_where_they_touch() {
 }
 
 #[test]
-fn the_corrector_of_a_moved_curve_works_in_the_space_of_the_curve() {
-    let (a, b) = crossed();
-    let curve = IntersectionCurve::new(
-        SurfacePair::new(a, b, Some(Side::A)),
-        seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
-        true,
-    );
-    let Curve::Intersection(moved) = curve.transformed(&motion()) else {
-        panic!("an intersection curve stays one");
-    };
-    let swapped = moved.swapped();
-    let t = 12.0;
-    let near = swapped.eval(t) + Vec3::new(0.01, -0.02, 0.01);
-    let tangent = swapped.derivative(t).normalized().expect("regular");
-    let p = swapped
-        .correct(near, tangent, swapped.uv(Side::A, t), swapped.uv(Side::B, t))
-        .expect("near the branch");
-    for side in [Side::A, Side::B] {
-        let uv = p.uv(side);
-        assert!(
-            swapped.surface(side).eval(uv.x, uv.y).dist(p.position) < 1e-7,
-            "{side:?}"
-        );
-    }
-    assert!(p.position.dist(swapped.eval(t)) < 0.05);
-}
-
-#[test]
 fn the_arms_of_a_hyperbola_on_a_wide_cone_lie_on_both_surfaces_out_to_the_model_extent() {
     // A plane parallel to the axis of a cone of half angle 1.22 rad (70°), 0.4 off its apex at the origin: a
     // hyperbola, whose arms run straight off to the model extent in a few steps, each the longer the straighter the
@@ -1089,13 +907,13 @@ fn the_arms_of_a_hyperbola_on_a_wide_cone_lie_on_both_surfaces_out_to_the_model_
     let pair = SurfacePair::new(Surface::Plane(Plane::new(plane)), Surface::Cone(cone), Some(Side::A));
     let vertex = Vec3::new(offset, 0.0, offset / tan(half_angle));
     let start = seed(&pair, vertex);
-    let curve = IntersectionCurve::new(pair, start, false);
+    let curve = TracedBranch::new(pair, start, false);
     let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
     assert_eq!(
         (d.start, d.end),
         (Some(DomainLimit::ModelExtent), Some(DomainLimit::ModelExtent))
     );
-    let deviation = curve.deviation(-100.0, 100.0);
+    let deviation = curve.deviation_over(-100.0, 100.0);
     assert!(deviation <= FIT_ACCURACY, "{deviation}");
     // The curve on the plane and the cone by their distances, and both curves in the parameter planes at its points.
     for t in [0.0, 1.0, -1.0, 100.0, -100.0, 1e4, -1e4, 2e5, -2e5] {
@@ -1104,48 +922,11 @@ fn the_arms_of_a_hyperbola_on_a_wide_cone_lie_on_both_surfaces_out_to_the_model_
         let (on_cone, _) = cone.signed_distance(p);
         assert!(on_cone.abs() <= FIT_ACCURACY, "on the cone at {t}: {on_cone}");
         for side in [Side::A, Side::B] {
-            let uv = curve.uv(side, t);
-            let at = curve.surface(side).eval(uv.x, uv.y).dist(p);
+            let uv = uv_on(&curve, side, t);
+            let at = curve.pair.surface(side).eval(uv.x, uv.y).dist(p);
             assert!(at <= 2.0 * FIT_ACCURACY, "{side:?} at {t}: {at}");
         }
     }
-}
-
-/// The quality of the bound of the speed of an intersection curve: its pieces are quintics between nodes a step of
-/// the march apart, whose tangents turn by at most [`MARCH_MAX_ANGLE`], so the hull of the hodograph of a piece lies
-/// close to the derivative; twice the sampled speed leaves a wide margin.
-const GUIDE_QUALITY: f64 = 2.0;
-
-#[test]
-fn the_derivative_bounds_hold_the_speed_of_the_pieces_and_of_their_sides() {
-    let (a, b) = crossed();
-    let curve = Arc::new(IntersectionCurve::new(
-        SurfacePair::new(a, b, Some(Side::A)),
-        seed(&SurfacePair::new(crossed().0, crossed().1, None), crossed_start()),
-        true,
-    ));
-    for (t0, t1) in [(-20.0, 35.0), (3.0, 3.5), (0.0, 0.0)] {
-        // The parameter is about the arc length, so the speed is about 1.
-        let bound = curve.derivative_bound(t0, t1).expect("a bound");
-        assert!((bound - 1.0).abs() < 0.1, "{bound} over [{t0}, {t1}]");
-        for side in [Side::A, Side::B] {
-            let pcurve = curve.pcurve(side);
-            if t1 > t0 {
-                check_pcurve_derivative_bound(&pcurve, t0, t1, GUIDE_QUALITY);
-            }
-            assert_eq!(
-                pcurve.shifted(Vec2::new(TAU, 3.0)).derivative_bound(t0, t1),
-                pcurve.derivative_bound(t0, t1)
-            );
-        }
-    }
-    check_curve_derivative_bound(&*curve, -20.0, 35.0, GUIDE_QUALITY);
-    check_curve_derivative_bound(&*curve, 3.0, 3.5, GUIDE_QUALITY);
-    // A rigid motion and swapping the surfaces keep the speed.
-    let moved = curve.transformed(&motion());
-    let bound = curve.derivative_bound(-20.0, 35.0);
-    assert!((moved.derivative_bound(-20.0, 35.0).expect("a bound") - bound.expect("a bound")).abs() < 1e-12);
-    assert_eq!(curve.swapped().derivative_bound(-20.0, 35.0), bound);
 }
 
 /// The plane z = 0 over [0, 100]² as a NURBS surface, x = 100 u and y = 100 v, cubic in u with four narrow spans of
@@ -1186,7 +967,7 @@ fn a_step_width_that_grows_beyond_the_way_back_to_the_seed_is_no_return() {
     let start = pair
         .correct(near, Vec3::X, Vec2::new(0.005, 0.5), on_wall)
         .expect("the corrector converges on the line");
-    let curve = IntersectionCurve::new(pair, start, false);
+    let curve = TracedBranch::new(pair, start, false);
     let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
     assert_eq!(
         (d.start, d.end),
@@ -1210,12 +991,12 @@ fn a_node_just_beyond_the_width_from_the_seed_but_within_it_along_the_tangent_cl
     );
     let low = 24.0 - sqrt(28.0 * 28.0 - 4.25 * 4.25);
     let start = seed(&pair, Vec3::new(8.0, -4.25, low));
-    let curve = IntersectionCurve::new(pair, start, true);
+    let curve = TracedBranch::new(pair, start, true);
     let period = curve.period().expect("a closed branch");
     // Once around the hole: a little longer than its circle, as the loop rises and falls along it by 0.32.
     let circle = TAU * 4.25;
     assert!(period > circle && period < 1.01 * circle, "{period} against {circle}");
-    let turns = (curve.uv(Side::B, period) - curve.uv(Side::B, 0.0)).x / TAU;
+    let turns = (uv_on(&curve, Side::B, period) - uv_on(&curve, Side::B, 0.0)).x / TAU;
     assert!((turns.abs() - 1.0).abs() < 1e-9, "{turns} turns around the hole");
     for i in 0..=60 {
         assert_on_both(&curve, period * i as f64 / 60.0);
@@ -1249,11 +1030,11 @@ fn the_deviation_of_a_range_is_that_of_its_pieces_not_of_a_crossing_beyond_it() 
         &pair,
         Vec3::new(1.0961647270724644, -194.6345279570524, 2.7146080656572167),
     );
-    let curve = IntersectionCurve::new(pair, start, false);
-    let before = curve.deviation(-52.7, 0.0);
+    let curve = TracedBranch::new(pair, start, false);
+    let before = curve.deviation_over(-52.7, 0.0);
     assert!(before <= FIT_ACCURACY, "{before}");
     let reach = curve.domain(f64::NEG_INFINITY, 0.0).range.expect("a branch").lo();
-    let through = curve.deviation(reach, 0.0);
+    let through = curve.deviation_over(reach, 0.0);
     assert!(
         through > 10.0 * before,
         "up to the crossing at {reach}: {through} against {before}"
@@ -1278,12 +1059,12 @@ fn a_pair_of_surfaces_that_cut_across_does_not_fold_on_regular_surfaces() {
 /// A side face of a square twisted slowly along a straight spine: the line x = 1, z ∈ [−1, 1] of the plane y = 0 swept
 /// along the y axis and turned by 0.1 per unit; and the plane z = 0.5, which cuts it at a slant.
 fn twisted_side_and_plane() -> SurfacePair {
-    let sweep = crate::SweepSurface::new(
-        Curve::Line(crate::Line::new(Vec3::new(1.0, 0.0, -1.0), Vec3::Z)),
-        Curve::Line(crate::Line::new(Vec3::ZERO, Vec3::Y)),
+    let sweep = SweepSurface::new(
+        Curve::Line(Line::new(Vec3::new(1.0, 0.0, -1.0), Vec3::Z)),
+        Curve::Line(Line::new(Vec3::ZERO, Vec3::Y)),
         Vec3::Z,
         0.0,
-        crate::Twist::Rate(0.1),
+        Twist::Rate(0.1),
     );
     let plane = Frame::new(Vec3::new(0.0, 0.0, 0.5), Vec3::Z, Vec3::X).expect("not parallel");
     SurfacePair::new(
@@ -1294,7 +1075,7 @@ fn twisted_side_and_plane() -> SurfacePair {
 }
 
 /// The branch of [`twisted_side_and_plane`] through (1, 0, 0.5), which runs off from the spine both ways.
-fn branch_off_the_twisted_side() -> IntersectionCurve {
+fn branch_off_the_twisted_side() -> TracedBranch {
     let pair = twisted_side_and_plane();
     let near = Vec3::new(1.0, 0.0, 0.5);
     let (uv_a, uv_b) = (Vec2::new(1.0, 0.0), Vec2::new(1.5, 0.0));
@@ -1304,7 +1085,7 @@ fn branch_off_the_twisted_side() -> IntersectionCurve {
         .cross(pair.surface(Side::B).normal(uv_b.x, uv_b.y));
     let tangent = n.normalized().expect("the surfaces cut across");
     let start = pair.correct(near, tangent, uv_a, uv_b).expect("the seed lies on both");
-    IntersectionCurve::new(pair, start, false)
+    TracedBranch::new(pair, start, false)
 }
 
 #[test]
@@ -1323,8 +1104,8 @@ fn a_branch_running_off_a_twisted_sweep_ends_where_its_exact_points_end_not_at_i
         let t = through(-5.0, 5.0, i, 10);
         let p = curve.eval(t);
         for side in [Side::A, Side::B] {
-            let uv = curve.uv(side, t);
-            let on = curve.surface(side).eval(uv.x, uv.y);
+            let uv = uv_on(&curve, side, t);
+            let on = curve.pair.surface(side).eval(uv.x, uv.y);
             assert!(on.dist(p) <= 2.0 * FIT_ACCURACY, "{side:?} at {t}: {}", on.dist(p));
         }
     }
@@ -1351,6 +1132,204 @@ fn the_end_where_an_exact_point_fails_is_the_same_however_far_the_curve_was_aske
         (reach.range, reach.start, reach.end)
     );
     for end in [range.lo(), range.hi()] {
-        assert_eq!(stepwise.derivatives(end, 2), whole.derivatives(end, 2), "at {end}");
+        assert_eq!(
+            derivatives_on(&stepwise, end, 2),
+            derivatives_on(&whole, end, 2),
+            "at {end}"
+        );
     }
+}
+
+/// The relative difference beyond which the data of a branch and its pieces are not the same curve: the data evaluate
+/// the same Bézier points by the basis functions of the B-spline instead of Horner's scheme, which rounds differently
+/// by some units of the last place of the coordinates.
+const DATA_MATCH: f64 = 1e-12;
+
+/// Asserts that the data `data` of `branch` over [t0, t1] are its pieces there: the same points of the curve and of
+/// both curves in the parameter planes, on one knot vector of degree 5 with knots of multiplicity 3 inside.
+fn assert_data_are_the_pieces(branch: &TracedBranch, data: &BranchCurves, t0: f64, t1: f64) {
+    let knots = data.curve.knots();
+    assert_eq!(knots.degree(), PIECE_DEGREE);
+    for pcurve in &data.pcurves {
+        assert!(
+            Arc::ptr_eq(pcurve.knots(), knots),
+            "one knot vector for all three curves"
+        );
+    }
+    let inner = knots.knots();
+    let p = knots.degree();
+    if !knots.is_periodic() {
+        let distinct = &inner[p + 1..inner.len() - p - 1];
+        for group in distinct.chunk_by(|a, b| a == b) {
+            assert_eq!(
+                group.len(),
+                3,
+                "a node between two pieces is a knot of multiplicity 3: {group:?}"
+            );
+        }
+    }
+    let scale = 1.0 + branch.eval(t0).length().max(branch.eval(t1).length());
+    for k in 0..=200 {
+        let t = through(t0, t1, k, 200);
+        let j = branch.joint(t, 0)[0];
+        assert!(
+            data.curve.eval(t).dist(j.xyz) <= DATA_MATCH * scale,
+            "at {t}: {:?} against {:?}",
+            data.curve.eval(t),
+            j.xyz
+        );
+        for (pcurve, uv) in data.pcurves.iter().zip([j.a, j.b]) {
+            let on = PCurveEval::eval(pcurve, t);
+            assert!(
+                (on - uv).length() <= DATA_MATCH * (1.0 + uv.length()),
+                "at {t}: {on:?} against {uv:?}"
+            );
+        }
+    }
+}
+
+/// The pair of [`crossed`] without a side that enters by its distance.
+fn pair_of_crossed() -> SurfacePair {
+    let (a, b) = crossed();
+    SurfacePair::new(a, b, None)
+}
+
+/// The open branch of the loop of [`crossed`], the cup entering by its distance.
+fn open_loop() -> TracedBranch {
+    let (a, b) = crossed();
+    TracedBranch::new(
+        SurfacePair::new(a, b, Some(Side::A)),
+        seed(&pair_of_crossed(), crossed_start()),
+        false,
+    )
+}
+
+#[test]
+fn the_data_of_an_open_range_are_its_pieces_bounded_at_its_ends() {
+    // An open branch over a range cut inside two pieces: the data begin and end at the range, with the reasons given,
+    // and evaluating them beyond is a violated precondition, never a point of a ray (see the next test).
+    let branch = open_loop();
+    let (t0, t1) = (-17.3, 41.9);
+    let limits = [DomainLimit::Singular, DomainLimit::EndOfData];
+    let data = branch.curves(t0, t1, limits).expect("regular");
+    assert_data_are_the_pieces(&branch, &data, t0, t1);
+    let whole = CurveEval::domain(&data.curve, f64::NEG_INFINITY, f64::INFINITY);
+    assert_eq!(
+        (whole.range, whole.start, whole.end),
+        (Some(Range::new(t0, t1)), Some(limits[0]), Some(limits[1]))
+    );
+    for pcurve in &data.pcurves {
+        let d = PCurveEval::domain(pcurve, f64::NEG_INFINITY, f64::INFINITY);
+        assert_eq!(
+            (d.range, d.start, d.end),
+            (Some(Range::new(t0, t1)), Some(limits[0]), Some(limits[1]))
+        );
+    }
+}
+
+#[test]
+#[should_panic(expected = "beyond an end it is not continued at")]
+fn evaluating_the_data_beyond_their_range_is_a_violated_precondition() {
+    let data = open_loop()
+        .curves(-17.3, 41.9, [DomainLimit::EndOfData; 2])
+        .expect("regular");
+    let _ = CurveEval::eval(&data.curve, 41.9 + 1e-6);
+}
+
+#[test]
+fn the_data_of_a_closed_branch_are_periodic_and_wind_with_it() {
+    // A sphere centred on the axis of a smaller cylinder: a circle that winds once around the cylinder, closed in
+    // space and on the sphere, moving by 2π in u per period on the cylinder; and the loop of `crossed`, closed on both.
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let around = SurfacePair::new(
+        Surface::Cylinder(Cylinder::new(frame, 3.0)),
+        Surface::Sphere(Sphere::new(frame, 5.0)),
+        Some(Side::A),
+    );
+    let start = seed(&around, Vec3::new(3.0, 0.0, 4.0));
+    let (a, b) = crossed();
+    let pair = SurfacePair::new(a, b, Some(Side::A));
+    for branch in [
+        TracedBranch::new(around, start, true),
+        TracedBranch::new(pair, seed(&pair_of_crossed(), crossed_start()), true),
+    ] {
+        let period = branch.period().expect("closed");
+        let data = branch
+            .curves(0.0, period, [DomainLimit::EndOfData; 2])
+            .expect("regular");
+        assert_data_are_the_pieces(&branch, &data, 0.0, period);
+        assert_eq!(CurveEval::period(&data.curve), Some(period));
+        for (pcurve, side) in data.pcurves.iter().zip([Side::A, Side::B]) {
+            let winding = uv_on(&branch, side, period) - uv_on(&branch, side, 0.0);
+            let shift = PCurveEval::eval(pcurve, 0.7 + period) - PCurveEval::eval(pcurve, 0.7);
+            assert!(
+                (shift - winding).length() < 1e-9,
+                "{side:?}: {shift:?} against {winding:?}"
+            );
+            let closed = winding.length() < 1e-9;
+            assert_eq!(PCurveEval::period(pcurve).is_some(), closed, "{side:?}");
+        }
+    }
+}
+
+#[test]
+fn a_part_of_a_piece_within_the_resolution_of_an_end_is_no_piece_of_the_data() {
+    // The range ends a rounding beyond a node of the guide: the data end at the node, and the end of the range is that
+    // end within the parameter resolution. A range within the resolution as a whole is the piece that holds it.
+    let branch = open_loop();
+    let node = branch.guide_chunk(Direction::Ahead, 0).expect("a first chunk").nodes()[2].t;
+    let beyond = node + 0.5 * pm_numerics::parameter_resolution_at(node);
+    let data = branch
+        .curves(0.0, beyond, [DomainLimit::EndOfData; 2])
+        .expect("regular");
+    let range = CurveEval::domain(&data.curve, f64::NEG_INFINITY, f64::INFINITY)
+        .range
+        .expect("data");
+    assert_eq!((range.lo(), range.hi()), (0.0, node));
+    assert_eq!(CurveEval::eval(&data.curve, beyond), CurveEval::eval(&data.curve, node));
+    let point = branch.curves(node, node, [DomainLimit::EndOfData; 2]).expect("regular");
+    let held = CurveEval::domain(&point.curve, f64::NEG_INFINITY, f64::INFINITY)
+        .range
+        .expect("data");
+    assert!(
+        held.lo() <= node && node <= held.hi() && held.lo() < held.hi(),
+        "{held:?}"
+    );
+}
+
+/// The bytes the data of a branch hold per control point: a point in space and one in each parameter plane.
+const DATA_BYTES_PER_POINT: usize = 3 * 8 + 2 * 2 * 8;
+
+/// The largest memory of the data of a branch of 100 mm on a curvature of 0.05 per mm (test D7 of the plan): 64 KB.
+const DATA_BUDGET_BYTES: usize = 64 * 1024;
+
+#[test]
+fn the_data_of_a_branch_hold_three_control_points_and_three_knots_per_node() {
+    // A plane through the axis of a cylinder of radius 20 (κ = 0.05 per mm) at a slant: an ellipse, 100 mm of it as
+    // data. Every curve has 3 control points per node of the pieces (3 per piece and 3 at the start), the knots are
+    // shared, 3 per node inside, and the data of 100 mm stay below the budget.
+    let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let normal = Vec3::new(0.0, 0.2, 1.0).normalized().expect("not zero");
+    let slant = Frame::new(Vec3::ZERO, normal, Vec3::X).expect("not parallel");
+    let pair = SurfacePair::new(
+        Surface::Plane(Plane::new(slant)),
+        Surface::Cylinder(Cylinder::new(axis, 20.0)),
+        Some(Side::A),
+    );
+    let start = seed(&pair, Vec3::new(20.0, 0.0, 0.0));
+    let branch = TracedBranch::new(pair, start, false);
+    let data = branch.curves(0.0, 100.0, [DomainLimit::EndOfData; 2]).expect("regular");
+    let knots = data.curve.knots();
+    let pieces = knots.intervals().count();
+    assert_eq!(data.curve.points().len(), 3 * pieces + 3);
+    for pcurve in &data.pcurves {
+        assert_eq!(pcurve.points().len(), 3 * pieces + 3);
+    }
+    assert_eq!(
+        knots.knots().len(),
+        3 * (pieces - 1) + 2 * PIECE_POINTS,
+        "3 per inner node and the ends clamped"
+    );
+    let bytes = data.curve.points().len() * DATA_BYTES_PER_POINT + knots.knots().len() * 8;
+    assert!(bytes < DATA_BUDGET_BYTES, "{bytes} bytes for {pieces} pieces");
 }

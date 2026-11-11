@@ -6,10 +6,10 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Cone, Curve, CurveEval, Cylinder, FIT_ACCURACY,
-    Frame, Law, Line, NormalSide, PCurveEval, Plane, Sample, Surface, SurfaceEval,
+    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Cone, Curve, CurveEval, Cylinder, Frame, Law, Line,
+    NormalSide, PCurveEval, Plane, Sample, Surface, SurfaceEval,
 };
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, sin_cos};
+use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, sin_cos};
 
 use crate::surface_traced::traced;
 use crate::{
@@ -47,12 +47,20 @@ pub(crate) fn region(a: &Surface, b: &Surface) -> SearchRegion {
     }
 }
 
-/// Every branch lies on both surfaces by its curves in the parameter planes, within the fit; one with a zone of touch
-/// within its deviation, which covers how far apart the surfaces lie there.
+/// Every branch lies on both surfaces by its curves in the parameter planes, within the fit; one that ends at a point
+/// `Junction`, where a zone of touch may end it, within its deviation, which covers how far apart the surfaces lie
+/// there (the data of a branch keep no mark of its zones).
 pub(crate) fn on_both(a: &Surface, b: &Surface, x: &SurfaceIntersection) {
     for br in &x.branches {
-        let zoned = matches!(&br.curve, Curve::Intersection(c) if c.touch_zones().iter().any(Option::is_some));
-        let allowed = if zoned { br.deviation } else { 2.0 * FIT_ACCURACY };
+        let zoned = match br.ends {
+            BranchEnds::Open(s, e) => [s, e].iter().any(|&i| x.points[i].kind == crate::PointKind::Junction),
+            BranchEnds::Closed => false,
+        };
+        let allowed = if zoned {
+            br.deviation.max(2.0 * FIT_ACCURACY)
+        } else {
+            2.0 * FIT_ACCURACY
+        };
         for k in 0..=16 {
             let t = if k == 16 {
                 br.t1

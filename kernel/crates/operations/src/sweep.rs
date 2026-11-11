@@ -545,7 +545,7 @@ fn lies_in_path_plane(s: &ChainPiece, normal: Vec3) -> bool {
             };
             flat && across(s.t0) && across(s.t1)
         }
-        Curve::Intersection(_) | Curve::Surface(_) => false,
+        Curve::Surface(_) => false,
     }
 }
 
@@ -586,7 +586,7 @@ impl Motion {
                     return unsupported;
                 }
             }
-            Curve::Intersection(_) | Curve::Surface(_) => return unsupported,
+            Curve::Surface(_) => return unsupported,
         }
         if !lies_in_path_plane(s, normal) {
             return unsupported;
@@ -1100,7 +1100,7 @@ fn twist_of(world: &World, p: &Profile, path: &SweepPath) -> Result<(SweepPath, 
     let carried_whole = |path: &SweepPath, turns: i32| match path.chain.pieces() {
         [s] => match s.curve {
             Curve::Circle(_) => turns != 0,
-            Curve::Line(_) | Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => true,
+            Curve::Line(_) | Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => true,
         },
         _ => false,
     };

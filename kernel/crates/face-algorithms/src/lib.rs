@@ -37,10 +37,10 @@ pub use face_face::settle_uncertain;
 pub use lanes::LaneIndex;
 
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, CurveIntersection, GeometricAlgorithmsCurve, Hints, IntersectionBranch, IntersectionError,
-    IntersectionPoint, Orientation, SearchRegion, UncertainRegion,
+    BranchEnds, Contact, CurveIntersection, CurveSurfaceIntersection, GeometricAlgorithmsCurve, Hints,
+    IntersectionBranch, IntersectionError, IntersectionPoint, Orientation, SearchRegion, UncertainRegion,
 };
-use pm_geometry::{Curve, Line, PCurve, Plane};
+use pm_geometry::{Curve, Line, PCurve, Plane, Surface};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3, floored_tolerance};
 use pm_oriented_geometry::{OrientedFaceRef, PlannedFace};
 use pm_topology::{BodyRef, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexRef};
@@ -698,6 +698,40 @@ pub trait FaceAlgorithmsEdgeRef {
     /// [`FaceAlgorithmsFaceRef::crossings`].
     fn intersect_face(self, face: FaceRef<'_>) -> Result<EdgeFaceIntersection, IntersectionError>;
 
+    /// The intersection of the curve of the edge over [t0, t1] with `surface` over `uv`, untrimmed, knowing that the
+    /// faces of the edge carry it with the curves of its lanes
+    /// ([`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_surface_knowing`]): where `surface` is the
+    /// surface of one of them, the curve of that lane is the section, not a fit (and on a procedural surface, which has
+    /// no inverse to fit on, the only section there is). The topology knows on which surfaces the curve of an edge
+    /// lies; the curve does not.
+    ///
+    /// # Parameters
+    /// - `surface`: the surface to intersect with.
+    /// - `t0`: the start of the range of the curve, within the range of the edge or on its continuation.
+    /// - `t1`: the end of the range.
+    /// - `uv`: the range of the parameters of `surface` to search.
+    /// - `tol`: the tolerance of the intersection, in mm.
+    ///
+    /// # Returns
+    /// The points and sections, as [`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_surface`] gives them.
+    ///
+    /// # Preconditions
+    /// Those of [`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_surface`].
+    ///
+    /// # Errors
+    /// As for [`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_surface`].
+    ///
+    /// # Cost
+    /// That of the intersection; per lane a comparison of the surfaces.
+    fn intersect_surface(
+        self,
+        surface: &Surface,
+        t0: f64,
+        t1: f64,
+        uv: Box2,
+        tol: f64,
+    ) -> Result<CurveSurfaceIntersection, IntersectionError>;
+
     /// The parameter of the point of the edge nearest to `point`, over the range of the edge, and the distance
     /// between them; see [`pm_geometric_algorithms::GeometricAlgorithmsCurve::project`].
     ///
@@ -945,6 +979,17 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
 
     fn intersect_face(self, face: FaceRef<'_>) -> Result<EdgeFaceIntersection, IntersectionError> {
         lower::intersect_face(self, face)
+    }
+
+    fn intersect_surface(
+        self,
+        surface: &Surface,
+        t0: f64,
+        t1: f64,
+        uv: Box2,
+        tol: f64,
+    ) -> Result<CurveSurfaceIntersection, IntersectionError> {
+        lower::intersect_surface(self, surface, (t0, t1), uv, tol)
     }
 
     fn project(self, point: Vec3) -> (f64, f64) {

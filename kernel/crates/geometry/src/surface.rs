@@ -370,7 +370,7 @@ impl Surface {
     }
 
     /// The curve in the parameter plane of the surface through the parameters `exact(t)` of points on it over the range
-    /// of `breaks`: a cubic B-spline refined until it lies within [`crate::FIT_ACCURACY`] of the exact points, measured
+    /// of `breaks`: a cubic B-spline refined until it lies within [`pm_numerics::FIT_ACCURACY`] of the exact points, measured
     /// in space on the surface ([`Nurbs::fit`]); with `winding` periodic over that range, moving by the winding per
     /// period ([`Nurbs::fit_closed`]). With the largest deviation measured. E.g. the contact curve of a blend on its
     /// support, where the parameters of its points are known but the curve has no closed form in them.
@@ -553,7 +553,7 @@ impl Surface {
         match self {
             Surface::Extrusion(e) => match e.profile() {
                 Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => true,
-                Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => false,
+                Curve::Nurbs(_) | Curve::Surface(_) => false,
             },
             Surface::Plane(_)
             | Surface::Cylinder(_)
@@ -1670,7 +1670,7 @@ mod tests {
         for (breaks, winding) in [(vec![0.0, 2.0], None), (vec![0.0, TAU], Some(Vec2::new(TAU, 0.0)))] {
             let (pcurve, error) = s.fit_pcurve(breaks.clone(), winding, exact).expect("fits");
             assert!(matches!(pcurve, PCurve::Nurbs2(_)));
-            assert!(error <= crate::FIT_ACCURACY, "{error}");
+            assert!(error <= pm_numerics::FIT_ACCURACY, "{error}");
             for k in 0..=50 {
                 let t = breaks[1] * f64::from(k) / 50.0;
                 let (f, e) = (pcurve.eval(t), Vec2::new(t, sin(3.0 * t)));

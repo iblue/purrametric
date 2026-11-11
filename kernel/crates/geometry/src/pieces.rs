@@ -1,19 +1,21 @@
 //! Quintic pieces: a curve of any point type with numbered coordinates as one polynomial of degree [`PIECE_DEGREE`]
 //! per interval between its nodes, kept in the power basis over the local parameter s ∈ [0, 1] of each interval. Two
-//! procedural objects evaluate themselves on such pieces: the intersection curve, whose pieces come after Hermite from
-//! the value and the first two derivatives at every node of its guide, and the blend surface, whose curves of the
-//! cross section come from the value and the first derivative at every node, with the second derivatives chosen so
-//! that the pieces join C3 ([`Pieces::interpolating`]).
+//! objects are built on such pieces: the branch of an intersection while it is traced (in the algorithms above this
+//! crate), whose pieces come after Hermite from the value and the first two derivatives at every node of its guide,
+//! and the blend surface, whose curves of the cross section come from the value and the first derivative at every
+//! node, with the second derivatives chosen so that the pieces join C3 ([`Pieces::interpolating`]).
 //!
 //! Both build their pieces the same way from the value and the first two derivatives at both ends of each interval
 //! ([`hermite_points`]), and both evaluate, bound and subdivide them here: one evaluation gives every coordinate and
 //! its derivatives up to [`MAX_DERIVATIVE_ORDER`], and the Bézier points of a piece, in whose convex hull it lies,
-//! give its boxes, cones and bounds of the speed ([`Segment`]).
+//! give its boxes, cones and bounds of the speed ([`Segment`]). The data a branch leaves when it is traced are the
+//! same pieces as a NURBS curve of degree 5 with knots of multiplicity 3 ([`crate::Nurbs::from_c2_quintics`]).
 //!
 //! Decision: the pieces in the power basis, the Bézier points formed when a box or a bound asks for them. An
 //! evaluation by Horner's scheme ([`power_derivatives`]) is the hottest use; the conversion costs O(degree²) per
-//! question of a box. Rejected: a B-spline of degree 5 with triple knots, whose evaluation by the basis functions
-//! costs about twice the Horner scheme and whose knot vector adds nothing a sequence of breaks does not hold.
+//! question of a box. Rejected for the work on them: a B-spline of degree 5 with triple knots, whose evaluation by the
+//! basis functions costs about twice the Horner scheme and whose knot vector adds nothing a sequence of breaks does
+//! not hold.
 
 use std::cmp::Ordering;
 use std::ops::RangeInclusive;

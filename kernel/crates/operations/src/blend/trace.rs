@@ -1364,7 +1364,6 @@ fn tangent_edge_reach(
             let region = Box2::new(Vec2::new(-size, -size), Vec2::new(size, size));
             let side = Plane::new(Frame::new(origin + c * w, c, d)?);
             let hits = e
-                .curve()
                 .intersect_surface(&Surface::Plane(side), e.t0(), e.t1(), region, far.tolerance())
                 .ok()?;
             hits.points.iter().map(|p| (p.position - origin).dot(d)).reduce(|a, b| {
@@ -4459,13 +4458,6 @@ fn cliff_support(world: &World, face: FaceId, edge: EdgeId, radius: f64) -> Opti
         face.surface().clone(),
         lane.pcurve().clone(),
         e.t0()..e.t1(),
-        || {
-            let edges = face.shell().faces().flat_map(|f| f.edges());
-            edges
-                .fold(Box3::empty(), |b, e| b.union(&e.space_box()))
-                .expanded(2.0 * radius)
-                .diagonal()
-        },
     ))
 }
 
@@ -8044,7 +8036,6 @@ impl<'w> Builder<'w> {
         };
         let tol = floored_tolerance(x.tolerance());
         let hits = x
-            .curve()
             .intersect_surface(&piece.blended.surface, s0, s1, piece.band(), tol)
             .map_err(|why| {
                 BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Edge(x.id()), why)

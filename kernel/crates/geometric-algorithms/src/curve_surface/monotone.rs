@@ -291,7 +291,7 @@ impl Job<'_> {
                 }
                 (found, true)
             }
-            Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => return None,
+            Curve::Nurbs(_) | Curve::Surface(_) => return None,
         };
         let values = stops.iter().map(|&t| self.signed(implicit, t).0).collect();
         Some(Pieces { stops, values, cyclic })
@@ -454,7 +454,7 @@ fn conic_axes(curve: &Curve) -> (Vec3, Vec3, Vec3) {
             let f = e.frame();
             (f.origin(), f.x() * e.major(), f.y() * e.minor())
         }
-        Curve::Line(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => {
+        Curve::Line(_) | Curve::Nurbs(_) | Curve::Surface(_) => {
             unreachable!("only a conic has axes")
         }
     }

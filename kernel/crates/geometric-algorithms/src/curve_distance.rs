@@ -137,9 +137,7 @@ impl<'c> Onto<'c> {
                 t1,
                 spans: None,
             },
-            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => {
-                Onto::general(curve, t0, t1)
-            }
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => Onto::general(curve, t0, t1),
         }
     }
 
@@ -183,9 +181,7 @@ impl<'c> Onto<'c> {
         match self.curve {
             Curve::Line(line) => project_line(line, point, self.t0, self.t1),
             Curve::Circle(circle) => project_circle(circle, point, self.t0, self.t1),
-            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => {
-                self.project_general(point)
-            }
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => self.project_general(point),
         }
     }
 }
@@ -449,7 +445,7 @@ impl Onto<'_> {
         );
         let spans = match self.curve {
             Curve::Line(_) | Curve::Circle(_) => return Some(self.project(point)),
-            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => self
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => self
                 .spans
                 .as_ref()
                 .expect("a curve projected the general way is prepared with the boxes of its spans"),

@@ -583,7 +583,7 @@ mod tests {
         let steep = plane(Vec3::new(1.5, 0.0, 0.0), Vec3::X);
         let x = same_as_traced(&steep, &k);
         assert_eq!(x.branches.len(), 1, "one branch on the half cone");
-        assert!(matches!(x.branches[0].curve, Curve::Intersection(_)));
+        assert!(matches!(x.branches[0].curve, Curve::Nurbs(_)));
         // Parallel to the generator (sin 30°, 0, cos 30°): a parabola, z = √3 (x + 1) on the half cone z = √3 ρ.
         let (s, c) = sin_cos(std::f64::consts::FRAC_PI_6);
         let parallel = plane(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(c, 0.0, -s));

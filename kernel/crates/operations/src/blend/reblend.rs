@@ -30,6 +30,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::settle_uncertain;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, Hints, SearchRegion};
@@ -315,7 +316,6 @@ fn sharp_vertex(
     let tol = floored_tolerance(e.tolerance());
     let region = other.surface().grown_range(other.uv_box(), SHARP_EDGE_REACH * radius);
     let hits = e
-        .curve()
         .intersect_surface(other.surface(), range.0, range.1, region, tol)
         .ok()?;
     let from_p = |t: f64| (t - t_p).abs();

@@ -12,14 +12,14 @@ use std::sync::Arc;
 use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
-    AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface,
-    FIT_ACCURACY, Frame, Frame2, GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection,
-    LoftSurface, NurbsCurve2, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, Sinusoid2, Sphere, Surface,
-    SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist, periods_between, representative_from,
+    AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame,
+    Frame2, GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsCurve2,
+    NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve, SurfaceEval,
+    SweepSurface, Torus, Twist, periods_between, representative_from,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
-    compare_with_tolerance, equal_exact, larger_exact, part_bound, sin_cos, smaller_exact,
+    ANGULAR_RESOLUTION, Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify,
+    compare_exact, compare_with_tolerance, equal_exact, larger_exact, part_bound, sin_cos, smaller_exact,
 };
 
 use crate::curve_distance::is_longer_than;
@@ -942,7 +942,7 @@ pub(crate) fn extrude(curve: &Curve, vector: Vec3, tol: f64) -> Extruded {
                 Comparison::Greater => swept(curve, direction, height),
             }
         }
-        Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => swept(curve, direction, height),
+        Curve::Nurbs(_) | Curve::Surface(_) => swept(curve, direction, height),
     };
     let (surface, start, end, side_direction) = extruded;
     let uv = start.eval(0.0);
@@ -1110,7 +1110,7 @@ pub(crate) fn revolve(curve: &Curve, t0: f64, t1: f64, axis: &Line, angle: f64, 
             let end = start.shifted(Vec2::new(angle, 0.0));
             (surface, start, end)
         }
-        Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => return None,
+        Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => return None,
     };
     let p = curve.eval(middle);
     let swept = curve.derivative(middle).cross(a.cross(p - o));
@@ -1198,7 +1198,7 @@ fn revolve_line(line: &Line, t0: f64, t1: f64, frame: &Frame, angle: f64, tol: f
 pub(crate) fn lies_in_plane(curve: &Curve, plane: &Plane) -> bool {
     let f = plane.frame();
     let (height, tilt) = match curve {
-        Curve::Intersection(_) | Curve::Surface(_) => return false,
+        Curve::Surface(_) => return false,
         Curve::Nurbs(n) => {
             return n
                 .points()
@@ -1248,7 +1248,7 @@ pub(crate) fn on_plane(curve: &Curve, plane: &Plane) -> PCurve {
             .expect("the image of a regular curve in its own plane is regular");
             PCurve::Nurbs2(Arc::new(image))
         }
-        Curve::Intersection(_) | Curve::Surface(_) => {
+        Curve::Surface(_) => {
             unreachable!("no intersection curve and no curve on a surface lies in a plane by lies_in_plane")
         }
     }
@@ -1889,9 +1889,7 @@ pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
         PCurve::Nurbs2(n) => Curve::Nurbs(Arc::new(
             n.embedded(|p| plane.eval(p.x, p.y), |v| plane.frame().in_plane(v)),
         )),
-        PCurve::Sinusoid2(_) | PCurve::Intersection(_) => {
-            Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Plane(*plane), pcurve.clone())))
-        }
+        PCurve::Sinusoid2(_) => Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Plane(*plane), pcurve.clone()))),
     }
 }
 
@@ -1899,7 +1897,7 @@ pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
 mod tests {
     use std::f64::consts::FRAC_PI_2;
 
-    use pm_geometry::{FIT_ACCURACY, KnotVector};
+    use pm_geometry::KnotVector;
     use pm_numerics::Transform;
 
     use super::*;

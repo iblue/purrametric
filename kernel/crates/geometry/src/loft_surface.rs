@@ -763,7 +763,7 @@ impl LoftSection {
         match &curve {
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {}
             Curve::Nurbs(n) => assert!(!n.is_rational(), "the curve of a section is no rational NURBS curve"),
-            Curve::Intersection(_) | Curve::Surface(_) => {
+            Curve::Surface(_) => {
                 panic!("the curve of a section is a line, a circle, an ellipse or a NURBS curve, got {curve}")
             }
         }

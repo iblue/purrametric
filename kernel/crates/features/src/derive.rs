@@ -64,7 +64,7 @@ impl CurveSource {
         let center = match &self.curve {
             Curve::Circle(circle) => Some(circle.frame().origin()),
             Curve::Ellipse(ellipse) => Some(ellipse.frame().origin()),
-            Curve::Line(_) | Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => None,
+            Curve::Line(_) | Curve::Nurbs(_) | Curve::Surface(_) => None,
         };
         SourcePoints {
             middle: frame.local(self.curve.eval((self.t0 + self.t1) / 2.0)),

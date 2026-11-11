@@ -70,7 +70,6 @@ export function outsideKind(object: ViewObject): 'point' | 'line' | 'round' | 'e
     case 'ellipse':
       return 'ellipse';
     case 'nurbs':
-    case 'intersection':
     case 'onSurface':
     case null:
       return null;

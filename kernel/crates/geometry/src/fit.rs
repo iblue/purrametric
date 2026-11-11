@@ -24,8 +24,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_numerics::{
-    InnerProductSpace, LINEAR_RESOLUTION, SolveError, SymmetricEnvelope, TENTH, Vec2, Vec3, Vector, compare_exact,
-    larger_exact, largest_exact,
+    FIT_ACCURACY, InnerProductSpace, SolveError, SymmetricEnvelope, Vec2, Vec3, Vector, compare_exact, larger_exact,
+    largest_exact,
 };
 
 use crate::knots::{KnotVector, NurbsError};
@@ -57,12 +57,6 @@ pub const FIT_SAMPLES_PER_SPAN: usize = 4;
 /// interpolation with |C⁗| = 1/R³). At the edge of the model space (R = [`MODEL_EXTENT`](pm_numerics::MODEL_EXTENT))
 /// and A = [`FIT_ACCURACY`] that is about 1,800; the limit leaves twice that as reserve.
 pub const FIT_MAX_SPANS: usize = 4096;
-
-/// The largest deviation of a fit from the exact geometry at its places of measurement, in mm; between them it can lie
-/// above that, see [`FIT_SAMPLES_PER_SPAN`]. It enters the tolerance of an edge and therefore lies a tenth below the
-/// linear resolution, like the resolution of the sketch: no tolerance falls below the linear resolution, so a fit does
-/// not raise the tolerance of an edge.
-pub const FIT_ACCURACY: f64 = LINEAR_RESOLUTION / TENTH;
 
 /// The largest true deviation of a fit from the exact geometry, in mm: [`FIT_ACCURACY`] at its places of measurement,
 /// 1.6 times that between them. The factor rounds up what the fits of the part tests reach, 1.52, see
@@ -646,7 +640,7 @@ pub(crate) fn halved(spans: &[Place], mut split: impl FnMut(usize) -> bool) -> V
 mod tests {
     use std::f64::consts::{FRAC_1_SQRT_2, TAU};
 
-    use pm_numerics::{atan2, cos, sin};
+    use pm_numerics::{LINEAR_RESOLUTION, atan2, cos, sin};
 
     use super::*;
 

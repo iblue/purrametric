@@ -5,8 +5,8 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
-use pm_geometry::FIT_ACCURACY;
 use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_numerics::FIT_ACCURACY;
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt};
 use pm_sketch::{ArcEntity, CircleEntity, EllipseEntity, EntityGeometry, LineEntity, Sketch, SketchEdit};
 

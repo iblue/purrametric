@@ -8,7 +8,7 @@
 //! distance from M less r is the signed distance from their union, 1-Lipschitz as every distance from a set less a
 //! constant, zero on the surface where it lies on the boundary of that union. Where the tube overlaps itself (a fold of
 //! the band, two parts of M nearer than 2r) a part of the surface lies inside the union; the proof that it does not
-//! within a space is [`BlendSurface::on_its_tube`]. On the fit, whose circles lie within [`crate::FIT_ACCURACY`] of the
+//! within a space is [`BlendSurface::on_its_tube`]. On the fit, whose circles lie within [`pm_numerics::FIT_ACCURACY`] of the
 //! exact ones, the distance is zero on the surface within that accuracy.
 
 use std::cmp::Ordering;
@@ -24,9 +24,9 @@ use super::{BlendSurface, SectionCircle, SectionFit, SectionPoint};
 use crate::bernstein::{SEGMENT_CAPACITY, Segment};
 use crate::blend::BlendSection;
 use crate::eval::SurfaceEval;
-use crate::intersection_curve::CORRECTOR_TARGET;
 use crate::normal_cone::NormalCone;
 use crate::periodic::covers_period;
+use pm_numerics::CORRECTOR_TARGET;
 
 /// How often the centres of a span are halved at most for the cone of the gradients of the tube distance
 /// ([`BlendSurface::tube_gradient_cone`]): 24 times, down to parts 2⁻²⁴ of a span long, below a micrometre for spans of
@@ -1150,7 +1150,7 @@ mod tests {
 
     /// How close the tube distance comes to zero on the surface and to the distance from the surface near it: the
     /// accuracy of the fit, twice for the error between the places of measurement.
-    const FIT_MATCH: f64 = 2.0 * crate::FIT_ACCURACY;
+    const FIT_MATCH: f64 = 2.0 * pm_numerics::FIT_ACCURACY;
 
     /// The target of a projection, for the reference distances from the surface.
     const ACCURACY: f64 = CORRECTOR_TARGET;

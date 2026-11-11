@@ -54,6 +54,19 @@ pub const SKETCH_RESOLUTION: f64 = LINEAR_RESOLUTION / TENTH;
 /// "solved"; the two orders of magnitude leave room for the residuals of a later regeneration.
 pub const SKETCH_TARGET: f64 = SKETCH_RESOLUTION / TARGET_DIVISOR;
 
+/// The largest deviation of a fit or of the pieces of a traced curve from the exact geometry at their places of
+/// measurement, in mm. It enters the tolerance of an edge and therefore lies a tenth below the [`LINEAR_RESOLUTION`],
+/// like the resolution of the sketch: no tolerance falls below the linear resolution, so a fit does not raise the
+/// tolerance of an edge.
+pub const FIT_ACCURACY: f64 = LINEAR_RESOLUTION / TENTH;
+
+/// The target of the corrector that pulls a point onto two surfaces (a node of a traced intersection, an exact point
+/// it is measured against, a cross section of a blend), in mm: Newton stops when every residual is below it.
+/// [`FIT_ACCURACY`] divided by [`TARGET_DIVISOR`], three orders below the linear resolution, so that the exact points a
+/// piece is measured against are accurate enough; two above the spacing of `f64` numbers at the edge of the model space
+/// ([`MODEL_SPACING`], about 10⁻¹⁰ mm), so that Newton reaches it.
+pub const CORRECTOR_TARGET: f64 = FIT_ACCURACY / TARGET_DIVISOR;
+
 /// The accuracy of a measured volume or area relative to the box of what is measured: a volume is integrated to
 /// `MEASURE_ACCURACY` · L³ and an area to `MEASURE_ACCURACY` · L², L the diagonal of the box.
 ///

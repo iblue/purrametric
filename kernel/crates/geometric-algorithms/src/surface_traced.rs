@@ -217,10 +217,9 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Approach, ApproachBuffers, Approximation, BlendSurface, Condition, Curve, CurveEval, Direction, DomainLimit,
-    GuideNode, GuidePoint, IntersectionCurve, Line2, PCurve, PCurveEval, ParameterAxis, Segment, Side, SupportSide,
-    Surface, SurfaceCurve, SurfaceEval, SurfacePair, SurfaceSide, TUBE_PROOF_HALVINGS, TouchZone, WaveZeros,
-    covers_period, representative_from, unroll,
+    Approach, ApproachBuffers, Approximation, BlendSurface, Curve, CurveEval, DomainLimit, Line2, PCurve, PCurveEval,
+    ParameterAxis, Segment, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, TUBE_PROOF_HALVINGS,
+    WaveZeros, covers_period, representative_from, unroll,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Range,
@@ -234,6 +233,7 @@ mod sections;
 mod tubes;
 
 use crate::curve_distance::{is_longer_than, project, project_from, samples};
+use crate::march::{Condition, Direction, GuideNode, GuidePoint, Side, SurfacePair, TouchZone, TracedBranch};
 use crate::patch_tree::{LEAF_RIM_PLACE_SHARE, NodeBounds, RIM_BAND_FACTOR, Tree};
 use crate::surface_distance::{self, OntoSurface};
 use crate::surface_lift::{Lift, Lifted, Pair, emit, shallow, within};
@@ -1476,7 +1476,7 @@ impl Search<'_> {
     }
 
     /// The guide of a branch in one direction: its nodes up to where the walk ended.
-    fn step_guide(&self, curve: &Arc<IntersectionCurve>, direction: Direction, stop: &Stop) {
+    fn step_guide(&self, curve: &TracedBranch, direction: Direction, stop: &Stop) {
         use pm_trace::{Module, Tagged, Trace};
         Trace::step(Module::GeometricAlgorithms, "ssi.guide", || {
             let side = self.shown();
@@ -1844,7 +1844,7 @@ impl<'s> Search<'s> {
                 self.step_skipped("lies on a fold of a surface", &start);
                 continue;
             }
-            let (raw, singular) = self.branch(seed)?;
+            let (walked, singular) = self.branch(seed)?;
             // The seed lies at the parameter 0 of its guide: an end there with a singular point is a walk that took no
             // step from it.
             let stuck = |end: usize, t: f64| {
@@ -1854,7 +1854,11 @@ impl<'s> Search<'s> {
                 }) && compare_exact(t, 0.0, "an end of a walk against the parameter of its seed, both exact")
                     == Ordering::Equal
             };
-            if deferrable && !raw.closed && (stuck(0, raw.t0) || stuck(1, raw.t1)) {
+            // A walk that takes no step from its seed either way has no curve to show: its branch has no pieces to
+            // evaluate, not even at the seed, and both its ends lie at the seed. The checks below decide what it is.
+            let ends = walked.as_ref().map_or((0.0, 0.0), |r| (r.t0, r.t1));
+            let closed = walked.as_ref().is_some_and(|r| r.closed);
+            if deferrable && !closed && (stuck(0, ends.0) || stuck(1, ends.1)) {
                 self.step_skipped(
                     "its guide takes no step from its seed one way: traced after the others",
                     &start,
@@ -1862,33 +1866,26 @@ impl<'s> Search<'s> {
                 queue.push((start, false));
                 continue;
             }
-            // A walk that takes no step from its seed either way has no curve to show: its branch has no pieces to
-            // evaluate, not even at the seed. The checks below decide what it is.
-            let point = !raw.closed
-                && compare_exact(
-                    raw.t0,
-                    raw.t1,
-                    "the ends of a walk, both the parameter of its seed where the guide takes no step",
-                ) == Ordering::Equal;
-            if point {
+            let Some(raw) = walked else {
                 self.step_skipped("its guide takes no step from its seed either way", &start);
-            } else {
-                self.step_branch(branches.len(), &start, &seed, &raw);
-            }
-            if !raw.closed
-                && singular.is_empty()
-                && (point || !is_longer_than(&raw.curve, raw.t0, raw.t1, MIN_FEATURE_FACTOR * self.tol))
-            {
-                // The branch leaves the parameter ranges both ways within the minimum size of its seed: it touches a
-                // bound from outside or grazes it, and within the ranges it is no edge, only a point of the bound.
-                continue;
-            }
-            if point {
+                if singular.is_empty() {
+                    // It leaves the parameter ranges both ways at its seed: a point of a bound, no edge.
+                    continue;
+                }
                 // The guide takes no step from the seed: it lies at a singular point.
                 candidates.push(Candidate {
                     point: self.critical_near(seed.position),
                     ends: Vec::new(),
                 });
+                continue;
+            };
+            self.step_branch(branches.len(), &start, &seed, &raw);
+            if !raw.closed
+                && singular.is_empty()
+                && !is_longer_than(&raw.curve, raw.t0, raw.t1, MIN_FEATURE_FACTOR * self.tol)
+            {
+                // The branch leaves the parameter ranges both ways within the minimum size of its seed: it touches a
+                // bound from outside or grazes it, and within the ranges it is no edge, only a point of the bound.
                 continue;
             }
             for (end, p) in singular {
@@ -4015,7 +4012,8 @@ impl<'s> Search<'s> {
     }
 
     /// The branch through `seed` within the region: its piece between the points where it leaves the region or ends,
-    /// or the whole closed branch; with the ends (0 its start, 1 its end) where it runs into a singular point. An end
+    /// or the whole closed branch, as data ([`raw`]); none where the guide takes no step from the seed either way; with the
+    /// ends (0 its start, 1 its end) where it runs into a singular point. An end
     /// at a crossing gets its zone of touch (the length s₀ of the half direction in which the branch leaves it): the
     /// zone must be known before the pieces are built, because the corrector fails within it. The branch is closed if
     /// its walk comes back to the seed either way: ahead first, and behind only if ahead it ends.
@@ -4029,7 +4027,7 @@ impl<'s> Search<'s> {
     /// on the direction n_a × n_b alone, and with a and b swapped the walk ahead came back and the branch was closed.
     /// Rejected: an open branch from the exit ahead around to the seed, which as the end of the walk behind is no point
     /// of exit, and which ends at a bound the loop does not cross.
-    fn branch(&self, seed: GuidePoint) -> Result<(Raw, Vec<(usize, Vec3)>), IntersectionError> {
+    fn branch(&self, seed: GuidePoint) -> Result<(Option<Raw>, Vec<(usize, Vec3)>), IntersectionError> {
         self.branch_with(seed, [None, None])
     }
 
@@ -4041,13 +4039,13 @@ impl<'s> Search<'s> {
         &self,
         seed: GuidePoint,
         preset: [Option<TouchZone>; 2],
-    ) -> Result<(Raw, Vec<(usize, Vec3)>), IntersectionError> {
+    ) -> Result<(Option<Raw>, Vec<(usize, Vec3)>), IntersectionError> {
         // A seed where the surfaces do not cut across: they touch along a curve no closed form gives, e.g. a torus and
         // a cylinder tangent along a circle, where another branch meets it.
         if self.pair.node(seed, 0.0).is_none() {
             return Err(IntersectionError::Tangential(seed.position));
         }
-        let traced = IntersectionCurve::new(self.pair.clone(), seed, false);
+        let traced = TracedBranch::new(self.pair.clone(), seed, false);
         let open = Arc::new(if preset == [None, None] {
             traced
         } else {
@@ -4064,9 +4062,9 @@ impl<'s> Search<'s> {
             None => None,
         };
         let Some((start, end)) = ends else {
-            let closed = Arc::new(IntersectionCurve::new(self.pair.clone(), seed, true));
+            let closed = Arc::new(TracedBranch::new(self.pair.clone(), seed, true));
             let period = closed.period().expect("a closed branch has a period");
-            return Ok((raw(&closed, 0.0, period, true, [None, None]), Vec::new()));
+            return Ok((Some(raw(&closed, 0.0, period, true, [None, None])?), Vec::new()));
         };
         let (t0, t1) = (start.t, end.t);
         let singular: Vec<(usize, Vec3)> = [(1, end.singular), (0, start.singular)]
@@ -4075,20 +4073,20 @@ impl<'s> Search<'s> {
             .collect();
         let limits = [start.limit, end.limit];
         let uncertain = [start.uncertain, end.uncertain];
-        let walked = Raw {
-            uncertain,
-            ..raw(&open, t0, t1, false, limits)
-        };
         if compare_exact(
             t0,
             t1,
             "the ends of a walk, both the parameter of its seed where the guide takes no step",
         ) == Ordering::Equal
         {
-            // No step from the seed: the caller drops it where both ways end at a bound, otherwise it takes it for a
-            // singular point.
-            return Ok((walked, singular));
+            // No step from the seed: no branch. The caller drops it where both ways end at a bound, otherwise it takes
+            // it for a singular point.
+            return Ok((None, singular));
         }
+        let walked = Raw {
+            uncertain,
+            ..raw(&open, t0, t1, false, limits)?
+        };
         let mut zones = preset;
         for &(index, p) in &singular {
             if preset[index].is_some() {
@@ -4112,7 +4110,7 @@ impl<'s> Search<'s> {
             }
         }
         if zones == preset {
-            return Ok((walked, singular));
+            return Ok((Some(walked), singular));
         }
         let zoned = Arc::new(open.with_touch_zones(zones));
         // The guide stays, but the pieces in a zone are built anew, and the corrector may give out before them: the
@@ -4120,14 +4118,14 @@ impl<'s> Search<'s> {
         // Where the zones leave no piece at all the curve has no parameter left, and the branch stays as it was walked.
         let reach = zoned.domain(t0, t1);
         let Some(range) = reach.range.filter(|r| !is_sliver(r.lo(), r.hi())) else {
-            return Ok((walked, singular));
+            return Ok((Some(walked), singular));
         };
         let limits = [reach.start.or(limits[0]), reach.end.or(limits[1])];
         Ok((
-            Raw {
+            Some(Raw {
                 uncertain,
-                ..raw(&zoned, range.lo(), range.hi(), false, limits)
-            },
+                ..raw(&zoned, range.lo(), range.hi(), false, limits)?
+            }),
             singular,
         ))
     }
@@ -4151,8 +4149,7 @@ impl<'s> Search<'s> {
     /// Where the place at which a step leaves a range cannot be found, tracing gives up: the step becomes an undecided
     /// region ([`UncertainReason::Tracing`], over both of its nodes), and the branch ends at the node before it, on the
     /// rim of the region ([`Search::exit`]). Before, the whole intersection failed there.
-    fn walk(&self, curve: &Arc<IntersectionCurve>, direction: Direction) -> Stop {
-        let pcurves = [Side::A, Side::B].map(|side| PCurve::Intersection(curve.pcurve(side)));
+    fn walk(&self, curve: &TracedBranch, direction: Direction) -> Stop {
         // The end fixed for the zone of touch in this direction, with the length of the zone, if it lies within the
         // ranges: a crossing on their rim.
         let end = match direction {
@@ -4171,14 +4168,18 @@ impl<'s> Search<'s> {
                     // crossing, which lies on it within the tolerance, and is one with it.
                     continue;
                 }
-                if let Some(stop) = self.exit(curve, &pcurves, direction, k, (&w[0], &w[1])) {
+                if let Some(stop) = self.exit(curve, direction, k, (&w[0], &w[1])) {
                     return stop;
                 }
             }
             let last = chunk.nodes()[chunk.nodes().len() - 1];
             // Back at the seed, which the chunk says: the reason Loop alone is also the end of the range of a surface
-            // after a period, a bound like any other.
+            // after a period, a bound like any other. The pieces must reach it: where they end before (an exact point
+            // not found, a piece that is not regular), the branch ends there, at a singular point.
             if chunk.closes() {
+                if let Some((end, at)) = self.cut(curve, direction, k, last.t) {
+                    return Stop::Singular(end, at);
+                }
                 return Stop::Loop;
             }
             match chunk.limit() {
@@ -4215,14 +4216,13 @@ impl<'s> Search<'s> {
     /// # Cost
     /// The pieces up to `until`, built if they are not yet, none beyond the span of the guide that ends there; on an
     /// end within a chunk one evaluation.
-    fn cut(&self, curve: &Arc<IntersectionCurve>, direction: Direction, k: usize, until: f64) -> Option<(f64, Vec3)> {
+    fn cut(&self, curve: &TracedBranch, direction: Direction, k: usize, until: f64) -> Option<(f64, Vec3)> {
         let chunk = |j: usize| {
             curve
                 .guide_chunk(direction, j)
                 .expect("the chunks up to the one the walk reads exist")
         };
-        let whole = Curve::Intersection(Arc::clone(curve));
-        let domain = whole.domain(
+        let domain = curve.domain(
             smaller_exact(until, 0.0, "a node of the guide and the seed at 0, in either order"),
             larger_exact(until, 0.0, "a node of the guide and the seed at 0, in either order"),
         );
@@ -4241,7 +4241,7 @@ impl<'s> Search<'s> {
                 "the first node of a chunk and the end of the domain, which the domain takes from that node",
             ) == Ordering::Equal
         });
-        Some((t, first.map_or_else(|| whole.eval(t), |f| f.position)))
+        Some((t, first.map_or_else(|| curve.eval(t), |f| f.position)))
     }
 
     /// How the walk of `curve` in `direction` ends in its step from the node `from` to the node `to` of chunk `k` of
@@ -4292,8 +4292,7 @@ impl<'s> Search<'s> {
     /// the branch needs anyway, as far as it reaches) and per bound of a bounded direction the isolation of its places.
     fn exit(
         &self,
-        curve: &Arc<IntersectionCurve>,
-        pcurves: &[PCurve; 2],
+        curve: &TracedBranch,
         direction: Direction,
         k: usize,
         (from, to): (&GuideNode, &GuideNode),
@@ -4313,7 +4312,18 @@ impl<'s> Search<'s> {
         let Some(reach) = step_before_end(direction, step, cut.map_or(to.t, |(end, _)| end)) else {
             return cut.map(|(end, at)| Stop::Singular(end, at));
         };
-        let Ok(bound) = self.leaving(pcurves, direction, reach) else {
+        // The data of the step, as the branch will carry them: its pieces as NURBS curves over the part the pieces
+        // reach.
+        let Ok(step_data) = curve.curves(reach.0, reach.1, [DomainLimit::EndOfData; 2]) else {
+            let step = [from.point(), to.point()];
+            return Some(Stop::Uncertain(
+                from.t,
+                self.undecided_over(&step, UncertainReason::Tracing),
+            ));
+        };
+        let whole = Curve::Nurbs(Arc::new(step_data.curve));
+        let pcurves = step_data.pcurves.map(|c| PCurve::Nurbs2(Arc::new(c)));
+        let Ok(bound) = self.leaving(&pcurves, direction, reach) else {
             // The isolation of the places where the curve reaches a bound gives up: tracing gives up, and the step is
             // an undecided region.
             let step = [from.point(), to.point()];
@@ -4322,7 +4332,6 @@ impl<'s> Search<'s> {
                 self.undecided_over(&step, UncertainReason::Tracing),
             ));
         };
-        let whole = Curve::Intersection(Arc::clone(curve));
         let earlier = |t: f64, than: f64| {
             let order = compare_exact(
                 t,
@@ -5166,7 +5175,7 @@ impl<'s> Search<'s> {
     ///
     /// Decision: a branch passes the crossing within its reach w₁ ([`Search::reaches`]), not only within the
     /// tolerance. Where the surfaces miss each other at the crossing by a gap g within the tolerance (two blends that
-    /// touch a common support at one point, each fitted within [`pm_geometry::FIT_ACCURACY`]: g = 2·10⁻⁷), their
+    /// touch a common support at one point, each fitted within [`pm_numerics::FIT_ACCURACY`]: g = 2·10⁻⁷), their
     /// intersection near it is the hyperbola g + ½ · Q(x, x) = 0, and tracing follows one of its arms around the
     /// crossing at the distance of its vertex, √(2 · g / |λ|) for the eigenvalue λ of Q of the other sign, at most
     /// w₁ (2·10⁻³ mm there, w₁ = 1.4·10⁻²). At its vertex the band of the arm is at least half as wide as its distance
@@ -5256,13 +5265,13 @@ impl<'s> Search<'s> {
             } else {
                 Meets::Passes(t)
             };
-            let pieces: Vec<(usize, usize)> = match (meets, &r.curve) {
+            let pieces: Vec<(usize, usize)> = match (meets, &r.traced) {
                 // Within the tolerance: the pieces end there already.
                 (Meets::RunsInto(end), _) if classify(distance, self.tol) == Comparison::Within => vec![(b, end)],
                 (Meets::Passes(t), _) if classify(distance, self.tol) == Comparison::Within => {
                     split_at(branches, b, t, &mut out.moved)
                 }
-                (_, Curve::Intersection(curve)) => {
+                (_, Some(curve)) => {
                     let zones = curve.touch_zones();
                     passed.push(r.clone());
                     self.replace_meeting(branches, b, meets, zones, &at, &mut out)?
@@ -5308,7 +5317,11 @@ impl<'s> Search<'s> {
                 Some(Comparison::Greater) => [Some(fixed), None],
                 Some(Comparison::Within) | None => [None, None],
             };
-            let (raw, singular) = self.branch_with(seed, preset)?;
+            let (walked, singular) = self.branch_with(seed, preset)?;
+            // A walk without a step is no half of the crossing.
+            let Some(raw) = walked else {
+                continue;
+            };
             if at.holds(&raw) {
                 continue;
             }
@@ -5401,7 +5414,7 @@ impl<'s> Search<'s> {
             let seed = match self.node_away(&part, end, p.position, at.radius) {
                 Some(node) => node.point(),
                 None => {
-                    let Curve::Intersection(curve) = &part.curve else {
+                    let Some(curve) = &part.traced else {
                         unreachable!("a branch that passes a crossing farther than the tolerance is traced");
                     };
                     let far = if end == 1 { part.t0 } else { part.t1 };
@@ -5419,7 +5432,11 @@ impl<'s> Search<'s> {
                 continue;
             }
             let preset = [0, 1].map(|e| if at_crossing[e] { Some(at.fixed()) } else { zones[e] });
-            let (mut piece, singular) = self.branch_with(seed, preset)?;
+            let (walked, singular) = self.branch_with(seed, preset)?;
+            // A part whose guide takes no step from its seed does not end at the crossing.
+            let Some(mut piece) = walked else {
+                return Err(IntersectionError::NotConverged(p.position));
+            };
             let (near, far): (Vec<_>, Vec<_>) = singular
                 .into_iter()
                 .partition(|&(e, q)| at_crossing[e] && q.coincides(p.position, self.tol));
@@ -5536,7 +5553,7 @@ impl<'s> Search<'s> {
     /// `end` (0 its start, 1 its end), without evaluating its pieces, which are not built in a zone of touch yet; none
     /// if no node lies there.
     fn node_away(&self, r: &Raw, end: usize, p: Vec3, beyond: f64) -> Option<GuideNode> {
-        let Curve::Intersection(curve) = &r.curve else {
+        let Some(curve) = &r.traced else {
             return None;
         };
         let (from, to) = if end == 0 { (r.t0, r.t1) } else { (r.t1, r.t0) };
@@ -5786,7 +5803,7 @@ fn merge(queue: &mut Vec<Candidate>, c: Candidate, tol: f64) {
 /// passes the crossing within the tolerance) ends there already.
 fn end_at_junction(r: &mut Raw, end: usize, junction: usize, p: GuidePoint) {
     r.ends[end] = Some(junction);
-    let Curve::Intersection(curve) = &r.curve else {
+    let Some(curve) = &r.traced else {
         return;
     };
     let mut zones = curve.touch_zones();
@@ -5799,17 +5816,28 @@ fn end_at_junction(r: &mut Raw, end: usize, junction: usize, p: GuidePoint) {
     }
     zones[end] = Some(TouchZone { end: Some(p), ..zone });
     let zoned = Arc::new(curve.with_touch_zones(zones));
+    // The guide ends at the crossing fixed for the zone: the domain on the side of `end` ends there, and on the other
+    // side the piece keeps its end, so that nothing is traced beyond either.
+    let request = if end == 0 {
+        (f64::NEG_INFINITY, r.t1)
+    } else {
+        (r.t0, f64::INFINITY)
+    };
     let reach = zoned
-        .domain(f64::NEG_INFINITY, f64::INFINITY)
+        .domain(request.0, request.1)
         .range
-        .expect("the whole line holds the seed, which lies on the branch");
+        .expect("the request holds the piece, which lies on the branch");
     let (t0, t1) = if end == 0 {
         (reach.lo(), r.t1)
     } else {
         (r.t0, reach.hi())
     };
     let (ends, uncertain) = (r.ends, r.uncertain);
-    *r = raw(&zoned, t0, t1, false, r.limits);
+    let Ok(zoned) = raw(&zoned, t0, t1, false, r.limits) else {
+        // The data of the piece up to the crossing are not regular: it keeps its end within the zone.
+        return;
+    };
+    *r = zoned;
     r.ends = ends;
     r.uncertain = uncertain;
 }
@@ -6060,15 +6088,32 @@ fn swapped(p: GuidePoint) -> GuidePoint {
     }
 }
 
-/// The branch of the curve over [t0, t1] with both sides as its curves in the parameter planes; its deviation that of
-/// its pieces, at least the linear resolution like that of a closed form. A branch of no length (the guide takes no
-/// step from its seed, which the caller drops or takes for a singular point) has no pieces to measure, possibly none
-/// at all where the corrector finds no exact point next to the seed either way: the linear resolution.
-fn raw(curve: &Arc<IntersectionCurve>, t0: f64, t1: f64, closed: bool, limits: [Option<DomainLimit>; 2]) -> Raw {
-    Raw {
-        curve: Curve::Intersection(Arc::clone(curve)),
-        pcurve_a: PCurve::Intersection(curve.pcurve(Side::A)),
-        pcurve_b: PCurve::Intersection(curve.pcurve(Side::B)),
+/// The branch over [t0, t1] as data ([`TracedBranch::curves`]): bounded at each end by the reason of a surface whose
+/// range ends there (`limits`), elsewhere by the end of the data, the branch going on beyond the region; with the
+/// tracer for the search that may trace it again. Its deviation is that of its pieces over the range
+/// ([`TracedBranch::deviation_over`]), at least the linear resolution like that of a closed form.
+///
+/// # Preconditions
+/// t0 < t1 in the domain of `curve`; a closed branch over [0, period].
+///
+/// # Errors
+/// [`IntersectionError::NotConverged`] at the start of the range where the regularity of the data cannot be proven
+/// ([`TracedBranch::curves`]).
+fn raw(
+    curve: &Arc<TracedBranch>,
+    t0: f64,
+    t1: f64,
+    closed: bool,
+    limits: [Option<DomainLimit>; 2],
+) -> Result<Raw, IntersectionError> {
+    let data = curve
+        .curves(t0, t1, limits.map(|l| l.unwrap_or(DomainLimit::EndOfData)))
+        .map_err(|_| IntersectionError::NotConverged(curve.eval(t0)))?;
+    let [a, b] = data.pcurves;
+    Ok(Raw {
+        curve: Curve::Nurbs(Arc::new(data.curve)),
+        pcurve_a: PCurve::Nurbs2(Arc::new(a)),
+        pcurve_b: PCurve::Nurbs2(Arc::new(b)),
         t0,
         t1,
         closed,
@@ -6076,13 +6121,9 @@ fn raw(curve: &Arc<IntersectionCurve>, t0: f64, t1: f64, closed: bool, limits: [
         limits,
         ends: [None, None],
         uncertain: [None, None],
-        deviation: if compare_exact(t0, t1, "the ends of a walk, equal where the guide takes no step") == Ordering::Less
-        {
-            floored_tolerance(curve.deviation(t0, t1))
-        } else {
-            LINEAR_RESOLUTION
-        },
-    }
+        deviation: floored_tolerance(curve.deviation_over(t0, t1)),
+        traced: Some(Arc::clone(curve)),
+    })
 }
 
 /// A traced branch prepared for the question whether a point lies on it, within the tolerance and the deviation of its
@@ -6117,7 +6158,7 @@ struct Chord {
 impl Known {
     /// The branch `raw` prepared for points within `tol` of it.
     fn of(raw: &Raw, tol: f64) -> Known {
-        let Curve::Intersection(curve) = &raw.curve else {
+        let Some(curve) = &raw.traced else {
             return Known::Whole;
         };
         let mut nodes: Vec<GuideNode> = Vec::new();
@@ -6524,13 +6565,7 @@ mod tests {
             .sum();
         assert_eq!(ends, 4, "four half branches end at the crossing: {:?}", x.branches);
         for b in &x.branches {
-            let Curve::Intersection(c) = &b.curve else {
-                panic!("traced");
-            };
-            assert!(
-                c.touch_zones().iter().any(Option::is_some),
-                "a zone of touch at the crossing"
-            );
+            assert!(matches!(b.curve, Curve::Nurbs(_)), "traced");
             assert!(
                 b.deviation <= TOL,
                 "within the tolerance also in the zone: {}",
@@ -6991,13 +7026,19 @@ mod tests {
                     p.x.abs() < TOL && p.y.abs() < TOL && (p.z.abs() - 10.0).abs() < TOL,
                     "{p:?}"
                 );
-                assert_eq!(b.pcurve_b.eval(t).y.abs(), FRAC_PI_2, "on the pole exactly");
+                // On the pole: its node is the end of the data exactly, which the basis functions of the B-spline
+                // evaluate within their rounding.
+                assert!(
+                    same_parameter(b.pcurve_b.eval(t).y.abs(), FRAC_PI_2),
+                    "on the pole: {:?}",
+                    b.pcurve_b.eval(t)
+                );
             }
             for k in 0..=16 {
                 let t = b.t0 + (b.t1 - b.t0) * f64::from(k) / 16.0;
                 let uv = b.pcurve_b.eval(t);
                 assert!(
-                    sphere.eval(uv.x, uv.y).dist(b.curve.eval(t)) < 2.0 * pm_geometry::FIT_ACCURACY,
+                    sphere.eval(uv.x, uv.y).dist(b.curve.eval(t)) < 2.0 * pm_numerics::FIT_ACCURACY,
                     "on the sphere at {t}"
                 );
             }
@@ -7122,12 +7163,13 @@ mod tests {
                     search.within_ranges(&seed),
                     "the seed lies within the tolerance of the range"
                 );
-                let open = Arc::new(IntersectionCurve::new(search.pair.clone(), seed, false));
+                let open = TracedBranch::new(search.pair.clone(), seed, false);
                 assert!(
                     search.walk(&open, Direction::Ahead).end().is_none(),
                     "at {at}, {side:?}: the walk ahead comes back"
                 );
                 let (raw, singular) = search.branch(seed).expect("a transversal loop");
+                let raw = raw.expect("a branch");
                 assert!(raw.closed, "at {at}, {side:?}: the loop is closed");
                 assert!(singular.is_empty());
                 let period = loop_.t1 - loop_.t0;

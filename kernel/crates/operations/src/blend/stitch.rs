@@ -540,7 +540,6 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 }
                 let tol = floored_tolerance(e.tolerance());
                 let x = e
-                    .curve()
                     .intersect_surface(&piece.blended.surface, e.t0(), e.t1(), region, tol)
                     .map_err(|why| failed(piece.edge, SewPartner::Edge(e.id()), why))?;
                 for q in x.points {

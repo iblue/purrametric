@@ -28,6 +28,7 @@
 //! a point of the closed form or of tracing within the tolerance of a hint point is that point, not a second one.
 
 use std::cmp::Ordering;
+use std::sync::Arc;
 
 use pm_geometry::{
     Curve, CurveEval, DomainLimit, Line, PCurve, PCurveEval, Plane, Surface, SurfaceEval, representative_from,
@@ -37,6 +38,7 @@ use pm_numerics::{
 };
 
 use crate::curve_distance::{is_longer_than, project};
+use crate::march::TracedBranch;
 use crate::surface_axial::{axial, common_axis, is_of_revolution, lying_about};
 use crate::surface_distance;
 use crate::surface_special::special;
@@ -213,6 +215,11 @@ pub(crate) struct Raw {
     /// tracing gave up; empty elsewhere. An end with a point of `ends` ends there instead.
     pub(crate) uncertain: [Option<usize>; 2],
     pub(crate) deviation: f64,
+    /// The branch as tracing found it, where it was traced: the search that traced it reads its guide and its zones
+    /// of touch again (where two branches cross, a branch is traced again with its end fixed there). Empty for a
+    /// closed form, and after the roles of the surfaces were swapped, since the tracing works in its own order and
+    /// nothing after the search reads it. The data are `curve` and the curves in the parameter planes.
+    pub(crate) traced: Option<Arc<TracedBranch>>,
 }
 
 impl Raw {
@@ -237,6 +244,7 @@ impl Raw {
             ends: [None, None],
             uncertain: [None, None],
             deviation: 0.0,
+            traced: None,
         }
     }
 }
@@ -262,6 +270,7 @@ impl Geometry {
                 .map(|r| Raw {
                     pcurve_a: r.pcurve_b,
                     pcurve_b: r.pcurve_a,
+                    traced: None,
                     ..r
                 })
                 .collect(),
@@ -807,8 +816,9 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, TAU};
     use std::sync::Arc;
 
-    use pm_geometry::{Cylinder, Ellipse, ExtrusionSurface, FIT_ACCURACY, Frame, Line2, Sphere};
+    use pm_geometry::{Cylinder, Ellipse, ExtrusionSurface, Frame, Line2, Sphere};
     use pm_numerics::Box3;
+    use pm_numerics::FIT_ACCURACY;
     use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2};
 
     use super::*;
@@ -883,7 +893,7 @@ mod tests {
             let fitted = [&br.pcurve_a, &br.pcurve_b]
                 .iter()
                 .any(|p| matches!(p, PCurve::Nurbs2(_)));
-            let limit = if fitted || matches!(br.curve, Curve::Intersection(_)) {
+            let limit = if fitted || matches!(br.curve, Curve::Nurbs(_)) {
                 2.0 * FIT_ACCURACY
             } else {
                 1e-9
@@ -1432,7 +1442,7 @@ mod tests {
         let x = intersect(&off, &sphere, &r, &Hints::default());
         consistent(&off, &sphere, &x);
         assert_eq!(x.branches.len(), 2, "the cylinder pierces the sphere twice");
-        assert!(x.branches.iter().all(|b| matches!(b.curve, Curve::Intersection(_))));
+        assert!(x.branches.iter().all(|b| matches!(b.curve, Curve::Nurbs(_))));
     }
 
     #[test]
@@ -1567,12 +1577,7 @@ mod tests {
         let traced = intersect(&upright, &nearly, &r, &Hints::default());
         consistent(&upright, &nearly, &traced);
         assert_eq!(traced.branches.len(), 2, "the two ellipses part into two closed loops");
-        assert!(
-            traced
-                .branches
-                .iter()
-                .all(|b| matches!(b.curve, Curve::Intersection(_)))
-        );
+        assert!(traced.branches.iter().all(|b| matches!(b.curve, Curve::Nurbs(_))));
         let (exact, traced) = (samples(&exact), samples(&traced));
         assert!(
             traced as f64 <= TRACED_SAMPLES_FACTOR * exact as f64,

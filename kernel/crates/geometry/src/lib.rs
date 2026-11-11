@@ -71,9 +71,6 @@ mod extrusion;
 mod fit;
 mod frame;
 mod guided_loft_surface;
-mod intersection_curve;
-#[cfg(test)]
-mod intersection_curve_tests;
 mod knots;
 mod line;
 mod line2;
@@ -135,17 +132,11 @@ pub use eval::{
 };
 pub use extrusion::ExtrusionSurface;
 pub use fit::{
-    FIT_ACCURACY, FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN, FIT_STALLED_HALVINGS,
-    FIT_TRUE_ACCURACY, FitPoint,
+    FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN, FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY,
+    FitPoint,
 };
 pub use frame::{AxialSpread, Frame, Frame2};
 pub use guided_loft_surface::{GuidedLoftSurface, LoftAnchor, LoftGuidance, LoftGuide};
-pub use intersection_curve::{
-    CORRECTOR_TARGET, Condition, Direction, GUIDE_CHUNK_STEPS, GUIDE_PIECE_POINTS, GuideChunk, GuideNode, GuidePoint,
-    IntersectionCurve, IntersectionPCurve, MARCH_ANGLE_MARGIN, MARCH_CORRECTOR_SHRINKS, MARCH_CORRECTOR_STEPS,
-    MARCH_JUMP_SPANS, MARCH_MAX_ANGLE, MARCH_MAX_STEP, MARCH_MIN_STEP, MARCH_STEPS_PER_SPAN, MARCH_TARGET_ANGLE,
-    MAX_GUIDE_CHUNKS, PIECE_ROUNDING_MARGIN, Side, SurfacePair, TouchZone,
-};
 pub use knots::{
     BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE, insert_knot, remove_knot,
 };
@@ -160,6 +151,7 @@ pub use periodic::{
     clamp_periodic, contains_angle, covers_period, periods_between, periods_from, periods_meeting, periods_up_to,
     representative_from, representative_in, representative_up_to, rest_of_period, unroll,
 };
+pub use pieces::{Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, Pieces, hermite_points, polynomial, power_form};
 pub use plane::Plane;
 pub use singularity::{C1_JOINT_ORDER, C2_JOINT_ORDER, Singularity, SingularityKind};
 pub use sinusoid2::Sinusoid2;

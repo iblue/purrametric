@@ -308,24 +308,11 @@ fn intersect(
         (Curve::Ellipse(_), Curve::Line(_)) | (Curve::Ellipse(_), Curve::Circle(_)) => swapped(),
         (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_), Curve::Nurbs(_))
         | (
-            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_),
-            Curve::Intersection(_),
-        )
-        | (
-            Curve::Line(_)
-            | Curve::Circle(_)
-            | Curve::Ellipse(_)
-            | Curve::Nurbs(_)
-            | Curve::Intersection(_)
-            | Curve::Surface(_),
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_),
             Curve::Surface(_),
         ) => pair.general(),
         (Curve::Nurbs(_), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_))
-        | (Curve::Intersection(_), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_))
-        | (
-            Curve::Surface(_),
-            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Intersection(_),
-        ) => swapped(),
+        | (Curve::Surface(_), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_)) => swapped(),
     }
 }
 
@@ -3683,7 +3670,7 @@ mod tests {
         let traced = traced(&mantle, &ball, &region(&mantle, &ball), &Hints::default(), TOL).expect("traced");
         let mut crossings = Vec::new();
         for branch in &traced.branches {
-            assert!(matches!(branch.curve, Curve::Intersection(_)));
+            assert!(matches!(branch.curve, Curve::Nurbs(_)));
             let range = (branch.t0, branch.t1);
             let (x, _) = covered_as_sampled(&contact, &branch.curve, (0.5, 2.0), range, None);
             assert!(x.points.iter().all(|p| p.contact == Contact::Transversal), "{x:?}");

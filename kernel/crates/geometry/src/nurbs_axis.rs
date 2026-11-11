@@ -743,7 +743,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "beyond a pole")]
+    #[should_panic(expected = "beyond an end it is not continued at (a pole")]
     fn a_place_beyond_a_pole_is_a_bug() {
         let k = open();
         Axis {

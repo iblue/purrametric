@@ -37,11 +37,12 @@
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
-use pm_geometry::{Curve, CurveEval, Frame, GuidePoint, Line2, PCurve, ParameterAxis, Side, Surface, SurfaceEval};
+use pm_geometry::{Curve, CurveEval, Frame, Line2, PCurve, ParameterAxis, Surface, SurfaceEval};
 use pm_numerics::{Box2, Comparison, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, larger_exact, sqrt};
 
 use super::{Candidate, KnownTouch, Search};
 use crate::curve_distance::project;
+use crate::march::{GuidePoint, Side};
 use crate::surface_surface::{Geometry, Raw};
 use crate::{Contact, Hints, IntersectionError, surface_distance};
 

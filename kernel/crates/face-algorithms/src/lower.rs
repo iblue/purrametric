@@ -4,10 +4,12 @@
 //! face belongs to the question of lower dimension.
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{Contact, CurveIntersection, CurveSurfacePoint, IntersectionError};
-use pm_geometry::{Carrier, CurveEval, PCurveEval, SurfaceEval};
+use pm_geometric_algorithms::{
+    Contact, CurveIntersection, CurveSurfaceIntersection, CurveSurfacePoint, IntersectionError,
+};
+use pm_geometry::{Carrier, CurveEval, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SINGULAR_PIVOT, Vec2, Vec3, clamp_exact,
+    Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SINGULAR_PIVOT, Vec2, Vec3, clamp_exact,
     classify as classify_value, compare_exact, compare_parameters, compare_with_tolerance, first_order_reach,
     touch_zone,
 };
@@ -200,12 +202,14 @@ fn zone_reaches_boundary(edge: EdgeRef<'_>, face: FaceRef<'_>, p: &CurveSurfaceP
     })
 }
 
-/// See [`crate::FaceAlgorithmsEdgeRef::intersect_face`].
-pub(crate) fn intersect_face(edge: EdgeRef<'_>, face: FaceRef<'_>) -> Result<EdgeFaceIntersection, IntersectionError> {
-    let curve = edge.curve();
-    let tol = edge.tolerance() + LINEAR_RESOLUTION;
-    // The faces of the edge carry it with the curves of its lanes: on a face of the other body on the same surface
-    // (a wall cut at the wall it was built on) the section is the curve of the lane, not a fit.
+/// See [`crate::FaceAlgorithmsEdgeRef::intersect_surface`]: the faces of the edge carry it with the curves of its lanes.
+pub(crate) fn intersect_surface(
+    edge: EdgeRef<'_>,
+    surface: &Surface,
+    (t0, t1): (f64, f64),
+    uv: Box2,
+    tol: f64,
+) -> Result<CurveSurfaceIntersection, IntersectionError> {
     let lanes: Vec<Carrier<'_>> = edge
         .lanes()
         .map(|lane| Carrier {
@@ -213,7 +217,16 @@ pub(crate) fn intersect_face(edge: EdgeRef<'_>, face: FaceRef<'_>) -> Result<Edg
             pcurve: lane.pcurve().clone(),
         })
         .collect();
-    let x = curve.intersect_surface_knowing(face.surface(), edge.t0(), edge.t1(), face.uv_box(), tol, &lanes)?;
+    edge.curve().intersect_surface_knowing(surface, t0, t1, uv, tol, &lanes)
+}
+
+/// See [`crate::FaceAlgorithmsEdgeRef::intersect_face`].
+pub(crate) fn intersect_face(edge: EdgeRef<'_>, face: FaceRef<'_>) -> Result<EdgeFaceIntersection, IntersectionError> {
+    let curve = edge.curve();
+    let tol = edge.tolerance() + LINEAR_RESOLUTION;
+    // On a face of the other body on the surface of a face of the edge (a wall cut at the wall it was built on) the
+    // section is the curve of the lane, not a fit.
+    let x = intersect_surface(edge, face.surface(), (edge.t0(), edge.t1()), face.uv_box(), tol)?;
     let points = x
         .points
         .iter()

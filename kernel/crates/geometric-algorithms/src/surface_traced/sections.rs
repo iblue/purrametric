@@ -23,10 +23,7 @@
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use pm_geometry::{
-    BlendSurface, DISTANCE_LIPSCHITZ, GuidePoint, Implicit, NormalCone, ParameterAxis, Side, Surface, SurfaceEval,
-    Torus,
-};
+use pm_geometry::{BlendSurface, DISTANCE_LIPSCHITZ, Implicit, NormalCone, ParameterAxis, Surface, SurfaceEval, Torus};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, Lipschitz, Polynomial, Range, Vec2, Vec3, atan2, classify,
     compare_exact, compare_with_tolerance, larger_exact, same_parameter, smaller_exact, sqrt,
@@ -37,6 +34,7 @@ use super::{
     Ball, Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimLine, SUBDIVISION_MAX_PAIRS, Search,
     below_minimum_size, rims_on, swapped,
 };
+use crate::march::{GuidePoint, Side};
 use crate::patch_tree::Tree;
 use crate::surface_surface::Raw;
 use crate::{Hints, IntersectionError};

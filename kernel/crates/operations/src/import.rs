@@ -629,7 +629,7 @@ fn natural_range(curve: &Curve) -> Option<(f64, f64)> {
             curve.principal_range(f64::NEG_INFINITY, f64::INFINITY).map(Range::ends)
         }
         Curve::Nurbs(n) => Some(n.knots().range()),
-        Curve::Intersection(_) | Curve::Surface(_) => None,
+        Curve::Surface(_) => None,
     }
 }
 

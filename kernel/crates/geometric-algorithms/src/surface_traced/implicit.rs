@@ -18,10 +18,12 @@
 //! reason [`crate::UncertainReason::NoBound`].
 
 use pm_geometry::{
-    Approach, ApproachBuffers, Approximation, Curve, CurveEval, DISTANCE_LIPSCHITZ, GuidePoint, Implicit, NormalCone,
-    ParameterAxis, Segment, Side, Surface, SurfaceEval, SurfaceSide,
+    Approach, ApproachBuffers, Approximation, Curve, CurveEval, DISTANCE_LIPSCHITZ, Implicit, NormalCone,
+    ParameterAxis, Segment, Surface, SurfaceEval, SurfaceSide,
 };
 use std::cmp::Ordering;
+
+use crate::march::{GuidePoint, Side};
 
 use pm_numerics::{
     Box2, Box3, Comparison, Enclosure, Isolated, Lipschitz, Range, Roots, SolveError, Vec2, Vec3, classify,

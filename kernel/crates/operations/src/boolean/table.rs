@@ -410,7 +410,6 @@ impl Table {
                     let tol = source.tolerance() + lane.edge().tolerance();
                     let fail = |e| BooleanError::IntersectionFailed(CandidatePair::EdgeFace(s.edge, face.id()), e);
                     let x = source
-                        .curve()
                         .intersect_surface(face.surface(), s.t0, s.t1, face.uv_box(), tol)
                         .map_err(fail)?;
                     let section = x

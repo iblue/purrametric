@@ -108,7 +108,6 @@ use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, SurfaceEval};
 use crate::fit::{FitPoint, Place, Progress, halved};
 use crate::frame::Frame;
-use crate::intersection_curve::CORRECTOR_TARGET;
 use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::{Nurbs, NurbsCurve2};
@@ -122,6 +121,7 @@ use crate::singularity::{C2_JOINT_ORDER, Singularity, across, canonical, joints_
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
+use pm_numerics::CORRECTOR_TARGET;
 
 #[cfg(test)]
 mod chord_tests;
@@ -176,7 +176,7 @@ const RUN_OUT_SPAN_DIVISOR: f64 = 32.0;
 /// of the opening there, so a solution carries what is left of its residual times 1 / opening in its point, and its
 /// derivatives by u, solved with its Jacobian off by that error of the point, carry it times 1 / opening². For those
 /// rates to stay within the accuracy of the fit, the opening² must be at least [`CONDITIONED_CORRECTOR_TARGET`] /
-/// [`crate::FIT_ACCURACY`], 10⁻⁵ (an opening of 3 · 10⁻³): where it is, the system resolves the motion of the circle
+/// [`pm_numerics::FIT_ACCURACY`], 10⁻⁵ (an opening of 3 · 10⁻³): where it is, the system resolves the motion of the circle
 /// that the differences at the end extrapolate.
 ///
 /// Why: a trace of an edge that ends where its supports become tangent refines its spans towards that singular end,
@@ -185,11 +185,11 @@ const RUN_OUT_SPAN_DIVISOR: f64 = 32.0;
 /// turned the plane of the circle by up to 30°, the limit at the run-out came out 12.6° off the cross sections before
 /// them, and the fitted circle left its radius (|Y| up to 1.8 for r = 1.5875) and folded beside the band, which only
 /// the band was measured against. Every intersection with the surface there subdivided down to its limit.
-const RUN_OUT_CONDITIONED_OPENING_SQUARED: f64 = CONDITIONED_CORRECTOR_TARGET / crate::FIT_ACCURACY;
+const RUN_OUT_CONDITIONED_OPENING_SQUARED: f64 = CONDITIONED_CORRECTOR_TARGET / pm_numerics::FIT_ACCURACY;
 
 /// The residual a badly conditioned cross section is corrected to, as far as the rounding of the supports allows, in
 /// mm: a thousandth of [`CORRECTOR_TARGET`]. Two systems need it, in which that target leaves the exact cross sections
-/// scattered by more than [`crate::FIT_ACCURACY`], so that a fit through them stalls:
+/// scattered by more than [`pm_numerics::FIT_ACCURACY`], so that a fit through them stalls:
 /// - a surface that runs out, conditioned like the inverse of the opening, where the opening is about a hundredth, as
 ///   beside the end of the fit (a blend of r = 20 on two tubes of 7.25 mm stalled on its last span at 8 · 10⁻⁶ mm);
 /// - a ball that rolls along a curve, whose foot turns up to R / ρ times as fast as the ball moves, with ρ the distance
@@ -200,19 +200,19 @@ const RUN_OUT_CONDITIONED_OPENING_SQUARED: f64 = CONDITIONED_CORRECTOR_TARGET / 
 const CONDITIONED_CORRECTOR_TARGET: f64 = CORRECTOR_TARGET / 1000.0;
 
 /// The largest deviation of a contact curve fitted through the contact points that the fit of the cross sections
-/// carries ([`BlendSurface::contact_pcurves`]), in mm: twice [`crate::FIT_ACCURACY`]. Such a curve has two
+/// carries ([`BlendSurface::contact_pcurves`]), in mm: twice [`pm_numerics::FIT_ACCURACY`]. Such a curve has two
 /// approximations in series, the fit of the cross sections that carries the contact points and the fit of the curve
 /// through them, each with the budget of a fit; their sum leaves a factor of 5 to the linear resolution, below which
 /// the deviation does not raise the tolerance of the edge, for the underestimation of a maximum measured at places.
 /// Beyond it the contact curve is fitted through exact contact points.
 ///
-/// Decision: the sum. Rejected: [`crate::FIT_ACCURACY`] for the carried contact points alone, which turned the
+/// Decision: the sum. Rejected: [`pm_numerics::FIT_ACCURACY`] for the carried contact points alone, which turned the
 /// round of a crossing edge of two tori with r = 1, whose core carries them within 1.1 and 1.4 · 10⁻⁶ mm, to the
 /// exact contact points, 1,761 exact cross sections per side; over the part tests 91 % of the fits carry them within
 /// it and 94.5 % within twice it (both measured with the earlier fit by least squares, which did not check the
 /// contact points; the quintic fit checks them at the middle of its spans, see [`BlendSurface::fit_over`]). Depends on
-/// [`crate::FIT_ACCURACY`] and the linear resolution.
-pub const CARRIED_CONTACT_ACCURACY: f64 = 2.0 * crate::FIT_ACCURACY;
+/// [`pm_numerics::FIT_ACCURACY`] and the linear resolution.
+pub const CARRIED_CONTACT_ACCURACY: f64 = 2.0 * pm_numerics::FIT_ACCURACY;
 
 /// How far a chord reaches beyond its centre in the place v: four half chords, so one and a half widths of the band
 /// beyond each contact point. What cuts a band crosses its contact curves near them, and an intersection with a support
@@ -352,7 +352,7 @@ impl SectionCircle {
     /// The fit has X and Y perpendicular and of the same length only within its accuracy (see the invariant), so the
     /// circle deviates from [`SectionCircle::at`] by |cos v·(X − ρ·x) + sin v·(Y − ρ·y)| ≤ |X − ρ·x| + |Y − ρ·y|: half
     /// the difference of the lengths for X, and that plus the component of Y along X for Y, both of the order of the
-    /// error of the fit ([`crate::FIT_ACCURACY`]), far below the linear resolution.
+    /// error of the fit ([`pm_numerics::FIT_ACCURACY`]), far below the linear resolution.
     ///
     /// Decision: the radius the mean of |X| and |Y|, which halves the larger of the deviations at v = 0 and v = π/2,
     /// where |X| alone is exact at the shoulder point and off by the whole difference a quarter turn further; the
@@ -583,9 +583,9 @@ impl Coordinates<SHAPE_COORDINATES> for SectionShape {
 /// its ends ([`BlendSurface::extended`]).
 ///
 /// Invariant: `spline` is defined over [lo, hi] (for a closed edge one period, which repeats moved by `winding`, zero
-/// otherwise) and deviates from the exact cross sections by `error` ≤ [`crate::FIT_ACCURACY`], measured as |ΔM| +
+/// otherwise) and deviates from the exact cross sections by `error` ≤ [`pm_numerics::FIT_ACCURACY`], measured as |ΔM| +
 /// √(|ΔX|² + |ΔY|²), a bound over all v, at the middle of every span; the contact points it carries
-/// ([`BlendSurface::carried_contact`]) lie off the exact ones by at most [`crate::FIT_ACCURACY`] there, and by
+/// ([`BlendSurface::carried_contact`]) lie off the exact ones by at most [`pm_numerics::FIT_ACCURACY`] there, and by
 /// `contact_error`, per side, at the places of all its exact cross sections. A chunk beyond the core joins the chunk
 /// before it C2. Never changes after its build. Established by [`BlendSurface::core`] and [`BlendSurface::chunk`].
 #[derive(Debug)]
@@ -2485,7 +2485,7 @@ impl BlendSurface {
     /// ([`Pieces::interpolating`], [`Self::section_rate`]), with the nodes first at the spans of the edge. Each span is
     /// checked at its middle against the exact cross section there: by the deviation of the circle
     /// ([`Self::deviation`]) and by that of the contact points the fit carries ([`Self::contact_deviation`]), both at
-    /// most [`crate::FIT_ACCURACY`]; a span above it is split at its middle, which becomes a node, and the spline is
+    /// most [`pm_numerics::FIT_ACCURACY`]; a span above it is split at its middle, which becomes a node, and the spline is
     /// solved again. The places are dyadic fractions of the spans of the edge ([`Place`]), so that an exact cross
     /// section of one round serves every later one. Every exact cross section is marched from the nearest one known, in
     /// the deterministic order of the fit; the solutions `marched` through the breaks ([`Self::march_breaks`]) are
@@ -2493,7 +2493,7 @@ impl BlendSurface {
     ///
     /// The error of the quintic interpolation of a span between two nodes is f⁽⁶⁾ / 720 · ((u − a)(u − b))³ inside,
     /// largest at the middle, so one check per span bounds it; the underestimation of a maximum measured at a place is
-    /// carried by the margin of [`crate::FIT_ACCURACY`] to the linear resolution. Where the fit joins a chunk before
+    /// carried by the margin of [`pm_numerics::FIT_ACCURACY`] to the linear resolution. Where the fit joins a chunk before
     /// it, the joined end takes the value and the first two derivatives of the chunk before, so that both join C2; a
     /// free end has a vanishing fourth derivative ([`SplineEnds`]). A closed fit is periodic over one period, its
     /// parameters on periodic supports wound by the march once around.
@@ -2523,7 +2523,7 @@ impl BlendSurface {
     /// Addition: the end where the refinement stalls. A span whose deviation (the largest of the circle and the contact
     /// points) has not fallen over [`crate::FIT_STALLED_HALVINGS`] halvings in a row while it still misses the accuracy
     /// fails the fit at once ([`crate::fit::Progress`]): beside a fold of the path of the centre the exact cross
-    /// sections scatter by about [`crate::FIT_ACCURACY`] (the system is badly conditioned there), and the halving went
+    /// sections scatter by about [`pm_numerics::FIT_ACCURACY`] (the system is badly conditioned there), and the halving went
     /// on down to spans of 10⁻⁹ with deviations of 1 to 4 · 10⁻⁶ until [`crate::FIT_MAX_SPANS`] ended it, about 7,500
     /// exact cross sections per fit. The fits that fail so are those beyond the end of an edge that [`Self::shortened`]
     /// moves back: on the rim of a blind hole beside the round of a block 8 of them, 94 % of phase B of the round; such
@@ -2641,7 +2641,7 @@ impl BlendSurface {
                 let meets = |e: f64| {
                     compare_exact(
                         e,
-                        crate::FIT_ACCURACY,
+                        pm_numerics::FIT_ACCURACY,
                         "a deviation against the accuracy of the fit, which is the decision: a deviation at it meets it",
                     ) != Ordering::Greater
                 };
@@ -2924,7 +2924,7 @@ impl BlendSurface {
     /// Addition: the end where the fit fails. A fit can fail even where there are cross sections: where the ball runs
     /// into a fold of the path of its centre (it reaches the end of its cross sections with an infinite speed, like
     /// √(u* − u)) or off to infinity (like 1 / (u* − u)²), its derivatives grow without bound towards the end and
-    /// refinement does not reach [`crate::FIT_ACCURACY`] within [`crate::FIT_MAX_SPANS`] or the parameter resolution.
+    /// refinement does not reach [`pm_numerics::FIT_ACCURACY`] within [`crate::FIT_MAX_SPANS`] or the parameter resolution.
     /// The chunk then ends a little before, where the fit converges, and the range with it, as a branch of an
     /// intersection curve ends where tracing cannot go on. Before, the whole chunk was dropped and the range ended at
     /// the chunk before with [`DomainLimit::NoSection`] although there were cross sections up to the end.
@@ -3565,7 +3565,7 @@ impl BlendSurface {
     /// Deviation: the specification fits the curve on the blend through the v of [`Self::contact`], exact contact
     /// points. The fit of the cross sections already carries them, with the same knots: the exact solutions of the
     /// contact curves were 17 % of the round of a crossing edge of two tori (1,761 per side). The fit of the cross
-    /// sections checks the contact points it carries at the middle of each span against [`crate::FIT_ACCURACY`] as it
+    /// sections checks the contact points it carries at the middle of each span against [`pm_numerics::FIT_ACCURACY`] as it
     /// checks the circles ([`Self::fit_over`]), but between its checks they may lie a little beyond, which
     /// `contact_error` measures at all its exact cross sections. So the carried points are the special case where
     /// measured accurate, the exact points the general one.
@@ -5028,7 +5028,6 @@ mod tests {
     use crate::cylinder::Cylinder;
     use crate::eval::PCurveEval;
     use crate::frame::Frame;
-    use crate::intersection_curve::{IntersectionCurve, SurfacePair};
     use crate::line::Line;
     use crate::test_support::*;
     use crate::torus::Torus;
@@ -5037,7 +5036,7 @@ mod tests {
 
     /// How close the procedural surface comes to the folded one: the accuracy of the fit, doubled for the error
     /// between the places of measurement.
-    const FIT_MATCH: f64 = 2.0 * crate::FIT_ACCURACY;
+    const FIT_MATCH: f64 = 2.0 * pm_numerics::FIT_ACCURACY;
 
     /// How close an exact cross section comes to the closed form: Newton stops when the centres from both supports
     /// agree within its target, which near the axis of a torus moves the contact points by a few times that.
@@ -5940,33 +5939,69 @@ mod tests {
     /// material inside, and a cylinder of radius 37.071 tilted by 37.8° about the y axis, its material outside, which
     /// cuts deep into the round. The edge is the curve where they meet, seeded at its point on the top of the round.
     fn round_and_hole() -> (Surface, Surface, Curve) {
+        let round_axis = Vec3::new(0.0, 39.398_581_645, 42.221_532_227);
         let round = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::new(0.0, 39.398_581_645, 42.221_532_227), -Vec3::X, Vec3::Z).expect("a frame"),
-            20.0,
+            Frame::new(round_axis, -Vec3::X, Vec3::Z).expect("a frame"),
+            ROUND_RADIUS,
         ));
         let axis = Vec3::new(-0.612_823_886_9, 0.0, 0.790_219_516_1);
-        let hole = Surface::Cylinder(Cylinder::new(
-            Frame::new(
-                Vec3::new(171.723_328_253, 18.644_913_367, -71.998_924_902),
-                axis,
-                -Vec3::Y,
-            )
-            .expect("a frame"),
-            37.071_018_924,
-        ));
-        let pair = SurfacePair::new(round.clone(), hole.clone(), None);
-        let near = Vec3::new(106.564, 39.330, 62.221);
-        let uv = |s: &Surface| s.implicit().expect("analytic").uv_of(near, Vec2::ZERO);
-        let (a, b) = (uv(&round), uv(&hole));
-        let tangent = round
-            .normal(a.x, a.y)
-            .cross(hole.normal(b.x, b.y))
-            .normalized()
-            .expect("the cylinders cut across");
-        let seed = pair.correct(near, tangent, a, b).expect("the corrector converges");
-        let edge = Curve::Intersection(Arc::new(IntersectionCurve::new(pair, seed, false)));
-        (round, hole, edge)
+        let frame = Frame::new(
+            Vec3::new(171.723_328_253, 18.644_913_367, -71.998_924_902),
+            axis,
+            -Vec3::Y,
+        )
+        .expect("a frame");
+        let hole = Surface::Cylinder(Cylinder::new(frame, HOLE_RADIUS));
+        // The generator of the hole at the angle θ has no part along y, the axis of the round runs along x: it meets
+        // the top of the round where z − z₀ = √(r² − (y − y₀)²). θ runs from that of the seed, and the parameter of the
+        // edge is θ scaled to about the arc length, with the edge running along the normal of the round across that of
+        // the hole, as the trace of the intersection runs.
+        // The point and its derivative by t, in closed form: q the point of the generator on the circle of the hole at
+        // the end of its frame, s how far along the axis it meets the top of the round.
+        let at = |t: f64| -> (Vec3, Vec3) {
+            let (sin, cos) = sin_cos(HOLE_RIM_SEED_ANGLE + t * HOLE_RIM_ANGLE_PER_LENGTH);
+            let q = frame.origin() + (frame.x() * cos + frame.y() * sin) * HOLE_RADIUS;
+            let dq = (frame.y() * cos - frame.x() * sin) * (HOLE_RADIUS * HOLE_RIM_ANGLE_PER_LENGTH);
+            let dy = q.y - round_axis.y;
+            let height = sqrt(ROUND_RADIUS * ROUND_RADIUS - dy * dy);
+            let (z, dz) = (round_axis.z + height, -dy * dq.y / height);
+            let along = frame.z();
+            (q + along * ((z - q.z) / along.z), dq + along * ((dz - dq.z) / along.z))
+        };
+        // The quintic spline C3 through the points and their derivatives at nodes every half a millimetre: its error,
+        // O(h⁶), lies far below the accuracy of the fits of the blend.
+        let nodes = ((HOLE_RIM_REACH.1 - HOLE_RIM_REACH.0) / HOLE_RIM_NODE_SPACING).round() as usize;
+        let ts: Vec<f64> = (0..=nodes)
+            .map(|k| HOLE_RIM_REACH.0 + (HOLE_RIM_REACH.1 - HOLE_RIM_REACH.0) * k as f64 / nodes as f64)
+            .collect();
+        let (values, rates): (Vec<Vec3>, Vec<Vec3>) = ts.iter().map(|&t| at(t)).unzip();
+        let (pieces, _) =
+            crate::pieces::Pieces::interpolating(&ts, &values, &rates, crate::pieces::SplineEnds::Open([None, None]))
+                .expect("well spaced");
+        let bezier: Vec<_> = (0..nodes).map(|i| pieces.bezier(i)).collect();
+        let edge = crate::NurbsCurve::from_c2_quintics(&ts, &bezier, None).expect("the edge is regular");
+        (round, hole, Curve::Nurbs(Arc::new(edge)))
     }
+
+    /// The radius of the round of [`round_and_hole`].
+    const ROUND_RADIUS: f64 = 20.0;
+
+    /// The radius of the hole of [`round_and_hole`].
+    const HOLE_RADIUS: f64 = 37.071_018_924;
+
+    /// The angle of the generator of the hole of [`round_and_hole`] through the seed of its edge on the top of the
+    /// round, near (106.564, 39.330, 62.221).
+    const HOLE_RIM_SEED_ANGLE: f64 = 2.162_766_630_510_821;
+
+    /// How far the angle of the generator turns per unit of the parameter of the edge of [`round_and_hole`]: over the
+    /// first 44 mm of the edge it turns by 1.08312, measured along it, so that the parameter is about the arc length.
+    const HOLE_RIM_ANGLE_PER_LENGTH: f64 = 1.083_12 / 44.0;
+
+    /// The range of the edge of [`round_and_hole`]: the range [0, 44] of its blends with room at both ends.
+    const HOLE_RIM_REACH: (f64, f64) = (-4.0, 48.0);
+
+    /// The spacing of the nodes of the edge of [`round_and_hole`], in its parameter.
+    const HOLE_RIM_NODE_SPACING: f64 = 0.5;
 
     #[test]
     fn a_blend_started_at_the_upper_end_of_a_long_range_is_that_started_at_the_lower_end() {
@@ -6100,7 +6135,10 @@ mod tests {
                             PCurveEval::eval(&general, u),
                         );
                         let fitted = b.support_surface(side.index()).eval(q.x, q.y);
-                        assert!(p.dist(fitted) <= 2.0 * crate::FIT_ACCURACY, "against the fit at {u}");
+                        assert!(
+                            p.dist(fitted) <= 2.0 * pm_numerics::FIT_ACCURACY,
+                            "against the fit at {u}"
+                        );
                     }
                     let (lo, hi) = (u0 + (u1 - u0) / 7.0, u0 + (u1 - u0) / 2.0);
                     let bounds = PCurveEval::bounding_box(&curve, lo, hi);
@@ -6311,12 +6349,6 @@ mod tests {
         .expect("a cross section everywhere")
     }
 
-    /// The result of `f` and how many fits it built, from the counter of the trace.
-    fn fits_of<T>(f: impl FnOnce() -> T) -> (T, u64) {
-        let (result, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, f);
-        (result, record.expect("recorded").counters.get(Counter::Fits))
-    }
-
     #[test]
     fn a_blend_is_approximated_within_its_bounds_and_its_bounds_hold_its_derivatives() {
         for b in [rim_round(), growing()] {
@@ -6455,42 +6487,6 @@ mod tests {
         assert_eq!(b.eval(beside, 0.3), b.eval(10.0, 0.3));
     }
 
-    #[test]
-    fn tracing_across_the_end_of_the_edge_fits_nothing() {
-        // The end plane x = 10 of the edge cuts the round in its cross section there, a circle of radius 2 about
-        // (10, 2, 8) all around v. Traced once around, the curve reaches beyond the edge within the windows of its
-        // searches, half the span of the core (a quarter of the range, the one piece of the core being two spans), and
-        // the surface extended over that much before has the data there: the tracing fits nothing.
-        let blend = Surface::Blend(Arc::new(box_round().extended(0.0, 12.5)));
-        let end = plane(Vec3::new(10.0, 0.0, 0.0), Vec3::X);
-        let (points, fits) = fits_of(|| {
-            let pair = SurfacePair::new(blend.clone(), end.clone(), Some(crate::intersection_curve::Side::B));
-            let p = blend.eval(10.0, 0.0);
-            let on_end = end.uv_of(p, Vec2::ZERO).expect("a plane");
-            let tangent = blend
-                .normal(10.0, 0.0)
-                .cross(end.normal(on_end.x, on_end.y))
-                .normalized()
-                .expect("the surfaces cross");
-            let seed = pair
-                .correct(p, tangent, Vec2::new(10.0, 0.0), on_end)
-                .expect("the corrector converges");
-            let curve = IntersectionCurve::new(pair, seed, true);
-            let period = curve.period().expect("the cross section closes");
-            (0..16)
-                .map(|k| curve.eval(period * f64::from(k) / 16.0))
-                .collect::<Vec<_>>()
-        });
-        for p in points {
-            assert!((p.x - 10.0).abs() < LINEAR_RESOLUTION, "on the end plane, {p:?}");
-            assert!(
-                (p.dist(Vec3::new(10.0, 2.0, 8.0)) - 2.0).abs() < FIT_MATCH,
-                "on the circle, {p:?}"
-            );
-        }
-        assert_eq!(fits, 0, "the data are fitted before the tracing");
-    }
-
     /// Whether the plane of the cross section at u is tilted against the plane perpendicular to the edge.
     fn tilted(b: &BlendSurface, u: f64) -> bool {
         let c = b.section_at(u).expect("a cross section");
@@ -6533,7 +6529,7 @@ mod tests {
         let b = growing();
         for side in [SupportSide::Left, SupportSide::Right] {
             let (on_blend, on_support, deviation) = b.contact_pcurves(side, 0.0, 10.0).expect("fits");
-            assert!(deviation <= 2.0 * crate::FIT_ACCURACY);
+            assert!(deviation <= 2.0 * pm_numerics::FIT_ACCURACY);
             let s = b.support(side).surface();
             for k in 0..=10 {
                 let u = k as f64;
@@ -6578,7 +6574,10 @@ mod tests {
         let b = growing().extended(-2.0, 12.0);
         for side in [SupportSide::Left, SupportSide::Right] {
             b.contact_pcurves(side, -2.0, 12.0).expect("fits");
-            assert!(b.carried_error(side, -2.0, 12.0) <= crate::FIT_ACCURACY, "{side:?}");
+            assert!(
+                b.carried_error(side, -2.0, 12.0) <= pm_numerics::FIT_ACCURACY,
+                "{side:?}"
+            );
             let solves = newton_solves(&|| {
                 b.contact_pcurves(side, -2.0, 12.0).expect("fits");
             });
@@ -6627,7 +6626,7 @@ mod tests {
                     .expect("fits");
                 let (exact_blend, exact_support, exact) = b.exact_contact_pcurves(side, u0, u1).expect("fits");
                 assert!(
-                    carried <= 2.0 * crate::FIT_ACCURACY,
+                    carried <= 2.0 * pm_numerics::FIT_ACCURACY,
                     "{side:?} over [{u0}, {u1}]: {carried}"
                 );
                 for k in 0..=40 {
@@ -6916,31 +6915,49 @@ mod tests {
     }
 
     /// The meridian in which the plane y = 0 cuts the sphere of `radius` about the z axis of `frame`, an axis in that
-    /// plane, traced from `p` on both: an intersection curve that ends at the poles of the sphere. The plane, the
-    /// sphere and the curve.
-    fn meridian(frame: Frame, radius: f64, p: Vec3) -> (Surface, Surface, Arc<IntersectionCurve>) {
+    /// plane, from `p` on both: the half circle from pole to pole, along Y × the normal of the sphere at `p`, with the
+    /// arc length from `p` as its parameter, ending at the poles as a branch of their intersection does. The plane, the
+    /// sphere, the curve and its curve on the plane.
+    fn meridian(frame: Frame, radius: f64, p: Vec3) -> (Surface, Surface, Curve, PCurve) {
         let plane = plane(Vec3::ZERO, Vec3::Y);
         let sphere = Surface::Sphere(crate::sphere::Sphere::new(frame, radius));
-        let pair = SurfacePair::new(plane.clone(), sphere.clone(), Some(crate::intersection_curve::Side::A));
-        let uv_plane = plane.uv_of(p, Vec2::ZERO).expect("a plane");
-        let uv_sphere = sphere.uv_of(p, Vec2::ZERO).expect("a sphere");
-        let tangent = plane
-            .normal(uv_plane.x, uv_plane.y)
-            .cross(sphere.normal(uv_sphere.x, uv_sphere.y))
+        let out = ((p - frame.origin()) * (1.0 / radius))
             .normalized()
-            .expect("the surfaces cross");
-        let seed = pair
-            .correct(p, tangent, uv_plane, uv_sphere)
-            .expect("the corrector converges");
-        (plane, sphere, Arc::new(IntersectionCurve::new(pair, seed, false)))
+            .expect("p lies on the sphere");
+        let along = Vec3::Y.cross(out);
+        let exact = |t: f64| -> Result<Vec3, SolveError> {
+            let (sin, cos) = sin_cos(t / radius);
+            Ok(frame.origin() + (out * cos + along * sin) * radius)
+        };
+        let quarter = radius * std::f64::consts::FRAC_PI_2;
+        let breaks: Vec<f64> = (0..=MERIDIAN_BREAKS)
+            .map(|k| -quarter + 2.0 * quarter * k as f64 / MERIDIAN_BREAKS as f64)
+            .collect();
+        let (curve, _) = crate::NurbsCurve::fit(breaks.clone(), exact, |_, fitted, exact| fitted.dist(exact))
+            .expect("a circle fits");
+        let on_plane =
+            |t: f64| -> Result<Vec2, SolveError> { Ok(plane.uv_of(exact(t)?, Vec2::ZERO).expect("a plane")) };
+        let (pcurve, _) = crate::NurbsCurve2::fit(breaks, on_plane, |t, fitted, _| {
+            plane.eval(fitted.x, fitted.y).dist(exact(t).expect("in closed form"))
+        })
+        .expect("a circle fits");
+        let ends = [DomainLimit::Pole; 2];
+        (
+            plane,
+            sphere,
+            Curve::Nurbs(Arc::new(curve.bounded(ends))),
+            PCurve::Nurbs2(Arc::new(pcurve.bounded(ends))),
+        )
     }
+
+    /// The breaks the fit of a meridian starts from ([`meridian`]).
+    const MERIDIAN_BREAKS: usize = 8;
 
     /// The round of radius 1/2 over [0, 1] between the plane y = 0 and a sphere of radius 3 about z along the meridian
     /// in which they cut, from the equator on the x axis; with its edge, the meridian.
     fn meridian_round() -> (BlendSurface, Curve) {
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
-        let (plane, sphere, curve) = meridian(frame, 3.0, Vec3::new(3.0, 0.0, 0.0));
-        let edge = Curve::Intersection(curve);
+        let (plane, sphere, edge, _) = meridian(frame, 3.0, Vec3::new(3.0, 0.0, 0.0));
         let b = BlendSurface::new(
             BlendSupport::Surface(sphere.clone(), NormalSide::Positive),
             BlendSupport::Surface(plane.clone(), NormalSide::Positive),
@@ -6979,15 +6996,13 @@ mod tests {
         // within the reach of the curve, so a cross section asked far beyond the pole is none, and the extension of
         // the surface ends before the pole, instead of evaluating the curve beyond its end.
         let frame = Frame::new(Vec3::new(0.0, 0.0, 31.0), Vec3::X, Vec3::Z).expect("a frame");
-        let (side, _, curve) = meridian(frame, 30.0, Vec3::new(0.0, 0.0, 1.0));
-        let pcurve = PCurve::Intersection(curve.pcurve(crate::intersection_curve::Side::A));
-        let curve = Curve::Intersection(curve);
+        let (side, _, curve, pcurve) = meridian(frame, 30.0, Vec3::new(0.0, 0.0, 1.0));
         let reach = curve
             .domain(f64::NEG_INFINITY, f64::INFINITY)
             .range
             .expect("the seed lies on the curve");
         // A window far beyond the poles: the reach ends where the curve does.
-        let cliff = CurveSupport::new(curve, side, pcurve, -1.0..1.0, || 100.0);
+        let cliff = CurveSupport::new(curve, side, pcurve, -1.0..1.0);
         assert_eq!(cliff.reach(), reach);
         assert!(reach.lo().is_finite() && reach.hi().is_finite(), "{reach:?}");
         let floor = Surface::Plane(crate::Plane::new(
@@ -7156,7 +7171,7 @@ mod tests {
                     let v = -PI + TAU * k as f64 / 64.0;
                     deviation = deviation.max(circle.eval(v).dist(surface.eval(u, v)));
                 }
-                assert!(deviation <= crate::FIT_ACCURACY, "{deviation} at {u}");
+                assert!(deviation <= pm_numerics::FIT_ACCURACY, "{deviation} at {u}");
             }
             assert!(matches!(
                 surface.parameter_line(ParameterAxis::U, 0.3),
@@ -7538,9 +7553,7 @@ mod tests {
         let at = Vec3::new(0.0, 0.0, 1.0);
         let line = Curve::Line(Line::new(at, Vec3::X));
         let on_surface = PCurve::Line2(crate::Line2::new(Vec2::ZERO, Vec2::X));
-        let cliff = CurveSupport::new(line.clone(), plane.clone(), on_surface, 0.0..10.0, || {
-            unreachable!("a line has no window")
-        });
+        let cliff = CurveSupport::new(line.clone(), plane.clone(), on_surface, 0.0..10.0);
         let centre = Vec3::new(0.0, sqrt(5.0), 3.0);
         let seeds = [Vec2::new(0.0, centre.y), cliff.place(0.0, centre)];
         let edge = Curve::Line(Line::new(Vec3::new(0.0, 1.0, 0.5), Vec3::X));

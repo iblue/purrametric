@@ -392,7 +392,7 @@ mod tests {
     use crate::test_support::motion;
 
     /// The accuracy of the feet compared: the target of the tube distance, which seeks its foot to it.
-    const ACCURACY: f64 = crate::intersection_curve::CORRECTOR_TARGET;
+    const ACCURACY: f64 = pm_numerics::CORRECTOR_TARGET;
 
     /// The distance from the centres by brute force: the least over a fine grid of u, refined by golden sections in
     /// the cell of the least sample.

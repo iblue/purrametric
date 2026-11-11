@@ -40,9 +40,7 @@ use pm_numerics::{
     largest_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
 };
 
-use crate::bernstein::{
-    Coordinates, SEGMENT_CAPACITY, Segment, coefficient_cone, cone_of, derivative_coefficient_ranges, length_of,
-};
+use crate::bernstein::{Coordinates, SEGMENT_CAPACITY, Segment, cone_of, derivative_coefficient_ranges, length_of};
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, PCurveDerivatives};
 use crate::domain::{CurveDomain, DomainLimit};
@@ -351,6 +349,45 @@ impl<P: InnerProductSpace> Nurbs<P> {
         self
     }
 
+    /// The same curve on `knots`, a knot vector equal to its own, shared: several curves over one parameter (a curve
+    /// in space and its curves in the parameter planes of the surfaces it lies on) keep one knot vector.
+    ///
+    /// # Parameters
+    /// - `knots`: the knot vector to share, equal to that of the curve.
+    ///
+    /// # Returns
+    /// The same curve, its knots shared with `knots`.
+    ///
+    /// # Preconditions
+    /// `knots` equals the knots of the curve.
+    ///
+    /// # Cost
+    /// O(knots) for the check of the precondition; the curve moved.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{NurbsCurve, NurbsCurve2};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // A straight quintic in space and its image in a plane, built apart, then on one knot vector.
+    /// let space: [Vec3; 6] = std::array::from_fn(|k| Vec3::new(k as f64, 0.0, 1.0));
+    /// let plane: [Vec2; 6] = std::array::from_fn(|k| Vec2::new(k as f64, 0.0));
+    /// let curve = NurbsCurve::from_c2_quintics(&[0.0, 5.0], &[space], None).expect("regular");
+    /// let image = NurbsCurve2::from_c2_quintics(&[0.0, 5.0], &[plane], None).expect("regular");
+    /// let image = image.on_knots(curve.knots());
+    /// assert!(Arc::ptr_eq(image.knots(), curve.knots()));
+    /// ```
+    pub fn on_knots(mut self, knots: &Arc<KnotVector>) -> Nurbs<P> {
+        assert!(
+            **knots == *self.knots,
+            "a curve shares only a knot vector equal to its own"
+        );
+        self.knots = Arc::clone(knots);
+        self
+    }
+
     /// The ends of `ends` that are bounded, put on this curve of the same range: for a curve rebuilt from the data of
     /// another one, whose bounds it keeps.
     fn bounded_like(mut self, ends: &[Option<CurveEnd<P>>; 2]) -> Nurbs<P> {
@@ -465,7 +502,9 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// π/2, otherwise the piece is halved, down to [`REGULARITY_MAX_DEPTH`].
     fn check_regular(&self) -> Result<(), NurbsError> {
         for (span, _, _) in self.knots.intervals() {
-            prove_regular(&self.extracted(span), 0)?;
+            if let Some(t) = self.extracted(span).unproven_regularity() {
+                return Err(NurbsError::Singular(Vec2::new(t, 0.0)));
+            }
         }
         Ok(())
     }
@@ -903,33 +942,6 @@ impl<P: InnerProductSpace> Nurbs<P> {
             ) == Ordering::Equal
         })
     }
-}
-
-/// Proves the regularity of a piece: the coefficients of the numerator of its derivative are all non-zero and lie in a
-/// cone below π/2, or both halves are regular, down to [`REGULARITY_MAX_DEPTH`] halvings. A zero coefficient fails
-/// even where the others form a cone: at an end of the piece it alone carries the derivative, which vanishes there (a
-/// cusp at a boundary of halving).
-///
-/// # Errors
-/// [`NurbsError::Singular`] at the middle of the first piece that stays unproven.
-fn prove_regular<P: InnerProductSpace>(segment: &Segment<P>, depth: usize) -> Result<(), NurbsError> {
-    let (coefficients, n) = segment.derivative_coefficients();
-    let all_present = coefficients[..n].iter().all(|c| {
-        compare_exact(
-            c.dot(*c),
-            0.0,
-            "a squared length as computed: only a coefficient of length 0 is missing",
-        ) == Ordering::Greater
-    });
-    if all_present && coefficient_cone(coefficients[..n].iter().copied()).is_some() {
-        return Ok(());
-    }
-    let middle = (segment.t0 + segment.t1) / 2.0;
-    if depth == REGULARITY_MAX_DEPTH {
-        return Err(NurbsError::Singular(Vec2::new(middle, 0.0)));
-    }
-    prove_regular(&segment.subdivided(segment.t0, middle), depth + 1)?;
-    prove_regular(&segment.subdivided(middle, segment.t1), depth + 1)
 }
 
 impl Nurbs<f64> {

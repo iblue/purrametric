@@ -35,6 +35,7 @@ mod curve_curve;
 mod curve_distance;
 mod curve_surface;
 mod flatten;
+mod march;
 mod patch_tree;
 mod plane_crossing;
 mod result;
@@ -194,7 +195,7 @@ pub trait GeometricAlgorithmsCurve {
     /// curve lies, over [t0, t1], with the same parameter, where it has no closed form (e.g. an ellipse on a cylinder):
     /// the inverse of the surface at the points of the curve (on a NURBS, a sweep or a loft surface their feet, sought
     /// from the point before), unrolled along it (a periodic coordinate runs on across the seam), fitted until it lies
-    /// within [`pm_geometry::FIT_ACCURACY`] in space. At a pole at an end of the range the longitude is the limit along
+    /// within [`pm_numerics::FIT_ACCURACY`] in space. At a pole at an end of the range the longitude is the limit along
     /// the curve. `closed`: the range is one period of the curve, and the result is periodic with the winding of the
     /// unrolled coordinates over it. With the largest deviation of the fit, measured in space.
     ///

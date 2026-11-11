@@ -18,7 +18,6 @@ use crate::domain::CurveDomain;
 use crate::ellipse::Ellipse;
 use crate::eval::CurveEval;
 use crate::frame::{Frame, assert_rigid};
-use crate::intersection_curve::{IntersectionCurve, Side};
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::NurbsCurve;
@@ -44,8 +43,6 @@ pub enum Curve {
     Ellipse(Ellipse),
     /// A NURBS curve, shared.
     Nurbs(Arc<NurbsCurve>),
-    /// The intersection curve of two surfaces, shared.
-    Intersection(Arc<IntersectionCurve>),
     /// A curve on a surface, given by a curve in its parameter plane, shared.
     Surface(Arc<SurfaceCurve>),
 }
@@ -72,7 +69,6 @@ macro_rules! each {
             Curve::Circle($c) => $body,
             Curve::Ellipse($c) => $body,
             Curve::Nurbs($c) => $body,
-            Curve::Intersection($c) => $body,
             Curve::Surface($c) => $body,
         }
     };
@@ -156,7 +152,7 @@ impl CurveEval for Curve {
 /// A short description for developers (logs, traces, debuggers), e.g. `circle r=5`. Never shown to the user of the
 /// application.
 impl Curve {
-    /// The identifier of the variant as in the source (e.g. `"Intersection"`): the kind of the curve for the trace
+    /// The identifier of the variant as in the source (e.g. `"Nurbs"`): the kind of the curve for the trace
     /// and the tools of developers, without its data.
     ///
     /// # Cost
@@ -167,17 +163,15 @@ impl Curve {
             Curve::Circle(_) => "Circle",
             Curve::Ellipse(_) => "Ellipse",
             Curve::Nurbs(_) => "Nurbs",
-            Curve::Intersection(_) => "Intersection",
             Curve::Surface(_) => "Surface",
         }
     }
 
     /// The parameters in [t0, t1] (closed) at which a derivative of the curve may jump, ascending, each with the order
     /// of the lowest such derivative: none for a line, a circle and an ellipse, which are smooth; the joins of a NURBS
-    /// curve ([`crate::NurbsCurve::joints`]); the boundaries of the spans of an intersection curve and of a curve on a
-    /// surface with [`C2_JOINT_ORDER`], the pieces of the first joining C2 (quintic Hermite pieces from position, first
-    /// and second derivative at their nodes) and the second as smooth as its curve in the parameter plane and its
-    /// surface, every NURBS of which is C2 by the invariant of its knots. For the singular lines of the surfaces built
+    /// curve ([`crate::NurbsCurve::joints`]); the boundaries of the spans of a curve on a surface with
+    /// [`C2_JOINT_ORDER`], as smooth as its curve in the parameter plane and its surface, every NURBS of which is C2 by
+    /// the invariant of its knots. For the singular lines of the surfaces built
     /// from curves ([`crate::SurfaceEval::singularities`]).
     ///
     /// # Preconditions
@@ -195,28 +189,27 @@ impl Curve {
         match self {
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => Vec::new(),
             Curve::Nurbs(c) => c.joints(t0, t1),
-            Curve::Intersection(c) => inner(c.spans(t0, t1)),
             Curve::Surface(c) => inner(c.spans(t0, t1)),
         }
     }
 
     /// The parameter at which the representative period of a closed curve begins, where its seam lies: the first
-    /// knot of a periodic NURBS curve, 0 for every other curve (the angle of a conic, the parameter of a closed
-    /// intersection curve from its seed, that of a curve on a surface from the start of its curve in the parameter
-    /// plane). For the seams of the surfaces built from closed curves ([`crate::SurfaceEval::singularities`]).
+    /// knot of a periodic NURBS curve, 0 for every other curve (the angle of a conic, the parameter of a curve on a
+    /// surface from the start of its curve in the parameter plane). For the seams of the surfaces built from closed curves ([`crate::SurfaceEval::singularities`]).
     ///
     /// # Cost
     /// O(1).
     pub fn period_start(&self) -> f64 {
         match self {
             Curve::Nurbs(c) => c.knots().range().0,
-            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Intersection(_) | Curve::Surface(_) => 0.0,
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Surface(_) => 0.0,
         }
     }
 
-    /// The surfaces the curve lies on by its construction, each with its curve in the parameter plane
-    /// ([`Carrier`]): the surface of a curve on a surface, both surfaces of an intersection curve with the curves of
-    /// its sides; none for a line, a conic or a NURBS curve, which have no surface.
+    /// The surface the curve lies on by its construction, with its curve in the parameter plane ([`Carrier`]): the
+    /// surface of a curve on a surface; none for a line, a conic or a NURBS curve, which have no surface. The branch of
+    /// an intersection is a NURBS curve: its curves in the parameter planes are data of the result and of the lanes of
+    /// its edge, not of the curve.
     ///
     /// # Cost
     /// O(1), no allocation: a reference count per carrier.
@@ -229,13 +222,6 @@ impl Curve {
                 }),
                 None,
             ),
-            Curve::Intersection(c) => {
-                let side = |side: Side| Carrier {
-                    surface: c.surface(side),
-                    pcurve: PCurve::Intersection(c.pcurve(side)),
-                };
-                (Some(side(Side::A)), Some(side(Side::B)))
-            }
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => (None, None),
         };
         first.into_iter().chain(second)
@@ -287,7 +273,7 @@ impl Curve {
             Curve::Line(_) => Some(self.eval(t0).cross(self.eval(t1)) * 0.5),
             Curve::Circle(c) => Some(conic(c.frame(), c.radius() * c.radius())),
             Curve::Ellipse(e) => Some(conic(e.frame(), e.major() * e.minor())),
-            Curve::Nurbs(_) | Curve::Intersection(_) | Curve::Surface(_) => None,
+            Curve::Nurbs(_) | Curve::Surface(_) => None,
         }
     }
 
@@ -397,7 +383,7 @@ impl Curve {
                 Some(e.frame().x() * (e.major() * c) + e.frame().y() * (e.minor() * s))
             }
             Curve::Nurbs(n) => n.fourth_derivative_at(t),
-            Curve::Intersection(_) | Curve::Surface(_) => None,
+            Curve::Surface(_) => None,
         }
     }
 
@@ -434,7 +420,7 @@ impl Curve {
             Curve::Line(_) => Some(0.0),
             Curve::Circle(_) | Curve::Ellipse(_) => Some(self.derivative_bounds_to_fourth(t0, t1)?[0].value()),
             Curve::Nurbs(n) => Some(n.hodograph_bounds::<3, 6>(t0, t1, length_of)[5].value()),
-            Curve::Intersection(_) | Curve::Surface(_) => None,
+            Curve::Surface(_) => None,
         }
     }
 
@@ -486,7 +472,7 @@ impl Curve {
             Curve::Circle(c) => Some(conic(c.frame(), c.radius(), c.radius())),
             Curve::Ellipse(e) => Some(conic(e.frame(), e.major(), e.minor())),
             Curve::Nurbs(n) => n.curvature_range_about(t0, t1, normal),
-            Curve::Intersection(_) | Curve::Surface(_) => None,
+            Curve::Surface(_) => None,
         }
     }
 }
@@ -498,21 +484,20 @@ impl fmt::Display for Curve {
             Curve::Circle(c) => write!(f, "circle r={}", c.radius()),
             Curve::Ellipse(e) => write!(f, "ellipse a={} b={}", e.major(), e.minor()),
             Curve::Nurbs(c) => write!(f, "{c}"),
-            Curve::Intersection(c) => write!(f, "{c}"),
             Curve::Surface(c) => write!(f, "{c}"),
         }
     }
 }
 
 impl BitHash for Curve {
-    /// The number of the variant in the order of declaration, then the variant.
+    /// The number of the variant, then the variant. A number is never given to another variant: 4 was the
+    /// intersection curve, whose branches are NURBS curves now, so that the hash of a curve on a surface stays.
     fn bit_hash<H: Hasher>(&self, state: &mut H) {
         let variant: u32 = match self {
             Curve::Line(_) => 0,
             Curve::Circle(_) => 1,
             Curve::Ellipse(_) => 2,
             Curve::Nurbs(_) => 3,
-            Curve::Intersection(_) => 4,
             Curve::Surface(_) => 5,
         };
         variant.bit_hash(state);
@@ -529,7 +514,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_curve_on_a_surface_and_an_intersection_curve_are_carried_by_their_surfaces_and_others_by_none() {
+    fn a_curve_on_a_surface_is_carried_by_its_surface_and_others_by_none() {
         let frame = Frame::new(Vec3::new(1.0, 0.0, 2.0), Vec3::Z, Vec3::X).expect("not parallel");
         let cylinder = Surface::Cylinder(crate::Cylinder::new(frame, 2.0));
         let wave = PCurve::Line2(crate::Line2::new(
@@ -537,17 +522,12 @@ mod tests {
             pm_numerics::Vec2::new(1.0, 0.5),
         ));
         let on = Curve::Surface(Arc::new(SurfaceCurve::new(cylinder.clone(), wave)));
-        let intersection = Curve::Intersection(Arc::new(crate::test_support::winding_ellipse()));
-        for curve in [&on, &intersection] {
-            let carriers: Vec<Carrier<'_>> = curve.carriers().collect();
-            assert_eq!(carriers.len(), if curve == &on { 1 } else { 2 });
-            for carrier in carriers {
-                for t in [0.0, 0.7, 1.9] {
-                    let uv = crate::PCurveEval::eval(&carrier.pcurve, t);
-                    let on_surface = crate::SurfaceEval::eval(carrier.surface, uv.x, uv.y);
-                    assert!(on_surface.dist(curve.eval(t)) < 1e-6, "{curve} at {t}");
-                }
-            }
+        let carriers: Vec<Carrier<'_>> = on.carriers().collect();
+        assert_eq!(carriers.len(), 1);
+        for t in [0.0, 0.7, 1.9] {
+            let uv = crate::PCurveEval::eval(&carriers[0].pcurve, t);
+            let on_surface = crate::SurfaceEval::eval(carriers[0].surface, uv.x, uv.y);
+            assert!(on_surface.dist(on.eval(t)) < 1e-6, "at {t}");
         }
         assert_eq!(on.carriers().next().map(|c| c.surface == &cylinder), Some(true));
         let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
@@ -561,9 +541,15 @@ mod tests {
         let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
         assert_eq!(line.variant_name(), "Line");
         assert_eq!(Curve::Circle(Circle::new(frame, 1.0)).variant_name(), "Circle");
-        let intersection = Curve::Intersection(Arc::new(crate::test_support::winding_ellipse()));
-        assert_eq!(intersection.variant_name(), "Intersection");
-        for curve in [&line, &intersection] {
+        let on = Curve::Surface(Arc::new(SurfaceCurve::new(
+            Surface::Plane(crate::Plane::new(frame)),
+            PCurve::Line2(crate::Line2::new(
+                pm_numerics::Vec2::ZERO,
+                pm_numerics::Vec2::new(1.0, 0.0),
+            )),
+        )));
+        assert_eq!(on.variant_name(), "Surface");
+        for curve in [&line, &on] {
             assert!(format!("{curve:?}").starts_with(curve.variant_name()));
         }
     }
