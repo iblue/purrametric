@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-11-155044: a sweep, rounded, cut and chamfered, mirrored and united five times, the last three times at planes of faces. Its side at x = -7.5 stands on a plane tilted by 3.75e-11 from the residues of its sketch; the last mirror unites the body with an image of a round, a torus whose axis is normal to that plane and which touches it along a circle. The plane and the torus lie about a common axis, and the circle lies in the plane within the linear resolution, not within the angular resolution: the closed form of the pair, where it went the way of tracing and failed with NotConverged."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 380
+edges = 886
+vertices = 472
+genus = 24
+volume = 225427.56191861915
+area = 72457.96809785975
+centroid = [0.00000000015164774382016634, 64.15430122029338, -37.975304628105796]
