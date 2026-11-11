@@ -15,8 +15,8 @@
 //!   intersection of their surfaces over the region of the faces leaves no undecided region; the surfaces never fail
 //!   with `NotConverged` (what they do not decide is a region with its reason). The report gives the share of pairs
 //!   with a region per reason and per family, and the outcomes of the faces and of the surfaces per kind of error.
-//!   **S13** (symmetry), the reflection and **S14** (divisibility) as the tests of intersections check them, within
-//!   the tolerance.
+//!   **S13** (symmetry, bit for bit), the reflection and **S14** (divisibility, within the tolerance) as the tests of
+//!   intersections check them.
 //! - **R2:** where one surface has a signed distance, its signs over a grid on the other face (`--grid`, 512 points
 //!   per direction by default) against the result, both ways ([`crate::intersection::SignGrid`]).
 //! - **R3:** the pair under `--placements` (8) random rigid motions: the same pieces and points by kind, and their
