@@ -435,7 +435,7 @@ pub(crate) fn derivative_coefficient_ranges<const D: usize, const K: usize>(
         for i in 0..n {
             for d in 0..D {
                 let r = coefficients[i][d];
-                let m = (r.lo() + r.hi()) / 2.0;
+                let m = r.middle();
                 middles[i][d] = m;
                 radius[d] = larger_exact(
                     radius[d],

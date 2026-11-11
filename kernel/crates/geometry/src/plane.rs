@@ -206,11 +206,10 @@ impl SurfaceEval for Plane {
                 let along = |axis: Vec3, t: f64| Range::coordinates_of(axis).map(|c| c.times(Range::point(t)));
                 let (o, du, dv) = (Range::coordinates_of(f.origin()), along(f.x(), u), along(f.y(), v));
                 let corner: [Range; 3] = std::array::from_fn(|k| o[k].plus(du[k]).plus(dv[k]));
-                let middle = corner.map(|c| (c.lo() + c.hi()) / 2.0);
-                let off: [Range; 3] = std::array::from_fn(|k| Range::point(corner[k].reach_from(middle[k]).value()));
-                reach = reach.larger(UpperBound::length_over(off));
+                let middle = Vec3::new(corner[0].middle(), corner[1].middle(), corner[2].middle());
+                reach = reach.larger(Range::reach_of_coordinates(corner, middle));
                 let at = patch.index(i, j);
-                patch.points[at] = Vec3::new(middle[0], middle[1], middle[2]);
+                patch.points[at] = middle;
             }
         }
         Some((patch, reach))
