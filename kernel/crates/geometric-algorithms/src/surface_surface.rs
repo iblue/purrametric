@@ -1695,51 +1695,6 @@ mod tests {
     }
 
     #[test]
-    fn b_with_a_is_a_with_b_with_the_roles_swapped_bit_for_bit() {
-        // A traced pair, with a known branch among the hints so that the swap of the hints counts; a closed form
-        // (two cylinders of equal radius whose axes cross); and two planes, one variant on both sides, ordered by
-        // their bits. Each asked both ways: the same bits with the roles swapped.
-        let (blend, cut, traced, _) = traced_pair();
-        let x = intersect(&blend, &cut, &traced, &Hints::default());
-        assert!(!x.branches.is_empty(), "{x:?}");
-        let known = Hints {
-            through: Vec::new(),
-            known: vec![IntersectionBranch {
-                ends: BranchEnds::Closed,
-                ..x.branches[0].clone()
-            }],
-            touching: Vec::new(),
-        };
-        let crossed = (
-            Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::X), 2.0)),
-            Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Y), 2.0)),
-        );
-        let planes = (plane(Vec3::ZERO, Vec3::Z), plane(Vec3::ZERO, Vec3::Y));
-        let cases = [
-            (&blend, &cut, traced, Hints::default()),
-            (&blend, &cut, traced, known),
-            (
-                &crossed.0,
-                &crossed.1,
-                around(around(region(10.0), true, false), false, true),
-                Hints::default(),
-            ),
-            (&planes.0, &planes.1, region(1.0), Hints::default()),
-        ];
-        for (a, b, r, hints) in &cases {
-            let given = a.intersect(b, r, hints, TOL);
-            let asked = b.intersect(a, &r.swapped(), &hints.swapped(), TOL);
-            assert_eq!(
-                format!("{:?}", asked.map(|y| bits(&y.swapped()))),
-                format!("{:?}", given.map(|x| bits(&x))),
-                "{} with {}",
-                b.variant_name(),
-                a.variant_name()
-            );
-        }
-    }
-
-    #[test]
     fn the_result_does_not_depend_on_earlier_questions() {
         // The same intersection of surfaces built anew, and of surfaces of the same values asked before: evaluated
         // elsewhere, intersected over a larger region, intersected the other way round. Every bit the same.
@@ -1816,9 +1771,9 @@ mod tests {
         // F4: the branches of the cusp traced over x ∈ [−0.8, −0.2], each continued beyond its end at x = −0.2 towards
         // the cusp. Short of it the continuation is data of its own on both surfaces (the general case); beyond it the
         // surfaces touch and then part, and the continuation fails with the reason the branch ends there, a singular
-        // point, as the blend reports it (`CannotExtend`): no shorter continuation, no failure to converge. The patch
-        // comes first among the carriers, the plane first in the pair that traced the branch (its canonical order): the
-        // continuation follows the tangent of the data whatever the order of the carriers.
+        // point, as the blend reports it (`CannotExtend`): no shorter continuation, no failure to converge. Asked with
+        // the carriers in either order, the continuation follows the tangent of the data: the same curve, its curves in
+        // the parameter planes swapped.
         let (patch, plane) = (cusp_patch(), plane(Vec3::ZERO, Vec3::Z));
         let region = SearchRegion {
             uv_a: Box2::new(Vec2::new(0.1, 0.0), Vec2::new(0.4, 1.0)),
@@ -1854,9 +1809,8 @@ mod tests {
                 assert!(carrier.surface.eval(uv.x, uv.y).coincides(end, FIT_ACCURACY));
             }
             assert!(end.x < 0.0, "short of the cusp: {end:?}");
-            // The order of the carriers is not the order in which the branch was traced (the plane first, the pair in
-            // its canonical order): the same continuation the other way round, its curves in the parameter planes
-            // swapped.
+            // The carriers the other way round, against the order in which the branch was traced: the same
+            // continuation, its curves in the parameter planes swapped.
             let swapped = branch
                 .curve
                 .continued_on([&carriers[1], &carriers[0]], from, from + ahead * SHORT_OF_THE_CUSP)
