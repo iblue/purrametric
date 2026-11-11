@@ -60,6 +60,7 @@
         "CurveEvaluations": 8974,
         "FaceIntersections": 1,
         "Fits": 2,
+        "IsolationParts": 728,
         "LeafCopies": 3,
         "Projections": 22,
         "QuadratureIntervals": 728,

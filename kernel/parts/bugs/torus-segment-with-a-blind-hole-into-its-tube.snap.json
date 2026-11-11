@@ -71,6 +71,7 @@
         "CurveEvaluations": 2392,
         "CurveSurfaceIntersections": 8,
         "FaceIntersections": 2,
+        "IsolationParts": 757,
         "LeafCopies": 4,
         "MarchingSteps": 134,
         "NewtonSolves": 232,

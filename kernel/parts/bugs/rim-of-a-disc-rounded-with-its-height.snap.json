@@ -56,6 +56,7 @@
       "counters": {
         "Classifications": 4,
         "CurveEvaluations": 381,
+        "IsolationParts": 16,
         "LeafCopies": 4,
         "Projections": 88,
         "RootSteps": 4,

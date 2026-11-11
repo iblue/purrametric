@@ -72,6 +72,7 @@
         "CurveEvaluations": 1110,
         "CurveSurfaceIntersections": 10,
         "FaceIntersections": 4,
+        "IsolationParts": 72,
         "LeafCopies": 4,
         "Projections": 42,
         "SurfaceEvaluations": 814,

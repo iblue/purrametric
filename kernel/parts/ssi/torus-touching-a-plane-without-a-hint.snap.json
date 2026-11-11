@@ -26,6 +26,7 @@
         "CurveEvaluations": 3558,
         "CurveSurfaceIntersections": 12,
         "FaceIntersections": 1,
+        "IsolationParts": 2994,
         "NewtonSolves": 8,
         "Projections": 339,
         "QuadratureIntervals": 8,
