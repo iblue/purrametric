@@ -7,6 +7,11 @@
 //! fine sweeps run about 15 minutes, so they are ignored by default and run before every push:
 //! `cargo test -p pm-testing --test sweeps -- --ignored`.
 
+use std::sync::Arc;
+
+use pm_geometric_algorithms::GeometricAlgorithmsCurve;
+use pm_geometry::{Curve, CurveEval, Line2, PCurve, Surface, SurfaceCurve};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Vec2};
 use pm_protocol::testing::TestOutcome;
 use pm_testing::{PartTest, SweepPoint, TestRunner, Timing, repository_parts};
 
@@ -957,4 +962,256 @@ fn the_round_of_the_foot_of_a_boss_near_the_rim_of_a_block_keeping_the_edges_rol
 #[test]
 fn the_round_of_the_foot_of_a_boss_near_the_rim_of_a_block_keeping_the_surface_runs_past_the_rim_at_every_radius() {
     sweep_boss(BOSS_KEEPING_THE_SURFACE_TEST, |_| BOSS_FACES.0);
+}
+
+/// The radius of the cylinder of the sweep of a line across it (C3 of the plan of the intersections), in mm.
+const LINE_SWEEP_RADIUS: f64 = 10.0;
+
+/// The tolerance of the sweep of a line across a cylinder: the linear resolution, the tolerance of most intersections.
+const LINE_SWEEP_TOL: f64 = pm_numerics::LINEAR_RESOLUTION;
+
+/// The steps of the depth of the sweep of a line across a cylinder to each side of zero, each a quarter of the
+/// tolerance: from −100 τ to 100 τ.
+const LINE_SWEEP_STEPS: i32 = 400;
+
+/// What a line across the cylinder gives at a depth: nothing, one touch or two crossings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Meeting {
+    Apart,
+    Touch,
+    Crossings,
+}
+
+/// The line y = r − d along x over x ∈ [−5, 5], z = 0, against the cylinder of radius r about z, in three ways: as a
+/// NURBS curve of degree 1 against the cylinder (the band of the curve against a surface with a signed distance), as a
+/// line against the quarter of the cylinder from π/4 to 3π/4 as one rational Bézier patch (the general way on patches),
+/// and as a line against the cylinder (the closed form); each with what it gives, checked against the closed forms of
+/// the places: the touch at (0, r, 0), the crossings at x = ±√(r² − (r − d)²).
+fn line_across_a_cylinder(d: f64) -> [(&'static str, Meeting); 3] {
+    use std::f64::consts::{FRAC_1_SQRT_2, TAU};
+    use std::sync::Arc;
+
+    use pm_geometric_algorithms::Contact;
+    use pm_geometric_algorithms::prelude::*;
+    use pm_geometry::{Curve, Cylinder, Frame, KnotVector, Line, NurbsCurve, NurbsSurface, Surface};
+    use pm_numerics::{Box2, Vec2, Vec3, sqrt};
+
+    let (r, tol) = (LINE_SWEEP_RADIUS, LINE_SWEEP_TOL);
+    let y = r - d;
+    let (a, b) = (Vec3::new(-5.0, y, 0.0), Vec3::new(5.0, y, 0.0));
+    let length = a.dist(b);
+    let knots = KnotVector::new(1, vec![0.0, 0.0, length, length], false).expect("knots");
+    let nurbs = Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), vec![a, b], Vec::new()).expect("regular"),
+    ));
+    let line = Curve::Line(Line::new(a, Vec3::X));
+    let axes = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let cylinder = Surface::Cylinder(Cylinder::new(axes, r));
+    let quarter = {
+        let quadratic = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("knots"));
+        let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
+        let h = r * FRAC_1_SQRT_2;
+        let arc = [
+            Vec3::new(h, h, 0.0),
+            Vec3::new(0.0, 2.0 * h, 0.0),
+            Vec3::new(-h, h, 0.0),
+        ];
+        let (mut points, mut weights) = (Vec::new(), Vec::new());
+        // The points row by row along v, u the outer index.
+        for (k, p) in arc.iter().enumerate() {
+            for z in [-10.0, 10.0] {
+                points.push(*p + Vec3::Z * z);
+                weights.push(if k == 1 { FRAC_1_SQRT_2 } else { 1.0 });
+            }
+        }
+        Surface::Nurbs(Arc::new(
+            NurbsSurface::new(quadratic, linear, points, weights).expect("a patch"),
+        ))
+    };
+    let turn = Box2::new(Vec2::new(0.0, -20.0), Vec2::new(TAU, 20.0));
+    let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    let ways = [
+        ("band", &nurbs, &cylinder, turn),
+        ("patches", &line, &quarter, unit),
+        ("closed form", &line, &cylinder, turn),
+    ];
+    ways.map(|(way, curve, surface, uv)| {
+        let x = curve
+            .intersect_surface(surface, 0.0, length, uv, tol)
+            .unwrap_or_else(|e| panic!("{way} at d = {d}: fails with {e:?}"));
+        assert!(x.sections.is_empty(), "{way} at d = {d}: {x:?}");
+        let meeting = match x.points.as_slice() {
+            [] => Meeting::Apart,
+            [p] if p.contact == Contact::Tangential => {
+                assert!(
+                    p.position.dist(Vec3::new(0.0, y, 0.0)) <= tol,
+                    "{way} at d = {d}: {x:?}"
+                );
+                Meeting::Touch
+            }
+            [p, q] if p.contact == Contact::Transversal && q.contact == Contact::Transversal => {
+                let half = sqrt(r * r - y * y);
+                for (point, x) in [(p, -half), (q, half)] {
+                    assert!(
+                        point.position.dist(Vec3::new(x, y, 0.0)) <= tol,
+                        "{way} at d = {d}: {x:?}"
+                    );
+                }
+                Meeting::Crossings
+            }
+            _ => panic!("{way} at d = {d}: {x:?}"),
+        };
+        (way, meeting)
+    })
+}
+
+#[test]
+fn a_line_near_a_cylinder_patch_is_apart_then_touches_then_crosses_twice() {
+    // C3: the depth d of the line into the cylinder from −100 τ to 100 τ in steps of τ / 4: below −τ nothing, within τ
+    // (its bounds included) one touch, beyond τ two crossings, in each of the three ways; so each way changes twice.
+    let tol = LINE_SWEEP_TOL;
+    let mut seen: Vec<[(&str, Meeting); 3]> = Vec::new();
+    for k in -LINE_SWEEP_STEPS..=LINE_SWEEP_STEPS {
+        let d = f64::from(k) * tol / 4.0;
+        let found = line_across_a_cylinder(d);
+        let expected = if k < -4 {
+            Meeting::Apart
+        } else if k <= 4 {
+            Meeting::Touch
+        } else {
+            Meeting::Crossings
+        };
+        for (way, meeting) in found {
+            assert_eq!(meeting, expected, "{way} at d = {d} ({k} steps)");
+        }
+        seen.push(found);
+    }
+    for w in 0..3 {
+        let changes = seen.windows(2).filter(|s| s[0][w].1 != s[1][w].1).count();
+        assert_eq!(changes, 2, "{}", seen[0][w].0);
+    }
+}
+
+/// The test of bug report 2026-11-09-021225 at r = 49, whose parameter lines of the guided loft run along the plane of
+/// the top of the extrusion within the tolerance over long stretches (C4 of the plan of the intersections).
+const PARAMETER_LINE_TEST: &str = "bugs/report-021225-fillet-r49-of-the-top-of-an-extrusion-beside-a-guided-loft";
+
+/// The most projections one intersection of a curve on the guided loft with the plane takes in
+/// [`PARAMETER_LINE_TEST`]: 32, the budget of the test, about ten percent above the most measured (25), where the
+/// isolation by a Lipschitz constant ran to its limit of 65,536 parts on these lines before the general way decided
+/// them.
+const PARAMETER_LINE_PROJECTIONS: u64 = 32;
+
+#[test]
+fn the_parameter_lines_within_the_tolerance_of_a_plane_are_decided_as_a_whole() {
+    // C4: in the part of the bug report, the parameter lines at the rims of the faces of the guided loft that run within
+    // the tolerance of the plane of a face are one section over their whole range against it, with no point, and are
+    // decided without the isolation by a Lipschitz constant (no part of it counted); every call of a curve on the
+    // guided loft against a plane takes a few projections. Not yet held by the band, open until phase 5c: a curve on a
+    // surface takes the probes (its Taylor pieces are bounded through the loose bounds of the guided loft: 377 parts
+    // and 13 ms on the longest line).
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test(PARAMETER_LINE_TEST);
+    let part = runner.regenerated(&test).expect("the part regenerates");
+    let mut lines = 0;
+    for at in 0..=part.features().len() {
+        let Some(state) = part.state_before(at) else {
+            continue;
+        };
+        let world = state.world();
+        let faces: Vec<_> = world.faces().iter().map(|(id, _)| world.face(id)).collect();
+        let planes: Vec<_> = faces
+            .iter()
+            .filter(|f| matches!(f.surface(), Surface::Plane(_)))
+            .map(|f| f.surface())
+            .collect();
+        for face in faces.iter().filter(|f| matches!(f.surface(), Surface::GuidedLoft(_))) {
+            let Some(uv) = face.lanes().map(|lane| lane.uv_box()).reduce(|a, b| a.union(&b)) else {
+                continue;
+            };
+            for (line, t0, t1) in rim_lines(face.surface(), uv) {
+                for &plane in &planes {
+                    let implicit = plane.implicit().expect("a plane has a signed distance");
+                    let within = (0..=PARAMETER_LINE_SAMPLES).all(|k| {
+                        let t = t0 + (t1 - t0) * k as f64 / PARAMETER_LINE_SAMPLES as f64;
+                        implicit.signed_distance(line.eval(t)).0.abs() <= LINEAR_RESOLUTION
+                    });
+                    if !within {
+                        continue;
+                    }
+                    lines += 1;
+                    let wide = Box2::new(
+                        Vec2::new(-MODEL_EXTENT, -MODEL_EXTENT),
+                        Vec2::new(MODEL_EXTENT, MODEL_EXTENT),
+                    );
+                    let (x, record) = pm_trace::Trace::record(
+                        pm_trace::TraceLevel::Spans,
+                        "C4".to_string(),
+                        pm_trace::monotonic_clock,
+                        || line.intersect_surface(plane, t0, t1, wide, LINEAR_RESOLUTION),
+                    );
+                    let x = x.expect("decided");
+                    assert!(x.points.is_empty(), "at feature {at}: {x:?}");
+                    assert_eq!(x.sections.len(), 1, "at feature {at}: {x:?}");
+                    assert!(
+                        x.sections[0].t0 == t0 && x.sections[0].t1 == t1,
+                        "at feature {at}: {x:?}"
+                    );
+                    let isolated = record
+                        .expect("recorded")
+                        .counters
+                        .get(pm_trace::Counter::IsolationParts);
+                    assert_eq!(
+                        isolated, 0,
+                        "at feature {at}: the line is isolated over {isolated} parts"
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        lines > 0,
+        "the guided loft has parameter lines within the tolerance of a plane"
+    );
+    let calls = runner.calls(&test).expect("the part regenerates");
+    let general: Vec<_> = calls
+        .iter()
+        .filter(|c| c.objects == ["Surface", "Plane"] && c.way.is_some())
+        .collect();
+    assert!(
+        !general.is_empty(),
+        "the lines on the guided loft against the plane take the general way"
+    );
+    for call in general {
+        let projections = call.counters.get(pm_trace::Counter::Projections);
+        assert!(
+            projections <= PARAMETER_LINE_PROJECTIONS,
+            "{} in {}: {projections} projections, {:?}",
+            call.feature,
+            call.test,
+            call.counters
+        );
+    }
+}
+
+/// The samples along a parameter line at which [`the_parameter_lines_within_the_tolerance_of_a_plane_are_decided_as_a_whole`]
+/// asks whether it lies within the tolerance of a plane: 64, enough to tell a line along the plane from one that
+/// leaves it within a face.
+const PARAMETER_LINE_SAMPLES: usize = 64;
+
+/// The four parameter lines of `surface` at the rims of the box `uv`, each as a curve on the surface with its range:
+/// u = const along v and v = const along u, the parameter that of the line.
+fn rim_lines(surface: &Surface, uv: Box2) -> Vec<(Curve, f64, f64)> {
+    let line = |origin: Vec2, direction: Vec2| {
+        Curve::Surface(Arc::new(SurfaceCurve::new(
+            surface.clone(),
+            PCurve::Line2(Line2::new(origin, direction)),
+        )))
+    };
+    vec![
+        (line(Vec2::new(uv.min.x, 0.0), Vec2::new(0.0, 1.0)), uv.min.y, uv.max.y),
+        (line(Vec2::new(uv.max.x, 0.0), Vec2::new(0.0, 1.0)), uv.min.y, uv.max.y),
+        (line(Vec2::new(0.0, uv.min.y), Vec2::new(1.0, 0.0)), uv.min.x, uv.max.x),
+        (line(Vec2::new(0.0, uv.max.y), Vec2::new(1.0, 0.0)), uv.min.x, uv.max.x),
+    ]
 }

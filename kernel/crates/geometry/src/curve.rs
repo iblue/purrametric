@@ -340,6 +340,29 @@ impl Curve {
         }
     }
 
+    /// Whether the bounds of the higher derivatives of the curve ([`CurveEval::derivative_bounds_to_fourth`]), and with
+    /// them the deviations of its Taylor pieces ([`Curve::approximate`]), follow from its own data: true for a line, a
+    /// circle and an ellipse (closed forms) and for a NURBS curve (its control points); false for a curve on a surface,
+    /// whose bounds come from those of its surface by the chain rule and are as loose as those. For a caller whose cost grows with the looseness of the bounds, to keep a curve whose
+    /// bounds are borrowed on a way that does not need them.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// assert!(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)).has_own_derivative_bounds());
+    /// ```
+    pub fn has_own_derivative_bounds(&self) -> bool {
+        match self {
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => true,
+            Curve::Surface(_) => false,
+        }
+    }
+
     /// The surface the curve lies on by its construction, with its curve in the parameter plane ([`Carrier`]): the
     /// surface of a curve on a surface; none for a line, a conic or a NURBS curve, which have no surface. The branch of
     /// an intersection is a NURBS curve: its curves in the parameter planes are data of the result and of the lanes of
@@ -667,6 +690,32 @@ mod tests {
         let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
         assert_eq!(line.carriers().count(), 0);
         assert_eq!(Curve::Circle(Circle::new(frame, 1.0)).carriers().count(), 0);
+    }
+
+    #[test]
+    fn only_a_curve_on_a_surface_borrows_the_bounds_of_its_derivatives() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let plane = Surface::Plane(crate::Plane::new(frame));
+        let line2 = PCurve::Line2(crate::Line2::new(
+            pm_numerics::Vec2::ZERO,
+            pm_numerics::Vec2::new(1.0, 0.0),
+        ));
+        let on = Curve::Surface(Arc::new(SurfaceCurve::new(plane, line2)));
+        let knots = crate::KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots");
+        let nurbs = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), vec![Vec3::ZERO, Vec3::X], Vec::new()).expect("regular"),
+        ));
+        // Every curve with its own bounds has Taylor pieces; the branch of an intersection is a NURBS curve and has them.
+        for curve in [
+            Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+            Curve::Circle(Circle::new(frame, 1.0)),
+            Curve::Ellipse(crate::Ellipse::new(frame, 2.0, 1.0)),
+            nurbs,
+        ] {
+            assert!(curve.has_own_derivative_bounds(), "{curve}");
+            assert!(curve.approximate(0.0, 0.5).is_some(), "{curve}");
+        }
+        assert!(!on.has_own_derivative_bounds());
     }
 
     #[test]

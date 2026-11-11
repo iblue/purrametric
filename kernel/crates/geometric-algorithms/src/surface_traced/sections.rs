@@ -23,7 +23,9 @@
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use pm_geometry::{BlendSurface, DISTANCE_LIPSCHITZ, Implicit, NormalCone, ParameterAxis, Surface, SurfaceEval, Torus};
+use pm_geometry::{
+    BlendSurface, DISTANCE_LIPSCHITZ, Implicit, LEVEL_POINTS, NormalCone, ParameterAxis, Surface, SurfaceEval, Torus,
+};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, Lipschitz, Polynomial, Range, Vec2, Vec3, atan2, classify,
     compare_exact, compare_with_tolerance, larger_exact, same_parameter, smaller_exact, sqrt,
@@ -606,7 +608,8 @@ impl Search<'_> {
     }
 
     /// The places in [lo, hi] (`range`) where the rim line `line` crosses the other side, X, as the roots of a
-    /// polynomial, where the line is a parameter line of a blend surface and X a plane, a sphere or a cylinder: a line
+    /// polynomial, where the line is a parameter line of a blend surface and X a surface with a level along it (a plane,
+    /// a sphere, a cylinder, a torus, a cone where the piece lies on its half, see [`Implicit::level_along`]): a line
     /// of constant v per span of the fit over the range ([`BlendSurface::line_pieces`]), a cross section per quarter of
     /// the turn ([`BlendSurface::cross_pieces`], the place v of a root from its parameter on the arc), both exact on
     /// the fit, and the level of X along each piece ([`Implicit::level_along`]), whose changes of sign
@@ -670,14 +673,18 @@ impl Search<'_> {
         match line.axis {
             ParameterAxis::U => {
                 for (a, b, points) in blend.line_pieces(line.at, lo, hi) {
-                    let coefficients = level.level_along(&points, &points.map(|_| 1.0))?;
-                    scan(Polynomial::from_bernstein(&coefficients, a, b), &|u| u)?;
+                    let mut coefficients = [0.0; LEVEL_POINTS];
+                    let count = level.level_along(&points, &points.map(|_| 1.0), 0.0, &mut coefficients)?;
+                    scan(Polynomial::from_bernstein(&coefficients[..count], a, b), &|u| u)?;
                 }
             }
             ParameterAxis::V => {
                 for piece in blend.cross_pieces(line.at, lo, hi) {
-                    let coefficients = level.level_along(&piece.points, &piece.weights)?;
-                    scan(Polynomial::from_bernstein(&coefficients, 0.0, 1.0), &|t| piece.place(t))?;
+                    let mut coefficients = [0.0; LEVEL_POINTS];
+                    let count = level.level_along(&piece.points, &piece.weights, 0.0, &mut coefficients)?;
+                    scan(Polynomial::from_bernstein(&coefficients[..count], 0.0, 1.0), &|t| {
+                        piece.place(t)
+                    })?;
                 }
             }
         }
@@ -953,7 +960,7 @@ struct SecondOrder {
 
 impl SecondOrder {
     /// The second order of ∂f/∂v over the cell `cell` of the blend surface `surface` against the implicit surface
-    /// `implicit`, with `boxed` a box that holds S(K). Empty where it does not apply: on a cone or a torus, a blend of
+    /// `implicit`, with `boxed` a box that holds S(K). Empty where it does not apply: a blend of
     /// chords, a box that may reach the axis or the centre of the distance, or bounds that are not finite.
     ///
     /// # Cost
@@ -962,6 +969,7 @@ impl SecondOrder {
     fn of(surface: &Surface, implicit: Implicit<'_>, cell: &Cell, boxed: &Box3) -> Option<SecondOrder> {
         let (along, turning) = cell.bounds.second?;
         let (k2, k3) = implicit.higher_derivative_bounds(boxed)?;
+        let (k2, k3) = (k2.value(), k3.value());
         let piece = cell.piece;
         let m = piece.center();
         let (hu, hv) = ((piece.max.x - piece.min.x) / 2.0, (piece.max.y - piece.min.y) / 2.0);

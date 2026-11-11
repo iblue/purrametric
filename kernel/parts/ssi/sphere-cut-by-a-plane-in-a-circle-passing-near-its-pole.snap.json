@@ -98,6 +98,7 @@
         "CurveEvaluations": 4498,
         "FaceIntersections": 1,
         "Fits": 1,
+        "IsolationParts": 560,
         "Projections": 3,
         "QuadratureIntervals": 8,
         "RootSteps": 11,

@@ -60,7 +60,8 @@ pub use march::IntersectionContinuation;
 pub use result::{
     BranchEnds, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint, CurveSurfaceIntersection,
     CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch, IntersectionError,
-    IntersectionPoint, Orientation, PointKind, SearchRegion, SurfaceIntersection, UncertainReason, UncertainRegion,
+    IntersectionPoint, Orientation, Origin, PointKind, SearchRegion, SurfaceIntersection, UncertainReason,
+    UncertainRegion,
 };
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
@@ -404,11 +405,14 @@ pub trait GeometricAlgorithmsCurve {
     /// Intersects the curve over [t0, t1] with `surface` over the parameter range `uv`. `tol` decides between
     /// piercing, touching and lying on the surface. Closed forms for a line or a conic against a plane, a line against
     /// a cylinder, and a curve against a cylinder or an extrusion when it lies in a plane perpendicular to their
-    /// direction or is a line along it; otherwise the general way by the signed distance at start values. Points
-    /// whose foot lies outside `uv` are dropped; sections are not clipped to `uv` (their curve in the parameter plane
-    /// holds over the whole section, and the caller trims them). A section without a closed form has its curve in the
-    /// parameter plane fitted ([`GeometricAlgorithmsCurve::pcurve_on`]), with the deviation of the fit in its
-    /// deviation; a section of the general way is the whole range.
+    /// direction or is a line along it; otherwise the general way: against a surface with a signed distance, for a
+    /// curve with Taylor pieces, the band of the curve within the tolerance of the surface, decided by enclosures (a
+    /// crossing, a touch where the second derivative of the distance is proven not to vanish, a section otherwise);
+    /// else the signed distance at start values, whose section is the whole range. Every point and section says how
+    /// it was decided ([`crate::Origin`]). Points whose foot lies outside `uv` are dropped; sections are not clipped to
+    /// `uv` (their curve in the parameter plane holds over the whole section, and the caller trims them). A section
+    /// without a closed form has its curve in the parameter plane fitted ([`GeometricAlgorithmsCurve::pcurve_on`]), with
+    /// the deviation of the fit in its deviation.
     ///
     /// # Parameters
     /// - `surface`: the surface to intersect with.
@@ -425,7 +429,8 @@ pub trait GeometricAlgorithmsCurve {
     /// t0 ≤ t1, finite; `uv` is not empty, and bounded in u for an extrusion whose profile is not periodic; `tol` > 0.
     ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers);
+    /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers), or where the
+    /// enclosures of the band cannot decide a piece of the curve at the minimum size of a node, at its middle;
     /// [`IntersectionError::NotConverged`] also if the fit of a section does not reach its accuracy;
     /// [`IntersectionError::Unsupported`] for a section without a closed form on an extrusion, which has no inverse
     /// to fit on, or for a section whose projection collapses to a point (a perpendicular segment wholly inside a

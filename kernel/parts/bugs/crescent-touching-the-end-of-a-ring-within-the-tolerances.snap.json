@@ -73,6 +73,7 @@
         "CurveSurfaceIntersections": 27,
         "FaceIntersections": 12,
         "Fits": 1,
+        "IsolationParts": 2341,
         "LeafCopies": 9,
         "Projections": 1515,
         "RootSteps": 341,

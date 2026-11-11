@@ -100,7 +100,7 @@
           [
             1.4266731634469703,
             1.4266731634469703,
-            1.401643208773265
+            1.4016432087732649
           ],
           [
             1.6304264309799517,
@@ -306,6 +306,7 @@
         "Classifications": 8,
         "CurveEvaluations": 130,
         "FaceIntersections": 1,
+        "IsolationParts": 330,
         "NewtonSolves": 2,
         "Projections": 16,
         "RootSteps": 6,

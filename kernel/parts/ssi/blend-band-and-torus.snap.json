@@ -97,6 +97,7 @@
         "Classifications": 2,
         "CurveEvaluations": 473,
         "FaceIntersections": 1,
+        "IsolationParts": 264,
         "MarchingSteps": 64,
         "NewtonSolves": 121,
         "NewtonSteps": 101,
@@ -104,7 +105,7 @@
         "QuadratureIntervals": 16,
         "RootSteps": 50,
         "SubdivisionPairs": 68,
-        "SurfaceEvaluations": 1003,
+        "SurfaceEvaluations": 1027,
         "SurfaceIntersections": 1
       }
     }

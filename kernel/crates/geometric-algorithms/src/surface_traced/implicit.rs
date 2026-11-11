@@ -43,7 +43,7 @@ use crate::{Contact, Hints, IntersectionError, PROJECTION_TARGET, UncertainReaso
 /// surface of the side and changes by at most [`DISTANCE_LIPSCHITZ`] times as much as the point moves, with its
 /// gradient and a cone of its gradients over a box. The signed distance of an implicit surface
 /// ([`Surface::implicit`]) is one; the way along the cross sections takes another (see the module [`super::sections`]).
-pub(super) trait Level: Copy {
+pub(crate) trait Level: Copy {
     /// d at `p` and its gradient there, a unit vector.
     fn signed_distance(&self, p: Vec3) -> (f64, Vec3);
 
@@ -1346,7 +1346,7 @@ fn patch_zones(
 ///
 /// # Cost
 /// The cone of the gradients over a box and O(degree) arithmetic, no allocation.
-fn monotone(distance: impl Level, segment: &Segment<Vec3>, deviation: f64, slope_deviation: f64) -> bool {
+pub(crate) fn monotone(distance: impl Level, segment: &Segment<Vec3>, deviation: f64, slope_deviation: f64) -> bool {
     if segment.is_rational() {
         return false;
     }
@@ -1413,7 +1413,7 @@ fn zone_band(leaf: Box2, at: SurfaceSide, axis: usize, (lo, hi): (f64, f64)) -> 
 /// f(t) = d(C(t)) along the curve `curve` C for the signed distance `distance` d, with its slope ∇d · C′; and its bend
 /// ∇d · C″, the slope of the slope without the curvature of d, which the refinements of an extremum need only
 /// approximately ([`Roots::find_in`] is safeguarded).
-fn distance_along<'c, D: Level + 'c>(
+pub(crate) fn distance_along<'c, D: Level + 'c>(
     curve: &'c Curve,
     distance: D,
 ) -> (impl Fn(f64) -> (f64, f64) + 'c, impl Fn(f64) -> f64 + 'c) {

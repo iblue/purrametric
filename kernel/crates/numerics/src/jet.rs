@@ -7,7 +7,7 @@
 //! similarity that depends on its parameter.
 
 use crate::bernstein::{VectorSpace, binomial};
-use crate::math::sqrt;
+use crate::math::{sin_cos, sqrt};
 use crate::range::Range;
 use crate::vector::Vec3;
 
@@ -36,6 +36,44 @@ pub trait JetScalar: Copy {
     /// The square root of a number that is not negative. Over ranges the part below 0, which only rounding and the
     /// overestimation of interval arithmetic reach for a quantity that is not negative, is dropped.
     fn root(self) -> Self;
+}
+
+/// An arithmetic of enclosures: [`JetScalar`] with the least value a scalar stands for (the number itself, the lower
+/// end of a range), for the choices that must hold for every value of a range, and the constants a formula needs in
+/// the same arithmetic, so that over ranges they hold the exact values.
+pub trait Bounded: JetScalar {
+    /// The least value the scalar stands for.
+    fn least(self) -> f64;
+
+    /// The sine and the cosine of `angle`: over numbers as [`crate::sin_cos`] computes them, over ranges ranges that
+    /// hold the exact values ([`Range::sine_cosine`]).
+    fn sine_cosine(angle: f64) -> (Self, Self);
+}
+
+impl Bounded for f64 {
+    /// The number itself.
+    #[inline]
+    fn least(self) -> f64 {
+        self
+    }
+
+    #[inline]
+    fn sine_cosine(angle: f64) -> (f64, f64) {
+        sin_cos(angle)
+    }
+}
+
+impl Bounded for Range {
+    /// The lower end.
+    #[inline]
+    fn least(self) -> f64 {
+        self.lo()
+    }
+
+    #[inline]
+    fn sine_cosine(angle: f64) -> (Range, Range) {
+        Range::sine_cosine(angle)
+    }
 }
 
 impl JetScalar for f64 {

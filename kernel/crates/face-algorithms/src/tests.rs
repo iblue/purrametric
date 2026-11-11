@@ -2416,6 +2416,8 @@ fn a_touch_within_the_zone_of_a_touch_at_an_end_is_that_of_the_end() {
             uv,
             position,
             contact: Contact::Tangential,
+            zone: pm_numerics::Range::point(1.0 - off),
+            origin: pm_geometric_algorithms::Origin::Constructed,
         };
         assert_eq!(touch_at_end_on_face(l, face, &point, tol), at_end, "{off}");
     }

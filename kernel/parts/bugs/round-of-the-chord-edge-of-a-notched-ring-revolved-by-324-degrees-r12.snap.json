@@ -68,6 +68,7 @@
         "Classifications": 18,
         "CurveEvaluations": 1968,
         "CurveSurfaceIntersections": 61,
+        "IsolationParts": 912,
         "LeafCopies": 8,
         "Projections": 133,
         "QuadratureIntervals": 28,

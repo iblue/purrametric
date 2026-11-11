@@ -179,6 +179,7 @@
         "Classifications": 4,
         "CurveEvaluations": 301,
         "FaceIntersections": 1,
+        "IsolationParts": 134,
         "MarchingSteps": 64,
         "NewtonSolves": 104,
         "NewtonSteps": 90,

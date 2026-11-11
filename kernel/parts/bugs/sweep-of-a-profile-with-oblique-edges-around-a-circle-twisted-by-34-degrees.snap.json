@@ -77,6 +77,7 @@
         "CurveSurfaceIntersections": 283,
         "FaceIntersections": 55,
         "Fits": 12,
+        "IsolationParts": 7190,
         "MarchingSteps": 96,
         "NewtonSolves": 8514,
         "NewtonSteps": 10236,

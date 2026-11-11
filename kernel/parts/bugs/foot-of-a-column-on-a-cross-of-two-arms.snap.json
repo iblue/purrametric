@@ -148,6 +148,7 @@
         "Classifications": 16,
         "CurveEvaluations": 1667,
         "CurveSurfaceIntersections": 22,
+        "IsolationParts": 1288,
         "LeafCopies": 42,
         "Projections": 64,
         "RootSteps": 16,

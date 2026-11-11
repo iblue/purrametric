@@ -711,11 +711,11 @@ pub(crate) fn bounds_over_halves(
     Some(bounds_over_halves(lower, halvings - 1, bounds)?.larger(bounds_over_halves(upper, halvings - 1, bounds)?))
 }
 
-/// A polynomial piece of a curve over [t0, t1] with the same parametrization and a certified bound of its deviation
-/// from the curve over that range, at equal parameters.
+/// A polynomial piece of a curve over [t0, t1] with the same parametrization and certified bounds of its deviation
+/// from the curve over that range, at equal parameters, in position and in the first derivative.
 ///
-/// Invariant: the range of `segment` is the range asked; |C(t) − F(t)| ≤ `deviation` for every t of it. Established
-/// by [`crate::Curve::approximate`].
+/// Invariant: the range of `segment` is the range asked; |C(t) − F(t)| ≤ `deviation` and |C′(t) − F′(t)| ≤
+/// `slope_deviation` for every t of it. Established by [`crate::Curve::approximate`].
 ///
 /// # Cost
 /// A [`Segment`] on the stack, about 0.7 KB.
@@ -725,13 +725,17 @@ pub struct CurveApproximation {
     pub segment: Segment<Vec3>,
     /// The bound of |C − F| over the range, in mm.
     pub deviation: f64,
+    /// The bound of |C′ − F′| over the range, in mm per unit of the parameter.
+    pub slope_deviation: f64,
 }
 
 /// The cubic Taylor piece of `curve` over [t0, t1] about its middle with the certified bound of its deviation: the
 /// remainder of Lagrange M₄ · a⁴ / 4! with a the half width and M₄ the bound of |C⁗| over the range
 /// ([`CurveEval::derivative_bounds_to_fourth`]); where that is not finite (a knot within the range), the quadratic
-/// piece with M₃ · a³ / 3!; with a the reach of the middle as computed and every operation rounded up. The argument of [`taylor_patch`] in one variable. Empty where the curve has no bounds of
-/// its higher derivatives or neither order is finite.
+/// piece with M₃ · a³ / 3!; with a the reach of the middle as computed and every operation rounded up. The argument of
+/// [`taylor_patch`] in one variable. The derivative of the piece is the Taylor polynomial of C′ one degree lower, so
+/// the same remainder one order lower bounds its deviation: M₄ · a³ / 3!, or M₃ · a² / 2!. Empty where the curve has
+/// no bounds of its higher derivatives or neither order is finite.
 ///
 /// # Preconditions
 /// t0 < t1, both finite, in the domain of the curve.
@@ -769,6 +773,9 @@ pub(crate) fn taylor_segment(curve: &impl CurveEval, t0: f64, t1: f64) -> Option
         segment: Segment::polynomial(t0, t1, &points),
         deviation: (bound * reach.power(order))
             .over(LowerBound::new(FACTORIALS[order]))
+            .value(),
+        slope_deviation: (bound * reach.power(order - 1))
+            .over(LowerBound::new(FACTORIALS[order - 1]))
             .value(),
     })
 }
@@ -1088,6 +1095,13 @@ mod tests {
                 let t = t0 + (t1 - t0) * k as f64 / 20.0;
                 let off = curve.eval(t).dist(a.segment.value(t));
                 assert!(off <= a.deviation + 1e-12, "{off} > {} at {t}", a.deviation);
+                // The derivative of the piece within its slope deviation of that of the curve.
+                let slope = curve.derivative(t).dist(a.segment.value_and_derivative(t).1);
+                assert!(
+                    slope <= a.slope_deviation + 1e-12,
+                    "{slope} > {} at {t}",
+                    a.slope_deviation
+                );
             }
             if curve == &circle {
                 // Halving the range lowers the bound by the fourth power of two.

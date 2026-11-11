@@ -228,7 +228,7 @@ use pm_numerics::{
     same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt, touch_zone,
 };
 
-mod implicit;
+pub(crate) mod implicit;
 mod sections;
 mod tubes;
 

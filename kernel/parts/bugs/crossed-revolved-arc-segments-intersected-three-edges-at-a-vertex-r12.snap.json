@@ -76,6 +76,7 @@
         "CurveSurfaceIntersections": 79,
         "FaceIntersections": 9,
         "Fits": 8,
+        "IsolationParts": 2401,
         "LeafCopies": 11,
         "MarchingSteps": 192,
         "NewtonSolves": 610,
@@ -96,6 +97,7 @@
         "CurveEvaluations": 26093,
         "CurveSurfaceIntersections": 49,
         "Fits": 8,
+        "IsolationParts": 1970,
         "LeafCopies": 22,
         "MarchingSteps": 1017,
         "NewtonSolves": 3604,
@@ -105,7 +107,7 @@
         "QuadratureIntervals": 1525,
         "RootSteps": 4630,
         "SubdivisionPairs": 533,
-        "SurfaceEvaluations": 47459,
+        "SurfaceEvaluations": 47540,
         "SurfaceIntersections": 6
       }
     }
