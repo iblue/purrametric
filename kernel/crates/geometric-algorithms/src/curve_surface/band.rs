@@ -83,12 +83,32 @@ impl Job<'_> {
             return None;
         }
         let implicit = self.surface.implicit()?;
-        // A curve without bounds of its higher derivatives has no Taylor pieces anywhere: the probes decide.
-        self.curve.approximate(self.t0, self.t1)?;
+        // The joins of the pieces of the curve inside the range: a part of the band lies in one piece.
+        let joints: Vec<f64> = self
+            .curve
+            .joints(self.t0, self.t1)
+            .into_iter()
+            .map(|(t, _)| t)
+            .filter(|&t| {
+                compare_exact(
+                    t,
+                    self.t0,
+                    "a join of the curve against the start of the range, both parameters",
+                ) == Ordering::Greater
+                    && compare_exact(
+                        t,
+                        self.t1,
+                        "a join of the curve against the end of the range, both parameters",
+                    ) == Ordering::Less
+            })
+            .collect();
+        // A curve without bounds of its higher derivatives has no Taylor pieces anywhere: the probes decide. Asked
+        // over its first piece, where the bounds hold one piece.
+        let first = joints.first().copied().unwrap_or(self.t1);
+        self.curve.approximate(self.t0, first)?;
         let speed = self
             .curve
-            .derivative_bounds_to_fourth(self.t0, self.t1)
-            .map(|[speed, ..]| speed.value())
+            .derivative_bound(self.t0, self.t1)
             .filter(|s| s.is_finite())?;
         let magnitude = largest_exact(
             [self.t0.abs(), self.t1.abs()],
@@ -108,6 +128,7 @@ impl Job<'_> {
             implicit,
             tol: self.tol,
             width,
+            joints,
         })
     }
 
@@ -133,6 +154,7 @@ impl Job<'_> {
             tau: self.tol,
             accuracy: PROJECTION_TARGET,
             width: gap.width,
+            cuts: &gap.joints,
         };
         let parts = Band::find(
             (self.t0, self.t1),
@@ -211,15 +233,51 @@ pub(super) struct Gap<'g> {
     tol: f64,
     /// The width of a piece below which it is not halved, in the parameter of the curve.
     width: f64,
+    /// The joins of the pieces of the curve inside the range of the job, ascending ([`CurveEval::joints`]): a part
+    /// that holds one is decided by the box of the curve alone, and cut there.
+    joints: Vec<f64>,
 }
 
 impl Gap<'_> {
+    /// True if a join of the pieces of the curve lies strictly inside (a, b).
+    ///
+    /// # Cost
+    /// A binary search over the joins.
+    fn holds_joint(&self, a: f64, b: f64) -> bool {
+        let after = self.joints.partition_point(|&t| {
+            compare_exact(t, a, "joins against the start of a part, both parameters") != Ordering::Greater
+        });
+        self.joints.get(after).is_some_and(|&t| {
+            compare_exact(t, b, "a join against the end of a part, both parameters") == Ordering::Less
+        })
+    }
+
     /// What the enclosures of g prove over [a, b], see the module.
     ///
     /// # Cost
     /// A Taylor piece, a range of the distance over a box, up to four levels over ranges and a cone of the gradients;
     /// the proof of the curvature where nothing else decides. No allocation.
     fn verdict(&self, a: f64, b: f64) -> Verdict {
+        if self.holds_joint(a, b) {
+            // Over several pieces the order zero alone: the box of the curve against the distance of the surface.
+            let enclosure = self.implicit.distance_over(&self.curve.bounding_box(a, b));
+            return match (
+                compare_exact(
+                    enclosure.lo(),
+                    self.tol,
+                    "a certified lower bound of g against τ: the bound decides",
+                ),
+                compare_exact(
+                    enclosure.hi(),
+                    -self.tol,
+                    "a certified upper bound of g against −τ: the bound decides",
+                ),
+            ) {
+                (Ordering::Greater, _) => Verdict::Above,
+                (_, Ordering::Less) => Verdict::Below,
+                _ => Verdict::Open,
+            };
+        }
         let Some(piece) = self.curve.approximate(a, b) else {
             return Verdict::Open;
         };
@@ -330,6 +388,9 @@ impl Gap<'_> {
     /// The derivatives of the curve to the second order and their bounds, a distance, its second derivative and its
     /// bounds over a box.
     fn curved(&self, a: f64, b: f64) -> Ordering {
+        if self.holds_joint(a, b) {
+            return Ordering::Equal;
+        }
         let Some([l1, l2, l3, _]) = self.curve.derivative_bounds_to_fourth(a, b) else {
             return Ordering::Equal;
         };

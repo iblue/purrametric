@@ -135,9 +135,10 @@ pub const BAND_MAX_PARTS: usize = 4096;
 
 /// The bounds of one search of the band.
 ///
-/// Invariant: `tau` > 0, `accuracy` ≥ 0, `width` > 0, all finite. Checked by [`Band::find`].
+/// Invariant: `tau` > 0, `accuracy` ≥ 0, `width` > 0, all finite; `cuts` ascending and finite. Checked by
+/// [`Band::find`].
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BandBounds {
+pub struct BandBounds<'c> {
     /// τ, the half width of the band, in the unit of g.
     pub tau: f64,
     /// The accuracy to which the caller's g gives g and its roots are refined: a value within it of ±τ counts as in the
@@ -145,6 +146,11 @@ pub struct BandBounds {
     pub accuracy: f64,
     /// The width of a part below which an undecided part is not halved any more, in the unit of the parameter.
     pub width: f64,
+    /// The parameters, ascending, across which the caller's enclosures do not reach (where a derivative of g may jump,
+    /// the joins of the pieces of a curve): an undecided part that holds one inside is cut there first, at the one
+    /// nearest its middle, instead of at its middle, whatever its width, so that the parts of the band lie in one
+    /// piece each; a far stretch over many pieces falls in O(log pieces) parts. Empty where g is smooth.
+    pub cuts: &'c [f64],
 }
 
 /// Where a value of g lies against the band.
@@ -261,7 +267,7 @@ impl Band {
     ///     let low = if a <= 0.0 && b >= 0.0 { 0.0 } else { (a * a).min(b * b) };
     ///     if low - 0.25 > tau { Verdict::Above } else { Verdict::Curved(std::cmp::Ordering::Greater) }
     /// };
-    /// let bounds = BandBounds { tau, accuracy: 1e-12, width: 1e-6 };
+    /// let bounds = BandBounds { tau, accuracy: 1e-12, width: 1e-6, cuts: &[] };
     /// let parts = Band::find(
     ///     (-1.0, 1.0),
     ///     bounds,
@@ -278,14 +284,19 @@ impl Band {
     /// ```
     pub fn find(
         range: (f64, f64),
-        bounds: BandBounds,
+        bounds: BandBounds<'_>,
         mut verdict: impl FnMut(f64, f64) -> Verdict,
         g: impl Fn(f64) -> (f64, f64),
         slope: impl Fn(f64) -> (f64, f64),
         mut curved: impl FnMut(f64, f64) -> Ordering,
     ) -> Result<Vec<BandPart>, BandError> {
         let (lo, hi) = range;
-        let BandBounds { tau, accuracy, width } = bounds;
+        let BandBounds {
+            tau,
+            accuracy,
+            width,
+            cuts,
+        } = bounds;
         assert!(
             lo < hi && lo.is_finite() && hi.is_finite(),
             "a band is sought over a finite range lo < hi, got [{lo}, {hi}]"
@@ -294,12 +305,17 @@ impl Band {
             tau > 0.0 && accuracy >= 0.0 && width > 0.0 && tau.is_finite() && accuracy.is_finite() && width.is_finite(),
             "a band needs a finite τ > 0, accuracy ≥ 0 and width > 0, got {bounds:?}"
         );
+        assert!(
+            cuts.iter().all(|c| c.is_finite()) && cuts.windows(2).all(|w| w[0] <= w[1]),
+            "the cuts of a band are finite and ascending, got {cuts:?}"
+        );
         let search = Search {
             lo,
             hi,
             tau,
             accuracy,
             width,
+            cuts,
         };
         let pieces = search.pieces(&mut verdict, &g, &slope)?;
         let stretches = search.stretches(&pieces, &g)?;
@@ -308,15 +324,27 @@ impl Band {
 }
 
 /// The constants of one search.
-struct Search {
+struct Search<'c> {
     lo: f64,
     hi: f64,
     tau: f64,
     accuracy: f64,
     width: f64,
+    cuts: &'c [f64],
 }
 
-impl Search {
+impl Search<'_> {
+    /// The cut strictly inside (a, b) nearest its middle, where there is one ([`BandBounds::cuts`]).
+    fn cut_in(&self, a: f64, b: f64) -> Option<f64> {
+        let from = self.cuts.partition_point(|&c| c <= a);
+        let to = self.cuts.partition_point(|&c| c < b);
+        let middle = a + (b - a) / 2.0;
+        self.cuts[from..to]
+            .iter()
+            .copied()
+            .min_by(|x, y| (x - middle).abs().total_cmp(&(y - middle).abs()))
+    }
+
     /// Where the value `value` of g lies against the band, its borders in it within the accuracy.
     fn level(&self, value: f64) -> Level {
         match classify(value - self.tau, self.accuracy) {
@@ -398,10 +426,11 @@ impl Search {
                     }
                 }
                 Verdict::Open => {
-                    if b - a <= self.width {
-                        return Err(BandError::Undecided { t0: a, t1: b });
-                    }
-                    let m = a + (b - a) / 2.0;
+                    let m = match self.cut_in(a, b) {
+                        Some(cut) => cut,
+                        None if b - a <= self.width => return Err(BandError::Undecided { t0: a, t1: b }),
+                        None => a + (b - a) / 2.0,
+                    };
                     stack.push((m, b));
                     stack.push((a, m));
                 }
@@ -715,9 +744,12 @@ impl Search {
                     return Err(BandError::PartLimit { t: c });
                 }
                 match curved(c, d) {
-                    Ordering::Equal if d - c <= self.width => return Ok(Ordering::Equal),
                     Ordering::Equal => {
-                        let m = c + (d - c) / 2.0;
+                        let m = match self.cut_in(c, d) {
+                            Some(cut) => cut,
+                            None if d - c <= self.width => return Ok(Ordering::Equal),
+                            None => c + (d - c) / 2.0,
+                        };
                         stack.push((m, d));
                         stack.push((c, m));
                     }
@@ -766,11 +798,12 @@ mod tests {
     }
 
     /// The bounds of most tests: τ = 10⁻³, an accuracy far below it and a fine width.
-    fn bounds(tau: f64) -> BandBounds {
+    fn bounds(tau: f64) -> BandBounds<'static> {
         BandBounds {
             tau,
             accuracy: 1e-13,
             width: 1e-9,
+            cuts: &[],
         }
     }
 
@@ -1021,6 +1054,59 @@ mod tests {
     }
 
     #[test]
+    fn a_part_over_several_pieces_is_cut_at_a_join_and_a_far_one_is_decided_whole() {
+        // g = t − 0.37 over [0, 1] in 64 pieces, whose enclosures of the first order hold only within one piece: over
+        // several pieces only the range of g decides. The crossing is found within one piece, in parts logarithmic in
+        // the pieces; g = 10 beyond the band is decided over all pieces at once.
+        let tau = 1e-3;
+        let cuts: Vec<f64> = (1..64).map(|k| f64::from(k) / 64.0).collect();
+        let bounds = BandBounds {
+            tau,
+            accuracy: 1e-13,
+            width: 1e-9,
+            cuts: &cuts,
+        };
+        let inside = |a: f64, b: f64| cuts.iter().any(|&c| a < c && c < b);
+        let mut parts = 0;
+        let mut verdict = |a: f64, b: f64| {
+            parts += 1;
+            let (lo, hi) = (a - 0.37, b - 0.37);
+            if lo > tau {
+                Verdict::Above
+            } else if hi < -tau {
+                Verdict::Below
+            } else if inside(a, b) {
+                Verdict::Open
+            } else {
+                Verdict::Monotone
+            }
+        };
+        let found = Band::find(
+            (0.0, 1.0),
+            bounds,
+            &mut verdict,
+            |t| (t - 0.37, 1.0),
+            |_| (1.0, 0.0),
+            |_, _| Ordering::Equal,
+        )
+        .expect("decided");
+        let [BandPart::Crossing { t, zone }] = found.as_slice() else {
+            panic!("{found:?}")
+        };
+        assert!((t - 0.37).abs() < 1e-12 && !inside(zone.0, zone.1), "{found:?}");
+        assert!(parts <= 2 * 7 + 1, "{parts} parts");
+        let far = Band::find(
+            (0.0, 1.0),
+            bounds,
+            |_, _| Verdict::Above,
+            |_| (10.0, 0.0),
+            |_| (0.0, 0.0),
+            |_, _| Ordering::Equal,
+        );
+        assert_eq!(far, Ok(Vec::new()));
+    }
+
+    #[test]
     fn an_undecided_part_fails_the_band() {
         let err = Band::find(
             (0.0, 1.0),
@@ -1028,6 +1114,7 @@ mod tests {
                 tau: 1e-3,
                 accuracy: 0.0,
                 width: 0.25,
+                cuts: &[],
             },
             |_, b| if b <= 0.5 { Verdict::Above } else { Verdict::Open },
             |_| (1.0, 0.0),
@@ -1046,6 +1133,7 @@ mod tests {
                 tau: 1e-3,
                 accuracy: 0.0,
                 width: 1e-300,
+                cuts: &[],
             },
             |a, b| if b - a > 1e-4 { Verdict::Open } else { Verdict::Above },
             |_| (1.0, 0.0),
@@ -1061,6 +1149,7 @@ mod tests {
                 tau: 1e-3,
                 accuracy: 0.0,
                 width: 1e-300,
+                cuts: &[],
             },
             |a, b| {
                 if b <= 0.5 {
