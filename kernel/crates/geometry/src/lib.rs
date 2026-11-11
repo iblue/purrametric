@@ -108,8 +108,8 @@ pub use approach::{APPROACH_MAX_PAIRS, Approach, ApproachBuffers};
 pub use approximation::{Approximation, CurveApproximation, DeviationBounds, HigherDerivativeBounds};
 pub use bernstein::{NORMAL_CAPACITY, PATCH_CAPACITY, Patch, SEGMENT_CAPACITY, Segment};
 pub use blend::{
-    BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law, NormalSide, Sample, SupportFoot,
-    SupportSide, Symmetry,
+    BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law, NormalSide, Sample,
+    SectionThroughError, SupportFoot, SupportSide, Symmetry,
 };
 pub use blend_surface::{
     ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BLEND_MARCH_HALVINGS, BlendRunOuts, BlendStart,

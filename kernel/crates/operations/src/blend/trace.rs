@@ -9850,7 +9850,8 @@ pub(super) fn in_strip(world: &World, piece: &TracedPiece, support: FaceId, p: V
     if !piece.is_ring() && !inside(a, b, u) {
         return false;
     }
-    let e = world.edge(piece.edge).curve().eval(u);
+    // The cross section may lie on the continuation of the edge beyond its data, where the blend reads it.
+    let e = piece.blended.edge_point(world.edge(piece.edge).curve(), u);
     let tol = contact.tolerance();
     match compare_with_tolerance(p.dist(e), contact.curve.eval(u).dist(e), tol) {
         Comparison::Less => true,

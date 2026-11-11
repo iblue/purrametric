@@ -4503,6 +4503,53 @@ mod tests {
         assert_eq!((d.range.min.x, d.range.max.x), (-2.5, 3.5));
     }
 
+    #[test]
+    fn the_cross_section_through_a_point_beyond_the_data_of_the_edge_lies_on_its_continuation() {
+        // The round along the data of the branch over [−2.5, 3.5] searches the foot of a point within its range grown by
+        // its length, [−8.5, 9.5]: a point of the branch at t = 5 lies beyond the data, on the continuation, and its
+        // foot there is the point itself. Without the continuation the search ends at the data with that reason; a
+        // point beyond the grown range has no foot within it.
+        use pm_geometry::{Blended, SectionThroughError};
+        let branch = crossed_cylinders();
+        let p = branch.eval(5.0);
+        let continued = Blended::new(round_along_the_data_of_a_branch(true)).expect("a blend");
+        let Surface::Blend(b) = &continued.surface else {
+            unreachable!("a blend surface")
+        };
+        let u = continued.section_through(p, 0.5).expect("the foot on the continuation");
+        assert!(u > 3.5 && u < 9.5, "beyond the data, within the grown range: {u}");
+        assert!(
+            b.edge_derivatives(u, 0).at(0).dist(p) < 1e-6,
+            "the foot is the point itself: {u}"
+        );
+        // The edge as the blend reads it: on the data the curve itself, beyond them the continuation, which reaches
+        // the grown range; without a continuation the course ends with the data.
+        assert_eq!(continued.edge_point(b.edge(), 0.5), b.edge().eval(0.5));
+        assert!(continued.edge_point(b.edge(), u).dist(p) < 1e-6);
+        let grown = b.edge_domain(-8.5, 9.5);
+        assert_eq!(
+            (grown.range.map(|r| (r.lo(), r.hi())), grown.start, grown.end),
+            (Some((-8.5, 9.5)), None, None)
+        );
+        let bare = Blended::new(round_along_the_data_of_a_branch(false)).expect("a blend");
+        let Surface::Blend(plain) = &bare.surface else {
+            unreachable!("a blend surface")
+        };
+        let ends = plain.edge_domain(-8.5, 9.5);
+        assert_eq!(
+            (ends.start, ends.end),
+            (Some(DomainLimit::EndOfData), Some(DomainLimit::EndOfData))
+        );
+        assert_eq!(
+            bare.section_through(p, 0.5),
+            Err(SectionThroughError::Ends(DomainLimit::EndOfData))
+        );
+        assert_eq!(
+            continued.section_through(branch.eval(12.0), 0.5),
+            Err(SectionThroughError::Solve(pm_numerics::SolveError::NotConverged))
+        );
+    }
+
     /// The data of `branch` over [t0, t1] with their curves on both surfaces, bounded at both ends.
     fn triple(branch: &TracedBranch, t0: f64, t1: f64) -> CurveContinuation {
         let data = branch.curves(t0, t1, [DomainLimit::EndOfData; 2]).expect("regular");

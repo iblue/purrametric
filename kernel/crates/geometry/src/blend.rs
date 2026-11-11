@@ -25,6 +25,8 @@ use crate::cone::Cone;
 use crate::curve::{Continuation, Curve};
 use crate::curve_support::CurveSupport;
 use crate::cylinder::Cylinder;
+use crate::derivatives::CurveDerivatives;
+use crate::domain::DomainLimit;
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
 use crate::frame::{Frame, Frame2};
 use crate::line::Line;
@@ -623,6 +625,67 @@ pub enum BlendSupport {
     /// Deviation: no sense of turning of the centre about the curve. The parameters of a blend on this support start at
     /// a cross section ([`BlendStart::Section`]), whose angle about the curve fixes the side, and the march keeps it.
     Curve(Arc<CurveSupport>),
+}
+
+/// Why a blend has no cross section through a point ([`Blended::section_through`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionThroughError {
+    /// Newton found no foot of the point on the edge: the edge has no tangent at an iterate, or Newton did not
+    /// converge to a foot.
+    Solve(SolveError),
+    /// The foot lies beyond an end of the course of the edge within the grown range of the search, which ends there for
+    /// this reason: the end of its data where the surface holds no continuation, or why the continuation ends.
+    Ends(DomainLimit),
+}
+
+/// The foot of `q` on an edge given by its derivatives `edge` up to the second, by Newton from `near_u` (clamped into
+/// `reach`) to [`CORRECTOR_TARGET`] over `reach`: a minimum of the distance, not the farthest point.
+///
+/// # Preconditions
+/// `edge` is defined over `reach`.
+///
+/// # Errors
+/// [`SolveError::Singular`] where the edge has no tangent at the start; [`SolveError::NotConverged`] if Newton does not
+/// converge or converges to a point that is no minimum of the distance.
+///
+/// # Cost
+/// A few evaluations of `edge`.
+fn foot_on_edge(edge: impl Fn(f64) -> CurveDerivatives, q: Vec3, near_u: f64, reach: Range) -> Result<f64, SolveError> {
+    let start = clamp_exact(
+        near_u,
+        reach.lo(),
+        reach.hi(),
+        "the start of Newton into the range it searches, whose ends are the bounds of the search",
+    );
+    let speed = edge(start).at(1).length();
+    // Only a speed of exactly zero leaves the target of Newton, scaled by it, empty; any other speed scales a target,
+    // and whether Newton meets it decides the convergence.
+    if compare_exact(speed, 0.0, "a length, not negative, whose zero alone leaves no target") == Ordering::Equal {
+        return Err(SolveError::Singular);
+    }
+    let x = Newton::solve(
+        |x: &[f64; 1]| {
+            let d = edge(x[0]);
+            let off = q - d.at(0);
+            ([off.dot(d.at(1))], [[off.dot(d.at(2)) - d.at(1).dot(d.at(1))]])
+        },
+        [start],
+        [reach.lo()],
+        [reach.hi()],
+        CORRECTOR_TARGET * speed,
+    )?;
+    // A foot, not the farthest point: the distance has a minimum there, its second derivative by the parameter
+    // |C′|² − (q − C) · C″ is positive. It vanishes where q lies at the centre of curvature; an offset of q by the
+    // linear resolution moves (q − C) · C″ by that times |C″|, and within it the foot is not decided.
+    let d = edge(x[0]);
+    match compare_with_tolerance(
+        (q - d.at(0)).dot(d.at(2)),
+        d.at(1).dot(d.at(1)),
+        LINEAR_RESOLUTION * d.at(2).length(),
+    ) {
+        Comparison::Less => Ok(x[0]),
+        Comparison::Within | Comparison::Greater => Err(SolveError::NotConverged),
+    }
 }
 
 /// A motion that keeps the edge of a blend the same and carries the cross section at t to the one at t + dt.
@@ -1795,6 +1858,25 @@ impl Blended {
         }
     }
 
+    /// The point of the blended edge `edge` at u as the blend reads it: for a blend surface on its course, continued
+    /// beyond the data of the curve of the edge ([`BlendSurface::edge_derivatives`]), placed as the surface is; for a
+    /// folded one, whose edge goes on as it is, on the curve.
+    ///
+    /// Addition: where a parameter comes from the blend (e.g. its cross section through a point, which may lie on the
+    /// continuation of the edge), the edge is read where the blend reads it; the curve of the edge ends with its data.
+    ///
+    /// # Preconditions
+    /// `edge` is the edge the blend was built along; u lies in its domain as the blend reads it.
+    ///
+    /// # Cost
+    /// One evaluation of the curve or of the piece of the continuation that holds u.
+    pub fn edge_point(&self, edge: &Curve, u: f64) -> Vec3 {
+        match &self.surface {
+            Surface::Blend(b) => b.placement().apply_point(b.edge_derivatives(u, 0).at(0)),
+            _ => edge.eval(u),
+        }
+    }
+
     /// The blend with `normal_reversed` decided from the normal of its surface at the shoulder point against e, its
     /// steps drawn over [t0, t1].
     fn facing_decided(mut self, t0: f64, t1: f64) -> Blended {
@@ -2622,62 +2704,86 @@ impl Blended {
     ///
     /// For a blend surface the cross section lies in the plane perpendicular to the edge at u: the foot of `p` on the
     /// edge, by Newton from `near_u` to [`CORRECTOR_TARGET`] along the edge, within the range of the blend grown by its
-    /// length on both sides (its continuation, as far as the edge is defined there). In closed
-    /// form for a folded blend, where that plane is the plane or half plane of the symmetry.
+    /// length on both sides, on the course of the edge as the cross sections read it: its curve, and beyond the end of
+    /// its data the continuation the surface holds ([`BlendSurface::edge_domain`]), as far as it goes. In closed form
+    /// for a folded blend, where that plane is the plane or half plane of the symmetry.
+    ///
+    /// Decision: the continuation is asked only on a side across whose end of the data the distance of `p` from the
+    /// edge still falls, where the foot may lie beyond the data; one Newton searches the data and the course on those
+    /// sides, from the same start as over the whole grown range. The data of an intersection end at the end of its
+    /// edge, and searching only them failed for every foot beyond (a round along a swept triangle: 125 of 218 searches
+    /// against 71 where the curve of the edge went on by itself), which the sewing reads as another answer than a foot
+    /// outside the range of the piece. Rejected: the course over the whole grown range for every point, which traces
+    /// the continuation at both ends also where the foot lies on the data; the data first and the course after a
+    /// failure, a second Newton where the first fails (NotConverged rose further, to 2 078 against 1 303 on main over
+    /// the searches that rose); and a range of the data alone with a failure of its own beyond them, another answer
+    /// than the one the sewing was built on.
     ///
     /// # Errors
-    /// For a blend surface [`SolveError::Singular`] where the edge has no tangent at `near_u` or at an iterate, and
-    /// [`SolveError::NotConverged`] if Newton does not converge from `near_u` to a foot, e.g. at a point nearer to
-    /// the centre of curvature of the edge than to the edge, or from a start so far off that it finds the farthest
-    /// point of a closed edge.
+    /// For a blend surface [`SectionThroughError::Solve`] with [`SolveError::Singular`] where the edge has no tangent
+    /// at `near_u` or at an iterate, and with [`SolveError::NotConverged`] if Newton does not converge from `near_u` to
+    /// a foot, e.g. at a point nearer to the centre of curvature of the edge than to the edge, or from a start so far
+    /// off that it finds the farthest point of a closed edge; [`SectionThroughError::Ends`] with the reason where the
+    /// foot lies beyond an end of the course of the edge within the grown range (beyond the end of its data where the
+    /// surface holds no continuation, or where the continuation ends).
     ///
     /// # Cost
-    /// Folded O(1); otherwise a few evaluations of the second derivatives of the edge.
-    pub fn section_through(&self, p: Vec3, near_u: f64) -> Result<f64, SolveError> {
+    /// Folded O(1); otherwise a few evaluations of the second derivatives of the edge, and where the foot lies beyond
+    /// the data the pieces of the continuation up to that end of the grown range, on first use.
+    pub fn section_through(&self, p: Vec3, near_u: f64) -> Result<f64, SectionThroughError> {
         if let Some(b) = self.procedural() {
             let q = b.placement().inverse().apply_point(p);
-            let edge = b.edge();
             let (t0, t1) = b.range();
-            let reach = edge
-                .domain(t0 - (t1 - t0), t1 + (t1 - t0))
+            let grown = (t0 - (t1 - t0), t1 + (t1 - t0));
+            let data = b
+                .edge()
+                .domain(grown.0, grown.1)
                 .range
                 .expect("the range of a blend surface lies in the domain of its edge");
-            let start = clamp_exact(
-                near_u,
-                reach.lo(),
-                reach.hi(),
-                "the start of Newton into the range it searches, whose ends are the bounds of the search",
+            // Where the distance still falls across an end of the data that lies inside the grown range, the foot may
+            // lie beyond it: the derivative of |q − C|² / 2 by the parameter is −(q − C) · C′, negative at the upper
+            // end or positive at the lower one. Within the linear resolution times the speed the foot is the end
+            // itself, which the data hold.
+            let falls_beyond = |end: f64, ahead: bool| {
+                let d = b.edge().derivatives(end, 1);
+                let slope = (q - d.at(0)).dot(d.at(1));
+                match classify(slope, LINEAR_RESOLUTION * d.at(1).length()) {
+                    Comparison::Greater => ahead,
+                    Comparison::Less => !ahead,
+                    Comparison::Within => false,
+                }
+            };
+            let short = |end: f64, wanted: f64| {
+                compare_exact(
+                    end,
+                    wanted,
+                    "an end of the data cut to the grown range, the end itself where it lies within",
+                ) != Ordering::Equal
+            };
+            let beyond = [
+                short(data.lo(), grown.0) && falls_beyond(data.lo(), false),
+                short(data.hi(), grown.1) && falls_beyond(data.hi(), true),
+            ];
+            if beyond == [false, false] {
+                return foot_on_edge(|t| b.edge().derivatives(t, 2), q, near_u, data)
+                    .map_err(SectionThroughError::Solve);
+            }
+            // The course up to the grown range on each side across whose end of the data the distance falls: the
+            // continuation, as far as it goes; the data where the surface holds none.
+            let course = b.edge_domain(
+                if beyond[0] { grown.0 } else { data.lo() },
+                if beyond[1] { grown.1 } else { data.hi() },
             );
-            let speed = edge.derivative(start).length();
-            // Only a speed of exactly zero leaves the target of Newton, scaled by it, empty; any other speed scales a
-            // target, and whether Newton meets it decides the convergence.
-            if compare_exact(speed, 0.0, "a length, not negative, whose zero alone leaves no target") == Ordering::Equal
-            {
-                return Err(SolveError::Singular);
-            }
-            let x = Newton::solve(
-                |x: &[f64; 1]| {
-                    let d = edge.derivatives(x[0], 2);
-                    let off = q - d.at(0);
-                    ([off.dot(d.at(1))], [[off.dot(d.at(2)) - d.at(1).dot(d.at(1))]])
-                },
-                [start],
-                [reach.lo()],
-                [reach.hi()],
-                CORRECTOR_TARGET * speed,
-            )?;
-            // A foot, not the farthest point: the distance has a minimum there, its second derivative by the parameter
-            // |C′|² − (q − C) · C″ is positive. It vanishes where q lies at the centre of curvature; an offset of q by
-            // the linear resolution moves (q − C) · C″ by that times |C″|, and within it the foot is not decided.
-            let d = edge.derivatives(x[0], 2);
-            match compare_with_tolerance(
-                (q - d.at(0)).dot(d.at(2)),
-                d.at(1).dot(d.at(1)),
-                LINEAR_RESOLUTION * d.at(2).length(),
-            ) {
-                Comparison::Less => return Ok(x[0]),
-                Comparison::Within | Comparison::Greater => return Err(SolveError::NotConverged),
-            }
+            let reach = course.range.expect("the course holds the data of the edge");
+            let why = [course.start, course.end];
+            return foot_on_edge(|t| b.edge_derivatives(t, 2), q, near_u, reach).map_err(|e| {
+                // Where the course ends before the grown range on a side across which the distance falls, the foot
+                // may lie beyond that end: the reason, not a failure of Newton.
+                match (0..2).find_map(|k| why[k].filter(|_| beyond[k])) {
+                    Some(limit) => SectionThroughError::Ends(limit),
+                    None => SectionThroughError::Solve(e),
+                }
+            });
         }
         // A contact point on the axis of a rotation has no angle about it (the pole where the ball of a sphere touches
         // the end of a rod): the other contact point tells where the cross section lies. From the pole, the place on an
@@ -3860,7 +3966,7 @@ mod tests {
                 .surface
                 .domain(window)
                 .limit(crate::domain::SurfaceSide::UMax),
-            Some(crate::domain::DomainLimit::EndOfData)
+            Some(DomainLimit::EndOfData)
         );
         let domain = extended.surface.domain(window);
         assert_eq!(domain.limits, [None; 4], "the extension holds the window");
@@ -4048,7 +4154,10 @@ mod tests {
         }
         // From the far side of the circle Newton finds the farthest point of the edge, which is no foot.
         let p = Vec3::new(4.0, 0.0, 2.5);
-        assert_eq!(b.section_through(p, PI - 1e-3), Err(SolveError::NotConverged));
+        assert_eq!(
+            b.section_through(p, PI - 1e-3),
+            Err(SectionThroughError::Solve(SolveError::NotConverged))
+        );
     }
 
     #[test]

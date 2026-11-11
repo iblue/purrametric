@@ -103,8 +103,8 @@ use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, line, points, s
 use crate::circle::Circle;
 use crate::curve::{Continuation, Curve};
 use crate::curve_support::CurveSupport;
-use crate::derivatives::SurfaceDerivatives;
-use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
+use crate::derivatives::{CurveDerivatives, SurfaceDerivatives};
+use crate::domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, SurfaceEval};
 use crate::fit::{FitPoint, Place, Progress, halved};
 use crate::frame::Frame;
@@ -1570,6 +1570,28 @@ impl BlendSurface {
     /// use.
     pub fn edge_length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
         self.course().length(t0, t1)
+    }
+
+    /// The domain of the blended edge over [t0, t1] as the cross sections read it: that of its curve, continued beyond
+    /// the end of its data along the continuation the surface holds ([`BlendSurface::new_continued`]), up to where the
+    /// continuation ends, with its reason.
+    ///
+    /// # Cost
+    /// Beyond the data the pieces of the continuation up to the ends of the request, on first use.
+    pub fn edge_domain(&self, t0: f64, t1: f64) -> CurveDomain {
+        self.course().domain(t0, t1)
+    }
+
+    /// The derivatives of the blended edge at t up to `order` as the cross sections read it: on its curve, and beyond
+    /// the end of its data on the piece of the continuation that holds t.
+    ///
+    /// # Preconditions
+    /// t lies in the domain of the edge as the surface reads it ([`BlendSurface::edge_domain`]).
+    ///
+    /// # Cost
+    /// One evaluation of the curve or the piece; beyond the data the pieces up to t, on first use.
+    pub fn edge_derivatives(&self, t: f64, order: usize) -> CurveDerivatives {
+        self.course().derivatives(t, order)
     }
 
     /// The range of the blended edge on its curve.
