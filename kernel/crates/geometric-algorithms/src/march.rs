@@ -2335,16 +2335,8 @@ impl TracedBranch {
     /// module): the two nodes, and wherever the piece between two deviates at its middle from the exact point there by
     /// more than [`FIT_ACCURACY`], a node at the exact point in between, down to pieces of twice [`MARCH_MIN_STEP`];
     /// with the deviation measured per piece, the distance of the exact points on a and b added (up to the tolerance
-    /// within a zone of touch). Where an exact point between two nodes cannot be found, or the piece between them is
-    /// not regular ([`is_regular`]), the pieces end at the node before it in the direction of travel, and the flag says
-    /// so; empty where not even one piece is left.
-    ///
-    /// Decision: an irregular piece ends the pieces as a missing exact point does. The data of a branch are NURBS
-    /// curves, regular by their invariant, and a piece whose derivative may vanish has no regular data: a guide that
-    /// runs through a point where the surfaces touch turns its tangent n_a × n_b about there, and the piece across
-    /// that point runs out and back. Where the pieces end the branch ends at a singular point, which the search
-    /// resolves (a crossing of branches, a touch); before, the curve ran on across it, and the search split it there.
-    /// Rejected: data without the proof of their regularity, which every algorithm on a NURBS curve takes for granted.
+    /// within a zone of touch). Where an exact point between two nodes cannot be found, the pieces end at the node
+    /// before it in the direction of travel, and the flag says so; empty where not even one piece is left.
     ///
     /// Decision: the curve ends where its exact points end, not at the start of the chunk. A branch with a curvature
     /// that vanishes (on a sweep surface of a line twisted along a straight spine, running off from the spine) takes
@@ -2408,12 +2400,6 @@ impl TracedBranch {
             {
                 pending.push(node);
                 continue;
-            }
-            if !is_regular(&n0, &n1) {
-                // The guide turns back on itself here, as where it runs through a point at which the surfaces touch
-                // (their normals parallel, the tangent n_a × n_b reversing): the pieces end at the node before.
-                cut = true;
-                break;
             }
             let gap = self.pair.b.eval(exact.uv_b.x, exact.uv_b.y).dist(exact.position);
             errors.push(deviation + gap);
@@ -2833,25 +2819,6 @@ fn piece_points(n0: &GuideNode, n1: &GuideNode) -> Coefficients<Joint> {
     hermite_points(n1.t - n0.t, at(n0), at(n1))
 }
 
-/// True if the piece between the nodes `n0` and `n1` (ascending in t) is regular in space and in both parameter planes
-/// ([`Segment::unproven_regularity`]): what the data of a branch, NURBS curves, require of every piece.
-///
-/// # Cost
-/// Three cones of the coefficients of a derivative, O(degree) each; halving only where a derivative turns by almost
-/// π/2 within the piece.
-fn is_regular(n0: &GuideNode, n1: &GuideNode) -> bool {
-    let points = piece_points(n0, n1);
-    Segment::polynomial(n0.t, n1.t, &points.map(|j| j.xyz))
-        .unproven_regularity()
-        .is_none()
-        && Segment::polynomial(n0.t, n1.t, &points.map(|j| j.a))
-            .unproven_regularity()
-            .is_none()
-        && Segment::polynomial(n0.t, n1.t, &points.map(|j| j.b))
-            .unproven_regularity()
-            .is_none()
-}
-
 /// The piece between two nodes in the power basis.
 fn piece_polynomial(n0: &GuideNode, n1: &GuideNode) -> Coefficients<Joint> {
     power_form(&piece_points(n0, n1))
@@ -3017,9 +2984,16 @@ impl TracedBranch {
         }
     }
 
-    /// How far the pieces reach ahead towards `until` (see [`TracedBranch::reach`]).
-    pub(crate) fn reach_ahead(&self, until: f64) -> f64 {
-        self.reach(Direction::Ahead, until).0
+    /// The range of the piece that holds t, between two nodes of the refined guide.
+    ///
+    /// # Preconditions
+    /// t lies in the domain of the branch.
+    pub(crate) fn piece_around(&self, t: f64) -> (f64, f64) {
+        let (span, local, _) = self.locate(t);
+        let i = span.spline.pieces.piece(local);
+        let b = span.spline.pieces.breaks();
+        let offset = t - local;
+        (b[i] + offset, b[i + 1] + offset)
     }
 
     /// The exact point of the intersection at t: the point of the guide at t pulled onto both surfaces in the plane

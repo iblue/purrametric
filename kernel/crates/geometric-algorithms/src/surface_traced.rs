@@ -217,9 +217,9 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Approach, ApproachBuffers, Approximation, BlendSurface, Curve, CurveEval, DomainLimit, Line2, PCurve, PCurveEval,
-    ParameterAxis, Segment, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, TUBE_PROOF_HALVINGS,
-    WaveZeros, covers_period, representative_from, unroll,
+    Approach, ApproachBuffers, Approximation, BlendSurface, Curve, CurveEval, DomainLimit, Line2, NurbsError, PCurve,
+    PCurveEval, ParameterAxis, Segment, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide,
+    TUBE_PROOF_HALVINGS, WaveZeros, covers_period, representative_from, unroll,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Range,
@@ -4064,20 +4064,21 @@ impl<'s> Search<'s> {
         let Some((start, end)) = ends else {
             let closed = Arc::new(TracedBranch::new(self.pair.clone(), seed, true));
             let period = closed.period().expect("a closed branch has a period");
-            // The pieces of the loop reach around it, unless they end before (a piece that is not regular, where the
-            // guide runs through a point at which the surfaces touch, or an exact point not found): then the loop runs
-            // into a singular point there, and the branch is open, from that point around the loop to it.
-            let reach = closed.reach_ahead(period);
-            if compare_exact(
-                reach,
-                period,
-                "the reach of the pieces against the period, both of one guide",
-            ) == Ordering::Less
-            {
-                return self.around_from(&open, reach - period, reach);
-            }
-            return Ok((Some(raw(&closed, 0.0, period, true, [None, None])?), Vec::new()));
+            // A loop whose guide runs through a point at which the surfaces touch (their normals parallel there, so
+            // that the tangent n_a × n_b of a node beyond it points back) has a piece that is not regular and no
+            // closed data: it is open, from the far node of that piece around the loop to its near node, both ends at
+            // that singular point, which the classification of the singular points resolves as before.
+            return match data_of(&closed, 0.0, period, true, [None, None]) {
+                Ok(raw) => Ok((Some(raw), Vec::new())),
+                Err(NurbsError::Singular(at)) => {
+                    let (lo, hi) = closed.piece_around(at.x);
+                    self.around_from(&open, hi - period, lo)
+                }
+                Err(_) => Err(IntersectionError::NotConverged(seed.position)),
+            };
         };
+        let [start, end] =
+            regular_about_seed(&open, [start, end]).ok_or(IntersectionError::NotConverged(seed.position))?;
         let (t0, t1) = (start.t, end.t);
         let singular: Vec<(usize, Vec3)> = [(1, end.singular), (0, start.singular)]
             .into_iter()
@@ -4155,9 +4156,20 @@ impl<'s> Search<'s> {
         let Some(range) = open.domain(t0, t1).range.filter(|r| !is_sliver(r.lo(), r.hi())) else {
             return Ok((None, Vec::new()));
         };
-        let (lo, hi) = (range.lo(), range.hi());
-        let singular = vec![(1, open.eval(hi)), (0, open.eval(lo))];
-        Ok((Some(raw(open, lo, hi, false, [None, None])?), singular))
+        let singular_at = |t: f64| End {
+            t,
+            limit: None,
+            singular: Some(open.eval(t)),
+            uncertain: None,
+        };
+        let Some([start, end]) = regular_about_seed(open, [singular_at(range.lo()), singular_at(range.hi())]) else {
+            return Err(IntersectionError::NotConverged(open.eval(0.0)));
+        };
+        let singular = [(1, end.singular), (0, start.singular)]
+            .into_iter()
+            .filter_map(|(index, p)| p.map(|p| (index, p)))
+            .collect();
+        Ok((Some(raw(open, start.t, end.t, false, [None, None])?), singular))
     }
 
     /// Reads the guide of `curve` in `direction` until it leaves the parameter ranges of the region or ends. The
@@ -4340,12 +4352,25 @@ impl<'s> Search<'s> {
         };
         // The data of the step, as the branch will carry them: its pieces as NURBS curves over the part the pieces
         // reach.
-        let Ok(step_data) = curve.curves(reach.0, reach.1, [DomainLimit::EndOfData; 2]) else {
-            let step = [from.point(), to.point()];
-            return Some(Stop::Uncertain(
-                from.t,
-                self.undecided_over(&step, UncertainReason::Tracing),
-            ));
+        let step_data = match curve.curves(reach.0, reach.1, [DomainLimit::EndOfData; 2]) {
+            Ok(data) => data,
+            // The step runs through a point at which the surfaces touch, where a piece is not regular (see
+            // [`Search::branch_with`]): the walk ends at the node of that piece on its side, a singular point.
+            Err(NurbsError::Singular(at)) => {
+                let (lo, hi) = curve.piece_around(at.x);
+                let near = match direction {
+                    Direction::Ahead => lo,
+                    Direction::Behind => hi,
+                };
+                return Some(Stop::Singular(near, curve.eval(near)));
+            }
+            Err(_) => {
+                let step = [from.point(), to.point()];
+                return Some(Stop::Uncertain(
+                    from.t,
+                    self.undecided_over(&step, UncertainReason::Tracing),
+                ));
+            }
         };
         let whole = Curve::Nurbs(Arc::new(step_data.curve));
         let pcurves = step_data.pcurves.map(|c| PCurve::Nurbs2(Arc::new(c)));
@@ -6114,6 +6139,50 @@ fn swapped(p: GuidePoint) -> GuidePoint {
     }
 }
 
+/// The ends of the part of the walk from `ends[0]` to `ends[1]` about the seed of `open` (at t = 0) whose data are
+/// regular: where the guide runs through a point at which the surfaces touch (their normals parallel there, so that the
+/// tangent n_a × n_b of the node beyond it points back), the piece there is no regular curve, and the part ends at the
+/// node of that piece on the side of the seed, a singular point, which the search resolves as every crossing of
+/// branches (the part beyond it is traced from beside the crossing). Empty where the seed itself lies in such a piece.
+///
+/// Decision: the part ends at the node, not at the point where the surfaces touch: the data end where they are proven
+/// regular, and the resolution of the crossing takes the end within the zone about that point.
+/// Rejected: data across the piece, whose hook (of the order of 10⁻³ mm where the tubes of a mitre touch) every
+/// algorithm on a NURBS curve would read as a curve that turns back.
+///
+/// # Preconditions
+/// ends[0].t ≤ 0 ≤ ends[1].t, within the domain of `open`.
+///
+/// # Cost
+/// The data of the part once per piece cut off, each a NURBS curve and two pcurves over the part.
+fn regular_about_seed(open: &TracedBranch, ends: [End; 2]) -> Option<[End; 2]> {
+    let [mut start, mut end] = ends;
+    while compare_exact(
+        start.t,
+        end.t,
+        "the ends of a walk, equal where the guide takes no step",
+    ) == Ordering::Less
+        && let Err(NurbsError::Singular(at)) = open.curves(start.t, end.t, [DomainLimit::EndOfData; 2])
+    {
+        let (lo, hi) = open.piece_around(at.x);
+        let side = |t: f64| compare_exact(t, 0.0, "a node of the guide against the seed at exactly 0");
+        let singular_at = |t: f64| End {
+            t,
+            limit: None,
+            singular: Some(open.eval(t)),
+            uncertain: None,
+        };
+        if side(lo) != Ordering::Less {
+            end = singular_at(lo);
+        } else if side(hi) != Ordering::Greater {
+            start = singular_at(hi);
+        } else {
+            return None;
+        }
+    }
+    Some([start, end])
+}
+
 /// The branch over [t0, t1] as data ([`TracedBranch::curves`]): bounded at each end by the reason of a surface whose
 /// range ends there (`limits`), elsewhere by the end of the data, the branch going on beyond the region; with the
 /// tracer for the search that may trace it again. Its deviation is that of its pieces over the range
@@ -6124,7 +6193,7 @@ fn swapped(p: GuidePoint) -> GuidePoint {
 ///
 /// # Errors
 /// [`IntersectionError::NotConverged`] at the start of the range where the regularity of the data cannot be proven
-/// ([`TracedBranch::curves`]).
+/// ([`data_of`]).
 fn raw(
     curve: &Arc<TracedBranch>,
     t0: f64,
@@ -6132,9 +6201,21 @@ fn raw(
     closed: bool,
     limits: [Option<DomainLimit>; 2],
 ) -> Result<Raw, IntersectionError> {
-    let data = curve
-        .curves(t0, t1, limits.map(|l| l.unwrap_or(DomainLimit::EndOfData)))
-        .map_err(|_| IntersectionError::NotConverged(curve.eval(t0)))?;
+    data_of(curve, t0, t1, closed, limits).map_err(|_| IntersectionError::NotConverged(curve.eval(t0)))
+}
+
+/// [`raw`], with the failure of the data as the error of the NURBS curves.
+///
+/// # Errors
+/// [`NurbsError::Singular`] at the place where a piece of the range is not proven regular ([`TracedBranch::curves`]).
+fn data_of(
+    curve: &Arc<TracedBranch>,
+    t0: f64,
+    t1: f64,
+    closed: bool,
+    limits: [Option<DomainLimit>; 2],
+) -> Result<Raw, NurbsError> {
+    let data = curve.curves(t0, t1, limits.map(|l| l.unwrap_or(DomainLimit::EndOfData)))?;
     let [a, b] = data.pcurves;
     Ok(Raw {
         curve: Curve::Nurbs(Arc::new(data.curve)),
@@ -7992,9 +8073,13 @@ mod tests {
                 }
             }
         }
-        // The implicit way gives up at the limit of its pieces: the pieces still open are undecided regions. Its branches
-        // run into the points where the tubes touch (z = ±r), where their pieces end (a piece through such a point is
-        // not regular), and it gives up there too.
+        // The implicit way gives up at the limit of its pieces: the pieces still open are undecided regions. Its loops
+        // run through the points where the tubes touch (z = ±r), where the tangent n_a × n_b of the node beyond points
+        // back: the piece there is no regular curve (hooks of 1.8·10⁻⁴, 3.6·10⁻³ and 2.9·10⁻² mm on chords of 7·10⁻³
+        // to 5.7·10⁻² mm), and the loops end there. Two of these crossings are not resolved: a part traced from
+        // beside one with its end fixed there comes back around its loop, or ends at another such point, instead of
+        // at the crossing. Each is an undecided region, where data through the hook would be off by more than the
+        // tolerance.
         search.way = Way::Implicit(Side::A);
         let gave_up = search.traced(&hints).expect("undecided regions, no failure");
         assert!(!gave_up.uncertain.is_empty());
