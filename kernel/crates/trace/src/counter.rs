@@ -54,6 +54,9 @@ pub enum Counter {
     GaussNewtonSteps,
     /// Numerics: steps of the root search of a function.
     RootSteps,
+    /// Numerics: parts of the range of a function that the search of its band decides by an enclosure, e.g. the pieces
+    /// of a curve against a surface.
+    BandParts,
     /// Numerics: subintervals, cells or triangles of the adaptive quadrature.
     QuadratureIntervals,
     /// Arena: leaves copied while writing (path copying), a measure of the memory a feature newly occupies.
@@ -82,6 +85,7 @@ impl Counter {
         Counter::NotConverged,
         Counter::GaussNewtonSteps,
         Counter::RootSteps,
+        Counter::BandParts,
         Counter::QuadratureIntervals,
         Counter::LeafCopies,
     ];
@@ -119,6 +123,7 @@ impl Counter {
             Counter::NotConverged => "NotConverged",
             Counter::GaussNewtonSteps => "GaussNewtonSteps",
             Counter::RootSteps => "RootSteps",
+            Counter::BandParts => "BandParts",
             Counter::QuadratureIntervals => "QuadratureIntervals",
             Counter::LeafCopies => "LeafCopies",
         }

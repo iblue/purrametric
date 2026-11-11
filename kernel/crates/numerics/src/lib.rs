@@ -1,5 +1,5 @@
 //! Numerics: general numerical foundations without reference to CAD. Solvers, linear algebra, vectors, transforms,
-//! polynomials in Bernstein form, trigonometric polynomials, jets (derivatives at a point and their enclosures), the isolation of zeros by a Lipschitz constant, boxes, disjoint sets, the bridges of
+//! polynomials in Bernstein form, trigonometric polynomials, jets (derivatives at a point and their enclosures), the isolation of zeros by a Lipschitz constant, the band of a function of one variable (where it lies within a bound, by enclosures), boxes, disjoint sets, the bridges of
 //! a graph, oriented boxes and their separating axes, the hasher, the hash of bits, the division of ranges into equal parts, the global accuracy, the
 //! comparisons of floating-point numbers and the exact predicates of the plane (orientation and in-circle). Numerics knows nothing of curves, surfaces, topology or sketches; what it
 //! computes it receives through callbacks.
@@ -36,6 +36,7 @@
 )]
 
 mod accuracy;
+mod band;
 mod bernstein;
 mod bit_hash;
 mod bound;
@@ -72,6 +73,7 @@ pub use accuracy::{
     larger_tolerance, largest_tolerance, parameter_resolution_at, parameter_step, same_parameter, second_order_angle,
     second_order_reach, total_order_key, touch_zone,
 };
+pub use band::{BAND_MAX_PARTS, Band, BandError, BandPart, Verdict};
 pub use bernstein::{
     BERNSTEIN_CAPACITY, InnerProductSpace, VectorSpace, bernstein_product, bernstein_split_left, bernstein_split_right,
     bernstein_to_power, bernstein_value_and_slope, binomial, power_derivatives, power_to_bernstein,
