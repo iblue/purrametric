@@ -122,13 +122,14 @@ pub struct PieceOnSurface {
 }
 
 /// The certified deviation of a [`PieceOnSurface`] from its surface, sup over s ∈ [0, 1] of |S(a(s)) − C(s)|, with
-/// the two terms it is made of (see [`crate::piece_on_surface`]).
+/// the terms it is made of (see [`crate::piece_on_surface`]).
 ///
-/// Invariant: `bound` is `ends` + `fourth` / 384, each operation rounded up; `ends` and `fourth` bound what they name
-/// for the piece as given and the surface as evaluated at its ends. Established by [`PieceOnSurface::deviation_on`].
+/// Invariant: `bound` is `ends` + (`surface_fourth` + `curve_fourth`) / 384, each operation rounded up; every term
+/// bounds what it names for the piece as given and the surface as evaluated at its ends. Established by
+/// [`PieceOnSurface::deviation_on`].
 ///
 /// # Cost
-/// 24 bytes, `Copy`.
+/// 32 bytes, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PieceDeviation {
     /// sup |S(a(s)) − C(s)| ≤ `bound`, in mm.
@@ -137,9 +138,12 @@ pub struct PieceDeviation {
     /// what the ends add, about the rounding of the data where they lie on the surface with matching rates. It does
     /// not fall with the length of the piece.
     pub ends: UpperBound,
-    /// M, a bound of |E⁗| over the piece in its local parameter s, in mm: M / 384 is what the inside adds, and it falls
-    /// with the fourth power of the length of the piece.
-    pub fourth: UpperBound,
+    /// M_S, a bound of |(S ∘ a)⁗| over the piece in its local parameter s, in mm: the part of the bound of |E⁗| that
+    /// the bounds of the derivatives of the surface give, and the measure of their quality against the derivative
+    /// itself. It falls with the fourth power of the length of the piece.
+    pub surface_fourth: UpperBound,
+    /// M_C, a bound of |C⁗| over the piece in s, in mm, from the Bézier points of the curve in space: the other part.
+    pub curve_fourth: UpperBound,
 }
 
 /// Why a [`PieceOnSurface`] has no proof of its deviation: the surface gives no bound over the box of the piece in its
@@ -232,11 +236,13 @@ impl PieceOnSurface {
             surface.derivatives(last.x, last.y, 2),
         ];
         let rho = self.end_interpolation(&ends);
-        let fourth = self.surface_fourth(region, bounds.third, bounds.fourth, &ends) + self.space_fourth();
+        let surface_fourth = self.surface_fourth(region, bounds.third, bounds.fourth, &ends);
+        let curve_fourth = self.space_fourth();
         Ok(PieceDeviation {
-            bound: rho + fourth.over(LowerBound::new(HERMITE_REMAINDER_DIVISOR)),
+            bound: rho + (surface_fourth + curve_fourth).over(LowerBound::new(HERMITE_REMAINDER_DIVISOR)),
             ends: rho,
-            fourth,
+            surface_fourth,
+            curve_fourth,
         })
     }
 

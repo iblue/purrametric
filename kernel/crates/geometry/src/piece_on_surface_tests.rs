@@ -1,17 +1,18 @@
-//! The certified deviation of a quintic piece on a surface ([`PieceOnSurface::deviation_on`]) per type of surface
-//! with bounds of its higher derivatives: the bound holds at dense samples of pieces built as tracing builds them, it
-//! falls with the fourth power of the length of the piece, its ratio to the measured deviation is held per type, it
-//! gives no number where the surface has no bound, it carries what the ends add, it holds at the edge of the model
-//! space, and it evaluates the surface at the two ends of the piece only.
+//! The certified deviation of a quintic piece on a surface ([`PieceOnSurface::deviation_on`]) per type of surface:
+//! the bound holds at dense samples of pieces built as tracing builds them, it falls with the fourth power of the
+//! length of the piece, the bound of the surface part of its fourth derivative is held against that derivative per
+//! type, it gives no number where the surface has no bound, it carries what the ends add, it holds at the edge of the
+//! model space, and it evaluates the surface at the two ends of the piece only.
 
 use std::cell::RefCell;
-use std::f64::consts::{FRAC_PI_6, TAU};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_6, TAU};
 use std::hash::Hasher;
 use std::sync::Arc;
 use std::time::Instant;
 
 use pm_numerics::{Box2, Box3, StableHasher, Transform, Vec2, Vec3, bernstein_value_and_slope};
 
+use crate::FIT_ACCURACY;
 use crate::approximation_tests::{
     circle, cubic_profile, loft, rational_quarter, rim_round, tilted_segment, twisted_ring, wave,
 };
@@ -19,8 +20,9 @@ use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, hermite_points};
 use crate::{
     Cone, Curve, CurveEval, Cylinder, Domain, ExtrusionSurface, Frame, KnotVector, MARCH_TARGET_ANGLE, NoProof,
     NormalCone, NurbsCurve, NurbsCurve2, PCurve, ParameterAxis, PieceDeviation, PieceOnSurface, Plane, Singularity,
-    Surface, SurfaceCurve, SurfaceDerivatives, SurfaceEval, Torus,
+    Sphere, Surface, SurfaceCurve, SurfaceDerivatives, SurfaceEval, Torus,
 };
+use pm_numerics::LINEAR_RESOLUTION;
 
 fn region(u0: f64, u1: f64, v0: f64, v1: f64) -> Box2 {
     Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))
@@ -79,32 +81,46 @@ const FALL: (f64, f64) = (15.0, 24.0);
 /// The halvings over which the fall of the bound is checked: three, from a piece of a step of tracing to an eighth.
 const FALL_HALVINGS: usize = 3;
 
-/// The limits held on the ratio of the bound to the measured deviation per type, median and largest over the drawn
-/// pieces whose deviation can be measured ([`MEASURABLE_ULPS`]), rounded up from the measurement to two significant
-/// digits: they keep the bound from getting worse unnoticed. Far above the target of a factor of eight, for two
-/// reasons that hold for every type: the bound of the fourth derivative of the deviation sums those of S ∘ a and of C,
-/// which nearly cancel, so that it falls with the fourth power of the length of the piece and the deviation with the
-/// sixth (a factor of 350 to 2500 at these pieces, growing fourfold per halving); and the remainder of the cubic
-/// Hermite interpolation is twelve times the largest value of a deviation of the shape s³ (1 − s)³, the shape of the
-/// error of a quintic one. The bounds of the surfaces add a factor of 1.5 to 10, and 76 on the sweep. See
-/// [`crate::piece_on_surface`] and the table printed by [`quality`].
-const QUALITY: [(&str, f64, f64); 9] = [
-    ("bicubic NURBS", 1.2e4, 1.5e5),
-    ("rational NURBS", 2.4e4, 7.4e4),
-    ("extrusion of a circle", 4.2e4, 9.2e4),
-    ("extrusion of a cubic", 9.6e3, 1.9e5),
-    ("blend", 2.0e4, 7.5e4),
-    ("sweep", 6.0e5, 3.1e6),
-    ("loft", 3.6e4, 2.7e5),
-    ("guided loft", 1.7e4, 1.1e5),
-    ("torus", 3.9e4, 1.3e5),
-];
+/// The quality of the bounds of a surface that its pieces are held to: the bound M_S of |(S ∘ a)⁗| against the
+/// measured sup |(S ∘ a)⁗| over each piece, at most eight in the median and 64 at most over the drawn pieces. What
+/// lies above is the looseness of the bounds of the higher derivatives of that type and the chain rule, not of the
+/// method; the ratio of the whole bound to the measured deviation is no measure of the bounds (the bounds of the
+/// fourth derivatives of S ∘ a and of C nearly cancel in E⁗, see [`crate::piece_on_surface`]) and is only printed.
+const QUALITY_TARGET: (f64, f64) = (8.0, 64.0);
 
-/// One surface of every type with bounds of its higher derivatives, with the range of its parameter plane in which
-/// its pieces are drawn: the surfaces of the tests of the Taylor patches and a ring torus.
+/// The limits held per type where its bounds lie above [`QUALITY_TARGET`], median and largest, the part above it
+/// rounded up from the measurement to two significant digits, so that they get no worse unnoticed: the sweep (60 in
+/// the median, 587 at most), the loft (8.16 in the median) and the guided loft (126 at most). Their cause is the bounds
+/// of the higher derivatives of those types over the box of a piece, interval arithmetic of their constructions.
+const QUALITY_ABOVE_TARGET: [(&str, f64, f64); 3] =
+    [("sweep", 60.0, 590.0), ("loft", 8.2, 64.0), ("guided loft", 8.0, 130.0)];
+
+/// The halvings of a piece at which [`halvings_to`] stops: a piece of a step of tracing of a few millimetres halved so
+/// often lies far below the least step of tracing, which ends the refinement; enough for every piece drawn.
+const MOST_HALVINGS: usize = 24;
+
+/// One surface of every type, all of which have bounds of their higher derivatives, with the range of its parameter
+/// plane in which its pieces are drawn: the surfaces of the tests of the Taylor patches, a ring torus, and a plane, a
+/// cylinder, a cone and a sphere, placed obliquely, away from the apex and the poles.
 fn every_type() -> Vec<(&'static str, Surface, Box2)> {
     let frame = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.0, 0.6, 0.8), Vec3::X).expect("a frame");
     vec![
+        ("plane", Surface::Plane(Plane::new(frame)), region(-5.0, 5.0, -3.0, 4.0)),
+        (
+            "cylinder",
+            Surface::Cylinder(Cylinder::new(frame, 2.5)),
+            region(0.0, TAU, -3.0, 3.0),
+        ),
+        (
+            "cone",
+            Surface::Cone(Cone::new(frame, 1.5, 0.5)),
+            region(0.0, TAU, -1.5, 3.0),
+        ),
+        (
+            "sphere",
+            Surface::Sphere(Sphere::new(frame, 4.0)),
+            region(0.0, TAU, -1.2, 1.2),
+        ),
         (
             "bicubic NURBS",
             Surface::Nurbs(Arc::new(wave())),
@@ -356,8 +372,6 @@ struct Measurement {
     gap: f64,
     /// The largest magnitude of a coordinate of the piece.
     size: f64,
-    /// The bound of |C⁗| from the Bézier points, the part of M the curve in space gives.
-    curve_bound: f64,
     /// The largest measured |(S ∘ a)⁗|, |C⁗| and |E⁗| = |(S ∘ a)⁗ − C⁗| over the piece.
     surface_fourth: f64,
     curve_fourth: f64,
@@ -366,7 +380,8 @@ struct Measurement {
 
 /// The fourth derivatives of S ∘ a, of C and of their difference E measured at [`FOURTH_PLACES`] places of `piece`,
 /// as central difference quotients of the third derivatives by the chain rule of a curve on a surface
-/// ([`SurfaceCurve`]); the largest magnitude of each.
+/// ([`SurfaceCurve`]); the largest magnitude of each. The plane, the cylinder, the cone and the sphere give a curve on
+/// them no bounds, but its derivatives all the same.
 fn measured_fourth(s: &Surface, piece: &PieceOnSurface) -> (f64, f64, f64) {
     let plane = NurbsCurve2::new(quintic_knots(), piece.plane.to_vec(), Vec::new()).expect("a quintic piece");
     let on = SurfaceCurve::new(s.clone(), PCurve::Nurbs2(Arc::new(plane)));
@@ -384,19 +399,13 @@ fn measured_fourth(s: &Surface, piece: &PieceOnSurface) -> (f64, f64, f64) {
     (on_surface, in_space, gap)
 }
 
-/// The bound of |C⁗| from the differences of the fourth order of the Bézier points: 5 · 4 · 3 · 2 times the larger.
-fn curve_bound(piece: &PieceOnSurface) -> f64 {
-    let p = piece.space;
-    let fourth = |i: usize| p[i + 4] - p[i + 3] * 4.0 + p[i + 2] * 6.0 - p[i + 1] * 4.0 + p[i];
-    120.0 * fourth(0).length().max(fourth(1).length())
-}
-
 /// The bounds and measurements of the [`PIECES`] pieces drawn on `s` within the smooth cell of `range`.
 fn measure(s: &Surface, range: Box2) -> Vec<Measurement> {
     let cell = smooth_cell(s, range);
     (0..PIECES)
         .map(|k| {
-            let piece = piece_on(s, &drawn_track(s, cell, PIECE_SEED, k));
+            let track = drawn_track(s, cell, PIECE_SEED, k);
+            let piece = piece_on(s, &track);
             let deviation = piece
                 .deviation_on(s)
                 .unwrap_or_else(|why| panic!("no proof of piece {k} in {cell:?}: {why:?}"));
@@ -406,7 +415,6 @@ fn measure(s: &Surface, range: Box2) -> Vec<Measurement> {
                 deviation,
                 gap,
                 size,
-                curve_bound: curve_bound(&piece),
                 surface_fourth,
                 curve_fourth,
                 deviation_fourth,
@@ -415,10 +423,34 @@ fn measure(s: &Surface, range: Box2) -> Vec<Measurement> {
         .collect()
 }
 
-/// The median and the largest of `values`.
-fn median_and_largest(mut values: Vec<f64>) -> (f64, f64) {
+/// The median and the largest of `values`; nothing for none.
+fn median_and_largest(mut values: Vec<f64>) -> Option<(f64, f64)> {
     values.sort_by(f64::total_cmp);
-    (values[values.len() / 2], values[values.len() - 1])
+    Some((*values.get(values.len() / 2)?, *values.last()?))
+}
+
+/// The part [a, b] of `track`, over [0, 1] again: its point and its derivatives by the new parameter.
+fn part(track: Track, a: f64, b: f64) -> impl Fn(f64) -> [Vec2; 3] {
+    move |t| {
+        let [p, d1, d2] = track.at(a + (b - a) * t);
+        [p, d1 * (b - a), d2 * ((b - a) * (b - a))]
+    }
+}
+
+/// How often the part [a, b] of `track` on `s` is halved until the bound of every piece is at most `target`, each
+/// half a piece of its own between exact nodes, as the refinement of the proof halves a piece: 0 where the bound of
+/// the piece holds the target already. Stops at [`MOST_HALVINGS`].
+fn halvings_to(s: &Surface, track: Track, (a, b): (f64, f64), target: f64, depth: usize) -> usize {
+    let bound = piece_along(s, part(track, a, b))
+        .deviation_on(s)
+        .expect("a part of a piece in a smooth cell")
+        .bound
+        .value();
+    if bound <= target || depth == MOST_HALVINGS {
+        return 0;
+    }
+    let middle = (a + b) / 2.0;
+    1 + halvings_to(s, track, (a, middle), target, depth + 1).max(halvings_to(s, track, (middle, b), target, depth + 1))
 }
 
 /// N1, N2: over [`PIECES`] pieces drawn per type, built as tracing builds them, the measured deviation at a thousand
@@ -438,38 +470,71 @@ fn the_bound_holds_at_a_thousand_places_of_every_piece() {
     }
 }
 
-/// N3: the ratio of the bound to the measured deviation per type, median and largest, against the limits held
-/// ([`QUALITY`]); with the terms of the bound against what they bound, printed with `--nocapture`: the bound of |C⁗|
-/// and of |(S ∘ a)⁗| against their measured sizes, the sum of the measured sizes against the measured |E⁗| (the
-/// cancellation the bound does not see), and the remainder of the measured |E⁗| against the measured deviation.
+/// N3 (a): per type the bound M_S of |(S ∘ a)⁗| against its measured size, median and largest over the drawn pieces,
+/// within [`QUALITY_TARGET`] or, where a type lies above, the limit held for it ([`QUALITY_ABOVE_TARGET`]). Printed
+/// with `--nocapture`, as the prediction of the cost of the proof and the report of its quality: the halvings of the
+/// pieces of a step of tracing ([`MARCH_TARGET_ANGLE`]), one in each drawn place and direction, until every part is
+/// proven within [`FIT_ACCURACY`] and within the linear resolution, median and largest; the ratio of
+/// the bound to the measured deviation over the pieces whose deviation lies above the rounding ([`MEASURABLE_ULPS`]),
+/// median and largest; and the factors of that ratio, each as the median: M_C against the measured |C⁗|, the sum of
+/// the measured |(S ∘ a)⁗| and |C⁗| against the measured |E⁗| (the cancellation no norm bound sees), and the
+/// remainder of the measured |E⁗| against the measured deviation.
 #[test]
 fn quality() {
     println!(
-        "{:<22} {:>10} {:>10} | {:>10} {:>10} {:>10} {:>10}",
-        "type", "median", "largest", "M_S/|SA4|", "M_C/|C4|", "sum/|E4|", "E4/384/d"
+        "{:<22} {:>8} {:>8} | {:>5} {:>5} | {:>4} {:>9} {:>9} | {:>6} {:>8} {:>6}",
+        "type", "M_S med", "M_S max", "fit", "lin", "meas", "ratio med", "ratio max", "M_C", "sum/E4", "E4/d"
     );
     for (name, s, range) in every_type() {
-        let all = measure(&s, range);
-        let ms: Vec<Measurement> = all
+        let ms = measure(&s, range);
+        let (surface_median, surface_largest) = median_and_largest(
+            ms.iter()
+                .map(|m| m.deviation.surface_fourth.value() / m.surface_fourth)
+                .collect(),
+        )
+        .expect("pieces");
+        // The halvings of the pieces of a step of tracing, one per drawn place and direction.
+        let cell = smooth_cell(&s, range);
+        let steps: Vec<Track> = (0..PIECES)
+            .map(|k| track_turning(&s, cell, PIECE_SEED, k, MARCH_TARGET_ANGLE))
+            .collect();
+        let halvings = |target: f64| {
+            let counts: Vec<f64> = steps
+                .iter()
+                .map(|&track| halvings_to(&s, track, (0.0, 1.0), target, 0) as f64)
+                .collect();
+            let (median, largest) = median_and_largest(counts).expect("pieces");
+            format!("{median:.0}/{largest:.0}")
+        };
+        let measurable: Vec<Measurement> = ms
             .iter()
             .copied()
             .filter(|m| m.gap > MEASURABLE_ULPS * spacing(m.size))
             .collect();
-        println!("{name}: {} of {} pieces measurable", ms.len(), all.len());
-        let ratio: Vec<f64> = ms.iter().map(|m| m.deviation.bound.value() / m.gap).collect();
-        let (median, largest) = median_and_largest(ratio);
-        let of = |f: &dyn Fn(&Measurement) -> f64| median_and_largest(ms.iter().map(f).collect()).0;
-        let surface = of(&|m| (m.deviation.fourth.value() - m.curve_bound) / m.surface_fourth);
-        let curve = of(&|m| m.curve_bound / m.curve_fourth);
-        let cancelled = of(&|m| (m.surface_fourth + m.curve_fourth) / m.deviation_fourth);
-        let remainder = of(&|m| m.deviation_fourth / 384.0 / m.gap);
+        let of = |f: &dyn Fn(&Measurement) -> f64| {
+            median_and_largest(measurable.iter().map(f).collect()).map_or(f64::NAN, |(median, _)| median)
+        };
+        let (ratio_median, ratio_largest) =
+            median_and_largest(measurable.iter().map(|m| m.deviation.bound.value() / m.gap).collect())
+                .unwrap_or((f64::NAN, f64::NAN));
         println!(
-            "{name:<22} {median:>10.3e} {largest:>10.3e} | {surface:>10.3e} {curve:>10.3e} {cancelled:>10.3e} {remainder:>10.3e}"
+            "{name:<22} {surface_median:>8.2} {surface_largest:>8.2} | {:>5} {:>5} | {:>4} {ratio_median:>9.2e} \
+             {ratio_largest:>9.2e} | {:>6.3} {:>8.1} {:>6.1}",
+            halvings(FIT_ACCURACY),
+            halvings(LINEAR_RESOLUTION),
+            measurable.len(),
+            of(&|m| m.deviation.curve_fourth.value() / m.curve_fourth),
+            of(&|m| (m.surface_fourth + m.curve_fourth) / m.deviation_fourth),
+            of(&|m| m.deviation_fourth / 384.0 / m.gap),
         );
-        let &(_, held_median, held_largest) = QUALITY.iter().find(|(n, ..)| *n == name).expect("a limit per type");
+        let (held_median, held_largest) = QUALITY_ABOVE_TARGET
+            .iter()
+            .find(|(n, ..)| *n == name)
+            .map_or(QUALITY_TARGET, |&(_, median, largest)| (median, largest));
         assert!(
-            median <= held_median && largest <= held_largest,
-            "{name}: median {median:e}, largest {largest:e} beyond the limits {held_median:e}, {held_largest:e}"
+            surface_median <= held_median && surface_largest <= held_largest,
+            "{name}: the bound of (S ∘ a)⁗ is {surface_median} times the measured in the median, {surface_largest} at \
+             most, beyond the limits {held_median}, {held_largest}"
         );
     }
 }
@@ -541,15 +606,22 @@ fn no_number_where_the_surface_gives_no_bound() {
             .deviation_on(&w)
             .is_ok()
     );
-    // A plane and a cylinder have no bounds of their higher derivatives.
+    // A sweep along a cubic across the join of its pieces has no bounds of its higher derivatives there.
+    let spine = Curve::Nurbs(Arc::new(cubic_profile()));
     let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("a frame");
-    for s in [
-        Surface::Plane(Plane::new(frame)),
-        Surface::Cylinder(Cylinder::new(frame, 2.0)),
-    ] {
-        let piece = straight(&s, Vec2::new(0.1, 0.2), Vec2::new(0.5, 0.9));
-        assert_eq!(piece.deviation_on(&s), Err(NoProof::NoBound), "{s}");
-    }
+    let profile = Curve::Circle(crate::Circle::new(
+        Frame::new(Vec3::ZERO, Vec3::new(1.0, 2.0, 0.0), Vec3::Z).expect("a frame"),
+        0.2,
+    ));
+    let sweep = Surface::Sweep(Arc::new(crate::SweepSurface::new(
+        profile,
+        spine,
+        Vec3::Z,
+        0.0,
+        crate::Twist::Rate(0.0),
+    )));
+    let across = straight(&sweep, Vec2::new(0.2, 0.4), Vec2::new(0.4, 0.6));
+    assert_eq!(across.deviation_on(&sweep), Err(NoProof::NoBound));
     // A piece whose ends lie on a blend surface but whose Bézier points reach beyond the end of its data, u = 2.
     let b = Surface::Blend(Arc::new(rim_round()));
     let plane = BULGE.map(|(u, v)| Vec2::new(u, v));
@@ -566,6 +638,43 @@ fn no_number_where_the_surface_gives_no_bound() {
         plane: std::array::from_fn(|i| Vec2::new(0.5, -1.5 - i as f64 / 5.0)),
     };
     assert_eq!(piece.deviation_on(&cone), Err(NoProof::BeyondDomain));
+    // A meridian of a sphere across its pole: beyond its domain as well.
+    let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
+    let piece = PieceOnSurface {
+        space: [Vec3::ZERO; PIECE_POINTS],
+        plane: std::array::from_fn(|i| Vec2::new(0.5, 1.3 + i as f64 / 10.0)),
+    };
+    assert_eq!(piece.deviation_on(&sphere), Err(NoProof::BeyondDomain));
+}
+
+/// Up to the apex of a cone and the pole of a sphere the map of the parameters stays smooth and only the normal fails:
+/// a piece that ends there has its proof, as one on the pole of a lemon, and it holds. The cone has its apex at v = −2.
+#[test]
+fn a_piece_up_to_an_apex_or_a_pole_has_its_proof() {
+    let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.2, 0.1, 1.0), Vec3::X).expect("a frame");
+    let cone = Surface::Cone(Cone::new(frame, 1.0, FRAC_PI_6));
+    let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
+    let apex = cone.domain(region(0.0, 1.0, -10.0, 0.0)).range.min.y;
+    for (s, from, to) in [
+        (&cone, Vec2::new(0.3, -1.5), Vec2::new(0.6, apex)),
+        (&sphere, Vec2::new(0.3, 1.2), Vec2::new(0.9, FRAC_PI_2)),
+        (&sphere, Vec2::new(4.0, -1.0), Vec2::new(4.2, -FRAC_PI_2)),
+    ] {
+        let piece = piece_along(s, |t| {
+            let bend = Vec2::new(0.1, 0.0);
+            [
+                from + (to - from) * t + bend * (t * (1.0 - t)),
+                to - from + bend * (1.0 - 2.0 * t),
+                bend * -2.0,
+            ]
+        });
+        let d = piece.deviation_on(s).expect("a proof up to the apex or the pole");
+        let (gap, size) = measured(s, &piece);
+        assert!(
+            gap <= d.bound.value() + EVALUATION_ULPS * spacing(size),
+            "{s}: {gap} beyond {d:?}"
+        );
+    }
 }
 
 /// The offset by which [`the_ends_carry_a_deviation_into_the_bound`] moves the curve in space off the surface, in mm.
@@ -589,7 +698,9 @@ fn the_ends_carry_a_deviation_into_the_bound() {
         rigid.ends.value() >= d && rigid.ends.value() <= d + base.ends.value() + slack,
         "{rigid:?} for an offset of {d}"
     );
-    assert!((rigid.fourth.value() - base.fourth.value()).abs() <= 1e-9 * base.fourth.value() + slack);
+    assert_eq!(rigid.surface_fourth, base.surface_fourth);
+    let curve_change = (rigid.curve_fourth.value() - base.curve_fourth.value()).abs();
+    assert!(curve_change <= 1e-9 * base.curve_fourth.value() + slack);
     let (gap, size) = measured(&s, &moved);
     assert!(gap >= d - base.bound.value() && gap <= rigid.bound.value() + EVALUATION_ULPS * spacing(size));
     // Only the first point moved: E(0) is the offset and E′(0) five times it, ρ = |d| (1 + 4/27 · 5); the curve bends
@@ -602,7 +713,7 @@ fn the_ends_carry_a_deviation_into_the_bound() {
         (bent.ends.value() - expected).abs() <= base.ends.value() + slack,
         "{bent:?}, expected the ends {expected}"
     );
-    assert!(bent.fourth.value() >= 120.0 * d - base.fourth.value());
+    assert!(bent.curve_fourth.value() >= 120.0 * d - base.curve_fourth.value());
     let (gap, size) = measured(&s, &start);
     assert!(gap >= d - base.bound.value() && gap <= bent.bound.value() + EVALUATION_ULPS * spacing(size));
 }
