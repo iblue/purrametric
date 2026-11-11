@@ -32,13 +32,44 @@ pub(crate) fn points(role: &'static str, points: Vec<Vec3>) -> Arc<dyn TraceValu
     Tagged::value(role, TracedPoints::new(points))
 }
 
-/// `curve` over [t0, t1] as a line.
+/// `curve` over [t0, t1] as a line, as far as it is defined there.
 pub(crate) fn curve_line(role: &'static str, curve: &Curve, t0: f64, t1: f64) -> Arc<dyn TraceValue> {
-    line(role, stations(t0, t1, DRAWN_CHORDS).map(|t| curve.eval(t)).collect())
+    // Only where the curve is defined: a range that reaches beyond the data of an intersection (the window of a blend
+    // beyond its edge) draws the part on the data; a drawing never evaluates beyond them.
+    let points = match curve.domain(t0, t1).range {
+        Some(r) => stations(r.lo(), r.hi(), DRAWN_CHORDS).map(|t| curve.eval(t)).collect(),
+        None => Vec::new(),
+    };
+    line(role, points)
 }
 
 /// The circle `centre` + cos v · x + sin v · y over [v0, v1] as a line.
 pub(crate) fn arc_line(role: &'static str, centre: Vec3, x: Vec3, y: Vec3, v0: f64, v1: f64) -> Arc<dyn TraceValue> {
     let at = |v: f64| centre + x * cos(v) + y * sin(v);
     line(role, stations(v0, v1, DRAWN_CHORDS).map(at).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::DomainLimit;
+    use crate::nurbs::NurbsCurve;
+
+    #[test]
+    fn a_curve_is_drawn_only_where_it_is_defined() {
+        // A straight quintic over [0, 5], bounded where its data end, drawn over [−2, 7] (the window of a blend beyond
+        // its edge): the part over its data, never a point beyond them, which would abort the drawing and so make the
+        // result depend on the level of the trace. Against the drawing over the data themselves.
+        let points: [Vec3; 6] = std::array::from_fn(|k| Vec3::new(k as f64, 0.0, 1.0));
+        let curve = Curve::Nurbs(Arc::new(
+            NurbsCurve::from_c2_quintics(&[0.0, 5.0], &[points], None)
+                .expect("regular")
+                .bounded([DomainLimit::EndOfData; 2]),
+        ));
+        let wide = curve_line("edge", &curve, -2.0, 7.0).describe();
+        let data = curve_line("edge", &curve, 0.0, 5.0).describe();
+        assert_eq!(wide, data);
+        let beyond = curve_line("edge", &curve, 6.0, 7.0).describe();
+        assert_eq!(beyond, line("edge", Vec::new()).describe());
+    }
 }
