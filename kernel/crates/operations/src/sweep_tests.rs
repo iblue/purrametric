@@ -1151,20 +1151,28 @@ fn a_failure_on_a_closed_segment_names_it() {
     );
 }
 
-/// The square swept around the ring of radius 3 with a quarter turn, less the block from `min` to `max`, its edges named
-/// as a feature names them, with the body and the convex edges between a side face and a face of the block.
-pub(crate) fn square_ring_cut_by(world: &mut World, min: Vec3, max: Vec3) -> (BodyId, Vec<EdgeId>) {
-    let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
-    let sheet = sheet(world, &[square()]);
+/// `profile` in the ground plane swept once around the closed path `piece` in the plane y = 0, which starts at the
+/// origin running along +z, turned by the angle `twist` over its length.
+pub(crate) fn swept_around(world: &mut World, profile: &[ProfileLoop], piece: ChainPiece, twist: f64) -> BodyId {
+    let ring = in_xz(vec![piece], true);
+    let sheet = sheet(world, profile);
     let solid = world
         .sweep(
             sheet,
-            &with_twist(&ring, FRAC_PI_2 / path_length(&ring)),
+            &with_twist(&ring, twist / path_length(&ring)),
             name(Token::Body, 2),
             by_cell,
         )
-        .expect("a twisted ring");
+        .expect("a ring");
     world.remove_body(sheet);
+    solid
+}
+
+/// The square swept around the ring of radius 3 with a quarter turn, less the block from `min` to `max`, its edges named
+/// as a feature names them, with the body and the convex edges between a side face and a face of the block.
+pub(crate) fn square_ring_cut_by(world: &mut World, min: Vec3, max: Vec3) -> (BodyId, Vec<EdgeId>) {
+    let circle = arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU);
+    let solid = swept_around(world, &[square()], circle, FRAC_PI_2);
     let block = crate::boolean_tests::block(world, 9, min, max);
     let result = world
         .boolean(solid, &[block], crate::BoolOp::Subtract)

@@ -6,9 +6,12 @@ use std::f64::consts::{PI, TAU};
 use pm_analysis::prelude::*;
 use std::sync::Arc;
 
+use pm_face_algorithms::prelude::*;
+use pm_geometric_algorithms::Hints;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    Circle, Curve, CurveEval, ExtrusionSurface, Frame, KnotVector, Line, Line2, Nurbs, PCurve, Plane, Surface,
+    ChainPiece, Circle, Curve, CurveEval, Ellipse, ExtrusionSurface, Frame, KnotVector, Line, Line2, Nurbs, PCurve,
+    Plane, Surface,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Quadrature, Transform, Vec3, asin, sin_cos, sqrt};
@@ -1482,6 +1485,191 @@ fn torus(world: &mut World, n: u32) -> BodyId {
         .expect("a torus");
     world.remove_body(sheet);
     solid
+}
+
+/// The semi-axes of the path of the tube of [`slab_less_a_tube_split_at`], an ellipse in the plane y = 0 about
+/// (4, 0, 0): 4 along x, so that its vertex lies at the origin, where it runs along +z, and 3 along z. Not a circle, so
+/// that the circle swept along it is a sweep surface, not a torus; symmetric about z = 0, as is the cut of the tube
+/// with the plane x = 0.
+const TUBE_PATH_AXES: (f64, f64) = (4.0, 3.0);
+
+/// The radius of the circle swept along the path of the tube of [`slab_less_a_tube_split_at`]; it reaches beyond the
+/// face x = 0 of the slab by its radius at the vertex of the path.
+const TUBE_RADIUS: f64 = 0.5;
+
+/// The height of a seam of the face x = 0 of the slab of [`slab_less_a_tube_split_at`] beside the point of the cut
+/// with the least y (at z = 0): the cut crosses it at |y| = 0.497, within the face.
+const SEAM_BESIDE_THE_SEED: f64 = 0.5;
+
+/// The places at which the curve of an edge is compared with another curve, the ends and the middles of as many
+/// parts: enough to find a curve that runs another way between two of them, on a cut of a few millimetres.
+const CUT_SAMPLES: usize = 32;
+
+/// The slab −1 ≤ x ≤ 0, |y| ≤ 2, |z| ≤ 3, united from two halves that meet at z = `seam`, less a tube: the circle of
+/// radius [`TUBE_RADIUS`] about the origin in the ground plane swept along the ellipse of [`TUBE_PATH_AXES`] without
+/// a twist, a sweep surface that reaches beyond the face x = 0 of the slab at the vertex of its path. The boolean does
+/// not merge, so that face stays two faces of one plane, side by side at the seam, and the tube cuts a pocket into it:
+/// the cut of the plane and the sweep is one loop about the origin, traced (no closed form), which crosses the seam
+/// twice. Checked and named; with the body and the edges the boolean touched.
+fn slab_less_a_tube_split_at(seam: f64) -> (World, BodyId, Vec<pm_topology::EdgeId>) {
+    let mut world = World::new();
+    // The sketch plane is the face x = 0, the slab extruded from it towards −x; u of its planes runs along y.
+    let frame = Frame::new(Vec3::ZERO, -Vec3::X, Vec3::Y).expect("not parallel");
+    let mut half = |n: u32, z0: f64, z1: f64| {
+        // Counterclockwise seen from −x.
+        let c = [
+            Vec3::new(0.0, -2.0, z1),
+            Vec3::new(0.0, 2.0, z1),
+            Vec3::new(0.0, 2.0, z0),
+            Vec3::new(0.0, -2.0, z0),
+        ];
+        let loops = [ProfileLoop {
+            segments: (0..4).map(|i| segment(c[i], c[(i + 1) % 4], i as u32 + 1)).collect(),
+            corners: c.to_vec(),
+        }];
+        extruded_from(&mut world, n, frame, &loops, 1.0)
+    };
+    let below = half(1, -3.0, seam);
+    let above = half(2, seam, 3.0);
+    let slab = world
+        .boolean(below, &[above], BoolOp::Unite)
+        .expect("the halves meet at the seam")
+        .bodies[0];
+    let (a, b) = TUBE_PATH_AXES;
+    let path = Frame::new(Vec3::new(a, 0.0, 0.0), Vec3::Y, -Vec3::X).expect("not parallel");
+    let tube = crate::sweep_tests::swept_around(
+        &mut world,
+        &[crate::tests::circle(Vec3::ZERO, TUBE_RADIUS, Direction::Along)],
+        ChainPiece::new(Curve::Ellipse(Ellipse::new(path, a, b)), 0.0, TAU, false),
+        0.0,
+    );
+    let result = world
+        .boolean(slab, &[tube], BoolOp::Subtract)
+        .expect("the tube cuts a pocket");
+    let body = result.bodies[0];
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![]);
+    (world, body, result.edges)
+}
+
+/// The edges of `body` between the sweep of the tube of [`slab_less_a_tube_split_at`] and a face of the plane x = 0,
+/// ascending.
+fn cuts_of_the_tube(world: &World, body: BodyId) -> Vec<pm_topology::EdgeId> {
+    world
+        .body(body)
+        .edges()
+        .filter(|e| e.lanes().any(|l| matches!(l.face().surface(), Surface::Sweep(_))))
+        .filter(|e| e.lanes().any(|l| matches!(l.face().surface(), Surface::Plane(_))))
+        .map(|e| e.id())
+        .collect()
+}
+
+/// The faces of `body` that lie in the plane x = 0, the face of the slab of [`slab_less_a_tube_split_at`] the tube
+/// cuts.
+fn faces_at_the_cut(world: &World, body: BodyId) -> usize {
+    world
+        .body(body)
+        .faces()
+        .filter(
+            |f| matches!(f.surface(), Surface::Plane(p) if p.frame().origin().x == 0.0 && p.frame().z().x.abs() == 1.0),
+        )
+        .count()
+}
+
+#[test]
+fn the_cuts_of_two_faces_of_one_plane_traced_from_one_seed_become_one_edge_across_their_seam() {
+    // The seam at z = 0 runs through the point of the loop with the least y, (0, −r, 0), where the cut crosses it.
+    // The start points of a cut are taken in the order of their parameters, u of the plane along y first (the plane is
+    // the first surface of the pair, a face of the target), so on both faces that point comes first: either cut is traced from it, at the parameter 0 there, over the range of its own
+    // face. Merging the faces leaves the two edges alone at that vertex, the data of one branch from one seed: one
+    // edge across the seam, with the curves of both joined, the same curve as the cut of the merged face traced in one
+    // go.
+    let (mut world, body, edges) = slab_less_a_tube_split_at(0.0);
+    let seed = Vec3::new(0.0, -TUBE_RADIUS, 0.0);
+    let cuts = cuts_of_the_tube(&world, body);
+    assert_eq!(cuts.len(), 2, "a cut on each face of the plane");
+    assert_eq!(faces_at_the_cut(&world, body), 2);
+    for &e in &cuts {
+        let edge = world.edge(e);
+        assert!(matches!(edge.curve(), Curve::Nurbs(_)), "the data of an intersection");
+        let at_seed = edge.curve().eval(0.0);
+        assert!(
+            at_seed.coincides(seed, edge.tolerance()),
+            "{e:?} traced from {at_seed:?}"
+        );
+    }
+    merge_and_check(&mut world, body, &edges);
+    assert_eq!(faces_at_the_cut(&world, body), 1, "the faces of the plane merged");
+    let [merged] = cuts_of_the_tube(&world, body)[..] else {
+        panic!("one edge across the seam, got {:?}", cuts_of_the_tube(&world, body));
+    };
+    let edge = world.edge(merged);
+    let tol = edge.tolerance();
+    // The loop closes at the other crossing of the seam, where the two traces end apart on their parameter line; the
+    // seed lies within the edge.
+    let vertex = edge.start().expect("an open edge of a loop");
+    assert_eq!(edge.end().map(|v| v.id()), Some(vertex.id()));
+    assert!(vertex.point().coincides(Vec3::new(0.0, TUBE_RADIUS, 0.0), tol));
+    assert!(edge.t0() < 0.0 && edge.t1() > 0.0, "[{}, {}]", edge.t0(), edge.t1());
+    assert!(world.body(body).vertices().all(|v| !v.point().coincides(seed, tol)));
+    let plane = world.face(
+        edge.faces()
+            .find(|f| matches!(f.surface(), Surface::Plane(_)))
+            .expect("the plane")
+            .id(),
+    );
+    let tube = world.face(
+        edge.faces()
+            .find(|f| matches!(f.surface(), Surface::Sweep(_)))
+            .expect("the tube")
+            .id(),
+    );
+    let region = plane.search_region(tube, &Hints::default()).expect("the faces meet");
+    let whole = plane
+        .surface()
+        .intersect(
+            tube.surface(),
+            &region,
+            &Hints::default(),
+            plane.intersection_tolerance(tube),
+        )
+        .expect("the plane cuts the tube across");
+    let [loop_] = whole.branches.as_slice() else {
+        panic!("one loop, got {} branches", whole.branches.len());
+    };
+    for k in 0..=CUT_SAMPLES {
+        let p = edge
+            .curve()
+            .eval(pm_numerics::part_bound(edge.t0(), edge.t1(), CUT_SAMPLES, k));
+        let (_, distance) = loop_.curve.project(p, loop_.t0, loop_.t1);
+        assert!(distance <= tol + loop_.deviation, "{p:?} lies {distance:e} off the cut");
+    }
+}
+
+#[test]
+fn the_cuts_of_two_faces_of_one_plane_traced_from_different_seeds_stay_two_edges() {
+    // The seam beside the point of least y: the face below holds that point and traces its cut from there, the face
+    // above from the end of its cut at the seam, the least y on its side. Two traces of one branch from different seeds
+    // lie on different parameter lines; merging the faces leaves both edges, as two intersection curves of different
+    // seeds were left before they were data.
+    let (mut world, body, edges) = slab_less_a_tube_split_at(SEAM_BESIDE_THE_SEED);
+    let cuts = cuts_of_the_tube(&world, body);
+    assert_eq!(cuts.len(), 2, "a cut on each face of the plane");
+    let seeded_at_an_end = cuts
+        .iter()
+        .filter(|&&e| {
+            let edge = world.edge(e);
+            edge.t0() == 0.0 || edge.t1() == 0.0
+        })
+        .count();
+    assert_eq!(
+        seeded_at_an_end, 1,
+        "one cut traced from the seam, the other from within its face"
+    );
+    merge_and_check(&mut world, body, &edges);
+    assert_eq!(faces_at_the_cut(&world, body), 1, "the faces of the plane merged");
+    assert_eq!(cuts_of_the_tube(&world, body), cuts, "both edges stay");
 }
 
 #[test]
