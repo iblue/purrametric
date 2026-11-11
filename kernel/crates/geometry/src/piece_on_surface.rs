@@ -149,7 +149,7 @@ pub struct PieceDeviation {
 pub enum NoProof {
     /// The box of the Bézier points of the curve in the parameter plane does not lie wholly in the domain of the
     /// surface ([`crate::Domain::is_whole`]): e.g. a piece at the end of the data of a blend surface whose control
-    /// points stick out, or at a pole.
+    /// points stick out, or one across the apex of a cone.
     BeyondDomain,
     /// The surface has no bounds of its higher derivatives over the box ([`SurfaceEval::higher_derivative_bounds`]):
     /// a type without them (a plane, a cylinder, a cone, a sphere), a guided loft across a joint of the chain of its
@@ -193,11 +193,11 @@ impl PieceOnSurface {
     /// use std::sync::Arc;
     ///
     /// use pm_geometry::{KnotVector, NurbsSurface, PieceOnSurface};
-    /// use pm_numerics::{UpperBound, Vec2, Vec3};
+    /// use pm_numerics::{Vec2, Vec3};
     ///
     /// // The flat patch S(u, v) = (u, v, 0), and a straight piece on it lifted by 1 µm: the deviation is the lift,
     /// // everywhere, and so is the bound, which comes from the ends alone (S ∘ a and C are straight lines, whose
-    /// // fourth derivatives vanish).
+    /// // fourth derivatives vanish), up to the rounding of the evaluation and of the bound itself.
     /// let knots = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("a linear knot vector"));
     /// let corner = |u: f64, v: f64| Vec3::new(u, v, 0.0);
     /// let corners = vec![corner(0.0, 0.0), corner(0.0, 1.0), corner(1.0, 0.0), corner(1.0, 1.0)];
@@ -205,7 +205,8 @@ impl PieceOnSurface {
     /// let plane: [Vec2; 6] = std::array::from_fn(|i| Vec2::new(0.25 + i as f64 / 16.0, 0.25 + i as f64 / 8.0));
     /// let piece = PieceOnSurface { space: plane.map(|p| Vec3::new(p.x, p.y, 0.001)), plane };
     /// let deviation = piece.deviation_on(&flat).expect("a patch has bounds of its derivatives");
-    /// assert_eq!(deviation.bound, UpperBound::new(0.001));
+    /// let bound = deviation.bound.value();
+    /// assert!(bound >= 0.001 && bound - 0.001 < 1e-15, "{bound}");
     /// ```
     pub fn deviation_on<S: SurfaceEval + ?Sized>(&self, surface: &S) -> Result<PieceDeviation, NoProof> {
         assert!(
