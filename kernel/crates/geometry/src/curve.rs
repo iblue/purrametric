@@ -6,7 +6,8 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box3, Range, SolveError, Transform, UpperBound, Vec3, compare_exact, cos_sin_derivative, sqrt,
+    BitHash, Box3, Comparison, LINEAR_RESOLUTION, Range, SolveError, Transform, UpperBound, Vec3, classify,
+    compare_exact, cos_sin_derivative, smaller_exact, sqrt,
 };
 use pm_trace::{Counter, Trace};
 
@@ -78,6 +79,52 @@ pub struct CurveContinuation {
 }
 
 impl CurveContinuation {
+    /// True if `next` continues this curve beyond its end `end` (0 its start, 1 its end) as the same curve: `next` is this
+    /// curve (a curve that goes on as it is, known whole to its creator), or both are the data of an intersection that
+    /// meet on the same parameter line ([`crate::Nurbs::meets`], in space and in both parameter planes) with the same
+    /// 2-jet in space. The one place that decides it: [`CurveContinuation::joined`] takes it as its precondition, and
+    /// whoever merges two edges asks it.
+    ///
+    /// Decision: the same 2-jet within the linear resolution in the place it makes over the joint: the positions within
+    /// it, and the first and second derivative so close that their difference moves a point over the shorter of the
+    /// two knot intervals at the joint, h, by at most it (|Δd₁| · h and |Δd₂| · h² / 2). Two traces of one branch from
+    /// one seed share the node there and agree to the rounding of their conversion (about 10⁻¹⁵ mm); two traces from
+    /// different seeds meet on no common parameter line and are not the same curve, as two intersection curves of
+    /// different seeds were not before. Rejected: comparing the derivatives against the angular resolution alone, which
+    /// has no length and would not scale with the joint.
+    ///
+    /// # Cost
+    /// O(1): the 2-jets of both curves at the joint.
+    pub fn continues(&self, next: &CurveContinuation, end: usize) -> bool {
+        if next == self {
+            return true;
+        }
+        let (first, second) = if end == 1 { (self, next) } else { (next, self) };
+        let (Curve::Nurbs(a), Curve::Nurbs(b)) = (&first.curve, &second.curve) else {
+            return false;
+        };
+        let meet = |k: usize| match (&first.pcurves[k], &second.pcurves[k]) {
+            (PCurve::Nurbs2(p), PCurve::Nurbs2(q)) => p.meets(q),
+            _ => false,
+        };
+        if !(a.meets(b) && meet(0) && meet(1)) {
+            return false;
+        }
+        let (_, joint) = a.knots().range();
+        let width = |c: &crate::NurbsCurve| {
+            let (lo, hi) = c.span_at(joint);
+            hi - lo
+        };
+        let h = smaller_exact(
+            width(a),
+            width(b),
+            "the widths of the knot intervals at a joint, the shorter of which bounds the reach of the jets",
+        );
+        let (p, q) = (a.derivatives_at(joint, 2), b.derivatives_at(joint, 2));
+        let within = |d: f64| classify(d, LINEAR_RESOLUTION) != Comparison::Greater;
+        within(p[0].dist(q[0])) && within((p[1] - q[1]).length() * h) && within((p[2] - q[2]).length() * h * h / 2.0)
+    }
+
     /// This curve with `next`, a continuation of it beyond its end `end` (0 its start, 1 its end), as one curve with one
     /// curve on each surface ([`crate::Nurbs::joined`]): the geometry of an object that grows along both, e.g. an edge
     /// extended beyond its vertex. Itself where `next` is this curve, which goes on as it is.
@@ -95,6 +142,10 @@ impl CurveContinuation {
         if next == self {
             return Ok(self.clone());
         }
+        assert!(
+            self.continues(next, end),
+            "a curve joins a continuation of it: the same parameter line and the same 2-jet at the joint"
+        );
         let (first, second) = if end == 1 { (self, next) } else { (next, self) };
         let (Curve::Nurbs(a), Curve::Nurbs(b)) = (&first.curve, &second.curve) else {
             panic!(

@@ -4099,6 +4099,40 @@ mod tests {
         assert_eq!((d.range.min.x, d.range.max.x), (-2.5, 3.5));
     }
 
+    /// The data of `branch` over [t0, t1] with their curves on both surfaces, bounded at both ends.
+    fn triple(branch: &TracedBranch, t0: f64, t1: f64) -> CurveContinuation {
+        let data = branch.curves(t0, t1, [DomainLimit::EndOfData; 2]).expect("regular");
+        let [a, b] = data.pcurves;
+        CurveContinuation {
+            curve: Curve::Nurbs(Arc::new(data.curve)),
+            pcurves: [PCurve::Nurbs2(Arc::new(a)), PCurve::Nurbs2(Arc::new(b))],
+        }
+    }
+
+    #[test]
+    fn two_traces_from_one_seed_over_adjacent_ranges_are_one_curve() {
+        // Two intersections of the same pair from the same seed, each over its own range (two faces of one surface, cut
+        // apart at the seed): the same curve, joined, as the data of one trace over both ranges (the general case).
+        let (behind, ahead) = (triple(&crossed_cylinders(), -2.5, 0.0), triple(&crossed_cylinders(), 0.0, 3.5));
+        assert!(behind.continues(&ahead, 1));
+        let joined = behind.joined(&ahead, 1).expect("regular");
+        let whole = triple(&crossed_cylinders(), -2.5, 3.5);
+        for k in 0..=24 {
+            let t = pm_numerics::part_bound(-2.5, 3.5, 24, k);
+            let (p, q) = (joined.curve.eval(t), whole.curve.eval(t));
+            assert!(p.coincides(q, 1e-12), "at {t}: {} apart", p.dist(q));
+        }
+        // From another seed the trace runs on another parameter line: not the same curve, as two intersection curves of
+        // different seeds were not.
+        let elsewhere = {
+            let branch = crossed_cylinders();
+            let seed = branch.exact(1.0).expect("a point of the branch");
+            TracedBranch::new(branch.pair.clone(), seed, false)
+        };
+        let other = triple(&elsewhere, -1.0, 2.5);
+        assert!(!behind.continues(&other, 1));
+    }
+
     #[test]
     fn a_request_beyond_the_reach_holds_nothing_of_the_branch() {
         let curve = line_to_the_apex_of_a_cone();

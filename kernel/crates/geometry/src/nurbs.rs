@@ -389,6 +389,21 @@ impl<P: InnerProductSpace> Nurbs<P> {
         self
     }
 
+    /// True if `next` starts where this curve ends, on the same parameter line: both open quintics that are not rational
+    /// (C2 quintics as [`Nurbs::from_c2_quintics`] builds them), this one bounded at its end and `next` at its start, the
+    /// end of the knots of this one the start of those of `next` within the parameter resolution. The structural half of
+    /// [`Nurbs::joined`]'s precondition; whether the two have the same 2-jet there is a measurement in the space of the
+    /// curve ([`crate::CurveContinuation::continues`]).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn meets(&self, next: &Nurbs<P>) -> bool {
+        let quintic = |c: &Nurbs<P>| !c.knots.is_periodic() && c.weights.is_empty() && c.knots.degree() == PIECE_DEGREE;
+        let bounded = |c: &Nurbs<P>, end: usize| matches!(c.ends[end], Some(CurveEnd::Bounded(_)));
+        let ((_, end), (start, _)) = (self.knots.range(), next.knots.range());
+        quintic(self) && quintic(next) && bounded(self, 1) && bounded(next, 0) && same_parameter(end, start)
+    }
+
     /// The curve followed by `next`, as one quintic B-spline joined C2 where `next` starts: the Bézier pieces of both
     /// over their knot intervals, in order, through [`Nurbs::from_c2_quintics`], so the same curve as the two parts up
     /// to the rounding of that conversion; with the behaviour of this curve at its start and of `next` at its end, and
@@ -406,19 +421,9 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// # Cost
     /// One extraction per knot interval of both curves and the conversion, O(intervals); the control points anew.
     pub fn joined(&self, next: &Nurbs<P>) -> Result<Nurbs<P>, NurbsError> {
-        for c in [self, next] {
-            assert!(
-                !c.knots.is_periodic() && c.weights.is_empty() && c.knots.degree() == PIECE_DEGREE,
-                "only open quintics that are not rational join, got degree {} periodic {} rational {}",
-                c.knots.degree(),
-                c.knots.is_periodic(),
-                !c.weights.is_empty()
-            );
-        }
-        let ((_, end), (start, _)) = (self.knots.range(), next.knots.range());
         assert!(
-            compare_exact(end, start, "the joint of two curves, one parameter as both give it") == Ordering::Equal,
-            "a curve joins one that starts where it ends, got {end} and {start}"
+            self.meets(next),
+            "a curve joins an open quintic that starts where it ends, at the same parameter"
         );
         let mut breaks: Vec<f64> = Vec::new();
         let mut pieces: Vec<Coefficients<P>> = Vec::new();

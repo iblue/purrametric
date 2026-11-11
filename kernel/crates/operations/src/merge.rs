@@ -16,7 +16,7 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Convexity, FaceExtent};
 use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
+use pm_geometry::{Curve, CurveContinuation, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
 use pm_numerics::{
     Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, classify, compare_exact, compare_parameters, equal_exact,
     larger_tolerance, part_bounds, same_parameter,
@@ -337,9 +337,22 @@ pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
     if faces(keep) != faces(other) || closed(world, keep) || closed(world, other) {
         return;
     }
-    let Some((t, shared)) = continuation(world, vertex, keep, other) else {
+    let Some((t, shared, joined)) = continuation(world, vertex, keep, other) else {
         return;
     };
+    // The data of an intersection continued by those of another trace of the same branch: the edge takes the curve
+    // joined over both, and its lanes the curves joined in their parameter planes.
+    if let Some(joined) = joined {
+        let k = world.edge(keep);
+        let tol = larger_tolerance(k.tolerance(), world.edge(other).tolerance());
+        let touched: Vec<FaceId> = faces(keep);
+        world.merge_edges_at_along(vertex, keep, t, joined.curve, joined.pcurves.to_vec(), tol);
+        for f in touched {
+            align_loops(world, f);
+        }
+        ring(world, keep);
+        return;
+    }
     let (k, o) = (world.edge(keep), world.edge(other));
     let range = if k.end().map(|v| v.id()) == Some(vertex) {
         (k.t0(), t)
@@ -444,11 +457,19 @@ fn ring(world: &mut World, edge: EdgeId) {
 ///   a curve that ends would need the range beyond its edge.
 ///
 /// The special case of the pieces of one curve gives the same parameter as the general one, up to the projection.
-fn continuation(world: &World, vertex: VertexId, keep: EdgeId, other: EdgeId) -> Option<(f64, bool)> {
+fn continuation(
+    world: &World,
+    vertex: VertexId,
+    keep: EdgeId,
+    other: EdgeId,
+) -> Option<(f64, bool, Option<CurveContinuation>)> {
     let (k, o) = (world.edge(keep), world.edge(other));
     let id = |v: Option<VertexRef<'_>>| v.map(|x| x.id());
     let at_end = id(k.end()) == Some(vertex);
     let starts_here = id(o.start()) == Some(vertex);
+    if let Some(joined) = traces_of_one_branch(k, o, at_end, starts_here) {
+        return Some((if at_end { o.t1() } else { o.t0() }, false, Some(joined)));
+    }
     if k.curve() == o.curve() {
         let shared = |a: f64, b: f64| {
             compare_exact(
@@ -458,10 +479,10 @@ fn continuation(world: &World, vertex: VertexId, keep: EdgeId, other: EdgeId) ->
             ) == Ordering::Equal
         };
         if at_end && starts_here && shared(o.t0(), k.t1()) {
-            return Some((o.t1(), true));
+            return Some((o.t1(), true, None));
         }
         if !at_end && !starts_here && shared(o.t1(), k.t0()) {
-            return Some((o.t0(), true));
+            return Some((o.t0(), true, None));
         }
     }
     let curve = k.curve();
@@ -500,7 +521,39 @@ fn continuation(world: &World, vertex: VertexId, keep: EdgeId, other: EdgeId) ->
             return None;
         }
     }
-    Some((t, false))
+    Some((t, false, None))
+}
+
+/// The curve of `k` joined with that of `o` where both edges are traces of one branch of an intersection that meet at
+/// the vertex (`k` ending there where `at_end`, `o` starting there where `starts_here`, both in the order of their
+/// curves): `o` continues `k` as the same curve ([`CurveContinuation::continues`], with the curves of their lanes in
+/// the same faces), and the triple is joined over both ([`CurveContinuation::joined`]), the curves in the parameter
+/// planes in the order of the lanes of `k`. Empty otherwise: edges whose curves run the other way at the vertex, other
+/// curves, or lanes in other faces.
+///
+/// # Cost
+/// O(1) for curves other than data; otherwise the 2-jets at the joint and the joins.
+fn traces_of_one_branch(k: EdgeRef<'_>, o: EdgeRef<'_>, at_end: bool, starts_here: bool) -> Option<CurveContinuation> {
+    if at_end != starts_here || k.lanes().count() != 2 || !matches!(k.curve(), Curve::Nurbs(_)) {
+        return None;
+    }
+    let triple = |e: EdgeRef<'_>, faces: &[FaceId]| -> Option<CurveContinuation> {
+        let pcurves: Vec<PCurve> = faces
+            .iter()
+            .map(|&f| e.lane_in(f).map(|l| l.pcurve().clone()))
+            .collect::<Option<_>>()?;
+        Some(CurveContinuation {
+            curve: e.curve().clone(),
+            pcurves: pcurves.try_into().ok()?,
+        })
+    };
+    let faces: Vec<FaceId> = k.lanes().map(|l| l.face().id()).collect();
+    let (own, next) = (triple(k, &faces)?, triple(o, &faces)?);
+    let end = usize::from(at_end);
+    if !own.continues(&next, end) || own == next {
+        return None;
+    }
+    own.joined(&next, end).ok()
 }
 
 #[cfg(test)]
