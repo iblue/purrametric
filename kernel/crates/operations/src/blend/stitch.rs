@@ -5921,6 +5921,8 @@ mod tests {
             uv: Vec2::new(t, 0.0),
             position: cut.curve.eval(t),
             contact,
+            zone: pm_numerics::Range::point(t),
+            origin: pm_geometric_algorithms::Origin::Constructed,
         };
         assert_eq!(
             cut.end_of_touch(&hit(-0.001, Contact::Tangential), &cylinder, uv),

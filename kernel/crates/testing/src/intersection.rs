@@ -92,6 +92,9 @@
 //! undecided regions the intersection of the surfaces dropped beside the faces are as many as `uncertain` in `[expect]`
 //! says, none without it; and a result without a piece, a point and such a region is empty indeed: where one surface
 //! has a signed distance, its sign over a grid on the other face changes nowhere (see the function `proven_empty`).
+//! And the **rims**: every point where a piece of the intersection of the surfaces leaves their search region on a rim
+//! line is a point of the intersection of that line, as a curve, with the other surface, and every crossing of such a
+//! line with the other surface within its range is such a point (see the function `rims`).
 //!
 //! **Budgets.** The budgets of the tests of the repository are the measurements of their first version: a counter
 //! rounded up to a round number at most 10 % above it, a time rounded up and at least [`crate::PERF_MIN_TIME`]. The
@@ -117,20 +120,21 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, FaceIntersection, FacePiece};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, PointKind, SearchRegion,
-    SurfaceIntersection, UncertainRegion,
+    BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, PointKind,
+    SearchRegion, SurfaceIntersection, UncertainRegion,
 };
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, ChainPiece, Circle, Cone, Curve, CurveChain, CurveEval,
     Cylinder, DomainLimit, Ellipse, ExtrusionSurface, Frame, GuidedLoftSurface, Implicit, KnotVector, Law, Line, Line2,
     LoftAnchor, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NormalSide, NurbsCurve, NurbsCurve2,
-    NurbsSurface, PCurve, PCurveEval, Plane, Sample, SectionMap, Sphere, Surface, SurfaceEval, SweepSurface, Torus,
-    Twist,
+    NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, Sample, SectionMap, Sphere, Surface, SurfaceEval,
+    SweepSurface, Torus, Twist,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    BitHash, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, StableHasher, Transform, Vec2, Vec3, classify,
-    compare_exact, equal_exact, larger_tolerance, largest_exact, part_bounds, smallest_exact,
+    BitHash, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Range, StableHasher, Transform, Vec2,
+    Vec3, classify, compare_exact, equal_exact, larger_tolerance, largest_exact, part_bounds, same_parameter,
+    smallest_exact,
 };
 use pm_operations::prelude::*;
 use pm_oriented_geometry::prelude::*;
@@ -423,6 +427,7 @@ impl TestRunner {
         failures.extend(symmetry(test, &main));
         failures.extend(reflection(test, &main));
         failures.extend(divisibility(test));
+        failures.extend(rims(test));
         let snapshot = IntersectionSnapshot {
             test: test.name.clone(),
             outcome,
@@ -1118,6 +1123,106 @@ pub(crate) fn divisibility(test: &IntersectionTest) -> Vec<TestFailure> {
             .map_err(|e| format!("divided at {} = {}: {e}", ["u", "v"][split.axis], split.at))
     };
     checked().err().map(failure).into_iter().collect()
+}
+
+/// The rims of the search region against the intersection of the surfaces over it (the test C6 of the plan of the
+/// intersections): each of the four rim lines of the range of a surface, as a curve ([`SurfaceEval::parameter_line`]),
+/// intersected with the other surface over its range ([`GeometricAlgorithmsCurve::intersect_surface`]). Every point of
+/// the intersection of the surfaces at which a piece leaves the region (`Boundary`) on that line is a point of the
+/// curve against the surface, within its zone along the line or within the tolerance in space, or lies on a section of
+/// it; and every crossing (`Transversal`) of the line is such a point. The intersection of a curve and a surface is the
+/// special case, and the leaving of a piece the general one: both find the same crossings of the rim.
+///
+/// Deviation: a touch of a rim line is no point where a piece leaves, and a region with an undecided part has pieces
+/// that end at it: the touches are left out of the second direction, a result with an undecided region is not
+/// checked. The second direction asks for a point of the intersection of the surfaces at the place of the crossing,
+/// of any kind: a rim through a pole meets the pieces that end there, at a corner they leave on the other rim. A rim
+/// line that is unbounded or contracts to a point has no curve to intersect.
+fn rims(test: &IntersectionTest) -> Vec<TestFailure> {
+    let checked = || -> Result<(), String> {
+        let (world, [a, b]) = test.sheets()?;
+        let (a, b) = (world.face(a), world.face(b));
+        let hints = test.hints()?;
+        let Some(region) = a.search_region(b, &hints) else {
+            return Ok(());
+        };
+        let tol = a.intersection_tolerance(b);
+        let Ok(Ok(x)) = surfaces(a, b, &region, &hints) else {
+            return Ok(());
+        };
+        if !x.uncertain.is_empty() {
+            return Ok(());
+        }
+        let sides = [
+            (a.surface(), region.uv_a, b.surface(), region.uv_b, false),
+            (b.surface(), region.uv_b, a.surface(), region.uv_a, true),
+        ];
+        for (surface, uv, other, other_uv, second) in sides {
+            for (axis, k) in [(ParameterAxis::U, 0), (ParameterAxis::V, 1)] {
+                let across = 1 - k;
+                let (lo, hi) = (uv.min.component(k), uv.max.component(k));
+                for at in [uv.min.component(across), uv.max.component(across)] {
+                    if !(lo.is_finite() && hi.is_finite() && at.is_finite()) {
+                        continue;
+                    }
+                    let Some(curve) = surface.parameter_line(axis, at) else {
+                        continue;
+                    };
+                    let line = curve
+                        .intersect_surface(other, lo, hi, other_uv, tol)
+                        .map_err(|e| format!("the rim {axis:?} = {at} fails with {e:?}"))?;
+                    let own = |p: &IntersectionPoint| if second { p.uv_b } else { p.uv_a };
+                    let leaving: Vec<&IntersectionPoint> = x
+                        .points
+                        .iter()
+                        .filter(|p| matches!(p.kind, PointKind::Boundary(_)))
+                        .filter(|p| same_parameter(own(p).component(across), at))
+                        .collect();
+                    // A point of the curve against the surface and one where a piece leaves are the same where the
+                    // parameter of the one lies in the zone of the other, or they are within the tolerance in space.
+                    let holds = |range: Range, t: f64| range.holds(t) == Placement::Within;
+                    let meets = |p: &IntersectionPoint, q: &CurveSurfacePoint| {
+                        let along = own(p).component(k);
+                        holds(q.zone, along)
+                            || same_parameter(along, q.t)
+                            || within(p.position.dist(q.position), 2.0 * tol)
+                    };
+                    for p in &leaving {
+                        let along = own(p).component(k);
+                        let found = line.points.iter().any(|q| meets(p, q))
+                            || line.sections.iter().any(|s| holds(Range::new(s.t0, s.t1), along));
+                        if !found {
+                            return Err(format!(
+                                "a piece leaves the region at {:?} on the rim {axis:?} = {at} of {}, where the rim does \
+                                 not meet the other surface: {:?}",
+                                p.position,
+                                if second { "b" } else { "a" },
+                                line.points
+                            ));
+                        }
+                    }
+                    // The other way round by the place alone: where the rim passes a pole, the piece ends at the pole
+                    // with the parameter of its own line there, and at a corner it leaves on the other rim.
+                    for q in line.points.iter().filter(|q| q.contact == Contact::Transversal) {
+                        if !x.points.iter().any(|p| within(p.position.dist(q.position), 2.0 * tol)) {
+                            return Err(format!(
+                                "the rim {axis:?} = {at} of {} crosses the other surface at {:?}, where no piece \
+                                 leaves the region",
+                                if second { "b" } else { "a" },
+                                q.position
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+    checked()
+        .err()
+        .map(|e| failure(format!("rims: {e}")))
+        .into_iter()
+        .collect()
 }
 
 /// The intersection of the surfaces of the faces `a` and `b` over `region` with `hints` and the tolerance of the

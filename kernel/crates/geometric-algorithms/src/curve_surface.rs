@@ -32,7 +32,15 @@
 //! (an extrusion) has no inverse to fit on; a section on it that no closed form has fails with
 //! [`IntersectionError::Unsupported`].
 //!
-//! **A section of the general way is the whole range**: the curve lies on the surface where it comes within the
+//! **The band** ([`band`]): a curve with Taylor pieces against a surface with a signed distance d (plane, cylinder,
+//! cone, sphere, torus with R > r) takes, where no closed form applies, the band {|d ∘ C| ≤ τ} in one dimension,
+//! decided by enclosures of d ∘ C over the pieces of the curve: a crossing of the band is a point `Transversal`, a part
+//! with borders of one sign over which the second derivative is proven not to vanish a point `Tangential` at the
+//! extremum, and any other part (also one that does not reach over the whole range) a section. The probes below are the
+//! general way of every other pair: a curve without Taylor pieces (an intersection curve) and a surface without a
+//! signed distance (a NURBS, procedural or blend surface, on its patches where they apply).
+//!
+//! **A section of the probes is the whole range**: the curve lies on the surface where it comes within the
 //! tolerance of it at a start value and lies within the tolerance of the whole surface (unbounded by `uv`, as sections
 //! are not clipped) at every start value of the range. A run of start values within the tolerance that does not
 //! extend to the whole range is where the curve passes the surface in a shallow cut: a touch where it comes closest,
@@ -46,7 +54,9 @@
 //! their whole range or not at all; a curve that lies on a surface over a part of its range only and leaves it is a
 //! free-form curve the boolean does not meet. Rejected: deciding a run by the curvature of the curve relative to the
 //! surface (a section has none, a touch bends away), which has no threshold that agrees with a tolerant edge drifting
-//! across the tolerance band.
+//! across the tolerance band. The band decides such a run by what is proven of it, not by a threshold: a touch where
+//! the second derivative of the distance is proven not to vanish over it (the end of the curve of two cylinders on the
+//! tangent plane), a section where it is not (a curve that leaves the surface where its curvature does).
 //!
 //! Deviation: points whose foot lies outside the parameter range `uv` are dropped, but sections are not clipped to
 //! it. Their curve in the parameter plane is exact over the whole section, and every caller trims them with the loops
@@ -76,9 +86,10 @@ use crate::surface_axial::Turn;
 use crate::surface_distance::{self, OntoSurface};
 use crate::{
     CONTACT_PROBE_FACTOR, Contact, CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, DISTANCE_SAMPLES,
-    DistanceCheck, GeometricAlgorithmsCurve, IntersectionError, PROJECTION_TARGET,
+    DistanceCheck, GeometricAlgorithmsCurve, IntersectionError, Origin, PROJECTION_TARGET,
 };
 
+mod band;
 mod monotone;
 
 /// See [`crate::GeometricAlgorithmsCurve::intersect_surface`]: the closed form of the pair ([`Job::closed_form`]),
@@ -265,7 +276,8 @@ impl<'g> Job<'g> {
     }
 
     /// The intersection of the job: its closed form, otherwise the general way, each call in its span of the trace
-    /// with the kinds of curve and surface, the general way in a span of its own inside it.
+    /// with the kinds of curve and surface, the way of the general way (the band or the probes) in a span of its own
+    /// inside it ([`Job::general`]).
     ///
     /// # Errors
     /// As for [`intersect_surface`].
@@ -274,13 +286,7 @@ impl<'g> Job<'g> {
         Trace::span(
             Span::CurveSurfaceIntersection(self.curve.variant_name(), self.surface.variant_name()),
             Module::GeometricAlgorithms,
-            || {
-                self.closed_form().unwrap_or_else(|| {
-                    Trace::span(Span::IntersectionWay("General"), Module::GeometricAlgorithms, || {
-                        self.general()
-                    })
-                })
-            },
+            || self.closed_form().unwrap_or_else(|| self.general()),
         )
     }
 
@@ -570,6 +576,8 @@ impl<'g> Job<'g> {
             uv,
             position,
             contact,
+            zone: Range::point(t),
+            origin: Origin::Constructed,
         })
     }
 
@@ -609,6 +617,8 @@ impl<'g> Job<'g> {
             uv: Vec2::new(u, v),
             position: self.curve.eval(t),
             contact,
+            zone: Range::point(t),
+            origin: Origin::Constructed,
         })
     }
 
@@ -1264,15 +1274,27 @@ impl<'g> Job<'g> {
     /// The start values lie on the spans of [`Job::probed_runs`] only.
     ///
     /// Where a carrier of the curve lies on the surface ([`Job::carried`]), its curve is the section, without probes.
+    /// On a surface with a signed distance, for a curve with Taylor pieces, the band decides instead
+    /// ([`Job::banded`]).
+    ///
+    /// The band and the probes each in a span of the trace of their way (`Band`, `General`).
     fn general(&self) -> Result<CurveSurfaceIntersection, IntersectionError> {
+        use pm_trace::{Module, Span, Trace};
         if let Some(section) = self.carried() {
             return Ok(self.finish(Vec::new(), vec![section]));
         }
-        if let Some(x) = self.on_patches() {
-            return x;
+        if let Some(gap) = self.band_gap() {
+            return Trace::span(Span::IntersectionWay("Band"), Module::GeometricAlgorithms, || {
+                self.banded(&gap)
+            });
         }
-        let (runs, pruned) = self.probed_runs();
-        self.general_over(&runs, pruned)
+        Trace::span(Span::IntersectionWay("General"), Module::GeometricAlgorithms, || {
+            if let Some(x) = self.on_patches() {
+                return x;
+            }
+            let (runs, pruned) = self.probed_runs();
+            self.general_over(&runs, pruned)
+        })
     }
 
     /// [`Job::general`] with the start values on the runs of spans `runs`, `pruned` if they leave out a span of the
@@ -1313,12 +1335,15 @@ impl<'g> Job<'g> {
         let points = self
             .join_shallow(points)
             .into_iter()
-            .map(|found| match found.contact {
-                Some(contact) => CurveSurfacePoint { contact, ..found.point },
-                None => CurveSurfacePoint {
-                    contact: self.contact(found.point.t, found.point.uv),
+            .map(|found| {
+                let contact = found
+                    .contact
+                    .unwrap_or_else(|| self.contact(found.point.t, found.point.uv));
+                CurveSurfacePoint {
+                    contact,
+                    origin: self.measured(&found.point),
                     ..found.point
-                },
+                }
             })
             .collect();
         Ok(self.finish(points, Vec::new()))
@@ -1414,6 +1439,16 @@ impl<'g> Job<'g> {
             }
         }
         Ok(())
+    }
+
+    /// The origin of a point the probes found: within the tolerance, with the distance of the point from the surface at
+    /// its foot as measured, either sign.
+    ///
+    /// # Cost
+    /// One evaluation of the surface.
+    fn measured(&self, point: &CurveSurfacePoint) -> Origin {
+        let distance = point.position.dist(self.surface.eval(point.uv.x, point.uv.y));
+        Origin::Within(Range::new(-distance, distance))
     }
 
     /// Where the curve, from the start value t on the surface (its foot at `foot`) towards the start value `toward`,
@@ -1620,7 +1655,12 @@ impl<'g> Job<'g> {
         } else {
             return Ok(None);
         };
-        self.fitted(self.t0, self.t1, largest).map(Some)
+        self.fitted(self.t0, self.t1, largest).map(|section| {
+            Some(CurveSurfaceSection {
+                origin: Origin::Within(Range::new(-largest, largest)),
+                ..section
+            })
+        })
     }
 
     /// A section of the whole range on a procedural surface, which has no inverse to fit its curve in the parameter
@@ -2099,6 +2139,7 @@ fn section(t0: f64, t1: f64, pcurve: PCurve, deviation: f64) -> CurveSurfaceSect
         t1,
         pcurve,
         deviation,
+        origin: Origin::Constructed,
     }
 }
 

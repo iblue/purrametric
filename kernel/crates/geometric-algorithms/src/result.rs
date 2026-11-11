@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use pm_geometry::{Curve, DomainLimit, PCurve, representative_from};
 use pm_numerics::{
-    Box2, Box3, Vec2, Vec3, compare_exact, floored_tolerance, larger_exact, same_parameter, smaller_exact,
+    Box2, Box3, Range, Vec2, Vec3, compare_exact, floored_tolerance, larger_exact, same_parameter, smaller_exact,
 };
 
 /// How two objects meet at a point or along a branch.
@@ -218,10 +218,26 @@ impl CurveIntersection {
     }
 }
 
+/// How a result of an intersection was decided: from what the objects are, or within the tolerance. A result
+/// [`Origin::Within`] is a statement about the tolerance model, not about the exact objects, and a caller may tell the
+/// two apart.
+///
+/// Decision: one type for the results of a curve against a surface now and of two surfaces later (the points, branches
+/// and regions of a touch), so that both carry their origin alike.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Origin {
+    /// From the construction: a closed form of the pair, a relation of the objects (a curve that lies on a surface
+    /// because it was made on it), or a hint of the caller.
+    Constructed,
+    /// Decided within the tolerance: `gap` holds the signed distance of the objects at the point or over the part, an
+    /// enclosure where the band decided it and the value as measured where the probes did.
+    Within(Range),
+}
+
 /// A point where a curve pierces or touches a surface.
 ///
 /// # Cost
-/// 64 bytes.
+/// 96 bytes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CurveSurfacePoint {
     /// The parameter on the curve.
@@ -232,6 +248,13 @@ pub struct CurveSurfacePoint {
     pub position: Vec3,
     /// Transversal: the curve pierces the surface; tangential: it only touches.
     pub contact: Contact,
+    /// The parameters of the curve about the point over which it lies within the tolerance of the surface, the part of
+    /// the band that holds it where the band decided it: for a crossing the uncertainty of its place, τ / sin θ along
+    /// the curve to each side (θ the angle of the curve with the surface), for a touch its zone. The parameter of the
+    /// point alone where a closed form or the probes give it.
+    pub zone: Range,
+    /// How the point was decided.
+    pub origin: Origin,
 }
 
 /// A section on which the curve over [t0, t1] lies on the surface within the tolerance.
@@ -252,6 +275,8 @@ pub struct CurveSurfaceSection {
     /// Largest distance of the curve from the surface in the section, as the construction measures it (0 where the
     /// curve lies on the surface exactly); [`CurveSurfaceSection::tolerance`] is the tolerance of the section.
     pub deviation: f64,
+    /// How the section was decided.
+    pub origin: Origin,
 }
 
 impl CurveSurfaceSection {
@@ -883,6 +908,7 @@ mod tests {
                 t1: 1.0,
                 pcurve: line().1,
                 deviation,
+                origin: Origin::Constructed,
             }
             .tolerance()
         });
