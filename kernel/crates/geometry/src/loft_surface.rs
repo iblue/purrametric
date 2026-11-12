@@ -2177,10 +2177,10 @@ impl SurfaceEval for LoftSurface {
         })
     }
 
-    /// ∂uⁱ ∂vʲ S = Σₘ Lₘ⁽ʲ⁾ Cₘ⁽ⁱ⁾ per coordinate over ranges ([`LoftSurface::relative_derivative_ranges`] about the origin),
-    /// the sum over the sections as ranges, so that sections whose terms cancel are not added by their lengths: over
-    /// the pieces of the proof of a piece on the loft of the tests, the bounds of the third and fourth derivatives
-    /// against the measured fell from 1.6 to 8.4 in the median (at most 29) to 1.0 to 1.7 (at most 3.5).
+    /// ∂uⁱ ∂vʲ S = Σₘ Lₘ⁽ʲ⁾ Cₘ⁽ⁱ⁾ per coordinate over ranges ([`LoftSurface::relative_derivative_ranges`] about the
+    /// origin), the sum over the sections as ranges, so that sections whose terms cancel are not added by their
+    /// lengths: over the pieces of the proof of a piece on the loft of the tests, the bounds of the third and fourth
+    /// derivatives against the measured fell from 1.6 to 8.4 in the median (at most 29) to 1.0 to 1.7 (at most 3.5).
     ///
     /// # Cost
     /// That of [`LoftSurface::relative_derivative_ranges`].

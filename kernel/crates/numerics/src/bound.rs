@@ -430,10 +430,10 @@ impl UpperBound {
         }
     }
 
-    /// An upper bound of the operator norm of every 3 × 3 matrix M whose columns lie in `columns` (`columns[j][i]` holds
-    /// the entry in row i of column j): a b with |M x| ≤ b · |x| for every x. The square root of a bound of the largest
-    /// eigenvalue of the Gram matrix G = Mᵀ M, whose entries are the dot products of the columns over ranges: the
-    /// smaller of the bound of Gershgorin, the largest of G_ii + Σⱼ≠ᵢ |G_ij|, and the trace of G, the square of the
+    /// An upper bound of the operator norm of every 3 × 3 matrix M whose columns lie in `columns` (`columns[j][i]`
+    /// holds the entry in row i of column j): a b with |M x| ≤ b · |x| for every x. The square root of a bound of the
+    /// largest eigenvalue of the Gram matrix G = Mᵀ M, whose entries are the dot products of the columns over ranges:
+    /// the smaller of the bound of Gershgorin, the largest of G_ii + Σⱼ≠ᵢ |G_ij|, and the trace of G, the square of the
     /// Frobenius norm. For a rotation times a scale s, whose columns are orthogonal, the Gram matrix is s² I and the
     /// bound s, where the Frobenius norm is √3 · s; never above the Frobenius norm.
     ///

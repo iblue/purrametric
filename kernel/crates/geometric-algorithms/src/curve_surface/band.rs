@@ -67,14 +67,15 @@ impl Job<'_> {
     /// piece is not halved: the minimum size of a node along the curve, not below [`WIDTH_RESOLUTIONS`] parameter
     /// resolutions. Empty where the band does not apply.
     ///
-    /// Decision (until phase 5c of the plan): not for a curve whose bounds are borrowed, a curve on a surface (a
-    /// parameter line of a procedural surface, a contact curve), whose Taylor pieces bound their deviation through
-    /// the bounds of the higher derivatives of that surface by the chain rule. Those bounds are loose (risk 3 of the
-    /// plan), so a piece decides within the band only where it is very short, and each costs the bounds of the
-    /// surface over it: over all part tests the band took 5,064 such calls from 74 to 1,418 ms, 51 of them above 5 ms
-    /// (a parameter line of a guided loft along the plane of the top of an extrusion 377 parts and 13 ms, where nine
-    /// probes decide it in 0.6 ms; a line on a torus 1,049 parts and 30 ms). The probes decide them, an interim state
-    /// until phase 5c tightens the bounds of the procedural surfaces.
+    /// Decision: not for a curve whose bounds are borrowed, a curve on a surface (a parameter line of a procedural
+    /// surface, a curve on a blend), whose Taylor pieces bound their deviation through the bounds of the higher
+    /// derivatives of that surface by the chain rule; the probes decide them. Kept until the surfaces answer for the
+    /// curves they carry (a curve on a blend against its own support is not to be computed at all); then the band
+    /// takes every curve on a surface, and this switch and the probes for them go, once the band holds the time of the
+    /// probes. Measured with the band for them, over all part tests: 5,076 calls, together from 85 to 518 ms, the sum
+    /// of all calls of a curve against a surface from 1.46 to 2.18 s; 21 calls above 5 ms that are not without it,
+    /// 20 parameter lines of guided lofts along the plane of the top of an extrusion (127 parts each, 5 to 10 ms on a
+    /// loaded machine, where the probes take 0.3 to 0.6 ms) and one curve on a blend against a plane (259 parts, 7 ms).
     ///
     /// # Cost
     /// A Taylor piece and the bounds of the derivatives of the curve over the range.

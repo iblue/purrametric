@@ -1858,11 +1858,11 @@ impl GuidedLoftSurface {
     }
 
     /// Enclosures over `region` of the coordinates of every ∂uⁱ ∂vʲ S with 1 ≤ i + j ≤ 4 of S = A + M X + c (see
-    /// [`GuidedLoftSurface::bounds_of_piece`]): ∂uⁱ ∂vʲ S = Σₖ C(j, k) M⁽ʲ⁻ᵏ⁾ ∂uⁱ ∂vᵏ X + δᵢ₀ (A⁽ʲ⁾ + c⁽ʲ⁾) + δᵢ₁ ∂u c⁽ʲ⁾,
-    /// every term a range per coordinate: the motion on jets of five ranges ([`GuidedLoftSurface::motion`] with
-    /// [`Deviation::enclosure`], centred), X = L − P by its ranges ([`LoftSurface::relative_derivative_ranges`]).
-    /// Empty where a node of the weights or a joint of a guide lies in the range of v ([`GuidedLoftSurface::row_guides`])
-    /// or a section has no bounds of the fourth order over the range of u.
+    /// [`GuidedLoftSurface::bounds_of_piece`]): ∂uⁱ ∂vʲ S = Σₖ C(j, k) M⁽ʲ⁻ᵏ⁾ ∂uⁱ ∂vᵏ X + δᵢ₀ (A⁽ʲ⁾ + c⁽ʲ⁾) + δᵢ₁ ∂u
+    /// c⁽ʲ⁾, every term a range per coordinate: the motion on jets of five ranges ([`GuidedLoftSurface::motion`] with
+    /// [`Deviation::enclosure`], centred), X = L − P by its ranges ([`LoftSurface::relative_derivative_ranges`]). Empty
+    /// where a node of the weights or a joint of a guide lies in the range of v ([`GuidedLoftSurface::row_guides`]) or
+    /// a section has no bounds of the fourth order over the range of u.
     ///
     /// Decision: the whole sums over ranges, against the bounds of the terms by their lengths
     /// ([`GuidedLoftSurface::bounds_of_piece`]), whose floor does not fall with the region because the terms of the
@@ -1926,8 +1926,9 @@ impl GuidedLoftSurface {
     /// arithmetic on jets of that order ([`GuidedLoftSurface::motion`]) with the ranges of the weights
     /// ([`weight_ranges`]) and the enclosures of the deviations ([`Deviation::enclosure`]): of the matrix M by its
     /// operator norm over the ranges of its columns ([`UpperBound::matrix_norm_over`]; for a rotation times a scale the
-    /// scale, where the Frobenius norm was √3 times it), of the anchor after the move A = P + δ̄, of the rest c = r_a + f (r_b − r_a) over
-    /// the fractions f of the region and of ∂u c = (f₁ − f₀)(r_b − r_a); 0 for the rests where there are none.
+    /// scale, where the Frobenius norm was √3 times it), of the anchor after the move A = P + δ̄, of the rest c = r_a +
+    /// f (r_b − r_a) over the fractions f of the region and of ∂u c = (f₁ − f₀)(r_b − r_a); 0 for the rests where there
+    /// are none.
     ///
     /// # Preconditions
     /// Every guide has bounds of its higher derivatives over `region` ([`Deviation::higher_bounds`]); N is 4 or 5.
@@ -2326,8 +2327,8 @@ impl SurfaceEval for GuidedLoftSurface {
     }
 
     /// ∂uⁱ ∂vʲ S of S = A + M X + c over ranges per coordinate ([`GuidedLoftSurface::enclosed_derivatives`]), the sums
-    /// of the rule of Leibniz as ranges, so that the terms M⁽ʲ⁻ᵏ⁾ ∂vᵏ X, which cancel where the guides run straight, are
-    /// not added by their lengths.
+    /// of the rule of Leibniz as ranges, so that the terms M⁽ʲ⁻ᵏ⁾ ∂vᵏ X, which cancel where the guides run straight,
+    /// are not added by their lengths.
     ///
     /// # Cost
     /// The motion on jets of five ranges per coordinate and the sections over the range of u; see

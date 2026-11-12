@@ -938,8 +938,8 @@ impl SweepMotion {
     /// α′⁽ᵏ⁾·B, by interval arithmetic on jets of the order 3: P′ from the box of the derivative of the spine; P″ …
     /// P⁽⁴⁾ in the centred form ([`Range::centred_coordinates`]), their values at the middle within the bound of the
     /// next order (in `higher`, those of the lengths of P″ … P⁽⁵⁾) times the reach from it, met with the range
-    /// symmetric about 0 from their own bound; P⁽⁵⁾ symmetric. ∞ where the box of P′ holds the origin, so that q encloses 0. As in the Taylor patches, the error
-    /// of the evaluation at the middle is not added.
+    /// symmetric about 0 from their own bound; P⁽⁵⁾ symmetric. ∞ where the box of P′ holds the origin, so that q
+    /// encloses 0. As in the Taylor patches, the error of the evaluation at the middle is not added.
     ///
     /// Decision: the centred form for P″ … P⁽⁴⁾. Symmetric about 0 from their bounds alone they made the derivatives
     /// of ω large where ω is constant (a circular spine), and the bounds of ∂vᵏ S of a twisted ring 80 times the
