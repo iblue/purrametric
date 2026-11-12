@@ -1474,6 +1474,23 @@ mod tests {
     }
 
     #[test]
+    fn the_domain_of_a_curve_on_a_blend_about_an_end_of_its_data_within_the_resolution_is_that_end() {
+        // A request of twice the parameter resolution about the ends of the data of the curve in the parameter plane:
+        // its part within the knots is a sliver, the rest lies beyond the bounded end. The box of that part is the end
+        // of the curve (it had no piece, and the empty box grown by the resolution had a side NaN), and the domain of
+        // the curve holds the end.
+        let on = curve_along_the_end_of_the_round();
+        for end in [0.0, 10.0] {
+            let reach = pm_numerics::parameter_resolution_at(end);
+            let b = on.pcurve.bounding_box(end - reach, end + reach);
+            assert!(!b.is_empty() && b.contains(on.pcurve.eval(end)), "about {end}: {b:?}");
+            let d = on.domain(end - reach, end + reach);
+            let range = d.range.expect("the end is held");
+            assert_eq!(range.holds(end), Placement::Within, "about {end}: {d:?}");
+        }
+    }
+
+    #[test]
     #[should_panic(expected = "a blend surface is evaluated within its data")]
     fn a_line_of_a_surface_beyond_its_held_range_is_a_violated_precondition() {
         let line = line_along_the_round();

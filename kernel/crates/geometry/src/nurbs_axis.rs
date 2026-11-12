@@ -181,10 +181,38 @@ impl Axis<'_> {
         Place::Beyond(end, s)
     }
 
+    /// [t0, t1] held at each end of the range that is not continued (a bounded end, a pole): beyond it the curve has
+    /// no piece, and what of the range lies beyond it is that end. Unchanged where the direction is periodic or both
+    /// ends are continued.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1.
+    ///
+    /// # Cost
+    /// O(1).
+    fn held_part(&self, t0: f64, t1: f64) -> (f64, f64) {
+        if self.knots.is_periodic() {
+            return (t0, t1);
+        }
+        let (lo, hi) = self.range();
+        let reason = "a range against an end of the knots that holds it, which a tie leaves where it is";
+        let (mut a, mut b) = (t0, t1);
+        if self.transition[End::Min.index()].is_none() {
+            (a, b) = (larger_exact(a, lo, reason), larger_exact(b, lo, reason));
+        }
+        if self.transition[End::Max.index()].is_none() {
+            (a, b) = (smaller_exact(a, hi, reason), smaller_exact(b, hi, reason));
+        }
+        (a, b)
+    }
+
     /// Visits the pieces over [t0, t1] in the order of t: periodic the knot intervals of each period the range
     /// meets; open the ray and the transition at the start, the knot intervals, the transition and the ray at the
     /// end, each where the end is continued. A sliver ([`is_sliver`]) is left out unless the range is that short itself:
-    /// its points lie within the resolution of the end of the piece next to it.
+    /// its points lie within the resolution of the end of the piece next to it. Beyond an end that is not continued
+    /// there is no piece: the range is held at that end first ([`Axis::held_part`]), so that a range whose part within
+    /// the knots is a sliver, or that lies beyond such an end within the parameter resolution, is that short itself and
+    /// visits its piece at the end, instead of none.
     ///
     /// Decision (every piece the range met was visited): where an end of the range lay a rounding beside a knot (a
     /// periodic surface from a file whose knots begin at 2.7 · 10⁻¹⁷, a range from 0), the sliver beyond the knot
@@ -202,6 +230,7 @@ impl Axis<'_> {
             compare_exact(t0, t1, "the ends of a range as given, checked as the precondition") != Ordering::Greater,
             "a range runs upwards, got [{t0}, {t1}]"
         );
+        let (t0, t1) = self.held_part(t0, t1);
         let short = is_sliver(t0, t1);
         let mut visit = |p: Piece| {
             if short || !is_sliver(p.lo, p.hi) {
@@ -536,6 +565,34 @@ mod tests {
     /// A periodic cubic with the knots 0, 1, 2, 3, 4, 5 over one period.
     fn periodic() -> KnotVector {
         KnotVector::new(3, vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0], true).expect("valid knots")
+    }
+
+    #[test]
+    fn a_range_about_an_end_that_is_not_continued_visits_the_piece_at_that_end() {
+        // The general case: a range within the knots visits its intervals. The special one: a range about an end that
+        // is not continued, whose part within is a sliver, and one beyond that end within the resolution, each visit
+        // the interval at that end over the end alone, where they visited nothing before.
+        let knots = open();
+        let axis = Axis {
+            knots: &knots,
+            transition: [None, None],
+        };
+        let parts = |t0: f64, t1: f64| {
+            let mut out = Vec::new();
+            axis.pieces(t0, t1, |p| out.push((p.kind, p.lo, p.hi)));
+            out
+        };
+        assert_eq!(parts(0.5, 2.0).len(), 2);
+        let reach = pm_numerics::parameter_resolution_at(4.0);
+        assert_eq!(
+            parts(4.0 - reach, 4.0 + reach),
+            vec![(Kind::Interval(6), 4.0 - reach, 4.0)]
+        );
+        assert_eq!(
+            parts(4.0 + reach / 4.0, 4.0 + reach / 2.0),
+            vec![(Kind::Interval(6), 4.0, 4.0)]
+        );
+        assert_eq!(parts(-reach, -reach / 2.0), vec![(Kind::Interval(3), 0.0, 0.0)]);
     }
 
     #[test]
