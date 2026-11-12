@@ -1156,6 +1156,21 @@ impl<P: InnerProductSpace> Nurbs<P> {
             ) == Ordering::Equal
         })
     }
+
+    /// The range beyond which the curve is not evaluated ([`CurveEval::held_range`]): per end the end of the range of
+    /// the knots where the curve is bounded there ([`Nurbs::bounded`]), unbounded where its extension continues it; a
+    /// periodic curve everywhere.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn held_range(&self) -> Range {
+        let (lo, hi) = self.knots.range();
+        let held = |end: End, at: f64, open: f64| match self.ends[end.index()] {
+            Some(CurveEnd::Bounded(_)) => at,
+            Some(CurveEnd::Continued(_)) | None => open,
+        };
+        Range::new(held(End::Min, lo, f64::NEG_INFINITY), held(End::Max, hi, f64::INFINITY))
+    }
 }
 
 impl Nurbs<f64> {
@@ -1621,6 +1636,10 @@ impl CurveEval for NurbsCurve {
     fn transformed(&self, t: &Transform) -> Curve {
         Curve::Nurbs(Arc::new(self.moved(|p| t.apply_point(p), |v| t.apply_vector(v))))
     }
+
+    fn held_range(&self) -> Range {
+        Nurbs::held_range(self)
+    }
 }
 
 impl PCurveEval for NurbsCurve2 {
@@ -1708,6 +1727,10 @@ impl PCurveEval for NurbsCurve2 {
     /// `d` added to every control point.
     fn shifted(&self, d: Vec2) -> PCurve {
         PCurve::Nurbs2(Arc::new(self.moved(|p| p + d, |v| v)))
+    }
+
+    fn held_range(&self) -> Range {
+        Nurbs::held_range(self)
     }
 }
 
@@ -2560,5 +2583,42 @@ mod tests {
         let point = plane.derivative_bound(2.0, 2.0).expect("a bound");
         let d = PCurveEval::derivative(&plane, 2.0);
         assert_eq!(point, Vec2::new(d.x.abs(), d.y.abs()));
+    }
+    /// How far beyond an end of the knots the tests of the held range evaluate a curve: far beyond the parameter
+    /// resolution, within the transition of the extension.
+    const BEYOND_THE_KNOTS: f64 = 1e-6;
+
+    #[test]
+    fn the_held_range_is_unbounded_where_the_extension_continues_and_the_knots_where_the_curve_is_bounded() {
+        // Continued at both ends by its extension: evaluated everywhere, though its domain ends where it would fold.
+        let continued = curve();
+        let unbounded = Range::new(f64::NEG_INFINITY, f64::INFINITY);
+        assert_eq!(continued.held_range(), unbounded);
+        let (lo, hi) = continued.knots().range();
+        let _ = (
+            Nurbs::eval(&continued, lo - BEYOND_THE_KNOTS),
+            Nurbs::eval(&continued, hi + BEYOND_THE_KNOTS),
+        );
+        // Bounded at both ends: the range of the knots, whatever the reason; evaluated up to its ends.
+        let bounded = curve().bounded([DomainLimit::EndOfData, DomainLimit::Folds]);
+        assert_eq!(bounded.held_range(), Range::new(lo, hi));
+        let _ = (Nurbs::eval(&bounded, lo), Nurbs::eval(&bounded, hi));
+        // One end bounded, the other continued: held at the bounded one only.
+        let mut mixed = curve();
+        mixed.ends[End::Max.index()] = Some(CurveEnd::Bounded(DomainLimit::EndOfData));
+        assert_eq!(mixed.held_range(), Range::new(f64::NEG_INFINITY, hi));
+        let _ = Nurbs::eval(&mixed, lo - BEYOND_THE_KNOTS);
+        // A periodic curve repeats itself everywhere, as the curve in the parameter plane through its trait.
+        assert_eq!(closed().held_range(), unbounded);
+        assert_eq!(CurveEval::held_range(&bounded), Range::new(lo, hi));
+    }
+
+    #[test]
+    #[should_panic(expected = "beyond an end it is not continued at")]
+    fn evaluating_beyond_the_held_end_of_a_curve_bounded_at_one_end_is_a_violated_precondition() {
+        let mut mixed = curve();
+        mixed.ends[End::Max.index()] = Some(CurveEnd::Bounded(DomainLimit::EndOfData));
+        let (_, hi) = mixed.knots().range();
+        Nurbs::eval(&mixed, hi + BEYOND_THE_KNOTS);
     }
 }

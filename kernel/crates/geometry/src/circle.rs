@@ -5,8 +5,8 @@ use std::f64::consts::TAU;
 use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box3, Comparison, LINEAR_RESOLUTION, SolveError, Transform, UpperBound, Vec3, classify, compare_exact,
-    larger_exact,
+    BitHash, Box3, Comparison, LINEAR_RESOLUTION, Range, SolveError, Transform, UpperBound, Vec3, classify,
+    compare_exact, larger_exact,
 };
 
 use crate::analytic_box::{box3, conic_box};
@@ -228,6 +228,11 @@ impl CurveEval for Circle {
 
     fn transformed(&self, t: &Transform) -> Curve {
         Curve::Circle(Circle::new(self.frame.transformed(t), self.radius))
+    }
+
+    /// Unbounded: a circle is evaluated everywhere.
+    fn held_range(&self) -> Range {
+        Range::new(f64::NEG_INFINITY, f64::INFINITY)
     }
 }
 

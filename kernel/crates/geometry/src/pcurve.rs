@@ -4,7 +4,7 @@
 use std::fmt;
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Vec2, Vec3, same_parameter};
+use pm_numerics::{BitHash, Box2, Range, Vec2, Vec3, same_parameter};
 
 use crate::circle2::Circle2;
 use crate::derivatives::PCurveDerivatives;
@@ -104,6 +104,10 @@ impl PCurveEval for PCurve {
 
     fn shifted(&self, d: Vec2) -> PCurve {
         each!(self, c => c.shifted(d))
+    }
+
+    fn held_range(&self) -> Range {
+        each!(self, c => c.held_range())
     }
 }
 

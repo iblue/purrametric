@@ -2,7 +2,7 @@
 
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Vec2, equal_exact};
+use pm_numerics::{BitHash, Box2, Range, Vec2, equal_exact};
 
 use crate::analytic_box::{box2, segment};
 use crate::derivatives::PCurveDerivatives;
@@ -113,6 +113,11 @@ impl PCurveEval for Line2 {
 
     fn shifted(&self, d: Vec2) -> PCurve {
         PCurve::Line2(Line2::new(self.origin + d, self.direction))
+    }
+
+    /// Unbounded: a line is evaluated everywhere.
+    fn held_range(&self) -> Range {
+        Range::new(f64::NEG_INFINITY, f64::INFINITY)
     }
 }
 

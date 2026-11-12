@@ -341,6 +341,10 @@ impl CurveEval for Curve {
         assert_rigid(t);
         each!(self, c => c.transformed(t))
     }
+
+    fn held_range(&self) -> Range {
+        each!(self, c => c.held_range())
+    }
 }
 
 /// A short description for developers (logs, traces, debuggers), e.g. `circle r=5`. Never shown to the user of the

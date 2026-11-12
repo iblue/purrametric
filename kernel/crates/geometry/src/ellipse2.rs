@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Vec2, compare_exact, cos_sin_derivative, sin_cos};
+use pm_numerics::{BitHash, Box2, Range, Vec2, compare_exact, cos_sin_derivative, sin_cos};
 
 use crate::analytic_box::{box2, conic_box, conic_derivative_extent};
 use crate::derivatives::PCurveDerivatives;
@@ -125,6 +125,11 @@ impl PCurveEval for Ellipse2 {
 
     fn shifted(&self, d: Vec2) -> PCurve {
         PCurve::Ellipse2(Ellipse2::new(self.frame.shifted(d), self.major, self.minor))
+    }
+
+    /// Unbounded: an ellipse is evaluated everywhere.
+    fn held_range(&self) -> Range {
+        Range::new(f64::NEG_INFINITY, f64::INFINITY)
     }
 }
 

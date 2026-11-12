@@ -709,6 +709,12 @@ impl CurveEval for SurfaceCurve {
             ..SurfaceCurve::new(self.surface.transformed(t), self.pcurve.clone())
         }))
     }
+
+    /// That of the curve in the parameter plane: the surface below has ends of its own, which
+    /// [`crate::Surface::held_at_ends`] knows and the curve in the parameter plane keeps to as long as it lies on it.
+    fn held_range(&self) -> Range {
+        self.pcurve.held_range()
+    }
 }
 
 impl BitHash for SurfaceCurve {
@@ -1169,5 +1175,42 @@ mod tests {
     #[should_panic(expected = "finite range")]
     fn the_domain_of_a_curve_on_a_surface_is_asked_over_a_finite_range() {
         down_a_cone(1.0).domain(0.0, f64::INFINITY);
+    }
+    #[test]
+    fn the_held_range_of_each_type_of_curve_is_where_it_is_evaluated() {
+        // The closed forms in space and in the parameter plane are evaluated everywhere.
+        let unbounded = Range::new(f64::NEG_INFINITY, f64::INFINITY);
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let in_space = [
+            Curve::Line(crate::Line::new(Vec3::ZERO, Vec3::X)),
+            Curve::Circle(crate::Circle::new(frame, 2.0)),
+            Curve::Ellipse(crate::Ellipse::new(frame, 3.0, 2.0)),
+            Curve::Surface(Arc::new(helix())),
+        ];
+        for c in &in_space {
+            assert_eq!(c.held_range(), unbounded, "{c}");
+        }
+        let in_plane = [
+            PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+            PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), 1.0)),
+            PCurve::Ellipse2(crate::Ellipse2::new(
+                Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y),
+                2.0,
+                1.0,
+            )),
+        ];
+        for c in &in_plane {
+            assert_eq!(c.held_range(), unbounded, "{c:?}");
+        }
+        // A curve on a surface is held where its curve in the parameter plane is: the data of a line along u over
+        // [0, 5], bounded at both ends.
+        let points: [Vec2; 6] = std::array::from_fn(|k| Vec2::new(k as f64, 0.5));
+        let data = NurbsCurve2::from_c2_quintics(&[0.0, 5.0], &[points], None)
+            .expect("regular")
+            .bounded([crate::DomainLimit::EndOfData; 2]);
+        let on = SurfaceCurve::new(Surface::Plane(Plane::new(frame)), PCurve::Nurbs2(Arc::new(data)));
+        assert_eq!(Curve::Surface(Arc::new(on.clone())).held_range(), Range::new(0.0, 5.0));
+        // Within it every point evaluates, its ends included.
+        let _ = (on.eval(0.0), on.eval(5.0));
     }
 }

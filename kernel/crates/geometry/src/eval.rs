@@ -1127,6 +1127,20 @@ pub trait CurveEval {
     fn principal_range(&self, t0: f64, t1: f64) -> Option<Range> {
         principal_range(self.period(), || self.domain(t0, t1))
     }
+
+    /// The range beyond which the curve is not evaluated: evaluating it within, up to the parameter resolution at its
+    /// ends, is always admissible, beyond it a violated precondition. Unbounded where the curve evaluates everywhere
+    /// (a line, a circle, an ellipse, a NURBS curve continued at both ends by its extension); the range of the knots
+    /// at an end of a NURBS curve bounded there (the data of an intersection).
+    ///
+    /// Not the same question as [`CurveEval::domain`]: the reason of an end there says why the range ends, not whether
+    /// the curve is evaluated beyond. A NURBS curve continued by its extension ends with [`crate::DomainLimit::Folds`]
+    /// and is evaluated beyond, the data of an intersection that end at a fold have the same reason and are not, and
+    /// [`crate::DomainLimit::Pole`] means a cone goes on beyond its apex but a NURBS surface does not beyond its pole.
+    ///
+    /// # Cost
+    /// O(1).
+    fn held_range(&self) -> Range;
 }
 
 /// A curve t → (u, v) in the parameter plane of a surface.
@@ -1250,6 +1264,14 @@ pub trait PCurveEval {
     fn principal_range(&self, t0: f64, t1: f64) -> Option<Range> {
         principal_range(self.period(), || self.domain(t0, t1))
     }
+
+    /// The range beyond which the curve is not evaluated, as [`CurveEval::held_range`] in space: within it, up to the
+    /// parameter resolution at its ends, evaluating it is always admissible, beyond it a violated precondition; the
+    /// reason of an end of [`PCurveEval::domain`] does not tell it.
+    ///
+    /// # Cost
+    /// O(1).
+    fn held_range(&self) -> Range;
 }
 
 /// [`CurveEval::principal_range`] and [`PCurveEval::principal_range`] from the period and the domain of the curve.

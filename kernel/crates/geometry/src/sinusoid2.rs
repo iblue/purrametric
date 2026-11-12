@@ -143,6 +143,11 @@ impl PCurveEval for Sinusoid2 {
     fn shifted(&self, d: Vec2) -> PCurve {
         PCurve::Sinusoid2(Sinusoid2::new(self.origin + d, self.rate, self.cos, self.sin))
     }
+
+    /// Unbounded: a sinusoid is evaluated everywhere.
+    fn held_range(&self) -> Range {
+        Range::new(f64::NEG_INFINITY, f64::INFINITY)
+    }
 }
 
 impl BitHash for Sinusoid2 {

@@ -237,6 +237,11 @@ impl CurveEval for Ellipse {
     fn transformed(&self, t: &Transform) -> Curve {
         Curve::Ellipse(Ellipse::new(self.frame.transformed(t), self.major, self.minor))
     }
+
+    /// Unbounded: an ellipse is evaluated everywhere.
+    fn held_range(&self) -> Range {
+        Range::new(f64::NEG_INFINITY, f64::INFINITY)
+    }
 }
 
 /// The circumference of an ellipse after Ramanujan's second approximation, for the test of the quadrature.

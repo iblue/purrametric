@@ -2,7 +2,7 @@
 
 use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box3, SolveError, Transform, UpperBound, Vec3};
+use pm_numerics::{BitHash, Box3, Range, SolveError, Transform, UpperBound, Vec3};
 
 use crate::analytic_box::{box3, segment};
 use crate::curve::Curve;
@@ -128,6 +128,11 @@ impl CurveEval for Line {
     fn transformed(&self, t: &Transform) -> Curve {
         assert_rigid(t);
         Curve::Line(Line::new(t.apply_point(self.origin), t.apply_vector(self.direction)))
+    }
+
+    /// Unbounded: a line is evaluated everywhere.
+    fn held_range(&self) -> Range {
+        Range::new(f64::NEG_INFINITY, f64::INFINITY)
     }
 }
 
