@@ -734,23 +734,44 @@ mod tests {
 
     #[test]
     fn a_held_newton_stays_where_the_caller_holds_it() {
-        // x³ − 4x from 1: the first full step lands on the root −2 (the general case). Held to x > 0 the steps are
-        // shrunk where they would leave it, and Newton does not take that root.
+        // x³ − 4x from 1: the first full step lands on the root −2 (the general case, free). Held to x > 0 every
+        // candidate below 0 is refused and its step shrunk: the iterates approach the root 0 from above, halving per
+        // step (the full step lands just below 0 each time), and do not reach the target within the steps: Newton
+        // fails instead of taking a root the caller does not hold.
         let f = |x: &[f64; 1]| ([x[0] * x[0] * x[0] - 4.0 * x[0]], [[3.0 * x[0] * x[0] - 4.0]]);
         let bounds = ([-10.0], [10.0]);
-        let free = Newton::solve_within(f, [1.0], bounds, 1e-12, (NEWTON_MAX_STEPS, GN_MAX_SHRINKS)).expect("a root");
+        let budget = (NEWTON_MAX_STEPS, GN_MAX_SHRINKS);
+        let free = Newton::solve_within(f, [1.0], bounds, 1e-12, budget).expect("a root");
         assert!((free[0] + 2.0).abs() < 1e-9, "{free:?}");
+        let mut asked = Vec::new();
         let held = Newton::solve_held(
             |x: &[f64; 1]| {
+                asked.push(x[0]);
                 let (v, j) = f(x);
                 (v, j, x[0] > 0.0)
             },
             [1.0],
             bounds,
             1e-12,
-            (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
+            budget,
         );
-        assert!(held.is_err() || held.is_ok_and(|x| x[0] > 0.0), "{held:?}");
+        assert_eq!(held, Err(SolveError::NotConverged));
+        assert!(
+            asked.contains(&-2.0),
+            "the full first step was asked and refused: {asked:?}"
+        );
+        // The special case: held everywhere, the same iterates as free, to the bit.
+        let everywhere = Newton::solve_held(
+            |x: &[f64; 1]| {
+                let (v, j) = f(x);
+                (v, j, true)
+            },
+            [1.0],
+            bounds,
+            1e-12,
+            budget,
+        );
+        assert_eq!(everywhere, Ok(free));
         // From a start it does not hold, here the root −2 itself, no iterate is taken: the caller starts elsewhere.
         let unheld = Newton::solve_held(
             |x: &[f64; 1]| {
@@ -760,7 +781,7 @@ mod tests {
             [-2.0],
             bounds,
             1e-12,
-            (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
+            budget,
         );
         assert_eq!(unheld, Err(SolveError::Unheld));
     }

@@ -806,15 +806,18 @@ mod tests {
             "the case holds a point: {:?}",
             free.points()
         );
-        let identity = |p: Vec2| p;
+        // The special case: a hold that moves no point, here into x ≥ −100, gives the fit, bit for bit, open and
+        // closed (with the winding along x, along which the half plane has no end).
+        let far = |p: Vec2| Vec2::new(p.x.max(-100.0), p.y);
         assert_eq!(
-            Nurbs::fit_held(breaks(2, 1.0), identity, |t| Ok(along(t)), measure),
+            Nurbs::fit_held(breaks(2, 1.0), far, |t| Ok(along(t)), measure),
             Nurbs::fit(breaks(2, 1.0), |t| Ok(along(t)), measure)
         );
         let plane = |t: f64| Vec2::new(t, 0.4 * sin(2.0 * t));
         let winding = Vec2::new(TAU, 0.0);
+        let below = |p: Vec2| Vec2::new(p.x, p.y.max(-100.0));
         assert_eq!(
-            Nurbs::fit_closed_held(breaks(4, TAU), winding, identity, |t| Ok(plane(t)), measure),
+            Nurbs::fit_closed_held(breaks(4, TAU), winding, below, |t| Ok(plane(t)), measure),
             Nurbs::fit_closed(breaks(4, TAU), winding, |t| Ok(plane(t)), measure)
         );
     }
