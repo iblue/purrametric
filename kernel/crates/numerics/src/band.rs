@@ -76,7 +76,8 @@ pub enum Verdict {
 pub enum BandPart {
     /// g crosses zero at `t`, or the range ends at `t` within the band where g is monotone towards zero.
     Crossing {
-        /// The zero of g, or the end of the range.
+        /// The zero of g to the accuracy: |g| < accuracy there, or within the parameter resolution of a change of sign
+        /// of g, so within accuracy / |g′| of the exact zero for a crossing of slope g′; or the end of the range.
         t: f64,
         /// The part of the band that holds the crossing.
         zone: (f64, f64),
@@ -659,7 +660,8 @@ impl Search<'_> {
     }
 
     /// The crossing of a part of the band whose borders lie on both sides, or of a part at an end of the range over
-    /// which g changes its sign: the zero of g in it.
+    /// which g changes its sign: the zero of g in it, to the accuracy ([`Roots::find_in`] with it as the target), so
+    /// within accuracy / |g′| of the exact zero where g crosses with the slope g′.
     fn crossing(&self, g: &impl Fn(f64) -> (f64, f64), zone: (f64, f64)) -> Result<BandPart, BandError> {
         let (a, b) = zone;
         let (va, vb) = (g(a), g(b));
@@ -926,7 +928,10 @@ mod tests {
         let BandPart::Crossing { t, zone } = parts[0] else {
             panic!("{parts:?}")
         };
-        assert!((t - 0.5).abs() < 1e-9, "{parts:?}");
+        // The root search of the crossing ends where |g| < accuracy: at a crossing of slope g′ a place within
+        // accuracy / g′ of the zero, here g′(½) = ε.
+        let reach = bounds(tau).accuracy / eps;
+        assert!((t - 0.5).abs() < reach, "{parts:?}");
         for border in [zone.0, zone.1] {
             assert!((g(border).0.abs() - tau).abs() < 1e-12, "{zone:?}");
         }

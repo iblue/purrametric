@@ -1970,6 +1970,11 @@ fn window_values((lo, hi): (f64, f64), samples: &[f64]) -> Vec<(f64, bool)> {
 /// the tolerance, or the first or the last value where the stretch begins or ends with it. A run reaches the end of a
 /// group only at the end of the range of `a`, where it ends there.
 ///
+/// Where the curves run on each other over a stretch, D′ vanishes there up to its rounding, and the root search of a
+/// minimum returns some change of sign of that rounding within the stretch, not its start. The ends of a stretch
+/// therefore come only from the refinement of the distance against the tolerance, as the ends of its run; the caller
+/// drops the candidates inside a run.
+///
 /// Decision: a run needs two start values, as in the sampled scan, not two values: an end of a window that is no start
 /// value (a bound of the halving that the rounding moved off one) would otherwise make a run of a stretch the sampled
 /// scan saw only one start value of, where two curves cross within the tolerance. Rejected: two values of any kind.
