@@ -5936,6 +5936,17 @@ fn end_at_junction(r: &mut Raw, end: usize, junction: usize, p: GuidePoint) {
         (r.t0, reach.hi())
     };
     let (ends, uncertain) = (r.ends, r.uncertain);
+    // The zones change the pieces, and the pieces of the zoned branch may not reach over the rest of the piece (none
+    // about the seed where the corrector gives out in a zone about it): then, as where its data are not regular, the
+    // piece keeps its end within the zone.
+    let covers = takes_a_step(t0, t1)
+        && zoned
+            .domain(t0, t1)
+            .range
+            .is_some_and(|d| d.holds(t0) == Placement::Within && d.holds(t1) == Placement::Within);
+    if !covers {
+        return;
+    }
     let Ok(zoned) = raw(&zoned, t0, t1, false, r.limits) else {
         // The data of the piece up to the crossing are not regular: it keeps its end within the zone.
         return;
@@ -9174,5 +9185,25 @@ mod tests {
     #[should_panic(expected = "the ends of a walk lie in their order")]
     fn a_walk_whose_ends_lie_past_each_other_is_a_bug() {
         let _ = takes_a_step(1.0, -1.0);
+    }
+
+    /// A gap of the figure eight within the tolerance at which the zoned pieces about the crossing, traced with the
+    /// torus as a, do not reach over the pieces they replace.
+    const GAP_OF_UNREACHED_ZONES: f64 = 6e-6;
+
+    #[test]
+    fn a_crossing_whose_zoned_piece_does_not_reach_over_the_piece_keeps_its_end_within_the_zone() {
+        // The figure eight of a torus and a cylinder that miss each other at the crossing by a gap within the tolerance,
+        // with the torus as a: a branch that ends at the junction is traced again with its zone ending there, and the
+        // pieces of that trace end about its seed, short of the piece it would replace. The piece keeps its end within
+        // the zone, as where the data of the zoned trace are not regular; before, its data were asked over a range the
+        // zoned trace does not reach, and the evaluation aborted. (Open: the result is not yet that of the other order
+        // of the surfaces, two branches, nor do all its curves in the parameter planes lie on both surfaces within the
+        // fit at those ends.)
+        let (cylinder, torus, region) = figure_eight_with_gap(GAP_OF_UNREACHED_ZONES);
+        let x = torus
+            .intersect(&cylinder, &region.swapped(), &Hints::default(), TOL)
+            .expect("the figure eight");
+        assert!(!x.branches.is_empty());
     }
 }
