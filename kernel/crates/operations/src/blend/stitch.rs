@@ -1682,25 +1682,12 @@ pub(super) fn merge_extension(
             pcurves: [lanes[0].clone(), lanes[1].clone()],
         };
         // The continuation where the lanes of the piece lie now, up to whole periods of their surfaces: the sewing
-        // aligns the loops, which moves the curves of single lanes by periods. At the joint, the end of the data.
-        let ahead = &across.extended.beyond;
-        let joint = ahead
-            .curve
-            .domain(f64::NEG_INFINITY, f64::INFINITY)
-            .range
-            .map(|r| if end == 0 { r.hi() } else { r.lo() });
-        let Some(joint) = joint.filter(|&t| lanes.iter().all(|p| p.domain(t, t).range.is_some())) else {
-            return Ok(());
-        };
+        // aligns the loops, which moves the curves of single lanes by periods.
         let surfaces: Vec<&Surface> = edge.lanes().map(|l| l.face().surface()).collect();
-        let placed = |k: usize| {
-            let at = ahead.pcurves[k].eval(joint);
-            ahead.pcurves[k].shifted(surfaces[k].unrolled(at, lanes[k].eval(joint)) - at)
-        };
-        let ahead = CurveContinuation {
-            curve: ahead.curve.clone(),
-            pcurves: [placed(0), placed(1)],
-        };
+        let ahead = across
+            .extended
+            .beyond
+            .laid_after(&current, end, [surfaces[0], surfaces[1]]);
         if !current.continues(&ahead, end) {
             return Ok(());
         }

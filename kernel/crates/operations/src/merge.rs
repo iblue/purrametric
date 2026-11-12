@@ -16,10 +16,10 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Convexity, FaceExtent};
 use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveContinuation, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, periods_between};
+use pm_geometry::{Curve, CurveContinuation, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
-    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, classify, compare_exact, compare_parameters, equal_exact,
-    larger_tolerance, part_bounds, same_parameter,
+    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, classify, compare_exact, compare_parameters, larger_tolerance,
+    part_bounds, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
@@ -369,13 +369,13 @@ pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
     let mut pcurves = Vec::with_capacity(2);
     for lane in k.lanes() {
         let face = lane.face();
+        // The pieces of a split edge share the curve of each lane, but aligning a loop that winds about a periodic
+        // surface moves the curves of single lanes by a period: the kept curve then still holds over the other range,
+        // because the surface repeats, and the loop is aligned again after the merge.
         let along = o.lane_in(face.id()).map(|l| l.pcurve());
-        if shared && let Some(by) = along.and_then(|a| moved_by_periods(lane.pcurve(), a, at, face.surface())) {
-            moved |= !equal_exact(
-                &by,
-                &Vec2::ZERO,
-                "a shift by whole periods, exactly 0 where there is none",
-            );
+        let same = along.filter(|&a| face.surface().unrolled_pcurve(lane.pcurve(), at, a.eval(at)) == *a);
+        if shared && let Some(a) = same {
+            moved |= a != lane.pcurve();
             pcurves.push(lane.pcurve().clone());
             continue;
         }
@@ -393,29 +393,6 @@ pub(crate) fn merge_edges_at(world: &mut World, vertex: VertexId) {
         }
     }
     ring(world, keep);
-}
-
-/// The shift by which `other` is `pcurve` moved by multiples of the periods of `surface`, compared where both are at
-/// `t`; zero if they are equal, empty if they are not the same curve. The pieces of a split edge share the curve of
-/// each lane, but aligning a loop that winds about a periodic surface moves the curves of single lanes by a period:
-/// the kept curve then still holds over the other range, because the surface repeats, and the loop is aligned again
-/// after the merge.
-fn moved_by_periods(pcurve: &PCurve, other: &PCurve, t: f64, surface: &Surface) -> Option<Vec2> {
-    if pcurve == other {
-        return Some(Vec2::ZERO);
-    }
-    let d = other.eval(t) - pcurve.eval(t);
-    let (pu, pv) = surface.periods();
-    let by = Vec2::new(
-        pu.map_or(0.0, |p| p * periods_between(0.0, d.x, p)),
-        pv.map_or(0.0, |p| p * periods_between(0.0, d.y, p)),
-    );
-    (!equal_exact(
-        &by,
-        &Vec2::ZERO,
-        "a shift by whole periods, exactly 0 where there is none",
-    ) && pcurve.shifted(by) == *other)
-        .then_some(by)
 }
 
 /// True for a closed edge: it starts and ends at the same vertex.
@@ -550,7 +527,13 @@ fn traces_of_one_branch(k: EdgeRef<'_>, o: EdgeRef<'_>, at_end: bool, starts_her
     let faces: Vec<FaceId> = k.lanes().map(|l| l.face().id()).collect();
     let (own, next) = (triple(k, &faces)?, triple(o, &faces)?);
     let end = usize::from(at_end);
-    if !own.continues(&next, end) || own == next {
+    if own == next {
+        return None;
+    }
+    // The curves of `o` where those of `k` lie at the joint: aligning a loop may have moved one of them by a period.
+    let surfaces: Vec<&Surface> = k.lanes().map(|l| l.face().surface()).collect();
+    let next = next.laid_after(&own, end, [surfaces[0], surfaces[1]]);
+    if !own.continues(&next, end) {
         return None;
     }
     own.joined(&next, end).ok()
@@ -660,8 +643,9 @@ mod tests {
                     edge.tolerance(),
                 )
                 .expect("a section over the whole edge");
+                let near = found.eval(edge.t0());
                 assert!(
-                    moved_by_periods(lane.pcurve(), &found, edge.t0(), face.surface()).is_some(),
+                    face.surface().unrolled_pcurve(lane.pcurve(), edge.t0(), near) == found,
                     "{e:?} on {}: {found:?}",
                     face.surface()
                 );

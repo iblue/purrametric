@@ -8,8 +8,8 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, OrientedBox, PARAMETER_RESOLUTION, Quadrature, Range,
-    SolveError, Transform, UpperBound, Vec2, Vec3, classify, compare_exact, larger_exact, parameter_step, part_bounds,
-    smaller_exact,
+    SolveError, Transform, UpperBound, Vec2, Vec3, classify, compare_exact, equal_exact, larger_exact, parameter_step,
+    part_bounds, smaller_exact,
 };
 
 use crate::analytic_box::box3;
@@ -221,6 +221,35 @@ pub trait SurfaceEval {
         let (pu, pv) = self.periods();
         let along = |x: f64, near: f64, period: Option<f64>| period.map_or(x, |p| crate::unroll(x, near, p));
         Vec2::new(along(uv.x, near.x, pu), along(uv.y, near.y, pv))
+    }
+
+    /// `pcurve` moved by whole periods of the surface so that at its parameter `t` it lies at the representative of
+    /// that place nearest to `near` ([`SurfaceEval::unrolled`]): the same curve on the surface, laid where another
+    /// curve lies there, e.g. a continuation laid where the curve of a lane lies after the alignment of its loop moved
+    /// it, or the curve of a lane compared with that of another piece of its edge. The shift is a whole number of
+    /// periods exactly, so that a curve moved so by the alignment of a loop is equal to the one moved back. Itself
+    /// where no period is crossed.
+    ///
+    /// # Preconditions
+    /// t lies in the domain of `pcurve`; `near` is finite.
+    ///
+    /// # Cost
+    /// One evaluation of the curve; where a period is crossed, a copy of the curve moved.
+    fn unrolled_pcurve(&self, pcurve: &PCurve, t: f64, near: Vec2) -> PCurve {
+        let at = pcurve.eval(t);
+        let (pu, pv) = self.periods();
+        let turns =
+            |x: f64, near: f64, period: Option<f64>| period.map_or(0.0, |p| p * crate::periods_between(x, near, p));
+        let by = Vec2::new(turns(at.x, near.x, pu), turns(at.y, near.y, pv));
+        if equal_exact(
+            &by,
+            &Vec2::ZERO,
+            "a shift by whole periods, exactly 0 where none is crossed",
+        ) {
+            pcurve.clone()
+        } else {
+            pcurve.shifted(by)
+        }
     }
 
     /// True if the parameters `a` and `b`, whose points coincide, are one place of the surface and not two: the point
@@ -1309,6 +1338,23 @@ mod tests {
 
     fn frame() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    #[test]
+    fn a_curve_in_the_parameter_plane_is_laid_by_whole_periods_where_another_lies() {
+        // A meridian of the cylinder of radius 2 about z, u = 0.3: laid next to u = 0.3 + 2π at its parameter 1 it is
+        // the same line moved by exactly one period, equal to the meridian moved so; laid next to a place within the
+        // period it stays itself, as on the plane, which has no period.
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(), 2.0));
+        let meridian = PCurve::Line2(Line2::new(Vec2::new(0.3, 0.0), Vec2::new(0.0, 1.0)));
+        let laid = cylinder.unrolled_pcurve(&meridian, 1.0, Vec2::new(0.3 + TAU, 5.0));
+        assert_eq!(laid, meridian.shifted(Vec2::new(TAU, 0.0)));
+        assert_eq!(cylinder.unrolled_pcurve(&meridian, 1.0, Vec2::new(0.4, -3.0)), meridian);
+        let plane = Surface::Plane(Plane::new(frame()));
+        assert_eq!(
+            plane.unrolled_pcurve(&meridian, 1.0, Vec2::new(0.3 + TAU, 5.0)),
+            meridian
+        );
     }
 
     #[test]

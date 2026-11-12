@@ -6,7 +6,7 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box3, Comparison, LINEAR_RESOLUTION, Range, SolveError, Transform, UpperBound, Vec3, classify,
+    BitHash, Box3, Comparison, LINEAR_RESOLUTION, Placement, Range, SolveError, Transform, UpperBound, Vec3, classify,
     compare_exact, cos_sin_derivative, same_parameter, smaller_exact, sqrt,
 };
 use pm_trace::{Counter, Trace};
@@ -182,6 +182,49 @@ impl CurveContinuation {
             curve: Curve::Nurbs(Arc::new(a.joined(b)?)),
             pcurves: [on(0)?, on(1)?],
         })
+    }
+
+    /// This curve with its curves in the parameter planes moved by whole periods of `surfaces` (those of the two
+    /// curves, in their order) so that at the joint, the end `end` of `before` (0 its start, 1 its end), they lie where
+    /// those of `before` lie ([`crate::SurfaceEval::unrolled_pcurve`]): a curve laid where the curves it continues lie,
+    /// which the alignment of a loop may have moved by periods since it was made, before [`Self::continues`] asks
+    /// whether it continues them. Itself where no period is crossed, where `before` has no end there, and where a
+    /// curve in a parameter plane of either is not defined at the joint (within the parameter resolution): such a
+    /// curve continues nothing there.
+    ///
+    /// # Preconditions
+    /// `end` < 2.
+    ///
+    /// # Cost
+    /// The domain of the curve of `before`; four evaluations of curves in the parameter planes; a copy of a curve
+    /// moved where a period is crossed.
+    pub fn laid_after(&self, before: &CurveContinuation, end: usize, surfaces: [&Surface; 2]) -> CurveContinuation {
+        assert!(end < 2, "a curve has the ends 0 and 1, got {end}");
+        let joint = before
+            .curve
+            .domain(f64::NEG_INFINITY, f64::INFINITY)
+            .range
+            .map(|r| if end == 0 { r.lo() } else { r.hi() })
+            .filter(|t| t.is_finite());
+        let Some(joint) = joint else {
+            return self.clone();
+        };
+        let holds = |c: &PCurve| {
+            crate::PCurveEval::domain(c, f64::NEG_INFINITY, f64::INFINITY)
+                .range
+                .is_some_and(|r| r.holds(joint) == Placement::Within)
+        };
+        if !self.pcurves.iter().chain(&before.pcurves).all(holds) {
+            return self.clone();
+        }
+        let lay = |k: usize| {
+            let near = crate::PCurveEval::eval(&before.pcurves[k], joint);
+            crate::SurfaceEval::unrolled_pcurve(surfaces[k], &self.pcurves[k], joint, near)
+        };
+        CurveContinuation {
+            curve: self.curve.clone(),
+            pcurves: [lay(0), lay(1)],
+        }
     }
 }
 
@@ -822,6 +865,36 @@ mod tests {
         let (behind, apart) = two_traces(Vec2::new(2.0 * in_u, 0.0));
         assert!(!behind.continues(&apart, 1));
         assert!(!apart.continues(&behind, 0));
+    }
+
+    #[test]
+    fn a_trace_moved_by_a_period_continues_the_other_once_laid_after_it() {
+        // The second trace with its curve on the first plane moved by 2π: on a surface periodic by 2π in u (a
+        // cylinder) it is laid back next to the first and then continues it, as the unmoved one does, with the same
+        // curves up to the rounding of the move; on a plane, which has no period, it stays where it is and does not.
+        let cylinder = Surface::Cylinder(crate::Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            1.0,
+        ));
+        let plane = Surface::Plane(crate::Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Y, Vec3::Z).expect("not parallel"),
+        ));
+        let (behind, moved) = two_traces(pm_numerics::Vec2::new(TAU, 0.0));
+        let (_, ahead) = two_traces(pm_numerics::Vec2::ZERO);
+        let laid = moved.laid_after(&behind, 1, [&cylinder, &plane]);
+        assert!(behind.continues(&laid, 1));
+        assert_eq!(laid.pcurves[1], ahead.pcurves[1]);
+        for k in 0..=6 {
+            let t = 1.0 + f64::from(k) / 3.0;
+            let (p, q) = (
+                crate::PCurveEval::eval(&laid.pcurves[0], t),
+                crate::PCurveEval::eval(&ahead.pcurves[0], t),
+            );
+            assert!((p - q).length() < 1e-12, "at {t}: {p:?} against {q:?}");
+        }
+        let flat = moved.laid_after(&behind, 1, [&plane, &plane]);
+        assert_eq!(flat, moved);
+        assert!(!behind.continues(&flat, 1));
     }
 
     #[test]
