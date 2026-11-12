@@ -840,8 +840,11 @@ struct BlendFits {
 /// cross section. Two surfaces of one definition (and placement) are the same surface ([`PartialEq`] of
 /// [`BlendSurface`]), whatever data they hold.
 ///
-/// Invariant: t0 < t1; a start at a cross section lies at t0 or t1, a start between run-outs strictly inside; the
-/// derived values follow from the others alone, without data. Established by [`BlendDefinition::new`].
+/// Invariant: t0 < t1; a start at a cross section lies at t0 or t1, a start between run-outs strictly inside; a chord
+/// ([`BlendSection::Chamfer`]) has constant offsets, lies on no curve and does not run out; `closed` is true exactly
+/// where the edge is periodic and t1 lies one period on from t0 or beyond, within the parameter resolution;
+/// `offset_scale` is [1, 1] for a circle and the two offsets over the larger one for a chord. These derived values
+/// follow from the others alone, without data and without a continuation. Established by [`BlendDefinition::new`].
 ///
 /// # Cost
 /// 560 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), half of it the two
@@ -948,12 +951,17 @@ impl BlendDefinition {
 /// of the cross section at the run-outs, the arc length of the edge, and the pieces that continue the edge beyond the
 /// end of the data of its curve. An extension ([`BlendSurface::extended`]) holds new data that share all of these.
 ///
-/// Invariant: every value follows from the definition and from the continuation its creator gave, which continues the
-/// edge (the precondition of [`BlendSurface::new_continued`]); the chunks also from the windows the surface was
-/// extended to, as far as the definition fixes their ends. Where two surfaces of one definition both hold data over a
-/// place, these are the same there; one may hold more than the other (an extension, or a continuation where the other
-/// has none), and they are the same surface ([`PartialEq`] of [`BlendSurface`]). Established by
-/// [`BlendSurface::new_continued`] and [`BlendSurface::extended`].
+/// Invariant: every value follows from the definition, from the continuation its creator gave, which continues the
+/// edge (the precondition of [`BlendSurface::new_continued`]), and from the data of a support that is itself a blend
+/// surface; the chunks also from the windows the surface was extended to, as far as the definition fixes their ends.
+/// Where two surfaces of one definition both hold data over a place, these are the same there, except where a support
+/// that is a blend surface holds data over less in one than in the other: its supports are equal by their definition,
+/// not by the extent of their data, and where the data of the support end, the cross sections of this surface end
+/// there ([`DomainLimit::NoSection`]) and a chunk is cut short at its last cross section, with other bits, while
+/// over the wider support it goes on (see the module: whoever builds on such a support extends it first, and until
+/// every builder does, this exception stands). One surface may hold more than the other (an extension, or a
+/// continuation where the other has none), and they are the same surface ([`PartialEq`] of [`BlendSurface`]).
+/// Established by [`BlendSurface::new_continued`] and [`BlendSurface::extended`].
 ///
 /// # Cost
 /// 1256 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), 1232 of them the two
@@ -984,8 +992,10 @@ struct BlendData {
 ///
 /// # Cost
 /// 1920 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`): the definition and the
-/// data by value, the placement and a pointer to the values in place; the fit a few KB per chunk, built with the
-/// surface and shared by its extensions.
+/// data by value, the placement and a pointer to the values in place. The fit, built with the surface and shared by
+/// its extensions, holds per span of a chunk the six points of a quintic of the 13 coordinates of the fit (104 bytes
+/// each) and of the 9 of the shape (72 bytes each) and a break of each, 1072 bytes, so about 37 KB for a chunk of 35
+/// spans; the index of the spans and the control points per span come on first use.
 #[derive(Clone)]
 pub struct BlendSurface {
     definition: BlendDefinition,
@@ -1268,9 +1278,9 @@ impl BlendSurface {
     /// building the chunk of the fit over it.
     ///
     /// # Preconditions
-    /// Both supports are surfaces; t0 < t1; the left support lies at negative place on the
-    /// cross section at the start (see [`SupportSide`]); a start at a cross section lies at t0 or t1; a start between
-    /// run-outs strictly between them.
+    /// t0 < t1; the left support lies at negative place on the cross section at the start (see [`SupportSide`]); a
+    /// start at a cross section lies at t0 or t1; a start between run-outs strictly between them. A support may be a
+    /// surface or a curve on the surface of a face ([`BlendSupport`]).
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] at the first t where there is no cross section;
@@ -1304,7 +1314,9 @@ impl BlendSurface {
     /// definition, whose surface would differ with every reach someone asked for.
     ///
     /// # Preconditions
-    /// As for [`BlendSurface::new`]; `continuation` continues `edge`.
+    /// As for [`BlendSurface::new`]; `continuation` continues `edge`, and its answers depend on the edge alone: two
+    /// continuations of the same edge give the same pieces for the same questions, whatever was asked of them before.
+    /// The data over a place and the arc length beyond the data of the edge rest on this.
     ///
     /// # Errors
     /// As for [`BlendSurface::new`]; [`BlendSurfaceError::NoSection`] also where the edge cannot be continued up to an
@@ -1780,7 +1792,8 @@ impl BlendSurface {
     fn radius(&self, u: f64) -> Result<[f64; 3], SolveError> {
         let law = match self.definition.section.as_ref() {
             BlendSection::Circular(law) => law,
-            // The offsets are constant ([`BlendSurface::new`]); the larger one with [`BlendSurface::sigma`] gives both.
+            // The offsets are constant ([`BlendDefinition::new`]); the larger one with [`BlendSurface::sigma`] gives
+            // both.
             BlendSection::Chamfer(left, right) => {
                 let size = larger_exact(
                     left.at(0.0),
@@ -7016,9 +7029,12 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_pointer_width = "64")]
     fn the_sizes_of_a_blend_surface_and_its_parts() {
         // The bytes the costs of the types name (64-bit targets): the definition with its two supports by value, the
-        // data with the two limits of the run-outs, and the surface with both, its placement and a pointer.
+        // data with the two limits of the run-outs, the surface with both, its placement and a pointer, and the two
+        // points of the fit per control point. A tripwire for the costs in the doc comments: the layout of a Rust type
+        // depends on the toolchain, and a change here asks for those costs to be read again.
         assert_eq!(
             (
                 size_of::<BlendDefinition>(),
@@ -7029,6 +7045,7 @@ mod tests {
             ),
             (560, 136, 1256, 1232, 1920)
         );
+        assert_eq!((size_of::<SectionPoint>(), size_of::<SectionShape>()), (104, 72));
     }
 
     #[test]
