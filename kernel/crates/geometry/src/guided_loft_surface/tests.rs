@@ -1095,3 +1095,54 @@ fn the_rows_and_columns_kept_per_range_give_the_bits_of_a_surface_that_kept_none
         }
     }
 }
+
+/// The heights of the sections of [`guided_by_data_beyond_its_anchors`] and the parameters of its guide there: unevenly
+/// spaced against the nodes of the loft, so that the run of the guide over v is curved and so is its extension.
+const UNEVEN_HEIGHTS: [f64; 3] = [0.0, 0.5, 2.0];
+
+/// How far the data of the guide of [`guided_by_data_beyond_its_anchors`] reach beyond its anchors at each end.
+const DATA_BEYOND_ANCHORS: f64 = 0.5;
+
+/// How far beyond the held side the test evaluates: far beyond the parameter resolution.
+const BEYOND_THE_HELD_SIDE: f64 = 1e-6;
+
+/// The segments at the heights of [`UNEVEN_HEIGHTS`] on the nodes 0, 1, 2, their start guided along the data of the
+/// vertical line through the origin over z in [−0.5, 2.5] (its parameter z + 0.5), bounded where they end, their end
+/// kept: the guide is evaluated beyond its anchors as far as its data reach.
+fn guided_by_data_beyond_its_anchors() -> GuidedLoftSurface {
+    let loft = LoftSurface::new(
+        UNEVEN_HEIGHTS.iter().map(|&z| segment(z)).collect(),
+        LoftBlend::new(&[0.0, 1.0, 2.0]),
+    );
+    let length = UNEVEN_HEIGHTS[2] - UNEVEN_HEIGHTS[0] + 2.0 * DATA_BEYOND_ANCHORS;
+    let origin = Vec3::new(0.0, 0.0, UNEVEN_HEIGHTS[0] - DATA_BEYOND_ANCHORS);
+    let points: [Vec3; 6] = std::array::from_fn(|k| origin + Vec3::Z * (length * k as f64 / 5.0));
+    let data = crate::NurbsCurve::from_c2_quintics(&[0.0, length], &[points], None)
+        .expect("regular")
+        .bounded([crate::DomainLimit::EndOfData; 2]);
+    let parameters = UNEVEN_HEIGHTS.iter().map(|&z| z + DATA_BEYOND_ANCHORS).collect();
+    let anchor = LoftAnchor::Guide(guide(Curve::Nurbs(std::sync::Arc::new(data)), parameters));
+    GuidedLoftSurface::new(loft, span(vec![anchor, kept_end(&UNEVEN_HEIGHTS)], 3))
+}
+
+#[test]
+fn a_guided_loft_is_held_where_its_guide_ends_beyond_its_anchors() {
+    // The general case: the surface just within the held side evaluates, just beyond it the guide is evaluated beyond
+    // its data. The run of the guide is curved over the nodes, uneven against the heights, and runs on beyond them
+    // along its tangent, the extension of weights with natural ends: the side lies where it reaches the end of the
+    // data there.
+    let s = guided_by_data_beyond_its_anchors();
+    let held = s.held_at_ends(Box2::unbounded());
+    assert!(held.min.y.is_finite() && held.max.y.is_finite(), "{held:?}");
+    for v in [held.min.y, held.max.y] {
+        let _ = s.derivatives(0.5, v, 2);
+    }
+}
+
+#[test]
+#[should_panic(expected = "beyond an end it is not continued at")]
+fn a_guided_loft_beyond_where_its_guide_ends_is_a_violated_precondition() {
+    let s = guided_by_data_beyond_its_anchors();
+    let held = s.held_at_ends(Box2::unbounded());
+    let _ = s.eval(0.5, held.max.y + BEYOND_THE_HELD_SIDE);
+}

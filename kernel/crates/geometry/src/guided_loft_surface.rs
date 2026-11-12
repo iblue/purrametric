@@ -729,7 +729,10 @@ impl Deviation {
             if compare_exact(s, before.lo(), "a parameter against the run over the loft") == Ordering::Less
                 || compare_exact(s, before.hi(), "a parameter against the run over the loft") == Ordering::Greater
             {
-                // Beyond the nodes: along the tangent of the end it lies beyond.
+                // Beyond the nodes: along the tangent of the end it lies beyond, which is the extension of the run itself.
+                // The weights of a loft have natural ends (no bend there, [`LoftBlend`]), and so has the run, their sum
+                // with the parameters of the guide: its extension is the line of its tangent, without the term of the
+                // second order a bend would give it in the transition, and this inverse is exact.
                 let beyond_end =
                     (compare_exact(s, rn, "a parameter against the end of the run") == Ordering::Greater) == rising;
                 let (v, r) = if beyond_end { (vn, rn) } else { (v0, r0) };
