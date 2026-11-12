@@ -4100,12 +4100,7 @@ impl<'s> Search<'s> {
             .collect();
         let limits = [start.limit, end.limit];
         let uncertain = [start.uncertain, end.uncertain];
-        if compare_exact(
-            t0,
-            t1,
-            "the ends of a walk, both the parameter of its seed where the guide takes no step",
-        ) == Ordering::Equal
-        {
+        if !takes_a_step(t0, t1) {
             // No step from the seed: no branch. The caller drops it where both ways end at a bound, otherwise it takes
             // it for a singular point.
             return Ok((None, singular));
@@ -4201,6 +4196,11 @@ impl<'s> Search<'s> {
             .into_iter()
             .filter_map(|(index, p)| p.map(|p| (index, p)))
             .collect();
+        if !takes_a_step(start.t, end.t) {
+            // The regular part about the seed is no longer than the parameter resolution: no branch, as for a walk
+            // that takes no step, and the seed lies at the singular point.
+            return Ok((None, singular));
+        }
         Ok((Some(raw(open, start.t, end.t, false, [None, None])?), singular))
     }
 
@@ -6187,6 +6187,8 @@ fn swapped(p: GuidePoint) -> GuidePoint {
 /// tangent n_a × n_b of the node beyond it points back), the piece there is no regular curve, and the part ends at the
 /// node of that piece on the side of the seed, a singular point, which the search resolves as every crossing of
 /// branches (the part beyond it is traced from beside the crossing). Empty where the seed itself lies in such a piece.
+/// A part no longer than the parameter resolution ([`takes_a_step`]) is not asked: it comes back as it is, and its
+/// caller takes it for no branch.
 ///
 /// Decision: the part ends at the node, not at the point where the surfaces touch: the data end where they are proven
 /// regular, and the resolution of the crossing takes the end within the zone about that point.
@@ -6200,11 +6202,7 @@ fn swapped(p: GuidePoint) -> GuidePoint {
 /// The proof of regularity of the pieces of the part once per piece cut off ([`TracedBranch::first_unproven`]).
 fn regular_about_seed(open: &TracedBranch, ends: [End; 2]) -> Option<[End; 2]> {
     let [mut start, mut end] = ends;
-    while compare_exact(
-        start.t,
-        end.t,
-        "the ends of a walk, equal where the guide takes no step",
-    ) == Ordering::Less
+    while takes_a_step(start.t, end.t)
         && let Some(at) = open.first_unproven(start.t, end.t)
     {
         let (lo, hi) = open.piece_around(at);
@@ -6224,6 +6222,23 @@ fn regular_about_seed(open: &TracedBranch, ends: [End; 2]) -> Option<[End; 2]> {
         }
     }
     Some([start, end])
+}
+
+/// True if a walk about its seed from t0 to t1 takes a step: its ends lie apart by more than the parameter resolution
+/// ([`compare_parameters`]). Within it they are one parameter: a walk that takes no step from its seed, or a part
+/// about it cut down to no length, whose data would be the whole piece about it ([`TracedBranch::curves`]), no branch.
+///
+/// # Preconditions
+/// t0 ≤ t1 but for the parameter resolution.
+///
+/// # Cost
+/// O(1).
+fn takes_a_step(t0: f64, t1: f64) -> bool {
+    match compare_parameters(t0, t1) {
+        Comparison::Less => true,
+        Comparison::Within => false,
+        Comparison::Greater => panic!("the ends of a walk lie in their order, got {t0} after {t1}"),
+    }
 }
 
 /// The branch over [t0, t1] as data ([`TracedBranch::curves`]): bounded at each end by the reason of a surface whose
@@ -9099,5 +9114,55 @@ mod tests {
             space: Box3::new(Vec3::new(-20.0, -20.0, -20.0), Vec3::new(20.0, 20.0, 20.0)),
         };
         cuts_touching_the_end_lie_in_it(&extrusion, cylinder, &region, 0, WithinTheTarget::Cut);
+    }
+    #[test]
+    fn a_walk_within_the_parameter_resolution_of_its_seed_takes_no_step_and_its_part_is_not_asked() {
+        // The general case: ends apart by more than the resolution are a step; at one place, or a rounding apart, no
+        // step.
+        assert!(takes_a_step(-1.0, 1.0));
+        assert!(!takes_a_step(0.0, 0.0));
+        let beside = 0.0_f64.next_up();
+        assert!(!takes_a_step(0.0, beside));
+        // A part about the seed no longer than the resolution comes back as it is, and the pieces about it are not
+        // proven for it: of the line where the plane y = 0 cuts the cylinder of radius 2 about z, nothing is built.
+        let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let (plane, cylinder) = (
+            Surface::Plane(Plane::new(
+                Frame::new(Vec3::ZERO, Vec3::Y, Vec3::Z).expect("not parallel"),
+            )),
+            Surface::Cylinder(Cylinder::new(axis, 2.0)),
+        );
+        let position = Vec3::new(2.0, 0.0, 0.0);
+        let uv = |s: &Surface| s.implicit().expect("analytic").uv_of(position, Vec2::ZERO);
+        let seed = GuidePoint {
+            position,
+            uv_a: uv(&plane),
+            uv_b: uv(&cylinder),
+        };
+        let open = TracedBranch::new(SurfacePair::new(plane, cylinder, Some(Side::A)), seed, false);
+        let end = |t: f64| End {
+            t,
+            limit: None,
+            singular: None,
+            uncertain: None,
+        };
+        let (part, record) = pm_trace::Trace::record(
+            pm_trace::TraceLevel::Spans,
+            "Test".to_string(),
+            pm_trace::monotonic_clock,
+            || regular_about_seed(&open, [end(0.0), end(beside)]),
+        );
+        let Some([start, stop]) = part else {
+            panic!("a part of no length comes back");
+        };
+        assert_eq!((start.t, stop.t), (0.0, beside));
+        let steps = record.expect("recorded").counters.get(pm_trace::Counter::MarchingSteps);
+        assert_eq!(steps, 0, "nothing traced for it");
+    }
+
+    #[test]
+    #[should_panic(expected = "the ends of a walk lie in their order")]
+    fn a_walk_whose_ends_lie_past_each_other_is_a_bug() {
+        let _ = takes_a_step(1.0, -1.0);
     }
 }
