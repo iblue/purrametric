@@ -4174,8 +4174,15 @@ mod tests {
     }
 
     /// The edge of the box (front y = 0, top z = 10) along x, as data over [0, 10] continued along the line, and the
-    /// line itself, each with its blend of radius `R` over [0, 10]: (the data, their blend, the line, its blend).
-    fn blends_along_the_edge_of_a_box() -> (Curve, Blended, Curve, Blended) {
+    /// line itself, each with its blend of radius `R` over [0, 10]: (the data, their blend, the continuation of the
+    /// data, which counts the pieces asked, the line, its blend).
+    fn blends_along_the_edge_of_a_box() -> (
+        Curve,
+        Blended,
+        Arc<crate::test_support::StraightContinuation>,
+        Curve,
+        Blended,
+    ) {
         let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
         let front = plane(Vec3::ZERO, -Vec3::Y);
         let origin = Vec3::new(0.0, 0.0, 10.0);
@@ -4200,24 +4207,24 @@ mod tests {
             )
             .expect("builds")
         };
-        let continuation = crate::test_support::StraightContinuation::new(
+        let continuation = Arc::new(crate::test_support::StraightContinuation::new(
             origin,
             Vec3::X,
             [&front, &top],
             (0.0, 10.0),
             (-100.0, 100.0),
-        );
-        let continued = along(&data, Some(Arc::new(continuation)));
+        ));
+        let continued = along(&data, Some(continuation.clone()));
         let line = Curve::Line(Line::new(origin, Vec3::X));
         let folded = along(&line, None);
-        (data, continued, line, folded)
+        (data, continued, continuation, line, folded)
     }
 
     #[test]
     fn the_length_of_a_blended_edge_runs_along_its_continuation_beyond_its_data_and_along_a_curve_that_goes_on() {
         // The procedural blend along the data reads the length beyond them along the continuation (the general case,
         // the line's length), within them the length of the data; the blend along the line folds and reads the line.
-        let (data, continued, line, folded) = blends_along_the_edge_of_a_box();
+        let (data, continued, _, line, folded) = blends_along_the_edge_of_a_box();
         assert!(continued.procedural().is_some(), "a NURBS edge has no symmetry");
         let beyond = continued.edge_length(&data, -5.0, 15.0).expect("a line");
         assert!((beyond - 20.0).abs() < 1e-12, "{beyond}");
@@ -4236,7 +4243,7 @@ mod tests {
         // The procedural blend along the data reads the tangent within them from the data, beyond them from the
         // continuation (the general case, the direction of the line at speed 1); the blend along the line folds and
         // reads the line.
-        let (data, continued, line, folded) = blends_along_the_edge_of_a_box();
+        let (data, continued, continuation, line, folded) = blends_along_the_edge_of_a_box();
         let continued = continued.extended(-5.0, 15.0);
         assert!(continued.procedural().is_some(), "a NURBS edge has no symmetry");
         assert_eq!(continued.edge_derivative(&data, 3.0), data.derivative(3.0));
@@ -4244,6 +4251,10 @@ mod tests {
             let d = continued.edge_derivative(&data, u);
             assert!(d.dist(Vec3::X) < 1e-12, "at {u}: {d:?}");
         }
+        assert!(
+            continuation.asked(0) > 0 && continuation.asked(1) > 0,
+            "beyond both ends the pieces of the continuation"
+        );
         assert!(folded.procedural().is_none(), "a line between two planes folds");
         assert_eq!(folded.edge_derivative(&line, 12.5), line.derivative(12.5));
     }
