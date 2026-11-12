@@ -75,10 +75,10 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "BandParts": 4,
+        "BandParts": 12,
         "CandidatePairs": 150,
         "Classifications": 170,
-        "CurveEvaluations": 44197,
+        "CurveEvaluations": 44233,
         "CurveSurfaceIntersections": 56,
         "FaceIntersections": 17,
         "Fits": 8,
@@ -92,7 +92,7 @@
         "QuadratureIntervals": 7,
         "RootSteps": 29,
         "SubdivisionPairs": 19,
-        "SurfaceEvaluations": 22686,
+        "SurfaceEvaluations": 22706,
         "SurfaceIntersections": 17
       }
     }
