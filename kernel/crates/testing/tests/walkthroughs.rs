@@ -44,9 +44,10 @@ struct Steps {
     step: Vec<Placed>,
 }
 
-/// Why: the build of the documentation shows the code of a step around the first line of its file that holds its
-/// anchor, and stops where none does; code that moves or changes leaves the anchor behind, and so the text of the
-/// step, which then has to be looked at again. The gate finds that, not the next build of the documentation.
+/// Every anchor lies in exactly one line of its file. Why: the build of the documentation shows the code of a step
+/// around the first line of its file that holds its anchor, and stops where none does; code that moves or changes
+/// leaves the anchor behind, and so the text of the step, which then has to be looked at again, and an anchor in two
+/// lines may show the wrong one. The gate finds that, not the next build of the documentation.
 #[test]
 fn every_anchor_of_the_steps_lies_in_its_file() {
     let kernel = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -58,8 +59,14 @@ fn every_anchor_of_the_steps_lies_in_its_file() {
         .filter_map(|s| match (&s.file, &s.anchor) {
             (None, None) => None,
             (Some(file), Some(anchor)) => match fs::read_to_string(kernel.join("crates").join(file)) {
-                Ok(source) if source.lines().any(|l| l.contains(anchor.as_str())) => None,
-                Ok(_) => Some(format!("{}: the anchor {anchor:?} is not in {file}", s.key)),
+                Ok(source) => match source.lines().filter(|l| l.contains(anchor.as_str())).count() {
+                    1 => None,
+                    0 => Some(format!("{}: the anchor {anchor:?} is not in {file}", s.key)),
+                    n => Some(format!(
+                        "{}: the anchor {anchor:?} is in {n} lines of {file}, not one",
+                        s.key
+                    )),
+                },
                 Err(e) => Some(format!(
                     "{}: the file {file} of the anchor {anchor:?} cannot be read: {e}",
                     s.key
@@ -73,6 +80,6 @@ fn every_anchor_of_the_steps_lies_in_its_file() {
         .collect();
     assert!(
         lost.is_empty(),
-        "steps of the walkthroughs whose code is not where they say: {lost:#?}"
+        "steps of the walkthroughs whose code is not where they say, in one line: {lost:#?}"
     );
 }

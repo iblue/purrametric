@@ -238,7 +238,7 @@ key = "blend.A"
 title = "A · Definition"
 text = "Edges are checked, their opening is measured, and they are grouped into chains along tangential edges."
 file = "operations/src/blend.rs"
-anchor = "let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {"
+anchor = "        let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {"
 before = 1
 after = 7
 
@@ -324,9 +324,9 @@ key = "blend.B1"
 title = "B1 · Blend surface"
 text = "Per edge the blend surface: the ball of the radius rolls along the edge and touches both supports. Where the edge and its supports keep their shape, it folds to a cylinder, torus or sphere; otherwise it is the procedural surface. The drawn arcs are cross curves at five places of the edge."
 file = "operations/src/blend/trace.rs"
-anchor = "    Surface::blend_opening("
-before = 10
-after = 9
+anchor = "let seeds = |t: f64| [left.pcurve().eval(t), right.pcurve().eval(t)];"
+before = 0
+after = 19
 
 [[step]]
 key = "blend.B2"
