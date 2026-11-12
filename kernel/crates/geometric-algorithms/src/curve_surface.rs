@@ -737,7 +737,9 @@ impl<'g> Job<'g> {
                         self.whole(plane.line_on_plane(line), highest)
                     }
                     _ => match in_plane(self.curve, plane, self.t0, self.t1) {
-                        Some(pcurve) => self.whole(pcurve, highest),
+                        // The height measured over the range in closed form, which the decision above needs too:
+                        // the distance the conversion moves the points, at most the bound it returns.
+                        Some((pcurve, _shift)) => self.whole(pcurve, highest),
                         None if !self.general_position => return None,
                         None => {
                             return Some(

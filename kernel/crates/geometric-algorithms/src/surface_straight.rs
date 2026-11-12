@@ -342,17 +342,15 @@ fn across_plane(plane: &Plane, b: &Surface, region: &SearchRegion, tol: f64) -> 
     if !curve.bounding_box(t0, t1).intersects(&region.space) {
         return Ok(Geometry::default());
     }
-    let pcurve_a = on_plane(&curve, plane);
+    let (pcurve_a, shift) = on_plane(&curve, plane, t0, t1);
     let pcurve_b = PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::X));
+    // The curve on the plane lies as far from the curve as its points moved onto the plane.
+    let branch = Raw {
+        deviation: shift,
+        ..Raw::exact(curve, pcurve_a, pcurve_b, (t0, t1), closed, Contact::Transversal)
+    };
     Ok(Geometry {
-        branches: vec![Raw::exact(
-            curve,
-            pcurve_a,
-            pcurve_b,
-            (t0, t1),
-            closed,
-            Contact::Transversal,
-        )],
+        branches: vec![branch],
         ..Geometry::default()
     })
 }

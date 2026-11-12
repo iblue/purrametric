@@ -890,14 +890,15 @@ fn section_rim(
             .normalized()
             .expect("the contact point of a blend lies a strip width from the vertex where it ends");
         let line = Curve::Line(Line::new(from, direction));
-        let on_support = line.on_plane(on);
+        // Between the feet the line lies in the plane; its curve there moves its points by the rounding at most.
+        let (on_support, shift) = line.on_plane(on, 0.0, chord.length());
         return Ok(SectionRim {
             curve: line,
             t0: 0.0,
             t1: chord.length(),
             forward: true,
             on_support,
-            deviation: 0.0,
+            deviation: shift,
         });
     }
     let reach = chord.length();
@@ -8713,7 +8714,9 @@ impl<'w> Builder<'w> {
         let surface = Surface::Plane(section.plane);
         let on_plane = |c: &SheetCurve| -> Result<PCurve, BlendError> {
             match c.curve.in_plane(&section.plane, c.t0, c.t1) {
-                Some(pcurve) => Ok(pcurve),
+                // Within the linear resolution, the least tolerance of an edge, which the edge of the sheet curve
+                // therefore holds.
+                Some((pcurve, _shift)) => Ok(pcurve),
                 None => c
                     .curve
                     .pcurve_on(&surface, c.t0, c.t1, false)

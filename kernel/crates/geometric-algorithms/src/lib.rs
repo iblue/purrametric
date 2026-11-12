@@ -177,13 +177,18 @@ pub trait GeometricAlgorithmsCurve {
     ) -> SweptAlong;
 
     /// The curve in the parameter plane of `plane` with the same parameter: exact, because the map into the plane is
-    /// affine (an isometry).
+    /// affine (an isometry); with the bound of the distance by which the conversion moves the points of the curve
+    /// over [t0, t1] onto the plane, at most the linear resolution. The caller carries it into the deviation or the
+    /// tolerance of what it builds from the curve: the curve in the plane lies that far from the curve.
     ///
     /// # Preconditions
-    /// The curve lies in the plane within the linear resolution.
-    fn on_plane(&self, plane: &Plane) -> PCurve;
+    /// Over [t0, t1] the curve lies in the plane within the linear resolution (as [`Self::in_plane`] decides it);
+    /// t0 ≤ t1, both finite for a line. Only a line reads the range: the conversion of a conic or a NURBS curve takes
+    /// the whole curve.
+    fn on_plane(&self, plane: &Plane, t0: f64, t1: f64) -> (PCurve, f64);
 
-    /// The curve in the parameter plane of `plane` with the same parameter, exact as [`Self::on_plane`], if over
+    /// The curve in the parameter plane of `plane` with the same parameter and the bound of the distance by which its
+    /// points move onto the plane, exact as [`Self::on_plane`], if over
     /// [t0, t1] every point of it lies within the linear resolution of the plane, so that the conversion is the same
     /// curve: a tilt counts by its lever, the radius of a conic or the range of a line, as the rule for directions has
     /// it; a NURBS curve with every control point on the plane. Empty otherwise, e.g. for an intersection curve or a
@@ -206,9 +211,10 @@ pub trait GeometricAlgorithmsCurve {
     /// // Tilted by 4·10⁻¹¹ with a radius of 16: its points lie 6.4·10⁻¹⁰ off the plane, within the resolution.
     /// let axis = Vec3::new(4e-11, 0.0, 1.0);
     /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, axis, Vec3::X).expect("not parallel"), 16.0));
-    /// assert!(circle.in_plane(&plane, 0.0, TAU).is_some());
+    /// let (_, shift) = circle.in_plane(&plane, 0.0, TAU).expect("in the plane");
+    /// assert!(shift > 6.3e-10 && shift < 6.5e-10);
     /// ```
-    fn in_plane(&self, plane: &Plane, t0: f64, t1: f64) -> Option<PCurve>;
+    fn in_plane(&self, plane: &Plane, t0: f64, t1: f64) -> Option<(PCurve, f64)>;
 
     /// The curve in the parameter plane of `surface` (one with an inverse: analytic, NURBS, sweep or loft) on which the
     /// curve lies, over [t0, t1], with the same parameter, where it has no closed form (e.g. an ellipse on a cylinder):
@@ -943,11 +949,11 @@ impl GeometricAlgorithmsCurve for Curve {
         create::uv_box_on(self, surface, t0, t1, reach)
     }
 
-    fn on_plane(&self, plane: &Plane) -> PCurve {
-        create::on_plane(self, plane)
+    fn on_plane(&self, plane: &Plane, t0: f64, t1: f64) -> (PCurve, f64) {
+        create::on_plane(self, plane, t0, t1)
     }
 
-    fn in_plane(&self, plane: &Plane, t0: f64, t1: f64) -> Option<PCurve> {
+    fn in_plane(&self, plane: &Plane, t0: f64, t1: f64) -> Option<(PCurve, f64)> {
         create::in_plane(self, plane, t0, t1)
     }
 
@@ -1227,7 +1233,7 @@ mod tests {
         let start = aligned[0].eval(TAU);
         assert!((0.0..TAU).contains(&start.x));
         let plane = Plane::new(ground());
-        let p = circle.on_plane(&plane);
+        let (p, _) = circle.on_plane(&plane, 0.0, TAU);
         let back = p.on(&plane);
         assert!(back.eval(1.0).dist(circle.eval(1.0)) < 1e-12);
         let range = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(TAU, 5.0));

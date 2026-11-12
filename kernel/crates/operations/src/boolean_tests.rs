@@ -1668,7 +1668,7 @@ fn column_on_curve(world: &mut World, curve: Curve, (t0, t1): (f64, f64), height
     ];
     world.add_face(shell, side, Facing::Outward, name(Token::Side, 1), None, loops);
     let (low, high) = (plane(0.0), plane(height));
-    let loops = vec![lane(bottom, Direction::Against, curve.on_plane(&low))];
+    let loops = vec![lane(bottom, Direction::Against, curve.on_plane(&low, t0, t1).0)];
     world.add_face(
         shell,
         Surface::Plane(low),
@@ -1677,7 +1677,7 @@ fn column_on_curve(world: &mut World, curve: Curve, (t0, t1): (f64, f64), height
         None,
         loops,
     );
-    let loops = vec![lane(top, Direction::Along, raised.on_plane(&high))];
+    let loops = vec![lane(top, Direction::Along, raised.on_plane(&high, t0, t1).0)];
     world.add_face(
         shell,
         Surface::Plane(high),

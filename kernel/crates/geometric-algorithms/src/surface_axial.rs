@@ -35,7 +35,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line, Line2, PCurve, Sphere, Surface, covers_period};
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Meeting, Range, TARGET_DIVISOR, Vec2, Vec3, atan2, classify,
-    compare_exact, compare_with_tolerance, largest_exact,
+    compare_exact, compare_with_tolerance, larger_tolerance, largest_exact,
 };
 
 use crate::create::{lies_in_plane, on_plane};
@@ -351,17 +351,20 @@ fn line(turn: Turn, v: f64) -> Lift {
     Lift::Exact(turn.line(v))
 }
 
-/// The curve of the circle at (ρ, h) (parameter `v` on the profile of `s`) on `s`.
+/// The curve of the circle at (ρ, h) (parameter `v` on the profile of `s`) on `s`, with the bound of the distance by
+/// which it moves the points of the circle: on a plane that of the conversion ([`on_plane`]), 0 on every other surface,
+/// whose exact curve is a line of its parameter plane through the circle itself.
 ///
 /// # Errors
-/// [`Unclosed::Traced`] if the circle does not lie in a plane within the resolutions its exact curve there needs.
-fn lift(s: &Surface, axis: &Axis, circle: &Curve, v: f64) -> Result<Lift, Unclosed> {
-    Ok(match s {
+/// [`Unclosed::Traced`] if the circle does not lie in a plane within the linear resolution ([`lies_in_plane`]).
+fn lift(s: &Surface, axis: &Axis, circle: &Curve, v: f64) -> Result<(Lift, f64), Unclosed> {
+    let lift = match s {
         Surface::Plane(p) => {
             if !lies_in_plane(circle, p, 0.0, TAU) {
                 return Err(Unclosed::Traced);
             }
-            Lift::Exact(on_plane(circle, p))
+            let (pcurve, shift) = on_plane(circle, p, 0.0, TAU);
+            return Ok((Lift::Exact(pcurve), shift));
         }
         Surface::Cylinder(c) => line(turn(c.frame(), axis), v),
         Surface::Cone(c) => line(turn(c.frame(), axis), v),
@@ -375,7 +378,8 @@ fn lift(s: &Surface, axis: &Axis, circle: &Curve, v: f64) -> Result<Lift, Unclos
         | Surface::GuidedLoft(_) => {
             unreachable!("only surfaces of revolution lift circles")
         }
-    })
+    };
+    Ok((lift, 0.0))
 }
 
 /// The curve of a circle about the axis on a sphere, see [`Lift`].
@@ -505,10 +509,11 @@ impl<'p> Profiles<'p> {
         } = self;
         let (a, b, tol) = (*a, *b, *tol);
         for p in &meet.points {
-            // Against a plane the circle lies in it exactly: at the point of the profile of the plane, which keeps its
-            // height, and on the other profile at the foot of that point. A touch of the profiles within the tolerance
-            // (e.g. over a range of the other profile shorter than the tolerance, where every direction counts as
-            // parallel) lies anywhere within the tolerance, and a circle off the plane by more than the linear
+            // Against a plane the circle lies in it: at the point of the profile of the plane, which keeps its height,
+            // and on the other profile at the foot of that point; off it only as far as the plane tilts against the
+            // axis within the rule for directions, which its lift reports. A touch of the profiles within the
+            // tolerance (e.g. over a range of the other profile shorter than the tolerance, where every direction
+            // counts as parallel) lies anywhere within the tolerance, and a circle off the plane by more than the linear
             // resolution has no exact curve in it.
             let (at, ta, sb) = match (a, b) {
                 (Surface::Plane(_), _) => {
@@ -543,7 +548,7 @@ impl<'p> Profiles<'p> {
             let frame = Frame::from_axes(axis.at(0.0, h), axis.x, axis.y, axis.z);
             let c = Circle::new(frame, rho);
             let circle = Curve::Circle(c);
-            let (la, lb) = (lift(a, axis, &circle, ta)?, lift(b, axis, &circle, sb)?);
+            let ((la, shift_a), (lb, shift_b)) = (lift(a, axis, &circle, ta)?, lift(b, axis, &circle, sb)?);
             if !circle.bounding_box(0.0, TAU).intersects(&region.space) {
                 continue;
             }
@@ -560,7 +565,9 @@ impl<'p> Profiles<'p> {
                 lifts: [&la, &lb],
                 stops: &stops,
                 contact: p.contact,
-                deviation: 0.0,
+                // The circle lies on both surfaces of revolution about their axis; a lift onto a plane moves its
+                // points by up to the linear resolution, as far as the plane may lie from it.
+                deviation: larger_tolerance(shift_a, shift_b),
             };
             emit(Pair { a, b, region, tol }, &lifted, geometry)?;
         }
@@ -743,11 +750,30 @@ mod tests {
         for tilt in [0.0, 3.75e-11] {
             let x = touch(tilt);
             assert_eq!(x.branches.len(), 1, "{x:?}");
-            assert_eq!(x.branches[0].contact, Contact::Tangential);
-            let Curve::Circle(c) = &x.branches[0].curve else {
-                panic!("a circle, got {:?}", x.branches[0].curve);
+            let branch = &x.branches[0];
+            assert_eq!(branch.contact, Contact::Tangential);
+            let Curve::Circle(c) = &branch.curve else {
+                panic!("a circle, got {:?}", branch.curve);
             };
             assert!((c.radius() - 8.0).abs() < 1e-9 && c.frame().origin().dist(Vec3::new(0.0, 0.0, 2.0)) < 1e-9);
+            // The deviation holds how far the circle lies off the plane, which its lift moved it onto: 0 without the
+            // tilt, above the largest measured distance with it.
+            let n = Vec3::new(tilt, 0.0, 1.0).normalized().expect("not zero");
+            let off = (0..=360)
+                .map(|k| {
+                    let t = branch.t0 + (branch.t1 - branch.t0) * k as f64 / 360.0;
+                    ((branch.curve.eval(t) - Vec3::new(0.0, 0.0, 2.0)).dot(n)).abs()
+                })
+                .fold(0.0, f64::max);
+            if tilt == 0.0 {
+                assert_eq!(branch.deviation, 0.0, "{branch:?}");
+            } else {
+                assert!(
+                    branch.deviation > 0.0 && branch.deviation >= off,
+                    "{} against {off}",
+                    branch.deviation
+                );
+            }
         }
     }
 

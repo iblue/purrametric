@@ -642,7 +642,7 @@ pub trait FaceAlgorithmsFaceRef {
     /// # let shell = world.add_shell(body);
     /// # let rim = Curve::Circle(Circle::new(frame, 2.0));
     /// # let edge = world.add_edge(rim, 0.0, TAU, None, None, None, None);
-    /// # let pcurve = world.edge(edge).curve().on_plane(&plane);
+    /// # let (pcurve, _) = world.edge(edge).curve().on_plane(&plane, 0.0, TAU);
     /// # let lanes = vec![LaneSpec { edge, direction: Direction::Along, pcurve }];
     /// let disc = world.add_face(shell, Surface::Plane(plane), Facing::Outward, name, None, vec![LoopSpec { lanes }]);
     ///

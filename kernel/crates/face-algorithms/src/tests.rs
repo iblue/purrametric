@@ -84,7 +84,10 @@ fn cuboid(world: &mut World, n: u32, min: Vec3, max: Vec3) -> BodyId {
                 LaneSpec {
                     edge,
                     direction: if s == a { Direction::Along } else { Direction::Against },
-                    pcurve: world.edge(edge).curve().on_plane(&plane),
+                    pcurve: {
+                        let e = world.edge(edge);
+                        e.curve().on_plane(&plane, e.t0(), e.t1()).0
+                    },
                 }
             })
             .collect();
@@ -163,7 +166,10 @@ fn cylinder_from(world: &mut World, base: Vec3, r: f64) -> BodyId {
         (top, 2.0, Facing::Outward, Direction::Along),
     ] {
         let plane = Plane::new(frame(z));
-        let pcurve = world.edge(edge).curve().on_plane(&plane);
+        let pcurve = {
+            let e = world.edge(edge);
+            e.curve().on_plane(&plane, e.t0(), e.t1()).0
+        };
         world.add_face(
             shell,
             Surface::Plane(plane),
@@ -232,7 +238,10 @@ fn holed_at(world: &mut World, body: BodyId, centre: Vec3, r: f64) -> (FaceId, F
     let Surface::Plane(plane) = world.face(top).surface().clone() else {
         panic!("a planar face");
     };
-    let pcurve = world.edge(ring).curve().on_plane(&plane);
+    let pcurve = {
+        let e = world.edge(ring);
+        e.curve().on_plane(&plane, e.t0(), e.t1()).0
+    };
     let spec = LoopSpec {
         lanes: vec![LaneSpec {
             edge: ring,
@@ -286,7 +295,10 @@ fn a_path_leaving_a_sharp_tip_almost_along_it_is_retried() {
     let Surface::Plane(plane) = world.face(top).surface().clone() else {
         panic!("a planar face");
     };
-    let pcurve = world.edge(ring).curve().on_plane(&plane);
+    let pcurve = {
+        let e = world.edge(ring);
+        e.curve().on_plane(&plane, e.t0(), e.t1()).0
+    };
     let spec = LoopSpec {
         lanes: vec![LaneSpec {
             edge: ring,
@@ -605,7 +617,10 @@ fn a_concave_edge_bends_into_the_material() {
     let lane = |w: &World, edge, direction, plane: &Plane| LaneSpec {
         edge,
         direction,
-        pcurve: w.edge(edge).curve().on_plane(plane),
+        pcurve: {
+            let e = w.edge(edge);
+            e.curve().on_plane(plane, e.t0(), e.t1()).0
+        },
     };
     let floor_loop = vec![
         lane(&world, floor_a, Direction::Along, &floor),
@@ -848,7 +863,7 @@ fn a_curve_crossing_a_face_enters_and_leaves() {
         panic!("a planar face");
     };
     let line = Curve::Line(Line::new(Vec3::new(-1.0, 0.5, 1.0), Vec3::X));
-    let pcurve = line.on_plane(&plane);
+    let (pcurve, _) = line.on_plane(&plane, 0.0, 3.0);
     let places = world
         .face(top)
         .crossings(&line, &pcurve, 0.0, 3.0, LINEAR_RESOLUTION)
@@ -860,7 +875,7 @@ fn a_curve_crossing_a_face_enters_and_leaves() {
         Vec3::new(-1.0, -1.0, 1.0),
         Vec3::new(1.0, 1.0, 0.0).normalized().expect("not zero"),
     ));
-    let pcurve = through_corner.on_plane(&plane);
+    let (pcurve, _) = through_corner.on_plane(&plane, 0.0, 4.0);
     let places = world
         .face(top)
         .crossings(&through_corner, &pcurve, 0.0, 4.0, LINEAR_RESOLUTION)
@@ -904,7 +919,7 @@ fn a_curve_that_begins_on_a_lane_within_its_tolerance_crosses_it_from_its_start(
     };
     let (sine, cosine) = pm_numerics::sin_cos(20f64.to_radians());
     let line = Curve::Line(Line::new(Vec3::new(0.5, -2e-4, 1.0), Vec3::new(cosine, sine, 0.0)));
-    let pcurve = line.on_plane(&plane);
+    let (pcurve, _) = line.on_plane(&plane, 0.0, 0.5);
     let places = world
         .face(top)
         .crossings(&line, &pcurve, 0.0, 0.5, LINEAR_RESOLUTION)
@@ -936,7 +951,7 @@ fn a_ring_on_the_rim_of_a_face_meets_its_lane_all_round() {
     };
     let places = world
         .face(bottom)
-        .crossings(&curve, &curve.on_plane(&plane), 0.0, TAU, LINEAR_RESOLUTION)
+        .crossings(&curve, &curve.on_plane(&plane, 0.0, TAU).0, 0.0, TAU, LINEAR_RESOLUTION)
         .expect("two circles");
     assert_eq!(places.len(), 1, "{places:?}");
     assert_eq!(places[0].lanes.len(), 1);
@@ -1306,7 +1321,10 @@ fn polygon_sheet(world: &mut World, loops: &[&[(f64, f64)]]) -> FaceId {
                     LaneSpec {
                         edge,
                         direction: Direction::Along,
-                        pcurve: world.edge(edge).curve().on_plane(&plane),
+                        pcurve: {
+                            let e = world.edge(edge);
+                            e.curve().on_plane(&plane, e.t0(), e.t1()).0
+                        },
                     }
                 })
                 .collect();
@@ -2076,8 +2094,8 @@ fn a_known_branch_comes_back_as_a_piece_marked_known() {
         panic!("planar faces");
     };
     let known = pm_geometric_algorithms::IntersectionBranch {
-        pcurve_a: curve.on_plane(&pa),
-        pcurve_b: curve.on_plane(&pb),
+        pcurve_a: curve.on_plane(&pa, edge.t0(), edge.t1()).0,
+        pcurve_b: curve.on_plane(&pb, edge.t0(), edge.t1()).0,
         curve: curve.clone(),
         t0: edge.t0(),
         t1: edge.t1(),
@@ -2143,7 +2161,7 @@ fn faces_whose_boxes_miss_by_rounding_are_searched_along_their_known_edge() {
         panic!("a planar top");
     };
     let known = pm_geometric_algorithms::IntersectionBranch {
-        pcurve_a: curve.on_plane(&pa),
+        pcurve_a: curve.on_plane(&pa, edge.t0(), edge.t1()).0,
         pcurve_b: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
         curve: curve.clone(),
         t0: edge.t0(),
@@ -2258,7 +2276,10 @@ fn square_sheet(world: &mut World) -> BodyId {
             LaneSpec {
                 edge,
                 direction: Direction::Along,
-                pcurve: world.edge(edge).curve().on_plane(&plane),
+                pcurve: {
+                    let e = world.edge(edge);
+                    e.curve().on_plane(&plane, e.t0(), e.t1()).0
+                },
             }
         })
         .collect();
