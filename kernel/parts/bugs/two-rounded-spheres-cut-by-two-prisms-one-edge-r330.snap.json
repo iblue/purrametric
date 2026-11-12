@@ -6,7 +6,7 @@
     "name": "Fillet 25",
     "error": "Operation.Blend.TooBig"
   },
-  "hash": "227c396f6ac96906",
+  "hash": "7436811089ab6421",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -16,12 +16,12 @@
       "edges": 15,
       "vertices": 10,
       "genus": 0,
-      "volume": 1002727.0802201427,
-      "area": 69514.91348116391,
+      "volume": 1002727.0802201561,
+      "area": 69514.91348116532,
       "centroid": [
-        -26.938488290086937,
-        -82.83496505733123,
-        54.958530739355815
+        -26.938488290086674,
+        -82.83496505733063,
+        54.958530739355865
       ],
       "min": [
         -78.12709814413807,
@@ -142,22 +142,23 @@
     {
       "feature": "Extrude 5",
       "counters": {
+        "BandParts": 1,
         "CandidatePairs": 23,
-        "Classifications": 49,
-        "CurveEvaluations": 22226,
+        "Classifications": 45,
+        "CurveEvaluations": 22128,
         "CurveSurfaceIntersections": 20,
         "FaceIntersections": 8,
         "Fits": 2,
-        "IsolationParts": 3538,
+        "IsolationParts": 3577,
         "LeafCopies": 16,
         "MarchingSteps": 112,
-        "NewtonSolves": 928,
-        "NewtonSteps": 699,
-        "Projections": 1534,
-        "QuadratureIntervals": 375,
-        "RootSteps": 1588,
+        "NewtonSolves": 923,
+        "NewtonSteps": 694,
+        "Projections": 1541,
+        "QuadratureIntervals": 371,
+        "RootSteps": 1558,
         "SubdivisionPairs": 76,
-        "SurfaceEvaluations": 23941,
+        "SurfaceEvaluations": 23713,
         "SurfaceIntersections": 8
       }
     },
@@ -165,12 +166,12 @@
       "feature": "Fillet 25",
       "counters": {
         "Classifications": 35,
-        "CurveEvaluations": 13911,
-        "NewtonSolves": 593,
-        "NewtonSteps": 352,
-        "Projections": 1482,
-        "RootSteps": 738,
-        "SurfaceEvaluations": 10551
+        "CurveEvaluations": 14342,
+        "NewtonSolves": 622,
+        "NewtonSteps": 400,
+        "Projections": 1480,
+        "RootSteps": 716,
+        "SurfaceEvaluations": 9822
       }
     }
   ]
