@@ -6,7 +6,7 @@
     "name": "Fillet 22",
     "error": "Operation.Blend.NoCap"
   },
-  "hash": "1fcecb4d3a117a47",
+  "hash": "42762901aa020e9c",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -78,7 +78,7 @@
       "counters": {
         "CandidatePairs": 56,
         "Classifications": 219,
-        "CurveEvaluations": 6132,
+        "CurveEvaluations": 6076,
         "CurveSurfaceIntersections": 43,
         "FaceIntersections": 9,
         "IsolationParts": 2970,
@@ -86,9 +86,9 @@
         "MarchingSteps": 112,
         "NewtonSolves": 256,
         "NewtonSteps": 334,
-        "Projections": 1552,
+        "Projections": 1541,
         "QuadratureIntervals": 706,
-        "RootSteps": 1854,
+        "RootSteps": 693,
         "SubdivisionPairs": 89,
         "SurfaceEvaluations": 3380,
         "SurfaceIntersections": 9
@@ -109,7 +109,7 @@
         "BandParts": 98,
         "CandidatePairs": 109,
         "Classifications": 260,
-        "CurveEvaluations": 13310,
+        "CurveEvaluations": 12564,
         "CurveSurfaceIntersections": 95,
         "FaceIntersections": 17,
         "IsolationParts": 4914,
@@ -118,11 +118,11 @@
         "NewtonSolves": 663,
         "NewtonSteps": 708,
         "NotConverged": 2,
-        "Projections": 2717,
+        "Projections": 2539,
         "QuadratureIntervals": 2477,
-        "RootSteps": 2311,
+        "RootSteps": 1034,
         "SubdivisionPairs": 90,
-        "SurfaceEvaluations": 5014,
+        "SurfaceEvaluations": 5018,
         "SurfaceIntersections": 17
       }
     },
@@ -131,16 +131,16 @@
       "counters": {
         "BlendSections": 2584,
         "Classifications": 109,
-        "CurveEvaluations": 625094,
+        "CurveEvaluations": 615115,
         "Fits": 37,
         "MarchingSteps": 56,
-        "NewtonSolves": 10747,
-        "NewtonSteps": 26720,
+        "NewtonSolves": 10547,
+        "NewtonSteps": 26181,
         "NotConverged": 926,
-        "Projections": 9441,
+        "Projections": 9124,
         "QuadratureIntervals": 50,
-        "RootSteps": 1940,
-        "SurfaceEvaluations": 275766
+        "RootSteps": 1206,
+        "SurfaceEvaluations": 271624
       }
     }
   ]

@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "5876d2d895a96859",
+  "hash": "5ec4093a4d3f9fb2",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -16,9 +16,9 @@
       "volume": 13154106.469465766,
       "area": 505907.5420030484,
       "centroid": [
-        0.0029689901476505076,
-        -183.15853219252324,
-        -0.5974207987977881
+        0.0029689901476624703,
+        -183.15853219252318,
+        -0.5974207987977853
       ],
       "min": [
         -282.5337635011205,
@@ -76,7 +76,7 @@
       "counters": {
         "CandidatePairs": 10,
         "Classifications": 65,
-        "CurveEvaluations": 47687,
+        "CurveEvaluations": 47139,
         "CurveSurfaceIntersections": 61,
         "FaceIntersections": 3,
         "IsolationParts": 5768,
@@ -85,11 +85,11 @@
         "NewtonSolves": 1448,
         "NewtonSteps": 2559,
         "NotConverged": 57,
-        "Projections": 2320,
+        "Projections": 2163,
         "QuadratureIntervals": 61,
-        "RootSteps": 834,
+        "RootSteps": 530,
         "SubdivisionPairs": 151,
-        "SurfaceEvaluations": 21240,
+        "SurfaceEvaluations": 21066,
         "SurfaceIntersections": 3
       }
     },
@@ -98,20 +98,20 @@
       "counters": {
         "BlendSections": 227,
         "Classifications": 25,
-        "CurveEvaluations": 1100173,
+        "CurveEvaluations": 1098322,
         "CurveSurfaceIntersections": 10,
         "Fits": 7,
         "IsolationParts": 164,
         "LeafCopies": 26,
         "MarchingSteps": 136,
-        "NewtonSolves": 31507,
-        "NewtonSteps": 49006,
+        "NewtonSolves": 31427,
+        "NewtonSteps": 48871,
         "NotConverged": 239,
-        "Projections": 167503,
+        "Projections": 167284,
         "QuadratureIntervals": 297,
-        "RootSteps": 658,
+        "RootSteps": 389,
         "SubdivisionPairs": 2665,
-        "SurfaceEvaluations": 450097,
+        "SurfaceEvaluations": 449005,
         "SurfaceIntersections": 2,
         "UncertainRegions": 1
       }

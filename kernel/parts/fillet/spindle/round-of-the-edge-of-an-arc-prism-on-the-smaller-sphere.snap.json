@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "815d51db187d15ee",
+  "hash": "09c1dbe3ad63c497",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 6,
       "vertices": 4,
       "genus": 0,
-      "volume": 2857511.2192889373,
-      "area": 115798.43292159248,
+      "volume": 2857511.219288937,
+      "area": 115798.43292159251,
       "centroid": [
-        4.690139292565232e-11,
+        4.6899813785188094e-11,
         -69.21918389255413,
-        14.627247370033764
+        14.627247370033757
       ],
       "min": [
         -78.12709814413807,
@@ -81,7 +81,7 @@
       "counters": {
         "CandidatePairs": 6,
         "Classifications": 11,
-        "CurveEvaluations": 7389,
+        "CurveEvaluations": 7210,
         "CurveSurfaceIntersections": 2,
         "FaceIntersections": 4,
         "IsolationParts": 1298,
@@ -89,9 +89,9 @@
         "MarchingSteps": 250,
         "NewtonSolves": 565,
         "NewtonSteps": 611,
-        "Projections": 382,
+        "Projections": 358,
         "QuadratureIntervals": 1946,
-        "RootSteps": 244,
+        "RootSteps": 124,
         "SubdivisionPairs": 90,
         "SurfaceEvaluations": 7521,
         "SurfaceIntersections": 4
@@ -102,19 +102,19 @@
       "counters": {
         "BlendSections": 311,
         "Classifications": 15,
-        "CurveEvaluations": 27692,
+        "CurveEvaluations": 25564,
         "CurveSurfaceIntersections": 6,
         "Fits": 5,
         "IsolationParts": 152,
         "LeafCopies": 9,
         "MarchingSteps": 128,
-        "NewtonSolves": 1147,
-        "NewtonSteps": 1154,
-        "Projections": 1384,
-        "QuadratureIntervals": 641,
-        "RootSteps": 1198,
+        "NewtonSolves": 1061,
+        "NewtonSteps": 1026,
+        "Projections": 1090,
+        "QuadratureIntervals": 643,
+        "RootSteps": 438,
         "SubdivisionPairs": 232,
-        "SurfaceEvaluations": 44662,
+        "SurfaceEvaluations": 43243,
         "SurfaceIntersections": 1
       }
     }

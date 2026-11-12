@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "541d6bb22f1d7852",
+  "hash": "31a5f5e7339096a2",
   "bodies": [
     {
       "name": "Sweep 2 · Body()",
@@ -13,17 +13,17 @@
       "edges": 21,
       "vertices": 14,
       "genus": 0,
-      "volume": 2603491.407353428,
+      "volume": 2603491.4073534277,
       "area": 244684.12729750882,
       "centroid": [
         -344.95857410572427,
-        -52.86647164909461,
-        14.6013248718425
+        -52.866471649094606,
+        14.601324871842497
       ],
       "min": [
         -695.3155382770098,
         -303.2189075594235,
-        -4.3939331064016915
+        -4.393933106892399
       ],
       "max": [
         4.368945764908761e-19,
@@ -74,7 +74,7 @@
       "counters": {
         "CandidatePairs": 51,
         "Classifications": 218,
-        "CurveEvaluations": 9452,
+        "CurveEvaluations": 9404,
         "CurveSurfaceIntersections": 35,
         "FaceIntersections": 7,
         "IsolationParts": 4079,
@@ -84,7 +84,7 @@
         "NewtonSteps": 469,
         "Projections": 2091,
         "QuadratureIntervals": 1004,
-        "RootSteps": 1538,
+        "RootSteps": 922,
         "SubdivisionPairs": 188,
         "SurfaceEvaluations": 4766,
         "SurfaceIntersections": 7
@@ -95,20 +95,20 @@
       "counters": {
         "BlendSections": 490,
         "Classifications": 21,
-        "CurveEvaluations": 27682,
+        "CurveEvaluations": 25643,
         "CurveSurfaceIntersections": 37,
         "Fits": 6,
         "IsolationParts": 252,
         "LeafCopies": 23,
         "MarchingSteps": 260,
-        "NewtonSolves": 1391,
-        "NewtonSteps": 1820,
+        "NewtonSolves": 1316,
+        "NewtonSteps": 1670,
         "NotConverged": 3,
-        "Projections": 1139,
+        "Projections": 1010,
         "QuadratureIntervals": 1195,
-        "RootSteps": 744,
+        "RootSteps": 332,
         "SubdivisionPairs": 1008,
-        "SurfaceEvaluations": 59231,
+        "SurfaceEvaluations": 57564,
         "SurfaceIntersections": 1
       }
     }

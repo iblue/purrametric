@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "7f57f5b9398ac63d",
+  "hash": "2482e1d921688074",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 21,
       "vertices": 14,
       "genus": 0,
-      "volume": 5884474.454736159,
+      "volume": 5884474.454736158,
       "area": 211483.89377331975,
       "centroid": [
-        -19.507447296276244,
-        -23.197039955680047,
-        53.15073966299386
+        -19.507447296276247,
+        -23.197039955680054,
+        53.15073966299384
       ],
       "min": [
         -101.77747703524295,
@@ -86,7 +86,7 @@
       "counters": {
         "CandidatePairs": 15,
         "Classifications": 37,
-        "CurveEvaluations": 18640,
+        "CurveEvaluations": 18475,
         "CurveSurfaceIntersections": 13,
         "FaceIntersections": 6,
         "Fits": 2,
@@ -95,9 +95,9 @@
         "MarchingSteps": 80,
         "NewtonSolves": 386,
         "NewtonSteps": 269,
-        "Projections": 1007,
+        "Projections": 971,
         "QuadratureIntervals": 3464,
-        "RootSteps": 338,
+        "RootSteps": 244,
         "SubdivisionPairs": 66,
         "SurfaceEvaluations": 38854,
         "SurfaceIntersections": 6
@@ -108,20 +108,20 @@
       "counters": {
         "BandParts": 29,
         "Classifications": 61,
-        "CurveEvaluations": 35412,
+        "CurveEvaluations": 33415,
         "CurveSurfaceIntersections": 77,
         "Fits": 6,
         "IsolationParts": 9360,
         "LeafCopies": 15,
         "MarchingSteps": 367,
-        "NewtonSolves": 1347,
-        "NewtonSteps": 1134,
+        "NewtonSolves": 1282,
+        "NewtonSteps": 1048,
         "NotConverged": 5,
-        "Projections": 2524,
+        "Projections": 2181,
         "QuadratureIntervals": 1305,
-        "RootSteps": 3337,
+        "RootSteps": 1430,
         "SubdivisionPairs": 352,
-        "SurfaceEvaluations": 108937,
+        "SurfaceEvaluations": 108181,
         "SurfaceIntersections": 11
       }
     },
@@ -130,19 +130,19 @@
       "counters": {
         "BandParts": 25,
         "Classifications": 24,
-        "CurveEvaluations": 43898,
+        "CurveEvaluations": 43335,
         "CurveSurfaceIntersections": 64,
         "IsolationParts": 30707,
         "LeafCopies": 9,
         "MarchingSteps": 104,
-        "NewtonSolves": 486,
-        "NewtonSteps": 455,
+        "NewtonSolves": 461,
+        "NewtonSteps": 430,
         "NotConverged": 2,
-        "Projections": 1182,
+        "Projections": 1130,
         "QuadratureIntervals": 1065,
-        "RootSteps": 1987,
+        "RootSteps": 959,
         "SubdivisionPairs": 622,
-        "SurfaceEvaluations": 15670,
+        "SurfaceEvaluations": 15208,
         "SurfaceIntersections": 6
       }
     }

@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "9b5176fb19bfd7dd",
+  "hash": "31c178ea9a99a832",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 18,
       "vertices": 12,
       "genus": 0,
-      "volume": 5885958.747875783,
-      "area": 211411.4683930952,
+      "volume": 5885958.747875784,
+      "area": 211411.46839309516,
       "centroid": [
-        -19.50253216281365,
-        -23.197910651561894,
-        53.16174420622903
+        -19.502532162813655,
+        -23.197910651561877,
+        53.161744206229045
       ],
       "min": [
         -101.77747703524295,
@@ -85,7 +85,7 @@
       "counters": {
         "CandidatePairs": 15,
         "Classifications": 37,
-        "CurveEvaluations": 18640,
+        "CurveEvaluations": 18475,
         "CurveSurfaceIntersections": 13,
         "FaceIntersections": 6,
         "Fits": 2,
@@ -94,9 +94,9 @@
         "MarchingSteps": 80,
         "NewtonSolves": 386,
         "NewtonSteps": 269,
-        "Projections": 1007,
+        "Projections": 971,
         "QuadratureIntervals": 3464,
-        "RootSteps": 338,
+        "RootSteps": 244,
         "SubdivisionPairs": 66,
         "SurfaceEvaluations": 38854,
         "SurfaceIntersections": 6
@@ -107,20 +107,20 @@
       "counters": {
         "BandParts": 27,
         "Classifications": 63,
-        "CurveEvaluations": 36528,
+        "CurveEvaluations": 34734,
         "CurveSurfaceIntersections": 88,
         "Fits": 6,
         "IsolationParts": 10711,
         "LeafCopies": 15,
         "MarchingSteps": 367,
-        "NewtonSolves": 1232,
-        "NewtonSteps": 1022,
+        "NewtonSolves": 1216,
+        "NewtonSteps": 1006,
         "NotConverged": 8,
-        "Projections": 2835,
+        "Projections": 2327,
         "QuadratureIntervals": 1339,
-        "RootSteps": 3684,
+        "RootSteps": 1487,
         "SubdivisionPairs": 384,
-        "SurfaceEvaluations": 118486,
+        "SurfaceEvaluations": 118197,
         "SurfaceIntersections": 11
       }
     }

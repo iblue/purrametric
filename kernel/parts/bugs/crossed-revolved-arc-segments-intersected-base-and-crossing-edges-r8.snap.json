@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "04b06c1a9174cd20",
+  "hash": "d20ecf84e6f872d1",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -14,7 +14,7 @@
       "vertices": 10,
       "genus": 0,
       "volume": 656375.0411294145,
-      "area": 54863.344758970445,
+      "area": 54863.34475897044,
       "centroid": [
         -13.565643868362512,
         -67.2212409360923,
@@ -23,7 +23,7 @@
       "min": [
         -124.68760445946579,
         -238.09515722897484,
-        -4.767604415464318
+        -4.767604415464307
       ],
       "max": [
         70.82126017303698,
@@ -70,7 +70,7 @@
       "counters": {
         "CandidatePairs": 56,
         "Classifications": 219,
-        "CurveEvaluations": 6132,
+        "CurveEvaluations": 6076,
         "CurveSurfaceIntersections": 43,
         "FaceIntersections": 9,
         "IsolationParts": 2970,
@@ -78,9 +78,9 @@
         "MarchingSteps": 112,
         "NewtonSolves": 256,
         "NewtonSteps": 334,
-        "Projections": 1552,
+        "Projections": 1541,
         "QuadratureIntervals": 706,
-        "RootSteps": 1854,
+        "RootSteps": 693,
         "SubdivisionPairs": 89,
         "SurfaceEvaluations": 3380,
         "SurfaceIntersections": 9
@@ -92,20 +92,20 @@
         "BandParts": 22,
         "BlendSections": 194,
         "Classifications": 69,
-        "CurveEvaluations": 34047,
+        "CurveEvaluations": 29528,
         "CurveSurfaceIntersections": 40,
         "Fits": 5,
         "IsolationParts": 1181,
         "LeafCopies": 17,
         "MarchingSteps": 633,
-        "NewtonSolves": 3586,
-        "NewtonSteps": 4474,
+        "NewtonSolves": 3396,
+        "NewtonSteps": 4135,
         "NotConverged": 5,
-        "Projections": 3255,
+        "Projections": 2843,
         "QuadratureIntervals": 1163,
-        "RootSteps": 3547,
+        "RootSteps": 1990,
         "SubdivisionPairs": 377,
-        "SurfaceEvaluations": 42747,
+        "SurfaceEvaluations": 39813,
         "SurfaceIntersections": 3
       }
     }
