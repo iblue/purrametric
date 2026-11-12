@@ -804,9 +804,13 @@ impl Surface {
     /// in u ([`BlendSurface::data_range`]), beyond which it has no points; and where a surface built on curves reaches
     /// an end beyond which such a curve is not evaluated ([`crate::CurveEval::held_range`], e.g. the data of an
     /// intersection): an extrusion in u by its profile, a sweep in u by its profile and in v by its spine, a loft in u
-    /// by its sections and a guided loft besides in v by its guides; empty where such a curve is held nowhere (a curve
-    /// on a surface whose held range nothing proves). The analytic surfaces evaluate beyond every end of a range, as
-    /// does every surface on curves that do; for them `b` comes back with every bit.
+    /// by its sections and a guided loft besides in v by its guides. The analytic surfaces evaluate beyond every end of
+    /// a range, as does every surface on curves that do; for them `b` comes back with every bit.
+    ///
+    /// An empty box means that the surface is provably evaluated nowhere in `b`. It arises only from a curve on a
+    /// surface the surface is built on, whose held range nothing proves ([`crate::CurveEval::held_range`] empty: no
+    /// place of its curve in the parameter plane lies in the held box of its own surface where it is asked); whoever
+    /// takes the box checks it for that before using it.
     ///
     /// Not the same question as [`SurfaceEval::domain`]: its reasons say why a range ends, not whether the surface is
     /// evaluated beyond ([`crate::DomainLimit::Pole`] ends a cone, which goes on beyond its apex, and a NURBS surface,
