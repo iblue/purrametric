@@ -20,7 +20,7 @@ num.newton | 2 unknowns, target 8.08e-9
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8079
 ssi.guide | ahead: 13 nodes, step width 0.364 .. 0.874, ended by Boundary(7.004405758412121, None)
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.branch | branch 0: intersection of plane and cone r=4 half angle=0.7853981633974483 over [0.0000, 7.0044], closed: false, seed 0 from its start
+ssi.branch | branch 0: nurbs degree 5 with 42 points over [0.0000, 7.0044], closed: false, seed 0 from its start
 ssi.skip | start at [4.999999999999999, 0.0, 10.0] lies on a branch already traced
 ssi.skip | start at [8.3166247903554, 0.0, 11.0] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
@@ -36,9 +36,9 @@ ssi.clean | 4 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 8.08e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8079
-ssi.guide | ahead: 13 nodes, step width 0.364 .. 0.874, ended by Boundary(7.004405758412118, None)
+ssi.guide | ahead: 13 nodes, step width 0.364 .. 0.874, ended by Boundary(7.004405758412119, None)
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.branch | branch 0: intersection of plane and cone r=4 half angle=0.7853981633974483 over [0.0000, 7.0044], closed: false, seed 0 from its start
+ssi.branch | branch 0: nurbs degree 5 with 42 points over [0.0000, 7.0044], closed: false, seed 0 from its start
 ssi.skip | start at [10.0, 5.0, 10.0] lies on a branch already traced
 ssi.skip | start at [10.0, 8.3166247903554, 11.0] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
@@ -56,7 +56,7 @@ num.newton | 2 unknowns, target 8.08e-9
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8079
 ssi.guide | ahead: 13 nodes, step width 0.364 .. 0.874, ended by Boundary(7.004405758412118, None)
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.branch | branch 0: intersection of plane and cone r=4 half angle=0.7853981633974483 over [0.0000, 7.0044], closed: false, seed 0 from its start
+ssi.branch | branch 0: nurbs degree 5 with 42 points over [0.0000, 7.0044], closed: false, seed 0 from its start
 ssi.skip | start at [5.0, 10.0, 10.0] lies on a branch already traced
 ssi.skip | start at [1.6833752096445997, 10.0, 11.0] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
@@ -72,9 +72,9 @@ ssi.clean | 4 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 8.08e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8079
-ssi.guide | ahead: 13 nodes, step width 0.364 .. 0.874, ended by Boundary(7.004405758412119, None)
+ssi.guide | ahead: 13 nodes, step width 0.364 .. 0.874, ended by Boundary(7.004405758412118, None)
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.branch | branch 0: intersection of plane and cone r=4 half angle=0.7853981633974483 over [0.0000, 7.0044], closed: false, seed 0 from its start
+ssi.branch | branch 0: nurbs degree 5 with 42 points over [0.0000, 7.0044], closed: false, seed 0 from its start
 ssi.skip | start at [0.0, 5.000000000000001, 10.0] lies on a branch already traced
 ssi.skip | start at [0.0, 1.6833752096446002, 11.0] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []

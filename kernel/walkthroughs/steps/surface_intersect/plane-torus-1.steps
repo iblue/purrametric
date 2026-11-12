@@ -54,12 +54,12 @@ num.newton | 2 unknowns, target 5.00e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.5000
 ssi.guide | ahead: 71 nodes, step width 0.162 .. 8.691, ended by Loop
-ssi.branch | branch 0: intersection of plane and torus R=20 r=6 over [0.0000, 61.8798], closed: true, seed 0 from its start
+ssi.branch | branch 0: nurbs degree 5 with 240 points, periodic over [0.0000, 61.8798], closed: true, seed 0 from its start
 num.newton | 2 unknowns, target 5.00e-9
 0: |r| = 1.776e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.5000
 ssi.guide | ahead: 75 nodes, step width 0.185 .. 8.975, ended by Loop
-ssi.branch | branch 1: intersection of plane and torus R=20 r=6 over [0.0000, 61.8796], closed: true, seed 0 from its start
+ssi.branch | branch 1: nurbs degree 5 with 249 points, periodic over [0.0000, 61.8796], closed: true, seed 0 from its start
 ssi.skip | start at [14.376444315037297, 14.376444315037295, -5.990842918517945] lies on a branch already traced
 ssi.skip | start at [14.376444315037297, -14.376444315037304, -5.990842918517945] lies on a branch already traced
 ssi.skip | start at [13.601237742295188, 11.332889571887014, -5.543277195067719] lies on a branch already traced

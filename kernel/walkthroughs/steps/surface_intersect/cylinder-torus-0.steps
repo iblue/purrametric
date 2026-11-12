@@ -573,7 +573,7 @@ num.newton | 2 unknowns, target 9.93e-9
 0: |r| = 3.402e-13
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9928
 ssi.guide | ahead: 118 nodes, step width 0.368 .. 0.652, ended by Loop
-ssi.branch | branch 0: intersection of cylinder r=5 and torus R=20 r=6 over [0.0000, 57.9781], closed: true, seed 0 from its start
+ssi.branch | branch 0: nurbs degree 5 with 351 points, periodic over [0.0000, 57.9781], closed: true, seed 0 from its start
 ssi.skip | start at [15.192630687602334, 4.180711100441224, 4.242640687119286] lies on a branch already traced
 ssi.skip | start at [15.192630687602335, -4.180711100441223, 4.242640687119286] lies on a branch already traced
 ssi.skip | start at [13.291039429213575, -4.398666944778846, 7.347880794884119e-16] lies on a branch already traced

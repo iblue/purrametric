@@ -80,7 +80,7 @@ num.newton | 4 unknowns, target 9.99e-9
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9992
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.guide | behind: 6 nodes, step width 1.158 .. 3.009, ended by Boundary(-10.049122858923289, None)
-ssi.branch | branch 0: intersection of nurbs surface degree (3, 3) with 6 × 6 points and nurbs surface degree (3, 3) with 6 × 6 points over [-10.0491, 0.0000], closed: false, seed 0 from its start
+ssi.branch | branch 0: nurbs degree 5 with 72 points over [-10.0491, 0.0000], closed: false, seed 0 from its start
 ssi.skip | start at [5.000000000000008, -1.0297897833410777e-22, 0.04287519419969696] lies on a branch already traced
 ssi.skip | start at [5.015305533320726, 6.166666666666666, -0.03255504275231498] lies on a branch already traced
 ssi.skip | start at [5.253410543947846, 2.3541666666666665, -0.0006736432464957334] lies on a branch already traced

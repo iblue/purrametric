@@ -43,7 +43,7 @@ num.newton | 2 unknowns, target 7.45e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.7454
 ssi.guide | ahead: 81 nodes, step width 0.144 .. 4.358, ended by Loop
-ssi.branch | branch 0: intersection of plane and torus R=20 r=6 over [0.0000, 60.6298], closed: true, seed 0 from its start
+ssi.branch | branch 0: nurbs degree 5 with 261 points, periodic over [0.0000, 60.6298], closed: true, seed 0 from its start
 ssi.skip | start at [25.298039881242673, 5.0320930028429816, 1.559977401904181] lies on a branch already traced
 ssi.skip | start at [25.298039881242666, -5.032093002842994, 1.5599774019041837] lies on a branch already traced
 ssi.skip | start at [23.465299273027938, 9.7196452040317, 2.618110685411715] lies on a branch already traced

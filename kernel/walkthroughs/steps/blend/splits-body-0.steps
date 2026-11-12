@@ -416,7 +416,7 @@ num.newton | 2 unknowns, target 9.98e-9
 0: |r| = 4.974e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9978
 ssi.guide | ahead: 74 nodes, step width 2.154 .. 7.189, ended by Loop
-ssi.branch | branch 0: intersection of cylinder r=36 and sphere r=71.80119538446195 over [0.0000, 314.0380], closed: true, seed 0 from its start
+ssi.branch | branch 0: nurbs degree 5 with 219 points, periodic over [0.0000, 314.0380], closed: true, seed 0 from its start
 ssi.skip | start at [-54.38939867435837, -46.599131364963604, 5.0720731964599555] lies on a branch already traced
 ssi.skip | start at [-50.47367460524137, 50.72592056315299, 5.890739639687474] lies on a branch already traced
 ssi.skip | start at [-44.14282139162951, -56.27802967755368, -6.2933579142428036] lies on a branch already traced
@@ -895,7 +895,7 @@ num.newton | 2 unknowns, target 9.11e-9
 0: |r| = 6.395e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9109
 ssi.guide | ahead: 69 nodes, step width 1.557 .. 7.172, ended by Loop
-ssi.branch | branch 0: intersection of cylinder r=36 and sphere r=78.12709814413807 over [0.0000, 243.4059], closed: true, seed 0 from its start
+ssi.branch | branch 0: nurbs degree 5 with 216 points, periodic over [0.0000, 243.4059], closed: true, seed 0 from its start
 ssi.skip | start at [-62.10913880886888, -141.5875942440317, 5.561676315705345] lies on a branch already traced
 ssi.skip | start at [-55.98281923504409, -60.845571313956974, 5.561676315705345] lies on a branch already traced
 ssi.skip | start at [-55.46282735387855, -60.41922625058258, 5.247879325670503] lies on a branch already traced
