@@ -195,13 +195,26 @@ impl Axis<'_> {
             return (t0, t1);
         }
         let (lo, hi) = self.range();
-        let reason = "a range against an end of the knots that holds it, which a tie leaves where it is";
+        let after_lo = |t: f64| {
+            larger_exact(
+                t,
+                lo,
+                "a range against the start of the knots that holds it, which a tie leaves where it is",
+            )
+        };
+        let before_hi = |t: f64| {
+            smaller_exact(
+                t,
+                hi,
+                "a range against the end of the knots that holds it, which a tie leaves where it is",
+            )
+        };
         let (mut a, mut b) = (t0, t1);
         if self.transition[End::Min.index()].is_none() {
-            (a, b) = (larger_exact(a, lo, reason), larger_exact(b, lo, reason));
+            (a, b) = (after_lo(a), after_lo(b));
         }
         if self.transition[End::Max.index()].is_none() {
-            (a, b) = (smaller_exact(a, hi, reason), smaller_exact(b, hi, reason));
+            (a, b) = (before_hi(a), before_hi(b));
         }
         (a, b)
     }
