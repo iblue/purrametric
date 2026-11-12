@@ -123,6 +123,16 @@ impl ExtrusionSurface {
     pub fn direction(&self) -> Vec3 {
         self.direction
     }
+
+    /// The box `b` cut in u at the ends beyond which the profile is not evaluated ([`CurveEval::held_range`], e.g.
+    /// the data of an intersection), the ends beyond which the surface is not ([`crate::Surface::held_at_ends`]); in
+    /// v the surface goes on.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn held_at_ends(&self, b: Box2) -> Box2 {
+        b.intersection(&ParameterAxis::U.band(self.profile.held_range()))
+    }
 }
 
 impl SurfaceEval for ExtrusionSurface {

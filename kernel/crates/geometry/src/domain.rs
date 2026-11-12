@@ -88,6 +88,20 @@ impl ParameterAxis {
             ParameterAxis::V => ParameterAxis::U,
         }
     }
+
+    /// The band of the parameter plane over `range` in this parameter, unbounded in the other: e.g. to cut a box at the
+    /// ends of a curve whose parameter is this one ([`Surface::held_at_ends`]); intersected with a box, it keeps every
+    /// bit of the sides it does not cut.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn band(self, range: Range) -> Box2 {
+        let (lo, hi) = range.ends();
+        match self {
+            ParameterAxis::U => Box2::new(Vec2::new(lo, f64::NEG_INFINITY), Vec2::new(hi, f64::INFINITY)),
+            ParameterAxis::V => Box2::new(Vec2::new(f64::NEG_INFINITY, lo), Vec2::new(f64::INFINITY, hi)),
+        }
+    }
 }
 
 /// A side of the parameter range of a surface, in the order of the limits of [`Domain`].
@@ -335,8 +349,9 @@ impl Surface {
     }
 
     /// The bounds of a search that starts at `uv`, e.g. a Newton on the surface: where the surface ends within the
-    /// window of the search ([`Surface::search_window`], [`Domain::bounds`]), at every pole of a NURBS surface and at
-    /// the ends of the data of a blend surface ([`Surface::held_at_ends`]); unbounded elsewhere.
+    /// window of the search ([`Surface::search_window`], [`Domain::bounds`]), and at every end beyond which the surface
+    /// is not evaluated ([`Surface::held_at_ends`]: a pole of a NURBS surface, an end of the data of a blend surface or
+    /// of a curve a surface is built on); unbounded elsewhere.
     ///
     /// Decision: the ends beyond which a surface is not evaluated bind wherever they lie, the poles of a NURBS surface
     /// and the ends of the data of a blend surface, beyond which its evaluation is a violated precondition. An end

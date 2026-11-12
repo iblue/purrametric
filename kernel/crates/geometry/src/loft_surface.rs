@@ -1235,6 +1235,29 @@ impl LoftSection {
             map: self.map,
         }
     }
+
+    /// The range of u beyond which the section is not evaluated: the ends of the curve beyond which it is not
+    /// ([`CurveEval::held_range`]) mapped back to u, unbounded where the curve goes on. An end of the curve beyond the
+    /// image of the regular range of the map is held at the end of that image ([`LoftSection::held`]), where the domain
+    /// of the section ends before it.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn held_range(&self) -> Range {
+        let held = self.curve.held_range();
+        let back = |t: f64, beyond: f64| {
+            if t.is_finite() {
+                self.map.inverse(self.held(t))
+            } else {
+                beyond
+            }
+        };
+        if self.map.is_increasing() {
+            Range::new(back(held.lo(), f64::NEG_INFINITY), back(held.hi(), f64::INFINITY))
+        } else {
+            Range::new(back(held.hi(), f64::NEG_INFINITY), back(held.lo(), f64::INFINITY))
+        }
+    }
 }
 
 /// The cardinal functions of the interpolation in v of a loft: Lⱼ(vᵢ) = δᵢⱼ at the nodes v₀ < … < vₙ, as B-spline
@@ -1840,6 +1863,17 @@ impl LoftSurface {
             }
         }
         d
+    }
+
+    /// The box `b` cut in u at the ends beyond which a section is not evaluated ([`LoftSection::held_range`]), the
+    /// ends beyond which the surface is not ([`crate::Surface::held_at_ends`]); in v the weights go on.
+    ///
+    /// # Cost
+    /// O(sections).
+    pub fn held_at_ends(&self, b: Box2) -> Box2 {
+        self.sections.iter().fold(b, |b, section| {
+            b.intersection(&ParameterAxis::U.band(section.held_range()))
+        })
     }
 }
 

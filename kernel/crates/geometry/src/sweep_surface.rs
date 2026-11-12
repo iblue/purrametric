@@ -602,6 +602,17 @@ impl SweepSurface {
         let start = self.motion.start();
         start.x() * q.x + start.y() * q.y + start.z() * q.z
     }
+
+    /// The box `b` cut at the ends beyond which the surface is not evaluated ([`crate::Surface::held_at_ends`]): in u
+    /// where the profile is not ([`CurveEval::held_range`]), in v where the spine is not (e.g. the data of an
+    /// intersection); a closed spine repeats itself and holds nothing.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn held_at_ends(&self, b: Box2) -> Box2 {
+        b.intersection(&ParameterAxis::U.band(self.profile.held_range()))
+            .intersection(&ParameterAxis::V.band(self.motion.spine.held_range()))
+    }
 }
 
 impl SweepMotion {

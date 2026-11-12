@@ -703,7 +703,22 @@ impl Deviation {
 
     /// [`Deviation::regular_v`], found.
     fn regular_range_of_v(&self) -> (f64, f64) {
-        let (s_lo, s_hi) = self.chain.regular_range();
+        self.v_range_of(self.chain.regular_range())
+    }
+
+    /// The range of v beyond which the guide is not evaluated: that of its chain ([`CurveChain::held_range`]) mapped
+    /// to v by its run, as [`Deviation::regular_v`] maps its regular range.
+    ///
+    /// # Cost
+    /// Up to two inversions of the run.
+    fn held_v(&self) -> (f64, f64) {
+        self.v_range_of(self.chain.held_range().ends())
+    }
+
+    /// The range of v over which the parameter of the guide runs over [s_lo, s_hi] of its chain, each infinite end
+    /// unbounded: the run is monotone and runs on beyond the first and the last node along its tangent there (the
+    /// extension of the weights), so each finite end is reached at one v, inside by halving, beyond by the tangent.
+    fn v_range_of(&self, (s_lo, s_hi): (f64, f64)) -> (f64, f64) {
         let (v0, vn) = self.run.knots().range();
         let rising =
             compare_exact(self.run.eval(vn), self.run.eval(v0), "the ends of a monotone run") == Ordering::Greater;
@@ -1938,6 +1953,21 @@ impl GuidedLoftSurface {
             }
         }
         d
+    }
+
+    /// The box `b` cut at the ends beyond which the surface is not evaluated ([`crate::Surface::held_at_ends`]): in u
+    /// those of its loft ([`LoftSurface::held_at_ends`]), in v where a guide is not evaluated ([`CurveEval::held_range`]
+    /// of its chain, mapped to v by its run).
+    ///
+    /// # Cost
+    /// Per guide up to two inversions of its run.
+    pub fn held_at_ends(&self, b: Box2) -> Box2 {
+        self.deviations()
+            .iter()
+            .fold(self.loft.held_at_ends(b), |b, deviation| {
+                let (lo, hi) = deviation.held_v();
+                b.intersection(&ParameterAxis::V.band(Range::new(lo, hi)))
+            })
     }
 
     /// The deviations of the guides.

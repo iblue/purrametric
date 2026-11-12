@@ -386,11 +386,11 @@ impl Surface {
     ///
     /// Over the range of `breaks` the curve lies in the domain of the surface: its control points are held at the ends
     /// beyond which the surface is not evaluated ([`Surface::held_at_ends`]: the data of a blend surface, the poles of
-    /// a NURBS surface), and the curve lies in their convex hull; the deviation is measured on the held curve
-    /// ([`Nurbs::fit_held`]). Where `exact` runs along such an end, the cubic between exact points could otherwise
-    /// reach beyond it by its error: the curve of a cliff edge on a blend whose data end at the end of its edge reached
-    /// 3.8·10⁻¹⁰ beyond them, and the check of the sheet evaluated the blend there. Nothing moves on a surface without
-    /// such ends.
+    /// a NURBS surface, the ends of the data a surface on curves is built on), and the curve lies in their convex
+    /// hull; the deviation is measured on the held curve ([`Nurbs::fit_held`]). Where `exact` runs along such an end,
+    /// the cubic between exact points could otherwise reach beyond it by its error: the curve of a cliff edge on a
+    /// blend whose data end at the end of its edge reached 3.8·10⁻¹⁰ beyond them, and the check of the sheet evaluated
+    /// the blend there. Nothing moves on a surface without such ends.
     ///
     /// # Preconditions
     /// As for [`Nurbs::fit`]; `exact` gives places in the domain of the surface; with `winding`, exact(t + period) is
@@ -798,30 +798,34 @@ impl Surface {
             .map(|s| s.axis)
     }
 
-    /// The box `b` cut at the sides beyond which the surface is not evaluated: the sides of a NURBS surface that are
-    /// poles, which it does not continue, and the ends of the data of a blend surface in u
-    /// ([`BlendSurface::data_range`]), beyond which it has no points. The box of a curve in the parameter plane is
-    /// conservative by the parameter resolution; a range taken from it stays on the surface. Any other surface
-    /// evaluates beyond every end of a range.
+    /// The box `b` cut at the sides beyond which the surface is not evaluated: evaluating the surface within the
+    /// result, up to the parameter resolution at its sides, is always admissible, beyond them a violated precondition.
+    /// The sides of a NURBS surface that are poles, which it does not continue; the ends of the data of a blend surface
+    /// in u ([`BlendSurface::data_range`]), beyond which it has no points; and where a surface built on curves reaches
+    /// an end beyond which such a curve is not evaluated ([`crate::CurveEval::held_range`], e.g. the data of an
+    /// intersection): an extrusion in u by its profile, a sweep in u by its profile and in v by its spine, a loft in u
+    /// by its sections and a guided loft besides in v by its guides. The analytic surfaces evaluate beyond every end of
+    /// a range, as does every surface on curves that do; for them `b` comes back with every bit.
+    ///
+    /// Not the same question as [`SurfaceEval::domain`]: its reasons say why a range ends, not whether the surface is
+    /// evaluated beyond ([`crate::DomainLimit::Pole`] ends a cone, which goes on beyond its apex, and a NURBS surface,
+    /// which does not go on beyond its pole). The box of a curve in the parameter plane is conservative by the
+    /// parameter resolution; a range taken from it stays on the surface.
     ///
     /// # Preconditions
     /// `b` meets the range of the knots of a NURBS surface and the data of a blend surface.
     ///
     /// # Cost
-    /// O(1).
+    /// O(1), O(sections) for a loft.
     pub fn held_at_ends(&self, b: Box2) -> Box2 {
         match self {
             Surface::Nurbs(n) => n.held_at_poles(b),
             Surface::Blend(blend) => blend.held_at_ends(b),
-            Surface::Plane(_)
-            | Surface::Cylinder(_)
-            | Surface::Cone(_)
-            | Surface::Sphere(_)
-            | Surface::Torus(_)
-            | Surface::Extrusion(_)
-            | Surface::Sweep(_)
-            | Surface::Loft(_)
-            | Surface::GuidedLoft(_) => b,
+            Surface::Extrusion(e) => e.held_at_ends(b),
+            Surface::Sweep(s) => s.held_at_ends(b),
+            Surface::Loft(l) => l.held_at_ends(b),
+            Surface::GuidedLoft(g) => g.held_at_ends(b),
+            Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => b,
         }
     }
 
@@ -2791,5 +2795,242 @@ mod tests {
         let profile = crate::Curve::Circle(crate::Circle::new(frame, 3.0));
         let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
         assert_eq!(extrusion.to_string(), "extrusion of circle r=3");
+    }
+    /// How far beyond a held side the tests of [`Surface::held_at_ends`] evaluate: far beyond the parameter resolution
+    /// at the sides, which lie within a few units of the origin.
+    const BEYOND_A_HELD_SIDE: f64 = 1e-6;
+
+    /// The places along each axis at which the tests of [`Surface::held_at_ends`] evaluate the held box, its sides
+    /// included.
+    const HELD_PLACES: usize = 8;
+
+    /// The window the tests of [`Surface::held_at_ends`] hold: wider than every curve of their surfaces.
+    fn held_window() -> Box2 {
+        Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0))
+    }
+
+    /// The straight quintic from `origin` along the unit `direction` over [0, `length`], bounded at both ends where its
+    /// data end, as the data of an intersection.
+    fn bounded_line(origin: Vec3, direction: Vec3, length: f64) -> Curve {
+        let points: [Vec3; 6] = std::array::from_fn(|k| origin + direction * (length * k as f64 / 5.0));
+        let curve = crate::NurbsCurve::from_c2_quintics(&[0.0, length], &[points], None)
+            .expect("regular")
+            .bounded([crate::DomainLimit::EndOfData; 2]);
+        Curve::Nurbs(std::sync::Arc::new(curve))
+    }
+
+    /// The vertical line through the origin swept along a spine in the plane x = 0: its points at height u above the
+    /// spine at v.
+    fn sweep_along(profile: Curve, spine: Curve) -> Surface {
+        Surface::Sweep(std::sync::Arc::new(crate::SweepSurface::new(
+            profile,
+            spine,
+            Vec3::X,
+            0.0,
+            crate::Twist::Rate(0.0),
+        )))
+    }
+
+    /// The segment from (0, 0, z) along x of length 2, u in [0, 1] along it, as data bounded at both ends where `data`.
+    fn section(z: f64, data: bool) -> crate::LoftSection {
+        let origin = Vec3::new(0.0, 0.0, z);
+        let curve = if data {
+            bounded_line(origin, Vec3::X, 2.0)
+        } else {
+            Curve::Line(crate::Line::new(origin, Vec3::X))
+        };
+        crate::LoftSection::new(
+            curve,
+            crate::SectionMap::Affine {
+                t_start: 0.0,
+                t_end: 2.0,
+            },
+        )
+    }
+
+    /// The loft of the segments at z = 0 and z = 2 (v in [0, 2] between them), data bounded at their ends where
+    /// `data`.
+    fn loft_of_sections(data: bool) -> crate::LoftSurface {
+        crate::LoftSurface::new(
+            vec![section(0.0, data), section(2.0, data)],
+            crate::LoftBlend::new(&[0.0, 2.0]),
+        )
+    }
+
+    /// The loft of [`loft_of_sections`] of lines, its start guided along the data of a vertical line from (0, 0, 0) to
+    /// (0, 0, 2) bounded at both ends, its end kept.
+    fn guided_by_data() -> Surface {
+        let data = bounded_line(Vec3::ZERO, Vec3::Z, 2.0);
+        let guide = crate::LoftGuide {
+            chain: crate::CurveChain::single(data, 0.0, 2.0),
+            parameters: vec![0.0, 2.0],
+            alone: None,
+        };
+        let kept = crate::LoftAnchor::Kept(vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 2.0)]);
+        Surface::GuidedLoft(std::sync::Arc::new(crate::GuidedLoftSurface::new(
+            loft_of_sections(false),
+            crate::LoftGuidance::Span {
+                anchors: vec![crate::LoftAnchor::Guide(guide), kept],
+                normals: vec![Vec3::Z; 2],
+                between: [0, 1],
+                fractions: [0.0, 1.0],
+            },
+        )))
+    }
+
+    /// The surfaces on curves that hold at an end of such a curve, each with the box `held_at_ends` gives for
+    /// [`held_window`]: an extrusion of data over [0, 3], a sweep along a spine of data over [0, 10] and one of a
+    /// profile of data over [0, 3], a loft of sections of data over u in [0, 1] and a loft guided along data over v in
+    /// [0, 2].
+    fn held_on_data() -> Vec<(&'static str, Surface, Box2)> {
+        let window = held_window();
+        let in_u = |lo: f64, hi: f64| Box2::new(Vec2::new(lo, window.min.y), Vec2::new(hi, window.max.y));
+        let in_v = |lo: f64, hi: f64| Box2::new(Vec2::new(window.min.x, lo), Vec2::new(window.max.x, hi));
+        let vertical = Curve::Line(crate::Line::new(Vec3::ZERO, Vec3::Z));
+        vec![
+            (
+                "extrusion",
+                Surface::Extrusion(std::sync::Arc::new(ExtrusionSurface::new(
+                    bounded_line(Vec3::ZERO, Vec3::X, 3.0),
+                    Vec3::Z,
+                ))),
+                in_u(0.0, 3.0),
+            ),
+            (
+                "sweep along a spine of data",
+                sweep_along(vertical, bounded_line(Vec3::ZERO, Vec3::Y, 10.0)),
+                in_v(0.0, 10.0),
+            ),
+            (
+                "sweep of a profile of data",
+                sweep_along(
+                    bounded_line(Vec3::ZERO, Vec3::Z, 3.0),
+                    Curve::Line(crate::Line::new(Vec3::ZERO, Vec3::Y)),
+                ),
+                in_u(0.0, 3.0),
+            ),
+            (
+                "loft",
+                Surface::Loft(std::sync::Arc::new(loft_of_sections(true))),
+                in_u(0.0, 1.0),
+            ),
+            ("guided loft", guided_by_data(), in_v(0.0, 2.0)),
+        ]
+    }
+
+    #[test]
+    fn a_surface_on_curves_is_held_where_a_curve_is_and_evaluates_everywhere_in_the_held_box() {
+        // The general case: every place of the held box, its sides included, evaluates with its derivatives.
+        let window = held_window();
+        for (name, surface, expected) in held_on_data() {
+            let held = surface.held_at_ends(window);
+            // The end of a guide comes to v by inverting its run, within the parameter resolution.
+            let sides = [
+                (held.min.x, expected.min.x),
+                (held.max.x, expected.max.x),
+                (held.min.y, expected.min.y),
+                (held.max.y, expected.max.y),
+            ];
+            assert!(
+                sides.iter().all(|&(a, b)| pm_numerics::same_parameter(a, b)),
+                "{name}: {held:?}, not {expected:?}"
+            );
+            for i in 0..=HELD_PLACES {
+                for j in 0..=HELD_PLACES {
+                    let u = pm_numerics::part_bound(held.min.x, held.max.x, HELD_PLACES, i);
+                    let v = pm_numerics::part_bound(held.min.y, held.max.y, HELD_PLACES, j);
+                    let _ = surface.derivatives(u, v, 2);
+                }
+            }
+        }
+        // On curves that go on (lines, a circle as the spine) nothing is held: the box comes back with every bit, as
+        // on the analytic surfaces.
+        let vertical = Curve::Line(crate::Line::new(Vec3::ZERO, Vec3::Z));
+        let circle = Curve::Circle(crate::Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("not parallel"),
+            5.0,
+        ));
+        let going_on = [
+            sweep_along(vertical.clone(), circle),
+            Surface::Extrusion(std::sync::Arc::new(ExtrusionSurface::new(
+                Curve::Line(crate::Line::new(Vec3::ZERO, Vec3::X)),
+                Vec3::Z,
+            ))),
+            Surface::Loft(std::sync::Arc::new(loft_of_sections(false))),
+        ];
+        for surface in &going_on {
+            assert_eq!(surface.held_at_ends(window), window, "{surface}");
+            assert_eq!(surface.held_at_ends(Box2::unbounded()), Box2::unbounded(), "{surface}");
+        }
+    }
+
+    /// Evaluates the surface `index` of [`held_on_data`] just beyond the side `side` of its held box, in the middle
+    /// of the other direction.
+    fn beyond_the_held_side(index: usize, side: crate::SurfaceSide) {
+        let (_, surface, held) = held_on_data().swap_remove(index);
+        let middle = (held.min + held.max) * 0.5;
+        let uv = match side {
+            crate::SurfaceSide::UMin => Vec2::new(held.min.x - BEYOND_A_HELD_SIDE, middle.y),
+            crate::SurfaceSide::UMax => Vec2::new(held.max.x + BEYOND_A_HELD_SIDE, middle.y),
+            crate::SurfaceSide::VMin => Vec2::new(middle.x, held.min.y - BEYOND_A_HELD_SIDE),
+            crate::SurfaceSide::VMax => Vec2::new(middle.x, held.max.y + BEYOND_A_HELD_SIDE),
+        };
+        let _ = surface.eval(uv.x, uv.y);
+    }
+
+    #[test]
+    #[should_panic(expected = "beyond an end it is not continued at")]
+    fn an_extrusion_beyond_the_held_end_of_its_profile_is_a_violated_precondition() {
+        beyond_the_held_side(0, crate::SurfaceSide::UMax);
+    }
+
+    #[test]
+    #[should_panic(expected = "beyond an end it is not continued at")]
+    fn a_sweep_beyond_the_held_end_of_its_spine_is_a_violated_precondition() {
+        beyond_the_held_side(1, crate::SurfaceSide::VMin);
+    }
+
+    #[test]
+    #[should_panic(expected = "beyond an end it is not continued at")]
+    fn a_sweep_beyond_the_held_end_of_its_profile_is_a_violated_precondition() {
+        beyond_the_held_side(2, crate::SurfaceSide::UMax);
+    }
+
+    #[test]
+    #[should_panic(expected = "beyond an end it is not continued at")]
+    fn a_loft_beyond_the_held_end_of_its_sections_is_a_violated_precondition() {
+        beyond_the_held_side(3, crate::SurfaceSide::UMin);
+    }
+
+    #[test]
+    #[should_panic(expected = "beyond an end it is not continued at")]
+    fn a_guided_loft_beyond_the_held_end_of_its_guide_is_a_violated_precondition() {
+        beyond_the_held_side(4, crate::SurfaceSide::VMax);
+    }
+    /// The radius of the circle in the parameter plane of the test of [`Surface::fit_pcurve`] along a held end.
+    const TOUCHING_RADIUS: f64 = 1.0;
+
+    #[test]
+    fn a_curve_fitted_along_the_held_end_of_an_extrusion_of_data_keeps_its_control_points_within_it() {
+        // The extrusion of data over u in [0, 3]: a circle of radius 1 in its parameter plane that touches u = 3 from
+        // within, from its bottom over that side to its top. Convex, its cubic has control points beyond the curve,
+        // beyond u = 3 near the touch, where the profile is not evaluated; held at the end, they lie within it, and the
+        // fit measures the curve it returns.
+        let (_, extrusion, held) = held_on_data().swap_remove(0);
+        let end = held.max.x;
+        let exact = |angle: f64| {
+            let (s, c) = sin_cos(angle);
+            Ok(Vec2::new(
+                end - TOUCHING_RADIUS + TOUCHING_RADIUS * c,
+                TOUCHING_RADIUS * s,
+            ))
+        };
+        let (fitted, _) = extrusion
+            .fit_pcurve(vec![-FRAC_PI_2, FRAC_PI_2], None, exact)
+            .expect("a smooth curve");
+        let PCurve::Nurbs2(curve) = &fitted else {
+            panic!("a fit, got {fitted:?}");
+        };
+        assert!(curve.points().iter().all(|p| p.x <= end), "{:?}", curve.points());
     }
 }
