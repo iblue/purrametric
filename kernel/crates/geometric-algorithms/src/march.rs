@@ -103,6 +103,8 @@ use pm_numerics::{
     same_parameter, sin, smaller_exact, total_order_key,
 };
 
+use crate::create::continued_pcurve;
+
 /// The turn of the tangent a step of tracing aims at, in rad: θ in the step width h = θ / |κ|. The predictor of second
 /// order then meets the branch within about h · θ²/6 ≈ h/600, Newton needs few steps, and the corrector may move p by
 /// h · θ = h/10, sixty times more than expected, before the step counts as a jump to another branch. A full circle
@@ -504,15 +506,15 @@ pub(crate) fn continued_on(
     continued.data(end, (continued.t_end, target))
 }
 
-/// `curve` with the curves of `carriers` itself where all three reach over [from, target] (or [target, from]); empty
-/// where they are NURBS data that end before the target at the end of their data ([`DomainLimit::EndOfData`]) and a
-/// continuation is traced ([`ContinuedEnd`]).
+/// `curve` with the curves of `carriers` itself where all three reach over [from, target] (or [target, from]), each
+/// curve of a carrier held over that range ([`held_over`]); empty where they are NURBS data that end before the target
+/// at the end of their data ([`DomainLimit::EndOfData`]) and a continuation is traced ([`ContinuedEnd`]).
 ///
 /// # Errors
-/// The reason where one of them ends before the target otherwise: nothing continues it.
+/// The reason where one of them ends before the target otherwise: nothing continues it; that of [`held_over`].
 ///
 /// # Cost
-/// The domains of the three curves.
+/// The domains of the three curves; where a curve of a carrier would leave its knots, that of [`held_over`].
 fn reaching(
     curve: &Curve,
     carriers: [&Carrier<'_>; 2],
@@ -543,7 +545,10 @@ fn reaching(
     if ends == [None; 3] {
         return Ok(Some(CurveContinuation {
             curve: curve.clone(),
-            pcurves: [carriers[0].pcurve.clone(), carriers[1].pcurve.clone()],
+            pcurves: [
+                held_over(curve, carriers[0], (lo, hi), from)?,
+                held_over(curve, carriers[1], (lo, hi), from)?,
+            ],
         }));
     }
     match (curve, &carriers[0].pcurve, &carriers[1].pcurve) {
@@ -556,6 +561,42 @@ fn reaching(
             .find(|&why| why != DomainLimit::EndOfData)
             .unwrap_or(DomainLimit::EndOfData)),
     }
+}
+
+/// The curve of `carrier` over [lo, hi] for `curve`, which reaches over that range, at the same parameter: the curve of
+/// the carrier itself where its own definition holds there (a closed form, a periodic NURBS, a NURBS within its knots);
+/// a NURBS that the range would take onto its extension beyond its knots (a fit, which holds only over the range it was
+/// fitted over) is held over the range from `from`, where it holds ([`continued_pcurve`] within [`FIT_ACCURACY`]):
+/// itself where it lies on the surface there within that accuracy, otherwise fitted again.
+///
+/// Decision: the one who continues makes the curves over the continuation, so that no answer carries a curve that
+/// holds only over a part of its range ([`CurveContinuation`]). Rejected: telling the caller per curve whether it
+/// holds, which every caller would have to check and fit itself.
+///
+/// # Preconditions
+/// `from` lies in [lo, hi]; `curve` lies on the surface of the carrier with its curve at `from`.
+///
+/// # Errors
+/// [`DomainLimit::Singular`] where the fit does not converge: the curve runs into a place of the surface (a pole, an
+/// end of its data) at which no curve in the parameter plane holds it.
+///
+/// # Cost
+/// O(1) where the curve of the carrier holds as it is; otherwise the measure and, where it exceeds the accuracy, the fit
+/// of [`continued_pcurve`].
+fn held_over(curve: &Curve, carrier: &Carrier<'_>, (lo, hi): (f64, f64), from: f64) -> Result<PCurve, DomainLimit> {
+    let PCurve::Nurbs2(nurbs) = &carrier.pcurve else {
+        return Ok(carrier.pcurve.clone());
+    };
+    let knots = nurbs.knots();
+    let (k0, k1) = knots.range();
+    let within_knots =
+        compare_parameters(lo, k0) != Comparison::Less && compare_parameters(hi, k1) != Comparison::Greater;
+    if knots.is_periodic() || within_knots {
+        return Ok(carrier.pcurve.clone());
+    }
+    continued_pcurve(curve, carrier.surface, &carrier.pcurve, (lo, hi), from, FIT_ACCURACY)
+        .map(|(held, _)| held)
+        .map_err(|_| DomainLimit::Singular)
 }
 
 /// The branch that continues NURBS data with their curves on two surfaces beyond one end of the data
@@ -4448,6 +4489,57 @@ mod tests {
             [carriers[0].pcurve.clone(), carriers[1].pcurve.clone()]
         );
     }
+
+    #[test]
+    fn a_closed_form_with_a_fitted_curve_on_a_surface_is_continued_with_that_curve_held_over_the_continuation() {
+        // A circle of radius 4 on the sphere of radius 5 about the origin, in a plane tilted from the ground by 0.6:
+        // no latitude, so its curve on the sphere has no closed form and is fitted over [0, 1]. Beyond its knots that
+        // fit runs on along its extension, off the sphere; continued to 2.5 the answer holds the circle on the sphere
+        // over the whole continuation. The general case, measured against the surfaces: every point of the answer.
+        let tilt = Vec3::new(0.0, sin(0.6), pm_numerics::cos(0.6));
+        let sphere = Surface::Sphere(pm_geometry::Sphere::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            5.0,
+        ));
+        let plane = Surface::Plane(Plane::new(Frame::new(tilt * 3.0, tilt, Vec3::X).expect("not parallel")));
+        let circle = Curve::Circle(pm_geometry::Circle::new(
+            Frame::new(tilt * 3.0, tilt, Vec3::X).expect("not parallel"),
+            4.0,
+        ));
+        let lane = |s: &Surface| crate::create::pcurve_on(&circle, s, 0.0, 1.0, false).expect("fitted").0;
+        let on_sphere = lane(&sphere);
+        assert!(matches!(on_sphere, PCurve::Nurbs2(_)), "fitted: {on_sphere:?}");
+        let carriers = [
+            Carrier {
+                surface: &sphere,
+                pcurve: on_sphere.clone(),
+            },
+            Carrier {
+                surface: &plane,
+                pcurve: lane(&plane),
+            },
+        ];
+        let off = |pcurve: &PCurve, surface: &Surface, t: f64| {
+            let uv = pcurve.eval(t);
+            surface.eval(uv.x, uv.y).dist(circle.eval(t))
+        };
+        assert!(
+            off(&on_sphere, &sphere, 2.5) > 100.0 * FIT_ACCURACY,
+            "the fit leaves the sphere beyond its knots"
+        );
+        let continued = continued_on(&circle, [&carriers[0], &carriers[1]], (1.0, 2.5)).expect("a circle goes on");
+        assert_eq!(continued.curve, circle);
+        for k in 0..=CONTINUATION_SAMPLES {
+            let t = pm_numerics::part_bound(1.0, 2.5, CONTINUATION_SAMPLES, k);
+            for (pcurve, carrier) in continued.pcurves.iter().zip(&carriers) {
+                let d = off(pcurve, carrier.surface, t);
+                assert!(d <= 2.0 * FIT_ACCURACY, "{d:e} off {} at {t}", carrier.surface);
+            }
+        }
+    }
+
+    /// The places at which a continuation is measured against its surfaces: the ends and the middles of as many parts.
+    const CONTINUATION_SAMPLES: usize = 16;
 
     #[test]
     fn the_data_of_a_branch_go_on_as_their_continuation() {

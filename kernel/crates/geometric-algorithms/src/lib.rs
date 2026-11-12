@@ -530,10 +530,13 @@ pub trait GeometricAlgorithmsCurve {
     /// The curve beyond `from`, an end of the range it is used over, up to `target`, as the intersection of the
     /// surfaces of `carriers` it lies on, with its curves in their parameter planes. Where the curve and the curves of
     /// both carriers go on up to the target (a closed form, a NURBS curve continued at that end), they are the answer
-    /// and nothing is intersected. Where the curve is the data of a branch of an intersection that end at the end of
-    /// their data ([`DomainLimit::EndOfData`]) before the target, the answer is data of their own from that end of the
-    /// data to the target, traced with the 2-jet of the three curves there as the first node (see the module `march`);
-    /// the same question gives the same bits.
+    /// and nothing is intersected; a curve of a carrier that would go on only along the extension of a NURBS beyond its
+    /// knots (a fit, which holds only over the range it was fitted over) is held over the range again, kept where it
+    /// lies on its surface within [`pm_numerics::FIT_ACCURACY`] and fitted otherwise. Where the curve is the data of a
+    /// branch of an intersection that end at the end of their data ([`DomainLimit::EndOfData`]) before the target, the
+    /// answer is data of their own from that end of the data to the target, traced with the 2-jet of the three curves
+    /// there as the first node (see the module `march`); the same question gives the same bits. Either way the answer
+    /// lies on both surfaces over its whole range.
     ///
     /// # Preconditions
     /// The curve lies on the surfaces of `carriers` with their curves at its parameter; `target` lies beyond `from` by
@@ -543,11 +546,12 @@ pub trait GeometricAlgorithmsCurve {
     /// The reason why the curve or a curve of a carrier ends before the target where that end is not the end of data
     /// of an intersection (a pole, a singular point, a NURBS that is not surely regular beyond its knots); the reason
     /// why the intersection traced from the end of the data does not reach the target (the range of a surface ends,
-    /// the surfaces stop meeting or touch: [`DomainLimit::Singular`]). Never a shorter continuation.
+    /// the surfaces stop meeting or touch: [`DomainLimit::Singular`]); [`DomainLimit::Singular`] where a curve of a
+    /// carrier cannot be fitted over the range. Never a shorter continuation.
     ///
     /// # Cost
-    /// O(1) where the curves go on; otherwise tracing from the end of the data to the target, about 0.3 KB per node of
-    /// the data built.
+    /// O(1) where the curves go on as they are; a fit per curve of a carrier held again; otherwise tracing from the end
+    /// of the data to the target, about 0.3 KB per node of the data built.
     fn continued_on(
         &self,
         carriers: [&Carrier<'_>; 2],
