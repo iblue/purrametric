@@ -64,11 +64,11 @@
     {
       "feature": "Sweep 2",
       "counters": {
-        "CurveEvaluations": 1797,
+        "CurveEvaluations": 1817,
         "FaceIntersections": 8,
         "Projections": 2,
         "QuadratureIntervals": 16,
-        "SubdivisionPairs": 68,
+        "SubdivisionPairs": 54,
         "SurfaceEvaluations": 1132,
         "SurfaceIntersections": 8
       }
