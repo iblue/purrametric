@@ -97,8 +97,8 @@ use pm_geometry::{
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, BernsteinBound, Box2, CORRECTOR_TARGET, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS,
-    LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, NEWTON_MAX_STEPS, Newton, PARAMETER_RESOLUTION, Range,
-    SolveError, Vec2, Vec3, VectorSpace, asin, bernstein_within, clamp_exact, classify, compare_exact,
+    LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, NEWTON_MAX_STEPS, Newton, PARAMETER_RESOLUTION, Placement,
+    Range, SolveError, Vec2, Vec3, VectorSpace, asin, bernstein_within, clamp_exact, classify, compare_exact,
     compare_parameters, compare_with_tolerance, is_sliver, larger_exact, largest_exact, parameter_resolution_at,
     same_parameter, sin, smaller_exact, total_order_key,
 };
@@ -498,6 +498,14 @@ pub(crate) fn continued_on(
     carriers: [&Carrier<'_>; 2],
     (from, target): (f64, f64),
 ) -> Result<CurveContinuation, DomainLimit> {
+    let whole = |d: CurveDomain| d.range.is_some_and(|r| r.holds(from) == Placement::Within);
+    assert!(
+        whole(curve.domain(f64::NEG_INFINITY, f64::INFINITY))
+            && carriers
+                .iter()
+                .all(|c| whole(c.pcurve.domain(f64::NEG_INFINITY, f64::INFINITY))),
+        "a curve is continued from a parameter in the domains of it and the curves of its carriers, got {from}"
+    );
     if let Some(itself) = reaching(curve, carriers, (from, target))? {
         return Ok(itself);
     }
@@ -524,12 +532,13 @@ fn reaching(
     let (lo, hi) = if upper { (from, target) } else { (target, from) };
     // The end of each curve towards the target: where it ends before it, with its reason.
     let ending = |d: CurveDomain| -> Option<DomainLimit> {
-        let range = d.range?;
-        let (reached, why) = if upper {
-            (range.hi(), d.end)
-        } else {
-            (range.lo(), d.start)
+        let why = if upper { d.end } else { d.start };
+        let Some(range) = d.range else {
+            // Nothing of the request lies on the curve: `from` lies beyond its end within the parameter resolution
+            // (the precondition), and the curve ends before the request, with the reason its domain names.
+            return Some(why.expect("a domain that holds nothing of the request names the reason of its end"));
         };
+        let reached = if upper { range.hi() } else { range.lo() };
         let short = if upper {
             compare_parameters(reached, hi) == Comparison::Less
         } else {
@@ -4588,6 +4597,65 @@ mod tests {
             swapped.pcurves,
             [continued.pcurves[1].clone(), continued.pcurves[0].clone()]
         );
+    }
+
+    /// The data of the crossed cylinders over [−2.5, 3.5] with their curves on both surfaces as the carriers of an
+    /// edge.
+    fn edge_of_data() -> (TracedBranch, Curve, [PCurve; 2]) {
+        let branch = crossed_cylinders();
+        let data = branch.curves(-2.5, 3.5, [DomainLimit::EndOfData; 2]).expect("regular");
+        let [a, b] = data.pcurves;
+        let curve = Curve::Nurbs(Arc::new(data.curve));
+        (
+            branch,
+            curve,
+            [PCurve::Nurbs2(Arc::new(a)), PCurve::Nurbs2(Arc::new(b))],
+        )
+    }
+
+    #[test]
+    fn a_continuation_from_beyond_the_end_of_the_data_within_the_resolution_is_that_from_the_end() {
+        // The end of the data a rounding beyond is the end: nothing of the request from there lies on the data, and
+        // they end before it at the end of their data, which the continuation goes on from. The general case is the
+        // request from the end itself.
+        let (branch, curve, [pa, pb]) = edge_of_data();
+        let carriers = [
+            Carrier {
+                surface: branch.pair.surface(Side::A),
+                pcurve: pa,
+            },
+            Carrier {
+                surface: branch.pair.surface(Side::B),
+                pcurve: pb,
+            },
+        ];
+        let beside = 3.5_f64.next_up().next_up();
+        assert!(same_parameter(beside, 3.5));
+        let from_beside = continued_on(&curve, [&carriers[0], &carriers[1]], (beside, 9.0)).expect("reaches");
+        let from_the_end = continued_on(&curve, [&carriers[0], &carriers[1]], (3.5, 9.0)).expect("reaches");
+        assert_eq!(from_beside.curve, from_the_end.curve);
+        assert_eq!(from_beside.pcurves, from_the_end.pcurves);
+        assert_ne!(
+            from_beside.curve, curve,
+            "a continuation, not the data that end before the target"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a curve is continued from a parameter in the domains")]
+    fn a_continuation_from_beyond_the_end_of_the_data_is_a_violated_precondition() {
+        let (branch, curve, [pa, pb]) = edge_of_data();
+        let carriers = [
+            Carrier {
+                surface: branch.pair.surface(Side::A),
+                pcurve: pa,
+            },
+            Carrier {
+                surface: branch.pair.surface(Side::B),
+                pcurve: pb,
+            },
+        ];
+        let _ = continued_on(&curve, [&carriers[0], &carriers[1]], (4.5, 9.0));
     }
 
     #[test]
