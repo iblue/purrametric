@@ -674,17 +674,28 @@ fn foot_on_edge(edge: impl Fn(f64) -> CurveDerivatives, q: Vec3, near_u: f64, re
         [reach.hi()],
         CORRECTOR_TARGET * speed,
     )?;
-    // A foot, not the farthest point: the distance has a minimum there, its second derivative by the parameter
-    // |C′|² − (q − C) · C″ is positive. It vanishes where q lies at the centre of curvature; an offset of q by the
-    // linear resolution moves (q − C) · C″ by that times |C″|, and within it the foot is not decided.
-    let d = edge(x[0]);
+    if is_minimum_of_distance(&edge(x[0]), q) {
+        Ok(x[0])
+    } else {
+        Err(SolveError::NotConverged)
+    }
+}
+
+/// Whether the distance of `q` from an edge with the derivatives `d` up to the second at a stationary point has a
+/// minimum there, a foot, not the farthest point: its second derivative by the parameter |C′|² − (q − C) · C″ is
+/// positive. It vanishes where q lies at the centre of curvature; an offset of q by the linear resolution moves
+/// (q − C) · C″ by that times |C″|, and within it the foot is not decided.
+///
+/// # Cost
+/// O(1).
+fn is_minimum_of_distance(d: &CurveDerivatives, q: Vec3) -> bool {
     match compare_with_tolerance(
         (q - d.at(0)).dot(d.at(2)),
         d.at(1).dot(d.at(1)),
         LINEAR_RESOLUTION * d.at(2).length(),
     ) {
-        Comparison::Less => Ok(x[0]),
-        Comparison::Within | Comparison::Greater => Err(SolveError::NotConverged),
+        Comparison::Less => true,
+        Comparison::Within | Comparison::Greater => false,
     }
 }
 
@@ -2719,6 +2730,11 @@ impl Blended {
     /// the searches that rose); and a range of the data alone with a failure of its own beyond them, another answer
     /// than the one the sewing was built on.
     ///
+    /// Where the distance is stationary at an end of the data within the linear resolution, the foot lies up to the
+    /// resolution beyond it and the end is that foot, if the distance has a minimum there. Newton, bounded at the end,
+    /// cannot converge to it: where it fails, the end is the answer. Before, such a foot 2.25·10⁻⁸ beyond the data of
+    /// an edge failed where main, whose curve went on, found it.
+    ///
     /// # Errors
     /// For a blend surface [`SectionThroughError::Solve`] with [`SolveError::Singular`] where the edge has no tangent
     /// at `near_u` or at an iterate, and with [`SolveError::NotConverged`] if Newton does not converge from `near_u` to
@@ -2740,33 +2756,51 @@ impl Blended {
                 .domain(grown.0, grown.1)
                 .range
                 .expect("the range of a blend surface lies in the domain of its edge");
-            // Where the distance still falls across an end of the data that lies inside the grown range, the foot may
-            // lie beyond it: the derivative of |q − C|² / 2 by the parameter is −(q − C) · C′, negative at the upper
-            // end or positive at the lower one. Within the linear resolution times the speed the foot is the end
-            // itself, which the data hold.
-            let falls_beyond = |end: f64, ahead: bool| {
-                let d = b.edge().derivatives(end, 1);
-                let slope = (q - d.at(0)).dot(d.at(1));
-                match classify(slope, LINEAR_RESOLUTION * d.at(1).length()) {
-                    Comparison::Greater => ahead,
-                    Comparison::Less => !ahead,
-                    Comparison::Within => false,
-                }
-            };
-            let short = |end: f64, wanted: f64| {
-                compare_exact(
+            // How the distance runs across each end of the data that lies inside the grown range: the derivative of
+            // |q − C|² / 2 by the parameter is −(q − C) · C′, so the distance still falls beyond the upper end where
+            // (q − C) · C′ is positive there, beyond the lower one where it is negative (Greater: the foot may lie
+            // beyond), rises (Less: it lies on this side), or is stationary within the linear resolution times the
+            // speed (Within: the end itself is the foot where the distance has a minimum there, which the data hold).
+            // None where the end of the data lies at the grown range: nothing beyond it is searched.
+            let across = |end: f64, wanted: f64, ahead: bool| {
+                let inside = compare_exact(
                     end,
                     wanted,
                     "an end of the data cut to the grown range, the end itself where it lies within",
-                ) != Ordering::Equal
+                ) != Ordering::Equal;
+                inside.then(|| {
+                    let d = b.edge().derivatives(end, 1);
+                    let slope = (q - d.at(0)).dot(d.at(1));
+                    classify(if ahead { slope } else { -slope }, LINEAR_RESOLUTION * d.at(1).length())
+                })
             };
-            let beyond = [
-                short(data.lo(), grown.0) && falls_beyond(data.lo(), false),
-                short(data.hi(), grown.1) && falls_beyond(data.hi(), true),
-            ];
+            let ends = [data.lo(), data.hi()];
+            let slopes = [across(data.lo(), grown.0, false), across(data.hi(), grown.1, true)];
+            let beyond = slopes.map(|s| s == Some(Comparison::Greater));
+            // An end at which the distance is stationary and has a minimum is a foot. Newton, bounded there, cannot
+            // reach a root that lies up to the resolution beyond it, where the slope is not yet within its target:
+            // where it does not converge, that end is the foot (the one nearer to the start where both are).
+            let foot_at_end = || {
+                let feet = (0..2).filter(|&k| {
+                    slopes[k] == Some(Comparison::Within)
+                        && is_minimum_of_distance(&b.edge().derivatives(ends[k], 2), q)
+                });
+                feet.min_by(|&i, &j| {
+                    compare_exact(
+                        (ends[i] - near_u).abs(),
+                        (ends[j] - near_u).abs(),
+                        "distances in the parameter from the same start to two ends; a tie keeps the lower end",
+                    )
+                })
+                .map(|k| ends[k])
+            };
             if beyond == [false, false] {
-                return foot_on_edge(|t| b.edge().derivatives(t, 2), q, near_u, data)
-                    .map_err(SectionThroughError::Solve);
+                return foot_on_edge(|t| b.edge().derivatives(t, 2), q, near_u, data).or_else(|e| {
+                    match foot_at_end() {
+                        Some(end) => Ok(end),
+                        None => Err(SectionThroughError::Solve(e)),
+                    }
+                });
             }
             // The course up to the grown range on each side across whose end of the data the distance falls: the
             // continuation, as far as it goes; the data where the surface holds none.
@@ -2776,12 +2810,13 @@ impl Blended {
             );
             let reach = course.range.expect("the course holds the data of the edge");
             let why = [course.start, course.end];
-            return foot_on_edge(|t| b.edge_derivatives(t, 2), q, near_u, reach).map_err(|e| {
+            return foot_on_edge(|t| b.edge_derivatives(t, 2), q, near_u, reach).or_else(|e| {
                 // Where the course ends before the grown range on a side across which the distance falls, the foot
                 // may lie beyond that end: the reason, not a failure of Newton.
-                match (0..2).find_map(|k| why[k].filter(|_| beyond[k])) {
-                    Some(limit) => SectionThroughError::Ends(limit),
-                    None => SectionThroughError::Solve(e),
+                match ((0..2).find_map(|k| why[k].filter(|_| beyond[k])), foot_at_end()) {
+                    (Some(limit), _) => Err(SectionThroughError::Ends(limit)),
+                    (None, Some(end)) => Ok(end),
+                    (None, None) => Err(SectionThroughError::Solve(e)),
                 }
             });
         }

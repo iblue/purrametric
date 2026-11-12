@@ -4626,6 +4626,48 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_cross_section_through_a_point_whose_foot_lies_within_the_resolution_beyond_the_data_is_their_end() {
+        // The round along the data of the branch over [−2.5, 3.5]: a point 1 off the edge in the plane normal to it at
+        // a parameter t beyond the end of the data at 3.5, searched from 0.5. Where the foot lies within the linear
+        // resolution beyond the end (the distance is stationary there within it), the end is the foot, over the whole
+        // width of that tolerance: a foot 2.25·10⁻⁸ beyond the data of an edge failed where main found it, since
+        // Newton, bounded at the end, cannot reach it (a round along a cylinder through a revolved teardrop), and one
+        // 3.12·10⁻⁷ beyond (the rim of a radial bore through a half torus). A foot clearly beyond lies on the
+        // continuation, one clearly before on the data.
+        use pm_geometry::Blended;
+        use pm_numerics::LINEAR_RESOLUTION;
+        let blended = Blended::new(round_along_the_data_of_a_branch(true)).expect("a blend");
+        let Surface::Blend(b) = &blended.surface else {
+            unreachable!("a blend surface")
+        };
+        let end = 3.5;
+        let speed = b.edge_derivatives(end, 1).at(1).length();
+        let point_with_foot_at = |t: f64| {
+            let d = b.edge_derivatives(t, 1);
+            let normal = d.at(1).cross(Vec3::Z).normalized().expect("the edge is not vertical");
+            d.at(0) + normal
+        };
+        for share in [2.25e-3, 3.12e-2, 0.9] {
+            // The foot `share` of the linear resolution beyond the end, as a length along the edge.
+            let t = end + share * LINEAR_RESOLUTION / speed;
+            let u = blended.section_through(point_with_foot_at(t), 0.5);
+            assert_eq!(
+                u,
+                Ok(end),
+                "a foot {share} of the resolution beyond the end of the data"
+            );
+        }
+        let beyond = blended
+            .section_through(point_with_foot_at(end + 0.5), 0.5)
+            .expect("the foot on the continuation");
+        assert!((beyond - (end + 0.5)).abs() < 1e-6, "on the continuation: {beyond}");
+        let before = blended
+            .section_through(point_with_foot_at(end - 0.5), 0.5)
+            .expect("the foot on the data");
+        assert!((before - (end - 0.5)).abs() < 1e-6, "on the data: {before}");
+    }
+
     /// The data of `branch` over [t0, t1] with their curves on both surfaces, bounded at both ends.
     fn triple(branch: &TracedBranch, t0: f64, t1: f64) -> CurveContinuation {
         let data = branch.curves(t0, t1, [DomainLimit::EndOfData; 2]).expect("regular");
