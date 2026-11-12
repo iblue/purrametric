@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use pm_numerics::{
     BitHash, Box3, Comparison, LINEAR_RESOLUTION, Range, SolveError, Transform, UpperBound, Vec3, classify,
-    compare_exact, cos_sin_derivative, smaller_exact, sqrt,
+    compare_exact, cos_sin_derivative, same_parameter, smaller_exact, sqrt,
 };
 use pm_trace::{Counter, Trace};
 
@@ -21,7 +21,7 @@ use crate::eval::CurveEval;
 use crate::frame::{Frame, assert_rigid};
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
-use crate::nurbs::NurbsCurve;
+use crate::nurbs::{NurbsCurve, NurbsCurve2};
 use crate::pcurve::PCurve;
 use crate::singularity::C2_JOINT_ORDER;
 use crate::surface::Surface;
@@ -79,11 +79,20 @@ pub struct CurveContinuation {
 }
 
 impl CurveContinuation {
-    /// True if `next` continues this curve beyond its end `end` (0 its start, 1 its end) as the same curve: `next` is this
-    /// curve (a curve that goes on as it is, known whole to its creator), or both are the data of an intersection that
-    /// meet on the same parameter line ([`crate::Nurbs::meets`], in space and in both parameter planes) with the same
-    /// 2-jet in space. The one place that decides it: [`CurveContinuation::joined`] takes it as its precondition, and
-    /// whoever merges two edges asks it.
+    /// The data of an intersection that this triple is: its NURBS curve in space and its two NURBS curves in the
+    /// parameter planes; empty for any other curve.
+    fn data(&self) -> Option<(&NurbsCurve, [&NurbsCurve2; 2])> {
+        match (&self.curve, &self.pcurves[0], &self.pcurves[1]) {
+            (Curve::Nurbs(c), PCurve::Nurbs2(a), PCurve::Nurbs2(b)) => Some((c, [a, b])),
+            _ => None,
+        }
+    }
+
+    /// True if `next` continues this curve beyond its end `end` (0 its start, 1 its end) as the same curve: `next` is
+    /// this curve (a curve that goes on as it is, known whole to its creator), or both are the data of an intersection
+    /// that meet on the same parameter line ([`crate::Nurbs::meets`], in space and in both parameter planes), with the
+    /// curves in each parameter plane on each other at the joint and the same 2-jet in space. The one place that
+    /// decides it: [`CurveContinuation::joined`] takes it as its precondition, and whoever merges two edges asks it.
     ///
     /// Decision: the same 2-jet within the linear resolution in the place it makes over the joint: the positions within
     /// it, and the first and second derivative so close that their difference moves a point over the shorter of the
@@ -93,25 +102,38 @@ impl CurveContinuation {
     /// different seeds were not before. Rejected: comparing the derivatives against the angular resolution alone, which
     /// has no length and would not scale with the joint.
     ///
+    /// Decision: the curves in a parameter plane lie on each other at the joint within the parameter resolution there,
+    /// per coordinate. A curve shifted by a period of its surface meets the other on the same parameter line and in
+    /// the same point in space, but it is another curve in the plane: joined, the curve would jump by the period
+    /// across the first knot interval of `next`. Such a pair is not the same curve, and whoever merges two edges keeps
+    /// both. Rejected for now: moving `next` by the period before the join.
+    ///
+    /// # Preconditions
+    /// `end` < 2.
+    ///
     /// # Cost
-    /// O(1): the 2-jets of both curves at the joint.
+    /// O(1): the 2-jets of both curves and the points of the curves in the parameter planes at the joint.
     pub fn continues(&self, next: &CurveContinuation, end: usize) -> bool {
+        assert!(end < 2, "a curve has the ends 0 and 1, got {end}");
         if next == self {
             return true;
         }
         let (first, second) = if end == 1 { (self, next) } else { (next, self) };
-        let (Curve::Nurbs(a), Curve::Nurbs(b)) = (&first.curve, &second.curve) else {
+        let (Some((a, on_a)), Some((b, on_b))) = (first.data(), second.data()) else {
             return false;
         };
-        let meet = |k: usize| match (&first.pcurves[k], &second.pcurves[k]) {
-            (PCurve::Nurbs2(p), PCurve::Nurbs2(q)) => p.meets(q),
-            _ => false,
-        };
-        if !(a.meets(b) && meet(0) && meet(1)) {
+        if !(a.meets(b) && on_a[0].meets(on_b[0]) && on_a[1].meets(on_b[1])) {
             return false;
         }
         let (_, joint) = a.knots().range();
-        let width = |c: &crate::NurbsCurve| {
+        let on_each_other = (0..2).all(|k| {
+            let (p, q) = (on_a[k].derivatives_at(joint, 0)[0], on_b[k].derivatives_at(joint, 0)[0]);
+            same_parameter(p.x, q.x) && same_parameter(p.y, q.y)
+        });
+        if !on_each_other {
+            return false;
+        }
+        let width = |c: &NurbsCurve| {
             let (lo, hi) = c.span_at(joint);
             hi - lo
         };
@@ -121,17 +143,19 @@ impl CurveContinuation {
             "the widths of the knot intervals at a joint, the shorter of which bounds the reach of the jets",
         );
         let (p, q) = (a.derivatives_at(joint, 2), b.derivatives_at(joint, 2));
-        let within = |d: f64| classify(d, LINEAR_RESOLUTION) != Comparison::Greater;
+        let within = |d: f64| match classify(d, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
         within(p[0].dist(q[0])) && within((p[1] - q[1]).length() * h) && within((p[2] - q[2]).length() * h * h / 2.0)
     }
 
-    /// This curve with `next`, a continuation of it beyond its end `end` (0 its start, 1 its end), as one curve with one
-    /// curve on each surface ([`crate::Nurbs::joined`]): the geometry of an object that grows along both, e.g. an edge
-    /// extended beyond its vertex. Itself where `next` is this curve, which goes on as it is.
+    /// This curve with `next`, a continuation of it beyond its end `end` (0 its start, 1 its end), as one curve with
+    /// one curve on each surface ([`crate::Nurbs::joined`]): the geometry of an object that grows along both, e.g. an
+    /// edge extended beyond its vertex. Itself where `next` is this curve, which goes on as it is.
     ///
     /// # Preconditions
-    /// `next` continues this curve at `end` with its 2-jet ([`Continuation`]); where it is another curve, both are the
-    /// data of an intersection (NURBS curves in space and in the parameter planes).
+    /// `end` < 2; `next` continues this curve at `end` ([`CurveContinuation::continues`]).
     ///
     /// # Errors
     /// As for [`crate::Nurbs::joined`].
@@ -139,32 +163,22 @@ impl CurveContinuation {
     /// # Cost
     /// O(1) where `next` is this curve; otherwise the joins of the three curves.
     pub fn joined(&self, next: &CurveContinuation, end: usize) -> Result<CurveContinuation, crate::NurbsError> {
+        assert!(end < 2, "a curve has the ends 0 and 1, got {end}");
         if next == self {
             return Ok(self.clone());
         }
         assert!(
             self.continues(next, end),
-            "a curve joins a continuation of it: the same parameter line and the same 2-jet at the joint"
+            "a curve joins a continuation of it: the same parameter line, the same curves in the parameter planes and \
+             the same 2-jet at the joint"
         );
         let (first, second) = if end == 1 { (self, next) } else { (next, self) };
-        let (Curve::Nurbs(a), Curve::Nurbs(b)) = (&first.curve, &second.curve) else {
-            panic!(
-                "only the data of an intersection join their continuation, got {} and {}",
-                first.curve, second.curve
-            );
-        };
-        let curve = Curve::Nurbs(Arc::new(a.joined(b)?));
-        let mut pcurves = Vec::with_capacity(2);
-        for k in 0..2 {
-            let (PCurve::Nurbs2(a), PCurve::Nurbs2(b)) = (&first.pcurves[k], &second.pcurves[k]) else {
-                panic!("only the data of an intersection join their continuation, the curves in the parameter planes");
-            };
-            pcurves.push(PCurve::Nurbs2(Arc::new(a.joined(b)?)));
-        }
-        let [pa, pb]: [PCurve; 2] = pcurves.try_into().expect("two curves in the parameter planes");
+        let invariant = "only the data of an intersection continue another curve, checked by `continues`";
+        let ((a, on_a), (b, on_b)) = (first.data().expect(invariant), second.data().expect(invariant));
+        let on = |k: usize| on_a[k].joined(on_b[k]).map(|c| PCurve::Nurbs2(Arc::new(c)));
         Ok(CurveContinuation {
-            curve,
-            pcurves: [pa, pb],
+            curve: Curve::Nurbs(Arc::new(a.joined(b)?)),
+            pcurves: [on(0)?, on(1)?],
         })
     }
 }
@@ -746,6 +760,49 @@ mod tests {
     use pm_numerics::Quadrature;
 
     use super::*;
+
+    /// Two traces of one branch, the line along x on the planes z = 0 and y = 0 as data over [0, 1] and [1, 3] that
+    /// meet at 1, the second one's curve on the first plane moved by `shift` in its parameter plane.
+    fn two_traces(shift: pm_numerics::Vec2) -> (CurveContinuation, CurveContinuation) {
+        use crate::DomainLimit::EndOfData;
+        use crate::test_support::straight_data;
+        use pm_numerics::Vec2;
+        let trace = |range: (f64, f64), moved: Vec2| CurveContinuation {
+            curve: Curve::Nurbs(Arc::new(straight_data(Vec3::ZERO, Vec3::X, range, [EndOfData; 2]))),
+            pcurves: [
+                PCurve::Nurbs2(Arc::new(straight_data(moved, Vec2::X, range, [EndOfData; 2]))),
+                PCurve::Nurbs2(Arc::new(straight_data(Vec2::ZERO, Vec2::Y, range, [EndOfData; 2]))),
+            ],
+        };
+        (trace((0.0, 1.0), Vec2::ZERO), trace((1.0, 3.0), shift))
+    }
+
+    #[test]
+    fn a_trace_whose_curve_in_a_parameter_plane_lies_elsewhere_at_the_joint_does_not_continue_the_other() {
+        // The same branch, its curves in both parameter planes on each other at the joint: it continues, and the
+        // joined curves run on without a jump. The same with the curve in the first plane moved by a period of a
+        // surface (2π in u): the same parameter line, the same point and 2-jet in space, but another curve in the
+        // plane, which no join may take.
+        let (behind, ahead) = two_traces(pm_numerics::Vec2::ZERO);
+        assert!(behind.continues(&ahead, 1));
+        assert!(ahead.continues(&behind, 0));
+        let joined = behind.joined(&ahead, 1).expect("regular");
+        for k in 0..=30 {
+            let t = 3.0 * f64::from(k) / 30.0;
+            let uv = crate::PCurveEval::eval(&joined.pcurves[0], t);
+            assert!((uv - pm_numerics::Vec2::new(t, 0.0)).length() < 1e-12, "at {t}: {uv:?}");
+        }
+        let (behind, moved) = two_traces(pm_numerics::Vec2::new(TAU, 0.0));
+        assert!(!behind.continues(&moved, 1));
+        assert!(!moved.continues(&behind, 0));
+    }
+
+    #[test]
+    #[should_panic(expected = "a curve has the ends 0 and 1, got 2")]
+    fn asking_whether_a_curve_continues_another_at_a_third_end_is_a_violated_precondition() {
+        let (behind, ahead) = two_traces(pm_numerics::Vec2::ZERO);
+        behind.continues(&ahead, 2);
+    }
 
     /// The places at which [`the_enclosures_of_the_derivatives_hold_them_and_meet_them_on_a_quartic`] samples a range,
     /// its ends included.
