@@ -469,7 +469,7 @@ fn outer_guidance(
 /// guide: every outer loop one circle (all its pieces on the circle of the first within the sum of their tolerances),
 /// the circles about one axis ([`pm_geometry::Circle::is_coaxial_with`], within the sum of the tolerances of the
 /// first section and of each other), and every curve of the guide in the plane through that axis and the point of the
-/// guide at the first section, within the resolutions ([`GeometricAlgorithmsCurve::in_plane`]).
+/// guide at the first section, within the linear resolution ([`GeometricAlgorithmsCurve::in_plane`]).
 ///
 /// Decision: CADFS scales the ring about its centre onto the guide only there, which makes the surface
 /// of revolution of the guide (measured: two coaxial circles with a meridian as their guide give the belt of a torus,

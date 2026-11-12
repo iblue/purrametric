@@ -35,7 +35,8 @@ use crate::{Contact, Hints, IntersectionPoint, PointKind, SearchRegion};
 /// reverse order swapped.
 ///
 /// # Errors
-/// [`Unclosed::Traced`] where a curve does not lie in a plane within the resolutions its exact curve there needs;
+/// [`Unclosed::Traced`] where a curve does not lie in a plane within the linear resolution, which its exact curve
+/// there needs ([`lies_in_plane`]);
 /// [`Unclosed::Failed`] if a fit or the tracing of a conic fails.
 pub(crate) fn special(
     a: &Surface,

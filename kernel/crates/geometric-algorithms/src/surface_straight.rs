@@ -309,9 +309,10 @@ fn along_direction(a: &Surface, b: &Surface, d: Vec3, region: &SearchRegion, tol
 /// Nothing if the curve misses the space of the region.
 ///
 /// # Errors
-/// [`Unclosed::Traced`] if the curve does not lie in the plane within the resolutions its exact curve in the parameter
-/// plane of the plane needs (the plane is tilted within the tolerance but beyond the angular resolution), or if the
-/// profile does not lie perpendicular to the direction.
+/// [`Unclosed::Traced`] if the curve over the range of the region does not lie in the plane within the linear
+/// resolution, which its exact curve in the parameter plane needs (the plane tilted within the tolerance but so far
+/// that the rim of the profile leaves it by more, [`lies_in_plane`]), or if the profile does not lie perpendicular to
+/// the direction.
 fn across_plane(plane: &Plane, b: &Surface, region: &SearchRegion, tol: f64) -> Result<Geometry, Unclosed> {
     let n = plane.frame().z();
     let p0 = plane.frame().origin();

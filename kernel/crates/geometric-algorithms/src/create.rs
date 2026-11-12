@@ -555,7 +555,8 @@ enum Rail<'a> {
 /// ([`plane_of_lines`]), a side edge along a guide the guide with its curve in the plane, a kept one the segment
 /// between the ends of the sections. Empty where the sections are no two segments in one plane, an end moves (the
 /// guides move it on a curve of no type of the geometry), or a guide is no single curve or does not lie in the plane
-/// within the resolutions its exact curve in the plane needs ([`lies_in_plane`]); a ring has closed sections and is
+/// within the linear resolution, which its exact curve in the plane needs ([`lies_in_plane`]); a ring has closed
+/// sections and is
 /// never a strip.
 fn guided_plane(sections: &[LoftSection], ends: [Rail<'_>; 2], tol: f64) -> Option<LoftParts> {
     let [a, b] = sections else {

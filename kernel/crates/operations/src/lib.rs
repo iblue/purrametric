@@ -605,7 +605,7 @@ pub trait OperationsWorld {
     /// 1. **Ranges.** Every vertex at an edge is projected onto its curve; its parameter bounds the edge. On a
     ///    periodic curve the end is the first parameter after the start, a whole period for an edge that starts and
     ///    ends at the same vertex.
-    /// 2. **Curves of the lanes.** Exact where the curve of the edge lies in a plane within the resolutions, otherwise
+    /// 2. **Curves of the lanes.** Exact where the curve of the edge lies in a plane within the linear resolution, otherwise
     ///    fitted on the analytic or NURBS surface, and per loop aligned so that they form a chain in the parameter
     ///    plane. An edge between two faces whose curve lies beside them by more than the largest local tolerance (or
     ///    misses its vertices, or cannot be fitted) gets the intersection of their surfaces between its vertices

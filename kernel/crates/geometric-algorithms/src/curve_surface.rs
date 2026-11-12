@@ -25,8 +25,8 @@
 //! plane, a line along a cylinder or an extrusion as a line of constant u, the cross section itself and a circle about
 //! the axis of a surface of revolution as a line of constant v, a profile (a circle of the tube, half a meridian, a
 //! generator) as a line of constant u, an oblique plane section of a cylinder as its sinusoid. Every other section
-//! (one the general way finds, a conic within the tolerance of a plane but not within the resolutions of the exact
-//! conversion, an overlap of a curve with a cross section of another type) gets its curve in the parameter plane
+//! (one the general way finds, a conic within the tolerance of a plane but not within the linear resolution, which the
+//! exact conversion needs, an overlap of a curve with a cross section of another type) gets its curve in the parameter plane
 //! fitted with the same parameter ([`crate::GeometricAlgorithmsCurve::pcurve_on`]), and its deviation is the largest
 //! distance of the curve from the image of the fit, so that the fit counts against the tolerance. A procedural surface
 //! (an extrusion) has no inverse to fit on; a section on it that no closed form has fails with
@@ -707,8 +707,9 @@ impl<'g> Job<'g> {
 
     /// A line or a conic against a plane, by the height of the curve above it. The whole requested range is a section
     /// if its height stays within the tolerance, also for a short arc of a circle or ellipse whose plane is not
-    /// parallel: the section concerns the arc, not the rest of its curve. Its curve on the plane is exact where the
-    /// conversion preserves it within the resolutions, fitted otherwise. Rejected: asking for parallel planes first,
+    /// parallel: the section concerns the arc, not the rest of its curve. Its curve on the plane is exact where every
+    /// point of the curve lies within the linear resolution of the plane, a tilt counted by its lever
+    /// ([`crate::create::lies_in_plane`]), fitted otherwise. Rejected: asking for parallel planes first,
     /// which reported an isolated touch on an arc lying wholly within the tolerance, unlike the general intersection.
     ///
     /// Otherwise, parallel by the rule for directions: a touch where it comes closest if only that is within,

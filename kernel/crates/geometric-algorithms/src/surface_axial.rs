@@ -435,8 +435,8 @@ fn poles_on(circle: &Circle, s: &Surface) -> Vec<f64> {
 /// The intersection of two surfaces of revolution about a common axis, see the module. Empty if they have none.
 ///
 /// # Errors
-/// [`Unclosed::Traced`] where a circle does not lie in a plane within the resolutions its exact curve needs;
-/// [`Unclosed::Failed`] if a profile intersection or a fit fails.
+/// [`Unclosed::Traced`] where a circle does not lie in a plane within the linear resolution, which its exact curve
+/// needs ([`lies_in_plane`]); [`Unclosed::Failed`] if a profile intersection or a fit fails.
 pub(crate) fn axial(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Result<Option<Geometry>, Unclosed> {
     let Some(axis) = common_axis(a, b, &region.space, tol) else {
         return Ok(None);
@@ -494,8 +494,8 @@ impl<'p> Profiles<'p> {
     /// the axis, a point `Touching` on it.
     ///
     /// # Errors
-    /// [`Unclosed::Traced`] where a circle does not lie in a plane within the resolutions its exact curve needs;
-    /// [`Unclosed::Failed`] if a fit fails.
+    /// [`Unclosed::Traced`] where a circle does not lie in a plane within the linear resolution, which its exact
+    /// curve needs ([`lies_in_plane`]); [`Unclosed::Failed`] if a fit fails.
     fn circles(&self, geometry: &mut Geometry) -> Result<(), Unclosed> {
         let Profiles {
             a,

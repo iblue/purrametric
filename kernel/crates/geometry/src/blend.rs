@@ -2805,8 +2805,8 @@ impl Blended {
         let on_blend = self.along(point.v);
         let mut deviation = 0.0;
         let on_support = match (support, self.folded()) {
-            // The contact curve lies on the plane within the tolerance of the edge, not within the resolutions: a
-            // circle of an imported edge may be tilted against it.
+            // The contact curve lies on the plane within the tolerance of the edge, not within the linear
+            // resolution: a circle of an imported edge may be tilted against it.
             (Surface::Plane(p), Symmetry::Translation(_)) => {
                 let Curve::Line(line) = &curve else {
                     unreachable!("a contact curve along a translation is a line")
