@@ -9,7 +9,8 @@ use pm_geometric_algorithms::{
     IntersectionError,
 };
 use pm_geometry::{
-    Carrier, Curve, CurveContinuation, CurveDomain, CurveEval, DomainLimit, PCurve, PCurveEval, Surface, SurfaceEval,
+    Carrier, Continuation, Curve, CurveContinuation, CurveDomain, CurveEval, DomainLimit, PCurve, PCurveEval, Surface,
+    SurfaceEval,
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SINGULAR_PIVOT, Vec2, Vec3, clamp_exact,
@@ -21,7 +22,7 @@ use pm_topology::{EdgeRef, FaceRef, LaneRef, VertexRef};
 
 use crate::classify::classify;
 use crate::crossings::crossings;
-use crate::{Containment, EdgeFaceIntersection, EdgeFacePoint, EdgeFaceSection, FaceAlgorithmsEdgeRef};
+use crate::{Containment, EdgeFaceIntersection, EdgeFacePoint, EdgeFaceSection, ExtendedEdge, FaceAlgorithmsEdgeRef};
 
 /// True if `p`, with the tolerance `tol`, lies at an end vertex of the edge: within the sum of `tol` and the tolerance
 /// of that vertex. A ring edge has no ends.
@@ -233,34 +234,44 @@ pub(crate) fn intersect_surface(
     edge.curve().intersect_surface_knowing(surface, t0, t1, uv, tol, &lanes)
 }
 
-/// See [`crate::FaceAlgorithmsEdgeRef::continue_beyond`].
-pub(crate) fn continue_beyond(edge: EdgeRef<'_>, end: usize, reach: f64) -> Result<CurveContinuation, DomainLimit> {
-    let carriers: Vec<Carrier<'_>> = edge
-        .lanes()
-        .map(|lane| Carrier {
-            surface: lane.face().surface(),
-            pcurve: lane.pcurve().clone(),
-        })
-        .collect();
-    let [first, second] = carriers.as_slice() else {
-        panic!("an edge that is continued has two lanes, got {}", carriers.len());
-    };
-    let from = if end == 0 { edge.t0() } else { edge.t1() };
-    edge.curve().continued_on([first, second], from, reach)
-}
-
 /// See [`crate::FaceAlgorithmsEdgeRef::extended_beyond`].
-pub(crate) fn extended_beyond(edge: EdgeRef<'_>, end: usize, reach: f64) -> Result<CurveContinuation, DomainLimit> {
-    let piece = continue_beyond(edge, end, reach)?;
+pub(crate) fn extended_beyond(
+    edge: EdgeRef<'_>,
+    continuation: &dyn Continuation,
+    end: usize,
+    reach: f64,
+) -> Result<ExtendedEdge, DomainLimit> {
+    assert!(
+        end <= 1,
+        "an edge is extended beyond its start (0) or its end (1), got {end}"
+    );
     let lanes: Vec<PCurve> = edge.lanes().map(|lane| lane.pcurve().clone()).collect();
-    let Ok(pcurves) = <[PCurve; 2]>::try_from(lanes) else {
-        panic!("an edge that is continued has two lanes");
-    };
+    assert!(
+        lanes.len() == 2,
+        "an edge extended across the end of its data has two lanes, got {}",
+        lanes.len()
+    );
+    let data = edge.curve().domain(f64::NEG_INFINITY, f64::INFINITY);
+    let short = data.range.is_some_and(|range| {
+        let (at, beyond) = if end == 0 {
+            (range.lo(), Comparison::Less)
+        } else {
+            (range.hi(), Comparison::Greater)
+        };
+        compare_parameters(reach, at) == beyond
+    });
+    assert!(
+        short,
+        "the curve of edge {:?} is extended where its data end before the reach {reach}, at its end {end}",
+        edge.id()
+    );
+    let beyond = continuation.beyond(None, end, reach)?;
     let own = CurveContinuation {
         curve: edge.curve().clone(),
-        pcurves,
+        pcurves: [lanes[0].clone(), lanes[1].clone()],
     };
-    own.joined(&piece, end).map_err(|_| DomainLimit::Singular)
+    let joined = own.joined(&beyond, end).map_err(|_| DomainLimit::Singular)?;
+    Ok(ExtendedEdge { end, beyond, joined })
 }
 
 /// See [`crate::FaceAlgorithmsEdgeRef::continuation`].
@@ -274,7 +285,7 @@ pub(crate) fn continuation(edge: EdgeRef<'_>) -> Option<IntersectionContinuation
         return None;
     }
     // Continued as the intersection of the surfaces of two faces: the rim of a sheet (one lane) and a slit (both lanes
-    // in one face) are none.
+    // in one face) are none. Two faces of one surface meet where it meets itself, which is traced as any intersection.
     let lanes: Vec<LaneRef<'_>> = edge.lanes().collect();
     let [a, b] = lanes.as_slice() else {
         return None;

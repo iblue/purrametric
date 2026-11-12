@@ -43,8 +43,9 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, LaneId, VertexId, World};
 
 use super::definition::Chain;
+use super::sheet::AcrossTheData;
 use super::stitch::{PlannedLane, align, merge_extension};
-use super::trace::beyond_vertex;
+use super::trace::{Continuations, beyond_vertex};
 
 /// How far the search for a sharp edge goes beyond the round on top of it, as a multiple of the radius of the round:
 /// the sharp vertex lies r · tan(θ/2) beyond the end of the contact curve, with θ the turning angle of the faces, and
@@ -262,6 +263,8 @@ struct Growth {
     range: (f64, f64),
     /// Its curve on each face of the edge.
     pcurves: BTreeMap<FaceId, PCurve>,
+    /// Where it extends the edge across the end of the data of its curve: that extension.
+    beyond_data: Option<AcrossTheData>,
 }
 
 /// The working state of [`unblend`].
@@ -281,7 +284,8 @@ struct Work {
 /// continuation misses the surface, or the curve of the edge on a face does not continue.
 ///
 /// # Cost
-/// An intersection of a curve and a surface, the continued curves on the faces of the edge.
+/// An intersection of a curve and a surface; where the data of the edge end within the reach, the continuation of the
+/// edge up to it and the joins; otherwise per lane the continued curve, a fit where it is not exact.
 fn sharp_vertex(
     world: &mut World,
     work: &mut Work,
@@ -311,20 +315,25 @@ fn sharp_vertex(
     let e = world.edge(edge);
     let at_start = e.start().map(|v| v.id()) == Some(p);
     let (t_p, _) = e.leaving(p);
-    // The edge grows beyond p along its curve, or along its continuation where its data end before the reach, with
-    // the curves of its lanes, as the sheet of a blend grows along an edge ([`beyond_vertex`]).
-    let (along, range) = beyond_vertex(e, t_p, SHARP_EDGE_REACH * radius, at_start)?;
+    // The edge grows beyond p along its curve, or along its continuation where its data end before the reach, as the
+    // sheet of a blend grows along an edge ([`beyond_vertex`]). The world changes between the questions of an unblend,
+    // so the continuation is that of this question alone.
+    let along = beyond_vertex(e, t_p, SHARP_EDGE_REACH * radius, at_start, &Continuations::new())?;
+    let range = along.range;
     let other = world.face(beyond);
-    let tol = floored_tolerance(e.tolerance());
+    let mut tol = floored_tolerance(e.tolerance());
     let region = other.surface().grown_range(other.uv_box(), SHARP_EDGE_REACH * radius);
-    let carriers: Vec<Carrier<'_>> = e
-        .lanes()
-        .zip(&along.pcurves)
-        .map(|(lane, pcurve)| Carrier {
-            surface: lane.face().surface(),
-            pcurve: pcurve.clone(),
-        })
-        .collect();
+    // The faces of the edge carry an extension across its data with the curves that come with it; a curve of a lane
+    // beyond an edge that goes on as it is holds only where it is exact, and is not offered.
+    let carriers: Vec<Carrier<'_>> = along.across.as_ref().map_or_else(Vec::new, |across| {
+        e.lanes()
+            .zip(&across.extended.joined.pcurves)
+            .map(|(lane, pcurve)| Carrier {
+                surface: lane.face().surface(),
+                pcurve: pcurve.clone(),
+            })
+            .collect()
+    });
     let hits = along
         .curve
         .intersect_surface_knowing(other.surface(), range.0, range.1, region, tol, &carriers)
@@ -358,12 +367,31 @@ fn sharp_vertex(
     };
     work.stands_for.entry(vertex).or_insert(p);
     let e = world.edge(edge);
-    // The curves of the lanes are those of the curve along which the edge grows: no fit.
-    let pcurves: BTreeMap<FaceId, PCurve> = e
-        .lanes()
-        .zip(&along.pcurves)
-        .map(|(lane, pcurve)| (lane.face().id(), pcurve.clone()))
-        .collect();
+    // The curves of the lanes over the grown edge: those of the extension across the data where the edge is extended
+    // so; otherwise the curves of the lanes continued over the grown range, a fitted one fitted again (it holds only
+    // over its edge), with their deviation in the tolerance.
+    let pcurves: BTreeMap<FaceId, PCurve> = match &along.across {
+        Some(across) => e
+            .lanes()
+            .zip(&across.extended.joined.pcurves)
+            .map(|(lane, pcurve)| (lane.face().id(), pcurve.clone()))
+            .collect(),
+        None => {
+            let grown = if at_start { (t, e.t1()) } else { (e.t0(), t) };
+            let held = if at_start { e.t1() } else { e.t0() };
+            let mut continued = BTreeMap::new();
+            for lane in e.lanes() {
+                let face = lane.face();
+                let (pcurve, deviation) = e
+                    .curve()
+                    .continued_pcurve(face.surface(), lane.pcurve(), grown, held, tol)
+                    .ok()?;
+                tol = larger_tolerance(tol, deviation);
+                continued.insert(face.id(), pcurve);
+            }
+            continued
+        }
+    };
     let (curve, name, smooth) = (along.curve.clone(), e.name().cloned(), e.is_smooth());
     let range = if at_start { (t, t_p) } else { (t_p, t) };
     let (start, end) = if at_start { (vertex, p) } else { (p, vertex) };
@@ -375,6 +403,7 @@ fn sharp_vertex(
             edge: grown_edge,
             range,
             pcurves,
+            beyond_data: along.across,
         },
     );
     Some(Some(vertex))
@@ -730,7 +759,16 @@ pub(super) fn unblend(world: &mut World, faces: &[FaceId]) -> Option<Unblended> 
         world.remove_face(f);
     }
     for ((edge, _), growth) in &work.growths {
-        if merge_extension(world, *edge, &[], growth.edge, growth.range).is_err() {
+        if merge_extension(
+            world,
+            *edge,
+            &[],
+            growth.edge,
+            growth.range,
+            growth.beyond_data.as_ref(),
+        )
+        .is_err()
+        {
             return None;
         }
     }

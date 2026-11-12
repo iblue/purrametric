@@ -61,9 +61,9 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{
     BLEND_MARCH_HALVINGS, BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface,
-    BlendSurfaceError, Blended, Carrier, Circle, ContactCurve, Continuation, Curve, CurveContinuation, CurveEval,
-    CurveSupport, DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, SupportSide, Surface,
-    SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
+    BlendSurfaceError, Blended, Carrier, Circle, ContactCurve, Continuation, Curve, CurveEval, CurveSupport,
+    DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, SupportSide, Surface, SurfaceCurve,
+    SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range,
@@ -78,8 +78,8 @@ use pm_topology::{
 
 use super::definition::Chain;
 use super::sheet::{
-    CornerOn, Sheet, SheetCorner, SheetCurve, SheetCurveKind, SheetPiece, SheetUse, align_uses, band_region,
-    centre_side, inside, mitre_limit, reversed,
+    AcrossTheData, CornerOn, Sheet, SheetCorner, SheetCurve, SheetCurveKind, SheetPiece, SheetUse, align_uses,
+    band_region, centre_side, inside, mitre_limit, reversed,
 };
 use super::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, beyond_on_a_support,
@@ -989,9 +989,8 @@ struct ContinuationSearch<'a> {
     /// Its curve beyond the vertex over `on_edge` ([`beyond_vertex`]): the curve of the edge, extended across the end
     /// of its data where they end before.
     curve: Curve,
-    /// The curves of the lanes of the edge extended with `curve` across the end of its data, in the order of the
-    /// lanes ([`extended_lanes`]); empty where `curve` is the curve of the edge.
-    lanes: Option<[PCurve; 2]>,
+    /// Where `curve` extends the edge across the end of its data: that extension ([`EdgeBeyond::across`]).
+    beyond_data: Option<AcrossTheData>,
     /// Its parameter at the vertex.
     s_v: f64,
     /// The range of its curve searched: from the vertex as far as the sheet reaches, beyond the vertex.
@@ -1126,7 +1125,7 @@ impl<'a> ContinuationSearch<'a> {
             position: hit.position,
             edge: self.edge.id(),
             curve: self.curve.clone(),
-            lanes: self.lanes.clone(),
+            beyond_data: self.beyond_data.clone(),
             tol: larger_tolerance(tol, cut.tolerance()),
             across: Some(Box::new(Across {
                 smooth,
@@ -1142,48 +1141,83 @@ impl<'a> ContinuationSearch<'a> {
     }
 }
 
-/// The curves of the lanes of `e` that come with `extended`, its curve beyond its vertex ([`beyond_vertex`]): those of
-/// the continuation where it extends the curve across the end of its data, so that nothing is fitted where the
-/// continuation brings them; empty where `extended` is the curve of the edge itself.
-fn extended_lanes(e: EdgeRef<'_>, extended: &CurveContinuation) -> Option<[PCurve; 2]> {
-    (extended.curve != *e.curve()).then(|| extended.pcurves.clone())
+/// The curve of an edge beyond its vertex as far as an operation asks along it ([`beyond_vertex`]).
+///
+/// Invariant: `curve` is defined over `range`, which starts or ends at the vertex; where `across` is given, `curve` is
+/// its joined curve. Established by [`beyond_vertex`].
+#[derive(Clone, Debug)]
+pub(super) struct EdgeBeyond {
+    /// The curve: that of the edge, or joined with its continuation across the end of its data.
+    pub curve: Curve,
+    /// The range of the parameter from the vertex outwards, in ascending order.
+    pub range: (f64, f64),
+    /// Where the curve is extended across the end of the data of the edge: the extension, with the curves of the lanes
+    /// over the range. Empty where the curve of the edge goes on as it is: a curve of a lane holds beyond the edge only
+    /// where it is exact, and whoever needs one there continues it
+    /// ([`pm_geometric_algorithms::GeometricAlgorithmsCurve::continued_pcurve`]).
+    pub across: Option<AcrossTheData>,
+    /// Why `range` ends before the length asked for (the continuation of the edge or its curve ends nearer): a failure
+    /// for want of that length names this reason. Empty where it reaches.
+    pub short: Option<DomainLimit>,
 }
 
-/// The curve of the edge `e` beyond its vertex at `s_v` (its start where `at_start`) over the arc length `length`, with
-/// the curves of its lanes, and the range of the parameter from the vertex outwards: extended across the end of its
-/// data where they end before ([`FaceAlgorithmsEdgeRef::extended_beyond`]); where the edge cannot be continued that far
-/// (its branch ends nearer behind the vertex: the surfaces part, or one of them ends), as far as its data reach, which
-/// is where the branch of the intersection ends. None if nothing lies beyond the vertex.
+/// The curve of the edge `e` beyond its vertex at `s_v` (its start where `at_start`) over the arc length `length`
+/// ([`EdgeBeyond`]): the curve of the edge where its domain reaches that far; extended across the end of its data where
+/// they end before, along the continuation of the edge in `along` ([`FaceAlgorithmsEdgeRef::extended_beyond`]); where
+/// the edge cannot be continued that far (its branch ends nearer behind the vertex: the surfaces part, or one of them
+/// ends; its curve ends for another reason), as far as its domain reaches, with the reason. None if nothing lies
+/// beyond the vertex.
+///
+/// Decision: one continuation per edge for the whole operation ([`Continuations`]), so that every question about an
+/// edge reads the same data of its branch, traced once. Rejected: a continuation of its own per question, which traced
+/// the same branch again for every piece and every vertex that asked.
+///
+/// # Preconditions
+/// `s_v` is an end of the range of `e`; `length` ≥ 0.
 ///
 /// # Cost
-/// One evaluation of the first derivative; where the data end within the reach, the continuation of the edge up to
-/// it and the joins.
+/// One evaluation of the first derivative and the domain of the curve; where the data end within the reach, the
+/// continuation of the edge up to it (traced once per edge and end in `along`) and the joins.
 pub(super) fn beyond_vertex(
     e: EdgeRef<'_>,
     s_v: f64,
     length: f64,
     at_start: bool,
-) -> Option<(CurveContinuation, (f64, f64))> {
+    along: &Continuations,
+) -> Option<EdgeBeyond> {
     let reach = e.curve().parameter_reach(s_v, length);
     let target = if at_start { s_v - reach } else { s_v + reach };
-    let own = || {
-        let lanes: Vec<PCurve> = e.lanes().map(|l| l.pcurve().clone()).collect();
-        let pcurves: [PCurve; 2] = lanes.try_into().ok()?;
-        let (t0, t1) = e.curve().defined_reach(s_v, length, at_start)?;
-        Some((
-            CurveContinuation {
-                curve: e.curve().clone(),
-                pcurves,
-            },
-            (t0, t1),
-        ))
+    let (lo, hi) = if at_start { (target, s_v) } else { (s_v, target) };
+    let domain = e.curve().domain(lo, hi);
+    let defined = domain.range?;
+    // The domain ends before the target by more than the parameter resolution; within it, it reaches.
+    let short = if at_start {
+        compare_parameters(defined.lo(), target) == Comparison::Greater
+    } else {
+        compare_parameters(defined.hi(), target) == Comparison::Less
     };
-    if same_parameter(target, s_v) || e.lanes().count() != 2 {
-        return own();
+    let own = |why: Option<DomainLimit>| EdgeBeyond {
+        curve: e.curve().clone(),
+        range: (defined.lo(), defined.hi()),
+        across: None,
+        short: why,
+    };
+    if !short {
+        return Some(own(None));
     }
-    match e.extended_beyond(usize::from(!at_start), target) {
-        Ok(extended) => Some((extended, if at_start { (target, s_v) } else { (s_v, target) })),
-        Err(_) => own(),
+    let why = if at_start { domain.start } else { domain.end };
+    let why = why.expect("a domain that ends before the request names its reason");
+    let Some(continuation) = along.of(e) else {
+        return Some(own(Some(why)));
+    };
+    match e.extended_beyond(continuation.as_ref(), usize::from(!at_start), target) {
+        Ok(extended) => Some(EdgeBeyond {
+            curve: extended.joined.curve.clone(),
+            range: (lo, hi),
+            across: Some(AcrossTheData { extended }),
+            short: None,
+        }),
+        Err(limit) => Some(own(Some(limit))),
     }
 }
 
@@ -3032,7 +3066,7 @@ fn trace_reaching(
         spheres.push(corner);
     }
     merge_corners_of_vanished_blends(&mut edges, &mut blends, &mut ends, &mut spheres, &mut corner_at)?;
-    let mut builder = Builder::new(world, options, chains);
+    let mut builder = Builder::new(world, options, chains, along);
     let mut widths: Vec<[f64; 2]> = Vec::with_capacity(edges.len());
     for (i, &(_, edge)) in edges.iter().enumerate() {
         widths.push(end_widths(world, edge, &blends[i])?);
@@ -5444,6 +5478,9 @@ struct Builder<'w> {
     world: &'w World,
     options: &'w BlendOptions,
     chains: &'w [Chain],
+    /// The continuations of the edges of the round ([`Continuations`]), which the continuations of edges beyond their
+    /// vertices read ([`beyond_vertex`]).
+    along: &'w Continuations,
     corners: Corners<'w>,
     curves: Vec<SheetCurve>,
     /// Per piece and side, the crossings of its contact curve with the boundary of its support over the range of the
@@ -5486,7 +5523,17 @@ struct Builder<'w> {
 type Loops = (Vec<SheetPiece>, BTreeMap<(usize, usize), usize>);
 
 /// A segment at the end of a contact curve asked for the continuation of an edge, and the answer.
-type Asked = ((f64, f64), Option<Continued>);
+type Asked = ((f64, f64), Sought);
+
+/// What the search for the continuation of an edge at the end of a chain found ([`Builder::continuation_point`]).
+#[derive(Clone, Debug, Default)]
+struct Sought {
+    /// Where the continuation meets the contact curve.
+    found: Option<Continued>,
+    /// The edge whose continuation reaches less far than the sheet, and why ([`EdgeBeyond::short`]): where nothing is
+    /// found, the failure names it instead of the missing cap.
+    short: Option<(EdgeId, DomainLimit)>,
+}
 
 /// The intervals of an edge at whose ends the distance of the edge from a blend whose contact curve lies on it is
 /// measured: the ends, the quarters and the middle, as the map between their parameters is checked. Both are lines or
@@ -5522,9 +5569,8 @@ struct Continued {
     /// The curve of the edge over [s_v, s] ([`beyond_vertex`]): extended across the end of its data where they end
     /// before s.
     curve: Curve,
-    /// The curves of the lanes of the edge extended with `curve` across the end of its data, in the order of the
-    /// lanes ([`extended_lanes`]); empty where `curve` is the curve of the edge.
-    lanes: Option<[PCurve; 2]>,
+    /// Where `curve` extends the edge across the end of its data: that extension ([`EdgeBeyond::across`]).
+    beyond_data: Option<AcrossTheData>,
     /// The tolerance of the meeting: the largest of the deviation of the contact curve, the tolerance of the edge and
     /// the linear resolution.
     tol: f64,
@@ -5568,9 +5614,8 @@ struct Pierced {
     /// The curve of the edge over [s_v, s] ([`beyond_vertex`]): extended across the end of its data where they end
     /// before s.
     curve: Curve,
-    /// The curves of the lanes of the edge extended with `curve` across the end of its data, in the order of the
-    /// lanes ([`extended_lanes`]); empty where `curve` is the curve of the edge.
-    lanes: Option<[PCurve; 2]>,
+    /// Where `curve` extends the edge across the end of its data: that extension ([`EdgeBeyond::across`]).
+    beyond_data: Option<AcrossTheData>,
     /// The point there.
     position: Vec3,
     /// The tolerance of the meeting, at least the linear resolution.
@@ -5581,12 +5626,14 @@ struct Pierced {
 }
 
 impl<'w> Builder<'w> {
-    /// The builder of the sheet of `chains` on the bodies of `world`, without curves or corners yet.
-    fn new(world: &'w World, options: &'w BlendOptions, chains: &'w [Chain]) -> Builder<'w> {
+    /// The builder of the sheet of `chains` on the bodies of `world`, without curves or corners yet; the edges are
+    /// continued beyond their vertices along `along`, the continuations of the round.
+    fn new(world: &'w World, options: &'w BlendOptions, chains: &'w [Chain], along: &'w Continuations) -> Builder<'w> {
         Builder {
             world,
             options,
             chains,
+            along,
             corners: Corners {
                 world,
                 corners: Vec::new(),
@@ -6271,7 +6318,7 @@ impl<'w> Builder<'w> {
             end: Some(corners[1]),
             tol: larger_tolerance(piece.contact_tolerance(0), piece.contact_tolerance(1)),
             kind,
-            lanes: None,
+            beyond_data: None,
         });
         self.curves.len() - 1
     }
@@ -7099,17 +7146,18 @@ impl<'w> Builder<'w> {
                     // The contact curve stays on its support beyond the end of the chain: the continuation of the
                     // edge of the support at the vertex ends it there (Beyond), and the face beyond that edge grows
                     // up to the sheet.
-                    let uncapped = match self.bounded.get(&(piece.edge, k)) {
+                    let bounded = match self.bounded.get(&(piece.edge, k)) {
                         // Bounded where the continuation of the edge comes back to the edge itself, and capped by
                         // nothing before: the blend needs more of the edge than its loop has, and beyond the sheet
                         // would lie over the edge. The round does not fit, as for a ball too big for its edge; not a
                         // continuation that ends. Rejected: CannotExtend with the reason, which names a cause that
                         // is none (the continuation reaches as far as the loop).
-                        Some(&DomainLimit::Loop) => {
-                            BlendError::TooBig(piece.edge, if k == 0 { out[at].t0 } else { out[at].t1 })
-                        }
-                        Some(&limit) => BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit),
-                        None => BlendError::NoCap(v),
+                        Some(&DomainLimit::Loop) => Some(BlendError::TooBig(
+                            piece.edge,
+                            if k == 0 { out[at].t0 } else { out[at].t1 },
+                        )),
+                        Some(&limit) => Some(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit)),
+                        None => None,
                     };
                     match self.continuation((index, piece), side, v, k, (out[at].t0, out[at].t1))? {
                         Some(found) => found,
@@ -7119,7 +7167,13 @@ impl<'w> Builder<'w> {
                             if matches!(joined[k], PieceEnd::Open(_)) {
                                 self.uncapped = Some((index, k));
                             }
-                            return Err(uncapped);
+                            // Where the continuation of the edge at the vertex reaches less far than the sheet, its
+                            // end is why nothing caps the blend, not a missing cap.
+                            let short = self.short_of(index, side, k);
+                            return Err(bounded.unwrap_or(match short {
+                                Some((x, why)) => BlendError::CannotExtend(ExtendTarget::Edge(x), why),
+                                None => BlendError::NoCap(v),
+                            }));
                         }
                     }
                 }
@@ -7281,7 +7335,7 @@ impl<'w> Builder<'w> {
                 s_v: found.s_v,
                 s: found.s,
                 curve: found.curve.clone(),
-                lanes: found.lanes.clone(),
+                beyond_data: found.beyond_data.clone(),
                 position: found.position,
                 tol: found.tol,
                 on: CornerOn::Edge(edge, at),
@@ -7708,7 +7762,7 @@ impl<'w> Builder<'w> {
                 s_v: c.s_v,
                 s: c.s,
                 curve: c.curve.clone(),
-                lanes: c.lanes.clone(),
+                beyond_data: c.beyond_data.clone(),
                 position: c.position,
                 tol: c.tol,
                 on: CornerOn::Nothing,
@@ -7720,7 +7774,7 @@ impl<'w> Builder<'w> {
             s_v: c.s_v,
             s: c.s,
             curve: c.curve.clone(),
-            lanes: c.lanes.clone(),
+            beyond_data: c.beyond_data.clone(),
             position: across.position,
             tol: across.tol,
             on: CornerOn::Edge(across.smooth, across.r),
@@ -7740,7 +7794,7 @@ impl<'w> Builder<'w> {
             end: Some(end),
             tol: cut.tolerance(),
             kind: SheetCurveKind::ExtensionAcross(c.edge, [(across.onto, cut.pcurve_b), (across.grows, cut.pcurve_a)]),
-            lanes: None,
+            beyond_data: None,
         });
         Ok(Some((c.t, corner)))
     }
@@ -7800,7 +7854,7 @@ impl<'w> Builder<'w> {
             s_v: c.s_v,
             s: c.s,
             curve: c.curve.clone(),
-            lanes: c.lanes.clone(),
+            beyond_data: c.beyond_data.clone(),
             position: c.position,
             tol: c.tol,
             on,
@@ -7956,7 +8010,7 @@ impl<'w> Builder<'w> {
             end: Some(end),
             tol: floored_tolerance(e.tolerance()),
             kind: SheetCurveKind::Extension(e.id()),
-            lanes: c.lanes.clone(),
+            beyond_data: c.beyond_data.clone(),
         });
         corner
     }
@@ -8150,19 +8204,23 @@ impl<'w> Builder<'w> {
     fn pierced_beyond(&self, piece: &TracedPiece, x: EdgeRef<'_>, v: VertexId) -> Result<Option<Pierced>, BlendError> {
         let at_start = x.start().is_some_and(|w| w.id() == v);
         let s_v = if at_start { x.t0() } else { x.t1() };
-        let Some((beyond, (s0, s1))) = beyond_vertex(x, s_v, BLEND_EXTENSION_LIMIT * piece.width, at_start) else {
+        let length = BLEND_EXTENSION_LIMIT * piece.width;
+        let Some(beyond) = beyond_vertex(x, s_v, length, at_start, self.along) else {
             return Ok(None);
         };
+        let (s0, s1) = beyond.range;
         let tol = floored_tolerance(x.tolerance());
-        let faces: Vec<FaceRef<'_>> = x.lanes().map(|l| l.face()).collect();
-        let carriers: Vec<Carrier<'_>> = faces
-            .iter()
-            .zip(&beyond.pcurves)
-            .map(|(f, pcurve)| Carrier {
-                surface: f.surface(),
-                pcurve: pcurve.clone(),
-            })
-            .collect();
+        // The faces of the edge carry the extension across its data with the curves that come with it; a curve of a
+        // lane beyond an edge that goes on as it is holds only where it is exact, and is not offered.
+        let carriers: Vec<Carrier<'_>> = beyond.across.as_ref().map_or_else(Vec::new, |across| {
+            x.lanes()
+                .zip(&across.extended.joined.pcurves)
+                .map(|(lane, pcurve)| Carrier {
+                    surface: lane.face().surface(),
+                    pcurve: pcurve.clone(),
+                })
+                .collect()
+        });
         let hits = beyond
             .curve
             .intersect_surface_knowing(&piece.blended.surface, s0, s1, piece.band(), tol, &carriers)
@@ -8194,7 +8252,7 @@ impl<'w> Builder<'w> {
             s_v,
             s: p.t,
             curve: beyond.curve.clone(),
-            lanes: extended_lanes(x, &beyond),
+            beyond_data: beyond.across.clone(),
             position: p.position,
             tol,
             on: CornerOn::Nothing,
@@ -8248,14 +8306,27 @@ impl<'w> Builder<'w> {
             && same_parameter(asked.0, within.0)
             && same_parameter(asked.1, within.1)
         {
-            return Ok(known.clone());
+            return Ok(known.found.clone());
         }
-        let found = self.continuation_point(piece, side, v, k, within)?;
-        self.continued.insert((index, side, k), (within, found.clone()));
+        let sought = self.continuation_point(piece, side, v, k, within)?;
+        let found = sought.found.clone();
+        self.continued.insert((index, side, k), (within, sought));
         Ok(found)
     }
 
-    /// See [`Self::continued`], without keeping the answer.
+    /// The edge of the support `side` at the end `k` of the piece `index` whose continuation reached less far than the
+    /// sheet when [`Builder::continued`] last asked for it, and why ([`EdgeBeyond::short`]).
+    ///
+    /// # Cost
+    /// A map lookup.
+    fn short_of(&self, index: usize, side: usize, k: usize) -> Option<(EdgeId, DomainLimit)> {
+        self.continued
+            .get(&(index, side, k))
+            .and_then(|(_, sought)| sought.short)
+    }
+
+    /// See [`Self::continued`], without keeping the answer; with the edge whose continuation reaches less far than the
+    /// sheet and why, where it does ([`EdgeBeyond::short`]).
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if the intersection of the curves fails.
@@ -8266,7 +8337,7 @@ impl<'w> Builder<'w> {
         v: VertexId,
         k: usize,
         within: (f64, f64),
-    ) -> Result<Option<Continued>, BlendError> {
+    ) -> Result<Sought, BlendError> {
         let support = self.world.face(piece.supports[side]);
         let at_v = |face: FaceRef<'w>| {
             face.lanes().find(|l| {
@@ -8280,18 +8351,18 @@ impl<'w> Builder<'w> {
             Some(lane) => (lane, false),
             None if origin.id() != support.id() => match at_v(origin) {
                 Some(lane) => (lane, true),
-                None => return Ok(None),
+                None => return Ok(Sought::default()),
             },
-            None => return Ok(None),
+            None => return Ok(Sought::default()),
         };
         let e = lane.edge();
         if self.tangent.contains(&(piece.edge, k, e.id())) {
             // Its line lies along the extension of the chain: its continuation caps nothing.
-            return Ok(None);
+            return Ok(Sought::default());
         }
         if self.chains.iter().any(|c| c.edges.contains(&e.id())) {
             // Rounded itself: no face grows along its continuation, the two blends cut each other instead.
-            return Ok(None);
+            return Ok(Sought::default());
         }
         let at_start = e.start().is_some_and(|x| x.id() == v);
         let s_v = if at_start { e.t0() } else { e.t1() };
@@ -8325,21 +8396,22 @@ impl<'w> Builder<'w> {
             Comparison::Less => {}
             // A stretch not longer than the parameter resolution is a sliver (`is_sliver`), which no continuation
             // crosses strictly inside.
-            Comparison::Within | Comparison::Greater => return Ok(None),
+            Comparison::Within | Comparison::Greater => return Ok(Sought::default()),
         }
-        let Some((beyond, on_edge)) = beyond_vertex(e, s_v, length, at_start) else {
-            return Ok(None);
+        let Some(beyond) = beyond_vertex(e, s_v, length, at_start, self.along) else {
+            return Ok(Sought::default());
         };
+        let short = beyond.short.map(|why| (e.id(), why));
         let search = ContinuationSearch {
             contact: piece.contact(side),
             on_contact,
             within,
             end: if k == 0 { edge.t0() } else { edge.t1() },
             edge: e,
-            lanes: extended_lanes(e, &beyond),
+            beyond_data: beyond.across,
             curve: beyond.curve,
             s_v,
-            on_edge,
+            on_edge: beyond.range,
             outwards: if at_start {
                 Comparison::Less
             } else {
@@ -8349,7 +8421,10 @@ impl<'w> Builder<'w> {
         };
         let failed = |(partner, why)| BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), partner, why);
         if across {
-            return search.across(origin, support).map_err(failed);
+            return search
+                .across(origin, support)
+                .map(|found| Sought { found, short })
+                .map_err(failed);
         }
         let tol = search.tol();
         let x = search
@@ -8366,17 +8441,18 @@ impl<'w> Builder<'w> {
             .map_err(|why| failed((super::SewPartner::Edge(e.id()), why)))?;
         // Strictly inside the segment, the nearest to the end of the chain.
         let nearest = search.nearest(x.points.iter().filter(|p| search.beyond(p.s)).map(|p| (p.t, p)));
-        Ok(nearest.map(|p| Continued {
+        let found = nearest.map(|p| Continued {
             t: p.t,
             s: p.s,
             s_v,
             position: p.position,
             edge: e.id(),
             curve: search.curve.clone(),
-            lanes: search.lanes.clone(),
+            beyond_data: search.beyond_data.clone(),
             tol,
             across: None,
-        }))
+        });
+        Ok(Sought { found, short })
     }
 
     /// The crossings of the contact curve `side` of the piece `index` with the boundary of its support, over the range
@@ -8806,7 +8882,7 @@ impl<'w> Builder<'w> {
                         end: Some(end),
                         tol: floored_tolerance(e.tolerance()),
                         kind: SheetCurveKind::OnEdge(x),
-                        lanes: None,
+                        beyond_data: None,
                     }
                 }
                 None => {
@@ -8829,7 +8905,7 @@ impl<'w> Builder<'w> {
                         end: Some(end),
                         tol: larger_tolerance(tol, rim.deviation),
                         kind: SheetCurveKind::EndOn(support.id(), rim.on_support),
-                        lanes: None,
+                        beyond_data: None,
                     }
                 }
             };
@@ -9061,7 +9137,7 @@ impl<'w> Builder<'w> {
                     end: Some(to),
                     tol,
                     kind: SheetCurveKind::Contact(face_id, on_support),
-                    lanes: None,
+                    beyond_data: None,
                 });
                 uses.push(SheetUse {
                     curve: index,
@@ -9203,7 +9279,7 @@ impl<'w> Builder<'w> {
             end: Some(end_corner),
             tol: floored_tolerance(larger_tolerance(plane_deviation, sphere_deviation)),
             kind: SheetCurveKind::EndOn(plane, on_plane),
-            lanes: None,
+            beyond_data: None,
         });
         Ok(SheetUse {
             curve: self.curves.len() - 1,
@@ -9579,7 +9655,7 @@ impl<'w> Builder<'w> {
             end,
             tol: contact.tolerance(),
             kind,
-            lanes: None,
+            beyond_data: None,
         });
         SheetUse {
             curve: self.curves.len() - 1,
@@ -9632,7 +9708,7 @@ impl<'w> Builder<'w> {
                     end,
                     tol,
                     kind: SheetCurveKind::OnEdge(edge),
-                    lanes: None,
+                    beyond_data: None,
                 });
                 self.curves.len() - 1
             }
@@ -9685,7 +9761,7 @@ impl<'w> Builder<'w> {
             end: None,
             tol,
             kind: SheetCurveKind::OnEdge(edge),
-            lanes: None,
+            beyond_data: None,
         });
         Ok(SheetUse {
             curve: self.curves.len() - 1,
@@ -9766,7 +9842,7 @@ impl<'w> Builder<'w> {
             end,
             tol,
             kind: SheetCurveKind::OnEdge(edge),
-            lanes: None,
+            beyond_data: None,
         });
         Ok(SheetUse {
             curve: self.curves.len() - 1,
@@ -10462,18 +10538,22 @@ fn contact_reach(blended: &Blended, curve: &Curve, t: f64, sign: f64, length: f6
 mod tests {
     use std::sync::Arc;
 
-    use pm_geometry::{BlendSection, Curve, CurveEval, Law, Line2, PCurve, Surface, SurfaceCurve, SurfaceEval};
+    use pm_geometry::{
+        BlendSection, Curve, CurveEval, DomainLimit, Law, Line2, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval,
+    };
     use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
     use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 
     use super::{
         BlendError, BlendSurfaceError, BlendUnsupported, Builder, Change, Containment, Continuations, CornerOn,
-        Corners, PieceEnd, PiecePlace, PieceRim, SheetCurveKind, Traced, TracedPiece, Tracing, blend_of_edge,
-        cap_reach, caps_beyond_end, change_place, cliff_support, crosses_chain_square, end_widths, first_change,
-        in_a_point, is_own_end, left_along_edge, on_edge_within, support_change, surface_failure, trace,
+        Corners, PieceEnd, PiecePlace, PieceRim, SheetCurveKind, Traced, TracedPiece, Tracing, beyond_vertex,
+        blend_of_edge, cap_reach, caps_beyond_end, change_place, cliff_support, crosses_chain_square, end_widths,
+        first_change, in_a_point, is_own_end, left_along_edge, on_edge_within, support_change, surface_failure, trace,
     };
     use crate::blend::BlendOptions;
     use crate::blend::definition::chains;
+    use crate::blend::sheet::AcrossTheData;
+    use crate::blend::stitch::merge_extension;
     use crate::blend_tests::{CAP_EDGE_ROUND, rounded_block, rounded_mouth};
     use crate::boolean_tests::{block, column, prism};
     use crate::{BLEND_EXTENSION_LIMIT, BlendChainSpec};
@@ -10765,7 +10845,8 @@ mod tests {
         let options = BlendOptions::default();
         let aside = Vec3::Y;
         for (gap, meets) in [(0.0, true), (JOINT_GAP, true), (MAX_LOCAL_TOL + JOINT_GAP, false)] {
-            let mut builder = Builder::new(&world, &options, &[]);
+            let along = Continuations::new();
+            let mut builder = Builder::new(&world, &options, &[], &along);
             let corners = [0, 1].map(|side| {
                 let end = piece.contact(side).curve.eval(u);
                 builder
@@ -11499,5 +11580,248 @@ mod tests {
         };
         let along = crossing_on_one_lane(lo, hi, Transition::Leaving);
         assert!(!caps_beyond_end(&world, &piece, &along, face_of_front));
+    }
+
+    /// An edge of the cut of the twisted square ring by a block across it at three quarters of its path: the data of the intersection of a plane and a sweep, which end with their branch over the faces; with the
+    /// range of its data.
+    fn ring_cut_data_edge(world: &mut World) -> (BodyId, EdgeId, (f64, f64)) {
+        let (min, max) = (Vec3::new(2.8, -3.0, -5.0), Vec3::new(3.2, 3.0, -1.0));
+        let (body, cut) = crate::sweep_tests::square_ring_cut_by(world, min, max);
+        let edge = cut[0];
+        let Curve::Nurbs(data) = world.edge(edge).curve() else {
+            panic!("the data of an intersection, got {}", world.edge(edge).curve());
+        };
+        let domain = CurveEval::domain(data.as_ref(), f64::NEG_INFINITY, f64::INFINITY);
+        assert_eq!(
+            (domain.start, domain.end),
+            (Some(DomainLimit::EndOfData), Some(DomainLimit::EndOfData))
+        );
+        (body, edge, domain.range.expect("the range of the data").ends())
+    }
+
+    /// The places at which a curve extended across the end of its data is measured against the faces of its edge.
+    const EXTENDED_SAMPLES: usize = 16;
+
+    /// Asserts that `extended` lies on the surfaces of the faces of `edge` with its curves in their parameter planes over
+    /// [t0, t1], within the tolerance of the edge and the accuracy of the tracing.
+    fn on_the_faces_of(world: &World, edge: EdgeId, extended: &pm_geometry::CurveContinuation, (t0, t1): (f64, f64)) {
+        let e = world.edge(edge);
+        let tol = e.tolerance() + TOL;
+        for k in 0..=EXTENDED_SAMPLES {
+            let t = pm_numerics::part_bound(t0, t1, EXTENDED_SAMPLES, k);
+            let p = extended.curve.eval(t);
+            for (lane, pcurve) in e.lanes().zip(&extended.pcurves) {
+                let uv = pcurve.eval(t);
+                let off = lane.face().surface().eval(uv.x, uv.y).dist(p);
+                assert!(off <= tol, "{off:e} off {} at {t}", lane.face().surface());
+            }
+        }
+    }
+
+    #[test]
+    fn an_edge_of_data_is_extended_across_the_ends_of_its_data_by_its_continuation() {
+        // At each end the piece beyond starts at the end of the data, and the curves joined with it are the curves of
+        // the edge over the data and the continuation beyond, on the surfaces of both faces up to the reach. Within
+        // the data the curve is its own extension, and asking to extend it there is a violated precondition.
+        let mut world = World::new();
+        let (_, edge, (lo, hi)) = ring_cut_data_edge(&mut world);
+        let e = world.edge(edge);
+        let continuation = e.continuation().expect("data of two faces have a continuation");
+        let step = (hi - lo) / 4.0;
+        for (end, reach, data_end) in [(0, lo - step, lo), (1, hi + step, hi)] {
+            let extended = e
+                .extended_beyond(&continuation, end, reach)
+                .expect("the branch goes on");
+            assert_eq!(extended.end, end);
+            let beyond = extended.beyond.curve.domain(f64::NEG_INFINITY, f64::INFINITY);
+            let (b0, b1) = beyond.range.expect("the piece beyond").ends();
+            let starts = if end == 0 { b1 } else { b0 };
+            assert!(
+                pm_numerics::same_parameter(starts, data_end),
+                "{starts} against {data_end}"
+            );
+            for k in 0..=EXTENDED_SAMPLES {
+                let t = pm_numerics::part_bound(lo, hi, EXTENDED_SAMPLES, k);
+                let d = extended.joined.curve.eval(t).dist(e.curve().eval(t));
+                assert!(
+                    d < LINEAR_RESOLUTION,
+                    "the joined curve leaves the data by {d:e} at {t}"
+                );
+            }
+            let range = if end == 0 { (reach, hi) } else { (lo, reach) };
+            on_the_faces_of(&world, edge, &extended.joined, range);
+        }
+        let within = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            e.extended_beyond(&continuation, 1, (lo + hi) / 2.0)
+        }));
+        assert!(within.is_err(), "within the data the curve is its own extension");
+    }
+
+    #[test]
+    fn beyond_its_vertex_an_edge_goes_on_as_far_as_its_curve_or_its_continuation_reaches() {
+        // A line of a box goes on as it is: the curve itself over the whole length, without curves of its lanes. The
+        // data of the cut of the ring end at the vertex: extended across them by the continuation of the round, whose
+        // curves of the lanes come with it, as far as asked. The general case against the special one: both reach.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(4.0, 4.0, 4.0));
+        let line = world.body(body).edges().next().expect("an edge").id();
+        let e = world.edge(line);
+        let along = Continuations::new();
+        let length = 2.0;
+        let own = beyond_vertex(e, e.t1(), length, false, &along).expect("a line goes on");
+        assert_eq!(&own.curve, e.curve());
+        assert!(own.across.is_none() && own.short.is_none());
+        let reached = e.curve().eval(own.range.1).dist(e.curve().eval(e.t1()));
+        assert!((reached - length).abs() < LINEAR_RESOLUTION, "{reached}");
+        let (_, edge, (lo, hi)) = ring_cut_data_edge(&mut world);
+        let e = world.edge(edge);
+        let length = e.curve().eval(e.t1()).dist(e.curve().eval(e.t0())) / 4.0;
+        for at_start in [true, false] {
+            let s_v = if at_start { e.t0() } else { e.t1() };
+            let extended = beyond_vertex(e, s_v, length, at_start, &along).expect("the branch goes on");
+            assert!(extended.short.is_none(), "{:?}", extended.short);
+            let across = extended.across.as_ref().expect("across the end of the data");
+            assert_eq!(extended.curve, across.extended.joined.curve);
+            let (t0, t1) = extended.range;
+            let outer = if at_start { t0 } else { t1 };
+            assert!(
+                if at_start { outer < lo } else { outer > hi },
+                "beyond the data: {outer}"
+            );
+            on_the_faces_of(&world, edge, &across.extended.joined, extended.range);
+        }
+        // The same question again reads the same continuation: the same bits.
+        let again = beyond_vertex(e, e.t1(), length, false, &along).expect("the branch goes on");
+        let first = beyond_vertex(e, e.t1(), length, false, &along).expect("the branch goes on");
+        assert_eq!(again.curve, first.curve);
+    }
+
+    #[test]
+    fn beyond_its_vertex_an_edge_without_a_continuation_reaches_as_far_as_its_data_and_says_why() {
+        // The data of an intersection on the rim of a sheet: no two faces, no continuation. The curve reaches up to the
+        // end of its data, short of the length asked for, for the reason of that end.
+        let mut world = World::new();
+        let rim = sheet_with_a_side_of_data(&mut world);
+        let e = world.edge(rim);
+        let beyond = beyond_vertex(e, e.t1(), 1.0, false, &Continuations::new()).expect("the vertex itself");
+        assert_eq!(beyond.short, Some(DomainLimit::EndOfData));
+        assert!(beyond.across.is_none());
+        assert!(
+            pm_numerics::same_parameter(beyond.range.1, e.t1()),
+            "{:?}",
+            beyond.range
+        );
+    }
+
+    /// A straight quintic from `a` to `b` over [0, |b − a|], bounded at both ends where its data end: the curve of an
+    /// edge that is the data of a branch of an intersection.
+    fn data_line(a: Vec3, b: Vec3) -> Curve {
+        let points: [Vec3; 6] = std::array::from_fn(|k| a + (b - a) * (k as f64 / 5.0));
+        let curve = pm_geometry::NurbsCurve::from_c2_quintics(&[0.0, a.dist(b)], &[points], None)
+            .expect("regular")
+            .bounded([DomainLimit::EndOfData; 2]);
+        Curve::Nurbs(Arc::new(curve))
+    }
+
+    /// The square sheet [0, 4]² in the ground plane whose side from the origin along x is the data of an intersection
+    /// ([`data_line`]), the other sides lines; with that side, an edge of the rim of the sheet with one lane.
+    fn sheet_with_a_side_of_data(world: &mut World) -> EdgeId {
+        use pm_geometry::{Frame, Line, Plane};
+        use pm_topology::{BodyKind, Direction, Facing, LaneSpec, LoopSpec};
+        let body = world.add_body(
+            BodyKind::Sheet,
+            pm_naming::Name::numbered(None, pm_naming::Token::Extrude, 8),
+        );
+        let shell = world.add_shell(body);
+        let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+        let corners = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+        let vertices = corners.map(|p| world.add_vertex(p, None, None));
+        let edges: Vec<EdgeId> = (0..4)
+            .map(|i| {
+                let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                let curve = if i == 0 {
+                    data_line(a, b)
+                } else {
+                    Curve::Line(Line::new(a, (b - a).normalized().expect("not zero")))
+                };
+                world.add_edge(
+                    curve,
+                    0.0,
+                    a.dist(b),
+                    Some(vertices[i]),
+                    Some(vertices[(i + 1) % 4]),
+                    None,
+                    None,
+                )
+            })
+            .collect();
+        let lanes = edges
+            .iter()
+            .map(|&edge| LaneSpec {
+                edge,
+                direction: Direction::Along,
+                pcurve: {
+                    let e = world.edge(edge);
+                    e.curve().on_plane(&plane, e.t0(), e.t1()).0
+                },
+            })
+            .collect();
+        world.add_face(
+            shell,
+            Surface::Plane(plane),
+            Facing::Outward,
+            pm_naming::Name::numbered(None, pm_naming::Token::Extrude, 80),
+            None,
+            vec![LoopSpec { lanes }],
+        );
+        edges[0]
+    }
+
+    #[test]
+    fn an_edge_extended_across_its_data_at_both_ends_keeps_both_extensions() {
+        // The edge of the cut of the ring split into three: the middle piece takes the outer pieces back as the
+        // continuations of the edge at both ends, each with the extension of the edge across the end of its data
+        // there. The second merge keeps the extension of the first: the curve of the merged edge reaches beyond the
+        // data at both ends, on the surfaces of both faces with the curves of its lanes.
+        let mut world = World::new();
+        let (_, edge, (lo, hi)) = ring_cut_data_edge(&mut world);
+        let (t0, t1, extended) = {
+            let e = world.edge(edge);
+            let continuation = e.continuation().expect("data of two faces have a continuation");
+            let step = (hi - lo) / 4.0;
+            let extended = [(0, lo - step), (1, hi + step)].map(|(end, reach)| {
+                e.extended_beyond(&continuation, end, reach)
+                    .expect("the branch goes on")
+            });
+            (e.t0(), e.t1(), extended)
+        };
+        let split = |world: &mut World, e: EdgeId, t: f64| {
+            let v = world.add_vertex(world.edge(e).curve().eval(t), None, None);
+            world.split_edge(e, t, v).expect("a piece beyond t")
+        };
+        let (s1, s2) = (t0 + (t1 - t0) / 3.0, t0 + 2.0 * (t1 - t0) / 3.0);
+        let last = split(&mut world, edge, s2);
+        let middle = split(&mut world, edge, s1);
+        let [at_start, at_end] = extended.map(|extended| AcrossTheData { extended });
+        merge_extension(&mut world, middle, &[], last, (s2, t1), Some(&at_end)).expect("merged");
+        merge_extension(&mut world, middle, &[], edge, (t0, s1), Some(&at_start)).expect("merged");
+        let e = world.edge(middle);
+        assert_eq!((e.t0(), e.t1()), (t0, t1));
+        let domain_of = |c: &Curve| c.domain(f64::NEG_INFINITY, f64::INFINITY).range.expect("a domain");
+        let domain = domain_of(e.curve());
+        let (start, end) = (
+            domain_of(&at_start.extended.joined.curve).lo(),
+            domain_of(&at_end.extended.joined.curve).hi(),
+        );
+        assert!(
+            pm_numerics::same_parameter(domain.lo(), start) && pm_numerics::same_parameter(domain.hi(), end),
+            "{domain:?} against [{start}, {end}]"
+        );
+        let pcurves: Vec<PCurve> = e.lanes().map(|l| l.pcurve().clone()).collect();
+        let joined = pm_geometry::CurveContinuation {
+            curve: e.curve().clone(),
+            pcurves: [pcurves[0].clone(), pcurves[1].clone()],
+        };
+        on_the_faces_of(&world, middle, &joined, (domain.lo(), domain.hi()));
     }
 }

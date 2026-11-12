@@ -579,21 +579,6 @@ fn the_edges_of_a_box_and_a_cylinder_are_convex() {
     assert_eq!(world.edge(edge).convexity(1.0), Convexity::Smooth);
 }
 
-#[test]
-fn an_edge_on_a_closed_form_is_its_own_continuation() {
-    // The edges of a box are lines on two planes: they go on beyond both ends, and nothing is intersected.
-    let mut world = World::new();
-    let body = unit(&mut world);
-    for edge in world.body(body).edges() {
-        for (end, reach) in [(0, edge.t0() - 1.0), (1, edge.t1() + 1.0)] {
-            let continued = edge.continue_beyond(end, reach).expect("a line goes on");
-            assert_eq!(&continued.curve, edge.curve());
-            let lanes: Vec<_> = edge.lanes().map(|l| l.pcurve().clone()).collect();
-            assert_eq!(continued.pcurves.to_vec(), lanes);
-        }
-    }
-}
-
 /// A straight quintic from `a` to `b` over [0, |b − a|], bounded at both ends where its data end: the curve of an
 /// edge that is the data of a branch of an intersection.
 fn data_line(a: Vec3, b: Vec3) -> Curve {

@@ -9,6 +9,7 @@
 
 use std::cmp::Ordering;
 
+use pm_face_algorithms::ExtendedEdge;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{IntersectionError, LoopPiece};
 use pm_geometry::{Blended, Curve, NormalSide, PCurve, PCurveEval, Surface};
@@ -79,10 +80,43 @@ pub(super) struct SheetCurve {
     pub tol: f64,
     /// What the curve is.
     pub kind: SheetCurveKind,
-    /// For a continuation of an edge ([`SheetCurveKind::Extension`]) across the end of the data of its curve: the
-    /// curves of the lanes of that edge, in their order, extended with the curve
-    /// ([`pm_face_algorithms::FaceAlgorithmsEdgeRef::extended_beyond`]) over the same parameter. Empty elsewhere.
-    pub lanes: Option<[PCurve; 2]>,
+    /// For a continuation of an edge ([`SheetCurveKind::Extension`]) across the end of the data of its curve: that
+    /// extension, of which `curve` is the joined curve. Empty elsewhere.
+    pub beyond_data: Option<AcrossTheData>,
+}
+
+/// An edge extended across the end of the data of its curve, along which a curve of the sheet runs beyond its vertex
+/// ([`pm_face_algorithms::FaceAlgorithmsEdgeRef::extended_beyond`]): the curves of its lanes come with the
+/// continuation, on the surfaces of their faces, and nothing is fitted there.
+///
+/// Invariant: the curves in the parameter planes of `extended` are in the order of the lanes of the edge, which is
+/// also that of the lanes of every piece of it ([`World::split_edge`] gives each piece its lanes in that order).
+/// Established by [`pm_face_algorithms::FaceAlgorithmsEdgeRef::extended_beyond`].
+///
+/// Decision: the lanes by their order on the edge. Rejected: by the faces of the lanes, which the sewing splits, so
+/// that a piece of the edge lies in other faces than the edge did; by the surfaces of the faces, which are one surface
+/// on both sides of an edge where a surface meets itself (the side face of a twisted sweep).
+///
+/// # Cost
+/// The six curves of the extension, shared.
+#[derive(Clone, Debug)]
+pub(super) struct AcrossTheData {
+    /// The extension.
+    pub extended: ExtendedEdge,
+}
+
+impl AcrossTheData {
+    /// The curve of the `k`-th lane of the extended edge, joined across the end of the data.
+    ///
+    /// # Preconditions
+    /// `k` is 0 or 1.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn pcurve_of_lane(&self, k: usize) -> &PCurve {
+        assert!(k < 2, "an extended edge has two lanes, got the lane {k}");
+        &self.extended.joined.pcurves[k]
+    }
 }
 
 /// What a curve of the sheet is.
@@ -123,15 +157,16 @@ pub(super) enum SheetCurveKind {
 }
 
 impl SheetCurve {
-    /// The curve on `surface` of this continuation of an edge ([`SheetCurveKind::Extension`]), from `lane`, the curve
-    /// of the lane of that edge (or of a piece of it) in a face on `surface`, the k-th lane of the edge: the k-th curve
-    /// of `lanes` where the continuation extends the edge across the end of its data; otherwise continued over the range of the
-    /// continuation from its end at the vertex of the edge, its corner on that vertex in `corners`
+    /// The curve on `surface` of this continuation of an edge ([`SheetCurveKind::Extension`]), from `lane`, the curve of
+    /// the `k`-th lane of that edge (or of a piece of it) in a face on `surface`: the joined curve of that lane where
+    /// the continuation extends the edge across the end of its data ([`AcrossTheData`]); otherwise continued over the
+    /// range of the continuation from its end at the vertex of the edge, its corner on that vertex in `corners`
     /// ([`GeometricAlgorithmsCurve::continued_pcurve`] within the tolerance of the continuation). The curve of a lane
     /// holds beyond its edge only where it is exact; a fitted one is fitted again over the continuation.
     ///
     /// # Preconditions
-    /// The curve is a continuation, with a corner on the vertex of its edge at one end.
+    /// The curve is a continuation, with a corner on the vertex of its edge at one end; `k` is 0 or 1 where it extends
+    /// the edge across the end of its data.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if the curve has to be fitted and the fit fails.
@@ -149,8 +184,8 @@ impl SheetCurve {
             "only a continuation of an edge continues the curve of its lane"
         );
         // Extended with the curve across the end of the data of the edge: the curve of the lane comes with it.
-        if let Some(lanes) = &self.lanes {
-            return Ok(lanes[k].clone());
+        if let Some(across) = &self.beyond_data {
+            return Ok(across.pcurve_of_lane(k).clone());
         }
         let at_vertex = |corner: Option<usize>| corner.is_some_and(|k| matches!(corners[k].on, CornerOn::Vertex(_)));
         let at = if at_vertex(self.start) {

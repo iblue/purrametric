@@ -51,7 +51,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, PointKind, SearchRegion,
 };
-use pm_geometry::{Carrier, Curve, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{Carrier, Curve, CurveContinuation, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING,
@@ -64,7 +64,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneId, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::Module;
 
-use super::sheet::{CornerOn, Sheet, SheetCurveKind, inside};
+use super::sheet::{AcrossTheData, CornerOn, Sheet, SheetCurveKind, inside};
 use super::trace::{PieceEnd, PiecePlace, PieceRim, Traced, TracedPiece, in_strip, mitre_ends, of_opposite_convexity};
 use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support};
 use crate::OperationsWorld;
@@ -1540,7 +1540,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             && world.edges().try_get(extension).is_some()
         {
             let owner = extension_owner(traced, i);
-            merge_extension(world, x, &split_pieces, extension, (c.t0, c.t1))
+            merge_extension(world, x, &split_pieces, extension, (c.t0, c.t1), c.beyond_data.as_ref())
                 .map_err(|why| failed(traced.pieces[owner].edge, SewPartner::Edge(x), why))?;
         }
     }
@@ -1616,21 +1616,30 @@ fn merge_regions_of_chords(world: &mut World, traced: &Traced, faces: &mut Vec<(
 
 /// Merges the continuation `extension` of the edge `x` over [t0, t1] back into the piece of `x` (after the splits, `x`
 /// may be split at a corner of another blend and that piece may have gone with a strip) that shares a vertex with it,
-/// where nothing else meets them at that vertex: the edge of a face that grew up to the sheet is one edge again. The
-/// curves of the lanes of the piece are continued over the grown range
-/// ([`GeometricAlgorithmsCurve::continued_pcurve`]): a fitted one holds only over the piece.
+/// where nothing else meets them at that vertex: the edge of a face that grew up to the sheet is one edge again. Where
+/// the continuation extends `x` across the end of its data (`beyond_data`), the piece takes its curve with the curves
+/// of its lanes joined with the continuation there (its curves in the parameter planes moved by whole periods to
+/// where the lanes of the piece lie now, which the sewing may have moved), whatever it took at its other end before
+/// (an edge continued at both ends); otherwise its curve goes on as it is, and the curves of its lanes are continued
+/// over the grown range ([`GeometricAlgorithmsCurve::continued_pcurve`]): a fitted one holds only over the piece.
+/// Where the piece does not end with the data the continuation starts from, or they cannot be joined (not proven
+/// regular across the joint), the two stay apart.
+///
+/// # Preconditions
+/// `beyond_data` is the extension of `x` the curve of `extension` comes from, if any.
 ///
 /// # Errors
 /// [`IntersectionError::NotConverged`] if the curve of a lane has to be fitted over the grown range and cannot.
 ///
 /// # Cost
-/// Per lane of the piece the continued curve of the lane.
+/// Across the data the joins of the three curves; otherwise per lane of the piece the continued curve of the lane.
 pub(super) fn merge_extension(
     world: &mut World,
     x: EdgeId,
     splits: &[EdgePieces],
     extension: EdgeId,
     (t0, t1): (f64, f64),
+    beyond_data: Option<&AcrossTheData>,
 ) -> Result<(), IntersectionError> {
     let pieces = pieces_of(splits, x);
     let found = world.edge(extension).vertices().find_map(|v| {
@@ -1653,27 +1662,63 @@ pub(super) fn merge_extension(
         (t1, (edge.t0(), t1), edge.t0())
     };
     let mut tol = larger_tolerance(edge.tolerance(), world.edge(extension).tolerance());
-    // The curve of the extension: the curve of the edge itself where it goes on, otherwise that curve extended across
-    // the end of its data, which the edge takes as it grows.
-    let curve = world.edge(extension).curve().clone();
-    let extended = curve != *edge.curve();
+    if let Some(across) = beyond_data {
+        let end = usize::from(!at_start);
+        assert!(
+            across.extended.end == end,
+            "the extension of edge {x:?} across its data lies at its end {}, the piece grows at {end}",
+            across.extended.end
+        );
+        // The curves of the piece as they are now, in the order of its lanes, that of the lanes of the edge: at the
+        // other end the piece may have grown across its data already, and keeps that.
+        let lanes: Vec<PCurve> = edge.lanes().map(|l| l.pcurve().clone()).collect();
+        assert!(
+            lanes.len() == 2,
+            "a piece of an edge extended across its data has two lanes, got {}",
+            lanes.len()
+        );
+        let current = CurveContinuation {
+            curve: edge.curve().clone(),
+            pcurves: [lanes[0].clone(), lanes[1].clone()],
+        };
+        // The continuation where the lanes of the piece lie now, up to whole periods of their surfaces: the sewing
+        // aligns the loops, which moves the curves of single lanes by periods. At the joint, the end of the data.
+        let ahead = &across.extended.beyond;
+        let joint = ahead
+            .curve
+            .domain(f64::NEG_INFINITY, f64::INFINITY)
+            .range
+            .map(|r| if end == 0 { r.hi() } else { r.lo() });
+        let Some(joint) = joint.filter(|&t| lanes.iter().all(|p| p.domain(t, t).range.is_some())) else {
+            return Ok(());
+        };
+        let surfaces: Vec<&Surface> = edge.lanes().map(|l| l.face().surface()).collect();
+        let placed = |k: usize| {
+            let at = ahead.pcurves[k].eval(joint);
+            ahead.pcurves[k].shifted(surfaces[k].unrolled(at, lanes[k].eval(joint)) - at)
+        };
+        let ahead = CurveContinuation {
+            curve: ahead.curve.clone(),
+            pcurves: [placed(0), placed(1)],
+        };
+        if !current.continues(&ahead, end) {
+            return Ok(());
+        }
+        let Ok(joined) = current.joined(&ahead, end) else {
+            return Ok(());
+        };
+        let pcurves = joined.pcurves.to_vec();
+        world.merge_edges_at_along(v, piece, far, joined.curve, pcurves, tol);
+        return Ok(());
+    }
+    let curve = edge.curve().clone();
     let mut pcurves = Vec::with_capacity(edge.lanes().count());
     for lane in edge.lanes() {
-        // Extended across the end of the data of the edge: the lane of the extension in the same face carries the
-        // curve of the continuation over the same parameter, which holds over the grown range.
-        if extended && let Some(along) = world.edge(extension).lane_in(lane.face().id()) {
-            pcurves.push(along.pcurve().clone());
-            continue;
-        }
         let (pcurve, deviation) = curve.continued_pcurve(lane.face().surface(), lane.pcurve(), grown, held, tol)?;
         tol = larger_tolerance(tol, deviation);
         pcurves.push(pcurve);
     }
-    if curve == *edge.curve() {
-        world.merge_edges_at(v, piece, far, pcurves, tol);
-    } else {
-        world.merge_edges_at_along(v, piece, far, curve, pcurves, tol);
-    }
+    world.merge_edges_at(v, piece, far, pcurves, tol);
     Ok(())
 }
 
@@ -6003,7 +6048,7 @@ mod tests {
             end: None,
             tol: pm_numerics::LINEAR_RESOLUTION,
             kind: SheetCurveKind::Cross,
-            lanes: None,
+            beyond_data: None,
         };
         let piece = |edge, z: f64| SheetPiece {
             cell: super::super::BlendCell::Blend(edge),
