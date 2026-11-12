@@ -55,7 +55,7 @@ impl<'s> Course<'s> {
     }
 
     fn edge(&self) -> &'s Curve {
-        &self.surface.edge
+        &self.surface.definition.edge
     }
 
     /// The pieces beyond the data where a continuation is given and [t0, t1] reaches past the data by more than the
@@ -63,6 +63,7 @@ impl<'s> Course<'s> {
     /// answers alone.
     fn continued(&self, t0: f64, t1: f64) -> Option<&'s ContinuedPieces<ChunkEnds>> {
         self.surface
+            .data
             .beyond
             .as_deref()
             .filter(|_| ContinuedPieces::<ChunkEnds>::needed(self.edge(), t0, t1))
@@ -73,7 +74,7 @@ impl<'s> Course<'s> {
     /// # Preconditions
     /// t lies in the domain of the course ([`Course::domain`]).
     fn at(&self, t: f64) -> &'s Curve {
-        let Some(pieces) = self.surface.beyond.as_deref() else {
+        let Some(pieces) = self.surface.data.beyond.as_deref() else {
             return self.edge();
         };
         match pieces.holder(self.edge(), t) {

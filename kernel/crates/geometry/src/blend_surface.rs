@@ -835,17 +835,18 @@ struct BlendFits {
     ends: [Option<DomainLimit>; 2],
 }
 
-/// The surface of a blend that does not fold: see the module.
+/// What a blend surface is, in the space of its definition: the supports, the cross section, the edge, the range
+/// [t0, t1] of its face and where its first cross section is found, and what follows from these without solving a
+/// cross section. Two surfaces of one definition (and placement) are the same surface ([`PartialEq`] of
+/// [`BlendSurface`]), whatever data they hold.
 ///
-/// Invariant: at every u of [t0, t1] there is a cross section touching both supports, the centre on the sides
-/// `centre` of both; the left contact point lies at negative, the right one at positive place on it; the fit covers
-/// [t0, t1] and every window it was extended to as far as the cross sections reach. Established by
-/// [`BlendSurface::new`], which builds the chunk over [t0, t1], and [`BlendSurface::extended`].
+/// Invariant: t0 < t1; a start at a cross section lies at t0 or t1, a start between run-outs strictly inside; the
+/// derived values are those of the others. Established by [`BlendSurface::new_continued`].
 ///
 /// # Cost
-/// About 200 bytes plus the supports and the edge, shared; the fit a few KB per chunk, built with the surface.
+/// About 150 bytes plus the supports and the edge, which are shared.
 #[derive(Clone)]
-pub struct BlendSurface {
+struct BlendDefinition {
     left: BlendSupport,
     right: BlendSupport,
     section: Arc<BlendSection>,
@@ -853,26 +854,55 @@ pub struct BlendSurface {
     t0: f64,
     t1: f64,
     start: BlendStart,
-    /// The arc length of the edge over [t0, t1], for the fraction of a course that is not constant; 0 otherwise.
+    /// The arc length of the edge over [t0, t1] along its course, for the fraction of a course that is not constant; 0
+    /// otherwise. Derived from the edge and [t0, t1].
     length: f64,
-    /// Per end of [t0, t1] the limit of the cross section where the supports become tangent there, derived from `start`
-    /// by [`BlendSurface::new`].
-    run_outs: [Option<RunOutSection>; 2],
-    /// Whether u is periodic ([`BlendSurface::is_closed`]), derived from the edge and [t0, t1] by
-    /// [`BlendSurface::new`]: every evaluation asks.
+    /// Whether u is periodic ([`BlendSurface::is_closed`]), derived from the edge and [t0, t1]: every evaluation asks.
     closed: bool,
+    /// Per side the distance of the centre from that support as a fraction of the larger one: 1 on both for a circle,
+    /// the offsets over their larger one for a chord, whose `radius` is the larger one. Derived from `section`.
+    offset_scale: [f64; 2],
+}
+
+/// What a blend surface holds of its definition, built from it and never changed: the chunks of the fit, the limits
+/// of the cross section at the run-outs, and the pieces that continue the edge beyond the end of the data of its curve.
+/// An extension ([`BlendSurface::extended`]) holds new data that share all of these.
+///
+/// Invariant: every value follows from the definition alone (and, for the chunks, from the window of the extension
+/// that holds them, as far as the definition fixes their ends). Established by [`BlendSurface::new_continued`] and
+/// [`BlendSurface::extended`].
+///
+/// # Cost
+/// Three pointers and the two limits, about 400 bytes; the chunks and the pieces are shared.
+#[derive(Clone)]
+struct BlendData {
     fits: Arc<BlendFits>,
+    /// Per end of [t0, t1] the limit of the cross section where the supports become tangent there, derived from the
+    /// start of the definition.
+    run_outs: [Option<RunOutSection>; 2],
     /// What continues the edge beyond the ends of the data of its curve, with the pieces asked of it: part of the data
     /// like the chunks of the fit, not of the definition. Empty where its creator gave no continuation: the edge then
     /// ends where its data end.
     beyond: Option<Arc<ContinuedPieces<ChunkEnds>>>,
+}
+
+/// The surface of a blend that does not fold: see the module. Its definition ([`BlendDefinition`]) and its data
+/// ([`BlendData`]) are two values; the placement moves both.
+///
+/// Invariant: at every u of [t0, t1] there is a cross section touching both supports, the centre on the sides
+/// `centre` of both; the left contact point lies at negative, the right one at positive place on it; the fit covers
+/// [t0, t1] and every window it was extended to as far as the cross sections reach. Established by
+/// [`BlendSurface::new`], which builds the chunk over [t0, t1], and [`BlendSurface::extended`].
+///
+/// # Cost
+/// About 600 bytes plus the supports and the edge, shared; the fit a few KB per chunk, built with the surface.
+#[derive(Clone)]
+pub struct BlendSurface {
+    definition: BlendDefinition,
+    data: BlendData,
     placement: Transform,
     /// The values that depend on the placement, kept after their first use; empty for a new placement.
     placed: Arc<PlacedValues>,
-    /// Per side the distance of the centre from that support as a fraction of the larger one: 1 on both for a circle,
-    /// the offsets over their larger one for a chord, whose `radius` is the larger one. Derived from `section` by
-    /// [`BlendSurface::new`].
-    offset_scale: [f64; 2],
 }
 
 /// The bits of a region of the parameters, ([`total_order_key`] of u₀, v₀, u₁, v₁), the key of [`PlacedValues`].
@@ -1252,28 +1282,32 @@ impl BlendSurface {
         };
         let edge_period = edge.period();
         let mut surface = BlendSurface {
-            left,
-            right,
-            section,
-            edge,
-            t0,
-            t1,
-            start,
-            length: 0.0,
-            run_outs: [None, None],
-            // An end one period on from the start within the parameter resolution is that end.
-            closed: edge_period.is_some_and(|p| match compare_parameters(t1, t0 + p) {
-                Comparison::Within | Comparison::Greater => true,
-                Comparison::Less => false,
-            }),
-            fits: Arc::new(BlendFits::default()),
-            beyond: continuation.map(|c| Arc::new(ContinuedPieces::new(c, ChunkEnds { t0, t1 }))),
+            definition: BlendDefinition {
+                left,
+                right,
+                section,
+                edge,
+                t0,
+                t1,
+                start,
+                length: 0.0,
+                // An end one period on from the start within the parameter resolution is that end.
+                closed: edge_period.is_some_and(|p| match compare_parameters(t1, t0 + p) {
+                    Comparison::Within | Comparison::Greater => true,
+                    Comparison::Less => false,
+                }),
+                offset_scale,
+            },
+            data: BlendData {
+                fits: Arc::new(BlendFits::default()),
+                run_outs: [None, None],
+                beyond: continuation.map(|c| Arc::new(ContinuedPieces::new(c, ChunkEnds { t0, t1 }))),
+            },
             placement: Transform::IDENTITY,
             placed: Arc::new(PlacedValues::default()),
-            offset_scale,
         };
         if measured {
-            surface.length = surface
+            surface.definition.length = surface
                 .course()
                 .length(t0, t1)
                 .map_err(|_| BlendSurfaceError::NoSection(t0))?;
@@ -1290,10 +1324,13 @@ impl BlendSurface {
             for (k, end) in r.ends.iter().enumerate() {
                 if let Some(seeds) = end {
                     let limit = surface.run_out_section(k, *seeds, first);
-                    surface.run_outs[k] = Some(
-                        limit
-                            .map_err(|_| BlendSurfaceError::NoSection(if k == 0 { surface.t0 } else { surface.t1 }))?,
-                    );
+                    surface.data.run_outs[k] = Some(limit.map_err(|_| {
+                        BlendSurfaceError::NoSection(if k == 0 {
+                            surface.definition.t0
+                        } else {
+                            surface.definition.t1
+                        })
+                    })?);
                 }
             }
         }
@@ -1302,14 +1339,14 @@ impl BlendSurface {
             [None, None]
         } else {
             [0, 1].map(|k| {
-                Some(if surface.run_outs[k].is_some() {
+                Some(if surface.data.run_outs[k].is_some() {
                     DomainLimit::NoSection
                 } else {
                     DomainLimit::EndOfData
                 })
             })
         };
-        surface.fits = Arc::new(BlendFits {
+        surface.data.fits = Arc::new(BlendFits {
             chunks: vec![Arc::new(core)],
             core: 0,
             ends,
@@ -1349,9 +1386,9 @@ impl BlendSurface {
 
     /// The limit of the cross section at the run-out at u, if u is an end of the range where the surface runs out.
     fn run_out_at(&self, u: f64) -> Option<&RunOutSection> {
-        [self.t0, self.t1]
+        [self.definition.t0, self.definition.t1]
             .iter()
-            .zip(&self.run_outs)
+            .zip(&self.data.run_outs)
             .find_map(|(&end, limit)| limit.as_ref().filter(|_| same_parameter(u, end)))
     }
 
@@ -1383,7 +1420,7 @@ impl BlendSurface {
     /// Whether the supports become tangent at the end `k` of [t0, t1] (0 at t0, 1 at t1), where the band between the
     /// contact curves closes in a point and the surface ends.
     pub fn runs_out(&self, k: usize) -> bool {
-        self.run_outs[k].is_some()
+        self.data.run_outs[k].is_some()
     }
 
     /// The limit of the cross section at the end `k` of [t0, t1], where the supports touch in the point of the
@@ -1419,8 +1456,8 @@ impl BlendSurface {
     /// A march through the spans of the edge from `first` and through [`RUN_OUT_END_RATE`]`.len() − 1` cross sections.
     fn run_out_section(&self, k: usize, seeds: [Vec2; 2], first: Solution) -> Result<RunOutSection, SolveError> {
         let (end, breaks) = (
-            if k == 0 { self.t0 } else { self.t1 },
-            self.course().spans(self.t0, self.t1),
+            if k == 0 { self.definition.t0 } else { self.definition.t1 },
+            self.course().spans(self.definition.t0, self.definition.t1),
         );
         // Through the breaks between the start of the march and the end of the range, then the cross sections beside the
         // end from the far one in.
@@ -1531,30 +1568,30 @@ impl BlendSurface {
 
     /// The left support.
     pub fn left(&self) -> &BlendSupport {
-        &self.left
+        &self.definition.left
     }
 
     /// The right support.
     pub fn right(&self) -> &BlendSupport {
-        &self.right
+        &self.definition.right
     }
 
     /// The support of `side`.
     pub fn support(&self, side: SupportSide) -> &BlendSupport {
         match side {
-            SupportSide::Left => &self.left,
-            SupportSide::Right => &self.right,
+            SupportSide::Left => &self.definition.left,
+            SupportSide::Right => &self.definition.right,
         }
     }
 
     /// The cross section, shared with the face.
     pub fn section(&self) -> &Arc<BlendSection> {
-        &self.section
+        &self.definition.section
     }
 
     /// The blended edge, in the space of the definition.
     pub fn edge(&self) -> &Curve {
-        &self.edge
+        &self.definition.edge
     }
 
     /// The length of the blended edge over [t0, t1] as the cross sections read it: along its curve, and beyond the end
@@ -1597,7 +1634,7 @@ impl BlendSurface {
 
     /// The range of the blended edge on its curve.
     pub fn range(&self) -> (f64, f64) {
-        (self.t0, self.t1)
+        (self.definition.t0, self.definition.t1)
     }
 
     /// The rigid motion from the space of the definition into the world.
@@ -1610,7 +1647,7 @@ impl BlendSurface {
     /// # Cost
     /// O(1).
     pub fn is_closed(&self) -> bool {
-        self.closed
+        self.definition.closed
     }
 
     /// The surface of a support, 0 left, 1 right.
@@ -1620,7 +1657,11 @@ impl BlendSurface {
 
     /// A support, 0 left, 1 right.
     fn support_at(&self, side: usize) -> &BlendSupport {
-        if side == 0 { &self.left } else { &self.right }
+        if side == 0 {
+            &self.definition.left
+        } else {
+            &self.definition.right
+        }
     }
 
     /// The support `side` at its parameters.
@@ -1679,12 +1720,12 @@ impl BlendSurface {
             // The normal about a curve points at the centre.
             BlendSupport::Curve(_) => 1.0,
         };
-        sign * self.offset_scale[side]
+        sign * self.definition.offset_scale[side]
     }
 
     /// Whether the cross section is a chord ([`BlendSection::Chamfer`]) and not a circle.
     pub fn is_chord(&self) -> bool {
-        matches!(self.section.as_ref(), BlendSection::Chamfer(..))
+        matches!(self.definition.section.as_ref(), BlendSection::Chamfer(..))
     }
 
     /// The cross section of the fitted point `p` as a line of the surface, in the space `p` is in.
@@ -1702,7 +1743,7 @@ impl BlendSurface {
     /// edge, all three from [`Curve::arc_length_from`]; every course is piecewise linear in f ([`Law`]), so law″ = 0
     /// within a piece.
     fn radius(&self, u: f64) -> Result<[f64; 3], SolveError> {
-        let law = match self.section.as_ref() {
+        let law = match self.definition.section.as_ref() {
             BlendSection::Circular(law) => law,
             // The offsets are constant ([`BlendSurface::new`]); the larger one with [`BlendSurface::sigma`] gives both.
             BlendSection::Chamfer(left, right) => {
@@ -1718,17 +1759,21 @@ impl BlendSurface {
             return Ok([*r, 0.0, 0.0]);
         }
         if compare_exact(
-            self.length,
+            self.definition.length,
             0.0,
             "the stored length, exactly zero where the course is constant and the arc length is skipped",
         ) == Ordering::Equal
         {
             return Ok([law.at(0.0), 0.0, 0.0]);
         }
-        let [s, speed, speed_rate, _] = self.course().arc_length_from(self.t0, u, 2)?;
-        let f = s / self.length;
+        let [s, speed, speed_rate, _] = self.course().arc_length_from(self.definition.t0, u, 2)?;
+        let f = s / self.definition.length;
         let slope = law.derivative(f);
-        Ok([law.at(f), slope * speed / self.length, slope * speed_rate / self.length])
+        Ok([
+            law.at(f),
+            slope * speed / self.definition.length,
+            slope * speed_rate / self.definition.length,
+        ])
     }
 
     /// The system of the cross section at u for the unknowns x: values and Jacobian, and with them the centre of the
@@ -1837,9 +1882,9 @@ impl BlendSurface {
         // Beside a run-out, and on a ball that rolls along a curve, the system is badly conditioned, which multiplies
         // what is left of the residual in the solution. Where the rounding of the supports allows no less, the solution
         // above stands.
-        let badly_conditioned = matches!(self.start, BlendStart::RunOuts(_))
-            || matches!(self.left, BlendSupport::Curve(_))
-            || matches!(self.right, BlendSupport::Curve(_));
+        let badly_conditioned = matches!(self.definition.start, BlendStart::RunOuts(_))
+            || matches!(self.definition.left, BlendSupport::Curve(_))
+            || matches!(self.definition.right, BlendSupport::Curve(_));
         let x = if badly_conditioned {
             Newton::solve(
                 |x: &[f64; 4]| match self.system(u, x, r) {
@@ -1889,11 +1934,12 @@ impl BlendSurface {
         let predicted = std::array::from_fn(|i| from.x[i] + from.rate[i] * du);
         // Towards a run-out the two balls that touch both supports come together: the other one has no cross section,
         // since the contact points lie on the wrong sides of its shoulder, and a step that lands on it is too long.
-        let runs_out = matches!(self.start, BlendStart::RunOuts(_));
+        let runs_out = matches!(self.definition.start, BlendStart::RunOuts(_));
         // A ball on a curve lies at the same distance from it on the far side of the curve too, the other solution of
         // the same contact point, and a long step can land there: on the round of r = 6 over a hole of r = 10.65 the
         // step over a whole span landed 6 above the top of the block, where no cross section stands.
-        let on_a_curve = matches!(self.left, BlendSupport::Curve(_)) || matches!(self.right, BlendSupport::Curve(_));
+        let on_a_curve = matches!(self.definition.left, BlendSupport::Curve(_))
+            || matches!(self.definition.right, BlendSupport::Curve(_));
         let solved = self.solve(u, predicted).and_then(|s| {
             if self.follows(from, &s) && (!(runs_out || on_a_curve) || self.cross_section(&s).is_ok()) {
                 Ok(s)
@@ -1996,16 +2042,19 @@ impl BlendSurface {
         Trace::step(Module::Geometry, "procedural.first", || {
             let mut values = self.drawn_solution(&first);
             values.push(points("centre.grown", grown));
-            (format!("start {:?}, radius {}", self.start, first.radius), values)
+            (
+                format!("start {:?}, radius {}", self.definition.start, first.radius),
+                values,
+            )
         });
         Ok(first)
     }
 
     /// The solution of [`Self::first`]; while a recording runs, `grown` receives the centre at each radius on the way.
     fn first_of(&self, grown: &mut Vec<Vec3>) -> Result<Solution, SolveError> {
-        let (at, seeds) = match self.start {
+        let (at, seeds) = match self.definition.start {
             BlendStart::Section(u, [a, b]) => return self.solve(u, [a.x, a.y, b.x, b.y]),
-            BlendStart::Edge(seeds) => (self.t0, seeds),
+            BlendStart::Edge(seeds) => (self.definition.t0, seeds),
             BlendStart::RunOuts(r) => r.start,
         };
         let r = self.radius(at)?;
@@ -2060,7 +2109,7 @@ impl BlendSurface {
     /// What the step of the fit draws: the path of the fitted centre, the contact points the fit carries and the
     /// fitted arc between them at stations along the range.
     fn drawn_fit(&self, spline: &Pieces<SectionPoint>) -> Vec<Arc<dyn TraceValue>> {
-        let along = || stations(self.t0, self.t1, DRAWN_CHORDS).map(|u| spline.eval(u));
+        let along = || stations(self.definition.t0, self.definition.t1, DRAWN_CHORDS).map(|u| spline.eval(u));
         let carried = |p: &SectionPoint, side: usize| {
             let place = if side == 0 { p.left } else { p.right };
             self.support_position(side, place)
@@ -2070,7 +2119,7 @@ impl BlendSurface {
             line("contact", along().map(|p| carried(&p, 0)).collect()),
             line("contact", along().map(|p| carried(&p, 1)).collect()),
         ];
-        for p in stations(self.t0, self.t1, DRAWN_STATIONS).map(|u| spline.eval(u)) {
+        for p in stations(self.definition.t0, self.definition.t1, DRAWN_STATIONS).map(|u| spline.eval(u)) {
             let circle = self.section_line(&p.shape());
             let (v0, v1) = (
                 circle.nearest_place(carried(&p, 0)),
@@ -2181,9 +2230,9 @@ impl BlendSurface {
     /// # Cost
     /// That of [`Self::section_rate`]; beside a run-out the opening of the solution in addition.
     fn node(&self, s: &Solution) -> Result<[SectionPoint; 2], SolveError> {
-        let anchored = [self.t0, self.t1]
+        let anchored = [self.definition.t0, self.definition.t1]
             .into_iter()
-            .zip(&self.run_outs)
+            .zip(&self.data.run_outs)
             .find_map(|(end, limit)| {
                 let limit = limit.as_ref()?;
                 let (anchor, accel) = limit.anchor;
@@ -2325,7 +2374,7 @@ impl BlendSurface {
 
     /// Whether `u` lies beyond [t0, t1], on a continuation of the surface.
     fn beyond_the_range(&self, u: f64) -> bool {
-        Range::new(self.t0, self.t1).holds(u) != Placement::Within
+        Range::new(self.definition.t0, self.definition.t1).holds(u) != Placement::Within
     }
 
     /// The cross section of a solution: the characteristic circle of the balls. With a the direction of the motion of
@@ -2383,7 +2432,7 @@ impl BlendSurface {
         // as the band closes (see [`Self::section_deviation`]): the round of r = 1 of a plate whose rims and slots were
         // rounded, on a face along the mitre of two rims, searched fit patches 16 mm wide over a nanometre of u up to
         // the limit of its pieces, 5 s per try, and failed.
-        let runs_out = matches!(self.start, BlendStart::RunOuts(_)) && !self.beyond_the_range(s.u);
+        let runs_out = matches!(self.definition.start, BlendStart::RunOuts(_)) && !self.beyond_the_range(s.u);
         match (left, right) {
             (Comparison::Less, Comparison::Greater) => {}
             (Comparison::Less | Comparison::Within, Comparison::Greater | Comparison::Within) if runs_out => {}
@@ -2463,7 +2512,7 @@ impl BlendSurface {
             let e = self.fit_point(s)?;
             return Ok((f.centre - e.centre).length() + (f.x - e.x).length());
         }
-        if !matches!(self.start, BlendStart::RunOuts(_)) {
+        if !matches!(self.definition.start, BlendStart::RunOuts(_)) {
             return Ok(BlendSurface::deviation(f, self.fit_point(s)?));
         }
         let c = self.cross_section(s)?;
@@ -2820,15 +2869,15 @@ impl BlendSurface {
 
     /// The chunk over [t0, t1], or the parameter where it has no cross section.
     fn core(&self) -> Result<SectionFit, f64> {
-        let at = match self.start {
-            BlendStart::Edge(_) => self.t0,
+        let at = match self.definition.start {
+            BlendStart::Edge(_) => self.definition.t0,
             BlendStart::Section(u, _) => u,
             BlendStart::RunOuts(r) => r.start.0,
         };
         let first = self.first().map_err(|_| at)?;
         self.cross_section(&first).map_err(|_| at)?;
-        let breaks = self.course().spans(self.t0, self.t1);
-        let (marched, stop) = match self.start {
+        let breaks = self.course().spans(self.definition.t0, self.definition.t1);
+        let (marched, stop) = match self.definition.start {
             BlendStart::RunOuts(_) => self.march_both_ways(&breaks, first),
             BlendStart::Edge(_) | BlendStart::Section(..) => self.march_breaks(&breaks, first),
         };
@@ -2851,13 +2900,13 @@ impl BlendSurface {
             return Err(self.last_section(good.u, bad, good).0.map_or(good.u, |(t, _)| t));
         }
         let closed = self.is_closed();
-        match self.fit_over(self.t0, self.t1, &marched, None, closed) {
+        match self.fit_over(self.definition.t0, self.definition.t1, &marched, None, closed) {
             Ok(fitted) => {
                 Trace::step(Module::Geometry, "procedural.fit", || {
                     (
                         format!(
                             "{} spans, deviation {:.3e}, of the contact points {:.3e}",
-                            fitted.spline.spans(self.t0, self.t1).len() - 1,
+                            fitted.spline.spans(self.definition.t0, self.definition.t1).len() - 1,
                             fitted.error,
                             largest_exact(
                                 fitted.contact_error,
@@ -2868,12 +2917,12 @@ impl BlendSurface {
                         self.drawn_fit(&fitted.spline),
                     )
                 });
-                Ok(SectionFit::new(self.t0, self.t1, fitted, None))
+                Ok(SectionFit::new(self.definition.t0, self.definition.t1, fitted, None))
             }
             Err(_) => {
-                let to = match compare_exact(at, self.t0, "the start as given, at t0 or t1 itself") {
-                    Ordering::Equal => self.t1,
-                    Ordering::Less | Ordering::Greater => self.t0,
+                let to = match compare_exact(at, self.definition.t0, "the start as given, at t0 or t1 itself") {
+                    Ordering::Equal => self.definition.t1,
+                    Ordering::Less | Ordering::Greater => self.definition.t0,
                 };
                 Err(self.last_section(at, to, first).0.map_or(at, |(t, _)| t))
             }
@@ -2967,11 +3016,11 @@ impl BlendSurface {
                 Comparison::Greater => ahead,
                 Comparison::Less => !ahead,
             };
-            if ahead && once_around(self.t0 + period) {
-                outer = self.t0 + period;
+            if ahead && once_around(self.definition.t0 + period) {
+                outer = self.definition.t0 + period;
                 limit = Some(DomainLimit::Loop);
-            } else if !ahead && once_around(self.t1 - period) {
-                outer = self.t1 - period;
+            } else if !ahead && once_around(self.definition.t1 - period) {
+                outer = self.definition.t1 - period;
                 limit = Some(DomainLimit::Loop);
             }
         }
@@ -3106,8 +3155,8 @@ impl BlendSurface {
         if self.is_closed() {
             return self.clone();
         }
-        let mut chunks = self.fits.chunks.clone();
-        let (mut core, mut ends) = (self.fits.core, self.fits.ends);
+        let mut chunks = self.data.fits.chunks.clone();
+        let (mut core, mut ends) = (self.data.fits.core, self.data.fits.ends);
         for (k, wanted) in [w0, w1].into_iter().enumerate() {
             let ahead = k == 1;
             while ends[k] == Some(DomainLimit::EndOfData) {
@@ -3151,11 +3200,14 @@ impl BlendSurface {
                 }
             }
         }
-        if chunks.len() == self.fits.chunks.len() && ends == self.fits.ends {
+        if chunks.len() == self.data.fits.chunks.len() && ends == self.data.fits.ends {
             return self.clone();
         }
         BlendSurface {
-            fits: Arc::new(BlendFits { chunks, core, ends }),
+            data: BlendData {
+                fits: Arc::new(BlendFits { chunks, core, ends }),
+                ..self.data.clone()
+            },
             placed: Arc::new(PlacedValues::default()),
             ..self.clone()
         }
@@ -3171,7 +3223,7 @@ impl BlendSurface {
     /// # Cost
     /// O(k).
     fn chunk_end(&self, ahead: bool, k: usize) -> f64 {
-        chunk_end_of((self.t0, self.t1), ahead, k)
+        chunk_end_of((self.definition.t0, self.definition.t1), ahead, k)
     }
 
     /// The range of u over which the fit has data, [lo, hi]: [t0, t1] and the chunks beyond it that hold the windows
@@ -3181,7 +3233,7 @@ impl BlendSurface {
     /// # Cost
     /// O(1).
     pub fn data_range(&self) -> (f64, f64) {
-        let chunks = &self.fits.chunks;
+        let chunks = &self.data.fits.chunks;
         let (first, last) = (
             chunks.first().expect("the data of a blend surface hold its core"),
             chunks.last().expect("the data of a blend surface hold its core"),
@@ -3222,9 +3274,10 @@ impl BlendSurface {
 
     /// The chunk over [t0, t1], built by the constructor.
     fn core_fit(&self) -> &SectionFit {
-        self.fits
+        self.data
+            .fits
             .chunks
-            .get(self.fits.core)
+            .get(self.data.fits.core)
             .expect("the constructor built the chunk over [t0, t1]")
     }
 
@@ -3234,9 +3287,9 @@ impl BlendSurface {
     fn chunks_over(&self, u0: f64, u1: f64) -> Vec<(&SectionFit, f64)> {
         let core = self.core_fit();
         if self.is_closed() {
-            let period = self.t1 - self.t0;
-            let first = periods_up_to(self.t0, u0, period) as i64;
-            let last = (periods_from(self.t0, u1, period) as i64).max(first + 1);
+            let period = self.definition.t1 - self.definition.t0;
+            let first = periods_up_to(self.definition.t0, u0, period) as i64;
+            let last = (periods_from(self.definition.t0, u1, period) as i64).max(first + 1);
             return (first..last).map(|k| (core, k as f64 * period)).collect();
         }
         // Ranges of the same parameter: a chunk that only touches the range adds no piece, a tie changing nothing; the
@@ -3248,12 +3301,13 @@ impl BlendSurface {
                 "ends of ranges of the same parameter, of which a touch is no overlap",
             )
         };
-        self.fits
+        self.data
+            .fits
             .chunks
             .iter()
             .enumerate()
             .filter(|&(i, c)| {
-                if i == self.fits.core {
+                if i == self.data.fits.core {
                     order(c.hi, u0) != Ordering::Less && order(c.lo, u1) != Ordering::Greater
                 } else {
                     order(c.hi, u0) == Ordering::Greater && order(c.lo, u1) == Ordering::Less
@@ -3268,8 +3322,8 @@ impl BlendSurface {
     fn chunk_at(&self, u: f64) -> (&SectionFit, f64) {
         let core = self.core_fit();
         if self.is_closed() {
-            let period = self.t1 - self.t0;
-            return (core, representative_from(u, self.t0, period));
+            let period = self.definition.t1 - self.definition.t0;
+            return (core, representative_from(u, self.definition.t0, period));
         }
         let order = |a: f64, b: f64| {
             compare_exact(
@@ -3279,11 +3333,11 @@ impl BlendSurface {
             )
         };
         // On an end of the core the core, which the chunks beyond join C2.
-        let ahead = order(u, self.t1) == Ordering::Greater;
-        if !ahead && order(u, self.t0) != Ordering::Less {
+        let ahead = order(u, self.definition.t1) == Ordering::Greater;
+        if !ahead && order(u, self.definition.t0) != Ordering::Less {
             return (core, u);
         }
-        let (chunks, at) = (&self.fits.chunks, self.fits.core);
+        let (chunks, at) = (&self.data.fits.chunks, self.data.fits.core);
         let holds = |c: &SectionFit| order(c.lo, u) != Ordering::Greater && order(u, c.hi) != Ordering::Greater;
         let found = if ahead {
             chunks[at + 1..].iter().find(|c| holds(c)).or(chunks.last())
@@ -3305,7 +3359,7 @@ impl BlendSurface {
         let (chunk, at) = self.located(u);
         let mut d = chunk.spline.derivatives_at(at, order);
         if self.is_closed() {
-            d[0] = d[0] + chunk.winding * periods_between(at, u, self.t1 - self.t0);
+            d[0] = d[0] + chunk.winding * periods_between(at, u, self.definition.t1 - self.definition.t0);
         }
         d
     }
@@ -3334,7 +3388,7 @@ impl BlendSurface {
         assert!(
             Range::new(lo, hi).holds(u) == Placement::Within,
             "a blend surface is evaluated within its data [{lo}, {hi}], got u = {u}; the data end with {:?}",
-            self.fits.ends
+            self.data.fits.ends
         );
         let at = clamp_exact(
             reduced,
@@ -3520,7 +3574,7 @@ impl BlendSurface {
             }
             Placement::Before | Placement::Beyond => {
                 let ahead = at == Placement::Beyond;
-                if self.fits.ends[usize::from(ahead)] != Some(DomainLimit::EndOfData) {
+                if self.data.fits.ends[usize::from(ahead)] != Some(DomainLimit::EndOfData) {
                     return Err(BlendSurfaceError::NoSection(u));
                 }
                 let end = if ahead { hi } else { lo };
@@ -3599,7 +3653,7 @@ impl BlendSurface {
                     (rate.centre + rate.x).dot(a),
                     "the motion at both contact points, the smaller of which decides; a tie changes nothing",
                 )
-            } else if matches!(self.start, BlendStart::RunOuts(r) if r.ends.iter().all(Option::is_some)) {
+            } else if matches!(self.definition.start, BlendStart::RunOuts(r) if r.ends.iter().all(Option::is_some)) {
                 smaller_exact(
                     wave.range(vl, vl).lo(),
                     wave.range(vr, vr).lo(),
@@ -3837,7 +3891,7 @@ impl BlendSurface {
             SupportSide::Left => p.left,
             SupportSide::Right => p.right,
         };
-        let period = self.t1 - self.t0;
+        let period = self.definition.t1 - self.definition.t0;
         let closed = self.is_closed() && same_parameter(u1 - u0, period);
         let end = if closed { u0 + period } else { u1 };
         let winding = self.chunk_at(u0).0.winding;
@@ -3906,7 +3960,7 @@ impl BlendSurface {
         on_blend_deviation: impl Fn(f64, Vec2, Vec2) -> f64,
     ) -> Result<(PCurve, f64), BlendSurfaceError> {
         let failed = BlendSurfaceError::NoSection(u0);
-        let period = self.t1 - self.t0;
+        let period = self.definition.t1 - self.definition.t0;
         let (curve, error) = if self.is_closed() && same_parameter(u1 - u0, period) {
             Nurbs::fit_closed(
                 self.knots(u0, u0 + period),
@@ -3942,7 +3996,7 @@ impl BlendSurface {
     ) -> Result<(PCurve, PCurve, f64, f64), BlendSurfaceError> {
         let failed = BlendSurfaceError::NoSection(u0);
         let support = self.support_surface(side.index());
-        let period = self.t1 - self.t0;
+        let period = self.definition.t1 - self.definition.t0;
         let (blend_curve, e1) = self.blend_contact_fit(u0, u1, on_blend, on_blend_deviation)?;
         let (support_curve, e2) = if self.is_closed() && same_parameter(u1 - u0, period) {
             let winding = self.chunk_at(u0).0.winding;
@@ -4728,7 +4782,7 @@ impl SurfaceEval for BlendSurface {
     /// (the period of the edge if it is closed, 2π).
     fn periods(&self) -> (Option<f64>, Option<f64>) {
         (
-            self.is_closed().then_some(self.t1 - self.t0),
+            self.is_closed().then_some(self.definition.t1 - self.definition.t0),
             (!self.is_chord()).then_some(TAU),
         )
     }
@@ -4766,11 +4820,11 @@ impl SurfaceEval for BlendSurface {
         let (lo, hi) = self.data_range();
         if compare_parameters(within.max.x, hi) == Comparison::Greater {
             domain.range.max.x = hi;
-            domain.limits[SurfaceSide::UMax.index()] = self.fits.ends[1];
+            domain.limits[SurfaceSide::UMax.index()] = self.data.fits.ends[1];
         }
         if compare_parameters(within.min.x, lo) == Comparison::Less {
             domain.range.min.x = lo;
-            domain.limits[SurfaceSide::UMin.index()] = self.fits.ends[0];
+            domain.limits[SurfaceSide::UMin.index()] = self.data.fits.ends[0];
         }
         domain
     }
@@ -4990,7 +5044,7 @@ impl SurfaceEval for BlendSurface {
         }
         let (pu, pv) = self.periods();
         if let Some(period) = pu {
-            seams_in(&mut out, ParameterAxis::V, (u0, u1), self.t0, period);
+            seams_in(&mut out, ParameterAxis::V, (u0, u1), self.definition.t0, period);
         }
         if let Some(period) = pv {
             seams_in(
@@ -5073,10 +5127,9 @@ impl SurfaceEval for BlendSurface {
     }
 }
 
-impl PartialEq for BlendSurface {
-    /// The same definition: the fit follows from it wherever a surface has data ([`BlendSurface::extended`]), so that
-    /// a surface and its extension to a larger window are the same surface.
-    fn eq(&self, o: &BlendSurface) -> bool {
+impl PartialEq for BlendDefinition {
+    /// The same supports, cross section, edge, range and start; the derived values follow from these.
+    fn eq(&self, o: &BlendDefinition) -> bool {
         self.left == o.left
             && self.right == o.right
             && self.section == o.section
@@ -5092,30 +5145,11 @@ impl PartialEq for BlendSurface {
                 "the definition as stored: the same range is the same surface",
             ) == Ordering::Equal
             && self.start == o.start
-            && equal_exact(
-                &self.placement,
-                &o.placement,
-                "a placement compared as a part of a definition",
-            )
     }
 }
 
-impl fmt::Debug for BlendSurface {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("BlendSurface")
-            .field("left", &self.left)
-            .field("right", &self.right)
-            .field("section", &self.section)
-            .field("edge", &self.edge)
-            .field("t0", &self.t0)
-            .field("t1", &self.t1)
-            .field("placement", &self.placement)
-            .finish_non_exhaustive()
-    }
-}
-
-impl BitHash for BlendSurface {
-    /// The definition: supports, section, edge, range, start and placement.
+impl BitHash for BlendDefinition {
+    /// Supports, section, edge, range and start: what [`PartialEq`] compares.
     fn bit_hash<H: Hasher>(&self, state: &mut H) {
         for support in [&self.left, &self.right] {
             match support {
@@ -5134,6 +5168,41 @@ impl BitHash for BlendSurface {
         self.t0.bit_hash(state);
         self.t1.bit_hash(state);
         self.start.bit_hash(state);
+    }
+}
+
+impl PartialEq for BlendSurface {
+    /// The same definition and placement: the fit follows from the definition wherever a surface has data
+    /// ([`BlendSurface::extended`]), so that a surface and its extension to a larger window are the same surface.
+    fn eq(&self, o: &BlendSurface) -> bool {
+        self.definition == o.definition
+            && equal_exact(
+                &self.placement,
+                &o.placement,
+                "a placement compared as a part of a definition",
+            )
+    }
+}
+
+impl fmt::Debug for BlendSurface {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let d = &self.definition;
+        f.debug_struct("BlendSurface")
+            .field("left", &d.left)
+            .field("right", &d.right)
+            .field("section", &d.section)
+            .field("edge", &d.edge)
+            .field("t0", &d.t0)
+            .field("t1", &d.t1)
+            .field("placement", &self.placement)
+            .finish_non_exhaustive()
+    }
+}
+
+impl BitHash for BlendSurface {
+    /// The definition and the placement: what [`PartialEq`] compares.
+    fn bit_hash<H: Hasher>(&self, state: &mut H) {
+        self.definition.bit_hash(state);
         self.placement.bit_hash(state);
     }
 }
@@ -5701,14 +5770,17 @@ mod tests {
         // local tolerance.
         for r in (1..=11).map(f64::from) {
             let lemon = lemon_round(r);
-            let b = lemon.extended(lemon.t0 - (lemon.t1 - lemon.t0) / 4.0, lemon.t1);
-            let behind = b.fits.chunks.first().expect("the chunk behind the core");
+            let b = lemon.extended(
+                lemon.definition.t0 - (lemon.definition.t1 - lemon.definition.t0) / 4.0,
+                lemon.definition.t1,
+            );
+            let behind = b.data.fits.chunks.first().expect("the chunk behind the core");
             assert!(
                 behind.contact_error[0] <= pm_numerics::MAX_LOCAL_TOL,
                 "r = {r}: the contact points on the torus lie {} off",
                 behind.contact_error[0]
             );
-            let near_core = b.t0 - (b.t0 - behind.lo) / 16.0;
+            let near_core = b.definition.t0 - (b.definition.t0 - behind.lo) / 16.0;
             let exact = b.section_at(near_core).expect("a cross section near the core");
             let carried = b.fitted(near_core, 0)[0].left;
             assert!(
@@ -5724,14 +5796,14 @@ mod tests {
         // The special case of the sheet of the start: the same ball, its torus u a period from that of the start
         // on the sheet before.
         let b = lemon_round(2.0);
-        let f = b.fitted(b.t0, 0)[0];
+        let f = b.fitted(b.definition.t0, 0)[0];
         let s = b
-            .solve(b.t0, [f.left.x, f.left.y, f.right.x, f.right.y])
+            .solve(b.definition.t0, [f.left.x, f.left.y, f.right.x, f.right.y])
             .expect("the cross section at t0");
         for turns in [-1.0, 1.0, 3.0] {
             let mut start = s.x;
             start[0] += turns * TAU;
-            let shifted = b.solve(b.t0, start).expect("the same cross section");
+            let shifted = b.solve(b.definition.t0, start).expect("the same cross section");
             assert!(
                 shifted.ball.dist(s.ball) < SECTION_MATCH,
                 "{turns} turns: the same ball"
@@ -6211,20 +6283,20 @@ mod tests {
         let Surface::Blend(b) = &g.surface else {
             unreachable!("compared above")
         };
-        let period = b.t1 - b.t0;
+        let period = b.definition.t1 - b.definition.t0;
         for u in [
-            b.t0 - f64::EPSILON,
-            b.t0 - period,
-            b.t1 + period,
-            b.t0 + 3.0 * period,
+            b.definition.t0 - f64::EPSILON,
+            b.definition.t0 - period,
+            b.definition.t1 + period,
+            b.definition.t0 + 3.0 * period,
             1.0 - 2.0 * period,
         ] {
             let (_, reduced) = b.chunk_at(u);
             assert!(
-                b.t0 <= reduced && reduced < b.t1,
+                b.definition.t0 <= reduced && reduced < b.definition.t1,
                 "{u} reduced to {reduced} outside [{}, {})",
-                b.t0,
-                b.t1
+                b.definition.t0,
+                b.definition.t1
             );
         }
     }
@@ -6842,7 +6914,12 @@ mod tests {
         // The band of r = 20 on two tubes of 7.25 passes through a fold of its shoulder at the middle of its edge: the
         // path of the centre has the radius 19.27 there.
         let b = tubes_in_a_t(7.25, 20.0);
-        let range = b.domain(Box2::new(Vec2::new(b.t0, -PI), Vec2::new(b.t1, PI))).range;
+        let range = b
+            .domain(Box2::new(
+                Vec2::new(b.definition.t0, -PI),
+                Vec2::new(b.definition.t1, PI),
+            ))
+            .range;
         let mut behind = 0;
         for i in 1..40 {
             let u = range.min.x + (range.max.x - range.min.x) * f64::from(i) / 40.0;
@@ -6938,7 +7015,7 @@ mod tests {
         let at_once = b.extended(-3.0, 14.0);
         let in_steps = b.extended(-1.0, 11.0).extended(-1.0, 14.0).extended(-3.0, 12.0);
         assert_eq!(in_steps.data_range(), at_once.data_range());
-        let ranges = |s: &BlendSurface| s.fits.chunks.iter().map(|c| (c.lo, c.hi)).collect::<Vec<_>>();
+        let ranges = |s: &BlendSurface| s.data.fits.chunks.iter().map(|c| (c.lo, c.hi)).collect::<Vec<_>>();
         assert_eq!(ranges(&in_steps), ranges(&at_once));
         let (lo, hi) = at_once.data_range();
         for k in 0..=200 {
@@ -6951,11 +7028,11 @@ mod tests {
         }
         // A window within the data asks nothing: the same data, not a copy of them.
         let again = at_once.extended(-5.0, 15.0);
-        assert!(Arc::ptr_eq(&again.fits, &at_once.fits));
+        assert!(Arc::ptr_eq(&again.data.fits, &at_once.data.fits));
         // An end at which the cross sections end stays where it is: the radius 1 + u / 5 of the growing round reaches 0
         // at u = −5, in its second chunk before the range.
         let ended = growing().extended(-30.0, 10.0);
-        assert_eq!(ended.fits.ends[0], Some(DomainLimit::NoSection));
+        assert_eq!(ended.data.fits.ends[0], Some(DomainLimit::NoSection));
         assert_eq!(ended.extended(-60.0, 10.0).data_range(), ended.data_range());
     }
 
@@ -6978,10 +7055,10 @@ mod tests {
         // join chunks as well as the core.
         let b = growing().extended(-1.0, 12.0).extended(-3.0, 17.0).extended(-1e3, 1e3);
         assert!(
-            b.fits.core == 2 && b.fits.chunks.len() - b.fits.core > 3,
+            b.data.fits.core == 2 && b.data.fits.chunks.len() - b.data.fits.core > 3,
             "two chunks behind the core and more than three ahead of it"
         );
-        for (k, pair) in b.fits.chunks.windows(2).enumerate() {
+        for (k, pair) in b.data.fits.chunks.windows(2).enumerate() {
             let (inner, outer) = (&pair[0], &pair[1]);
             let at = inner.hi;
             assert_eq!(at, outer.lo, "chunk {k} joins the next one");
@@ -7200,7 +7277,7 @@ mod tests {
         assert_eq!(d.limit(SurfaceSide::UMax), Some(DomainLimit::Pole));
         let end = ends.range.expect("the seed lies on the edge").hi();
         assert_eq!(d.range.max.x, end);
-        assert_eq!(b.fits.chunks.len(), 5, "the core and four chunks ahead");
+        assert_eq!(b.data.fits.chunks.len(), 5, "the core and four chunks ahead");
     }
 
     #[test]

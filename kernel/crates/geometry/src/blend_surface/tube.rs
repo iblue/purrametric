@@ -112,7 +112,7 @@ impl BlendSurface {
     /// the radius of the tube about the curve of the centres of the circles ([`BlendSurface::tube_distance`]). Empty
     /// for a radius that varies, whose balls have their centres off the centres of the circles.
     pub fn tube_radius(&self) -> Option<f64> {
-        let BlendSection::Circular(law) = self.section.as_ref() else {
+        let BlendSection::Circular(law) = self.definition.section.as_ref() else {
             return None;
         };
         law.is_constant().then(|| law.at(0.0))
@@ -186,8 +186,8 @@ impl BlendSurface {
                 &other.placement,
                 "a placement compared as a part of a definition",
             )
-            && ((self.left == other.left && self.right == other.right)
-                || (self.left == other.right && self.right == other.left))
+            && ((self.definition.left == other.definition.left && self.definition.right == other.definition.right)
+                || (self.definition.left == other.definition.right && self.definition.right == other.definition.left))
     }
 
     /// σ·(|p − M(u*)| − r) and its gradient σ·(p − M(u*)) / |p − M(u*)|, a unit vector: the distance of `p` from the
@@ -263,7 +263,7 @@ impl BlendSurface {
         let r = self.tube_radius().unwrap_or_else(|| {
             panic!(
                 "the tube distance needs a constant radius, the blend has {:?}",
-                self.section
+                self.definition.section
             )
         });
         let offset = q - circle.centre;
@@ -515,7 +515,7 @@ impl BlendSurface {
         let r = self.tube_radius().unwrap_or_else(|| {
             panic!(
                 "the proof of the tube needs a constant radius, the blend has {:?}",
-                self.section
+                self.definition.section
             )
         });
         assert!(
@@ -938,7 +938,7 @@ impl BlendSurface {
     /// On first use an evaluation of the fit with its first derivatives and of the normal; then a load.
     pub fn tube_side(&self) -> f64 {
         *self.placed.side.get_or_build(|| {
-            let u = (self.t0 + self.t1) / 2.0;
+            let u = (self.definition.t0 + self.definition.t1) / 2.0;
             let normal = self.normal(u, 0.0);
             let radial = self.circle(u).x;
             let radius = radial.length();
