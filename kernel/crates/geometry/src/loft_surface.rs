@@ -1445,6 +1445,21 @@ impl LoftBlend {
             .ok()
     }
 
+    /// Whether the third derivatives of the weights are continuous over [v0, v1]: no node lies inside it, where they
+    /// jump (cubics with simple knots at the nodes, C²), as the bound of the fourth derivative of a weight over the
+    /// range is finite only then. The weights share their knots, so the first tells. For the enclosures of the
+    /// derivatives of a loft and of a guided loft, which must be empty where a third derivative may jump.
+    ///
+    /// # Preconditions
+    /// v0 ≤ v1, both finite.
+    ///
+    /// # Cost
+    /// The hodographs of one weight over the range.
+    pub(crate) fn smooth_over(&self, v0: f64, v1: f64) -> bool {
+        let [.., fourth]: [UpperBound; 5] = self.weights[0].hodograph_bounds(v0, v1, magnitude_of);
+        fourth.is_finite()
+    }
+
     /// The knots shared by the weights.
     fn knots(&self) -> &Arc<KnotVector> {
         self.weights[0].knots()
@@ -1654,8 +1669,9 @@ impl LoftSurface {
     /// of the next order times the reach from it, met with the range symmetric about 0 from their own bound), the
     /// fourth symmetric; summed about the ranges of section 0 (Σ Lⱼ = 1, Σ Lⱼ⁽ᵏ⁾ = 0 for k ≥ 1), so that a wide range
     /// of a weight multiplies only the spread of the sections. As in the Taylor patches, the error of the evaluations
-    /// at the middle is not added. Empty where a section has no finite bound of the fourth order over the range of u or
-    /// a weight is rational.
+    /// at the middle is not added. Empty where a section has no finite bound of the fourth order over the range of u, a
+    /// node of the weights lies inside the range of v, where the third derivatives of the weights jump
+    /// ([`LoftBlend::smooth_over`]), or a weight is rational.
     ///
     /// Addition: the enclosures of the derivatives of a loft and of a guided loft
     /// ([`SurfaceEval::derivative_enclosures`]).
@@ -1673,6 +1689,9 @@ impl LoftSurface {
         about: impl Fn(usize) -> Vec3,
     ) -> Option<[[[Range; 3]; 5]; 5]> {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+        if !self.blend.smooth_over(v0, v1) {
+            return None;
+        }
         let um = Range::new(u0, u1).middle();
         let hu = Range::new(u0, u1).reach_from(um);
         let mut sections = Vec::with_capacity(self.sections.len());
@@ -1702,9 +1721,8 @@ impl LoftSurface {
             .iter()
             .map(|w| w.derivative_ranges::<5>(v0, v1))
             .collect::<Option<_>>()?;
-        let middle = |r: Range| r.lo() + (r.hi() - r.lo()) / 2.0;
         Some(std::array::from_fn(|i| {
-            let reference: [f64; 3] = std::array::from_fn(|c| middle(sections[0][i][c]));
+            let reference: [f64; 3] = std::array::from_fn(|c| sections[0][i][c].middle());
             std::array::from_fn(|k| {
                 let mut sum: [Range; 3] =
                     std::array::from_fn(|c| Range::point(if k == 0 { reference[c] } else { 0.0 }));

@@ -2011,7 +2011,7 @@ impl GuidedLoftSurface {
     }
 
     /// Whether the fourth derivatives of the weights and of every guide may be finite over [v0, v1]: no node of the
-    /// weights lies within it (the weights share their knots, so one of them tells) and no guide may jump in its third
+    /// weights lies within it ([`LoftBlend::smooth_over`]) and no guide may jump in its third
     /// derivative there ([`Deviation::higher_bounds`]); empty where a guide has no bounds. Kept per range ([`Rows`]).
     ///
     /// # Cost
@@ -2019,8 +2019,7 @@ impl GuidedLoftSurface {
     fn row_guides(&self, v0: f64, v1: f64) -> Option<bool> {
         let key = (total_order_key(v0), total_order_key(v1));
         self.rows.guides.get_or_build(key, || {
-            let [.., node]: [UpperBound; 5] = self.loft.blend().weights()[0].hodograph_bounds(v0, v1, magnitude_of);
-            let mut smooth = node.is_finite();
+            let mut smooth = self.loft.blend().smooth_over(v0, v1);
             for deviation in self.deviations() {
                 smooth &= deviation.higher_bounds(v0, v1)?[3].is_finite();
             }

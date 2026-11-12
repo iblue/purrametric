@@ -906,3 +906,37 @@ fn the_derivative_ranges_from_the_ranges_of_the_sections_hold_the_samples() {
         }
     }
 }
+
+/// How far the ranges beside a node of the weights end before it or start after it.
+const BESIDE_THE_NODE: f64 = 0.01;
+
+/// The step to either side of a node at which the third derivative of a weight is evaluated on its two pieces.
+const ACROSS_THE_NODE: f64 = 1e-9;
+
+/// The least jump of the third derivative of the first weight at an inner node of the tests: far above the rounding.
+const LEAST_JUMP: f64 = 1e-3;
+
+#[test]
+fn the_weights_are_smooth_between_their_nodes_and_not_across_an_inner_one() {
+    let nodes = [0.0, 1.0, 2.6, 4.1];
+    let blend = LoftBlend::new(&nodes);
+    for pair in nodes.windows(2) {
+        assert!(
+            blend.smooth_over(pair[0] + BESIDE_THE_NODE, pair[1] - BESIDE_THE_NODE),
+            "{pair:?}"
+        );
+    }
+    for &node in &nodes[1..nodes.len() - 1] {
+        assert!(
+            !blend.smooth_over(node - BESIDE_THE_NODE, node + BESIDE_THE_NODE),
+            "{node}"
+        );
+        // The general fact the answer stands for: the third derivative of a weight jumps there.
+        let third = |v: f64| blend.weights()[0].derivatives_at(v, 3)[3];
+        let (before, after) = (third(node - ACROSS_THE_NODE), third(node + ACROSS_THE_NODE));
+        assert!((before - after).abs() > LEAST_JUMP, "{node}: {before} and {after}");
+    }
+    assert!(!blend.smooth_over(nodes[0], nodes[3]));
+    // Two nodes: the weights are lines, smooth between them.
+    assert!(LoftBlend::new(&[0.0, 1.0]).smooth_over(0.1, 0.9));
+}

@@ -10,8 +10,8 @@ use std::time::Instant;
 use pm_numerics::{Box2, StableHasher, UpperBound, Vec2, Vec3};
 
 use crate::test_support::{
-    check_approximation, check_approximation_at, check_curve_bounds_to_fourth, check_enclosures_shrink,
-    check_higher_derivative_bounds, falling_by, shrinking,
+    check_approximation, check_approximation_at, check_curve_bounds_to_fourth, check_derivative_enclosures,
+    check_enclosures_shrink, check_higher_derivative_bounds, falling_by, shrinking,
 };
 use crate::{
     Approximation, BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveChain, CurveEval,
@@ -294,6 +294,31 @@ fn the_higher_bounds_of_every_type_hold_their_derivatives() {
     let w = wave();
     check_higher_derivative_bounds(&w, region(0.1, 0.4, 0.2, 0.9));
     check_higher_derivative_bounds(&w, region(0.1, 0.9, 0.2, 0.9));
+}
+
+/// The inner node of the weights of [`loft`], where their third derivatives jump.
+const LOFT_NODE: f64 = 1.0;
+
+/// How far the regions beside the node of [`loft`] reach from it, and how far they end before it or start after it.
+const ABOUT_THE_NODE: (f64, f64) = (0.3, 0.01);
+
+#[test]
+fn a_loft_has_no_enclosures_across_a_node_of_its_weights_and_has_them_beside_it() {
+    // Across the node the third derivatives of the weights and with them ∂v³ S may jump: no enclosures (the contract
+    // of `derivative_enclosures`); on either side they hold the derivatives.
+    let l = loft();
+    let (u0, u1) = (0.1, 0.3);
+    let (reach, beside) = ABOUT_THE_NODE;
+    assert_eq!(
+        l.derivative_enclosures(region(u0, u1, LOFT_NODE - reach, LOFT_NODE + reach)),
+        None
+    );
+    for (v0, v1) in [
+        (LOFT_NODE - reach, LOFT_NODE - beside),
+        (LOFT_NODE + beside, LOFT_NODE + reach),
+    ] {
+        check_derivative_enclosures(&l, region(u0, u1, v0, v1), 4);
+    }
 }
 
 #[test]

@@ -966,6 +966,34 @@ fn a_guide_across_a_joint_of_its_chain_has_no_bounds_and_alone_on_a_piece_it_has
     check_higher_derivative_bounds(&s, before);
 }
 
+/// How far the regions across a node of the weights or a joint of a guide reach to either side of it.
+const ACROSS_A_JOINT: f64 = 0.05;
+
+#[test]
+fn a_guided_loft_has_no_enclosures_across_a_node_of_its_weights_or_a_joint_of_a_guide() {
+    // Where a third derivative of the weights or of a guide may jump, the enclosures are empty (the contract of
+    // `derivative_enclosures`); beside a joint of a guide they hold the derivatives.
+    let mut nodes = 0;
+    for (s, small) in bounded() {
+        let inner = s.loft().blend().nodes();
+        for &node in &inner[1..inner.len() - 1] {
+            let across = Box2::new(
+                Vec2::new(small.min.x, node - ACROSS_A_JOINT),
+                Vec2::new(small.max.x, node + ACROSS_A_JOINT),
+            );
+            assert_eq!(s.derivative_enclosures(across), None, "{s} across the node {node}");
+            nodes += 1;
+        }
+    }
+    assert!(nodes > 0, "a guided loft of the tests with an inner node");
+    let s = chained();
+    let joints = s.guidance().joints(s.loft().blend(), &[LINEAR_RESOLUTION]);
+    let across = Box2::new(Vec2::new(0.2, joints[0] - 0.1), Vec2::new(0.4, joints[0] + 0.1));
+    assert_eq!(s.derivative_enclosures(across), None);
+    let before = Box2::new(Vec2::new(0.2, joints[0] - 0.3), Vec2::new(0.4, joints[0] - 0.1));
+    check_derivative_enclosures(&s, before, 4);
+}
+
 #[test]
 fn a_guided_loft_is_approximated_with_the_fourth_order() {
     for (s, small) in bounded() {
