@@ -1646,15 +1646,16 @@ impl LoftSurface {
         Some(bounds)
     }
 
-    /// Ranges of the coordinates of ∂uⁱ ∂vᵏ X over `region` for i + k ≤ 4 (entry `[i][k]`), X = Σⱼ Lⱼ(v) (Cⱼ(u) −
-    /// aⱼ) the loft about the points `about(j)` (Cⱼ the section j, aⱼ its point, 0 for the loft itself): from the
-    /// ranges of the derivatives of the weights over the range of v ([`Nurbs::derivative_ranges`]) and of the sections
-    /// over the range of u, a section by its box, its derivative ranges ([`LoftSection::derivative_ranges`]), the
-    /// orders 2 and 3 in the centred form (the values at the middle of the range of u within the bound of the next
-    /// order times the reach from it, met with the range symmetric about 0 from their own bound), the fourth symmetric;
-    /// summed about the ranges of section 0 (Σ Lⱼ = 1, Σ Lⱼ⁽ᵏ⁾ = 0 for k ≥ 1), so that a wide range of a weight multiplies
-    /// only the spread of the sections. As in the Taylor patches, the error of the evaluations at the middle is not
-    /// added. Empty where a section has no finite bound of the fourth order over the range of u or a weight is rational.
+    /// Ranges of the coordinates of ∂uⁱ ∂vᵏ X over `region` for i + k ≤ 4 (entry `[i][k]`), X = Σⱼ Lⱼ(v) (Cⱼ(u) − aⱼ)
+    /// the loft about the points `about(j)` (Cⱼ the section j, aⱼ its point, 0 for the loft itself): from the ranges of
+    /// the derivatives of the weights over the range of v ([`Nurbs::derivative_ranges`]) and of the sections over the
+    /// range of u, a section by its box, its derivative ranges ([`LoftSection::derivative_ranges`]), the orders 2 and 3
+    /// in the centred form ([`Range::centred_coordinates`]: the values at the middle of the range of u within the bound
+    /// of the next order times the reach from it, met with the range symmetric about 0 from their own bound), the
+    /// fourth symmetric; summed about the ranges of section 0 (Σ Lⱼ = 1, Σ Lⱼ⁽ᵏ⁾ = 0 for k ≥ 1), so that a wide range
+    /// of a weight multiplies only the spread of the sections. As in the Taylor patches, the error of the evaluations
+    /// at the middle is not added. Empty where a section has no finite bound of the fourth order over the range of u or
+    /// a weight is rational.
     ///
     /// Addition: the enclosures of the derivatives of a loft and of a guided loft
     /// ([`SurfaceEval::derivative_enclosures`]).
@@ -1672,7 +1673,7 @@ impl LoftSurface {
         about: impl Fn(usize) -> Vec3,
     ) -> Option<[[[Range; 3]; 5]; 5]> {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
-        let um = u0 + (u1 - u0) / 2.0;
+        let um = Range::new(u0, u1).middle();
         let hu = Range::new(u0, u1).reach_from(um);
         let mut sections = Vec::with_capacity(self.sections.len());
         for (j, section) in self.sections.iter().enumerate() {
@@ -1681,13 +1682,8 @@ impl LoftSurface {
                 return None;
             }
             let at = section.derivatives(um, 3);
-            let centred = |value: Vec3, own: UpperBound, next: UpperBound| -> [Range; 3] {
-                let spread = (next * hu).value();
-                std::array::from_fn(|k| {
-                    let c = Range::around(value.component(k), spread);
-                    c.meet_exact(Range::new(-own.value(), own.value())).unwrap_or(c)
-                })
-            };
+            let centred =
+                |value: Vec3, own: UpperBound, next: UpperBound| Range::centred_coordinates(Some(value), own, next, hu);
             let (b, a) = (section.bounding_box(u0, u1), about(j));
             let value: [Range; 3] = std::array::from_fn(|k| {
                 Range::new(b.min.component(k), b.max.component(k)).minus(Range::point(a.component(k)))

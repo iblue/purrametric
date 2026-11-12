@@ -213,6 +213,69 @@ impl Range {
         [Range::point(v.x), Range::point(v.y), Range::point(v.z)]
     }
 
+    /// Ranges of the coordinates of a derivative f⁽ᵏ⁾ of a vector function over a range of its parameter, in the
+    /// centred form: its value `value` at a point of the range within `next`, a bound of |f⁽ᵏ⁺¹⁾| over the range, times
+    /// `reach`, how far the range reaches from that point (the mean value theorem), met with the range symmetric about
+    /// 0 from `own`, a bound of |f⁽ᵏ⁾| over the range. Symmetric about 0 from `own` alone where the value is missing
+    /// (no closed form at the point) or the spread is not finite (no bound of the next order); the whole line where
+    /// `own` is not finite either. The one place of this form, for the derivatives of the curves and of the curves
+    /// composed into the surfaces built on them (the sections of a loft, the guides of a guided loft, the spine of a
+    /// sweep in its angular velocity), where each type has its own bounds of the orders.
+    ///
+    /// Decision: centred, as it falls with the width of the range to the values at a point, where the symmetric range
+    /// of a bound of the length does not; met with the latter, which is the narrower over a wide range.
+    ///
+    /// # Parameters
+    /// - `value`: f⁽ᵏ⁾ at the point, taken as exact: the error of its evaluation, some units in the last place, is the
+    ///   caller's to state.
+    /// - `own`: a bound of |f⁽ᵏ⁾| over the range.
+    /// - `next`: a bound of |f⁽ᵏ⁺¹⁾| over the range.
+    /// - `reach`: an upper bound of the distance of every parameter of the range from the point
+    ///   ([`Range::reach_from`]).
+    ///
+    /// # Returns
+    /// The three ranges, each rounded outward.
+    ///
+    /// # Preconditions
+    /// `value`, where given, is finite.
+    ///
+    /// # Cost
+    /// O(1): a product and six sums rounded outward, three meets.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Range, UpperBound, Vec3};
+    ///
+    /// let (own, next, reach) = (UpperBound::new(1.1), UpperBound::new(2.0), UpperBound::new(0.1));
+    /// // The value 1 in x with |f⁽ᵏ⁺¹⁾| ≤ 2 over a range 0.1 about the point: x within 1 ± 0.2, cut at |f⁽ᵏ⁾| ≤ 1.1.
+    /// let r = Range::centred_coordinates(Some(Vec3::X), own, next, reach);
+    /// assert!(r[0].lo() <= 0.8 && 0.8 - 1e-12 <= r[0].lo() && r[0].hi() == 1.1);
+    /// assert!(r[1].lo() <= -0.2 && r[1].hi() >= 0.2 && r[1].hi() <= 0.2 + 1e-12);
+    /// // Without a bound of the next order: symmetric from its own bound.
+    /// let unbounded = UpperBound::new(f64::INFINITY);
+    /// assert_eq!(Range::centred_coordinates(Some(Vec3::X), own, unbounded, reach), [Range::new(-1.1, 1.1); 3]);
+    /// ```
+    pub fn centred_coordinates(
+        value: Option<Vec3>,
+        own: UpperBound,
+        next: UpperBound,
+        reach: UpperBound,
+    ) -> [Range; 3] {
+        let symmetric = if own.is_finite() {
+            Range::new(-own.value(), own.value())
+        } else {
+            Range::ALL
+        };
+        let spread = next * reach;
+        match value {
+            Some(value) if spread.is_finite() => std::array::from_fn(|k| {
+                let centred = Range::around(value.component(k), spread.value());
+                centred.meet_exact(symmetric).unwrap_or(centred)
+            }),
+            _ => [symmetric; 3],
+        }
+    }
+
     /// The ranges that hold sin t and cos t of the number `t` as it stands: the computed values ([`crate::sin_cos`])
     /// widened by their error bound ([`crate::SIN_COS_ERROR_ULPS`]), cut to [−1, 1]. E.g. the value of c + p cos t +
     /// q sin t at an end of a range of t, by interval arithmetic.
@@ -693,6 +756,41 @@ mod tests {
     /// The range a step outward of [lo, hi]: what the arithmetic of ranges gives where the ends it rounds are exact.
     fn outward(lo: f64, hi: f64) -> Range {
         Range::new(lo.next_down(), hi.next_up())
+    }
+
+    #[test]
+    fn the_centred_coordinates_hold_a_derivative_and_fall_back_to_its_own_bound() {
+        // f(t) = (sin t, cos t, t²/2) over [0.2, 0.6] about 0.4: f′ = (cos t, −sin t, t) with |f′| ≤ √(1 + 0.36), its
+        // derivative f″ = (−sin t, −cos t, 1) with |f″| ≤ √2.
+        let (range, at) = (Range::new(0.2, 0.6), 0.4_f64);
+        let reach = range.reach_from(at);
+        let first = |t: f64| Vec3::new(crate::cos(t), -crate::sin(t), t);
+        let (own, next) = (UpperBound::new(crate::sqrt(1.36)), UpperBound::new(crate::sqrt(2.0)));
+        let r = Range::centred_coordinates(Some(first(at)), own, next, reach);
+        for k in 0..=40 {
+            let t = 0.2 + 0.4 * f64::from(k) / 40.0;
+            for (c, x) in r.iter().zip([first(t).x, first(t).y, first(t).z]) {
+                assert!(c.lo() <= x && x <= c.hi(), "{x} at {t} outside {c:?}");
+            }
+        }
+        // Narrower than the symmetric range of the own bound, and within it.
+        let symmetric = Range::new(-own.value(), own.value());
+        assert!(r.iter().all(|c| c.hi() - c.lo() < symmetric.hi() - symmetric.lo()));
+        assert!(r.iter().all(|c| symmetric.lo() <= c.lo() && c.hi() <= symmetric.hi()));
+        // Over a range of one point the value itself, even without a finite bound of the next order.
+        let infinite = UpperBound::new(f64::INFINITY);
+        let point = Range::centred_coordinates(Some(first(at)), own, infinite, UpperBound::ZERO);
+        assert_eq!(point, Range::coordinates_of(first(at)));
+        // Without the value or a finite spread: symmetric from the own bound; without that too, the whole line.
+        assert_eq!(Range::centred_coordinates(None, own, next, reach), [symmetric; 3]);
+        assert_eq!(
+            Range::centred_coordinates(Some(first(at)), own, infinite, reach),
+            [symmetric; 3]
+        );
+        assert_eq!(Range::centred_coordinates(None, infinite, next, reach), [Range::ALL; 3]);
+        // A centred range wider than the own bound is cut to it: the meet, not the union.
+        let wide = Range::centred_coordinates(Some(Vec3::ZERO), UpperBound::new(0.1), UpperBound::new(10.0), reach);
+        assert_eq!(wide, [Range::new(-0.1, 0.1); 3]);
     }
 
     #[test]

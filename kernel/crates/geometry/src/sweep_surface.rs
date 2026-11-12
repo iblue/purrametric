@@ -398,52 +398,31 @@ impl SweepSurface {
     /// Enclosures over `region` of the coordinates of every ∂uⁱ ∂vʲ S = R⁽ʲ⁾ q⁽ⁱ⁾ + δᵢ₀ P⁽ʲ⁾ with 1 ≤ i + j ≤ 4, the
     /// whole sums over ranges. The columns E of R satisfy E′ = ω × E, so E⁽ʲ⁺¹⁾ = Σₖ C(j, k) ω⁽ᵏ⁾ × E⁽ʲ⁻ᵏ⁾ from the jets
     /// of ω over ranges (as in [`SweepMotion::angular_velocity_bounds`]) and E over the range of v, E at the middle
-    /// within |ω| times the reach. The derivatives of the spine P⁽ᵏ⁾ (k = 1 … 4) and of the profile q⁽ⁱ⁾ (i = 1 … 3) in
-    /// the centred form: their values at the middle of their range within the bound of the next order times the reach
-    /// from it (the mean value theorem); the highest order symmetric about 0 from its bound; the profile at order 0 by
-    /// its box. As in the Taylor patches, the error of the evaluations at the middle, some units in the last place, is
-    /// not added. Empty where a bound of the spine or of the profile up to the fourth order (the fifth for the spine) is
-    /// not finite over the region: a joint of either lies in it.
+    /// within |ω| times the reach. The derivatives of the spine P⁽ᵏ⁾ (k = 1 … 5) and of the profile q⁽ⁱ⁾ (i = 1 … 4)
+    /// as the curves enclose them ([`Curve::derivative_enclosures`]: in the centred form, the highest order symmetric
+    /// about 0 from its bound); the profile at order 0 by its box. As in the Taylor patches, the error of the
+    /// evaluations at the middle, some units in the last place, is not added. Empty where a bound of the spine or of
+    /// the profile up to the fourth order (the fifth for the spine) is not finite over the region: a joint of either
+    /// lies in it.
     ///
     /// Decision: the centred form, which falls with the width of the region to the values at a point, against the
     /// bounds of the terms, which do not: along a ring the bounds of ∂v⁴ S were 80 times the largest measured over the
     /// box of a piece of a step of tracing, ∂v³ S 14 times, because P″ … P⁽⁵⁾ entered the jets of ω symmetric about 0.
     ///
     /// # Cost
-    /// The derivatives of the spine and of the profile at the middles, the frame there, the jets of ω over ranges and
-    /// some four hundred operations on ranges; no allocation.
+    /// The enclosures of the spine and of the profile ([`Curve::derivative_enclosures`]), the frame at the middle, the
+    /// jets of ω over ranges and some four hundred operations on ranges; no allocation.
     fn enclosed_derivatives(&self, region: Box2) -> Option<DerivativeEnclosures> {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
         let motion = &self.motion;
-        let [_, b2, b3, b4] = motion.spine.derivative_bounds_to_fourth(v0, v1)?;
-        let b5 = UpperBound::new(motion.spine.fifth_derivative_bound(v0, v1)?);
-        let [_, c2, c3, c4] = self.local.derivative_bounds_to_fourth(u0, u1)?;
-        if ![b2, b3, b4, b5, c2, c3, c4].iter().all(|b| b.is_finite()) {
+        // The spine: P⁽ᵏ⁾ for k = 1 … 5, the fifth finite for the jets of ω up to the third order.
+        let p = motion.spine.derivative_enclosures(v0, v1)?;
+        if !UpperBound::length_over(p[4]).is_finite() {
             return None;
         }
-        let (um, vm) = (u0 + (u1 - u0) / 2.0, v0 + (v1 - v0) / 2.0);
-        let (hu, hv) = (Range::new(u0, u1).reach_from(um), Range::new(v0, v1).reach_from(vm));
-        let centred = |value: Vec3, next: UpperBound, reach: UpperBound| -> [Range; 3] {
-            let spread = (next * reach).value();
-            std::array::from_fn(|k| Range::around(value.component(k), spread))
-        };
-        let symmetric = |b: UpperBound| [Range::new(-b.value(), b.value()); 3];
-        // The spine: P⁽ᵏ⁾ for k = 1 … 5.
-        let d = motion.spine.derivatives(vm, 3);
-        let p4 = motion.spine.fourth_derivative(vm)?;
-        let first_box = motion.spine.derivative_box(v0, v1);
-        let first = std::array::from_fn(|k| {
-            let boxed = Range::new(first_box.min.component(k), first_box.max.component(k));
-            let around = centred(d.at(1), b2, hv)[k];
-            boxed.meet_exact(around).unwrap_or(boxed)
-        });
-        let p = [
-            first,
-            centred(d.at(2), b3, hv),
-            centred(d.at(3), b4, hv),
-            centred(p4, b5, hv),
-            symmetric(b5),
-        ];
+        let profile_derivatives = self.local.derivative_enclosures(u0, u1)?;
+        let vm = Range::new(v0, v1).middle();
+        let hv = Range::new(v0, v1).reach_from(vm);
         // ω and its derivatives up to the third over ranges.
         let p1: Jet3<Range, 4> = Jet3::of_ranges([p[0], p[1], p[2], p[3]]);
         let p2: Jet3<Range, 4> = Jet3::of_ranges([p[1], p[2], p[3], p[4]]);
@@ -469,15 +448,14 @@ impl SweepSurface {
             }
             e
         });
-        // The profile: q⁽ⁱ⁾ for i = 0 … 4 in the frame at `at`.
-        let q = self.local.derivatives(um, 3);
+        // The profile: q⁽ⁱ⁾ for i = 0 … 4 in the frame at `at`, q by its box.
         let q_box = self.local.bounding_box(u0, u1);
         let profile = [
             std::array::from_fn(|k| Range::new(q_box.min.component(k), q_box.max.component(k))),
-            centred(q.at(1), c2, hu),
-            centred(q.at(2), c3, hu),
-            centred(q.at(3), c4, hu),
-            symmetric(c4),
+            profile_derivatives[0],
+            profile_derivatives[1],
+            profile_derivatives[2],
+            profile_derivatives[3],
         ];
         Some(DerivativeEnclosures::from_fn(|i, j| {
             let mut sum = if i == 0 { p[j - 1] } else { [Range::point(0.0); 3] };
@@ -958,16 +936,15 @@ impl SweepMotion {
     /// Bounds of |ω⁽ᵏ⁾| for k = 0 … 3 over [v0, v1] of the angular velocity ω = θ′·T + α′·B of the frame (see
     /// [`Moving`]): θ′·T = rate·P′ and α′ = w / q with w = (P′ × P″) · B and q = P′ · P′, so ω⁽ᵏ⁾ = rate·P⁽ᵏ⁺¹⁾ +
     /// α′⁽ᵏ⁾·B, by interval arithmetic on jets of the order 3: P′ from the box of the derivative of the spine; P″ …
-    /// P⁽⁴⁾ in the centred form, their values at the middle within the bound of the next order (in `higher`, those of
-    /// the lengths of P″ … P⁽⁵⁾) times the reach from it, met with the range symmetric about 0 from their own bound;
-    /// P⁽⁵⁾ symmetric. ∞ where the box of P′ holds the origin, so that q encloses 0. As in the Taylor patches, the error
+    /// P⁽⁴⁾ in the centred form ([`Range::centred_coordinates`]), their values at the middle within the bound of the
+    /// next order (in `higher`, those of the lengths of P″ … P⁽⁵⁾) times the reach from it, met with the range
+    /// symmetric about 0 from their own bound; P⁽⁵⁾ symmetric. ∞ where the box of P′ holds the origin, so that q encloses 0. As in the Taylor patches, the error
     /// of the evaluation at the middle is not added.
     ///
     /// Decision: the centred form for P″ … P⁽⁴⁾. Symmetric about 0 from their bounds alone they made the derivatives
     /// of ω large where ω is constant (a circular spine), and the bounds of ∂vᵏ S of a twisted ring 80 times the
     /// measured; centred they fall with the width of the range to the values at its middle.
     fn angular_velocity_bounds(&self, v0: f64, v1: f64, higher: [UpperBound; 4]) -> [UpperBound; 4] {
-        let symmetric = |b: UpperBound| [Range::new(-b.value(), b.value()); 3];
         let d = self.spine.derivative_box(v0, v1);
         let first = std::array::from_fn(|k| Range::new(d.min.component(k), d.max.component(k)));
         let middle = v0 + (v1 - v0) / 2.0;
@@ -975,22 +952,14 @@ impl SweepMotion {
         let at = self.spine.derivatives(middle, 3);
         let fourth = self.spine.fourth_derivative(middle);
         // P⁽ᵏ⁾ for k = 2, 3, 4: centred where its value at the middle and the bound of the next order are known.
-        let centred = |value: Option<Vec3>, own: UpperBound, next: UpperBound| -> [Range; 3] {
-            let around = symmetric(own);
-            let spread = next * reach;
-            match value {
-                Some(value) if spread.is_finite() => std::array::from_fn(|k| {
-                    let c = Range::around(value.component(k), spread.value());
-                    c.meet_exact(around[k]).unwrap_or(c)
-                }),
-                _ => around,
-            }
+        let centred = |value: Option<Vec3>, own: UpperBound, next: UpperBound| {
+            Range::centred_coordinates(value, own, next, reach)
         };
         let p = [
             centred(Some(at.at(2)), higher[0], higher[1]),
             centred(Some(at.at(3)), higher[1], higher[2]),
             centred(fourth, higher[2], higher[3]),
-            symmetric(higher[3]),
+            centred(None, higher[3], UpperBound::new(f64::INFINITY)),
         ];
         let p1: Jet3<Range, 4> = Jet3::of_ranges([first, p[0], p[1], p[2]]);
         let p2: Jet3<Range, 4> = Jet3::of_ranges(p);

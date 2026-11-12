@@ -680,7 +680,7 @@ impl Deviation {
             [0.0; 4]
         };
         // G ∘ t and its derivatives up to the order 3 at the middle, for the centred form.
-        let middle = v0 + (v1 - v0) / 2.0;
+        let middle = Range::new(v0, v1).middle();
         let reach = Range::new(v0, v1).reach_from(middle);
         let centred = N > 2 && form == HigherOrders::Centred;
         let centre = if centred {
@@ -697,17 +697,12 @@ impl Deviation {
                 let speed = self.run.slope_range(v0, v1);
                 ranges_of(&self.chain.derivative_box(t.lo(), t.hi())).map(|r| r.times(speed))
             }
-            2 | 3 if centred => {
-                let symmetric = Range::new(-higher[k - 1], higher[k - 1]);
-                let spread = UpperBound::new(higher[k]) * reach;
-                std::array::from_fn(|i| {
-                    if !spread.is_finite() {
-                        return symmetric;
-                    }
-                    let centred = Range::around(centre[k].component(i), spread.value());
-                    centred.meet_exact(symmetric).unwrap_or(centred)
-                })
-            }
+            2 | 3 if centred => Range::centred_coordinates(
+                Some(centre[k]),
+                UpperBound::new(higher[k - 1]),
+                UpperBound::new(higher[k]),
+                reach,
+            ),
             _ => [Range::new(-higher[k - 1], higher[k - 1]); 3],
         });
         Some(Jet3::of_ranges(along).minus(weighted_ranges(weights, &self.through)))
@@ -1115,8 +1110,9 @@ struct Motion<T: JetScalar, const N: usize> {
 enum HigherOrders {
     /// Symmetric about 0 from their bounds: no evaluation, but as wide however narrow the range.
     Symmetric,
-    /// The orders 2 and 3 in the centred form, their values at the middle m of the range within the bound of the next
-    /// order times the reach from m (the mean value theorem), met with the symmetric range; the fourth symmetric, for
+    /// The orders 2 and 3 in the centred form ([`Range::centred_coordinates`]), their values at the middle m of the
+    /// range within the bound of the next order times the reach from m (the mean value theorem), met with the
+    /// symmetric range; the fourth symmetric, for
     /// want of a bound of the fifth. As in the Taylor patches, the error of the evaluation at the middle is not added.
     ///
     /// Decision: centred for the enclosures of the derivatives of the surface

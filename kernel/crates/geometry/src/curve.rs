@@ -658,13 +658,15 @@ impl Curve {
     }
 
     /// Enclosures of C⁽ᵏ⁾(t) per coordinate for every t in [t0, t1], k = 1 … 5 (entry k − 1), with signs, in the
-    /// centred form: the value at the middle m of the range ([`Range::middle`]) within the bound of the next order
-    /// times the reach from m (the mean value theorem), the first also within the box of the derivative
+    /// centred form ([`Range::centred_coordinates`]): the value at the middle m of the range ([`Range::middle`])
+    /// within the bound of the next order times the reach from m (the mean value theorem), met with the range
+    /// symmetric about 0 from its own bound; the first also within the box of the derivative
     /// ([`CurveEval::derivative_box`]), the fifth symmetric about 0 from its bound ([`Curve::fifth_derivative_bound`]).
     /// Where the fifth has no finite bound (a curve on a surface, which bounds its derivatives up to the fourth order
     /// only; a curve across a join where only the fourth or the fifth may jump), the fourth is symmetric about 0 from
-    /// its own bound, which holds it on both sides of such a join, and the fifth is the whole line. As in the Taylor patches, the error of the evaluations at the middle, some units in
-    /// the last place, is not added. For the enclosures of the partial derivatives of the surfaces built on curves
+    /// its own bound, which holds it on both sides of such a join, and the fifth is the whole line. As in the Taylor
+    /// patches, the error of the evaluations at the middle, some units in the last place, is not added. For the
+    /// enclosures of the partial derivatives of the surfaces built on curves
     /// ([`crate::SurfaceEval::derivative_enclosures`]). Empty where a bound up to the fourth order is missing or not
     /// finite over the range, where a third derivative may jump (a knot of a cubic), and for the curves of the types
     /// without bounds.
@@ -700,37 +702,30 @@ impl Curve {
     /// assert!(e[1][0].lo() <= second.x && second.x <= e[1][0].hi());
     /// ```
     pub fn derivative_enclosures(&self, t0: f64, t1: f64) -> Option<[[Range; 3]; 5]> {
-        let [_, b2, b3, b4] = self.derivative_bounds_to_fourth(t0, t1)?;
+        let [b1, b2, b3, b4] = self.derivative_bounds_to_fourth(t0, t1)?;
         if ![b2, b3, b4].iter().all(|b| b.is_finite()) {
             return None;
         }
-        let b5 = self
-            .fifth_derivative_bound(t0, t1)
-            .map(UpperBound::new)
-            .filter(|b| b.is_finite());
-        let symmetric = |b: UpperBound| [Range::new(-b.value(), b.value()); 3];
+        let b5 = UpperBound::new(self.fifth_derivative_bound(t0, t1).unwrap_or(f64::INFINITY));
         let range = Range::new(t0, t1);
         let m = range.middle();
         let reach = range.reach_from(m);
-        let centred = |value: Vec3, next: UpperBound| -> [Range; 3] {
-            let spread = (next * reach).value();
-            std::array::from_fn(|k| Range::around(value.component(k), spread))
-        };
         let d = self.derivatives(m, MAX_DERIVATIVE_ORDER);
-        // The fourth in the centred form where the fifth has a bound and the closed form a value at the middle.
-        let fourth = b5.and_then(|b| Some(centred(self.fourth_derivative(m)?, b)));
+        let centred = |value: Option<Vec3>, own: UpperBound, next: UpperBound| {
+            Range::centred_coordinates(value, own, next, reach)
+        };
         let first_box = self.derivative_box(t0, t1);
-        let around = centred(d.at(1), b2);
+        let around = centred(Some(d.at(1)), b1, b2);
         let first = std::array::from_fn(|k| {
             let boxed = Range::new(first_box.min.component(k), first_box.max.component(k));
             boxed.meet_exact(around[k]).unwrap_or(boxed)
         });
         Some([
             first,
-            centred(d.at(2), b3),
-            centred(d.at(3), b4),
-            fourth.unwrap_or_else(|| symmetric(b4)),
-            b5.map_or([Range::ALL; 3], symmetric),
+            centred(Some(d.at(2)), b2, b3),
+            centred(Some(d.at(3)), b3, b4),
+            centred(self.fourth_derivative(m), b4, b5),
+            centred(None, b5, UpperBound::new(f64::INFINITY)),
         ])
     }
 
