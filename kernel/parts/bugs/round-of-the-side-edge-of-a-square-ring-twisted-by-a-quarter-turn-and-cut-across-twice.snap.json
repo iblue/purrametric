@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "f3f2d1dca100d9d1",
+  "hash": "f3117c51d6b5824e",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -14,21 +14,21 @@
       "vertices": 16,
       "genus": 0,
       "volume": 5582519.081883942,
-      "area": 218052.32435980797,
+      "area": 218052.324359808,
       "centroid": [
-        125.47108156848425,
-        -182.92036800368533,
-        -0.000012799542627315447
+        125.47108156848424,
+        -182.92036800368547,
+        -0.000012799542622520671
       ],
       "min": [
-        -88.89906353420375,
-        -679.5490895049812,
-        -395.54484427488524
+        -45.53448957924519,
+        -428.893434732796,
+        -63.535735723991536
       ],
       "max": [
-        497.57761963883206,
-        313.7079493730929,
-        139.71535667845322
+        246.49185884645942,
+        63.0774849090824,
+        63.53062446712343
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›) ‹Extrude 1: Twin, Rank 1›",
@@ -51,22 +51,22 @@
       "edges": 24,
       "vertices": 16,
       "genus": 0,
-      "volume": 5582519.081434634,
-      "area": 218052.32434000273,
+      "volume": 5582519.081434633,
+      "area": 218052.3243400027,
       "centroid": [
         -125.47108157142692,
-        -182.92036799006425,
-        0.000012793819108222748
+        -182.9203679900643,
+        0.000012793819108850718
       ],
       "min": [
-        -395.83077947311523,
-        -670.4827551471566,
-        -400.07126050558503
+        -247.40819009916882,
+        -429.80783738651934,
+        -64.48323487302298
       ],
       "max": [
-        294.1553909982339,
-        304.64580069326655,
-        79.71392657660788
+        46.5976352700335,
+        63.99197969613491,
+        64.48588426945346
       ],
       "faceNames": [
         "Extrude 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›) ‹Extrude 1: Twin, Rank 1›",
@@ -115,21 +115,21 @@
       "feature": "Extrude 1",
       "counters": {
         "CandidatePairs": 4,
-        "Classifications": 106,
-        "CurveEvaluations": 40774,
-        "CurveSurfaceIntersections": 55,
+        "Classifications": 102,
+        "CurveEvaluations": 40311,
+        "CurveSurfaceIntersections": 54,
         "FaceIntersections": 2,
         "IsolationParts": 6584,
         "LeafCopies": 11,
         "MarchingSteps": 128,
-        "NewtonSolves": 1621,
-        "NewtonSteps": 1892,
+        "NewtonSolves": 1549,
+        "NewtonSteps": 1836,
         "NotConverged": 17,
-        "Projections": 2696,
+        "Projections": 2445,
         "QuadratureIntervals": 104,
-        "RootSteps": 1315,
+        "RootSteps": 1294,
         "SubdivisionPairs": 104,
-        "SurfaceEvaluations": 21684,
+        "SurfaceEvaluations": 17141,
         "SurfaceIntersections": 2
       }
     },
@@ -138,20 +138,20 @@
       "counters": {
         "BlendSections": 2018,
         "Classifications": 184,
-        "CurveEvaluations": 382764,
+        "CurveEvaluations": 386309,
         "CurveSurfaceIntersections": 230,
         "Fits": 50,
         "IsolationParts": 5318,
         "LeafCopies": 68,
-        "MarchingSteps": 2475,
-        "NewtonSolves": 12920,
-        "NewtonSteps": 13162,
-        "NotConverged": 3,
-        "Projections": 14931,
+        "MarchingSteps": 2539,
+        "NewtonSolves": 13236,
+        "NewtonSteps": 13735,
+        "NotConverged": 9,
+        "Projections": 14512,
         "QuadratureIntervals": 2657,
-        "RootSteps": 112480,
+        "RootSteps": 112885,
         "SubdivisionPairs": 13062,
-        "SurfaceEvaluations": 297322,
+        "SurfaceEvaluations": 286630,
         "SurfaceIntersections": 28
       }
     }
