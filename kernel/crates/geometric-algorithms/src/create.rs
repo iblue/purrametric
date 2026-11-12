@@ -3599,11 +3599,12 @@ mod tests {
 
     #[test]
     fn a_curve_fitted_from_a_pole_is_the_fit_of_the_surface_held_in_its_domain() {
-        // A circle of radius 0.5 tangent to the side u = 0 at the apex runs from the pole into the triangle; v = y is no
-        // polynomial in its parameter, and the cubic through its inverse reaches beyond v = 1 by its error. The curve on
-        // the surface is the fit of the surface over the inverse ([`Surface::fit_pcurve`]): its control points held at
-        // the pole and its error measured on the curve it returns. Before, a fit of its own held the places it measured
-        // and the control points only after, and reported the error of a curve it did not return (2.3·10⁻⁷ for 2.8·10⁻⁷).
+        // A circle of radius 0.5 tangent to the side u = 0 at the apex runs from the pole into the triangle; v = y is
+        // no polynomial in its parameter, and the cubic through its inverse reaches beyond v = 1 by its error. The
+        // curve on the surface is the fit of the surface over the inverse ([`Surface::fit_pcurve`]): its control points
+        // held at the pole and its error measured on the curve it returns. Before, a fit of its own held the places it
+        // measured and the control points only after, and reported the error of a curve it did not return (2.3·10⁻⁷ for
+        // 2.8·10⁻⁷).
         let triangle = triangle_with_a_pole();
         let radius = 0.5;
         let frame = Frame::new(Vec3::new(radius, 1.0, 0.0), Vec3::Z, -Vec3::X).expect("not parallel");

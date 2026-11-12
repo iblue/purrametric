@@ -1735,8 +1735,8 @@ mod tests {
 
     /// A traced pair of the tests below: the blend of growing radius between a front and a top plane, cut by an oblique
     /// plane (the pair of the comparison of the ways in the tests of tracing), with the region over which they are
-    /// asked: u of the blend over the first half of its edge, which cuts the branch off at x = 5 on its way down the band
-    /// from x = 4 to 5.8, v over its band; and a larger region about it, which does not.
+    /// asked: u of the blend over the first half of its edge, which cuts the branch off at x = 5 on its way down the
+    /// band from x = 4 to 5.8, v over its band; and a larger region about it, which does not.
     fn traced_pair() -> (Surface, Surface, SearchRegion, SearchRegion) {
         let normal = Vec3::new(1.0, 0.4, 0.3).normalized().expect("not zero");
         let (blend, cut) = (growing_blend(), plane(Vec3::new(5.0, 1.0, 9.0), normal));

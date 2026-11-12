@@ -4017,12 +4017,12 @@ impl<'s> Search<'s> {
             .unwrap_or(start)
     }
 
-    /// The branch through `seed` within the region: its piece between the points where it leaves the region or ends,
-    /// or the whole closed branch, as data ([`raw`]); none where the guide takes no step from the seed either way; with the
-    /// ends (0 its start, 1 its end) where it runs into a singular point. An end
-    /// at a crossing gets its zone of touch (the length s₀ of the half direction in which the branch leaves it): the
-    /// zone must be known before the pieces are built, because the corrector fails within it. The branch is closed if
-    /// its walk comes back to the seed either way: ahead first, and behind only if ahead it ends.
+    /// The branch through `seed` within the region: its piece between the points where it leaves the region or ends, or
+    /// the whole closed branch, as data ([`raw`]); none where the guide takes no step from the seed either way; with
+    /// the ends (0 its start, 1 its end) where it runs into a singular point. An end at a crossing gets its zone of
+    /// touch (the length s₀ of the half direction in which the branch leaves it): the zone must be known before the
+    /// pieces are built, because the corrector fails within it. The branch is closed if its walk comes back to the seed
+    /// either way: ahead first, and behind only if ahead it ends.
     ///
     /// Decision: a walk behind that comes back to the seed closes the branch as one ahead does, though ahead it left
     /// the ranges. Both walks follow the same guide around the same loop, and only the ranges tell them apart: a walk
@@ -8115,6 +8115,11 @@ mod tests {
         assert!(!x.branches.is_empty());
     }
 
+    /// How near to a crossing of the way of the tubes the test takes a junction of the implicit way, or a region where
+    /// it gave up, for that crossing: a micrometre, far below the radius of the tubes and the distance between
+    /// crossings.
+    const CROSSING_REACH: f64 = 1e-3;
+
     /// The rounds of two arcs that meet at a kink of 2.5°, with r = 2.032: the middle circles cross at that angle.
     #[test]
     fn the_mitre_of_a_shallow_kink_takes_no_subdivision_where_the_implicit_way_gives_up() {
@@ -8154,11 +8159,11 @@ mod tests {
             let junction = gave_up
                 .points
                 .iter()
-                .any(|p| p.kind == PointKind::Junction && p.position.dist(x.position) < 1e-3);
+                .any(|p| p.kind == PointKind::Junction && p.position.dist(x.position) < CROSSING_REACH);
             let given_up = gave_up
                 .uncertain
                 .iter()
-                .any(|r| r.space.expanded(1e-3).contains(x.position));
+                .any(|r| r.space.expanded(CROSSING_REACH).contains(x.position));
             assert!(junction || given_up, "the crossing {:?}", x.position);
         }
     }
@@ -8982,9 +8987,9 @@ mod tests {
         Cut,
         /// [`IntersectionError::Tangential`] at the place where the cut touches the end (x = 0 in space): the march
         /// steps onto the end there, where the cut only comes within the target of the corrector of it, the node there
-        /// gets a rate out of the domain, the piece before it cannot be proven to lie in the domain, and the branch ends
-        /// as singular. A clean failure instead of data
-        /// beyond the end; the touch of a rim within the tolerance belongs to the band at the rim, which resolves it.
+        /// gets a rate out of the domain, the piece before it cannot be proven to lie in the domain, and the branch
+        /// ends as singular. A clean failure instead of data beyond the end; the touch of a rim within the tolerance
+        /// belongs to the band at the rim, which resolves it.
         Tangential,
     }
 
@@ -8992,8 +8997,8 @@ mod tests {
     /// lower end of the data of a in its parameter `axis` (0 for u, 1 for v), at x = 0 in space, from within at the
     /// gap: one cut within the tolerance, and every point of its curve in the parameter plane of a within the parameter
     /// resolution of the end or inside it, on a where the curve in space is; evaluated on every piece of the data
-    /// ([`PLACES_PER_PIECE`]). For a gap within the target of the corrector what `within` says. Every evaluation of a beyond the end on
-    /// the way would be a violated precondition.
+    /// ([`PLACES_PER_PIECE`]). For a gap within the target of the corrector what `within` says. Every evaluation of a
+    /// beyond the end on the way would be a violated precondition.
     fn cuts_touching_the_end_lie_in_it(
         surface: &Surface,
         cutter: impl Fn(f64) -> Surface,
@@ -9080,10 +9085,10 @@ mod tests {
         // The circle of radius 2 about the line y = 2, z = 8 swept along the data of that line over x in [0, 10]: the
         // whole cylinder of the round, its parameter v along the spine x, the angle u about it. The plane of the round
         // cuts it in the closed ellipse v = gap + 1 + cos(u + c), which touches the end v = 0 of the spine at gap = 0;
-        // beyond it the spine is not evaluated. Within the target of the corrector the march steps onto the end, the piece
-        // before cannot be proven in the domain, and the cut fails as tangential at the touch: before the surfaces on
-        // curves were held at the ends of their data, it came back with its curve on the sweep up to 6.8·10⁻⁹ beyond
-        // the end of the spine.
+        // beyond it the spine is not evaluated. Within the target of the corrector the march steps onto the end, the
+        // piece before cannot be proven in the domain, and the cut fails as tangential at the touch: before the
+        // surfaces on curves were held at the ends of their data, it came back with its curve on the sweep up to
+        // 6.8·10⁻⁹ beyond the end of the spine.
         let axis = Frame::new(Vec3::new(0.0, 2.0, 8.0), Vec3::X, Vec3::Y).expect("not parallel");
         let sweep = Surface::Sweep(Arc::new(pm_geometry::SweepSurface::new(
             Curve::Circle(pm_geometry::Circle::new(axis, 2.0)),

@@ -1126,7 +1126,8 @@ fn the_deviation_of_a_range_is_that_of_its_pieces_not_of_a_crossing_beyond_it() 
 
 #[test]
 fn a_pair_of_surfaces_that_cut_across_does_not_fold_on_regular_surfaces() {
-    // Two planes at right angles: their rates are resolved everywhere, and two parallel ones have no tangent to resolve.
+    // Two planes at right angles: their rates are resolved everywhere, and two parallel ones have no tangent to
+    // resolve.
     let plane = |normal: Vec3| {
         Surface::Plane(Plane::new(
             Frame::new(Vec3::ZERO, normal, normal.cross(Vec3::new(1.0, 2.0, 3.0))).expect("frame"),
@@ -1477,10 +1478,10 @@ const FOLD_SAMPLES: usize = 400;
 /// The sweep of a line along an ellipse that folds, and a plane that cuts it beside its folds. The profile is the line
 /// through the end (2, 0, 0) of the major axis rising inwards at half a right angle; swept without a twist, it lies at
 /// v in the plane of the normal N and the binormal z of the spine, and S_v = |P′|·(1 − κ(v)·x)·T with x the reach of
-/// the point along N: the sweep folds where the profile crosses the centre of curvature of the spine, x = ρ(v). The plane
-/// z = 1 cuts it along the line u = √2 of the profile, x = 1: on one sheet where ρ(v) > 1, about the ends of the minor
-/// axis, on the other about the ends of the major axis, and it crosses the folds at sin² v = (2^(2/3) − 1) / 3, where
-/// the curve in space has a cusp and runs back beside itself on the other sheet. The plane is a.
+/// the point along N: the sweep folds where the profile crosses the centre of curvature of the spine, x = ρ(v). The
+/// plane z = 1 cuts it along the line u = √2 of the profile, x = 1: on one sheet where ρ(v) > 1, about the ends of the
+/// minor axis, on the other about the ends of the major axis, and it crosses the folds at sin² v = (2^(2/3) − 1) / 3,
+/// where the curve in space has a cusp and runs back beside itself on the other sheet. The plane is a.
 fn folded_sweep_and_plane() -> SurfacePair {
     let (a, b) = FOLD_SPINE_AXES;
     let spine = Curve::Ellipse(Ellipse::new(

@@ -1956,8 +1956,8 @@ impl GuidedLoftSurface {
     }
 
     /// The box `b` cut at the ends beyond which the surface is not evaluated ([`crate::Surface::held_at_ends`]): in u
-    /// those of its loft ([`LoftSurface::held_at_ends`]), in v where a guide is not evaluated ([`CurveEval::held_range`]
-    /// of its chain, mapped to v by its run).
+    /// those of its loft ([`LoftSurface::held_at_ends`]), in v where a guide is not evaluated
+    /// ([`CurveEval::held_range`] of its chain, mapped to v by its run).
     ///
     /// # Cost
     /// Per guide up to two inversions of its run.
