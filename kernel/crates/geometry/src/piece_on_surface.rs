@@ -91,6 +91,8 @@ use crate::approximation::{composed_surface_bounds, second_derivative_bounds};
 use crate::bernstein::{PATCH_CAPACITY, Patch, derivative_coefficient_ranges};
 use crate::derivatives::SurfaceDerivatives;
 use crate::eval::{DerivativeEnclosures, SurfaceEval};
+use crate::knots::KnotVector;
+use crate::nurbs::{NurbsCurve, NurbsCurve2};
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS};
 
 /// The divisor of the remainder of the cubic Hermite interpolation over [0, 1]: 4! = 24 of the divided difference of
@@ -495,6 +497,57 @@ impl PieceOnSurface {
             });
         }
         self.remainder_over(surface, region)
+    }
+
+    /// The piece of the data of a curve on a surface over the knot interval `span`: the Bézier points of `curve` in
+    /// space and of `pcurve` in the parameter plane of the surface over that interval, as the data of a traced
+    /// intersection hold a piece between two of its nodes ([`Nurbs::from_c2_quintics`]): both quintic, not rational,
+    /// on one knot vector. The same piece is what a proof of the data of an edge asks for, whoever made them. Empty
+    /// where the two curves are no such data (another degree, rational, other knots).
+    ///
+    /// The Bézier points are those extracted from the control points (de Boor's scheme, [`Nurbs`]), with its rounding
+    /// (some units in the last place of the coordinates): [`PieceOnSurface::deviation_on`] bounds the deviation of
+    /// the piece as extracted, and whoever measures the curves by their B-splines adds that rounding.
+    ///
+    /// # Preconditions
+    /// `span` is the index of a knot interval of positive width of `curve` ([`crate::KnotVector::intervals`]).
+    ///
+    /// # Cost
+    /// One extraction of each curve over the interval, O(degree²), kept by the curves after the first.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Coefficients, NurbsCurve, NurbsCurve2, PieceOnSurface, hermite_points};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // Two quintic pieces of a straight line on the plane z = 0, joined C2 at t = 1, as the data of a branch.
+    /// let at = |t: f64| [Vec3::new(t, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::ZERO];
+    /// let flat = |t: f64| [Vec2::new(t, 0.0), Vec2::new(1.0, 0.0), Vec2::ZERO];
+    /// let space: Vec<Coefficients<Vec3>> =
+    ///     vec![hermite_points(1.0, at(0.0), at(1.0)), hermite_points(1.0, at(1.0), at(2.0))];
+    /// let plane: Vec<Coefficients<Vec2>> =
+    ///     vec![hermite_points(1.0, flat(0.0), flat(1.0)), hermite_points(1.0, flat(1.0), flat(2.0))];
+    /// let curve = NurbsCurve::from_c2_quintics(&[0.0, 1.0, 2.0], &space, None).expect("regular");
+    /// let pcurve = NurbsCurve2::from_c2_quintics(&[0.0, 1.0, 2.0], &plane, None).expect("regular");
+    /// let pcurve = pcurve.on_knots(curve.knots());
+    /// let (span, _, _) = curve.knots().intervals().nth(1).expect("two intervals");
+    /// let piece = PieceOnSurface::of_span(&curve, &pcurve, span).expect("the data of a branch");
+    /// assert!((piece.space[0].x - 1.0).abs() < 1e-15 && (piece.plane[5].x - 2.0).abs() < 1e-15);
+    /// ```
+    pub fn of_span(curve: &NurbsCurve, pcurve: &NurbsCurve2, span: usize) -> Option<PieceOnSurface> {
+        let quintic = |knots: &KnotVector, rational: bool| knots.degree() == PIECE_DEGREE && !rational;
+        let knots = curve.knots();
+        if !quintic(knots, curve.is_rational())
+            || !quintic(pcurve.knots(), pcurve.is_rational())
+            || **knots != **pcurve.knots()
+        {
+            return None;
+        }
+        let (space, plane) = (curve.extracted(span), pcurve.extracted(span));
+        Some(PieceOnSurface {
+            space: std::array::from_fn(|i| space.points[i]),
+            plane: std::array::from_fn(|i| plane.points[i]),
+        })
     }
 
     /// The bound of the general way alone, the remainder of the cubic Hermite interpolation, also where the surface has

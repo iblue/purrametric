@@ -810,7 +810,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
     }
 
     /// The knot interval `span` (of the range, periodic in [0, N)) in Bernstein form.
-    fn extracted(&self, span: usize) -> Segment<P> {
+    pub(crate) fn extracted(&self, span: usize) -> Segment<P> {
         let kept = self.kept(span);
         let (a, b) = (self.knots.knot(span as isize), self.knots.knot(span as isize + 1));
         let mut segment = Segment::empty(self.knots.degree(), a, b, kept.weights.is_some());

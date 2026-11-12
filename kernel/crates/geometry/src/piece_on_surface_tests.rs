@@ -1735,3 +1735,90 @@ fn a_piece_has_finite_points() {
     piece.space[2].y = f64::NAN;
     let _ = piece.deviation_on(&s);
 }
+
+/// The rounding the extraction of a knot interval may add to the Bézier points of the data of a branch, as a multiple
+/// of the spacing of the numbers at their size: de Boor's scheme over the five levels of a quintic, a few operations
+/// per point and level.
+const EXTRACTION_ULPS: f64 = 64.0;
+
+/// How far the bound of a piece extracted from the data may lie from that of the piece they were built from,
+/// relative: the points differ by their rounding, which moves ρ and the hodographs by about as much.
+const EXTRACTED_BOUND_SHARE: f64 = 1e-9;
+
+/// Two pieces of a curve on a cylinder, built as tracing builds them, as the data of a branch over [0, 2]: the curves in
+/// space and in the parameter plane on one knot vector ([`NurbsCurve::from_c2_quintics`]), with the pieces.
+fn data_on_a_cylinder() -> (Surface, NurbsCurve, NurbsCurve2, [PieceOnSurface; 2]) {
+    let frame = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.0, 0.6, 0.8), Vec3::X).expect("a frame");
+    let s = Surface::Cylinder(Cylinder::new(frame, 2.5));
+    // A curve in the parameter plane over [0, 2]: its point, first and second derivative at t.
+    let curve = |t: f64| {
+        [
+            Vec2::new(0.3 + 0.4 * t + 0.05 * t * t, -1.0 + 0.6 * t - 0.1 * t * t),
+            Vec2::new(0.4 + 0.1 * t, 0.6 - 0.2 * t),
+            Vec2::new(0.1, -0.2),
+        ]
+    };
+    let pieces = [0.0, 1.0].map(|start| piece_along(&s, |t| curve(start + t)));
+    let space = NurbsCurve::from_c2_quintics(&[0.0, 1.0, 2.0], &pieces.map(|p| p.space), None).expect("regular");
+    let plane = NurbsCurve2::from_c2_quintics(&[0.0, 1.0, 2.0], &pieces.map(|p| p.plane), None)
+        .expect("regular")
+        .on_knots(space.knots());
+    (s, space, plane, pieces)
+}
+
+#[test]
+fn the_piece_of_a_knot_interval_of_the_data_is_the_piece_they_were_built_from() {
+    let (_, space, plane, pieces) = data_on_a_cylinder();
+    let intervals: Vec<_> = space.knots().intervals().collect();
+    assert_eq!(intervals.len(), 2, "one interval per piece");
+    for ((span, _, _), built) in intervals.into_iter().zip(pieces) {
+        let piece = PieceOnSurface::of_span(&space, &plane, span).expect("the data of a branch");
+        for (got, want) in piece.space.iter().zip(built.space) {
+            let size = want.x.abs().max(want.y.abs()).max(want.z.abs());
+            assert!(got.dist(want) <= EXTRACTION_ULPS * spacing(size), "{got:?} against {want:?}");
+        }
+        for (got, want) in piece.plane.iter().zip(built.plane) {
+            let size = want.x.abs().max(want.y.abs());
+            assert!((*got - want).length() <= EXTRACTION_ULPS * spacing(size), "{got:?} against {want:?}");
+        }
+    }
+}
+
+#[test]
+fn the_proof_of_a_knot_interval_of_the_data_is_that_of_the_piece_it_holds() {
+    let (s, space, plane, pieces) = data_on_a_cylinder();
+    for ((span, _, _), built) in space.knots().intervals().zip(pieces) {
+        let extracted = PieceOnSurface::of_span(&space, &plane, span).expect("the data of a branch");
+        let (from_data, from_piece) = (
+            extracted.deviation_on(&s).expect("a cylinder has bounds").bound.value(),
+            built.deviation_on(&s).expect("a cylinder has bounds").bound.value(),
+        );
+        assert!(
+            (from_data - from_piece).abs() <= EXTRACTED_BOUND_SHARE * from_piece.max(FIT_ACCURACY),
+            "{from_data:e} from the data against {from_piece:e} from the piece"
+        );
+        let (gap, _) = measured(&s, &extracted);
+        assert!(gap <= from_data, "measured {gap:e} above the bound {from_data:e}");
+    }
+}
+
+#[test]
+fn curves_that_are_no_data_of_a_branch_have_no_piece() {
+    let (_, space, plane, _) = data_on_a_cylinder();
+    let (span, _, _) = space.knots().intervals().next().expect("an interval");
+    assert!(PieceOnSurface::of_span(&space, &plane, span).is_some(), "the data themselves");
+    // Another degree: a cubic over the same range.
+    let cubic_knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0], false).expect("a cubic");
+    let corners: Vec<Vec3> = (0..4).map(|k| Vec3::new(k as f64, 0.0, 0.0)).collect();
+    let cubic = NurbsCurve::new(Arc::new(cubic_knots), corners, Vec::new()).expect("a cubic");
+    assert!(PieceOnSurface::of_span(&cubic, &plane, span).is_none(), "a cubic");
+    // Other knots: the curve in the parameter plane as one straight piece over [0, 2].
+    let (a, b) = (plane.eval(0.0), plane.eval(2.0));
+    let line: [Vec2; PIECE_POINTS] = std::array::from_fn(|k| a + (b - a) * (k as f64 / PIECE_DEGREE as f64));
+    let single = NurbsCurve2::from_c2_quintics(&[0.0, 2.0], &[line], None).expect("regular");
+    assert!(PieceOnSurface::of_span(&space, &single, span).is_none(), "other knots");
+    // Rational: the same points with weights.
+    let weights = vec![1.0; space.points().len()];
+    let rational = NurbsCurve::new(space.knots().clone(), space.points().to_vec(), weights).expect("rational");
+    assert!(PieceOnSurface::of_span(&rational, &plane, span).is_none(), "rational");
+}
