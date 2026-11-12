@@ -352,7 +352,10 @@ pub struct GuideNode {
     pub t: f64,
     /// The point.
     pub position: Vec3,
-    /// The unit tangent towards growing t.
+    /// The derivative of the point by t, towards growing t: of unit length on every node tracing finds, where t is the
+    /// length of the guide; on the first node of a continuation the derivative of the data it continues
+    /// ([`TracedBranch::continuing`]), of length 1 + O(θ⁴) between two nodes of the data, so that the continuation
+    /// joins them C2. Whoever needs the direction takes [`GuideNode::direction`].
     pub tangent: Vec3,
     /// The curvature vector of the intersection.
     pub curvature: Vec3,
@@ -372,6 +375,22 @@ pub struct GuideNode {
 }
 
 impl GuideNode {
+    /// The unit direction of the node towards growing t, the one place every question about the direction of a node
+    /// takes it from (the plane of a step, the side a point lies on, the turn between two nodes): the tangent itself
+    /// where it has unit length within the rounding ([`Vec3::is_unit`], every node tracing finds), otherwise the
+    /// tangent normalized (the first node of a continuation, which carries the derivative of the data).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn direction(&self) -> Vec3 {
+        if self.tangent.is_unit() {
+            return self.tangent;
+        }
+        self.tangent
+            .normalized()
+            .expect("the derivative of a node, that of a regular curve, does not vanish")
+    }
+
     /// The point with its parameters.
     pub fn point(&self) -> GuidePoint {
         GuidePoint {
@@ -973,6 +992,9 @@ impl SurfacePair {
     /// [`SurfacePair::correct_in`] with Newton also held on a sheet of each surface where `sheet` gives one: the
     /// orientation S_u × S_v (a, b) of the sheet, which every iterate keeps ([`on_sheet`]); a step onto the other sheet
     /// of a fold is shrunk like one that does not improve ([`Newton::solve_held`]).
+    ///
+    /// # Preconditions
+    /// The normal of a plane is a unit vector, the direction of a node ([`GuideNode::direction`]).
     fn correct_held(
         &self,
         start: GuidePoint,
@@ -980,6 +1002,12 @@ impl SurfacePair {
         (within, sheet): ([Box2; 2], Option<Sheets>),
         budget: (usize, usize),
     ) -> Result<GuidePoint, SolveError> {
+        if let Condition::Plane { normal, .. } = condition {
+            assert!(
+                normal.is_unit(),
+                "the plane of a corrector has a unit normal (the direction of a node), got {normal:?}"
+            );
+        }
         match (self.implicit, condition) {
             (Some(implicit), Condition::Plane { .. }) => {
                 self.reduced(implicit, start, condition, (within, sheet, budget))
@@ -1436,7 +1464,7 @@ impl SurfacePair {
             let d = self.surface(side).derivatives(uv.x, uv.y, 1);
             let moved = uv
                 + d.parameters_of(shift)
-                    .unwrap_or(node.rate(side) * shift.dot(node.tangent));
+                    .unwrap_or(node.rate(side) * shift.dot(node.direction()));
             start = start.with_uv(side, moved);
         }
         start
@@ -1576,7 +1604,7 @@ impl SurfacePair {
     /// One step of tracing from `node` in the direction `sign`, starting with the width `h0`, see the module.
     fn step(&self, node: &GuideNode, sign: f64, h0: f64) -> Step {
         pm_trace::Trace::count(pm_trace::Counter::MarchingSteps, 1);
-        let direction = node.tangent * sign;
+        let direction = node.direction() * sign;
         let mut h = h0;
         let mut folded = false;
         // The bounds of a step (its smallest width, how far the corrector may move its end, how far its tangent may
@@ -1595,7 +1623,7 @@ impl SurfacePair {
                 // curvature.
                 let n = match self.node(q, node.t) {
                     Some(n) => GuideNode {
-                        t: node.t + sign * step_length(node, n.position, n.tangent),
+                        t: node.t + sign * step_length(node, n.position, n.direction()),
                         ..n
                     },
                     None => {
@@ -1603,9 +1631,9 @@ impl SurfacePair {
                         GuideNode {
                             t: node.t + sign * arc,
                             position: q.position,
-                            tangent: (node.tangent + node.curvature * (sign * arc))
+                            tangent: (node.direction() + node.curvature * (sign * arc))
                                 .normalized()
-                                .unwrap_or(node.tangent),
+                                .unwrap_or(node.direction()),
                             uv_a: q.uv_a,
                             uv_b: q.uv_b,
                             ..*node
@@ -1670,13 +1698,13 @@ impl SurfacePair {
             folded = matches!(at, Some((q, _, None)) if self.folds_at(q));
             if let Some((_, limit, Some(n))) = at
                 && compare_exact(
-                    n.tangent.angle(node.tangent),
+                    n.direction().angle(node.direction()),
                     MARCH_MAX_ANGLE,
                     "a turn against the bound of the march, with its margin",
                 ) != Ordering::Greater
             {
                 let n = GuideNode {
-                    t: node.t + sign * step_length(node, n.position, n.tangent),
+                    t: node.t + sign * step_length(node, n.position, n.direction()),
                     ..n
                 };
                 return match limit {
@@ -1730,7 +1758,10 @@ impl SurfacePair {
         let c = self.critical_point(node.point(), within).ok()?;
         let d = c.position.dist(node.position);
         // Ahead of the node by more than the linear resolution; within it the point lies beside the node, no end ahead.
-        let ahead = match classify((c.position - node.position).dot(node.tangent) * sign, LINEAR_RESOLUTION) {
+        let ahead = match classify(
+            (c.position - node.position).dot(node.direction()) * sign,
+            LINEAR_RESOLUTION,
+        ) {
             Comparison::Greater => true,
             Comparison::Less | Comparison::Within => false,
         };
@@ -1814,8 +1845,8 @@ fn arc_of_chord(chord: f64, kappa: f64) -> f64 {
     }
 }
 
-/// The length of a step of the guide from `from` to the point `to` with the tangent `tangent` there: the arc of a
-/// circle that turns from the one tangent to the other, chord · (θ/2) / sin(θ/2) for the turn θ.
+/// The length of a step of the guide from `from` to the point `to` with the direction `tangent` there: the arc of a
+/// circle that turns from the direction of `from` to the other, chord · (θ/2) / sin(θ/2) for the turn θ.
 ///
 /// Decision: the arc, not the chord (the length of the polygon of the nodes). With the chord the speed of the guide
 /// would be 1 at its nodes and about 1 + θ²/24 between them, a ripple from node to node in the parameter of the exact
@@ -1823,7 +1854,7 @@ fn arc_of_chord(chord: f64, kappa: f64) -> f64 {
 /// up to terms of the order θ⁴.
 fn step_length(from: &GuideNode, to: Vec3, tangent: Vec3) -> f64 {
     let chord = to.dist(from.position);
-    let half = from.tangent.angle(tangent) / 2.0;
+    let half = from.direction().angle(tangent) / 2.0;
     match compare_exact(
         half,
         0.0,
@@ -1960,7 +1991,7 @@ fn on_sheet(cross: Vec3, sheet: Vec3) -> bool {
 fn runs_with(node: &GuideNode, other: &GuideNode) -> bool {
     // Two unit tangents: their product against the angular resolution. Within it they stand at a right angle, and the
     // piece between them turns by a quarter: no step of the march does that, and the node does not run with the other.
-    match classify(node.tangent.dot(other.tangent), ANGULAR_RESOLUTION) {
+    match classify(node.direction().dot(other.direction()), ANGULAR_RESOLUTION) {
         Comparison::Greater => true,
         Comparison::Less | Comparison::Within => false,
     }
@@ -1972,7 +2003,7 @@ fn advances(from: &GuideNode, to: &GuideNode, sign: f64) -> bool {
     // A length along the tangent against the linear resolution: within it the nodes lie at one place along it, which a
     // node at a fixed end of a zone may (it gives way to the end), and that is no step back.
     match classify(
-        (to.position - from.position).dot(from.tangent * sign),
+        (to.position - from.position).dot(from.direction() * sign),
         LINEAR_RESOLUTION,
     ) {
         Comparison::Greater | Comparison::Within => true,
@@ -1994,15 +2025,15 @@ fn fits_between(from: &GuideNode, node: &GuideNode, to: &GuideNode, sign: f64) -
 /// turns from that of `from` by less than a right angle. A node that runs against its predecessor makes the piece
 /// between them a hook, whose data are no regular curve: a violation is a bug of the tracing.
 fn assert_advances(from: &GuideNode, to: &GuideNode, sign: f64) {
-    let along = (to.position - from.position).dot(from.tangent * sign);
+    let along = (to.position - from.position).dot(from.direction() * sign);
     assert!(
         advances(from, to, sign) && runs_with(to, from),
         "a node of a guide advances along the tangent of the one before: from t = {} to t = {}, {along:e} along it, the \
          tangents {:?} and {:?}",
         from.t,
         to.t,
-        from.tangent,
-        to.tangent
+        from.direction(),
+        to.direction()
     );
 }
 
@@ -2026,8 +2057,10 @@ struct Closure {
 /// The branch in the order (a, b) in which it was built, in the space in which it was traced: its definition and the
 /// caches of its guide and its pieces.
 ///
-/// Invariant: `seed` is a node of both surfaces at t = 0 where they cut across. Established by
-/// [`TracedBranch::new`]. The caches only grow, from the definition.
+/// Invariant: `seed` is a node of both surfaces at t = 0 where they cut across, with a tangent of unit length; for a
+/// continuation the 2-jet of the data at their end, which lie on both surfaces within their accuracy, with the
+/// derivative of the data as its tangent. Established by [`TracedBranch::new`] and [`TracedBranch::continuing`]. The
+/// caches only grow, from the definition.
 #[derive(Debug)]
 pub(crate) struct TracedBranch {
     pair: SurfacePair,
@@ -2165,11 +2198,11 @@ impl TracedBranch {
         while nodes.len() > 1 {
             let last = nodes[nodes.len() - 1];
             let towards = end.position - last.position;
-            let ahead = lies_ahead(last.position, end.position, last.tangent * sign);
+            let ahead = lies_ahead(last.position, end.position, last.direction() * sign);
             // Within the angle of a step: a bound of the march, as for every step, not a measurement at its edge.
             let off_tangent = || {
                 compare_exact(
-                    (last.tangent * sign).angle(towards),
+                    (last.direction() * sign).angle(towards),
                     MARCH_MAX_ANGLE,
                     "a turn against the bound of the march, with its margin",
                 ) != Ordering::Less
@@ -2186,12 +2219,12 @@ impl TracedBranch {
         // it, as the creator fixes it where the branch runs into it or passes it within the zone, and a chunk that
         // starts beyond it would make the piece into it a hook.
         assert!(
-            same_parameter(t, last.t) || lies_ahead(last.position, at.position, last.tangent * sign),
+            same_parameter(t, last.t) || lies_ahead(last.position, at.position, last.direction() * sign),
             "the end fixed for a zone of touch lies ahead of the first node of the last chunk, got {:?} from {:?} \
              along {:?}",
             at.position,
             last.position,
-            last.tangent * sign
+            last.direction() * sign
         );
         if same_parameter(t, last.t) {
             // The end lies on the last node within the parameter resolution: that node is the end, and a piece between
@@ -2214,7 +2247,7 @@ impl TracedBranch {
     fn passes_end(&self, direction: Direction, node: &GuideNode, next: &GuideNode, sign: f64) -> bool {
         self.zones[direction.index()].is_some_and(|zone| {
             zone.end.is_some_and(|end| {
-                let ahead = |n: &GuideNode| lies_ahead(n.position, end.position, n.tangent * sign);
+                let ahead = |n: &GuideNode| lies_ahead(n.position, end.position, n.direction() * sign);
                 // The step comes within the zone, or to its border, which a step passing the end reaches as well.
                 let comes_near = match compare_with_tolerance(
                     end.position.dist_to_segment(node.position, next.position),
@@ -2328,7 +2361,7 @@ impl TracedBranch {
             // less than MARCH_MAX_ANGLE, so the seed lies far ahead. Rejected: measuring `away` against the largest
             // step width so far, which a width that grows after the guide is away would pass as well.
             let ahead = match classify(
-                (back.position - before.position).dot(before.tangent) * sign,
+                (back.position - before.position).dot(before.direction()) * sign,
                 LINEAR_RESOLUTION,
             ) {
                 Comparison::Greater => true,
@@ -2343,7 +2376,7 @@ impl TracedBranch {
             // loop a second time, its ring edge and both loops at it twice around. Rejected: the distance against the
             // width, which let that step pass the seed; the distance against the reach alone, which also closes where
             // the next step ends short of the seed, with a last step longer than the width instead of one more step.
-            let along = (back.position - next.position).dot(next.tangent) * sign;
+            let along = (back.position - next.position).dot(next.direction()) * sign;
             let reaches = compare_exact(
                 along,
                 h,
@@ -2358,7 +2391,7 @@ impl TracedBranch {
                 && ahead
                 && reaches
                 && compare_exact(
-                    next.tangent.angle(back.tangent),
+                    next.direction().angle(back.direction()),
                     MARCH_MAX_ANGLE,
                     "a turn against the bound of the march",
                 ) == Ordering::Less;
@@ -2368,7 +2401,7 @@ impl TracedBranch {
                     nodes.push(next);
                 }
                 nodes.push(GuideNode {
-                    t: before.t + sign * step_length(&before, seed.position, back.tangent),
+                    t: before.t + sign * step_length(&before, seed.position, back.direction()),
                     uv_a: seed.uv_a,
                     uv_b: seed.uv_b,
                     ..back
@@ -2523,7 +2556,7 @@ impl TracedBranch {
         let [value, derivative, ..] = polynomial(&piece_polynomial(n0, n1), s, 1);
         // The nodes run the way of the chunk, so l has the sign of that way.
         let forward = if ascending { 1.0 } else { -1.0 };
-        let tangent = (derivative.xyz * forward).normalized().unwrap_or(n0.tangent);
+        let tangent = (derivative.xyz * forward).normalized().unwrap_or(n0.direction());
         let point = GuidePoint {
             position: value.xyz,
             uv_a: value.a,
@@ -4113,7 +4146,7 @@ mod tests {
         let branch = line_of_a_plane_and_a_cylinder();
         let seed = branch.seed;
         let behind = GuidePoint {
-            position: seed.position - seed.tangent,
+            position: seed.position - seed.direction(),
             ..seed.point()
         };
         let zone = TouchZone {
@@ -4397,6 +4430,10 @@ mod tests {
         assert_eq!(behind.err(), Some(DomainLimit::Loop));
     }
 
+    /// How far the 2-jet of a continuation at its join with the data may come back from that of the data: the rounding
+    /// of evaluating both curves from their control points, far below every tolerance.
+    const JET_ROUNDING: f64 = 1e-9;
+
     #[test]
     fn a_continuation_starts_with_the_two_jet_of_the_data_and_ends_at_the_target() {
         // Both ends, each between two nodes of the guide: the end of the data is no node of their own guide.
@@ -4419,14 +4456,19 @@ mod tests {
                 (d.start, d.end),
                 (Some(DomainLimit::EndOfData), Some(DomainLimit::EndOfData))
             );
-            // The position is the first control point, the same bits; the derivatives come back from the control
-            // points up to their rounding.
+            // The point of the data is the control point at the join, the same bits; the point and the derivatives come
+            // back from the control points up to the rounding of the evaluation.
             let jet = data.curve.derivatives_at(t_end, 2);
             let own = piece.curve.derivatives_at(t_end, 2);
-            assert_eq!(own[0], jet[0], "end {end}: the point of the data");
-            for k in 1..=2 {
+            let at_join = |points: &[Vec3]| if end == 0 { points[points.len() - 1] } else { points[0] };
+            assert_eq!(
+                at_join(piece.curve.points()),
+                jet[0],
+                "end {end}: the point of the data"
+            );
+            for k in 0..=2 {
                 assert!(
-                    own[k].coincides(jet[k], 1e-9),
+                    own[k].coincides(jet[k], JET_ROUNDING),
                     "end {end}, derivative {k}: {:?} {:?}",
                     own[k],
                     jet[k]
@@ -4435,15 +4477,46 @@ mod tests {
             for side in 0..2 {
                 let jet = data.pcurves[side].derivatives_at(t_end, 2);
                 let own = piece.pcurves[side].derivatives_at(t_end, 2);
-                assert_eq!(own[0], jet[0], "end {end}, pcurve {side}");
-                for k in 1..=2 {
+                let points = piece.pcurves[side].points();
+                let at_join = if end == 0 { points[points.len() - 1] } else { points[0] };
+                assert_eq!(at_join, jet[0], "end {end}, pcurve {side}");
+                for k in 0..=2 {
                     assert!(
-                        own[k].coincides(jet[k], 1e-9),
+                        own[k].coincides(jet[k], JET_ROUNDING),
                         "end {end}, pcurve {side}, derivative {k}"
                     );
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_first_node_of_a_continuation_carries_the_derivative_of_the_data_and_steps_along_its_direction() {
+        // The data of the loop end between two nodes of their guide, where their speed is not 1: the first node of the
+        // continuation carries their derivative, for the C2 join, and its direction is that derivative normalized; every
+        // step and every corrector takes the direction (a plane of a corrector with another normal is a bug), and the
+        // continuation reaches the target.
+        let curve = crossed_cylinders();
+        let data = curve.curves(-2.5, 3.5, [DomainLimit::EndOfData; 2]).expect("regular");
+        let [a, b] = &data.pcurves;
+        let (branch, t_end) =
+            TracedBranch::continuing(curve.pair.clone(), &data.curve, [a, b], 1).expect("the end of the data");
+        let first = branch.seed;
+        assert_eq!(first.tangent, data.curve.derivatives_at(t_end, 1)[1]);
+        assert!(
+            !first.tangent.is_unit(),
+            "the speed of the data there: {}",
+            first.tangent.length()
+        );
+        let direction = first.direction();
+        assert!(direction.is_unit());
+        assert!(direction.cross(first.tangent).length() <= ANGULAR_RESOLUTION * first.tangent.length());
+        let next = branch.chunk(Direction::Ahead, 0).expect("a chunk").nodes()[1];
+        assert!(
+            next.tangent.is_unit(),
+            "a node tracing finds has a tangent of unit length"
+        );
+        assert!(branch.continued_data(t_end, 1, (t_end, 9.0)).is_ok());
     }
 
     #[test]

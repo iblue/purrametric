@@ -1522,7 +1522,7 @@ impl Search<'_> {
             let reach = self.region.space.diagonal() * GUIDE_TANGENT_SHARE;
             let tangents: Vec<[Vec3; 2]> = nodes
                 .iter()
-                .map(|n| [n.position, n.position + n.tangent * reach])
+                .map(|n| [n.position, n.position + n.direction() * reach])
                 .collect();
             (
                 format!(
