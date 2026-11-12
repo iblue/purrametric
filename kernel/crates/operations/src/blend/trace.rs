@@ -11594,8 +11594,8 @@ mod tests {
         assert!(!caps_beyond_end(&world, &piece, &along, face_of_front));
     }
 
-    /// An edge of the cut of the twisted square ring by a block across it at three quarters of its path: the data of the intersection of a plane and a sweep, which end with their branch over the faces; with the
-    /// range of its data.
+    /// An edge of the cut of the twisted square ring by a block across it at three quarters of its path: the data of
+    /// the intersection of a plane and a sweep, which end with their branch over the faces; with the range of its data.
     fn ring_cut_data_edge(world: &mut World) -> (BodyId, EdgeId, (f64, f64)) {
         let (min, max) = (Vec3::new(2.8, -3.0, -5.0), Vec3::new(3.2, 3.0, -1.0));
         let (body, cut) = crate::sweep_tests::square_ring_cut_by(world, min, max);
@@ -11614,8 +11614,8 @@ mod tests {
     /// The places at which a curve extended across the end of its data is measured against the faces of its edge.
     const EXTENDED_SAMPLES: usize = 16;
 
-    /// Asserts that `extended` lies on the surfaces of the faces of `edge` with its curves in their parameter planes over
-    /// [t0, t1], within the tolerance of the edge and the accuracy of the tracing.
+    /// Asserts that `extended` lies on the surfaces of the faces of `edge` with its curves in their parameter planes
+    /// over [t0, t1], within the tolerance of the edge and the accuracy of the tracing.
     fn on_the_faces_of(world: &World, edge: EdgeId, extended: &pm_geometry::CurveContinuation, (t0, t1): (f64, f64)) {
         let e = world.edge(edge);
         let tol = e.tolerance() + TOL;

@@ -755,11 +755,11 @@ pub trait FaceAlgorithmsEdgeRef {
 
     /// The curve of the edge with the curves of its two lanes, extended across the end of its data at its end `end` (0
     /// at t0, 1 at t1) up to the parameter `reach` by `continuation`, the continuation of the edge
-    /// ([`FaceAlgorithmsEdgeRef::continuation`]): the piece of the continuation from the end of the data, and the curves
-    /// of the edge joined with it ([`CurveContinuation::joined`]) into one curve across the end of their data, the
-    /// geometry of an object that grows along the edge beyond its vertex. The edge stays as it is; whoever asks keeps
-    /// the answer for the operation, and the continuation, shared by every question about the edge in an operation,
-    /// traces its branch once.
+    /// ([`FaceAlgorithmsEdgeRef::continuation`]): the piece of the continuation from the end of the data, and the
+    /// curves of the edge joined with it ([`CurveContinuation::joined`]) into one curve across the end of their data,
+    /// the geometry of an object that grows along the edge beyond its vertex. The edge stays as it is; whoever asks
+    /// keeps the answer for the operation, and the continuation, shared by every question about the edge in an
+    /// operation, traces its branch once.
     ///
     /// # Preconditions
     /// `end` is 0 or 1; the edge has two lanes; `continuation` is the continuation of the edge; its curve ends at `end`
@@ -780,14 +780,14 @@ pub trait FaceAlgorithmsEdgeRef {
 
     /// The continuation of the curve of the edge beyond the ends of its data, for an object built along it beyond them
     /// (a blend surface): with the curves of its two lanes on the surfaces of their faces, the intersection of the
-    /// surfaces traced from the end of its data as it is asked ([`pm_geometry::Continuation`]). Empty where the curve ends at neither end where its data
-    /// end ([`DomainLimit::EndOfData`]): it goes on as it is, or ends for a reason nothing continues past; and where the
-    /// edge is not where two faces meet (the rim of a sheet, one lane; a slit, both lanes in one face), whose curve is
-    /// the intersection of no two surfaces.
+    /// surfaces traced from the end of its data as it is asked ([`pm_geometry::Continuation`]). Empty where the curve
+    /// ends at neither end where its data end ([`DomainLimit::EndOfData`]): it goes on as it is, or ends for a reason
+    /// nothing continues past; and where the edge is not where two faces meet (the rim of a sheet, one lane; a slit,
+    /// both lanes in one face), whose curve is the intersection of no two surfaces.
     ///
     /// # Cost
-    /// The domain of the curve; clones of the curve, of the curves of the lanes and of the surfaces (shared). Nothing is
-    /// traced before it is asked.
+    /// The domain of the curve; clones of the curve, of the curves of the lanes and of the surfaces (shared). Nothing
+    /// is traced before it is asked.
     fn continuation(self) -> Option<IntersectionContinuation>;
 
     /// The parameter of the point of the edge nearest to `point`, over the range of the edge, and the distance

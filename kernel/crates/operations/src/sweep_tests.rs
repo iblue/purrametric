@@ -1168,8 +1168,8 @@ pub(crate) fn swept_around(world: &mut World, profile: &[ProfileLoop], piece: Ch
     solid
 }
 
-/// The square swept around the ring of radius 3 with a quarter turn, less the block from `min` to `max`, its edges named
-/// as a feature names them, with the body and the convex edges between a side face and a face of the block.
+/// The square swept around the ring of radius 3 with a quarter turn, less the block from `min` to `max`, its edges
+/// named as a feature names them, with the body and the convex edges between a side face and a face of the block.
 pub(crate) fn square_ring_cut_by(world: &mut World, min: Vec3, max: Vec3) -> (BodyId, Vec<EdgeId>) {
     let circle = arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU);
     let solid = swept_around(world, &[square()], circle, FRAC_PI_2);

@@ -581,8 +581,8 @@ fn reaching(
 /// end of its data) at which no curve in the parameter plane holds it.
 ///
 /// # Cost
-/// O(1) where the curve of the carrier holds as it is; otherwise the measure and, where it exceeds the accuracy, the fit
-/// of [`continued_pcurve`].
+/// O(1) where the curve of the carrier holds as it is; otherwise the measure and, where it exceeds the accuracy, the
+/// fit of [`continued_pcurve`].
 fn held_over(curve: &Curve, carrier: &Carrier<'_>, (lo, hi): (f64, f64), from: f64) -> Result<PCurve, DomainLimit> {
     let PCurve::Nurbs2(nurbs) = &carrier.pcurve else {
         return Ok(carrier.pcurve.clone());

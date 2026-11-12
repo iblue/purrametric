@@ -426,8 +426,8 @@ impl BlendError {
         matches!(self, BlendError::Unclosed(_) | BlendError::NotManifold(_))
     }
 
-    /// The place on its edge where a ball does not fit ([`BlendError::TooBig`], [`BlendError::CannotRunOut`]), where the
-    /// curve of the edge is defined there: a blend along the data of an intersection can fail on their continuation
+    /// The place on its edge where a ball does not fit ([`BlendError::TooBig`], [`BlendError::CannotRunOut`]), where
+    /// the curve of the edge is defined there: a blend along the data of an intersection can fail on their continuation
     /// beyond them, which the edge does not hold. Empty for other failures and for an edge no longer in `world`.
     ///
     /// # Cost

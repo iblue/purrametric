@@ -157,10 +157,10 @@ pub(super) enum SheetCurveKind {
 }
 
 impl SheetCurve {
-    /// The curve on `surface` of this continuation of an edge ([`SheetCurveKind::Extension`]), from `lane`, the curve of
-    /// the `k`-th lane of that edge (or of a piece of it) in a face on `surface`: the joined curve of that lane where
-    /// the continuation extends the edge across the end of its data ([`AcrossTheData`]); otherwise continued over the
-    /// range of the continuation from its end at the vertex of the edge, its corner on that vertex in `corners`
+    /// The curve on `surface` of this continuation of an edge ([`SheetCurveKind::Extension`]), from `lane`, the curve
+    /// of the `k`-th lane of that edge (or of a piece of it) in a face on `surface`: the joined curve of that lane
+    /// where the continuation extends the edge across the end of its data ([`AcrossTheData`]); otherwise continued over
+    /// the range of the continuation from its end at the vertex of the edge, its corner on that vertex in `corners`
     /// ([`GeometricAlgorithmsCurve::continued_pcurve`] within the tolerance of the continuation). The curve of a lane
     /// holds beyond its edge only where it is exact; a fitted one is fitted again over the continuation.
     ///

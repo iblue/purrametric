@@ -206,7 +206,8 @@ fn zone_reaches_boundary(edge: EdgeRef<'_>, face: FaceRef<'_>, p: &CurveSurfaceP
     })
 }
 
-/// See [`crate::FaceAlgorithmsEdgeRef::intersect_surface`]: the faces of the edge carry it with the curves of its lanes.
+/// See [`crate::FaceAlgorithmsEdgeRef::intersect_surface`]: the faces of the edge carry it with the curves of its
+/// lanes.
 pub(crate) fn intersect_surface(
     edge: EdgeRef<'_>,
     surface: &Surface,

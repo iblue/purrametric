@@ -1579,12 +1579,12 @@ fn faces_at_the_cut(world: &World, body: BodyId) -> usize {
 
 #[test]
 fn the_cuts_of_two_faces_of_one_plane_traced_from_one_seed_become_one_edge_across_their_seam() {
-    // The seam at z = 0 runs through the point of the loop with the least y, (0, −r, 0), where the cut crosses it.
-    // The start points of a cut are taken in the order of their parameters, u of the plane along y first (the plane is
-    // the first surface of the pair, a face of the target), so on both faces that point comes first: either cut is traced from it, at the parameter 0 there, over the range of its own
-    // face. Merging the faces leaves the two edges alone at that vertex, the data of one branch from one seed: one
-    // edge across the seam, with the curves of both joined, the same curve as the cut of the merged face traced in one
-    // go.
+    // The seam at z = 0 runs through the point of the loop with the least y, (0, −r, 0), where the cut crosses it. The
+    // start points of a cut are taken in the order of their parameters, u of the plane along y first (the plane is the
+    // first surface of the pair, a face of the target), so on both faces that point comes first: either cut is traced
+    // from it, at the parameter 0 there, over the range of its own face. Merging the faces leaves the two edges alone
+    // at that vertex, the data of one branch from one seed: one edge across the seam, with the curves of both joined,
+    // the same curve as the cut of the merged face traced in one go.
     let (mut world, body, edges) = slab_less_a_tube_split_at(0.0);
     let seed = Vec3::new(0.0, -TUBE_RADIUS, 0.0);
     let cuts = cuts_of_the_tube(&world, body);

@@ -1888,9 +1888,9 @@ impl Blended {
         }
     }
 
-    /// The first derivative of the blended edge `edge` at u as the blend reads it, as for [`Blended::edge_point`]: for a
-    /// blend surface on its course, continued beyond the data of the curve of the edge, turned as the surface is; for a
-    /// folded one, whose edge goes on as it is, of the curve.
+    /// The first derivative of the blended edge `edge` at u as the blend reads it, as for [`Blended::edge_point`]: for
+    /// a blend surface on its course, continued beyond the data of the curve of the edge, turned as the surface is; for
+    /// a folded one, whose edge goes on as it is, of the curve.
     ///
     /// # Preconditions
     /// `edge` is the edge the blend was built along; u lies in its domain as the blend reads it.
