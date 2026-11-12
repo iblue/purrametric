@@ -4654,12 +4654,20 @@ pub(super) fn of_opposite_convexity(convex: bool, crossed: EdgeRef<'_>) -> bool 
 /// 00046776 the cylinder runs straight on and the step cuts it (also 00195712, where the sloped wall ends in the plane
 /// of the other leg of an angle). Rejected: failing with `TooBig`, which names a place where the ball fits.
 ///
+/// # Preconditions
+/// t lies in the domain of the edge of `piece` as its blend reads it ([`Blended::edge_derivative`]).
+///
 /// # Cost
 /// Two derivatives.
 fn crosses_chain_square(world: &World, piece: &TracedPiece, crossed: EdgeRef<'_>, at: f64, t: f64) -> bool {
+    // The blended edge where the blend reads it: t comes from the contact curve and may lie beyond the end of the data
+    // of the curve of the edge, on its continuation.
     let (Some(across), Some(along)) = (
         crossed.curve().derivative(at).normalized(),
-        world.edge(piece.edge).curve().derivative(t).normalized(),
+        piece
+            .blended
+            .edge_derivative(world.edge(piece.edge).curve(), t)
+            .normalized(),
     ) else {
         return false;
     };
@@ -10461,8 +10469,8 @@ mod tests {
     use super::{
         BlendError, BlendSurfaceError, BlendUnsupported, Builder, Change, Containment, Continuations, CornerOn,
         Corners, PieceEnd, PiecePlace, PieceRim, SheetCurveKind, Traced, TracedPiece, Tracing, blend_of_edge,
-        cap_reach, caps_beyond_end, change_place, cliff_support, end_widths, first_change, in_a_point, is_own_end,
-        left_along_edge, on_edge_within, support_change, surface_failure, trace,
+        cap_reach, caps_beyond_end, change_place, cliff_support, crosses_chain_square, end_widths, first_change,
+        in_a_point, is_own_end, left_along_edge, on_edge_within, support_change, surface_failure, trace,
     };
     use crate::blend::BlendOptions;
     use crate::blend::definition::chains;
@@ -11364,6 +11372,69 @@ mod tests {
             .collect();
         assert_eq!(reach.tangent, arc, "the arc on the top face along the extension");
     }
+
+    #[test]
+    fn whether_an_edge_crosses_the_chain_square_is_asked_on_the_continuation_beyond_the_data_of_the_blended_edge() {
+        // An edge of the cut of the twisted square ring by a block across it: the data of the intersection of a plane
+        // and a sweep, which end at the end of the edge. A piece of its round reaches beyond them, where the contact
+        // curve may cross an edge: the tangent of the blended edge there is that of its continuation, as the blend
+        // reads it, not a point of the curve of the edge, which ends with its data. The general case, the same place
+        // read by the blend.
+        let mut world = World::new();
+        let (min, max) = (Vec3::new(2.8, -3.0, -5.0), Vec3::new(3.2, 3.0, -1.0));
+        let (body, cut) = crate::sweep_tests::square_ring_cut_by(&mut world, min, max);
+        let edge = cut[0];
+        let e = world.edge(edge);
+        let Curve::Nurbs(data) = e.curve() else {
+            panic!("the data of an intersection, got {}", e.curve());
+        };
+        let domain = CurveEval::domain(data.as_ref(), f64::NEG_INFINITY, f64::INFINITY);
+        let (_, data_end) = domain.range.expect("the range of the data").ends();
+        assert_eq!(domain.end, Some(pm_geometry::DomainLimit::EndOfData));
+        let spec = BlendChainSpec {
+            edges: vec![edge],
+            section: Arc::new(BlendSection::Circular(Law::Constant(SQUARE_RING_ROUND))),
+            skip_unblendable: false,
+        };
+        let found = chains(&world, body, &[spec], |_| false).expect("the edge can be rounded");
+        let along = Continuations::new();
+        let blend = blend_of_edge(&world, edge, &found[0], &along).expect("the blend of the edge");
+        let length = e.t1() - e.t0();
+        let beyond = data_end + length / 4.0;
+        let piece = TracedPiece {
+            edge,
+            chain: 0,
+            blended: blend.blended.extended(e.t0() - length, e.t1() + length),
+            range: (e.t0(), beyond),
+            rolls_on: [None; 2],
+            passed: [None; 2],
+            supports: blend.faces,
+            width: SQUARE_RING_ROUND,
+            radius: SQUARE_RING_ROUND,
+            convex: true,
+            contacts: [None, None],
+            apex: None,
+        };
+        let crossed = world
+            .edge(edge)
+            .start()
+            .and_then(|v| v.edges().find(|x| x.id() != edge))
+            .expect("an edge at the start");
+        let at = (crossed.t0() + crossed.t1()) / 2.0;
+        let tangent = piece
+            .blended
+            .edge_derivative(e.curve(), beyond)
+            .normalized()
+            .expect("regular");
+        let across = crossed.curve().derivative(at).normalized().expect("regular");
+        assert_eq!(
+            crosses_chain_square(&world, &piece, crossed, at, beyond),
+            across.is_perpendicular_within(tangent, piece.width, LINEAR_RESOLUTION)
+        );
+    }
+
+    /// The radius of the round of an edge of the cut of the twisted square ring, well below the sides of its square.
+    const SQUARE_RING_ROUND: f64 = 0.1;
 
     #[test]
     fn a_smooth_edge_crossed_at_or_beyond_the_end_into_a_face_at_its_vertex_caps_the_blend() {
