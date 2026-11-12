@@ -18,7 +18,7 @@ use pm_geometry::{
     SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist, periods_between, representative_from,
 };
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
+    Box2, Comparison, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact, compare_parameters,
     compare_with_tolerance, equal_exact, larger_exact, largest_exact, part_bound, sin_cos, smaller_exact,
 };
 
@@ -1209,7 +1209,8 @@ fn revolve_line(line: &Line, t0: f64, t1: f64, frame: &Frame, angle: f64, tol: f
 /// within 6·10⁻¹⁰ mm and still not in it by the angle: its intersection went the way of tracing and failed.
 ///
 /// # Preconditions
-/// t0 ≤ t1, both finite for a line; the range of a closed curve may be a whole period.
+/// t0 ≤ t1, both finite for a line; the range of a closed curve may be a whole period; for a NURBS curve that is not
+/// periodic the range lies in the range of its knots (see [`height_bound`]).
 pub(crate) fn lies_in_plane(curve: &Curve, plane: &Plane, t0: f64, t1: f64) -> bool {
     height_bound(curve, plane, t0, t1).is_some_and(|height| match classify(height, LINEAR_RESOLUTION) {
         // A bound of a distance is not negative; within the linear resolution the points lie on the plane.
@@ -1222,22 +1223,36 @@ pub(crate) fn lies_in_plane(curve: &Curve, plane: &Plane, t0: f64, t1: f64) -> b
 /// of its heights at the ends of the range (the height along a line is linear); for a circle the height h of its
 /// centre plus r · |z × n| (its points rise by r · cos and r · sin against the two axes in its plane, whose
 /// projections onto the normal n add up to |z × n|); for an ellipse the same with the major radius; for a NURBS curve
-/// the largest height of a control point (it lies in their hull). The range counts only for a line: the conversion
-/// of a conic or a NURBS curve takes the whole curve. Empty for an intersection curve or a curve on a surface.
+/// the largest height of a control point (it lies in their hull over the range of its knots, a periodic one
+/// everywhere). The range counts only for a line: the conversion of a conic or a NURBS curve takes the whole curve.
+/// Empty for an intersection curve or a curve on a surface.
 ///
 /// # Preconditions
-/// t0 ≤ t1, both finite for a line.
+/// t0 ≤ t1, both finite for a line; for a NURBS curve that is not periodic [t0, t1] lies in the range of its knots
+/// within the parameter resolution: beyond it the curve continues by its extension, which leaves the hull of the
+/// control points, and the bound would not hold.
 fn height_bound(curve: &Curve, plane: &Plane, t0: f64, t1: f64) -> Option<f64> {
     let f = plane.frame();
     let height = |p: Vec3| f.local(p).z.abs();
     let tilted = |frame: &Frame, size: f64| height(frame.origin()) + size * frame.z().cross(f.z()).length();
     match curve {
         Curve::Intersection(_) | Curve::Surface(_) => None,
-        Curve::Nurbs(n) => Some(largest_exact(
-            n.points().iter().map(|&p| height(p)),
-            0.0,
-            "distances of control points, the largest of which bounds the curve",
-        )),
+        Curve::Nurbs(n) => {
+            let knots = n.knots();
+            if !knots.is_periodic() {
+                let (lo, hi) = knots.range();
+                assert!(
+                    compare_parameters(t0, lo) != Comparison::Less && compare_parameters(t1, hi) != Comparison::Greater,
+                    "the range [{t0}, {t1}] of a NURBS curve in a plane lies in the range of its knots [{lo}, {hi}], \
+                     where its control points bound it"
+                );
+            }
+            Some(largest_exact(
+                n.points().iter().map(|&p| height(p)),
+                0.0,
+                "distances of control points, the largest of which bounds the curve",
+            ))
+        }
         Curve::Line(line) => {
             assert!(
                 t0.is_finite() && t1.is_finite(),
@@ -2258,7 +2273,10 @@ mod tests {
         // The bound in exact arithmetic is the largest move itself; the evaluations of both curves round by some ulps
         // of their coordinates (about 16), far below the move.
         let rounding = 1e-13;
-        assert!(moved <= shift + rounding && shift < 1e-9, "moved {moved}, bound {shift}");
+        assert!(
+            moved <= shift + rounding && shift < 1e-9,
+            "moved {moved}, bound {shift}"
+        );
     }
 
     #[test]

@@ -183,8 +183,9 @@ pub trait GeometricAlgorithmsCurve {
     ///
     /// # Preconditions
     /// Over [t0, t1] the curve lies in the plane within the linear resolution (as [`Self::in_plane`] decides it);
-    /// t0 ≤ t1, both finite for a line. Only a line reads the range: the conversion of a conic or a NURBS curve takes
-    /// the whole curve.
+    /// t0 ≤ t1, both finite for a line; for a NURBS curve that is not periodic the range lies in the range of its
+    /// knots, where its control points bound it. Only a line reads the range for the bound: the conversion of a conic
+    /// or a NURBS curve takes the whole curve.
     fn on_plane(&self, plane: &Plane, t0: f64, t1: f64) -> (PCurve, f64);
 
     /// The curve in the parameter plane of `plane` with the same parameter and the bound of the distance by which its
@@ -196,8 +197,9 @@ pub trait GeometricAlgorithmsCurve {
     /// plane in any case fits one with [`Self::pcurve_on`] where this is empty.
     ///
     /// # Preconditions
-    /// t0 ≤ t1, both finite for a line; the range of a closed curve may be a whole period. Only a line reads it: the
-    /// conversion of a conic or a NURBS curve takes the whole curve.
+    /// t0 ≤ t1, both finite for a line; the range of a closed curve may be a whole period; for a NURBS curve that is
+    /// not periodic the range lies in the range of its knots, where its control points bound it. Only a line reads the
+    /// range for the bound: the conversion of a conic or a NURBS curve takes the whole curve.
     ///
     /// # Examples
     /// ```
