@@ -2182,6 +2182,17 @@ impl TracedBranch {
         let last = *nodes.last().expect("a chunk has a node");
         let at = self.pair.unrolled(end, &last.point());
         let t = last.t + sign * at.position.dist(last.position);
+        // The first node of the chunk, which it shares with the chunk before, does not give way: the end lies ahead of
+        // it, as the creator fixes it where the branch runs into it or passes it within the zone, and a chunk that
+        // starts beyond it would make the piece into it a hook.
+        assert!(
+            same_parameter(t, last.t) || lies_ahead(last.position, at.position, last.tangent * sign),
+            "the end fixed for a zone of touch lies ahead of the first node of the last chunk, got {:?} from {:?} \
+             along {:?}",
+            at.position,
+            last.position,
+            last.tangent * sign
+        );
         if same_parameter(t, last.t) {
             // The end lies on the last node within the parameter resolution: that node is the end, and a piece between
             // them would be a sliver.
@@ -4092,6 +4103,24 @@ mod tests {
             uv_b: uv(&cylinder),
         };
         TracedBranch::new(SurfacePair::new(plane, cylinder, Some(Side::A)), seed, false)
+    }
+
+    #[test]
+    #[should_panic(expected = "the end fixed for a zone of touch lies ahead of the first node of the last chunk")]
+    fn an_end_of_a_zone_behind_the_first_node_of_the_last_chunk_is_a_bug() {
+        // The line of the plane and the cylinder from its seed: an end fixed one unit behind the seed, against the
+        // direction of tracing, which no node of a chunk that starts at the seed can give way to.
+        let branch = line_of_a_plane_and_a_cylinder();
+        let seed = branch.seed;
+        let behind = GuidePoint {
+            position: seed.position - seed.tangent,
+            ..seed.point()
+        };
+        let zone = TouchZone {
+            length: MARCH_MIN_STEP,
+            end: Some(behind),
+        };
+        branch.end_at(&mut vec![seed], zone, Direction::Ahead.sign());
     }
 
     /// The loop where a cylinder of radius 50 about z meets one of radius 36 about x, 24.61 off the first axis in y, as
