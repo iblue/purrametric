@@ -220,11 +220,11 @@ impl BlendSurface {
         self.distance_from(q, &circle)
     }
 
-    /// The place (u, v) of the point of the tube over `us` nearest to `p`, where it lies on a circle of the surface:
-    /// u the foot on the centres ([`BlendSurface::spine_foot`]) strictly inside `us`, v the nearest place of the circle
-    /// there ([`super::SectionCircle::nearest_place`]); empty where the foot lies at an end of `us`, where the nearest point
-    /// of the union of the balls may lie on the ball at that end instead, or on the centres themselves. Where the place
-    /// lies within the range of the surface, the distance of `p` from the surface over that range is |d| of
+    /// The place (u, v) of the point of the tube over `us` nearest to `p`, where it lies on a circle of the surface: u
+    /// the foot on the centres ([`BlendSurface::spine_foot`]) strictly inside `us`, v the nearest place of the circle
+    /// there ([`super::SectionCircle::nearest_place`]); empty where the foot lies at an end of `us`, where the nearest
+    /// point of the union of the balls may lie on the ball at that end instead, or on the centres themselves. Where the
+    /// place lies within the range of the surface, the distance of `p` from the surface over that range is |d| of
     /// [`BlendSurface::tube_distance`], the length of the radius through `p` beyond or short of the circle.
     ///
     /// # Preconditions
@@ -454,9 +454,9 @@ impl BlendSurface {
 
     /// True if every point of the surface over `range` within `space` lies on the boundary of the union of the balls
     /// over the range of u of `range`, so that [`BlendSurface::tube_distance`] over that range vanishes there (within
-    /// the accuracy of the fit); false where that is not proven with at most `halvings` quarterings of the cells. Where the tube overlaps itself, a part of the surface
-    /// lies inside the union, the tube distance is negative there, and a search by its zeros misses what cuts the
-    /// surface there.
+    /// the accuracy of the fit); false where that is not proven with at most `halvings` quarterings of the cells. Where
+    /// the tube overlaps itself, a part of the surface lies inside the union, the tube distance is negative there, and
+    /// a search by its zeros misses what cuts the surface there.
     ///
     /// A point s = M(u) + r · e of the circle at u (e a unit vector across M′(u)) lies inside the ball about the centre
     /// M(u′) only if |s − M(u′)| < r. The proof covers the surface over `range` with cells (the spans of the fit by the
@@ -1156,7 +1156,18 @@ mod tests {
     const ACCURACY: f64 = CORRECTOR_TARGET;
 
     /// The blends of constant radius with the range of u their tube is asked over and places u inside it: straight,
-    /// along a curved edge, around a closed edge, and towards the fold of `folding` at u = 4.
+    /// along a curved edge, around a closed edge, and towards the fold of `folding` at u = 4. The surfaces of [`tubes`]
+    /// from the fixtures, for the tests of the parts of the evaluation that need them as data.
+    fn fixture_tubes() -> Vec<(BlendSurface, Range, Vec<f64>)> {
+        use super::super::fixtures;
+        vec![
+            (fixtures::box_round(), Range::new(0.0, 10.0), vec![0.5, 3.3, 9.5]),
+            (fixtures::rim_round(), Range::new(0.0, 2.0), vec![0.3, 1.1, 1.8]),
+            (fixtures::closed_rim(), Range::new(-1.0, 7.0), vec![0.0, 1.5, 3.0, 6.0]),
+            (fixtures::folding(), Range::new(0.0, 3.5), vec![0.5, 2.5, 3.2]),
+        ]
+    }
+
     fn tubes() -> Vec<(BlendSurface, Range, Vec<f64>)> {
         vec![
             (box_round(), Range::new(0.0, 10.0), vec![0.5, 3.3, 9.5]),
@@ -1270,7 +1281,7 @@ mod tests {
     #[test]
     fn the_boxes_of_a_run_of_parts_hold_the_points_of_its_parts_and_no_more() {
         // The special case against the general one: the boxes from the table against those of the points of the run.
-        for (s, us, _) in tubes() {
+        for (s, us, _) in fixture_tubes() {
             let spans = s.centre_spans(us.lo(), us.hi());
             for level in 0..=2 {
                 let parts = centres_parts(&spans, level);

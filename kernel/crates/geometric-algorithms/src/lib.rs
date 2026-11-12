@@ -29,6 +29,8 @@
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod align;
+#[cfg(test)]
+mod blend_fixtures;
 mod check;
 mod create;
 mod curve_curve;

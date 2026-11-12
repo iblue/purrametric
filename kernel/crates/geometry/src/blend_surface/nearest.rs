@@ -915,7 +915,7 @@ mod tests {
     fn the_bounds_of_a_span_hold_the_surface_over_it() {
         // The box, the slab and the bound of the speed of every span of the core of a curved and a growing blend
         // against points of the surface and its speed over the span.
-        for s in [rim_round(), growing()] {
+        for s in [super::super::fixtures::rim_round(), super::super::fixtures::growing()] {
             let fit = s.core_fit();
             let index = SpanIndex::new(fit, false);
             for (k, span) in index.spans.iter().enumerate() {
@@ -948,7 +948,7 @@ mod tests {
 
     #[test]
     fn the_spans_of_a_chunk_cover_it_in_order() {
-        let s = rim_round();
+        let s = super::super::fixtures::rim_round();
         let fit = s.core_fit();
         let index = SpanIndex::new(fit, false);
         let (lo, hi) = fit.spline.range();

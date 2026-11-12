@@ -125,6 +125,8 @@ mod assembly;
 mod chord_tests;
 mod course;
 mod definition;
+#[cfg(test)]
+mod fixtures;
 mod nearest;
 mod spine;
 mod tube;
@@ -1730,11 +1732,17 @@ impl BlendSurface {
     }
 
     /// The largest distance of the contact points with the support `side` that the chunks of the fit over [u0, u1]
-    /// carry from the exact ones ([`SectionFit`]).
+    /// carry from the exact ones ([`SectionFit`]): the deviation the special case of the contact curves
+    /// ([`Self::carried_contact_pcurves`]) starts from.
+    ///
+    /// One of a group of three with [`Self::carried_contact_pcurves`] and [`Self::exact_contact_pcurves`]:
+    /// [`Self::contact_pcurves_with`] takes the special case where this deviation and that of its fits are within
+    /// [`CARRIED_CONTACT_ACCURACY`], else the general one. Public so that the cases can be tested against each other;
+    /// every other caller asks the build for the contact curves (`contact_pcurves`).
     ///
     /// # Cost
     /// A pass over the chunks.
-    fn carried_error(&self, side: SupportSide, u0: f64, u1: f64) -> f64 {
+    pub fn carried_error(&self, side: SupportSide, u0: f64, u1: f64) -> f64 {
         largest_exact(
             self.chunks_over(u0, u1)
                 .iter()
@@ -1747,7 +1755,11 @@ impl BlendSurface {
     /// The contact curves of [`Self::contact_pcurves_with`] from the contact points the fit of the cross sections
     /// carries, which lie off the exact ones by `carried_error`; their deviation from the exact contact points is that
     /// of the fits plus `carried_error`. The quintic on a support ([`Self::contact_quintic`]) is the spline of those
-    /// points and adds no deviation of its own.
+    /// points and adds no deviation of its own. The special case of the group of [`Self::carried_error`]: valid where
+    /// its deviation is within [`CARRIED_CONTACT_ACCURACY`]; callers outside the tests take the contact curves.
+    ///
+    /// # Preconditions
+    /// `carried_error` is [`Self::carried_error`] over [u0, u1] for `side`.
     ///
     /// # Errors
     /// As for [`Self::contact_pcurves_with`].
@@ -1755,7 +1767,7 @@ impl BlendSurface {
     /// # Cost
     /// The fit on the blend and the quintic on the support, or a second fit where there is no quintic; an evaluation of
     /// the fit of the cross sections and of the support per place.
-    fn carried_contact_pcurves(
+    pub fn carried_contact_pcurves(
         &self,
         side: SupportSide,
         u0: f64,
@@ -1785,7 +1797,8 @@ impl BlendSurface {
 
     /// The contact curves of [`Self::contact_pcurves_with`] fitted through the exact contact points from `contact`,
     /// each asked once: its general case, which it takes where the fit of the cross sections does not carry the contact
-    /// points accurately enough. Public as the general case against which the special case is tested.
+    /// points accurately enough (the group of [`Self::carried_error`]); callers outside the tests take the contact
+    /// curves.
     ///
     /// # Preconditions
     /// As for [`Self::contact_pcurves_with`].
@@ -3840,7 +3853,7 @@ mod tests {
     #[test]
     fn a_cross_section_has_the_higher_derivative_bounds_of_the_span_that_holds_it() {
         // The special case against the general one: a range of u without width against the span around it.
-        let s = growing();
+        let s = super::fixtures::growing();
         let (t0, t1) = s.range();
         let u = t0 + 0.37 * (t1 - t0);
         let (a, b) = s.span_around(u);
@@ -4190,7 +4203,8 @@ mod tests {
     }
 
     #[test]
-    fn a_parameter_beside_the_seam_of_a_closed_edge_is_reduced_into_its_range() {
+    fn the_closed_rim_of_one_and_a_half_is_its_folded_blend() {
+        // The surface of the fixture of the next test, built and compared with its folded blend.
         let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
         let mantle = Surface::Cylinder(Cylinder::new(
             Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
@@ -4200,7 +4214,7 @@ mod tests {
             Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("frame"),
             5.0,
         ));
-        let g = compare_with_folded(
+        compare_with_folded(
             (&mantle, NormalSide::Negative),
             (&top, NormalSide::Negative),
             1.5,
@@ -4208,9 +4222,13 @@ mod tests {
             (0.0, 2.0 * PI),
             &[0.0, 3.0],
         );
-        let Surface::Blend(b) = &g.surface else {
-            unreachable!("compared above")
-        };
+    }
+
+    #[test]
+    fn a_parameter_beside_the_seam_of_a_closed_edge_is_reduced_into_its_range() {
+        // The surface of the fixture, the round of r = 1.5 of the whole rim, which the test above compares with its
+        // folded blend.
+        let b = &super::fixtures::closed_rim_of_one_and_a_half();
         let period = b.definition.t1 - b.definition.t0;
         for u in [
             b.definition.t0 - f64::EPSILON,
@@ -4232,7 +4250,7 @@ mod tests {
     #[test]
     fn the_quintic_on_a_support_is_the_curve_the_fit_of_the_sections_carries() {
         let mut blends = moving_blends();
-        blends.push((closed_rim(), Vec::new()));
+        blends.push((super::fixtures::closed_rim(), Vec::new()));
         for (b, _) in blends {
             let (t0, t1) = b.range();
             let third = (t1 - t0) / 3.0;
@@ -4271,7 +4289,7 @@ mod tests {
 
     #[test]
     fn a_closed_edge_has_a_closed_quintic_and_a_support_curve_has_none() {
-        let b = closed_rim();
+        let b = super::fixtures::closed_rim();
         let (t0, t1) = b.range();
         let period = t1 - t0;
         for u0 in [t0, t0 + period / 3.0] {
@@ -5470,22 +5488,11 @@ mod tests {
     /// growing radius (the circle tilts and shrinks), the rim of a hole in a round (the edge an intersection curve,
     /// both supports curved), with places inside their ranges.
     fn moving_blends() -> Vec<(BlendSurface, Vec<f64>)> {
-        let (round, hole, edge) = round_and_hole();
-        let hole_rim = BlendSurface::new(
-            BlendSupport::Surface(round.clone(), NormalSide::Negative),
-            BlendSupport::Surface(hole.clone(), NormalSide::Positive),
-            circular(Law::Constant(1.0)),
-            edge.clone(),
-            0.0,
-            44.0,
-            BlendStart::Edge(seeds(&round, &hole, &edge, 0.0)),
-        )
-        .expect("a cross section everywhere");
         vec![
-            (box_round(), vec![1.0, 6.3]),
-            (rim_round(), vec![0.3, 1.7]),
-            (growing(), vec![0.5, 4.0, 9.2]),
-            (hole_rim, vec![3.0, 20.0, 41.0]),
+            (super::fixtures::box_round(), vec![1.0, 6.3]),
+            (super::fixtures::rim_round(), vec![0.3, 1.7]),
+            (super::fixtures::growing(), vec![0.5, 4.0, 9.2]),
+            (super::fixtures::hole_rim(), vec![3.0, 20.0, 41.0]),
         ]
     }
 
@@ -5629,7 +5636,7 @@ mod tests {
         };
         let net = SpanNet::of(&exact, a, e);
         let arc = QuarterArc::new(-1e-7, 1e-7);
-        let cone = box_round().quarter_cone(&net, &arc);
+        let cone = super::fixtures::box_round().quarter_cone(&net, &arc);
         assert!(cone.half_angle() < 0.2, "the cone says something: {cone:?}");
         for i in 0..=SAMPLES {
             for j in 0..=SAMPLES {
@@ -5647,7 +5654,7 @@ mod tests {
 
     #[test]
     fn the_rates_of_a_span_are_the_derivative_of_its_points() {
-        let b = box_round();
+        let b = super::fixtures::box_round();
         let (t0, t1) = b.range();
         let knots = b.knots(t0, t1);
         let (lo, hi) = (knots[1], knots[2]);

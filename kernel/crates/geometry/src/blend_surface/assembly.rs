@@ -259,6 +259,31 @@ impl SectionFit {
     pub fn spline(&self) -> &Pieces<SectionPoint> {
         &self.spline
     }
+
+    /// The winding of the parameters on periodic supports per period of a closed edge; zero otherwise.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn winding(&self) -> SectionPoint {
+        self.winding
+    }
+
+    /// The largest deviation of the fit from the exact cross sections, measured at the middle of every span.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn error(&self) -> f64 {
+        self.error
+    }
+
+    /// Per side (left, right) the largest distance of the contact point the fit carries from the exact one, at the
+    /// places of all exact cross sections of the fit.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn contact_error(&self) -> [f64; 2] {
+        self.contact_error
+    }
 }
 
 impl BlendSurface {
@@ -427,6 +452,10 @@ mod tests {
         assert_eq!(surface.data().ends(), [Some(DomainLimit::EndOfData); 2]);
         let core = &surface.data().chunks()[0];
         assert_eq!((core.lo(), core.hi(), core.limit()), (0.0, 10.0, None));
+        assert_eq!(
+            (core.winding(), core.error(), core.contact_error()),
+            (SectionPoint::ZERO, 0.0, [0.0; 2])
+        );
         assert_eq!(core.spline().range(), (0.0, 10.0));
         assert_eq!(surface.fitted_point(5.0), SectionPoint::ZERO);
     }

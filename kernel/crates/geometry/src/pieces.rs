@@ -229,6 +229,42 @@ impl<P: VectorSpace> Pieces<P> {
         }
     }
 
+    /// The pieces with the coefficients `pieces` in the power basis over s ∈ [0, 1] between `breaks`, as they are held:
+    /// the inverse of [`Pieces::coefficients`] and [`Pieces::breaks`], bit for bit.
+    ///
+    /// # Parameters
+    /// - `breaks`: the nodes, ascending strictly.
+    /// - `pieces`: the coefficients of each piece in the power basis, one fewer than the breaks.
+    ///
+    /// # Preconditions
+    /// At least two breaks, ascending strictly, and one piece per interval between them (checked, as for
+    /// [`Pieces::from_bezier`]).
+    ///
+    /// # Cost
+    /// One pass over the breaks; no conversion, no allocation beyond the vectors given.
+    pub fn from_power(breaks: Vec<f64>, pieces: Vec<Coefficients<P>>) -> Pieces<P> {
+        assert!(
+            breaks.len() >= 2
+                && breaks.len() == pieces.len() + 1
+                && breaks.windows(2).all(|w| compare_exact(
+                    w[0],
+                    w[1],
+                    "breaks as given, whose strict order is the precondition, checked as given"
+                ) == Ordering::Less),
+            "the pieces of a curve run between at least two breaks of ascending t, one piece between each two"
+        );
+        Pieces { breaks, pieces }
+    }
+
+    /// The coefficients of every piece in the power basis over s ∈ [0, 1], as they are held, in the order of the
+    /// breaks: with [`Pieces::breaks`] what [`Pieces::from_power`] takes to give the same pieces bit for bit.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn coefficients(&self) -> &[Coefficients<P>] {
+        &self.pieces
+    }
+
     /// The same pieces with every coefficient mapped by `f`, a linear map of the points (a projection to some of their
     /// coordinates, a change of their basis): the pieces of the mapped curve over the same breaks. A map that takes
     /// coordinates as they are gives the same bits where it is evaluated.
@@ -731,6 +767,27 @@ mod tests {
         for t in [-0.7, 0.0, 0.3, 1.9] {
             assert!((quintic.eval(t) - v(q(t)[0])).length() < 1e-12, "at {t}");
         }
+    }
+
+    #[test]
+    fn pieces_from_their_coefficients_are_the_same_bits_and_values() {
+        // Two pieces of a 2D curve: through the power basis as held the same bits, where the Bézier points would round.
+        let points = [
+            [0.0, 0.1, 0.3, 0.6, 1.0, 1.5].map(|x| Vec2::new(x, x * x / 3.0)),
+            [1.5, 2.1, 2.8, 3.6, 4.5, 5.5].map(|x| Vec2::new(x, 1.0 / (1.0 + x))),
+        ];
+        let original = Pieces::from_bezier(vec![0.0, 0.7, 2.0], &points);
+        let again = Pieces::from_power(original.breaks().to_vec(), original.coefficients().to_vec());
+        assert_eq!(again, original);
+        for t in [0.0, 0.35, 0.7, 1.3, 2.0] {
+            assert_eq!(again.derivatives_at(t, 3), original.derivatives_at(t, 3), "at {t}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "the pieces of a curve run between at least two breaks of ascending t")]
+    fn coefficients_without_a_piece_per_interval_are_a_violated_precondition() {
+        let _ = Pieces::<Vec2>::from_power(vec![0.0, 1.0, 2.0], vec![[Vec2::ZERO; PIECE_POINTS]]);
     }
 
     #[test]
