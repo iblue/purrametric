@@ -800,6 +800,29 @@ mod tests {
     }
 
     #[test]
+    fn a_trace_whose_curve_in_a_parameter_plane_lies_off_by_less_than_the_parameter_resolution_continues_the_other() {
+        // The boundary of the rule against the general case above. At the joint the curve in the first plane is at
+        // (1, 0): an offset of the size of the rounding (four ulp of 1) and one of half the parameter resolution of
+        // each coordinate there still join; twice the resolution does not.
+        use pm_numerics::{Vec2, parameter_resolution_at};
+        let (in_u, in_v) = (parameter_resolution_at(1.0), parameter_resolution_at(0.0));
+        let shifts = [
+            Vec2::new(4.0 * f64::EPSILON, 0.0),
+            Vec2::new(0.0, -4.0 * f64::EPSILON),
+            Vec2::new(in_u / 2.0, 0.0),
+            Vec2::new(0.0, -in_v / 2.0),
+        ];
+        for shift in shifts {
+            let (behind, ahead) = two_traces(shift);
+            assert!(behind.continues(&ahead, 1), "offset {shift:?}");
+            assert!(ahead.continues(&behind, 0), "offset {shift:?}");
+        }
+        let (behind, apart) = two_traces(Vec2::new(2.0 * in_u, 0.0));
+        assert!(!behind.continues(&apart, 1));
+        assert!(!apart.continues(&behind, 0));
+    }
+
+    #[test]
     #[should_panic(expected = "a curve has the ends 0 and 1, got 2")]
     fn asking_whether_a_curve_continues_another_at_a_third_end_is_a_violated_precondition() {
         let (behind, ahead) = two_traces(pm_numerics::Vec2::ZERO);
