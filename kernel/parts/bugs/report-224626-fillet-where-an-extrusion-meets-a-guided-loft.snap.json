@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "127f2681dca604d8",
+  "hash": "83f0c76aa61730bf",
   "bodies": [
     {
       "name": "Loft 1 · Body()",
@@ -14,9 +14,9 @@
       "vertices": 29,
       "genus": 0,
       "volume": 636141.9173282172,
-      "area": 49052.19097307509,
+      "area": 49052.190973075085,
       "centroid": [
-        -15.984100265280123,
+        -15.984100265280128,
         -18.48193844938811,
         58.00749299330106
       ],
@@ -113,7 +113,7 @@
       "counters": {
         "CandidatePairs": 188,
         "Classifications": 43,
-        "CurveEvaluations": 169292,
+        "CurveEvaluations": 169282,
         "CurveSurfaceIntersections": 92,
         "FaceIntersections": 46,
         "Fits": 6,
@@ -123,11 +123,11 @@
         "NewtonSolves": 1470,
         "NewtonSteps": 2508,
         "NotConverged": 55,
-        "Projections": 2529,
+        "Projections": 2527,
         "QuadratureIntervals": 102,
-        "RootSteps": 463,
+        "RootSteps": 459,
         "SubdivisionPairs": 688,
-        "SurfaceEvaluations": 37911,
+        "SurfaceEvaluations": 37910,
         "SurfaceIntersections": 46
       }
     },
@@ -136,20 +136,20 @@
       "counters": {
         "BlendSections": 314,
         "Classifications": 35,
-        "CurveEvaluations": 347854,
+        "CurveEvaluations": 332435,
         "CurveSurfaceIntersections": 63,
         "Fits": 20,
         "IsolationParts": 258,
         "LeafCopies": 19,
         "MarchingSteps": 400,
-        "NewtonSolves": 3743,
-        "NewtonSteps": 13177,
-        "NotConverged": 136,
-        "Projections": 1443,
-        "QuadratureIntervals": 456,
-        "RootSteps": 447,
+        "NewtonSolves": 3682,
+        "NewtonSteps": 12694,
+        "NotConverged": 126,
+        "Projections": 1428,
+        "QuadratureIntervals": 469,
+        "RootSteps": 432,
         "SubdivisionPairs": 16981,
-        "SurfaceEvaluations": 158379,
+        "SurfaceEvaluations": 151471,
         "SurfaceIntersections": 15,
         "UncertainRegions": 1
       }
