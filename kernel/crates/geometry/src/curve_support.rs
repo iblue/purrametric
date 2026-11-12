@@ -8,13 +8,13 @@
 //! The curve is an edge of a face, so its contact points lie on the boundary of that face: a contact curve on this
 //! support has its curve on the surface of the face like one on a support by a surface, by the curve of the edge on it.
 
-use std::cmp::Ordering;
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, Vec2, Vec3, atan2, classify, compare_exact, equal_exact, same_parameter, sin_cos,
+    ANGULAR_RESOLUTION, Comparison, Vec2, Vec3, atan2, classify, compare_parameters, equal_exact, same_parameter,
+    sin_cos,
 };
 
 use crate::continued::{ContinuedPieces, Holder, PieceEnds};
@@ -81,13 +81,30 @@ struct Beyond {
 /// The ends of the pieces of the continuation of the curve of a support: each the length of the range of the blend
 /// farther than the one before ([`CurveSupport::continued`]).
 ///
-/// Invariant: the stride is positive and finite. Established by [`CurveSupport::continued`].
+/// Invariant: the stride is finite and longer than the parameter resolution at the ends of the range of the blend.
+/// Established by [`CurveSupport::continued`]; beyond, [`Stride::stop_after`] checks it at each piece.
 #[derive(Clone, Copy, Debug)]
 struct Stride(f64);
 
 impl PieceEnds for Stride {
+    /// One stride beyond `from`, outwards.
+    ///
+    /// # Preconditions
+    /// The stride reaches beyond `from` by more than the parameter resolution there, the rule of [`PieceEnds`]: a
+    /// range of a blend that short beside a parameter that large gives the support no continuation.
     fn stop_after(&self, end: usize, from: f64) -> f64 {
-        if end == 0 { from - self.0 } else { from + self.0 }
+        let (at, outwards) = if end == 0 {
+            (from - self.0, Comparison::Less)
+        } else {
+            (from + self.0, Comparison::Greater)
+        };
+        assert!(
+            compare_parameters(at, from) == outwards,
+            "a piece of the continuation of a support ends one stride ({}) beyond its start {from}, by more than the \
+             parameter resolution there",
+            self.0
+        );
+        at
     }
 }
 
@@ -196,7 +213,9 @@ impl CurveSupport {
     /// reach before the blend is built.
     ///
     /// # Preconditions
-    /// As for [`CurveSupport::new`]; `continuation` continues `curve`, `lane` < 2, `range` is not empty.
+    /// As for [`CurveSupport::new`]; `continuation` continues `curve`, `lane` < 2, `range` is longer than the parameter
+    /// resolution at its ends, and so is its length at each end of a piece of the continuation
+    /// ([`PieceEnds::stop_after`]; checked there, as each piece is built).
     ///
     /// # Cost
     /// As for [`CurveSupport::new`]; the pieces of the continuation as they are reached.
@@ -214,9 +233,9 @@ impl CurveSupport {
         );
         let stride = range.end - range.start;
         assert!(
-            stride.is_finite()
-                && compare_exact(stride, 0.0, "the length of a range as given, a precondition") == Ordering::Greater,
-            "a support is continued along a range that is not empty, got {range:?}"
+            stride.is_finite() && compare_parameters(range.end, range.start) == Comparison::Greater,
+            "a support is continued along a range longer than the parameter resolution at its ends: each piece of the \
+             continuation is that long, got {range:?}"
         );
         let mut support = CurveSupport::new(curve, surface, pcurve, range);
         support.beyond = Some(Arc::new(Beyond {
@@ -413,6 +432,15 @@ mod tests {
         limits: [crate::DomainLimit; 2],
         reach: (f64, f64),
     ) -> (CurveSupport, Arc<crate::test_support::StraightContinuation>) {
+        continued_line_over(limits, reach, 0.0..10.0)
+    }
+
+    /// [`continued_line`] for a blend over `range` within the data [0, 10].
+    fn continued_line_over(
+        limits: [crate::DomainLimit; 2],
+        reach: (f64, f64),
+        range: Range<f64>,
+    ) -> (CurveSupport, Arc<crate::test_support::StraightContinuation>) {
         let floor = crate::test_support::plane(Vec3::ZERO, Vec3::Z);
         let wall = crate::test_support::plane(Vec3::ZERO, -Vec3::Y);
         let continuation = Arc::new(crate::test_support::StraightContinuation::new(
@@ -428,11 +456,27 @@ mod tests {
             Curve::Nurbs(Arc::new(curve)),
             floor,
             PCurve::Nurbs2(Arc::new(on_floor)),
-            0.0..10.0,
+            range,
             continuation.clone(),
             0,
         );
         (support, continuation)
+    }
+
+    #[test]
+    #[should_panic(expected = "a support is continued along a range longer than the parameter resolution")]
+    fn a_support_continued_along_a_range_within_the_parameter_resolution_is_a_violated_precondition() {
+        // 5 · 10⁻¹³ at 1: below the resolution there, 2 · 10⁻¹².
+        continued_line_over([crate::DomainLimit::EndOfData; 2], (-100.0, 100.0), 1.0..1.0 + 5e-13);
+    }
+
+    #[test]
+    #[should_panic(expected = "by more than the parameter resolution there")]
+    fn a_piece_one_stride_long_within_the_parameter_resolution_at_its_start_is_a_violated_precondition() {
+        // The range 4 · 10⁻¹² at 0 is longer than the resolution there (10⁻¹²); the first piece beyond the data starts
+        // at 10, where the resolution is 1.1 · 10⁻¹¹, and would end within it.
+        let (support, _) = continued_line_over([crate::DomainLimit::EndOfData; 2], (-100.0, 100.0), 0.0..4e-12);
+        support.point(10.5);
     }
 
     #[test]
