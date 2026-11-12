@@ -1713,3 +1713,70 @@ fn a_piece_out_of_the_domain_is_refined_and_the_pieces_end_before_it() {
         }
     }
 }
+
+/// Where the part of [`a_part_of_a_closed_branch_is_open_data_bounded_at_its_ends_across_the_seam`] starts, in periods
+/// from the seed: inside the loop, so that the part runs across its seam.
+const PART_START: f64 = 0.3;
+
+/// How far the winding of a part of a loop once around may come back from 2π: the rounding of its control points.
+const WINDING_MATCH: f64 = 1e-9;
+
+/// How far beyond the end of a part of a loop it is evaluated, far beyond the parameter resolution.
+const BEYOND_THE_PART: f64 = 1e-6;
+
+/// The circle where a sphere of radius 5 centred on the axis of a cylinder of radius 3 meets it, winding once around
+/// the cylinder (2π in u per period), as a closed branch.
+fn winding_circle() -> TracedBranch {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let around = SurfacePair::new(
+        Surface::Cylinder(Cylinder::new(frame, 3.0)),
+        Surface::Sphere(Sphere::new(frame, 5.0)),
+        Some(Side::A),
+    );
+    let start = seed(&around, Vec3::new(3.0, 0.0, 4.0));
+    TracedBranch::new(around, start, true)
+}
+
+#[test]
+fn a_part_of_a_closed_branch_is_open_data_bounded_at_its_ends_across_the_seam() {
+    // A part of a loop once around from a place inside it, as a part from a crossing around to it: open data over the
+    // range, bounded at both ends, its ends the range itself, the pieces of the loop across its seam, the curve on the
+    // cylinder winding on by 2π there.
+    let branch = winding_circle();
+    let period = branch.period().expect("closed");
+    let (t0, t1) = (PART_START * period, (PART_START + 1.0) * period);
+    let data = branch
+        .open_curves(t0, t1, [DomainLimit::EndOfData; 2])
+        .expect("regular");
+    assert!(!data.curve.knots().is_periodic());
+    assert_data_are_the_pieces(&branch, &data, t0, t1);
+    for curve in [CurveEval::domain(&data.curve, f64::NEG_INFINITY, f64::INFINITY)]
+        .into_iter()
+        .chain(
+            data.pcurves
+                .iter()
+                .map(|c| PCurveEval::domain(c, f64::NEG_INFINITY, f64::INFINITY)),
+        )
+    {
+        assert_eq!(curve.range, Some(Range::new(t0, t1)));
+        assert_eq!(
+            (curve.start, curve.end),
+            (Some(DomainLimit::EndOfData), Some(DomainLimit::EndOfData))
+        );
+    }
+    let on_cylinder = &data.pcurves[0];
+    let turn = PCurveEval::eval(on_cylinder, t1) - PCurveEval::eval(on_cylinder, t0);
+    assert!((turn.x.abs() - TAU).abs() < WINDING_MATCH, "once around: {turn:?}");
+}
+
+#[test]
+#[should_panic(expected = "beyond an end it is not continued at")]
+fn evaluating_a_part_of_a_closed_branch_beyond_its_range_is_a_violated_precondition() {
+    let branch = winding_circle();
+    let period = branch.period().expect("closed");
+    let (t0, t1) = (PART_START * period, (PART_START + 1.0) * period);
+    let data = branch
+        .open_curves(t0, t1, [DomainLimit::EndOfData; 2])
+        .expect("regular");
+    let _ = CurveEval::eval(&data.curve, t1 + BEYOND_THE_PART);
+}

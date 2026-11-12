@@ -3839,18 +3839,39 @@ impl TracedBranch {
     /// and its extracted intervals); then a clone of the points per question.
     pub(crate) fn curves(&self, t0: f64, t1: f64, limits: [DomainLimit; 2]) -> Result<BranchCurves, NurbsError> {
         if limits != [DomainLimit::EndOfData; 2] {
-            return self.placed_curves(t0, t1, limits, None);
+            return self.placed_curves(t0, t1, limits, None, self.closed);
         }
         let key = (total_order_key(t0), total_order_key(t1));
-        let data = self
-            .data
-            .get_or_build(key, || self.placed_curves(t0, t1, limits, None).map(Arc::new))?;
+        let data = self.data.get_or_build(key, || {
+            self.placed_curves(t0, t1, limits, None, self.closed).map(Arc::new)
+        })?;
         Ok(BranchCurves::clone(&data))
+    }
+
+    /// The data of the branch over [t0, t1] as an open curve, bounded at both ends with `limits` (start, end), whose
+    /// ends are t0 and t1 themselves: on an open branch its data ([`TracedBranch::curves`]); on a closed one the part
+    /// of the loop over the range, which may run across the seam, its curves in the parameter planes moving on by their
+    /// windings there. E.g. a part of a loop from a crossing once around to it.
+    ///
+    /// # Preconditions
+    /// As for [`TracedBranch::curves`] on an open branch; on a closed one t0 < t1, finite, at most a period apart.
+    ///
+    /// # Errors
+    /// As for [`TracedBranch::curves`].
+    ///
+    /// # Cost
+    /// As for [`TracedBranch::curves`]; on a closed branch not kept with it.
+    pub(crate) fn open_curves(&self, t0: f64, t1: f64, limits: [DomainLimit; 2]) -> Result<BranchCurves, NurbsError> {
+        if !self.closed {
+            return self.curves(t0, t1, limits);
+        }
+        self.placed_curves(t0, t1, limits, Some((0.0, [t0, t1])), false)
     }
 
     /// [`TracedBranch::curves`], with the parameter of the data moved by `placement` (origin, [lo, hi]): t of the guide
     /// becomes t + origin, and the ends of the data are lo and hi themselves, which t0 + origin and t1 + origin give up
-    /// to the rounding of the sum. Without a placement the data take t of the guide.
+    /// to the rounding of the sum. Without a placement the data take t of the guide. Periodic over the range where
+    /// `periodic` (a closed branch over its period), otherwise bounded at both ends with `limits`.
     ///
     /// # Preconditions
     /// As for [`TracedBranch::curves`]; lo and hi within the parameter resolution of t0 + origin and t1 + origin.
@@ -3863,6 +3884,7 @@ impl TracedBranch {
         t1: f64,
         limits: [DomainLimit; 2],
         placement: Option<(f64, [f64; 2])>,
+        periodic: bool,
     ) -> Result<BranchCurves, NurbsError> {
         let origin = placement.map_or(0.0, |(origin, _)| origin);
         let (mut breaks, beziers, windings) = self.data_pieces(t0, t1, origin);
@@ -3872,11 +3894,11 @@ impl TracedBranch {
             breaks[last] = hi;
         }
         let [winding_a, winding_b] = windings;
-        let closing = |winding: Vec2| self.closed.then_some(winding);
+        let closing = |winding: Vec2| periodic.then_some(winding);
         let curve = Nurbs::from_c2_quintics(
             &breaks,
             &beziers.iter().map(|q| q.map(|j| j.xyz)).collect::<Vec<_>>(),
-            self.closed.then_some(Vec3::ZERO),
+            periodic.then_some(Vec3::ZERO),
         )?;
         let a = Nurbs::from_c2_quintics(
             &breaks,
@@ -3890,7 +3912,7 @@ impl TracedBranch {
         )?;
         let knots = Arc::new(curve.knots().with_parts_per_interval(SPANS_PER_PIECE));
         let (curve, a, b) = (curve.on_knots(&knots), a.on_knots(&knots), b.on_knots(&knots));
-        let (curve, a, b) = if self.closed {
+        let (curve, a, b) = if periodic {
             (curve, a, b)
         } else {
             (curve.bounded(limits), a.bounded(limits), b.bounded(limits))
@@ -3904,7 +3926,7 @@ impl TracedBranch {
     /// an end; a range within the parameter resolution as a whole the piece that holds its middle.
     ///
     /// # Preconditions
-    /// As for [`TracedBranch::curves`].
+    /// As for [`TracedBranch::curves`], or for [`TracedBranch::open_curves`].
     ///
     /// # Cost
     /// The pieces over the range, built as far as they are not yet; a cut per piece at an end; two allocations.
@@ -4114,7 +4136,7 @@ impl TracedBranch {
             return Err(why.unwrap_or(DomainLimit::Singular));
         }
         let ends = if end == 0 { [target, at] } else { [at, target] };
-        self.placed_curves(lo, hi, [DomainLimit::EndOfData; 2], Some((t_end, ends)))
+        self.placed_curves(lo, hi, [DomainLimit::EndOfData; 2], Some((t_end, ends)), false)
             .map_err(|_| DomainLimit::Singular)
     }
 }

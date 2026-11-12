@@ -5522,15 +5522,13 @@ impl<'s> Search<'s> {
             };
             // A part that comes back around its loop to the crossing runs from the crossing once around to it: both its
             // ends lie there.
+            // Open, it carries the data of the loop over that range, bounded at both ends, not its periodic data.
             let (singular, fixed_at) = if piece.closed {
                 let (t, _) = project(&piece.curve, p.position, piece.t0, piece.t1);
                 let period = piece.t1 - piece.t0;
-                piece = Raw {
-                    t0: t,
-                    t1: t + period,
-                    closed: false,
-                    ..piece
-                };
+                let traced = piece.traced.clone().expect("a loop traced from a seed is traced");
+                piece = data_of(&traced, t, t + period, false, [None, None])
+                    .map_err(|_| IntersectionError::NotConverged(p.position))?;
                 (vec![(0, p.position), (1, p.position)], [true; 2])
             } else {
                 (singular, at_crossing)
@@ -6241,13 +6239,15 @@ fn takes_a_step(t0: f64, t1: f64) -> bool {
     }
 }
 
-/// The branch over [t0, t1] as data ([`TracedBranch::curves`]): bounded at each end by the reason of a surface whose
-/// range ends there (`limits`), elsewhere by the end of the data, the branch going on beyond the region; with the
-/// tracer for the search that may trace it again. Its deviation is that of its pieces over the range
-/// ([`TracedBranch::deviation_over`]), at least the linear resolution like that of a closed form.
+/// The branch over [t0, t1] as data: where `closed`, the periodic data of a closed branch over its period
+/// ([`TracedBranch::curves`]); otherwise open data bounded at each end by the reason of a surface whose range ends
+/// there (`limits`), elsewhere by the end of the data, the branch going on beyond the region, also for a part of a
+/// closed branch ([`TracedBranch::open_curves`]); with the tracer for the search that may trace it again. Its deviation
+/// is that of its pieces over the range ([`TracedBranch::deviation_over`]), at least the linear resolution like that of
+/// a closed form.
 ///
 /// # Preconditions
-/// t0 < t1 in the domain of `curve`; a closed branch over [0, period].
+/// t0 < t1 in the domain of `curve`; `closed` for a closed branch over [0, period], otherwise at most a period long.
 ///
 /// # Errors
 /// [`IntersectionError::NotConverged`] at the start of the range where the regularity of the data cannot be proven
@@ -6273,7 +6273,12 @@ fn data_of(
     closed: bool,
     limits: [Option<DomainLimit>; 2],
 ) -> Result<Raw, NurbsError> {
-    let data = curve.curves(t0, t1, limits.map(|l| l.unwrap_or(DomainLimit::EndOfData)))?;
+    let limits_of_data = limits.map(|l| l.unwrap_or(DomainLimit::EndOfData));
+    let data = if closed {
+        curve.curves(t0, t1, limits_of_data)?
+    } else {
+        curve.open_curves(t0, t1, limits_of_data)?
+    };
     let [a, b] = data.pcurves;
     Ok(Raw {
         curve: Curve::Nurbs(Arc::new(data.curve)),
