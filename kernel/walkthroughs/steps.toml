@@ -1,5 +1,6 @@
 # What each step of a walkthrough means, and the code that does it: `anchor` is a line of `file`, shown with `before`
-# lines above and `after` lines below. The build stops if the line is gone, so that the text is looked at again.
+# lines above and `after` lines below. The build stops if the line is gone, so that the text is looked at again; a test
+# of pm-testing (`every_anchor_of_the_steps_lies_in_its_file`) finds that in the gate.
 
 [[step]]
 key = "ssi.no-closed-form"
@@ -33,9 +34,9 @@ key = "ssi.subdivide"
 title = "Subdivide"
 text = "A list of pieces starts with the parameter range. A piece falls away where its box lies farther than the tolerance from the other surface. It is a leaf where its normal cone is separated from the cone of the gradients of d: f has no critical point over it, so there is no closed branch and no singular point, and every branch over the leaf crosses its rim. It is suspicious below the minimum size. Otherwise it is halved."
 file = "geometric-algorithms/src/surface_traced/implicit.rs"
-anchor = "if surface.normal_cone(piece).is_separated(&gradients) {"
-before = 6
-after = 17
+anchor = "match judged {"
+before = 0
+after = 14
 
 [[step]]
 key = "ssi.sections-declined"
@@ -51,7 +52,7 @@ key = "ssi.subdivide.general"
 title = "Subdivide pairs"
 text = "Neither surface has a signed distance, so a list of pairs of pieces starts with the two ranges. A pair falls away where the boxes of its pieces do not meet. It is a leaf where the normal cones of its pieces are separated: the surfaces cross transversally over it, with no closed branch and no singular point, so every branch crosses a rim of one of the pieces. It is suspicious below the minimum size. Otherwise the larger piece is halved. The boxes drawn are those of a; a box can appear more than once, in pairs with different pieces of b."
 file = "geometric-algorithms/src/surface_traced.rs"
-anchor = "if cone_a.is_separated(&cone_b) {"
+anchor = "} else if bounds_a.cone.is_separated(&bounds_b.cone) {"
 before = 3
 after = 13
 
@@ -65,8 +66,8 @@ key = "ssi.rim"
 title = "One rim line"
 text = "f(t) = d(C(t)) along this parameter line. A closed form answers at once where the line has one against the implicit surface and crosses it. Otherwise the Lipschitz constant L bounds the speed of C, and since d is 1-Lipschitz in space, |f′| ≤ L over the interval. The plot shows f; the steps below show how its zeros are found."
 file = "geometric-algorithms/src/surface_traced/implicit.rs"
-anchor = "if let Some(roots) = closed_roots(&curve, implicit, (lo, hi), &f, &bend, self.tol) {"
-before = 2
+anchor = "if let Some(roots) = self.closed_rim_roots(&curve, line, implicit, (lo, hi), (&f, &bend)) {"
+before = 1
 after = 12
 
 [[step]]
@@ -74,18 +75,18 @@ key = "ssi.rim-general"
 title = "Rim, general way"
 text = "Neither side has a signed distance here: the parameter line is intersected with the other surface as a curve against a surface, over its whole range, once per line."
 file = "geometric-algorithms/src/surface_traced.rs"
-anchor = "let x = match curve.intersect_surface(other, t0, t1, other_range, self.tol) {"
+anchor = "let x = match onto.map_or_else("
 before = 1
-after = 8
+after = 10
 
 [[step]]
 key = "num.isolate"
 title = "Lipschitz: one depth of the halving"
 text = "Each part [c, d] is judged at its middle m with its reach h = (d − c) / 2. Since |f(x) − f(m)| ≤ L · h, the bow tie around (m, f(m)) holds the graph over the part. Where the bow tie misses zero, |f(m)| > L · h + ε, the part holds no zero and falls away: that is a proof, not a sample. A part that cannot be excluded is halved until it is no wider than the leaf width."
 file = "numerics/src/lipschitz.rs"
-anchor = "let excluded = Lipschitz::excludes(fm, local, half, target);"
+anchor = "let mut excluded = Lipschitz::excludes(fm, local, reach, target);"
 before = 8
-after = 20
+after = 21
 
 [[step]]
 key = "num.places"
@@ -137,9 +138,9 @@ key = "ssi.roots"
 title = "All start points"
 text = "The zeros of all rims are the start points, with the bounds of the range of the implicit side where leaves reach them."
 file = "geometric-algorithms/src/surface_traced/implicit.rs"
-anchor = "self.isolated_starts(distance, group, &mut starts, touches)?;"
-before = 2
-after = 3
+anchor = "let mut starts = self.rim_starts(distance, exact, patched, touches)?;"
+before = 0
+after = 2
 
 [[step]]
 key = "ssi.clean"
@@ -173,26 +174,26 @@ key = "ssi.guide"
 title = "Read the guide"
 text = "From the seed the guide of the intersection curve is read in chunks of nodes, each with its tangent and curvature. The step width follows the curvature. The walk ends where a node leaves a parameter range, where the guide comes back to its seed, or where it runs into a singular point."
 file = "geometric-algorithms/src/surface_traced.rs"
-anchor = "if let Some((q, side, index)) = self.exit(&w[0], &w[1])? {"
-before = 8
-after = 6
+anchor = "if let Some(stop) = self.exit(curve, direction, k, (&w[0], &w[1])) {"
+before = 9
+after = 9
 
 [[step]]
 key = "ssi.branch"
 title = "A branch"
 text = "The nodes become the intersection curve with both curves in the parameter planes. A branch that came back to its seed is built again as closed."
 file = "geometric-algorithms/src/surface_traced.rs"
-anchor = "let (raw, singular) = self.branch(seed)?;"
-before = 8
-after = 8
+anchor = "let (walked, singular) = self.branch(seed)?;"
+before = 0
+after = 0
 
 [[step]]
 key = "ssi.skip"
 title = "Drop known starts"
 text = "A start point within the tolerance of a branch already traced lies on it and starts nothing."
 file = "geometric-algorithms/src/surface_traced.rs"
-anchor = "if on_known(start.position, &branches) {"
-before = 2
+anchor = "if on_known(&start, &branches) {"
+before = 6
 after = 3
 
 [[step]]

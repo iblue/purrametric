@@ -1,9 +1,13 @@
 //! Runs the catalogs of the documentation: every stop gives what its catalog says, its steps match their snapshot, it
 //! is deterministic, and every error has a case or a reason why it has none. `walkthrough <kernel> <output> approve`
-//! writes the snapshots that changed.
+//! writes the snapshots that changed. Checks that the code each step of the walkthroughs shows is still where its
+//! anchor says.
 
+use std::fs;
 use std::path::Path;
 use std::process::Command;
+
+use serde::Deserialize;
 
 #[test]
 fn every_stop_of_the_catalogs_gives_what_they_say() {
@@ -22,5 +26,53 @@ fn every_stop_of_the_catalogs_gives_what_they_say() {
         output.status.success(),
         "the catalogs differ from the kernel: {problems:#?}\n{}",
         report.lines().last().unwrap_or("")
+    );
+}
+
+/// The part of a step of the walkthroughs (`walkthroughs/steps.toml`) that places its code: the file below `crates`
+/// and the text of the line the code is shown around. A step that shows no code has neither.
+#[derive(Deserialize)]
+struct Placed {
+    key: String,
+    file: Option<String>,
+    anchor: Option<String>,
+}
+
+/// The steps of the walkthroughs.
+#[derive(Deserialize)]
+struct Steps {
+    step: Vec<Placed>,
+}
+
+/// Why: the build of the documentation shows the code of a step around the first line of its file that holds its
+/// anchor, and stops where none does; code that moves or changes leaves the anchor behind, and so the text of the
+/// step, which then has to be looked at again. The gate finds that, not the next build of the documentation.
+#[test]
+fn every_anchor_of_the_steps_lies_in_its_file() {
+    let kernel = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = fs::read_to_string(kernel.join("walkthroughs/steps.toml")).expect("the steps of the walkthroughs exist");
+    let steps: Steps = toml::from_str(&text).expect("the steps of the walkthroughs are valid");
+    let lost: Vec<String> = steps
+        .step
+        .iter()
+        .filter_map(|s| match (&s.file, &s.anchor) {
+            (None, None) => None,
+            (Some(file), Some(anchor)) => match fs::read_to_string(kernel.join("crates").join(file)) {
+                Ok(source) if source.lines().any(|l| l.contains(anchor.as_str())) => None,
+                Ok(_) => Some(format!("{}: the anchor {anchor:?} is not in {file}", s.key)),
+                Err(e) => Some(format!(
+                    "{}: the file {file} of the anchor {anchor:?} cannot be read: {e}",
+                    s.key
+                )),
+            },
+            _ => Some(format!(
+                "{}: a file without an anchor or an anchor without a file",
+                s.key
+            )),
+        })
+        .collect();
+    assert!(
+        lost.is_empty(),
+        "steps of the walkthroughs whose code is not where they say: {lost:#?}"
     );
 }
