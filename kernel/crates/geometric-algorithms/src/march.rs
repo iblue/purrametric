@@ -98,8 +98,8 @@ use pm_geometry::{
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, BernsteinBound, Box2, CORRECTOR_TARGET, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS,
-    LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, NEWTON_MAX_STEPS, Newton, PARAMETER_RESOLUTION, Range,
-    SolveError, Vec2, Vec3, VectorSpace, asin, bernstein_within, clamp_exact, classify, compare_exact,
+    LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, NEWTON_MAX_STEPS, Newton, PARAMETER_RESOLUTION, Placement,
+    Range, SolveError, Vec2, Vec3, VectorSpace, asin, bernstein_within, clamp_exact, classify, compare_exact,
     compare_parameters, compare_with_tolerance, is_sliver, larger_exact, largest_exact, parameter_resolution_at,
     same_parameter, sin, smaller_exact, total_order_key,
 };
@@ -523,15 +523,12 @@ pub(crate) fn continued_on(
     carriers: [&Carrier<'_>; 2],
     (from, target): (f64, f64),
 ) -> Result<CurveContinuation, DomainLimit> {
-    // The domain about `from` within the parameter resolution, a finite request every curve answers: it holds a part
-    // of it where `from` lies in the domain up to the resolution.
-    let reach = parameter_resolution_at(from);
-    let about = |d: CurveDomain| d.range.is_some();
+    // Where the three curves are evaluated ([`CurveEval::held_range`]), up to the parameter resolution: the
+    // continuation starts with the 2-jets of the curves at `from`. An end at infinity, of an edge on a curve without an
+    // end there, lies in every range that reaches it.
+    let held = |range: Range| range.holds(from) == Placement::Within;
     assert!(
-        about(curve.domain(from - reach, from + reach))
-            && carriers
-                .iter()
-                .all(|c| about(c.pcurve.domain(from - reach, from + reach))),
+        held(curve.held_range()) && carriers.iter().all(|c| held(c.pcurve.held_range())),
         "a curve is continued from a parameter in the domains of it and the curves of its carriers, got {from}"
     );
     if let Some(itself) = reaching(curve, carriers, (from, target))? {
