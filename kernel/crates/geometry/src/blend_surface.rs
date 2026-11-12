@@ -841,10 +841,11 @@ struct BlendFits {
 /// [`BlendSurface`]), whatever data they hold.
 ///
 /// Invariant: t0 < t1; a start at a cross section lies at t0 or t1, a start between run-outs strictly inside; the
-/// derived values are those of the others. Established by [`BlendSurface::new_continued`].
+/// derived values follow from the others alone, without data. Established by [`BlendDefinition::new`].
 ///
 /// # Cost
-/// About 150 bytes plus the supports and the edge, which are shared.
+/// 560 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), half of it the two
+/// supports by value (136 bytes each: a support surface is held, not shared); the cross section is shared.
 #[derive(Clone)]
 struct BlendDefinition {
     left: BlendSupport,
@@ -854,9 +855,6 @@ struct BlendDefinition {
     t0: f64,
     t1: f64,
     start: BlendStart,
-    /// The arc length of the edge over [t0, t1] along its course, for the fraction of a course that is not constant; 0
-    /// otherwise. Derived from the edge and [t0, t1].
-    length: f64,
     /// Whether u is periodic ([`BlendSurface::is_closed`]), derived from the edge and [t0, t1]: every evaluation asks.
     closed: bool,
     /// Per side the distance of the centre from that support as a fraction of the larger one: 1 on both for a circle,
@@ -864,16 +862,102 @@ struct BlendDefinition {
     offset_scale: [f64; 2],
 }
 
+impl BlendDefinition {
+    /// The definition of the blend between `left` and `right` along `edge` over [t0, t1] with the cross section
+    /// `section`, its first cross section found at `start`, with what follows from these alone: whether u is periodic
+    /// and the scale of the offsets.
+    ///
+    /// # Preconditions
+    /// t0 < t1; a start at a cross section lies at t0 or t1; a start between run-outs strictly between them.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::Unsupported`] for a chamfer whose offsets vary, or that lies on a curve or runs out: its
+    /// cross section has no meaning where a support is a line in it, and a chord without a width has no cross section.
+    ///
+    /// # Cost
+    /// O(1).
+    fn new(
+        left: BlendSupport,
+        right: BlendSupport,
+        section: Arc<BlendSection>,
+        edge: Curve,
+        (t0, t1): (f64, f64),
+        start: BlendStart,
+    ) -> Result<BlendDefinition, BlendSurfaceError> {
+        assert!(
+            compare_exact(
+                t0,
+                t1,
+                "the ends of the range as given, whose order is the precondition"
+            ) == Ordering::Less,
+            "a blend surface lies over t0 < t1, got {t0} and {t1}"
+        );
+        assert!(
+            match start {
+                BlendStart::Edge(_) => true,
+                BlendStart::Section(u, _) => {
+                    compare_exact(u, t0, "a start as given, at an end of the range itself") == Ordering::Equal
+                        || compare_exact(u, t1, "a start as given, at an end of the range itself") == Ordering::Equal
+                }
+                BlendStart::RunOuts(r) => {
+                    compare_exact(t0, r.start.0, "a start as given, inside the range") == Ordering::Less
+                        && compare_exact(r.start.0, t1, "a start as given, inside the range") == Ordering::Less
+                }
+            },
+            "a blend surface starts at a cross section at an end of [{t0}, {t1}], got {start:?}"
+        );
+        let offset_scale = match section.as_ref() {
+            BlendSection::Circular(_) => [1.0, 1.0],
+            BlendSection::Chamfer(..) => {
+                let on_curve = matches!(left, BlendSupport::Curve(_)) || matches!(right, BlendSupport::Curve(_));
+                let (Some([l, r]), false, false) = (
+                    section.constant_offsets(),
+                    on_curve,
+                    matches!(start, BlendStart::RunOuts(_)),
+                ) else {
+                    return Err(BlendSurfaceError::Unsupported);
+                };
+                let larger = larger_exact(
+                    l,
+                    r,
+                    "stored sizes of the cross section, the larger of which is its lever; a tie changes nothing",
+                );
+                [l / larger, r / larger]
+            }
+        };
+        // An end one period on from the start within the parameter resolution is that end.
+        let closed = edge.period().is_some_and(|p| match compare_parameters(t1, t0 + p) {
+            Comparison::Within | Comparison::Greater => true,
+            Comparison::Less => false,
+        });
+        Ok(BlendDefinition {
+            left,
+            right,
+            section,
+            edge,
+            t0,
+            t1,
+            start,
+            closed,
+            offset_scale,
+        })
+    }
+}
+
 /// What a blend surface holds of its definition, built from it and never changed: the chunks of the fit, the limits
-/// of the cross section at the run-outs, and the pieces that continue the edge beyond the end of the data of its curve.
-/// An extension ([`BlendSurface::extended`]) holds new data that share all of these.
+/// of the cross section at the run-outs, the arc length of the edge, and the pieces that continue the edge beyond the
+/// end of the data of its curve. An extension ([`BlendSurface::extended`]) holds new data that share all of these.
 ///
-/// Invariant: every value follows from the definition alone (and, for the chunks, from the window of the extension
-/// that holds them, as far as the definition fixes their ends). Established by [`BlendSurface::new_continued`] and
-/// [`BlendSurface::extended`].
+/// Invariant: every value follows from the definition and from the continuation its creator gave, which continues the
+/// edge (the precondition of [`BlendSurface::new_continued`]); the chunks also from the windows the surface was
+/// extended to, as far as the definition fixes their ends. Where two surfaces of one definition both hold data over a
+/// place, these are the same there; one may hold more than the other (an extension, or a continuation where the other
+/// has none), and they are the same surface ([`PartialEq`] of [`BlendSurface`]). Established by
+/// [`BlendSurface::new_continued`] and [`BlendSurface::extended`].
 ///
 /// # Cost
-/// Three pointers and the two limits, about 400 bytes; the chunks and the pieces are shared.
+/// 1256 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), 1232 of them the two
+/// limits of the run-outs, held by value whether there are run-outs or not; the chunks and the pieces are shared.
 #[derive(Clone)]
 struct BlendData {
     fits: Arc<BlendFits>,
@@ -884,10 +968,14 @@ struct BlendData {
     /// like the chunks of the fit, not of the definition. Empty where its creator gave no continuation: the edge then
     /// ends where its data end.
     beyond: Option<Arc<ContinuedPieces<ChunkEnds>>>,
+    /// The arc length of the edge over [t0, t1] along its course, for the fraction of a course that is not constant; 0
+    /// otherwise. Derived from the course of the edge, beyond the data of its curve from the continuation.
+    length: f64,
 }
 
-/// The surface of a blend that does not fold: see the module. Its definition ([`BlendDefinition`]) and its data
-/// ([`BlendData`]) are two values; the placement moves both.
+/// The surface of a blend that does not fold: see the module. Its definition (what fixes the surface: supports, cross
+/// section, edge, range and start) and its data (the fit and what is derived with it) are two values; the placement
+/// moves both.
 ///
 /// Invariant: at every u of [t0, t1] there is a cross section touching both supports, the centre on the sides
 /// `centre` of both; the left contact point lies at negative, the right one at positive place on it; the fit covers
@@ -895,7 +983,9 @@ struct BlendData {
 /// [`BlendSurface::new`], which builds the chunk over [t0, t1], and [`BlendSurface::extended`].
 ///
 /// # Cost
-/// About 600 bytes plus the supports and the edge, shared; the fit a few KB per chunk, built with the surface.
+/// 1920 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`): the definition and the
+/// data by value, the placement and a pointer to the values in place; the fit a few KB per chunk, built with the
+/// surface and shared by its extensions.
 #[derive(Clone)]
 pub struct BlendSurface {
     definition: BlendDefinition,
@@ -1235,79 +1325,24 @@ impl BlendSurface {
         start: BlendStart,
         continuation: Option<Arc<dyn Continuation>>,
     ) -> Result<BlendSurface, BlendSurfaceError> {
-        assert!(
-            compare_exact(
-                t0,
-                t1,
-                "the ends of the range as given, whose order is the precondition"
-            ) == Ordering::Less,
-            "a blend surface lies over t0 < t1, got {t0} and {t1}"
-        );
-        assert!(
-            match start {
-                BlendStart::Edge(_) => true,
-                BlendStart::Section(u, _) => {
-                    compare_exact(u, t0, "a start as given, at an end of the range itself") == Ordering::Equal
-                        || compare_exact(u, t1, "a start as given, at an end of the range itself") == Ordering::Equal
-                }
-                BlendStart::RunOuts(r) => {
-                    compare_exact(t0, r.start.0, "a start as given, inside the range") == Ordering::Less
-                        && compare_exact(r.start.0, t1, "a start as given, inside the range") == Ordering::Less
-                }
-            },
-            "a blend surface starts at a cross section at an end of [{t0}, {t1}], got {start:?}"
-        );
-        let measured = match section.as_ref() {
+        let definition = BlendDefinition::new(left, right, section, edge, (t0, t1), start)?;
+        let measured = match definition.section.as_ref() {
             BlendSection::Circular(law) => !law.is_constant(),
             BlendSection::Chamfer(..) => false,
         };
-        let offset_scale = match section.as_ref() {
-            BlendSection::Circular(_) => [1.0, 1.0],
-            BlendSection::Chamfer(..) => {
-                let on_curve = matches!(left, BlendSupport::Curve(_)) || matches!(right, BlendSupport::Curve(_));
-                let (Some([l, r]), false, false) = (
-                    section.constant_offsets(),
-                    on_curve,
-                    matches!(start, BlendStart::RunOuts(_)),
-                ) else {
-                    return Err(BlendSurfaceError::Unsupported);
-                };
-                let larger = larger_exact(
-                    l,
-                    r,
-                    "stored sizes of the cross section, the larger of which is its lever; a tie changes nothing",
-                );
-                [l / larger, r / larger]
-            }
-        };
-        let edge_period = edge.period();
         let mut surface = BlendSurface {
-            definition: BlendDefinition {
-                left,
-                right,
-                section,
-                edge,
-                t0,
-                t1,
-                start,
-                length: 0.0,
-                // An end one period on from the start within the parameter resolution is that end.
-                closed: edge_period.is_some_and(|p| match compare_parameters(t1, t0 + p) {
-                    Comparison::Within | Comparison::Greater => true,
-                    Comparison::Less => false,
-                }),
-                offset_scale,
-            },
+            definition,
             data: BlendData {
                 fits: Arc::new(BlendFits::default()),
                 run_outs: [None, None],
                 beyond: continuation.map(|c| Arc::new(ContinuedPieces::new(c, ChunkEnds { t0, t1 }))),
+                length: 0.0,
             },
             placement: Transform::IDENTITY,
             placed: Arc::new(PlacedValues::default()),
         };
         if measured {
-            surface.definition.length = surface
+            surface.data.length = surface
                 .course()
                 .length(t0, t1)
                 .map_err(|_| BlendSurfaceError::NoSection(t0))?;
@@ -1759,7 +1794,7 @@ impl BlendSurface {
             return Ok([*r, 0.0, 0.0]);
         }
         if compare_exact(
-            self.definition.length,
+            self.data.length,
             0.0,
             "the stored length, exactly zero where the course is constant and the arc length is skipped",
         ) == Ordering::Equal
@@ -1767,12 +1802,12 @@ impl BlendSurface {
             return Ok([law.at(0.0), 0.0, 0.0]);
         }
         let [s, speed, speed_rate, _] = self.course().arc_length_from(self.definition.t0, u, 2)?;
-        let f = s / self.definition.length;
+        let f = s / self.data.length;
         let slope = law.derivative(f);
         Ok([
             law.at(f),
-            slope * speed / self.definition.length,
-            slope * speed_rate / self.definition.length,
+            slope * speed / self.data.length,
+            slope * speed_rate / self.data.length,
         ])
     }
 
@@ -3204,12 +3239,15 @@ impl BlendSurface {
             return self.clone();
         }
         BlendSurface {
+            definition: self.definition.clone(),
             data: BlendData {
                 fits: Arc::new(BlendFits { chunks, core, ends }),
-                ..self.data.clone()
+                run_outs: self.data.run_outs,
+                beyond: self.data.beyond.clone(),
+                length: self.data.length,
             },
+            placement: self.placement,
             placed: Arc::new(PlacedValues::default()),
-            ..self.clone()
         }
     }
 
@@ -5221,7 +5259,7 @@ mod tests {
     use crate::line::Line;
     use crate::test_support::*;
     use crate::torus::Torus;
-    use pm_numerics::parameter_resolution_at;
+    use pm_numerics::{StableHasher, parameter_resolution_at};
     use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
     /// How close the procedural surface comes to the folded one: the accuracy of the fit, doubled for the error
@@ -6957,6 +6995,40 @@ mod tests {
         check_surface_bounds(&b, Box2::new(Vec2::new(4.0, 0.0), Vec2::new(4.5, 0.3)));
         check_surface_transform(&b, &motion(), 2.0, 0.5);
         check_surface_transform(&b, &reflection(), 8.0, -0.5);
+    }
+
+    #[test]
+    fn a_surface_and_its_extension_are_the_same_surface_with_other_data() {
+        // The definition decides equality and hash: the extension holds more chunks and a wider range of data, and is
+        // the same surface; another placement of the same definition is another surface.
+        let b = box_round();
+        let (t0, t1) = b.range();
+        let extended = b.extended(t0 - (t1 - t0), t1 + (t1 - t0));
+        assert_ne!(extended.data_range(), b.data_range());
+        assert!(extended.data.fits.chunks.len() > b.data.fits.chunks.len());
+        assert!(extended == b);
+        assert_eq!(StableHasher::hash_bits(&extended), StableHasher::hash_bits(&b));
+        let Surface::Blend(moved) = b.transformed(&Transform::from_translation(Vec3::X)) else {
+            panic!("a blend surface stays one when it is moved");
+        };
+        assert!(*moved != b);
+        assert_ne!(StableHasher::hash_bits(moved.as_ref()), StableHasher::hash_bits(&b));
+    }
+
+    #[test]
+    fn the_sizes_of_a_blend_surface_and_its_parts() {
+        // The bytes the costs of the types name (64-bit targets): the definition with its two supports by value, the
+        // data with the two limits of the run-outs, and the surface with both, its placement and a pointer.
+        assert_eq!(
+            (
+                size_of::<BlendDefinition>(),
+                size_of::<BlendSupport>(),
+                size_of::<BlendData>(),
+                size_of::<[Option<RunOutSection>; 2]>(),
+                size_of::<BlendSurface>()
+            ),
+            (560, 136, 1256, 1232, 1920)
+        );
     }
 
     #[test]
