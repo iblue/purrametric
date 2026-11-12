@@ -16,6 +16,7 @@ use crate::approximation_tests::{
     circle, cubic_profile, loft, rational_quarter, rim_round, tilted_segment, twisted_ring, wave,
 };
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, hermite_points};
+use crate::test_support::check_tight_not_above_cheap;
 use crate::{
     Cone, Curve, CurveEval, Cylinder, Domain, ExtrusionSurface, Frame, KnotVector, MEASUREMENT_SIZE_FLOOR, NoProof,
     NormalCone, NotC2Quintics, NotSpanData, NurbsCurve, NurbsCurve2, PCurve, ParameterAxis, PieceDeviation,
@@ -944,12 +945,12 @@ fn the_exact_way_takes_an_offset_as_it_is() {
 /// Without enclosures the tight bounds of the higher derivatives are the cheap ones
 /// ([`SurfaceEval::tight_higher_derivative_bounds`]): a sweep wrapped as a type without enclosures. With them the
 /// tight bounds are never above the cheap ones, entry by entry, and where they narrow depends on the region: on the
-/// twisted ring, whose angular velocity takes the derivatives of the spine centred, the cheap bounds over a region of
-/// 0.4 × 0.3 already lie below the lengths of the enclosures in every entry (which add the ranges of the columns of
-/// the frame coordinate by coordinate), so the tight ones equal them there; over a region of a tenth in both
-/// directions the enclosures narrow those of ∂v³ S and ∂v⁴ S.
+/// twisted ring, whose angular velocity takes the derivatives of the spine centred, over a region of a tenth in both
+/// directions the enclosures narrow those of ∂v³ S and ∂v⁴ S. (Today over the region of 0.4 × 0.3 the cheap bounds
+/// lie below the lengths of the enclosures in every entry, which add the ranges of the columns of the frame
+/// coordinate by coordinate, so that the tight ones equal them there; a state, not a contract.)
 #[test]
-fn a_type_without_enclosures_has_its_cheap_bounds_as_the_tight_ones() {
+fn the_tight_bounds_are_the_cheap_ones_without_enclosures_and_narrow_them_with_enclosures_over_a_small_region() {
     let s = Surface::Sweep(Arc::new(twisted_ring()));
     let without = Recording {
         surface: s.clone(),
@@ -964,21 +965,8 @@ fn a_type_without_enclosures_has_its_cheap_bounds_as_the_tight_ones() {
             without.tight_higher_derivative_bounds(region),
             s.higher_derivative_bounds(region)
         );
-        let tight = s.tight_higher_derivative_bounds(region).expect("bounds");
-        let cheap = s.higher_derivative_bounds(region).expect("bounds");
-        let pairs = tight
-            .third
-            .iter()
-            .zip(&cheap.third)
-            .chain(tight.fourth.iter().zip(&cheap.fourth));
-        for (t, c) in pairs {
-            assert!(
-                t.value() <= c.value(),
-                "{region:?}: the tight bound {t:?} above the cheap {c:?}"
-            );
-        }
+        check_tight_not_above_cheap(&s, region);
     }
-    assert_eq!(s.tight_higher_derivative_bounds(wide), s.higher_derivative_bounds(wide));
     let tight = s.tight_higher_derivative_bounds(small).expect("bounds");
     let cheap = s.higher_derivative_bounds(small).expect("bounds");
     // ∂v³ S and ∂v⁴ S: the entries 0 of the third and the fourth order.

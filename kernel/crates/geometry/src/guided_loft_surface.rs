@@ -1112,8 +1112,8 @@ enum HigherOrders {
     Symmetric,
     /// The orders 2 and 3 in the centred form ([`Range::centred_coordinates`]), their values at the middle m of the
     /// range within the bound of the next order times the reach from m (the mean value theorem), met with the
-    /// symmetric range; the fourth symmetric, for
-    /// want of a bound of the fifth. As in the Taylor patches, the error of the evaluation at the middle is not added.
+    /// symmetric range; the fourth symmetric, for want of a bound of the fifth. As in the Taylor patches, the error of
+    /// the evaluation at the middle is not added.
     ///
     /// Decision: centred for the enclosures of the derivatives of the surface
     /// ([`GuidedLoftSurface::derivative_enclosures`]), which narrow with the region only so; symmetric for its cheap

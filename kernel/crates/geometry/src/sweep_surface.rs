@@ -943,12 +943,16 @@ impl SweepMotion {
     ///
     /// Decision: the centred form for P″ … P⁽⁴⁾. Symmetric about 0 from their bounds alone they made the derivatives
     /// of ω large where ω is constant (a circular spine), and the bounds of ∂vᵏ S of a twisted ring 80 times the
-    /// measured; centred they fall with the width of the range to the values at its middle.
+    /// measured; centred they fall with the width of the range to the values at its middle. Formed here from the
+    /// value at the middle and `higher`, not taken from the enclosures of the spine ([`Curve::derivative_enclosures`]):
+    /// the caller holds the bounds of P″ … P⁽⁵⁾ already, which those would compute again, and they meet P′ with its
+    /// centred form too, which would change the bounds the search takes.
     fn angular_velocity_bounds(&self, v0: f64, v1: f64, higher: [UpperBound; 4]) -> [UpperBound; 4] {
         let d = self.spine.derivative_box(v0, v1);
         let first = std::array::from_fn(|k| Range::new(d.min.component(k), d.max.component(k)));
-        let middle = v0 + (v1 - v0) / 2.0;
-        let reach = Range::new(v0, v1).reach_from(middle);
+        let range = Range::new(v0, v1);
+        let middle = range.middle();
+        let reach = range.reach_from(middle);
         let at = self.spine.derivatives(middle, 3);
         let fourth = self.spine.fourth_derivative(middle);
         // P⁽ᵏ⁾ for k = 2, 3, 4: centred where its value at the middle and the bound of the next order are known.

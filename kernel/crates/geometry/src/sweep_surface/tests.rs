@@ -618,6 +618,16 @@ const SPINE_KNOT: f64 = 0.5;
 /// How far the regions beside the knot of the spine end before it or start after it.
 const BESIDE_THE_KNOT: f64 = 0.01;
 
+/// How far the regions about the knot of the spine reach from it: within its two spans.
+const ABOUT_THE_KNOT: f64 = 0.2;
+
+/// The range of u of the regions of the tests of the enclosures: within the profiles of the sweeps of the tests.
+const PROFILE_RANGE: (f64, f64) = (0.5, 1.1);
+
+/// How far the regions of the test of the shrinking enclosures reach in v from the place of each sweep: within the
+/// spans of the NURBS spine, whose knot ([`SPINE_KNOT`]) a difference quotient must not straddle.
+const ABOUT_THE_PLACE: f64 = 0.15;
+
 #[test]
 fn a_sweep_has_no_enclosures_across_a_jump_of_the_third_derivative_of_its_spine_and_has_them_beside_it() {
     // Every sweep along the NURBS spine: over a region across its knot, where the third derivative of the spine and
@@ -631,12 +641,15 @@ fn a_sweep_has_no_enclosures_across_a_jump_of_the_third_derivative_of_its_spine_
         .collect();
     assert_eq!(along.len(), 6, "a ring and an oblique profile, three twists each");
     for s in along {
-        let (u0, u1) = (0.5, 1.1);
-        let across = Box2::new(Vec2::new(u0, SPINE_KNOT - 0.2), Vec2::new(u1, SPINE_KNOT + 0.2));
+        let (u0, u1) = PROFILE_RANGE;
+        let across = Box2::new(
+            Vec2::new(u0, SPINE_KNOT - ABOUT_THE_KNOT),
+            Vec2::new(u1, SPINE_KNOT + ABOUT_THE_KNOT),
+        );
         assert_eq!(s.derivative_enclosures(across), None, "{s}");
         for (v0, v1) in [
-            (SPINE_KNOT - 0.2, SPINE_KNOT - BESIDE_THE_KNOT),
-            (SPINE_KNOT + BESIDE_THE_KNOT, SPINE_KNOT + 0.2),
+            (SPINE_KNOT - ABOUT_THE_KNOT, SPINE_KNOT - BESIDE_THE_KNOT),
+            (SPINE_KNOT + BESIDE_THE_KNOT, SPINE_KNOT + ABOUT_THE_KNOT),
         ] {
             check_derivative_enclosures(&s, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)), 4);
         }
@@ -647,11 +660,12 @@ fn a_sweep_has_no_enclosures_across_a_jump_of_the_third_derivative_of_its_spine_
 fn the_enclosures_of_the_derivatives_hold_them_by_sign_and_shrink_with_the_region() {
     // Every sweep of the tests and the twisted ring: the enclosures hold the derivatives over a region and its
     // quarters, and those up to the third order shrink with the region (those of the fourth keep the width of the
-    // bound of the fifth derivative of the spine, which nothing centres). The region lies within the spans of the
-    // NURBS spine, whose knot at 0.5 a difference quotient must not straddle.
+    // bound of the fifth derivative of the spine, which nothing centres).
     let mut surfaces: Vec<(SweepSurface, f64)> = sweeps();
     surfaces.push((crate::approximation_tests::twisted_ring(), 1.0));
+    let (u0, u1) = PROFILE_RANGE;
     for (s, at) in surfaces {
-        check_enclosures_shrink(&s, Box2::new(Vec2::new(0.5, at - 0.15), Vec2::new(1.1, at + 0.15)), 3);
+        let region = Box2::new(Vec2::new(u0, at - ABOUT_THE_PLACE), Vec2::new(u1, at + ABOUT_THE_PLACE));
+        check_enclosures_shrink(&s, region, 3);
     }
 }

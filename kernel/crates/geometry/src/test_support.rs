@@ -742,19 +742,41 @@ pub(crate) fn check_derivative_enclosures(s: &impl SurfaceEval, region: Box2, th
         .fold(0.0, f64::max)
 }
 
+/// The tight bounds of the higher derivatives of `s` over `region` ([`SurfaceEval::tight_higher_derivative_bounds`])
+/// are never above the cheap ones ([`SurfaceEval::higher_derivative_bounds`]), entry by entry.
+pub(crate) fn check_tight_not_above_cheap(s: &impl SurfaceEval, region: Box2) {
+    let tight = s.tight_higher_derivative_bounds(region).expect("bounds");
+    let cheap = s.higher_derivative_bounds(region).expect("bounds");
+    let pairs = tight
+        .third
+        .iter()
+        .zip(&cheap.third)
+        .chain(tight.fourth.iter().zip(&cheap.fourth));
+    for (t, c) in pairs {
+        assert!(
+            t.value() <= c.value(),
+            "{region:?}: the tight bound {t:?} above the cheap {c:?}"
+        );
+    }
+}
+
 /// The enclosures hold the derivatives ([`check_derivative_enclosures`]) over `region` and over its quarters towards
 /// its middle, [`ENCLOSURE_QUARTERINGS`] times, and the widest of them falls to at most [`ENCLOSURE_FALL`] of itself
-/// per quartering: they shrink with the region to the values at a point. Those of the orders 1 to `through`: a type
-/// whose highest order is built from bounds of lengths that nothing centres (the sweep, whose fourth takes the fifth
-/// derivative of the spine symmetric about 0) passes 3.
+/// per quartering: they shrink with the region to the values at a point. Over each region the tight bounds are never
+/// above the cheap ones ([`check_tight_not_above_cheap`]). Those of the orders 1 to `through`: a type
+/// whose highest order is built from bounds of lengths that nothing centres passes 3: the sweep, whose fourth takes
+/// the fifth derivative of the spine symmetric about 0; the loft and the guided loft, whose fourth takes that of their
+/// sections or guides symmetric, for want of a bound of the fifth.
 pub(crate) fn check_enclosures_shrink(s: &impl SurfaceEval, region: Box2, through: usize) {
     let mut region = region;
     let mut before = check_derivative_enclosures(s, region, through);
+    check_tight_not_above_cheap(s, region);
     for _ in 0..ENCLOSURE_QUARTERINGS {
         let c = region.center();
         let half = Vec2::new((region.max.x - region.min.x) / 4.0, (region.max.y - region.min.y) / 4.0);
         region = Box2::new(c - half, c + half);
         let width = check_derivative_enclosures(s, region, through);
+        check_tight_not_above_cheap(s, region);
         assert!(
             width <= ENCLOSURE_FALL * before,
             "the enclosures over a quarter, {width}, against {before}"

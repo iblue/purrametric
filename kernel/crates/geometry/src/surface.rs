@@ -1808,8 +1808,8 @@ mod tests {
         ];
         let mut exact_checked = 0;
         for k in 1..=EXACT_CONE_ANGLES {
-            let half_angle = f64::from(k) * 0.01;
-            let cone = Surface::Cone(Cone::new(axes, 3.0, half_angle));
+            let half_angle = f64::from(k) * EXACT_CONE_ANGLE_STEP;
+            let cone = Surface::Cone(Cone::new(axes, EXACT_CONE_RADIUS, half_angle));
             let implicit = cone.implicit().expect("a half cone");
             let mut ranges = [Range::point(0.0); LEVEL_POINTS];
             let mut precise = [Dd::constant(0.0); LEVEL_POINTS];
@@ -1829,8 +1829,23 @@ mod tests {
         assert!(exact_checked > 0, "the piece lies on the half of the cones");
     }
 
-    /// The half angles, in hundredths of a radian, of the cones whose levels the exact case checks: up to 1.5.
+    /// The number of half angles, every [`EXACT_CONE_ANGLE_STEP`], of the cones whose levels the exact case checks:
+    /// up to 1.5, short of a right angle.
     const EXACT_CONE_ANGLES: i32 = 150;
+
+    /// The step of the half angles of the cones of the exact case, a hundredth of a radian.
+    const EXACT_CONE_ANGLE_STEP: f64 = 0.01;
+
+    /// The radius of the cones of the exact case at their reference plane: of the size of the points of the piece.
+    const EXACT_CONE_RADIUS: f64 = 3.0;
+
+    /// A place far from the origin, whose unit in the last place, about 1.2·10⁻¹⁰, lies above the lengths of short
+    /// lines there.
+    const FAR_PLACE: f64 = 1e6;
+
+    /// The length of a short line at [`FAR_PLACE`]: below half its unit in the last place, so that the place plus the
+    /// length rounds to the place.
+    const SHORT_LENGTH: f64 = 1e-12;
 
     #[test]
     fn the_region_about_a_line_stays_on_one_side_of_a_joint_and_in_the_domain() {
