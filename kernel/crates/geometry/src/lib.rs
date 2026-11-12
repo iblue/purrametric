@@ -51,6 +51,7 @@ mod approximation;
 mod approximation_tests;
 mod bernstein;
 mod blend;
+mod blend_build;
 mod blend_folds;
 mod blend_surface;
 mod blend_trace;
@@ -112,10 +113,12 @@ pub use blend::{
     BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law, NormalSide, Sample,
     SectionThroughError, SupportFoot, SupportSide, Symmetry,
 };
+pub use blend_build::BLEND_MARCH_HALVINGS;
 pub use blend_surface::{
-    ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BLEND_MARCH_HALVINGS, BlendRunOuts, BlendStart,
-    BlendSurface, BlendSurfaceError, CARRIED_CONTACT_ACCURACY, CHORD_PLACE_REACH, CrossSection, SectionCircle,
-    SectionFit, SectionPoint, TUBE_CONE_HALVINGS, TUBE_PROOF_HALVINGS,
+    ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BlendBuild, BlendCourse, BlendData, BlendDefinition,
+    BlendRunOuts, BlendStart, BlendSurface, BlendSurfaceError, CARRIED_CONTACT_ACCURACY, CHORD_PLACE_REACH,
+    CrossSection, RunOutSection, SectionCircle, SectionFit, SectionPoint, SectionSolution, TUBE_CONE_HALVINGS,
+    TUBE_PROOF_HALVINGS,
 };
 pub use chart::{CHART_PIECES, Chart, ChartAxis};
 pub use circle::Circle;

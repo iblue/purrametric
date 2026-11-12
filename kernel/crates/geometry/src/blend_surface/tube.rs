@@ -493,7 +493,7 @@ impl BlendSurface {
     /// Decision: a proof over balls and bounds of the fit, not the tube distance sampled on the surface. The tube
     /// distance is zero on the surface where the proof holds and below zero where it does not, and a sample shows only
     /// what it hits: two parts of the curve that come near each other over a millimetre overlap there only. Rejected:
-    /// the band of a fold alone ([`BlendSurface::band_folds`]), which sees the local fold but not two far parts of
+    /// the band of a fold alone ([`BlendSurface::band_folds_with`]), which sees the local fold but not two far parts of
     /// the curve, and only at the knots.
     ///
     /// Decision: only the surface within `space`, the space a search covers; a search region of a blend may span its

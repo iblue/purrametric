@@ -1,0 +1,382 @@
+//! The build of the data of a blend surface: the exact cross sections (the Newton of the system of four unknowns,
+//! [`system`]), the march along the edge and the limits at the run-outs ([`run_out`]), and the fit of the cross
+//! sections in chunks ([`chunks`], [`section`]); what the evaluation of the surface does not do.
+//!
+//! The build reads the definition and the data built so far through the seam of the blend surface
+//! ([`BlendDefinition`], [`BlendData`], [`BlendCourse`]) and hands its results to it ([`BlendBuild`],
+//! [`BlendSurface::with_chunks`]); it holds both during its work in [`Build`].
+
+use std::cmp::Ordering;
+use std::sync::Arc;
+
+use pm_numerics::{
+    Comparison, Placement, Range, SolveError, Vec3, compare_exact, compare_parameters, cos, same_parameter, sin,
+};
+
+use crate::blend::{BlendSection, BlendSupport, ContactPoint, SupportSide};
+use crate::blend_surface::{
+    BlendBuild, BlendCourse, BlendData, BlendDefinition, BlendStart, BlendSurface, BlendSurfaceError, CrossSection,
+};
+use crate::curve::{Continuation, Curve};
+use crate::domain::DomainLimit;
+use crate::pcurve::PCurve;
+
+mod blended;
+mod chunks;
+mod run_out;
+mod section;
+mod support;
+mod system;
+
+pub use system::BLEND_MARCH_HALVINGS;
+
+#[cfg(test)]
+mod seam_tests;
+
+#[cfg(test)]
+pub(crate) use chunks::nearest_solution;
+#[cfg(test)]
+pub(crate) use support::SupportPoint;
+
+/// A blend surface as its build reads it: the definition and the data so far, of a build before its core
+/// ([`BlendBuild`]) or of a surface ([`BlendSurface`]). Carries the steps of the build.
+///
+/// Invariant: `data` are those of `definition`. Established by [`Build::of`] and [`Build::of_surface`], which take
+/// both from one build or one surface.
+///
+/// # Cost
+/// Two pointers, `Copy`.
+#[derive(Clone, Copy)]
+pub(crate) struct Build<'s> {
+    definition: &'s BlendDefinition,
+    data: &'s BlendData,
+}
+
+impl<'s> Build<'s> {
+    /// The build `build` before its core.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn of(build: &'s BlendBuild) -> Build<'s> {
+        Build {
+            definition: build.definition(),
+            data: build.data(),
+        }
+    }
+
+    /// The surface `surface`, for a cross section of it or a chunk beyond its data.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn of_surface(surface: &'s BlendSurface) -> Build<'s> {
+        Build {
+            definition: surface.definition(),
+            data: surface.data(),
+        }
+    }
+
+    /// The edge as the cross sections read it: its curve, continued beyond the ends of its data where a continuation
+    /// is given.
+    ///
+    /// # Cost
+    /// O(1).
+    fn course(&self) -> BlendCourse<'s> {
+        BlendCourse::of(self.definition, self.data)
+    }
+}
+
+impl BlendSurface {
+    /// The blend surface between `left` and `right` along `edge`, whose face lies over [t0, t1], its first cross
+    /// section found at `start` ([`BlendStart`]). Checks that there is a cross section at every t of [t0, t1] by
+    /// building the chunk of the fit over it.
+    ///
+    /// # Preconditions
+    /// t0 < t1; the left support lies at negative place on the cross section at the start (see [`SupportSide`]); a
+    /// start at a cross section lies at t0 or t1; a start between run-outs strictly between them. A support may be a
+    /// surface or a curve on the surface of a face ([`BlendSupport`]).
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] at the first t where there is no cross section;
+    /// [`BlendSurfaceError::Unsupported`] for a chamfer whose offsets vary, or that lies on a curve or runs out: its
+    /// cross section has no meaning where a support is a line in it, and a chord without a width has no cross section.
+    ///
+    /// # Cost
+    /// The fit over [t0, t1] ([`BlendSurface::fit_over`]): a few Newton solves of the system of four unknowns per node
+    /// and per check, one of each per span; for a course that is not constant the arc length of the edge.
+    pub fn new(
+        left: BlendSupport,
+        right: BlendSupport,
+        section: Arc<BlendSection>,
+        edge: Curve,
+        t0: f64,
+        t1: f64,
+        start: BlendStart,
+    ) -> Result<BlendSurface, BlendSurfaceError> {
+        BlendSurface::new_continued(left, right, section, edge, (t0, t1), start, None)
+    }
+
+    /// [`BlendSurface::new`] along an edge that `continuation` continues beyond the ends of the data of its curve (the
+    /// data of an intersection, bounded where they end): the cross sections there, of the range or of an extension
+    /// ([`BlendSurface::extended`]), lie along the pieces it gives, which the surface keeps with its data. The
+    /// definition holds the edge as built: the surface is the same (==, its hash) whatever it was extended to.
+    ///
+    /// Decision: the continuation is part of the data, not of the definition. A blend of an intersection edge beyond
+    /// its end is the same surface as the one over the edge alone; the pieces beyond follow from the definition alone,
+    /// each up to an end it fixes (the end of [t0, t1], the outer ends of the chunks), so that a wider window keeps the
+    /// bits of a narrower one, stepwise as at once. Rejected: an edge curve joined with its continuation in the
+    /// definition, whose surface would differ with every reach someone asked for.
+    ///
+    /// # Preconditions
+    /// As for [`BlendSurface::new`]; `continuation` continues `edge`, and its answers depend on the edge alone: two
+    /// continuations of the same edge give the same pieces for the same questions, whatever was asked of them before.
+    /// The data over a place and the arc length beyond the data of the edge rest on this.
+    ///
+    /// # Errors
+    /// As for [`BlendSurface::new`]; [`BlendSurfaceError::NoSection`] also where the edge cannot be continued up to an
+    /// end of [t0, t1].
+    ///
+    /// # Cost
+    /// As for [`BlendSurface::new`], and the pieces of the continuation over [t0, t1] beyond the data of the edge.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the parameters of a blend surface, its start and what continues its edge"
+    )]
+    pub fn new_continued(
+        left: BlendSupport,
+        right: BlendSupport,
+        section: Arc<BlendSection>,
+        edge: Curve,
+        (t0, t1): (f64, f64),
+        start: BlendStart,
+        continuation: Option<Arc<dyn Continuation>>,
+    ) -> Result<BlendSurface, BlendSurfaceError> {
+        let definition = BlendDefinition::new(left, right, section, edge, (t0, t1), start)?;
+        let mut build = BlendBuild::new(definition, continuation)?;
+        if let BlendStart::RunOuts(r) = start {
+            for (k, end) in r.ends.iter().enumerate() {
+                if let Some(seeds) = end
+                    && Build::of(&build).offset_collapses(if k == 0 { t0 } else { t1 }, *seeds)
+                {
+                    return Err(BlendSurfaceError::NoSection(if k == 0 { t0 } else { t1 }));
+                }
+            }
+            let first = Build::of(&build)
+                .first()
+                .map_err(|_| BlendSurfaceError::NoSection(r.start.0))?;
+            for (k, end) in r.ends.iter().enumerate() {
+                if let Some(seeds) = end {
+                    let limit = Build::of(&build).run_out_section(k, *seeds, first);
+                    build.set_run_out(
+                        k,
+                        limit.map_err(|_| BlendSurfaceError::NoSection(if k == 0 { t0 } else { t1 }))?,
+                    );
+                }
+            }
+        }
+        let core = Build::of(&build).core().map_err(BlendSurfaceError::NoSection)?;
+        Ok(build.finished(core))
+    }
+
+    /// The surface over the window [w0, w1] of u, as far as its cross sections reach: a new value with every chunk of
+    /// this one, and on each side where the window reaches beyond the end of the data the next chunks up to the first
+    /// that holds the end of the window, each whole, at the end the definition fixes for it ([`Self::chunk_end`]), and
+    /// joined C2 to the chunk before ([`Self::chunk`]). The data so reach the window or beyond it. An end at which the
+    /// data end for a reason of their own ([`DomainLimit`]) stays where it is, and so do the data of a closed edge,
+    /// which repeat. This surface itself where the window asks nothing beyond its data. The extension of whoever needs
+    /// the surface beyond its data, who names the window: the surface itself never grows.
+    ///
+    /// The result follows from the definition and the window alone, whatever was extended before: a surface extended
+    /// to a window and then to a wider one is the surface extended to the wider one at once, and two extensions of one
+    /// surface have the same bits wherever both have data (see the module for the decision).
+    ///
+    /// Decision: the chunks double in length outwards. A fit that fails towards a fold of the path of the centre then
+    /// fails in the outermost chunk only, which [`Self::shortened`] shortens at the cost of a few fits of its own
+    /// length: one chunk over the whole stretch beyond the edge fitted the round of r = 55 of a rim that passes under a
+    /// cylinder up to 18.9 before a fold 37.8 beyond the edge, with 11,781 exact cross sections, the feature 75 ms
+    /// slower than with the doubling chunks. Rejected: chunks of a fixed length, which take as many fits for a reach of
+    /// many lengths of the edge as the doubling takes doublings.
+    ///
+    /// # Preconditions
+    /// w0 ≤ w1, both finite, and so is the end of the chunk that holds each: it lies within twice the reach of the
+    /// window beyond [t0, t1] and a quarter of its length.
+    ///
+    /// # Cost
+    /// The fit of each new chunk ([`Self::chunk`]), up to twice the stretch the window reaches beyond the data and a
+    /// quarter of [t0, t1]; a copy of the pointers to the chunks. O(1) where the window asks nothing beyond the data.
+    pub fn extended(&self, w0: f64, w1: f64) -> BlendSurface {
+        assert!(
+            w0.is_finite()
+                && w1.is_finite()
+                && compare_exact(w0, w1, "the ends of a window as given") != Ordering::Greater,
+            "a blend surface is extended to a finite window, got [{w0}, {w1}]"
+        );
+        if self.is_closed() {
+            return self.clone();
+        }
+        let build = Build::of_surface(self);
+        let mut chunks = self.data().chunks().to_vec();
+        let (mut core, mut ends) = (self.data().core(), self.data().ends());
+        for (k, wanted) in [w0, w1].into_iter().enumerate() {
+            let ahead = k == 1;
+            while ends[k] == Some(DomainLimit::EndOfData) {
+                let outermost = if ahead { chunks.last() } else { chunks.first() }
+                    .expect("the data of a blend surface hold its core")
+                    .clone();
+                let end = if ahead { outermost.hi() } else { outermost.lo() };
+                // A window that ends within the parameter resolution of the end of the data asks nothing beyond it.
+                let beyond = match compare_parameters(wanted, end) {
+                    Comparison::Greater => ahead,
+                    Comparison::Less => !ahead,
+                    Comparison::Within => false,
+                };
+                if !beyond {
+                    break;
+                }
+                let index = if ahead { chunks.len() - core } else { core + 1 };
+                // Where the course of the edge ends at the end of the data, the data end with its reason: the end of
+                // the data of the edge where nothing continues it, or why its continuation does not go on.
+                let course = if ahead {
+                    build.course().domain(end, self.definition().chunk_end(ahead, index))
+                } else {
+                    build.course().domain(self.definition().chunk_end(ahead, index), end)
+                };
+                let reach = course.range.map(|r| if ahead { r.hi() } else { r.lo() });
+                if reach.is_none_or(|r| same_parameter(r, end)) {
+                    ends[k] = Some(if ahead { course.end } else { course.start }.unwrap_or(DomainLimit::NoSection));
+                    break;
+                }
+                match build.chunk(ahead, &outermost, self.definition().chunk_end(ahead, index)) {
+                    Some(chunk) => {
+                        ends[k] = Some(chunk.limit().unwrap_or(DomainLimit::EndOfData));
+                        if ahead {
+                            chunks.push(Arc::new(chunk));
+                        } else {
+                            chunks.insert(0, Arc::new(chunk));
+                            core += 1;
+                        }
+                    }
+                    None => ends[k] = Some(DomainLimit::NoSection),
+                }
+            }
+        }
+        if chunks.len() == self.data().chunks().len() && ends == self.data().ends() {
+            return self.clone();
+        }
+        self.with_chunks(chunks, core, ends)
+    }
+
+    /// The exact cross section at u, in the space of the definition: Newton from the fitted contact points; beyond an
+    /// end of the data where the window ends ([`DomainLimit::EndOfData`]), marched from the cross section at that end
+    /// through the breaks of the edge ([`Self::march_breaks`]), as the fit of an extension would march, without
+    /// fitting. None where the blended edge is not defined at u ([`CurveEval::domain`]): the system of the cross
+    /// section holds the point of the edge at u; none beyond an end of the data with another limit, where the cross
+    /// sections end.
+    ///
+    /// Why: callers ask at a place found from a length along the edge, which can lie beyond the end of its curve. The
+    /// round of bug report 2026-11-01-233828 measured how far its contact curves run beyond the end of its edge, a
+    /// branch of an intersection curve, at u = −202 beyond the reach of that branch, and its evaluation aborted. And
+    /// the operation measures the reach of the contact curves beyond the edge before it names the window
+    /// ([`Self::extended`]).
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] if there is none at u, also where the edge is not defined at u or u lies beyond
+    /// an end of the data where the cross sections end, or the march there stops.
+    ///
+    /// # Cost
+    /// The domain of the edge at u (for an intersection curve its tracing up to u, on first use), then one Newton;
+    /// beyond the data a march and a cross section per break of the edge up to u.
+    pub fn section_at(&self, u: f64) -> Result<CrossSection, BlendSurfaceError> {
+        let build = Build::of_surface(self);
+        if build.course().domain(u, u).range.is_none() {
+            return Err(BlendSurfaceError::NoSection(u));
+        }
+        let (lo, hi) = self.data_range();
+        let at = if self.is_closed() {
+            Placement::Within
+        } else {
+            Range::new(lo, hi).holds(u)
+        };
+        let solved = match at {
+            Placement::Within => {
+                let fitted = self.fitted_point(u);
+                build.solve(u, [fitted.left.x, fitted.left.y, fitted.right.x, fitted.right.y])
+            }
+            Placement::Before | Placement::Beyond => {
+                let ahead = at == Placement::Beyond;
+                if self.data().ends()[usize::from(ahead)] != Some(DomainLimit::EndOfData) {
+                    return Err(BlendSurfaceError::NoSection(u));
+                }
+                let end = if ahead { hi } else { lo };
+                let fitted = self.fitted_point(end);
+                let start = build
+                    .solve(end, [fitted.left.x, fitted.left.y, fitted.right.x, fitted.right.y])
+                    .map_err(|_| BlendSurfaceError::NoSection(u))?;
+                let breaks = if ahead {
+                    build.course().spans(end, u)
+                } else {
+                    build.course().spans(u, end)
+                };
+                match build.march_breaks(&breaks, start) {
+                    (marched, None) => Ok(marched[marched.len() - 1]),
+                    (_, Some(_)) => Err(SolveError::NotConverged),
+                }
+            }
+        };
+        solved
+            .and_then(|s| build.cross_section(&s))
+            .map_err(|_| BlendSurfaceError::NoSection(u))
+    }
+
+    /// The exact point at (u, v), for checks and for building the fit: the cross section at u from the system, the
+    /// point at v on its circle, mapped with the placement.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] if there is no cross section at u.
+    pub fn exact(&self, u: f64, v: f64) -> Result<Vec3, BlendSurfaceError> {
+        let c = self.section_at(u)?;
+        if self.is_chord() {
+            return Ok(self.placement().apply_point(c.centre + c.x * v));
+        }
+        Ok(self.placement().apply_point(c.centre + c.x * cos(v) + c.y * sin(v)))
+    }
+
+    /// The contact point with a support at u: in space (with the placement), on the support and on the blend.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] if there is no cross section at u.
+    pub fn contact(&self, u: f64, side: SupportSide) -> Result<ContactPoint, BlendSurfaceError> {
+        let c = self.section_at(u)?;
+        let point = c.contacts[side.index()];
+        Ok(ContactPoint {
+            position: self.placement().apply_point(point.position),
+            ..point
+        })
+    }
+
+    /// The first knot of the fit in [u0, u1] at which the band between the contact points does not move forward
+    /// everywhere ([`BlendSurface::band_folds_with`]), with the exact cross sections of [`Self::section_at`].
+    ///
+    /// # Cost
+    /// Per knot an exact cross section and the first derivatives of the fit.
+    pub fn band_folds(&self, u0: f64, u1: f64) -> Option<f64> {
+        self.band_folds_with(u0, u1, |u| self.section_at(u))
+    }
+
+    /// The contact curve with the support `side` in the parameter plane of the blend over [u0, u1], and on the support,
+    /// with their deviation ([`BlendSurface::contact_pcurves_with`]), fitted through the exact contact points of
+    /// [`Self::contact`] where the fit of the cross sections does not carry them accurately enough.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] where a cross section is missing or a fit does not converge.
+    ///
+    /// # Cost
+    /// As for [`BlendSurface::contact_pcurves_with`].
+    pub fn contact_pcurves(
+        &self,
+        side: SupportSide,
+        u0: f64,
+        u1: f64,
+    ) -> Result<(PCurve, PCurve, f64), BlendSurfaceError> {
+        self.contact_pcurves_with(side, u0, u1, |u| self.contact(u, side))
+    }
+}

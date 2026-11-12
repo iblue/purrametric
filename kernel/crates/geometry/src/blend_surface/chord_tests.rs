@@ -8,7 +8,7 @@ use pm_numerics::{LINEAR_RESOLUTION, TARGET_DIVISOR, Vec2, Vec3};
 
 use super::tests::seeds;
 use super::*;
-use crate::blend::{Blended, NormalSide, Sample};
+use crate::blend::{Blended, Law, NormalSide, Sample};
 use crate::circle::Circle;
 use crate::cone::Cone;
 use crate::cylinder::Cylinder;

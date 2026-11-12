@@ -1,12 +1,12 @@
-//! The course of the edge of a blend surface ([`Course`]): its curve as built, and beyond an end of the data of that
-//! curve the pieces that continue it ([`ContinuedPieces`]), read as one curve by the cross sections. The pieces end
-//! where the chunks of the fit do ([`ChunkEnds`]), so that they follow from the definition alone.
+//! The course of the edge of a blend surface ([`BlendCourse`]): its curve as built, and beyond an end of the data of
+//! that curve the pieces that continue it ([`ContinuedPieces`]), read as one curve by the cross sections. The pieces
+//! end where the chunks of the fit do ([`ChunkEnds`]), so that they follow from the definition alone.
 
 use std::cmp::Ordering;
 
 use pm_numerics::{Comparison, SolveError, Vec3, compare_exact, compare_parameters};
 
-use super::{BlendSurface, chunk_end_of};
+use super::{BlendData, BlendDefinition, chunk_end_of};
 use crate::continued::{ContinuedPieces, Holder, PieceEnds};
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER};
@@ -14,9 +14,9 @@ use crate::domain::CurveDomain;
 use crate::eval::CurveEval;
 
 /// The ends of the pieces of the continuation of the edge of a blend surface over [t0, t1]: the end of [t0, t1], then
-/// the outer ends of the chunks of its fit ([`BlendSurface::chunk_end`]).
+/// the outer ends of the chunks of its fit ([`BlendDefinition::chunk_end`]).
 ///
-/// Invariant: `t0` < `t1`, the range of the surface. Established by [`BlendSurface::new_continued`].
+/// Invariant: `t0` < `t1`, the range of the surface. Established by [`super::BlendBuild::new`].
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ChunkEnds {
     pub(super) t0: f64,
@@ -43,38 +43,52 @@ impl PieceEnds for ChunkEnds {
 }
 
 /// The edge of a blend surface as the cross sections read it: the curve as built within the data of its curve, the
-/// pieces of its continuation beyond them, where its creator gave one.
-pub(super) struct Course<'s> {
-    surface: &'s BlendSurface,
+/// pieces of its continuation beyond them, where its creator gave one. A view of a definition and its data, which the
+/// evaluation and the build of the data read alike.
+///
+/// Invariant: the pieces are those of the data of the definition of the edge. Established by [`BlendCourse::of`].
+///
+/// # Cost
+/// Two pointers, `Copy`; the pieces of the continuation are built on first use and kept with the data.
+#[derive(Clone, Copy)]
+pub struct BlendCourse<'s> {
+    edge: &'s Curve,
+    beyond: Option<&'s ContinuedPieces<ChunkEnds>>,
 }
 
-impl<'s> Course<'s> {
-    /// The course of the edge of `surface`.
-    pub(super) fn of(surface: &'s BlendSurface) -> Course<'s> {
-        Course { surface }
+impl<'s> BlendCourse<'s> {
+    /// The course of the edge of `definition` with the continuation its data hold.
+    ///
+    /// # Preconditions
+    /// `data` are those of `definition` (of a surface of it, or of its build).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn of(definition: &'s BlendDefinition, data: &'s BlendData) -> BlendCourse<'s> {
+        BlendCourse {
+            edge: &definition.edge,
+            beyond: data.beyond.as_deref(),
+        }
     }
 
     fn edge(&self) -> &'s Curve {
-        &self.surface.definition.edge
+        self.edge
     }
 
     /// The pieces beyond the data where a continuation is given and [t0, t1] reaches past the data by more than the
     /// parameter resolution at an end where they end with [`crate::DomainLimit::EndOfData`]; empty where the edge
     /// answers alone.
     fn continued(&self, t0: f64, t1: f64) -> Option<&'s ContinuedPieces<ChunkEnds>> {
-        self.surface
-            .data
-            .beyond
-            .as_deref()
+        self.beyond
             .filter(|_| ContinuedPieces::<ChunkEnds>::needed(self.edge(), t0, t1))
     }
 
     /// The curve that holds `t`: the edge or a piece of its continuation.
     ///
     /// # Preconditions
-    /// t lies in the domain of the course ([`Course::domain`]).
+    /// t lies in the domain of the course ([`BlendCourse::domain`]).
     fn at(&self, t: f64) -> &'s Curve {
-        let Some(pieces) = self.surface.data.beyond.as_deref() else {
+        let Some(pieces) = self.beyond else {
             return self.edge();
         };
         match pieces.holder(self.edge(), t) {
@@ -85,29 +99,38 @@ impl<'s> Course<'s> {
     }
 
     /// The point at t.
-    pub(super) fn eval(&self, t: f64) -> Vec3 {
+    ///
+    /// # Preconditions
+    /// t lies in the domain of the course ([`BlendCourse::domain`]).
+    pub fn eval(&self, t: f64) -> Vec3 {
         self.at(t).eval(t)
     }
 
     /// The first derivative at t.
-    pub(super) fn derivative(&self, t: f64) -> Vec3 {
+    ///
+    /// # Preconditions
+    /// t lies in the domain of the course ([`BlendCourse::domain`]).
+    pub fn derivative(&self, t: f64) -> Vec3 {
         self.at(t).derivative(t)
     }
 
     /// The derivatives at t up to `order`.
-    pub(super) fn derivatives(&self, t: f64, order: usize) -> CurveDerivatives {
+    ///
+    /// # Preconditions
+    /// t lies in the domain of the course ([`BlendCourse::domain`]).
+    pub fn derivatives(&self, t: f64, order: usize) -> CurveDerivatives {
         self.at(t).derivatives(t, order)
     }
 
     /// The period of the edge; a closed edge has no ends, and no continuation.
-    pub(super) fn period(&self) -> Option<f64> {
+    pub fn period(&self) -> Option<f64> {
         self.edge().period()
     }
 
     /// The domain of the course over [t0, t1]: that of the edge, continued by the pieces where the data of the edge
     /// end ([`crate::DomainLimit::EndOfData`]), the request reaches past them by more than the parameter resolution
     /// and a continuation is given, up to where it ends with its reason.
-    pub(super) fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
+    pub fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         match self.continued(t0, t1) {
             Some(pieces) => pieces.domain(self.edge(), t0, t1),
             None => self.edge().domain(t0, t1),
@@ -119,7 +142,7 @@ impl<'s> Course<'s> {
     ///
     /// # Preconditions
     /// [t0, t1] lies in the domain of the course.
-    pub(super) fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
+    pub fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         let Some(pieces) = self.continued(t0, t1) else {
             return self.edge().spans(t0, t1);
         };
@@ -135,7 +158,7 @@ impl<'s> Course<'s> {
     ///
     /// # Errors
     /// As for [`CurveEval::length`].
-    pub(super) fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
+    pub fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
         let Some(pieces) = self.continued(t0, t1) else {
             return self.edge().length(t0, t1);
         };
@@ -151,7 +174,7 @@ impl<'s> Course<'s> {
     ///
     /// # Errors
     /// As for [`Curve::arc_length_from`].
-    pub(super) fn arc_length_from(
+    pub fn arc_length_from(
         &self,
         t0: f64,
         t: f64,
