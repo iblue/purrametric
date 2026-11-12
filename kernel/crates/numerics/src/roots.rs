@@ -274,7 +274,9 @@ impl Roots {
                 unhalved += 1;
             }
             let step = if unhalved < NEWTON_STEPS_UNHALVED {
-                better.step(lower.t, upper.t).or_else(|| other.step(lower.t, upper.t))
+                better
+                    .step(lower.t, upper.t, x)
+                    .or_else(|| other.step(lower.t, upper.t, x))
             } else {
                 None
             };
@@ -347,13 +349,19 @@ impl BracketEnd {
     /// where it lands within [`PROBE_SHARE`] times the parameter resolution of an end of the bracket (this one, for a
     /// step shorter than that, or the other one), on either side of it, the step goes to that distance inside from
     /// that end, a probe that brackets the root against the end or moves the end by it; otherwise the Newton step
-    /// where it lands inside the bracket. Empty where it lands farther outside or is not a number (a derivative of 0
-    /// or NaN).
+    /// where it lands inside the bracket. Empty where it lands farther outside, where it is not a number (a derivative
+    /// of 0 or NaN), and where it repeats the last step: from an end that the last evaluation, at `moved`, did not
+    /// move, onto the end it did move, the step that moved it, whose estimate is evaluated already.
+    ///
+    /// Decision: the repeated step is no probe. Where the derivative that the caller gives is off (an approximation
+    /// of the slope a fifth of it in a part test), the Newton step from the better end lands beyond the root, there
+    /// the other end, and the same step again lands on it; probing there crept by half the resolution to the next
+    /// halving, 37 steps where the halvings alone take 35.
     ///
     /// # Preconditions
     /// The bracket is wider than the parameter resolution ([`same_parameter`] is false), so the probes at both ends
-    /// lie strictly inside it and apart.
-    fn step(self, lower: f64, upper: f64) -> Option<f64> {
+    /// lie strictly inside it and apart; `moved` is `lower` or `upper`.
+    fn step(self, lower: f64, upper: f64, moved: f64) -> Option<f64> {
         let newton = self.newton();
         if newton.is_nan() {
             return None;
@@ -362,12 +370,14 @@ impl BracketEnd {
             lower + PROBE_SHARE * parameter_resolution_at(lower),
             upper - PROBE_SHARE * parameter_resolution_at(upper),
         );
+        // The ends compared as the values they hold: `moved` is one of them, exactly.
+        let repeats = |end: f64| end == moved && self.t != moved;
         match (
             compare_with_tolerance(newton, lower, above_lower - lower),
             compare_with_tolerance(newton, upper, upper - below_upper),
         ) {
-            (Comparison::Within, _) => Some(above_lower),
-            (_, Comparison::Within) => Some(below_upper),
+            (Comparison::Within, _) => (!repeats(lower)).then_some(above_lower),
+            (_, Comparison::Within) => (!repeats(upper)).then_some(below_upper),
             (Comparison::Greater, Comparison::Less) => Some(newton),
             (Comparison::Less, _) | (_, Comparison::Greater) => None,
         }
@@ -1041,6 +1051,34 @@ mod tests {
         let (n, found) = evaluations(f, 70.42132912129713, 70.6927779814581);
         assert!(same_parameter(found, root), "{found}");
         assert!(n <= KINK_EVALUATIONS, "{n} evaluations");
+    }
+
+    /// Ratios of the slope of f to the derivative that the caller gives: 3, where the Newton step overshoots the root
+    /// by twice its distance, the farthest short of leaving a bracket about the root, and 5.4, as in a part test (the
+    /// slope of a distance along a curve, with an approximation of its own derivative).
+    const DERIVATIVE_SHORTFALLS: [f64; 2] = [3.0, 5.4];
+
+    /// Times the evaluations of bisection alone that a search with such a derivative may take: 2. Every other step
+    /// is a Newton step that moves an end across the root, the halvings do the rest; the repeated step taken as a probe
+    /// took 2.8 times.
+    const OFF_DERIVATIVE_FACTOR: usize = 2;
+
+    #[test]
+    fn a_derivative_far_off_the_slope_costs_at_most_twice_bisection() {
+        // The Newton steps overshoot the root and land on the end the step before made; that step repeated is no
+        // probe. The bracket and the root of the part test.
+        let (root, slope) = (-0.35753903788218905, 8.9);
+        let (a, b) = (-0.3717474376909085, -0.34328313103626756);
+        for shortfall in DERIVATIVE_SHORTFALLS {
+            let f = |t: f64| (slope * (t - root), slope / shortfall);
+            let (n, found) = evaluations(f, a, b);
+            let (bisection, _) = evaluations(|t| (f(t).0, 0.0), a, b);
+            assert!(same_parameter(found, root), "{found} at {shortfall}");
+            assert!(
+                n <= OFF_DERIVATIVE_FACTOR * bisection,
+                "{n} evaluations against {bisection} by bisection at {shortfall}"
+            );
+        }
     }
 
     /// The value that the slope of the separation of two curves keeps where they run on each other in a part test:
