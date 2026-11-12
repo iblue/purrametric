@@ -9,12 +9,12 @@ use pm_geometric_algorithms::{
     IntersectionError,
 };
 use pm_geometry::{
-    Carrier, Curve, CurveContinuation, CurveEval, DomainLimit, PCurve, PCurveEval, Surface, SurfaceEval,
+    Carrier, Curve, CurveContinuation, CurveDomain, CurveEval, DomainLimit, PCurve, PCurveEval, Surface, SurfaceEval,
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SINGULAR_PIVOT, Vec2, Vec3, clamp_exact,
     classify as classify_value, compare_exact, compare_parameters, compare_with_tolerance, first_order_reach,
-    touch_zone,
+    same_parameter, touch_zone,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeRef, FaceRef, LaneRef, VertexRef};
@@ -213,6 +213,16 @@ pub(crate) fn intersect_surface(
     uv: Box2,
     tol: f64,
 ) -> Result<CurveSurfaceIntersection, IntersectionError> {
+    // Within the parameter resolution an end of the range reaches the end of a domain, which is then that end.
+    let holds = |d: CurveDomain| {
+        d.range
+            .is_some_and(|r| same_parameter(r.lo(), t0) && same_parameter(r.hi(), t1))
+    };
+    assert!(
+        holds(edge.curve().domain(t0, t1)) && edge.lanes().all(|lane| holds(lane.pcurve().domain(t0, t1))),
+        "the curve of edge {:?} and the curves of its lanes are intersected within their domains, got [{t0}, {t1}]",
+        edge.id()
+    );
     let lanes: Vec<Carrier<'_>> = edge
         .lanes()
         .map(|lane| Carrier {

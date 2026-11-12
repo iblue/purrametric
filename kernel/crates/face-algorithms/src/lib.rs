@@ -708,7 +708,7 @@ pub trait FaceAlgorithmsEdgeRef {
     ///
     /// # Parameters
     /// - `surface`: the surface to intersect with.
-    /// - `t0`: the start of the range of the curve, within the range of the edge or on its continuation.
+    /// - `t0`: the start of the range of the curve.
     /// - `t1`: the end of the range.
     /// - `uv`: the range of the parameters of `surface` to search.
     /// - `tol`: the tolerance of the intersection, in mm.
@@ -717,13 +717,15 @@ pub trait FaceAlgorithmsEdgeRef {
     /// The points and sections, as [`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_surface`] gives them.
     ///
     /// # Preconditions
-    /// Those of [`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_surface`].
+    /// [t0, t1] lies in the domain of the curve of the edge and of the curves of its lanes, within the parameter
+    /// resolution (a curve of an intersection ends with its data, and a continuation beyond them is a curve of its
+    /// own); those of [`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_surface`].
     ///
     /// # Errors
     /// As for [`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_surface`].
     ///
     /// # Cost
-    /// That of the intersection; per lane a comparison of the surfaces.
+    /// That of the intersection; the domains of the three curves; per lane a comparison of the surfaces.
     fn intersect_surface(
         self,
         surface: &Surface,

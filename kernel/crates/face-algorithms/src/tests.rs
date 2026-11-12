@@ -703,6 +703,33 @@ fn an_edge_whose_curve_is_not_where_two_faces_meet_has_no_continuation() {
 }
 
 #[test]
+fn an_edge_is_intersected_with_a_surface_only_within_the_domain_of_its_curve() {
+    // The side of data of the sheet against the plane x = 1 across it: within its data the hit at x = 1; a range
+    // beyond the data is a violated precondition, whatever the curves would give there.
+    let mut world = World::new();
+    let (_, rim) = sheet_with_a_side_of_data(&mut world);
+    let across = Surface::Plane(Plane::new(
+        Frame::new(Vec3::new(1.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel"),
+    ));
+    let uv = Box2::new(Vec2::new(-10.0, -10.0), Vec2::new(10.0, 10.0));
+    let e = world.edge(rim);
+    let x = e
+        .intersect_surface(&across, e.t0(), e.t1(), uv, LINEAR_RESOLUTION)
+        .expect("the side crosses the plane");
+    assert_eq!(x.points.len(), 1, "{x:?}");
+    assert!(x.points[0].position.dist(Vec3::new(1.0, 0.0, 0.0)) < LINEAR_RESOLUTION);
+    let beyond = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        e.intersect_surface(&across, e.t0(), e.t1() + 1.0, uv, LINEAR_RESOLUTION)
+    }));
+    let message = beyond.expect_err("a range beyond the data aborts");
+    let message = message.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(
+        message.contains("within their domains"),
+        "the precondition, not the curve: {message}"
+    );
+}
+
+#[test]
 fn a_concave_edge_bends_into_the_material() {
     // The cut edge of a box from which another one is removed: the step of an L, built as one face meeting another at
     // a hollow edge. The faces of two unit cubes stacked with an offset are enough: the edge between the top of the
