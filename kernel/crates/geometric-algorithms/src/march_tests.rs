@@ -1633,3 +1633,83 @@ fn a_piece_not_proven_in_the_domains_is_refined_and_at_the_shortest_step_ends_th
         PieceVerdict::Accepted(_)
     ));
 }
+
+/// How near the cut of [`a_piece_out_of_the_domain_is_refined_and_the_pieces_end_before_it`] comes to the end of the
+/// spine: within the target of the corrector, which converges on the end where a step crosses it.
+const GAP_WITHIN_THE_TARGET: f64 = CORRECTOR_TARGET / 10.0;
+
+/// The length of the spine of [`a_piece_out_of_the_domain_is_refined_and_the_pieces_end_before_it`].
+const SPINE_LENGTH: f64 = 10.0;
+
+#[test]
+fn a_piece_out_of_the_domain_is_refined_and_the_pieces_end_before_it() {
+    // The cylinder of radius 2 about the line y = 2, z = 8 as the circle swept along the data of that line over x in
+    // [0, 10] (u the angle, v = x), and the plane through (1 + gap + 6α, 0, 0) with the normal (1, −α, α), α = 1/(2√2),
+    // which cuts it in v = gap + 1 + cos(u + π/4): it comes within the gap of the end v = 0 of the spine, beyond which
+    // the sweep is not evaluated. Tracing from v = 1 runs past the touch both ways. Near it the exact points of the
+    // pieces come within the target of the corrector of the end, where its bounds hold them, with a rate out of the
+    // domain: a piece next to them reaches beyond the end, is not proven in the domain, is refined, and at the shortest
+    // step the pieces end at the node before it, as singular, short of the end of the guide. Every piece the branch
+    // keeps lies in the domain.
+    let origin = Vec3::new(0.0, 2.0, 8.0);
+    let points: [Vec3; PIECE_POINTS] =
+        std::array::from_fn(|k| origin + Vec3::X * (SPINE_LENGTH * k as f64 / PIECE_DEGREE as f64));
+    let spine = pm_geometry::NurbsCurve::from_c2_quintics(&[0.0, SPINE_LENGTH], &[points], None)
+        .expect("regular")
+        .bounded([DomainLimit::EndOfData; 2]);
+    let axis = Frame::new(origin, Vec3::X, Vec3::Y).expect("not parallel");
+    let sweep = Surface::Sweep(Arc::new(SweepSurface::new(
+        Curve::Circle(Circle::new(axis, 2.0)),
+        Curve::Nurbs(Arc::new(spine)),
+        Vec3::Z,
+        0.0,
+        Twist::Rate(0.0),
+    )));
+    let alpha = 1.0 / (2.0 * std::f64::consts::SQRT_2);
+    let normal = Vec3::new(1.0, -alpha, alpha).normalized().expect("not zero");
+    let cut = Frame::new(
+        Vec3::new(1.0 + GAP_WITHIN_THE_TARGET + 6.0 * alpha, 0.0, 0.0),
+        normal,
+        Vec3::Y,
+    )
+    .expect("not parallel");
+    let pair = SurfacePair::new(sweep, Surface::Plane(Plane::new(cut)), Some(Side::B));
+    // At u = π/4 the cut lies at v = 1 + gap.
+    let near = origin + Vec3::new(1.0, sqrt(2.0), sqrt(2.0));
+    let seed = pair
+        .correct(near, Vec3::X, Vec2::new(PI / 4.0, 1.0), Vec2::ZERO)
+        .expect("the seed lies on both surfaces");
+    let branch = TracedBranch::new(pair, seed, false);
+    let d = branch.domain(f64::NEG_INFINITY, f64::INFINITY);
+    let range = d.range.expect("the branch reaches beyond its seed");
+    assert_eq!(
+        (d.start, d.end),
+        (Some(DomainLimit::Singular), Some(DomainLimit::Singular))
+    );
+    let domains = [&branch.pair.a, &branch.pair.b].map(|s| s.held_at_ends(Box2::unbounded()));
+    for direction in [Direction::Ahead, Direction::Behind] {
+        // The guide runs on past the touch, the pieces end before it.
+        let last = (0..)
+            .map_while(|k| branch.chunk(direction, k))
+            .last()
+            .and_then(|c| c.nodes().last())
+            .expect("a guide has nodes");
+        let short = match direction {
+            Direction::Ahead => range.hi() < last.t,
+            Direction::Behind => range.lo() > last.t,
+        };
+        assert!(
+            short,
+            "{direction:?}: the pieces end before the guide, got {range:?} and {}",
+            last.t
+        );
+    }
+    for piece in branch.pieces(range.lo(), range.hi()) {
+        for points in &piece.spline.points {
+            assert!(
+                lies_in_domains(points, &domains),
+                "a piece of the branch out of the domain"
+            );
+        }
+    }
+}
