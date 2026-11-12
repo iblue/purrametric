@@ -105,8 +105,10 @@ impl CurveContinuation {
     /// Decision: the curves in a parameter plane lie on each other at the joint within the parameter resolution there,
     /// per coordinate. A curve shifted by a period of its surface meets the other on the same parameter line and in
     /// the same point in space, but it is another curve in the plane: joined, the curve would jump by the period
-    /// across the first knot interval of `next`. Such a pair is not the same curve, and whoever merges two edges keeps
-    /// both. Rejected for now: moving `next` by the period before the join.
+    /// across the first knot interval of `next`. Such a pair is not the same continuation, and this method moves
+    /// neither curve. A caller that knows where the curves of an object lie on the surfaces aligns `next` by whole
+    /// periods before it asks (the merge of an edge with its extension across the end of its data does, where the
+    /// sewing has moved the curves of the lanes of the edge).
     ///
     /// # Preconditions
     /// `end` < 2.
