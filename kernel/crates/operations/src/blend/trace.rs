@@ -8856,13 +8856,17 @@ impl<'w> Builder<'w> {
                     } else {
                         e.t1()
                     };
-                    let s = match target.on {
-                        CornerOn::Edge(_, s) => s,
-                        CornerOn::Vertex(_) => e.t0() + e.t1() - s_v,
-                        CornerOn::Nothing => {
-                            unreachable!("a contact curve that leaves its support along an edge has its corner on it")
-                        }
-                    };
+                    // The corner on the edge, or at its vertex at the far end from v.
+                    assert!(
+                        match target.on {
+                            CornerOn::Edge(y, _) => y == x,
+                            CornerOn::Vertex(_) => true,
+                            CornerOn::Nothing => false,
+                        },
+                        "a contact curve that leaves its support along edge {x:?} has its corner on it, got {:?}",
+                        target.on
+                    );
+                    let s = target.parameter_on(e, e.t0() + e.t1() - s_v);
                     let ascending = compare_exact(
                         s_v,
                         s,
@@ -9778,7 +9782,8 @@ impl<'w> Builder<'w> {
     /// of the edge is no affine function of u, so the curve on the blend is fitted in the parameter of the edge.
     ///
     /// # Errors
-    /// [`BlendError::CannotExtend`] if that curve cannot be fitted.
+    /// [`BlendError::CannotExtend`] if that curve cannot be fitted, or its corners bound no stretch of the edge (closer
+    /// than the parameter resolution, or across each other).
     ///
     /// # Cost
     /// A fit, with a projection onto the blend per place.
@@ -9806,6 +9811,13 @@ impl<'w> Builder<'w> {
         } else {
             ((s1, s0), [s.end, s.start])
         };
+        let failed = || BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), DomainLimit::NoSection);
+        // The corners of a segment shorter than the parameter resolution of the edge, or placed across each other by
+        // the pieces before, bound no curve on the edge.
+        match compare_parameters(range.0, range.1) {
+            Comparison::Less => {}
+            Comparison::Within | Comparison::Greater => return Err(failed()),
+        }
         // The place on the blend at the parameter x of the edge: the contact point there, found by bisection, since the
         // ball moves along the edge in one sense over a piece.
         let place = |x: f64| {
@@ -9830,7 +9842,7 @@ impl<'w> Builder<'w> {
             .blended
             .surface
             .fit_pcurve(breaks, None, place)
-            .map_err(|_| BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), DomainLimit::NoSection))?;
+            .map_err(|_| failed())?;
         let tol = larger_tolerance(floored_tolerance(e.tolerance()), off + contact.tolerance());
         // A curve of its own: another piece may roll along another stretch of the same edge.
         let [start, end] = ends.map(Some);
