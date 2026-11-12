@@ -523,13 +523,15 @@ pub(crate) fn continued_on(
     carriers: [&Carrier<'_>; 2],
     (from, target): (f64, f64),
 ) -> Result<CurveContinuation, DomainLimit> {
-    // Where the three curves are evaluated ([`CurveEval::held_range`]), up to the parameter resolution: the
-    // continuation starts with the 2-jets of the curves at `from`. An end at infinity, of an edge on a curve without an
-    // end there, lies in every range that reaches it.
+    // The three curves are evaluated at `from`, up to the parameter resolution: the continuation starts with their
+    // 2-jets there. The curve at the point itself ([`CurveEval::evaluated_at`]): the held range of a curve on a surface
+    // is proven over boxes and may stop short of an end at which the curve is evaluated. The curves of the carriers by
+    // their held ranges, which are exact. An end at infinity, of an edge on a curve without an end there, lies in
+    // every range that reaches it.
     let held = |range: Range| range.holds(from) == Placement::Within;
     assert!(
-        held(curve.held_range()) && carriers.iter().all(|c| held(c.pcurve.held_range())),
-        "a curve is continued from a parameter in the domains of it and the curves of its carriers, got {from}"
+        curve.evaluated_at(from) && carriers.iter().all(|c| held(c.pcurve.held_range())),
+        "a curve is continued from a parameter at which it and the curves of its carriers are evaluated, got {from}"
     );
     if let Some(itself) = reaching(curve, carriers, (from, target))? {
         return Ok(itself);
@@ -4801,7 +4803,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "a curve is continued from a parameter in the domains")]
+    #[should_panic(expected = "a curve is continued from a parameter at which it and the curves of its carriers")]
     fn a_continuation_from_beyond_the_end_of_the_data_is_a_violated_precondition() {
         let (branch, curve, [pa, pb]) = edge_of_data();
         let carriers = [
@@ -4815,6 +4817,49 @@ mod tests {
             },
         ];
         let _ = continued_on(&curve, [&carriers[0], &carriers[1]], (4.5, 9.0));
+    }
+
+    /// A curve on the blend of the box with its data over x in [0, 10] alone
+    /// ([`crate::surface_test_support::box_blend_without_window`]), in its parameter plane one quintic piece over t in
+    /// [0, 10] whose u reaches the end of the data, 10, at its second control point and runs along it: the boxes of its
+    /// pieces reach that end long before the curve does, so its held range stops short of t = 10. With the blend and
+    /// that curve in its parameter plane, the carrier on either side.
+    fn curve_along_the_end_of_a_blend() -> (Curve, Surface, PCurve) {
+        const U: [f64; 6] = [0.0, 10.0, 10.0, 10.0, 10.0, 10.0];
+        let blend = crate::surface_test_support::box_blend_without_window();
+        let points: [Vec2; 6] = std::array::from_fn(|k| Vec2::new(U[k], 0.3 + 0.1 * k as f64));
+        let pcurve = PCurve::Nurbs2(Arc::new(
+            pm_geometry::NurbsCurve2::from_c2_quintics(&[0.0, 10.0], &[points], None)
+                .expect("regular")
+                .bounded([DomainLimit::EndOfData; 2]),
+        ));
+        let curve = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(blend.clone(), pcurve.clone())));
+        (curve, blend, pcurve)
+    }
+
+    #[test]
+    fn a_curve_on_a_surface_is_continued_from_an_end_its_held_range_stops_short_of() {
+        // A valid call: the curve is evaluated at its end t = 10, where its held range, proven over boxes, stopped
+        // short; the precondition asks the point, not the range, and nothing aborts. The blend ends there, so nothing
+        // continues it.
+        let (curve, blend, pcurve) = curve_along_the_end_of_a_blend();
+        let carrier = Carrier {
+            surface: &blend,
+            pcurve,
+        };
+        assert_eq!(curve.held_range().holds(10.0), Placement::Beyond);
+        assert!(continued_on(&curve, [&carrier, &carrier], (10.0, 12.0)).is_err());
+    }
+
+    #[test]
+    #[should_panic(expected = "a curve is continued from a parameter at which it and the curves of its carriers")]
+    fn a_continuation_of_a_curve_on_a_surface_from_beyond_where_it_is_evaluated_is_a_violated_precondition() {
+        let (curve, blend, pcurve) = curve_along_the_end_of_a_blend();
+        let carrier = Carrier {
+            surface: &blend,
+            pcurve,
+        };
+        let _ = continued_on(&curve, [&carrier, &carrier], (10.5, 12.0));
     }
 
     #[test]

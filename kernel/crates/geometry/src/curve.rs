@@ -345,6 +345,10 @@ impl CurveEval for Curve {
     fn held_range(&self) -> Range {
         each!(self, c => c.held_range())
     }
+
+    fn evaluated_at(&self, t: f64) -> bool {
+        each!(self, c => c.evaluated_at(t))
+    }
 }
 
 /// A short description for developers (logs, traces, debuggers), e.g. `circle r=5`. Never shown to the user of the

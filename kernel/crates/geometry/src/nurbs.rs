@@ -37,8 +37,8 @@ use std::sync::Arc;
 use pm_cache::KeyedCache;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Range, SolveError,
-    Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, equal_exact,
+    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Placement, Range,
+    SolveError, Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, equal_exact,
     larger_exact, largest_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
 };
 
@@ -1639,6 +1639,11 @@ impl CurveEval for NurbsCurve {
 
     fn held_range(&self) -> Range {
         Nurbs::held_range(self)
+    }
+
+    /// The held range holding `t`: it is exact.
+    fn evaluated_at(&self, t: f64) -> bool {
+        Nurbs::held_range(self).holds(t) == Placement::Within
     }
 }
 

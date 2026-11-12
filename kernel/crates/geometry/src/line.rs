@@ -134,6 +134,11 @@ impl CurveEval for Line {
     fn held_range(&self) -> Range {
         Range::new(f64::NEG_INFINITY, f64::INFINITY)
     }
+
+    /// Always: the curve is evaluated everywhere.
+    fn evaluated_at(&self, _t: f64) -> bool {
+        true
+    }
 }
 
 impl BitHash for Line {

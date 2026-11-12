@@ -1141,6 +1141,21 @@ pub trait CurveEval {
     /// # Cost
     /// O(1).
     fn held_range(&self) -> Range;
+
+    /// Whether the curve is evaluated at `t`, up to the parameter resolution: the exact answer at a point, of which
+    /// [`CurveEval::held_range`] is a part (within the held range always true). Where the held range is exact (a line,
+    /// a circle, an ellipse, a NURBS curve), the held range holding `t`; on a curve on a surface, the curve in the
+    /// parameter plane is evaluated at `t` and its place there lies in the part of the surface that is evaluated
+    /// ([`crate::Surface::held_at_ends`]), which the held range of such a curve, proven over boxes, may leave out near
+    /// an end. The question for a precondition at one parameter, e.g. where a continuation starts.
+    ///
+    /// # Preconditions
+    /// `t` is not NaN.
+    ///
+    /// # Cost
+    /// O(1); on a curve on a surface the part of the surface that is evaluated and one evaluation of the curve in the
+    /// parameter plane.
+    fn evaluated_at(&self, t: f64) -> bool;
 }
 
 /// A curve t → (u, v) in the parameter plane of a surface.

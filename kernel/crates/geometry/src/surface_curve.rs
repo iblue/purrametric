@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, Range, SolveError, Transform, UpperBound, Vec2, Vec3, compare_exact,
+    BitHash, Box2, Box3, Comparison, Placement, Range, SolveError, Transform, UpperBound, Vec2, Vec3, compare_exact,
     compare_parameters, is_finite_range, is_sliver, larger_exact, part_at, part_bound, same_parameter, smaller_exact,
     total_order_key,
 };
@@ -820,6 +820,22 @@ impl CurveEval for SurfaceCurve {
             self.held_in(bounds)
         })
     }
+
+    /// The curve in the parameter plane is evaluated at `t` and its place lies in the part of the surface that is
+    /// evaluated ([`crate::Surface::held_at_ends`]), each coordinate up to the parameter resolution: exact at the
+    /// point, where the held range is proven over boxes.
+    fn evaluated_at(&self, t: f64) -> bool {
+        if self.pcurve.held_range().holds(t) != Placement::Within {
+            return false;
+        }
+        let bounds = self.surface.held_at_ends(Box2::unbounded());
+        if bounds.is_empty() {
+            return false;
+        }
+        let p = self.pcurve.eval(t);
+        let within = |lo: f64, hi: f64, x: f64| Range::new(lo, hi).holds(x) == Placement::Within;
+        within(bounds.min.x, bounds.max.x, p.x) && within(bounds.min.y, bounds.max.y, p.y)
+    }
 }
 
 impl BitHash for SurfaceCurve {
@@ -1294,6 +1310,7 @@ mod tests {
         ];
         for c in &in_space {
             assert_eq!(c.held_range(), unbounded, "{c}");
+            assert!(c.evaluated_at(-1e9) && c.evaluated_at(1e9), "{c}");
         }
         let in_plane = [
             PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
@@ -1315,8 +1332,19 @@ mod tests {
             .bounded([crate::DomainLimit::EndOfData; 2]);
         let on = SurfaceCurve::new(Surface::Plane(Plane::new(frame)), PCurve::Nurbs2(Arc::new(data)));
         assert_eq!(Curve::Surface(Arc::new(on.clone())).held_range(), Range::new(0.0, 5.0));
-        // Within it every point evaluates, its ends included.
+        // Within it every point evaluates, its ends included; the data in space answer at a point as their range does.
         let _ = (on.eval(0.0), on.eval(5.0));
+        let in_space = Curve::Nurbs(Arc::new(
+            crate::NurbsCurve::from_c2_quintics(
+                &[0.0, 5.0],
+                &[std::array::from_fn(|k| Vec3::new(k as f64, 0.5, 0.0))],
+                None,
+            )
+            .expect("regular")
+            .bounded([crate::DomainLimit::EndOfData; 2]),
+        ));
+        assert!(in_space.evaluated_at(0.0) && in_space.evaluated_at(5.0));
+        assert!(!in_space.evaluated_at(5.0 + BEYOND_THE_DATA) && !in_space.evaluated_at(-BEYOND_THE_DATA));
     }
     /// The round of radius 2 of the edge along x at the top of the front y = 0 and the top z = 10 of a box, with data
     /// over u = x in [0, 10] alone, where they end: beyond them it is not evaluated.
@@ -1380,6 +1408,39 @@ mod tests {
             same_parameter(box_held.min.x, lo) && same_parameter(box_held.max.x, hi),
             "{box_held:?}"
         );
+    }
+
+    /// A curve on the round of [`round_with_data_over_ten`] up to the end of its data at u = 10, in the parameter plane
+    /// one quintic piece over t in [0, 10] whose u reaches 10 at its second control point and stays there: it runs
+    /// along the end of the data, so the boxes of its pieces reach that end long before the curve does.
+    fn curve_along_the_end_of_the_round() -> SurfaceCurve {
+        const U: [f64; 6] = [0.0, 10.0, 10.0, 10.0, 10.0, 10.0];
+        let points: [Vec2; 6] = std::array::from_fn(|k| Vec2::new(U[k], 0.3 + 0.1 * k as f64));
+        let data = NurbsCurve2::from_c2_quintics(&[0.0, 10.0], &[points], None)
+            .expect("regular")
+            .bounded([crate::DomainLimit::EndOfData; 2]);
+        SurfaceCurve::new(round_with_data_over_ten(), PCurve::Nurbs2(Arc::new(data)))
+    }
+
+    #[test]
+    fn a_curve_on_a_surface_is_evaluated_up_to_an_end_its_held_range_stops_short_of() {
+        // The general case against its special one: the held range, proven over boxes, stops short of the end t = 10
+        // by more than the parameter resolution, but at the point the curve is evaluated there, and it evaluates.
+        // Beyond the end of the data it is not.
+        let on = curve_along_the_end_of_the_round();
+        let held = on.held_range();
+        assert_eq!(held.holds(10.0), Placement::Beyond, "{held:?}");
+        assert!(on.evaluated_at(held.middle()));
+        assert!(on.evaluated_at(10.0));
+        let _ = on.eval(10.0);
+        assert!(!on.evaluated_at(10.0 + BEYOND_THE_DATA));
+        // A line of the surface: the held range is exact, and the point answers as it does.
+        let line = line_along_the_round();
+        let held = line.held_range();
+        for t in [held.lo(), held.middle(), held.hi()] {
+            assert!(line.evaluated_at(t), "at {t}");
+        }
+        assert!(!line.evaluated_at(held.hi() + BEYOND_THE_DATA));
     }
 
     #[test]

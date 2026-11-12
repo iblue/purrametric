@@ -540,7 +540,8 @@ pub trait GeometricAlgorithmsCurve {
     ///
     /// # Preconditions
     /// The curve lies on the surfaces of `carriers` with their curves at its parameter; `target` lies beyond `from` by
-    /// more than the parameter resolution, `from` within the domain of the three curves.
+    /// more than the parameter resolution; the curve and the curves of both carriers are evaluated at `from`
+    /// ([`CurveEval::evaluated_at`], the held ranges of the curves in the parameter planes).
     ///
     /// # Errors
     /// The reason why the curve or a curve of a carrier ends before the target where that end is not the end of data
