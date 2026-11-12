@@ -182,14 +182,13 @@ pub trait GeometricAlgorithmsCurve {
     /// tolerance of what it builds from the curve: the curve in the plane lies that far from the curve.
     ///
     /// # Preconditions
-    /// Over [t0, t1] the curve lies in the plane within the linear resolution (as [`Self::in_plane`] decides it);
-    /// t0 ≤ t1, both finite for a line; for a NURBS curve that is not periodic the range lies in the range of its
-    /// knots, where its control points bound it. Only a line reads the range for the bound: the conversion of a conic
-    /// or a NURBS curve takes the whole curve.
+    /// Over [t0, t1] the curve lies provably in the plane within the linear resolution, as [`Self::in_plane`] decides
+    /// it (for a NURBS curve that is not periodic the range lies in the range of its knots, where its control points
+    /// bound it); t0 ≤ t1, both finite for a line.
     fn on_plane(&self, plane: &Plane, t0: f64, t1: f64) -> (PCurve, f64);
 
     /// The curve in the parameter plane of `plane` with the same parameter and the bound of the distance by which its
-    /// points move onto the plane, exact as [`Self::on_plane`], if over
+    /// points move onto the plane, exact as [`Self::on_plane`], if it lies provably in the plane: if over
     /// [t0, t1] every point of it lies within the linear resolution of the plane, so that the conversion is the same
     /// curve: a tilt counts by its lever, the radius of a conic or the range of a line, as the rule for directions has
     /// it; a NURBS curve with every control point on the plane. Empty otherwise, e.g. for an intersection curve or a
@@ -197,9 +196,9 @@ pub trait GeometricAlgorithmsCurve {
     /// plane in any case fits one with [`Self::pcurve_on`] where this is empty.
     ///
     /// # Preconditions
-    /// t0 ≤ t1, both finite for a line; the range of a closed curve may be a whole period; for a NURBS curve that is
-    /// not periodic the range lies in the range of its knots, where its control points bound it. Only a line reads the
-    /// range for the bound: the conversion of a conic or a NURBS curve takes the whole curve.
+    /// t0 ≤ t1, both finite for a line; the range of a closed curve may be a whole period. Empty is no proof, not a
+    /// statement that the curve leaves the plane: a NURBS curve that is not periodic, asked over a range beyond its
+    /// knots, where its control points bound nothing, has none.
     ///
     /// # Examples
     /// ```
