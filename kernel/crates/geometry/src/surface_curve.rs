@@ -595,7 +595,7 @@ impl CurveEval for SurfaceCurve {
             return None;
         }
         let inner = self.pcurve.derivative_bounds_to_fourth(t0, t1)?;
-        let region = self.surface.region_about_line(self.pcurve.bounding_box(t0, t1))?;
+        let region = self.surface.region_about_line(self.pcurve.bounding_box(t0, t1)).ok()?;
         let first = self.surface.derivative_bounds(region)?;
         let higher = self.surface.higher_derivative_bounds(region)?;
         let middle = region.center();

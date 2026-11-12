@@ -3154,7 +3154,7 @@ mod tests {
     use crate::circle::Circle;
     use crate::curve_support::CurveSupport;
     use crate::cylinder::Cylinder;
-    use crate::eval::PCurveEval;
+    use crate::eval::{NoRegion, PCurveEval};
     use crate::frame::Frame;
     use crate::line::Line;
     use crate::test_support::*;
@@ -4391,6 +4391,47 @@ mod tests {
             BlendStart::Edge(seeds(&front, &top, &edge, 0.0)),
         )
         .expect("a cross section everywhere")
+    }
+
+    /// The half length of the v lines across a blend in the tests of the region about a line: within the cross section.
+    const ACROSS_HALF_LENGTH: f64 = 0.5;
+
+    #[test]
+    fn the_region_about_a_line_at_the_end_of_the_data_of_a_blend_lies_in_its_domain() {
+        // A v line across the blend at the end of its data in u: the side of rising u has no room, the region lies on
+        // the falling side and wholly in the domain; so for a line within the parameter resolution beyond the end,
+        // which lies on it; a line beyond the resolution has none.
+        let b = box_round();
+        let (lo, hi) = b.data_range();
+        let v_line = |u: f64| Box2::new(Vec2::new(u, -ACROSS_HALF_LENGTH), Vec2::new(u, ACROSS_HALF_LENGTH));
+        let length = 2.0 * ACROSS_HALF_LENGTH;
+        let at_end = b.region_about_line(v_line(hi)).expect("a region on the falling side");
+        assert_eq!(
+            at_end,
+            Box2::new(Vec2::new(hi - length, -ACROSS_HALF_LENGTH), v_line(hi).max)
+        );
+        assert!(b.domain(at_end).is_whole(at_end), "{at_end:?}");
+        let resolution = parameter_resolution_at(hi);
+        let just_beyond = b
+            .region_about_line(v_line(hi + resolution / 2.0))
+            .expect("a line within the resolution of the end lies on it");
+        assert!(b.domain(just_beyond).is_whole(just_beyond), "{just_beyond:?}");
+        assert_eq!(
+            compare_parameters(just_beyond.max.x, hi),
+            Comparison::Within,
+            "{just_beyond:?}"
+        );
+        assert_eq!(
+            b.region_about_line(v_line(hi + 2.0 * resolution)),
+            Err(NoRegion::BeyondDomain)
+        );
+        // At the other end the rising side reaches the whole width.
+        let at_start = b.region_about_line(v_line(lo)).expect("a region on the rising side");
+        assert_eq!(
+            at_start,
+            Box2::new(v_line(lo).min, Vec2::new(lo + length, ACROSS_HALF_LENGTH))
+        );
+        assert!(b.domain(at_start).is_whole(at_start), "{at_start:?}");
     }
 
     #[test]

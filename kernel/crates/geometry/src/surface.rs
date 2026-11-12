@@ -1623,6 +1623,7 @@ mod tests {
     use pm_numerics::{JetScalar, LINEAR_RESOLUTION, cos, sin_cos};
 
     use super::*;
+    use crate::eval::NoRegion;
     use crate::frame::Frame;
     use crate::knots::KnotVector;
     use crate::test_support::Dd;
@@ -1858,7 +1859,7 @@ mod tests {
         // Beside the knot: the side away from it reaches farther.
         assert_eq!(
             patch.region_about_line(v_line(0.4)),
-            Some(Box2::new(Vec2::new(0.0, 0.0), Vec2::new(0.4, 1.0)))
+            Ok(Box2::new(Vec2::new(0.0, 0.0), Vec2::new(0.4, 1.0)))
         );
         // At the last knot: in the domain (which the patch extends beyond its knots) and not across the knot at 1/2.
         let at_end = patch.region_about_line(v_line(1.0)).expect("a region");
@@ -1869,8 +1870,11 @@ mod tests {
         assert!(patch.domain(at_end).is_whole(at_end), "{at_end:?}");
         // A box with a width in both directions is its own region; a point has none.
         let wide = Box2::new(Vec2::new(0.1, 0.2), Vec2::new(0.3, 0.6));
-        assert_eq!(patch.region_about_line(wide), Some(wide));
-        assert_eq!(patch.region_about_line(Box2::from_point(Vec2::new(0.2, 0.2))), None);
+        assert_eq!(patch.region_about_line(wide), Ok(wide));
+        assert_eq!(
+            patch.region_about_line(Box2::from_point(Vec2::new(0.2, 0.2))),
+            Err(NoRegion::Point)
+        );
         // A piece of a curve along the knot: its proof takes the region on one side and has bounds of the fourth order
         // (widened over both sides it reached across the knot, where they are ∞, and had no proof).
         let plane_points: [Vec2; PIECE_POINTS] = std::array::from_fn(|i| Vec2::new(0.5, 0.2 + 0.1 * i as f64));
@@ -1885,8 +1889,13 @@ mod tests {
         let u_line = Box2::new(Vec2::new(-1.0, 2.0), Vec2::new(3.0, 2.0));
         assert_eq!(
             plane.region_about_line(u_line),
-            Some(Box2::new(Vec2::new(-1.0, 2.0), Vec2::new(3.0, 6.0)))
+            Ok(Box2::new(Vec2::new(-1.0, 2.0), Vec2::new(3.0, 6.0)))
         );
+        // A u line shorter than a unit in the last place of its v: widened to the next number, not left without width.
+        let far = Vec2::new(0.0, FAR_PLACE);
+        let short = Box2::new(far, Vec2::new(SHORT_LENGTH, FAR_PLACE));
+        let widened = plane.region_about_line(short).expect("a region");
+        assert_eq!(widened, Box2::new(far, Vec2::new(short.max.x, FAR_PLACE.next_up())));
     }
 
     #[test]

@@ -93,7 +93,7 @@ use pm_numerics::{
 use crate::approximation::{composed_surface_bounds, second_derivative_bounds};
 use crate::bernstein::{PATCH_CAPACITY, Patch, derivative_coefficient_ranges};
 use crate::derivatives::SurfaceDerivatives;
-use crate::eval::{DerivativeEnclosures, SurfaceEval};
+use crate::eval::{DerivativeEnclosures, NoRegion, SurfaceEval};
 use crate::nurbs::{NotC2Quintics, NurbsCurve, NurbsCurve2};
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS};
 
@@ -477,7 +477,8 @@ impl PieceOnSurface {
     /// directions where it has none in one, to the side into the domain and not across a joint
     /// ([`SurfaceEval::region_about_line`]), does not lie wholly in the domain of the surface;
     /// [`NoProof::NoBound`] where the surface has no bounds of its higher derivatives over it; [`NoProof::Joint`]
-    /// where those of the fourth order are not finite there.
+    /// where those of the fourth order are not finite there, or where a joint on the line leaves no room on either
+    /// side of it ([`NoRegion::Joint`]).
     ///
     /// # Cost
     /// Two evaluations of the surface up to the second order, at the ends, and no other; one domain and one call of
@@ -609,7 +610,11 @@ impl PieceOnSurface {
             "a piece on a surface moves in its parameter plane, got its points all at {:?}",
             self.plane[0]
         );
-        let region = surface.region_about_line(points).ok_or(NoProof::BeyondDomain)?;
+        let region = surface.region_about_line(points).map_err(|reason| match reason {
+            NoRegion::BeyondDomain => NoProof::BeyondDomain,
+            NoRegion::Joint => NoProof::Joint,
+            NoRegion::Point => unreachable!("the points of the piece have a width, asserted above"),
+        })?;
         if !surface.domain(region).is_whole(region) {
             return Err(NoProof::BeyondDomain);
         }
