@@ -102,6 +102,15 @@ impl ParameterAxis {
             ParameterAxis::V => Box2::new(Vec2::new(f64::NEG_INFINITY, lo), Vec2::new(f64::INFINITY, hi)),
         }
     }
+
+    /// The band of a held range ([`ParameterAxis::band`]): the band over it, and the empty box where no range is held
+    /// ([`crate::CurveEval::held_range`]), so that a surface on a curve held nowhere is held nowhere.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn held_band(self, held: Option<Range>) -> Box2 {
+        held.map_or(Box2::empty(), |range| self.band(range))
+    }
 }
 
 /// A side of the parameter range of a surface, in the order of the limits of [`Domain`].
@@ -433,6 +442,16 @@ mod tests {
     use pm_numerics::{Vec2, Vec3};
 
     use super::*;
+
+    #[test]
+    fn the_band_of_a_held_range_is_the_band_over_it_and_empty_where_nothing_is_held() {
+        let range = pm_numerics::Range::new(1.0, 2.0);
+        assert_eq!(ParameterAxis::U.held_band(Some(range)), ParameterAxis::U.band(range));
+        assert_eq!(ParameterAxis::V.held_band(Some(range)), ParameterAxis::V.band(range));
+        assert!(ParameterAxis::U.held_band(None).is_empty());
+        let b = pm_numerics::Box2::new(Vec2::new(0.0, 0.0), Vec2::new(3.0, 3.0));
+        assert!(b.intersection(&ParameterAxis::V.held_band(None)).is_empty());
+    }
 
     #[test]
     fn two_planes_coincide_over_a_lever_and_other_surfaces_only_when_equal() {

@@ -1637,8 +1637,8 @@ impl CurveEval for NurbsCurve {
         Curve::Nurbs(Arc::new(self.moved(|p| t.apply_point(p), |v| t.apply_vector(v))))
     }
 
-    fn held_range(&self) -> Range {
-        Nurbs::held_range(self)
+    fn held_range(&self) -> Option<Range> {
+        Some(Nurbs::held_range(self))
     }
 
     /// The held range holding `t`: it is exact.
@@ -2615,7 +2615,7 @@ mod tests {
         let _ = Nurbs::eval(&mixed, lo - BEYOND_THE_KNOTS);
         // A periodic curve repeats itself everywhere, as the curve in the parameter plane through its trait.
         assert_eq!(closed().held_range(), unbounded);
-        assert_eq!(CurveEval::held_range(&bounded), Range::new(lo, hi));
+        assert_eq!(CurveEval::held_range(&bounded), Some(Range::new(lo, hi)));
     }
 
     #[test]

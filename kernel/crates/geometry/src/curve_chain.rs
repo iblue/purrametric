@@ -1047,28 +1047,32 @@ impl CurveChain {
     /// The range of the parameter of the chain beyond which it is not evaluated: an open chain goes on beyond its ends
     /// along its first and its last piece, as far as their curves are evaluated ([`CurveEval::held_range`]), mapped to
     /// the parameter of the chain; a closed chain repeats itself. The pieces inside are evaluated over their ranges
-    /// only, which lie in the held ranges of their curves.
+    /// only, which lie in the held ranges of their curves. Empty where the curve of the first or the last piece is held
+    /// nowhere ([`CurveEval::held_range`]): nothing of the chain is proven held then.
     ///
     /// # Cost
-    /// O(1).
-    pub fn held_range(&self) -> Range {
+    /// O(1) where the held ranges of the curves of the end pieces are.
+    pub fn held_range(&self) -> Option<Range> {
         if self.closed {
-            return Range::new(f64::NEG_INFINITY, f64::INFINITY);
+            return Some(Range::new(f64::NEG_INFINITY, f64::INFINITY));
         }
         let last = self.pieces.len() - 1;
         // The end of the curve of piece `i` on the side of its parameter the chain runs on into beyond its `start` or
         // its end, mapped to the parameter of the chain; unbounded where the curve is evaluated there.
         let beyond = |i: usize, start: bool, open: f64| {
             let piece = &self.pieces[i];
-            let held = piece.curve.held_range();
+            let held = piece.curve.held_range()?;
             let t = if start != piece.reversed { held.lo() } else { held.hi() };
-            if t.is_finite() {
+            Some(if t.is_finite() {
                 self.chain_parameter(i, t)
             } else {
                 open
-            }
+            })
         };
-        Range::new(beyond(0, true, f64::NEG_INFINITY), beyond(last, false, f64::INFINITY))
+        Some(Range::new(
+            beyond(0, true, f64::NEG_INFINITY)?,
+            beyond(last, false, f64::INFINITY)?,
+        ))
     }
 }
 

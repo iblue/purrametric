@@ -1239,12 +1239,12 @@ impl LoftSection {
     /// The range of u beyond which the section is not evaluated: the ends of the curve beyond which it is not
     /// ([`CurveEval::held_range`]) mapped back to u, unbounded where the curve goes on. An end of the curve beyond the
     /// image of the regular range of the map is held at the end of that image ([`LoftSection::held`]), where the domain
-    /// of the section ends before it.
+    /// of the section ends before it. Empty where the curve is held nowhere.
     ///
     /// # Cost
-    /// O(1).
-    pub fn held_range(&self) -> Range {
-        let held = self.curve.held_range();
+    /// O(1) where the held range of the curve is.
+    pub fn held_range(&self) -> Option<Range> {
+        let held = self.curve.held_range()?;
         let back = |t: f64, beyond: f64| {
             if t.is_finite() {
                 self.map.inverse(self.held(t))
@@ -1252,11 +1252,11 @@ impl LoftSection {
                 beyond
             }
         };
-        if self.map.is_increasing() {
+        Some(if self.map.is_increasing() {
             Range::new(back(held.lo(), f64::NEG_INFINITY), back(held.hi(), f64::INFINITY))
         } else {
             Range::new(back(held.hi(), f64::NEG_INFINITY), back(held.lo(), f64::INFINITY))
-        }
+        })
     }
 }
 
@@ -1872,7 +1872,7 @@ impl LoftSurface {
     /// O(sections).
     pub fn held_at_ends(&self, b: Box2) -> Box2 {
         self.sections.iter().fold(b, |b, section| {
-            b.intersection(&ParameterAxis::U.band(section.held_range()))
+            b.intersection(&ParameterAxis::U.held_band(section.held_range()))
         })
     }
 }

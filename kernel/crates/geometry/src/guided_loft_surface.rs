@@ -707,12 +707,13 @@ impl Deviation {
     }
 
     /// The range of v beyond which the guide is not evaluated: that of its chain ([`CurveChain::held_range`]) mapped
-    /// to v by its run, as [`Deviation::regular_v`] maps its regular range.
+    /// to v by its run, as [`Deviation::regular_v`] maps its regular range; empty where the chain is held nowhere.
     ///
     /// # Cost
     /// Up to two inversions of the run.
-    fn held_v(&self) -> (f64, f64) {
-        self.v_range_of(self.chain.held_range().ends())
+    fn held_v(&self) -> Option<Range> {
+        let (lo, hi) = self.v_range_of(self.chain.held_range()?.ends());
+        Some(Range::new(lo, hi))
     }
 
     /// The range of v over which the parameter of the guide runs over [s_lo, s_hi] of its chain, each infinite end
@@ -1968,8 +1969,7 @@ impl GuidedLoftSurface {
         self.deviations()
             .iter()
             .fold(self.loft.held_at_ends(b), |b, deviation| {
-                let (lo, hi) = deviation.held_v();
-                b.intersection(&ParameterAxis::V.band(Range::new(lo, hi)))
+                b.intersection(&ParameterAxis::V.held_band(deviation.held_v()))
             })
     }
 

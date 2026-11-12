@@ -610,8 +610,8 @@ impl SweepSurface {
     /// # Cost
     /// O(1).
     pub fn held_at_ends(&self, b: Box2) -> Box2 {
-        b.intersection(&ParameterAxis::U.band(self.profile.held_range()))
-            .intersection(&ParameterAxis::V.band(self.motion.spine.held_range()))
+        b.intersection(&ParameterAxis::U.held_band(self.profile.held_range()))
+            .intersection(&ParameterAxis::V.held_band(self.motion.spine.held_range()))
     }
 }
 

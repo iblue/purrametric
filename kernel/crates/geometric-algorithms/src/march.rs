@@ -4847,7 +4847,8 @@ mod tests {
             surface: &blend,
             pcurve,
         };
-        assert_eq!(curve.held_range().holds(10.0), Placement::Beyond);
+        let held = curve.held_range().expect("held over most of the round");
+        assert_eq!(held.holds(10.0), Placement::Beyond);
         assert!(continued_on(&curve, [&carrier, &carrier], (10.0, 12.0)).is_err());
     }
 

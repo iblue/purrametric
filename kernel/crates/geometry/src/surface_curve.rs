@@ -64,8 +64,9 @@ pub struct SurfaceCurve {
     /// plane does not say so itself ([`SurfaceCurve::closing`]).
     closes: Option<f64>,
     spans: KeyedCache<(i64, i64), Arc<SpanParts>>,
-    /// The range beyond which the curve is not evaluated ([`CurveEval::held_range`]), found on first use.
-    held: Cache<Range>,
+    /// The range beyond which the curve is not evaluated ([`CurveEval::held_range`]), found on first use; empty where
+    /// none is proven.
+    held: Cache<Option<Range>>,
 }
 
 /// The division of a span of the curve in the parameter plane into parts ([`SurfaceCurve::parts`]) and the boxes of
@@ -397,20 +398,19 @@ impl SurfaceCurve {
     /// `bounds`; narrower by up to the resolution at an end, by the overestimate of the box where the curve runs close
     /// along a side, and beyond the core where the curve in the parameter plane is unbounded: a period of a closed
     /// curve (held as a whole where its box over one period lies in `bounds`), the range of the knots of a NURBS.
-    ///
-    /// # Preconditions
-    /// The curve meets `bounds`: a curve on a surface lies on the part of it that is evaluated somewhere.
+    /// Empty where nothing is proven: a line that misses `bounds`, and any other curve where neither the middle of its
+    /// range nor a bound of a span of it lies in `bounds` (one that meets `bounds` only between them), for which no
+    /// place to prove a range from is known.
     ///
     /// # Cost
     /// For a line O(1); otherwise a box of the curve in the parameter plane per step of two bisections, about a
     /// hundred, once per curve.
-    fn held_in(&self, bounds: Box2) -> Range {
+    fn held_in(&self, bounds: Box2) -> Option<Range> {
         let held = self.pcurve.held_range();
         if let PCurve::Line2(line) = &self.pcurve {
             return bounds
                 .clip_line(line.origin(), line.direction())
-                .and_then(|on| held.meet_exact(on))
-                .unwrap_or_else(|| panic!("a curve on a surface meets the part of it that is evaluated, got {self}"));
+                .and_then(|on| held.meet_exact(on));
         }
         let inside = |t0: f64, t1: f64| within(self.pcurve.bounding_box(t0, t1), bounds);
         let (mut lo, mut hi) = held.ends();
@@ -419,7 +419,7 @@ impl SurfaceCurve {
                 (Some(period), _) => {
                     if inside(0.0, period) {
                         // A closed curve that lies in `bounds` over one period lies there everywhere.
-                        return held;
+                        return Some(held);
                     }
                     Range::new(0.0, period)
                 }
@@ -436,13 +436,12 @@ impl SurfaceCurve {
             (lo, hi) = core.ends();
         }
         if inside(lo, hi) {
-            return Range::new(lo, hi);
+            return Some(Range::new(lo, hi));
         }
         let middle = (lo + hi) / 2.0;
         let anchor = std::iter::once(middle)
             .chain(self.pcurve.spans(lo, hi))
-            .find(|&t| bounds.contains(self.pcurve.eval(t)))
-            .unwrap_or_else(|| panic!("a curve on a surface meets the part of it that is evaluated, got {self}"));
+            .find(|&t| bounds.contains(self.pcurve.eval(t)))?;
         // The widest end from the anchor towards `far` over which the box lies in `bounds`: the box over a longer range
         // holds that over a shorter one, so the bisection keeps a range proven within from the inside.
         let edge = |far: f64| {
@@ -466,7 +465,7 @@ impl SurfaceCurve {
             }
             near
         };
-        Range::new(edge(lo), edge(hi))
+        Some(Range::new(edge(lo), edge(hi)))
     }
 }
 
@@ -806,8 +805,8 @@ impl CurveEval for SurfaceCurve {
 
     /// That of the curve in the parameter plane, cut where it leaves the part of the surface that is evaluated
     /// ([`crate::Surface::held_at_ends`]): a line in the parameter plane exactly, every other curve where its boxes
-    /// prove it within that part ([`SurfaceCurve::held_in`]). Kept with the curve.
-    fn held_range(&self) -> Range {
+    /// prove it within that part ([`SurfaceCurve::held_in`]), empty where they prove nothing. Kept with the curve.
+    fn held_range(&self) -> Option<Range> {
         *self.held.get_or_build(|| {
             let bounds = self.surface.held_at_ends(Box2::unbounded());
             let unbounded = [bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y]
@@ -815,7 +814,7 @@ impl CurveEval for SurfaceCurve {
                 .all(|c| !c.is_finite());
             if unbounded {
                 // A surface evaluated everywhere: the curve is held where the curve in the parameter plane is.
-                return self.pcurve.held_range();
+                return Some(self.pcurve.held_range());
             }
             self.held_in(bounds)
         })
@@ -1309,7 +1308,7 @@ mod tests {
             Curve::Surface(Arc::new(helix())),
         ];
         for c in &in_space {
-            assert_eq!(c.held_range(), unbounded, "{c}");
+            assert_eq!(c.held_range(), Some(unbounded), "{c}");
             assert!(c.evaluated_at(-1e9) && c.evaluated_at(1e9), "{c}");
         }
         let in_plane = [
@@ -1331,7 +1330,10 @@ mod tests {
             .expect("regular")
             .bounded([crate::DomainLimit::EndOfData; 2]);
         let on = SurfaceCurve::new(Surface::Plane(Plane::new(frame)), PCurve::Nurbs2(Arc::new(data)));
-        assert_eq!(Curve::Surface(Arc::new(on.clone())).held_range(), Range::new(0.0, 5.0));
+        assert_eq!(
+            Curve::Surface(Arc::new(on.clone())).held_range(),
+            Some(Range::new(0.0, 5.0))
+        );
         // Within it every point evaluates, its ends included; the data in space answer at a point as their range does.
         let _ = (on.eval(0.0), on.eval(5.0));
         let in_space = Curve::Nurbs(Arc::new(
@@ -1393,7 +1395,7 @@ mod tests {
         };
         let (lo, hi) = round.data_range();
         let line = line_along_the_round();
-        let held = line.held_range();
+        let held = line.held_range().expect("held on the round");
         assert!(
             same_parameter(held.lo(), lo) && same_parameter(held.hi(), hi),
             "{held:?} against {:?}",
@@ -1428,7 +1430,7 @@ mod tests {
         // by more than the parameter resolution, but at the point the curve is evaluated there, and it evaluates.
         // Beyond the end of the data it is not.
         let on = curve_along_the_end_of_the_round();
-        let held = on.held_range();
+        let held = on.held_range().expect("held on the round");
         assert_eq!(held.holds(10.0), Placement::Beyond, "{held:?}");
         assert!(on.evaluated_at(held.middle()));
         assert!(on.evaluated_at(10.0));
@@ -1436,7 +1438,7 @@ mod tests {
         assert!(!on.evaluated_at(10.0 + BEYOND_THE_DATA));
         // A line of the surface: the held range is exact, and the point answers as it does.
         let line = line_along_the_round();
-        let held = line.held_range();
+        let held = line.held_range().expect("held on the round");
         for t in [held.lo(), held.middle(), held.hi()] {
             assert!(line.evaluated_at(t), "at {t}");
         }
@@ -1444,10 +1446,38 @@ mod tests {
     }
 
     #[test]
+    fn a_curve_on_a_surface_that_meets_its_held_part_only_between_the_places_it_is_asked_at_is_held_nowhere() {
+        // On the round of [`round_with_data_over_ten`] a quintic in the parameter plane that starts, passes its middle
+        // and ends at u = 12, beyond the data, and dips to u = 7.9 at t = 2 between them: no place to prove a range
+        // from, so its held range is empty, the conservative answer, and no abort. At the point it answers exactly.
+        // A line of the parameter plane beyond the data is held nowhere either.
+        const U: [f64; 6] = [12.0, 2.0, 12.0, 12.0, 12.0, 12.0];
+        let points: [Vec2; 6] = std::array::from_fn(|k| Vec2::new(U[k], 0.1 * k as f64));
+        let data = NurbsCurve2::from_c2_quintics(&[0.0, 10.0], &[points], None)
+            .expect("regular")
+            .bounded([crate::DomainLimit::EndOfData; 2]);
+        let dipping = SurfaceCurve::new(round_with_data_over_ten(), PCurve::Nurbs2(Arc::new(data)));
+        assert_eq!(dipping.held_range(), None);
+        assert!(dipping.evaluated_at(2.0));
+        assert!(!dipping.evaluated_at(5.0));
+        let beyond = SurfaceCurve::new(
+            round_with_data_over_ten(),
+            PCurve::Line2(Line2::new(Vec2::new(12.0, 0.0), Vec2::Y)),
+        );
+        assert_eq!(beyond.held_range(), None);
+        // A surface on such a curve is held nowhere.
+        let extrusion = Surface::Extrusion(Arc::new(crate::ExtrusionSurface::new(
+            Curve::Surface(Arc::new(beyond)),
+            Vec3::Z,
+        )));
+        assert!(extrusion.held_at_ends(Box2::unbounded()).is_empty());
+    }
+
+    #[test]
     #[should_panic(expected = "a blend surface is evaluated within its data")]
     fn a_line_of_a_surface_beyond_its_held_range_is_a_violated_precondition() {
         let line = line_along_the_round();
-        let held = line.held_range();
+        let held = line.held_range().expect("held on the round");
         let _ = line.eval(held.hi() + BEYOND_THE_DATA);
     }
 }

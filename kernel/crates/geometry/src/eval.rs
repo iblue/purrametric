@@ -1131,7 +1131,9 @@ pub trait CurveEval {
     /// The range beyond which the curve is not evaluated: evaluating it within, up to the parameter resolution at its
     /// ends, is always admissible, beyond it a violated precondition. Unbounded where the curve evaluates everywhere
     /// (a line, a circle, an ellipse, a NURBS curve continued at both ends by its extension); the range of the knots
-    /// at an end of a NURBS curve bounded there (the data of an intersection).
+    /// at an end of a NURBS curve bounded there (the data of an intersection). Conservative where it is proven over
+    /// boxes (a curve on a surface, [`crate::SurfaceCurve`]): a part of where the curve is evaluated
+    /// ([`CurveEval::evaluated_at`]), and empty where no range is proven, which is the answer and no failure.
     ///
     /// Not the same question as [`CurveEval::domain`]: the reason of an end there says why the range ends, not whether
     /// the curve is evaluated beyond. A NURBS curve continued by its extension ends with [`crate::DomainLimit::Folds`]
@@ -1140,7 +1142,7 @@ pub trait CurveEval {
     ///
     /// # Cost
     /// O(1).
-    fn held_range(&self) -> Range;
+    fn held_range(&self) -> Option<Range>;
 
     /// Whether the curve is evaluated at `t`, up to the parameter resolution: the exact answer at a point, of which
     /// [`CurveEval::held_range`] is a part (within the held range always true). Where the held range is exact (a line,
@@ -1282,7 +1284,8 @@ pub trait PCurveEval {
 
     /// The range beyond which the curve is not evaluated, as [`CurveEval::held_range`] in space: within it, up to the
     /// parameter resolution at its ends, evaluating it is always admissible, beyond it a violated precondition; the
-    /// reason of an end of [`PCurveEval::domain`] does not tell it.
+    /// reason of an end of [`PCurveEval::domain`] does not tell it. Exact, and so never empty: every curve in a
+    /// parameter plane is evaluated over its range.
     ///
     /// # Cost
     /// O(1).

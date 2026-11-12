@@ -342,8 +342,14 @@ impl CurveEval for Curve {
         each!(self, c => c.transformed(t))
     }
 
-    fn held_range(&self) -> Range {
-        each!(self, c => c.held_range())
+    fn held_range(&self) -> Option<Range> {
+        match self {
+            Curve::Line(c) => c.held_range(),
+            Curve::Circle(c) => c.held_range(),
+            Curve::Ellipse(c) => c.held_range(),
+            Curve::Nurbs(c) => CurveEval::held_range(c.as_ref()),
+            Curve::Surface(c) => c.held_range(),
+        }
     }
 
     fn evaluated_at(&self, t: f64) -> bool {

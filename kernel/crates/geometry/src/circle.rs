@@ -231,8 +231,8 @@ impl CurveEval for Circle {
     }
 
     /// Unbounded: a circle is evaluated everywhere.
-    fn held_range(&self) -> Range {
-        Range::new(f64::NEG_INFINITY, f64::INFINITY)
+    fn held_range(&self) -> Option<Range> {
+        Some(Range::new(f64::NEG_INFINITY, f64::INFINITY))
     }
 
     /// Always: the curve is evaluated everywhere.
