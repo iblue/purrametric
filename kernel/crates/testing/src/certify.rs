@@ -24,8 +24,8 @@ use std::collections::BTreeMap;
 
 use pm_features::State;
 use pm_geometry::{
-    Curve, KnotVector, NoProof, NurbsCurve, NurbsCurve2, PCurve, PieceOnSurface, ProofWay, Surface, SurfaceEval,
-    periods_meeting,
+    Curve, KnotVector, MEASUREMENT_SIZE_FLOOR, NoProof, NotC2Quintics, NotSpanData, NurbsCurve, NurbsCurve2, PCurve,
+    PieceOnSurface, ProofWay, Surface, SurfaceEval, periods_meeting,
 };
 use pm_numerics::{Comparison, Range, compare_exact, compare_with_tolerance, larger_exact, max_abs};
 use pm_topology::{EdgeRef, LaneRef, World};
@@ -44,14 +44,8 @@ pub const CERTIFY_PLACES: usize = 64;
 /// ([`pm_numerics::MODEL_EXTENT`], 5·10⁵ mm) 128 · 2.2·10⁻¹⁶ · 5·10⁵ ≈ 1.4·10⁻⁸ mm, 0.14 % of the linear resolution.
 pub const MEASUREMENT_ULPS: f64 = 128.0;
 
-/// The smallest size, in mm, at which the spacing of the numbers scales the rounding of a measurement. A choice: a
-/// surface is evaluated from its definition (an origin, radii, control points), whose numbers in the parts are a
-/// millimetre and more, so a point near the origin carries the rounding of numbers of that size, not of its own small
-/// coordinates; below it the allowance would shrink with the point and take that rounding for a violation.
-pub const MEASUREMENT_SIZE_FLOOR: f64 = 1.0;
-
 /// What the check says of one test, by precedence: a violation before everything else.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CertificationVerdict {
     /// An interval is measured above its proof beyond the rounding: a bug of the proof.
     Failed,
@@ -184,7 +178,7 @@ impl Certification {
             let piece = match PieceOnSurface::of_span(curve, pcurve, span) {
                 Ok(piece) => piece,
                 // A reason of the curves, the same for every interval.
-                Err(reason) => return self.count_without_data(format!("{reason:?}")),
+                Err(reason) => return self.count_without_data(without_data_reason(&reason).to_string()),
             };
             let proof = match piece.deviation_on(surface) {
                 Ok(proof) => proof,
@@ -371,6 +365,22 @@ impl Certification {
             out.push_str(&format!("; {} intersections fail", self.failed_intersections));
         }
         out
+    }
+}
+
+/// The reason why two curves are no data on one knot vector, without its data (the degree, the runs of knots), so
+/// that the sides without data sum up per kind of reason.
+fn without_data_reason(reason: &NotSpanData) -> &'static str {
+    match reason {
+        NotSpanData::Curve(NotC2Quintics::Degree(_)) => "the curve has another degree",
+        NotSpanData::Curve(NotC2Quintics::Rational) => "the curve is rational",
+        NotSpanData::Curve(NotC2Quintics::Multiplicities(_)) => "the curve has knots of other multiplicities",
+        NotSpanData::PCurve(NotC2Quintics::Degree(_)) => "the curve in the parameter plane has another degree",
+        NotSpanData::PCurve(NotC2Quintics::Rational) => "the curve in the parameter plane is rational",
+        NotSpanData::PCurve(NotC2Quintics::Multiplicities(_)) => {
+            "the curve in the parameter plane has knots of other multiplicities"
+        }
+        NotSpanData::OtherKnots => "the curve in the parameter plane has other knots",
     }
 }
 

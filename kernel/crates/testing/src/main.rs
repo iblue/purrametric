@@ -56,8 +56,8 @@
 //! `certify` proves the data of the curves of intersections in every part test (each edge whose curve is data of a
 //! traced branch) and in every test of an intersection (each branch), knot interval by knot interval on each surface,
 //! and measures them (test case N2, see [`pm_testing::Certification`]). It writes one line per test with its verdict
-//! ([`pm_testing::CertificationVerdict`]: `FAILED` where an interval is measured above its proof, `no data` where the
-//! intersection of the test fails or the test has no interval of data, `unproven` where none of its intervals is
+//! ([`pm_testing::CertificationVerdict`]: `FAILED` where an interval is measured above its proof, `no result` where the
+//! intersection of the test fails, `no data` where the test has no interval of data, `unproven` where none of its intervals is
 //! proven, `certified` otherwise), the counts, the intervals without a proof by reason, those above their tolerance
 //! and the sides without data, and below it every interval measured above its proof; the last line sums them and
 //! counts the tests per verdict. It ends with status 1 if an interval is measured above its proof, also where a test
@@ -85,6 +85,7 @@
 //! one object from id to audit into `audit.json` in `--out` and prints a report.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -287,28 +288,21 @@ fn certify(
         .filter(|t| t.matches(filters))
         .map(|t| (t.name.as_str(), runner.certify_intersection(t)));
     let mut all = Certification::default();
-    // Tests per verdict: failed, intersection fails, no data, unproven, certified; and not read.
-    let mut counts = [0usize; 5];
+    let mut counts: BTreeMap<CertificationVerdict, usize> = BTreeMap::new();
     let mut unread = 0;
     for (name, result) in parts.chain(ssi) {
         match result {
             Ok(c) => {
-                let (index, label) = match c.verdict() {
-                    CertificationVerdict::Failed => (0, "FAILED   "),
-                    CertificationVerdict::IntersectionFails => (1, "no data  "),
-                    CertificationVerdict::NoData => (2, "no data  "),
-                    CertificationVerdict::Unproven => (3, "unproven "),
-                    CertificationVerdict::Certified => (4, "certified"),
+                let verdict = c.verdict();
+                let label = match verdict {
+                    CertificationVerdict::Failed => "FAILED   ",
+                    CertificationVerdict::IntersectionFails => "no result",
+                    CertificationVerdict::NoData => "no data  ",
+                    CertificationVerdict::Unproven => "unproven ",
+                    CertificationVerdict::Certified => "certified",
                 };
-                counts[index] += 1;
-                let why = match c.verdict() {
-                    CertificationVerdict::IntersectionFails => "the intersection fails; ",
-                    CertificationVerdict::Failed
-                    | CertificationVerdict::NoData
-                    | CertificationVerdict::Unproven
-                    | CertificationVerdict::Certified => "",
-                };
-                println!("{label} {name}: {why}{}", c.text());
+                *counts.entry(verdict).or_insert(0) += 1;
+                println!("{label} {name}: {}", c.text());
                 for v in &c.violations {
                     println!("    measured above the proof: {v}");
                 }
@@ -320,16 +314,17 @@ fn certify(
             }
         }
     }
+    let count = |verdict: CertificationVerdict| counts.get(&verdict).copied().unwrap_or(0);
     println!(
         "all tests: {} ({:.1} s)\ntests: {} failed, {} whose intersection fails, {} without data, {} unproven, {} \
          certified, {} not run",
         all.text(),
         start.elapsed().as_secs_f64(),
-        counts[0],
-        counts[1],
-        counts[2],
-        counts[3],
-        counts[4],
+        count(CertificationVerdict::Failed),
+        count(CertificationVerdict::IntersectionFails),
+        count(CertificationVerdict::NoData),
+        count(CertificationVerdict::Unproven),
+        count(CertificationVerdict::Certified),
         unread
     );
     // A violation is the finding of the check, and goes before a test that could not be read; the output names both.

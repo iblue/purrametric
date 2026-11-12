@@ -17,9 +17,10 @@ use crate::approximation_tests::{
 };
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, hermite_points};
 use crate::{
-    Cone, Curve, CurveEval, Cylinder, Domain, ExtrusionSurface, Frame, KnotVector, NoProof, NormalCone, NotC2Quintics,
-    NotSpanData, NurbsCurve, NurbsCurve2, PCurve, ParameterAxis, PieceDeviation, PieceOnSurface, Plane, ProofWay,
-    RemainderTerms, Singularity, Sphere, Surface, SurfaceCurve, SurfaceDerivatives, SurfaceEval, Torus,
+    Cone, Curve, CurveEval, Cylinder, Domain, ExtrusionSurface, Frame, KnotVector, MEASUREMENT_SIZE_FLOOR, NoProof,
+    NormalCone, NotC2Quintics, NotSpanData, NurbsCurve, NurbsCurve2, PCurve, ParameterAxis, PieceDeviation,
+    PieceOnSurface, Plane, ProofWay, RemainderTerms, Singularity, Sphere, Surface, SurfaceCurve, SurfaceDerivatives,
+    SurfaceEval, Torus,
 };
 use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION};
 
@@ -364,14 +365,10 @@ fn measured(s: &impl SurfaceEval, piece: &PieceOnSurface) -> (f64, f64) {
     (gap, size)
 }
 
-/// The smallest size, in mm, at which the spacing of the numbers scales the rounding of a measurement. A choice: a
-/// surface is evaluated from its definition (an origin, radii, control points), whose numbers here are a millimetre
-/// and more, so a point near the origin carries the rounding of numbers of that size, not of its own coordinates.
-const SPACING_SIZE_FLOOR: f64 = 1.0;
-
-/// The spacing of the numbers at the size `size`, at least [`SPACING_SIZE_FLOOR`]: a unit in the last place there.
+/// The spacing of the numbers at the size `size`, at least [`MEASUREMENT_SIZE_FLOOR`]: a unit in the last place
+/// there.
 fn spacing(size: f64) -> f64 {
-    size.max(SPACING_SIZE_FLOOR) * f64::EPSILON
+    size.max(MEASUREMENT_SIZE_FLOOR) * f64::EPSILON
 }
 
 /// The knots of a quintic over [0, 1] without inner knots: a NURBS with the Bézier points of a piece as its control
@@ -1805,10 +1802,6 @@ fn the_proof_of_a_knot_interval_of_the_data_is_that_of_the_piece_it_holds() {
         let (from_data, from_piece) = (
             extracted.deviation_on(&s).expect("a cylinder has bounds").bound.value(),
             built.deviation_on(&s).expect("a cylinder has bounds").bound.value(),
-        );
-        eprintln!(
-            "P7SHARE {:e}",
-            (from_data - from_piece).abs() / from_piece.max(FIT_ACCURACY)
         );
         assert!(
             (from_data - from_piece).abs() <= EXTRACTED_BOUND_SHARE * from_piece.max(FIT_ACCURACY),

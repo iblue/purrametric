@@ -82,6 +82,10 @@ pub enum NotC2Quintics {
     Multiplicities(Vec<usize>),
 }
 
+/// The multiplicity of a knot at a clamped end of an open quintic: the degree plus 1, so that the curve starts and
+/// ends at its first and last control point.
+const CLAMPED_MULTIPLICITY: usize = PIECE_DEGREE + 1;
+
 /// φ(s) of the extension with its derivatives up to the third: over the transition (s ≤ ℓ) the cubic s²/2 − s³/(6ℓ),
 /// beyond it the line ℓ²/3 + (s − ℓ) · ℓ/2. At s = ℓ the transition belongs to the piece nearer the knots.
 pub(crate) fn fade(s: f64, ell: f64) -> [f64; 4] {
@@ -672,7 +676,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
             (joins, true)
         } else {
             let ends = [runs[0], runs[runs.len() - 1]];
-            (runs[1..runs.len() - 1].to_vec(), ends == [PIECE_POINTS; 2])
+            (runs[1..runs.len() - 1].to_vec(), ends == [CLAMPED_MULTIPLICITY; 2])
         };
         if !clamped || inner.iter().any(|&m| m != JOIN_MULTIPLICITY) {
             return Err(NotC2Quintics::Multiplicities(runs));
@@ -2429,6 +2433,64 @@ mod tests {
                 "a turn on from {t}"
             );
         }
+    }
+
+    #[test]
+    fn quintics_built_as_pieces_have_their_layout_open_and_periodic() {
+        let points: [Vec2; PIECE_POINTS] = std::array::from_fn(|k| Vec2::new(k as f64, (k * k) as f64));
+        let open = NurbsCurve2::from_c2_quintics(&[0.0, 1.0, 2.0], &[points, points.map(|p| p + Vec2::X * 5.0)], None)
+            .expect("regular");
+        assert_eq!(open.c2_quintic_layout(), Ok(()));
+        let winding = Vec2::new(TAU, 0.0);
+        let wave = |t: f64| (Vec2::new(t, 1.0 + sin(t) / 2.0), Vec2::new(1.0, cos(t) / 2.0));
+        let ts = [0.0, 1.5, 2.5, 4.0, 5.0, TAU];
+        let p = quintic_pieces(SplineEnds::Periodic(winding), &ts, wave);
+        let periodic = NurbsCurve2::from_c2_quintics(&ts, &bezier_pieces(&p), Some(winding)).expect("regular");
+        assert_eq!(periodic.c2_quintic_layout(), Ok(()));
+    }
+
+    #[test]
+    fn a_quintic_not_clamped_at_its_ends_breaks_the_layout() {
+        // Uniform knots: every run one knot long, the ends too.
+        let knots = KnotVector::new(PIECE_DEGREE, (0..12).map(f64::from).collect(), false).expect("valid knots");
+        let points: Vec<Vec2> = (0..6).map(|k| Vec2::new(f64::from(k), f64::from(k % 2))).collect();
+        let curve = NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("regular");
+        assert_eq!(
+            curve.c2_quintic_layout(),
+            Err(NotC2Quintics::Multiplicities(vec![1; 12]))
+        );
+    }
+
+    #[test]
+    fn a_join_of_another_multiplicity_breaks_the_layout() {
+        // Clamped, with a knot of multiplicity 1 inside: C4 there, no join of two pieces C2.
+        let mut knots = vec![0.0; CLAMPED_MULTIPLICITY];
+        knots.push(1.0);
+        knots.extend([2.0; CLAMPED_MULTIPLICITY]);
+        let knots = KnotVector::new(PIECE_DEGREE, knots, false).expect("valid knots");
+        let points: Vec<Vec2> = (0..7).map(|k| Vec2::new(f64::from(k), f64::from(k % 2))).collect();
+        let curve = NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("regular");
+        assert_eq!(
+            curve.c2_quintic_layout(),
+            Err(NotC2Quintics::Multiplicities(vec![6, 1, 6]))
+        );
+    }
+
+    #[test]
+    fn a_periodic_quintic_with_simple_joins_breaks_the_layout() {
+        // One period of eight simple knots around a regular octagon of control points.
+        let knots = KnotVector::new(PIECE_DEGREE, (0..9).map(f64::from).collect(), true).expect("valid knots");
+        let points: Vec<Vec2> = (0..8)
+            .map(|k| {
+                let angle = TAU * f64::from(k) / 8.0;
+                Vec2::new(cos(angle), sin(angle))
+            })
+            .collect();
+        let curve = NurbsCurve2::wound(Arc::new(knots), points, Vec::new(), Vec2::ZERO).expect("regular");
+        assert_eq!(
+            curve.c2_quintic_layout(),
+            Err(NotC2Quintics::Multiplicities(vec![1; 9]))
+        );
     }
 
     #[test]

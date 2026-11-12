@@ -97,6 +97,14 @@ use crate::eval::{DerivativeEnclosures, SurfaceEval};
 use crate::nurbs::{NotC2Quintics, NurbsCurve, NurbsCurve2};
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS};
 
+/// The smallest size, in mm, at which the spacing of the numbers scales the rounding of a measurement of the deviation
+/// of a piece from its surface, for whoever checks a proof by measuring ([`PieceOnSurface::deviation_on`]). A choice:
+/// a surface is evaluated from its definition (an origin, radii, control points), whose numbers in the parts are a
+/// millimetre and more, so a point near the origin carries the rounding of numbers of that size, not of its own small
+/// coordinates; below it an allowance in units of the spacing would shrink with the point and take that rounding for
+/// a violation of the proof.
+pub const MEASUREMENT_SIZE_FLOOR: f64 = 1.0;
+
 /// The divisor of the remainder of the cubic Hermite interpolation over [0, 1]: 4! = 24 of the divided difference of
 /// the fourth order times 16, the reciprocal of the largest value of s² (1 − s)², at s = ½. Follows from the
 /// mathematics (see the module).

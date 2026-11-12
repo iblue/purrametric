@@ -146,7 +146,12 @@ fn a_side_without_data_is_counted_with_its_reason_and_counts_merge() {
         "counted once, not per interval: {}",
         c.text()
     );
-    assert_eq!(c.without_data.get("OtherKnots"), Some(&1), "{:?}", c.without_data);
+    assert_eq!(
+        c.without_data.get("the curve in the parameter plane has other knots"),
+        Some(&1),
+        "{:?}",
+        c.without_data
+    );
     // A line in the parameter plane, no NURBS.
     let flat = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.5)));
     c.add_side("a line", (&curve, &flat), &plane, (0.0, 3.0), LINEAR_RESOLUTION);
