@@ -3225,11 +3225,13 @@ impl TracedBranch {
         if self.closed {
             let p = self.closure().period;
             let mut m = periods_up_to(0.0, t0, p);
+            // A period that starts at the end of the range holds nothing of it but that end, which the period before
+            // holds.
             while compare_exact(
                 m * p,
                 t1,
-                "the start of a period against the end of the range: one that starts there holds it",
-            ) != Ordering::Greater
+                "the start of a period against the end of the range: one that starts there holds only its end",
+            ) == Ordering::Less
             {
                 let offset = m * p;
                 add(Direction::Ahead, offset, m, t0 - offset, t1 - offset);
@@ -3255,11 +3257,13 @@ impl TracedBranch {
                     ),
                 );
             }
+            // A range that ends there has no part ahead: the pieces behind hold the seed at their end, and asking ahead
+            // for the point would trace and refine the first span ahead for nothing.
             if compare_exact(
                 t1,
                 0.0,
                 "a parameter against the seed, which lies at exactly 0, where both directions meet",
-            ) != Ordering::Less
+            ) == Ordering::Greater
             {
                 add(
                     Direction::Ahead,
@@ -4250,6 +4254,23 @@ mod tests {
                 assert!(pieces_of(&curve, direction.opposite()).built(0).is_none());
             }
         }
+    }
+
+    #[test]
+    fn the_pieces_of_a_range_that_ends_at_the_seed_are_those_behind_alone() {
+        // A range behind the seed over several spans up to the seed: its pieces are those behind, and nothing ahead is
+        // traced for the seed at its end. The general case is the range that reaches beyond the seed ahead, whose part
+        // behind are the same pieces.
+        let curve = crossed_cylinders();
+        let nodes = first_nodes(&curve, Direction::Behind);
+        let t0 = (nodes[2] + nodes[3]) / 2.0;
+        let behind: Vec<(f64, f64)> = curve.pieces(t0, 0.0).iter().map(|p| (p.lo, p.hi)).collect();
+        assert!(behind.len() > 1, "several spans: {behind:?}");
+        assert!(curve.ahead.built(0).is_none(), "nothing traced ahead");
+        assert!(pieces_of(&curve, Direction::Ahead).built(0).is_none());
+        let ahead = first_nodes(&curve, Direction::Ahead)[1];
+        let across: Vec<(f64, f64)> = curve.pieces(t0, ahead).iter().map(|p| (p.lo, p.hi)).collect();
+        assert_eq!(&across[..behind.len()], &behind[..]);
     }
 
     #[test]
