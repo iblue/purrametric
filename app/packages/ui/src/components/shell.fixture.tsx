@@ -90,6 +90,7 @@ const FEATURES: readonly FeatureView[] = [
     spec: { type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false },
     suppressed: false,
     hidden: false,
+    consumedBy: null,
     status: { type: 'ok' },
     warnings: [],
   },
@@ -104,6 +105,7 @@ const FEATURES: readonly FeatureView[] = [
     },
     suppressed: false,
     hidden: false,
+    consumedBy: null,
     status: {
       type: 'failed',
       error: { code: 'Operation.Sweep.TooShort', objects: [], numbers: [0.001], position: null },
@@ -119,6 +121,7 @@ const FEATURES: readonly FeatureView[] = [
     },
     suppressed: false,
     hidden: false,
+    consumedBy: null,
     status: { type: 'ok' },
     warnings: [],
   },

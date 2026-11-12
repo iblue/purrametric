@@ -57,7 +57,8 @@ pub enum RequestBody {
         /// The quality of the meshes of the views the reply changes; none for the kernel's default.
         quality: Option<MeshQualityView>,
     },
-    /// Regenerate the part with a change, without applying it. The reply is [`ReplyBody::Previewed`].
+    /// Regenerate the part with a change, without applying it. The reply is [`ReplyBody::Previewed`]. Its views show
+    /// the sketches and construction planes the changed feature consumes, also those hidden in the part.
     Preview {
         /// The change.
         edit: FeatureEdit,
@@ -65,7 +66,8 @@ pub enum RequestBody {
         quality: Option<MeshQualityView>,
     },
     /// Read the visible input of an existing feature, without applying or previewing an edit. The reply carries the
-    /// Base view and hidden reference geometry. Reading this input creates no history step and regenerates nothing.
+    /// Base view, which shows the sketches and construction planes the feature consumes also where they are hidden, and
+    /// hidden reference geometry. Reading this input creates no history step and regenerates nothing.
     FeatureInput {
         /// The feature whose original input is requested.
         feature: NameId,
@@ -435,6 +437,10 @@ pub struct FeatureView {
     /// Whether its sketch or its construction plane is hidden: the model views leave it out. False for a feature
     /// without either.
     pub hidden: bool,
+    /// The feature that consumes this sketch or construction plane, which the tree shows it inside: the first later
+    /// feature whose input it is, e.g. the extrusion of its regions, or the sketch that lies on the plane. None for a
+    /// sketch or plane no feature consumes, and for every other kind of feature.
+    pub consumed_by: Option<NameId>,
     /// How its last regeneration went.
     pub status: FeatureStatus,
     /// What it said about its result, as data: codes such as `Sweep.SelfIntersecting`, which the UI's translations look

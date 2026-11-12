@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use pm_naming::{Name, Reference, Token};
+use pm_naming::{EntityKind, Name, Reference, Token};
 
 use crate::boolean_feature::BooleanFeature;
 use crate::chamfer::ChamferFeature;
@@ -261,6 +261,84 @@ impl Feature {
         features.sort();
         features.dedup();
         features
+    }
+
+    /// The names of the sketches and construction planes the feature consumes, sorted, without duplicates: the
+    /// features that are its input and nothing beside it, which an application shows inside the feature and hides
+    /// once the feature uses them.
+    ///
+    /// - A sketch consumes the construction plane it lies on.
+    /// - An extrusion and a revolution consume the sketches of their regions.
+    /// - A sweep consumes the sketches of its regions and of its path.
+    /// - A loft consumes the sketches of its sections and of the guides drawn in sketches.
+    /// - A hole consumes the sketches of its points.
+    ///
+    /// Nothing else consumes: a reference that says where or how far (the axis of a revolution, the end of an
+    /// extrusion, the plane of a mirror, the base of a construction plane, the source of a derivation) leaves its
+    /// object a feature of its own, which other features go on using as the user sees it.
+    ///
+    /// Decision: from the names of the references, not from what they resolve to. A region, an entity and a point name
+    /// their sketch ([`Name::owning_feature`]), and a construction plane is named as its feature, so the answer holds
+    /// for a feature that failed or lies behind the rollback marker, which has no input to resolve in. Rejected:
+    /// resolving in the state before the feature, which gives the same sketches where there is a state and none where
+    /// there is not.
+    ///
+    /// # Returns
+    /// The names of the features consumed; empty for a kind that consumes nothing.
+    ///
+    /// # Cost
+    /// O(nodes of the chains of the names of the references), one allocation per name.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, ToolOperation};
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    ///
+    /// let sketch = Name::numbered(None, Token::Sketch, 1);
+    /// let region = Reference::restore(EntityKind::Region, Name::created(sketch.clone(), Token::Region, vec![]));
+    /// let extrusion = Feature::Extrude(ExtrudeFeature::new(
+    ///     Name::numbered(None, Token::Extrude, 1),
+    ///     vec![region],
+    ///     ExtrudeExtent::OneSide(EndCondition::Blind(5.0)),
+    ///     false,
+    ///     ToolOperation::NewBody,
+    /// ));
+    /// // The region lies in Sketch 1, so the extrusion consumes it.
+    /// assert_eq!(extrusion.consumes(), vec![sketch]);
+    /// ```
+    pub fn consumes(&self) -> Vec<Name> {
+        let objects: Vec<&Reference> = match self {
+            Feature::Sketch(f) => {
+                // A construction plane is named as its feature; a face or a base plane is no feature to consume.
+                return f
+                    .placement()
+                    .reference()
+                    .filter(|r| r.kind() == EntityKind::Plane)
+                    .map(|r| vec![r.name().clone()])
+                    .unwrap_or_default();
+            }
+            Feature::Extrude(f) => f.regions().iter().collect(),
+            Feature::Revolve(f) => f.regions().iter().collect(),
+            Feature::Sweep(f) => f.regions().iter().chain(f.path()).collect(),
+            Feature::Loft(f) => f.regions().iter().chain(f.guides()).collect(),
+            Feature::Hole(f) => f.locations().iter().collect(),
+            Feature::Boolean(_) | Feature::Fillet(_) | Feature::Chamfer(_) | Feature::Plane(_) | Feature::Mirror(_) => {
+                Vec::new()
+            }
+        };
+        let mut sketches: Vec<Name> = objects
+            .into_iter()
+            .filter(|r| {
+                matches!(
+                    r.kind(),
+                    EntityKind::Sketch | EntityKind::SketchEntity | EntityKind::SketchPoint | EntityKind::Region
+                )
+            })
+            .filter_map(|r| r.name().owning_feature())
+            .collect();
+        sketches.sort();
+        sketches.dedup();
+        sketches
     }
 
     /// Resolves the references through `ctx`, calls operations and enters the result into the state of `ctx`; every

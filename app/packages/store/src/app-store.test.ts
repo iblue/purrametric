@@ -128,6 +128,7 @@ class FakeKernel {
             spec: body.edit.spec,
             suppressed: false,
             hidden: false,
+            consumedBy: null,
             status: { type: 'ok' },
             warnings: [],
           },
@@ -144,7 +145,7 @@ class FakeKernel {
         };
         const features = [
           ...this.features,
-          { name: 1, spec: body.edit.spec, suppressed: false, hidden: false, status, warnings: [] },
+          { name: 1, spec: body.edit.spec, suppressed: false, hidden: false, consumedBy: null, status, warnings: [] },
         ];
         return {
           kind: 'ok',
@@ -311,7 +312,15 @@ describe('createApp', () => {
     app.actions.beginFeature({ type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false }, null, false);
     // A feature the store has not heard of yet comes before the marker, so the new sketch is inserted behind it.
     kernel.features = [
-      { name: 3, spec: extrusion(1), suppressed: false, hidden: false, status: { type: 'ok' }, warnings: [] },
+      {
+        name: 3,
+        spec: extrusion(1),
+        suppressed: false,
+        hidden: false,
+        consumedBy: null,
+        status: { type: 'ok' },
+        warnings: [],
+      },
     ];
     expect(await app.actions.commitFeature()).toBe(true);
     expect(transport.requestsOf('openSketch')).toEqual([{ type: 'openSketch', feature: SKETCH_NAME, quality: null }]);
@@ -353,6 +362,7 @@ describe('createApp', () => {
         spec: extrusion(0),
         suppressed: false,
         hidden: false,
+        consumedBy: null,
         status: { type: 'failed', error },
         warnings: [],
       },

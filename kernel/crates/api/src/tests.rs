@@ -232,6 +232,15 @@ fn block(ui: &mut Ui, length: f64) -> (NameId, NameId, Vec<ModelView>) {
     (region, extruded.features[1].name, views)
 }
 
+/// Shows the sketch or construction plane `feature` again after a feature consumed and hid it, as the user does to go
+/// on working with it; returns the part and the views.
+fn show(ui: &mut Ui, feature: NameId) -> (PartView, Vec<ModelView>) {
+    part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Hide { feature, hidden: false },
+        quality: None,
+    }))
+}
+
 /// A session with a 20 × 10 rectangle on Top from the origin, not extruded; returns its region and the sketch.
 fn rectangle_on_top(ui: &mut Ui) -> (NameId, SketchView) {
     ui.send(RequestBody::Hello {
@@ -327,7 +336,10 @@ fn a_rectangle_extrudes_into_a_block_of_six_faces() {
         assert_eq!(face.edges.len(), 4);
         assert_eq!(face.vertices.len(), 4);
     }
-    assert_eq!(main.sketches.len(), 1);
+    assert!(
+        main.sketches.is_empty(),
+        "the extrusion consumes its sketch, which the views leave out"
+    );
 }
 
 #[test]
@@ -675,9 +687,12 @@ fn an_unchanged_view_sends_no_mesh_again() {
 fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
     let mut ui = Ui::new();
     let (region, extrude, _) = block(&mut ui, 10.0);
-    let (shown, _) = part(ui.send(RequestBody::EndPreview));
-    let sketch_feature = shown.features[0].name;
+    let (blocked, _) = part(ui.send(RequestBody::EndPreview));
+    let sketch_feature = blocked.features[0].name;
+    assert!(blocked.features[0].hidden, "the extrusion consumed its sketch");
+    let (shown, views) = show(&mut ui, sketch_feature);
     assert!(!shown.features[0].hidden && !shown.features[1].hidden);
+    assert_eq!(views[0].sketches.len(), 1);
     let hide = |hidden| RequestBody::Edit {
         edit: FeatureEdit::Hide {
             feature: sketch_feature,
@@ -709,16 +724,17 @@ fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
         "the hidden region still extrudes"
     );
     assert_eq!(views.len(), 3);
-    assert!(views[0].sketches.is_empty(), "the preview keeps the sketch hidden");
-    assert!(
-        views[1].sketches.is_empty(),
-        "the visible original input keeps the sketch hidden"
+    assert_eq!(
+        views[0].sketches.len(),
+        1,
+        "the preview shows the hidden sketch the edited extrusion consumes"
     );
+    assert_eq!(views[1].sketches.len(), 1, "so does the original input");
     assert_eq!(views[2].kind, ViewKind::Reference);
     assert_eq!(
         views[2].sketches.len(),
         1,
-        "only the reference overlay has the hidden region"
+        "the reference overlay has every sketch of the input"
     );
     assert!(
         views[2].faces.is_empty(),
@@ -763,6 +779,168 @@ fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
     assert!(matches!(error, RequestError::BadRequest { .. }), "{error:?}");
 }
 
+/// Inserts a sketch on Top in the open part with a `width` × `height` rectangle from the origin; returns the sketch
+/// feature and its region.
+fn rectangle_sketch(ui: &mut Ui, width: f64, height: f64) -> (NameId, NameId) {
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    let feature = inserted.features.last().expect("the new sketch").name;
+    sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: rectangle(width, height),
+    }));
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    (feature, drawn.regions[0].name)
+}
+
+/// The sketch features a view shows.
+fn shown_sketches(view: &ModelView) -> Vec<NameId> {
+    view.sketches.iter().map(|s| s.feature).collect()
+}
+
+#[test]
+fn an_extrusion_consumes_its_sketch_in_one_step_of_the_history() {
+    let mut ui = Ui::new();
+    let (_, extrude, views) = block(&mut ui, 10.0);
+    let (blocked, _) = part(ui.send(RequestBody::EndPreview));
+    let sketch_feature = blocked.features[0].name;
+    assert_eq!(blocked.features[0].consumed_by, Some(extrude));
+    assert!(blocked.features[0].hidden, "the consumed sketch is hidden");
+    assert_eq!(blocked.features[1].consumed_by, None, "nothing consumes an extrusion");
+    assert!(views[0].sketches.is_empty());
+
+    let (undone, views) = part(ui.send(RequestBody::Undo { quality: None }));
+    assert_eq!(
+        undone.features.len(),
+        1,
+        "one undo takes the extrusion and the hiding back"
+    );
+    assert_eq!(undone.features[0].name, sketch_feature);
+    assert!(!undone.features[0].hidden && undone.features[0].consumed_by.is_none());
+    assert_eq!(shown_sketches(&views[0]), [sketch_feature]);
+}
+
+#[test]
+fn a_consumed_sketch_keeps_what_the_user_set_and_returns_when_nothing_consumes_it() {
+    let mut ui = Ui::new();
+    let (region, extrude, _) = block(&mut ui, 10.0);
+    let (blocked, _) = part(ui.send(RequestBody::EndPreview));
+    let sketch_feature = blocked.features[0].name;
+    show(&mut ui, sketch_feature);
+    let (replaced, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: extrude,
+            spec: blind(vec![region], 20.0),
+        },
+        quality: None,
+    }));
+    assert!(
+        !replaced.features[0].hidden,
+        "a sketch the extrusion consumed before keeps being shown"
+    );
+    assert_eq!(shown_sketches(&views[0]), [sketch_feature]);
+
+    part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Hide {
+            feature: sketch_feature,
+            hidden: true,
+        },
+        quality: None,
+    }));
+    let (removed, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Remove { feature: extrude },
+        quality: None,
+    }));
+    assert!(
+        !removed.features[0].hidden && removed.features[0].consumed_by.is_none(),
+        "a sketch nothing consumes any more is shown again"
+    );
+    assert_eq!(shown_sketches(&views[0]), [sketch_feature]);
+    let (undone, _) = part(ui.send(RequestBody::Undo { quality: None }));
+    assert!(undone.features[0].hidden && undone.features[0].consumed_by == Some(extrude));
+}
+
+#[test]
+fn the_views_of_an_edit_show_the_hidden_sketches_the_feature_consumes_and_no_other() {
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    let (other, other_region) = rectangle_sketch(&mut ui, 4.0, 3.0);
+    let (blocked, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 10.0),
+        },
+        quality: None,
+    }));
+    let (consumed, extrude) = (blocked.features[0].name, blocked.features[2].name);
+    let (hidden, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Hide {
+            feature: other,
+            hidden: true,
+        },
+        quality: None,
+    }));
+    assert!(hidden.features[0].hidden && hidden.features[1].hidden);
+    assert_eq!(
+        hidden.features[1].consumed_by, None,
+        "the other sketch is hidden by the user"
+    );
+    assert!(views[0].sketches.is_empty());
+
+    // Opening the extrusion: its input shows the sketch it consumes, not the other hidden one.
+    let ReplyBody::Views { views } = ui.send(RequestBody::FeatureInput {
+        feature: extrude,
+        quality: None,
+    }) else {
+        panic!("views")
+    };
+    assert_eq!(views[0].kind, ViewKind::Base);
+    assert_eq!(shown_sketches(&views[0]), [consumed]);
+
+    let (edited, views, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: extrude,
+            spec: blind(vec![region], 20.0),
+        },
+        quality: None,
+    }));
+    assert!(edited.features[0].hidden, "the part keeps the sketch hidden");
+    assert_eq!(views[0].kind, ViewKind::Preview);
+    assert_eq!(shown_sketches(&views[0]), [consumed]);
+    assert_eq!(views[1].kind, ViewKind::Base);
+    assert_eq!(shown_sketches(&views[1]), [consumed]);
+
+    // Taking the region of the other sketch instead, the views show both while the extrusion is edited.
+    let (_, views, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: extrude,
+            spec: blind(vec![other_region], 20.0),
+        },
+        quality: None,
+    }));
+    assert_eq!(shown_sketches(&views[0]), [consumed, other]);
+    assert_eq!(shown_sketches(&views[1]), [consumed, other]);
+    let (ended, views) = part(ui.send(RequestBody::EndPreview));
+    assert!(ended.features[0].hidden && ended.features[1].hidden);
+    assert!(views.is_empty(), "ending the preview leaves the main view as it was");
+
+    // A new feature consumes in its preview, and the preview shows what it consumes.
+    let (inserted, views, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![other_region], 2.0),
+        },
+        quality: None,
+    }));
+    assert_eq!(inserted.features[1].consumed_by, Some(inserted.features[3].name));
+    assert_eq!(shown_sketches(&views[0]), [other]);
+}
+
 #[test]
 fn a_file_without_hidden_sketches_shows_them() {
     let mut ui = Ui::new();
@@ -772,7 +950,11 @@ fn a_file_without_hidden_sketches_shows_them() {
     };
     let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
     let sketch_file = file["features"][0].as_object_mut().expect("the sketch feature");
-    assert_eq!(sketch_file.remove("hidden"), Some(serde_json::Value::Bool(false)));
+    assert_eq!(
+        sketch_file.remove("hidden"),
+        Some(serde_json::Value::Bool(true)),
+        "the extrusion consumed and hid the sketch"
+    );
     let (opened, views) = part(Ui::new().send(RequestBody::OpenPart {
         content: file.to_string(),
         quality: None,
@@ -785,6 +967,9 @@ fn a_file_without_hidden_sketches_shows_them() {
 fn a_saved_part_opens_with_the_same_features_and_names() {
     let mut ui = Ui::new();
     let (region, _, views) = block(&mut ui, 10.0);
+    // Shown again, the consumed sketch shows its region after the part is opened.
+    let (blocked, _) = part(ui.send(RequestBody::EndPreview));
+    show(&mut ui, blocked.features[0].name);
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
@@ -1762,6 +1947,9 @@ fn names_held_across_a_new_session_get_the_numbers_it_shows_them_by() {
     let face = views[0].faces[0].face;
     let vertex = views[0].faces[0].vertices[0].vertex;
     let held = vec![region, extrude, face, vertex];
+    // Shown again, the consumed sketch shows its region in the new session.
+    let (blocked, _) = part(ui.send(RequestBody::EndPreview));
+    show(&mut ui, blocked.features[0].name);
     // Every node the UI received in the first session, as its table of names keeps them.
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
@@ -3556,6 +3744,11 @@ fn a_plane_offset_from_front_carries_a_sketch_that_extrudes_hides_and_is_saved()
     }));
     let sketch_feature = with_sketch.features[1].name;
     assert_eq!(with_sketch.features[1].status, FeatureStatus::Ok);
+    assert!(
+        with_sketch.features[0].hidden,
+        "the sketch consumes the plane it lies on"
+    );
+    assert_eq!(with_sketch.features[0].consumed_by, Some(sketch_feature));
     sketch(ui.send(RequestBody::OpenSketch {
         feature: sketch_feature,
         quality: None,
@@ -3573,12 +3766,17 @@ fn a_plane_offset_from_front_carries_a_sketch_that_extrudes_hides_and_is_saved()
         quality: None,
     }));
     assert_eq!(extruded.features[2].status, FeatureStatus::Ok);
+    assert_eq!(extruded.features[1].consumed_by, Some(extruded.features[2].name));
+    assert!(extruded.features[1].hidden, "the extrusion consumes the sketch");
     assert_eq!(views[0].bodies.len(), 1);
 
     let hide = |hidden| RequestBody::Edit {
         edit: FeatureEdit::Hide { feature: plane, hidden },
         quality: None,
     };
+    show(&mut ui, sketch_feature);
+    let (_, views) = part(ui.send(hide(false)));
+    assert_eq!(views[0].planes.len(), 1, "a consumed plane can be shown again");
     let (hidden, views) = part(ui.send(hide(true)));
     assert!(hidden.features[0].hidden && !hidden.features[1].hidden);
     assert!(views[0].planes.is_empty(), "a hidden plane leaves the view");
@@ -3784,7 +3982,12 @@ fn a_file_with_a_sketch_on_a_face_as_written_before_planes_opens_on_the_face() {
         panic!("the sketch lies on a reference: {:?}", opened.features[2].spec);
     };
     assert!(fresh.text(face).starts_with("Extrude 1 · End("));
-    assert_eq!(views[0].sketches[1].frame.origin, [0.0, 0.0, 10.0]);
+    assert_eq!(
+        views[0].sketches.len(),
+        1,
+        "the first sketch is consumed by the extrusion and hidden"
+    );
+    assert_eq!(views[0].sketches[0].frame.origin, [0.0, 0.0, 10.0]);
     let ReplyBody::PartFile { content: again } = fresh.send(RequestBody::SavePart) else {
         panic!("a file")
     };

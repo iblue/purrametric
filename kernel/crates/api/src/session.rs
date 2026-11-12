@@ -21,8 +21,8 @@ use serde::Deserialize;
 use crate::debug::{inspection, inspection_fields};
 use crate::errors::{Refusal, error_view, request_error};
 use crate::features::{
-    Input, apply_edit, base_plane_views, connector_views, feature_at, names_in_edit, parameter_views, part_view,
-    sketch_feature,
+    Input, apply_edit, base_plane_views, connector_views, consumed_in_edit, feature_at, names_in_edit, parameter_views,
+    part_view, sketch_feature,
 };
 use crate::file::{read_part, write_part};
 use crate::measure::mass_properties_view;
@@ -315,6 +315,17 @@ fn new_part(config: &SessionConfig) -> Part {
     Part::new(config.sink.clone())
 }
 
+/// The features of `part` whose sketches or planes the views of an edit leave out: the hidden ones except those in
+/// `shown`, the sketches and planes the edited feature consumes ([`consumed_in_edit`]). Addition: while the user
+/// edits a feature, its sketches are shown, also where the model hides them as consumed, so that the user sees and
+/// picks what the feature is made of; the part keeps whether they are hidden.
+///
+/// # Cost
+/// O(features · shown).
+fn hidden_except<'a>(part: &'a Part, shown: &[Name]) -> Vec<&'a Name> {
+    part.hidden().into_iter().filter(|name| !shown.contains(name)).collect()
+}
+
 /// A step as the feature tree shows it, with what undo and redo can do from `history`: the applied step or the step of
 /// a preview.
 fn step_view(step: &Step, history: &History, names: &mut NameTable) -> PartView {
@@ -401,9 +412,8 @@ impl SessionState {
                 let part = &self.history.current().part;
                 let at = feature_at(part, *feature, &self.names)?;
                 let input = part.state_before(at).ok_or(Refusal::WrongState("InputComputed"))?;
-                let base = self
-                    .base
-                    .update(input, &part.hidden(), quality, &mut self.names, writer);
+                let hidden = hidden_except(part, &part.features()[at].consumes());
+                let base = self.base.update(input, &hidden, quality, &mut self.names, writer);
                 let references = crate::views::reference_view(input, quality, &mut self.names, writer);
                 Ok(ReplyBody::Views {
                     views: vec![base, references],
@@ -684,7 +694,8 @@ impl SessionState {
 
     /// The preview of an edit: the part with the edit applied, on a clone, and its state in the preview view; for a
     /// change of an existing feature also the state before it in the base view; and the hidden reference geometry of
-    /// the input for hover. All views at `quality`.
+    /// the input for hover. All views at `quality`; the preview and the base view show the sketches and planes the
+    /// edited feature consumes, hidden or not ([`hidden_except`]).
     ///
     /// # Cost
     /// The regeneration of the edit and the updates of the views ([`ViewCache::update`]). The base view does not
@@ -699,7 +710,8 @@ impl SessionState {
         writer: &mut EnvelopeWriter,
     ) -> Result<ReplyBody, Refusal> {
         let step = self.edited(edit, RegenerationScope::EditedFeature)?;
-        let hidden = step.part.hidden();
+        let shown = consumed_in_edit(&self.history.current().part, &step.part, edit, &self.names);
+        let hidden = hidden_except(&step.part, &shown);
         // A replaced feature's input lies before it; the input of an inserted one is what the main view shows already.
         let replaced = match edit {
             FeatureEdit::Replace { feature, .. } => feature_at(&step.part, *feature, &self.names)

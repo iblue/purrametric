@@ -14,7 +14,7 @@ use pm_features::{
     SketchFeature, State, SweepFeature, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
     ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
 };
-use pm_naming::{Reference, Token};
+use pm_naming::{Name, Reference, Token};
 use pm_protocol::NameId;
 use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure, ChamferSet as WireChamferSet,
@@ -109,11 +109,11 @@ pub fn base_plane_views() -> Vec<BasePlaneView> {
         .collect()
 }
 
-/// The part as the feature tree shows it: every feature with its parameters and how its last regeneration went,
-/// `failure` being the failure of that regeneration.
+/// The part as the feature tree shows it: every feature with its parameters, the feature that consumes it and how its
+/// last regeneration went, `failure` being the failure of that regeneration.
 ///
 /// # Cost
-/// O(features), plus the numbering of new names.
+/// O(features), the consumers ([`Part::consumers`]), plus the numbering of new names.
 pub fn part_view(
     part: &Part,
     failure: Option<&FeatureFailure>,
@@ -122,6 +122,7 @@ pub fn part_view(
     names: &mut NameTable,
 ) -> PartView {
     let computed = part.first_uncomputed().unwrap_or(part.rollback());
+    let consumers = part.consumers();
     let features = part
         .features()
         .iter()
@@ -131,6 +132,7 @@ pub fn part_view(
             spec: feature_spec(feature, names),
             suppressed: feature.is_suppressed(),
             hidden: feature.is_hidden(),
+            consumed_by: consumers[at].map(|by| names.id(part.features()[by].name())),
             status: match failure {
                 _ if at < computed => FeatureStatus::Ok,
                 Some(f) if f.feature == at => FeatureStatus::Failed {
@@ -1190,14 +1192,91 @@ pub fn sketch_feature(part: &Part, at: usize) -> Result<&SketchFeature, Refusal>
 
 /// Applies an edit to the part; the caller regenerates it.
 ///
+/// A sketch or construction plane the edit makes consumed ([`Part::consumers`]) is hidden, e.g. the sketch of a new
+/// extrusion or the plane a new sketch lies on, and one the edit leaves unconsumed is shown again, e.g. the sketch of
+/// a deleted extrusion. Addition: as systems on the market do, the input of a feature disappears into it. A sketch or
+/// plane consumed before and after the edit keeps whether it is hidden, which the user may have changed to go on
+/// working with it. Rejected: hiding by a request of the application after the edit, which would make one change of
+/// the user two steps of the history.
+///
 /// # Errors
 /// [`Refusal::BadRequest`] for a feature that does not exist, a feature to hide that is neither a sketch nor a plane
 /// feature or a position outside the list, and those of [`build_feature`] and [`Input::state`]; [`Refusal::Reorder`]
 /// for a feature that cannot move there.
 ///
 /// # Cost
-/// The input of the changed feature if its parameters have references (see [`Input::state`]) plus O(features).
+/// The input of the changed feature if its parameters have references (see [`Input::state`]) plus O(features) and
+/// twice the consumers ([`Part::consumers`]).
 pub fn apply_edit(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Result<(), Refusal> {
+    let consumed_before = consumed(part);
+    apply_change(part, edit, names)?;
+    follow_consumption(part, &consumed_before);
+    Ok(())
+}
+
+/// The names of the sketches and construction planes of `part` that a feature consumes ([`Part::consumers`]), sorted.
+///
+/// # Cost
+/// The consumers, a clone of a name per consumed feature and the sort.
+fn consumed(part: &Part) -> Vec<Name> {
+    let mut names: Vec<Name> = part
+        .consumers()
+        .iter()
+        .zip(part.features())
+        .filter(|(consumer, _)| consumer.is_some())
+        .map(|(_, feature)| feature.name().clone())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Hides every sketch and plane of `part` a feature consumes that was not consumed before (`before`, the names
+/// [`consumed`] gave then), and shows every one that was consumed before and is not any more; see [`apply_edit`].
+///
+/// # Cost
+/// [`consumed`] and a binary search in both lists per feature.
+fn follow_consumption(part: &mut Part, before: &[Name]) {
+    let after = consumed(part);
+    let changes: Vec<(usize, bool)> = part
+        .features()
+        .iter()
+        .enumerate()
+        .filter_map(|(at, feature)| {
+            let name = feature.name();
+            match (before.binary_search(name).is_ok(), after.binary_search(name).is_ok()) {
+                (false, true) => Some((at, true)),
+                (true, false) => Some((at, false)),
+                (true, true) | (false, false) => None,
+            }
+        })
+        .collect();
+    for (at, hidden) in changes {
+        part.hide(at, hidden);
+    }
+}
+
+/// The sketches and construction planes the feature of an edit consumes ([`Feature::consumes`]): for an inserted
+/// feature what it consumes in `edited`, the part with the edit applied; for a replaced one also what it consumed in
+/// `part`, the part before the edit, so that a sketch stays in the set while the user takes its regions out of the
+/// feature. Empty for the other edits.
+///
+/// # Cost
+/// The consumed names of one or two features.
+pub(crate) fn consumed_in_edit(part: &Part, edited: &Part, edit: &FeatureEdit, names: &NameTable) -> Vec<Name> {
+    let mut consumed = edited_at(edited, edit, names).map_or_else(Vec::new, |at| edited.features()[at].consumes());
+    if let FeatureEdit::Replace { feature, .. } = edit
+        && let Ok(at) = feature_at(part, *feature, names)
+    {
+        consumed.extend(part.features()[at].consumes());
+    }
+    consumed
+}
+
+/// The change of [`apply_edit`] itself, before the consumed sketches and planes follow it.
+///
+/// # Errors
+/// Those of [`apply_edit`].
+fn apply_change(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Result<(), Refusal> {
     match edit {
         FeatureEdit::Insert { spec } => {
             let kind = kind_of(spec);

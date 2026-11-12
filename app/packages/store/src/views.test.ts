@@ -239,6 +239,7 @@ describe('selectedFeature', () => {
     spec: { type: 'sketch' as const, placement: { type: 'base' as const, plane: 'Top' as const }, flip: false },
     suppressed: false,
     hidden: false,
+    consumedBy: null,
     status: { type: 'ok' as const },
     warnings: [],
   };

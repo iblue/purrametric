@@ -23,6 +23,7 @@ function kernel(capture: boolean) {
     spec: { type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false },
     suppressed: false,
     hidden: false,
+    consumedBy: null,
     status: { type: 'failed', error: error('Internal.InvalidId', [7]) },
     warnings: [],
   };

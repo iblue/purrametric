@@ -26,6 +26,12 @@ suppressed: boolean,
  */
 hidden: boolean, 
 /**
+ * The feature that consumes this sketch or construction plane, which the tree shows it inside: the first later
+ * feature whose input it is, e.g. the extrusion of its regions, or the sketch that lies on the plane. None for a
+ * sketch or plane no feature consumes, and for every other kind of feature.
+ */
+consumedBy: NameId | null, 
+/**
  * How its last regeneration went.
  */
 status: FeatureStatus, 

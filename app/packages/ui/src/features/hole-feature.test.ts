@@ -271,6 +271,7 @@ function previewing(shown: boolean): AppState {
     spec: HOLE_SPEC,
     suppressed: false,
     hidden: false,
+    consumedBy: null,
     status: { type: 'ok' as const },
     warnings: [],
   };
