@@ -17,11 +17,16 @@
 //! length follows from the definition again).
 //!
 //! A fixture does not follow the bits of the build: it is a valid surface of its definition as long as it puts itself
-//! together through the seam and its cross sections lie within the accuracy of the fit at the exact ones, which the
-//! tests of the build check (`blend_fixtures` in the crate of the geometric algorithms), not whether the build would
-//! write it again bit for bit. The files (`fixtures/*.txt`) are written again deliberately, when the layout of the data
-//! changes or that check fails: `cargo test -p pm-geometric-algorithms blend_fixtures -- --ignored`. The definitions
-//! are built from code on both sides, here and by the writer; the hash in the file binds them.
+//! together through the seam and its cross sections and the contact points they carry lie within the accuracy of the
+//! fit at the exact ones, which the tests of the build check (`blend_fixtures` in the crate of the geometric
+//! algorithms), not whether the build would write it again bit for bit. The definitions are built from code on both
+//! sides, here and by the writer; the hash in the file binds them, and a fixture without it is not read.
+//!
+//! When to write the files (`fixtures/*.txt`) again: deliberately, when the layout of the data changes, when the check
+//! of validity fails, or when the hash of a definition no longer matches. For example, the edge of `hole_rim` is a
+//! spline built in code ([`Pieces::interpolating`], [`NurbsCurve::from_c2_quintics`]): a later change of how those
+//! round changes the bits of the edge and with them the hash of the definition, the reading stops, and the fixtures
+//! are written again with `cargo test -p pm-geometric-algorithms blend_fixtures -- --ignored`.
 //!
 //! Two readers: this one and the one of the tests of the build, which reads the files back for its checks. No test
 //! crate lies below both, and the reader is to be no public function, so each keeps its own, in the same shape (the
@@ -69,25 +74,25 @@ const HOLE_RIM_REACH: (f64, f64) = (-4.0, 48.0);
 const HOLE_RIM_NODE_SPACING: f64 = 0.5;
 
 /// The cross section of a blend with a constant or varying radius.
-fn circular(law: Law) -> Arc<BlendSection> {
+pub(crate) fn circular(law: Law) -> Arc<BlendSection> {
     Arc::new(BlendSection::Circular(law))
 }
 
 /// The parameters of edge(t0) on both supports, as the operation finds them on the curves of the edge.
-fn seeds(left: &Surface, right: &Surface, edge: &Curve, t0: f64) -> [Vec2; 2] {
+pub(crate) fn seeds(left: &Surface, right: &Surface, edge: &Curve, t0: f64) -> [Vec2; 2] {
     let p = edge.eval(t0);
     [left, right].map(|s| s.uv_of(p, Vec2::ZERO).expect("an analytic support"))
 }
 
 /// The front y = 0 and the top z = 10 of a box with their edge along x.
-fn box_parts() -> (Surface, Surface, Curve) {
+pub(crate) fn box_parts() -> (Surface, Surface, Curve) {
     let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
     let front = plane(Vec3::ZERO, -Vec3::Y);
     (front, top, Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X)))
 }
 
 /// The mantle of radius 5 of a cylinder about z, its top z = 3 and the rim between them.
-fn rim_parts() -> (Surface, Surface, Curve) {
+pub(crate) fn rim_parts() -> (Surface, Surface, Curve) {
     let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
     let mantle = Surface::Cylinder(Cylinder::new(
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
@@ -103,7 +108,7 @@ fn rim_parts() -> (Surface, Surface, Curve) {
 /// The corner round and the hole of a part whose blend failed: a cylinder of radius 20 along the x axis, its
 /// material inside, and a cylinder of radius 37.071 tilted by 37.8° about the y axis, its material outside, which
 /// cuts deep into the round. The edge is the curve where they meet, seeded at its point on the top of the round.
-fn round_and_hole() -> (Surface, Surface, Curve) {
+pub(crate) fn round_and_hole() -> (Surface, Surface, Curve) {
     let round_axis = Vec3::new(0.0, 39.398_581_645, 42.221_532_227);
     let round = Surface::Cylinder(Cylinder::new(
         Frame::new(round_axis, -Vec3::X, Vec3::Z).expect("a frame"),
@@ -117,7 +122,12 @@ fn round_and_hole() -> (Surface, Surface, Curve) {
     )
     .expect("a frame");
     let hole = Surface::Cylinder(Cylinder::new(frame, HOLE_RADIUS));
-    // The point of the generator at the angle of t and its derivative by t, in closed form (see the geometry crate).
+    // The generator of the hole at the angle θ has no part along y, the axis of the round runs along x: it meets the
+    // top of the round where z − z₀ = √(r² − (y − y₀)²). θ runs from that of the seed, and the parameter of the edge
+    // is θ scaled to about the arc length, with the edge running along the normal of the round across that of the
+    // hole, as the trace of the intersection runs.
+    // The point and its derivative by t, in closed form: q the point of the generator on the circle of the hole at the
+    // end of its frame, s how far along the axis it meets the top of the round.
     let at = |t: f64| -> (Vec3, Vec3) {
         let (sin, cos) = sin_cos(HOLE_RIM_SEED_ANGLE + t * HOLE_RIM_ANGLE_PER_LENGTH);
         let q = frame.origin() + (frame.x() * cos + frame.y() * sin) * HOLE_RADIUS;
@@ -128,6 +138,8 @@ fn round_and_hole() -> (Surface, Surface, Curve) {
         let along = frame.z();
         (q + along * ((z - q.z) / along.z), dq + along * ((dz - dq.z) / along.z))
     };
+    // The quintic spline C3 through the points and their derivatives at nodes every half a millimetre: its error,
+    // O(h⁶), lies far below the accuracy of the fits of the blend.
     let nodes = ((HOLE_RIM_REACH.1 - HOLE_RIM_REACH.0) / HOLE_RIM_NODE_SPACING).round() as usize;
     let ts: Vec<f64> = (0..=nodes)
         .map(|k| HOLE_RIM_REACH.0 + (HOLE_RIM_REACH.1 - HOLE_RIM_REACH.0) * k as f64 / nodes as f64)
@@ -260,30 +272,44 @@ fn definition_hash(definition: &BlendDefinition) -> u64 {
     hasher.finish()
 }
 
-/// The limits a fixture names, by the names it writes.
-const LIMITS: [DomainLimit; 7] = [
-    DomainLimit::Pole,
-    DomainLimit::Folds,
-    DomainLimit::Singular,
-    DomainLimit::ModelExtent,
-    DomainLimit::Loop,
-    DomainLimit::NoSection,
-    DomainLimit::EndOfData,
-];
+/// The name a fixture writes for a limit, that of its variant: a `match` without a default arm, so that a new limit
+/// stops the build here and not the reading of a fixture.
+fn limit_name(limit: DomainLimit) -> &'static str {
+    match limit {
+        DomainLimit::Pole => "Pole",
+        DomainLimit::Folds => "Folds",
+        DomainLimit::Singular => "Singular",
+        DomainLimit::ModelExtent => "ModelExtent",
+        DomainLimit::Loop => "Loop",
+        DomainLimit::NoSection => "NoSection",
+        DomainLimit::EndOfData => "EndOfData",
+    }
+}
 
 /// The number of a hexadecimal field: the bits of an `f64`.
 fn number(field: &str) -> f64 {
     f64::from_bits(u64::from_str_radix(field, 16).expect("16 hexadecimal digits"))
 }
 
-/// The limit of a field: `-` for none, else the name of the limit.
+/// The limit of a field: `-` for none, else the limit of that name ([`limit_name`]).
 fn limit(field: &str) -> Option<DomainLimit> {
-    (field != "-").then(|| {
-        *LIMITS
-            .iter()
-            .find(|l| format!("{l:?}") == field)
-            .expect("the name of a limit")
-    })
+    let limit = match field {
+        "-" => return None,
+        "Pole" => DomainLimit::Pole,
+        "Folds" => DomainLimit::Folds,
+        "Singular" => DomainLimit::Singular,
+        "ModelExtent" => DomainLimit::ModelExtent,
+        "Loop" => DomainLimit::Loop,
+        "NoSection" => DomainLimit::NoSection,
+        "EndOfData" => DomainLimit::EndOfData,
+        other => panic!("the name of a limit, got {other}"),
+    };
+    assert_eq!(
+        limit_name(limit),
+        field,
+        "a limit is read by the name it is written with"
+    );
+    Some(limit)
 }
 
 /// The points of the hexadecimal fields `fields`, 13 coordinates each.
@@ -315,32 +341,42 @@ type ChunkFields = (
 fn surface_from(definition: BlendDefinition, text: &str) -> BlendSurface {
     let hash = definition_hash(&definition);
     let mut read: Vec<ChunkFields> = Vec::new();
-    let (mut core, mut ends) = (0, [None; 2]);
+    let (mut bound, mut data) = (false, None);
+    // Each record by its name and the number of its fields: a record with more or fewer fields is no record.
     for line in text.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
         let fields: Vec<&str> = line.split(' ').collect();
         let last = read.len().wrapping_sub(1);
-        match fields[0] {
-            "definition" => assert_eq!(fields[1], format!("{hash:016x}"), "a fixture of this definition"),
-            "data" => {
-                core = fields[1].parse().expect("the index of the core");
-                ends = [limit(fields[2]), limit(fields[3])];
+        match fields.as_slice() {
+            ["definition", named] => {
+                assert_eq!(*named, format!("{hash:016x}"), "a fixture of this definition");
+                bound = true;
             }
-            "chunk" => read.push((
-                number(fields[1]),
-                number(fields[2]),
-                limit(fields[3]),
-                number(fields[4]),
-                [number(fields[5]), number(fields[6])],
+            ["data", core, before, beyond] => {
+                let core: usize = core.parse().expect("the index of the core");
+                data = Some((core, [limit(before), limit(beyond)]));
+            }
+            ["chunk", lo, hi, l, error, left, right] => read.push((
+                number(lo),
+                number(hi),
+                limit(l),
+                number(error),
+                [number(left), number(right)],
                 SectionPoint::ZERO,
                 Vec::new(),
                 Vec::new(),
             )),
-            "winding" => read[last].5 = points(&fields[1..])[0],
-            "breaks" => read[last].6 = fields[1..].iter().map(|f| number(f)).collect(),
-            "piece" => read[last].7.push(points(&fields[1..]).try_into().expect("six points")),
-            other => panic!("a record of a fixture, got {other}"),
+            ["winding", coordinates @ ..] if coordinates.len() == SectionPoint::COORDINATES => {
+                read[last].5 = points(coordinates)[0];
+            }
+            ["breaks", breaks @ ..] => read[last].6 = breaks.iter().map(|f| number(f)).collect(),
+            ["piece", coordinates @ ..] if coordinates.len() == PIECE_POINTS * SectionPoint::COORDINATES => {
+                read[last].7.push(points(coordinates).try_into().expect("six points"));
+            }
+            other => panic!("a record of a fixture, got {other:?}"),
         }
     }
+    assert!(bound, "a fixture names the definition it belongs to");
+    let (core, ends) = data.expect("a fixture names its core and why its data end");
     let mut chunks: Vec<Arc<SectionFit>> = read
         .into_iter()
         .map(|(lo, hi, l, error, contact_error, winding, breaks, pieces)| {

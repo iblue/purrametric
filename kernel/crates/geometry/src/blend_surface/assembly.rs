@@ -201,6 +201,15 @@ impl BlendData {
         self.length
     }
 
+    /// Whether the data hold a continuation of the edge beyond the ends of the data of its curve, as its creator gave
+    /// one to [`BlendBuild::new`].
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn continues(&self) -> bool {
+        self.beyond.is_some()
+    }
+
     /// The chunks of the fit along u (see [`BlendData`]); empty in a build before its core.
     ///
     /// # Cost
@@ -377,21 +386,20 @@ mod tests {
 
     use super::*;
     use crate::blend::{BlendSupport, Law, NormalSide, Sample};
+    use crate::blend_surface::fixtures::box_parts;
     use crate::blend_surface::{BlendRunOuts, SectionSolution};
-    use crate::curve::Curve;
     use crate::eval::SurfaceEval;
-    use crate::line::Line;
     use crate::pieces::PIECE_POINTS;
-    use crate::test_support::plane;
 
     /// The definition of the round of the front y = 0 and the top z = 10 of a box along their edge over [0, 10], with
     /// the radius `law` along it and the start `start`.
     fn box_definition(law: Law, start: BlendStart) -> BlendDefinition {
+        let (front, top, edge) = box_parts();
         BlendDefinition::new(
-            BlendSupport::Surface(plane(Vec3::ZERO, -Vec3::Y), NormalSide::Negative),
-            BlendSupport::Surface(plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z), NormalSide::Negative),
+            BlendSupport::Surface(front, NormalSide::Negative),
+            BlendSupport::Surface(top, NormalSide::Negative),
             Arc::new(BlendSection::Circular(law)),
-            Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X)),
+            edge,
             (0.0, 10.0),
             start,
         )
@@ -433,6 +441,7 @@ mod tests {
         assert_eq!(constant.data().length(), 0.0);
         assert!(constant.data().chunks().is_empty());
         assert!(constant.data().run_outs().iter().all(Option::is_none));
+        assert!(!constant.data().continues());
         assert_eq!(constant.definition().t1(), 10.0);
         let growing = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 }]);
         let varying = BlendBuild::new(box_definition(growing, start), None).expect("a hull");

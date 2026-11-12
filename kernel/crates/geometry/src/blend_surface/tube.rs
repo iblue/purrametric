@@ -1156,25 +1156,37 @@ mod tests {
     const ACCURACY: f64 = CORRECTOR_TARGET;
 
     /// The blends of constant radius with the range of u their tube is asked over and places u inside it: straight,
-    /// along a curved edge, around a closed edge, and towards the fold of `folding` at u = 4. The surfaces of [`tubes`]
-    /// from the fixtures, for the tests of the parts of the evaluation that need them as data.
-    fn fixture_tubes() -> Vec<(BlendSurface, Range, Vec<f64>)> {
-        use super::super::fixtures;
-        vec![
-            (fixtures::box_round(), Range::new(0.0, 10.0), vec![0.5, 3.3, 9.5]),
-            (fixtures::rim_round(), Range::new(0.0, 2.0), vec![0.3, 1.1, 1.8]),
-            (fixtures::closed_rim(), Range::new(-1.0, 7.0), vec![0.0, 1.5, 3.0, 6.0]),
-            (fixtures::folding(), Range::new(0.0, 3.5), vec![0.5, 2.5, 3.2]),
-        ]
+    /// along a curved edge, around a closed edge, and towards the fold of `folding` at u = 4, extended to [0, 3.5].
+    /// `surfaces` gives them in this order; one list of ranges and places for the surfaces the build makes
+    /// ([`tubes`]) and the fixtures ([`fixture_tubes`]).
+    fn tubes_of(surfaces: [BlendSurface; 4]) -> Vec<(BlendSurface, Range, Vec<f64>)> {
+        let asked = [
+            (Range::new(0.0, 10.0), vec![0.5, 3.3, 9.5]),
+            (Range::new(0.0, 2.0), vec![0.3, 1.1, 1.8]),
+            (Range::new(-1.0, 7.0), vec![0.0, 1.5, 3.0, 6.0]),
+            (Range::new(0.0, 3.5), vec![0.5, 2.5, 3.2]),
+        ];
+        surfaces
+            .into_iter()
+            .zip(asked)
+            .map(|(s, (us, places))| (s, us, places))
+            .collect()
     }
 
+    /// The blends of [`tubes_of`] as the build makes them.
     fn tubes() -> Vec<(BlendSurface, Range, Vec<f64>)> {
-        vec![
-            (box_round(), Range::new(0.0, 10.0), vec![0.5, 3.3, 9.5]),
-            (rim_round(), Range::new(0.0, 2.0), vec![0.3, 1.1, 1.8]),
-            (closed_rim(), Range::new(-1.0, 7.0), vec![0.0, 1.5, 3.0, 6.0]),
-            (folding().extended(0.0, 3.5), Range::new(0.0, 3.5), vec![0.5, 2.5, 3.2]),
-        ]
+        tubes_of([box_round(), rim_round(), closed_rim(), folding().extended(0.0, 3.5)])
+    }
+
+    /// The blends of [`tubes_of`] as fixtures, for the tests of the parts of the evaluation that need them as data.
+    fn fixture_tubes() -> Vec<(BlendSurface, Range, Vec<f64>)> {
+        use super::super::fixtures;
+        tubes_of([
+            fixtures::box_round(),
+            fixtures::rim_round(),
+            fixtures::closed_rim(),
+            fixtures::folding(),
+        ])
     }
 
     /// The round of radius `r` of the rim of radius 5 of a cylinder about z with its top plane at height 3, over the

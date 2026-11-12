@@ -211,20 +211,20 @@ mod tests {
 
     use pm_numerics::{Vec3, is_sliver, parameter_resolution_at};
 
+    use super::super::fixtures::box_parts;
     use super::super::tests::{circular, seeds};
-    use super::super::{BlendStart, BlendSurface};
+    use super::super::{BlendBuild, BlendDefinition, BlendStart, BlendSurface};
     use crate::blend::{BlendSupport, Law, NormalSide};
     use crate::curve::Curve;
     use crate::domain::DomainLimit;
     use crate::eval::CurveEval;
     use crate::surface::Surface;
-    use crate::test_support::{StraightContinuation, plane, straight_data};
+    use crate::test_support::{StraightContinuation, straight_data};
 
     /// The front y = 0 and the top z = 10 of a box, and their edge along x as data over [0, 10], continued along the
     /// line as far as `reach`.
     fn box_edge_as_data(reach: (f64, f64)) -> (Surface, Surface, Curve, Arc<StraightContinuation>) {
-        let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
-        let front = plane(Vec3::ZERO, -Vec3::Y);
+        let (front, top, _) = box_parts();
         let origin = Vec3::new(0.0, 0.0, 10.0);
         let edge = Curve::Nurbs(Arc::new(straight_data(
             origin,
@@ -249,6 +249,24 @@ mod tests {
             Some(continuation.clone()),
         )
         .expect("a cross section everywhere")
+    }
+
+    #[test]
+    fn data_hold_a_continuation_where_their_creator_gave_one() {
+        let (front, top, edge, continuation) = box_edge_as_data((-100.0, 100.0));
+        let definition = BlendDefinition::new(
+            BlendSupport::Surface(front.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(2.0)),
+            edge.clone(),
+            (0.0, 10.0),
+            BlendStart::Edge(seeds(&front, &top, &edge, 0.0)),
+        )
+        .expect("a circle");
+        let continued = BlendBuild::new(definition.clone(), Some(continuation)).expect("a hull");
+        let alone = BlendBuild::new(definition, None).expect("a hull");
+        assert!(continued.data().continues());
+        assert!(!alone.data().continues());
     }
 
     #[test]

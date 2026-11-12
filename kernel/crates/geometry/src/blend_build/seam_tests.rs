@@ -8,20 +8,11 @@ use std::sync::Arc;
 use pm_numerics::{Vec2, Vec3};
 
 use crate::blend::{BlendSection, BlendSupport, Blended, Law, NormalSide, SupportSide};
+use crate::blend_surface::fixtures::box_parts;
 use crate::blend_surface::{BlendCourse, BlendStart, BlendSurface, BlendSurfaceError};
-use crate::curve::Curve;
 use crate::domain::DomainLimit;
 use crate::eval::SurfaceEval;
-use crate::line::Line;
 use crate::surface::Surface;
-use crate::test_support::plane;
-
-/// The front y = 0 and the top z = 10 of a box and their edge along x.
-fn box_parts() -> (Surface, Surface, Curve) {
-    let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
-    let front = plane(Vec3::ZERO, -Vec3::Y);
-    (front, top, Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X)))
-}
 
 /// The blend surface of radius 2 of the edge of a box over [0, 10].
 fn box_round() -> BlendSurface {
@@ -197,11 +188,12 @@ fn a_closed_form_of_a_blend_surface_is_a_violated_precondition() {
 #[should_panic(expected = "a blend takes the extension of its own blend surface")]
 fn the_extension_of_another_surface_is_a_violated_precondition() {
     let procedural = box_blend(false);
+    let (front, top, edge) = box_parts();
     let other = Surface::blend(
-        &BlendSupport::Surface(plane(Vec3::ZERO, -Vec3::Y), NormalSide::Negative),
-        &BlendSupport::Surface(plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z), NormalSide::Negative),
+        &BlendSupport::Surface(front, NormalSide::Negative),
+        &BlendSupport::Surface(top, NormalSide::Negative),
         &Arc::new(BlendSection::Circular(Law::Constant(3.0))),
-        &Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X)),
+        &edge,
         0.0,
         10.0,
         false,

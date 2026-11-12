@@ -190,7 +190,8 @@ pub enum SplineEnds<P> {
 /// A curve of quintic pieces between ascending breaks, each in the power basis over s ∈ [0, 1], see the module.
 ///
 /// Invariant: `breaks` ascend strictly and have one more entry than `pieces`, at least two; piece i runs from
-/// `breaks[i]` to `breaks[i + 1]`. Established by [`Pieces::from_bezier`] and [`Pieces::interpolating`].
+/// `breaks[i]` to `breaks[i + 1]`. Established by [`Pieces::from_power`], which [`Pieces::from_bezier`] and with it
+/// [`Pieces::interpolating`] build on; [`Pieces::mapped`] keeps the breaks.
 ///
 /// # Cost
 /// 8 bytes per break and 6 points per piece (48 bytes per coordinate of P).
@@ -213,20 +214,7 @@ impl<P: VectorSpace> Pieces<P> {
     /// # Cost
     /// One conversion to the power basis per piece; two allocations.
     pub fn from_bezier(breaks: Vec<f64>, points: &[Coefficients<P>]) -> Pieces<P> {
-        assert!(
-            breaks.len() >= 2
-                && breaks.len() == points.len() + 1
-                && breaks.windows(2).all(|w| compare_exact(
-                    w[0],
-                    w[1],
-                    "breaks as given, whose strict order is the precondition, checked as given"
-                ) == Ordering::Less),
-            "the pieces of a curve run between at least two breaks of ascending t, one piece between each two"
-        );
-        Pieces {
-            breaks,
-            pieces: points.iter().map(power_form).collect(),
-        }
+        Pieces::from_power(breaks, points.iter().map(power_form).collect())
     }
 
     /// The pieces with the coefficients `pieces` in the power basis over s ∈ [0, 1] between `breaks`, as they are held:

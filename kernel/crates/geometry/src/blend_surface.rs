@@ -126,7 +126,7 @@ mod chord_tests;
 mod course;
 mod definition;
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;
 mod nearest;
 mod spine;
 mod tube;
@@ -3171,15 +3171,8 @@ mod tests {
     /// agree within its target, which near the axis of a torus moves the contact points by a few times that.
     const SECTION_MATCH: f64 = pm_numerics::LINEAR_RESOLUTION / pm_numerics::TARGET_DIVISOR;
 
-    pub(super) fn circular(law: Law) -> Arc<BlendSection> {
-        Arc::new(BlendSection::Circular(law))
-    }
-
-    /// The parameters of edge(t0) on both supports, as the operation finds them on the curves of the edge.
-    pub(super) fn seeds(left: &Surface, right: &Surface, edge: &Curve, t0: f64) -> [Vec2; 2] {
-        let p = edge.eval(t0);
-        [left, right].map(|s| s.uv_of(p, Vec2::ZERO).expect("an analytic support"))
-    }
+    use super::fixtures::{box_parts, rim_parts, round_and_hole};
+    pub(super) use super::fixtures::{circular, seeds};
 
     /// The blend between two supports, folded and procedural, the two compared: the same centres and contact points
     /// and the same points at the same places of the blend. Returns the procedural one.
@@ -4069,74 +4062,6 @@ mod tests {
         }
     }
 
-    /// The corner round and the hole of a part whose blend failed: a cylinder of radius 20 along the x axis, its
-    /// material inside, and a cylinder of radius 37.071 tilted by 37.8° about the y axis, its material outside, which
-    /// cuts deep into the round. The edge is the curve where they meet, seeded at its point on the top of the round.
-    fn round_and_hole() -> (Surface, Surface, Curve) {
-        let round_axis = Vec3::new(0.0, 39.398_581_645, 42.221_532_227);
-        let round = Surface::Cylinder(Cylinder::new(
-            Frame::new(round_axis, -Vec3::X, Vec3::Z).expect("a frame"),
-            ROUND_RADIUS,
-        ));
-        let axis = Vec3::new(-0.612_823_886_9, 0.0, 0.790_219_516_1);
-        let frame = Frame::new(
-            Vec3::new(171.723_328_253, 18.644_913_367, -71.998_924_902),
-            axis,
-            -Vec3::Y,
-        )
-        .expect("a frame");
-        let hole = Surface::Cylinder(Cylinder::new(frame, HOLE_RADIUS));
-        // The generator of the hole at the angle θ has no part along y, the axis of the round runs along x: it meets
-        // the top of the round where z − z₀ = √(r² − (y − y₀)²). θ runs from that of the seed, and the parameter of the
-        // edge is θ scaled to about the arc length, with the edge running along the normal of the round across that of
-        // the hole, as the trace of the intersection runs.
-        // The point and its derivative by t, in closed form: q the point of the generator on the circle of the hole at
-        // the end of its frame, s how far along the axis it meets the top of the round.
-        let at = |t: f64| -> (Vec3, Vec3) {
-            let (sin, cos) = sin_cos(HOLE_RIM_SEED_ANGLE + t * HOLE_RIM_ANGLE_PER_LENGTH);
-            let q = frame.origin() + (frame.x() * cos + frame.y() * sin) * HOLE_RADIUS;
-            let dq = (frame.y() * cos - frame.x() * sin) * (HOLE_RADIUS * HOLE_RIM_ANGLE_PER_LENGTH);
-            let dy = q.y - round_axis.y;
-            let height = sqrt(ROUND_RADIUS * ROUND_RADIUS - dy * dy);
-            let (z, dz) = (round_axis.z + height, -dy * dq.y / height);
-            let along = frame.z();
-            (q + along * ((z - q.z) / along.z), dq + along * ((dz - dq.z) / along.z))
-        };
-        // The quintic spline C3 through the points and their derivatives at nodes every half a millimetre: its error,
-        // O(h⁶), lies far below the accuracy of the fits of the blend.
-        let nodes = ((HOLE_RIM_REACH.1 - HOLE_RIM_REACH.0) / HOLE_RIM_NODE_SPACING).round() as usize;
-        let ts: Vec<f64> = (0..=nodes)
-            .map(|k| HOLE_RIM_REACH.0 + (HOLE_RIM_REACH.1 - HOLE_RIM_REACH.0) * k as f64 / nodes as f64)
-            .collect();
-        let (values, rates): (Vec<Vec3>, Vec<Vec3>) = ts.iter().map(|&t| at(t)).unzip();
-        let (pieces, _) =
-            crate::pieces::Pieces::interpolating(&ts, &values, &rates, crate::pieces::SplineEnds::Open([None, None]))
-                .expect("well spaced");
-        let bezier: Vec<_> = (0..nodes).map(|i| pieces.bezier(i)).collect();
-        let edge = crate::NurbsCurve::from_c2_quintics(&ts, &bezier, None).expect("the edge is regular");
-        (round, hole, Curve::Nurbs(Arc::new(edge)))
-    }
-
-    /// The radius of the round of [`round_and_hole`].
-    const ROUND_RADIUS: f64 = 20.0;
-
-    /// The radius of the hole of [`round_and_hole`].
-    const HOLE_RADIUS: f64 = 37.071_018_924;
-
-    /// The angle of the generator of the hole of [`round_and_hole`] through the seed of its edge on the top of the
-    /// round, near (106.564, 39.330, 62.221).
-    const HOLE_RIM_SEED_ANGLE: f64 = 2.162_766_630_510_821;
-
-    /// How far the angle of the generator turns per unit of the parameter of the edge of [`round_and_hole`]: over the
-    /// first 44 mm of the edge it turns by 1.08312, measured along it, so that the parameter is about the arc length.
-    const HOLE_RIM_ANGLE_PER_LENGTH: f64 = 1.083_12 / 44.0;
-
-    /// The range of the edge of [`round_and_hole`]: the range [0, 44] of its blends with room at both ends.
-    const HOLE_RIM_REACH: (f64, f64) = (-4.0, 48.0);
-
-    /// The spacing of the nodes of the edge of [`round_and_hole`], in its parameter.
-    const HOLE_RIM_NODE_SPACING: f64 = 0.5;
-
     #[test]
     fn a_blend_started_at_the_upper_end_of_a_long_range_is_that_started_at_the_lower_end() {
         // The round of radius 1 along the rim of the hole of `round_and_hole`, started at its cross section at the
@@ -4407,9 +4332,7 @@ mod tests {
 
     /// The blend of the box edge with the radius growing linearly from 1 to 3 over the edge of length 10.
     pub(super) fn growing() -> BlendSurface {
-        let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
-        let front = plane(Vec3::ZERO, -Vec3::Y);
-        let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+        let (front, top, edge) = box_parts();
         let law = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 }]);
         BlendSurface::new(
             BlendSupport::Surface(front.clone(), NormalSide::Negative),
@@ -4426,15 +4349,7 @@ mod tests {
     /// The round of radius 1 of the rim of radius 5 of a cylinder over the first two radians, not folded: a fit of
     /// several knots in u.
     pub(super) fn rim_round() -> BlendSurface {
-        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
-        let mantle = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
-            5.0,
-        ));
-        let rim = Curve::Circle(Circle::new(
-            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame"),
-            5.0,
-        ));
+        let (mantle, top, rim) = rim_parts();
         BlendSurface::new(
             BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
             BlendSupport::Surface(top.clone(), NormalSide::Negative),
@@ -4450,15 +4365,7 @@ mod tests {
     /// The round of radius 1 of the rim of radius 5 of a cylinder over the whole turn: a closed edge, whose blend
     /// repeats in u with the period 2π.
     pub(super) fn closed_rim() -> BlendSurface {
-        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
-        let mantle = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
-            5.0,
-        ));
-        let rim = Curve::Circle(Circle::new(
-            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame"),
-            5.0,
-        ));
+        let (mantle, top, rim) = rim_parts();
         BlendSurface::new(
             BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
             BlendSupport::Surface(top.clone(), NormalSide::Negative),
@@ -4473,9 +4380,7 @@ mod tests {
 
     /// The round of radius 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10), not folded.
     pub(super) fn box_round() -> BlendSurface {
-        let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
-        let front = plane(Vec3::ZERO, -Vec3::Y);
-        let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+        let (front, top, edge) = box_parts();
         BlendSurface::new(
             BlendSupport::Surface(front.clone(), NormalSide::Negative),
             BlendSupport::Surface(top.clone(), NormalSide::Negative),
@@ -5085,10 +4990,7 @@ mod tests {
     /// that plane, which touches the cylinder at the origin, over [0, 1]: the centre runs on the circle of radius 4 at
     /// height 1, at x = u in the plane of the cross section, and folds at u = ±4, where that plane leaves the circle.
     pub(super) fn folding() -> BlendSurface {
-        let mantle = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
-            5.0,
-        ));
+        let (mantle, _, _) = rim_parts();
         let floor = plane(Vec3::ZERO, Vec3::Z);
         let edge = Curve::Line(Line::new(Vec3::new(0.0, 5.0, 0.0), Vec3::X));
         BlendSurface::new(
@@ -5484,16 +5386,51 @@ mod tests {
     /// is the same polynomial raised in degree and so has its coefficients closer to it.
     const LOWER_DEGREE_WIDENING: f64 = 1.25;
 
-    /// Blends whose cross sections move in every way: the box edge, the rim of a cylinder (the frame turns), the
-    /// growing radius (the circle tilts and shrinks), the rim of a hole in a round (the edge an intersection curve,
-    /// both supports curved), with places inside their ranges.
+    /// Blends whose cross sections move in every way, with places inside their ranges: the box edge, the rim of a
+    /// cylinder (the frame turns), the growing radius (the circle tilts and shrinks), the rim of a hole in a round (the
+    /// edge an intersection curve, both supports curved). `surfaces` gives them in this order; one list of places for
+    /// the fixtures ([`moving_blends`]) and the surfaces the build makes ([`built_moving_blends`]).
+    fn moving_blends_of(surfaces: [BlendSurface; 4]) -> Vec<(BlendSurface, Vec<f64>)> {
+        let places = [
+            vec![1.0, 6.3],
+            vec![0.3, 1.7],
+            vec![0.5, 4.0, 9.2],
+            vec![3.0, 20.0, 41.0],
+        ];
+        surfaces.into_iter().zip(places).collect()
+    }
+
+    /// The blends of [`moving_blends_of`] as fixtures, for the tests of the evaluation.
     fn moving_blends() -> Vec<(BlendSurface, Vec<f64>)> {
-        vec![
-            (super::fixtures::box_round(), vec![1.0, 6.3]),
-            (super::fixtures::rim_round(), vec![0.3, 1.7]),
-            (super::fixtures::growing(), vec![0.5, 4.0, 9.2]),
-            (super::fixtures::hole_rim(), vec![3.0, 20.0, 41.0]),
-        ]
+        use super::fixtures;
+        moving_blends_of([
+            fixtures::box_round(),
+            fixtures::rim_round(),
+            fixtures::growing(),
+            fixtures::hole_rim(),
+        ])
+    }
+
+    /// The blends of [`moving_blends_of`] as the build makes them, for the tests of the build: its cross sections, its
+    /// fit and the contact points the fit carries.
+    fn built_moving_blends() -> Vec<(BlendSurface, Vec<f64>)> {
+        moving_blends_of([box_round(), rim_round(), growing(), hole_rim()])
+    }
+
+    /// The round of radius 1 of the edge where the hole meets the corner round ([`round_and_hole`]) over [0, 44], as
+    /// the build makes it.
+    fn hole_rim() -> BlendSurface {
+        let (round, hole, edge) = round_and_hole();
+        BlendSurface::new(
+            BlendSupport::Surface(round.clone(), NormalSide::Negative),
+            BlendSupport::Surface(hole.clone(), NormalSide::Positive),
+            circular(Law::Constant(1.0)),
+            edge.clone(),
+            0.0,
+            44.0,
+            BlendStart::Edge(seeds(&round, &hole, &edge, 0.0)),
+        )
+        .expect("a cross section everywhere")
     }
 
     #[test]
@@ -5689,7 +5626,7 @@ mod tests {
     #[test]
     fn the_derivatives_of_a_cross_section_are_the_differences_of_its_neighbours() {
         let h = DIFFERENCE_STEP;
-        for (b, us) in moving_blends() {
+        for (b, us) in built_moving_blends() {
             for u in us {
                 let s = solution_at(&b, u);
                 let (lo, hi) = (
@@ -5732,7 +5669,7 @@ mod tests {
         // At many places of every span, between the nodes as well: the fit against the exact cross sections, the
         // circles by their bound over v and the contact points it carries, all within the accuracy of the fit and the
         // underestimation of a maximum measured at the middle of each span.
-        for (b, _) in moving_blends() {
+        for (b, _) in built_moving_blends() {
             let (t0, t1) = b.range();
             let knots = b.knots(t0, t1);
             let mut worst = (0.0_f64, 0.0_f64);

@@ -21,7 +21,8 @@ use pm_geometry::{
     SectionFit, SectionPoint, SplineEnds, Surface, SurfaceEval,
 };
 use pm_numerics::{
-    BitHash, CORRECTOR_TARGET, Comparison, StableHasher, Vec2, Vec3, VectorSpace, compare_with_tolerance, sin_cos, sqrt,
+    BitHash, CORRECTOR_TARGET, Comparison, StableHasher, Vec2, Vec3, VectorSpace, compare_with_tolerance,
+    largest_exact, sin_cos, sqrt,
 };
 
 /// The radius of the round of [`round_and_hole`].
@@ -44,9 +45,9 @@ const HOLE_RIM_REACH: (f64, f64) = (-4.0, 48.0);
 /// The spacing of the nodes of the edge of [`round_and_hole`], in its parameter.
 const HOLE_RIM_NODE_SPACING: f64 = 0.5;
 
-/// How many places per chunk the check of validity compares with the exact cross sections: the ends and the inner
-/// places between, enough to see a fit that left its definition, few enough for the gate.
-const VALIDITY_PLACES: usize = 16;
+/// How many places per chunk the round trip compares the derivatives of the surface read back with those of the
+/// surface written: the ends and the inner places between; the bits of the data are compared in full besides.
+const ROUND_TRIP_PLACES: usize = 16;
 
 /// A plane through `origin` with the normal `normal`, its x axis any direction perpendicular to the normal: as the
 /// tests of the geometry crate build their planes, so that the surfaces are those their tests ran on.
@@ -242,9 +243,9 @@ fn field(x: f64) -> String {
     format!("{:016x}", x.to_bits())
 }
 
-/// The field of a limit: `-` for none, else the name of the limit.
-fn limit_field(limit: Option<DomainLimit>) -> String {
-    limit.map_or_else(|| "-".to_string(), |l| format!("{l:?}"))
+/// The field of a limit: `-` for none, else the name of the limit ([`limit_name`]).
+fn limit_field(limit: Option<DomainLimit>) -> &'static str {
+    limit.map_or("-", limit_name)
 }
 
 /// The fields of a point, its 13 coordinates.
@@ -262,8 +263,8 @@ fn point_fields(p: &SectionPoint) -> String {
 fn fixture_of(surface: &BlendSurface, name: &str) -> String {
     let data = surface.data();
     assert!(
-        data.run_outs().iter().all(Option::is_none),
-        "a fixture holds no run-outs"
+        data.run_outs().iter().all(Option::is_none) && !data.continues(),
+        "a fixture holds no run-outs and no continuation of the edge"
     );
     let mut out = format!("# The blend surface {name} as data, written by the tests of the geometric algorithms.\n");
     let ends = data.ends();
@@ -298,30 +299,44 @@ fn fixture_of(surface: &BlendSurface, name: &str) -> String {
     out
 }
 
-/// The limits a fixture names, by the names it writes.
-const LIMITS: [DomainLimit; 7] = [
-    DomainLimit::Pole,
-    DomainLimit::Folds,
-    DomainLimit::Singular,
-    DomainLimit::ModelExtent,
-    DomainLimit::Loop,
-    DomainLimit::NoSection,
-    DomainLimit::EndOfData,
-];
+/// The name a fixture writes for a limit, that of its variant: a `match` without a default arm, so that a new limit
+/// stops the build here and not the reading of a fixture.
+fn limit_name(limit: DomainLimit) -> &'static str {
+    match limit {
+        DomainLimit::Pole => "Pole",
+        DomainLimit::Folds => "Folds",
+        DomainLimit::Singular => "Singular",
+        DomainLimit::ModelExtent => "ModelExtent",
+        DomainLimit::Loop => "Loop",
+        DomainLimit::NoSection => "NoSection",
+        DomainLimit::EndOfData => "EndOfData",
+    }
+}
 
 /// The number of a hexadecimal field: the bits of an `f64`.
 fn number(field: &str) -> f64 {
     f64::from_bits(u64::from_str_radix(field, 16).expect("16 hexadecimal digits"))
 }
 
-/// The limit of a field: `-` for none, else the name of the limit.
+/// The limit of a field: `-` for none, else the limit of that name ([`limit_name`]).
 fn limit(field: &str) -> Option<DomainLimit> {
-    (field != "-").then(|| {
-        *LIMITS
-            .iter()
-            .find(|l| format!("{l:?}") == field)
-            .expect("the name of a limit")
-    })
+    let limit = match field {
+        "-" => return None,
+        "Pole" => DomainLimit::Pole,
+        "Folds" => DomainLimit::Folds,
+        "Singular" => DomainLimit::Singular,
+        "ModelExtent" => DomainLimit::ModelExtent,
+        "Loop" => DomainLimit::Loop,
+        "NoSection" => DomainLimit::NoSection,
+        "EndOfData" => DomainLimit::EndOfData,
+        other => panic!("the name of a limit, got {other}"),
+    };
+    assert_eq!(
+        limit_name(limit),
+        field,
+        "a limit is read by the name it is written with"
+    );
+    Some(limit)
 }
 
 /// The points of the hexadecimal fields `fields`, 13 coordinates each.
@@ -352,32 +367,42 @@ type ChunkFields = (
 fn surface_from(definition: BlendDefinition, text: &str) -> BlendSurface {
     let hash = definition_hash(&definition);
     let mut read: Vec<ChunkFields> = Vec::new();
-    let (mut core, mut ends) = (0, [None; 2]);
+    let (mut bound, mut data) = (false, None);
+    // Each record by its name and the number of its fields: a record with more or fewer fields is no record.
     for line in text.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
         let fields: Vec<&str> = line.split(' ').collect();
         let last = read.len().wrapping_sub(1);
-        match fields[0] {
-            "definition" => assert_eq!(fields[1], format!("{hash:016x}"), "a fixture of this definition"),
-            "data" => {
-                core = fields[1].parse().expect("the index of the core");
-                ends = [limit(fields[2]), limit(fields[3])];
+        match fields.as_slice() {
+            ["definition", named] => {
+                assert_eq!(*named, format!("{hash:016x}"), "a fixture of this definition");
+                bound = true;
             }
-            "chunk" => read.push((
-                number(fields[1]),
-                number(fields[2]),
-                limit(fields[3]),
-                number(fields[4]),
-                [number(fields[5]), number(fields[6])],
+            ["data", core, before, beyond] => {
+                let core: usize = core.parse().expect("the index of the core");
+                data = Some((core, [limit(before), limit(beyond)]));
+            }
+            ["chunk", lo, hi, l, error, left, right] => read.push((
+                number(lo),
+                number(hi),
+                limit(l),
+                number(error),
+                [number(left), number(right)],
                 SectionPoint::ZERO,
                 Vec::new(),
                 Vec::new(),
             )),
-            "winding" => read[last].5 = points(&fields[1..])[0],
-            "breaks" => read[last].6 = fields[1..].iter().map(|f| number(f)).collect(),
-            "piece" => read[last].7.push(points(&fields[1..]).try_into().expect("six points")),
-            other => panic!("a record of a fixture, got {other}"),
+            ["winding", coordinates @ ..] if coordinates.len() == SectionPoint::COORDINATES => {
+                read[last].5 = points(coordinates)[0];
+            }
+            ["breaks", breaks @ ..] => read[last].6 = breaks.iter().map(|f| number(f)).collect(),
+            ["piece", coordinates @ ..] if coordinates.len() == PIECE_POINTS * SectionPoint::COORDINATES => {
+                read[last].7.push(points(coordinates).try_into().expect("six points"));
+            }
+            other => panic!("a record of a fixture, got {other:?}"),
         }
     }
+    assert!(bound, "a fixture names the definition it belongs to");
+    let (core, ends) = data.expect("a fixture names its core and why its data end");
     let mut chunks: Vec<Arc<SectionFit>> = read
         .into_iter()
         .map(|(lo, hi, l, error, contact_error, winding, breaks, pieces)| {
@@ -395,11 +420,13 @@ fn surface_from(definition: BlendDefinition, text: &str) -> BlendSurface {
     surface.with_chunks(chunks, core, ends)
 }
 
-/// Whether two surfaces hold the same data, bit for bit: the same definition, the same chunks with the same fits.
+/// Whether two surfaces hold the same data, bit for bit: the same definition, the same chunks with the same fits, and
+/// the same arc length of the edge.
 fn same_data(a: &BlendSurface, b: &BlendSurface) -> bool {
     let (da, db) = (a.data(), b.data());
     a == b
         && (da.core(), da.ends(), da.chunks().len()) == (db.core(), db.ends(), db.chunks().len())
+        && da.length().to_bits() == db.length().to_bits()
         && da.chunks().iter().zip(db.chunks()).all(|(x, y)| {
             (x.lo().to_bits(), x.hi().to_bits(), x.limit(), x.error().to_bits())
                 == (y.lo().to_bits(), y.hi().to_bits(), y.limit(), y.error().to_bits())
@@ -441,8 +468,8 @@ fn a_fixture_written_and_read_again_is_the_surface_bit_for_bit() {
         let again = surface_from(surface.definition().clone(), &fixture_of(&surface, name));
         assert!(same_data(&again, &surface), "{name}");
         for chunk in surface.data().chunks() {
-            for k in 0..=VALIDITY_PLACES {
-                let u = chunk.lo() + (chunk.hi() - chunk.lo()) * k as f64 / VALIDITY_PLACES as f64;
+            for k in 0..=ROUND_TRIP_PLACES {
+                let u = chunk.lo() + (chunk.hi() - chunk.lo()) * k as f64 / ROUND_TRIP_PLACES as f64;
                 assert_eq!(
                     again.derivatives(u, 0.4, 2),
                     surface.derivatives(u, 0.4, 2),
@@ -455,13 +482,18 @@ fn a_fixture_written_and_read_again_is_the_surface_bit_for_bit() {
 
 #[test]
 fn the_fixtures_are_valid_surfaces_of_their_definitions() {
+    // At the middle of every span of every chunk, where the fit measured itself against the exact cross section: the
+    // fitted circle and the contact points it carries against the exact cross section of today's build. The bound of
+    // the circle is the true accuracy of a fit, not the accuracy it met there, because today's exact cross section
+    // may lie elsewhere than the one the fit was measured against, by up to the target of its Newton; that of a
+    // contact point is the error the chunk recorded for it, the largest over its exact cross sections.
     for (name, built) in fixture_surfaces() {
         let path = format!("{}/{name}.txt", fixture_directory());
         let text = std::fs::read_to_string(&path).expect("a fixture for every surface");
         let surface = surface_from(built.definition().clone(), &text);
         for chunk in surface.data().chunks() {
-            for k in 0..=VALIDITY_PLACES {
-                let u = chunk.lo() + (chunk.hi() - chunk.lo()) * k as f64 / VALIDITY_PLACES as f64;
+            for w in chunk.spline().breaks().windows(2) {
+                let u = (w[0] + w[1]) / 2.0;
                 let fitted = surface.fitted_point(u);
                 let exact = built.section_at(u).expect("a cross section of the definition");
                 // The measure of the fit: the centre and the axes together, a bound over all v.
@@ -470,6 +502,23 @@ fn the_fixtures_are_valid_surfaces_of_their_definitions() {
                 match compare_with_tolerance(deviation, pm_geometry::FIT_TRUE_ACCURACY, CORRECTOR_TARGET) {
                     Comparison::Less | Comparison::Within => {}
                     Comparison::Greater => panic!("{name} at {u}: the fit lies {deviation} off its cross section"),
+                }
+                for side in 0..2 {
+                    // As the fit measures a contact point: on the support and on the fitted circle.
+                    let (carried, on_circle) = surface.definition().carried_contact(&fitted, side);
+                    let at = exact.contacts[side].position;
+                    let off = largest_exact(
+                        [carried.position.dist(at), on_circle.dist(at)],
+                        0.0,
+                        "distances, the largest of which bounds both; a tie changes nothing",
+                    );
+                    match compare_with_tolerance(off, chunk.contact_error()[side], CORRECTOR_TARGET) {
+                        Comparison::Less | Comparison::Within => {}
+                        Comparison::Greater => panic!(
+                            "{name} at {u}: the contact point {side} lies {off} off, beyond the error of its chunk {}",
+                            chunk.contact_error()[side]
+                        ),
+                    }
                 }
             }
         }
