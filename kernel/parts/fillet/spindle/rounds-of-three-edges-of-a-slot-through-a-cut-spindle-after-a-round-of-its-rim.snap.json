@@ -175,22 +175,22 @@
       "feature": "Fillet 31",
       "counters": {
         "BandParts": 17,
-        "BlendSections": 1850,
+        "BlendSections": 1854,
         "Classifications": 80,
-        "CurveEvaluations": 103119,
+        "CurveEvaluations": 104677,
         "CurveSurfaceIntersections": 94,
         "Fits": 74,
         "IsolationParts": 3675,
         "LeafCopies": 18,
-        "MarchingSteps": 576,
-        "NewtonSolves": 3827,
-        "NewtonSteps": 7404,
+        "MarchingSteps": 568,
+        "NewtonSolves": 3816,
+        "NewtonSteps": 7472,
         "NotConverged": 289,
         "Projections": 4555,
         "QuadratureIntervals": 6412,
         "RootSteps": 13932,
         "SubdivisionPairs": 2867,
-        "SurfaceEvaluations": 212630,
+        "SurfaceEvaluations": 215644,
         "SurfaceIntersections": 39
       }
     }

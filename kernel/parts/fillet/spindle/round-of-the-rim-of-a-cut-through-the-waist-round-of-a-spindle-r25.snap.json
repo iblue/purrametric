@@ -189,10 +189,9 @@
         "BlendSections": 166,
         "CurveEvaluations": 1467,
         "Fits": 1,
-        "MarchingSteps": 12,
-        "NewtonSolves": 194,
-        "NewtonSteps": 267,
-        "SurfaceEvaluations": 2324
+        "NewtonSolves": 177,
+        "NewtonSteps": 239,
+        "SurfaceEvaluations": 2194
       }
     }
   ]

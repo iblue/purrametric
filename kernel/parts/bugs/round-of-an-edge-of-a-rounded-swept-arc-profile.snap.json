@@ -110,12 +110,12 @@
         "Classifications": 84,
         "CurveEvaluations": 28731,
         "Fits": 50,
-        "MarchingSteps": 240,
-        "NewtonSolves": 2341,
-        "NewtonSteps": 2960,
+        "MarchingSteps": 64,
+        "NewtonSolves": 2031,
+        "NewtonSteps": 2770,
         "Projections": 1705,
         "RootSteps": 781,
-        "SurfaceEvaluations": 32617
+        "SurfaceEvaluations": 30567
       }
     }
   ]

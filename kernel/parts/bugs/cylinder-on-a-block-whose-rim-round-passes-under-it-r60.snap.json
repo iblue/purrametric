@@ -113,13 +113,13 @@
         "Classifications": 49,
         "CurveEvaluations": 36469,
         "Fits": 31,
-        "MarchingSteps": 112,
-        "NewtonSolves": 2703,
-        "NewtonSteps": 4658,
+        "MarchingSteps": 56,
+        "NewtonSolves": 2204,
+        "NewtonSteps": 4247,
         "NotConverged": 88,
         "Projections": 961,
         "RootSteps": 330,
-        "SurfaceEvaluations": 68610
+        "SurfaceEvaluations": 65015
       }
     }
   ]
