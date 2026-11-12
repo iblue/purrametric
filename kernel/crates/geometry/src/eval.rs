@@ -1141,7 +1141,9 @@ pub trait CurveEval {
     /// [`crate::DomainLimit::Pole`] means a cone goes on beyond its apex but a NURBS surface does not beyond its pole.
     ///
     /// # Cost
-    /// O(1).
+    /// O(1), except on a curve on a surface whose curve in the parameter plane is no line: there the first call proves
+    /// the range over boxes of that curve (about a hundred, two bisections) and the part of the surface that is
+    /// evaluated, and keeps it with the curve; every later call is O(1).
     fn held_range(&self) -> Option<Range>;
 
     /// Whether the curve is evaluated at `t`, up to the parameter resolution: the exact answer at a point, of which
