@@ -1463,7 +1463,14 @@ fn a_face_with_a_hyperbola_among_its_edges_is_refused_naming_that_edge() {
     let edges = world.edges_and_vertices(&[face]).0;
     let hyperbolas: Vec<Name> = edges
         .iter()
+        // The data of the intersection of the plane of the cut and the cone, parallel to its axis: a hyperbola.
         .filter(|&&e| matches!(world.edge(e).curve(), pm_geometry::Curve::Nurbs(_)))
+        .filter(|&&e| {
+            world
+                .edge(e)
+                .faces()
+                .any(|f| matches!(f.surface(), pm_geometry::Surface::Cone(_)))
+        })
         .map(|&e| state.name_of(Located::Edge(e)))
         .collect();
     assert_eq!(hyperbolas.len(), 1, "the cut runs along one branch of a hyperbola");
