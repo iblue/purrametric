@@ -259,9 +259,9 @@ pub enum BlendSection {
     ///
     /// Decision: an offset may be below 0, a centre beyond its support, so that every chord between two contact points
     /// has a section. A narrow wedge with one long and one short length has it, and parts from other systems show such
-    /// chords at their lengths (6 of 6 parts with such an edge that build through). The contacts are still the feet of C and the system of
-    /// the section is the same. Rejected: a section of the contacts themselves, which would take a second system for the
-    /// same chord and for no other gain.
+    /// chords at their lengths (6 of 6 parts with such an edge that build through). The contacts are still the feet of
+    /// C and the system of the section is the same. Rejected: a section of the contacts themselves, which would take a
+    /// second system for the same chord and for no other gain.
     ///
     /// Invariant: both courses are positive along the edge, or one is below 0 and both feet lie on their supports. The
     /// caller establishes it (two positive lengths along the supports always give that; a feature checks its measures,
@@ -283,8 +283,8 @@ impl BlendSection {
     }
 
     /// A lower bound of the size of the cross section along the edge: the smallest radius, the smallest offset of both
-    /// courses of a chamfer whose centre lies inside the wedge, and the largest offset where it lies beyond a support: the
-    /// other then says nothing about the chord, which it can leave wide at an offset of nearly 0.
+    /// courses of a chamfer whose centre lies inside the wedge, and the largest offset where it lies beyond a support:
+    /// the other then says nothing about the chord, which it can leave wide at an offset of nearly 0.
     ///
     /// Addition: what the operation compares with the minimum size, one question instead of a match on every kind.
     pub fn min_size(&self) -> f64 {
@@ -1082,7 +1082,7 @@ impl CrossPlane {
 
 impl Surface {
     /// The folded blend of [`Surface::blend`], or empty where it does not fold (why is drawn as the step
-    /// `fold.declined`): the folding of `Surface::blend_opening` of the crate of the geometric algorithms, which builds
+    /// `fold.declined`): the folding of `Surface::blend_opening` of the build, which builds
     /// the blend surface where this declines.
     ///
     /// # Preconditions
@@ -1507,9 +1507,9 @@ impl Surface {
         let middle = (cl + cr) * 0.5;
         let x = (cr - cl) * (1.0 / width);
         // The side of the chord away from the centre; with the centre on the chord there is none. Beyond a support the
-        // centre crosses the chord (edge, feet and centre lie on a circle with the diameter from the edge to the centre,
-        // and the centre passes a foot on it), so there the side towards the edge says the same: the feet then lie on
-        // their supports ([`BlendSection::Chamfer`]).
+        // centre crosses the chord (edge, feet and centre lie on a circle with the diameter from the edge to the
+        // centre, and the centre passes a foot on it), so there the side towards the edge says the same: the feet then
+        // lie on their supports ([`BlendSection::Chamfer`]).
         let normal = x.perpendicular();
         let inside = cross
             .offsets
@@ -1849,7 +1849,7 @@ impl Blended {
     ///
     /// # Preconditions
     /// `c` is the exact cross section of `surface` at the start t0 of its range, in the space of its definition (the
-    /// build of the surface solves it; `Blended::new` of the crate of the geometric algorithms is the general way).
+    /// build of the surface solves it; `Blended::new` of the build is the general way).
     ///
     /// # Cost
     /// O(1), and a copy of both support surfaces.
@@ -1920,8 +1920,8 @@ impl Blended {
     }
 
     /// The first u from u0 on at which the band of a folded blend folds over itself, in closed form: u0 where it folds
-    /// along its whole length, empty where it never does. The closed form of `band_folds` of the crate of the geometric
-    /// algorithms, which is the general way and answers a blend surface too (see there).
+    /// along its whole length, empty where it never does. The closed form of `band_folds` of the build, which is the
+    /// general way and answers a blend surface too (see there).
     ///
     /// # Preconditions
     /// The blend is folded.
@@ -1951,7 +1951,7 @@ impl Blended {
     }
 
     /// The centre of the cross section of a folded blend at u, the reference moved by the symmetry: the closed form of
-    /// `centre_at` of the crate of the geometric algorithms, which is the general way.
+    /// `centre_at` of the build, which is the general way.
     ///
     /// # Preconditions
     /// The blend is folded.
@@ -1964,7 +1964,7 @@ impl Blended {
     }
 
     /// The parameters of both contact points of a folded blend at u on the surfaces of its supports; empty where a
-    /// support holds no such parameters: the closed form of `start_places` of the crate of the geometric algorithms,
+    /// support holds no such parameters: the closed form of `start_places` of the build,
     /// which is the general way.
     ///
     /// # Preconditions
@@ -1982,7 +1982,7 @@ impl Blended {
     }
 
     /// The contact point of a folded blend with the support `side` at u, that of the reference moved by the symmetry:
-    /// the closed form of `contact_at` of the crate of the geometric algorithms, which is the general way.
+    /// the closed form of `contact_at` of the build, which is the general way.
     ///
     /// # Preconditions
     /// The blend is folded.
@@ -1997,8 +1997,8 @@ impl Blended {
     }
 
     /// The contact curve of a folded blend with the support `side`, in closed form and defined along the whole edge, a
-    /// fit on a sphere about another axis over the turn from u0: the closed form of `contact` of the crate of the
-    /// geometric algorithms, which is the general way (see there for the curves).
+    /// fit on a sphere about another axis over the turn from u0: the closed form of `contact` of the build, which is
+    /// the general way (see there for the curves).
     ///
     /// # Preconditions
     /// The blend is folded, and the side has no pole ([`Blended::pole`]).

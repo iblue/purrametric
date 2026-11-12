@@ -1,6 +1,6 @@
 //! The definition of a blend surface as its build reads it: its parts and the values that follow from them alone, and
-//! the supports and the cross section of a fitted point evaluated without data. The build of the data (the crate of
-//! the geometric algorithms) reads the definition only through these; the evaluation of the surface uses them as well.
+//! the supports and the cross section of a fitted point evaluated without data. The build of the data reads the
+//! definition only through these; the evaluation of the surface uses them as well.
 
 use std::sync::Arc;
 
@@ -165,8 +165,9 @@ impl BlendDefinition {
     }
 
     /// The outer end of chunk k ≥ 1 beyond [t0, t1] towards growing u (`ahead`) or before it: (2ᵏ − 1) · L / D beyond
-    /// that end of the range of length L, with D [`BLEND_FIRST_CHUNK_DIVISOR`], so that the chunks double in length
-    /// from L / D. The ends depend only on the definition, never on the window somebody asked for.
+    /// that end of the range of length L, with D [`BLEND_FIRST_CHUNK_DIVISOR`](super::BLEND_FIRST_CHUNK_DIVISOR), so
+    /// that the chunks double in length from L / D. The ends depend only on the definition, never on the window
+    /// somebody asked for.
     ///
     /// # Preconditions
     /// k ≥ 1.

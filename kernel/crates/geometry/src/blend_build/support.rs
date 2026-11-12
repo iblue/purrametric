@@ -25,7 +25,7 @@ pub(crate) struct SupportPoint {
 }
 
 /// The second derivatives of a support at (u, v), of the point and of the unit normal, for the second order of the
-/// system ([`BlendSurface::accelerations`]).
+/// system ([`Build::accelerations`]).
 pub(crate) struct SupportBend {
     pub(crate) suu: Vec3,
     pub(crate) suv: Vec3,

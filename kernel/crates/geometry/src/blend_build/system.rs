@@ -46,7 +46,7 @@ impl Build<'_> {
     pub(super) fn radius(&self, u: f64) -> Result<[f64; 3], SolveError> {
         let law = match self.definition.section().as_ref() {
             BlendSection::Circular(law) => law,
-            // The offsets are constant ([`BlendDefinition::new`]); the larger one with [`BlendSurface::sigma`] gives
+            // The offsets are constant ([`BlendDefinition::new`]); the larger one with [`Self::sigma`] gives
             // both.
             BlendSection::Chamfer(left, right) => {
                 let size = larger_exact(
@@ -275,8 +275,8 @@ impl Build<'_> {
     /// The sheet: the same ball lies a period off in the parameters of a periodic support where the predictor
     /// overshoots, as it does from a place where the parameters move fast. At r = 20 of the same round the rate at the
     /// start of the span led the predictor 2π off; the fit of the cross sections measures the circles, not the
-    /// parameters, and so carried contact points up to 203 mm off, from which [`Self::section_at`] found other balls.
-    /// Where the sheets of the start and of the predictor differ, the step is too long to tell.
+    /// parameters, and so carried contact points up to 203 mm off, from which the exact cross section of the surface
+    /// found other balls. Where the sheets of the start and of the predictor differ, the step is too long to tell.
     ///
     /// # Cost
     /// O(1), and the representative of a parameter per periodic support.
@@ -308,12 +308,12 @@ impl Build<'_> {
     /// of curvature; always on a support by a surface.
     ///
     /// Why: a ball over a closed curve stands square to it twice, at the nearest and at the farthest point of it, and
-    /// both are cross sections. The first has (C − P) · P″ − |P′|² below 0, the second above; between them lies the centre
-    /// of curvature, where the foot turns as fast as the ball passes it. On the round of r = 13 whose contact curve runs
-    /// 0.86 past the axis of a hole of r = 10.65, the predictor over the turn landed on the far side of the rim, 1.7
-    /// from the near one, less than the step: [`Self::follows`] took it, and the fit through both did not converge.
-    /// Rejected: asking Newton to correct the parameter by less than the predictor moved it, which the fast turn itself
-    /// defeats; a shorter step near the turn, which knows no length of the turn.
+    /// both are cross sections. The first has (C − P) · P″ − |P′|² below 0, the second above; between them lies the
+    /// centre of curvature, where the foot turns as fast as the ball passes it. On the round of r = 13 whose contact
+    /// curve runs 0.86 past the axis of a hole of r = 10.65, the predictor over the turn landed on the far side of the
+    /// rim, 1.7 from the near one, less than the step: [`Self::follows`] took it, and the fit through both did not
+    /// converge. Rejected: asking Newton to correct the parameter by less than the predictor moved it, which the fast
+    /// turn itself defeats; a shorter step near the turn, which knows no length of the turn.
     ///
     /// # Cost
     /// The derivatives of the curve at both feet.

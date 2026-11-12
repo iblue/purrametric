@@ -19,7 +19,7 @@
 //! **Fit.** Evaluation runs on a fit of the curves M, X, Y over u, quintic pieces on common nodes ([`Pieces`]),
 //! with the parameters of the contact points on both supports, the contact curves in the parameter planes of the
 //! supports: the spline C3 through the exact cross sections at its nodes and their derivatives by u in closed form,
-//! refined where the middle of a span deviates (see [`BlendSurface::fit_over`]). In v the circle is exact.
+//! refined where the middle of a span deviates. In v the circle is exact.
 //!
 //! **The fit is the datum.** It is built in chunks that follow from the definition alone: the core over [t0, t1] (one
 //! period for a closed edge, which repeats), and beyond each end chunks of doubling length at ends the definition fixes
@@ -53,8 +53,8 @@
 //! of this surface end there as if the support did ([`DomainLimit::NoSection`]). Whoever builds a blend on such a
 //! support extends the support first, or the blend ends where those data do.
 //!
-//! A support by a curve (a cliff edge) has the parameters (s, φ) of [`CurveSupport`] in the system, and its contact curve
-//! lies on the surface of the face whose edge the curve is.
+//! A support by a curve (a cliff edge) has the parameters (s, φ) of [`CurveSupport`] in the system, and its contact
+//! curve lies on the surface of the face whose edge the curve is.
 //!
 //! **Run-out.** Where the supports become tangent at an end of [t0, t1] ([`BlendRunOuts`]), the contact points fall
 //! together in the common point S of the supports and the system is singular, since all its columns lie in the common
@@ -165,7 +165,7 @@ pub const BLEND_FIRST_CHUNK_DIVISOR: f64 = 4.0;
 /// round of a crossing edge of two tori with r = 1, whose core carries them within 1.1 and 1.4 · 10⁻⁶ mm, to the
 /// exact contact points, 1,761 exact cross sections per side; over the part tests 91 % of the fits carry them within
 /// it and 94.5 % within twice it (both measured with the earlier fit by least squares, which did not check the
-/// contact points; the quintic fit checks them at the middle of its spans, see [`BlendSurface::fit_over`]). Depends on
+/// contact points; the quintic fit of the build checks them at the middle of its spans). Depends on
 /// [`pm_numerics::FIT_ACCURACY`] and the linear resolution.
 pub const CARRIED_CONTACT_ACCURACY: f64 = 2.0 * pm_numerics::FIT_ACCURACY;
 
@@ -180,7 +180,7 @@ pub const CHORD_PLACE_REACH: f64 = 4.0;
 /// Invariant: on a circle `x` and `y` are perpendicular, of the same length ρ ≤ r; the contact points lie on it, the
 /// left one at negative, the right one at positive place v. On a chord `x` is half of the vector from the left to the
 /// right contact point, which lie at v = −1 and v = 1, `centre` the middle between them and `y` the unit normal of the
-/// chord away from `ball`. Established by [`BlendSurface::section`].
+/// chord away from `ball`. Established by the build of the blend surface, which solves it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CrossSection {
     /// The centre of the ball, at distance r from both supports.
@@ -540,11 +540,10 @@ impl Coordinates<SHAPE_COORDINATES> for SectionShape {
 /// Invariant: `spline` is defined over [lo, hi] (for a closed edge one period, which repeats moved by `winding`, zero
 /// otherwise) and deviates from the exact cross sections by `error` ≤ [`pm_numerics::FIT_ACCURACY`], measured as |ΔM| +
 /// √(|ΔX|² + |ΔY|²), a bound over all v, at the middle of every span; the contact points it carries
-/// ([`BlendSurface::carried_contact`]) lie off the exact ones by at most [`pm_numerics::FIT_ACCURACY`] there, and by
+/// ([`BlendDefinition::carried_contact`]) lie off the exact ones by at most [`pm_numerics::FIT_ACCURACY`] there, and by
 /// `contact_error`, per side, at the places of all its exact cross sections. A chunk beyond the core joins the chunk
-/// before it C2. Never changes after its build. Established by the build of the data, in the crate of the geometric
-/// algorithms, which fits the chunk and gives it to [`SectionFit::new`]; this crate checks what is cheap to check
-/// there and reads the chunk only.
+/// before it C2. Never changes after its build. Established by the build of the data, which fits the chunk and gives it
+/// to [`SectionFit::new`]; this crate checks what is cheap to check there and reads the chunk only.
 #[derive(Debug)]
 pub struct SectionFit {
     lo: f64,
@@ -593,8 +592,8 @@ pub struct SectionFit {
     /// costs one conversion and one hodograph on ranges once, each question afterwards an atomic load.
     pieces: Cache<Box<[Cache<PieceRanges>]>>,
     /// Per span of `shape` the bounds of the derivatives up to the fourth of the centre and the axes over it
-    /// ([`SectionFit::higher_bounds_over`]), in the order of [`Pieces::span_numbered`]: the table on first use, an entry
-    /// when its span is first asked for whole.
+    /// ([`SectionFit::higher_bounds_over`]), in the order of [`Pieces::span_numbered`]: the table on first use, an
+    /// entry when its span is first asked for whole.
     ///
     /// Decision: kept for whole spans. A region of the search that covers spans asks for them whole, and a span is half
     /// a piece, whose cuts on ranges in five orders cost more than the rest of the bounds.
@@ -631,7 +630,8 @@ impl SectionFit {
     /// contact points it carries, per side, ending with `limit` at its outer side.
     ///
     /// # Preconditions
-    /// lo < hi, and `spline` is defined over [lo, hi] exactly (checked); the values are those of the fit of the
+    /// lo < hi, `spline` is defined over [lo, hi] exactly and `error` is at most [`pm_numerics::FIT_ACCURACY`]
+    /// (checked); the values are those of the fit of the
     /// cross sections of one definition over [lo, hi] as [`SectionFit`] states them, a chunk beyond the core joined
     /// C2 to the chunk before it (the build guarantees these).
     ///
@@ -655,6 +655,14 @@ impl SectionFit {
                     "the range of the fit against the range of its chunk: the fit is made over that range"
                 ),
             "a chunk over [{lo}, {hi}] holds a fit over that range, got [{a}, {b}]"
+        );
+        assert!(
+            compare_exact(
+                error,
+                pm_numerics::FIT_ACCURACY,
+                "the error of a fit against the accuracy it met, decided as the fit decided it: at it meets it"
+            ) != Ordering::Greater,
+            "a chunk holds a fit within the accuracy, got an error of {error}"
         );
         SectionFit {
             lo,
@@ -788,13 +796,15 @@ type PlacedSection = (Vec3, Vec3, Vec3);
 ///
 /// Invariant: `chunks` follow each other along u, each beginning where the one before ends and joined to it C2;
 /// `chunks[core]` is the chunk over [t0, t1] (the whole fit of a closed edge, which has no other), and the k-th chunk
-/// beyond it on either side ends where the definition fixes it ([`BlendSurface::chunk_end`]) or before, with its
+/// beyond it on either side ends where the definition fixes it ([`BlendDefinition::chunk_end`]) or before, with its
 /// limit: each chunk follows from the definition and the chunk before it alone. `ends` says per end of the data,
 /// before (0) and beyond (1), why they end there: the limit of the outermost chunk on that side, or
 /// [`DomainLimit::EndOfData`] where that chunk reaches its end and nobody asked beyond it, or
 /// [`DomainLimit::NoSection`] at a run-out of [t0, t1]; `ends` empty for a closed edge, whose data repeat. Empty only
-/// while [`BlendSurface::new`] builds the core. Never changes once built: an extension builds new data that share the
-/// chunks. Established by [`BlendSurface::new`] and [`BlendSurface::extended`].
+/// in the data of a [`BlendBuild`] before its core. Never changes once built: an extension builds new data that share
+/// the chunks. Established by the build, which fits the chunks; [`BlendBuild::finished`] and
+/// [`BlendSurface::with_chunks`] put them together and check the cheap part (ranges, order and joints of the chunks,
+/// the old chunks kept in an extension, the ends at the run-outs).
 ///
 /// # Cost
 /// A pointer per chunk; the chunks are shared by every surface extended from the same one.
@@ -931,7 +941,8 @@ impl BlendDefinition {
 /// over the wider support it goes on (see the module: whoever builds on such a support extends it first, and until
 /// every builder does, this exception stands). One surface may hold more than the other (an extension, or a
 /// continuation where the other has none), and they are the same surface ([`PartialEq`] of [`BlendSurface`]).
-/// Established by [`BlendSurface::new_continued`] and [`BlendSurface::extended`].
+/// Established by the build, which computes the values; they enter the data only through [`BlendBuild`] (begun from
+/// the definition) and [`BlendSurface::with_chunks`] (from the data of the surface itself), which check the cheap part.
 ///
 /// # Cost
 /// 1256 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), 1232 of them the two
@@ -957,8 +968,9 @@ pub struct BlendData {
 ///
 /// Invariant: at every u of [t0, t1] there is a cross section touching both supports, the centre on the sides
 /// `centre` of both; the left contact point lies at negative, the right one at positive place on it; the fit covers
-/// [t0, t1] and every window it was extended to as far as the cross sections reach. Established by
-/// [`BlendSurface::new`], which builds the chunk over [t0, t1], and [`BlendSurface::extended`].
+/// [t0, t1] and every window it was extended to as far as the cross sections reach. Established by the build, which
+/// fits the chunk over [t0, t1] and those of the extensions, through [`BlendBuild::finished`] and
+/// [`BlendSurface::with_chunks`].
 ///
 /// # Cost
 /// 1920 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`): the definition and the
@@ -979,8 +991,8 @@ pub struct BlendSurface {
 type RegionKey = [i64; 4];
 
 /// The values of the surface with its placement that are kept after their first use: over regions of more than one span
-/// of the fit in u ([`BlendSurface::kept`]) its box, the cone of its normals and the bounds of its derivatives; and σ of
-/// the tube distance ([`BlendSurface::tube_side`]), asked for with every value of the distance.
+/// of the fit in u ([`BlendSurface::kept`]) its box, the cone of its normals and the bounds of its derivatives; and σ
+/// of the tube distance ([`BlendSurface::tube_side`]), asked for with every value of the distance.
 ///
 /// Decision: kept for regions of several spans, built on first use. The trees of patches of the curve × surface
 /// intersections are built per curve, and their nodes near the root cover a face of a blend over a hundred spans; every
@@ -1006,9 +1018,9 @@ struct PlacedValues {
 
 /// The limit of the cross section at a run-out, where the system of the cross section is singular.
 ///
-/// A record of values without an invariant of its own: whoever computes it (the build of the data, in the crate of the
-/// geometric algorithms) fills it with the limit at an end of [t0, t1] of one definition, and
-/// [`BlendBuild::set_run_out`] keeps it with the data of that definition.
+/// A record of values without an invariant of its own: whoever computes it (the build of the data) fills it with the
+/// limit at an end of [t0, t1] of one definition, and [`BlendBuild::set_run_out`] keeps it with the data of that
+/// definition.
 ///
 /// # Cost
 /// 608 bytes on 64-bit targets, `Copy`.
@@ -1019,8 +1031,8 @@ pub struct RunOutSection {
     pub solution: SectionSolution,
     /// The derivative of the point of the fit by u, from the cross sections beside.
     pub rate: SectionPoint,
-    /// The cross section at the break of the edge nearest to the run-out up to which every break is conditioned
-    /// ([`RUN_OUT_CONDITIONED_OPENING_SQUARED`]), with the second derivative of its ball by u: where the motion of the
+    /// The cross section at the break of the edge nearest to the run-out up to which every break is conditioned (by the
+    /// least opening the build asks for there), with the second derivative of its ball by u: where the motion of the
     /// ball is resolved, the start of the stretch over which the rates of the cross sections beside the run-out model
     /// it.
     pub anchor: (SectionSolution, Vec3),
@@ -1094,8 +1106,8 @@ pub enum BlendSurfaceError {
 
 /// A solution of the system of the cross section at u, with its derivatives by u, in the space of the definition.
 ///
-/// A record of values without an invariant of its own: whoever solves the system (the build of the data, in the crate
-/// of the geometric algorithms) fills it; the data hold it only in the limits of the run-outs ([`RunOutSection`]).
+/// A record of values without an invariant of its own: whoever solves the system (the build of the data) fills it; the
+/// data hold it only in the limits of the run-outs ([`RunOutSection`]).
 ///
 /// # Cost
 /// 240 bytes on 64-bit targets, `Copy`.
@@ -1403,13 +1415,13 @@ impl BlendSurface {
         (chunk, at)
     }
 
-    /// A bound of |S_uv| over [u0, u1] and the whole turn of v: how fast the tangents of the circles turn along u.
-    /// S_uv = −sin v · X′(u) + cos v · Y′(u) (on a chord X′(u)), and X′, Y′ over a span [a, b] of the fit are convex
+    /// A bound of |S_uv| over [u0, u1] and the whole turn of v: how fast the tangents of the circles turn along u. S_uv
+    /// = −sin v · X′(u) + cos v · Y′(u) (on a chord X′(u)), and X′, Y′ over a span [a, b] of the fit are convex
     /// combinations of the differences of its control points times n / (b − a), n the degree of the pieces; the largest
-    /// length of −sin v · A + cos v · B over v is the largest singular value of (A, B) ([`SectionPoint::largest_radius`]),
-    /// convex in (A, B), so its largest value over the differences bounds it. The placement scales lengths by its
-    /// factor, which the placed points carry. Spans outside the fit count nothing, as for
-    /// [`SurfaceEval::derivative_bounds`].
+    /// length of −sin v · A + cos v · B over v is the largest singular value of (A, B)
+    /// ([`SectionPoint::largest_radius`]), convex in (A, B), so its largest value over the differences bounds it. The
+    /// placement scales lengths by its factor, which the placed points carry. Spans outside the fit count nothing, as
+    /// for [`SurfaceEval::derivative_bounds`].
     ///
     /// Why: |S_u| bounds |S_uv| as well (half the difference of S_u a quarter turn before and after), but carries the
     /// motion of the centre, which does not turn the tangents: along a straight edge S_uv vanishes while |S_u| is the
@@ -1462,8 +1474,8 @@ impl BlendSurface {
     /// factor n · (n − 1) / (b − a)², n the degree of the pieces. The largest length of cos v · A + sin v · B over v,
     /// and so of −sin v · A + cos v · B, is the largest singular value of (A, B) ([`SectionPoint::largest_radius`]),
     /// and the largest length of the sum of C and cos v · A + sin v · B is at most |C| plus it; both are convex in the
-    /// differences, so their largest values over the second differences bound them. As for [`BlendSurface::turn_rate_bound`], the placement scales lengths and
-    /// spans outside the fit count nothing.
+    /// differences, so their largest values over the second differences bound them. As for
+    /// [`BlendSurface::turn_rate_bound`], the placement scales lengths and spans outside the fit count nothing.
     ///
     /// # Preconditions
     /// u0 < u1, both finite; the cross sections are circles, not chords ([`BlendSurface::is_chord`]).
@@ -1562,9 +1574,9 @@ impl BlendSurface {
     /// Decision: a surface that runs out at both ends is checked at its contact points only. Its band closes at both
     /// run-outs, so that no blend beside it takes over and nothing cuts it between its contact curves, and it goes
     /// through a fold of its shoulder as the rolled surface: the round of r = 20 of two tubes of 7.25 mm that meet in a
-    /// T has a path of the centre of radius 19.27 at the middle of each edge, and the cross curve of the reference there
-    /// passes through the shoulder of the full circle (13.108 from the axes) without a crease. Rejected: trimming the
-    /// shoulder at the crease, a cut of the sheet with itself between its rims, which that reference does not have.
+    /// T has a path of the centre of radius 19.27 at the middle of each edge, and the cross curve of the reference
+    /// there passes through the shoulder of the full circle (13.108 from the axes) without a crease. Rejected: trimming
+    /// the shoulder at the crease, a cut of the sheet with itself between its rims, which that reference does not have.
     ///
     /// Addition: a surface that runs out at one end only is checked across its band as any other. At its other end the
     /// chain goes on into a blend beside it, which cuts the band between its contact curves, and a fold of the shoulder
@@ -1574,7 +1586,7 @@ impl BlendSurface {
     /// surface that runs out, which built that body.
     ///
     /// Deviation: the exact cross section comes from `section`, the exact cross section of this surface at u in the
-    /// space of its definition, which the build of the data solves (the crate of the geometric algorithms, whose
+    /// space of its definition, which the build of the data solves (whose
     /// `band_folds` passes it); this function solves none itself. Rejected: the whole check in the build, which would
     /// make the shape of the fit (its centre and axes, private to the evaluation) public for it.
     ///
@@ -1640,22 +1652,22 @@ impl BlendSurface {
     /// support move by whole periods once around. Otherwise clamped at u0 and u1.
     ///
     /// Where the fit of the cross sections carries the contact points accurately enough, the curves come from the
-    /// contact points it carries ([`Self::carried_contact`]): on the support the spline of its coordinates `left` or
-    /// `right` itself, which the fit of the cross sections fits along with M, X and Y on the same knots, as a quintic
-    /// [`NurbsCurve2`] ([`Self::contact_quintic`]), or on a support that is a curve a fit through it; on the blend a
-    /// fit through the place of that point on the fitted circle, which is no polynomial. Neither solves an exact cross
-    /// section. Accurate enough means that the deviation of these curves, that
-    /// of their fits plus the largest `contact_error` of the chunks over [u0, u1], is at most
-    /// [`CARRIED_CONTACT_ACCURACY`]; the contact errors are checked before the fits, the sum after them. Otherwise, or
-    /// where a fit through the carried points does not converge, both are fitted through the exact contact points,
-    /// solved once per place from the fitted contact point there ([`Self::section_at`]), and serving both fits and the
-    /// deviation on the blend, which all ask at the same places.
+    /// contact points it carries ([`BlendDefinition::carried_contact`]): on the support the spline of its coordinates
+    /// `left` or `right` itself, which the fit of the cross sections fits along with M, X and Y on the same knots, as a
+    /// quintic [`NurbsCurve2`] ([`Self::contact_quintic`]), or on a support that is a curve a fit through it; on the
+    /// blend a fit through the place of that point on the fitted circle, which is no polynomial. Neither solves an
+    /// exact cross section. Accurate enough means that the deviation of these curves, that of their fits plus the
+    /// largest `contact_error` of the chunks over [u0, u1], is at most [`CARRIED_CONTACT_ACCURACY`]; the contact errors
+    /// are checked before the fits, the sum after them. Otherwise, or where a fit through the carried points does not
+    /// converge, both are fitted through the exact contact points, solved once per place from the fitted contact point
+    /// there ([`Self::section_at`]), and serving both fits and the deviation on the blend, which all ask at the same
+    /// places.
     ///
     /// Deviation: the specification fits the curve on the blend through the v of [`Self::contact`], exact contact
     /// points. The fit of the cross sections already carries them, with the same knots: the exact solutions of the
     /// contact curves were 17 % of the round of a crossing edge of two tori (1,761 per side). The fit of the cross
     /// sections checks the contact points it carries at the middle of each span against [`pm_numerics::FIT_ACCURACY`]
-    /// as it checks the circles ([`Self::fit_over`]), but between its checks they may lie a little beyond, which
+    /// as it checks the circles, but between its checks they may lie a little beyond, which
     /// `contact_error` measures at all its exact cross sections. So the carried points are the special case where
     /// measured accurate, the exact points the general one.
     ///
@@ -1669,7 +1681,7 @@ impl BlendSurface {
     ///
     /// Deviation: the exact contact points come from `contact`, the exact contact point of this surface with the
     /// support `side` at u (in space, with the placement, on the support and on the blend), which the build of the data
-    /// solves (the crate of the geometric algorithms, whose `contact_pcurves` passes it); this function solves no cross
+    /// solves (whose `contact_pcurves` passes it); this function solves no cross
     /// section itself, it fits. Rejected: the fallback through the exact points in the build, which would make the fit
     /// of the contact curves through given points public for it.
     ///
@@ -1733,9 +1745,9 @@ impl BlendSurface {
     }
 
     /// The contact curves of [`Self::contact_pcurves_with`] from the contact points the fit of the cross sections
-    /// carries, which lie off the exact ones by `carried_error`; their deviation from the exact contact points is that of the
-    /// fits plus `carried_error`. The quintic on a support ([`Self::contact_quintic`]) is the spline of those points
-    /// and adds no deviation of its own.
+    /// carries, which lie off the exact ones by `carried_error`; their deviation from the exact contact points is that
+    /// of the fits plus `carried_error`. The quintic on a support ([`Self::contact_quintic`]) is the spline of those
+    /// points and adds no deviation of its own.
     ///
     /// # Errors
     /// As for [`Self::contact_pcurves_with`].
@@ -2605,7 +2617,7 @@ fn quarters(vs: &[f64]) -> Vec<(f64, f64)> {
     }
 }
 
-/// The outer end of chunk k ≥ 1 beyond the range [t0, t1] of a blend surface ([`BlendSurface::chunk_end`]), from the
+/// The outer end of chunk k ≥ 1 beyond the range [t0, t1] of a blend surface ([`BlendDefinition::chunk_end`]), from the
 /// range alone: for the pieces of the continuation of its edge, which end where the chunks do.
 ///
 /// # Preconditions
@@ -2656,11 +2668,11 @@ impl SurfaceEval for BlendSurface {
     }
 
     /// |S_u × S_v|, with the sign of its side of the radius of the cross section at (u, v), in the space of the
-    /// definition. S_u × S_v is a smooth length times the normal away from the centre of the ball, which keeps
-    /// its side of the radius and passes smoothly through a fold, while the length vanishes and turns negative there:
-    /// that length is the density. X × Y points against the motion of the ball, which goes forward
-    /// ([`BlendSurface::cross_section`]), so that S_u × S_v points out along the radius where the surface is regular,
-    /// and the density is positive there.
+    /// definition. S_u × S_v is a smooth length times the normal away from the centre of the ball, which keeps its side
+    /// of the radius and passes smoothly through a fold, while the length vanishes and turns negative there: that
+    /// length is the density. X × Y points against the motion of the ball, which goes forward (the cross section as the
+    /// build solves it), so that S_u × S_v points out along the radius where the surface is regular, and the density is
+    /// positive there.
     ///
     /// # Cost
     /// One evaluation of the first derivatives of the fit, a sine and a cosine.
@@ -2882,12 +2894,13 @@ impl SurfaceEval for BlendSurface {
 
     /// ∂uⁱ ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + cos⁽ʲ⁾ v · X⁽ⁱ⁾ + sin⁽ʲ⁾ v · Y⁽ⁱ⁾ on a circle, at most δⱼ₀ · |M⁽ⁱ⁾| + √(|X⁽ⁱ⁾|² +
     /// |Y⁽ⁱ⁾|²) by the inequality of Cauchy and Schwarz (cos² + sin² = 1); on a chord S = M + v · X, so δⱼ₀ · (|M⁽ⁱ⁾| +
-    /// |v| · |X⁽ⁱ⁾|) + δⱼ₁ · |X⁽ⁱ⁾|. The derivatives of M, X and Y from the hodographs of the Bézier points of the piece
-    /// of the fit that holds each span of `region` in u, as ranges that hold those of its coefficients, the datum
+    /// |v| · |X⁽ⁱ⁾|) + δⱼ₁ · |X⁽ⁱ⁾|. The derivatives of M, X and Y from the hodographs of the Bézier points of the
+    /// piece of the fit that holds each span of `region` in u, as ranges that hold those of its coefficients, the datum
     /// ([`Pieces::bezier_ranges`]), derived over the whole piece and cut to the part on ranges rounded outward
-    /// ([`derivative_coefficient_ranges`]), whose hulls hold them; every bound rounded up ([`UpperBound`]). The placement is rigid and keeps every length. The fourth ∞ where `region` holds more than one
-    /// span of the fit, at whose joins a third derivative may jump. A range of u without width (a cross section) takes
-    /// the bounds of the span that holds it. Empty where a span lies outside the fit.
+    /// ([`derivative_coefficient_ranges`]), whose hulls hold them; every bound rounded up ([`UpperBound`]). The
+    /// placement is rigid and keeps every length. The fourth ∞ where `region` holds more than one span of the fit, at
+    /// whose joins a third derivative may jump. A range of u without width (a cross section) takes the bounds of the
+    /// span that holds it. Empty where a span lies outside the fit.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         let (us, _) = self.spans(region);
         let mut centre = [UpperBound::ZERO; 5];

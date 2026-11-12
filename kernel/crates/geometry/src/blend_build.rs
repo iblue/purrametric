@@ -101,7 +101,7 @@ impl BlendSurface {
     /// cross section has no meaning where a support is a line in it, and a chord without a width has no cross section.
     ///
     /// # Cost
-    /// The fit over [t0, t1] ([`BlendSurface::fit_over`]): a few Newton solves of the system of four unknowns per node
+    /// The fit over [t0, t1]: a few Newton solves of the system of four unknowns per node
     /// and per check, one of each per span; for a course that is not constant the arc length of the edge.
     pub fn new(
         left: BlendSupport,
@@ -179,18 +179,18 @@ impl BlendSurface {
 
     /// The surface over the window [w0, w1] of u, as far as its cross sections reach: a new value with every chunk of
     /// this one, and on each side where the window reaches beyond the end of the data the next chunks up to the first
-    /// that holds the end of the window, each whole, at the end the definition fixes for it ([`Self::chunk_end`]), and
-    /// joined C2 to the chunk before ([`Self::chunk`]). The data so reach the window or beyond it. An end at which the
-    /// data end for a reason of their own ([`DomainLimit`]) stays where it is, and so do the data of a closed edge,
-    /// which repeat. This surface itself where the window asks nothing beyond its data. The extension of whoever needs
-    /// the surface beyond its data, who names the window: the surface itself never grows.
+    /// that holds the end of the window, each whole, at the end the definition fixes for it
+    /// ([`BlendDefinition::chunk_end`]), and joined C2 to the chunk before. The data so reach the window or beyond it.
+    /// An end at which the data end for a reason of their own ([`DomainLimit`]) stays where it is, and so do the data
+    /// of a closed edge, which repeat. This surface itself where the window asks nothing beyond its data. The extension
+    /// of whoever needs the surface beyond its data, who names the window: the surface itself never grows.
     ///
     /// The result follows from the definition and the window alone, whatever was extended before: a surface extended
     /// to a window and then to a wider one is the surface extended to the wider one at once, and two extensions of one
     /// surface have the same bits wherever both have data (see the module for the decision).
     ///
     /// Decision: the chunks double in length outwards. A fit that fails towards a fold of the path of the centre then
-    /// fails in the outermost chunk only, which [`Self::shortened`] shortens at the cost of a few fits of its own
+    /// fails in the outermost chunk only, which the build shortens at the cost of a few fits of its own
     /// length: one chunk over the whole stretch beyond the edge fitted the round of r = 55 of a rim that passes under a
     /// cylinder up to 18.9 before a fold 37.8 beyond the edge, with 11,781 exact cross sections, the feature 75 ms
     /// slower than with the doubling chunks. Rejected: chunks of a fixed length, which take as many fits for a reach of
@@ -201,7 +201,7 @@ impl BlendSurface {
     /// window beyond [t0, t1] and a quarter of its length.
     ///
     /// # Cost
-    /// The fit of each new chunk ([`Self::chunk`]), up to twice the stretch the window reaches beyond the data and a
+    /// The fit of each new chunk, up to twice the stretch the window reaches beyond the data and a
     /// quarter of [t0, t1]; a copy of the pointers to the chunks. O(1) where the window asks nothing beyond the data.
     pub fn extended(&self, w0: f64, w1: f64) -> BlendSurface {
         assert!(
@@ -267,10 +267,10 @@ impl BlendSurface {
 
     /// The exact cross section at u, in the space of the definition: Newton from the fitted contact points; beyond an
     /// end of the data where the window ends ([`DomainLimit::EndOfData`]), marched from the cross section at that end
-    /// through the breaks of the edge ([`Self::march_breaks`]), as the fit of an extension would march, without
-    /// fitting. None where the blended edge is not defined at u ([`CurveEval::domain`]): the system of the cross
-    /// section holds the point of the edge at u; none beyond an end of the data with another limit, where the cross
-    /// sections end.
+    /// through the breaks of the edge, as the fit of an extension would march, without fitting. None where the blended
+    /// edge is not defined at u ([`CurveEval::domain`](crate::CurveEval::domain)): the system of the cross section
+    /// holds the point of the edge at u; none beyond an end of the data with another limit, where the cross sections
+    /// end.
     ///
     /// Why: callers ask at a place found from a length along the edge, which can lie beyond the end of its curve. The
     /// round of bug report 2026-11-01-233828 measured how far its contact curves run beyond the end of its edge, a

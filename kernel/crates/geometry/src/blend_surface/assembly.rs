@@ -1,6 +1,6 @@
-//! The seam between the evaluation of a blend surface (this crate) and the build of its data (the crate of the
-//! geometric algorithms, which solves the cross sections and fits them): what the build reads of the data, and the
-//! only ways its results enter the data of a surface.
+//! The seam between the evaluation of a blend surface (this crate) and the build of its data (which solves the cross
+//! sections and fits them): what the build reads of the data, and the only ways its results enter the data of a
+//! surface.
 //!
 //! Decision: the data are bound to their definition by the way they are made, not by a check of their values. They
 //! begin as the hull of a definition ([`BlendBuild::new`]), take the limits of the run-outs and the core of that build
@@ -133,8 +133,9 @@ impl BlendBuild {
     /// edge has no ends. Unplaced.
     ///
     /// # Preconditions
-    /// `core` lies over [t0, t1] (checked); it is the fit of the cross sections of this definition over [t0, t1],
-    /// built from these data (the build guarantees it).
+    /// `core` lies over [t0, t1], and every end that the start of the definition names as a run-out has its limit
+    /// ([`BlendBuild::set_run_out`]; both checked); `core` is the fit of the cross sections of this definition over
+    /// [t0, t1], built from these data (the build guarantees it).
     ///
     /// # Cost
     /// The allocation of the list of chunks.
@@ -149,6 +150,13 @@ impl BlendBuild {
             definition.t1,
             core.lo,
             core.hi
+        );
+        assert!(
+            match definition.start {
+                BlendStart::RunOuts(r) => (0..2).all(|k| r.ends[k].is_some() == data.run_outs[k].is_some()),
+                BlendStart::Edge(_) | BlendStart::Section(..) => true,
+            },
+            "a blend that runs out has its limit at every end its start names before it is finished"
         );
         let ends = if definition.closed {
             [None, None]
@@ -439,6 +447,24 @@ mod tests {
             surface.data().ends(),
             [Some(DomainLimit::NoSection), Some(DomainLimit::EndOfData)]
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "a blend that runs out has its limit at every end its start names")]
+    fn a_build_finished_without_the_limit_of_a_run_out_is_a_violated_precondition() {
+        let start = BlendStart::RunOuts(BlendRunOuts {
+            start: (5.0, [Vec2::ZERO; 2]),
+            ends: [Some([Vec2::ZERO; 2]), None],
+        });
+        let build = BlendBuild::new(box_definition(Law::Constant(2.0), start), None).expect("a hull");
+        let _ = build.finished(zero_chunk(0.0, 10.0));
+    }
+
+    #[test]
+    #[should_panic(expected = "a chunk holds a fit within the accuracy")]
+    fn a_chunk_beyond_the_accuracy_is_a_violated_precondition() {
+        let spline = Pieces::from_bezier(vec![0.0, 10.0], &[[SectionPoint::ZERO; PIECE_POINTS]]);
+        let _ = SectionFit::new(0.0, 10.0, spline, SectionPoint::ZERO, 1.0, [0.0; 2], None);
     }
 
     #[test]

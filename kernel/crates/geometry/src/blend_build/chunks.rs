@@ -367,8 +367,9 @@ impl Build<'_> {
         values
     }
 
-    /// Per side the largest distance of the contact point that the fitted point `p` carries ([`Self::carried_contact`])
-    /// from the exact one of the solution `s`, on the support and on the blend.
+    /// Per side the largest distance of the contact point that the fitted point `p` carries
+    /// ([`BlendDefinition::carried_contact`](crate::BlendDefinition::carried_contact)) from the exact one of the
+    /// solution `s`, on the support and on the blend.
     ///
     /// # Cost
     /// Per side an evaluation of the support and an arc tangent.
