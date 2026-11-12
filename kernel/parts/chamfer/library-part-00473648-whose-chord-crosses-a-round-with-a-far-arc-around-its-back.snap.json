@@ -169,15 +169,15 @@
       "feature": "Chamfer 2",
       "counters": {
         "Classifications": 77,
-        "CurveEvaluations": 8916,
+        "CurveEvaluations": 8782,
         "CurveSurfaceIntersections": 303,
         "IsolationParts": 744,
         "LeafCopies": 36,
         "NewtonSolves": 198,
         "NewtonSteps": 158,
-        "Projections": 778,
+        "Projections": 732,
         "QuadratureIntervals": 12,
-        "RootSteps": 158,
+        "RootSteps": 70,
         "SurfaceEvaluations": 5126,
         "SurfaceIntersections": 42
       }

@@ -180,14 +180,14 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 41,
-        "CurveEvaluations": 5120,
+        "CurveEvaluations": 4059,
         "CurveSurfaceIntersections": 24,
         "IsolationParts": 1288,
         "LeafCopies": 18,
-        "NewtonSolves": 65,
-        "Projections": 465,
-        "RootSteps": 218,
-        "SurfaceEvaluations": 4183,
+        "NewtonSolves": 55,
+        "Projections": 346,
+        "RootSteps": 100,
+        "SurfaceEvaluations": 3241,
         "SurfaceIntersections": 4
       }
     },

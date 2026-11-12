@@ -78,14 +78,14 @@
       "counters": {
         "CandidatePairs": 3,
         "Classifications": 19,
-        "CurveEvaluations": 2303,
+        "CurveEvaluations": 2209,
         "CurveSurfaceIntersections": 5,
         "FaceIntersections": 2,
         "IsolationParts": 1228,
         "LeafCopies": 8,
-        "Projections": 909,
+        "Projections": 862,
         "QuadratureIntervals": 14,
-        "RootSteps": 539,
+        "RootSteps": 492,
         "SurfaceEvaluations": 667,
         "SurfaceIntersections": 2
       }
@@ -101,7 +101,7 @@
         "LeafCopies": 3,
         "Projections": 612,
         "QuadratureIntervals": 2,
-        "RootSteps": 364,
+        "RootSteps": 276,
         "SurfaceEvaluations": 866,
         "SurfaceIntersections": 18
       }

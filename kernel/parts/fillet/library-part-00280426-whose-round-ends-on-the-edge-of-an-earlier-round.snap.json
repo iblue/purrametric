@@ -122,12 +122,12 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 18,
-        "CurveEvaluations": 1584,
+        "CurveEvaluations": 1580,
         "CurveSurfaceIntersections": 53,
         "IsolationParts": 1102,
         "LeafCopies": 22,
-        "Projections": 207,
-        "RootSteps": 18,
+        "Projections": 205,
+        "RootSteps": 16,
         "SurfaceEvaluations": 1041,
         "SurfaceIntersections": 7
       }

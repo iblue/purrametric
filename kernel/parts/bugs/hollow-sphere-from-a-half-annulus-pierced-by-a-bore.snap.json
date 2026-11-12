@@ -50,10 +50,10 @@
       "feature": "Revolve 1",
       "counters": {
         "Classifications": 4,
-        "CurveEvaluations": 180,
+        "CurveEvaluations": 151,
         "CurveSurfaceIntersections": 2,
         "Projections": 20,
-        "RootSteps": 87,
+        "RootSteps": 23,
         "SurfaceEvaluations": 2
       }
     },

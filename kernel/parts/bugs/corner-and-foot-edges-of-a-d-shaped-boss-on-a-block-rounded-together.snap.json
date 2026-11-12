@@ -99,7 +99,7 @@
         "NewtonSteps": 72,
         "Projections": 197,
         "QuadratureIntervals": 33,
-        "RootSteps": 201,
+        "RootSteps": 98,
         "SubdivisionPairs": 25,
         "SurfaceEvaluations": 2500,
         "SurfaceIntersections": 9

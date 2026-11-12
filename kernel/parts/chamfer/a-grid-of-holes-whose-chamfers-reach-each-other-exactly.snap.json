@@ -101,7 +101,7 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 214,
-        "CurveEvaluations": 8933,
+        "CurveEvaluations": 8785,
         "CurveSurfaceIntersections": 242,
         "IsolationParts": 4712,
         "LeafCopies": 35,
@@ -109,7 +109,7 @@
         "NewtonSolves": 732,
         "NewtonSteps": 1284,
         "Projections": 914,
-        "RootSteps": 3008,
+        "RootSteps": 1618,
         "SubdivisionPairs": 224,
         "SurfaceEvaluations": 9566,
         "SurfaceIntersections": 84
