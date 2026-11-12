@@ -7,11 +7,13 @@
 //! the concept of the documentation. Rejected: the types in `trace`, which would make the sewing depend on the
 //! internals of the tracing.
 
+use std::cmp::Ordering;
+
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{IntersectionError, LoopPiece};
 use pm_geometry::{Blended, Curve, NormalSide, PCurve, PCurveEval, Surface};
 use pm_numerics::{Box2, Comparison, Vec3, compare_exact, compare_parameters, largest_tolerance};
-use pm_topology::{BlendKind, Direction, EdgeId, FaceId, Facing, VertexId, World};
+use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, Facing, VertexId, World};
 
 use super::BlendCell;
 
@@ -237,6 +239,36 @@ pub(super) struct SheetCorner {
     pub tol: f64,
     /// Where it lies on the body.
     pub on: CornerOn,
+}
+
+impl SheetCorner {
+    /// The parameter of this corner on `edge`, where C1 splits the edge ([`CornerOn`]): its parameter in the interior
+    /// of the edge, the end of the edge at a vertex of it (of a closed edge the end nearer to `near`); `near` where it
+    /// lies on neither. One corner has one parameter on an edge: every curve of the sheet that ends at it on that edge
+    /// ends there, so that the edge C1 makes between two corners has the range of the curves on it.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn parameter_on(&self, edge: EdgeRef<'_>, near: f64) -> f64 {
+        let id = |v: Option<pm_topology::VertexRef<'_>>| v.map(|x| x.id());
+        match self.on {
+            CornerOn::Edge(e, t) if e == edge.id() => t,
+            CornerOn::Vertex(v) => match (id(edge.start()) == Some(v), id(edge.end()) == Some(v)) {
+                (true, true) => {
+                    let nearer_start = compare_exact(
+                        (near - edge.t0()).abs(),
+                        (edge.t1() - near).abs(),
+                        "distances of a parameter from the ends of a closed edge: the nearer end, the start on a tie",
+                    ) != Ordering::Greater;
+                    if nearer_start { edge.t0() } else { edge.t1() }
+                }
+                (true, false) => edge.t0(),
+                (false, true) => edge.t1(),
+                (false, false) => near,
+            },
+            CornerOn::Edge(..) | CornerOn::Nothing => near,
+        }
+    }
 }
 
 /// The side of the normal of the surface of `facing` on which the centre lies: in the material for a convex blend,

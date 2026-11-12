@@ -9705,9 +9705,15 @@ impl<'w> Builder<'w> {
         let contact = piece.contact(side);
         let e = self.world.edge(edge);
         let on_edge = |u: f64| e.curve().project(contact.curve.eval(u), e.t0(), e.t1()).0;
-        let (s0, s1) = (on_edge(s.t0), on_edge(s.t1));
+        // The ends of the curve are the parameters of its corners on the edge, where C1 splits it, not the feet of the
+        // ends of the segment: a corner between two pieces is placed by the first of them, and the foot of the end of
+        // the other lies beside it (1.1·10⁻⁷ on a rim at a joint of two rounds), so that its curve on the blend, fitted
+        // over the feet, did not reach the end of its edge. The order is that of the feet.
+        let (p0, p1) = (on_edge(s.t0), on_edge(s.t1));
+        let corners = &self.corners.corners;
+        let (s0, s1) = (corners[s.start].parameter_on(e, p0), corners[s.end].parameter_on(e, p1));
         let along =
-            compare_exact(s0, s1, "parameters on one edge, of which the order is the direction") == Ordering::Less;
+            compare_exact(p0, p1, "parameters on one edge, of which the order is the direction") == Ordering::Less;
         let (range, ends) = if along {
             ((s0, s1), [s.start, s.end])
         } else {

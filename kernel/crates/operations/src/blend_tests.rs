@@ -716,6 +716,66 @@ fn a_round_keeping_the_rim_of_a_hole_rolls_along_it_and_leaves_more_than_the_not
     }
 }
 
+/// [`block_with_a_hole_near_its_side`] with the hole about (x, −14) and the top edge of the side y = −20 in two
+/// edges, split at x = 0 by a corner of the profile: the two edges as one chain.
+fn block_with_a_hole_beside_a_joint_of_its_side(world: &mut World, x: f64) -> (BodyId, [EdgeId; 2]) {
+    let c = [
+        Vec3::new(-40.0, -20.0, -30.0),
+        Vec3::new(0.0, -20.0, -30.0),
+        Vec3::new(40.0, -20.0, -30.0),
+        Vec3::new(40.0, 20.0, -30.0),
+        Vec3::new(-40.0, 20.0, -30.0),
+    ];
+    let loops = [crate::ProfileLoop {
+        segments: (0..c.len())
+            .map(|i| segment(c[i], c[(i + 1) % c.len()], i as u32 + 1))
+            .collect(),
+        corners: c.to_vec(),
+    }];
+    let body = extruded(world, 1, -30.0, &loops, 30.0);
+    let frame = Frame::new(Vec3::new(x, -14.0, -40.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let tool = column_on(world, 2, frame, 5.0, 50.0);
+    world.boolean(body, &[tool], BoolOp::Subtract).expect("the hole");
+    name_all(world);
+    let left = edge_between(world, body, Vec3::new(-40.0, -20.0, 0.0), Vec3::new(0.0, -20.0, 0.0));
+    let right = edge_between(world, body, Vec3::new(0.0, -20.0, 0.0), Vec3::new(40.0, -20.0, 0.0));
+    (body, [left, right])
+}
+
+#[test]
+fn a_round_rolling_on_a_rim_across_a_joint_ends_the_curves_of_the_rim_on_its_blends_with_the_rim() {
+    // The rim of the hole beside the joint: the balls of both edges roll along it, and the corner between their pieces
+    // lies on the rim, placed by the first piece. The curve of the rim on the blend of the second was fitted from the
+    // foot of the end of its contact curve, 7.4·10⁻¹⁰ (r = 4) and 3.9·10⁻⁹ (r = 5) inside the end of the edge the rim
+    // became there, which then evaluated it beyond its range. Each curve of the rim now runs between the parameters of
+    // its corners: every edge lies within the range of the curves of its lanes.
+    for (radius, x) in [(4.0, 1.3), (5.0, 3.1)] {
+        let mut world = World::new();
+        let (body, chain) = block_with_a_hole_beside_a_joint_of_its_side(&mut world, x);
+        let result = fillet_with(&mut world, body, &[(chain.to_vec(), radius)], keeping_every_edge());
+        assert_eq!(result.expect("the kept rim").faces.len(), 4, "r = {radius}");
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(body)), vec![]);
+        for e in world.body(body).edges() {
+            for lane in e.lanes() {
+                let pm_geometry::PCurve::Nurbs2(fitted) = lane.pcurve() else {
+                    continue;
+                };
+                let (k0, k1) = fitted.knots().range();
+                let within = |t: f64, end: f64, beyond: Comparison| pm_numerics::compare_parameters(t, end) != beyond;
+                assert!(
+                    within(e.t0(), k0, Comparison::Less) && within(e.t1(), k1, Comparison::Greater),
+                    "r = {radius}: {:?} over [{}, {}], its curve on {} over [{k0}, {k1}]",
+                    e.id(),
+                    e.t0(),
+                    e.t1(),
+                    lane.face().surface()
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_round_keeping_the_rim_of_a_hole_goes_on_up_to_near_its_axis() {
     // The contact curve y = -20 + r reaches the axis of the hole at r = 6. Near it the ball pivots about one point of
