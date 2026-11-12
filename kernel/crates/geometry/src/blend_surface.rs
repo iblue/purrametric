@@ -175,12 +175,12 @@ const RUN_OUT_SPAN_DIVISOR: f64 = 32.0;
 
 /// The square of the least opening of the supports at a break of the edge beside a run-out up to which the stretch of
 /// [`RUN_OUT_SPAN_DIVISOR`] reaches: the opening is the sine of the angle between the normals of both supports at the
-/// contact points, which closes to 0 at the run-out. The system of the cross section is conditioned like the inverse
-/// of the opening there, so a solution carries what is left of its residual times 1 / opening in its point, and its
+/// contact points, which closes to 0 at the run-out. The system of the cross section is conditioned like the inverse of
+/// the opening there, so a solution carries what is left of its residual times 1 / opening in its point, and its
 /// derivatives by u, solved with its Jacobian off by that error of the point, carry it times 1 / opening². For those
 /// rates to stay within the accuracy of the fit, the opening² must be at least [`CONDITIONED_CORRECTOR_TARGET`] /
-/// [`pm_numerics::FIT_ACCURACY`], 10⁻⁵ (an opening of 3 · 10⁻³): where it is, the system resolves the motion of the circle
-/// that the differences at the end extrapolate.
+/// [`pm_numerics::FIT_ACCURACY`], 10⁻⁵ (an opening of 3 · 10⁻³): where it is, the system resolves the motion of the
+/// circle that the differences at the end extrapolate.
 ///
 /// Why: a trace of an edge that ends where its supports become tangent refines its spans towards that singular end,
 /// and its last span set the step of the rates at the end. On the rim rounded up to the tangent point of its wall with
@@ -1177,11 +1177,11 @@ impl BlendSurface {
     /// ([`BlendSurface::extended`]), lie along the pieces it gives, which the surface keeps with its data. The
     /// definition holds the edge as built: the surface is the same (==, its hash) whatever it was extended to.
     ///
-    /// Decision: the continuation is part of the data, not of the definition. A blend of an intersection edge beyond its
-    /// end is the same surface as the one over the edge alone; the pieces beyond follow from the definition alone, each
-    /// up to an end it fixes (the end of [t0, t1], the outer ends of the chunks), so that a wider window keeps the bits
-    /// of a narrower one, stepwise as at once. Rejected: an edge curve joined with its continuation in the definition,
-    /// whose surface would differ with every reach someone asked for.
+    /// Decision: the continuation is part of the data, not of the definition. A blend of an intersection edge beyond
+    /// its end is the same surface as the one over the edge alone; the pieces beyond follow from the definition alone,
+    /// each up to an end it fixes (the end of [t0, t1], the outer ends of the chunks), so that a wider window keeps the
+    /// bits of a narrower one, stepwise as at once. Rejected: an edge curve joined with its continuation in the
+    /// definition, whose surface would differ with every reach someone asked for.
     ///
     /// # Preconditions
     /// As for [`BlendSurface::new`]; `continuation` continues `edge`.
@@ -2582,17 +2582,17 @@ impl BlendSurface {
     /// ([`Pieces::interpolating`], [`Self::section_rate`]), with the nodes first at the spans of the edge. Each span is
     /// checked at its middle against the exact cross section there: by the deviation of the circle
     /// ([`Self::deviation`]) and by that of the contact points the fit carries ([`Self::contact_deviation`]), both at
-    /// most [`pm_numerics::FIT_ACCURACY`]; a span above it is split at its middle, which becomes a node, and the spline is
-    /// solved again. The places are dyadic fractions of the spans of the edge ([`Place`]), so that an exact cross
+    /// most [`pm_numerics::FIT_ACCURACY`]; a span above it is split at its middle, which becomes a node, and the spline
+    /// is solved again. The places are dyadic fractions of the spans of the edge ([`Place`]), so that an exact cross
     /// section of one round serves every later one. Every exact cross section is marched from the nearest one known, in
     /// the deterministic order of the fit; the solutions `marched` through the breaks ([`Self::march_breaks`]) are
     /// known from the start, so that no march goes further than to the nearest break.
     ///
     /// The error of the quintic interpolation of a span between two nodes is f⁽⁶⁾ / 720 · ((u − a)(u − b))³ inside,
     /// largest at the middle, so one check per span bounds it; the underestimation of a maximum measured at a place is
-    /// carried by the margin of [`pm_numerics::FIT_ACCURACY`] to the linear resolution. Where the fit joins a chunk before
-    /// it, the joined end takes the value and the first two derivatives of the chunk before, so that both join C2; a
-    /// free end has a vanishing fourth derivative ([`SplineEnds`]). A closed fit is periodic over one period, its
+    /// carried by the margin of [`pm_numerics::FIT_ACCURACY`] to the linear resolution. Where the fit joins a chunk
+    /// before it, the joined end takes the value and the first two derivatives of the chunk before, so that both join
+    /// C2; a free end has a vanishing fourth derivative ([`SplineEnds`]). A closed fit is periodic over one period, its
     /// parameters on periodic supports wound by the march once around.
     ///
     /// With the fit, the largest distance of the contact points it carries from the exact ones
@@ -2620,12 +2620,12 @@ impl BlendSurface {
     /// Addition: the end where the refinement stalls. A span whose deviation (the largest of the circle and the contact
     /// points) has not fallen over [`crate::FIT_STALLED_HALVINGS`] halvings in a row while it still misses the accuracy
     /// fails the fit at once ([`crate::fit::Progress`]): beside a fold of the path of the centre the exact cross
-    /// sections scatter by about [`pm_numerics::FIT_ACCURACY`] (the system is badly conditioned there), and the halving went
-    /// on down to spans of 10⁻⁹ with deviations of 1 to 4 · 10⁻⁶ until [`crate::FIT_MAX_SPANS`] ended it, about 7,500
-    /// exact cross sections per fit. The fits that fail so are those beyond the end of an edge that [`Self::shortened`]
-    /// moves back: on the rim of a blind hole beside the round of a block 8 of them, 94 % of phase B of the round; such
-    /// a fit now ends after 92 to 725. The fits that converge are the same: none of them stalls that long (see the
-    /// constant).
+    /// sections scatter by about [`pm_numerics::FIT_ACCURACY`] (the system is badly conditioned there), and the halving
+    /// went on down to spans of 10⁻⁹ with deviations of 1 to 4 · 10⁻⁶ until [`crate::FIT_MAX_SPANS`] ended it, about
+    /// 7,500 exact cross sections per fit. The fits that fail so are those beyond the end of an edge that
+    /// [`Self::shortened`] moves back: on the rim of a blind hole beside the round of a block 8 of them, 94 % of phase
+    /// B of the round; such a fit now ends after 92 to 725. The fits that converge are the same: none of them stalls
+    /// that long (see the constant).
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] if more than [`crate::FIT_MAX_SPANS`] spans would be needed, the halving brings
@@ -3021,10 +3021,10 @@ impl BlendSurface {
     /// Addition: the end where the fit fails. A fit can fail even where there are cross sections: where the ball runs
     /// into a fold of the path of its centre (it reaches the end of its cross sections with an infinite speed, like
     /// √(u* − u)) or off to infinity (like 1 / (u* − u)²), its derivatives grow without bound towards the end and
-    /// refinement does not reach [`pm_numerics::FIT_ACCURACY`] within [`crate::FIT_MAX_SPANS`] or the parameter resolution.
-    /// The chunk then ends a little before, where the fit converges, and the range with it, as a branch of an
-    /// intersection curve ends where tracing cannot go on. Before, the whole chunk was dropped and the range ended at
-    /// the chunk before with [`DomainLimit::NoSection`] although there were cross sections up to the end.
+    /// refinement does not reach [`pm_numerics::FIT_ACCURACY`] within [`crate::FIT_MAX_SPANS`] or the parameter
+    /// resolution. The chunk then ends a little before, where the fit converges, and the range with it, as a branch of
+    /// an intersection curve ends where tracing cannot go on. Before, the whole chunk was dropped and the range ended
+    /// at the chunk before with [`DomainLimit::NoSection`] although there were cross sections up to the end.
     ///
     /// The ends tried follow from `inner`, `outer` and [`BLEND_MARCH_HALVINGS`] alone, and each fit is deterministic;
     /// so the shortened chunk is the same for the same window.
@@ -3125,8 +3125,8 @@ impl BlendSurface {
                     break;
                 }
                 let index = if ahead { chunks.len() - core } else { core + 1 };
-                // Where the course of the edge ends at the end of the data, the data end with its reason: the end of the
-                // data of the edge where nothing continues it, or why its continuation does not go on.
+                // Where the course of the edge ends at the end of the data, the data end with its reason: the end of
+                // the data of the edge where nothing continues it, or why its continuation does not go on.
                 let course = if ahead {
                     self.course().domain(end, self.chunk_end(ahead, index))
                 } else {
@@ -3670,8 +3670,8 @@ impl BlendSurface {
     /// Deviation: the specification fits the curve on the blend through the v of [`Self::contact`], exact contact
     /// points. The fit of the cross sections already carries them, with the same knots: the exact solutions of the
     /// contact curves were 17 % of the round of a crossing edge of two tori (1,761 per side). The fit of the cross
-    /// sections checks the contact points it carries at the middle of each span against [`pm_numerics::FIT_ACCURACY`] as it
-    /// checks the circles ([`Self::fit_over`]), but between its checks they may lie a little beyond, which
+    /// sections checks the contact points it carries at the middle of each span against [`pm_numerics::FIT_ACCURACY`]
+    /// as it checks the circles ([`Self::fit_over`]), but between its checks they may lie a little beyond, which
     /// `contact_error` measures at all its exact cross sections. So the carried points are the special case where
     /// measured accurate, the exact points the general one.
     ///
@@ -6601,9 +6601,9 @@ mod tests {
         box_round().extended(-2.0, 12.0).eval(12.6, 0.3);
     }
 
-    /// The places of the curve on [`box_round`] that starts at the end u = 0 of its data running along it: u = 1 − cos t,
-    /// v = 0.3 + 0.2·t over [0, 1], as the curve of a cliff edge on a blend whose data end where its edge ends and where
-    /// the cliff meets the cross section there.
+    /// The places of the curve on [`box_round`] that starts at the end u = 0 of its data running along it: u = 1 − cos
+    /// t, v = 0.3 + 0.2·t over [0, 1], as the curve of a cliff edge on a blend whose data end where its edge ends and
+    /// where the cliff meets the cross section there.
     fn along_the_end_of_the_data(t: f64) -> Vec2 {
         Vec2::new(1.0 - pm_numerics::cos(t), 0.3 + 0.2 * t)
     }

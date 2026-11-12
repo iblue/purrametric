@@ -8,8 +8,8 @@
 //! distance from M less r is the signed distance from their union, 1-Lipschitz as every distance from a set less a
 //! constant, zero on the surface where it lies on the boundary of that union. Where the tube overlaps itself (a fold of
 //! the band, two parts of M nearer than 2r) a part of the surface lies inside the union; the proof that it does not
-//! within a space is [`BlendSurface::on_its_tube`]. On the fit, whose circles lie within [`pm_numerics::FIT_ACCURACY`] of the
-//! exact ones, the distance is zero on the surface within that accuracy.
+//! within a space is [`BlendSurface::on_its_tube`]. On the fit, whose circles lie within [`pm_numerics::FIT_ACCURACY`]
+//! of the exact ones, the distance is zero on the surface within that accuracy.
 
 use std::cmp::Ordering;
 

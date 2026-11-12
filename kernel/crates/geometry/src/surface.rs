@@ -379,16 +379,16 @@ impl Surface {
     }
 
     /// The curve in the parameter plane of the surface through the parameters `exact(t)` of points on it over the range
-    /// of `breaks`: a cubic B-spline refined until it lies within [`pm_numerics::FIT_ACCURACY`] of the exact points, measured
-    /// in space on the surface ([`Nurbs::fit`]); with `winding` periodic over that range, moving by the winding per
-    /// period ([`Nurbs::fit_closed`]). With the largest deviation measured. E.g. the contact curve of a blend on its
-    /// support, where the parameters of its points are known but the curve has no closed form in them.
+    /// of `breaks`: a cubic B-spline refined until it lies within [`pm_numerics::FIT_ACCURACY`] of the exact points,
+    /// measured in space on the surface ([`Nurbs::fit`]); with `winding` periodic over that range, moving by the
+    /// winding per period ([`Nurbs::fit_closed`]). With the largest deviation measured. E.g. the contact curve of a
+    /// blend on its support, where the parameters of its points are known but the curve has no closed form in them.
     ///
     /// Over the range of `breaks` the curve lies in the domain of the surface: its control points are held at the ends
     /// beyond which the surface is not evaluated ([`Surface::held_at_ends`]: the data of a blend surface, the poles of
     /// a NURBS surface), and the curve lies in their convex hull; the deviation is measured on the held curve
-    /// ([`Nurbs::fit_held`]). Where `exact` runs along such an end, the cubic between exact points could otherwise reach
-    /// beyond it by its error: the curve of a cliff edge on a blend whose data end at the end of its edge reached
+    /// ([`Nurbs::fit_held`]). Where `exact` runs along such an end, the cubic between exact points could otherwise
+    /// reach beyond it by its error: the curve of a cliff edge on a blend whose data end at the end of its edge reached
     /// 3.8·10⁻¹⁰ beyond them, and the check of the sheet evaluated the blend there. Nothing moves on a surface without
     /// such ends.
     ///

@@ -730,8 +730,8 @@ mod tests {
 
     #[test]
     fn the_bound_agrees_with_the_values_at_dense_places() {
-        // The arch and a wave, against bounds below, at and above their largest values: within means every sampled value
-        // within; beyond means a value beyond at the place it names, and no sampled value proves less.
+        // The arch and a wave, against bounds below, at and above their largest values: within means every sampled
+        // value within; beyond means a value beyond at the place it names, and no sampled value proves less.
         let mut wave = [0.0; 6];
         power_to_bernstein(&[0.1, 2.0, -9.0, 14.0, -6.0, 0.5], &mut wave);
         for c in [arch(), wave] {

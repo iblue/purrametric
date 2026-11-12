@@ -253,9 +253,9 @@ pub struct Nurbs<P> {
 ///
 /// Decision: kept with the curve, shared by its clones, and no part of its value (== and the hash ignore it). The data
 /// of an intersection replaced curves that kept the boxes of their pieces; without this, the cliff support of a round
-/// along such data spent 55 % of a fillet extracting the same intervals (r25 of the crossed revolved arcs: 3.1 s, 0.55 s
-/// with it, 0.46 s on main). Kept compact: the p + 1 Bernstein points of an interval, its weights only for a rational
-/// curve, not the whole [`Segment`] (0.74 KB).
+/// along such data spent 55 % of a fillet extracting the same intervals (r25 of the crossed revolved arcs: 3.1 s,
+/// 0.55 s with it, 0.46 s on main). Kept compact: the p + 1 Bernstein points of an interval, its weights only for a
+/// rational curve, not the whole [`Segment`] (0.74 KB).
 ///
 /// Invariant: an interval kept is the extraction of the knots, points and weights of its curve. Established by
 /// [`Nurbs::extracted`]; every construction that changes them starts with an empty store.
@@ -438,11 +438,11 @@ impl<P: InnerProductSpace> Nurbs<P> {
         self
     }
 
-    /// True if `next` starts where this curve ends, on the same parameter line: both open quintics that are not rational
-    /// (C2 quintics as [`Nurbs::from_c2_quintics`] builds them), this one bounded at its end and `next` at its start, the
-    /// end of the knots of this one the start of those of `next` within the parameter resolution. The structural half of
-    /// [`Nurbs::joined`]'s precondition; whether the two have the same 2-jet there is a measurement in the space of the
-    /// curve ([`crate::CurveContinuation::continues`]).
+    /// True if `next` starts where this curve ends, on the same parameter line: both open quintics that are not
+    /// rational (C2 quintics as [`Nurbs::from_c2_quintics`] builds them), this one bounded at its end and `next` at its
+    /// start, the end of the knots of this one the start of those of `next` within the parameter resolution. The
+    /// structural half of [`Nurbs::joined`]'s precondition; whether the two have the same 2-jet there is a measurement
+    /// in the space of the curve ([`crate::CurveContinuation::continues`]).
     ///
     /// # Cost
     /// O(1).
@@ -905,9 +905,9 @@ impl<P: InnerProductSpace> Nurbs<P> {
     ///
     /// Decision: the boxes of a curve from the kept points of its intervals, not from a piece built per interval. A
     /// projection onto a curve asks the boxes of all its spans ([`CurveEval::span_boxes`]), and the data of an
-    /// intersection have hundreds; building a piece of 0.7 KB twice per span (the interval copied out of the store, then
-    /// cut to the part, which a whole interval leaves as it is) made the boxes of the part tests that project most a
-    /// sixth of their time. The points are the same, so are the boxes, to the bit.
+    /// intersection have hundreds; building a piece of 0.7 KB twice per span (the interval copied out of the store,
+    /// then cut to the part, which a whole interval leaves as it is) made the boxes of the part tests that project most
+    /// a sixth of their time. The points are the same, so are the boxes, to the bit.
     ///
     /// # Preconditions
     /// t0 ≤ t1; a periodic range is finite.

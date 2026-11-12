@@ -341,9 +341,10 @@ impl Curve {
         }
     }
 
-    /// The parameter at which the representative period of a closed curve begins, where its seam lies: the first
-    /// knot of a periodic NURBS curve, 0 for every other curve (the angle of a conic, the parameter of a curve on a
-    /// surface from the start of its curve in the parameter plane). For the seams of the surfaces built from closed curves ([`crate::SurfaceEval::singularities`]).
+    /// The parameter at which the representative period of a closed curve begins, where its seam lies: the first knot
+    /// of a periodic NURBS curve, 0 for every other curve (the angle of a conic, the parameter of a curve on a surface
+    /// from the start of its curve in the parameter plane). For the seams of the surfaces built from closed curves
+    /// ([`crate::SurfaceEval::singularities`]).
     ///
     /// # Cost
     /// O(1).
@@ -357,8 +358,9 @@ impl Curve {
     /// Whether the bounds of the higher derivatives of the curve ([`CurveEval::derivative_bounds_to_fourth`]), and with
     /// them the deviations of its Taylor pieces ([`Curve::approximate`]), follow from its own data: true for a line, a
     /// circle and an ellipse (closed forms) and for a NURBS curve (its control points); false for a curve on a surface,
-    /// whose bounds come from those of its surface by the chain rule and are as loose as those. For a caller whose cost grows with the looseness of the bounds, to keep a curve whose
-    /// bounds are borrowed on a way that does not need them.
+    /// whose bounds come from those of its surface by the chain rule and are as loose as those. For a caller whose cost
+    /// grows with the looseness of the bounds, to keep a curve whose bounds are borrowed on a way that does not need
+    /// them.
     ///
     /// # Cost
     /// O(1).
@@ -944,7 +946,8 @@ mod tests {
         let nurbs = Curve::Nurbs(Arc::new(
             NurbsCurve::new(Arc::new(knots), vec![Vec3::ZERO, Vec3::X], Vec::new()).expect("regular"),
         ));
-        // Every curve with its own bounds has Taylor pieces; the branch of an intersection is a NURBS curve and has them.
+        // Every curve with its own bounds has Taylor pieces; the branch of an intersection is a NURBS curve and has
+        // them.
         for curve in [
             Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
             Curve::Circle(Circle::new(frame, 1.0)),

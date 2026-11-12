@@ -406,8 +406,8 @@ pub trait SurfaceEval {
     /// Decision: within the linear resolution, not exactly. The start points that the intersection of two surfaces
     /// finds on a line are pulled onto both surfaces by the corrector before they are used, and a line along which the
     /// surfaces touch becomes a branch whose deviation from its own surface, a few times the accuracy of a fit
-    /// ([`pm_numerics::FIT_ACCURACY`]), lies below the linear resolution, the least tolerance of every edge. Rejected: the
-    /// curve of the surface along the line of its parameter plane wherever the line is not exactly a curve of a
+    /// ([`pm_numerics::FIT_ACCURACY`]), lies below the linear resolution, the least tolerance of every edge. Rejected:
+    /// the curve of the surface along the line of its parameter plane wherever the line is not exactly a curve of a
     /// simpler type, exact but generic: every intersection with the cross section of a blend took the general way of
     /// sampling and refinement, which a circle meets in closed form.
     ///
