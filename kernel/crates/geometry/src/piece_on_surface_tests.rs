@@ -100,12 +100,12 @@ const FALL_HALVINGS: usize = 3;
 const QUALITY_TARGET: (f64, f64) = (8.0, 64.0);
 
 /// The limits held per type where its bounds lie above [`QUALITY_TARGET`], median and largest, the part above it
-/// rounded up from the measurement to two significant digits, so that they get no worse unnoticed: the loft (8.09 in
-/// the median) and the guided loft (124 at most). Their cause is the bounds of the higher derivatives of those types
-/// over the box of a piece, the sums of magnitudes of their interval arithmetic; their enclosures per coordinate
-/// ([`SurfaceEval::derivative_enclosures`]) narrow them and come with them. The sweep has its enclosure and lies within
-/// the target (2.74 in the median, 35.2 at most).
-const QUALITY_ABOVE_TARGET: [(&str, f64, f64); 2] = [("loft", 8.1, 64.0), ("guided loft", 8.0, 130.0)];
+/// rounded up from the measurement to two significant digits, so that they get no worse unnoticed: the guided loft
+/// (70.8 at most, 2.76 in the median). With its enclosures per coordinate ([`SurfaceEval::derivative_enclosures`]) its
+/// bounds of the surface lie at the partial derivatives measured over the box of a piece; what remains above is the
+/// chain rule, which takes every term of D⁴S by the magnitude of its partial derivatives. The loft (3.20 in the median,
+/// 17.1 at most) and the sweep (2.71, 33.9) have their enclosures and lie within the target.
+const QUALITY_ABOVE_TARGET: [(&str, f64, f64); 1] = [("guided loft", 8.0, 71.0)];
 
 /// The most halvings [`halvings_to`] takes before it fails: eight, twice the most a piece of a step of tracing needs by
 /// the general way (four), and a bound that falls with the fourth power falls by 16⁸ ≈ 4·10⁹ over them. Each halving
@@ -942,10 +942,12 @@ fn the_exact_way_takes_an_offset_as_it_is() {
 }
 
 /// Without enclosures the tight bounds of the higher derivatives are the cheap ones
-/// ([`SurfaceEval::tight_higher_derivative_bounds`]): a sweep wrapped as a type without enclosures, which with them
-/// has tighter ones over a region of a tenth in both directions. Over a wider one the cheap bounds of the twisted
-/// ring, whose angular velocity takes the derivatives of the spine centred, are already below the lengths of the
-/// enclosures, which add the ranges of the columns of the frame coordinate by coordinate.
+/// ([`SurfaceEval::tight_higher_derivative_bounds`]): a sweep wrapped as a type without enclosures. With them the
+/// tight bounds are never above the cheap ones, entry by entry, and where they narrow depends on the region: on the
+/// twisted ring, whose angular velocity takes the derivatives of the spine centred, the cheap bounds over a region of
+/// 0.4 × 0.3 already lie below the lengths of the enclosures in every entry (which add the ranges of the columns of
+/// the frame coordinate by coordinate), so the tight ones equal them there; over a region of a tenth in both
+/// directions the enclosures narrow those of ∂v³ S and ∂v⁴ S.
 #[test]
 fn a_type_without_enclosures_has_its_cheap_bounds_as_the_tight_ones() {
     let s = Surface::Sweep(Arc::new(twisted_ring()));
@@ -954,15 +956,39 @@ fn a_type_without_enclosures_has_its_cheap_bounds_as_the_tight_ones() {
         places: RefCell::new(Vec::new()),
         enclosed: Enclosed::Without,
     };
-    let region = Box2::new(Vec2::new(0.5, 0.3), Vec2::new(0.6, 0.4));
-    assert_eq!(without.derivative_enclosures(region), None);
-    assert_eq!(
-        without.tight_higher_derivative_bounds(region),
-        s.higher_derivative_bounds(region)
+    let wide = Box2::new(Vec2::new(0.5, 0.3), Vec2::new(0.9, 0.6));
+    let small = Box2::new(Vec2::new(0.5, 0.3), Vec2::new(0.6, 0.4));
+    for region in [wide, small] {
+        assert_eq!(without.derivative_enclosures(region), None);
+        assert_eq!(
+            without.tight_higher_derivative_bounds(region),
+            s.higher_derivative_bounds(region)
+        );
+        let tight = s.tight_higher_derivative_bounds(region).expect("bounds");
+        let cheap = s.higher_derivative_bounds(region).expect("bounds");
+        let pairs = tight
+            .third
+            .iter()
+            .zip(&cheap.third)
+            .chain(tight.fourth.iter().zip(&cheap.fourth));
+        for (t, c) in pairs {
+            assert!(
+                t.value() <= c.value(),
+                "{region:?}: the tight bound {t:?} above the cheap {c:?}"
+            );
+        }
+    }
+    assert_eq!(s.tight_higher_derivative_bounds(wide), s.higher_derivative_bounds(wide));
+    let tight = s.tight_higher_derivative_bounds(small).expect("bounds");
+    let cheap = s.higher_derivative_bounds(small).expect("bounds");
+    // ∂v³ S and ∂v⁴ S: the entries 0 of the third and the fourth order.
+    assert!(
+        tight.third[0].value() < cheap.third[0].value(),
+        "{tight:?} against {cheap:?}"
     );
-    assert_ne!(
-        s.tight_higher_derivative_bounds(region),
-        s.higher_derivative_bounds(region)
+    assert!(
+        tight.fourth[0].value() < cheap.fourth[0].value(),
+        "{tight:?} against {cheap:?}"
     );
 }
 

@@ -612,6 +612,37 @@ fn the_cost_of_the_bounds_of_a_sweep() {
     }
 }
 
+/// The knot of the NURBS spine of the tests, where its third derivative jumps.
+const SPINE_KNOT: f64 = 0.5;
+
+/// How far the regions beside the knot of the spine end before it or start after it.
+const BESIDE_THE_KNOT: f64 = 0.01;
+
+#[test]
+fn a_sweep_has_no_enclosures_across_a_jump_of_the_third_derivative_of_its_spine_and_has_them_beside_it() {
+    // Every sweep along the NURBS spine: over a region across its knot, where the third derivative of the spine and
+    // with it the third derivatives of the surface in v may jump, the enclosures are empty (the contract of
+    // `derivative_enclosures`); over a region on either side of the knot they hold the derivatives.
+    let spine = nurbs_spine();
+    let along: Vec<SweepSurface> = sweeps()
+        .into_iter()
+        .map(|(s, _)| s)
+        .filter(|s| *s.spine() == spine)
+        .collect();
+    assert_eq!(along.len(), 6, "a ring and an oblique profile, three twists each");
+    for s in along {
+        let (u0, u1) = (0.5, 1.1);
+        let across = Box2::new(Vec2::new(u0, SPINE_KNOT - 0.2), Vec2::new(u1, SPINE_KNOT + 0.2));
+        assert_eq!(s.derivative_enclosures(across), None, "{s}");
+        for (v0, v1) in [
+            (SPINE_KNOT - 0.2, SPINE_KNOT - BESIDE_THE_KNOT),
+            (SPINE_KNOT + BESIDE_THE_KNOT, SPINE_KNOT + 0.2),
+        ] {
+            check_derivative_enclosures(&s, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)), 4);
+        }
+    }
+}
+
 #[test]
 fn the_enclosures_of_the_derivatives_hold_them_by_sign_and_shrink_with_the_region() {
     // Every sweep of the tests and the twisted ring: the enclosures hold the derivatives over a region and its
