@@ -12,8 +12,9 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    BitHash, Box3, Comparison, Range, SolveError, Transform, UpperBound, Vec2, Vec3, compare_exact, compare_parameters,
-    is_finite_range, is_sliver, part_at, part_bound, same_parameter, total_order_key,
+    BitHash, Box2, Box3, Comparison, Range, SolveError, Transform, UpperBound, Vec2, Vec3, compare_exact,
+    compare_parameters, is_finite_range, is_sliver, larger_exact, part_at, part_bound, same_parameter, smaller_exact,
+    total_order_key,
 };
 
 use crate::approximation::{composed_surface_bounds, half_widths, second_derivative_bounds};
@@ -63,6 +64,8 @@ pub struct SurfaceCurve {
     /// plane does not say so itself ([`SurfaceCurve::closing`]).
     closes: Option<f64>,
     spans: KeyedCache<(i64, i64), Arc<SpanParts>>,
+    /// The range beyond which the curve is not evaluated ([`CurveEval::held_range`]), found on first use.
+    held: Cache<Range>,
 }
 
 /// The division of a span of the curve in the parameter plane into parts ([`SurfaceCurve::parts`]) and the boxes of
@@ -121,6 +124,17 @@ struct Piece {
 }
 
 /// Two curves are the same if surface and curve in the parameter plane are; what is kept follows from them.
+/// True if `inner` lies in `outer`, its sides on or within the sides of `outer`: the sides of a part of a surface that
+/// is evaluated are the decision, and a box on them lies in it.
+fn within(inner: Box2, outer: Box2) -> bool {
+    let not_before =
+        |a: f64, b: f64| compare_exact(a, b, "a side of a box against a held side, the decision") != Ordering::Less;
+    not_before(inner.min.x, outer.min.x)
+        && not_before(inner.min.y, outer.min.y)
+        && not_before(outer.max.x, inner.max.x)
+        && not_before(outer.max.y, inner.max.y)
+}
+
 impl PartialEq for SurfaceCurve {
     fn eq(&self, o: &SurfaceCurve) -> bool {
         self.surface == o.surface && self.pcurve == o.pcurve
@@ -138,6 +152,7 @@ impl SurfaceCurve {
             pcurve,
             closes: None,
             spans: KeyedCache::new(),
+            held: Cache::new(),
         }
     }
 
@@ -373,6 +388,85 @@ impl SurfaceCurve {
             out[last].hi = t1;
         }
         out
+    }
+
+    /// The range of t in which the curve in the parameter plane lies in `bounds`, the part of the surface that is
+    /// evaluated, within the range in which the curve in the parameter plane is: for a line its exact clip; for every
+    /// other curve the widest range about a place of the curve in `bounds` over which its box lies in `bounds`, its
+    /// ends found by bisection to the parameter resolution from within. Never wider than where the curve lies in
+    /// `bounds`; narrower by up to the resolution at an end, by the overestimate of the box where the curve runs close
+    /// along a side, and beyond the core where the curve in the parameter plane is unbounded: a period of a closed
+    /// curve (held as a whole where its box over one period lies in `bounds`), the range of the knots of a NURBS.
+    ///
+    /// # Preconditions
+    /// The curve meets `bounds`: a curve on a surface lies on the part of it that is evaluated somewhere.
+    ///
+    /// # Cost
+    /// For a line O(1); otherwise a box of the curve in the parameter plane per step of two bisections, about a
+    /// hundred, once per curve.
+    fn held_in(&self, bounds: Box2) -> Range {
+        let held = self.pcurve.held_range();
+        if let PCurve::Line2(line) = &self.pcurve {
+            return bounds
+                .clip_line(line.origin(), line.direction())
+                .and_then(|on| held.meet_exact(on))
+                .unwrap_or_else(|| panic!("a curve on a surface meets the part of it that is evaluated, got {self}"));
+        }
+        let inside = |t0: f64, t1: f64| within(self.pcurve.bounding_box(t0, t1), bounds);
+        let (mut lo, mut hi) = held.ends();
+        if !lo.is_finite() || !hi.is_finite() {
+            let core = match (self.pcurve.period(), &self.pcurve) {
+                (Some(period), _) => {
+                    if inside(0.0, period) {
+                        // A closed curve that lies in `bounds` over one period lies there everywhere.
+                        return held;
+                    }
+                    Range::new(0.0, period)
+                }
+                (None, PCurve::Nurbs2(n)) => {
+                    let (a, b) = n.knots().range();
+                    Range::new(a, b)
+                }
+                (None, _) => match self.pcurve.repeat() {
+                    Some(step) => Range::new(0.0, step),
+                    None => unreachable!("an unbounded curve in a parameter plane repeats or is a line or a NURBS"),
+                },
+            };
+            let core = held.meet_exact(core).unwrap_or(core);
+            (lo, hi) = core.ends();
+        }
+        if inside(lo, hi) {
+            return Range::new(lo, hi);
+        }
+        let middle = (lo + hi) / 2.0;
+        let anchor = std::iter::once(middle)
+            .chain(self.pcurve.spans(lo, hi))
+            .find(|&t| bounds.contains(self.pcurve.eval(t)))
+            .unwrap_or_else(|| panic!("a curve on a surface meets the part of it that is evaluated, got {self}"));
+        // The widest end from the anchor towards `far` over which the box lies in `bounds`: the box over a longer range
+        // holds that over a shorter one, so the bisection keeps a range proven within from the inside.
+        let edge = |far: f64| {
+            let proven = |t: f64| {
+                inside(
+                    smaller_exact(anchor, t, "ends of a range"),
+                    larger_exact(anchor, t, "ends of a range"),
+                )
+            };
+            if proven(far) {
+                return far;
+            }
+            let (mut near, mut out) = (anchor, far);
+            while !same_parameter(near, out) {
+                let between = (near + out) / 2.0;
+                if proven(between) {
+                    near = between;
+                } else {
+                    out = between;
+                }
+            }
+            near
+        };
+        Range::new(edge(lo), edge(hi))
     }
 }
 
@@ -710,10 +804,21 @@ impl CurveEval for SurfaceCurve {
         }))
     }
 
-    /// That of the curve in the parameter plane: the surface below has ends of its own, which
-    /// [`crate::Surface::held_at_ends`] knows and the curve in the parameter plane keeps to as long as it lies on it.
+    /// That of the curve in the parameter plane, cut where it leaves the part of the surface that is evaluated
+    /// ([`crate::Surface::held_at_ends`]): a line in the parameter plane exactly, every other curve where its boxes
+    /// prove it within that part ([`SurfaceCurve::held_in`]). Kept with the curve.
     fn held_range(&self) -> Range {
-        self.pcurve.held_range()
+        *self.held.get_or_build(|| {
+            let bounds = self.surface.held_at_ends(Box2::unbounded());
+            let unbounded = [bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y]
+                .iter()
+                .all(|c| !c.is_finite());
+            if unbounded {
+                // A surface evaluated everywhere: the curve is held where the curve in the parameter plane is.
+                return self.pcurve.held_range();
+            }
+            self.held_in(bounds)
+        })
     }
 }
 
@@ -1212,5 +1317,76 @@ mod tests {
         assert_eq!(Curve::Surface(Arc::new(on.clone())).held_range(), Range::new(0.0, 5.0));
         // Within it every point evaluates, its ends included.
         let _ = (on.eval(0.0), on.eval(5.0));
+    }
+    /// The round of radius 2 of the edge along x at the top of the front y = 0 and the top z = 10 of a box, with data
+    /// over u = x in [0, 10] alone, where they end: beyond them it is not evaluated.
+    fn round_with_data_over_ten() -> Surface {
+        let front = Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("not parallel"),
+        ));
+        let top = Surface::Plane(Plane::new(
+            Frame::new(Vec3::new(0.0, 0.0, 10.0), Vec3::Z, Vec3::X).expect("not parallel"),
+        ));
+        let edge = Curve::Line(crate::Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+        let start = edge.eval(0.0);
+        let at = |s: &Surface| s.uv_of(start, Vec2::ZERO).expect("an analytic support");
+        let blend = crate::BlendSurface::new(
+            crate::BlendSupport::Surface(front.clone(), crate::NormalSide::Negative),
+            crate::BlendSupport::Surface(top.clone(), crate::NormalSide::Negative),
+            Arc::new(crate::BlendSection::Circular(crate::Law::Constant(2.0))),
+            edge,
+            0.0,
+            10.0,
+            crate::BlendStart::Edge([at(&front), at(&top)]),
+        )
+        .expect("a cross section everywhere");
+        Surface::Blend(Arc::new(blend))
+    }
+
+    /// The line of constant v in the middle of the round of [`round_with_data_over_ten`], as the round gives it.
+    fn line_along_the_round() -> Curve {
+        round_with_data_over_ten()
+            .parameter_line(crate::ParameterAxis::U, 0.0)
+            .expect("a line along u")
+    }
+
+    /// How many places of [`line_along_the_round`] within its held range the test evaluates, its ends included.
+    const PLACES_ALONG_THE_ROUND: usize = 16;
+
+    /// How far beyond the held range of [`line_along_the_round`] it is evaluated: far beyond the parameter resolution.
+    const BEYOND_THE_DATA: f64 = 1e-6;
+
+    #[test]
+    fn a_line_of_a_surface_is_held_where_the_surface_is() {
+        // A line in the parameter plane is evaluated everywhere, the round only over its data: the line along u on it is
+        // held at the ends of the data, and every place within evaluates. An extrusion of it holds there as well.
+        let Surface::Blend(round) = round_with_data_over_ten() else {
+            unreachable!("a blend surface")
+        };
+        let (lo, hi) = round.data_range();
+        let line = line_along_the_round();
+        let held = line.held_range();
+        assert!(
+            same_parameter(held.lo(), lo) && same_parameter(held.hi(), hi),
+            "{held:?} against {:?}",
+            (lo, hi)
+        );
+        for k in 0..=PLACES_ALONG_THE_ROUND {
+            let _ = line.derivatives(part_bound(held.lo(), held.hi(), PLACES_ALONG_THE_ROUND, k), 2);
+        }
+        let extrusion = Surface::Extrusion(Arc::new(crate::ExtrusionSurface::new(line, Vec3::Y)));
+        let box_held = extrusion.held_at_ends(Box2::unbounded());
+        assert!(
+            same_parameter(box_held.min.x, lo) && same_parameter(box_held.max.x, hi),
+            "{box_held:?}"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a blend surface is evaluated within its data")]
+    fn a_line_of_a_surface_beyond_its_held_range_is_a_violated_precondition() {
+        let line = line_along_the_round();
+        let held = line.held_range();
+        let _ = line.eval(held.hi() + BEYOND_THE_DATA);
     }
 }
