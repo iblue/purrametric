@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "015f3a90912f3067",
+  "hash": "43823ae0f032b58e",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -17,12 +17,12 @@
       "area": 5897.555565684392,
       "centroid": [
         32.00309500897476,
-        0.21809317852588186,
+        0.21809317852588203,
         17.996904991023293
       ],
       "min": [
         0.0,
-        -10.00079926256046,
+        -10.00079926257146,
         -10.0
       ],
       "max": [
@@ -68,7 +68,7 @@
       "counters": {
         "CandidatePairs": 3,
         "Classifications": 3,
-        "CurveEvaluations": 2392,
+        "CurveEvaluations": 2457,
         "CurveSurfaceIntersections": 8,
         "FaceIntersections": 2,
         "IsolationParts": 757,
@@ -76,11 +76,11 @@
         "MarchingSteps": 134,
         "NewtonSolves": 232,
         "NewtonSteps": 283,
-        "Projections": 192,
+        "Projections": 213,
         "QuadratureIntervals": 68,
-        "RootSteps": 458,
+        "RootSteps": 524,
         "SubdivisionPairs": 115,
-        "SurfaceEvaluations": 3057,
+        "SurfaceEvaluations": 2884,
         "SurfaceIntersections": 2
       }
     }
