@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "35247430242c72af",
+  "hash": "a9a8d784f2cdde65",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,22 +13,22 @@
       "edges": 3,
       "vertices": 2,
       "genus": 0,
-      "volume": 3371.893429050423,
-      "area": 1478.0635454559892,
+      "volume": 3371.8934290504235,
+      "area": 1478.0635454559897,
       "centroid": [
-        9.014618899704938e-10,
-        -2.8296885319818162e-9,
+        9.014620252807978e-10,
+        -2.829688331108828e-9,
         -12.510865823199037
       ],
       "min": [
-        -12.000474980849443,
+        -12.000474980870443,
         -6.0,
         -20.0
       ],
       "max": [
-        12.00048332664337,
+        12.00048332667636,
         6.0,
-        0.0
+        1.9800289995986016e-10
       ],
       "faceNames": [
         "Extrude 1 · Side(Sketch 1 / Ellipse 1) ‹Extrude 2: Piece, Around(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))›",
@@ -47,17 +47,17 @@
       "volume": 3371.893429050434,
       "area": 1478.0635455384477,
       "centroid": [
-        9.014627663615175e-10,
-        -2.8296883511915556e-9,
+        9.014628738894032e-10,
+        -2.8296881724378616e-9,
         12.510865823198957
       ],
       "min": [
-        -12.000474980849443,
+        -12.000474980870443,
         -6.0,
-        -0.00002442912583333623
+        -0.00002442932383237269
       ],
       "max": [
-        12.00048332664337,
+        12.000483326676374,
         6.0,
         20.0
       ],
@@ -94,20 +94,20 @@
       "counters": {
         "CandidatePairs": 1,
         "Classifications": 21,
-        "CurveEvaluations": 122519,
+        "CurveEvaluations": 112510,
         "CurveSurfaceIntersections": 90,
         "FaceIntersections": 1,
         "IsolationParts": 76736,
         "LeafCopies": 5,
-        "MarchingSteps": 822,
-        "NewtonSolves": 4697,
-        "NewtonSteps": 5866,
+        "MarchingSteps": 416,
+        "NewtonSolves": 3236,
+        "NewtonSteps": 3745,
         "NotConverged": 31,
-        "Projections": 2133,
+        "Projections": 1950,
         "QuadratureIntervals": 243,
-        "RootSteps": 2722,
+        "RootSteps": 2719,
         "SubdivisionPairs": 879,
-        "SurfaceEvaluations": 39318,
+        "SurfaceEvaluations": 25078,
         "SurfaceIntersections": 1
       }
     }

@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "2f300a49a16b4c71",
+  "hash": "74165cfc5a42fb23",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -23,12 +23,12 @@
       "min": [
         -54.133438588931874,
         -53.01460200943245,
-        -32.390882979335906
+        -32.33387668209212
       ],
       "max": [
-        42.293725795724434,
+        42.29263056647448,
         55.2522751684313,
-        27.41424624867616
+        27.40485736729751
       ],
       "faceNames": [
         "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Arc 1), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Arc 1 Left)›)))",
@@ -73,7 +73,7 @@
         "QuadratureIntervals": 282,
         "RootSteps": 205,
         "SubdivisionPairs": 144,
-        "SurfaceEvaluations": 17563,
+        "SurfaceEvaluations": 17632,
         "SurfaceIntersections": 1
       }
     }

@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "08d81d054727b693",
+  "hash": "0fab5d1c39034264",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -16,7 +16,7 @@
       "volume": 196083.13809852087,
       "area": 23342.36756267382,
       "centroid": [
-        0.0352911002641026,
+        0.03529110026410259,
         3.598779617870575,
         16.335520990712347
       ],
@@ -28,7 +28,7 @@
       "max": [
         31.0,
         57.76014782133557,
-        32.402930685143716
+        32.401897289134844
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",

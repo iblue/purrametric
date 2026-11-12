@@ -6,7 +6,7 @@
     "name": "Chamfer 2",
     "error": "Operation.Blend.Unclosed"
   },
-  "hash": "2a7663dba9d14e13",
+  "hash": "b68ebecdb6dc485d",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -25,7 +25,7 @@
       ],
       "min": [
         -1098.9515829086306,
-        -300.99000000000007,
+        -300.9900000003483,
         -2.842170943040401e-14
       ],
       "max": [
@@ -116,20 +116,21 @@
     {
       "feature": "Fillet 1",
       "counters": {
+        "BandParts": 478,
         "Classifications": 350,
-        "CurveEvaluations": 51781,
-        "CurveSurfaceIntersections": 702,
-        "IsolationParts": 48622,
+        "CurveEvaluations": 51398,
+        "CurveSurfaceIntersections": 700,
+        "IsolationParts": 18696,
         "LeafCopies": 30,
-        "MarchingSteps": 4246,
-        "NewtonSolves": 19098,
-        "NewtonSteps": 29969,
+        "MarchingSteps": 2350,
+        "NewtonSolves": 10616,
+        "NewtonSteps": 15154,
         "NotConverged": 4,
-        "Projections": 8635,
+        "Projections": 6522,
         "QuadratureIntervals": 844,
-        "RootSteps": 11800,
+        "RootSteps": 12377,
         "SubdivisionPairs": 541,
-        "SurfaceEvaluations": 164558,
+        "SurfaceEvaluations": 96766,
         "SurfaceIntersections": 95
       }
     },
@@ -210,7 +211,7 @@
         "CurveEvaluations": 36907,
         "CurveSurfaceIntersections": 132,
         "Fits": 12,
-        "IsolationParts": 1912,
+        "IsolationParts": 1908,
         "LeafCopies": 32,
         "MarchingSteps": 382,
         "NewtonSolves": 3587,
@@ -220,7 +221,7 @@
         "QuadratureIntervals": 1362,
         "RootSteps": 1073,
         "SubdivisionPairs": 4364,
-        "SurfaceEvaluations": 78334,
+        "SurfaceEvaluations": 78509,
         "SurfaceIntersections": 24
       }
     }

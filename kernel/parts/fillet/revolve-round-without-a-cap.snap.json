@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "1e859a0618f16b6b",
+  "hash": "bb3f5ae00daa673b",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -17,18 +17,18 @@
       "area": 29119.3571910353,
       "centroid": [
         -23.064469023255985,
-        -0.1919717463815524,
-        2.6759538472825213
+        -0.19197174638155232,
+        2.675953847282525
       ],
       "min": [
         -53.17459913788649,
-        -53.68794140379931,
+        -53.665699060431905,
         -33.24515731246383
       ],
       "max": [
-        1.859817653290755,
+        1.8557667490841183,
         53.1745991378865,
-        39.04222833102166
+        39.03769437755247
       ],
       "faceNames": [
         "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 1), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)))",
@@ -62,7 +62,7 @@
         "Classifications": 24,
         "CurveEvaluations": 4145,
         "CurveSurfaceIntersections": 25,
-        "IsolationParts": 65643,
+        "IsolationParts": 1247,
         "LeafCopies": 9,
         "MarchingSteps": 72,
         "NewtonSolves": 226,

@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "411927864f65e71a",
+  "hash": "93268f2c476c33f1",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -16,9 +16,9 @@
       "volume": 20897.49453759872,
       "area": 20204.22015999504,
       "centroid": [
-        -0.02706002274417108,
-        18.486626318707742,
-        3.102875562637447
+        -0.0270600227441801,
+        18.486626318707756,
+        3.1028755626374576
       ],
       "min": [
         -40.0,
@@ -77,20 +77,20 @@
       "counters": {
         "CandidatePairs": 120,
         "Classifications": 382,
-        "CurveEvaluations": 21932,
+        "CurveEvaluations": 21927,
         "CurveSurfaceIntersections": 78,
         "FaceIntersections": 20,
         "Fits": 4,
-        "IsolationParts": 4704,
+        "IsolationParts": 4735,
         "LeafCopies": 11,
         "MarchingSteps": 104,
         "NewtonSolves": 208,
         "NewtonSteps": 230,
-        "Projections": 2060,
+        "Projections": 2054,
         "QuadratureIntervals": 846,
-        "RootSteps": 588,
+        "RootSteps": 597,
         "SubdivisionPairs": 138,
-        "SurfaceEvaluations": 36516,
+        "SurfaceEvaluations": 36424,
         "SurfaceIntersections": 20
       }
     },
@@ -104,21 +104,22 @@
     {
       "feature": "Revolve 2",
       "counters": {
+        "BandParts": 18,
         "CandidatePairs": 34,
         "Classifications": 9,
-        "CurveEvaluations": 4676,
+        "CurveEvaluations": 4615,
         "CurveSurfaceIntersections": 41,
         "FaceIntersections": 8,
-        "IsolationParts": 794,
+        "IsolationParts": 827,
         "LeafCopies": 3,
         "MarchingSteps": 64,
         "NewtonSolves": 119,
         "NewtonSteps": 144,
-        "Projections": 798,
+        "Projections": 792,
         "QuadratureIntervals": 507,
-        "RootSteps": 535,
+        "RootSteps": 492,
         "SubdivisionPairs": 86,
-        "SurfaceEvaluations": 3891,
+        "SurfaceEvaluations": 3718,
         "SurfaceIntersections": 8
       }
     },

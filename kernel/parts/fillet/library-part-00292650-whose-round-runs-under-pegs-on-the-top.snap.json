@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "89df0f63dbbf3dc4",
+  "hash": "8c6173e1e2209c96",
   "bodies": [
     {
       "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Side(Sketch 1 / Circle 6), Extrude 1 · Side(Sketch 1 / Circle 7), Extrude 1 · Side(Sketch 1 / Arc 3), Extrude 1 · Side(Sketch 1 / Arc 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Left, Sketch 1 / Circle 7 Right, Sketch 1 / Arc 3 Right, Sketch 1 / Arc 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 6 Right, Sketch 1 / Circle 7 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Left, Sketch 1 / Circle 7 Right, Sketch 1 / Arc 3 Right, Sketch 1 / Arc 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 6 Right, Sketch 1 / Circle 7 Left)›))›",
@@ -80,11 +80,11 @@
       "edges": 46,
       "vertices": 28,
       "genus": 1,
-      "volume": 8925.975377924044,
+      "volume": 8925.975377924045,
       "area": 4706.325086703964,
       "centroid": [
-        2.1807201801187043e-11,
-        4.27824450331334e-11,
+        2.180719014714757e-11,
+        4.278244503313339e-11,
         3.7460590107895344
       ],
       "min": [
@@ -164,18 +164,18 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 70,
-        "CurveEvaluations": 8285,
+        "CurveEvaluations": 8306,
         "CurveSurfaceIntersections": 148,
         "IsolationParts": 3284,
         "LeafCopies": 14,
         "MarchingSteps": 520,
         "NewtonSolves": 836,
         "NewtonSteps": 626,
-        "Projections": 540,
+        "Projections": 552,
         "QuadratureIntervals": 136,
-        "RootSteps": 1065,
+        "RootSteps": 1096,
         "SubdivisionPairs": 116,
-        "SurfaceEvaluations": 12107,
+        "SurfaceEvaluations": 11839,
         "SurfaceIntersections": 16
       }
     }

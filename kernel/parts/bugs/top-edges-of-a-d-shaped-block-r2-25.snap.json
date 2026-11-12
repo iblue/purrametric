@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "84c58b16c7cb147b",
+  "hash": "74a26b0d244a6581",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -23,12 +23,12 @@
       "min": [
         0.0,
         -65.24061901448243,
-        -28.979276223157456
+        -28.979276223229398
       ],
       "max": [
         49.0,
         67.95083908807665,
-        45.673501554620344
+        45.673501554682005
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left)›)",
@@ -63,19 +63,20 @@
     {
       "feature": "Fillet 1",
       "counters": {
+        "BandParts": 86,
         "Classifications": 124,
-        "CurveEvaluations": 10939,
+        "CurveEvaluations": 10958,
         "CurveSurfaceIntersections": 108,
-        "IsolationParts": 4378,
+        "IsolationParts": 4342,
         "LeafCopies": 9,
-        "MarchingSteps": 790,
-        "NewtonSolves": 2634,
-        "NewtonSteps": 3202,
-        "Projections": 1303,
+        "MarchingSteps": 432,
+        "NewtonSolves": 1514,
+        "NewtonSteps": 1572,
+        "Projections": 1017,
         "QuadratureIntervals": 204,
-        "RootSteps": 2323,
+        "RootSteps": 2391,
         "SubdivisionPairs": 108,
-        "SurfaceEvaluations": 22807,
+        "SurfaceEvaluations": 14126,
         "SurfaceIntersections": 12
       }
     }

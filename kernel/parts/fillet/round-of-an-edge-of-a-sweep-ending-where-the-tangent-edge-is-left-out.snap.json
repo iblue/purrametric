@@ -73,17 +73,17 @@
         "Classifications": 26,
         "CurveEvaluations": 2131,
         "CurveSurfaceIntersections": 21,
-        "IsolationParts": 471,
+        "IsolationParts": 467,
         "LeafCopies": 11,
-        "MarchingSteps": 286,
-        "NewtonSolves": 1036,
-        "NewtonSteps": 1660,
+        "MarchingSteps": 48,
+        "NewtonSolves": 352,
+        "NewtonSteps": 562,
         "NotConverged": 5,
         "Projections": 325,
         "QuadratureIntervals": 12,
         "RootSteps": 161,
         "SubdivisionPairs": 45,
-        "SurfaceEvaluations": 8814,
+        "SurfaceEvaluations": 3614,
         "SurfaceIntersections": 2
       }
     }

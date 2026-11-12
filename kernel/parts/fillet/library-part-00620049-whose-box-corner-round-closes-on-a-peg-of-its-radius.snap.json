@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "9a86c883dcdb4dad",
+  "hash": "fb4d20869b132e7e",
   "bodies": [
     {
       "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›",
@@ -16,8 +16,8 @@
       "volume": 8703.378482279628,
       "area": 5164.748394541275,
       "centroid": [
-        -7.828502031229432e-15,
-        4.587012908923495e-17,
+        -8.80706478513311e-15,
+        9.17402581784699e-17,
         15.794608012245849
       ],
       "min": [
@@ -126,19 +126,20 @@
     {
       "feature": "Fillet 2",
       "counters": {
+        "BandParts": 40,
         "Classifications": 55,
-        "CurveEvaluations": 17105,
+        "CurveEvaluations": 17041,
         "CurveSurfaceIntersections": 100,
         "IsolationParts": 4230,
         "LeafCopies": 18,
-        "MarchingSteps": 2224,
-        "NewtonSolves": 6901,
-        "NewtonSteps": 6635,
+        "MarchingSteps": 656,
+        "NewtonSolves": 2781,
+        "NewtonSteps": 2309,
         "Projections": 1384,
         "QuadratureIntervals": 80,
         "RootSteps": 2216,
         "SubdivisionPairs": 304,
-        "SurfaceEvaluations": 56617,
+        "SurfaceEvaluations": 27635,
         "SurfaceIntersections": 13
       }
     }
