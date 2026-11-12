@@ -387,8 +387,8 @@ pub fn power_derivatives<P: VectorSpace, const N: usize, const M: usize>(
 /// longer form asserts against it.
 pub const BERNSTEIN_BOUND_CAPACITY: usize = 8;
 
-/// The most halvings of [`bernstein_within`] down one way: 52, below which a part of [0, 1] narrows to the spacing of
-/// `f64` near 1 (2⁻⁵³) and has no width left to halve. A maximum that touches the bound within the rounding is
+/// The most halvings of [`bernstein_within`] down one way: 52, after which a part of [0, 1] is 2⁻⁵² wide, the spacing
+/// of `f64` at 1, and has no width left to halve near 1. A maximum that touches the bound within the rounding is
 /// undecided there.
 pub const BERNSTEIN_BOUND_HALVINGS: usize = 52;
 
