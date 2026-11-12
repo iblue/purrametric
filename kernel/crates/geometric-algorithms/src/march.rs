@@ -1034,26 +1034,23 @@ impl SurfacePair {
         [orientation(&self.a, p.uv_a), orientation(&self.b, p.uv_b)]
     }
 
-    /// `start` with its places on both surfaces held at the ends beyond which they are not evaluated
-    /// ([`Surface::held_at_ends`]): where a predictor stepped past such an end, the place the bounded Newton starts
-    /// from.
-    fn held_at_ends(&self, start: GuidePoint) -> GuidePoint {
-        let held = |s: &Surface, uv: Vec2| s.held_at_ends(Box2::unbounded()).held(uv);
-        GuidePoint {
-            uv_a: held(&self.a, start.uv_a),
-            uv_b: held(&self.b, start.uv_b),
-            ..start
-        }
-    }
-
-    /// The target of the corrector from `start`: [`CORRECTOR_TARGET`] times the sine of the angle between the normals
-    /// of both surfaces there, at least the rounding at the size of the coordinates ([`CORRECTOR_ROUNDING`]).
+    /// The target of the corrector from `start`, the place Newton starts from, held in its bounds: [`CORRECTOR_TARGET`]
+    /// times the sine of the angle between the normals of both surfaces there, at least the rounding at the size of the
+    /// coordinates ([`CORRECTOR_ROUNDING`]).
     ///
     /// Decision: the target is scaled rather than [`CORRECTOR_TARGET`] itself, because a point within r of both
     /// surfaces lies up to r / sin θ off their intersection where they meet at the angle θ: where they meet at a small
     /// angle (a parabola of a plane and a cone far from its vertex, two surfaces nearly touching) the exact points
     /// would scatter across the branch by far more than the accuracy of the pieces, which then cannot converge. Scaled,
     /// the points are as accurate along the branch as across it.
+    ///
+    /// Decision: the target is taken where Newton starts, after the one clamp of the start into its bounds, which hold
+    /// every end beyond which a surface is not evaluated ([`Surface::search_bounds`]). A predictor or a point of a piece
+    /// can lie beyond such an end, and the normals there are no admissible evaluation. Rejected: holding the start a
+    /// second time for the target alone, at the ends of the whole surface, which was a second rule for the same place.
+    ///
+    /// # Preconditions
+    /// `start` lies where both surfaces are evaluated.
     fn target(&self, start: GuidePoint) -> f64 {
         let na = self.a.normal(start.uv_a.x, start.uv_a.y);
         let nb = self.b.normal(start.uv_b.x, start.uv_b.y);
@@ -1079,7 +1076,6 @@ impl SurfacePair {
         condition: Condition,
         (within, sheet, budget): ([Box2; 2], Option<Sheets>, (usize, usize)),
     ) -> Result<GuidePoint, SolveError> {
-        let target = self.target(self.held_at_ends(start));
         let (ra, rb) = (
             self.bounds_near(Side::A, start.uv_a).intersection(&within[0]),
             self.bounds_near(Side::B, start.uv_b).intersection(&within[1]),
@@ -1094,6 +1090,11 @@ impl SurfacePair {
                 upper[i],
                 "a start value clamped into the bounds of Newton, whose ends are the bounds",
             )
+        });
+        let target = self.target(GuidePoint {
+            position: start.position,
+            uv_a: Vec2::new(x0[0], x0[1]),
+            uv_b: Vec2::new(x0[2], x0[3]),
         });
         let x = Newton::solve_held(
             |x: &[f64; 4]| {
@@ -1145,7 +1146,6 @@ impl SurfacePair {
         condition: Condition,
         (within, sheet, budget): ([Box2; 2], Option<Sheets>, (usize, usize)),
     ) -> Result<GuidePoint, SolveError> {
-        let target = self.target(self.held_at_ends(start));
         let distance = self
             .surface(implicit)
             .implicit()
@@ -1173,6 +1173,8 @@ impl SurfacePair {
                 "a start value clamped into the bounds of Newton, whose ends are the bounds",
             ),
         ];
+        // The implicit surface is analytic and evaluated everywhere: only the parametric one is held.
+        let target = self.target(start.with_uv(side, Vec2::new(x0[0], x0[1])));
         let side_index = match side {
             Side::A => 0,
             Side::B => 1,

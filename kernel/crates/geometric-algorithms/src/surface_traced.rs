@@ -8946,49 +8946,158 @@ mod tests {
         assert_eq!(counters.get(pm_trace::Counter::NewtonSolves), 0, "no rim was searched");
     }
 
-    /// How near the cuts of [`a_cut_that_touches_the_end_of_the_data_of_a_blend_from_within_lies_in_them`] come to the
-    /// end u = 0 of the data, from a hundredth of a micrometre down to a touch.
+    /// How near the cuts of the tests of a cut that touches an end of the data of a surface from within come to that
+    /// end, from a hundredth of a micrometre down to a touch.
     const GAPS_TO_THE_END: [f64; 5] = [1e-5, 1e-7, 1e-9, 1e-11, 0.0];
 
-    /// Places at which a curve in the parameter plane is evaluated on its surface.
-    const PLACES_ON_THE_SURFACE: usize = 4000;
+    /// Places per piece of its data at which a curve in the parameter plane is evaluated on its surface: every piece,
+    /// however short, so that the dip of a piece beyond an end is seen where an even spacing over the whole curve would
+    /// miss it.
+    const PLACES_PER_PIECE: usize = 32;
 
-    #[test]
-    fn a_cut_that_touches_the_end_of_the_data_of_a_blend_from_within_lies_in_them() {
-        // The round of radius 2 about the line y = 2, z = 8 with data over u in [0, 10], cut by a plane whose cut has
-        // u = gap + 1 + cos(θ + π/4) along the cross section, least at θ = 3π/4 in the middle of the round: the cut
-        // runs within the data and touches their end u = 0 at gap = 0. Its quintic pieces have Bézier points up to
-        // 4·10⁻⁴ beyond the end while their curve stays within; proven so, they are taken as they are, with the
-        // deviation of the cut, and every point of the curve on the blend is one the blend evaluates.
-        let blend = crate::surface_test_support::box_blend_without_window();
-        let alpha = 1.0 / (2.0 * std::f64::consts::SQRT_2);
-        let region = SearchRegion {
-            uv_a: Box2::new(Vec2::new(0.0, -3.0), Vec2::new(10.0, 3.0)),
-            uv_b: Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0)),
-            space: Box3::new(Vec3::new(-20.0, -20.0, -20.0), Vec3::new(20.0, 20.0, 20.0)),
-        };
+    /// What the cut of a test of a cut that touches an end of data gives for a gap within the target of the corrector
+    /// ([`pm_numerics::CORRECTOR_TARGET`]), where the corrector of a step onto the end converges on it.
+    enum WithinTheTarget {
+        /// The cut, within the data.
+        Cut,
+        /// [`IntersectionError::Tangential`] at the place where the cut touches the end (x = 0 in space): the march
+        /// steps onto the end there, where the cut only comes within the target of the corrector of it, the node there
+        /// gets a rate out of the domain, the piece before it cannot be proven to lie in the domain, and the branch ends
+        /// as singular. A clean failure instead of data
+        /// beyond the end; the touch of a rim within the tolerance belongs to the band at the rim, which resolves it.
+        Tangential,
+    }
+
+    /// The cuts of `surface` (a) with `cutter(gap)` over `region` for each of [`GAPS_TO_THE_END`], each touching the
+    /// lower end of the data of a in its parameter `axis` (0 for u, 1 for v), at x = 0 in space, from within at the
+    /// gap: one cut within the tolerance, and every point of its curve in the parameter plane of a within the parameter
+    /// resolution of the end or inside it, on a where the curve in space is; evaluated on every piece of the data
+    /// ([`PLACES_PER_PIECE`]). For a gap within the target of the corrector what `within` says. Every evaluation of a beyond the end on
+    /// the way would be a violated precondition.
+    fn cuts_touching_the_end_lie_in_it(
+        surface: &Surface,
+        cutter: impl Fn(f64) -> Surface,
+        region: &SearchRegion,
+        axis: usize,
+        within: WithinTheTarget,
+    ) {
+        let end = region.uv_a.min.component(axis);
         for gap in GAPS_TO_THE_END {
-            let plane = Surface::Plane(Plane::new(frame(
-                Vec3::new(1.0 + gap + 6.0 * alpha, 0.0, 0.0),
-                Vec3::new(1.0, -alpha, alpha).normalized().expect("not zero"),
-            )));
-            let x = blend
-                .intersect(&plane, &region, &Hints::default(), TOL)
-                .expect("a transversal cut");
+            let x = surface.intersect(&cutter(gap), region, &Hints::default(), TOL);
+            if gap <= pm_numerics::CORRECTOR_TARGET && matches!(within, WithinTheTarget::Tangential) {
+                let Err(IntersectionError::Tangential(p)) = x else {
+                    panic!("{gap}: tangential at the touch, got {x:?}");
+                };
+                assert!(p.x.abs() <= TOL, "{gap}: at the touch, got {p:?}");
+                continue;
+            }
+            let x = x.unwrap_or_else(|e| panic!("a transversal cut at {gap}, got {e:?}"));
             let [cut] = x.branches.as_slice() else {
                 panic!("one cut at {gap}, got {}", x.branches.len());
             };
             assert!(cut.deviation <= TOL, "{gap}: {}", cut.deviation);
-            for k in 0..=PLACES_ON_THE_SURFACE {
-                let t = cut.t0 + (cut.t1 - cut.t0) * k as f64 / PLACES_ON_THE_SURFACE as f64;
-                let uv = cut.pcurve_a.eval(t);
-                assert!(
-                    uv.x >= -pm_numerics::parameter_resolution_at(0.0),
-                    "{gap}: u = {} at {t}",
-                    uv.x
-                );
-                assert!(blend.eval(uv.x, uv.y).dist(cut.curve.eval(t)) <= TOL, "{gap}: at {t}");
+            let PCurve::Nurbs2(data) = &cut.pcurve_a else {
+                panic!("{gap}: the data of a branch, got {:?}", cut.pcurve_a);
+            };
+            let mut knots = data.knots().knots().to_vec();
+            knots.dedup();
+            for piece in knots.windows(2) {
+                for k in 0..=PLACES_PER_PIECE {
+                    let t = pm_numerics::part_bound(piece[0], piece[1], PLACES_PER_PIECE, k);
+                    let uv = cut.pcurve_a.eval(t);
+                    assert!(
+                        uv.component(axis) >= end - pm_numerics::parameter_resolution_at(end),
+                        "{gap}: {uv:?} at {t}"
+                    );
+                    assert!(surface.eval(uv.x, uv.y).dist(cut.curve.eval(t)) <= TOL, "{gap}: at {t}");
+                }
             }
         }
+    }
+
+    /// The plane of the cuts of the tests of a cut that touches an end of data: through (1 + gap + 6α, 0, 0) with the
+    /// normal (1, −α, α) for α = 1 / (2√2), which cuts the cylinder of radius 2 about the line y = 2, z = 8 along x in
+    /// the ellipse x = gap + 1 + cos(θ + π/4), θ the angle about the line: within x ≥ 0, touching x = 0 at gap = 0.
+    fn cut_of_the_round(gap: f64) -> Surface {
+        let alpha = 1.0 / (2.0 * std::f64::consts::SQRT_2);
+        Surface::Plane(Plane::new(frame(
+            Vec3::new(1.0 + gap + 6.0 * alpha, 0.0, 0.0),
+            Vec3::new(1.0, -alpha, alpha).normalized().expect("not zero"),
+        )))
+    }
+
+    /// The straight quintic from `origin` along the unit `direction` over [0, `length`], bounded at both ends where its
+    /// data end, as the data of an intersection.
+    fn bounded_line(origin: Vec3, direction: Vec3, length: f64) -> Curve {
+        let points: [Vec3; 6] = std::array::from_fn(|k| origin + direction * (length * k as f64 / 5.0));
+        let curve = pm_geometry::NurbsCurve::from_c2_quintics(&[0.0, length], &[points], None)
+            .expect("regular")
+            .bounded([DomainLimit::EndOfData; 2]);
+        Curve::Nurbs(Arc::new(curve))
+    }
+
+    /// The length of the data of the surfaces of the tests of a cut that touches an end of data.
+    const DATA_LENGTH: f64 = 10.0;
+
+    #[test]
+    fn a_cut_that_touches_the_end_of_the_data_of_a_blend_from_within_lies_in_them() {
+        // The round of radius 2 about the line y = 2, z = 8 with data over u in [0, 10], cut in u = gap + 1 + cos(θ +
+        // π/4) along the cross section, least at θ = 3π/4 in the middle of the round: the cut runs within the data and
+        // touches their end u = 0 at gap = 0. Its quintic pieces have Bézier points up to 4·10⁻⁴ beyond the end while
+        // their curve stays within; proven so, they are taken as they are, with the deviation of the cut, and every
+        // point of the curve on the blend is one the blend evaluates.
+        let blend = crate::surface_test_support::box_blend_without_window();
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.0, -3.0), Vec2::new(DATA_LENGTH, 3.0)),
+            uv_b: Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0)),
+            space: Box3::new(Vec3::new(-20.0, -20.0, -20.0), Vec3::new(20.0, 20.0, 20.0)),
+        };
+        cuts_touching_the_end_lie_in_it(&blend, cut_of_the_round, &region, 0, WithinTheTarget::Cut);
+    }
+
+    #[test]
+    fn a_cut_that_touches_the_end_of_the_spine_of_a_sweep_from_within_lies_in_it() {
+        // The circle of radius 2 about the line y = 2, z = 8 swept along the data of that line over x in [0, 10]: the
+        // whole cylinder of the round, its parameter v along the spine x, the angle u about it. The plane of the round
+        // cuts it in the closed ellipse v = gap + 1 + cos(u + c), which touches the end v = 0 of the spine at gap = 0;
+        // beyond it the spine is not evaluated. Within the target of the corrector the march steps onto the end, the piece
+        // before cannot be proven in the domain, and the cut fails as tangential at the touch: before the surfaces on
+        // curves were held at the ends of their data, it came back with its curve on the sweep up to 6.8·10⁻⁹ beyond
+        // the end of the spine.
+        let axis = Frame::new(Vec3::new(0.0, 2.0, 8.0), Vec3::X, Vec3::Y).expect("not parallel");
+        let sweep = Surface::Sweep(Arc::new(pm_geometry::SweepSurface::new(
+            Curve::Circle(pm_geometry::Circle::new(axis, 2.0)),
+            bounded_line(Vec3::new(0.0, 2.0, 8.0), Vec3::X, DATA_LENGTH),
+            Vec3::Z,
+            0.0,
+            pm_geometry::Twist::Rate(0.0),
+        )));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.0, 0.0), Vec2::new(TAU, DATA_LENGTH)),
+            uv_b: Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0)),
+            space: Box3::new(Vec3::new(-20.0, -20.0, -20.0), Vec3::new(20.0, 20.0, 20.0)),
+        };
+        cuts_touching_the_end_lie_in_it(&sweep, cut_of_the_round, &region, 1, WithinTheTarget::Tangential);
+    }
+
+    #[test]
+    fn a_cut_that_touches_the_end_of_the_profile_of_an_extrusion_from_within_lies_in_it() {
+        // The data of a line along x over [0, 10] at y = 2, extruded along z: the plane y = 2 with u = x. The cylinder
+        // of radius 1 about the line through (1 + gap, 0, 0) along y cuts it in the circle about u = 1 + gap, which
+        // touches the end u = 0 of the profile at gap = 0; beyond it the profile is not evaluated.
+        let extrusion = Surface::Extrusion(Arc::new(pm_geometry::ExtrusionSurface::new(
+            bounded_line(Vec3::new(0.0, 2.0, 0.0), Vec3::X, DATA_LENGTH),
+            Vec3::Z,
+        )));
+        let cylinder = |gap: f64| {
+            let axis = Frame::new(Vec3::new(1.0 + gap, 0.0, 0.0), Vec3::Y, Vec3::X).expect("not parallel");
+            Surface::Cylinder(Cylinder::new(axis, 1.0))
+        };
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.0, -3.0), Vec2::new(DATA_LENGTH, 3.0)),
+            uv_b: Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0)),
+            space: Box3::new(Vec3::new(-20.0, -20.0, -20.0), Vec3::new(20.0, 20.0, 20.0)),
+        };
+        cuts_touching_the_end_lie_in_it(&extrusion, cylinder, &region, 0, WithinTheTarget::Cut);
     }
 }
