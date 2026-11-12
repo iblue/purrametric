@@ -1775,11 +1775,17 @@ fn the_piece_of_a_knot_interval_of_the_data_is_the_piece_they_were_built_from() 
         let piece = PieceOnSurface::of_span(&space, &plane, span).expect("the data of a branch");
         for (got, want) in piece.space.iter().zip(built.space) {
             let size = want.x.abs().max(want.y.abs()).max(want.z.abs());
-            assert!(got.dist(want) <= EXTRACTION_ULPS * spacing(size), "{got:?} against {want:?}");
+            assert!(
+                got.dist(want) <= EXTRACTION_ULPS * spacing(size),
+                "{got:?} against {want:?}"
+            );
         }
         for (got, want) in piece.plane.iter().zip(built.plane) {
             let size = want.x.abs().max(want.y.abs());
-            assert!((*got - want).length() <= EXTRACTION_ULPS * spacing(size), "{got:?} against {want:?}");
+            assert!(
+                (*got - want).length() <= EXTRACTION_ULPS * spacing(size),
+                "{got:?} against {want:?}"
+            );
         }
     }
 }
@@ -1806,7 +1812,10 @@ fn the_proof_of_a_knot_interval_of_the_data_is_that_of_the_piece_it_holds() {
 fn curves_that_are_no_data_of_a_branch_have_no_piece() {
     let (_, space, plane, _) = data_on_a_cylinder();
     let (span, _, _) = space.knots().intervals().next().expect("an interval");
-    assert!(PieceOnSurface::of_span(&space, &plane, span).is_some(), "the data themselves");
+    assert!(
+        PieceOnSurface::of_span(&space, &plane, span).is_some(),
+        "the data themselves"
+    );
     // Another degree: a cubic over the same range.
     let cubic_knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0], false).expect("a cubic");
     let corners: Vec<Vec3> = (0..4).map(|k| Vec3::new(k as f64, 0.0, 0.0)).collect();
