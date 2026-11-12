@@ -769,10 +769,9 @@ pub trait FaceAlgorithmsEdgeRef {
     /// The continuation of the curve of the edge beyond the ends of its data, for an object built along it beyond them
     /// (a blend surface): with the curves of its two lanes on the surfaces of their faces, as
     /// [`FaceAlgorithmsEdgeRef::continue_beyond`] asks it. Empty where the curve ends at neither end where its data
-    /// end ([`DomainLimit::EndOfData`]): it goes on as it is, or ends for a reason nothing continues past.
-    ///
-    /// # Preconditions
-    /// The edge has two lanes in different faces.
+    /// end ([`DomainLimit::EndOfData`]): it goes on as it is, or ends for a reason nothing continues past; and where the
+    /// edge is not where two faces meet (the rim of a sheet, one lane; a slit, both lanes in one face), whose curve is
+    /// the intersection of no two surfaces.
     ///
     /// # Cost
     /// The domain of the curve; clones of the curve, of the curves of the lanes and of the surfaces (shared). Nothing is

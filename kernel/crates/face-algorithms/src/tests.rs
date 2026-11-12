@@ -594,6 +594,114 @@ fn an_edge_on_a_closed_form_is_its_own_continuation() {
     }
 }
 
+/// A straight quintic from `a` to `b` over [0, |b − a|], bounded at both ends where its data end: the curve of an
+/// edge that is the data of a branch of an intersection.
+fn data_line(a: Vec3, b: Vec3) -> Curve {
+    let points: [Vec3; 6] = std::array::from_fn(|k| a + (b - a) * (k as f64 / 5.0));
+    let curve = pm_geometry::NurbsCurve::from_c2_quintics(&[0.0, a.dist(b)], &[points], None)
+        .expect("regular")
+        .bounded([pm_geometry::DomainLimit::EndOfData; 2]);
+    Curve::Nurbs(Arc::new(curve))
+}
+
+/// The square sheet [0, 4]² in the ground plane whose side from the origin along x is the data of an intersection
+/// ([`data_line`]), the other sides lines; with that side, an edge of the rim of the sheet with one lane.
+fn sheet_with_a_side_of_data(world: &mut World) -> (FaceId, EdgeId) {
+    let body = world.add_body(BodyKind::Sheet, name(8));
+    let shell = world.add_shell(body);
+    let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    let corners = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let vertices = corners.map(|p| world.add_vertex(p, None, None));
+    let edges: Vec<EdgeId> = (0..4)
+        .map(|i| {
+            let (a, b) = (corners[i], corners[(i + 1) % 4]);
+            let curve = if i == 0 {
+                data_line(a, b)
+            } else {
+                Curve::Line(Line::new(a, (b - a).normalized().expect("not zero")))
+            };
+            world.add_edge(
+                curve,
+                0.0,
+                a.dist(b),
+                Some(vertices[i]),
+                Some(vertices[(i + 1) % 4]),
+                None,
+                None,
+            )
+        })
+        .collect();
+    let lanes = edges
+        .iter()
+        .map(|&edge| LaneSpec {
+            edge,
+            direction: Direction::Along,
+            pcurve: {
+                let e = world.edge(edge);
+                e.curve().on_plane(&plane, e.t0(), e.t1()).0
+            },
+        })
+        .collect();
+    let face = world.add_face(
+        shell,
+        Surface::Plane(plane),
+        Facing::Outward,
+        name(80),
+        None,
+        vec![LoopSpec { lanes }],
+    );
+    (face, edges[0])
+}
+
+#[test]
+fn an_edge_whose_curve_is_not_where_two_faces_meet_has_no_continuation() {
+    // The data of an intersection on the rim of a sheet (one lane) and in a slit (both lanes in one face): the curve
+    // ends with its data, but is the intersection of no two surfaces of faces, so nothing continues it. The edges of a
+    // box, lines, go on as they are.
+    let mut world = World::new();
+    let (_, rim) = sheet_with_a_side_of_data(&mut world);
+    assert!(matches!(world.edge(rim).curve(), Curve::Nurbs(_)));
+    assert_eq!(world.edge(rim).lanes().count(), 1);
+    assert!(world.edge(rim).continuation().is_none());
+    let face = polygon_sheet(&mut world, &[&[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]]);
+    let inside = world.add_vertex(Vec3::new(2.0, 1.0, 0.0), None, None);
+    let corner = world
+        .face(face)
+        .lanes()
+        .find(|l| l.start_vertex().is_some_and(|v| v.point() == Vec3::ZERO))
+        .expect("a lane starts at the origin");
+    let at = corner.start_vertex().expect("the origin").id();
+    let at_start = corner.id();
+    let (from, to) = (Vec3::ZERO, Vec3::new(2.0, 1.0, 0.0));
+    let slit = world.add_edge(
+        data_line(from, to),
+        0.0,
+        from.dist(to),
+        Some(at),
+        Some(inside),
+        None,
+        None,
+    );
+    let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    let pcurve = {
+        let e = world.edge(slit);
+        e.curve().on_plane(&plane, e.t0(), e.t1()).0
+    };
+    world.insert_slit(
+        face,
+        at_start,
+        vec![LaneSpec {
+            edge: slit,
+            direction: Direction::Along,
+            pcurve,
+        }],
+    );
+    assert!(world.edge(slit).is_slit());
+    assert!(world.edge(slit).continuation().is_none());
+    let body = unit(&mut world);
+    assert!(world.body(body).edges().all(|e| e.continuation().is_none()));
+}
+
 #[test]
 fn a_concave_edge_bends_into_the_material() {
     // The cut edge of a box from which another one is removed: the step of an L, built as one face meeting another at

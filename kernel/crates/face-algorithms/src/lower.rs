@@ -17,7 +17,7 @@ use pm_numerics::{
     touch_zone,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeRef, FaceRef, VertexRef};
+use pm_topology::{EdgeRef, FaceRef, LaneRef, VertexRef};
 
 use crate::classify::classify;
 use crate::crossings::crossings;
@@ -263,14 +263,20 @@ pub(crate) fn continuation(edge: EdgeRef<'_>) -> Option<IntersectionContinuation
     if ![data.start, data.end].contains(&Some(DomainLimit::EndOfData)) {
         return None;
     }
-    let lanes: Vec<(Surface, PCurve)> = edge
-        .lanes()
-        .map(|lane| (lane.face().surface().clone(), lane.pcurve().clone()))
-        .collect();
-    let Ok(carriers) = <[(Surface, PCurve); 2]>::try_from(lanes) else {
-        panic!("an edge that is continued has two lanes");
+    // Continued as the intersection of the surfaces of two faces: the rim of a sheet (one lane) and a slit (both lanes
+    // in one face) are none.
+    let lanes: Vec<LaneRef<'_>> = edge.lanes().collect();
+    let [a, b] = lanes.as_slice() else {
+        return None;
     };
-    Some(IntersectionContinuation::new(edge.curve().clone(), carriers))
+    if a.face().id() == b.face().id() {
+        return None;
+    }
+    let carrier = |lane: &LaneRef<'_>| (lane.face().surface().clone(), lane.pcurve().clone());
+    Some(IntersectionContinuation::new(
+        edge.curve().clone(),
+        [carrier(a), carrier(b)],
+    ))
 }
 
 /// See [`crate::FaceAlgorithmsEdgeRef::intersect_face`].
