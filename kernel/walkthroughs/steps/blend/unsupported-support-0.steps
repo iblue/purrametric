@@ -10,7 +10,7 @@ procedural.first | start Section(0.5782293676027459, [Vec2 { x: 0.57822936760274
 procedural.march | 3 cross sections through the spans of the edge, stopped None
 procedural.fit | 40 spans, deviation 3.163e-7, of the contact points 2.671e-7
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(1.8652314722335228, [Vec2 { x: 1.8652314722335228, y: 0.9999999907698262 }, Vec2 { x: 5.9999997205862865, y: 1.0 }]), radius 1
+procedural.first | start Section(1.8652314722335217, [Vec2 { x: 1.865231472233522, y: 0.9999999907698263 }, Vec2 { x: 5.999999720586284, y: 1.0 }]), radius 1
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 8 spans, deviation 8.870e-7, of the contact points 6.335e-7
 blend.B2 | piece 0 side 0 on FaceId(43): [Entering]; piece 0 side 1 on FaceId(16): []; piece 1 side 0 on FaceId(43): []; piece 1 side 1 on FaceId(26): []; piece 2 side 0 on FaceId(43): [Leaving]; piece 2 side 1 on FaceId(16): []
@@ -68,44 +68,44 @@ ssi.skip | start at [3.0904610688211376, 2.486969785011497, 11.0] lies on a bran
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along circle r=1.4999999999999998 x plane: no closed form applies to this position
-ssi.region | a = blend along circle r=1.4999999999999998, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.5782293676027459, y: -1.5707964483716648 }, max: Vec2 { x: 1.8652314722335228, y: 1.5707963661009727 } }
+ssi.region | a = blend along circle r=1.4999999999999998, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.5782293676027459, y: -1.5707964483716643 }, max: Vec2 { x: 1.8652314722335217, y: 1.5707963661009727 } }
 ssi.subdivide | level 0: 68 away, 0 split, 28 leaf, 0 suspicious
 ssi.rim | line2 on blend along circle r=1.4999999999999998 along u over [0.7643, 1.0745] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [0.884140]
 ssi.rim | line2 on blend along circle r=1.4999999999999998 along u over [1.3847, 1.6799] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [1.559321]
 ssi.roots | 10 rims of leaves, 2 zeros of the distance along them
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.67e-9
-0: |r| = 6.528e-14
+0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.7674
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 22 nodes, step width 0.100 .. 0.111, ended by Boundary(-2.2386582749550796, None)
+ssi.guide | behind: 22 nodes, step width 0.100 .. 0.111, ended by Boundary(-2.238658274955261, None)
 ssi.branch | branch 0: nurbs degree 5 with 69 points over [-2.2387, 0.0000], closed: false, seed 0 from its start
-ssi.skip | start at [5.599058635704441, -9.692247004977617e-14, 10.24953681377822] lies on a branch already traced
+ssi.skip | start at [5.59905863570472, -1.1102230246251565e-16, 10.24953681377824] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along circle r=1.4999999999999998 x plane: no closed form applies to this position
-ssi.region | a = blend along circle r=1.4999999999999998, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.5782293676027459, y: -1.5707964483716648 }, max: Vec2 { x: 1.8652314722335228, y: 1.5707963661009727 } }
+ssi.region | a = blend along circle r=1.4999999999999998, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.5782293676027459, y: -1.5707964483716643 }, max: Vec2 { x: 1.8652314722335217, y: 1.5707963661009727 } }
 ssi.subdivide | level 0: 96 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along circle r=1.4999999999999998 x plane: no closed form applies to this position
-ssi.region | a = blend along circle r=1.4999999999999998, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.5782293676027459, y: -1.5707964483716648 }, max: Vec2 { x: 1.8652314722335228, y: 1.5707963661009727 } }
+ssi.region | a = blend along circle r=1.4999999999999998, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.5782293676027459, y: -1.5707964483716643 }, max: Vec2 { x: 1.8652314722335217, y: 1.5707963661009727 } }
 ssi.subdivide | level 0: 96 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along circle r=1.4999999999999998 x plane: no closed form applies to this position
-ssi.region | a = blend along circle r=1.4999999999999998, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 1.8652314722335228, y: -1.570796326802264 }, max: Vec2 { x: 2.6827545101023706, y: 1.570796326802264 } }
+ssi.region | a = blend along circle r=1.4999999999999998, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 1.8652314722335217, y: -1.5707963268022636 }, max: Vec2 { x: 2.6827545101023706, y: 1.5707963268022649 } }
 ssi.subdivide | level 0: 56 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along circle r=1.4999999999999998 x plane: no closed form applies to this position
-ssi.region | a = blend along circle r=1.4999999999999998, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 1.8652314722335228, y: -1.570796326802264 }, max: Vec2 { x: 2.6827545101023706, y: 1.570796326802264 } }
+ssi.region | a = blend along circle r=1.4999999999999998, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 1.8652314722335217, y: -1.5707963268022636 }, max: Vec2 { x: 2.6827545101023706, y: 1.5707963268022649 } }
 ssi.subdivide | level 0: 40 away, 0 split, 16 leaf, 0 suspicious
 ssi.rim | line2 on blend along circle r=1.4999999999999998 along u over [2.2989, 2.6603] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [2.502324]
 ssi.rim | line2 on blend along circle r=1.4999999999999998 along u over [2.4796, 2.6603] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [2.631870]
@@ -135,8 +135,7 @@ num.find-in | 0: t = -0.78568578, f = 9.837e-5
 1: t = -0.78511054, f = -9.837e-5
 2: t = -0.78539816, f = -2.713e-12
 3: t = -0.78539816, f = -5.551e-17
-4: t = -0.78539816, f = -2.776e-17
-5: t = -0.78539816, f = 0.000e0
+4: t = -0.78539816, f = 3.053e-13
 ssi.touch | touch over [-0.785686, -0.785111], f -1.415e-8 .. -1.415e-8: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=0.9999999669662694 along v over [-1.5708, 1.5708] at u = 2.4796, f = d ∘ C by closed form, zeros at t = [-1.370827, -0.199969]
@@ -149,18 +148,18 @@ ssi.clean | 12 start points, 10 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.40e-9
 0: |r| = 5.828e-32
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9397
-ssi.guide | ahead: 24 nodes, step width 0.094 .. 0.106, ended by Boundary(2.3940394733018175, None)
-ssi.guide | behind: 9 nodes, step width 0.094 .. 0.103, ended by Boundary(-0.7927987293147791, None)
+ssi.guide | ahead: 24 nodes, step width 0.094 .. 0.106, ended by Boundary(2.3940394733018184, None)
+ssi.guide | behind: 9 nodes, step width 0.094 .. 0.103, ended by Boundary(-0.7927987293147787, None)
 ssi.branch | branch 0: nurbs degree 5 with 102 points over [-0.7928, 2.3940], closed: false, seed 0 from its start
 ssi.skip | start at [6.08559290272314, 2.486969785011497, 11.552557031499505] lies on a branch already traced
 ssi.skip | start at [6.08559290272314, 2.486969785011497, 10.447442968500495] lies on a branch already traced
-ssi.skip | start at [6.21792491066226, 2.4869697850114254, 10.292893218813452] lies on a branch already traced
 ssi.skip | start at [6.217924910662282, 2.4869697850114965, 11.707106781186548] lies on a branch already traced
+ssi.skip | start at [6.217924910662282, 2.4869697850114965, 10.292893218813452] lies on a branch already traced
 ssi.skip | start at [6.30594188015307, 2.486969785011497, 10.217460744344146] lies on a branch already traced
 ssi.skip | start at [6.590558463353216, 2.486969785011497, 10.062287431959547] lies on a branch already traced
 ssi.skip | start at [6.9467938188159915, 2.486969785011497, 10.0] lies on a branch already traced
 ssi.skip | start at [6.973530267106954, 2.486969785011497, 10.000342581788127] lies on a branch already traced
-ssi.skip | start at [7.665806662904583, 2.486969785011244, 10.292893218813452] lies on a branch already traced
+ssi.skip | start at [7.6658066629046235, 2.4869697850114973, 10.292893218813452] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.C2 | 2 cuts: piece 0 x Face(FaceId(44)), piece 2 x Face(FaceId(44)); 20 points

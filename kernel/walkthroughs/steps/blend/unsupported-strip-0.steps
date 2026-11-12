@@ -204,38 +204,7 @@ num.find-in | 0: t = 4.34777222, f = -1.113e-1
 2: t = 4.72945514, f = 5.271e-3
 3: t = 4.71238732, f = -5.118e-7
 4: t = 4.71238898, f = -5.674e-17
-5: t = 4.72092206, f = 2.636e-3
-6: t = 4.71665552, f = 1.318e-3
-7: t = 4.71452225, f = 6.589e-4
-8: t = 4.71345562, f = 3.294e-4
-9: t = 4.71292230, f = 1.647e-4
-10: t = 4.71265564, f = 8.236e-5
-11: t = 4.71252231, f = 4.118e-5
-12: t = 4.71245565, f = 2.059e-5
-13: t = 4.71242231, f = 1.030e-5
-14: t = 4.71240565, f = 5.148e-6
-15: t = 4.71239731, f = 2.574e-6
-16: t = 4.71239315, f = 1.287e-6
-17: t = 4.71239106, f = 6.435e-7
-18: t = 4.71239002, f = 3.217e-7
-19: t = 4.71238950, f = 1.609e-7
-20: t = 4.71238924, f = 8.043e-8
-21: t = 4.71238911, f = 4.022e-8
-22: t = 4.71238905, f = 2.011e-8
-23: t = 4.71238901, f = 1.005e-8
-24: t = 4.71238900, f = 5.027e-9
-25: t = 4.71238899, f = 2.513e-9
-26: t = 4.71238898, f = 1.257e-9
-27: t = 4.71238898, f = 6.284e-10
-28: t = 4.71238898, f = 3.142e-10
-29: t = 4.71238898, f = 1.571e-10
-30: t = 4.71238898, f = 7.855e-11
-31: t = 4.71238898, f = 3.927e-11
-32: t = 4.71238898, f = 1.964e-11
-33: t = 4.71238898, f = 9.818e-12
-34: t = 4.71238898, f = 4.909e-12
-35: t = 4.71238898, f = 2.455e-12
-36: t = 4.71238898, f = 1.227e-12
+5: t = 4.71238898, f = 8.822e-13
 ssi.rim-done | zeros at t = [4.347772, 5.077006]
 ssi.rim | circle r=0.3556 along u over [2.3588, 7.0712] at v = 0.4759, f = d ∘ C by Lipschitz, L = 0.3556 (bound of |C′|), leaf width 2.81e-4
 num.find-in | 0: t = 4.02417507, f = 5.589e-6
@@ -267,34 +236,7 @@ num.find-in | 0: t = 4.02420063, f = -2.187e-1
 3: t = 4.71319876, f = 2.760e-4
 4: t = 4.71238898, f = -6.032e-11
 5: t = 4.71238898, f = -6.260e-17
-6: t = 4.71279387, f = 1.380e-4
-7: t = 4.71259142, f = 6.899e-5
-8: t = 4.71249020, f = 3.450e-5
-9: t = 4.71243959, f = 1.725e-5
-10: t = 4.71241429, f = 8.624e-6
-11: t = 4.71240163, f = 4.312e-6
-12: t = 4.71239531, f = 2.156e-6
-13: t = 4.71239214, f = 1.078e-6
-14: t = 4.71239056, f = 5.390e-7
-15: t = 4.71238977, f = 2.695e-7
-16: t = 4.71238938, f = 1.347e-7
-17: t = 4.71238918, f = 6.737e-8
-18: t = 4.71238908, f = 3.369e-8
-19: t = 4.71238903, f = 1.684e-8
-20: t = 4.71238901, f = 8.422e-9
-21: t = 4.71238899, f = 4.211e-9
-22: t = 4.71238899, f = 2.105e-9
-23: t = 4.71238898, f = 1.053e-9
-24: t = 4.71238898, f = 5.264e-10
-25: t = 4.71238898, f = 2.632e-10
-26: t = 4.71238898, f = 1.316e-10
-27: t = 4.71238898, f = 6.579e-11
-28: t = 4.71238898, f = 3.290e-11
-29: t = 4.71238898, f = 1.645e-11
-30: t = 4.71238898, f = 8.224e-12
-31: t = 4.71238898, f = 4.112e-12
-32: t = 4.71238898, f = 2.056e-12
-33: t = 4.71238898, f = 1.028e-12
+6: t = 4.71238898, f = 9.734e-13
 ssi.rim-done | zeros at t = [4.024201, 5.400577]
 ssi.rim | circle r=0.3556 along u over [3.9296, 4.3223] at v = 0.6214, f = d ∘ C by Lipschitz, L = 0.3556 (bound of |C′|), leaf width 2.81e-4
 num.find-in | 0: t = 3.93944660, f = 4.267e-6
@@ -396,7 +338,7 @@ num.find-in | 0: t = 4.24977257, f = -1.428e-1
 2: t = 4.74848423, f = 1.139e-2
 3: t = 4.71237330, f = -4.949e-6
 4: t = 4.71238898, f = 5.025e-16
-5: t = 4.71238898, f = -5.796e-17
+5: t = 4.71238898, f = -9.008e-13
 ssi.rim-done | zeros at t = [4.249773, 5.175005]
 ssi.rim | circle r=0.3556 along u over [2.3588, 7.0712] at v = 1.0579, f = d ∘ C by Lipschitz, L = 0.3556 (bound of |C′|), leaf width 2.81e-4
 num.isolate | depth 0: 1 parts of reach h = 2.35619, L·h + ε = 0.83786: 0 excluded, 1 halved, 0 leaves (width 2.81e-4)
@@ -486,8 +428,8 @@ ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 4 
 ssi.assemble | 5 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches
 ssi.assemble | 0 branches, points [Touching, Touching, Touching]
-blend.C2 | 30 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 0 x Face(FaceId(49)), piece 1 x Face(FaceId(5)), piece 1 x Face(FaceId(17)), piece 2 x Face(FaceId(5)), piece 2 x Face(FaceId(17)), piece 3 x Face(FaceId(4)), piece 3 x Face(FaceId(6)), piece 3 x Face(FaceId(26)), piece 3 x Face(FaceId(50)), piece 4 x Face(FaceId(6)), piece 4 x Face(FaceId(27)), piece 4 x Face(FaceId(30)), piece 5 x Face(FaceId(5)), piece 5 x Face(FaceId(11)), piece 5 x Face(FaceId(14)), piece 5 x Face(FaceId(17)), piece 6 x Face(FaceId(5)), piece 6 x Face(FaceId(11)), piece 6 x Face(FaceId(11)), piece 6 x Face(FaceId(14)), piece 6 x Face(FaceId(15)), piece 6 x Face(FaceId(17)), piece 6 x Face(FaceId(17)), piece 0 x Piece(1), piece 0 x Piece(5), piece 1 x Piece(3), piece 3 x Piece(5), piece 4 x Piece(6); 136 points
-blend.C3 | 136 points in 69 groups
+blend.C2 | 30 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 0 x Face(FaceId(49)), piece 1 x Face(FaceId(5)), piece 1 x Face(FaceId(17)), piece 2 x Face(FaceId(5)), piece 2 x Face(FaceId(17)), piece 3 x Face(FaceId(4)), piece 3 x Face(FaceId(6)), piece 3 x Face(FaceId(26)), piece 3 x Face(FaceId(50)), piece 4 x Face(FaceId(6)), piece 4 x Face(FaceId(27)), piece 4 x Face(FaceId(30)), piece 5 x Face(FaceId(5)), piece 5 x Face(FaceId(11)), piece 5 x Face(FaceId(14)), piece 5 x Face(FaceId(17)), piece 6 x Face(FaceId(5)), piece 6 x Face(FaceId(11)), piece 6 x Face(FaceId(11)), piece 6 x Face(FaceId(14)), piece 6 x Face(FaceId(15)), piece 6 x Face(FaceId(17)), piece 6 x Face(FaceId(17)), piece 0 x Piece(1), piece 0 x Piece(5), piece 1 x Piece(3), piece 3 x Piece(5), piece 4 x Piece(6); 142 points
+blend.C3 | 142 points in 69 groups
 blend.failed | Unsupported(Strip(FaceId(2)))
 blend.A | chain of 1 edges, convex, cross section Some(0.635); chain of 1 edges, convex, cross section Some(0.635); chain of 1 edges, convex, cross section Some(0.635); chain of 1 edges, convex, cross section Some(0.635); chain of 1 edges, convex, cross section Some(0.635); chain of 1 edges, convex, cross section Some(0.635); chain of 1 edges, convex, cross section Some(0.635)
 fold.symmetry | Translation(Vec3 { x: 0.9999999999999999, y: 0.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 0.635
@@ -695,38 +637,7 @@ num.find-in | 0: t = 4.34777222, f = -1.113e-1
 2: t = 4.72945514, f = 5.271e-3
 3: t = 4.71238732, f = -5.118e-7
 4: t = 4.71238898, f = -5.674e-17
-5: t = 4.72092206, f = 2.636e-3
-6: t = 4.71665552, f = 1.318e-3
-7: t = 4.71452225, f = 6.589e-4
-8: t = 4.71345562, f = 3.294e-4
-9: t = 4.71292230, f = 1.647e-4
-10: t = 4.71265564, f = 8.236e-5
-11: t = 4.71252231, f = 4.118e-5
-12: t = 4.71245565, f = 2.059e-5
-13: t = 4.71242231, f = 1.030e-5
-14: t = 4.71240565, f = 5.148e-6
-15: t = 4.71239731, f = 2.574e-6
-16: t = 4.71239315, f = 1.287e-6
-17: t = 4.71239106, f = 6.435e-7
-18: t = 4.71239002, f = 3.217e-7
-19: t = 4.71238950, f = 1.609e-7
-20: t = 4.71238924, f = 8.043e-8
-21: t = 4.71238911, f = 4.022e-8
-22: t = 4.71238905, f = 2.011e-8
-23: t = 4.71238901, f = 1.005e-8
-24: t = 4.71238900, f = 5.027e-9
-25: t = 4.71238899, f = 2.513e-9
-26: t = 4.71238898, f = 1.257e-9
-27: t = 4.71238898, f = 6.284e-10
-28: t = 4.71238898, f = 3.142e-10
-29: t = 4.71238898, f = 1.571e-10
-30: t = 4.71238898, f = 7.855e-11
-31: t = 4.71238898, f = 3.927e-11
-32: t = 4.71238898, f = 1.964e-11
-33: t = 4.71238898, f = 9.818e-12
-34: t = 4.71238898, f = 4.909e-12
-35: t = 4.71238898, f = 2.455e-12
-36: t = 4.71238898, f = 1.227e-12
+5: t = 4.71238898, f = 8.822e-13
 ssi.rim-done | zeros at t = [4.347772, 5.077006]
 ssi.rim | circle r=0.3556 along u over [2.3588, 7.0712] at v = 0.4759, f = d ∘ C by Lipschitz, L = 0.3556 (bound of |C′|), leaf width 2.81e-4
 num.find-in | 0: t = 4.02417507, f = 5.589e-6
@@ -758,34 +669,7 @@ num.find-in | 0: t = 4.02420063, f = -2.187e-1
 3: t = 4.71319876, f = 2.760e-4
 4: t = 4.71238898, f = -6.032e-11
 5: t = 4.71238898, f = -6.260e-17
-6: t = 4.71279387, f = 1.380e-4
-7: t = 4.71259142, f = 6.899e-5
-8: t = 4.71249020, f = 3.450e-5
-9: t = 4.71243959, f = 1.725e-5
-10: t = 4.71241429, f = 8.624e-6
-11: t = 4.71240163, f = 4.312e-6
-12: t = 4.71239531, f = 2.156e-6
-13: t = 4.71239214, f = 1.078e-6
-14: t = 4.71239056, f = 5.390e-7
-15: t = 4.71238977, f = 2.695e-7
-16: t = 4.71238938, f = 1.347e-7
-17: t = 4.71238918, f = 6.737e-8
-18: t = 4.71238908, f = 3.369e-8
-19: t = 4.71238903, f = 1.684e-8
-20: t = 4.71238901, f = 8.422e-9
-21: t = 4.71238899, f = 4.211e-9
-22: t = 4.71238899, f = 2.105e-9
-23: t = 4.71238898, f = 1.053e-9
-24: t = 4.71238898, f = 5.264e-10
-25: t = 4.71238898, f = 2.632e-10
-26: t = 4.71238898, f = 1.316e-10
-27: t = 4.71238898, f = 6.579e-11
-28: t = 4.71238898, f = 3.290e-11
-29: t = 4.71238898, f = 1.645e-11
-30: t = 4.71238898, f = 8.224e-12
-31: t = 4.71238898, f = 4.112e-12
-32: t = 4.71238898, f = 2.056e-12
-33: t = 4.71238898, f = 1.028e-12
+6: t = 4.71238898, f = 9.734e-13
 ssi.rim-done | zeros at t = [4.024201, 5.400577]
 ssi.rim | circle r=0.3556 along u over [3.9296, 4.3223] at v = 0.6214, f = d ∘ C by Lipschitz, L = 0.3556 (bound of |C′|), leaf width 2.81e-4
 num.find-in | 0: t = 3.93944660, f = 4.267e-6
@@ -887,7 +771,7 @@ num.find-in | 0: t = 4.24977257, f = -1.428e-1
 2: t = 4.74848423, f = 1.139e-2
 3: t = 4.71237330, f = -4.949e-6
 4: t = 4.71238898, f = 5.025e-16
-5: t = 4.71238898, f = -5.796e-17
+5: t = 4.71238898, f = -9.008e-13
 ssi.rim-done | zeros at t = [4.249773, 5.175005]
 ssi.rim | circle r=0.3556 along u over [2.3588, 7.0712] at v = 1.0579, f = d ∘ C by Lipschitz, L = 0.3556 (bound of |C′|), leaf width 2.81e-4
 num.isolate | depth 0: 1 parts of reach h = 2.35619, L·h + ε = 0.83786: 0 excluded, 1 halved, 0 leaves (width 2.81e-4)
@@ -977,6 +861,6 @@ ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 4 
 ssi.assemble | 5 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=0.635 x cylinder r=0.635: a closed form applies, 0 branches
 ssi.assemble | 0 branches, points [Touching, Touching, Touching]
-blend.C2 | 30 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 0 x Face(FaceId(49)), piece 1 x Face(FaceId(5)), piece 1 x Face(FaceId(17)), piece 2 x Face(FaceId(5)), piece 2 x Face(FaceId(17)), piece 3 x Face(FaceId(4)), piece 3 x Face(FaceId(6)), piece 3 x Face(FaceId(26)), piece 3 x Face(FaceId(50)), piece 4 x Face(FaceId(6)), piece 4 x Face(FaceId(27)), piece 4 x Face(FaceId(30)), piece 5 x Face(FaceId(5)), piece 5 x Face(FaceId(11)), piece 5 x Face(FaceId(14)), piece 5 x Face(FaceId(17)), piece 6 x Face(FaceId(5)), piece 6 x Face(FaceId(11)), piece 6 x Face(FaceId(11)), piece 6 x Face(FaceId(14)), piece 6 x Face(FaceId(15)), piece 6 x Face(FaceId(17)), piece 6 x Face(FaceId(17)), piece 0 x Piece(1), piece 0 x Piece(5), piece 1 x Piece(3), piece 3 x Piece(5), piece 4 x Piece(6); 136 points
-blend.C3 | 136 points in 69 groups
+blend.C2 | 30 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 0 x Face(FaceId(49)), piece 1 x Face(FaceId(5)), piece 1 x Face(FaceId(17)), piece 2 x Face(FaceId(5)), piece 2 x Face(FaceId(17)), piece 3 x Face(FaceId(4)), piece 3 x Face(FaceId(6)), piece 3 x Face(FaceId(26)), piece 3 x Face(FaceId(50)), piece 4 x Face(FaceId(6)), piece 4 x Face(FaceId(27)), piece 4 x Face(FaceId(30)), piece 5 x Face(FaceId(5)), piece 5 x Face(FaceId(11)), piece 5 x Face(FaceId(14)), piece 5 x Face(FaceId(17)), piece 6 x Face(FaceId(5)), piece 6 x Face(FaceId(11)), piece 6 x Face(FaceId(11)), piece 6 x Face(FaceId(14)), piece 6 x Face(FaceId(15)), piece 6 x Face(FaceId(17)), piece 6 x Face(FaceId(17)), piece 0 x Piece(1), piece 0 x Piece(5), piece 1 x Piece(3), piece 3 x Piece(5), piece 4 x Piece(6); 142 points
+blend.C3 | 142 points in 69 groups
 blend.failed | Unsupported(Strip(FaceId(2)))

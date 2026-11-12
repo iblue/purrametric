@@ -3,8 +3,8 @@ procedural.first | start RunOuts(BlendRunOuts { start: (-70.82188590067058, [Vec
 procedural.first | start RunOuts(BlendRunOuts { start: (-70.82188590067058, [Vec2 { x: 1.9807638765771416, y: -2.8656204366902687 }, Vec2 { x: 0.6825712069753824, y: -0.015303279319984184 }]), ends: [Some([Vec2 { x: 1.813155200535614, y: -2.2264290856675677 }, Vec2 { x: 0.558373061799501, y: -0.6672636764146288 }]), None] }), radius 1
 procedural.march | 26 cross sections through the spans of the edge, stopped None
 fold.declined | EdgeNotOnSupports
-procedural.first | start RunOuts(BlendRunOuts { start: (70.8218858787576, [Vec2 { x: 0.09617793317085428, y: -2.86562043722382 }, Vec2 { x: 0.6825712070594304, y: 0.015303278777972967 }]), ends: [None, Some([Vec2 { x: 0.2637866093373861, y: -2.2264290856675677 }, Vec2 { x: 0.5583730617994542, y: 0.6672636764135018 }])] }), radius 1
-procedural.first | start RunOuts(BlendRunOuts { start: (70.8218858787576, [Vec2 { x: 0.09617793317085428, y: -2.86562043722382 }, Vec2 { x: 0.6825712070594304, y: 0.015303278777972967 }]), ends: [None, Some([Vec2 { x: 0.2637866093373861, y: -2.2264290856675677 }, Vec2 { x: 0.5583730617994542, y: 0.6672636764135018 }])] }), radius 1
+procedural.first | start RunOuts(BlendRunOuts { start: (70.82188587875503, [Vec2 { x: 0.09617793317083696, y: -2.865620437223893 }, Vec2 { x: 0.682571207059442, y: 0.01530327877789822 }]), ends: [None, Some([Vec2 { x: 0.26378660933763565, y: -2.2264290856675673 }, Vec2 { x: 0.5583730617994977, y: 0.6672636764142884 }])] }), radius 1
+procedural.first | start RunOuts(BlendRunOuts { start: (70.82188587875503, [Vec2 { x: 0.09617793317083696, y: -2.865620437223893 }, Vec2 { x: 0.682571207059442, y: 0.01530327877789822 }]), ends: [None, Some([Vec2 { x: 0.26378660933763565, y: -2.2264290856675673 }, Vec2 { x: 0.5583730617994977, y: 0.6672636764142884 }])] }), radius 1
 procedural.march | 26 cross sections through the spans of the edge, stopped None
 blend.A | chain of 7 edges, convex, cross section Some(1.0)
 fold.declined | SupportChangesShape
@@ -22,7 +22,7 @@ procedural.fit | 50 spans, deviation 3.852e-7, of the contact points 2.988e-7
 fold.symmetry | Rotation(Frame { origin: Vec3 { x: 0.0, y: 100.03747942527617, z: -17.768029804598704 }, x: Vec3 { x: 0.0, y: -0.9864990213549755, z: 0.1637671544164936 }, y: Vec3 { x: -1.0, y: -0.0, z: 0.0 }, z: Vec3 { x: 0.0, y: -0.1637671544164936, z: -0.9864990213549755 }, mirrored: false }), both supports keep their shape: torus R=135.2555650252633 r=61.14509030399424, torus R=111.98037215276963 r=107.25306430720124; r = 1
 fold.section | 2 candidates for the centre, the nearest Some(Vec2 { x: 195.35435260938726, y: -0.33035418862644406 })
 fold.surface | torus R=195.35435260938726 r=1
-fold.facing | normal Vec3 { x: -0.056413636001564536, y: -0.9869922837104066, z: -0.15054478924625492 }, away from the centre Vec3 { x: -0.05641363600156416, y: -0.9869922837104067, z: -0.15054478924625492 }: reversed false
+fold.facing | normal Vec3 { x: -0.05641363600156455, y: -0.9869922837104066, z: -0.15054478924625492 }, away from the centre Vec3 { x: -0.05641363600156416, y: -0.9869922837104067, z: -0.15054478924625492 }: reversed false
 fold.declined | EdgeWithoutSymmetry
 procedural.first | start Edge([Vec2 { x: 2.0769418098765944, y: 0.8378574653126669 }, Vec2 { x: -0.265789463997571, y: 0.7997415466733631 }]), radius 1
 procedural.march | 26 cross sections through the spans of the edge, stopped None
@@ -44,21 +44,21 @@ blend.B1 | blend along circle r=107.25306430720124: normal_reversed false, radiu
 blend.B1 | blend along circle r=29: normal_reversed false, radius 1, width 1.0000
 blend.B4 | edge over [1.580, 2.662], piece over [1.580, 2.967]; edge over [0.173, 0.915], piece over [0.173, 0.915]; edge over [-37.440, -13.453], piece over [-37.440, -13.453]; edge over [0.059, 2.018], piece over [0.059, 2.018]; edge over [13.453, 37.440], piece over [13.453, 37.440]; edge over [0.173, 0.915], piece over [0.173, 0.915]; edge over [1.580, 2.662], piece over [1.580, 2.967]
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(1.5806391987482225, [Vec2 { x: 0.009013056667027997, y: 1.5804782580139813 }, Vec2 { x: -15.970727423177744, y: -39.10830241268154 }]), radius 1
+procedural.first | start Section(1.5806391987482222, [Vec2 { x: 0.009013056667027997, y: 1.5804782580139813 }, Vec2 { x: -15.970727423177756, y: -39.10830241268155 }]), radius 1
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 2 spans, deviation 2.152e-10, of the contact points 2.522e-10
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(-14.915061146820989, [Vec2 { x: 0.005431577414394434, y: 0.8246109986666301 }, Vec2 { x: -83.51977333055068, y: 0.719916501430098 }]), radius 1
+procedural.first | start Section(-14.915061146820994, [Vec2 { x: 0.005431577414394433, y: 0.8246109986666299 }, Vec2 { x: -83.51977333055069, y: 0.7199165014301131 }]), radius 1
 procedural.march | 5 cross sections through the spans of the edge, stopped None
 procedural.fit | 8 spans, deviation 1.206e-8, of the contact points 3.801e-9
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(14.915061141020052, [Vec2 { x: 2.071510232459243, y: 0.8246109987256689 }, Vec2 { x: -83.51977333177794, y: 0.7199164923190287 }]), radius 1
+procedural.first | start Section(14.915061141020017, [Vec2 { x: 2.0715102324592425, y: 0.824610998725669 }, Vec2 { x: -83.51977333177794, y: 0.7199164923189968 }]), radius 1
 procedural.march | 5 cross sections through the spans of the edge, stopped None
 procedural.fit | 8 spans, deviation 1.205e-8, of the contact points 1.819e-7
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(1.5806391987558055, [Vec2 { x: -15.97072742296794, y: -39.10830241271428 }, Vec2 { x: 2.067928753206239, y: 1.5804782580139813 }]), radius 1
+procedural.first | start Section(1.5806391987558055, [Vec2 { x: -15.97072742296794, y: -39.10830241271428 }, Vec2 { x: 2.0679287532062394, y: 1.5804782580139813 }]), radius 1
 procedural.march | 2 cross sections through the spans of the edge, stopped None
-procedural.fit | 2 spans, deviation 4.420e-11, of the contact points 2.187e-10
+procedural.fit | 2 spans, deviation 4.422e-11, of the contact points 2.187e-10
 fold.declined | EdgeNotOnSupports
 procedural.first | start Section(2.6616931520754017, [Vec2 { x: 0.011576098473923876, y: -3.621587594907063 }, Vec2 { x: 0.7346379012113616, y: -0.7467810832370598 }]), radius 1
 procedural.march | 2 cross sections through the spans of the edge, stopped None
@@ -74,6 +74,6 @@ procedural.first | start RunOuts(BlendRunOuts { start: (-70.82188590067058, [Vec
 procedural.first | start RunOuts(BlendRunOuts { start: (-70.82188590067058, [Vec2 { x: 1.9807638765771416, y: -2.8656204366902687 }, Vec2 { x: 0.6825712069753824, y: -0.015303279319984184 }]), ends: [Some([Vec2 { x: 1.813155200535614, y: -2.2264290856675677 }, Vec2 { x: 0.558373061799501, y: -0.6672636764146288 }]), None] }), radius 1
 procedural.march | 26 cross sections through the spans of the edge, stopped None
 fold.declined | EdgeNotOnSupports
-procedural.first | start RunOuts(BlendRunOuts { start: (70.8218858787576, [Vec2 { x: 0.09617793317085428, y: -2.86562043722382 }, Vec2 { x: 0.6825712070594304, y: 0.015303278777972967 }]), ends: [None, Some([Vec2 { x: 0.2637866093373861, y: -2.2264290856675677 }, Vec2 { x: 0.5583730617994542, y: 0.6672636764135018 }])] }), radius 1
-procedural.first | start RunOuts(BlendRunOuts { start: (70.8218858787576, [Vec2 { x: 0.09617793317085428, y: -2.86562043722382 }, Vec2 { x: 0.6825712070594304, y: 0.015303278777972967 }]), ends: [None, Some([Vec2 { x: 0.2637866093373861, y: -2.2264290856675677 }, Vec2 { x: 0.5583730617994542, y: 0.6672636764135018 }])] }), radius 1
+procedural.first | start RunOuts(BlendRunOuts { start: (70.82188587875503, [Vec2 { x: 0.09617793317083696, y: -2.865620437223893 }, Vec2 { x: 0.682571207059442, y: 0.01530327877789822 }]), ends: [None, Some([Vec2 { x: 0.26378660933763565, y: -2.2264290856675673 }, Vec2 { x: 0.5583730617994977, y: 0.6672636764142884 }])] }), radius 1
+procedural.first | start RunOuts(BlendRunOuts { start: (70.82188587875503, [Vec2 { x: 0.09617793317083696, y: -2.865620437223893 }, Vec2 { x: 0.682571207059442, y: 0.01530327877789822 }]), ends: [None, Some([Vec2 { x: 0.26378660933763565, y: -2.2264290856675673 }, Vec2 { x: 0.5583730617994977, y: 0.6672636764142884 }])] }), radius 1
 procedural.march | 26 cross sections through the spans of the edge, stopped None

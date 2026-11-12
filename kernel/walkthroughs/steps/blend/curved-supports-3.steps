@@ -69,23 +69,23 @@ ssi.skip | start at [-364.34032657390964, -79.32715399535527, 3.813838134192338e
 ssi.skip | start at [-361.49715093850807, -93.252676190927, 3.813882543113323e-11] lies on a branch already traced
 ssi.skip | start at [-362.2080457771177, -94.16945153779793, 3.813838134192338e-11] lies on a branch already traced
 ssi.skip | start at [-367.70217670942293, -77.9479130398828, 3.81386033865283e-11] lies on a branch already traced
-ssi.skip | start at [-370.4827870603238, -77.71020686799753, -2.3957493766602056e-9] lies on a branch already traced
+ssi.skip | start at [-370.4827870603238, -77.71020686799753, -2.395756482087563e-9] lies on a branch already traced
 ssi.skip | start at [-370.51287659338084, -77.71157338242985, 3.813813154174284e-11] lies on a branch already traced
-ssi.skip | start at [-373.23794589785894, -97.19368746433662, 3.964695238778404e-11] lies on a branch already traced
+ssi.skip | start at [-373.23794589785865, -97.19368746433662, 3.81386033865283e-11] lies on a branch already traced
 ssi.skip | start at [-372.9878801840116, -78.11677094938959, 3.8138270319620915e-11] lies on a branch already traced
 ssi.skip | start at [-374.83040955540343, -96.53151418668934, 3.813815929731845e-11] lies on a branch already traced
 ssi.skip | start at [-373.10240973157863, -78.15014053347801, 3.813838134192338e-11] lies on a branch already traced
-ssi.skip | start at [-375.3325949503486, -79.09918260041263, -3.703706674684781e-8] lies on a branch already traced
+ssi.skip | start at [-375.3325949503486, -79.09918260041263, -3.703704631874416e-8] lies on a branch already traced
 ssi.skip | start at [-378.19765233631387, -93.76616612512366, 3.813727111889875e-11] lies on a branch already traced
 ssi.skip | start at [-375.6696280796725, -79.29913506717493, 3.813838134192338e-11] lies on a branch already traced
-ssi.skip | start at [-379.8929779208646, -90.6090912481581, 3.894973232831944e-11] lies on a branch already traced
+ssi.skip | start at [-379.8929779208644, -90.6090912481581, 3.813793725271353e-11] lies on a branch already traced
 ssi.skip | start at [-380.28709333530867, -88.86627028164916, 3.813838134192338e-11] lies on a branch already traced
 ssi.skip | start at [-378.5968009030617, -82.03742776319274, 3.813838134192338e-11] lies on a branch already traced
 num.newton | 2 unknowns, target 7.27e-9
-0: |r| = 2.788e-13
+0: |r| = 1.340e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.7267
-ssi.guide | ahead: 40 nodes, step width 0.410 .. 1.058, ended by Boundary(26.358025943375463, None)
-ssi.guide | behind: 42 nodes, step width 0.353 .. 1.056, ended by Boundary(-26.34366717727454, None)
+ssi.guide | ahead: 40 nodes, step width 0.410 .. 1.058, ended by Boundary(26.358025943375527, None)
+ssi.guide | behind: 42 nodes, step width 0.353 .. 1.056, ended by Boundary(-26.34366717727446, None)
 ssi.branch | branch 1: nurbs degree 5 with 249 points over [-26.3437, 26.3580], closed: false, seed 0 from its start
 ssi.skip | start at [-486.3191573483089, -92.8638770934675, 3.813660498508398e-11] lies on a branch already traced
 ssi.skip | start at [-487.16557612196823, -89.8860795985038, 3.813749316350368e-11] lies on a branch already traced
@@ -122,7 +122,7 @@ ssi.skip | start at [-498.2527111763002, -84.31143336376985, 3.813831195298434e-
 ssi.skip | start at [-499.8642981657079, -104.0010448812819, 3.813760418580614e-11] lies on a branch already traced
 ssi.skip | start at [-500.48139640137356, -84.73863770438199, 3.813843685307461e-11] lies on a branch already traced
 ssi.skip | start at [-500.9502397767061, -84.89529967184234, 3.809885740224672e-11] lies on a branch already traced
-ssi.skip | start at [-503.2855703509659, -102.47172913589112, 3.679506699327817e-11] lies on a branch already traced
+ssi.skip | start at [-503.28557035096566, -102.47172913589112, 3.8068936891733074e-11] lies on a branch already traced
 ssi.skip | start at [-504.6112203473894, -87.19817475648254, 3.813838134192338e-11] lies on a branch already traced
 ssi.skip | start at [-507.3020992990106, -91.95426161881967, 3.814337734553419e-11] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []

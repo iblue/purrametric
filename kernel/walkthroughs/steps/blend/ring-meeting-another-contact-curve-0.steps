@@ -140,11 +140,7 @@ num.find-in | 0: t = 4.85048655, f = 3.760e0
 2: t = 4.97689191, f = -1.999e-2
 3: t = 4.97622505, f = 2.964e-9
 4: t = 4.97622505, f = -5.329e-15
-5: t = 4.97622505, f = 1.482e-9
-6: t = 4.97622505, f = 7.410e-10
-7: t = 4.97622505, f = 3.705e-10
-8: t = 4.97622505, f = 1.852e-10
-9: t = 4.97622505, f = 9.262e-11
+5: t = 4.97622505, f = 8.958e-11
 ssi.rim-done | zeros at t = [4.850487, 5.101964]
 ssi.rim | circle r=30 along u over [5.0434, 5.0606] at v = 16.6406, f = d ∘ C by Lipschitz, L = 30.0000 (bound of |C′|), leaf width 3.33e-6
 num.isolate | depth 0: 1 parts of reach h = 0.00857, L·h + ε = 0.25701: 0 excluded, 1 halved, 0 leaves (width 3.33e-6)

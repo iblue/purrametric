@@ -270,7 +270,7 @@ num.places | Touch in [1.047182, 1.047230]
 num.find-in | 0: t = 1.04718157, f = 9.587e-5
 1: t = 1.04722951, f = -1.917e-4
 2: t = 1.04719755, f = -7.550e-15
-3: t = 1.04719755, f = 4.441e-16
+3: t = 1.04719755, f = 6.134e-12
 ssi.touch | touch over [1.047182, 1.047230], f -1.592e-9 .. -3.890e-9: 1 crossings
 ssi.rim-done | zeros at t = [1.047182]
 ssi.rim | circle r=6 along v over [1.0472, 1.0472] at u = 0.0000, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -280,7 +280,7 @@ num.places | Touch in [1.047182, 1.047206]
 num.find-in | 0: t = 1.04718157, f = 9.587e-5
 1: t = 1.04720554, f = -4.794e-5
 2: t = 1.04719755, f = 2.220e-15
-3: t = 1.04719755, f = -8.882e-16
+3: t = 1.04719755, f = -6.140e-12
 ssi.touch | touch over [1.047182, 1.047206], f -2.624e-9 .. -2.050e-9: 1 crossings
 ssi.rim-done | zeros at t = [1.047206]
 ssi.rim | circle r=6 along v over [1.0471, 1.0472] at u = 0.0000, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -292,7 +292,7 @@ num.places | Touch in [1.047134, 1.047230]
 num.find-in | 0: t = 1.04713364, f = 3.835e-4
 1: t = 1.04722951, f = -1.917e-4
 2: t = 1.04719755, f = 6.484e-14
-3: t = 1.04719755, f = -4.441e-16
+3: t = 1.04719755, f = -6.076e-12
 ssi.touch | touch over [1.047134, 1.047230], f -1.556e-8 .. -6.367e-9: 1 crossings
 ssi.rim-done | zeros at t = [1.047230]
 ssi.rim | circle r=6 along v over [1.0472, 1.0472] at u = 0.0000, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -303,7 +303,7 @@ num.places | Touch in [1.047182, 1.047230]
 num.find-in | 0: t = 1.04718157, f = 9.588e-5
 1: t = 1.04722951, f = -1.917e-4
 2: t = 1.04719755, f = -7.994e-15
-3: t = 1.04719755, f = 0.000e0
+3: t = 1.04719755, f = 6.134e-12
 ssi.touch | touch over [1.047182, 1.047230], f -8.198e-9 .. -1.050e-8: 1 crossings
 ssi.rim-done | zeros at t = [1.047182]
 ssi.rim | circle r=6 along v over [1.0471, 1.0473] at u = 0.0000, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -316,7 +316,7 @@ num.places | Touch in [1.047134, 1.047325]
 num.find-in | 0: t = 1.04713364, f = 3.835e-4
 1: t = 1.04732538, f = -7.670e-4
 2: t = 1.04719755, f = -5.214e-13
-3: t = 1.04719755, f = 0.000e0
+3: t = 1.04719755, f = 5.620e-12
 ssi.touch | touch over [1.047134, 1.047325], f -2.547e-8 .. -6.224e-8: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0471, 1.0472] at u = 0.0001, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -328,7 +328,7 @@ num.places | Touch in [1.047134, 1.047230]
 num.find-in | 0: t = 1.04713364, f = 3.835e-4
 1: t = 1.04722951, f = -1.917e-4
 2: t = 1.04719755, f = 6.528e-14
-3: t = 1.04719755, f = 0.000e0
+3: t = 1.04719755, f = -6.076e-12
 ssi.touch | touch over [1.047134, 1.047230], f -4.199e-8 .. -3.279e-8: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0469, 1.0473] at u = 0.0001, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -342,7 +342,7 @@ num.places | Touch in [1.046942, 1.047325]
 num.find-in | 0: t = 1.04694189, f = 1.534e-3
 1: t = 1.04732538, f = -7.670e-4
 2: t = 1.04719755, f = 4.178e-12
-3: t = 1.04719755, f = -4.441e-16
+3: t = 1.04719755, f = -1.964e-12
 ssi.touch | touch over [1.046942, 1.047325], f -2.489e-7 .. -1.019e-7: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0471, 1.0473] at u = 0.0001, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -355,7 +355,7 @@ num.places | Touch in [1.047134, 1.047325]
 num.find-in | 0: t = 1.04713364, f = 3.835e-4
 1: t = 1.04732538, f = -7.670e-4
 2: t = 1.04719756, f = -5.222e-13
-3: t = 1.04719756, f = 4.441e-16
+3: t = 1.04719756, f = 5.620e-12
 ssi.touch | touch over [1.047134, 1.047325], f -1.312e-7 .. -1.679e-7: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0469, 1.0477] at u = 0.0002, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -371,14 +371,7 @@ num.find-in | 0: t = 1.04694189, f = 1.534e-3
 1: t = 1.04770888, f = -3.068e-3
 2: t = 1.04719756, f = -3.343e-11
 3: t = 1.04719756, f = -4.441e-16
-4: t = 1.04706972, f = 7.670e-4
-5: t = 1.04713364, f = 3.835e-4
-6: t = 1.04716560, f = 1.918e-4
-7: t = 1.04718158, f = 9.588e-5
-8: t = 1.04718957, f = 4.794e-5
-9: t = 1.04719356, f = 2.397e-5
-10: t = 1.04719556, f = 1.198e-5
-11: t = 1.04719756, f = 4.441e-16
+4: t = 1.04719756, f = 6.141e-12
 ssi.touch | touch over [1.046942, 1.047709], f -4.075e-7 .. -9.958e-7: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0469, 1.0473] at u = 0.0003, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -392,7 +385,7 @@ num.places | Touch in [1.046942, 1.047325]
 num.find-in | 0: t = 1.04694189, f = 1.534e-3
 1: t = 1.04732538, f = -7.669e-4
 2: t = 1.04719757, f = 4.176e-12
-3: t = 1.04719757, f = -8.882e-16
+3: t = 1.04719757, f = -1.966e-12
 ssi.touch | touch over [1.046942, 1.047325], f -6.718e-7 .. -5.247e-7: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0462, 1.0477] at u = 0.0004, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -409,34 +402,7 @@ num.find-in | 0: t = 1.04617490, f = 6.136e-3
 1: t = 1.04770888, f = -3.068e-3
 2: t = 1.04719758, f = 2.673e-10
 3: t = 1.04719758, f = 4.441e-16
-4: t = 1.04745323, f = -1.534e-3
-5: t = 1.04732541, f = -7.669e-4
-6: t = 1.04726149, f = -3.835e-4
-7: t = 1.04722954, f = -1.917e-4
-8: t = 1.04721356, f = -9.587e-5
-9: t = 1.04720557, f = -4.793e-5
-10: t = 1.04720158, f = -2.397e-5
-11: t = 1.04719958, f = -1.198e-5
-12: t = 1.04719858, f = -5.992e-6
-13: t = 1.04719808, f = -2.996e-6
-14: t = 1.04719783, f = -1.498e-6
-15: t = 1.04719771, f = -7.490e-7
-16: t = 1.04719765, f = -3.745e-7
-17: t = 1.04719761, f = -1.872e-7
-18: t = 1.04719760, f = -9.362e-8
-19: t = 1.04719759, f = -4.681e-8
-20: t = 1.04719759, f = -2.341e-8
-21: t = 1.04719758, f = -1.170e-8
-22: t = 1.04719758, f = -5.851e-9
-23: t = 1.04719758, f = -2.926e-9
-24: t = 1.04719758, f = -1.463e-9
-25: t = 1.04719758, f = -7.314e-10
-26: t = 1.04719758, f = -3.657e-10
-27: t = 1.04719758, f = -1.829e-10
-28: t = 1.04719758, f = -9.143e-11
-29: t = 1.04719758, f = -4.571e-11
-30: t = 1.04719758, f = -2.286e-11
-31: t = 1.04719758, f = -1.143e-11
+4: t = 1.04719758, f = -6.142e-12
 ssi.touch | touch over [1.046175, 1.047709], f -3.983e-6 .. -1.630e-6: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0469, 1.0477] at u = 0.0006, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -452,15 +418,7 @@ num.find-in | 0: t = 1.04694189, f = 1.534e-3
 1: t = 1.04770888, f = -3.068e-3
 2: t = 1.04719762, f = -3.345e-11
 3: t = 1.04719762, f = -4.441e-16
-4: t = 1.04706976, f = 7.672e-4
-5: t = 1.04713369, f = 3.836e-4
-6: t = 1.04716566, f = 1.918e-4
-7: t = 1.04718164, f = 9.590e-5
-8: t = 1.04718963, f = 4.795e-5
-9: t = 1.04719363, f = 2.398e-5
-10: t = 1.04719562, f = 1.199e-5
-11: t = 1.04719662, f = 5.994e-6
-12: t = 1.04719762, f = 1.332e-15
+4: t = 1.04719762, f = 6.141e-12
 ssi.touch | touch over [1.046942, 1.047709], f -2.099e-6 .. -2.687e-6: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0462, 1.0492] at u = 0.0008, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -478,7 +436,7 @@ num.find-in | 0: t = 1.04617490, f = 6.137e-3
 1: t = 1.04924286, f = -1.227e-2
 2: t = 1.04719768, f = -2.140e-9
 3: t = 1.04719768, f = -8.882e-16
-4: t = 1.04719768, f = 4.441e-16
+4: t = 1.04719768, f = 6.141e-12
 ssi.touch | touch over [1.046175, 1.049243], f -6.521e-6 .. -1.593e-5: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0462, 1.0477] at u = 0.0012, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -495,14 +453,7 @@ num.find-in | 0: t = 1.04617490, f = 6.138e-3
 1: t = 1.04770888, f = -3.066e-3
 2: t = 1.04719784, f = 2.669e-10
 3: t = 1.04719784, f = 4.441e-16
-4: t = 1.04745336, f = -1.533e-3
-5: t = 1.04732560, f = -7.666e-4
-6: t = 1.04726172, f = -3.833e-4
-7: t = 1.04722978, f = -1.916e-4
-8: t = 1.04721381, f = -9.582e-5
-9: t = 1.04720582, f = -4.791e-5
-10: t = 1.04720183, f = -2.396e-5
-11: t = 1.04719784, f = -4.441e-16
+4: t = 1.04719784, f = -6.141e-12
 ssi.touch | touch over [1.046175, 1.047709], f -1.075e-5 .. -8.394e-6: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0431, 1.0492] at u = 0.0015, f = d ∘ C by closed form, zeros at t = []
@@ -521,14 +472,7 @@ num.find-in | 0: t = 1.04617490, f = 6.138e-3
 1: t = 1.04770888, f = -3.066e-3
 2: t = 1.04719784, f = 2.669e-10
 3: t = 1.04719784, f = 4.441e-16
-4: t = 1.04745336, f = -1.533e-3
-5: t = 1.04732560, f = -7.666e-4
-6: t = 1.04726172, f = -3.833e-4
-7: t = 1.04722978, f = -1.916e-4
-8: t = 1.04721381, f = -9.582e-5
-9: t = 1.04720582, f = -4.791e-5
-10: t = 1.04720183, f = -2.396e-5
-11: t = 1.04719784, f = -4.441e-16
+4: t = 1.04719784, f = -6.141e-12
 ssi.touch | touch over [1.046175, 1.047709], f -1.075e-5 .. -8.394e-6: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0462, 1.0492] at u = 6.2824, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -546,7 +490,7 @@ num.find-in | 0: t = 1.04617490, f = 6.137e-3
 1: t = 1.04924286, f = -1.227e-2
 2: t = 1.04719768, f = -2.140e-9
 3: t = 1.04719768, f = -8.882e-16
-4: t = 1.04719768, f = 4.441e-16
+4: t = 1.04719768, f = 6.141e-12
 ssi.touch | touch over [1.046175, 1.049243], f -6.521e-6 .. -1.593e-5: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0469, 1.0477] at u = 6.2826, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -562,15 +506,7 @@ num.find-in | 0: t = 1.04694189, f = 1.534e-3
 1: t = 1.04770888, f = -3.068e-3
 2: t = 1.04719762, f = -3.345e-11
 3: t = 1.04719762, f = -4.441e-16
-4: t = 1.04706976, f = 7.672e-4
-5: t = 1.04713369, f = 3.836e-4
-6: t = 1.04716566, f = 1.918e-4
-7: t = 1.04718164, f = 9.590e-5
-8: t = 1.04718963, f = 4.795e-5
-9: t = 1.04719363, f = 2.398e-5
-10: t = 1.04719562, f = 1.199e-5
-11: t = 1.04719662, f = 5.994e-6
-12: t = 1.04719762, f = 1.332e-15
+4: t = 1.04719762, f = 6.141e-12
 ssi.touch | touch over [1.046942, 1.047709], f -2.099e-6 .. -2.687e-6: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0462, 1.0477] at u = 6.2828, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -587,34 +523,7 @@ num.find-in | 0: t = 1.04617490, f = 6.136e-3
 1: t = 1.04770888, f = -3.068e-3
 2: t = 1.04719758, f = 2.673e-10
 3: t = 1.04719758, f = 4.441e-16
-4: t = 1.04745323, f = -1.534e-3
-5: t = 1.04732541, f = -7.669e-4
-6: t = 1.04726149, f = -3.835e-4
-7: t = 1.04722954, f = -1.917e-4
-8: t = 1.04721356, f = -9.587e-5
-9: t = 1.04720557, f = -4.793e-5
-10: t = 1.04720158, f = -2.397e-5
-11: t = 1.04719958, f = -1.198e-5
-12: t = 1.04719858, f = -5.992e-6
-13: t = 1.04719808, f = -2.996e-6
-14: t = 1.04719783, f = -1.498e-6
-15: t = 1.04719771, f = -7.490e-7
-16: t = 1.04719765, f = -3.745e-7
-17: t = 1.04719761, f = -1.872e-7
-18: t = 1.04719760, f = -9.362e-8
-19: t = 1.04719759, f = -4.681e-8
-20: t = 1.04719759, f = -2.341e-8
-21: t = 1.04719758, f = -1.170e-8
-22: t = 1.04719758, f = -5.851e-9
-23: t = 1.04719758, f = -2.926e-9
-24: t = 1.04719758, f = -1.463e-9
-25: t = 1.04719758, f = -7.314e-10
-26: t = 1.04719758, f = -3.657e-10
-27: t = 1.04719758, f = -1.829e-10
-28: t = 1.04719758, f = -9.143e-11
-29: t = 1.04719758, f = -4.571e-11
-30: t = 1.04719758, f = -2.286e-11
-31: t = 1.04719758, f = -1.143e-11
+4: t = 1.04719758, f = -6.142e-12
 ssi.touch | touch over [1.046175, 1.047709], f -3.983e-6 .. -1.630e-6: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0469, 1.0473] at u = 6.2829, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -628,7 +537,7 @@ num.places | Touch in [1.046942, 1.047325]
 num.find-in | 0: t = 1.04694189, f = 1.534e-3
 1: t = 1.04732538, f = -7.669e-4
 2: t = 1.04719757, f = 4.176e-12
-3: t = 1.04719757, f = -8.882e-16
+3: t = 1.04719757, f = -1.966e-12
 ssi.touch | touch over [1.046942, 1.047325], f -6.718e-7 .. -5.247e-7: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0469, 1.0477] at u = 6.2830, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -644,14 +553,7 @@ num.find-in | 0: t = 1.04694189, f = 1.534e-3
 1: t = 1.04770888, f = -3.068e-3
 2: t = 1.04719756, f = -3.343e-11
 3: t = 1.04719756, f = -4.441e-16
-4: t = 1.04706972, f = 7.670e-4
-5: t = 1.04713364, f = 3.835e-4
-6: t = 1.04716560, f = 1.918e-4
-7: t = 1.04718158, f = 9.588e-5
-8: t = 1.04718957, f = 4.794e-5
-9: t = 1.04719356, f = 2.397e-5
-10: t = 1.04719556, f = 1.198e-5
-11: t = 1.04719756, f = 4.441e-16
+4: t = 1.04719756, f = 6.141e-12
 ssi.touch | touch over [1.046942, 1.047709], f -4.075e-7 .. -9.958e-7: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0471, 1.0473] at u = 6.2830, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -664,7 +566,7 @@ num.places | Touch in [1.047134, 1.047325]
 num.find-in | 0: t = 1.04713364, f = 3.835e-4
 1: t = 1.04732538, f = -7.670e-4
 2: t = 1.04719756, f = -5.222e-13
-3: t = 1.04719756, f = 4.441e-16
+3: t = 1.04719756, f = 5.620e-12
 ssi.touch | touch over [1.047134, 1.047325], f -1.312e-7 .. -1.679e-7: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0469, 1.0473] at u = 6.2831, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -678,7 +580,7 @@ num.places | Touch in [1.046942, 1.047325]
 num.find-in | 0: t = 1.04694189, f = 1.534e-3
 1: t = 1.04732538, f = -7.670e-4
 2: t = 1.04719755, f = 4.178e-12
-3: t = 1.04719755, f = -4.441e-16
+3: t = 1.04719755, f = -1.964e-12
 ssi.touch | touch over [1.046942, 1.047325], f -2.489e-7 .. -1.019e-7: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0471, 1.0472] at u = 6.2831, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -690,7 +592,7 @@ num.places | Touch in [1.047134, 1.047230]
 num.find-in | 0: t = 1.04713364, f = 3.835e-4
 1: t = 1.04722951, f = -1.917e-4
 2: t = 1.04719755, f = 6.528e-14
-3: t = 1.04719755, f = 0.000e0
+3: t = 1.04719755, f = -6.076e-12
 ssi.touch | touch over [1.047134, 1.047230], f -4.199e-8 .. -3.279e-8: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0471, 1.0473] at u = 6.2831, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -703,7 +605,7 @@ num.places | Touch in [1.047134, 1.047325]
 num.find-in | 0: t = 1.04713364, f = 3.835e-4
 1: t = 1.04732538, f = -7.670e-4
 2: t = 1.04719755, f = -5.214e-13
-3: t = 1.04719755, f = 0.000e0
+3: t = 1.04719755, f = 5.620e-12
 ssi.touch | touch over [1.047134, 1.047325], f -2.547e-8 .. -6.224e-8: 0 crossings
 ssi.rim-done | zeros at t = []
 ssi.rim | circle r=6 along v over [1.0472, 1.0472] at u = 6.2831, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -714,7 +616,7 @@ num.places | Touch in [1.047182, 1.047230]
 num.find-in | 0: t = 1.04718157, f = 9.588e-5
 1: t = 1.04722951, f = -1.917e-4
 2: t = 1.04719755, f = -7.994e-15
-3: t = 1.04719755, f = 0.000e0
+3: t = 1.04719755, f = 6.134e-12
 ssi.touch | touch over [1.047182, 1.047230], f -8.198e-9 .. -1.050e-8: 1 crossings
 ssi.rim-done | zeros at t = [1.047182]
 ssi.rim | circle r=6 along v over [1.0471, 1.0472] at u = 6.2832, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -726,7 +628,7 @@ num.places | Touch in [1.047134, 1.047230]
 num.find-in | 0: t = 1.04713364, f = 3.835e-4
 1: t = 1.04722951, f = -1.917e-4
 2: t = 1.04719755, f = 6.484e-14
-3: t = 1.04719755, f = -4.441e-16
+3: t = 1.04719755, f = -6.076e-12
 ssi.touch | touch over [1.047134, 1.047230], f -1.556e-8 .. -6.367e-9: 1 crossings
 ssi.rim-done | zeros at t = [1.047230]
 ssi.rim | circle r=6 along v over [1.0472, 1.0472] at u = 6.2832, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -736,7 +638,7 @@ num.places | Touch in [1.047182, 1.047206]
 num.find-in | 0: t = 1.04718157, f = 9.587e-5
 1: t = 1.04720554, f = -4.794e-5
 2: t = 1.04719755, f = 2.220e-15
-3: t = 1.04719755, f = -8.882e-16
+3: t = 1.04719755, f = -6.140e-12
 ssi.touch | touch over [1.047182, 1.047206], f -2.624e-9 .. -2.050e-9: 1 crossings
 ssi.rim-done | zeros at t = [1.047206]
 ssi.rim | circle r=6 along v over [1.0472, 1.0472] at u = 6.2832, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
@@ -747,7 +649,7 @@ num.places | Touch in [1.047182, 1.047230]
 num.find-in | 0: t = 1.04718157, f = 9.587e-5
 1: t = 1.04722951, f = -1.917e-4
 2: t = 1.04719755, f = -7.550e-15
-3: t = 1.04719755, f = 4.441e-16
+3: t = 1.04719755, f = 6.134e-12
 ssi.touch | touch over [1.047182, 1.047230], f -1.592e-9 .. -3.890e-9: 1 crossings
 ssi.rim-done | zeros at t = [1.047182]
 ssi.rim | circle r=6 along v over [1.0472, 1.0472] at u = 6.2832, f = d ∘ C by Lipschitz, L = 6.0000 (bound of |C′|), leaf width 1.67e-5
