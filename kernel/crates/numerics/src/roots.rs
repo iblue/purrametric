@@ -111,8 +111,9 @@ impl Roots {
     /// of the step alone), which may creep towards a point that is no root while the bracket stays wide.
     ///
     /// # Parameters
-    /// - `f`: the function; returns f(t) and f'(t) at t. The derivative only proposes Newton steps, so a rough one
-    ///   costs steps, not correctness.
+    /// - `f`: the function; returns f(t) and f'(t) at t. The derivative only proposes Newton steps: an approximation,
+    ///   or one that is off or 0, costs steps up to the halving at least every ([`NEWTON_STEPS_UNHALVED`] + 1)-th step
+    ///   (so at most that many times the steps of bisection alone), never correctness.
     /// - `a`: the lower end of the bracket.
     /// - `b`: the upper end of the bracket, with a sign of f opposite to that at `a`.
     /// - `target`: the size of |f| that counts as zero, in the unit of f.
