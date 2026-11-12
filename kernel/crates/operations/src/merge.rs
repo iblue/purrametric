@@ -580,6 +580,67 @@ mod tests {
     }
 
     #[test]
+    fn two_traces_of_one_branch_join_in_either_order_of_the_edges() {
+        // The two cuts of the tube on the two faces of the plane of the slab, traced from the seed where the cut
+        // crosses the seam at the least y: the edge that ends there and the edge that starts there continue each other,
+        // whichever is kept (the kept one ending at the vertex, or starting there), and give the same curve. At the
+        // other crossing of the seam they end apart on their parameter line, and do not.
+        let (mut world, body, _) = crate::boolean_tests::slab_less_a_tube_split_at(0.0);
+        let cuts = crate::boolean_tests::cuts_of_the_tube(&world, body);
+        let [a, b] = cuts[..] else {
+            panic!("a cut on each face of the plane, got {cuts:?}");
+        };
+        // The faces of the plane merged, as merge_faces_along does before it merges the edges.
+        let plane_of = |e: EdgeId| {
+            world
+                .edge(e)
+                .faces()
+                .find(|f| matches!(f.surface(), Surface::Plane(_)))
+                .expect("a face of the plane")
+                .id()
+        };
+        let (fa, fb) = (plane_of(a), plane_of(b));
+        assert!(adjacent(&world, fa, fb));
+        let pcurves = curves_on(&world, fa, fb).expect("the faces lie on one plane");
+        world.merge_faces(fa, fb, pcurves);
+        let (a, b) = (world.edge(a), world.edge(b));
+        let shared: Vec<VertexRef<'_>> = a
+            .vertices()
+            .filter(|v| b.vertices().any(|w| w.id() == v.id()))
+            .collect();
+        let [first, second] = shared[..] else {
+            panic!("the cuts share both crossings of the seam");
+        };
+        let (seed, other) = if first.point().y < second.point().y {
+            (first.id(), second.id())
+        } else {
+            (second.id(), first.id())
+        };
+        let id = |v: Option<VertexRef<'_>>| v.map(|x| x.id());
+        let joined_at = |k: EdgeRef<'_>, o: EdgeRef<'_>, at: VertexId| {
+            traces_of_one_branch(k, o, id(k.end()) == Some(at), id(o.start()) == Some(at))
+        };
+        let ab = joined_at(a, b, seed).expect("one branch from one seed");
+        let ba = joined_at(b, a, seed).expect("one branch from one seed");
+        assert_ne!(
+            id(a.end()) == Some(seed),
+            id(b.end()) == Some(seed),
+            "one ends at the seed, the other starts"
+        );
+        assert_eq!(ab.curve, ba.curve);
+        // The curves in the parameter planes in the order of the lanes of the kept edge: the same on each face.
+        let on = |k: EdgeRef<'_>, joined: &CurveContinuation, f: FaceId| {
+            let at = k.lanes().position(|l| l.face().id() == f).expect("a face of both");
+            joined.pcurves[at].clone()
+        };
+        for lane in a.lanes() {
+            let f = lane.face().id();
+            assert_eq!(on(a, &ab, f), on(b, &ba, f), "on {f:?}");
+        }
+        assert!(joined_at(a, b, other).is_none() && joined_at(b, a, other).is_none());
+    }
+
+    #[test]
     fn the_section_of_an_edge_of_data_on_the_surface_of_one_of_its_faces_is_the_curve_of_its_lane() {
         // On the sweep curve × surface has no section (no inverse to fit on), on the plane it would fit one: the lanes
         // know the curves, and the section is the curve of the lane over the whole edge, up to whole periods of the

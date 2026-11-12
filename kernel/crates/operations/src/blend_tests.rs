@@ -716,6 +716,39 @@ fn a_round_keeping_the_rim_of_a_hole_rolls_along_it_and_leaves_more_than_the_not
     }
 }
 
+#[test]
+fn the_place_of_a_failure_on_its_edge_is_given_where_the_curve_of_the_edge_is_defined() {
+    // TooBig and CannotRunOut name a place on their edge: on a line of a block, its point. On the data of an
+    // intersection, its point within the data and none beyond them, where a blend along the continuation failed but
+    // the edge holds no point. Another failure, or an edge no longer in the world, names none.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(4.0, 4.0, 4.0));
+    let line = world.body(body).edges().next().expect("a block has edges");
+    let (edge, t) = (line.id(), (line.t0() + line.t1()) / 2.0);
+    let at = line.curve().eval(t);
+    let vertex = line.start().expect("an open edge").id();
+    assert_eq!(BlendError::TooBig(edge, t).place_on_edge(&world), Some(at));
+    assert_eq!(BlendError::CannotRunOut(edge, t).place_on_edge(&world), Some(at));
+    assert_eq!(BlendError::NoCap(vertex).place_on_edge(&world), None);
+    let (min, max) = (Vec3::new(2.8, -3.0, -5.0), Vec3::new(3.2, 3.0, -1.0));
+    let (_, cut) = crate::sweep_tests::square_ring_cut_by(&mut world, min, max);
+    let data = world.edge(cut[0]);
+    let range = data
+        .curve()
+        .domain(f64::NEG_INFINITY, f64::INFINITY)
+        .range
+        .expect("the data");
+    let middle = (range.lo() + range.hi()) / 2.0;
+    assert_eq!(
+        BlendError::TooBig(cut[0], middle).place_on_edge(&world),
+        Some(data.curve().eval(middle))
+    );
+    let beyond = range.hi() + (range.hi() - range.lo());
+    assert_eq!(BlendError::TooBig(cut[0], beyond).place_on_edge(&world), None);
+    world.remove_body(body);
+    assert_eq!(BlendError::TooBig(edge, t).place_on_edge(&world), None);
+}
+
 /// [`block_with_a_hole_near_its_side`] with the hole about (x, −14) and the top edge of the side y = −20 in two
 /// edges, split at x = 0 by a corner of the profile: the two edges as one chain.
 fn block_with_a_hole_beside_a_joint_of_its_side(world: &mut World, x: f64) -> (BodyId, [EdgeId; 2]) {

@@ -1511,7 +1511,7 @@ const CUT_SAMPLES: usize = 32;
 /// not merge, so that face stays two faces of one plane, side by side at the seam, and the tube cuts a pocket into it:
 /// the cut of the plane and the sweep is one loop about the origin, traced (no closed form), which crosses the seam
 /// twice. Checked and named; with the body and the edges the boolean touched.
-fn slab_less_a_tube_split_at(seam: f64) -> (World, BodyId, Vec<pm_topology::EdgeId>) {
+pub(crate) fn slab_less_a_tube_split_at(seam: f64) -> (World, BodyId, Vec<pm_topology::EdgeId>) {
     let mut world = World::new();
     // The sketch plane is the face x = 0, the slab extruded from it towards −x; u of its planes runs along y.
     let frame = Frame::new(Vec3::ZERO, -Vec3::X, Vec3::Y).expect("not parallel");
@@ -1555,7 +1555,7 @@ fn slab_less_a_tube_split_at(seam: f64) -> (World, BodyId, Vec<pm_topology::Edge
 
 /// The edges of `body` between the sweep of the tube of [`slab_less_a_tube_split_at`] and a face of the plane x = 0,
 /// ascending.
-fn cuts_of_the_tube(world: &World, body: BodyId) -> Vec<pm_topology::EdgeId> {
+pub(crate) fn cuts_of_the_tube(world: &World, body: BodyId) -> Vec<pm_topology::EdgeId> {
     world
         .body(body)
         .edges()

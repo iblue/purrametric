@@ -414,12 +414,59 @@ pub(super) fn align_uses(surface: &Surface, uses: &[SheetUse], curves: &[SheetCu
 
 #[cfg(test)]
 mod tests {
-    use pm_geometry::{Line2, PCurve};
-    use pm_numerics::{Vec2, Vec3};
+    use std::f64::consts::TAU;
+
+    use pm_geometry::{Circle, Curve, CurveEval, Frame, Line2, PCurve};
+    use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
     use pm_topology::{FaceId, World};
 
-    use super::{SheetCurveKind, mitre_limit};
+    use super::{CornerOn, SheetCorner, SheetCurveKind, mitre_limit};
     use crate::boolean_tests::block;
+
+    #[test]
+    fn a_corner_has_one_parameter_on_an_edge() {
+        // On a line of a block: a corner inside the edge at its parameter there, at a vertex at that end; on another
+        // edge or on nothing the place it is asked near. On a closed circle, whose one vertex is both its ends, the
+        // end nearer to that place.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let mut edges = world.body(body).edges();
+        let (line, other) = (edges.next().expect("an edge"), edges.next().expect("another edge"));
+        let corner = |on: CornerOn| SheetCorner {
+            position: Vec3::ZERO,
+            tol: LINEAR_RESOLUTION,
+            on,
+        };
+        let (t0, t1) = (line.t0(), line.t1());
+        let near = t0 + (t1 - t0) / 4.0;
+        let inside = t0 + (t1 - t0) / 3.0;
+        assert_eq!(
+            corner(CornerOn::Edge(line.id(), inside)).parameter_on(line, near),
+            inside
+        );
+        assert_eq!(
+            corner(CornerOn::Edge(other.id(), inside)).parameter_on(line, near),
+            near
+        );
+        assert_eq!(corner(CornerOn::Nothing).parameter_on(line, near), near);
+        let [start, end] = [line.start(), line.end()].map(|v| v.expect("an open edge").id());
+        assert_eq!(corner(CornerOn::Vertex(start)).parameter_on(line, near), t0);
+        assert_eq!(corner(CornerOn::Vertex(end)).parameter_on(line, near), t1);
+        let elsewhere = other
+            .vertices()
+            .map(|v| v.id())
+            .find(|&v| v != start && v != end)
+            .expect("a vertex off the line");
+        assert_eq!(corner(CornerOn::Vertex(elsewhere)).parameter_on(line, near), near);
+        let frame = Frame::new(Vec3::new(20.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(frame, 2.0));
+        let mut apart = World::new();
+        let v = apart.add_vertex(circle.eval(0.0), None, None);
+        let closed = apart.add_edge(circle, 0.0, TAU, Some(v), Some(v), None, None);
+        let closed = apart.edge(closed);
+        assert_eq!(corner(CornerOn::Vertex(v)).parameter_on(closed, 1.0), 0.0);
+        assert_eq!(corner(CornerOn::Vertex(v)).parameter_on(closed, TAU - 1.0), TAU);
+    }
 
     #[test]
     fn a_curve_on_an_edge_or_its_continuation_lies_on_the_faces_of_that_edge() {
