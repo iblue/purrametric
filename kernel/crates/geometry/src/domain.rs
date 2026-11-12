@@ -21,7 +21,9 @@ use crate::surface::Surface;
 /// two steps at least). The corrector of such a step moves its point by at most a tenth of the step from its start, the
 /// predictor, so the solution lies within a tenth of the window; the rest is room for the path of Newton to it. A
 /// larger window would see no other end for such a search, but on a blend surface fitted in one span over its edge it
-/// would reach two edge lengths beyond the edge. Depends on nothing else: the tracing keeps its steps within it.
+/// would reach two edge lengths beyond the edge. The one source of that step: the tracing of an intersection, in a
+/// layer above, takes the fewest steps with which it crosses a span as the inverse of this window, so that its steps
+/// stay within it.
 pub const SEARCH_WINDOW_SPANS: f64 = 0.5;
 
 /// Why the range of a surface or a curve ends at a side.
