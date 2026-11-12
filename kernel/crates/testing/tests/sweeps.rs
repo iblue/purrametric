@@ -1107,9 +1107,10 @@ fn the_parameter_lines_within_the_tolerance_of_a_plane_are_decided_as_a_whole() 
     // C4: in the part of the bug report, the parameter lines at the rims of the faces of the guided loft that run within
     // the tolerance of the plane of a face are one section over their whole range against it, with no point, and are
     // decided without the isolation by a Lipschitz constant (no part of it counted); every call of a curve on the
-    // guided loft against a plane takes a few projections. Not yet held by the band, open until phase 5c: a curve on a
-    // surface takes the probes (its Taylor pieces are bounded through the loose bounds of the guided loft: 377 parts
-    // and 13 ms on the longest line).
+    // guided loft against a plane takes a few projections. A curve on a surface takes the probes, as the band leaves
+    // it to them until the surfaces answer for the curves they carry; with the band, measured on these lines with the
+    // bounds of the guided loft by the operator norm of its motion and its regions widened to one side of a line, each
+    // is decided in 63 parts and 1.3 to 3.8 ms on a loaded machine (before those, 377 parts and 13 ms).
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let test = part_test(PARAMETER_LINE_TEST);
     let part = runner.regenerated(&test).expect("the part regenerates");
