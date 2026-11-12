@@ -844,13 +844,13 @@ pub trait SurfaceEval {
     }
 
     /// Enclosures over `region` of every partial derivative of the orders 1 to 4, per coordinate, each operation
-    /// rounded outward ([`DerivativeEnclosures`]): signed ranges, not bounds of lengths, so that a consumer can form the
-    /// derivatives of a composition as ranges and let terms cancel that bounds of their lengths add. Empty where the
-    /// type gives none (the default), and wherever a derivative of the third order may jump in `region`: there the
-    /// fourth has no bound (∞ in [`SurfaceEval::higher_derivative_bounds`]), and a range of its values on either side
-    /// of the joint would make a remainder of the fourth order finite that does not hold. A jump of the fourth order
-    /// alone, the third continuous, is allowed: the ranges then hold its values from both sides, which is what such a
-    /// remainder needs.
+    /// rounded outward, a value evaluated at a point taken as exact ([`DerivativeEnclosures`]): signed ranges, not
+    /// bounds of lengths, so that a consumer can form the derivatives of a composition as ranges and let terms cancel
+    /// that bounds of their lengths add. Empty where the type gives none (the default), and wherever a derivative of
+    /// the third order may jump in `region`: there the fourth has no bound (∞ in
+    /// [`SurfaceEval::higher_derivative_bounds`]), and a range of its values on either side of the joint would make a
+    /// remainder of the fourth order finite that does not hold. A jump of the fourth order alone, the third
+    /// continuous, is allowed: the ranges then hold its values from both sides, which is what such a remainder needs.
     ///
     /// Decision: an interface of its own beside [`SurfaceEval::higher_derivative_bounds`], not a tighter form of those
     /// bounds. The search by Taylor patches ([`Surface::approximate`]) takes the cheap bounds of the lengths: on a
@@ -916,9 +916,12 @@ pub enum NoRegion {
 /// Enclosures of the partial derivatives ∂uⁱ ∂vʲ S of the orders 1 ≤ i + j ≤ 4 of a surface over a region, a range per
 /// coordinate ([`SurfaceEval::derivative_enclosures`]).
 ///
-/// Invariant: every range holds its coordinate of the derivative at every point of the region of the exact surface
-/// as evaluated, after the rounding of its computation (at a jump of the fourth order its values from both sides); no
-/// derivative of the third order jumps in the region. Established by the types that compute them.
+/// Invariant: every range holds its coordinate of the derivative at every point of the region (at a jump of the
+/// fourth order its values from both sides), each operation of its computation rounded outward; where a range is
+/// centred on a value evaluated at a point of the region (a curve of a loft, a guided loft or a sweep in the centred
+/// form, [`Range::centred_coordinates`]), that value is taken as exact: the error of its evaluation, some units in the
+/// last place, is not added. No derivative of the third order jumps in the region. Established by the types that
+/// compute them.
 ///
 /// # Cost
 /// 14 derivatives of three ranges, 672 bytes, `Copy`.

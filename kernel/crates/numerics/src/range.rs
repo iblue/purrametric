@@ -237,7 +237,7 @@ impl Range {
     /// The three ranges, each rounded outward.
     ///
     /// # Preconditions
-    /// `value`, where given, is finite.
+    /// `value`, where given, is finite (asserted).
     ///
     /// # Cost
     /// O(1): a product and six sums rounded outward, three meets.
@@ -266,6 +266,12 @@ impl Range {
         } else {
             Range::ALL
         };
+        if let Some(value) = value {
+            assert!(
+                value.is_finite(),
+                "the value of a derivative at a point is finite, got {value:?}"
+            );
+        }
         let spread = next * reach;
         match value {
             Some(value) if spread.is_finite() => std::array::from_fn(|k| {
@@ -791,6 +797,13 @@ mod tests {
         // A centred range wider than the own bound is cut to it: the meet, not the union.
         let wide = Range::centred_coordinates(Some(Vec3::ZERO), UpperBound::new(0.1), UpperBound::new(10.0), reach);
         assert_eq!(wide, [Range::new(-0.1, 0.1); 3]);
+    }
+
+    #[test]
+    #[should_panic(expected = "the value of a derivative at a point is finite")]
+    fn the_centred_coordinates_of_a_value_that_is_not_finite_are_a_bug() {
+        let bound = UpperBound::new(1.0);
+        let _ = Range::centred_coordinates(Some(Vec3::new(f64::NAN, 0.0, 0.0)), bound, bound, bound);
     }
 
     #[test]
