@@ -73,8 +73,8 @@ impl Roots {
     /// A root of `f` in [a, b], where f(a) and f(b) have different signs. `f` returns value and derivative.
     ///
     /// Newton from the ends of the bracket, safeguarded by bisection. Each end keeps the value and the derivative of
-    /// f there, and the next step is the Newton step from the end with the smaller |f| or, where that step leaves
-    /// the bracket, the one from the other end. A Newton step that lands within [`PROBE_SHARE`] times the parameter
+    /// f there, and the next step is the Newton step from the end that it puts nearer the root (the shorter step) or,
+    /// where that step leaves the bracket, the one from the other end. A Newton step that lands within [`PROBE_SHARE`] times the parameter
     /// resolution of an end of the bracket (a step shorter than that from its end, or one onto the other end) goes to
     /// that distance inside from that end instead, a probe: where f changes its sign there, the bracket of end and
     /// probe is within the resolution; otherwise the probe is the new end, nearer the root. Where both
@@ -94,10 +94,11 @@ impl Roots {
     /// rounding of f at it. A floor of noise below which |f| counts as zero would need a model of the rounding of every
     /// `f`; the probe needs none: the length of the Newton step against the parameter resolution, and the change of
     /// sign proves the root in the bracket that is returned. Over the 536 part tests the steps of the root search fell
-    /// by half. Rejected: the Newton step from the latest iterate, as before, which after a halving steps from the
-    /// middle, far from the root, and saved a fifth instead of half; from the better end alone, which bisects to the
-    /// resolution where f has the derivative 0 at that end (f zero beyond a rim, the root at the rim): 46 steps where
-    /// the other end reaches the root in a few.
+    /// by half (2 537 688 to 1 279 068). Rejected: the Newton step from the latest iterate, as before, which after a
+    /// halving steps from the middle, far from the root, and saved a fifth instead of half; from the better end alone,
+    /// without the step of the other end where that of the better one leaves the bracket, which halves where the other
+    /// end would land inside (measured with the end of the smaller |f| as the better one: 17 part tests over their
+    /// counters against 7).
     ///
     /// Decision: a few Newton steps without a halving of the bracket, not one. Newton that approaches a root from one
     /// side leaves the far end of the bracket where it is, so the bracket shrinks by little while the steps converge
@@ -258,7 +259,7 @@ impl Roots {
             } else {
                 upper = here;
             }
-            let (better, other) = if lower.nearer_zero(upper) {
+            let (better, other) = if lower.nearer_root(upper) {
                 (lower, upper)
             } else {
                 (upper, lower)
@@ -296,10 +297,29 @@ struct BracketEnd {
 }
 
 impl BracketEnd {
-    /// True if |f| is smaller here than at `other`: the better estimate of the root of the two ends, from which the
-    /// next Newton step starts and from which the search returns its root. False on a tie.
+    /// True if |f| is smaller here than at `other`: the end at which the search starts, where |f| below the target
+    /// ends it at once. False on a tie.
     fn nearer_zero(self, other: BracketEnd) -> bool {
         self.value.abs() < other.value.abs()
+    }
+
+    /// The length of the Newton step from here, |f / f′|: how far Newton puts the root from this end; ∞ where the
+    /// step is not a number (a derivative of 0 or NaN).
+    fn newton_reach(self) -> f64 {
+        let reach = (self.value / self.slope).abs();
+        if reach.is_nan() { f64::INFINITY } else { reach }
+    }
+
+    /// True if Newton puts the root nearer to this end than `other` puts it to that one: the better estimate of the
+    /// root of the two ends, from which the next Newton step starts and from which the search returns its root. False
+    /// on a tie.
+    ///
+    /// Decision: the length of the Newton step, not |f|. Where the slopes at the ends differ, |f| says nothing about
+    /// the distance: D′ of the separation of two curves that meet and then run nearly along each other has the slope 1
+    /// on one side of its root and 2·10⁻⁵ on the other, so the far end there had the smaller |f|, and its Newton step
+    /// landed on the near end again and again; the search took 46 steps where the step from the near end takes 5.
+    fn nearer_root(self, other: BracketEnd) -> bool {
+        self.newton_reach() < other.newton_reach()
     }
 
     /// Where Newton puts the root from this end: t − f / f′; NaN or infinite for a derivative of 0 or NaN.
@@ -989,6 +1009,38 @@ mod tests {
                 "case {k}: {newton_steps} against {bisection_steps} by bisection"
             );
         }
+    }
+
+    /// Slope of D′ beyond the root in the part test whose separation of two curves meet and then run nearly along each
+    /// other: 2·10⁻⁵, against 1 before it.
+    const KINK_SLOPE: f64 = 2e-5;
+
+    /// Bend of D′ beyond that root, D′ = s·x − c·x² at the distance x: c = 4·10⁻⁶, with which the Newton step from the
+    /// upper end of the bracket of the part test lands 0.01 short of the root, on the steep side, as there.
+    const KINK_BEND: f64 = 4e-6;
+
+    /// Evaluations inside the bracket for the root at the kink of [`KINK_SLOPE`]: the Newton step from the end on the
+    /// slope 1 lands on the root up to rounding, the probe beyond it, and one more where the rounding puts the first
+    /// on the far side; the bracket of the part test halves 32 times down to the resolution.
+    const KINK_EVALUATIONS: usize = 4;
+
+    #[test]
+    fn the_better_end_is_the_one_newton_puts_nearer_the_root_not_the_one_of_smaller_value() {
+        // Slope 1 before the root, 2·10⁻⁵ beyond it: the upper end has the smaller |f| but lies 0.2 from the root, the
+        // lower end 0.05; the step from the upper end lands short of the root, on the steep side, where it lands again
+        // from the same end. The bracket and the root of the part test.
+        let root = 70.47736957614045;
+        let f = |t: f64| {
+            let x = t - root;
+            if x < 0.0 {
+                (x, 1.0)
+            } else {
+                (KINK_SLOPE * x - KINK_BEND * x * x, KINK_SLOPE - 2.0 * KINK_BEND * x)
+            }
+        };
+        let (n, found) = evaluations(f, 70.42132912129713, 70.6927779814581);
+        assert!(same_parameter(found, root), "{found}");
+        assert!(n <= KINK_EVALUATIONS, "{n} evaluations");
     }
 
     /// The value that the slope of the separation of two curves keeps where they run on each other in a part test:
