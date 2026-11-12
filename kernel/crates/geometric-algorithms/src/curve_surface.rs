@@ -25,11 +25,11 @@
 //! plane, a line along a cylinder or an extrusion as a line of constant u, the cross section itself and a circle about
 //! the axis of a surface of revolution as a line of constant v, a profile (a circle of the tube, half a meridian, a
 //! generator) as a line of constant u, an oblique plane section of a cylinder as its sinusoid. Every other section
-//! (one the general way finds, a conic within the tolerance of a plane but not within the resolutions of the exact
-//! conversion, an overlap of a curve with a cross section of another type) gets its curve in the parameter plane
-//! fitted with the same parameter ([`crate::GeometricAlgorithmsCurve::pcurve_on`]), and its deviation is the largest
-//! distance of the curve from the image of the fit, so that the fit counts against the tolerance. A procedural surface
-//! (an extrusion) has no inverse to fit on; a section on it that no closed form has fails with
+//! (one the general way finds, a conic within the tolerance of a plane but not within the linear resolution, which the
+//! exact conversion needs, an overlap of a curve with a cross section of another type) gets its curve in the parameter
+//! plane fitted with the same parameter ([`crate::GeometricAlgorithmsCurve::pcurve_on`]), and its deviation is the
+//! largest distance of the curve from the image of the fit, so that the fit counts against the tolerance. A procedural
+//! surface (an extrusion) has no inverse to fit on; a section on it that no closed form has fails with
 //! [`IntersectionError::Unsupported`].
 //!
 //! **The band** ([`band`]): a curve with Taylor pieces against a surface with a signed distance d (plane, cylinder,
@@ -707,8 +707,9 @@ impl<'g> Job<'g> {
 
     /// A line or a conic against a plane, by the height of the curve above it. The whole requested range is a section
     /// if its height stays within the tolerance, also for a short arc of a circle or ellipse whose plane is not
-    /// parallel: the section concerns the arc, not the rest of its curve. Its curve on the plane is exact where the
-    /// conversion preserves it within the resolutions, fitted otherwise. Rejected: asking for parallel planes first,
+    /// parallel: the section concerns the arc, not the rest of its curve. Its curve on the plane is exact where every
+    /// point of the curve lies within the linear resolution of the plane, a tilt counted by its lever
+    /// ([`crate::create::in_plane`]), fitted otherwise. Rejected: asking for parallel planes first,
     /// which reported an isolated touch on an arc lying wholly within the tolerance, unlike the general intersection.
     ///
     /// Otherwise, parallel by the rule for directions: a touch where it comes closest if only that is within,
@@ -736,8 +737,10 @@ impl<'g> Job<'g> {
                         }
                         self.whole(plane.line_on_plane(line), highest)
                     }
-                    _ => match in_plane(self.curve, plane) {
-                        Some(pcurve) => self.whole(pcurve, highest),
+                    _ => match in_plane(self.curve, plane, self.t0, self.t1) {
+                        // The height measured over the range in closed form, which the decision above needs too:
+                        // the distance the conversion moves the points, at most the bound it returns.
+                        Some((pcurve, _shift)) => self.whole(pcurve, highest),
                         None if !self.general_position => return None,
                         None => {
                             return Some(
@@ -2537,16 +2540,36 @@ mod tests {
 
     #[test]
     fn a_conic_within_the_tolerance_of_a_plane_but_not_its_resolution_gets_a_fitted_section() {
-        // Tilted by 10⁻⁹ against the plane: within the tolerance, but beyond the angular resolution of the exact
-        // conversion.
-        let tilted = Curve::Circle(Circle::new(
-            Frame::new(Vec3::new(1.0, 2.0, 0.0), Vec3::new(1e-9, 0.0, 1.0), Vec3::X).expect("not parallel"),
-            1.5,
-        ));
-        let x = intersect(&tilted, &ground(), (0.0, TAU), region());
-        assert_eq!(x.sections.len(), 1, "{x:?}");
-        assert!(matches!(x.sections[0].pcurve, PCurve::Nurbs2(_)));
-        fitted_on_both(&tilted, &ground(), &x.sections[0]);
+        // A tolerance of ten times the resolution, and a circle of radius 1.5 tilted so that its rim rises by half,
+        // three times and twenty times the resolution: exact in the plane, within the tolerance but beyond the
+        // resolution of the exact conversion (fitted), beside the plane (two crossings).
+        let tol = 10.0 * LINEAR_RESOLUTION;
+        let tilted = |rise: f64| {
+            let axis = Vec3::new(rise * LINEAR_RESOLUTION / 1.5, 0.0, 1.0);
+            Curve::Circle(Circle::new(
+                Frame::new(Vec3::new(1.0, 2.0, 0.0), axis, Vec3::X).expect("not parallel"),
+                1.5,
+            ))
+        };
+        let x = |c: &Curve| intersect_surface(c, &ground(), 0.0, TAU, region(), tol).expect("closed form");
+        let exact = x(&tilted(0.5));
+        assert_eq!(exact.sections.len(), 1, "{exact:?}");
+        assert!(matches!(exact.sections[0].pcurve, PCurve::Circle2(_)), "{exact:?}");
+        let curve = tilted(3.0);
+        let fitted = x(&curve);
+        assert_eq!(fitted.sections.len(), 1, "{fitted:?}");
+        let section = &fitted.sections[0];
+        assert!(matches!(section.pcurve, PCurve::Nurbs2(_)), "{fitted:?}");
+        // The fit holds the curve within the deviation of the section, which lies within the tolerance.
+        assert!(section.deviation <= tol, "{section:?}");
+        for k in 0..=64 {
+            let t = section.t0 + (section.t1 - section.t0) * (k as f64 / 64.0);
+            let uv = section.pcurve.eval(t);
+            let d = ground().eval(uv.x, uv.y).dist(curve.eval(t));
+            assert!(d <= section.tolerance(), "at {t}: {d} beyond {}", section.tolerance());
+        }
+        let beside = x(&tilted(20.0));
+        assert!(beside.sections.is_empty() && beside.points.len() == 2, "{beside:?}");
     }
 
     #[test]

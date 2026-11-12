@@ -90,6 +90,8 @@ pub const KERNEL_VERSION: &str = env!("CARGO_PKG_VERSION");
 #[cfg(test)]
 mod chamfer_tests;
 #[cfg(test)]
+mod consumption_tests;
+#[cfg(test)]
 mod extrude_tests;
 #[cfg(test)]
 mod extrude_up_to_tests;

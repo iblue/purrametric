@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { appUrl, expect, snapshot, test } from './fixtures';
+import { appUrl, downloadPart, expect, openFile, snapshot, test } from './fixtures';
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
@@ -83,10 +83,7 @@ test('a loft between two sketches is opened, built again from picked regions, un
   const content = await readFile(
     new URL('../../kernel/parts/loft/frustum-between-two-rectangles.part.json', import.meta.url),
   );
-  const chooser = page.waitForEvent('filechooser');
-  page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
-  await (await chooser).setFiles({ name: 'loft.purr', mimeType: 'application/json', buffer: content });
+  await openFile(page, { name: 'loft.purr', mimeType: 'application/json', buffer: content });
   await expect.poll(async () => (await snapshot(page)).faces).toBe(FRUSTUM_FACES);
   expect((await snapshot(page)).features.at(-1)).toMatchObject({ type: 'loft', status: 'ok' });
 
@@ -130,15 +127,10 @@ test('a loft between two sketches is opened, built again from picked regions, un
   await expect.poll(async () => (await snapshot(page)).faces).toBe(FRUSTUM_FACES);
 
   // Saved and opened again.
-  const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
   const file = testInfo.outputPath('loft.purr');
-  await (await download).saveAs(file);
+  await downloadPart(page, file);
   const saved = await readFile(file);
-  const reopen = page.waitForEvent('filechooser');
-  page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
-  await (await reopen).setFiles({ name: 'loft.purr', mimeType: 'application/json', buffer: saved });
+  await openFile(page, { name: 'loft.purr', mimeType: 'application/json', buffer: saved });
   await expect.poll(async () => (await snapshot(page)).features.at(-1)?.type).toBe('loft');
   await expect.poll(async () => (await snapshot(page)).faces).toBe(FRUSTUM_FACES);
 });

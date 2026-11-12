@@ -16,8 +16,12 @@ export type NoticeMessage =
   | { readonly kind: 'unreachable' }
   /** A request could not be answered (no kernel, or a broken reply). */
   | { readonly kind: 'unavailable' }
-  /** The part was opened from a file. */
+  /** The part was opened, from a file or from the library. */
   | { readonly kind: 'opened' }
+  /** The part was stored in the library under `name`. */
+  | { readonly kind: 'stored'; readonly name: string }
+  /** The library of parts could not be read or written, e.g. because the browser's storage is full or disabled. */
+  | { readonly kind: 'libraryFailed'; readonly operation: 'read' | 'write' }
   /** The file the user chose could not be read. */
   | { readonly kind: 'fileUnreadable' };
 

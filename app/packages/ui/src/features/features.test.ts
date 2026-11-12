@@ -1,6 +1,6 @@
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
 import { composeView, EMPTY_VIEW, type FaceMesh, type Revived } from '@purrametric/protocol';
-import { type AppState, createApp, named } from '@purrametric/store';
+import { type AppState, createApp, memoryLibrary, named } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { ariaKeyShortcuts, matches, shortcutText } from '../commands/command';
@@ -198,6 +198,7 @@ describe('the feature modules', () => {
     const state = createApp({
       transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
       storage: null,
+      library: memoryLibrary(() => 0),
       now: () => 0,
       specNames: SPEC_NAMES,
     }).store.getState();
@@ -398,6 +399,7 @@ function stateWithFaces(selection: readonly number[]): AppState {
   const initial = createApp({
     transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
     storage: null,
+    library: memoryLibrary(() => 0),
     now: () => 0,
     specNames: SPEC_NAMES,
   }).store.getState();

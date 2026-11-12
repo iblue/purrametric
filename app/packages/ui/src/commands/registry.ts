@@ -27,15 +27,10 @@ import {
   SPACE_KEY,
   type Shortcut,
 } from './command';
+import { askName, downloadAs, storeUnder } from './part-document';
 
 /** Step out: Shift with the key of step into, as in common debuggers. */
 const STEP_OUT_SHORTCUT: Shortcut = { key: 'f11', ctrl: false, shift: true };
-
-/**
- * The extension of part files. The content is the kernel's own format; the extension only lets the file dialog offer
- * the user's parts.
- */
-export const PART_FILE_EXTENSION = '.purr';
 
 /** The standard views of the view menu, in this order; the view selector offers all of them. */
 const STANDARD_VIEWS = ['front', 'top', 'right', 'isometric'] as const;
@@ -110,19 +105,7 @@ const FILE_COMMANDS: readonly Command[] = [
     tip: 'tip.openPart',
     shortcut: ctrl('o'),
     enabled: inModel,
-    run({ app, environment }) {
-      void environment.openFile().then((opened) => {
-        switch (opened.kind) {
-          case 'read':
-            return app.actions.openPart(opened.content);
-          case 'unreadable':
-            app.actions.notify('error', { kind: 'fileUnreadable' });
-            return undefined;
-          case 'cancelled':
-            return undefined;
-        }
-      });
-    },
+    run: ({ ui }) => ui.setState({ partDialog: { kind: 'library' } }),
   }),
   command({
     id: 'savePart',
@@ -131,12 +114,20 @@ const FILE_COMMANDS: readonly Command[] = [
     tip: 'tip.savePart',
     shortcut: ctrl('s'),
     enabled: inModel,
-    run({ app, environment, t }) {
-      void app.actions.savePart().then((content) => {
-        if (content !== null) {
-          environment.saveFile(content, `${t('file.defaultName')}${PART_FILE_EXTENSION}`);
-        }
-      });
+    run(context) {
+      const { name } = context.state.document;
+      void (name === null ? askName(context, 'store') : storeUnder(context, name));
+    },
+  }),
+  command({
+    id: 'downloadPart',
+    icon: 'download',
+    label: 'command.downloadPart',
+    tip: 'tip.downloadPart',
+    enabled: inModel,
+    run(context) {
+      const { name } = context.state.document;
+      void (name === null ? askName(context, 'download') : downloadAs(context, name));
     },
   }),
   command({
@@ -782,6 +773,7 @@ export const TITLE_COMMANDS: readonly string[] = [
   'newPart',
   'openPart',
   'savePart',
+  'downloadPart',
   SEPARATOR,
   'undo',
   'redo',

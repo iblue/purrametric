@@ -7,7 +7,7 @@ import {
 } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
-import type { AutosaveStorage } from './autosave';
+import type { AutosaveStorage, KeptPart } from './autosave';
 import { AUTOSAVE_TAG, changedPart, type ClientEvent, KernelClient } from './kernel-client';
 import { type ScriptedAnswer, ScriptedTransport, settle } from './testing';
 import type { Transport } from './transport';
@@ -30,14 +30,19 @@ function answer(request: Request): ScriptedAnswer {
   return { kind: 'ok', body: PART_BODY };
 }
 
-/** Storage in memory. */
+/** Storage in memory, with the content and the label of the kept part as fields; none stored while `content` is none. */
 class MemoryStorage implements AutosaveStorage {
   content: string | null = null;
-  load(): string | null {
-    return this.content;
+  label: string | null = null;
+  /** How many parts were saved. */
+  saves = 0;
+  load(): KeptPart | null {
+    return this.content === null ? null : { content: this.content, label: this.label };
   }
-  save(content: string): boolean {
-    this.content = content;
+  save(kept: KeptPart): boolean {
+    this.content = kept.content;
+    this.label = kept.label;
+    this.saves += 1;
     return true;
   }
 }
@@ -221,6 +226,7 @@ describe('KernelClient', () => {
       request: 'openPart',
       body: PART_BODY,
       unopened: null,
+      label: null,
       quality: null,
     });
   });
@@ -252,7 +258,7 @@ describe('KernelClient', () => {
     await settle();
     expect(transport.requestsOf('newPart')).toHaveLength(1);
     expect(events.filter((event) => event.type === 'restored')).toEqual([
-      { type: 'restored', request: 'newPart', body: PART_BODY, unopened: 'broken', quality: null },
+      { type: 'restored', request: 'newPart', body: PART_BODY, unopened: 'broken', label: null, quality: null },
     ]);
     // The empty part does not overwrite the kept part, which stays for the next session until the part changes.
     expect(transport.requestsOf('savePart')).toEqual([]);
@@ -275,6 +281,7 @@ describe('KernelClient', () => {
       request: 'openPart',
       body: PART_BODY,
       unopened: null,
+      label: null,
       quality: null,
     });
     expect(client.log.at(-1)).toMatchObject({ type: 'openPart', status: 'ok', purpose: 'restore' });
@@ -289,7 +296,14 @@ describe('KernelClient', () => {
     quality = { chord: 0.125, angle: 0.2 };
     await client.openKept();
     expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'kept', quality }]);
-    expect(events).toContainEqual({ type: 'restored', request: 'openPart', body: PART_BODY, unopened: null, quality });
+    expect(events).toContainEqual({
+      type: 'restored',
+      request: 'openPart',
+      body: PART_BODY,
+      unopened: null,
+      label: null,
+      quality,
+    });
   });
 
   it('opens an empty part when nothing is kept', async () => {
@@ -302,6 +316,7 @@ describe('KernelClient', () => {
       request: 'newPart',
       body: PART_BODY,
       unopened: null,
+      label: null,
       quality: null,
     });
   });
@@ -320,9 +335,130 @@ describe('KernelClient', () => {
     await client.openKept();
     expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'openPart', 'newPart']);
     expect(events.filter((event) => event.type === 'restored')).toEqual([
-      { type: 'restored', request: 'newPart', body: PART_BODY, unopened: 'broken', quality: null },
+      { type: 'restored', request: 'newPart', body: PART_BODY, unopened: 'broken', label: null, quality: null },
     ]);
     expect(storage.content).toBe('broken');
+  });
+
+  it('starts with the label stored with the kept part, and restores the part with it', async () => {
+    const storage = new MemoryStorage();
+    storage.content = 'kept';
+    storage.label = 'bracket';
+    const { client, events } = setup(answer, storage);
+    expect(client.label).toBe('bracket');
+    await client.connect();
+    await client.openKept();
+    expect(events).toContainEqual({
+      type: 'restored',
+      request: 'openPart',
+      body: PART_BODY,
+      unopened: null,
+      label: 'bracket',
+      quality: null,
+    });
+  });
+
+  it('keeps a part the user opens with its label from the reply on, before its autosave', async () => {
+    const storage = new MemoryStorage();
+    storage.content = 'kept';
+    storage.label = 'bracket';
+    const { client, transport } = setup(
+      (request) => (request.body.type === 'savePart' ? { kind: 'hold', answer: answer(request) } : answer(request)),
+      storage,
+    );
+    await client.connect();
+    await client.request({ type: 'openPart', content: 'gear', quality: null }, { label: 'gear' });
+    expect(client.autosave).toBe('gear');
+    expect(client.label).toBe('gear');
+    // Not stored yet: the storage holds the previous part with its own label.
+    expect(storage.load()).toEqual({ content: 'kept', label: 'bracket' });
+    client.relabel('gear 2');
+    expect(storage.load()).toEqual({ content: 'gear', label: 'gear 2' });
+    transport.release();
+    await settle();
+    expect(storage.load()).toEqual({ content: 'file after 3', label: 'gear 2' });
+  });
+
+  it('keeps nothing of a new part before its autosave, and stores its label with it', async () => {
+    const storage = new MemoryStorage();
+    storage.content = 'kept';
+    storage.label = 'bracket';
+    const { client, transport } = setup(
+      (request) => (request.body.type === 'savePart' ? { kind: 'hold', answer: answer(request) } : answer(request)),
+      storage,
+    );
+    await client.connect();
+    await client.request({ type: 'newPart', quality: null }, { label: 'unnamed' });
+    expect(client.autosave).toBeNull();
+    client.relabel('named');
+    expect(storage.saves).toBe(0);
+    transport.release();
+    await settle();
+    expect(storage.load()).toEqual({ content: 'file after 3', label: 'named' });
+  });
+
+  it('asks for an autosave to keep a label with when nothing is kept', async () => {
+    const storage = new MemoryStorage();
+    const { client, transport } = setup(answer, storage);
+    await client.connect();
+    await client.openKept();
+    expect(transport.requestsOf('savePart')).toEqual([]);
+    client.relabel('named');
+    await settle();
+    expect(transport.requestsOf('savePart')).toHaveLength(1);
+    expect(storage.load()).toEqual({ content: 'file after 3', label: 'named' });
+  });
+
+  it('keeps a label in memory only without a storage', async () => {
+    const { client, transport } = setup();
+    await client.connect();
+    await client.openKept();
+    client.relabel('named');
+    await settle();
+    expect(client.label).toBe('named');
+    expect(transport.requestsOf('savePart')).toEqual([]);
+  });
+
+  it('restores the part the user opened when the session dies before its autosave', async () => {
+    const storage = new MemoryStorage();
+    storage.content = 'kept';
+    const { client, transport, events } = setup(
+      (request) => (request.body.type === 'savePart' ? { kind: 'transport', failure: 'sessionLost' } : answer(request)),
+      storage,
+    );
+    await client.connect();
+    await client.request({ type: 'openPart', content: 'gear', quality: null }, { label: 'gear' });
+    await settle();
+    expect(transport.requestsOf('openPart').map((body) => body.content)).toEqual(['gear', 'gear']);
+    expect(events.filter((event) => event.type === 'restored').map((event) => event.label)).toEqual(['gear']);
+  });
+
+  it('stores no label with a kept part that did not open, and drops its label', async () => {
+    const storage = new MemoryStorage();
+    storage.content = 'broken';
+    storage.label = 'bracket';
+    const { client, events } = setup(
+      (request) =>
+        request.body.type === 'openPart'
+          ? { kind: 'failed', error: { type: 'badRequest', detail: 'unreadable' } }
+          : answer(request),
+      storage,
+    );
+    await client.connect();
+    await client.openKept();
+    expect(events.filter((event) => event.type === 'restored').map((event) => event.label)).toEqual([null]);
+    expect(client.label).toBeNull();
+    client.relabel('unnamed');
+    expect(storage.load()).toEqual({ content: 'broken', label: 'bracket' });
+    await client.request({ type: 'edit', edit: { type: 'remove', feature: 1 }, quality: null });
+    await settle();
+    expect(storage.load()).toEqual({ content: 'file after 5', label: 'unnamed' });
+  });
+
+  it('takes a label only with a request that replaces the part', async () => {
+    const { client } = setup();
+    await client.connect();
+    expect(() => client.request({ type: 'undo', quality: null }, { label: 'part' })).toThrow(/takes no label/);
   });
 
   it('opens an empty part when the kept part kills the kernel', async () => {
@@ -336,7 +472,7 @@ describe('KernelClient', () => {
     await client.openKept();
     expect(transport.requests.map((request) => request.body.type)).toEqual(['hello', 'openPart', 'hello', 'newPart']);
     expect(events.filter((event) => event.type === 'restored')).toEqual([
-      { type: 'restored', request: 'newPart', body: PART_BODY, unopened: 'deadly', quality: null },
+      { type: 'restored', request: 'newPart', body: PART_BODY, unopened: 'deadly', label: null, quality: null },
     ]);
   });
 

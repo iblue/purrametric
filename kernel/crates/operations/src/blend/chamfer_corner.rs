@@ -172,10 +172,12 @@ fn bands_at(world: &World, apex: VertexId) -> Option<Vec<Band>> {
 }
 
 /// The straight line `curve` of the given length on the surface of its band, with its deviation; empty where the
-/// surface does not hold it within the linear resolution.
+/// surface does not hold it within the linear resolution. On a plane the bound of a line, the larger of its heights at
+/// the ends of its range, is the exact largest distance of its points: empty there means that the line leaves the
+/// plane, not that no proof was found.
 fn straight_on(surface: &Surface, curve: &Curve, length: f64) -> Option<(PCurve, f64)> {
     let (pcurve, fit) = match surface {
-        Surface::Plane(plane) => (curve.in_plane(plane)?, 0.0),
+        Surface::Plane(plane) => curve.in_plane(plane, 0.0, length)?,
         _ => curve.pcurve_on(surface, 0.0, length, false).ok()?,
     };
     let deviation = curve.deviation_on_surface(surface, &pcurve, 0.0, length);
@@ -218,9 +220,9 @@ fn cut_apex(world: &mut World, apex: VertexId, bands: &[Band], convex: bool, nam
         // On the sheet of the lane it follows in its loop: a cone has its seam somewhere.
         let begin = on_band.eval(0.0);
         let on_band = on_band.shifted(surface.unrolled(begin, world.lane(band.from).start_uv()) - begin);
-        let on_corner = curve.in_plane(&plane)?;
+        let (on_corner, shift) = curve.in_plane(&plane, 0.0, length)?;
         let tol = floored_tolerance(larger_tolerance(
-            deviation,
+            larger_tolerance(deviation, shift),
             larger_tolerance(start.tolerance(), end.tolerance()),
         ));
         planned.push((curve, length, tol, on_band, on_corner));

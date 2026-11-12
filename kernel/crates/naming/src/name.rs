@@ -404,6 +404,51 @@ impl Name {
         features
     }
 
+    /// The feature the object of this name belongs to: the feature at the end of the chain of the owners of numbered
+    /// names, the creators of created names and the bases of linked names. For a region, an entity or a point of a
+    /// sketch that is the sketch, also for the pieces of a trimmed entity and the entities of a derivation; for the
+    /// side face of an extrusion the extrusion; for the name of a feature the feature itself.
+    ///
+    /// Decision: the sources of a created name do not count. They say what the object was made from (the entity of
+    /// another sketch a converted entity is the image of), not whom it belongs to.
+    ///
+    /// # Returns
+    /// The name of the feature; none for an edge, a vertex or a merge, whose object lies between the objects of
+    /// several features, and for a name in whose chain such a name occurs.
+    ///
+    /// # Cost
+    /// O(length of the chain), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let sketch = Name::numbered(None, Token::Sketch, 1);
+    /// let line = Name::numbered(Some(sketch.clone()), Token::Line, 4);
+    /// let region = Name::created(sketch.clone(), Token::Region, vec![]);
+    /// // Line 4 and the region are objects of Sketch 1, a feature belongs to itself.
+    /// assert_eq!(line.owning_feature(), Some(sketch.clone()));
+    /// assert_eq!(region.owning_feature(), Some(sketch.clone()));
+    /// assert_eq!(sketch.owning_feature(), Some(sketch.clone()));
+    /// // An edge lies between faces, which can belong to different features.
+    /// let extrude = Name::numbered(None, Token::Extrude, 1);
+    /// let side = Name::created(extrude.clone(), Token::Side, vec![line]);
+    /// let cap = Name::created(extrude, Token::End, vec![]);
+    /// assert_eq!(Name::edge(vec![side, cap]).owning_feature(), None);
+    /// ```
+    pub fn owning_feature(&self) -> Option<Name> {
+        let mut name = self;
+        loop {
+            name = match &name.0.body {
+                NameBody::Numbered { owner: None, .. } => return Some(name.clone()),
+                NameBody::Numbered { owner: Some(owner), .. } => owner,
+                NameBody::Created { creator, .. } => creator,
+                NameBody::Linked { base, .. } => base,
+                NameBody::Edge { .. } | NameBody::Vertex { .. } | NameBody::Merged { .. } => return None,
+            };
+        }
+    }
+
     /// Among all sketches that occur in the name, the smallest by name order, i.e. the lowest number. Its frame is the
     /// coordinate system in which same-named objects are ordered by location: which sketches occur in a name does not
     /// change when pieces get new links.
@@ -1011,6 +1056,40 @@ mod tests {
         let features: Vec<Name> = twice.links().iter().map(|l| l.feature().clone()).collect();
         assert_eq!(features, vec![feature(Token::Extrude, 2), feature(Token::Extrude, 3)]);
         assert!(base.links().is_empty());
+    }
+
+    #[test]
+    fn the_owning_feature_follows_owners_creators_and_bases() {
+        let sketch = feature(Token::Sketch, 2);
+        let line = entity(2, Token::Line, 3);
+        // A piece of a trimmed line, linked by the sketch itself, and a piece split by a later feature.
+        let trimmed = piece(&line, sketch.clone(), 1, false);
+        let split = piece(&line, feature(Token::Extrude, 4), 2, false);
+        assert_eq!(line.owning_feature(), Some(sketch.clone()));
+        assert_eq!(trimmed.owning_feature(), Some(sketch.clone()));
+        assert_eq!(
+            split.owning_feature(),
+            Some(sketch.clone()),
+            "a link does not change the owner"
+        );
+        // An entity of a derivation of Sketch 2 that is the image of an entity of Sketch 1 belongs to Sketch 2.
+        let derivation = Name::numbered(Some(sketch.clone()), Token::Convert, 1);
+        let image = Name::created(derivation, Token::Side, vec![entity(1, Token::Line, 1)]);
+        assert_eq!(image.owning_feature(), Some(sketch.clone()));
+        let region = Name::created(sketch.clone(), Token::Region, vec![]);
+        assert_eq!(
+            piece(&region, feature(Token::Sketch, 2), 3, false).owning_feature(),
+            Some(sketch)
+        );
+    }
+
+    #[test]
+    fn edges_vertices_and_merges_have_no_owning_feature() {
+        let (a, b) = (side(entity(1, Token::Line, 1)), side(entity(1, Token::Line, 2)));
+        assert_eq!(a.owning_feature(), Some(feature(Token::Extrude, 1)));
+        assert_eq!(Name::edge(vec![a.clone(), b.clone()]).owning_feature(), None);
+        assert_eq!(Name::vertex(vec![a.clone(), b.clone()]).owning_feature(), None);
+        assert_eq!(Name::merged(vec![a, b]).owning_feature(), None);
     }
 
     #[test]

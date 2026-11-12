@@ -1650,15 +1650,15 @@ mod tests {
         let edges = [
             ImprintEdge {
                 edge: ring,
-                pcurve: circle.on_plane(&plane),
+                pcurve: circle.on_plane(&plane, 0.0, TAU).0,
             },
             ImprintEdge {
                 edge: second,
-                pcurve: line.on_plane(&plane),
+                pcurve: line.on_plane(&plane, 1.0, 2.0).0,
             },
             ImprintEdge {
                 edge: first,
-                pcurve: line.on_plane(&plane),
+                pcurve: line.on_plane(&plane, 0.0, 1.0).0,
             },
         ];
         let pieces = world.imprint_face(face, &edges);
@@ -1688,7 +1688,7 @@ mod tests {
             face,
             &[ImprintEdge {
                 edge: ring,
-                pcurve: circle.on_plane(&plane),
+                pcurve: circle.on_plane(&plane, 0.0, TAU).0,
             }],
         );
         let [outer, disc] = pieces[..] else {
@@ -1768,7 +1768,7 @@ mod tests {
             let edge = world.add_edge(line.clone(), 0.0, p.dist(q), Some(a), Some(b), None, None);
             edges.push(ImprintEdge {
                 edge,
-                pcurve: line.on_plane(&plane),
+                pcurve: line.on_plane(&plane, 0.0, p.dist(q)).0,
             });
         }
         let pieces = world.imprint_face(face, &edges);
@@ -1826,7 +1826,7 @@ mod tests {
             let edge = w.add_edge(curve.clone(), 0.0, p.dist(q), Some(a), Some(b), None, None);
             ImprintEdge {
                 edge,
-                pcurve: curve.on_plane(&plane),
+                pcurve: curve.on_plane(&plane, 0.0, p.dist(q)).0,
             }
         };
         let corners = [(1.0, 0.5), (3.0, 0.5), (3.0, 1.5), (1.0, 1.5)].map(|(x, y)| point(x, y));
@@ -1930,7 +1930,7 @@ mod tests {
                 let edge = world.add_edge(line.clone(), 0.0, x.dist(y), Some(a), Some(b), None, None);
                 edges.push(ImprintEdge {
                     edge,
-                    pcurve: line.on_plane(&plane),
+                    pcurve: line.on_plane(&plane, 0.0, x.dist(y)).0,
                 });
             }
             let pieces = world.imprint_face(face, &edges);

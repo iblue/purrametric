@@ -1195,6 +1195,71 @@ mod tests {
     }
 
     #[test]
+    fn a_plane_across_the_extrusion_of_a_spline_beyond_its_knots_cuts_it_the_general_way() {
+        // A cubic spline in z = 0 over the knots [0, 1], extruded along z, and the plane z = 2 across it, asked over a
+        // range of u beyond the knots (as a fillet grows a range beyond its face): the moved profile lies in the plane
+        // provably only within its knots, so the closed form declines and tracing cuts it; within the knots the
+        // closed form. Both give the profile at z = 2 within the tolerance where they overlap.
+        let knots =
+            pm_geometry::KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+        let points = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 2.0, 0.0),
+            Vec3::new(3.0, -1.0, 0.0),
+            Vec3::new(4.0, 1.0, 0.0),
+        ];
+        let spline = pm_geometry::NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular");
+        let profile = Curve::Nurbs(Arc::new(spline));
+        let e = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile.clone(), Vec3::Z)));
+        let cap = plane(Vec3::new(0.0, 0.0, 2.0), Vec3::Z);
+        let space = Box3::new(Vec3::new(-10.0, -10.0, -1.0), Vec3::new(10.0, 10.0, 5.0));
+        let over = |u0: f64, u1: f64| SearchRegion {
+            uv_a: Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0)),
+            uv_b: Box2::new(Vec2::new(u0, -1.0), Vec2::new(u1, 5.0)),
+            space,
+        };
+        let within = intersect(&cap, &e, &over(0.0, 1.0), &Hints::default());
+        let beyond = intersect(&cap, &e, &over(-0.2, 1.2), &Hints::default());
+        consistent(&cap, &e, &within);
+        consistent(&cap, &e, &beyond);
+        assert_eq!(within.branches.len(), 1, "{within:?}");
+        assert!(!beyond.branches.is_empty(), "{beyond:?}");
+        // Every point of the branch within the knots lies on a branch beyond them within the tolerance, and on the
+        // profile moved to z = 2.
+        let branch = &within.branches[0];
+        for k in 0..=32 {
+            let t = branch.t0 + (branch.t1 - branch.t0) * k as f64 / 32.0;
+            let p = branch.curve.eval(t);
+            let near = beyond
+                .branches
+                .iter()
+                .map(|b| b.curve.project(p, b.t0, b.t1).1)
+                .fold(f64::INFINITY, f64::min);
+            assert!(near <= TOL, "{p:?}: {near} from the branches beyond the knots");
+            assert!((p.z - 2.0).abs() <= TOL, "{p:?}");
+        }
+        // Beyond the knots too, on both sides: every point of the branches lies at the height of the plane and on the
+        // continuation of the profile as the extrusion evaluates it, at its u.
+        let (mut below, mut above) = (false, false);
+        for b in &beyond.branches {
+            for k in 0..=64 {
+                let t = b.t0 + (b.t1 - b.t0) * k as f64 / 64.0;
+                let (p, u) = (b.curve.eval(t), b.pcurve_b.eval(t).x);
+                (below, above) = (below || u < -0.05, above || u > 1.05);
+                let on_profile = profile.eval(u) + Vec3::new(0.0, 0.0, 2.0);
+                assert!(
+                    (p.z - 2.0).abs() <= TOL && p.dist(on_profile) <= TOL,
+                    "{p:?} at u = {u}: {on_profile:?}"
+                );
+            }
+        }
+        assert!(
+            below && above,
+            "the branches reach beyond both ends of the knots: {beyond:?}"
+        );
+    }
+
+    #[test]
     fn a_plane_cuts_a_slowly_twisted_face_along_a_branch_that_runs_off_beyond_it() {
         // A side of a square twisted by 0.1 per unit along the y axis and the plane z = 0.5: within the face (u the
         // profile from z = -1 to 1, v from 0 to 10) the branch runs from the start of the face to its side u = 2,
@@ -2050,8 +2115,12 @@ mod tests {
         };
         for branch in &x.branches {
             assert!(matches!(branch.curve, Curve::Nurbs(_)), "data");
-            let image = branch.curve.in_plane(plane).expect("the data lie in the plane");
+            let (image, shift) = branch
+                .curve
+                .in_plane(plane, branch.t0, branch.t1)
+                .expect("the data lie in the plane");
             assert!(matches!(image, PCurve::Nurbs2(_)), "the exact image of a NURBS curve");
+            assert!(shift <= LINEAR_RESOLUTION, "the points move onto the plane by {shift}");
             for k in 0..=BRANCH_SAMPLES {
                 let t = branch.t0 + (branch.t1 - branch.t0) * k as f64 / BRANCH_SAMPLES as f64;
                 let (exact, traced) = (image.eval(t), branch.pcurve_b.eval(t));

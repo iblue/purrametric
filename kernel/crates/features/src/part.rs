@@ -332,6 +332,76 @@ impl Part {
             .collect()
     }
 
+    /// Per feature, in the order of the features, the index of the feature that consumes it ([`Feature::consumes`]):
+    /// the first feature after it that consumes its name. None for a sketch or construction plane no later feature
+    /// consumes, and for every other kind, which nothing consumes.
+    ///
+    /// Decision: a sketch that several features use belongs to the first of them, so that it stays in one place when
+    /// a later feature takes it up too. Suppressed features and those behind the rollback marker consume as the others
+    /// do: what a feature consumes follows from its parameters, not from its result.
+    ///
+    /// # Returns
+    /// One entry per feature; an index is always above the index of its entry.
+    ///
+    /// # Cost
+    /// O(features · consumed names · log features): a sorted list of the names of the sketches and planes, searched per
+    /// consumed name; one allocation per consumed name.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_features::{
+    ///     BasePlane, BugFile, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, Part, PlaneChoice,
+    ///     SketchFeature, ToolOperation,
+    /// };
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    /// use pm_sketch::Sketch;
+    /// # struct NoBugs;
+    /// # impl BugSink for NoBugs {
+    /// #     fn write(&self, _file: BugFile) -> pm_errors::BugId {
+    /// #         unreachable!("nothing regenerates")
+    /// #     }
+    /// # }
+    ///
+    /// let mut part = Part::new(Arc::new(NoBugs));
+    /// let sketch = Name::numbered(None, Token::Sketch, 1);
+    /// let drawn = Sketch::new(sketch.clone(), BasePlane::Top.frame(false));
+    /// let top = PlaneChoice::Base(BasePlane::Top);
+    /// part.insert(Feature::Sketch(SketchFeature::new(sketch.clone(), top, false, drawn)));
+    /// let region = Reference::restore(EntityKind::Region, Name::created(sketch, Token::Region, vec![]));
+    /// let blind = ExtrudeExtent::OneSide(EndCondition::Blind(5.0));
+    /// let name = Name::numbered(None, Token::Extrude, 1);
+    /// let extrusion = ExtrudeFeature::new(name, vec![region], blind, false, ToolOperation::NewBody);
+    /// part.insert(Feature::Extrude(extrusion));
+    /// // The extrusion at index 1 consumes the sketch at index 0; nothing consumes the extrusion.
+    /// assert_eq!(part.consumers(), [Some(1), None]);
+    /// ```
+    pub fn consumers(&self) -> Vec<Option<usize>> {
+        let mut consumers = vec![None; self.features.len()];
+        // The sketches and planes by name, each name once in a part.
+        let mut hideable: Vec<(&Name, usize)> = self
+            .features
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.is_hideable())
+            .map(|(at, f)| (f.name(), at))
+            .collect();
+        hideable.sort();
+        for (at, feature) in self.features.iter().enumerate() {
+            for name in feature.consumes() {
+                let Ok(found) = hideable.binary_search_by(|(n, _)| (*n).cmp(&name)) else {
+                    continue;
+                };
+                let consumed = hideable[found].1;
+                if consumed < at && consumers[consumed].is_none() {
+                    consumers[consumed] = Some(at);
+                }
+            }
+        }
+        consumers
+    }
+
     /// Moves the rollback marker: `position` features before it. The states behind it are dropped; moving it
     /// forward, the features that come before it are computed by the next regeneration. Fills a gap: the marker is
     /// set by the user.

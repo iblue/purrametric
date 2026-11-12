@@ -1,12 +1,13 @@
 // The first path through every layer, as a user takes it: a new part, a sketch on the base plane Top, a rectangle,
-// the sketch closed, its region picked, an extrusion blind by 10 mm, the length changed to 20 mm with a preview (typed,
-// then stepped by the wheel over its field), the sketch hidden, the part saved, the page reloaded and the file opened again. Every step is checked against what the
-// kernel reported (the part and the model views in the store), never against pixels.
+// the sketch closed, its region picked, an extrusion blind by 10 mm that consumes and hides the sketch, the length
+// changed to 20 mm with a preview (typed, then stepped by the wheel over its field), the sketch shown inside the
+// extrusion and hidden again, the part named and downloaded, the page reloaded and the file opened again. Every step is
+// checked against what the kernel reported (the part and the model views in the store), never against pixels.
 import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { choosePreviewMode, appUrl, expect, type Snapshot, snapshot, test } from './fixtures';
+import { choosePreviewMode, appUrl, expect, openFile, type Snapshot, snapshot, test } from './fixtures';
 
 /** The length of the extrusion as the page proposes it, in mm. */
 const FIRST_LENGTH = 10;
@@ -117,10 +118,12 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   await page.locator('.pm-ok').click();
   await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
   const extruded = await settled(page);
+  // The extrusion consumes its sketch: hidden, the main view leaves its region out.
   expect(extruded.features).toEqual([
-    { type: 'sketch', status: 'ok', plane: 'Top', length: null, hidden: false },
+    { type: 'sketch', status: 'ok', plane: 'Top', length: null, hidden: true },
     { type: 'extrude', status: 'ok', plane: null, length: FIRST_LENGTH, hidden: false },
   ]);
+  expect(extruded.regions).toEqual([]);
   expect(extruded.bodies).toBe(1);
   expect(extruded.faces).toBe(BOX_FACES);
   expect(extruded.facesOfBodies).toBe(BOX_FACES);
@@ -128,6 +131,10 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   const row = page.getByRole('treeitem', { name: 'Extrude 1', exact: true });
   await expect(row).toBeVisible();
   await expect(row.locator('.tree-err')).toHaveCount(0);
+  // The tree holds the sketch inside the extrusion, closed.
+  const sketchRow = page.getByRole('treeitem', { name: 'Sketch 1', exact: true });
+  await expect(sketchRow).toHaveCount(0);
+  await expect(row).toHaveAttribute('aria-expanded', 'false');
 
   // The length changed to 20 on the feature's page, typed one short and stepped up a millimetre by the wheel over the
   // field: the preview follows, OK applies it.
@@ -183,17 +190,30 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
 
   expect(changed.notices).toEqual([]);
 
-  // The sketch hidden from its context menu: the main view leaves its region out, the body stays.
-  await page.getByRole('treeitem', { name: 'Sketch 1', exact: true }).click({ button: 'right' });
+  // The consumed sketch shown from its context menu inside the opened extrusion, to go on working with it, and hidden
+  // again: the main view shows its region and leaves it out again, the body stays.
+  await row.locator('.tree-toggle').click();
+  await expect(sketchRow).toBeVisible();
+  await sketchRow.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Show sketch' }).click();
+  await expect.poll(async () => (await settled(page)).features[0]?.hidden).toBe(false);
+  expect((await settled(page)).regions).toHaveLength(1);
+  await sketchRow.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Hide sketch' }).click();
   await expect.poll(async () => (await settled(page)).features[0]?.hidden).toBe(true);
   const hidden = await settled(page);
   expect(hidden.regions).toEqual([]);
   expect(hidden.faces).toBe(BOX_FACES);
 
-  // A consumed, hidden sketch region is still highlighted from the source view while editing its extrusion.
+  // While the extrusion is edited, its hidden sketch is shown in the source view, and its region is highlighted from
+  // there.
   await row.dblclick();
   await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
+  const baseRegions = () =>
+    page.evaluate(() =>
+      (window.purrametric?.store.getState().views.Base.sketches ?? []).flatMap((sketch) => sketch.regions),
+    );
+  await expect.poll(async () => (await baseRegions()).length).toBe(1);
   const sourceRegion = page.getByRole('listbox', { name: 'Regions', exact: true }).getByRole('option');
   // The pointer leaves the row first: a hovered row lights what its feature was made from, the region included.
   await page
@@ -210,24 +230,30 @@ test('a sketched rectangle becomes a box, changes its length and survives saving
   await page.locator('.pm-cancel').click();
   await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
 
-  // Saved as a file.
+  // Downloaded as a file, named first, since the part has no name yet.
+  expect((await snapshot(page)).document).toEqual({ name: null, stored: false });
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Plate');
+  await page.getByRole('dialog').getByRole('button', { name: 'Download', exact: true }).click();
   const file = testInfo.outputPath('part.purr');
   await (await download).saveAs(file);
+  expect((await download).suggestedFilename()).toBe('Plate.purr');
   expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ format: 'purrametric-part' });
+  expect((await snapshot(page)).document).toEqual({ name: 'Plate', stored: false });
 
-  // Reloaded: a new session restores the part from the autosave.
+  // Reloaded: a new session restores the part from the autosave, with its name.
   await start(page, appUrl(kernel));
   await expect.poll(async () => persistent(await settled(page))).toEqual(persistent(hidden));
+  expect((await snapshot(page)).document).toEqual({ name: 'Plate', stored: false });
 
-  // A new part, then the file opened: the same part again.
+  // A new part, unnamed, then the file opened: the same part again, named after the file.
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: 'New', exact: true }).click();
   expect((await settled(page)).features).toEqual([]);
-  const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
-  await (await chooser).setFiles(file);
+  expect((await snapshot(page)).document).toEqual({ name: null, stored: false });
+  await openFile(page, file);
   await expect.poll(async () => persistent(await settled(page))).toEqual(persistent(hidden));
   expect((await snapshot(page)).notices).toEqual(['opened']);
+  expect((await snapshot(page)).document).toEqual({ name: 'part', stored: false });
 });

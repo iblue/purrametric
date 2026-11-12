@@ -15,7 +15,15 @@ import {
   type Request,
   type SketchView,
 } from '@purrametric/protocol';
-import { type App, type BugReporter, createApp, type Debugger, type PartTests } from '@purrametric/store';
+import {
+  type App,
+  type BugReporter,
+  createApp,
+  type Debugger,
+  memoryLibrary,
+  type PartLibrary,
+  type PartTests,
+} from '@purrametric/store';
 import type {
   CameraState,
   DisplayStyle,
@@ -90,6 +98,7 @@ const FEATURES: readonly FeatureView[] = [
     spec: { type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false },
     suppressed: false,
     hidden: false,
+    consumedBy: null,
     status: { type: 'ok' },
     warnings: [],
   },
@@ -104,6 +113,7 @@ const FEATURES: readonly FeatureView[] = [
     },
     suppressed: false,
     hidden: false,
+    consumedBy: null,
     status: {
       type: 'failed',
       error: { code: 'Operation.Sweep.TooShort', objects: [], numbers: [0.001], position: null },
@@ -119,6 +129,7 @@ const FEATURES: readonly FeatureView[] = [
     },
     suppressed: false,
     hidden: false,
+    consumedBy: null,
     status: { type: 'ok' },
     warnings: [],
   },
@@ -485,13 +496,17 @@ export class ViewerDouble implements Viewer {
   }
 }
 
-/** An environment that confirms everything and records saved files. */
+/** An environment that confirms as told (everything by default) and records saved files and the questions asked. */
 export class EnvironmentDouble implements UiEnvironment {
   readonly saved: { content: string; fileName: string }[] = [];
   /** The pages opened, in order. */
   readonly pages: string[] = [];
+  /** The questions asked, in order. */
+  readonly questions: string[] = [];
+  /** What the user answers to every question. */
+  confirms = true;
   /** What choosing a file brings. */
-  opened: OpenedFile = { kind: 'read', content: 'opened file' };
+  opened: OpenedFile = { kind: 'read', name: 'opened.purr', content: 'opened file' };
   openFile(): Promise<OpenedFile> {
     return Promise.resolve(this.opened);
   }
@@ -501,8 +516,9 @@ export class EnvironmentDouble implements UiEnvironment {
   openPage(url: string): void {
     this.pages.push(url);
   }
-  confirm(): boolean {
-    return true;
+  confirm(question: string): boolean {
+    this.questions.push(question);
+    return this.confirms;
   }
 }
 
@@ -529,6 +545,8 @@ export function renderShell(
     readonly memory?: Preferences;
     /** How the kernel answers; by default as for the test part (`answer`). */
     readonly answer?: (request: Request) => ScriptedAnswer;
+    /** Where the parts are stored; by default an empty library in memory. */
+    readonly library?: PartLibrary;
   } = {},
 ) {
   // The test DOM has no ResizeObserver, although the browser's types declare it.
@@ -541,7 +559,8 @@ export function renderShell(
   }
   const transport = new ScriptedTransport(options.answer ?? answer);
   let clock = 0;
-  const app: App = createApp({ transport, storage: null, now: () => clock++, specNames: SPEC_NAMES });
+  const library = options.library ?? memoryLibrary(() => 0);
+  const app: App = createApp({ transport, storage: null, library, now: () => clock++, specNames: SPEC_NAMES });
   const environment = new EnvironmentDouble();
   const viewer = options.viewer;
   const createViewer: ViewerFactory | null = viewer === 'unavailable' ? () => null : viewer ? () => viewer : null;
@@ -558,5 +577,5 @@ export function renderShell(
       bugReporter={options.bugReporter?.(app) ?? null}
     />,
   );
-  return { ...rendered, app, transport, environment };
+  return { ...rendered, app, transport, environment, library };
 }

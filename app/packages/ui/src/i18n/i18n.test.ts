@@ -6,6 +6,7 @@ import {
   DICTIONARIES,
   formatNumber,
   formatMeasures,
+  formatTime,
   isMessageKey,
   listText,
   LOCALES,
@@ -208,6 +209,16 @@ describe('translate', () => {
   it('rounds to the shown digits', () => {
     expect(formatNumber('en', 9.999999)).toBe('10');
     expect(formatNumber('de', 1.234)).toBe('1,23');
+  });
+});
+
+describe('formatTime', () => {
+  /** The middle of a day in the middle of a month, which is the same day in every time zone. */
+  const NOON = Date.UTC(2026, 10, 12, 12, 0);
+
+  it('gives the date with the month in the language and the year', () => {
+    expect(formatTime('en', NOON)).toMatch(/Nov 12, 2026/);
+    expect(formatTime('de', NOON)).toMatch(/12\.11\.2026/);
   });
 });
 

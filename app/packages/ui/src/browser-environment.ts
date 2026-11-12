@@ -22,7 +22,7 @@ export function browserEnvironment(accept: string): UiEnvironment {
             return;
           }
           file.text().then(
-            (content) => resolve({ kind: 'read', content }),
+            (content) => resolve({ kind: 'read', name: file.name, content }),
             () => resolve({ kind: 'unreadable' }),
           );
         });

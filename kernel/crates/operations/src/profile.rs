@@ -120,11 +120,14 @@ pub(crate) fn planar_sheet(
                     } else {
                         s.direction.ordered(Some(corners[i]), Some(corners[(i + 1) % n]))
                     };
+                    // Its points move onto the plane by at most the linear resolution, the least tolerance of the
+                    // edge, which therefore holds the move.
+                    let (pcurve, _shift) = s.curve.on_plane(&plane, s.t0, s.t1);
                     let edge = world.add_edge(s.curve.clone(), s.t0, s.t1, start, end, None, Some(s.name.clone()));
                     LaneSpec {
                         edge,
                         direction: s.direction,
-                        pcurve: s.curve.on_plane(&plane),
+                        pcurve,
                     }
                 })
                 .collect();

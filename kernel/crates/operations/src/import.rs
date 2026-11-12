@@ -678,8 +678,9 @@ fn closes_by_itself(surface: &Surface) -> bool {
 fn lane_curve(spec: &BoundarySpec, e: usize, t0: f64, t1: f64, surface: &Surface) -> Result<PCurve, IntersectionError> {
     let edge = &spec.edges[e];
     if let Surface::Plane(plane) = surface
-        && let Some(pcurve) = edge.curve.in_plane(plane)
+        && let Some((pcurve, _shift)) = edge.curve.in_plane(plane, t0, t1)
     {
+        // Within the linear resolution, the least tolerance of an edge, which the imported edge therefore holds.
         return Ok(pcurve);
     }
     let closed = edge.start == edge.end;

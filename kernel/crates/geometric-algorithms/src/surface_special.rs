@@ -22,10 +22,10 @@ use pm_geometry::{
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, atan2, classify, compare_exact,
-    compare_with_tolerance, larger_exact, sin_cos, sqrt,
+    compare_with_tolerance, larger_exact, larger_tolerance, sin_cos, sqrt,
 };
 
-use crate::create::{lies_in_plane, on_plane};
+use crate::create::{in_plane, on_plane};
 use crate::surface_lift::{Lift, Lifted, Pair, Stop, emit};
 use crate::surface_surface::{Geometry, Unclosed};
 use crate::surface_traced::traced_from;
@@ -35,7 +35,8 @@ use crate::{Contact, Hints, IntersectionPoint, PointKind, SearchRegion};
 /// reverse order swapped.
 ///
 /// # Errors
-/// [`Unclosed::Traced`] where a curve does not lie in a plane within the resolutions its exact curve there needs;
+/// [`Unclosed::Traced`] where a curve does not lie in a plane within the linear resolution, which its exact curve
+/// there needs ([`crate::create::in_plane`]);
 /// [`Unclosed::Failed`] if a fit or the tracing of a conic fails.
 pub(crate) fn special(
     a: &Surface,
@@ -87,15 +88,17 @@ fn ellipse_of(plane: &Plane, cylinder: &Cylinder) -> Option<Ellipse> {
     ))
 }
 
-/// The lifts of a curve on a plane (exact) and on a curved surface (`curved`).
+/// The lifts of a closed curve on a plane (exact) and on a curved surface (`curved`), with the bound of the distance
+/// by which the lift on the plane moves its points ([`on_plane`]).
 ///
 /// # Errors
-/// [`Unclosed::Traced`] where the curve does not lie in the plane within the resolutions.
-fn on_plane_and(curve: &Curve, plane: &Plane, curved: Lift) -> Result<[Lift; 2], Unclosed> {
-    if !lies_in_plane(curve, plane) {
+/// [`Unclosed::Traced`] where the curve does not lie in the plane within the linear resolution
+/// ([`crate::create::in_plane`]).
+fn on_plane_and(curve: &Curve, plane: &Plane, curved: Lift) -> Result<([Lift; 2], f64), Unclosed> {
+    let Some((pcurve, shift)) = in_plane(curve, plane, 0.0, TAU) else {
         return Err(Unclosed::Traced);
-    }
-    Ok([Lift::Exact(on_plane(curve, plane)), curved])
+    };
+    Ok(([Lift::Exact(pcurve), curved], shift))
 }
 
 /// A plane oblique to the axis of a cylinder: the ellipse, closed.
@@ -109,7 +112,7 @@ fn plane_cylinder(pair: Pair<'_>, plane: &Plane, cylinder: &Cylinder, tol: f64) 
         return Ok(None);
     };
     let curve = Curve::Ellipse(ellipse);
-    let [la, lb] = on_plane_and(&curve, plane, Lift::on_cylinder(&curve, cylinder))?;
+    let ([la, lb], shift) = on_plane_and(&curve, plane, Lift::on_cylinder(&curve, cylinder))?;
     let mut geometry = Geometry::default();
     if curve.bounding_box(0.0, TAU).intersects(&pair.region.space) {
         let lifted = Lifted {
@@ -118,7 +121,7 @@ fn plane_cylinder(pair: Pair<'_>, plane: &Plane, cylinder: &Cylinder, tol: f64) 
             lifts: [&la, &lb],
             stops: &[],
             contact: Contact::Transversal,
-            deviation: LINEAR_RESOLUTION,
+            deviation: larger_tolerance(LINEAR_RESOLUTION, shift),
         };
         emit(pair, &lifted, &mut geometry)?;
     }
@@ -134,7 +137,7 @@ fn generators(
     cone_is_a: bool,
     cone: &Cone,
     ds: &[Vec3],
-    other: impl Fn(&Curve) -> Result<Lift, Unclosed>,
+    other: impl Fn(&Curve, f64) -> Result<(Lift, f64), Unclosed>,
     contact: Contact,
     geometry: &mut Geometry,
 ) -> Result<(), Unclosed> {
@@ -162,7 +165,7 @@ fn generators(
             Vec2::new(local.azimuth(), cone.apex_v()),
             Vec2::Y,
         )));
-        let on_other = other(&line)?;
+        let (on_other, shift) = other(&line, reach)?;
         let lifts = if cone_is_a {
             [&on_cone, &on_other]
         } else {
@@ -174,7 +177,7 @@ fn generators(
             lifts,
             stops: &[Stop::Shared(0.0, point)],
             contact,
-            deviation: off * reach,
+            deviation: larger_tolerance(off * reach, shift),
         };
         emit(pair, &lifted, geometry)?;
     }
@@ -247,11 +250,11 @@ fn plane_cone(
         // within the tolerance of the touch, which split the face of the plane into a sliver.
         let slack = 2.0 * (sin / cos) * tol / s;
         let (ds, contact) = common_directions(z, cos, n, 0.0, slack);
-        let lift = |curve: &Curve| -> Result<Lift, Unclosed> {
-            if !lies_in_plane(curve, plane) {
+        let lift = |curve: &Curve, reach: f64| -> Result<(Lift, f64), Unclosed> {
+            let Some((pcurve, shift)) = in_plane(curve, plane, 0.0, reach) else {
                 return Err(Unclosed::Traced);
-            }
-            Ok(Lift::Exact(on_plane(curve, plane)))
+            };
+            Ok((Lift::Exact(pcurve), shift))
         };
         generators(pair, false, cone, &ds, lift, contact, &mut geometry)?;
         return Ok(Some(geometry));
@@ -285,7 +288,7 @@ fn plane_cone(
             return Ok(None);
         };
         let curve = Curve::Ellipse(ellipse);
-        let [la, lb] = on_plane_and(&curve, plane, Lift::Fitted)?;
+        let ([la, lb], shift) = on_plane_and(&curve, plane, Lift::Fitted)?;
         if curve.bounding_box(0.0, TAU).intersects(&pair.region.space) {
             let lifted = Lifted {
                 curve: &curve,
@@ -293,7 +296,7 @@ fn plane_cone(
                 lifts: [&la, &lb],
                 stops: &[],
                 contact: Contact::Transversal,
-                deviation: LINEAR_RESOLUTION,
+                deviation: larger_tolerance(LINEAR_RESOLUTION, shift),
             };
             emit(pair, &lifted, &mut geometry)?;
         }
@@ -428,19 +431,18 @@ fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result
         }
     }
     for (u, circle) in &circles {
-        assert!(
-            lies_in_plane(circle, plane),
-            "a circle about the axis moved into the plane lies in it: {circle:?}"
-        );
+        // A circle about the axis moved into the plane lies in it: its precondition, checked by the conversion. Its
+        // move onto the plane adds to the deviation from the torus, whose axis the plane holds only within it.
+        let (pcurve, shift) = on_plane(circle, plane, 0.0, TAU);
         let on_torus = Lift::Exact(PCurve::Line2(Line2::new(Vec2::new(*u, 0.0), Vec2::Y)));
-        let on_plane_lift = Lift::Exact(on_plane(circle, plane));
+        let on_plane_lift = Lift::Exact(pcurve);
         let lifted = Lifted {
             curve: circle,
             range,
             lifts: [&on_plane_lift, &on_torus],
             stops: &stops,
             contact: Contact::Transversal,
-            deviation,
+            deviation: larger_tolerance(deviation, shift),
         };
         emit(pair, &lifted, &mut geometry)?;
     }
@@ -457,15 +459,17 @@ fn cones(pair: Pair<'_>, x: &Cone, y: &Cone, tol: f64) -> Result<Option<Geometry
     let (_, cy) = sin_cos(y.half_angle());
     let (ds, contact) = common_directions(zx, cx, zy, cy, ANGULAR_RESOLUTION);
     let mut geometry = Geometry::default();
-    let on_y = |line: &Curve| -> Result<Lift, Unclosed> {
+    let on_y = |line: &Curve, _reach: f64| -> Result<(Lift, f64), Unclosed> {
         let Curve::Line(l) = line else {
             unreachable!("a generator is a line")
         };
         let local = y.frame().local_vector(l.direction()).xy();
-        Ok(Lift::Exact(PCurve::Line2(Line2::new(
+        // A generator of the other cone: its line of constant u, which moves no point.
+        let lift = Lift::Exact(PCurve::Line2(Line2::new(
             Vec2::new(local.azimuth(), y.apex_v()),
             Vec2::Y,
-        ))))
+        )));
+        Ok((lift, 0.0))
     };
     generators(pair, true, x, &ds, on_y, contact, &mut geometry)?;
     Ok(Some(geometry))

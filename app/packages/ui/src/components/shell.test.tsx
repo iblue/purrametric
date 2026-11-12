@@ -10,6 +10,8 @@ import {
   type Debugger,
   dragQuality,
   fineQuality,
+  memoryLibrary,
+  partName,
   type PartTests,
 } from '@purrametric/store';
 import type { BugReportRequest } from '@purrametric/kernel-client';
@@ -554,29 +556,195 @@ describe('Shell', () => {
     expect(screen.getByRole('button', { name: translate('en', 'command.savePart') })).toBeDefined();
   });
 
-  it('saves the part as a file', async () => {
-    const { environment } = renderShell();
+  it('shows that no 3D view is available without a viewer', () => {
+    renderShell();
+    expect(screen.getByText(t('viewport.missing'))).toBeDefined();
+  });
+});
+
+/** The name of the part in the title bar. */
+function title(): HTMLElement {
+  return screen.getByTitle(t('title.renameTip'));
+}
+
+/** Renames the part in the title bar, once the kernel is ready. */
+async function renameInTitle(name: string) {
+  await waitFor(() => expect(title().hasAttribute('disabled')).toBe(false));
+  fireEvent.click(title());
+  const field = screen.getByRole('textbox', { name: t('title.rename') });
+  fireEvent.change(field, { target: { value: name } });
+  fireEvent.keyDown(field, { key: 'Enter' });
+}
+
+describe('The part as a document', () => {
+  it('shows an unnamed part in the title bar and the tree', async () => {
+    renderShell();
     await row(feature('Sketch', 1));
-    fireEvent.click(screen.getByRole('button', { name: t('command.savePart') }));
-    await waitFor(() =>
-      expect(environment.saved).toEqual([{ content: 'saved', fileName: `${t('file.defaultName')}.purr` }]),
-    );
+    expect(title().textContent).toBe(t('document.unnamed'));
+    expect(screen.getAllByText(t('document.unnamed'))).toHaveLength(2);
   });
 
-  it('opens a chosen part file, and says so when the file cannot be read', async () => {
+  it('stores an unnamed part under the name the user gives it, offering one no stored part has', async () => {
+    const library = memoryLibrary(() => 0);
+    await library.store(t('document.defaultName', { number: 1 }), 'other', false);
+    const { app } = renderShell({ library });
+    await row(feature('Sketch', 1));
+    fireEvent.click(screen.getByRole('button', { name: t('command.savePart') }));
+    const field = await screen.findByRole('textbox', { name: t('naming.name') });
+    expect(field).toHaveProperty('value', t('document.defaultName', { number: 2 }));
+    fireEvent.change(field, { target: { value: '  Bracket ' } });
+    fireEvent.submit(field);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await library.load('Bracket')).toBe('saved');
+    expect(app.store.getState().document).toEqual({ name: 'Bracket', stored: true });
+    expect(title().textContent).toBe('Bracket');
+    expect(await screen.findByText(t('notice.stored', { name: 'Bracket' }))).toBeDefined();
+  });
+
+  it('stores a named part without asking for the name, and replaces its own entry', async () => {
+    const { library, environment } = renderShell();
+    await row(feature('Sketch', 1));
+    await renameInTitle('Bracket');
+    await waitFor(() => expect(title().textContent).toBe('Bracket'));
+    fireEvent.click(screen.getByRole('button', { name: t('command.savePart') }));
+    await waitFor(async () => expect(await library.load('Bracket')).toBe('saved'));
+    fireEvent.click(screen.getByRole('button', { name: t('command.savePart') }));
+    await screen.findAllByText(t('notice.stored', { name: 'Bracket' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(environment.questions).toEqual([]);
+  });
+
+  it('asks before another stored part of the name is replaced, and stays when the user keeps it', async () => {
+    const library = memoryLibrary(() => 0);
+    await library.store('Gear', 'other', false);
+    const { environment } = renderShell({ library });
+    await row(feature('Sketch', 1));
+    environment.confirms = false;
+    fireEvent.click(screen.getByRole('button', { name: t('command.savePart') }));
+    const field = await screen.findByRole('textbox', { name: t('naming.name') });
+    fireEvent.change(field, { target: { value: 'Gear' } });
+    fireEvent.submit(field);
+    await waitFor(() => expect(environment.questions).toEqual([t('confirm.replaceStored', { name: 'Gear' })]));
+    expect(await library.load('Gear')).toBe('other');
+    const submit = within(screen.getByRole('dialog')).getByRole('button', { name: t('command.savePart') });
+    await waitFor(() => expect(submit.hasAttribute('disabled')).toBe(false));
+    environment.confirms = true;
+    fireEvent.submit(field);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await library.load('Gear')).toBe('saved');
+  });
+
+  it('downloads the part as a file named after it, without the characters a file name cannot hold', async () => {
+    const { environment } = renderShell();
+    await row(feature('Sketch', 1));
+    await renameInTitle('Bracket 1/2');
+    await waitFor(() => expect(title().textContent).toBe('Bracket 1/2'));
+    fireEvent.click(screen.getByRole('button', { name: t('command.downloadPart') }));
+    await waitFor(() => expect(environment.saved).toEqual([{ content: 'saved', fileName: 'Bracket 1_2.purr' }]));
+  });
+
+  it('names an unnamed part before it is downloaded', async () => {
+    const { environment, library } = renderShell();
+    await row(feature('Sketch', 1));
+    fireEvent.click(screen.getByRole('button', { name: t('command.downloadPart') }));
+    const field = await screen.findByRole('textbox', { name: t('naming.name') });
+    fireEvent.submit(field);
+    const name = t('document.defaultName', { number: 1 });
+    await waitFor(() => expect(environment.saved).toEqual([{ content: 'saved', fileName: `${name}.purr` }]));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(title().textContent).toBe(name);
+    expect(await library.list()).toEqual([]);
+  });
+
+  it('keeps the name when the renaming is left with Escape, or with nothing typed', async () => {
+    const { app } = renderShell();
+    await row(feature('Sketch', 1));
+    await renameInTitle('Bracket');
+    await waitFor(() => expect(title().textContent).toBe('Bracket'));
+    fireEvent.click(title());
+    const field = screen.getByRole('textbox', { name: t('title.rename') });
+    fireEvent.change(field, { target: { value: 'Gear' } });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(title().textContent).toBe('Bracket');
+    await renameInTitle('   ');
+    expect(title().textContent).toBe('Bracket');
+    expect(app.store.getState().document).toEqual({ name: 'Bracket', stored: false });
+  });
+
+  it('renames a stored part with its entry, asking before another entry is replaced', async () => {
+    const library = memoryLibrary(() => 0);
+    await library.store('Gear', 'other', false);
+    const { environment, app } = renderShell({ library });
+    await row(feature('Sketch', 1));
+    await renameInTitle('Bracket');
+    await waitFor(() => expect(title().textContent).toBe('Bracket'));
+    fireEvent.click(screen.getByRole('button', { name: t('command.savePart') }));
+    await waitFor(() => expect(app.store.getState().document.stored).toBe(true));
+    await renameInTitle('Gear');
+    await waitFor(() => expect(title().textContent).toBe('Gear'));
+    expect(environment.questions).toEqual([t('confirm.replaceStored', { name: 'Gear' })]);
+    expect((await library.list())?.map((entry) => entry.name)).toEqual(['Gear']);
+    expect(await library.load('Gear')).toBe('saved');
+  });
+
+  it('opens a stored part from the library, which marks the part that is open', async () => {
+    let time = 0;
+    const library = memoryLibrary(() => time);
+    await library.store('Bracket', 'bracket', false);
+    time = 1;
+    await library.store('Gear', 'gear', false);
+    const { transport } = renderShell({ library });
+    await row(feature('Sketch', 1));
+    fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    const list = await screen.findByRole('list', { name: t('library.list') });
+    const entries = within(list).getAllByRole('listitem');
+    expect(entries.map((entry) => entry.querySelector('.library-name')?.textContent)).toEqual(['Gear', 'Bracket']);
+    fireEvent.click(within(list).getByText('Bracket'));
+    await waitFor(() => expect(transport.requestsOf('openPart').map((r) => r.content)).toEqual(['bracket']));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(title().textContent).toBe('Bracket'));
+    fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    const reopened = await screen.findByRole('list', { name: t('library.list') });
+    expect(within(reopened).getByText('Bracket').closest('li')?.textContent).toContain(t('library.current'));
+    expect(within(reopened).getByText('Gear').closest('li')?.textContent).not.toContain(t('library.current'));
+  });
+
+  it('opens a file from the library, named after the file, and says so when the file cannot be read', async () => {
     const { environment, transport } = renderShell();
     await row(feature('Sketch', 1));
     fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    expect(await screen.findByText(t('library.empty'))).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: t('library.openFile') }));
     await waitFor(() => expect(transport.requestsOf('openPart').map((r) => r.content)).toEqual(['opened file']));
+    await waitFor(() => expect(title().textContent).toBe('opened'));
     environment.opened = { kind: 'unreadable' };
     fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    fireEvent.click(await screen.findByRole('button', { name: t('library.openFile') }));
     expect(await screen.findByText(t('notice.fileUnreadable'))).toBeDefined();
     expect(transport.requestsOf('openPart')).toHaveLength(1);
   });
 
-  it('shows that no 3D view is available without a viewer', () => {
-    renderShell();
-    expect(screen.getByText(t('viewport.missing'))).toBeDefined();
+  it('removes a stored part after asking', async () => {
+    const library = memoryLibrary(() => 0);
+    await library.store('Gear', 'gear', false);
+    const { environment } = renderShell({ library });
+    await row(feature('Sketch', 1));
+    fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    fireEvent.click(await screen.findByRole('button', { name: t('library.remove', { name: 'Gear' }) }));
+    expect(environment.questions).toEqual([t('confirm.removeStored', { name: 'Gear' })]);
+    expect(await screen.findByText(t('library.empty'))).toBeDefined();
+    expect(await library.list()).toEqual([]);
+  });
+
+  it('closes a dialog with Escape, wherever the focus is, and keeps the shortcuts while it is open', async () => {
+    const { transport } = renderShell();
+    await row(feature('Sketch', 1));
+    fireEvent.click(screen.getByRole('button', { name: t('command.openPart') }));
+    await screen.findByRole('dialog');
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(transport.requestsOf('undo')).toEqual([]);
   });
 });
 
@@ -1589,7 +1757,7 @@ function withTests(reports: { tests: PartTestResult[] }[]) {
             return Promise.resolve('{"part":true}');
           },
         },
-        openPart: (content) => app.actions.openPart(content),
+        openPart: (content, test) => app.actions.openPart(content, partName(test)),
         savePart: () => app.actions.savePart(),
       })),
   });

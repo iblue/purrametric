@@ -4,7 +4,7 @@ import '@purrametric/ui/styles.css';
 
 import { keyValueAutosave, safeStorage } from '@purrametric/kernel-client';
 import { createApp } from '@purrametric/store';
-import { browserEnvironment, PART_FILE_EXTENSION, Shell, SPEC_NAMES } from '@purrametric/ui';
+import { browserEnvironment, indexedDbLibrary, PART_FILE_EXTENSION, Shell, SPEC_NAMES } from '@purrametric/ui';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -17,12 +17,17 @@ const root = document.getElementById('app');
 if (!root) {
   throw new Error('index.html has no element #app');
 }
-// The browser's local storage, and its storage of this tab, which outlives a reload of the page.
+// The browser's local storage, and its storage of this tab, which outlives a reload of the page. The user's parts are
+// stored in its IndexedDB.
 const storage = safeStorage(() => window.localStorage);
 const tabStorage = safeStorage(() => window.sessionStorage);
 const app = createApp({
   transport: createTransport(window.location.search, defaultKind(import.meta.env.VITE_KERNEL)),
   storage: keyValueAutosave(storage),
+  library: indexedDbLibrary(
+    () => window.indexedDB,
+    () => Date.now(),
+  ),
   now: () => performance.now(),
   specNames: SPEC_NAMES,
 });

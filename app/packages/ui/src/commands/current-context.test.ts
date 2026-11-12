@@ -1,5 +1,5 @@
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
-import { createApp, createBugReporter } from '@purrametric/store';
+import { createApp, createBugReporter, memoryLibrary } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { SPEC_NAMES } from '../features/registry';
@@ -20,6 +20,7 @@ function context() {
   const app = createApp({
     transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
     storage: null,
+    library: memoryLibrary(() => 0),
     now: () => 0,
     specNames: SPEC_NAMES,
   });

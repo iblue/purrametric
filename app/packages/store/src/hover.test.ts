@@ -99,6 +99,7 @@ function feature(name: number): Revived<FeatureView> {
     spec: { type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false },
     suppressed: false,
     hidden: false,
+    consumedBy: null,
     status: { type: 'ok' },
     warnings: [],
   };

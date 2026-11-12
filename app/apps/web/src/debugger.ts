@@ -16,6 +16,7 @@ import {
   createDebugger,
   createPartTests,
   type Debugger,
+  partName,
   type PartTests,
 } from '@purrametric/store';
 
@@ -65,7 +66,7 @@ export function createDevelopmentPartTests(app: App): PartTests | null {
   }
   return createPartTests({
     client: debugServer(),
-    openPart: (content) => app.actions.openPart(content),
+    openPart: (content, test) => app.actions.openPart(content, partName(test)),
     savePart: () => app.actions.savePart(),
   });
 }

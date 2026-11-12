@@ -1,0 +1,162 @@
+// The part as the user's document in the UI: the file a part is downloaded as, the name a file gives the part it
+// holds, the name an unnamed part is offered, and the flows the commands and dialogs share (storing, renaming,
+// downloading, opening a file), with the questions they ask on the way.
+import { partName, type StoredPart } from '@purrametric/store';
+
+import type { Translate } from '../i18n/i18n';
+import type { CommandContext } from './command';
+
+/**
+ * The extension of part files. The content is the kernel's own format; the extension only lets the file dialog offer
+ * the user's parts.
+ */
+export const PART_FILE_EXTENSION = '.purr';
+
+/**
+ * The characters a file name cannot hold on the common systems: control characters, and those Windows reserves, among
+ * them the separators of paths. The browser makes the rest of a file name safe (e.g. a reserved name of a device).
+ */
+const RESERVED_IN_FILE_NAMES = /[\p{Cc}"*/:<>?\\|]/gu;
+
+/** What stands for a reserved character in a file name. */
+const RESERVED_REPLACEMENT = '_';
+
+/**
+ * The name of the file a part named `name` is downloaded as: the name with the characters a file name cannot hold
+ * replaced, and the extension of part files.
+ *
+ * # Preconditions
+ * `name` is a part name.
+ */
+export function partFileName(name: string): string {
+  return `${name.replace(RESERVED_IN_FILE_NAMES, RESERVED_REPLACEMENT)}${PART_FILE_EXTENSION}`;
+}
+
+/**
+ * The name the file `fileName` gives the part it holds: the file's name without the extension of part files (in any
+ * case); none if nothing is left.
+ *
+ * # Preconditions
+ * None.
+ */
+export function nameOfFile(fileName: string): string | null {
+  const extension = fileName.slice(-PART_FILE_EXTENSION.length).toLowerCase() === PART_FILE_EXTENSION;
+  return partName(extension ? fileName.slice(0, -PART_FILE_EXTENSION.length) : fileName);
+}
+
+/**
+ * The name an unnamed part is offered: the default name with the first number from 1 that no stored part has.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(n) for n stored parts.
+ */
+export function suggestedName(stored: readonly StoredPart[], t: Translate): string {
+  const taken = new Set(stored.map((entry) => entry.name));
+  let number = 1;
+  while (taken.has(t('document.defaultName', { number }))) {
+    number += 1;
+  }
+  return t('document.defaultName', { number });
+}
+
+/**
+ * Tries a change of the library that may replace another part named `name`; if it would, the user is asked, and it is
+ * tried again replacing the other part if the user agrees.
+ */
+async function replacingIfConfirmed<R extends string>(
+  { environment, t }: CommandContext,
+  name: string,
+  attempt: (replace: boolean) => Promise<R | 'taken'>,
+): Promise<R | 'taken'> {
+  const first = await attempt(false);
+  return first === 'taken' && environment.confirm(t('confirm.replaceStored', { name })) ? attempt(true) : first;
+}
+
+/**
+ * Stores the part under `name`, which becomes its name; the user is asked before another part of the name is
+ * replaced. Resolves whether the part is stored now.
+ *
+ * # Preconditions
+ * `name` is a part name.
+ */
+export async function storeUnder(context: CommandContext, name: string): Promise<boolean> {
+  const { app } = context;
+  return (await replacingIfConfirmed(context, name, (replace) => app.actions.storePart(name, replace))) === 'stored';
+}
+
+/**
+ * Renames the part; the user is asked before a stored part renamed so replaces another of the name. Resolves whether
+ * the part has the name now.
+ *
+ * # Preconditions
+ * `name` is a part name.
+ */
+export async function renameTo(context: CommandContext, name: string): Promise<boolean> {
+  const { app } = context;
+  return (await replacingIfConfirmed(context, name, (replace) => app.actions.rename(name, replace))) === 'renamed';
+}
+
+/**
+ * Downloads the part as the file of `name` (see `partFileName`); nothing if the kernel could not write the part.
+ *
+ * # Preconditions
+ * `name` is a part name.
+ */
+export async function downloadAs({ app, environment }: CommandContext, name: string): Promise<void> {
+  const content = await app.actions.savePart();
+  if (content !== null) {
+    environment.saveFile(content, partFileName(name));
+  }
+}
+
+/**
+ * Names an unnamed part and does what it was named for: stores it under the name, or renames it and downloads it.
+ * Resolves whether it was done; it is not if the user kept another stored part of the name, or something failed.
+ *
+ * # Preconditions
+ * `name` is a part name.
+ */
+export async function nameAnd(context: CommandContext, name: string, purpose: 'store' | 'download'): Promise<boolean> {
+  if (purpose === 'store') {
+    return storeUnder(context, name);
+  }
+  if (!(await renameTo(context, name))) {
+    return false;
+  }
+  await downloadAs(context, name);
+  return true;
+}
+
+/**
+ * Opens the dialog that names the unnamed part before it is stored or downloaded (`purpose`), offering a name no
+ * stored part has.
+ *
+ * # Preconditions
+ * None.
+ */
+export async function askName({ app, ui, t }: CommandContext, purpose: 'store' | 'download'): Promise<void> {
+  const stored = (await app.actions.listStored()) ?? [];
+  ui.setState({ partDialog: { kind: 'naming', purpose, suggestion: suggestedName(stored, t) } });
+}
+
+/**
+ * Lets the user choose a part file and opens it, named after the file; tells the user if it could not be read.
+ *
+ * # Preconditions
+ * None.
+ */
+export async function openFromFile({ app, environment }: CommandContext): Promise<void> {
+  const opened = await environment.openFile();
+  switch (opened.kind) {
+    case 'read':
+      return app.actions.openPart(opened.content, nameOfFile(opened.name));
+    case 'unreadable':
+      app.actions.notify('error', { kind: 'fileUnreadable' });
+      return;
+    case 'cancelled':
+      return;
+  }
+}

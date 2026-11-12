@@ -21,6 +21,7 @@ import {
 import { BugReportDialog } from './BugReportDialog';
 import { CommandToolbar } from './CommandToolbar';
 import { ContextMenu } from './ContextMenu';
+import { PartDialogs } from './PartDialogs';
 import { LeftPanel } from './LeftPanel';
 import { SourcePanel } from './SourcePanel';
 import { Splitter } from './Splitter';
@@ -149,6 +150,7 @@ export function Shell({
         <StatusBar />
         <ContextMenu />
         <BugReportDialog />
+        <PartDialogs />
       </div>
     </UiProvider>
   );

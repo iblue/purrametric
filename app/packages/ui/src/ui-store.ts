@@ -1,5 +1,6 @@
 // The state of the UI itself, apart from the application's: the language, the open tabs, the sizes of the panels, the
-// sketcher's tool, the active selection field of a page, menus and editors. Nothing here is sent to the kernel.
+// sketcher's tool, the active selection field of a page, menus, editors and dialogs. Nothing here is sent to the
+// kernel.
 import type { BasePlane } from '@purrametric/protocol';
 import type { Held, SafeStorage } from '@purrametric/store';
 import type { CameraState, DebugHit, DisplayStyle, ScreenPoint, StandardView, Viewer } from '@purrametric/viewer/api';
@@ -49,6 +50,20 @@ export interface ViewSelectorState {
 /** The view selector as it is first shown: the pointer on none of its faces yet. */
 export const VIEW_SELECTOR_SHOWN: ViewSelectorState = { hover: null };
 
+/**
+ * A dialog about the part as the user's document, which takes the keys while it is open: the library of stored parts
+ * to open one from, or the name an unnamed part gets before it is stored or downloaded.
+ */
+export type PartDialog =
+  | { readonly kind: 'library' }
+  | {
+      readonly kind: 'naming';
+      /** What follows once the part has its name. */
+      readonly purpose: 'store' | 'download';
+      /** The name the dialog offers to begin with. */
+      readonly suggestion: string;
+    };
+
 /** What the left column shows on the Debug tab: the debugger, or the part tests. */
 export type DebugColumn = 'debugger' | 'tests';
 
@@ -92,6 +107,8 @@ export interface UiState {
   /** The pointer in the open sketch's coordinates, for the status bar. */
   readonly cursor: readonly [number, number, number] | null;
   readonly menu: ContextMenu | null;
+  /** The open dialog about the part as a document, or none. */
+  readonly partDialog: PartDialog | null;
   /** The view selector while the 3D view shows it, or none; never restored across a reload. */
   readonly viewSelector: ViewSelectorState | null;
   readonly dimension: DimensionEditing | null;
@@ -244,6 +261,7 @@ export function createUiStore(
     massDensity: DEFAULT_DENSITY,
     cursor: null,
     menu: null,
+    partDialog: null,
     viewSelector: null,
     dimension: null,
     viewer: null,

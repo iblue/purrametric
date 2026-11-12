@@ -5,6 +5,7 @@ import { type ErrorView, type FeatureView, PROTOCOL_VERSION, type Request } from
 import { describe, expect, it } from 'vitest';
 
 import { createApp } from './app-store';
+import { memoryLibrary } from './part-library';
 import { createBugReporter, kernelBugsIn } from './bug-reports';
 import { REGION_NAMES } from './held.fixture';
 
@@ -23,6 +24,7 @@ function kernel(capture: boolean) {
     spec: { type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false },
     suppressed: false,
     hidden: false,
+    consumedBy: null,
     status: { type: 'failed', error: error('Internal.InvalidId', [7]) },
     warnings: [],
   };
@@ -77,7 +79,8 @@ function kernel(capture: boolean) {
 async function setup(capture = true, failure: Error | null = null, autosave: string | null = null) {
   const app = createApp({
     transport: new ScriptedTransport(kernel(capture)),
-    storage: { load: () => autosave, save: () => true },
+    storage: { load: () => (autosave === null ? null : { content: autosave, label: null }), save: () => true },
+    library: memoryLibrary(() => 0),
     now: () => 0,
     specNames: REGION_NAMES,
   });

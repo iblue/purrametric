@@ -5,7 +5,17 @@ import { readFile, writeFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { appUrl, choosePreviewMode, expect, moveToFeature, snapshot, startDrag, test } from './fixtures';
+import {
+  appUrl,
+  choosePreviewMode,
+  downloadPart,
+  expect,
+  moveToFeature,
+  openFile,
+  snapshot,
+  startDrag,
+  test,
+} from './fixtures';
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
@@ -66,10 +76,7 @@ test('a chamfer is placed on an edge, measured, swapped, saved, opened, undone a
   await page.goto(appUrl(kernel));
   await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
   const content = await readFile(new URL('../../kernel/parts/extrude/blind/box.part.json', import.meta.url));
-  const chooser = page.waitForEvent('filechooser');
-  page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
-  await (await chooser).setFiles({ name: 'box.purr', mimeType: 'application/json', buffer: content });
+  await openFile(page, { name: 'box.purr', mimeType: 'application/json', buffer: content });
   await expect.poll(async () => (await snapshot(page)).faces).toBe(BOX_FACES);
 
   // Placed on an edge from its context menu.
@@ -126,16 +133,11 @@ test('a chamfer is placed on an edge, measured, swapped, saved, opened, undone a
   const built = await snapshot(page);
   expect(built.features.at(-1)).toMatchObject({ type: 'chamfer', status: 'ok' });
   expect(built.faces).toBe(CHAMFERED_FACES);
-  const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
   const file = testInfo.outputPath('chamfer.purr');
-  await (await download).saveAs(file);
+  await downloadPart(page, file);
   const saved = await readFile(file);
   await writeFile(testInfo.outputPath('chamfer.json'), saved);
-  const reopen = page.waitForEvent('filechooser');
-  page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
-  await (await reopen).setFiles({ name: 'chamfer.purr', mimeType: 'application/json', buffer: saved });
+  await openFile(page, { name: 'chamfer.purr', mimeType: 'application/json', buffer: saved });
   await expect.poll(async () => (await snapshot(page)).features.at(-1)?.type).toBe('chamfer');
   await expect.poll(async () => (await snapshot(page)).faces).toBe(CHAMFERED_FACES);
 
