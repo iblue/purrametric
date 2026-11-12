@@ -122,16 +122,16 @@
       "counters": {
         "BlendSections": 3180,
         "Classifications": 17,
-        "CurveEvaluations": 170585,
+        "CurveEvaluations": 170118,
         "Fits": 79,
-        "MarchingSteps": 146,
-        "NewtonSolves": 6461,
-        "NewtonSteps": 7589,
+        "MarchingSteps": 138,
+        "NewtonSolves": 6495,
+        "NewtonSteps": 7652,
         "NotConverged": 104,
-        "Projections": 1642,
+        "Projections": 1733,
         "QuadratureIntervals": 232,
-        "RootSteps": 523,
-        "SurfaceEvaluations": 29261
+        "RootSteps": 629,
+        "SurfaceEvaluations": 29922
       }
     }
   ]
