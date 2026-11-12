@@ -76,8 +76,9 @@ pub enum Verdict {
 pub enum BandPart {
     /// g crosses zero at `t`, or the range ends at `t` within the band where g is monotone towards zero.
     Crossing {
-        /// The zero of g to the accuracy: |g| < accuracy there, or within the parameter resolution of a change of sign
-        /// of g, so within accuracy / |g′| of the exact zero for a crossing of slope g′; or the end of the range.
+        /// The zero of g to the accuracy, as the root search ends: a place with |g| < accuracy, so within accuracy /
+        /// min |g′| over the zone of the zero of g, or a place within the parameter resolution of a change of sign of
+        /// g; or the end of the range.
         t: f64,
         /// The part of the band that holds the crossing.
         zone: (f64, f64),
@@ -660,8 +661,9 @@ impl Search<'_> {
     }
 
     /// The crossing of a part of the band whose borders lie on both sides, or of a part at an end of the range over
-    /// which g changes its sign: the zero of g in it, to the accuracy ([`Roots::find_in`] with it as the target), so
-    /// within accuracy / |g′| of the exact zero where g crosses with the slope g′.
+    /// which g changes its sign: the zero of g in it, to the accuracy ([`Roots::find_in`] with it as the target). As
+    /// the root search ends, a place with |g| < accuracy, so within accuracy / min |g′| over the zone of the zero of
+    /// g, or a place within the parameter resolution of a change of sign of g.
     fn crossing(&self, g: &impl Fn(f64) -> (f64, f64), zone: (f64, f64)) -> Result<BandPart, BandError> {
         let (a, b) = zone;
         let (va, vb) = (g(a), g(b));
@@ -928,8 +930,9 @@ mod tests {
         let BandPart::Crossing { t, zone } = parts[0] else {
             panic!("{parts:?}")
         };
-        // The root search of the crossing ends where |g| < accuracy: at a crossing of slope g′ a place within
-        // accuracy / g′ of the zero, here g′(½) = ε.
+        // The root search of the crossing ends at a place with |g| < accuracy, within accuracy / min |g′| over the
+        // zone of the zero, or within the parameter resolution of a change of sign of g. Here g′ ≥ ε over the whole
+        // range, so the first lies within accuracy / ε of the zero, and the resolution is far below that.
         let reach = bounds(tau).accuracy / eps;
         assert!((t - 0.5).abs() < reach, "{parts:?}");
         for border in [zone.0, zone.1] {

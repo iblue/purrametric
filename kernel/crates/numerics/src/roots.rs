@@ -18,9 +18,13 @@ use crate::linalg::max_abs;
 use crate::math::sqrt;
 use crate::solve::SolveError;
 
-/// Most steps of [`Roots::find_in`]. At least every ([`NEWTON_STEPS_UNHALVED`] + 1)-th step halves the bracket (see
-/// there), and about 60 halvings bring an interval as wide as the model space down to the parameter resolution; 256
-/// steps cover that (240 for 60 halvings).
+/// Most steps of [`Roots::find_in`]: 256. At least every ([`NEWTON_STEPS_UNHALVED`] + 1)-th step halves the bracket,
+/// so h halvings down to the parameter resolution take at most 1 + 4h steps (`# Cost` there), and 256 steps cover
+/// h ≤ 63: a bracket up to 2⁶³ times the parameter resolution at its point nearest 0, for a bracket about 0 up to
+/// 2⁶³ · [`PARAMETER_RESOLUTION`] ≈ 9.2 · 10⁶, about nine times the width 2 · [`MODEL_EXTENT`](crate::MODEL_EXTENT)
+/// of the model space (which takes 60 halvings, 241 steps). Beyond, a derivative that sends every Newton step to a
+/// probe may use up the steps before the bracket reaches the resolution, and the search fails; bisection alone still
+/// converges there.
 pub const ROOT_MAX_STEPS: usize = 256;
 
 /// Factor by which the bracket of [`Roots::find_in`] shrinks for a halving. One half: bisection alone achieves it.
@@ -73,15 +77,17 @@ impl Roots {
     /// A root of `f` in [a, b], where f(a) and f(b) have different signs. `f` returns value and derivative.
     ///
     /// Newton from the ends of the bracket, safeguarded by bisection. Each end keeps the value and the derivative of
-    /// f there, and the next step is the Newton step from the end that it puts nearer the root (the shorter step) or,
-    /// where that step leaves the bracket, the one from the other end. A Newton step that lands within [`PROBE_SHARE`] times the parameter
-    /// resolution of an end of the bracket (a step shorter than that from its end, or one onto the other end) goes to
-    /// that distance inside from that end instead, a probe: where f changes its sign there, the bracket of end and
-    /// probe is within the resolution; otherwise the probe is the new end, nearer the root. Where both
-    /// steps leave the bracket, or after [`NEWTON_STEPS_UNHALVED`] steps in a row that did not halve it, the bracket
-    /// is halved. Done when |f(x)| < `target`, f(x) = 0, or the bracket is within the parameter resolution
-    /// ([`same_parameter`]); it thereby converges for every continuous `f`. The search starts at the end with the
-    /// smaller |f|.
+    /// f there, and the next step is the Newton step from the end that it puts nearer the root (the shorter step
+    /// |f / f′|) or, where that step leaves the bracket, the one from the other end. A Newton step that lands within
+    /// [`PROBE_SHARE`] times the parameter resolution of an end of the bracket, on either side of it (a step shorter
+    /// than that from its end, or one onto or just beyond the other end), goes to that distance inside from that end
+    /// instead, a probe: where f changes its sign there, the bracket of end and probe is within the resolution;
+    /// otherwise the probe is the new end, nearer the root. Not a probe, and no step from that end, is the step that
+    /// repeats the last one: from the end the last evaluation did not move onto the end it did move. Where no step
+    /// lands in the bracket, or after [`NEWTON_STEPS_UNHALVED`] steps in a row that did not halve it, the bracket is
+    /// halved. Done when |f(x)| < `target`, f(x) = 0, or the bracket is within the parameter resolution
+    /// ([`same_parameter`]); it thereby converges for every `f` without NaN, within [`ROOT_MAX_STEPS`] up to the
+    /// width given there. The search starts at the end with the smaller |f|.
     ///
     /// The root is a change of sign of f as evaluated, not of the exact f: where f vanishes over an interval up to
     /// its rounding (a distance that stays zero beyond a rim, say), the signs of its values there are rounding, and
@@ -93,12 +99,12 @@ impl Roots {
     /// end down to the resolution, some 40 steps instead of 5, and whether a root cost 5 or 43 steps was decided by the
     /// rounding of f at it. A floor of noise below which |f| counts as zero would need a model of the rounding of every
     /// `f`; the probe needs none: the length of the Newton step against the parameter resolution, and the change of
-    /// sign proves the root in the bracket that is returned. Over the 536 part tests the steps of the root search fell
-    /// by half (2 537 688 to 1 279 068). Rejected: the Newton step from the latest iterate, as before, which after a
-    /// halving steps from the middle, far from the root, and saved a fifth instead of half; from the better end alone,
-    /// without the step of the other end where that of the better one leaves the bracket, which halves where the other
-    /// end would land inside (measured with the end of the smaller |f| as the better one: 17 part tests over their
-    /// counters against 7).
+    /// sign proves the root in the bracket that is returned. Over the part tests the steps of the root search fell by
+    /// half. Rejected: the Newton step from the latest iterate, as before, which after a halving steps from the
+    /// middle, far from the root, and saved a fifth instead of half; from the better end alone, without the step of
+    /// the other end where that of the better one leaves the bracket, which halves where the other end would land
+    /// inside (measured with the end of the smaller |f| as the better one: 17 part tests over their counters against
+    /// 7).
     ///
     /// Decision: a few Newton steps without a halving of the bracket, not one. Newton that approaches a root from one
     /// side leaves the far end of the bracket where it is, so the bracket shrinks by little while the steps converge
@@ -112,8 +118,8 @@ impl Roots {
     ///
     /// # Parameters
     /// - `f`: the function; returns f(t) and f'(t) at t. The derivative only proposes Newton steps: an approximation,
-    ///   or one that is off or 0, costs steps up to the halving at least every ([`NEWTON_STEPS_UNHALVED`] + 1)-th step
-    ///   (so at most that many times the steps of bisection alone), never correctness.
+    ///   or one that is off, 0, of the wrong sign or NaN, costs steps up to the bound under `# Cost`, never
+    ///   correctness.
     /// - `a`: the lower end of the bracket.
     /// - `b`: the upper end of the bracket, with a sign of f opposite to that at `a`.
     /// - `target`: the size of |f| that counts as zero, in the unit of f.
@@ -121,20 +127,27 @@ impl Roots {
     /// # Returns
     /// The root in [a, b]: a parameter with |f| < `target` or f = 0; otherwise a point of a bracket no wider than the
     /// parameter resolution over which f changes its sign, so within the resolution of that change of sign: the
-    /// Newton estimate from its end with the smaller |f| where it lies in the bracket, else that end. It may be `a`
-    /// or `b` where the root lies within the resolution of it.
+    /// Newton estimate from its better end (the one with the shorter Newton step |f / f′|) where it lies in the
+    /// bracket, else that end. It may be `a` or `b` where the root lies within the resolution of it; where [a, b] is
+    /// within the resolution already, it is that estimate from the better of `a` and `b`, without an evaluation.
     ///
     /// # Preconditions
     /// a < b, both finite; f(a) and f(b) are not NaN and have different signs, or one of them is 0; `target` ≥ 0.
     ///
     /// # Errors
-    /// [`SolveError::NotConverged`] only if `f` returns NaN or the bracket is wider than the parameter resolution
-    /// after [`ROOT_MAX_STEPS`] steps (an interval far wider than the model space).
+    /// [`SolveError::NotConverged`] only if `f` returns NaN as a value, or if the bracket is still wider than the
+    /// parameter resolution after [`ROOT_MAX_STEPS`] steps, which the bound under `# Cost` excludes for h ≤ 63: up to
+    /// about 9.2 · 10⁶ for a bracket about 0, nine times the width of the model space (see [`ROOT_MAX_STEPS`]).
     ///
     /// # Cost
-    /// One evaluation of `f` per step, no allocation. Where Newton converges to the root from the start, the steps
-    /// until its step is shorter than the resolution, one halving per [`NEWTON_STEPS_UNHALVED`] of them that did not
-    /// halve the bracket, and one probe, whatever the rounding of f at the root; at most [`ROOT_MAX_STEPS`].
+    /// One evaluation of `f` per step after the first, no allocation. At most 1 + ([`NEWTON_STEPS_UNHALVED`] + 1) · h
+    /// steps, whatever f and its derivative, where h = ⌈log₂((b − a) / R)⌉ is the number of halvings that take [a, b]
+    /// down to R, the parameter resolution at the point of [a, b] nearest 0: at least every
+    /// ([`NEWTON_STEPS_UNHALVED`] + 1)-th step halves the bracket. The bound is against the halvings, not against
+    /// bisection run on the same f: bisection that meets f = 0 or |f| < `target` by chance ends there, so (t − 0.5)³ on
+    /// [0, 1] costs it one step and Newton with the exact derivative 90. Where Newton converges to the root from the
+    /// start, the steps until its step is shorter than the resolution, one halving per [`NEWTON_STEPS_UNHALVED`] of
+    /// them that did not halve the bracket, and one probe, whatever the rounding of f at the root.
     ///
     /// # Examples
     /// ```
@@ -843,6 +856,7 @@ fn split_half(c: &[f64]) -> (Vec<f64>, Vec<f64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::MODEL_EXTENT;
     use crate::math::{cos, sin};
 
     fn close(a: &[f64], b: &[f64], tol: f64) -> bool {
@@ -904,7 +918,8 @@ mod tests {
     /// A function of one variable with its derivative, as [`Roots::find_in`] takes it.
     type Function<'a> = &'a dyn Fn(f64) -> (f64, f64);
 
-    /// The number of evaluations of `f` by [`Roots::find_in`] on [a, b] with target 0 beside the two ends, and the root.
+    /// The number of evaluations of `f` by [`Roots::find_in`] on [a, b] with target 0 beside the two ends, and the
+    /// root.
     fn evaluations(f: impl Fn(f64) -> (f64, f64), a: f64, b: f64) -> (usize, f64) {
         let calls = std::cell::Cell::new(0);
         let root = Roots::find_in(
@@ -920,8 +935,30 @@ mod tests {
         (calls.get() - 2, root)
     }
 
+    /// The halvings that take [a, b] down to the parameter resolution at its point nearest 0: ⌈log₂((b − a) / R)⌉.
+    fn halvings(a: f64, b: f64) -> usize {
+        let nearest = if a <= 0.0 && b >= 0.0 {
+            0.0
+        } else {
+            a.abs().min(b.abs())
+        };
+        let resolution = parameter_resolution_at(nearest);
+        let (mut width, mut halvings) = (b - a, 0);
+        while width > resolution {
+            width *= BRACKET_SHRINK;
+            halvings += 1;
+        }
+        halvings
+    }
+
+    /// The most evaluations of f inside [a, b] that the contract of [`Roots::find_in`] allows, whatever f and its
+    /// derivative: ([`NEWTON_STEPS_UNHALVED`] + 1) per halving of the bracket down to the resolution.
+    fn bound_of_the_halvings(a: f64, b: f64) -> usize {
+        (NEWTON_STEPS_UNHALVED + 1) * halvings(a, b)
+    }
+
     #[test]
-    fn a_root_newton_approaches_from_one_side_costs_the_same_steps_whatever_its_rounding() {
+    fn a_root_newton_approaches_from_one_side_costs_at_most_a_few_evaluations_whatever_its_rounding() {
         // t² − c with c 10⁻⁷ apart and a few ulp apart, with the same bracket: the same iterates up to the rounding,
         // which decides whether f at the root is exactly 0. Newton from the lower end jumps beyond the root and
         // approaches it from above, the convex side, leaving the lower end of the bracket where it is.
@@ -985,9 +1022,10 @@ mod tests {
 
     /// The Newton steps with their probe against the general case without them: bisection alone, which a derivative
     /// of 0 forces (no Newton step lands in the bracket). Each lies within the resolution of the root, so the two
-    /// within the sum of their resolutions. At a simple root Newton takes no more steps; at a root of multiplicity m
-    /// it converges only linearly, by (m − 1)/m per step, slower than bisection, and the halving at least every
-    /// ([`NEWTON_STEPS_UNHALVED`] + 1)-th step bounds its steps by that many times those of bisection.
+    /// within the sum of their resolutions. At these simple roots Newton takes no more steps; at a root of
+    /// multiplicity m it converges only linearly, by (m − 1)/m per step, slower than bisection, and the halving at
+    /// least every ([`NEWTON_STEPS_UNHALVED`] + 1)-th step bounds its steps by that many per halving down to the
+    /// resolution.
     #[test]
     fn newton_with_its_probe_agrees_with_bisection_alone() {
         let functions: [(Function, f64, f64, bool); 5] = [
@@ -1013,7 +1051,7 @@ mod tests {
             let bound = if simple {
                 bisection_steps
             } else {
-                (NEWTON_STEPS_UNHALVED + 1) * bisection_steps
+                bound_of_the_halvings(a, b)
             };
             assert!(
                 newton_steps <= bound,
@@ -1054,31 +1092,210 @@ mod tests {
         assert!(n <= KINK_EVALUATIONS, "{n} evaluations");
     }
 
-    /// Ratios of the slope of f to the derivative that the caller gives: 3, where the Newton step overshoots the root
-    /// by twice its distance, the farthest short of leaving a bracket about the root, and 5.4, as in a part test (the
-    /// slope of a distance along a curve, with an approximation of its own derivative).
-    const DERIVATIVE_SHORTFALLS: [f64; 2] = [3.0, 5.4];
-
-    /// Times the evaluations of bisection alone that a search with such a derivative may take: 2. Every other step
-    /// is a Newton step that moves an end across the root, the halvings do the rest; the repeated step taken as a probe
-    /// took 2.8 times.
-    const OFF_DERIVATIVE_FACTOR: usize = 2;
+    /// Ratios of the slope of f to the derivative that the caller gives: a tenth and a half (too steep), 1.79 (the
+    /// worst ratio to bisection over random brackets of a linear f, 2.98 times), 2 and 3, where the Newton step
+    /// overshoots the root by up to twice its distance, the farthest short of leaving a bracket about the root, 5.4,
+    /// as in a part test (the slope of a distance along a curve, with an approximation of its own derivative), 10, and
+    /// −3, a derivative of the wrong sign.
+    const DERIVATIVE_SHORTFALLS: [f64; 8] = [0.1, 0.5, 1.792_876_370_575_679_4, 2.0, 3.0, 5.4, 10.0, -3.0];
 
     #[test]
-    fn a_derivative_far_off_the_slope_costs_at_most_twice_bisection() {
-        // The Newton steps overshoot the root and land on the end the step before made; that step repeated is no
-        // probe. The bracket and the root of the part test.
-        let (root, slope) = (-0.35753903788218905, 8.9);
-        let (a, b) = (-0.3717474376909085, -0.34328313103626756);
-        for shortfall in DERIVATIVE_SHORTFALLS {
-            let f = |t: f64| (slope * (t - root), slope / shortfall);
-            let (n, found) = evaluations(f, a, b);
-            let (bisection, _) = evaluations(|t| (f(t).0, 0.0), a, b);
-            assert!(same_parameter(found, root), "{found} at {shortfall}");
+    fn a_derivative_off_the_slope_costs_at_most_the_bound_of_the_halvings() {
+        // The Newton steps land short of the root or overshoot it, onto the end the step before made; that step
+        // repeated is no probe. The bracket and the root of the part test with the shortfall 5.4, and the bracket of
+        // the worst ratio to bisection (119 against 40 evaluations at the shortfall 1.79), each with the slope of f
+        // there.
+        let cases = [
+            (
+                -0.371_747_437_690_908_5,
+                -0.343_283_131_036_267_56,
+                -0.357_539_037_882_189_05,
+                8.9,
+            ),
+            (
+                -0.472_162_910_055_605_73,
+                0.855_249_028_811_072_3,
+                0.270_389_368_031_601_3,
+                1.0,
+            ),
+        ];
+        for (a, b, root, slope) in cases {
+            for shortfall in DERIVATIVE_SHORTFALLS {
+                let f = |t: f64| (slope * (t - root), slope / shortfall);
+                let (n, found) = evaluations(f, a, b);
+                assert!(same_parameter(found, root), "{found} at {shortfall}");
+                assert!(
+                    n <= bound_of_the_halvings(a, b),
+                    "{n} evaluations against {} at {shortfall}",
+                    bound_of_the_halvings(a, b)
+                );
+            }
+        }
+    }
+
+    /// A derivative so steep that every Newton step from an end lands within the resolution of it and becomes a
+    /// probe: the most steps a derivative can cost, a probe for each, up to the halvings.
+    const ADVERSE_DERIVATIVE: f64 = 1e300;
+
+    #[test]
+    fn an_adverse_derivative_costs_at_most_the_bound_of_the_halvings() {
+        // Every probe moves an end by half the resolution; after three of them the bracket halves. On [0, 1] that
+        // takes 153 evaluations, against 4 · 40 = 160 by the bound; over the whole model space 231 against 240.
+        for (a, b, root) in [(0.0, 1.0, 0.3), (-MODEL_EXTENT, MODEL_EXTENT, 1e-3)] {
+            let (n, found) = evaluations(|t| (t - root, ADVERSE_DERIVATIVE), a, b);
+            assert!(same_parameter(found, root), "{found} for {root}");
+            assert!(n <= bound_of_the_halvings(a, b), "{n} evaluations on [{a}, {b}]");
+        }
+    }
+
+    #[test]
+    fn the_most_steps_cover_a_bracket_up_to_two_to_the_sixty_third_resolutions() {
+        // 1 + 4h steps for h halvings: 256 cover h = 63, not 64; the model space takes 60.
+        let steps = |halvings: usize| 1 + (NEWTON_STEPS_UNHALVED + 1) * halvings;
+        assert!(steps(halvings(-MODEL_EXTENT, MODEL_EXTENT)) <= ROOT_MAX_STEPS);
+        let reach = (1_u64 << 63) as f64 * PARAMETER_RESOLUTION;
+        assert_eq!(halvings(-reach / 2.0, reach / 2.0), 63);
+        assert!(steps(63) <= ROOT_MAX_STEPS && steps(64) > ROOT_MAX_STEPS);
+    }
+
+    #[test]
+    fn a_bracket_within_the_resolution_returns_its_estimate_without_an_evaluation() {
+        // [1, 1 + 0.5 · 10⁻¹²] is within the resolution at 1: the Newton estimate from the better end, which lies in
+        // it.
+        let root = 1.0 + 0.2e-12;
+        let calls = std::cell::Cell::new(0);
+        let f = |t: f64| {
+            calls.set(calls.get() + 1);
+            (t - root, 1.0)
+        };
+        let (a, b) = (1.0, 1.0 + 0.5e-12);
+        let found = Roots::find_in_from(f, (a, (a - root, 1.0)), (b, (b - root, 1.0)), 0.0).expect("converges");
+        assert_eq!(calls.get(), 0, "no evaluation");
+        assert!((a..=b).contains(&found) && same_parameter(found, root), "{found}");
+    }
+
+    #[test]
+    fn a_derivative_that_is_nan_costs_what_a_derivative_of_zero_does() {
+        // No Newton step is a number: bisection alone, the same evaluations and the same root as with f′ = 0; also
+        // where only every other derivative is NaN, within the bound of the halvings.
+        let (a, b, root) = (0.0, 1.0, 0.3);
+        let (n, found) = evaluations(|t| (t - root, f64::NAN), a, b);
+        assert_eq!((n, found), evaluations(|t| (t - root, 0.0), a, b));
+        assert!(same_parameter(found, root), "{found}");
+        let calls = std::cell::Cell::new(0);
+        let (n, found) = evaluations(
+            |t| {
+                calls.set(calls.get() + 1);
+                (t - root, if calls.get() % 2 == 0 { f64::NAN } else { 1.0 / 3.0 })
+            },
+            a,
+            b,
+        );
+        assert!(
+            same_parameter(found, root) && n <= bound_of_the_halvings(a, b),
+            "{found} after {n}"
+        );
+    }
+
+    /// Size of the values of rounding noise about 0 in the test of a change of sign as evaluated.
+    const NOISE: f64 = 1e-30;
+
+    /// The evaluations of f by [`Roots::find_in`] on [a, b] with target 0, the two ends first, and the root.
+    fn evaluated(f: impl Fn(f64) -> (f64, f64), a: f64, b: f64) -> (Vec<(f64, f64)>, f64) {
+        let log = std::cell::RefCell::new(Vec::new());
+        let root = Roots::find_in(
+            |t| {
+                let v = f(t);
+                log.borrow_mut().push((t, v.0));
+                v
+            },
+            a,
+            b,
+            0.0,
+        )
+        .expect("converges");
+        (log.into_inner(), root)
+    }
+
+    /// True if two evaluated places within the parameter resolution of each other, with values of opposite signs,
+    /// enclose `found`: the change of sign of f as evaluated that [`Roots::find_in`] returns.
+    fn at_an_evaluated_change_of_sign(log: &[(f64, f64)], found: f64) -> bool {
+        log.iter().any(|&(l, fl)| {
+            log.iter()
+                .any(|&(u, fu)| l <= found && found <= u && same_parameter(l, u) && Roots::brackets(fl, fu))
+        })
+    }
+
+    #[test]
+    fn the_root_is_a_change_of_sign_of_f_as_evaluated_where_f_jumps_or_is_noise() {
+        // A jump at 0.3 without a zero, with a derivative of 0 and with one that sends Newton out of the bracket; and
+        // f that is noise of either sign over [0.2, 0.4], linear beyond: the root is some change of sign in the noise.
+        let jump = |slope: f64| move |t: f64| (if t < 0.3 { -1.0 } else { 1.0 }, slope);
+        for slope in [0.0, 1.0] {
+            let (log, found) = evaluated(jump(slope), 0.0, 1.0);
+            assert!(same_parameter(found, 0.3), "{found}");
+            assert!(at_an_evaluated_change_of_sign(&log, found), "{found}: {log:?}");
+        }
+        let noisy = |t: f64| {
+            let value = if t < 0.2 {
+                t - 0.2
+            } else if t > 0.4 {
+                t - 0.4
+            } else if t.to_bits().is_multiple_of(2) {
+                NOISE
+            } else {
+                -NOISE
+            };
+            (value, 1.0)
+        };
+        let (log, found) = evaluated(noisy, 0.0, 1.0);
+        assert!((0.2..=0.4).contains(&found), "{found}");
+        assert!(at_an_evaluated_change_of_sign(&log, found), "{found}: {log:?}");
+    }
+
+    /// Evaluations inside the bracket where the Newton step from an end lands just beyond it: the probe inside, which
+    /// brackets the root against the end.
+    const OUTSIDE_PROBE_EVALUATIONS: usize = 1;
+
+    #[test]
+    fn a_newton_step_just_beyond_an_end_becomes_the_probe_inside_it() {
+        // A root a fifth of the resolution inside an end and a derivative of the wrong sign: the step from that end
+        // lands a fifth of the resolution beyond it, within the zone of the end but outside the bracket; the step
+        // from the other end leaves the bracket far.
+        let (a, b) = (1.0, 4.0);
+        for root in [
+            a + 0.2 * parameter_resolution_at(a),
+            b - 0.2 * parameter_resolution_at(b),
+        ] {
+            let (n, found) = evaluations(|t| (t - root, -1.0), a, b);
             assert!(
-                n <= OFF_DERIVATIVE_FACTOR * bisection,
-                "{n} evaluations against {bisection} by bisection at {shortfall}"
+                (a..=b).contains(&found) && same_parameter(found, root),
+                "{found} for {root}"
             );
+            assert!(n <= OUTSIDE_PROBE_EVALUATIONS, "{n} evaluations for {root}");
+        }
+    }
+
+    #[test]
+    fn roots_at_large_parameters_and_in_a_bracket_about_zero_lie_within_the_resolution() {
+        // The resolution is relative at 10⁵ to 10⁶; a bracket as wide as the model space about 0 takes 60 halvings.
+        // With the exact derivative and with bisection alone.
+        let cases = [
+            (1e5, 1e6, 123_456.789),
+            (1e5, 1e6, 999_999.5),
+            (1e5, 1e6, 100_000.25),
+            (-MODEL_EXTENT, MODEL_EXTENT, 1e-3),
+            (-MODEL_EXTENT, MODEL_EXTENT, -271_828.182_8),
+        ];
+        for (a, b, root) in cases {
+            for slope in [1.0, 0.0] {
+                let (n, found) = evaluations(|t| (t - root, slope), a, b);
+                assert!(same_parameter(found, root), "{found} for {root} with f′ = {slope}");
+                assert!(
+                    n <= bound_of_the_halvings(a, b),
+                    "{n} evaluations for {root} with f′ = {slope}"
+                );
+            }
         }
     }
 
