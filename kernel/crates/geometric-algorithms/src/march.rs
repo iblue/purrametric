@@ -96,10 +96,11 @@ use pm_geometry::{
     periods_up_to, polynomial, power_form, representative_from,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS, LINEAR_RESOLUTION,
-    MIN_FEATURE_FACTOR, MODEL_EXTENT, NEWTON_MAX_STEPS, Newton, PARAMETER_RESOLUTION, Range, SolveError, Vec2, Vec3,
-    VectorSpace, asin, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, is_sliver,
-    larger_exact, largest_exact, same_parameter, sin, smaller_exact, total_order_key,
+    ANGULAR_RESOLUTION, BernsteinBound, Box2, CORRECTOR_TARGET, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS,
+    LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, NEWTON_MAX_STEPS, Newton, PARAMETER_RESOLUTION, Range,
+    SolveError, Vec2, Vec3, VectorSpace, asin, bernstein_within, clamp_exact, classify, compare_exact,
+    compare_parameters, compare_with_tolerance, is_sliver, larger_exact, largest_exact, parameter_resolution_at,
+    same_parameter, sin, smaller_exact, total_order_key,
 };
 
 /// The turn of the tangent a step of tracing aims at, in rad: θ in the step width h = θ / |κ|. The predictor of second
@@ -2768,6 +2769,12 @@ impl TracedBranch {
     /// within a zone of touch). Where an exact point between two nodes cannot be found, the pieces end at the node
     /// before it in the direction of travel, and the flag says so; empty where not even one piece is left.
     ///
+    /// A piece is refined the same way, before its deviation is measured, where its curve in a parameter plane is not
+    /// proven to lie in the domain of the surface ([`lies_in_domains`]): the deviation evaluates both surfaces at the
+    /// middle of the piece, and an evaluation beyond an end of the domain is a violated precondition. The nodes lie in
+    /// it, held by the corrector; between them the quintic can reach beyond an end its true curve touches from within,
+    /// by its error. The data keep their bits wherever the pieces lie within: they are proven, not changed.
+    ///
     /// Decision: the curve ends where its exact points end, not at the start of the chunk. A branch with a curvature
     /// that vanishes (on a sweep surface of a line twisted along a straight spine, running off from the spine) takes
     /// steps up to the model extent, so that the nodes of one chunk reach far beyond the faces where the branch is
@@ -2795,6 +2802,7 @@ impl TracedBranch {
         let mut done = vec![nodes[i]];
         let mut pending = vec![nodes[i + 1]];
         let mut errors = Vec::new();
+        let domains = [&self.pair.a, &self.pair.b].map(|s| s.held_at_ends(Box2::unbounded()));
         let mut cut = false;
         // The pieces end before the end of the span, at a point where the tangent reverses.
         let mut ends_early = false;
@@ -2815,19 +2823,11 @@ impl TracedBranch {
                 a: exact.uv_a,
                 b: exact.uv_b,
             };
-            let deviation = self.deviation(interpolated, joint);
-            // A deviation at the accuracy has met it, and the refinement of the piece ends there; the shortest piece
-            // is a bound of the march. Both bounds are the decision, no measurement at their edge.
-            if compare_exact(
-                deviation,
-                FIT_ACCURACY,
-                "a deviation against the accuracy it is to meet: a deviation at it has met it",
-            ) == Ordering::Greater
-                && compare_exact(
-                    n1.t - n0.t,
-                    2.0 * MARCH_MIN_STEP,
-                    "the length of a piece against the bound of the refinement",
-                ) == Ordering::Greater
+            // Measured only on a piece proven to lie in the domains of the surfaces.
+            let deviation =
+                lies_in_domains(&piece_points(&n0, &n1), &domains).then(|| self.deviation(interpolated, joint));
+            let verdict = piece_verdict(deviation, n1.t - n0.t);
+            if matches!(verdict, PieceVerdict::Refined)
                 && let Some(node) = self.pair.node(exact, middle)
             {
                 // A node whose tangent turns against those of the piece lies beyond a point where n_a × n_b reverses:
@@ -2848,6 +2848,17 @@ impl TracedBranch {
                 pending.push(node);
                 continue;
             }
+            // A piece to be refined without a node there is taken as at the shortest step: accepted with its
+            // deviation where it has one, otherwise the end of the pieces.
+            let accepted = match verdict {
+                PieceVerdict::Accepted(d) => Some(d),
+                PieceVerdict::Refined => deviation,
+                PieceVerdict::Ended => None,
+            };
+            let Some(deviation) = accepted else {
+                cut = true;
+                break;
+            };
             let gap = self.pair.b.eval(exact.uv_b.x, exact.uv_b.y).dist(exact.position);
             errors.push(deviation + gap);
             assert_advances(&from, &to, direction.sign());
@@ -3335,6 +3346,71 @@ impl Mul<f64> for Joint {
 /// The number of Bézier points of a piece of the guide between two nodes ([`GuideNode::uv_piece`]): those of a
 /// quintic piece.
 pub const GUIDE_PIECE_POINTS: usize = PIECE_POINTS;
+
+/// What [`TracedBranch::refine`] does with a piece between two nodes.
+#[derive(Clone, Copy, Debug)]
+enum PieceVerdict {
+    /// The piece is part of the curve, with its deviation.
+    Accepted(f64),
+    /// A node at the exact point in its middle splits it.
+    Refined,
+    /// The pieces end at the node before it.
+    Ended,
+}
+
+/// The verdict on a piece of the length `length` (in t) with the deviation `deviation` at its middle, empty where its
+/// curves are not proven to lie in the domains of the surfaces ([`lies_in_domains`]), whose deviation is therefore not
+/// measured. A deviation at [`FIT_ACCURACY`] has met it, and the refinement of the piece ends there; the shortest
+/// piece, twice [`MARCH_MIN_STEP`], is a bound of the march. Both bounds are the decision, no measurement at their
+/// edge. A piece at the shortest step between nodes held in the domains whose curve still leaves one beyond the
+/// resolution is no error of the interpolation but a place where the data of its nodes do not fit together: the pieces
+/// end at the node before it, as where an exact point cannot be found ([`DomainLimit::Singular`] at the end of the
+/// reach).
+fn piece_verdict(deviation: Option<f64>, length: f64) -> PieceVerdict {
+    let met = deviation.is_some_and(|d| {
+        compare_exact(
+            d,
+            FIT_ACCURACY,
+            "a deviation against the accuracy it is to meet: a deviation at it has met it",
+        ) != Ordering::Greater
+    });
+    let longer = compare_exact(
+        length,
+        2.0 * MARCH_MIN_STEP,
+        "the length of a piece against the bound of the refinement",
+    ) == Ordering::Greater;
+    match (deviation, met || !longer) {
+        (_, false) => PieceVerdict::Refined,
+        (Some(d), true) => PieceVerdict::Accepted(d),
+        (None, true) => PieceVerdict::Ended,
+    }
+}
+
+/// True if the curves in the parameter planes of a and b of the piece with the Bézier points `points` lie in the
+/// domains `domains` of a and b ([`Surface::held_at_ends`]), each end within the parameter resolution there: every
+/// coordinate of the points within it proves it at once (the curve lies in the hull of its points); otherwise the
+/// coordinate that reaches beyond is bounded as a polynomial ([`bernstein_within`]). False where a curve reaches beyond
+/// by more, or where the bound decides nothing within the rounding of the resolution. An end at infinity, of a
+/// surface without one there, costs nothing.
+///
+/// # Cost
+/// Up to eight comparisons per Bézier point; a bound of one quintic where a hull reaches beyond, about a dozen halvings
+/// near a touch of the end.
+fn lies_in_domains(points: &Coefficients<Joint>, domains: &[Box2; 2]) -> bool {
+    domains.iter().enumerate().all(|(side, domain)| {
+        (0..2).all(|axis| {
+            let coordinate: [f64; PIECE_POINTS] = points.map(|p| if side == 0 { p.a } else { p.b }.component(axis));
+            let below = |end: f64, values: [f64; PIECE_POINTS]| {
+                !end.is_finite()
+                    || matches!(
+                        bernstein_within(&values, end + parameter_resolution_at(end)),
+                        BernsteinBound::Within
+                    )
+            };
+            below(domain.max.component(axis), coordinate) && below(-domain.min.component(axis), coordinate.map(|x| -x))
+        })
+    })
+}
 
 /// The Bézier points of the quintic piece between two nodes over s ∈ [0, 1] (t from `n0.t` to `n1.t`): the point and
 /// both points in the parameter planes after Hermite from their values and their first and second derivatives at both

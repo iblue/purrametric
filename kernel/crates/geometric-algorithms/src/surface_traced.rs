@@ -8945,4 +8945,50 @@ mod tests {
         assert_eq!(counters.get(pm_trace::Counter::SubdivisionPairs), 1);
         assert_eq!(counters.get(pm_trace::Counter::NewtonSolves), 0, "no rim was searched");
     }
+
+    /// How near the cuts of [`a_cut_that_touches_the_end_of_the_data_of_a_blend_from_within_lies_in_them`] come to the
+    /// end u = 0 of the data, from a hundredth of a micrometre down to a touch.
+    const GAPS_TO_THE_END: [f64; 5] = [1e-5, 1e-7, 1e-9, 1e-11, 0.0];
+
+    /// Places at which a curve in the parameter plane is evaluated on its surface.
+    const PLACES_ON_THE_SURFACE: usize = 4000;
+
+    #[test]
+    fn a_cut_that_touches_the_end_of_the_data_of_a_blend_from_within_lies_in_them() {
+        // The round of radius 2 about the line y = 2, z = 8 with data over u in [0, 10], cut by a plane whose cut has
+        // u = gap + 1 + cos(θ + π/4) along the cross section, least at θ = 3π/4 in the middle of the round: the cut
+        // runs within the data and touches their end u = 0 at gap = 0. Its quintic pieces have Bézier points up to
+        // 4·10⁻⁴ beyond the end while their curve stays within; proven so, they are taken as they are, with the
+        // deviation of the cut, and every point of the curve on the blend is one the blend evaluates.
+        let blend = crate::surface_test_support::box_blend_without_window();
+        let alpha = 1.0 / (2.0 * std::f64::consts::SQRT_2);
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.0, -3.0), Vec2::new(10.0, 3.0)),
+            uv_b: Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0)),
+            space: Box3::new(Vec3::new(-20.0, -20.0, -20.0), Vec3::new(20.0, 20.0, 20.0)),
+        };
+        for gap in GAPS_TO_THE_END {
+            let plane = Surface::Plane(Plane::new(frame(
+                Vec3::new(1.0 + gap + 6.0 * alpha, 0.0, 0.0),
+                Vec3::new(1.0, -alpha, alpha).normalized().expect("not zero"),
+            )));
+            let x = blend
+                .intersect(&plane, &region, &Hints::default(), TOL)
+                .expect("a transversal cut");
+            let [cut] = x.branches.as_slice() else {
+                panic!("one cut at {gap}, got {}", x.branches.len());
+            };
+            assert!(cut.deviation <= TOL, "{gap}: {}", cut.deviation);
+            for k in 0..=PLACES_ON_THE_SURFACE {
+                let t = cut.t0 + (cut.t1 - cut.t0) * k as f64 / PLACES_ON_THE_SURFACE as f64;
+                let uv = cut.pcurve_a.eval(t);
+                assert!(
+                    uv.x >= -pm_numerics::parameter_resolution_at(0.0),
+                    "{gap}: u = {} at {t}",
+                    uv.x
+                );
+                assert!(blend.eval(uv.x, uv.y).dist(cut.curve.eval(t)) <= TOL, "{gap}: at {t}");
+            }
+        }
+    }
 }

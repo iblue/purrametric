@@ -132,8 +132,17 @@ const WINDOW_LENGTHS: f64 = 8.0;
 /// The blend surface between `left` and `right` along `edge` over [t0, t1], started at the edge, its data over the
 /// window of [`WINDOW_LENGTHS`] lengths of the range beyond each end, as an operation names it.
 fn blend(left: &Surface, right: &Surface, law: Law, edge: &Curve, (t0, t1): (f64, f64)) -> Surface {
+    let reach = WINDOW_LENGTHS * (t1 - t0);
+    Surface::Blend(Arc::new(
+        blend_over(left, right, law, edge, (t0, t1)).extended(t0 - reach, t1 + reach),
+    ))
+}
+
+/// The blend surface of [`blend`] with its data over [t0, t1] alone, where they end
+/// ([`pm_geometry::DomainLimit::EndOfData`]).
+fn blend_over(left: &Surface, right: &Surface, law: Law, edge: &Curve, (t0, t1): (f64, f64)) -> BlendSurface {
     let at = |s: &Surface| s.uv_of(edge.eval(t0), Vec2::ZERO).expect("an analytic support");
-    let blend = BlendSurface::new(
+    BlendSurface::new(
         BlendSupport::Surface(left.clone(), NormalSide::Negative),
         BlendSupport::Surface(right.clone(), NormalSide::Negative),
         Arc::new(BlendSection::Circular(law)),
@@ -142,9 +151,7 @@ fn blend(left: &Surface, right: &Surface, law: Law, edge: &Curve, (t0, t1): (f64
         t1,
         BlendStart::Edge([at(left), at(right)]),
     )
-    .expect("a cross section everywhere");
-    let reach = WINDOW_LENGTHS * (t1 - t0);
-    Surface::Blend(Arc::new(blend.extended(t0 - reach, t1 + reach)))
+    .expect("a cross section everywhere")
 }
 
 /// A blend surface between a front and a top plane along the edge x in [0, 10] at height 10, its radius growing
@@ -162,6 +169,20 @@ pub(crate) fn box_blend() -> Surface {
     let front = plane(Vec3::ZERO, -Vec3::Y);
     let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
     blend(&front, &box_top(), Law::Constant(2.0), &edge, (0.0, 10.0))
+}
+
+/// [`box_blend`] with its data over [0, 10] alone: its cross sections at the ends of the data lie in the planes x = 0
+/// and x = 10.
+pub(crate) fn box_blend_without_window() -> Surface {
+    let front = plane(Vec3::ZERO, -Vec3::Y);
+    let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+    Surface::Blend(Arc::new(blend_over(
+        &front,
+        &box_top(),
+        Law::Constant(2.0),
+        &edge,
+        (0.0, 10.0),
+    )))
 }
 
 /// The top support of [`box_blend`], the plane z = 10.

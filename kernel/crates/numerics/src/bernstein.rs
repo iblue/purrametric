@@ -382,6 +382,91 @@ pub fn power_derivatives<P: VectorSpace, const N: usize, const M: usize>(
     out
 }
 
+/// The most coefficients of a polynomial that [`bernstein_within`] bounds: degree 7, above the quintic pieces of a
+/// branch of an intersection and the cubic fits, so that the parts it halves live on the stack. Whoever bounds a
+/// longer form asserts against it.
+pub const BERNSTEIN_BOUND_CAPACITY: usize = 8;
+
+/// The most halvings of [`bernstein_within`] down one way: 52, below which a part of [0, 1] narrows to the spacing of
+/// `f64` near 1 (2⁻⁵³) and has no width left to halve. A maximum that touches the bound within the rounding is
+/// undecided there.
+pub const BERNSTEIN_BOUND_HALVINGS: usize = 52;
+
+/// Whether a polynomial in Bernstein form stays at or below a bound, see [`bernstein_within`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BernsteinBound {
+    /// Proven: every value over [0, 1] is at most the bound, by the hulls of the coefficients of parts of the range.
+    Within,
+    /// The value at x, an end of a part (computed by de Casteljau), lies above the bound.
+    Beyond(f64),
+    /// Neither proven after [`BERNSTEIN_BOUND_HALVINGS`] halvings about x: the largest value lies within the rounding
+    /// of the bound.
+    Undecided(f64),
+}
+
+/// Whether the polynomial with the Bernstein coefficients `c` over [0, 1] stays at or below `bound` (e.g. a coordinate
+/// of a curve in a parameter plane against the end of the domain of its surface, the bound given with the resolution
+/// it may reach beyond): every coefficient at most the bound proves it at once (the polynomial lies in the hull of
+/// its coefficients); otherwise the parts whose hull reaches beyond are halved (de Casteljau) until each lies within,
+/// or a value at an end of a part lies beyond. A hull that reaches beyond while the polynomial does not shrinks by the
+/// square of the width of the part, so a touch of the bound from below takes about a dozen halvings near the touch.
+///
+/// Comparisons with operators: the coefficients against the bound, as given by the caller, who chooses on which side
+/// a value at the bound lies.
+///
+/// # Preconditions
+/// `c` has 1 to [`BERNSTEIN_BOUND_CAPACITY`] coefficients, all finite; `bound` is finite.
+///
+/// # Cost
+/// O(n) where the hull lies within; otherwise O(n²) per part halved, the parts depth first on the stack (at most
+/// [`BERNSTEIN_BOUND_HALVINGS`] + 1 of [`BERNSTEIN_BOUND_CAPACITY`] coefficients), no allocation.
+pub fn bernstein_within(c: &[f64], bound: f64) -> BernsteinBound {
+    assert!(
+        !c.is_empty() && c.len() <= BERNSTEIN_BOUND_CAPACITY,
+        "a bounded polynomial has 1 to {BERNSTEIN_BOUND_CAPACITY} coefficients, got {}",
+        c.len()
+    );
+    assert!(
+        c.iter().all(|x| x.is_finite()) && bound.is_finite(),
+        "a polynomial is bounded with finite coefficients against a finite bound, got {c:?} against {bound}"
+    );
+    let within = |part: &[f64]| part.iter().all(|&x| x <= bound);
+    if within(c) {
+        return BernsteinBound::Within;
+    }
+    let n = c.len();
+    // A part: its coefficients, its range [a, b] in [0, 1] and its depth.
+    let mut stack = [([0.0; BERNSTEIN_BOUND_CAPACITY], 0.0, 1.0, 0usize); BERNSTEIN_BOUND_HALVINGS + 1];
+    stack[0].0[..n].copy_from_slice(c);
+    let mut top = 1;
+    while top > 0 {
+        top -= 1;
+        let (coefficients, a, b, depth) = stack[top];
+        let part = &coefficients[..n];
+        if part[0] > bound {
+            return BernsteinBound::Beyond(a);
+        }
+        if part[n - 1] > bound {
+            return BernsteinBound::Beyond(b);
+        }
+        if within(part) {
+            continue;
+        }
+        let middle = (a + b) / 2.0;
+        if depth == BERNSTEIN_BOUND_HALVINGS {
+            return BernsteinBound::Undecided(middle);
+        }
+        let (mut left, mut right) = (coefficients, coefficients);
+        bernstein_split_left(&mut left[..n], 0.5);
+        bernstein_split_right(&mut right[..n], 0.5);
+        // The left part on top, so that the parts are visited from 0 to 1.
+        stack[top] = (right, middle, b, depth + 1);
+        stack[top + 1] = (left, a, middle, depth + 1);
+        top += 2;
+    }
+    BernsteinBound::Within
+}
+
 #[cfg(test)]
 mod tests {
     use std::f64::consts::FRAC_PI_2;
@@ -599,5 +684,74 @@ mod tests {
             Vec3::X.angle(-Vec3::Y)
         );
         assert_eq!(InnerProductSpace::dot(Vec3::X, Vec3::X), 1.0);
+    }
+
+    /// The resolution a bound is given with in the tests of [`bernstein_within`]: the parameter resolution at 1.
+    const BOUND_RESOLUTION: f64 = 1e-12;
+
+    /// 4x(1 − x) as a quintic in Bernstein form (degree elevated from 0, 2, 0): its largest value 1 at x = 1/2, its
+    /// largest coefficient 1.2.
+    fn arch() -> [f64; 6] {
+        let mut b = [0.0; 6];
+        power_to_bernstein(&[0.0, 4.0, -4.0, 0.0, 0.0, 0.0], &mut b);
+        b
+    }
+
+    #[test]
+    fn a_polynomial_that_touches_its_bound_from_below_stays_within_it_though_its_hull_does_not() {
+        let b = arch();
+        assert!(
+            b.iter().any(|&x| x > 1.0 + BOUND_RESOLUTION),
+            "the hull reaches beyond: {b:?}"
+        );
+        assert_eq!(bernstein_within(&b, 1.0 + BOUND_RESOLUTION), BernsteinBound::Within);
+    }
+
+    #[test]
+    fn a_polynomial_beyond_its_bound_by_a_multiple_of_the_resolution_is_beyond_it_at_a_place() {
+        let b = arch();
+        let bound = 1.0 - 4.0 * BOUND_RESOLUTION;
+        let BernsteinBound::Beyond(x) = bernstein_within(&b, bound) else {
+            panic!("beyond");
+        };
+        let (value, _) = bernstein_value_and_slope(&b, x);
+        assert!(value > bound, "{value} at {x}");
+        assert!((x - 0.5).abs() < 1e-3, "near the top: {x}");
+    }
+
+    #[test]
+    fn a_polynomial_whose_hull_lies_within_its_bound_is_within_it_at_once() {
+        assert_eq!(bernstein_within(&[0.0, 0.3, 0.5, 0.2], 0.5), BernsteinBound::Within);
+        assert_eq!(bernstein_within(&[0.7], 0.5), BernsteinBound::Beyond(0.0));
+    }
+
+    /// Places at which the special cases of [`bernstein_within`] are tested against the values of the polynomial.
+    const DENSE_PLACES: usize = 4096;
+
+    #[test]
+    fn the_bound_agrees_with_the_values_at_dense_places() {
+        // The arch and a wave, against bounds below, at and above their largest values: within means every sampled value
+        // within; beyond means a value beyond at the place it names, and no sampled value proves less.
+        let mut wave = [0.0; 6];
+        power_to_bernstein(&[0.1, 2.0, -9.0, 14.0, -6.0, 0.5], &mut wave);
+        for c in [arch(), wave] {
+            let largest = (0..=DENSE_PLACES)
+                .map(|k| bernstein_value_and_slope(&c, k as f64 / DENSE_PLACES as f64).0)
+                .fold(f64::NEG_INFINITY, f64::max);
+            for offset in [-1e-3, -1e-9, 1e-12, 1e-9, 1e-3] {
+                let bound = largest + offset;
+                match bernstein_within(&c, bound) {
+                    BernsteinBound::Within => assert!(largest <= bound, "{c:?} against {bound}"),
+                    BernsteinBound::Beyond(x) => assert!(bernstein_value_and_slope(&c, x).0 > bound),
+                    BernsteinBound::Undecided(x) => {
+                        let (value, _) = bernstein_value_and_slope(&c, x);
+                        assert!(
+                            (value - bound).abs() < 1e-12,
+                            "undecided only at the rounding: {value} at {x}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

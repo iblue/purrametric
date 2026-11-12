@@ -1556,3 +1556,80 @@ fn a_branch_towards_the_fold_of_a_sweep_is_refined_on_the_sheet_of_its_nodes_up_
         .curves(range.lo(), range.hi(), [DomainLimit::EndOfData; 2])
         .expect("the data of the whole branch are regular");
 }
+
+/// The quintic piece whose curve on a has the u-coordinates `u` (Bézier points) and v = 0.3 + 0.2·s, the curve in space
+/// and on b left at the origin: what [`lies_in_domains`] reads of a piece.
+fn piece_with_u_on_a(u: [f64; PIECE_POINTS]) -> Coefficients<Joint> {
+    std::array::from_fn(|i| Joint {
+        xyz: Vec3::ZERO,
+        a: Vec2::new(u[i], 0.3 + 0.2 * i as f64 / (PIECE_POINTS - 1) as f64),
+        b: Vec2::ZERO,
+    })
+}
+
+/// The u-coordinates in Bézier form of `depth` · (2s − 1)² + `offset` over s ∈ [0, 1], degree 5: a parabola whose
+/// lowest value `offset` lies at s = 1/2, below which its Bézier points reach by `depth`.
+fn parabola(depth: f64, offset: f64) -> [f64; PIECE_POINTS] {
+    let mut b = [0.0; PIECE_POINTS];
+    pm_numerics::power_to_bernstein(&[depth + offset, -4.0 * depth, 4.0 * depth, 0.0, 0.0, 0.0], &mut b);
+    b
+}
+
+/// The depth of the parabolas of the tests of [`lies_in_domains`]: the Bézier points reach a thousandth below the
+/// lowest value, as those of a piece of a few millimetres along a curve that touches an end from within.
+const PARABOLA_DEPTH: f64 = 1e-3;
+
+#[test]
+fn a_piece_lies_in_the_domains_where_its_curves_do_though_its_points_reach_beyond() {
+    // The domain of a: u in [0, 10], v unbounded; of b unbounded. A curve that touches u = 0 from within, its points
+    // below it: in the domain (the bound of the curve). The same curve a hundred resolutions lower: beyond. Points all
+    // within: at once. The ends at infinity bind nothing.
+    let domains = [
+        Box2::new(Vec2::new(0.0, f64::NEG_INFINITY), Vec2::new(10.0, f64::INFINITY)),
+        Box2::unbounded(),
+    ];
+    let touching = parabola(PARABOLA_DEPTH, 0.0);
+    assert!(
+        touching.iter().any(|&u| u < 0.0),
+        "the points reach below: {touching:?}"
+    );
+    assert!(lies_in_domains(&piece_with_u_on_a(touching), &domains));
+    let beyond = parabola(PARABOLA_DEPTH, -100.0 * PARAMETER_RESOLUTION);
+    assert!(!lies_in_domains(&piece_with_u_on_a(beyond), &domains));
+    let inside = parabola(PARABOLA_DEPTH, 2.0 * PARABOLA_DEPTH);
+    assert!(inside.iter().all(|&u| u > 0.0));
+    assert!(lies_in_domains(&piece_with_u_on_a(inside), &domains));
+    // The general case against the special one: the curve sampled densely lies within the resolution of the domain
+    // exactly where the bound says so.
+    for offset in [-1e-9, -1e-11, 0.0, 1e-11, 1e-9] {
+        let u = parabola(PARABOLA_DEPTH, offset);
+        let lowest = (0..=4096)
+            .map(|k| pm_numerics::bernstein_value_and_slope(&u, f64::from(k) / 4096.0).0)
+            .fold(f64::INFINITY, f64::min);
+        let within = lowest >= -pm_numerics::parameter_resolution_at(0.0);
+        assert_eq!(
+            lies_in_domains(&piece_with_u_on_a(u), &domains),
+            within,
+            "lowest {lowest:e}"
+        );
+    }
+}
+
+#[test]
+fn a_piece_not_proven_in_the_domains_is_refined_and_at_the_shortest_step_ends_the_pieces() {
+    // Its deviation is not measured: the middle may lie beyond an end, where the surface is not evaluated.
+    let long = 4.0 * MARCH_MIN_STEP;
+    let short = MARCH_MIN_STEP;
+    assert!(matches!(piece_verdict(None, long), PieceVerdict::Refined));
+    assert!(matches!(piece_verdict(None, short), PieceVerdict::Ended));
+    // As before for a piece in the domains: refined beyond the accuracy, accepted at it or at the shortest step.
+    assert!(matches!(
+        piece_verdict(Some(2.0 * FIT_ACCURACY), long),
+        PieceVerdict::Refined
+    ));
+    assert!(matches!(piece_verdict(Some(FIT_ACCURACY), long), PieceVerdict::Accepted(d) if d == FIT_ACCURACY));
+    assert!(matches!(
+        piece_verdict(Some(2.0 * FIT_ACCURACY), short),
+        PieceVerdict::Accepted(_)
+    ));
+}
