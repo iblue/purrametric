@@ -152,13 +152,13 @@
         "IsolationParts": 1952,
         "LeafCopies": 84,
         "MarchingSteps": 402,
-        "NewtonSolves": 2269,
+        "NewtonSolves": 2265,
         "NewtonSteps": 3022,
         "Projections": 1836,
         "QuadratureIntervals": 230,
         "RootSteps": 2845,
         "SubdivisionPairs": 158,
-        "SurfaceEvaluations": 24336,
+        "SurfaceEvaluations": 24312,
         "SurfaceIntersections": 66
       }
     },

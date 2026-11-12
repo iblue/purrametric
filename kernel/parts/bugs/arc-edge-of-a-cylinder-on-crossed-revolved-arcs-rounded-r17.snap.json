@@ -123,15 +123,15 @@
         "CurveSurfaceIntersections": 44,
         "IsolationParts": 2137,
         "LeafCopies": 24,
-        "MarchingSteps": 272,
-        "NewtonSolves": 985,
-        "NewtonSteps": 1163,
+        "MarchingSteps": 268,
+        "NewtonSolves": 980,
+        "NewtonSteps": 1154,
         "NotConverged": 1,
         "Projections": 1347,
         "QuadratureIntervals": 1037,
         "RootSteps": 4079,
         "SubdivisionPairs": 176,
-        "SurfaceEvaluations": 9970,
+        "SurfaceEvaluations": 9931,
         "SurfaceIntersections": 5
       }
     }

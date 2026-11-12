@@ -123,15 +123,15 @@
         "Fits": 57,
         "IsolationParts": 4754,
         "LeafCopies": 30,
-        "MarchingSteps": 340,
-        "NewtonSolves": 1923,
-        "NewtonSteps": 2438,
+        "MarchingSteps": 324,
+        "NewtonSolves": 1903,
+        "NewtonSteps": 2411,
         "NotConverged": 28,
         "Projections": 1904,
         "QuadratureIntervals": 3068,
         "RootSteps": 7181,
         "SubdivisionPairs": 624,
-        "SurfaceEvaluations": 58034,
+        "SurfaceEvaluations": 57887,
         "SurfaceIntersections": 11
       }
     }

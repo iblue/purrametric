@@ -209,14 +209,14 @@
         "Fits": 84,
         "IsolationParts": 226404,
         "LeafCopies": 45,
-        "MarchingSteps": 1710,
-        "NewtonSolves": 28689,
-        "NewtonSteps": 51234,
+        "MarchingSteps": 1662,
+        "NewtonSolves": 28617,
+        "NewtonSteps": 51186,
         "NotConverged": 2022,
         "Projections": 14316,
         "RootSteps": 19962,
         "SubdivisionPairs": 2142,
-        "SurfaceEvaluations": 435972,
+        "SurfaceEvaluations": 435492,
         "SurfaceIntersections": 93
       }
     }
