@@ -102,9 +102,9 @@ key = "num.find-in"
 title = "Refine the root"
 text = "Newton inside a bracket with a change of sign. A step that leaves the bracket, or a bracket that does not shrink by half, is replaced by halving, so that it converges for every continuous f. Done when |f(x)| lies below the target."
 file = "numerics/src/roots.rs"
-anchor = "let newton = x - fx / dfx;"
-before = 14
-after = 8
+anchor = "let step = if unhalved < NEWTON_STEPS_UNHALVED {"
+before = 27
+after = 7
 
 [[step]]
 key = "ssi.touch"
