@@ -767,7 +767,9 @@ pub trait FaceAlgorithmsEdgeRef {
     ///
     /// # Errors
     /// The reason why the continuation does not reach `reach` ([`pm_geometry::Continuation::beyond`]), never a shorter
-    /// one; [`DomainLimit::Singular`] where the joined data cannot be proven regular.
+    /// one; [`DomainLimit::Singular`] where the piece does not continue the curves of the edge as the same curve
+    /// ([`CurveContinuation::continues`], after it is laid where the curves of the lanes lie,
+    /// [`CurveContinuation::laid_after`]) or the joined data cannot be proven regular.
     ///
     /// # Cost
     /// The continuation up to `reach` (traced once per continuation and end), and the joins of the three curves.

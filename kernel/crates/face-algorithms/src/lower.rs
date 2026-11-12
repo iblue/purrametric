@@ -266,11 +266,21 @@ pub(crate) fn extended_beyond(
         "the curve of edge {:?} is extended where its data end before the reach {reach}, at its end {end}",
         edge.id()
     );
-    let beyond = continuation.beyond(None, end, reach)?;
     let own = CurveContinuation {
         curve: edge.curve().clone(),
         pcurves: [lanes[0].clone(), lanes[1].clone()],
     };
+    // Where the curves of the lanes lie now: aligning a loop may have moved one by a period since the continuation was
+    // made from them.
+    let surfaces: Vec<&Surface> = edge.lanes().map(|lane| lane.face().surface()).collect();
+    let beyond = continuation
+        .beyond(None, end, reach)?
+        .laid_after(&own, end, [surfaces[0], surfaces[1]]);
+    // A piece that does not go on as the same curve (another parameter line, another place in a parameter plane,
+    // another 2-jet) joins nothing: the edge cannot be extended along it.
+    if !own.continues(&beyond, end) {
+        return Err(DomainLimit::Singular);
+    }
     let joined = own.joined(&beyond, end).map_err(|_| DomainLimit::Singular)?;
     Ok(ExtendedEdge { end, beyond, joined })
 }

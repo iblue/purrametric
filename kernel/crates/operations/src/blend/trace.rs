@@ -11836,4 +11836,43 @@ mod tests {
         };
         on_the_faces_of(&world, middle, &joined, (domain.lo(), domain.hi()));
     }
+
+    /// A continuation whose pieces have their curve in the first parameter plane moved off by `off`: a piece that does
+    /// not continue the curves of its edge as the same curve.
+    #[derive(Debug)]
+    struct MovedOff {
+        inner: Arc<dyn pm_geometry::Continuation>,
+        off: Vec2,
+    }
+
+    impl pm_geometry::Continuation for MovedOff {
+        fn beyond(
+            &self,
+            from: Option<&pm_geometry::CurveContinuation>,
+            end: usize,
+            target: f64,
+        ) -> Result<pm_geometry::CurveContinuation, DomainLimit> {
+            let mut piece = self.inner.beyond(from, end, target)?;
+            piece.pcurves[0] = piece.pcurves[0].shifted(self.off);
+            Ok(piece)
+        }
+    }
+
+    #[test]
+    fn an_edge_is_not_extended_along_a_piece_that_does_not_continue_its_curves() {
+        // The data of the cut of the ring with its continuation: extended. With every piece moved off by half a
+        // millimetre in the parameter plane of the first face, which is no period of its surface: the piece is not the
+        // same curve, and the extension fails with that reason instead of aborting in the join.
+        let mut world = World::new();
+        let (_, edge, (lo, hi)) = ring_cut_data_edge(&mut world);
+        let e = world.edge(edge);
+        let reach = hi + (hi - lo) / 4.0;
+        let continuation = e.continuation().expect("data of two faces have a continuation");
+        assert!(e.extended_beyond(&continuation, 1, reach).is_ok());
+        let off = MovedOff {
+            inner: Arc::new(e.continuation().expect("data of two faces have a continuation")),
+            off: Vec2::new(0.5, 0.5),
+        };
+        assert_eq!(e.extended_beyond(&off, 1, reach).err(), Some(DomainLimit::Singular));
+    }
 }
