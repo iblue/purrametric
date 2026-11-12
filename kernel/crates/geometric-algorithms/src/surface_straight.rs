@@ -16,7 +16,7 @@ use pm_geometry::{
 };
 use pm_numerics::{Box2, Comparison, Range, Transform, Vec2, Vec3, classify};
 
-use crate::create::{lies_in_plane, on_plane};
+use crate::create::in_plane;
 use crate::surface_surface::{Geometry, Raw, Unclosed, orientation};
 use crate::{CoincidentRegion, Contact, GeometricAlgorithmsCurve, SearchRegion};
 
@@ -311,7 +311,7 @@ fn along_direction(a: &Surface, b: &Surface, d: Vec3, region: &SearchRegion, tol
 /// # Errors
 /// [`Unclosed::Traced`] if the curve over the range of the region does not lie in the plane within the linear
 /// resolution, which its exact curve in the parameter plane needs (the plane tilted within the tolerance but so far
-/// that the rim of the profile leaves it by more, [`lies_in_plane`]), or if the profile does not lie perpendicular to
+/// that the rim of the profile leaves it by more, [`crate::create::in_plane`]), or if the profile does not lie perpendicular to
 /// the direction.
 fn across_plane(plane: &Plane, b: &Surface, region: &SearchRegion, tol: f64) -> Result<Geometry, Unclosed> {
     let n = plane.frame().z();
@@ -337,13 +337,12 @@ fn across_plane(plane: &Plane, b: &Surface, region: &SearchRegion, tol: f64) -> 
             (uv.min.x, uv.max.x, false)
         }
     };
-    if !lies_in_plane(&curve, plane, t0, t1) {
+    let Some((pcurve_a, shift)) = in_plane(&curve, plane, t0, t1) else {
         return Err(Unclosed::Traced);
-    }
+    };
     if !curve.bounding_box(t0, t1).intersects(&region.space) {
         return Ok(Geometry::default());
     }
-    let (pcurve_a, shift) = on_plane(&curve, plane, t0, t1);
     let pcurve_b = PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::X));
     // The curve on the plane lies as far from the curve as its points moved onto the plane.
     let branch = Raw {

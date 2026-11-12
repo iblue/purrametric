@@ -120,11 +120,10 @@ pub(crate) fn planar_sheet(
                     } else {
                         s.direction.ordered(Some(corners[i]), Some(corners[(i + 1) % n]))
                     };
-                    // The curve in the plane lies as far from the segment as its points move onto the plane: the
-                    // tolerance of the edge (at least the linear resolution).
-                    let (pcurve, shift) = s.curve.on_plane(&plane, s.t0, s.t1);
-                    let tol = Some(shift);
-                    let edge = world.add_edge(s.curve.clone(), s.t0, s.t1, start, end, tol, Some(s.name.clone()));
+                    // Its points move onto the plane by at most the linear resolution, the least tolerance of the
+                    // edge, which therefore holds the move.
+                    let (pcurve, _shift) = s.curve.on_plane(&plane, s.t0, s.t1);
+                    let edge = world.add_edge(s.curve.clone(), s.t0, s.t1, start, end, None, Some(s.name.clone()));
                     LaneSpec {
                         edge,
                         direction: s.direction,

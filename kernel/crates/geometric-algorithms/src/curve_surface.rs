@@ -709,7 +709,7 @@ impl<'g> Job<'g> {
     /// if its height stays within the tolerance, also for a short arc of a circle or ellipse whose plane is not
     /// parallel: the section concerns the arc, not the rest of its curve. Its curve on the plane is exact where every
     /// point of the curve lies within the linear resolution of the plane, a tilt counted by its lever
-    /// ([`crate::create::lies_in_plane`]), fitted otherwise. Rejected: asking for parallel planes first,
+    /// ([`crate::create::in_plane`]), fitted otherwise. Rejected: asking for parallel planes first,
     /// which reported an isolated touch on an arc lying wholly within the tolerance, unlike the general intersection.
     ///
     /// Otherwise, parallel by the rule for directions: a touch where it comes closest if only that is within,

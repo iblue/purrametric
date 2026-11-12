@@ -555,7 +555,7 @@ enum Rail<'a> {
 /// ([`plane_of_lines`]), a side edge along a guide the guide with its curve in the plane, a kept one the segment
 /// between the ends of the sections. Empty where the sections are no two segments in one plane, an end moves (the
 /// guides move it on a curve of no type of the geometry), or a guide is no single curve or does not lie in the plane
-/// within the linear resolution, which its exact curve in the plane needs ([`lies_in_plane`]); a ring has closed
+/// within the linear resolution, which its exact curve in the plane needs ([`in_plane`]); a ring has closed
 /// sections and is
 /// never a strip.
 fn guided_plane(sections: &[LoftSection], ends: [Rail<'_>; 2], tol: f64) -> Option<LoftParts> {
@@ -1193,30 +1193,6 @@ fn revolve_line(line: &Line, t0: f64, t1: f64, frame: &Frame, angle: f64, tol: f
     (Surface::Cone(cone), start, end)
 }
 
-/// True if the curve over [t0, t1] lies provably in `plane` within the linear resolution, so that its exact conversion
-/// into the parameter plane ([`on_plane`]) is the same curve: a bound of the largest distance of a point of the curve
-/// from the plane ([`height_bound`]) is at most the linear resolution. A sufficient criterion: false means no proof,
-/// not that the curve leaves the plane (a NURBS curve beyond the range of its knots, where its control points bound
-/// nothing; an intersection curve or a curve on a surface, whose images in the parameter plane are no exact curve of a
-/// type with control points or a closed form), and the caller takes its general way.
-///
-/// Decision: the distance of the points, by the rule for directions: a tilt counts by the lever over which it acts
-/// (the radius of a conic, the range of a line), against the linear resolution, below which two points are one. The
-/// conversion moves each point of the curve onto the plane, by its distance from it; within the linear resolution
-/// that moves no point to another, and the curve in the parameter plane is the curve. Between that and the tolerance
-/// of the caller a curve lies on the plane but its conversion is not the same curve, and the caller fits the section
-/// (the curve × surface intersection does, [`crate::GeometricAlgorithmsCurve::pcurve_on`]); beyond the tolerance it
-/// does not lie on the plane. Rejected: the angle of a direction against the angular resolution alone, without its
-/// lever. The side faces of a sweep stand on planes tilted by some 10⁻¹¹ from the residues of the solver of a sketch
-/// (10⁻¹⁰ to 10⁻⁹ mm over its size), so that a circle of a torus across its axis, touching such a plane, lay in it
-/// within 6·10⁻¹⁰ mm and still not in it by the angle: its intersection went the way of tracing and failed.
-///
-/// # Preconditions
-/// t0 ≤ t1, both finite for a line; the range of a closed curve may be a whole period.
-pub(crate) fn lies_in_plane(curve: &Curve, plane: &Plane, t0: f64, t1: f64) -> bool {
-    height_bound(curve, plane, t0, t1).is_some_and(within_resolution)
-}
-
 /// True if a bound of a distance from a plane is at most the linear resolution: the points lie on the plane.
 fn within_resolution(bound: f64) -> bool {
     match classify(bound, LINEAR_RESOLUTION) {
@@ -1318,12 +1294,32 @@ fn converted(curve: &Curve, plane: &Plane) -> PCurve {
             PCurve::Nurbs2(Arc::new(image))
         }
         Curve::Intersection(_) | Curve::Surface(_) => {
-            unreachable!("no intersection curve and no curve on a surface lies in a plane by lies_in_plane")
+            unreachable!("no intersection curve and no curve on a surface lies provably in a plane")
         }
     }
 }
 
-/// See [`crate::GeometricAlgorithmsCurve::in_plane`].
+/// See [`crate::GeometricAlgorithmsCurve::in_plane`]: the curve in the parameter plane of `plane` with the bound of its
+/// move ([`on_plane`]), if the curve over [t0, t1] lies provably in `plane` within the linear resolution, so that its
+/// exact conversion is the same curve: a bound of the largest distance of a point of the curve from the plane
+/// ([`height_bound`]) is at most the linear resolution. A sufficient criterion: empty means no proof,
+/// not that the curve leaves the plane (a NURBS curve beyond the range of its knots, where its control points bound
+/// nothing; an intersection curve or a curve on a surface, whose images in the parameter plane are no exact curve of a
+/// type with control points or a closed form), and the caller takes its general way.
+///
+/// Decision: the distance of the points, by the rule for directions: a tilt counts by the lever over which it acts
+/// (the radius of a conic, the range of a line), against the linear resolution, below which two points are one. The
+/// conversion moves each point of the curve onto the plane, by its distance from it; within the linear resolution
+/// that moves no point to another, and the curve in the parameter plane is the curve. Between that and the tolerance
+/// of the caller a curve lies on the plane but its conversion is not the same curve, and the caller fits the section
+/// (the curve × surface intersection does, [`crate::GeometricAlgorithmsCurve::pcurve_on`]); beyond the tolerance it
+/// does not lie on the plane. Rejected: the angle of a direction against the angular resolution alone, without its
+/// lever. The side faces of a sweep stand on planes tilted by some 10⁻¹¹ from the residues of the solver of a sketch
+/// (10⁻¹⁰ to 10⁻⁹ mm over its size), so that a circle of a torus across its axis, touching such a plane, lay in it
+/// within 6·10⁻¹⁰ mm and still not in it by the angle: its intersection went the way of tracing and failed.
+///
+/// # Preconditions
+/// t0 ≤ t1, both finite for a line; the range of a closed curve may be a whole period.
 pub(crate) fn in_plane(curve: &Curve, plane: &Plane, t0: f64, t1: f64) -> Option<(PCurve, f64)> {
     let shift = height_bound(curve, plane, t0, t1).filter(|&bound| within_resolution(bound))?;
     Some((converted(curve, plane), shift))
@@ -2422,10 +2418,8 @@ mod tests {
         // All its control points lie in the plane, but beyond its knots its extension leaves their hull: no proof,
         // no failure; within them the proof.
         let (segment, plane) = segment_in_the_plane();
-        assert!(!lies_in_plane(&segment, &plane, 0.0, 2.0));
         assert_eq!(segment.in_plane(&plane, 0.0, 2.0), None);
         assert_eq!(segment.in_plane(&plane, -1.0, 1.0), None);
-        assert!(lies_in_plane(&segment, &plane, 0.0, 1.0));
         assert!(segment.in_plane(&plane, 0.0, 1.0).is_some());
     }
 

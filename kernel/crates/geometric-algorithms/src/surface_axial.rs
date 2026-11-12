@@ -38,7 +38,7 @@ use pm_numerics::{
     compare_exact, compare_with_tolerance, larger_tolerance, largest_exact,
 };
 
-use crate::create::{lies_in_plane, on_plane};
+use crate::create::in_plane;
 use crate::curve_distance::project;
 use crate::surface_lift::{Lift, Lifted, Pair, Stop, emit};
 use crate::surface_surface::{Geometry, Unclosed, orientation};
@@ -352,18 +352,17 @@ fn line(turn: Turn, v: f64) -> Lift {
 }
 
 /// The curve of the circle at (ρ, h) (parameter `v` on the profile of `s`) on `s`, with the bound of the distance by
-/// which it moves the points of the circle: on a plane that of the conversion ([`on_plane`]), 0 on every other surface,
+/// which it moves the points of the circle: on a plane that of the conversion ([`crate::create::on_plane`]), 0 on every other surface,
 /// whose exact curve is a line of its parameter plane through the circle itself.
 ///
 /// # Errors
-/// [`Unclosed::Traced`] if the circle does not lie in a plane within the linear resolution ([`lies_in_plane`]).
+/// [`Unclosed::Traced`] if the circle does not lie in a plane within the linear resolution ([`crate::create::in_plane`]).
 fn lift(s: &Surface, axis: &Axis, circle: &Curve, v: f64) -> Result<(Lift, f64), Unclosed> {
     let lift = match s {
         Surface::Plane(p) => {
-            if !lies_in_plane(circle, p, 0.0, TAU) {
+            let Some((pcurve, shift)) = in_plane(circle, p, 0.0, TAU) else {
                 return Err(Unclosed::Traced);
-            }
-            let (pcurve, shift) = on_plane(circle, p, 0.0, TAU);
+            };
             return Ok((Lift::Exact(pcurve), shift));
         }
         Surface::Cylinder(c) => line(turn(c.frame(), axis), v),
@@ -436,7 +435,7 @@ fn poles_on(circle: &Circle, s: &Surface) -> Vec<f64> {
 ///
 /// # Errors
 /// [`Unclosed::Traced`] where a circle does not lie in a plane within the linear resolution, which its exact curve
-/// needs ([`lies_in_plane`]); [`Unclosed::Failed`] if a profile intersection or a fit fails.
+/// needs ([`crate::create::in_plane`]); [`Unclosed::Failed`] if a profile intersection or a fit fails.
 pub(crate) fn axial(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Result<Option<Geometry>, Unclosed> {
     let Some(axis) = common_axis(a, b, &region.space, tol) else {
         return Ok(None);
@@ -495,7 +494,7 @@ impl<'p> Profiles<'p> {
     ///
     /// # Errors
     /// [`Unclosed::Traced`] where a circle does not lie in a plane within the linear resolution, which its exact
-    /// curve needs ([`lies_in_plane`]); [`Unclosed::Failed`] if a fit fails.
+    /// curve needs ([`crate::create::in_plane`]); [`Unclosed::Failed`] if a fit fails.
     fn circles(&self, geometry: &mut Geometry) -> Result<(), Unclosed> {
         let Profiles {
             a,

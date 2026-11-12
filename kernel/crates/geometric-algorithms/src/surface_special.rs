@@ -25,7 +25,7 @@ use pm_numerics::{
     compare_with_tolerance, larger_exact, larger_tolerance, sin_cos, sqrt,
 };
 
-use crate::create::{lies_in_plane, on_plane};
+use crate::create::{in_plane, on_plane};
 use crate::surface_lift::{Lift, Lifted, Pair, Stop, emit};
 use crate::surface_surface::{Geometry, Unclosed};
 use crate::surface_traced::traced_from;
@@ -36,7 +36,7 @@ use crate::{Contact, Hints, IntersectionPoint, PointKind, SearchRegion};
 ///
 /// # Errors
 /// [`Unclosed::Traced`] where a curve does not lie in a plane within the linear resolution, which its exact curve
-/// there needs ([`lies_in_plane`]);
+/// there needs ([`crate::create::in_plane`]);
 /// [`Unclosed::Failed`] if a fit or the tracing of a conic fails.
 pub(crate) fn special(
     a: &Surface,
@@ -92,12 +92,11 @@ fn ellipse_of(plane: &Plane, cylinder: &Cylinder) -> Option<Ellipse> {
 /// by which the lift on the plane moves its points ([`on_plane`]).
 ///
 /// # Errors
-/// [`Unclosed::Traced`] where the curve does not lie in the plane within the linear resolution ([`lies_in_plane`]).
+/// [`Unclosed::Traced`] where the curve does not lie in the plane within the linear resolution ([`crate::create::in_plane`]).
 fn on_plane_and(curve: &Curve, plane: &Plane, curved: Lift) -> Result<([Lift; 2], f64), Unclosed> {
-    if !lies_in_plane(curve, plane, 0.0, TAU) {
+    let Some((pcurve, shift)) = in_plane(curve, plane, 0.0, TAU) else {
         return Err(Unclosed::Traced);
-    }
-    let (pcurve, shift) = on_plane(curve, plane, 0.0, TAU);
+    };
     Ok(([Lift::Exact(pcurve), curved], shift))
 }
 
@@ -251,10 +250,9 @@ fn plane_cone(
         let slack = 2.0 * (sin / cos) * tol / s;
         let (ds, contact) = common_directions(z, cos, n, 0.0, slack);
         let lift = |curve: &Curve, reach: f64| -> Result<(Lift, f64), Unclosed> {
-            if !lies_in_plane(curve, plane, 0.0, reach) {
+            let Some((pcurve, shift)) = in_plane(curve, plane, 0.0, reach) else {
                 return Err(Unclosed::Traced);
-            }
-            let (pcurve, shift) = on_plane(curve, plane, 0.0, reach);
+            };
             Ok((Lift::Exact(pcurve), shift))
         };
         generators(pair, false, cone, &ds, lift, contact, &mut geometry)?;
