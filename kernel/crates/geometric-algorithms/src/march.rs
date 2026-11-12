@@ -4694,6 +4694,13 @@ mod tests {
         // the grown range; without a continuation the course ends with the data.
         assert_eq!(continued.edge_point(b.edge(), 0.5), b.edge().eval(0.5));
         assert!(continued.edge_point(b.edge(), u).dist(p) < 1e-6);
+        // Its tangent likewise: the derivative of the curve on the data, that of the branch on the continuation.
+        assert_eq!(continued.edge_derivative(b.edge(), 0.5), b.edge().derivative(0.5));
+        let along = continued.edge_derivative(b.edge(), u).normalized().expect("regular");
+        let chord = (branch.eval(5.0 + 1e-4) - branch.eval(5.0 - 1e-4))
+            .normalized()
+            .expect("regular");
+        assert!(along.dist(chord) < 1e-5, "{along:?} against the chord {chord:?}");
         let grown = b.edge_domain(-8.5, 9.5);
         assert_eq!(
             (grown.range.map(|r| (r.lo(), r.hi())), grown.start, grown.end),

@@ -1888,6 +1888,22 @@ impl Blended {
         }
     }
 
+    /// The first derivative of the blended edge `edge` at u as the blend reads it, as for [`Blended::edge_point`]: for a
+    /// blend surface on its course, continued beyond the data of the curve of the edge, turned as the surface is; for a
+    /// folded one, whose edge goes on as it is, of the curve.
+    ///
+    /// # Preconditions
+    /// `edge` is the edge the blend was built along; u lies in its domain as the blend reads it.
+    ///
+    /// # Cost
+    /// One evaluation of the curve or of the piece of the continuation that holds u.
+    pub fn edge_derivative(&self, edge: &Curve, u: f64) -> Vec3 {
+        match &self.surface {
+            Surface::Blend(b) => b.placement().apply_vector(b.edge_derivatives(u, 1).at(1)),
+            _ => edge.derivative(u),
+        }
+    }
+
     /// The blend with `normal_reversed` decided from the normal of its surface at the shoulder point against e, its
     /// steps drawn over [t0, t1].
     fn facing_decided(mut self, t0: f64, t1: f64) -> Blended {
