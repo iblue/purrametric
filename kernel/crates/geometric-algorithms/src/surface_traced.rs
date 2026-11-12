@@ -9193,13 +9193,13 @@ mod tests {
 
     #[test]
     fn a_crossing_whose_zoned_piece_does_not_reach_over_the_piece_keeps_its_end_within_the_zone() {
-        // The figure eight of a torus and a cylinder that miss each other at the crossing by a gap within the tolerance,
-        // with the torus as a: a branch that ends at the junction is traced again with its zone ending there, and the
-        // pieces of that trace end about its seed, short of the piece it would replace. The piece keeps its end within
-        // the zone, as where the data of the zoned trace are not regular; before, its data were asked over a range the
-        // zoned trace does not reach, and the evaluation aborted. (Open: the result is not yet that of the other order
-        // of the surfaces, two branches, nor do all its curves in the parameter planes lie on both surfaces within the
-        // fit at those ends.)
+        // The figure eight of a torus and a cylinder that miss each other at the crossing by a gap within the
+        // tolerance, with the torus as a: a branch that ends at the junction is traced again with its zone ending
+        // there, and the pieces of that trace end about its seed, short of the piece it would replace. The piece keeps
+        // its end within the zone, as where the data of the zoned trace are not regular; before, its data were asked
+        // over a range the zoned trace does not reach, and the evaluation aborted. (Open: the result is not yet that of
+        // the other order of the surfaces, two branches, nor do all its curves in the parameter planes lie on both
+        // surfaces within the fit at those ends.)
         let (cylinder, torus, region) = figure_eight_with_gap(GAP_OF_UNREACHED_ZONES);
         let x = torus
             .intersect(&cylinder, &region.swapped(), &Hints::default(), TOL)

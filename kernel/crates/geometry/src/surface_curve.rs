@@ -1358,8 +1358,8 @@ mod tests {
 
     #[test]
     fn a_line_of_a_surface_is_held_where_the_surface_is() {
-        // A line in the parameter plane is evaluated everywhere, the round only over its data: the line along u on it is
-        // held at the ends of the data, and every place within evaluates. An extrusion of it holds there as well.
+        // A line in the parameter plane is evaluated everywhere, the round only over its data: the line along u on it
+        // is held at the ends of the data, and every place within evaluates. An extrusion of it holds there as well.
         let Surface::Blend(round) = round_with_data_over_ten() else {
             unreachable!("a blend surface")
         };
