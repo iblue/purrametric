@@ -1824,6 +1824,137 @@ mod tests {
         }
     }
 
+    /// A straight quintic over [0, `length`] along `direction` from `origin`, bounded at both ends where its data end:
+    /// a curve that ends, as the data of an edge or a guide without continuation.
+    fn bounded_line(origin: Vec3, direction: Vec3, length: f64) -> Curve {
+        let points: [Vec3; 6] = std::array::from_fn(|k| origin + direction * (length * k as f64 / 5.0));
+        let curve = pm_geometry::NurbsCurve::from_c2_quintics(&[0.0, length], &[points], None)
+            .expect("regular")
+            .bounded([DomainLimit::EndOfData; 2]);
+        Curve::Nurbs(Arc::new(curve))
+    }
+
+    /// The branch of `a` and `b` over `region` (one), continued from its end at the larger x, y or z of `ahead` by
+    /// `beyond` in its parameter towards that side; with the marching steps the continuation took.
+    fn continued_beyond(
+        a: &Surface,
+        b: &Surface,
+        region: &SearchRegion,
+        ahead: Vec3,
+        beyond: f64,
+    ) -> (Result<pm_geometry::CurveContinuation, DomainLimit>, u64) {
+        let x = intersect(a, b, region, &Hints::default());
+        let [branch] = x.branches.as_slice() else {
+            panic!("one branch, got {x:?}")
+        };
+        let carriers = [
+            Carrier {
+                surface: a,
+                pcurve: branch.pcurve_a.clone(),
+            },
+            Carrier {
+                surface: b,
+                pcurve: branch.pcurve_b.clone(),
+            },
+        ];
+        let (from, sign) = if (branch.curve.eval(branch.t1) - branch.curve.eval(branch.t0)).dot(ahead) > 0.0 {
+            (branch.t1, 1.0)
+        } else {
+            (branch.t0, -1.0)
+        };
+        let (result, record) = pm_trace::Trace::record(
+            pm_trace::TraceLevel::Spans,
+            "Test".to_string(),
+            pm_trace::monotonic_clock,
+            || {
+                branch
+                    .curve
+                    .continued_on([&carriers[0], &carriers[1]], from, from + sign * beyond)
+            },
+        );
+        let steps = record.expect("recorded").counters.get(pm_trace::Counter::MarchingSteps);
+        (result, steps)
+    }
+
+    /// The marching steps a continuation of a few millimetres up to the end of a surface may take: the steps of the
+    /// march grow over a straight branch, and a handful reach the end; far below what 5 ms of tracing costs (a step
+    /// takes some microseconds). The budget of the time of F3 as a counter.
+    const CONTINUATION_TO_THE_END_STEPS: u64 = 64;
+
+    #[test]
+    fn a_continuation_beyond_the_end_of_the_data_of_a_blend_surface_ends_there() {
+        // F3, the blend: the round of radius 2 of the box edge along x, its edge data of a straight line over
+        // [0, 10] that end there without continuation, so that the course of the edge and the data of the surface end
+        // at u = 10. The plane y = 1.5 cuts the round lengthwise; the branch over u in [0, 8], continued by 4 beyond its
+        // end, reaches the end of the surface and fails with its reason: no point beyond, no failure to converge.
+        let front = plane(Vec3::ZERO, -Vec3::Y);
+        let top = crate::surface_test_support::box_top();
+        let edge = bounded_line(Vec3::new(0.0, 0.0, 10.0), Vec3::X, 10.0);
+        let at = |s: &Surface, p: Vec3| s.uv_of(p, Vec2::ZERO).expect("an analytic support");
+        let start = edge.eval(0.0);
+        let round = Surface::Blend(Arc::new(
+            pm_geometry::BlendSurface::new(
+                pm_geometry::BlendSupport::Surface(front.clone(), pm_geometry::NormalSide::Negative),
+                pm_geometry::BlendSupport::Surface(top.clone(), pm_geometry::NormalSide::Negative),
+                Arc::new(pm_geometry::BlendSection::Circular(pm_geometry::Law::Constant(2.0))),
+                edge,
+                0.0,
+                10.0,
+                pm_geometry::BlendStart::Edge([at(&front, start), at(&top, start)]),
+            )
+            .expect("a cross section everywhere"),
+        ));
+        let cut = plane(Vec3::new(0.0, 1.5, 0.0), Vec3::Y);
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.0, -1.0), Vec2::new(8.0, 1.0)),
+            uv_b: Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0)),
+            space: Box3::new(Vec3::new(-20.0, -20.0, -20.0), Vec3::new(20.0, 20.0, 20.0)),
+        };
+        // Short of the end the continuation is data of its own: the end that stops it is that of the surface.
+        let (short, _) = continued_beyond(&round, &cut, &region, Vec3::X, 1.0);
+        assert!(short.is_ok(), "{short:?}");
+        let (continued, steps) = continued_beyond(&round, &cut, &region, Vec3::X, 4.0);
+        assert_eq!(continued.err(), Some(DomainLimit::EndOfData));
+        assert!(
+            steps > 0 && steps <= CONTINUATION_TO_THE_END_STEPS,
+            "{steps} marching steps"
+        );
+    }
+
+    #[test]
+    fn a_continuation_beyond_the_end_of_the_spine_of_a_sweep_ends_there() {
+        // F3, the guide: the vertical line through the origin swept along a spine of data along y over [0, 10] that
+        // ends there, the plane x = 0 over v in [0, 10]. The plane z = 1 + y/10 cuts it in a line along v; the branch
+        // over v in [0, 8], continued by 4 beyond its end, reaches the end of the spine and fails with its reason.
+        let spine = bounded_line(Vec3::ZERO, Vec3::Y, 10.0);
+        let profile = Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::Z));
+        let sweep = Surface::Sweep(Arc::new(pm_geometry::SweepSurface::new(
+            profile,
+            spine,
+            Vec3::X,
+            0.0,
+            pm_geometry::Twist::Rate(0.0),
+        )));
+        let cut = plane(
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(0.0, -0.1, 1.0).normalized().expect("not zero"),
+        );
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-5.0, 0.0), Vec2::new(5.0, 8.0)),
+            uv_b: Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0)),
+            space: Box3::new(Vec3::new(-20.0, -20.0, -20.0), Vec3::new(20.0, 20.0, 20.0)),
+        };
+        // Short of the end the continuation is data of its own: the end that stops it is that of the surface.
+        let (short, _) = continued_beyond(&sweep, &cut, &region, Vec3::Y, 1.0);
+        assert!(short.is_ok(), "{short:?}");
+        let (continued, steps) = continued_beyond(&sweep, &cut, &region, Vec3::Y, 4.0);
+        assert_eq!(continued.err(), Some(DomainLimit::EndOfData));
+        assert!(
+            steps > 0 && steps <= CONTINUATION_TO_THE_END_STEPS,
+            "{steps} marching steps"
+        );
+    }
+
     #[test]
     fn the_data_of_a_branch_on_a_plane_lie_in_it_and_have_their_exact_image() {
         // The intersection curve was a type of its own, which no plane held; its data are a NURBS curve whose control
