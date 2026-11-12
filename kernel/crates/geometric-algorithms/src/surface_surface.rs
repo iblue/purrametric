@@ -1881,12 +1881,10 @@ mod tests {
     /// takes some microseconds). The budget of the time of F3 as a counter.
     const CONTINUATION_TO_THE_END_STEPS: u64 = 64;
 
-    #[test]
-    fn a_continuation_beyond_the_end_of_the_data_of_a_blend_surface_ends_there() {
-        // F3, the blend: the round of radius 2 of the box edge along x, its edge data of a straight line over
-        // [0, 10] that end there without continuation, so that the course of the edge and the data of the surface end
-        // at u = 10. The plane y = 1.5 cuts the round lengthwise; the branch over u in [0, 8], continued by 4 beyond its
-        // end, reaches the end of the surface and fails with its reason: no point beyond, no failure to converge.
+    /// The round of radius 2 of the box edge along x (front y = 0, top z = 10), its edge data of a straight line over
+    /// [0, 10] that end there without continuation, so that the course of the edge and the data of the surface end at
+    /// u = 10; with the plane y = 1.5, which cuts it lengthwise, and the region of their branch over u in [0, 8].
+    fn round_ending_at_ten_and_its_cut() -> (Surface, Surface, SearchRegion) {
         let front = plane(Vec3::ZERO, -Vec3::Y);
         let top = crate::surface_test_support::box_top();
         let edge = bounded_line(Vec3::new(0.0, 0.0, 10.0), Vec3::X, 10.0);
@@ -1910,6 +1908,15 @@ mod tests {
             uv_b: Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0)),
             space: Box3::new(Vec3::new(-20.0, -20.0, -20.0), Vec3::new(20.0, 20.0, 20.0)),
         };
+        (round, cut, region)
+    }
+
+    #[test]
+    fn a_continuation_beyond_the_end_of_the_data_of_a_blend_surface_ends_there() {
+        // F3, the blend: the branch of the round that ends at u = 10 and its cut over u in [0, 8], continued by 4
+        // beyond its end, reaches the end of the surface and fails with its reason: no point beyond, no failure to
+        // converge.
+        let (round, cut, region) = round_ending_at_ten_and_its_cut();
         // Short of the end the continuation is data of its own: the end that stops it is that of the surface.
         let (short, _) = continued_beyond(&round, &cut, &region, Vec3::X, 1.0);
         assert!(short.is_ok(), "{short:?}");
@@ -1919,6 +1926,81 @@ mod tests {
             steps > 0 && steps <= CONTINUATION_TO_THE_END_STEPS,
             "{steps} marching steps"
         );
+    }
+
+    #[test]
+    fn a_blend_along_an_edge_whose_continuation_runs_into_the_end_of_a_surface_ends_there_with_its_reason() {
+        // F3 for what an operation builds along such an edge: the branch of the round that ends at u = 10 and its cut
+        // over u in [0, 8] is an edge whose data end there, continued by the intersection as the operation holds it
+        // for every blend along the edge. The round of radius 0.3 of that edge (inside the rounded box, on the side of
+        // the cut towards the front) over the edge without 1 at each end, asked for a window 6 beyond the end of the
+        // data at x = 8, takes the continuation over its first chunk, 1.5 beyond, up to x = 8.5; its second chunk
+        // would reach x = 11.5, past the end of the round, where the continuation fails. The data of the blend end at
+        // the first chunk with the reason of the round (EndOfData), which the blend reports as CannotExtend with that
+        // limit: not NoSection, not the window, not the end of the data of the edge.
+        use pm_geometry::{
+            BLEND_FIRST_CHUNK_DIVISOR, BlendSection, BlendStart, BlendSupport, BlendSurface, Continuation, Law,
+            NormalSide, SurfaceSide,
+        };
+        let (round, cut, region) = round_ending_at_ten_and_its_cut();
+        let x = intersect(&round, &cut, &region, &Hints::default());
+        let [branch] = x.branches.as_slice() else {
+            panic!("one branch, got {x:?}")
+        };
+        // The end of the data towards the end of the round, at growing x, and the side of the parameter there.
+        let ahead = (branch.curve.eval(branch.t1) - branch.curve.eval(branch.t0)).x > 0.0;
+        let (end, side, sign) = if ahead {
+            (1, SurfaceSide::UMax, 1.0)
+        } else {
+            (0, SurfaceSide::UMin, -1.0)
+        };
+        let from = if ahead { branch.t1 } else { branch.t0 };
+        let continuation = || {
+            crate::IntersectionContinuation::new(
+                branch.curve.clone(),
+                [
+                    (round.clone(), branch.pcurve_a.clone()),
+                    (cut.clone(), branch.pcurve_b.clone()),
+                ],
+            )
+        };
+        // The continuation itself: short of the end of the round data of its own, past it the reason of the round.
+        assert!(continuation().beyond(None, end, from + sign).is_ok());
+        assert_eq!(
+            continuation().beyond(None, end, from + sign * 4.0).err(),
+            Some(DomainLimit::EndOfData)
+        );
+        let (t0, t1) = (branch.t0 + 1.0, branch.t1 - 1.0);
+        let window = if ahead { (t0, from + 6.0) } else { (from - 6.0, t1) };
+        let blend_up_to_window = |continued: bool| {
+            let blend = BlendSurface::new_continued(
+                BlendSupport::Surface(cut.clone(), NormalSide::Negative),
+                BlendSupport::Surface(round.clone(), NormalSide::Negative),
+                Arc::new(BlendSection::Circular(Law::Constant(0.3))),
+                branch.curve.clone(),
+                (t0, t1),
+                BlendStart::Edge([branch.pcurve_b.eval(t0), branch.pcurve_a.eval(t0)]),
+                continued.then(|| Arc::new(continuation()) as Arc<dyn Continuation>),
+            )
+            .expect("a ball of radius 0.3 fits between the cut and the round along the edge");
+            let d = blend
+                .extended(window.0, window.1)
+                .domain(Box2::new(Vec2::new(window.0, -1.0), Vec2::new(window.1, 1.0)));
+            let reached = if ahead { d.range.max.x } else { d.range.min.x };
+            (reached, d.limit(side))
+        };
+        let first_chunk = if ahead { t1 } else { t0 } + sign * (t1 - t0) / BLEND_FIRST_CHUNK_DIVISOR;
+        let (reached, limit) = blend_up_to_window(true);
+        assert_eq!(limit, Some(DomainLimit::EndOfData));
+        assert!(
+            pm_numerics::same_parameter(reached, first_chunk),
+            "{reached} against {first_chunk}"
+        );
+        // Without the continuation the data of the blend end where those of the edge end, for the same reason: the
+        // continuation is what carries the blend beyond them.
+        let (bare, limit) = blend_up_to_window(false);
+        assert_eq!(limit, Some(DomainLimit::EndOfData));
+        assert!(pm_numerics::same_parameter(bare, from), "{bare} against {from}");
     }
 
     #[test]
