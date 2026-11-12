@@ -6,6 +6,7 @@
 //! pm-testing list [--parts <directory>] [<test>…]               the names of the tests
 //! pm-testing calls [--json] [--worst <n>] [--parts <dir>] [<test>…]
 //!                                                                 time and counters of every call of an intersection
+//! pm-testing certify [--parts <dir>] [<test>…]                 the proof of the data of every intersection curve
 //! pm-testing new <name> --description <text> [--parts <dir>]    a new test from the part file on standard input
 //! pm-testing translate [--sketches <source.json>]              the part file of the FeatureScript program on standard
 //!                                                             input, on standard output, preserving source directions
@@ -52,6 +53,13 @@
 //! intersections are not part of it; they have times of their own, and a filter that names only such tests names none
 //! for `calls`.
 //!
+//! `certify` proves the data of the curves of intersections in every part test (each edge whose curve and lanes are
+//! data of a traced branch) and in every test of an intersection (each branch), knot interval by knot interval on each
+//! surface, and measures them (test case N2, see [`pm_testing::Certification`]). It writes one line per test with
+//! the counts, the intervals without a proof by reason and those above their tolerance, and every interval whose
+//! measured deviation lies above its proof; it ends with status 1 if there is one, [`NOT_RUN`] if a part cannot be
+//! read. It judges no snapshot: until the proof decides the refinement of tracing, the tolerance is only reported.
+//!
 //! `robust` intersects random pairs of faces drawn from the seed and checks every result against what holds for every
 //! pair (see [`pm_testing::robust`]): `--pairs` of them (by default [`robust::DEFAULT_PAIRS`]) on `--threads` (by
 //! default one per processor), or with `--pair` the one pair of that index, whose file of a test of an intersection
@@ -79,9 +87,9 @@ use std::process::ExitCode;
 use pm_protocol::testing::{PartTestReport, TimeCheck, Verdict};
 use pm_testing::robust::{self, RobustOptions};
 use pm_testing::{
-    BugFiles, CallKind, CallSummary, DEFAULT_WORST, FeatureScriptTranslator, IntersectionCall, IntersectionTest,
-    Library, LibraryAudit, LibraryManifest, LibraryResult, MANIFEST_FILE, PERF_MIN_TIME, PartTest, SketchSources,
-    TestRunner, Timing, audit_report, repository_library, repository_parts, unmatched_filters,
+    BugFiles, CallKind, CallSummary, Certification, DEFAULT_WORST, FeatureScriptTranslator, IntersectionCall,
+    IntersectionTest, Library, LibraryAudit, LibraryManifest, LibraryResult, MANIFEST_FILE, PERF_MIN_TIME, PartTest,
+    SketchSources, TestRunner, Timing, audit_report, repository_library, repository_parts, unmatched_filters,
 };
 #[cfg(doc)]
 use pm_testing::{CURVE_SURFACE_TARGET, SURFACE_SURFACE_TARGET};
@@ -100,6 +108,7 @@ enum Command {
     List,
     New,
     Calls,
+    Certify,
 }
 
 /// The command line.
@@ -145,6 +154,10 @@ fn options() -> Result<Options, String> {
             options.command = Command::New;
             args.next();
         }
+        Some("certify") => {
+            options.command = Command::Certify;
+            args.next();
+        }
         Some("calls") => {
             options.command = Command::Calls;
             args.next();
@@ -165,7 +178,7 @@ fn options() -> Result<Options, String> {
             }
             other if other.starts_with("--") => {
                 return Err(format!(
-                    "unknown option {other}; usage: pm-testing [run|approve|list|new|calls] [--json] [--perf] \
+                    "unknown option {other}; usage: pm-testing [run|approve|list|new|calls|certify] [--json] [--perf] \
                      [--parts <directory>] [--description <text>] [--worst <n>] [<test or directory>…]"
                 ));
             }
@@ -247,6 +260,56 @@ fn text(report: &PartTestReport) -> String {
         counts[2]
     ));
     out
+}
+
+/// Proves the data of the curves of intersections in the tests that match `filters` and writes one line per test, its
+/// violations below it, and a summary (see the module). Status 1 if an interval is measured above its proof,
+/// [`NOT_RUN`] if a test cannot be read or its intersection fails.
+fn certify(
+    runner: &TestRunner,
+    tests: &[PartTest],
+    intersections: &[IntersectionTest],
+    filters: &[String],
+) -> ExitCode {
+    let start = std::time::Instant::now();
+    let parts = tests
+        .iter()
+        .filter(|t| t.matches(filters))
+        .map(|t| (t.name.as_str(), runner.certify(t)));
+    let ssi = intersections
+        .iter()
+        .filter(|t| t.matches(filters))
+        .map(|t| (t.name.as_str(), runner.certify_intersection(t)));
+    let mut all = Certification::default();
+    let mut unread = false;
+    for (name, result) in parts.chain(ssi) {
+        match result {
+            Ok(c) => {
+                let label = if c.violations.is_empty() {
+                    "certified"
+                } else {
+                    "FAILED   "
+                };
+                println!("{label} {name}: {}", c.text());
+                for v in &c.violations {
+                    println!("    measured above the proof: {v}");
+                }
+                all.merge(c);
+            }
+            Err(reason) => {
+                println!("NOT RUN   {name}: {reason}");
+                unread = true;
+            }
+        }
+    }
+    println!("all tests: {} ({:.1} s)", all.text(), start.elapsed().as_secs_f64());
+    if unread {
+        ExitCode::from(NOT_RUN)
+    } else if all.violations.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 /// Measures every call of an intersection in the part tests that match `filters` (see [`TestRunner::calls`]) and
@@ -548,7 +611,7 @@ fn main() -> ExitCode {
     let names = tests.iter().map(|t| t.name.as_str());
     let unmatched = match options.command {
         Command::Calls => unmatched_filters(&options.filters, names),
-        Command::Run | Command::Approve | Command::List | Command::New => unmatched_filters(
+        Command::Run | Command::Approve | Command::List | Command::New | Command::Certify => unmatched_filters(
             &options.filters,
             names.chain(intersections.iter().map(|t| t.name.as_str())),
         ),
@@ -579,6 +642,9 @@ fn main() -> ExitCode {
                 ExitCode::from(NOT_RUN)
             }
         };
+    }
+    if let Command::Certify = options.command {
+        return certify(&runner, &tests, &intersections, &options.filters);
     }
     let report = runner.run_all(&tests, &intersections, &options.filters);
     if options.json {

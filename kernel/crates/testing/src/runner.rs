@@ -36,6 +36,7 @@ use serde::de::DeserializeOwned;
 
 use crate::budget::{Budget, RELEASE, Timing, median_times};
 use crate::calls::IntersectionCall;
+use crate::certify::Certification;
 use crate::intersection::IntersectionTest;
 use crate::test::{Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENSION, proposed_expectations};
 
@@ -469,6 +470,27 @@ impl TestRunner {
     /// One regeneration of the part.
     pub fn regenerated(&self, test: &PartTest) -> Result<Part, String> {
         Ok(self.regenerate_measured(test, TraceLevel::Off)?.part)
+    }
+
+    /// The proof of the data of the curves of intersections in the part of `test` (test case N2, see
+    /// [`crate::certify`]): every edge of its bodies whose curve and lanes are data of a traced branch.
+    ///
+    /// # Errors
+    /// A text for the developer if the part file cannot be read or is refused.
+    ///
+    /// # Cost
+    /// One regeneration of the part and [`Certification::add_curve`] per lane of such an edge.
+    pub fn certify(&self, test: &PartTest) -> Result<Certification, String> {
+        Ok(Certification::of_state(self.regenerated(test)?.current()))
+    }
+
+    /// The proof of the data of the branches of the test of an intersection `test` (test case N2, see
+    /// [`crate::certify`]).
+    ///
+    /// # Errors
+    /// A text for the developer if the sheets cannot be built or the intersection aborts.
+    pub fn certify_intersection(&self, test: &IntersectionTest) -> Result<Certification, String> {
+        crate::intersection::certification(test)
     }
 
     /// Reads the part of `test` and regenerates it once with the trace at `level` on the monotonic clock.

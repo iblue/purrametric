@@ -23,6 +23,7 @@
 mod audit;
 mod budget;
 mod calls;
+mod certify;
 mod featurescript;
 mod intersection;
 mod library;
@@ -37,6 +38,7 @@ use std::path::PathBuf;
 pub use audit::{AUDIT_DISTANCE, DirectedDistance, LibraryAudit, ShapeAudit, SurfaceKind, audit, audit_report};
 pub use budget::{Budget, PERF_MIN_TIME, PERF_RUNS, PERF_TOLERANCE, RELEASE, Timing, median, median_times};
 pub use calls::{CURVE_SURFACE_TARGET, CallKind, CallSummary, DEFAULT_WORST, IntersectionCall, SURFACE_SURFACE_TARGET};
+pub use certify::{CERTIFY_PLACES, Certification, MEASUREMENT_ULPS};
 pub use featurescript::{Call, Expr, ProgramError, read_program};
 pub use intersection::{INTERSECT, INTERSECTION_EXTENSION, IntersectionTest, PIECE_SAMPLES};
 pub use library::{

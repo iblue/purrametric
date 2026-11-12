@@ -149,6 +149,7 @@ use pm_trace::{Trace, TraceLevel, TraceRecord, monotonic_clock};
 use serde::{Deserialize, Serialize};
 
 use crate::budget::{Budget, RELEASE, median};
+use crate::certify::Certification;
 use crate::runner::{NANOS_PER_MILLI, TestRunner, compare_counters, counters, failure, verdict};
 use crate::test::{DiscoveryError, collect, name_below, name_matches};
 
@@ -941,6 +942,45 @@ fn data_of_branches(main: &Intersected) -> Vec<TestFailure> {
             data_violation(piece).map(|reason| failure(format!("the data of the piece {i}: {reason}")))
         })
         .collect()
+}
+
+/// The proof of the data of the branches of `test` (test case N2, see [`crate::certify`]): each branch on the
+/// surface of a and on that of b over its range, against the deviation it reports, at least the linear resolution.
+///
+/// # Errors
+/// A text for the developer if the sheets cannot be built or the intersection aborts. An intersection that fails has
+/// no data: nothing to prove.
+///
+/// # Cost
+/// One intersection and [`Certification::add_curve`] per branch and surface.
+pub(crate) fn certification(test: &IntersectionTest) -> Result<Certification, String> {
+    let (world, [a, b]) = built(test)?;
+    let found = match ask_in(&world, [a, b], &test.hints()?, TraceLevel::Off, false).result {
+        Ok(Ok(found)) => found,
+        // An intersection that fails has no data to prove; whether it should fail is the run's question.
+        Ok(Err(_)) => return Ok(Certification::default()),
+        Err(bug) => {
+            return Err(format!(
+                "the intersection aborts with the bug {:?}: {}",
+                bug.kind, bug.detail
+            ));
+        }
+    };
+    let surfaces = [world.face(a).surface(), world.face(b).surface()];
+    let mut out = Certification::default();
+    for (i, piece) in found.pieces.iter().enumerate() {
+        let Curve::Nurbs(curve) = &piece.curve else {
+            continue;
+        };
+        let tolerance = larger_tolerance(piece.deviation, LINEAR_RESOLUTION);
+        for (side, pcurve) in [&piece.pcurve_a, &piece.pcurve_b].into_iter().enumerate() {
+            if let PCurve::Nurbs2(pcurve) = pcurve {
+                let what = format!("piece {i} on {}", ["a", "b"][side]);
+                out.add_curve(&what, (curve, pcurve), surfaces[side], (piece.t0, piece.t1), tolerance);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// What the piece `piece` violates of the rules of [`data_of_branches`], the first rule broken; empty where it keeps
