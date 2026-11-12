@@ -77,14 +77,10 @@ pub enum NotC2Quintics {
     Degree(usize),
     /// Weights: the curve is rational.
     Rational,
-    /// Runs of equal knots other than the degree less 2 inside, or, on an open curve, other than the degree plus 1 at
-    /// an end: the runs in the order of the knots.
+    /// Runs of equal knots other than the degree less 2 inside (on a periodic curve also at the seam): the runs in the
+    /// order of the knots.
     Multiplicities(Vec<usize>),
 }
-
-/// The multiplicity of a knot at a clamped end of an open quintic: the degree plus 1, so that the curve starts and
-/// ends at its first and last control point.
-const CLAMPED_MULTIPLICITY: usize = PIECE_DEGREE + 1;
 
 /// φ(s) of the extension with its derivatives up to the third: over the transition (s ≤ ℓ) the cubic s²/2 − s³/(6ℓ),
 /// beyond it the line ℓ²/3 + (s − ℓ) · ℓ/2. At s = ℓ the transition belongs to the piece nearer the knots.
@@ -625,8 +621,9 @@ impl<P: InnerProductSpace> Nurbs<P> {
 
     /// Whether this curve has the layout of quintic Bézier pieces joined C2, as [`Nurbs::from_c2_quintics`] builds them
     /// (the data of a traced intersection): degree [`PIECE_DEGREE`], no weights, every knot inside of the multiplicity
-    /// of a join C2 (the degree less 2), an open curve clamped at both ends (the degree plus 1). The first rule broken
-    /// otherwise. Says nothing about where the points lie, only how the curve is built.
+    /// of a join C2 (the degree less 2), on a periodic curve the join at the seam as well. The first rule broken
+    /// otherwise. Says nothing about where the points lie, only how the curve is built. An open curve is clamped at
+    /// both ends by the invariant of its knots ([`KnotVector::new`]), so its ends need no rule here.
     ///
     /// # Errors
     /// The rule the curve breaks ([`NotC2Quintics`]).
@@ -670,15 +667,15 @@ impl<P: InnerProductSpace> Nurbs<P> {
             }
             last = Some(k);
         }
-        let (inner, clamped) = if knots.is_periodic() {
+        let inner = if knots.is_periodic() {
             let mut joins = runs[..runs.len() - 1].to_vec();
             joins[0] += runs[runs.len() - 1] - 1;
-            (joins, true)
+            joins
         } else {
-            let ends = [runs[0], runs[runs.len() - 1]];
-            (runs[1..runs.len() - 1].to_vec(), ends == [CLAMPED_MULTIPLICITY; 2])
+            // The ends of the degree plus one knots each, by the invariant of the knots.
+            runs[1..runs.len() - 1].to_vec()
         };
-        if !clamped || inner.iter().any(|&m| m != JOIN_MULTIPLICITY) {
+        if inner.iter().any(|&m| m != JOIN_MULTIPLICITY) {
             return Err(NotC2Quintics::Multiplicities(runs));
         }
         Ok(())
@@ -2450,23 +2447,11 @@ mod tests {
     }
 
     #[test]
-    fn a_quintic_not_clamped_at_its_ends_breaks_the_layout() {
-        // Uniform knots: every run one knot long, the ends too.
-        let knots = KnotVector::new(PIECE_DEGREE, (0..12).map(f64::from).collect(), false).expect("valid knots");
-        let points: Vec<Vec2> = (0..6).map(|k| Vec2::new(f64::from(k), f64::from(k % 2))).collect();
-        let curve = NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("regular");
-        assert_eq!(
-            curve.c2_quintic_layout(),
-            Err(NotC2Quintics::Multiplicities(vec![1; 12]))
-        );
-    }
-
-    #[test]
     fn a_join_of_another_multiplicity_breaks_the_layout() {
         // Clamped, with a knot of multiplicity 1 inside: C4 there, no join of two pieces C2.
-        let mut knots = vec![0.0; CLAMPED_MULTIPLICITY];
+        let mut knots = vec![0.0; PIECE_POINTS];
         knots.push(1.0);
-        knots.extend([2.0; CLAMPED_MULTIPLICITY]);
+        knots.extend([2.0; PIECE_POINTS]);
         let knots = KnotVector::new(PIECE_DEGREE, knots, false).expect("valid knots");
         let points: Vec<Vec2> = (0..7).map(|k| Vec2::new(f64::from(k), f64::from(k % 2))).collect();
         let curve = NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("regular");
