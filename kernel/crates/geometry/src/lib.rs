@@ -152,14 +152,14 @@ pub use line::Line;
 pub use line2::Line2;
 pub use loft_surface::{LoftBlend, LoftSection, LoftSurface, SectionMap};
 pub use normal_cone::NormalCone;
-pub use nurbs::{EXTENSION_TRANSITION_SPANS, Nurbs, NurbsCurve, NurbsCurve2, REGULARITY_MAX_DEPTH};
+pub use nurbs::{EXTENSION_TRANSITION_SPANS, NotC2Quintics, Nurbs, NurbsCurve, NurbsCurve2, REGULARITY_MAX_DEPTH};
 pub use nurbs_surface::{NurbsSurface, RegularRange};
 pub use pcurve::PCurve;
 pub use periodic::{
     clamp_periodic, contains_angle, covers_period, periods_between, periods_from, periods_meeting, periods_up_to,
     representative_from, representative_in, representative_up_to, rest_of_period, unroll,
 };
-pub use piece_on_surface::{NoProof, PieceDeviation, PieceOnSurface, ProofWay, RemainderTerms};
+pub use piece_on_surface::{NoProof, NotSpanData, PieceDeviation, PieceOnSurface, ProofWay, RemainderTerms};
 pub use pieces::{Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, Pieces, hermite_points, polynomial, power_form};
 pub use plane::Plane;
 pub use singularity::{C1_JOINT_ORDER, C2_JOINT_ORDER, Singularity, SingularityKind};

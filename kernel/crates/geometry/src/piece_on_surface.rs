@@ -83,16 +83,18 @@
 //! (whose fourth derivative reaches 72 c at the ends against c / 64 in the middle). The tests of this module measure
 //! both per type of surface, and what the bounds of each surface add.
 
+use std::cmp::Ordering;
+
 use pm_numerics::{
-    Box2, LowerBound, Range, UpperBound, Vec2, Vec3, VectorSpace, bernstein_product, binomial, smaller_exact,
+    Box2, LowerBound, Range, UpperBound, Vec2, Vec3, VectorSpace, bernstein_product, binomial, compare_exact,
+    smaller_exact,
 };
 
 use crate::approximation::{composed_surface_bounds, second_derivative_bounds};
 use crate::bernstein::{PATCH_CAPACITY, Patch, derivative_coefficient_ranges};
 use crate::derivatives::SurfaceDerivatives;
 use crate::eval::{DerivativeEnclosures, SurfaceEval};
-use crate::knots::KnotVector;
-use crate::nurbs::{NurbsCurve, NurbsCurve2};
+use crate::nurbs::{NotC2Quintics, NurbsCurve, NurbsCurve2};
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS};
 
 /// The divisor of the remainder of the cubic Hermite interpolation over [0, 1]: 4! = 24 of the divided difference of
@@ -435,6 +437,17 @@ pub enum NoProof {
     Joint,
 }
 
+/// Why two curves are no piece of the data of a curve on a surface ([`PieceOnSurface::of_span`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotSpanData {
+    /// The curve in space breaks the layout of quintic pieces joined C2.
+    Curve(NotC2Quintics),
+    /// The curve in the parameter plane breaks it.
+    PCurve(NotC2Quintics),
+    /// Both keep it, on other knots.
+    OtherKnots,
+}
+
 impl PieceOnSurface {
     /// A certified upper bound of the deviation sup |S(a(s)) − C(s)| of the piece from `surface` over s ∈ [0, 1], from
     /// the deviation and its slope at both ends and the remainder of the cubic Hermite interpolation inside (see
@@ -501,19 +514,24 @@ impl PieceOnSurface {
 
     /// The piece of the data of a curve on a surface over the knot interval `span`: the Bézier points of `curve` in
     /// space and of `pcurve` in the parameter plane of the surface over that interval, as the data of a traced
-    /// intersection hold a piece between two of its nodes ([`Nurbs::from_c2_quintics`]): both quintic, not rational,
-    /// on one knot vector. The same piece is what a proof of the data of an edge asks for, whoever made them. Empty
-    /// where the two curves are no such data (another degree, rational, other knots).
+    /// intersection hold a piece between two of its nodes ([`crate::Nurbs::from_c2_quintics`]): both in the layout of
+    /// quintic pieces joined C2 ([`crate::Nurbs::c2_quintic_layout`]), on one knot vector. The same piece is what a
+    /// proof of the data of an edge asks for, whoever made them.
     ///
-    /// The Bézier points are those extracted from the control points (de Boor's scheme, [`Nurbs`]), with its rounding
-    /// (some units in the last place of the coordinates): [`PieceOnSurface::deviation_on`] bounds the deviation of
-    /// the piece as extracted, and whoever measures the curves by their B-splines adds that rounding.
+    /// The Bézier points are those extracted from the control points (de Boor's scheme, [`crate::Nurbs`]), with its
+    /// rounding (some units in the last place of the coordinates): [`PieceOnSurface::deviation_on`] bounds the
+    /// deviation of the piece as extracted, and whoever measures the curves by their B-splines adds that rounding.
     ///
     /// # Preconditions
     /// `span` is the index of a knot interval of positive width of `curve` ([`crate::KnotVector::intervals`]).
     ///
+    /// # Errors
+    /// [`NotSpanData`] where the two curves are no such data: the rule of the layout a curve breaks, or other knots.
+    /// A reason of the curves, not of the interval: every interval of them gives it.
+    ///
     /// # Cost
-    /// One extraction of each curve over the interval, O(degree²), kept by the curves after the first.
+    /// The check of the layout, O(knots); one extraction of each curve over the interval, O(degree²), kept by the
+    /// curves after the first.
     ///
     /// # Examples
     /// ```
@@ -534,17 +552,24 @@ impl PieceOnSurface {
     /// let piece = PieceOnSurface::of_span(&curve, &pcurve, span).expect("the data of a branch");
     /// assert!((piece.space[0].x - 1.0).abs() < 1e-15 && (piece.plane[5].x - 2.0).abs() < 1e-15);
     /// ```
-    pub fn of_span(curve: &NurbsCurve, pcurve: &NurbsCurve2, span: usize) -> Option<PieceOnSurface> {
-        let quintic = |knots: &KnotVector, rational: bool| knots.degree() == PIECE_DEGREE && !rational;
+    pub fn of_span(curve: &NurbsCurve, pcurve: &NurbsCurve2, span: usize) -> Result<PieceOnSurface, NotSpanData> {
         let knots = curve.knots();
-        if !quintic(knots, curve.is_rational())
-            || !quintic(pcurve.knots(), pcurve.is_rational())
-            || **knots != **pcurve.knots()
-        {
-            return None;
+        let (a, b) = (knots.knot(span as isize), knots.knot(span as isize + 1));
+        assert!(
+            compare_exact(
+                a,
+                b,
+                "the ends of a knot interval, ascending by the invariant of the knots"
+            ) == Ordering::Less,
+            "a piece of the data spans a knot interval of positive width, got [{a}, {b}] at {span}"
+        );
+        curve.c2_quintic_layout().map_err(NotSpanData::Curve)?;
+        pcurve.c2_quintic_layout().map_err(NotSpanData::PCurve)?;
+        if **knots != **pcurve.knots() {
+            return Err(NotSpanData::OtherKnots);
         }
         let (space, plane) = (curve.extracted(span), pcurve.extracted(span));
-        Some(PieceOnSurface {
+        Ok(PieceOnSurface {
             space: std::array::from_fn(|i| space.points[i]),
             plane: std::array::from_fn(|i| plane.points[i]),
         })

@@ -70,6 +70,18 @@ pub const REGULARITY_MAX_DEPTH: usize = 10;
 /// value, which is what a [`KnotVector`] allows at most.
 const JOIN_MULTIPLICITY: usize = PIECE_DEGREE - 2;
 
+/// The rule of the layout of quintic Bézier pieces joined C2 that a curve breaks ([`Nurbs::c2_quintic_layout`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotC2Quintics {
+    /// Another degree than [`PIECE_DEGREE`], the one given.
+    Degree(usize),
+    /// Weights: the curve is rational.
+    Rational,
+    /// Runs of equal knots other than the degree less 2 inside, or, on an open curve, other than the degree plus 1 at
+    /// an end: the runs in the order of the knots.
+    Multiplicities(Vec<usize>),
+}
+
 /// φ(s) of the extension with its derivatives up to the third: over the transition (s ≤ ℓ) the cubic s²/2 − s³/(6ℓ),
 /// beyond it the line ℓ²/3 + (s − ℓ) · ℓ/2. At s = ℓ the transition belongs to the piece nearer the knots.
 pub(crate) fn fade(s: f64, ell: f64) -> [f64; 4] {
@@ -605,6 +617,67 @@ impl<P: InnerProductSpace> Nurbs<P> {
                 Nurbs::new(Arc::new(knots), points, Vec::new())
             }
         }
+    }
+
+    /// Whether this curve has the layout of quintic Bézier pieces joined C2, as [`Nurbs::from_c2_quintics`] builds them
+    /// (the data of a traced intersection): degree [`PIECE_DEGREE`], no weights, every knot inside of the multiplicity
+    /// of a join C2 (the degree less 2), an open curve clamped at both ends (the degree plus 1). The first rule broken
+    /// otherwise. Says nothing about where the points lie, only how the curve is built.
+    ///
+    /// # Errors
+    /// The rule the curve breaks ([`NotC2Quintics`]).
+    ///
+    /// # Cost
+    /// O(knots), one allocation where the multiplicities break the rule.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{KnotVector, NotC2Quintics, NurbsCurve2};
+    /// use pm_numerics::Vec2;
+    ///
+    /// let points: [Vec2; 6] = std::array::from_fn(|k| Vec2::new(k as f64, 2.0));
+    /// let curve = NurbsCurve2::from_c2_quintics(&[0.0, 5.0], &[points], None).expect("regular");
+    /// assert_eq!(curve.c2_quintic_layout(), Ok(()));
+    /// // A cubic over the same line.
+    /// let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 5.0, 5.0, 5.0, 5.0], false).expect("clamped");
+    /// let cubic = NurbsCurve2::new(Arc::new(knots), points[..4].to_vec(), Vec::new()).expect("regular");
+    /// assert_eq!(cubic.c2_quintic_layout(), Err(NotC2Quintics::Degree(3)));
+    /// ```
+    pub fn c2_quintic_layout(&self) -> Result<(), NotC2Quintics> {
+        let knots = &self.knots;
+        if knots.degree() != PIECE_DEGREE {
+            return Err(NotC2Quintics::Degree(knots.degree()));
+        }
+        if self.is_rational() {
+            return Err(NotC2Quintics::Rational);
+        }
+        // The runs of equal knots. A periodic curve lists one period k_0 … k_N, and k_N is k_0 a period on: the join at
+        // k_0 holds both runs, less the one knot k_N that closes the period.
+        let mut runs: Vec<usize> = Vec::new();
+        let mut last = None;
+        for &k in knots.knots() {
+            match last {
+                Some(l) if equal_exact(&k, &l, "knots of one vector, equal where a join repeats them") => {
+                    *runs.last_mut().expect("a run started at the first knot") += 1;
+                }
+                _ => runs.push(1),
+            }
+            last = Some(k);
+        }
+        let (inner, clamped) = if knots.is_periodic() {
+            let mut joins = runs[..runs.len() - 1].to_vec();
+            joins[0] += runs[runs.len() - 1] - 1;
+            (joins, true)
+        } else {
+            let ends = [runs[0], runs[runs.len() - 1]];
+            (runs[1..runs.len() - 1].to_vec(), ends == [PIECE_POINTS; 2])
+        };
+        if !clamped || inner.iter().any(|&m| m != JOIN_MULTIPLICITY) {
+            return Err(NotC2Quintics::Multiplicities(runs));
+        }
+        Ok(())
     }
 
     /// Checks regularity per knot interval: the coefficients of the numerator of the derivative lie in a cone below

@@ -909,19 +909,11 @@ fn closed_form(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> 
     }
 }
 
-/// The degree of the data of a traced branch (D1): quintic pieces, the degree of its Hermite pieces from the 2-jets of
-/// its nodes.
-const DATA_DEGREE: usize = 5;
-
-/// The multiplicity of a knot between two pieces of the data of a traced branch (D1): the degree less 2, so that the
-/// curves are C2 at the nodes.
-const DATA_INNER_MULTIPLICITY: usize = DATA_DEGREE - 2;
-
 /// The check of the data of the traced branches (D1): every piece of the result `main` whose curve and both curves in
 /// the parameter planes are NURBS is data of tracing, and is
 ///
-/// - of degree [`DATA_DEGREE`], not rational, all three curves over the same knots;
-/// - C2: every knot inside of multiplicity [`DATA_INNER_MULTIPLICITY`], an open curve clamped at its ends;
+/// - quintic pieces joined C2, all three curves over the same knots: of degree 5, not rational, every knot inside of
+///   multiplicity 3, an open curve clamped at its ends ([`pm_geometry::Nurbs::c2_quintic_layout`]);
 /// - open with both ends bounded (its domain ends at both with a reason) where the piece is open, periodic where it is
 ///   closed;
 /// - built again from its knots, control points, weights and winding by the constructor of its type, which proves
@@ -944,21 +936,22 @@ fn data_of_branches(main: &Intersected) -> Vec<TestFailure> {
         .collect()
 }
 
-/// The proof of the data of the branches of `test` (test case N2, see [`crate::certify`]): each branch on the
-/// surface of a and on that of b over its range, against the deviation it reports, at least the linear resolution.
+/// The proof of the data of the branches of `test` (test case N2, see [`crate::certify`]): each branch whose curve
+/// is data of tracing on the surface of a and on that of b over its range, against the deviation it reports, at least
+/// the linear resolution.
 ///
 /// # Errors
 /// A text for the developer if the sheets cannot be built or the intersection aborts. An intersection that fails has
-/// no data: nothing to prove.
+/// no data: it is counted as such ([`Certification::of_failed_intersection`]); whether it should fail is the question
+/// of the run of the tests.
 ///
 /// # Cost
-/// One intersection and [`Certification::add_curve`] per branch and surface.
+/// One intersection and [`Certification::add_side`] per branch and surface.
 pub(crate) fn certification(test: &IntersectionTest) -> Result<Certification, String> {
     let (world, [a, b]) = built(test)?;
     let found = match ask_in(&world, [a, b], &test.hints()?, TraceLevel::Off, false).result {
         Ok(Ok(found)) => found,
-        // An intersection that fails has no data to prove; whether it should fail is the run's question.
-        Ok(Err(_)) => return Ok(Certification::default()),
+        Ok(Err(_)) => return Ok(Certification::of_failed_intersection()),
         Err(bug) => {
             return Err(format!(
                 "the intersection aborts with the bug {:?}: {}",
@@ -972,12 +965,13 @@ pub(crate) fn certification(test: &IntersectionTest) -> Result<Certification, St
         let Curve::Nurbs(curve) = &piece.curve else {
             continue;
         };
+        if curve.c2_quintic_layout().is_err() {
+            continue;
+        }
         let tolerance = larger_tolerance(piece.deviation, LINEAR_RESOLUTION);
         for (side, pcurve) in [&piece.pcurve_a, &piece.pcurve_b].into_iter().enumerate() {
-            if let PCurve::Nurbs2(pcurve) = pcurve {
-                let what = format!("piece {i} on {}", ["a", "b"][side]);
-                out.add_curve(&what, (curve, pcurve), surfaces[side], (piece.t0, piece.t1), tolerance);
-            }
+            let what = format!("piece {i} on {}", ["a", "b"][side]);
+            out.add_side(&what, (curve, pcurve), surfaces[side], (piece.t0, piece.t1), tolerance);
         }
     }
     Ok(out)
@@ -992,44 +986,19 @@ fn data_violation(piece: &FacePiece) -> Option<String> {
         return None;
     };
     let knots = curve.knots();
-    if knots.degree() != DATA_DEGREE || curve.is_rational() {
-        return Some(format!(
-            "a curve of degree {}, rational: {}, not a quintic B-spline",
-            knots.degree(),
-            curve.is_rational()
-        ));
+    for (what, layout) in [
+        ("the curve", curve.c2_quintic_layout()),
+        ("the curve on a", on_a.c2_quintic_layout()),
+        ("the curve on b", on_b.c2_quintic_layout()),
+    ] {
+        if let Err(rule) = layout {
+            return Some(format!("{what} breaks the layout of C2 quintic pieces: {rule:?}"));
+        }
     }
     for (side, pcurve) in [("a", on_a), ("b", on_b)] {
-        if pcurve.knots().as_ref() != knots.as_ref() || pcurve.is_rational() {
-            return Some(format!(
-                "the curve on {side} has other knots than the curve, or weights"
-            ));
+        if pcurve.knots().as_ref() != knots.as_ref() {
+            return Some(format!("the curve on {side} has other knots than the curve"));
         }
-    }
-    // The runs of equal knots: the ends of an open curve clamped, every node inside of the inner multiplicity. A
-    // periodic curve lists one period k_0 … k_N, and k_N is k_0 a period on: the node at k_0 holds both runs, less the
-    // one knot k_N that closes the period.
-    let mut runs: Vec<usize> = Vec::new();
-    let mut last = None;
-    for &k in knots.knots() {
-        match last {
-            Some(l) if equal_exact(&k, &l, "knots of one vector, equal where a node repeats them") => {
-                *runs.last_mut().expect("a run started at the first knot") += 1;
-            }
-            _ => runs.push(1),
-        }
-        last = Some(k);
-    }
-    let inner = if knots.is_periodic() {
-        let mut nodes = runs[..runs.len() - 1].to_vec();
-        nodes[0] += runs[runs.len() - 1] - 1;
-        nodes
-    } else {
-        runs[1..runs.len() - 1].to_vec()
-    };
-    let clamped = knots.is_periodic() || (runs[0] == DATA_DEGREE + 1 && runs[runs.len() - 1] == DATA_DEGREE + 1);
-    if !clamped || inner.iter().any(|&m| m != DATA_INNER_MULTIPLICITY) {
-        return Some(format!("knots of the multiplicities {runs:?}, not C2 quintic pieces"));
     }
     match piece.ends {
         BranchEnds::Open(..) => {
@@ -3548,7 +3517,7 @@ mod tests {
         assert!(reason.contains("not bounded"), "{reason}");
         // On other knots than its curves in the parameter planes.
         let elsewhere = KnotVector::new(
-            DATA_DEGREE,
+            curve.knots().degree(),
             curve.knots().knots().iter().map(|k| 2.0 * k).collect(),
             false,
         )

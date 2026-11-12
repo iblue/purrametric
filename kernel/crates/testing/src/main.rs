@@ -53,12 +53,17 @@
 //! intersections are not part of it; they have times of their own, and a filter that names only such tests names none
 //! for `calls`.
 //!
-//! `certify` proves the data of the curves of intersections in every part test (each edge whose curve and lanes are
-//! data of a traced branch) and in every test of an intersection (each branch), knot interval by knot interval on each
-//! surface, and measures them (test case N2, see [`pm_testing::Certification`]). It writes one line per test with
-//! the counts, the intervals without a proof by reason and those above their tolerance, and every interval whose
-//! measured deviation lies above its proof; it ends with status 1 if there is one, [`NOT_RUN`] if a part cannot be
-//! read. It judges no snapshot: until the proof decides the refinement of tracing, the tolerance is only reported.
+//! `certify` proves the data of the curves of intersections in every part test (each edge whose curve is data of a
+//! traced branch) and in every test of an intersection (each branch), knot interval by knot interval on each surface,
+//! and measures them (test case N2, see [`pm_testing::Certification`]). It writes one line per test with its verdict
+//! ([`pm_testing::CertificationVerdict`]: `FAILED` where an interval is measured above its proof, `no data` where the
+//! intersection of the test fails or the test has no interval of data, `unproven` where none of its intervals is
+//! proven, `certified` otherwise), the counts, the intervals without a proof by reason, those above their tolerance
+//! and the sides without data, and below it every interval measured above its proof; the last line sums them and
+//! counts the tests per verdict. It ends with status 1 if an interval is measured above its proof, also where a test
+//! could not be read, and the output names both; with [`NOT_RUN`] if a test cannot be read and nothing is measured
+//! above its proof. It judges no snapshot: until the proof decides the refinement of tracing, the tolerance is only
+//! reported.
 //!
 //! `robust` intersects random pairs of faces drawn from the seed and checks every result against what holds for every
 //! pair (see [`pm_testing::robust`]): `--pairs` of them (by default [`robust::DEFAULT_PAIRS`]) on `--threads` (by
@@ -87,9 +92,10 @@ use std::process::ExitCode;
 use pm_protocol::testing::{PartTestReport, TimeCheck, Verdict};
 use pm_testing::robust::{self, RobustOptions};
 use pm_testing::{
-    BugFiles, CallKind, CallSummary, Certification, DEFAULT_WORST, FeatureScriptTranslator, IntersectionCall,
-    IntersectionTest, Library, LibraryAudit, LibraryManifest, LibraryResult, MANIFEST_FILE, PERF_MIN_TIME, PartTest,
-    SketchSources, TestRunner, Timing, audit_report, repository_library, repository_parts, unmatched_filters,
+    BugFiles, CallKind, CallSummary, Certification, CertificationVerdict, DEFAULT_WORST, FeatureScriptTranslator,
+    IntersectionCall, IntersectionTest, Library, LibraryAudit, LibraryManifest, LibraryResult, MANIFEST_FILE,
+    PERF_MIN_TIME, PartTest, SketchSources, TestRunner, Timing, audit_report, repository_library, repository_parts,
+    unmatched_filters,
 };
 #[cfg(doc)]
 use pm_testing::{CURVE_SURFACE_TARGET, SURFACE_SURFACE_TARGET};
@@ -262,9 +268,9 @@ fn text(report: &PartTestReport) -> String {
     out
 }
 
-/// Proves the data of the curves of intersections in the tests that match `filters` and writes one line per test, its
-/// violations below it, and a summary (see the module). Status 1 if an interval is measured above its proof,
-/// [`NOT_RUN`] if a test cannot be read or its intersection fails.
+/// Proves the data of the curves of intersections in the tests that match `filters` and writes one line per test with
+/// its verdict, its violations below it, and a summary (see the module). Status 1 if an interval is measured above its
+/// proof, whether or not every test was read; otherwise [`NOT_RUN`] if a test cannot be read.
 fn certify(
     runner: &TestRunner,
     tests: &[PartTest],
@@ -281,16 +287,28 @@ fn certify(
         .filter(|t| t.matches(filters))
         .map(|t| (t.name.as_str(), runner.certify_intersection(t)));
     let mut all = Certification::default();
-    let mut unread = false;
+    // Tests per verdict: failed, intersection fails, no data, unproven, certified; and not read.
+    let mut counts = [0usize; 5];
+    let mut unread = 0;
     for (name, result) in parts.chain(ssi) {
         match result {
             Ok(c) => {
-                let label = if c.violations.is_empty() {
-                    "certified"
-                } else {
-                    "FAILED   "
+                let (index, label) = match c.verdict() {
+                    CertificationVerdict::Failed => (0, "FAILED   "),
+                    CertificationVerdict::IntersectionFails => (1, "no data  "),
+                    CertificationVerdict::NoData => (2, "no data  "),
+                    CertificationVerdict::Unproven => (3, "unproven "),
+                    CertificationVerdict::Certified => (4, "certified"),
                 };
-                println!("{label} {name}: {}", c.text());
+                counts[index] += 1;
+                let why = match c.verdict() {
+                    CertificationVerdict::IntersectionFails => "the intersection fails; ",
+                    CertificationVerdict::Failed
+                    | CertificationVerdict::NoData
+                    | CertificationVerdict::Unproven
+                    | CertificationVerdict::Certified => "",
+                };
+                println!("{label} {name}: {why}{}", c.text());
                 for v in &c.violations {
                     println!("    measured above the proof: {v}");
                 }
@@ -298,17 +316,29 @@ fn certify(
             }
             Err(reason) => {
                 println!("NOT RUN   {name}: {reason}");
-                unread = true;
+                unread += 1;
             }
         }
     }
-    println!("all tests: {} ({:.1} s)", all.text(), start.elapsed().as_secs_f64());
-    if unread {
-        ExitCode::from(NOT_RUN)
-    } else if all.violations.is_empty() {
-        ExitCode::SUCCESS
-    } else {
+    println!(
+        "all tests: {} ({:.1} s)\ntests: {} failed, {} whose intersection fails, {} without data, {} unproven, {} \
+         certified, {} not run",
+        all.text(),
+        start.elapsed().as_secs_f64(),
+        counts[0],
+        counts[1],
+        counts[2],
+        counts[3],
+        counts[4],
+        unread
+    );
+    // A violation is the finding of the check, and goes before a test that could not be read; the output names both.
+    if !all.violations.is_empty() {
         ExitCode::FAILURE
+    } else if unread > 0 {
+        ExitCode::from(NOT_RUN)
+    } else {
+        ExitCode::SUCCESS
     }
 }
 
